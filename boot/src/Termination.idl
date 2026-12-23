@@ -548,7 +548,7 @@ anyMentions w (c :: rest) = mentionsMember w c or anyMentions w rest
 -- takes, if it computes to one: its body and the values of its variables.
 chosen : (w : Walk) -> (s : Core) -> (alts : List CaseAlt) -> Maybe (Core, List Value) ! Checks
 chosen w s alts = case bare s of
-  App f a -> if closedAt w s 0 then E.choose (E.force w.wT (eval w.wT Nil s)) alts else Nothing
+  App f a -> if closedAt w s 0 then E.choose w.wT (E.force w.wT (eval w.wT Nil s)) alts else Nothing
   _ -> Nothing
 
 -- What is known where a walk is: the origin of each variable, the splits

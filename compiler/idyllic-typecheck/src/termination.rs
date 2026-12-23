@@ -81,6 +81,12 @@ pub(super) struct Unfold {
 }
 
 impl Unfold {
+    /// How many arguments it takes, its case tree under them, and whether
+    /// it unfolds only where a `case` waits on it.
+    pub(super) fn shape(&self) -> (usize, &Rc<Core>, bool) {
+        (self.arity, &self.body, self.on_case)
+    }
+
     /// One another package compiled: its case tree is closed, so it needs no
     /// environment.
     pub(super) fn closed(arity: usize, body: Rc<Core>, on_case: bool) -> Unfold {
@@ -129,6 +135,7 @@ impl Judging {
                 sp.iter().all(|e| matches!(e, Elim::App(a) if self.data(chk, a)))
             }
             Value::Prim(_, args) => args.iter().all(|a| self.data(chk, a)),
+            Value::Nat(n) => n.atoms.iter().all(|(_, a, _)| self.data(chk, a)),
             Value::BoxIntro(a) => self.data(chk, a),
             Value::Flex(m, sp) if sp.is_empty() => match &chk.metas[*m] {
                 super::MetaEntry::Solved(sol, _) => self.data(chk, &sol.clone()),
@@ -464,6 +471,19 @@ impl Checker {
         match v {
             Value::Lit(idyllic_ast::Lit::Bool(b)) => {
                 alts.iter().find(|a| a.head == super::core::Head::Bool(*b)).map(|a| (a, Vec::new()))
+            }
+            Value::Nat(_) => {
+                let (u, _, sp) = self.ctor_view(&Rc::new(v.clone()))?;
+                let alt = alts.iter().find(|a| a.head == super::core::Head::Con(u))?;
+                let fields: Option<Vec<Rc<Value>>> = sp
+                    .iter()
+                    .map(|e| match e {
+                        Elim::App(f) => Some(f.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let fields = fields?;
+                (fields.len() == alt.vars.len()).then_some((alt, fields))
             }
             Value::Opaque(u, _, sp) => {
                 let alt = alts.iter().find(|a| a.head == super::core::Head::Con(*u))?;
