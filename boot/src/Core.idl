@@ -1,7 +1,7 @@
 -- Core: the elaborated, fully explicit term language the checker works
 -- with, as `compiler/idyllic-typecheck/src/core.rs` has it. De Bruijn
--- indices (0 the innermost binder); the names in `CVar`, `CLam`, `CPi` and
--- `CLet` are hints for printing, and equality (`same`) ignores them.
+-- indices (0 the innermost binder); the names in `Core.Var`, `Core.Lam`, `Core.Pi` and
+-- `Core.Let` are hints for printing, and equality (`same`) ignores them.
 --
 -- Builtin types are their uniques (0 `Unit` .. 16 `Float32`), and
 -- primitives the index of theirs after them (`IntAdd` 0 .. `StrAppend` 7),

@@ -24,7 +24,7 @@ data Id = Id String Int
 @pub
 data HGrade = HGrade HTerm (Maybe HTerm)
 
--- A term. A name (`HVar`, and a constructor in a pattern) has the uniques
+-- A term. A name (`HTerm.Var`, and a constructor in a pattern) has the uniques
 -- it may stand for where it is written, when that is more than one, for the
 -- checker to choose between by type; otherwise none. In front of them is
 -- the number of that use of the name, negative (`-2` the first): what the
@@ -80,7 +80,7 @@ data HParam = HParam Id (Maybe HGrade) (Maybe HTerm)
 data HClause = HClause (List HPat) HRhs
 
 @pub
--- `HWith e cs`: `with e`, and the equations under it, each one's patterns
+-- `HRhs.With e cs`: `with e`, and the equations under it, each one's patterns
 -- for what this equation's matched, in their order, then one for `e`
 -- (docs/VIEWS.md).
 data HRhs = Plain HTerm | Guarded (List (HTerm, HTerm)) | Impossible | With HTerm (List HClause)

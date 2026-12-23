@@ -8,7 +8,7 @@
 -- and the elaborated program does not say. So the `Typer` keeps the
 -- checker, and works the type of any term out again, by normalisation by
 -- evaluation as checking did: from the types the elaborator noted on
--- binders (`NBinds`), the constants' types, and the constructors' types,
+-- binders (`Note.Binds`), the constants' types, and the constructors' types,
 -- whose fields it instantiates as matching does. `rep` then reads a
 -- representation off a type.
 --
@@ -164,9 +164,9 @@ record Scope = { sCtx : Ctx, sMatched : List (Int, Value) }
 @pub
 data Known = Known (List (Int, Core))
 
--- The typer: the checker, what each `ROf` is of (the family, by its
+-- The typer: the checker, what each `TRep.Of` is of (the family, by its
 -- variable's level, and how each type it is applied to is represented),
--- what each `RStuck` is of (the type, read back where `top` variables are
+-- what each `TRep.Stuck` is of (the type, read back where `top` variables are
 -- in scope), and the scope every module starts in.
 @pub
 record Typer = { tyTc : Tc, tyApplied : Ref (List (Int, List TRep)), tyStuck : Ref (List Core), tyTop : Scope }
@@ -507,7 +507,7 @@ againAll : (ty : Typer) -> (s : Scope) -> (rs : List TRep) -> List TRep ! Checks
 againAll ty s Nil = Nil
 againAll ty s (r :: rest) = again ty s r :: againAll ty s rest
 
--- The `RStuck` of `v`, if all it is told by is variables.
+-- The `TRep.Stuck` of `v`, if all it is told by is variables.
 stuckAt : (ty : Typer) -> (v : Value) -> TRep ! Checks
 stuckAt ty v =
   let c = quote ty.tyTc top v in
@@ -528,7 +528,7 @@ findExactly : (c : Core) -> (cs : List Core) -> (i : Int) -> Maybe Int ! Div
 findExactly c Nil i = Nothing
 findExactly c (d :: rest) i = if C.same c d then Just i else findExactly c rest (i + 1)
 
--- The type an `RStuck` is of, where `lvl` variables are in scope.
+-- The type an `TRep.Stuck` is of, where `lvl` variables are in scope.
 @pub
 stuckType : (ty : Typer) -> (at : Int) -> (lvl : Int) -> Core ! Checks
 stuckType ty at lvl = case nthOf (getRef ty.tyStuck) at of
@@ -848,7 +848,7 @@ familyArgs ty s l kind lvl sp types = case sp of
     _ -> Computed)
   e :: rest -> Computed
 
--- The `ROf` of the family at `l`, at `types`.
+-- The `TRep.Of` of the family at `l`, at `types`.
 appliedTo : (ty : Typer) -> (l : Int) -> (types : List TRep) -> TRep ! Checks
 appliedTo ty l types = case findApplied l types (getRef ty.tyApplied) 0 of
   Just i -> Of i
@@ -861,7 +861,7 @@ findApplied : (l : Int) -> (types : List TRep) -> (all : List (Int, List TRep)) 
 findApplied l types Nil i = Nothing
 findApplied l types ((k, ts) :: rest) i = if l == k and repsEq types ts then Just i else findApplied l types rest (i + 1)
 
--- The family an `ROf` is of, and the types it is at.
+-- The family an `TRep.Of` is of, and the types it is at.
 @pub
 applied : (ty : Typer) -> (at : Int) -> (Int, List TRep) ! Checks
 applied ty at = case nthOf (getRef ty.tyApplied) at of
@@ -1142,7 +1142,7 @@ typeArgs ty s c = case tyOf ty s c of
 
 -- The parameters a term (in `s`) of function type still takes, as its
 -- type says: each one's representation (a type variable of the function's
--- own `RComputed`), whether it is a type parameter and of how many types,
+-- own `TRep.Computed`), whether it is a type parameter and of how many types,
 -- whether it is erased, and whether it is a record with fields that are
 -- types; at most `n` of them; and how what it then gives is represented.
 @pub
@@ -1729,7 +1729,7 @@ formerLoop ty t lvl = case force ty.tyTc t of
 
 -- A constructor's shape, from its type: its erased arguments, each with
 -- whether it is a type parameter of its data type's, and its fields'
--- representations, where `RVar i` is the type parameter that is its `i`th
+-- representations, where `TRep.Var i` is the type parameter that is its `i`th
 -- erased argument.
 @pub
 ctorShape : (ty : Typer) -> (ctor : Int) -> Maybe (List Bool, List TRep) ! Checks
@@ -2264,7 +2264,7 @@ computes ty s c told =
   let r = fst (repOfFormer ty s c) in
   isUnknown r and (if canTell ty r told then False else True)
 
--- Whether what an `RStuck` is of can be worked out when the program runs.
+-- Whether what an `TRep.Stuck` is of can be worked out when the program runs.
 @pub
 canTell : (ty : Typer) -> (r : TRep) -> (told : (l : Int) -> Bool ! Checks) -> Bool ! Checks
 canTell ty r told = case r of

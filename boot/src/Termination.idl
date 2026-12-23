@@ -13,7 +13,7 @@
 -- few of them one inside another would copy exponentially many times. So
 -- they are made normal within a consing (`Eval.numbered`): each part is
 -- worked out once and read back once, noted with its number where it is
--- (`C.NShared`), and the walk goes into each part once for what is known
+-- (`C.Note.Shared`), and the walk goes into each part once for what is known
 -- there, and not at all into one that names no member of the group. And a
 -- recursive definition already seen to end is not unfolded there given data
 -- of literals alone (`Eval.mayUnfold`): where a test or a step is a number
@@ -485,7 +485,7 @@ under w n origin body lvl =
 fillOrigins : (m : Map Int (Maybe (Int, Int))) -> (at : Int) -> (n : Int) -> (o : Maybe (Int, Int)) -> Map Int (Maybe (Int, Int)) ! Div
 fillOrigins m at n o = if n <= 0 then m else fillOrigins (M.insert at o m) (at + 1) (n - 1) o
 
--- The calls in a term, at `lvl`. A part it shares (`NShared`) that names
+-- The calls in a term, at `lvl`. A part it shares (`Note.Shared`) that names
 -- no member of the group has no call in it, and is not gone into; and one
 -- is not gone into again where the same is known of it as before: it
 -- would find the same calls (`termination.rs`'s `walked`).

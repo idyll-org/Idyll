@@ -722,7 +722,7 @@ findOp l n ((u, o) :: rest) = if o.oiName == n and isPrelude l u then Just (u, o
 
 -- What each of a function's leading lambdas binds, in `env`: of the `def`
 -- `me`, if it is one, whose functions it gives two values at once are
--- `PmPair`s.
+-- `Param.Pair`s.
 paramsOf : (l : Lw) -> (env : Env) -> (c : Core) -> (me : Maybe Symbol) -> List Param ! Checks
 paramsOf l env0 c0 me =
   case paramsLoop l env0 c0 Nil of

@@ -7,15 +7,15 @@
 -- order. An environment is the values of the variables in scope, innermost
 -- first, so a de Bruijn index is a place in it.
 --
--- One value the Rust one has not: `VUnsup`, what this checker cannot work
+-- One value the Rust one has not: `Value.Unsup`, what this checker cannot work
 -- out (a definition of the prelude's it did not check); looking at one
 -- makes the program `(unsupported ..)` (see `Tc.unsupported`). And
--- `VShared`, a value with a number, what the Rust one is told apart by its
+-- `Value.Shared`, a value with a number, what the Rust one is told apart by its
 -- address: made only while a recursive group's bodies are made normal to
 -- look for its calls (`Eval.consing`), and seen through everywhere else.
 --
 -- And one that is no value, but what an environment holds for a `let`
--- (the Rust `Slot::Delayed`): `VDelayed n rhs env`, the right-hand side
+-- (the Rust `Slot::Delayed`): `Value.Delayed n rhs env`, the right-hand side
 -- and the environment it is in, worked out only when it is asked for, and
 -- kept by the checker under `n` (`Eval.delayedValue`). It is only ever an
 -- environment's: `eval` never gives one back, and what reads an
@@ -142,7 +142,7 @@ revOnto Nil acc = acc
 revOnto (x :: rest) acc = revOnto rest (x :: acc)
 
 -- The `i`th of an environment, innermost first, as it holds it (a `let`'s
--- `VDelayed` as it is: see `Eval.slotValue`).
+-- `Value.Delayed` as it is: see `Eval.slotValue`).
 @pub
 envGet : (env : List Value) -> (i : Int) -> Value ! Div
 envGet Nil i = Error

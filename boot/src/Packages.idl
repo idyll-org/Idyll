@@ -9,7 +9,7 @@
 -- its transparent definitions, since a dependent may compute with them in
 -- its types. Everything there is closed: where the package's own
 -- definitions were variables of its context, they are constants
--- (`COpaque`), whose values a dependent keeps among its globals
+-- (`Core.Opaque`), whose values a dependent keeps among its globals
 -- (`State.globals`).
 --
 -- Its code, for linking (the Rust `lets`, `rec_defs`, `body`), is not kept
@@ -291,7 +291,7 @@ applyAll : (f : Core) -> (args : List Core) -> Core
 applyAll f Nil = f
 applyAll f (a :: rest) = applyAll (App f a) rest
 
--- A lambda's body with its variable made `CVar j` of the context the
+-- A lambda's body with its variable made `Core.Var j` of the context the
 -- lambda is in.
 instantiate : (j : Int) -> (x : String) -> (body : Core) -> Core ! Checks
 instantiate j x body = C.transform (\(c : Core) (d : Int) -> (case c of

@@ -14,8 +14,8 @@
 --   fields in order, `e.x` the projection of the record with an `x` (of
 --   several, each one's, for the checker to choose by `e`'s type), an
 --   update a `case` that builds it again (of several records, one for
---   each, in an `HUpdate`); sequence literals and patterns into
---   `HSeqCons`/`HSeqNil`.
+--   each, in an `HTerm.Update`); sequence literals and patterns into
+--   `HTerm.SeqCons`/`HTerm.SeqNil`.
 -- * Each module of the program (the file's, and each `module M where`
 --   inside it) is a namespace of its own, which the others reach with `use`
 --   or written in full, as `rename_package` has them.
@@ -961,7 +961,7 @@ renameGiven r ((f, v) :: rest) acc =
 
 -- `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`; of
 -- several records with every field named, the update for each, in an
--- `HUpdate`, `e` and each value renamed once: `record_update`.
+-- `HTerm.Update`, `e` and each value renamed once: `record_update`.
 recordUpdate : (r : Rn) -> (e : Term) -> (values : List (String, Term)) -> Maybe HTerm ! Renames
 recordUpdate r e values = case recordsWith r (fieldNames values) of
   Nil -> let _ = complain r in Nothing

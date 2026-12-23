@@ -204,7 +204,7 @@ letSlot t env e = case getRef t.opening of
   _ -> eval t env e
 
 -- A slot for a `let` of `rhs`, a term of `env`, worked out only if, and
--- when, something asks for it (`Value.VDelayed`, the Rust
+-- when, something asks for it (`Value.Delayed`, the Rust
 -- `Env::push_delayed`), and kept by the checker that asked, not by the
 -- slot: a trial's copy that is thrown away takes what it worked out with
 -- it (`T.restoreTc`). Its value worked out later is what it would have
@@ -615,12 +615,12 @@ rowKind t ty = case force t ty of
 -- (`Termination.normalBodies`), a function applied to an argument it was
 -- applied to before, or to one made the same way, gives what it gave then;
 -- each value is forced once and read back once at each level, its parts
--- shared in what it reads back to (`C.NShared`). `h2 x = h1 x + h1 (x + 1)`,
+-- shared in what it reads back to (`C.Note.Shared`). `h2 x = h1 x + h1 (x + 1)`,
 -- `h1` the same of `h0`, and so on, is then a graph of `k^2` parts for
 -- `hk`, not a tree of `2^k`.
 --
 -- The Rust one keys all of that by address. Idyll has none, so what is to
--- be told apart is given a number (`VShared`): the context's definitions
+-- be told apart is given a number (`Value.Shared`): the context's definitions
 -- by their levels (`numbered`), and each value made the same way of the
 -- same parts the same number (`canonical`, the Rust one's shapes). A
 -- function or a value with a `case` waiting in it is only ever itself, a
