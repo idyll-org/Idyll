@@ -46,7 +46,7 @@ use Std.String as S
 -- Which way operators of one level group, and how tightly.
 @pub
 @derive(PartialEq)
-data Assoc = ALeft | ARight | ANone
+data Assoc = Left | Right | None
 
 use Assoc.*
 
@@ -328,23 +328,23 @@ section op lhs rhs at =
 
 -- The language's own operators' fixities.
 builtin : (op : String) -> Maybe Fixity
-builtin "|>" = Just (Fixity ALeft 1)
-builtin "<|" = Just (Fixity ARight 0)
-builtin "or" = Just (Fixity ARight 2)
-builtin "and" = Just (Fixity ARight 3)
-builtin "*" = Just (Fixity ALeft 7)
-builtin "/" = Just (Fixity ALeft 7)
-builtin "%" = Just (Fixity ALeft 7)
-builtin "+" = Just (Fixity ALeft 6)
-builtin "-" = Just (Fixity ALeft 6)
-builtin "::" = Just (Fixity ARight 5)
-builtin "++" = Just (Fixity ARight 5)
-builtin "==" = Just (Fixity ANone 4)
-builtin "!=" = Just (Fixity ANone 4)
-builtin "<" = Just (Fixity ANone 4)
-builtin ">" = Just (Fixity ANone 4)
-builtin "<=" = Just (Fixity ANone 4)
-builtin ">=" = Just (Fixity ANone 4)
+builtin "|>" = Just (Fixity Left 1)
+builtin "<|" = Just (Fixity Right 0)
+builtin "or" = Just (Fixity Right 2)
+builtin "and" = Just (Fixity Right 3)
+builtin "*" = Just (Fixity Left 7)
+builtin "/" = Just (Fixity Left 7)
+builtin "%" = Just (Fixity Left 7)
+builtin "+" = Just (Fixity Left 6)
+builtin "-" = Just (Fixity Left 6)
+builtin "::" = Just (Fixity Right 5)
+builtin "++" = Just (Fixity Right 5)
+builtin "==" = Just (Fixity None 4)
+builtin "!=" = Just (Fixity None 4)
+builtin "<" = Just (Fixity None 4)
+builtin ">" = Just (Fixity None 4)
+builtin "<=" = Just (Fixity None 4)
+builtin ">=" = Just (Fixity None 4)
 builtin _ = Nothing
 
 lookupFixity : (op : String) -> (table : List (String, Fixity)) -> Maybe Fixity
@@ -356,7 +356,7 @@ fixityOf op table = case builtin op of
   Just f -> f
   Nothing -> case lookupFixity op table of
     Just f -> f
-    Nothing -> Fixity ALeft 9
+    Nothing -> Fixity Left 9
 
 levelOf : (f : Fixity) -> Int
 levelOf (Fixity a l) = l
@@ -368,9 +368,9 @@ assocOf (Fixity a l) = a
 -- number.
 @pub
 fixityKeyword : (w : String) -> Maybe Assoc
-fixityKeyword "infixl" = Just ALeft
-fixityKeyword "infixr" = Just ARight
-fixityKeyword "infix" = Just ANone
+fixityKeyword "infixl" = Just Left
+fixityKeyword "infixr" = Just Right
+fixityKeyword "infix" = Just None
 fixityKeyword _ = Nothing
 
 -- The fixities a file's tokens (laid out) declare, the first of each
@@ -452,9 +452,9 @@ reverseFix (x :: rest) acc = reverseFix rest (x :: acc)
 
 sameFixity : (a : Fixity) -> (b : Fixity) -> Bool
 sameFixity (Fixity x l) (Fixity y m) = l == m and (case (x, y) of
-  (ALeft, ALeft) -> True
-  (ARight, ARight) -> True
-  (ANone, ANone) -> True
+  (Left, Left) -> True
+  (Right, Right) -> True
+  (None, None) -> True
   _ -> False)
 
 -- The table of what a package's files and dependencies declare
@@ -509,10 +509,10 @@ climbRight here rhs ((next, t) :: more) table =
     Just (r, left) -> climbRight here r left table
     Nothing -> Nothing)
   else if levelOf after == levelOf here then
-    (if assocOf here == ARight and assocOf after == ARight then (case climb rhs (levelOf here) ((next, t) :: more) table of
+    (if assocOf here == Right and assocOf after == Right then (case climb rhs (levelOf here) ((next, t) :: more) table of
       Just (r, left) -> climbRight here r left table
       Nothing -> Nothing)
-    else if assocOf here == ALeft and assocOf after == ALeft then Just (rhs, (next, t) :: more)
+    else if assocOf here == Left and assocOf after == Left then Just (rhs, (next, t) :: more)
     else Nothing)
   else Just (rhs, (next, t) :: more)
 
@@ -916,7 +916,7 @@ withWhere Impossible (Just ls) = Impossible
 withWhere (With s cs) (Just ls) = With s cs
 
 isBindLine : (l : Line) -> Bool
-isBindLine (Line.LineBind q v) = True
+isBindLine (Line.Bind q v) = True
 isBindLine _ = False
 
 -- A guard that always holds, `True` or `otherwise`: left as it is where a
@@ -1228,23 +1228,23 @@ lams ((at, other) :: rest) body =
 
 -- A line of a `let` block or a `where` clause: a declaration, or a pattern
 -- bound to what a term is.
-data Line = LineDecl Decl | LineBind Pat Term
+data Line = Decl Decl | Bind Pat Term
 
 
 -- `(a, b) = e`, or with a type, `(a, b) : t = e`.
 boundLine : P Line
 boundLine e i n = (via (both (both boundPattern (optional (right (just KColon) term))) (right (just KEq) term)) (\p -> case p of
-  ((q, ty), v) -> Line.LineBind q (case ty of { Just t -> TAnn v t; Nothing -> v }))) e i n
+  ((q, ty), v) -> Line.Bind q (case ty of { Just t -> TAnn v t; Nothing -> v }))) e i n
 
 letLine : P Line
-letLine e i n = (orElse boundLine (mapP Line.LineDecl decl)) e i n
+letLine e i n = (orElse boundLine (mapP Line.Decl decl)) e i n
 
 -- A block's lines around `body`: its declarations one group, and a pattern
 -- bound a `case` on what it is bound to, splitting the block.
 letLines : (pending : List Decl) -> (lines : List Line) -> (body : Term) -> Term
 letLines pending Nil body = letOf pending body
-letLines pending (Line.LineDecl d :: rest) body = letLines (appendList pending (d :: Nil)) rest body
-letLines pending (Line.LineBind q v :: rest) body = letOf pending (TCase v (Alt q (Plain (letLines Nil rest body)) :: Nil))
+letLines pending (Line.Decl d :: rest) body = letLines (appendList pending (d :: Nil)) rest body
+letLines pending (Line.Bind q v :: rest) body = letOf pending (TCase v (Alt q (Plain (letLines Nil rest body)) :: Nil))
 
 letOf : (ds : List Decl) -> (body : Term) -> Term
 letOf Nil body = body
