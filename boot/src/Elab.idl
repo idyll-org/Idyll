@@ -56,7 +56,7 @@ use State as T
 use Eval (force, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, splitComp, comp, renormalise, secondsOf, blocked)
 use Eval as E
 use Unify (subtype, unify, effectsFit, oneOfEach, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows)
-use Termination (Ends, checkTermination, lambdasOf, ends, allEnd)
+use Termination (Ends, checkTermination, lambdasOf, ends, allEnd, normalBodies)
 use Positivity (stronglyConnected)
 use Termination.Ends.*
 use OrdMap as M
@@ -70,24 +70,26 @@ use Literal as L
 
 -- How often a term uses each variable (by the unique its uses are charged
 -- to), whether some part of it failed (and so what it uses is not known),
--- and the rows of the effects of what it calls.
+-- and the rows of the effects of what it calls, none that is empty (one
+-- for each application of a long term, a list literal of thousands, made
+-- checking it quadratic), and whether it calls anything at all.
 @pub
-record Usage = { counts : Map Int Poly, unknown : Bool, effects : List Value }
+record Usage = { counts : Map Int Poly, unknown : Bool, effects : List Value, calls : Bool }
 
 @pub
 uNone : Usage
-uNone = Usage { counts = M.empty, unknown = False, effects = Nil }
+uNone = Usage { counts = M.empty, unknown = False, effects = Nil, calls = False }
 
 @pub
 uVar : (k : Int) -> Usage
-uVar k = Usage { counts = M.insert k (V.polyConstant G.one) M.empty, unknown = False, effects = Nil }
+uVar k = Usage { counts = M.insert k (V.polyConstant G.one) M.empty, unknown = False, effects = Nil, calls = False }
 
 @pub
 uUnknown : Usage
-uUnknown = Usage { counts = M.empty, unknown = True, effects = Nil }
+uUnknown = Usage { counts = M.empty, unknown = True, effects = Nil, calls = False }
 
 uEffect : (r : Value) -> Usage
-uEffect r = Usage { counts = M.empty, unknown = False, effects = r :: Nil }
+uEffect r = addEffect (Usage { counts = M.empty, unknown = False, effects = Nil, calls = True }) r
 
 -- With the effects in `r` too, if it has any.
 addEffect : (u : Usage) -> (r : Value) -> Usage
@@ -97,7 +99,7 @@ addEffect u r = case r of
 
 @pub
 uAdd : (a : Usage) -> (b : Usage) -> Usage
-uAdd a b = Usage { counts = addCounts a.counts (M.toList b.counts), unknown = a.unknown or b.unknown, effects = V.appendL a.effects b.effects }
+uAdd a b = Usage { counts = addCounts a.counts (M.toList b.counts), unknown = a.unknown or b.unknown, effects = V.appendL a.effects b.effects, calls = a.calls or b.calls }
 
 addCounts : (m : Map Int Poly) -> (xs : List (Int, Poly)) -> Map Int Poly
 addCounts m Nil = m
@@ -721,7 +723,7 @@ closeEffects : (t : Tc) -> (ctx : Ctx) -> (u : Usage) -> (allowed : Value) -> Us
 closeEffects t ctx u allowed =
   let effects = row t u.effects in
   let _ = oneOfEachIn t ctx u effects in
-  let u2 = { u | effects = Nil } in
+  let u2 = { u | effects = Nil, calls = False } in
   if u.unknown or effectsFit t ctx.lvl effects allowed then u2
   else let _ = err t "EffectNotAllowed" in u2
 
@@ -896,7 +898,7 @@ inferredGrade t ctx name =
 joinUsage : (t : Tc) -> (a : Usage) -> (b : Usage) -> Usage ! Checks
 joinUsage t a b =
   let keys = M.toList (M.fromList (V.appendL (keyPairs (M.toList a.counts)) (keyPairs (M.toList b.counts)))) in
-  Usage { counts = joinKeys t keys a.counts b.counts a.counts, unknown = a.unknown or b.unknown, effects = V.appendL a.effects b.effects }
+  Usage { counts = joinKeys t keys a.counts b.counts a.counts, unknown = a.unknown or b.unknown, effects = V.appendL a.effects b.effects, calls = a.calls or b.calls }
 
 keyPairs : (xs : List (Int, Poly)) -> List (Int, Bool)
 keyPairs Nil = Nil
@@ -1704,6 +1706,13 @@ inferPlain t ctx e =
       (case infer t ctx f of
         (fc, fty, fu) -> (case force t fty of
           VPi n Implicit g it d c -> applyTo t ctx fc fty fu a
+          -- `Box {Fs}`, where `Box` takes no implicit argument but an
+          -- effect: the braces are a row of one effect, given as the
+          -- explicit argument
+          VPi n Explicit g it d c ->
+            (case rowKind t d of
+              Just many -> applyTo t ctx fc (force t fty) fu a
+              Nothing -> let _ = err t "NoImplicitArgument" in failed)
           VError -> failed
           _ -> let _ = err t "NoImplicitArgument" in failed))
     HAApp f a ->
@@ -1814,7 +1823,7 @@ applyTo t ctx fc fty fu a =
       let isType = (case force t dom of { VType n -> True; _ -> False }) in
       (case check t ctx a dom of
         (ac, au) ->
-          let av0 = eval t ctx.env ac in
+          let av0 = (if isType or depends t ctx.lvl cod then eval t ctx.env ac else VError) in
           let _ = noteLinearWant t ctx param dom cod av0 in
           let av = (case effectsOf t au of
             Just effects ->
@@ -1899,7 +1908,7 @@ inferLam t ctx spine x ann tyAnn body =
         (bodyC, bodyTy0, u0) ->
           let effects = row t u0.effects in
           let _ = oneOfEachIn t ctx2 u0 effects in
-          let u1 = { u0 | effects = Nil } in
+          let u1 = { u0 | effects = Nil, calls = False } in
           let bodyTy = comp t bodyTy0 effects in
           -- a row still to be found is what calling it does, whatever it
           -- is called with: not one for each argument
@@ -2169,7 +2178,10 @@ checkNonRec t ctx x sigM rhs =
       let _ = (if top then closeDefinition t ctx else ()) in
       let bound = (case does of
         Just effects -> T.defineOpaque ctx (idUnique x) (idText x) ty
-        Nothing -> T.defineBy ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC) rhsC) in
+        Nothing ->
+          -- (a function, a closure of this context: see `E.numbered`)
+          let _ = (if top and (case peelRuntime rhsC of { CLam y b -> True; _ -> False }) then T.setTops t (M.insert (idUnique x) ctx.lvl (T.topsOf t)) else ()) in
+          T.defineBy ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC) rhsC) in
       (bound, PNonRec (maybeU (idUnique x)) usage, Just (idText x, rhsC))
 
 inferNonRec : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (rhs : HTerm) -> (top : Bool) -> (Core, Value, Usage, Maybe Value) ! Checks
@@ -2481,9 +2493,9 @@ leaveEach u Nil = u
 leaveEach u (PNonRec unique rhs :: rest) =
   case uTake u unique of
     (u2, n0) ->
-      let n = (case rhs.effects of
-        Nil -> n0
-        _ -> (case V.polyAsConstant n0 of { Just g -> V.polyConstant (G.atLeastOnce g); Nothing -> n0 })) in
+      -- (a right-hand side that calls something is run, once, whether its
+      -- value is used or not)
+      let n = (if rhs.calls or (case rhs.effects of { Nil -> False; _ -> True }) then (case V.polyAsConstant n0 of { Just g -> V.polyConstant (G.atLeastOnce g); Nothing -> n0 }) else n0) in
       leaveEach (uAdd u2 (uScale rhs n)) rest
 leaveEach u (PRec uniques rhs :: rest) =
   case takeEach u uniques False of
@@ -4818,16 +4830,26 @@ placesOf Nil i acc = acc
 placesOf ((u, c) :: rest) i acc = placesOf rest (i + 1) (M.insert u i acc)
 
 liftedBodies : (t : Tc) -> (ctx : Ctx) -> (base : Int) -> (lifted : List (Int, Core)) -> List Core ! Checks
-liftedBodies t ctx base Nil = Nil
-liftedBodies t ctx base ((u, c) :: rest) = quote t base (eval t ctx.env c) :: liftedBodies t ctx base rest
+liftedBodies t ctx base lifted = normalBodies t ctx base (liftedCores lifted)
+
+liftedCores : (lifted : List (Int, Core)) -> List Core
+liftedCores Nil = Nil
+liftedCores ((u, c) :: rest) = c :: liftedCores rest
+
+-- (a part a body shares, gone into once: see `Termination.ends`)
+sharedSeen : (seen : Ref (Map Int Bool)) -> (c : Core) -> Maybe Core ! {Mut, Div}
+sharedSeen seen c = case c of
+  CRuntime (NShared i) a -> if M.member i (getRef seen) then Just c else (let _ = setRef seen (M.insert i True (getRef seen)) in Nothing)
+  _ -> Nothing
 
 -- The places of the definitions `c` names.
 namedIn : (place : Map Int Int) -> (c : Core) -> List Int ! {Mut, Div}
 namedIn place c =
   let found = newRef Nil in
+  let seen = newRef M.empty in
   let _ = C.transform (\(x : Core) (d : Int) -> (case x of
     COpaque u n -> (case M.lookup u place of { Just i -> let _ = setRef found (V.snoc (getRef found) i) in Nothing; Nothing -> Nothing })
-    _ -> Nothing)) 0 c in
+    _ -> sharedSeen seen x)) 0 c in
   getRef found
 
 callsOf : (place : Map Int Int) -> (bodies : List Core) -> (i : Int) -> (calls : Map Int (List Int)) -> (n : Int) -> Map Int (List Int) ! {Mut, Div}
@@ -4842,13 +4864,14 @@ callsOf place (body :: rest) i calls n =
 givenTo : (place : Map Int Int) -> (body : Core) -> (calls : Map Int (List Int)) -> Map Int (List Int) ! {Mut, Div}
 givenTo place body calls =
   let acc = newRef calls in
+  let seen = newRef M.empty in
   let _ = C.transform (\(x : Core) (d : Int) -> (case x of
     CApp f given -> (case headOf x of
       COpaque u n -> (case M.lookup u place of
         Just to -> let _ = setRef acc (M.insert to (V.appendL (M.getOr Nil to (getRef acc)) (namedIn place given)) (getRef acc)) in Nothing
         Nothing -> Nothing)
       _ -> Nothing)
-    _ -> Nothing)) 0 body in
+    _ -> sharedSeen seen x)) 0 body in
   getRef acc
 
 nthLifted : (xs : List (Int, Core)) -> (i : Int) -> (Int, Core) ! Div
@@ -4873,7 +4896,7 @@ roundsEach t ctx base top nested defs all failed lifted bodies (round :: rest) o
   if (if across then False else True) or vouched then roundsEach t ctx base top nested defs all failed lifted bodies rest opaque
   else
     let silent = allSilentU t defs all members in
-    let endsHere = (if silent then False else allEnd base (roundGroup lifted round) (roundBodies bodies round)) in
+    let endsHere = (if silent then False else allEnd t base (roundGroup lifted round) (roundBodies bodies round)) in
     if endsHere then roundsEach t ctx base top nested defs all failed lifted bodies rest opaque
     else
       let opaque2 = insertUs members opaque in
@@ -5369,7 +5392,7 @@ handleBody t ctx body clauses expected eff info =
     (bc0, bty0, bu0) -> (case insert t ctx bc0 bty0 bu0 of
       (bc, bty, bu1) ->
         let r = row t bu1.effects in
-        let bu = { bu1 | effects = Nil } in
+        let bu = { bu1 | effects = Nil, calls = False } in
         let parts = rowParts t r in
         let ours = labelsOf t eff (V.rowLabels parts) in
         let argsM = (case ours of
@@ -5400,7 +5423,7 @@ handleBody t ctx body clauses expected eff info =
                   let _ = (if unify t ctx.lvl resumed total then ()
                     else if effectsFit t ctx.lvl total resumed then ()
                     else err t "ResumedEffects") in
-                  let usage = uAdd (uAdd (uAdd bu { retU | effects = Nil }) { opsU | effects = Nil }) (uEffect total) in
+                  let usage = uAdd (uAdd (uAdd bu { retU | effects = Nil, calls = False }) { opsU | effects = Nil, calls = False }) (uEffect total) in
                   (CHandle bc retCore ops, result, usage)))))
 
 -- `return x -> ..`, or what there is without one.

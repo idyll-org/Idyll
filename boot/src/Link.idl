@@ -336,7 +336,8 @@ core c = case c of
     NBinds g ty -> "(binds " ++ (case g of { Just gr -> G.show gr; Nothing -> "-" }) ++ " " ++ (case ty of { Just t -> core t; Nothing -> "-" }) ++ " " ++ core e ++ ")"
     NForced -> "(forced " ++ core e ++ ")"
     NGoal x -> "(goal " ++ D.quoted x ++ " " ++ core e ++ ")"
-    NHas t -> "(has " ++ core t ++ " " ++ core e ++ ")")
+    NHas t -> "(has " ++ core t ++ " " ++ core e ++ ")"
+    NShared i -> core e)
   CComp t e -> "(comp " ++ core t ++ " " ++ core e ++ ")"
   CRow ls ts -> "(row (" ++ S.join " " (cores ls) ++ ") (" ++ S.join " " (cores ts) ++ "))"
   CHandle b r ops -> "(handle " ++ core b ++ " " ++ core r ++ ops1 ops ++ ")"

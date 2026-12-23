@@ -3224,6 +3224,13 @@ names has an operation declared `@many`), and what it names is what is
 shown. It may have parameters, `effect Stateful s = {State s, Div}`, as
 a type can.
 
+A type may take a row too, as `record Box (e : Effect) = { run : () -> Int
+! e }` does, and a row in braces is its argument as it would be after a
+`!`: `Box {Fs}`, `Box {Fs, Console}`, `Box {Log | e}`. (`f {a}` gives an
+implicit argument elsewhere; to a type that takes none, and takes an
+effect, the braces are a row.) An effect's own arguments may be any
+type, a tuple's among them: `! State (String, Int)`.
+
 ```idris
 > effect Ask where
   ask : () -> Int
@@ -3578,7 +3585,9 @@ every other file is a module named by its path: `src/Syntax.idl` is
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
 `Idyll.toml`, the package is named after its directory. The one name it
-can't have is `Std`, the standard library's, which every package has. `idyll run App`
+can't have is `Std`, the standard library's, which every package has.
+A package has one root: one with both `Main.idl` and `Lib.idl` is an
+error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`
 builds and runs a package (its root's `main`), as `idyll run hello.idl`
 does a single file, which is a package of one module (see
 [Building and running](#building-and-running-idyll)).
@@ -4182,7 +4191,7 @@ is nothing to install.
 | `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
 | `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
 | `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
-| `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, pairs), and `combine` |
+| `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, `Result`, pairs), and `combine`; Std's collections (`Array`, `Vector`, `Map`, `Set`, `HashMap`, `Tree`) and `Either` have theirs beside them, with `==` and `debug`, where their elements do |
 | `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `min`, `max`, `last`, `fromNat`, `enumerate` |
 | `Std.Eq` | `Eq x y` with its one proof `Refl`; `sym`, `trans`, `cong`, `cong2`, `subst` |
 | `Std.Void` | `Void`, `absurd`, and `neg p`, which is `p -> Void` |

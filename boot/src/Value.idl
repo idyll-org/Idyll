@@ -9,7 +9,10 @@
 --
 -- One value the Rust one has not: `VUnsup`, what this checker cannot work
 -- out (a definition of the prelude's it did not check); looking at one
--- makes the program `(unsupported ..)` (see `Tc.unsupported`).
+-- makes the program `(unsupported ..)` (see `Tc.unsupported`). And
+-- `VShared`, a value with a number, what the Rust one is told apart by its
+-- address: made only while a recursive group's bodies are made normal to
+-- look for its calls (`Eval.consing`), and seen through everywhere else.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
@@ -60,6 +63,7 @@ data Value
   | VHandle (List Value) Core
   | VError
   | VUnsup String
+  | VShared Int Value
 
 use Elim.*
 use Closure.*
@@ -289,6 +293,7 @@ padTo k s = if k <= 0 then s else padTo (k - 1) ("0" ++ s)
 -- it is ever compared (see `Eval.atomKeyOf`).
 @pub
 atomKey : (v : Value) -> String ! Div
+atomKey (VShared i v) = atomKey v
 atomKey (VRigid l n sp) = "v" ++ pad20 l ++ spineKey sp
 atomKey (VFlex m sp) = "?" ++ pad20 m ++ spineKey sp
 atomKey (VOpaque u n sp) = "c" ++ pad20 u ++ spineKey sp
