@@ -140,10 +140,10 @@ gatherMembers root manifest excluded dirs i acc = case nth dirs i of
 
 joinDep : (root : String) -> (excluded : List String) -> (dir : String) -> (dirs : List String) -> (d : Dependency) -> List String ! {Fs, Div}
 joinDep root excluded dir dirs d = case d.depSource of
-  DPath rel ->
+  Path rel ->
     let dep = P.canonical (P.join dir rel) in
     if P.startsWith dep root and (if contains excluded dep then False else True) and hasManifest dep then pushNew dirs dep else dirs
-  DGit url r -> dirs
+  Git url r -> dirs
 
 -- Two members of one name, if there are.
 twice : (root : String) -> (members : List Member) -> Maybe String

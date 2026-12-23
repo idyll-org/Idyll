@@ -43,9 +43,9 @@ mixB = 0 - 7723592293110705685
 
 mix : (z0 : [] Int) -> Int
 mix z0 =
-  let z1 = bitXor z0 (ushr z0 30) * mixA in
-  let z2 = bitXor z1 (ushr z1 27) * mixB in
-  bitXor z2 (ushr z2 31)
+  let
+    z1 = bitXor z0 (ushr z0 30) * mixA
+  in let z2 = bitXor z1 (ushr z1 27) * mixB in bitXor z2 (ushr z2 31)
 
 -- One step: the next value and the state to continue from.
 @pub
@@ -72,12 +72,11 @@ posMod v m = let r = v % m in if r < 0 then r + m else r
 @pub
 stepBetween : (lo : [] Int) -> (hi : [] Int) -> (s : Int) -> (Int, Int)
 stepBetween lo hi s =
-  if hi <= lo then (case step s of (v, s2) -> (lo, s2))
-  else
-    -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
+  if hi <= lo
+    then (case step s of (v, s2) -> (lo, s2))
+    else -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
     -- would overflow
-    let span = toUInt64 hi - toUInt64 lo in
-    drawBetween 64 lo hi span ((toUInt64 0 - span) % span) s
+    let span = toUInt64 hi - toUInt64 lo in drawBetween 64 lo hi span ((toUInt64 0 - span) % span) s
 
 -- The least `Int`, -2^63.
 leastInt : Int
@@ -87,15 +86,31 @@ leastInt = 0 - 9223372036854775807 - 1
 -- the least `Int` up, is at or above `least`; after `tries` that were not,
 -- the last. Then where it falls in the span from `lo` to `hi`.
 @terminating
-drawBetween : (tries : [] Int) -> (lo : [] Int) -> (hi : [] Int) -> (span : [] UInt64) -> (least : [] UInt64) -> (s : Int) -> (Int, Int)
-drawBetween tries lo hi span least s = case step s of
-  (v, s2) -> keptBetween tries lo hi span least v s2
+drawBetween
+   : (tries : [] Int)
+  -> (lo : [] Int)
+  -> (hi : [] Int)
+  -> (span : [] UInt64)
+  -> (least : [] UInt64)
+  -> (s : Int)
+  -> (Int, Int)
+drawBetween tries lo hi span least s =
+  case step s of (v, s2) -> keptBetween tries lo hi span least v s2
 
 @terminating
-keptBetween : (tries : [] Int) -> (lo : [] Int) -> (hi : [] Int) -> (span : [] UInt64) -> (least : [] UInt64) -> (v : [] Int) -> (s2 : Int) -> (Int, Int)
+keptBetween
+   : (tries : [] Int)
+  -> (lo : [] Int)
+  -> (hi : [] Int)
+  -> (span : [] UInt64)
+  -> (least : [] UInt64)
+  -> (v : [] Int)
+  -> (s2 : Int)
+  -> (Int, Int)
 keptBetween tries lo hi span least v s2 =
-  if tries > 1 and toUInt64 (v - leastInt) < least then drawBetween (tries - 1) lo hi span least s2
-  else (lo + inSpan v (hi - lo) span, s2)
+  if tries > 1 and toUInt64 (v - leastInt) < least
+    then drawBetween (tries - 1) lo hi span least s2
+    else (lo + inSpan v (hi - lo) span, s2)
 
 -- Where `v` falls in a span of `m`, from 0: `posMod`, as it always was,
 -- where `m` is an `Int`; as an unsigned remainder where the span is too
@@ -106,8 +121,7 @@ inSpan v m span = if m > 0 then posMod v m else toInt (toUInt64 (v - leastInt) %
 -- From 0 up to 1, from the top 53 bits, the ones a `Float` holds exactly.
 @pub
 stepFloat : (s : Int) -> (Float, Int)
-stepFloat s = case step s of
-  (v, s2) -> (unitFloat v, s2)
+stepFloat s = case step s of (v, s2) -> (unitFloat v, s2)
 
 unitFloat : (v : Int) -> Float
 unitFloat v = toFloat (ushr v 11) / 9007199254740992.0
@@ -129,24 +143,20 @@ withSeedFrom n act = seededFrom act (seed n)
 -- `act`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it.
 seeded : {a : Type} -> (act : (u : ()) -> a ! {Random | e}) -> ((st : Int) -> a ! e) ! e
-seeded act = handle act () with
-  return x -> \(st : Int) -> x
-  nextInt u k -> \(st : Int) -> case step st of
-    (v, s2) -> k v s2
-  nextSeed u k -> \(st : Int) -> case step st of
-    (v, s2) -> k v s2
-  intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of
-    (v, s2) -> k v s2
+seeded act =
+  handle act () with
+    return x -> \(st : Int) -> x
+    nextInt u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
+    nextSeed u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
+    intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of (v, s2) -> k v s2
 
 seededFrom : {a : Type} -> (act : (u : ()) -> a ! {Random | e}) -> ((st : Int) -> (a, Int) ! e) ! e
-seededFrom act = handle act () with
-  return x -> \(st : Int) -> (x, st)
-  nextInt u k -> \(st : Int) -> case step st of
-    (v, s2) -> k v s2
-  nextSeed u k -> \(st : Int) -> case step st of
-    (v, s2) -> k v s2
-  intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of
-    (v, s2) -> k v s2
+seededFrom act =
+  handle act () with
+    return x -> \(st : Int) -> (x, st)
+    nextInt u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
+    nextSeed u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
+    intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of (v, s2) -> k v s2
 
 -- --- derived -----------------------------------------------------------------
 
@@ -179,15 +189,13 @@ shuffle v = shuffleFrom (V.len v - 1) v
 @terminating
 shuffleFrom : {a : Type} -> (i : Int) -> (v : Vector a) -> Vector a ! Random
 shuffleFrom i v =
-  if i <= 0 then v
-  else
-    let j = between 0 (i + 1) in
-    shuffleFrom (i - 1) (swapAt v i j)
+  if i <= 0 then v else let j = between 0 (i + 1) in shuffleFrom (i - 1) (swapAt v i j)
 
 swapAt : {a : Type} -> (v : Vector a) -> (i : Int) -> (j : Int) -> Vector a
-swapAt v i j = case (V.get v i, V.get v j) of
-  (Just x, Just y) -> V.set (V.set v i y) j x
-  (p, q) -> v
+swapAt v i j =
+  case (V.get v i, V.get v j) of
+    (Just x, Just y) -> V.set (V.set v i y) j x
+    (p, q) -> v
 
 -- --- secure randomness -------------------------------------------------------
 --
@@ -232,13 +240,13 @@ secureInt u = toInt (bytesGetU64BE (secureBytes 8) 0)
 @pub
 secureBetween : (lo : Int) -> (hi : Int) -> Int ! Entropy
 secureBetween lo hi =
-  if hi <= lo then lo
-  else
-    -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
+  if hi <= lo
+    then lo
+    else -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
     -- would overflow, as from the least `Int` to the greatest
-    let span = toUInt64 hi - toUInt64 lo in
-    let least = (toUInt64 0 - span) % span in
-    lo + toInt (drawFrom 64 least span)
+    let
+      span = toUInt64 hi - toUInt64 lo
+    in let least = (toUInt64 0 - span) % span in lo + toInt (drawFrom 64 least span)
 
 -- A draw of 64 bits at or above `least`, as a remainder of `span`: each
 -- draw is below `least` less than half the time, so `tries` of them all
@@ -247,7 +255,8 @@ secureBetween lo hi =
 @terminating
 drawFrom : (tries : Int) -> (least : UInt64) -> (span : UInt64) -> UInt64 ! Entropy
 drawFrom tries least span =
-  let x = bytesGetU64BE (secureBytes 8) 0 in
-  if x >= least then x % span
-  else if tries <= 1 then x % span
-  else drawFrom (tries - 1) least span
+  let
+    x = bytesGetU64BE (secureBytes 8) 0
+  in if x >= least
+    then x % span
+    else if tries <= 1 then x % span else drawFrom (tries - 1) least span

@@ -42,19 +42,17 @@ gets f = f (get ())
 -- Put `new`, and give the state it replaced.
 @pub
 swap : {s : Type} -> (new : s) -> s ! State s
-swap new =
-  let old = get () in
-  let u = put new in
-  old
+swap new = let old = get () in let u = put new in old
 
 -- `body`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it. (Handling runs `body` at once, up
 -- to its first operation, so that has the effects too.)
 threaded : {s a : Type} -> (body : (u : ()) -> a ! {State s | e}) -> ((st : s) -> (a, s) ! e) ! e
-threaded body = handle body () with
-  return x -> \(st : s) -> (x, st)
-  get u k -> \(st : s) -> k st st
-  put new k -> \(st : s) -> k () new
+threaded body =
+  handle body () with
+    return x -> \(st : s) -> (x, st)
+    get u k -> \(st : s) -> k st st
+    put new k -> \(st : s) -> k () new
 
 -- `body` on a thread started by `Std.Thread.spawnHosted`, its `get`s and
 -- `put`s done by the host `p` reaches, on the host's state: there is one
@@ -63,7 +61,12 @@ threaded body = handle body () with
 -- them; for a change no other comes into, ask for it whole with
 -- `remote p (\u -> modify f)`.
 @pub
-forward : {s a : Type} -> (p : [] Remote (With (State s) e)) -> (body : (u : ()) -> a ! {State s | r}) -> a ! {Thread | r}
-forward p body = handle body () with
-  get u k -> k (remote p (\v -> get ()))
-  put new k -> k (remote p (\v -> put new))
+forward
+   : {s a : Type}
+  -> (p : [] Remote (With (State s) e))
+  -> (body : (u : ()) -> a ! {State s | r})
+  -> a ! {Thread | r}
+forward p body =
+  handle body () with
+    get u k -> k (remote p (\v -> get ()))
+    put new k -> k (remote p (\v -> put new))

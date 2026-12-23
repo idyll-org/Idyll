@@ -19,10 +19,8 @@ pow2 : (e : [] Int) -> Int ! Div
 pow2 e = if e <= 0 then 1 else 2 * pow2 (e - 1)
 
 depths : (d : [] Int) -> (top : [] Int) -> (acc : [] Int) -> Int ! Div
-depths d top acc = if d > top then acc else depths (d + 2) top (acc + trees d (pow2 (top - d + 4)) 0)
+depths d top acc =
+  if d > top then acc else depths (d + 2) top (acc + trees d (pow2 (top - d + 4)) 0)
 
 main : () -> () ! Eff
-main () =
-  let top = 18 in
-  let lasting = build 1 top in
-  println (depths 4 top 0 + check lasting)
+main () = let top = 18 in let lasting = build 1 top in println (depths 4 top 0 + check lasting)

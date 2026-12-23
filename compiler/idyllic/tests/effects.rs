@@ -1134,3 +1134,26 @@ fn a_handler_of_fs_may_drop_the_bytes_it_is_given() {
         assert_eq!(value(&src), "Err \"/nowhere refused\" : Result String ()", "{bytes}");
     }
 }
+
+#[test]
+fn a_pure_function_passed_to_map_in_an_effectful_body_stays_pure() {
+    // `unbox`'s result, `a`, was first taken for the `b ! e` that `mapMaybe`
+    // wants of its function; the `Maybe (Box T)` given then fits the
+    // `Maybe (Box a)` wanted, as a data type holds its parameters, and `a`
+    // was a computation with whatever effects the body has, here `Ask`, as
+    // Scythe's `M.map token (unwrap ..)` was in a test (`! Test`). A data
+    // type's parameter is a value's type: `e` is none.
+    let src = "effect Ask where\n  ask : () -> Int\n\n\
+               data Box a = Box a\n\n\
+               unbox : {a : Type} -> Box a -> a\nunbox (Box t) = t\n\n\
+               data T = A | B\n\n\
+               mapMaybe : {a b : Type} -> (f : (a -> b ! e)) -> (m : Maybe a) -> Maybe b ! e\n\
+               mapMaybe f Nothing = Nothing\nmapMaybe f (Just x) = Just (f x)\n\n\
+               given : Maybe (Box T) -> Maybe (Box T)\ngiven m = m\n\n\
+               direct : () -> Maybe T ! Ask\ndirect u = mapMaybe unbox (Just (Box T.A))\n\n\
+               called : () -> Maybe T ! Ask\ncalled u = mapMaybe unbox (given (Just (Box T.A)))\n\n\
+               unbox2 : Box a -> a\nunbox2 (Box t) = t\n\n\
+               unwritten : () -> Maybe T ! Ask\nunwritten u = mapMaybe unbox2 (given (Just (Box T.A)))\n\n\
+               handle called () with\n  ask _ k -> k 1\n";
+    assert_eq!(ty(src), "Maybe T");
+}

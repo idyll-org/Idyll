@@ -64,16 +64,18 @@ listenerId (Listener.Listener n) = n
 -- (`port` says which).
 @pub
 listen : (host : String) -> (port : Int) -> Result String Listener ! {Net | e}
-listen host port = case tcpListen host port of
-  Ok n -> Ok (Listener.Listener n)
-  Err why -> Err why
+listen host port =
+  case tcpListen host port of
+    Ok n -> Ok (Listener.Listener n)
+    Err why -> Err why
 
 -- The next connection, waiting for one, and the address it came from.
 @pub
 accept : (l : Listener) -> Result String (Stream, String) ! {Net | e}
-accept l = case tcpAccept (listenerId l) of
-  Ok p -> Ok (accepted p)
-  Err why -> Err why
+accept l =
+  case tcpAccept (listenerId l) of
+    Ok p -> Ok (accepted p)
+    Err why -> Err why
 
 accepted : (p : (Int, String)) -> (Stream, String)
 accepted (s, peer) = (Stream.Stream s, peer)
@@ -81,9 +83,10 @@ accepted (s, peer) = (Stream.Stream s, peer)
 -- A connection to `host`'s `port`.
 @pub
 connect : (host : String) -> (port : Int) -> Result String Stream ! {Net | e}
-connect host port = case tcpConnect host port of
-  Ok n -> Ok (Stream.Stream n)
-  Err why -> Err why
+connect host port =
+  case tcpConnect host port of
+    Ok n -> Ok (Stream.Stream n)
+    Err why -> Err why
 
 -- Up to `max` bytes, waiting for at least one: none at all is the end of
 -- the stream, the other end having closed it.
@@ -94,16 +97,18 @@ read s max = tcpRead (streamId s) max
 -- The same, as text (UTF-8, a malformed byte read as U+FFFD).
 @pub
 readText : (s : Stream) -> (max : Int) -> Result String String ! {Net | e}
-readText s max = case read s max of
-  Ok b -> Ok (bytesToString b)
-  Err why -> Err why
+readText s max =
+  case read s max of
+    Ok b -> Ok (bytesToString b)
+    Err why -> Err why
 
 -- All of `bytes`.
 @pub
 write : (s : Stream) -> (bytes : Array UInt8) -> Result String () ! {Net | e}
-write s bytes = case tcpWrite (streamId s) bytes of
-  Ok n -> Ok ()
-  Err why -> Err why
+write s bytes =
+  case tcpWrite (streamId s) bytes of
+    Ok n -> Ok ()
+    Err why -> Err why
 
 -- All of `text`, as UTF-8.
 @pub
@@ -134,6 +139,7 @@ port l = tcpLocalPort (listenerId l)
 -- The addresses a name has.
 @pub
 lookup : (host : String) -> Result String (Vector String) ! {Net | e}
-lookup host = case netResolve host of
-  Ok xs -> Ok (fromArray xs)
-  Err why -> Err why
+lookup host =
+  case netResolve host of
+    Ok xs -> Ok (fromArray xs)
+    Err why -> Err why

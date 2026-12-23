@@ -17,7 +17,14 @@ use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength)
 
 -- --- checking ------------------------------------------------------------------
 
-same : {a : Type} -> {auto e : PartialEq a} -> {auto d : Debug a} -> (got : a) -> (want : a) -> (label : String) -> List String
+same
+   : {a : Type}
+  -> {auto e : PartialEq a}
+  -> {auto d : Debug a}
+  -> (got : a)
+  -> (want : a)
+  -> (label : String)
+  -> List String
 same got want label = if got == want then Nil else (label ++ ": " ++ debug got) :: Nil
 
 holds : (ok : Bool) -> (label : String) -> List String
@@ -42,7 +49,9 @@ pairs hs = V.fromList hs
 
 -- Every value of the headers called `name`, whatever its case.
 allOf : (name : String) -> (hs : Vector (String, String)) -> Vector String
-allOf name hs = V.map Std.Tuple.snd (V.filter (\(h : (String, String)) -> S.toLower (Std.Tuple.fst h) == S.toLower name) hs)
+allOf name hs =
+  V.map Std.Tuple.snd (V.filter (\(h : (String, String)) ->
+    S.toLower (Std.Tuple.fst h) == S.toLower name) hs)
 
 statusOf : (r : Response) -> Int
 statusOf r = r.status
@@ -50,30 +59,31 @@ statusOf r = r.status
 -- --- statuses and URLs -----------------------------------------------------------
 
 aStatusIsSaidWithItsRegisteredPhrase : () -> List String
-aStatusIsSaidWithItsRegisteredPhrase u = all (
-  same (reason 101) "Switching Protocols" "101"
-  :: same (reason 200) "OK" "200"
-  :: same (reason 413) "Content Too Large" "413, as RFC 9110 names it"
-  :: same (reason 422) "Unprocessable Content" "422"
-  :: same (reason 429) "Too Many Requests" "429"
-  :: same (reason 431) "Request Header Fields Too Large" "431"
-  :: same (reason 505) "HTTP Version Not Supported" "505"
-  :: same (reason 511) "Network Authentication Required" "511"
-  :: same (reason 199) "Informational" "an unregistered 1xx is not OK"
-  :: same (reason 299) "Successful" "an unregistered 2xx"
-  :: same (reason 399) "Redirection" "an unregistered 3xx"
-  :: same (reason 499) "Client Error" "an unregistered 4xx"
-  :: same (reason 599) "Server Error" "an unregistered 5xx"
-  :: same (reason 102) "Processing" "WebDAV's 102"
-  :: same (reason 207) "Multi-Status" "207"
-  :: same (reason 226) "IM Used" "226"
-  :: same (reason 423) "Locked" "423"
-  :: same (reason 507) "Insufficient Storage" "507"
-  :: same (reason 510) "Not Extended" "510"
-  :: same (reason 0) "" "no status"
-  :: same (reason 99) "" "below 100"
-  :: same (reason 600) "" "above 599"
-  :: Nil)
+aStatusIsSaidWithItsRegisteredPhrase u =
+  all (
+    same (reason 101) "Switching Protocols" "101"
+      :: same (reason 200) "OK" "200"
+      :: same (reason 413) "Content Too Large" "413, as RFC 9110 names it"
+      :: same (reason 422) "Unprocessable Content" "422"
+      :: same (reason 429) "Too Many Requests" "429"
+      :: same (reason 431) "Request Header Fields Too Large" "431"
+      :: same (reason 505) "HTTP Version Not Supported" "505"
+      :: same (reason 511) "Network Authentication Required" "511"
+      :: same (reason 199) "Informational" "an unregistered 1xx is not OK"
+      :: same (reason 299) "Successful" "an unregistered 2xx"
+      :: same (reason 399) "Redirection" "an unregistered 3xx"
+      :: same (reason 499) "Client Error" "an unregistered 4xx"
+      :: same (reason 599) "Server Error" "an unregistered 5xx"
+      :: same (reason 102) "Processing" "WebDAV's 102"
+      :: same (reason 207) "Multi-Status" "207"
+      :: same (reason 226) "IM Used" "226"
+      :: same (reason 423) "Locked" "423"
+      :: same (reason 507) "Insufficient Storage" "507"
+      :: same (reason 510) "Not Extended" "510"
+      :: same (reason 0) "" "no status"
+      :: same (reason 99) "" "below 100"
+      :: same (reason 600) "" "above 599"
+      :: Nil)
 
 whole : (u : Url) -> (String, String, Int, String)
 whole u = (u.scheme, u.host, u.port, u.target)
@@ -82,34 +92,36 @@ hostAndTarget : (u : Url) -> (String, String)
 hostAndTarget u = (u.host, u.target)
 
 aUrlIsTakenApart : () -> List String
-aUrlIsTakenApart u = all (
-  same (M.map whole (resultMaybe (parseUrl "https://example.com/a?b=1"))) (Just ("https", "example.com", 443, "/a?b=1")) "https"
-  :: same (M.map whole (resultMaybe (parseUrl "http://localhost:8080"))) (Just ("http", "localhost", 8080, "/")) "a port, no path"
-  :: holds (M.isNothing (resultMaybe (parseUrl "ftp://x/"))) "not http"
-  :: same (M.map hostAndTarget (resultMaybe (parseUrl "http://h.example/a?b#part"))) (Just ("h.example", "/a?b")) "a fragment is not sent"
-  :: same (M.map hostAndTarget (resultMaybe (parseUrl "http://h.example#part"))) (Just ("h.example", "/")) "nor without a path"
-  :: same (M.map whole (resultMaybe (parseUrl "http://[::1]:8080/x"))) (Just ("http", "::1", 8080, "/x")) "an IPv6 address and a port"
-  :: same (M.map whole (resultMaybe (parseUrl "https://[2001:db8::a:1.2.3.4]"))) (Just ("https", "2001:db8::a:1.2.3.4", 443, "/")) "an IPv6 address, no port"
-  :: holds (refusedUrl "http://user@h.example/x") "a user name"
-  :: holds (refusedUrl "http://user:pw@h.example/") "a user name and a password"
-  :: holds (refusedUrl "http://h.example@evil.example/") "a name before an @"
-  :: holds (refusedUrl "http://[::1/") "no ] after an address"
-  :: holds (refusedUrl "http://[::1]x/") "more after an address than a port"
-  :: holds (refusedUrl "http://[]/") "an empty address"
-  :: holds (refusedUrl "http://[::1%eth0]/") "a zone"
-  :: Nil)
+aUrlIsTakenApart u =
+  all (
+    same (M.map whole (resultMaybe (parseUrl "https://example.com/a?b=1"))) (Just ("https", "example.com", 443, "/a?b=1")) "https"
+      :: same (M.map whole (resultMaybe (parseUrl "http://localhost:8080"))) (Just ("http", "localhost", 8080, "/")) "a port, no path"
+      :: holds (M.isNothing (resultMaybe (parseUrl "ftp://x/"))) "not http"
+      :: same (M.map hostAndTarget (resultMaybe (parseUrl "http://h.example/a?b#part"))) (Just ("h.example", "/a?b")) "a fragment is not sent"
+      :: same (M.map hostAndTarget (resultMaybe (parseUrl "http://h.example#part"))) (Just ("h.example", "/")) "nor without a path"
+      :: same (M.map whole (resultMaybe (parseUrl "http://[::1]:8080/x"))) (Just ("http", "::1", 8080, "/x")) "an IPv6 address and a port"
+      :: same (M.map whole (resultMaybe (parseUrl "https://[2001:db8::a:1.2.3.4]"))) (Just ("https", "2001:db8::a:1.2.3.4", 443, "/")) "an IPv6 address, no port"
+      :: holds (refusedUrl "http://user@h.example/x") "a user name"
+      :: holds (refusedUrl "http://user:pw@h.example/") "a user name and a password"
+      :: holds (refusedUrl "http://h.example@evil.example/") "a name before an @"
+      :: holds (refusedUrl "http://[::1/") "no ] after an address"
+      :: holds (refusedUrl "http://[::1]x/") "more after an address than a port"
+      :: holds (refusedUrl "http://[]/") "an empty address"
+      :: holds (refusedUrl "http://[::1%eth0]/") "a zone"
+      :: Nil)
 
 refusedUrl : (u : String) -> Bool
 refusedUrl u = M.isNothing (resultMaybe (parseUrl u))
 
 aPortIsFrom1To65535 : () -> List String
-aPortIsFrom1To65535 u = all (
-  holds (refusedUrl "http://h:0/") "0"
-  :: holds (refusedUrl "http://h:65536/") "65536"
-  :: holds (refusedUrl "http://h:-1/") "a sign"
-  :: holds (refusedUrl "http://h:99999999999999999999/") "too many digits"
-  :: same (M.map Http.urlPort (resultMaybe (parseUrl "http://h:65535/"))) (Just 65535) "65535"
-  :: Nil)
+aPortIsFrom1To65535 u =
+  all (
+    holds (refusedUrl "http://h:0/") "0"
+      :: holds (refusedUrl "http://h:65536/") "65536"
+      :: holds (refusedUrl "http://h:-1/") "a sign"
+      :: holds (refusedUrl "http://h:99999999999999999999/") "too many digits"
+      :: same (M.map Http.urlPort (resultMaybe (parseUrl "http://h:65535/"))) (Just 65535) "65535"
+      :: Nil)
 
 -- --- a server, over a connection ---------------------------------------------------
 
@@ -117,52 +129,74 @@ echoed : (r : Request) -> Response
 echoed r = text 201 (r.method ++ " " ++ r.path ++ " " ++ r.query ++ " " ++ requestText r)
 
 aRequestIsAnsweredOverAConnection : () -> List String ! Eff
-aRequestIsAnsweredOverAConnection u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l -> case Net.connect "127.0.0.1" (portOf l) of
-    Err why -> ("connect " ++ why) :: Nil
-    Ok c ->
-      let w = Net.writeText c "POST /echo?x=1 HTTP/1.1\r\nHost: here\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello" in
-      let s = serveOne l echoed in
-      case readResponse c of
-        Err why -> ("response " ++ why) :: Nil
-        Ok resp ->
-          let x = Net.close c in
-          let y = Net.closeListener l in
-          all (
-            same resp.status 201 "the status"
-            :: same (header "content-type" (responseHeaders resp)) (Just "text/plain; charset=utf-8") "a header, any case"
-            :: same (bodyText resp) "POST /echo x=1 hello" "the body"
-            :: Nil)
+aRequestIsAnsweredOverAConnection u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      case Net.connect "127.0.0.1" (portOf l) of
+        Err why -> ("connect " ++ why) :: Nil
+        Ok c ->
+          let
+            w =
+              Net.writeText c "POST /echo?x=1 HTTP/1.1\r\nHost: here\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+          in let
+            s = serveOne l echoed
+          in case readResponse c of
+            Err why -> ("response " ++ why) :: Nil
+            Ok resp ->
+              let
+                x = Net.close c
+              in let
+                y = Net.closeListener l
+              in all (
+                same resp.status 201 "the status"
+                  :: same (header "content-type" (responseHeaders resp)) (Just "text/plain; charset=utf-8") "a header, any case"
+                  :: same (bodyText resp) "POST /echo x=1 hello" "the body"
+                  :: Nil)
 
 aChunkedBodyIsJoined : () -> List String ! Eff
-aChunkedBodyIsJoined u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l -> case Net.connect "127.0.0.1" (portOf l) of
-    Err why -> ("connect " ++ why) :: Nil
-    Ok c -> case Net.accept l of
-      Err why -> ("accept " ++ why) :: Nil
-      Ok (s, peer) ->
-        let w = Net.writeText s "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7\r\n, world\r\n0\r\n\r\n" in
-        let v = Net.close s in
-        let got = readResponse c in
-        let x = Net.close c in
-        let y = Net.closeListener l in
-        same (M.map bodyText (resultMaybe got)) (Just "hello, world") "joined"
+aChunkedBodyIsJoined u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      case Net.connect "127.0.0.1" (portOf l) of
+        Err why -> ("connect " ++ why) :: Nil
+        Ok c ->
+          case Net.accept l of
+            Err why -> ("accept " ++ why) :: Nil
+            Ok (s, peer) ->
+              let
+                w =
+                  Net.writeText s "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7\r\n, world\r\n0\r\n\r\n"
+              in let
+                v = Net.close s
+              in let
+                got = readResponse c
+              in let
+                x = Net.close c
+              in let
+                y = Net.closeListener l
+              in same (M.map bodyText (resultMaybe got)) (Just "hello, world") "joined"
 
 atPath : (r : Request) -> Response
 atPath r = text 200 ("at " ++ r.path)
 
 aServerStopsWhenItsListenerCloses : () -> List String ! Eff
-aServerStopsWhenItsListenerCloses u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l ->
-    let p = portOf l in
-    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOn l atPath)) in
-    let got = get ("http://127.0.0.1:" ++ showInt p ++ "/here") in
-    let x = Net.closeListener l in
-    let y = Thread.await t in
-    same (M.map bodyText (resultMaybe got)) (Just "at /here") "answered, then stopped"
+aServerStopsWhenItsListenerCloses u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      let
+        p = portOf l
+      in let
+        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOn l atPath))
+      in let
+        got = get ("http://127.0.0.1:" ++ showInt p ++ "/here")
+      in let
+        x = Net.closeListener l
+      in let
+        y = Thread.await t
+      in same (M.map bodyText (resultMaybe got)) (Just "at /here") "answered, then stopped"
 
 -- How many bytes a read gave, 0 for none or for an error (a read that
 -- timed out).
@@ -173,59 +207,86 @@ bytesRead (Err why) = 0
 -- One connection at a time: a second is not answered, nor taken, until the
 -- first has ended.
 aServerServesNoMoreConnectionsAtOnceThanItsLimit : () -> List String ! Eff
-aServerServesNoMoreConnectionsAtOnceThanItsLimit u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l ->
-    let p = portOf l in
-    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> Http.serveOnWith { defaultLimits | maxConnections = 1 } l atPath)) in
-    case Net.connect "127.0.0.1" p of
-      Err why -> ("connect " ++ why) :: Nil
-      Ok first -> case Net.connect "127.0.0.1" p of
+aServerServesNoMoreConnectionsAtOnceThanItsLimit u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      let
+        p = portOf l
+      in let
+        t =
+          Thread.spawn (\(v : ()) ->
+            Http.onItsOwn (\(w : ()) ->
+              Http.serveOnWith { defaultLimits | maxConnections = 1 } l atPath))
+      in case Net.connect "127.0.0.1" p of
         Err why -> ("connect " ++ why) :: Nil
-        Ok second ->
-          let w = Net.writeText second "GET /second HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n" in
-          let a = Net.setTimeout second 500 in
-          let early = bytesRead (Net.read second 16) in
-          let b = Net.close first in
-          let c = Net.setTimeout second 10000 in
-          let got = readResponse second in
-          let x = Net.close second in
-          let y = Net.closeListener l in
-          let z = Thread.await t in
-          all (
-            same early 0 "bytes the second had while the first was open"
-            :: same (M.map bodyText (resultMaybe got)) (Just "at /second") "the second, once the first had ended"
-            :: Nil)
+        Ok first ->
+          case Net.connect "127.0.0.1" p of
+            Err why -> ("connect " ++ why) :: Nil
+            Ok second ->
+              let
+                w =
+                  Net.writeText second "GET /second HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n"
+              in let
+                a = Net.setTimeout second 500
+              in let
+                early = bytesRead (Net.read second 16)
+              in let
+                b = Net.close first
+              in let
+                c = Net.setTimeout second 10000
+              in let
+                got = readResponse second
+              in let
+                x = Net.close second
+              in let
+                y = Net.closeListener l
+              in let
+                z = Thread.await t
+              in all (
+                same early 0 "bytes the second had while the first was open"
+                  :: same (M.map bodyText (resultMaybe got)) (Just "at /second") "the second, once the first had ended"
+                  :: Nil)
 
 -- --- what a server refuses ---------------------------------------------------
 
 -- A listener on a port of its own, and a client connected to it.
 pair : () -> Result String (Listener, Stream) ! Eff
-pair u = case Net.listen "127.0.0.1" 0 of
-  Err why -> Err why
-  Ok l -> case Net.connect "127.0.0.1" (portOf l) of
-    Err why -> let y = Net.closeListener l in Err why
-    Ok c -> Ok (l, c)
+pair u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> Err why
+    Ok l ->
+      case Net.connect "127.0.0.1" (portOf l) of
+        Err why -> let y = Net.closeListener l in Err why
+        Ok c -> Ok (l, c)
 
 -- Has the other end closed `c`?
 ended : (c : Stream) -> Bool ! Eff
-ended c = case Net.read c 16 of
-  Ok b -> bytesLength b == 0
-  Err why -> True
+ended c =
+  case Net.read c 16 of
+    Ok b -> bytesLength b == 0
+    Err why -> True
 
 -- What a server taking what `lim` allows answers `raw`, sent as it is: the
 -- response, and whether the server closed the connection after it.
-served : (lim : Limits) -> (handler : (r : Request) -> Response ! Eff) -> (raw : String) -> (Result String Response, Bool) ! Eff
-served lim handler raw = case pair () of
-  Err why -> (Err why, False)
-  Ok (l, c) ->
-    let w = Net.writeText c raw in
-    let u = serveOneWith lim l handler in
-    let got = readResponse c in
-    let closedAfter = ended c in
-    let x = Net.close c in
-    let y = Net.closeListener l in
-    (got, closedAfter)
+served
+   : (lim : Limits)
+  -> (handler : (r : Request) -> Response ! Eff)
+  -> (raw : String)
+  -> (Result String Response, Bool) ! Eff
+served lim handler raw =
+  case pair () of
+    Err why -> (Err why, False)
+    Ok (l, c) ->
+      let
+        w = Net.writeText c raw
+      in let
+        u = serveOneWith lim l handler
+      in let
+        got = readResponse c
+      in let
+        closedAfter = ended c
+      in let x = Net.close c in let y = Net.closeListener l in (got, closedAfter)
 
 echo : (r : Request) -> Response
 echo r = text 200 (r.method ++ " " ++ r.path ++ " " ++ requestText r)
@@ -233,9 +294,10 @@ echo r = text 200 (r.method ++ " " ++ r.path ++ " " ++ requestText r)
 -- `raw` with a `Host` after its first line, as an HTTP/1.1 request must
 -- have.
 hosted : (raw : String) -> String
-hosted raw = case S.indexOf "\r\n" raw of
-  Just i -> S.take raw (i + 2) ++ "Host: here\r\n" ++ S.drop raw (i + 2)
-  Nothing -> raw
+hosted raw =
+  case S.indexOf "\r\n" raw of
+    Just i -> S.take raw (i + 2) ++ "Host: here\r\n" ++ S.drop raw (i + 2)
+    Nothing -> raw
 
 statusAndAfter : (got : (Result String Response, Bool)) -> (Int, Bool)
 statusAndAfter (Ok r, after) = (r.status, after)
@@ -267,96 +329,113 @@ withHead : (lim : Limits) -> (n : Int) -> Limits
 withHead lim n = { lim | maxHead = n }
 
 aLengthMustBeDigitsAndNoMore : () -> List String ! Eff
-aLengthMustBeDigitsAndNoMore u = all (
-  same (statusFor "POST / HTTP/1.1\r\nContent-Length: -5\r\n\r\n") (400, True) "negative"
-  :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: +5\r\n\r\nhello") (400, True) "a sign"
-  :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n") (400, True) "too many digits for a number"
-  :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 0x5\r\n\r\nhello") (400, True) "hex"
-  :: same (answerTo "POST /a HTTP/1.1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") (Just (200, "POST /a hello")) "digits are a length"
-  :: Nil)
+aLengthMustBeDigitsAndNoMore u =
+  all (
+    same (statusFor "POST / HTTP/1.1\r\nContent-Length: -5\r\n\r\n") (400, True) "negative"
+      :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: +5\r\n\r\nhello") (400, True) "a sign"
+      :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n") (400, True) "too many digits for a number"
+      :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 0x5\r\n\r\nhello") (400, True) "hex"
+      :: same (answerTo "POST /a HTTP/1.1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") (Just (200, "POST /a hello")) "digits are a length"
+      :: Nil)
 
 lengthsThatDisagreeAreRefused : () -> List String ! Eff
-lengthsThatDisagreeAreRefused u = all (
-  same (statusFor "POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!") (400, True) "two lengths"
-  :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n") (400, True) "a length and chunks"
-  :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n") (501, True) "an encoding not spoken here"
-  :: same (statusFor "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") (400, True) "chunks in HTTP/1.0"
-  :: same (answerTo "POST /b HTTP/1.1\r\ncontent-length: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi") (Just (200, "POST /b hi")) "the same length twice"
-  :: Nil)
+lengthsThatDisagreeAreRefused u =
+  all (
+    same (statusFor "POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!") (400, True) "two lengths"
+      :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n") (400, True) "a length and chunks"
+      :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n") (501, True) "an encoding not spoken here"
+      :: same (statusFor "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") (400, True) "chunks in HTTP/1.0"
+      :: same (answerTo "POST /b HTTP/1.1\r\ncontent-length: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi") (Just (200, "POST /b hi")) "the same length twice"
+      :: Nil)
 
 aChunkMustBeEndedByALineBreak : () -> List String ! Eff
-aChunkMustBeEndedByALineBreak u = all (
-  same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n") (400, True) "no line break after the chunk"
-  :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n") (400, True) "a size that is not hexadecimal"
-  :: same (answerTo "POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5;x=y\r\nhello\r\nA \t; y\r\n, world!!!\r\n0\r\nX-Trailer: t\r\n\r\n") (Just (200, "POST /c hello, world!!!")) "chunks, extensions and a trailer"
-  :: Nil)
+aChunkMustBeEndedByALineBreak u =
+  all (
+    same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n") (400, True) "no line break after the chunk"
+      :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n") (400, True) "a size that is not hexadecimal"
+      :: same (answerTo "POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5;x=y\r\nhello\r\nA \t; y\r\n, world!!!\r\n0\r\nX-Trailer: t\r\n\r\n") (Just (200, "POST /c hello, world!!!")) "chunks, extensions and a trailer"
+      :: Nil)
 
 aChunkSizeLineIsDigitsAndAnExtension : () -> List String ! Eff
-aChunkSizeLineIsDigitsAndAnExtension u = all (
-  same (statusFor "POST /first HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n2;\nxx\r\n45\r\n0\r\n\r\nGET /smuggled HTTP/1.1\r\nHost: here\r\n\r\n") (400, True) "a line feed in an extension"
-  :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n 5\r\nhello\r\n0\r\n\r\n") (400, True) "a space before the size"
-  :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5 \r\nhello\r\n0\r\n\r\n") (400, True) "a space after it, and no extension"
-  :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0000000000000005\r\nhello\r\n0\r\n\r\n") (400, True) "sixteen digits"
-  :: same (statusWithin (withBody defaultLimits 20) ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;" ++ S.repeat "x" 30 ++ "\r\nhello\r\n0\r\n\r\n")) (413, True) "a size line's bytes count toward the body's"
-  :: Nil)
+aChunkSizeLineIsDigitsAndAnExtension u =
+  all (
+    same (statusFor "POST /first HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n2;\nxx\r\n45\r\n0\r\n\r\nGET /smuggled HTTP/1.1\r\nHost: here\r\n\r\n") (400, True) "a line feed in an extension"
+      :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n 5\r\nhello\r\n0\r\n\r\n") (400, True) "a space before the size"
+      :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5 \r\nhello\r\n0\r\n\r\n") (400, True) "a space after it, and no extension"
+      :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0000000000000005\r\nhello\r\n0\r\n\r\n") (400, True) "sixteen digits"
+      :: same (statusWithin (withBody defaultLimits 20) ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;" ++ S.repeat "x" 30 ++ "\r\nhello\r\n0\r\n\r\n")) (413, True) "a size line's bytes count toward the body's"
+      :: Nil)
 
 aTrailerIsHeaders : () -> List String ! Eff
-aTrailerIsHeaders u = all (
-  same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\n\r\nGET /victim HTTP/1.1\r\nHost: here\r\n\r\n") (400, True) "a bare line feed after the last size"
-  :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nGET /victim HTTP/1.1\r\n\r\n") (400, True) "a trailer line that is no header"
-  :: same (statusWithin (withHead defaultLimits 256) ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-A: " ++ S.repeat "x" 200 ++ "\r\nX-B: " ++ S.repeat "x" 200 ++ "\r\n\r\n")) (431, True) "a trailer over the server's own limit"
-  :: Nil)
+aTrailerIsHeaders u =
+  all (
+    same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\n\r\nGET /victim HTTP/1.1\r\nHost: here\r\n\r\n") (400, True) "a bare line feed after the last size"
+      :: same (statusFor "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nGET /victim HTTP/1.1\r\n\r\n") (400, True) "a trailer line that is no header"
+      :: same (statusWithin (withHead defaultLimits 256) ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-A: " ++ S.repeat "x" 200 ++ "\r\nX-B: " ++ S.repeat "x" 200 ++ "\r\n\r\n")) (431, True) "a trailer over the server's own limit"
+      :: Nil)
 
 aHeaderLineThatIsNotOneIsRefused : () -> List String ! Eff
-aHeaderLineThatIsNotOneIsRefused u = all (
-  same (statusFor "POST / HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello") (400, True) "a space before the colon"
-  :: same (statusFor "GET / HTTP/1.1\r\nX-A: a\r\n b\r\n\r\n") (400, True) "a line folded onto the one before"
-  :: same (statusFor "POST / HTTP/1.1\r\nX-A: a\nContent-Length: 5\r\n\r\nhello") (400, True) "a bare line feed"
-  :: same (statusFor ("GET / HTTP/1.1\r\nX-A: a" ++ S.fromChars (charFromCode 127 :: Nil) ++ "b\r\n\r\n")) (400, True) "a delete"
-  :: same (statusFor "GET / HTTP/2.0\r\n\r\n") (505, True) "another version"
-  :: Nil)
+aHeaderLineThatIsNotOneIsRefused u =
+  all (
+    same (statusFor "POST / HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello") (400, True) "a space before the colon"
+      :: same (statusFor "GET / HTTP/1.1\r\nX-A: a\r\n b\r\n\r\n") (400, True) "a line folded onto the one before"
+      :: same (statusFor "POST / HTTP/1.1\r\nX-A: a\nContent-Length: 5\r\n\r\nhello") (400, True) "a bare line feed"
+      :: same (statusFor ("GET / HTTP/1.1\r\nX-A: a" ++ S.fromChars (charFromCode 127 :: Nil) ++ "b\r\n\r\n")) (400, True) "a delete"
+      :: same (statusFor "GET / HTTP/2.0\r\n\r\n") (505, True) "another version"
+      :: Nil)
 
 anHttp11RequestHasOneHost : () -> List String ! Eff
-anHttp11RequestHasOneHost u = all (
-  same (statusRaw defaultLimits "GET / HTTP/1.1\r\n\r\n") (400, True) "none"
-  :: same (statusRaw defaultLimits "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n") (400, True) "two"
-  :: same (statusRaw defaultLimits "GET / HTTP/1.1\r\nHost: a b\r\n\r\n") (400, True) "not a host"
-  :: same (statusRaw defaultLimits "GET / HTTP/1.1\r\nHost: [::1]:8080\r\nConnection: close\r\n\r\n") (200, True) "an address and a port"
-  :: same (statusRaw defaultLimits "GET / HTTP/1.0\r\n\r\n") (200, True) "HTTP/1.0 needs none"
-  :: Nil)
+anHttp11RequestHasOneHost u =
+  all (
+    same (statusRaw defaultLimits "GET / HTTP/1.1\r\n\r\n") (400, True) "none"
+      :: same (statusRaw defaultLimits "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n") (400, True) "two"
+      :: same (statusRaw defaultLimits "GET / HTTP/1.1\r\nHost: a b\r\n\r\n") (400, True) "not a host"
+      :: same (statusRaw defaultLimits "GET / HTTP/1.1\r\nHost: [::1]:8080\r\nConnection: close\r\n\r\n") (200, True) "an address and a port"
+      :: same (statusRaw defaultLimits "GET / HTTP/1.0\r\n\r\n") (200, True) "HTTP/1.0 needs none"
+      :: Nil)
 
 aBodyOverTheLimitIsRefused : () -> List String ! Eff
-aBodyOverTheLimitIsRefused u = all (
-  same (statusWithin (withBody defaultLimits 10) "POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n") (413, True) "a length over the limit, refused before its body"
-  :: same (statusWithin (withBody defaultLimits 10) "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n") (413, True) "chunks over the limit"
-  :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n") (413, True) "a body over the default limit"
-  :: same (statusWithin (withBody defaultLimits 10) "POST / HTTP/1.1\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789") (200, True) "a body at the limit"
-  :: Nil)
+aBodyOverTheLimitIsRefused u =
+  all (
+    same (statusWithin (withBody defaultLimits 10) "POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n") (413, True) "a length over the limit, refused before its body"
+      :: same (statusWithin (withBody defaultLimits 10) "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n") (413, True) "chunks over the limit"
+      :: same (statusFor "POST / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n") (413, True) "a body over the default limit"
+      :: same (statusWithin (withBody defaultLimits 10) "POST / HTTP/1.1\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789") (200, True) "a body at the limit"
+      :: Nil)
 
 aHeadOverTheLimitIsRefused : () -> List String ! Eff
-aHeadOverTheLimitIsRefused u = all (
-  same (statusWithin (withHead defaultLimits 256) ("GET / HTTP/1.1\r\nX-Long: " ++ S.repeat "x" 400 ++ "\r\n\r\n")) (431, True) "a header too long"
-  :: same (statusWithin (withHead defaultLimits 256) ("GET / HTTP/1.1\r\nX-Long: " ++ S.repeat "x" 400)) (431, True) "too long, and not yet ended"
-  :: same (statusWithin (withHead defaultLimits 256) ("GET / HTTP/1.1\r\nX-Short: " ++ S.repeat "x" 100 ++ "\r\nConnection: close\r\n\r\n")) (200, True) "a head within the limit"
-  :: Nil)
+aHeadOverTheLimitIsRefused u =
+  all (
+    same (statusWithin (withHead defaultLimits 256) ("GET / HTTP/1.1\r\nX-Long: " ++ S.repeat "x" 400 ++ "\r\n\r\n")) (431, True) "a header too long"
+      :: same (statusWithin (withHead defaultLimits 256) ("GET / HTTP/1.1\r\nX-Long: " ++ S.repeat "x" 400)) (431, True) "too long, and not yet ended"
+      :: same (statusWithin (withHead defaultLimits 256) ("GET / HTTP/1.1\r\nX-Short: " ++ S.repeat "x" 100 ++ "\r\nConnection: close\r\n\r\n")) (200, True) "a head within the limit"
+      :: Nil)
 
 -- Everything to the end of the stream.
 @terminating
 readAll : (c : Stream) -> (sofar : String) -> String ! Eff
-readAll c sofar = case Net.readText c 65536 of
-  Err why -> sofar
-  Ok more -> if more == "" then sofar else readAll c (sofar ++ more)
+readAll c sofar =
+  case Net.readText c 65536 of
+    Err why -> sofar
+    Ok more -> if more == "" then sofar else readAll c (sofar ++ more)
 
 requestsOnAKeptConnectionAreEachAnswered : () -> List String ! Eff
-requestsOnAKeptConnectionAreEachAnswered u = case pair () of
-  Err why -> ("a connection " ++ why) :: Nil
-  Ok (l, c) ->
-    let w = Net.writeText c "POST /a HTTP/1.1\r\nHost: here\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nGET /b HTTP/1.1\r\nHost: here\r\nConnection: keep-alive, close\r\n\r\n" in
-    let s = serveOne l echo in
-    let got = readAll c "" in
-    let x = Net.close c in
-    let y = Net.closeListener l in
-    all (holds (S.contains "POST /a hi" got) ("the first: " ++ got) :: holds (S.contains "GET /b " got) ("the second, then closed for its `close`: " ++ got) :: Nil)
+requestsOnAKeptConnectionAreEachAnswered u =
+  case pair () of
+    Err why -> ("a connection " ++ why) :: Nil
+    Ok (l, c) ->
+      let
+        w =
+          Net.writeText c "POST /a HTTP/1.1\r\nHost: here\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nGET /b HTTP/1.1\r\nHost: here\r\nConnection: keep-alive, close\r\n\r\n"
+      in let
+        s = serveOne l echo
+      in let
+        got = readAll c ""
+      in let
+        x = Net.close c
+      in let
+        y = Net.closeListener l
+      in all (holds (S.contains "POST /a hi" got) ("the first: " ++ got) :: holds (S.contains "GET /b " got) ("the second, then closed for its `close`: " ++ got) :: Nil)
 
 -- --- what is sent ------------------------------------------------------------
 
@@ -371,60 +450,83 @@ refusedWrite : (r : Result String ()) -> Bool
 refusedWrite r = M.isNothing (resultMaybe r)
 
 writesRefused : () -> List String ! Eff
-writesRefused u = case pair () of
-  Err why -> ("a connection " ++ why) :: Nil
-  Ok (l, c) ->
-    let w = writeResponse c splitHeader False in
-    let v = writeResponse c (withHeader "X:Y" "z" (text 200 "hi")) False in
-    let vt = writeResponse c (withHeader "X" (S.fromChars (charFromCode 11 :: Nil)) (text 200 "")) False in
-    let st = writeResponse c (text 600 "hi") False in
-    let x = Net.close c in
-    let y = Net.closeListener l in
-    same (refusedWrite w :: refusedWrite v :: refusedWrite vt :: refusedWrite st :: Nil) (True :: True :: True :: True :: Nil) "refused: a line break, a name, a vertical tab, a status"
+writesRefused u =
+  case pair () of
+    Err why -> ("a connection " ++ why) :: Nil
+    Ok (l, c) ->
+      let
+        w = writeResponse c splitHeader False
+      in let
+        v = writeResponse c (withHeader "X:Y" "z" (text 200 "hi")) False
+      in let
+        vt =
+          writeResponse c (withHeader "X" (S.fromChars (charFromCode 11 :: Nil)) (text 200 "")) False
+      in let
+        st = writeResponse c (text 600 "hi") False
+      in let
+        x = Net.close c
+      in let
+        y = Net.closeListener l
+      in same (refusedWrite w :: refusedWrite v :: refusedWrite vt :: refusedWrite st :: Nil) (True :: True :: True :: True :: Nil) "refused: a line break, a name, a vertical tab, a status"
 
 statusOfServed : (got : (Result String Response, Bool)) -> Int
 statusOfServed (Ok r, after) = r.status
 statusOfServed (Err why, after) = 0 - 1
 
 aHeaderWithALineBreakIsNotSent : () -> List String ! Eff
-aHeaderWithALineBreakIsNotSent u = all (
-  same (statusCookieAfter (served defaultLimits (\(r : Request) -> splitHeader) "GET / HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n")) (Just (500, Nothing, True)) "a 500 in its place"
-  :: writesRefused ()
-  :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("X-A", "b\nc") :: Nil)) bytesEmpty)) "the header `X-A` has a control character in its value" "a request's header"
-  :: same (errorOf (request "GET" "http://127.0.0.1:1/a b" V.empty bytesEmpty)) "the target has a space or a control character in it" "a request's target"
-  :: same (statusOfServed (served defaultLimits (\(r : Request) -> text 99 "") (hosted "GET / HTTP/1.1\r\n\r\n"))) 500 "a status out of range, answered 500"
-  :: same (errorOf (request "GE T" "http://127.0.0.1:1/" V.empty bytesEmpty)) "the method `GE T` is not a token" "a method"
-  :: Nil)
+aHeaderWithALineBreakIsNotSent u =
+  all (
+    same (statusCookieAfter (served defaultLimits (\(r : Request) ->
+      splitHeader) "GET / HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n")) (Just (500, Nothing, True)) "a 500 in its place"
+      :: writesRefused ()
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("X-A", "b\nc") :: Nil)) bytesEmpty)) "the header `X-A` has a control character in its value" "a request's header"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/a b" V.empty bytesEmpty)) "the target has a space or a control character in it" "a request's target"
+      :: same (statusOfServed (served defaultLimits (\(r : Request) ->
+        text 99 "") (hosted "GET / HTTP/1.1\r\n\r\n"))) 500 "a status out of range, answered 500"
+      :: same (errorOf (request "GE T" "http://127.0.0.1:1/" V.empty bytesEmpty)) "the method `GE T` is not a token" "a method"
+      :: Nil)
 
 framingGiven : Response
-framingGiven = Http.Response.Response 200 (pairs (("Content-Length", "999") :: ("Transfer-Encoding", "chunked") :: ("Connection", "keep-alive, X-Hop") :: ("X-Hop", "1") :: ("Upgrade", "h2c") :: ("Proxy-Authenticate", "Basic") :: ("X-Kept", "yes") :: Nil)) (stringToBytes "hello")
+framingGiven =
+  Http.Response.Response
+    200
+    (pairs (("Content-Length", "999") :: ("Transfer-Encoding", "chunked") :: ("Connection", "keep-alive, X-Hop") :: ("X-Hop", "1") :: ("Upgrade", "h2c") :: ("Proxy-Authenticate", "Basic") :: ("X-Kept", "yes") :: Nil))
+    (stringToBytes "hello")
 
-framingSeen : (got : (Result String Response, Bool)) -> Maybe (List String, List Bool, Maybe String, String)
+framingSeen
+   : (got : (Result String Response, Bool))
+  -> Maybe (List String, List Bool, Maybe String, String)
 framingSeen (Ok r, after) =
-  let hs = responseHeaders r in
-  Just (V.toList (allOf "Content-Length" hs), L.map (\(n : String) -> V.isEmpty (allOf n hs)) ("Transfer-Encoding" :: "X-Hop" :: "Upgrade" :: "Proxy-Authenticate" :: Nil), header "X-Kept" hs, bodyText r)
+  let
+    hs = responseHeaders r
+  in Just (V.toList (allOf "Content-Length" hs), L.map (\(n : String) ->
+    V.isEmpty (allOf n hs)) ("Transfer-Encoding" :: "X-Hop" :: "Upgrade" :: "Proxy-Authenticate" :: Nil), header "X-Kept" hs, bodyText r)
 framingSeen (Err why, after) = Nothing
 
 aHandlersFramingIsTheServers : () -> List String ! Eff
-aHandlersFramingIsTheServers u = all (
-  same (framingSeen (served defaultLimits (\(r : Request) -> framingGiven) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just ("5" :: Nil, True :: True :: True :: True :: Nil, Just "yes", "hello")) "the length is the body's, and what is about the connection is dropped"
-  :: same (Std.Tuple.snd (served defaultLimits (\(r : Request) -> withHeader "Connection" "close" (text 200 "bye")) (hosted "GET / HTTP/1.1\r\n\r\n"))) True "a handler's `close` closes a kept connection"
-  :: Nil)
+aHandlersFramingIsTheServers u =
+  all (
+    same (framingSeen (served defaultLimits (\(r : Request) ->
+      framingGiven) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just ("5" :: Nil, True :: True :: True :: True :: Nil, Just "yes", "hello")) "the length is the body's, and what is about the connection is dropped"
+      :: same (Std.Tuple.snd (served defaultLimits (\(r : Request) ->
+        withHeader "Connection" "close" (text 200 "bye")) (hosted "GET / HTTP/1.1\r\n\r\n"))) True "a handler's `close` closes a kept connection"
+      :: Nil)
 
 -- What a server answers `raw` with, as it was written.
 rawAnswer : (raw : String) -> String ! Eff
-rawAnswer raw = case pair () of
-  Err why -> why
-  Ok (l, c) ->
-    let w = Net.writeText c raw in
-    let s = serveOne l echo in
-    let got = readAll c "" in
-    let x = Net.close c in
-    let y = Net.closeListener l in
-    got
+rawAnswer raw =
+  case pair () of
+    Err why -> why
+    Ok (l, c) ->
+      let
+        w = Net.writeText c raw
+      in let
+        s = serveOne l echo
+      in let got = readAll c "" in let x = Net.close c in let y = Net.closeListener l in got
 
 statusLengthAfter : (got : (Result String Response, Bool)) -> Maybe (Int, Maybe String, Bool)
-statusLengthAfter (Ok r, after) = Just (r.status, header "Content-Length" (responseHeaders r), after)
+statusLengthAfter (Ok r, after) =
+  Just (r.status, header "Content-Length" (responseHeaders r), after)
 statusLengthAfter (Err why, after) = Nothing
 
 statusAndText : (r : Response) -> (Int, String)
@@ -432,48 +534,62 @@ statusAndText r = (r.status, bodyText r)
 
 noBodyAnswersAHead : () -> List String ! Eff
 noBodyAnswersAHead u =
-  let head = rawAnswer (hosted "HEAD /h HTTP/1.1\r\nConnection: close\r\n\r\n") in
-  let empty = Http.Response.Response 204 V.empty (stringToBytes "ignored") in
-  let b = same (statusLengthAfter (served defaultLimits (\(r : Request) -> empty) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just (204, Nothing, True)) "204" in
-  all (
+  let
+    head = rawAnswer (hosted "HEAD /h HTTP/1.1\r\nConnection: close\r\n\r\n")
+  in let
+    empty = Http.Response.Response 204 V.empty (stringToBytes "ignored")
+  in let
+    b =
+      same (statusLengthAfter (served defaultLimits (\(r : Request) ->
+        empty) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just (204, Nothing, True)) "204"
+  in all (
     clientsHead ()
-    :: holds (S.startsWith "HTTP/1.1 200 OK\r\n" head and S.contains "Content-Length: 8\r\n" head and S.endsWith "\r\n\r\n" head) ("HEAD: " ++ head)
-    :: b
-    :: Nil)
+      :: holds (S.startsWith "HTTP/1.1 200 OK\r\n" head and S.contains "Content-Length: 8\r\n" head and S.endsWith "\r\n\r\n" head) ("HEAD: " ++ head)
+      :: b
+      :: Nil)
 
 -- The client's HEAD, of a server on a thread of its own.
 clientsHead : () -> List String ! Eff
-clientsHead u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l ->
-    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l echo)) in
-    let got = request "HEAD" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/x") V.empty bytesEmpty in
-    let u2 = Thread.await t in
-    let y = Net.closeListener l in
-    same (M.map statusAndText (resultMaybe got)) (Just (200, "")) ("the client's HEAD: " ++ errorOf got)
+clientsHead u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      let
+        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l echo))
+      in let
+        got = request "HEAD" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/x") V.empty bytesEmpty
+      in let
+        u2 = Thread.await t
+      in let
+        y = Net.closeListener l
+      in same (M.map statusAndText (resultMaybe got)) (Just (200, "")) ("the client's HEAD: " ++ errorOf got)
 
 -- --- what a client sends and refuses -----------------------------------------
 
 -- What a client within `lim`, having asked with `method`, makes of `raw`,
 -- sent as a server's answer by a thread of its own.
-responseToWith : (lim : Limits) -> (method : String) -> (raw : String) -> Result String Response ! Eff
-responseToWith lim method raw = case Net.listen "127.0.0.1" 0 of
-  Err why -> Err why
-  Ok l ->
-    let t = Thread.spawn (\(v : ()) -> answerRaw l raw) in
-    let got = requestWith lim method ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty in
-    let u = Thread.await t in
-    let y = Net.closeListener l in
-    got
+responseToWith
+   : (lim : Limits)
+  -> (method : String)
+  -> (raw : String)
+  -> Result String Response ! Eff
+responseToWith lim method raw =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> Err why
+    Ok l ->
+      let
+        t = Thread.spawn (\(v : ()) -> answerRaw l raw)
+      in let
+        got =
+          requestWith lim method ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
+      in let u = Thread.await t in let y = Net.closeListener l in got
 
 -- The next connection `l` takes answered `raw`, once its request has come.
 answerRaw : (l : Listener) -> (raw : String) -> () ! Runtime
-answerRaw l raw = case Net.accept l of
-  Err why -> ()
-  Ok (s, peer) ->
-    let r = Net.readText s 65536 in
-    let w = Net.writeText s raw in
-    Net.close s
+answerRaw l raw =
+  case Net.accept l of
+    Err why -> ()
+    Ok (s, peer) -> let r = Net.readText s 65536 in let w = Net.writeText s raw in Net.close s
 
 responseTo : (raw : String) -> Result String Response ! Eff
 responseTo raw = responseToWith defaultClientLimits "GET" raw
@@ -482,19 +598,20 @@ refusedResponse : (raw : String) -> Bool ! Eff
 refusedResponse raw = M.isNothing (resultMaybe (responseTo raw))
 
 aClientRefusesTheFramingAServerDoes : () -> List String ! Eff
-aClientRefusesTheFramingAServerDoes u = all (
-  holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") "a length and chunks"
-  :: holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nhi") "negative"
-  :: holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nhi!") "two lengths"
-  :: holds (refusedResponse "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhiXX0\r\n\r\n") "a chunk not ended by a line break"
-  :: holds (refusedResponse "HTTP/1.1 -20 OK\r\n\r\n") "a status that is not one"
-  :: holds (refusedResponse "HTTP/1.1 20 OK\r\n\r\n") "two digits"
-  :: holds (refusedResponse "HTTP/2 200 OK\r\n\r\n") "not HTTP/1.x"
-  :: holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length : 2\r\n\r\nhi") "a space before the colon"
-  :: holds (refusedResponse "HTTP/1.1 200 OK\r\nX-A: a\nContent-Length: 2\r\n\r\nhi") "a bare line feed"
-  :: holds (refusedResponse "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;\nx\r\nhi\r\n0\r\n\r\n") "a line feed in a chunk's extension"
-  :: same (M.map bodyText (resultMaybe (responseTo "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"))) (Just "hi") "a length"
-  :: Nil)
+aClientRefusesTheFramingAServerDoes u =
+  all (
+    holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") "a length and chunks"
+      :: holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nhi") "negative"
+      :: holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nhi!") "two lengths"
+      :: holds (refusedResponse "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhiXX0\r\n\r\n") "a chunk not ended by a line break"
+      :: holds (refusedResponse "HTTP/1.1 -20 OK\r\n\r\n") "a status that is not one"
+      :: holds (refusedResponse "HTTP/1.1 20 OK\r\n\r\n") "two digits"
+      :: holds (refusedResponse "HTTP/2 200 OK\r\n\r\n") "not HTTP/1.x"
+      :: holds (refusedResponse "HTTP/1.1 200 OK\r\nContent-Length : 2\r\n\r\nhi") "a space before the colon"
+      :: holds (refusedResponse "HTTP/1.1 200 OK\r\nX-A: a\nContent-Length: 2\r\n\r\nhi") "a bare line feed"
+      :: holds (refusedResponse "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;\nx\r\nhi\r\n0\r\n\r\n") "a line feed in a chunk's extension"
+      :: same (M.map bodyText (resultMaybe (responseTo "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"))) (Just "hi") "a length"
+      :: Nil)
 
 smallClient : Limits
 smallClient = withHead (withBody defaultClientLimits 10) 128
@@ -503,109 +620,138 @@ refusedSmall : (raw : String) -> Bool ! Eff
 refusedSmall raw = M.isNothing (resultMaybe (responseToWith smallClient "GET" raw))
 
 neverAnswered : () -> List String ! Eff
-neverAnswered u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l ->
-    let got = requestWith ({ defaultClientLimits | timeout = 300 }) "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty in
-    let y = Net.closeListener l in
-    holds (M.isNothing (resultMaybe got)) "a server that never answers is waited for no longer"
+neverAnswered u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      let
+        got =
+          requestWith ({ defaultClientLimits | timeout = 300 }) "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
+      in let
+        y = Net.closeListener l
+      in holds (M.isNothing (resultMaybe got)) "a server that never answers is waited for no longer"
 
 aClientTakesNoMoreThanItsLimits : () -> List String ! Eff
-aClientTakesNoMoreThanItsLimits u = all (
-  holds (refusedSmall "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n") "a length"
-  :: holds (refusedSmall "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello \r\n6\r\nworld!\r\n0\r\n\r\n") "chunks"
-  :: holds (refusedSmall ("HTTP/1.1 200 OK\r\n\r\n" ++ S.repeat "x" 100)) "to the end"
-  :: holds (refusedSmall ("HTTP/1.1 200 OK\r\nX-A: " ++ S.repeat "x" 200 ++ "\r\n\r\n")) "a head"
-  :: same (M.map bodyText (resultMaybe (responseToWith smallClient "GET" "HTTP/1.1 200 OK\r\n\r\n0123456789"))) (Just "0123456789") "to the end, at the limit"
-  :: neverAnswered ()
-  :: Nil)
+aClientTakesNoMoreThanItsLimits u =
+  all (
+    holds (refusedSmall "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n") "a length"
+      :: holds (refusedSmall "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello \r\n6\r\nworld!\r\n0\r\n\r\n") "chunks"
+      :: holds (refusedSmall ("HTTP/1.1 200 OK\r\n\r\n" ++ S.repeat "x" 100)) "to the end"
+      :: holds (refusedSmall ("HTTP/1.1 200 OK\r\nX-A: " ++ S.repeat "x" 200 ++ "\r\n\r\n")) "a head"
+      :: same (M.map bodyText (resultMaybe (responseToWith smallClient "GET" "HTTP/1.1 200 OK\r\n\r\n0123456789"))) (Just "0123456789") "to the end, at the limit"
+      :: neverAnswered ()
+      :: Nil)
 
 aClientPassesOverAnInterimResponse : () -> List String ! Eff
-aClientPassesOverAnInterimResponse u = all (
-  same (M.map statusAndText (resultMaybe (responseTo "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"))) (Just (200, "hi")) "two interim responses, then the response"
-  :: same (M.map statusAndText (resultMaybe (responseToWith defaultClientLimits "HEAD" "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n"))) (Just (200, "")) "a HEAD's response has no body"
-  :: same (errorOf (responseTo "HTTP/1.1 2x0 OK\r\n\r\n")) "not a status line: `HTTP/1.1 2x0 OK`" "what the server said, quoted"
-  :: Nil)
+aClientPassesOverAnInterimResponse u =
+  all (
+    same (M.map statusAndText (resultMaybe (responseTo "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"))) (Just (200, "hi")) "two interim responses, then the response"
+      :: same (M.map statusAndText (resultMaybe (responseToWith defaultClientLimits "HEAD" "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n"))) (Just (200, "")) "a HEAD's response has no body"
+      :: same (errorOf (responseTo "HTTP/1.1 2x0 OK\r\n\r\n")) "not a status line: `HTTP/1.1 2x0 OK`" "what the server said, quoted"
+      :: Nil)
 
 hostsAndAgents : (r : Request) -> Response
-hostsAndAgents r = text 200 (S.join "," (V.toList (V.append (allOf "Host" (Http.requestHeaders r)) (allOf "User-Agent" (Http.requestHeaders r)))))
+hostsAndAgents r =
+  text 200 (S.join "," (V.toList (V.append (allOf "Host" (Http.requestHeaders r)) (allOf "User-Agent" (Http.requestHeaders r)))))
 
 hostIs : (r : Request) -> Response
 hostIs r = text 200 (S.join "," (V.toList (allOf "Host" (Http.requestHeaders r))))
 
 -- What a server on a thread of its own answers a client's `method` of
 -- `path`, with `headers`.
-servedOnAThread : (handler : (r : Request) -> Response) -> (headers : Vector (String, String)) -> Result String Response ! Eff
-servedOnAThread handler headers = case Net.listen "127.0.0.1" 0 of
-  Err why -> Err why
-  Ok l ->
-    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l handler)) in
-    let got = request "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") headers bytesEmpty in
-    let u = Thread.await t in
-    let y = Net.closeListener l in
-    got
+servedOnAThread
+   : (handler : (r : Request) -> Response)
+  -> (headers : Vector (String, String))
+  -> Result String Response ! Eff
+servedOnAThread handler headers =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> Err why
+    Ok l ->
+      let
+        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l handler))
+      in let
+        got = request "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") headers bytesEmpty
+      in let u = Thread.await t in let y = Net.closeListener l in got
 
 aClientsHeadersAreItsOwnOrInPlaceOfThem : () -> List String ! Eff
-aClientsHeadersAreItsOwnOrInPlaceOfThem u = all (
-  same (errorOf (request "POST" "http://127.0.0.1:1/" (pairs (("content-length", "3") :: Nil)) (stringToBytes "abc"))) "`content-length` is the client's to say, not a header to give it" "a length"
-  :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Transfer-Encoding", "chunked") :: Nil)) bytesEmpty)) "`Transfer-Encoding` is the client's to say, not a header to give it" "an encoding"
-  :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a") :: ("host", "b") :: Nil)) bytesEmpty)) "two Host headers" "two hosts"
-  :: same (M.map bodyText (resultMaybe (servedOnAThread hostsAndAgents (pairs (("Host", "h.example") :: ("User-Agent", "mine") :: Nil))))) (Just "h.example,mine") "in place of the client's"
-  :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a@b") :: Nil)) bytesEmpty)) "a Host header that is not a host" "a caller's Host that is not one"
-  :: Nil)
+aClientsHeadersAreItsOwnOrInPlaceOfThem u =
+  all (
+    same (errorOf (request "POST" "http://127.0.0.1:1/" (pairs (("content-length", "3") :: Nil)) (stringToBytes "abc"))) "`content-length` is the client's to say, not a header to give it" "a length"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Transfer-Encoding", "chunked") :: Nil)) bytesEmpty)) "`Transfer-Encoding` is the client's to say, not a header to give it" "an encoding"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a") :: ("host", "b") :: Nil)) bytesEmpty)) "two Host headers" "two hosts"
+      :: same (M.map bodyText (resultMaybe (servedOnAThread hostsAndAgents (pairs (("Host", "h.example") :: ("User-Agent", "mine") :: Nil))))) (Just "h.example,mine") "in place of the client's"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a@b") :: Nil)) bytesEmpty)) "a Host header that is not a host" "a caller's Host that is not one"
+      :: Nil)
 
 -- --- statuses, ports and hosts ---------------------------------------------------
 
 aHandlersInterimStatusIsNoAnswer : () -> List String ! Eff
-aHandlersInterimStatusIsNoAnswer u = same (statusOfServed (served defaultLimits (\(r : Request) -> text 100 "") (hosted "GET / HTTP/1.1\r\n\r\n"))) 500 "a 1xx from a handler, answered 500"
+aHandlersInterimStatusIsNoAnswer u =
+  same (statusOfServed (served defaultLimits (\(r : Request) ->
+    text 100 "") (hosted "GET / HTTP/1.1\r\n\r\n"))) 500 "a 1xx from a handler, answered 500"
 
 aClientWantsAStatusAndNoChunksFromHttp10 : () -> List String ! Eff
 aClientWantsAStatusAndNoChunksFromHttp10 u =
-  let turn = S.fromChars (charFromCode 8238 :: Nil) in
-  let c1 = S.fromChars (charFromCode 133 :: Nil) in
-  all (
+  let
+    turn = S.fromChars (charFromCode 8238 :: Nil)
+  in let
+    c1 = S.fromChars (charFromCode 133 :: Nil)
+  in all (
     holds (refusedResponse "HTTP/1.1 600 Beyond\r\n\r\n") "600"
-    :: holds (refusedResponse "HTTP/1.1 099 Below\r\n\r\n") "099"
-    :: holds (refusedResponse "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n") "a chunked HTTP/1.0 response"
-    :: same (errorOf (responseTo ("HTTP/1.1 2x0 a" ++ turn ++ "b" ++ c1 ++ "c\r\n\r\n"))) "not a status line: `HTTP/1.1 2x0 a?b?c`" "a turn of direction and a C1 control, quoted as `?`"
-    :: Nil)
+      :: holds (refusedResponse "HTTP/1.1 099 Below\r\n\r\n") "099"
+      :: holds (refusedResponse "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n") "a chunked HTTP/1.0 response"
+      :: same (errorOf (responseTo ("HTTP/1.1 2x0 a" ++ turn ++ "b" ++ c1 ++ "c\r\n\r\n"))) "not a status line: `HTTP/1.1 2x0 a?b?c`" "a turn of direction and a C1 control, quoted as `?`"
+      :: Nil)
 
 aHostSaysAPortUnlessItIsTheSchemes : () -> List String ! Eff
-aHostSaysAPortUnlessItIsTheSchemes u = case Net.listen "127.0.0.1" 0 of
-  Err why -> ("listen " ++ why) :: Nil
-  Ok l ->
-    let p = portOf l in
-    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs)) in
-    let got = get ("http://127.0.0.1:" ++ showInt p ++ "/") in
-    let u2 = Thread.await t in
-    let y = Net.closeListener l in
-    same (M.map bodyText (resultMaybe got)) (Just ("127.0.0.1:" ++ showInt p)) "http on another port than 80"
+aHostSaysAPortUnlessItIsTheSchemes u =
+  case Net.listen "127.0.0.1" 0 of
+    Err why -> ("listen " ++ why) :: Nil
+    Ok l ->
+      let
+        p = portOf l
+      in let
+        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs))
+      in let
+        got = get ("http://127.0.0.1:" ++ showInt p ++ "/")
+      in let
+        u2 = Thread.await t
+      in let
+        y = Net.closeListener l
+      in same (M.map bodyText (resultMaybe got)) (Just ("127.0.0.1:" ++ showInt p)) "http on another port than 80"
 
 -- An IPv6 address in a URL is in brackets in the `Host` it is sent with,
 -- and a server takes that `Host`. Where this system has no IPv6 loopback,
 -- nothing to check.
 anIpv6HostIsSentInBrackets : () -> List String ! Eff
-anIpv6HostIsSentInBrackets u = case Net.listen "::1" 0 of
-  Err why -> Nil
-  Ok l ->
-    let p = portOf l in
-    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs)) in
-    let got = get ("http://[::1]:" ++ showInt p ++ "/") in
-    let u2 = Thread.await t in
-    let y = Net.closeListener l in
-    same (M.map bodyText (resultMaybe got)) (Just ("[::1]:" ++ showInt p)) "the Host of an IPv6 address"
+anIpv6HostIsSentInBrackets u =
+  case Net.listen "::1" 0 of
+    Err why -> Nil
+    Ok l ->
+      let
+        p = portOf l
+      in let
+        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs))
+      in let
+        got = get ("http://[::1]:" ++ showInt p ++ "/")
+      in let
+        u2 = Thread.await t
+      in let
+        y = Net.closeListener l
+      in same (M.map bodyText (resultMaybe got)) (Just ("[::1]:" ++ showInt p)) "the Host of an IPv6 address"
 
 -- Every check, and those that failed.
 checks : () -> List String ! Eff
-checks u = all (
-  aStatusIsSaidWithItsRegisteredPhrase () :: aUrlIsTakenApart () :: aPortIsFrom1To65535 ()
-  :: aRequestIsAnsweredOverAConnection () :: aChunkedBodyIsJoined () :: aServerStopsWhenItsListenerCloses ()
-  :: aServerServesNoMoreConnectionsAtOnceThanItsLimit ()
-  :: aLengthMustBeDigitsAndNoMore () :: lengthsThatDisagreeAreRefused () :: aChunkMustBeEndedByALineBreak ()
-  :: aChunkSizeLineIsDigitsAndAnExtension () :: aTrailerIsHeaders () :: aHeaderLineThatIsNotOneIsRefused ()
-  :: anHttp11RequestHasOneHost () :: aBodyOverTheLimitIsRefused () :: aHeadOverTheLimitIsRefused ()
-  :: requestsOnAKeptConnectionAreEachAnswered () :: aHeaderWithALineBreakIsNotSent () :: aHandlersFramingIsTheServers ()
-  :: noBodyAnswersAHead () :: aClientRefusesTheFramingAServerDoes () :: aClientTakesNoMoreThanItsLimits ()
-  :: aClientPassesOverAnInterimResponse () :: aClientsHeadersAreItsOwnOrInPlaceOfThem () :: aHandlersInterimStatusIsNoAnswer ()
-  :: aClientWantsAStatusAndNoChunksFromHttp10 () :: aHostSaysAPortUnlessItIsTheSchemes () :: anIpv6HostIsSentInBrackets ()
-  :: Nil)
+checks u =
+  all (
+    aStatusIsSaidWithItsRegisteredPhrase () :: aUrlIsTakenApart () :: aPortIsFrom1To65535 ()
+      :: aRequestIsAnsweredOverAConnection () :: aChunkedBodyIsJoined () :: aServerStopsWhenItsListenerCloses ()
+      :: aServerServesNoMoreConnectionsAtOnceThanItsLimit ()
+      :: aLengthMustBeDigitsAndNoMore () :: lengthsThatDisagreeAreRefused () :: aChunkMustBeEndedByALineBreak ()
+      :: aChunkSizeLineIsDigitsAndAnExtension () :: aTrailerIsHeaders () :: aHeaderLineThatIsNotOneIsRefused ()
+      :: anHttp11RequestHasOneHost () :: aBodyOverTheLimitIsRefused () :: aHeadOverTheLimitIsRefused ()
+      :: requestsOnAKeptConnectionAreEachAnswered () :: aHeaderWithALineBreakIsNotSent () :: aHandlersFramingIsTheServers ()
+      :: noBodyAnswersAHead () :: aClientRefusesTheFramingAServerDoes () :: aClientTakesNoMoreThanItsLimits ()
+      :: aClientPassesOverAnInterimResponse () :: aClientsHeadersAreItsOwnOrInPlaceOfThem () :: aHandlersInterimStatusIsNoAnswer ()
+      :: aClientWantsAStatusAndNoChunksFromHttp10 () :: aHostSaysAPortUnlessItIsTheSchemes () :: anIpv6HostIsSentInBrackets ()
+      :: Nil)
