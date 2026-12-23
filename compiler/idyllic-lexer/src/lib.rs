@@ -28,8 +28,40 @@ pub struct LexOutput {
 
 pub fn tokenize(src: &str) -> LexOutput {
     let mut out = LexOutput { tokens: Vec::new(), diagnostics: Vec::new() };
-    lex_into(src, 0, &mut out);
+    // a byte order mark, as some editors begin a file with, is no token
+    match src.strip_prefix(BOM) {
+        Some(rest) => lex_into(rest, BOM.len_utf8(), &mut out),
+        None => lex_into(src, 0, &mut out),
+    }
+    direction_controls(src, &mut out);
     out
+}
+
+/// The byte order mark, U+FEFF.
+const BOM: char = '\u{feff}';
+
+/// Whether `c` changes the direction text is shown in: U+202A to U+202E
+/// (embeddings and overrides) and U+2066 to U+2069 (isolates).
+fn changes_direction(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Each character in a comment, a string or a character literal of `src`
+/// that changes the direction text is shown in, said: an editor shows the
+/// text around one in another order than the compiler reads it, so that
+/// code can look like a comment or a string, and the other way round
+/// ("Trojan Source", CVE-2021-42574). rustc refuses them too. One outside
+/// of those is already an unexpected character.
+fn direction_controls(src: &str, out: &mut LexOutput) {
+    let unexpected: std::collections::HashSet<usize> =
+        out.tokens.iter().filter(|t| t.node == Token::Error).map(|t| t.span.start).collect();
+    for (at, c) in src.char_indices().filter(|&(at, c)| changes_direction(c) && !unexpected.contains(&at)) {
+        out.diagnostics.push(
+            Diagnostic::error(format!("a character that changes the direction text is shown in, U+{:04X}", c as u32))
+                .label(Span::new(at, at + c.len_utf8()), "an editor may show the text around this in another order than it is read")
+                .help(format!("write it as an escape in a string, `\\u{{{:x}}}`, or leave it out", c as u32)),
+        );
+    }
 }
 
 /// Lex `text`, whose first byte is at `base` in the source: the whole

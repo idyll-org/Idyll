@@ -581,7 +581,12 @@ impl Repl {
                 "Prelude" => "  (prelude)".to_string(),
                 package => format!("  ({package})"),
             };
-            println!("{} {}{}", self.paint.dim(&format!("{:<6}", d.kind.label())), d.headline(), self.paint.dim(&from));
+            println!(
+                "{} {}{}",
+                self.paint.dim(&format!("{:<6}", d.kind.label())),
+                idyllic_diagnostics::printable(&d.headline()),
+                self.paint.dim(&idyllic_diagnostics::printable(&from))
+            );
         }
     }
 

@@ -1764,7 +1764,7 @@ pub fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::S
             let span = spans.get(d.node)?;
             let (id, offset) = sources.locate(span.start)?;
             let file = sources.file(id);
-            let (index, lines) = indexed.entry(id).or_insert_with(|| (LineIndex::new(&file.text), file.text.lines().collect()));
+            let (index, lines) = indexed.entry(id).or_insert_with(|| (LineIndex::new(&file.text), idyllic_span::lines(&file.text)));
             let (line, column) = index.line_col(offset);
             // a definition's signature and equations are all its own: it is
             // written where the first of them is, under its comment
