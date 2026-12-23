@@ -106,7 +106,9 @@ source).
 | `idyll.trace.server`       | log the traffic with the server, for debugging        |
 
 Format on save and semantic highlighting are on for Idyll files through VS
-Code's own settings, so they are turned off as any other is:
+Code's own settings, and this extension is the default formatter for them, so
+that another formatter set as the default for every language (Prettier, say)
+does not take Idyll files. They are turned off as any other setting is:
 
 ```json
 "[idyll]": { "editor.formatOnSave": false, "editor.semanticHighlighting.enabled": false }
