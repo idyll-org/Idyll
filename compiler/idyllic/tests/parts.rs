@@ -152,3 +152,66 @@ fn what_only_a_part_besides_the_roots_uses_of_std_is_linked() {
     assert!(out.not_lowered.is_empty(), "{:?}", out.not_lowered);
     assert_eq!(out.printed, "a\n");
 }
+
+/// What a package printed, what was said, its definitions' types and its Cut.
+type CameTo = (String, Vec<String>, Vec<(String, String)>, Option<String>);
+
+/// What a package comes to, its parts checked one after another and then
+/// each on a thread of its own (`Deps::parallel_parts`): what it printed,
+/// what was said, its definitions' types and the Cut it was lowered to.
+fn both_ways(modules: &[(&str, &str)]) -> [CameTo; 2] {
+    [false, true].map(|parallel_parts| {
+        let deps = Deps { parallel_parts, ..Deps::default() };
+        let ran = pipeline::run_package_with(&package(modules), deps, &OPTIONS, Vec::new());
+        let lowered = pipeline::compile_package_with(&package(modules), deps, &OPTIONS);
+        (ran.printed.clone(), diags(&ran), ran.decls.clone(), lowered.cut)
+    })
+}
+
+#[test]
+fn parts_checked_at_once_make_the_same_program() {
+    let shapes = "@pub\ndata Shape = Square Int | Rect Int Int\n\nuse Shape.*\n\n@pub\narea : Shape -> Int\narea (Square n) = n * n\narea (Rect a b) = a * b\n";
+    let words = "@pub\nword : String\nword = \"one\"\n";
+    let modules = [
+        ("", "use Even (even)\nuse Shapes\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = putStrLn \"${even 10} ${Shapes.area (Shapes.Shape.Square 3)} ${word}\"\n"),
+        ("Even", EVEN),
+        ("Odd", ODD),
+        ("Shapes", shapes),
+        ("Words", words),
+    ];
+    let [one_by_one, at_once] = both_ways(&modules);
+    assert!(one_by_one.1.is_empty(), "{:#?}", one_by_one.1);
+    assert_eq!(one_by_one.0, "True 9 one\n");
+    assert!(one_by_one.3.is_some(), "it lowers");
+    assert_eq!(one_by_one, at_once);
+}
+
+#[test]
+fn parts_checked_at_once_say_what_is_wrong_as_one_after_another_do() {
+    let modules = [
+        ("", "use Broken (oops)\nuse Fine (fine)\nuse Also (also)\n\nmain : () -> () ! Console\nmain u = putStrLn (fine ++ oops ++ also)\n"),
+        ("Broken", "@pub\noops : String\noops = 2\n"),
+        ("Fine", "@pub\nfine : String\nfine = 2\n"),
+        ("Also", "use Broken (oops)\n\n@pub\nalso : String\nalso = oops\n"),
+    ];
+    let [one_by_one, at_once] = both_ways(&modules);
+    assert_eq!(one_by_one.1.len(), 2, "{:#?}", one_by_one.1);
+    assert_eq!(one_by_one, at_once);
+}
+
+#[test]
+fn parts_checked_at_once_are_kept_and_read_back() {
+    let kept = Kept::default();
+    let run = |modules: &[(&str, &str)]| {
+        let deps = Deps { parts: Some(&kept), parallel_parts: true, ..Deps::default() };
+        let out = pipeline::run_package_with(&package(modules), deps, &OPTIONS, Vec::new());
+        assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+        out.printed
+    };
+    let root = "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = putStrLn \"${even 4} ${word}\"\n";
+    let words = |w: &str| format!("@pub\nword : String\nword = \"{w}\"\n");
+    assert_eq!(run(&[("", root), ("Even", EVEN), ("Odd", ODD), ("Words", &words("one"))]), "True one\n");
+    assert_eq!((kept.read.get(), kept.stored.get()), (0, 2));
+    assert_eq!(run(&[("", root), ("Even", EVEN), ("Odd", ODD), ("Words", &words("two"))]), "True two\n");
+    assert_eq!((kept.read.get(), kept.stored.get()), (1, 3));
+}

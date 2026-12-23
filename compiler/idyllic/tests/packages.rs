@@ -33,13 +33,13 @@ fn slot_start(slot: usize) -> usize {
 }
 
 fn library(name: &str, root: &str, all: &[&CompiledPackage], direct: &[(&str, &CompiledPackage)], slot: usize) -> CompiledPackage {
-    let out = pipeline::compile_package_with(&package(name, root), Deps { all, direct, first_unique: slot_start(slot), parts: None, tests: None, extracting: false, debug_info: None }, &OPTIONS);
+    let out = pipeline::compile_package_with(&package(name, root), Deps { all, direct, first_unique: slot_start(slot), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false }, &OPTIONS);
     assert!(out.diagnostics.is_empty(), "{name}: {:#?}", diags(&out));
     out.checked.and_then(|c| c.compiled).expect("a package that checks is compiled")
 }
 
 fn program(root: &str, all: &[&CompiledPackage], direct: &[(&str, &CompiledPackage)]) -> pipeline::Output {
-    let deps = Deps { all, direct, first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None };
+    let deps = Deps { all, direct, first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     pipeline::run_package_with(&package("App", root), deps, &OPTIONS, Vec::new())
 }
 
@@ -89,7 +89,7 @@ fn differs_as_a_package(src: &str) -> Option<Option<String>> {
     if alone.has_errors() {
         return None;
     }
-    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None };
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     let out = pipeline::compile_package_with(&package("Main", src), deps, &OPTIONS);
     let Some(compiled) = out.checked.and_then(|c| c.compiled) else {
         return Some(Some(format!("does not check as a package:\n{src}")));
@@ -217,7 +217,7 @@ fn a_program_runs_from_compiled_packages_alone() {
     // own too, read back compiled, linked, and run
     let util = library("Util", UTIL, &[], &[], 1);
     let root = "use Util (double)\n\nmain () = printInt (double 21)\n";
-    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(2), parts: None, tests: None, extracting: false, debug_info: None };
+    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(2), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     let out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert!(out.evaluation.is_none(), "only checked");
@@ -242,7 +242,7 @@ fn what_c_may_call_is_kept_when_linked_from_compiled_packages() {
     // what C may call, though nothing in the program calls either
     let bindings = library("Bindings", "@export\nversion : (u : ()) -> Int32\nversion u = 3\n", &[], &[], 1);
     let root = "@export\ntwice : (n : Int32) -> Int32\ntwice n = n * 2\n";
-    let deps = Deps { all: &[&bindings], direct: &[("Bindings", &bindings)], first_unique: slot_start(2), parts: None, tests: None, extracting: false, debug_info: None };
+    let deps = Deps { all: &[&bindings], direct: &[("Bindings", &bindings)], first_unique: slot_start(2), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     let out = pipeline::check_package_with(&package("Plugin", root), deps, &OPTIONS, true);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     let plugin = out.checked.and_then(|c| c.compiled).expect("compiled");

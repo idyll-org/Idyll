@@ -193,6 +193,8 @@ pub struct Manifest {
     /// What is wrong with it, beyond what a line-based reader skips: something
     /// inherited from a workspace that does not have it.
     pub problems: Vec<String>,
+    /// `[build]`: how much of a build runs at once (see [`crate::jobs`]).
+    pub build: crate::jobs::BuildSection,
 }
 
 /// What a workspace's root manifest says about the workspace -- see
@@ -306,6 +308,10 @@ pub struct PackageGraph {
     /// What the manifests read along the way had to say that did not stop the
     /// build. Each is reported once, however many packages share a manifest.
     warnings: Vec<String>,
+    /// How much of the build runs at once: by default a package per core, a
+    /// package's parts one after another (see [`crate::jobs`]); what the
+    /// manifest at the root says once the build is configured.
+    pub jobs: crate::jobs::Jobs,
 }
 
 impl PackageGraph {
@@ -399,6 +405,7 @@ impl PackageGraph {
             order: builder.order,
             roots,
             warnings: builder.warnings,
+            jobs: crate::jobs::Jobs::default(),
         })
     }
 }
@@ -1013,6 +1020,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut workspace: Option<WorkspaceManifest> = None;
     let mut inherits = Inherits::default();
     let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let mut build = crate::jobs::BuildSection::default();
 
     for line in logical_lines(text) {
         let line = line.as_str();
@@ -1090,6 +1098,12 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     workspace.get_or_insert_default().deps.push(Dependency { name: key.to_string(), source, features, default_features });
                 }
             }
+            // how much of a build runs at once
+            "build" => match key {
+                "jobs" => build.jobs = crate::jobs::parse_jobs(unquote(value)),
+                "parallel-parts" | "parallel_parts" => build.parallel_parts = crate::jobs::parse_bool(value),
+                _ => {}
+            },
             // `[profile.release]`, `[profile.debug]`, or any other name a
             // driver might come to know. An unknown key is ignored rather than
             // rejected: a manifest written for a later version of the compiler
@@ -1137,6 +1151,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         is_package: says_package || workspace.is_none(),
         workspace,
         problems: Vec::new(),
+        build,
     };
     (manifest, inherits)
 }
