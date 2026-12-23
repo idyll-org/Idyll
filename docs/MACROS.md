@@ -137,12 +137,15 @@ What is left is a `Datum`, data any macro can read, as Meadow's:
 
 ```idris
 data Datum
-  = Sym String | DStr String | DInt Int | DBool Bool
-  | DList (List Datum)
+  = Sym String | Str String | Int Int | Bool Bool
+  | List (List Datum)
   | Rec (List (String, Datum))
   | Tag String (List Datum)
-  | DCode (List TokenTree)
+  | Code (List TokenTree)
 ```
+
+(written under their type, `Datum.Int 3`, since a bare `Int`, `Bool` or
+`List` is the type)
 
 and `trait Reflect a` turns a macro's own types into one and back
 (`toDatum`, `fromDatum`), `@derive(Reflect)` writing the instance. That

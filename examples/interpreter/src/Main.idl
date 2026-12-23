@@ -12,16 +12,17 @@ use Eval (Value, eval, showValue)
 use Parse (parse)
 
 programs : List String
-programs = #[
-  "1 + 2 * 3",
-  "(rec fact n -> ifz n then 1 else n * fact (n - 1)) 10",
-  "(rec fib n -> ifz n then 0 else ifz n - 1 then 1 else fib (n - 1) + fib (n - 2)) 10",
-  "let twice = \\f -> \\x -> f (f x) in twice (\\n -> n + 10) 1",
-  "1 / (2 - 2)",
-  "3 4",
-  "1 +",
-  "y + 1"
-]
+programs =
+  #[
+    "1 + 2 * 3",
+    "(rec fact n -> ifz n then 1 else n * fact (n - 1)) 10",
+    "(rec fib n -> ifz n then 0 else ifz n - 1 then 1 else fib (n - 1) + fib (n - 2)) 10",
+    "let twice = \\f -> \\x -> f (f x) in twice (\\n -> n + 10) 1",
+    "1 / (2 - 2)",
+    "3 4",
+    "1 +",
+    "y + 1"
+  ]
 
 -- What running a program came to.
 outcome : (r : Result String (Value, Int)) -> String
@@ -34,9 +35,10 @@ counted e u = runState 0 (\() -> eval Nil e)
 
 -- A program's text, and what reading and running it came to.
 run : (text : [] String) -> String ! Div
-run text = text ++ "\n  " ++ (case toResult (\() -> parse text) of
-  Ok e -> show 0 e ++ "\n  = " ++ outcome (toResult (counted e))
-  Err message -> "does not read: " ++ message)
+run text =
+  text ++ "\n  " ++ (case toResult (\() -> parse text) of
+    Ok e -> show 0 e ++ "\n  = " ++ outcome (toResult (counted e))
+    Err message -> "does not read: " ++ message)
 
 main : () -> () ! Eff
 main () = printLines (Std.Collections.List.map run programs)

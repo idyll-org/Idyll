@@ -89,9 +89,10 @@ offset p bytes = Ptr.Ptr (address p + bytes)
 -- looks: `Err` says why not.
 @pub
 open : String -> Result String Library ! Process
-open path = case ffiOpen path of
-  Ok at -> Ok (Library.Library at)
-  Err why -> Err why
+open path =
+  case ffiOpen path of
+    Ok at -> Ok (Library.Library at)
+    Err why -> Err why
 
 -- The library this program is: the library a plugin is, where the functions
 -- it exports to C are found, to hand C their addresses. (Silo cannot open a
@@ -110,9 +111,10 @@ failure u = let why = ffiFailure () in if why == "" then Nothing else Just why
 -- The function `name` in `library`.
 @pub
 function : Library -> String -> Result String Function ! Process
-function (Library.Library lib) name = case ffiSymbol lib name of
-  Ok at -> Ok (Function.Function at)
-  Err why -> Err why
+function (Library.Library lib) name =
+  case ffiSymbol lib name of
+    Ok at -> Ok (Function.Function at)
+    Err why -> Err why
 
 -- An argument as the runtime takes it: what kind it is, and its part.
 wire : Arg -> FfiArg
@@ -130,45 +132,51 @@ invoke (Function.Function at) answer args = ffiCall at answer (arrayFromList (L.
 -- Call a function that answers nothing.
 @pub
 callUnit : Function -> List Arg -> Result String () ! Process
-callUnit f args = case invoke f 0 args of
-  Ok a -> Ok ()
-  Err why -> Err why
+callUnit f args =
+  case invoke f 0 args of
+    Ok a -> Ok ()
+    Err why -> Err why
 
 -- Call a function that answers an integer.
 @pub
 callInt : Function -> List Arg -> Result String Int ! Process
-callInt f args = case invoke f 1 args of
-  Ok a -> Ok (ffiAnswerInt a)
-  Err why -> Err why
+callInt f args =
+  case invoke f 1 args of
+    Ok a -> Ok (ffiAnswerInt a)
+    Err why -> Err why
 
 -- Call a function that answers a pointer.
 @pub
 callPtr : Function -> List Arg -> Result String Ptr ! Process
-callPtr f args = case invoke f 1 args of
-  Ok a -> Ok (Ptr.Ptr (ffiAnswerInt a))
-  Err why -> Err why
+callPtr f args =
+  case invoke f 1 args of
+    Ok a -> Ok (Ptr.Ptr (ffiAnswerInt a))
+    Err why -> Err why
 
 -- Call a function that answers a `double`. One that answers a `float` is
 -- `callFloat32`'s: its answer is half the size.
 @pub
 callFloat : Function -> List Arg -> Result String Float ! Process
-callFloat f args = case invoke f 2 args of
-  Ok a -> Ok (ffiAnswerFloat a)
-  Err why -> Err why
+callFloat f args =
+  case invoke f 2 args of
+    Ok a -> Ok (ffiAnswerFloat a)
+    Err why -> Err why
 
 -- Call a function that answers a `float`.
 @pub
 callFloat32 : Function -> List Arg -> Result String Float ! Process
-callFloat32 f args = case invoke f 4 args of
-  Ok a -> Ok (ffiAnswerFloat a)
-  Err why -> Err why
+callFloat32 f args =
+  case invoke f 4 args of
+    Ok a -> Ok (ffiAnswerFloat a)
+    Err why -> Err why
 
 -- Call a function that answers a C string, which is copied.
 @pub
 callString : Function -> List Arg -> Result String String ! Process
-callString f args = case invoke f 3 args of
-  Ok a -> Ok (ffiAnswerText a)
-  Err why -> Err why
+callString f args =
+  case invoke f 3 args of
+    Ok a -> Ok (ffiAnswerText a)
+    Err why -> Err why
 
 -- The function whose address `p` is: one read out of a table of them, as a
 -- C library hands its plugins what they may call.
@@ -196,11 +204,7 @@ free p = ffiFree (address p)
 -- Run `body` with `bytes` bytes of memory, freed after.
 @pub
 withBuffer : {a : Type} -> Int -> (Ptr -> a ! {Process | e}) -> a ! {Process | e}
-withBuffer bytes body =
-  let p = alloc bytes in
-  let answer = body p in
-  let u = free p in
-  answer
+withBuffer bytes body = let p = alloc bytes in let answer = body p in let u = free p in answer
 
 -- Write `xs` from `p` on, each as an integer of `width` bytes: 1, 2, 4 or 8.
 @pub
@@ -244,9 +248,9 @@ readText p bytes = ffiReadText (address p) bytes
 @pub
 withText : {a : Type} -> String -> (Ptr -> Int -> a ! {Process | e}) -> a ! {Process | e}
 withText text body =
-  let bytes = L.map toInt (arrayToList (stringToBytes text)) in
-  let n = L.length bytes in
-  withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
+  let
+    bytes = L.map toInt (arrayToList (stringToBytes text))
+  in let n = L.length bytes in withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
 
 -- --- C's types, and where a struct's fields are -------------------------------
 
@@ -255,7 +259,22 @@ withText text body =
 -- pointer; an array of so many; a struct of fields in order; or a type
 -- aligned more than its own say, as `_Alignas` does.
 @pub
-data CType = U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | Usize | F32 | F64 | Pointer | ArrayOf CType Int | StructOf (List CType) | Aligned Int CType
+data CType
+  = U8
+  | U16
+  | U32
+  | U64
+  | I8
+  | I16
+  | I32
+  | I64
+  | Usize
+  | F32
+  | F64
+  | Pointer
+  | ArrayOf CType Int
+  | StructOf (List CType)
+  | Aligned Int CType
 
 -- How many bytes a value of type `t` takes, its padding at the end included.
 -- (Each of these goes only into what a type is made of, so each ends.)
@@ -324,9 +343,10 @@ field p fields i = offset p (offsetOf fields i)
 -- back as the negative number of the same bits.
 @pub
 readInt : Ptr -> CType -> Result String Int ! Process
-readInt p t = case ffiReadInts (address p) (sizeOf t) (signed t) 1 of
-  Ok xs -> Ok (arrayGetOr 0 xs 0)
-  Err why -> Err why
+readInt p t =
+  case ffiReadInts (address p) (sizeOf t) (signed t) 1 of
+    Ok xs -> Ok (arrayGetOr 0 xs 0)
+    Err why -> Err why
 
 signed : CType -> Bool
 signed CType.I8 = True
@@ -343,9 +363,10 @@ writeInt p t n = writeInts p (sizeOf t) (n :: Nil)
 -- Read the pointer at `p`.
 @pub
 readPtr : Ptr -> Result String Ptr ! Process
-readPtr p = case readInt p CType.Pointer of
-  Ok at -> Ok (Ptr.Ptr at)
-  Err why -> Err why
+readPtr p =
+  case readInt p CType.Pointer of
+    Ok at -> Ok (Ptr.Ptr at)
+    Err why -> Err why
 
 -- Write the pointer `q` at `p`.
 @pub
@@ -355,9 +376,10 @@ writePtr p q = writeInt p CType.Pointer (address q)
 -- Read the `F32` or `F64` at `p`.
 @pub
 readFloat : Ptr -> CType -> Result String Float ! Process
-readFloat p t = case ffiReadFloats (address p) (sizeOf t) 1 of
-  Ok xs -> Ok (arrayGetOr 0.0 xs 0)
-  Err why -> Err why
+readFloat p t =
+  case ffiReadFloats (address p) (sizeOf t) 1 of
+    Ok xs -> Ok (arrayGetOr 0.0 xs 0)
+    Err why -> Err why
 
 -- Write `x` at `p` as an `F32` or `F64`.
 @pub

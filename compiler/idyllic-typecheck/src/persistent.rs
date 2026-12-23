@@ -248,7 +248,14 @@ impl<T> PVec<T> {
     }
 
     pub fn iter(&self) -> Iter<'_, T> {
-        Iter { vec: self, front: 0, back: self.len, front_leaf: (&[], 0), back_leaf: (&[], 0) }
+        self.range(0..self.len)
+    }
+
+    /// The elements from `range.start` to before `range.end`, as
+    /// `&v[range]` is of a slice.
+    pub fn range(&self, range: std::ops::Range<usize>) -> Iter<'_, T> {
+        assert!(range.start <= range.end && range.end <= self.len, "{range:?} is out of bounds of a vector of {}", self.len);
+        Iter { vec: self, front: range.start, back: range.end, front_leaf: (&[], 0), back_leaf: (&[], 0) }
     }
 }
 
@@ -491,6 +498,75 @@ impl<V: Clone> PMap<V> {
     }
 }
 
+/// A value shared between copies until one of them changes it, when that
+/// copy is given its own ([`Rc::make_mut`]): what [`Clone`] costs is a
+/// reference count, however large the value. The checker is copied whole
+/// to try a meaning of an overloaded name or an instance, and its tables of
+/// the package's constructors and names, which a try seldom changes, were
+/// copied with it: `N` tries in a package of `N` definitions cost `N²`.
+pub struct Shared<T>(Rc<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Shared(Rc::new(value))
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    /// The value, this copy's own: shared no longer.
+    pub fn into_inner(self) -> T {
+        Rc::unwrap_or_clone(self.0)
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T: Default> Default for Shared<T> {
+    fn default() -> Self {
+        Shared::new(T::default())
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T> From<T> for Shared<T> {
+    fn from(value: T) -> Self {
+        Shared::new(value)
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Shared<T>
+where
+    &'a T: IntoIterator,
+{
+    type Item = <&'a T as IntoIterator>::Item;
+    type IntoIter = <&'a T as IntoIterator>::IntoIter;
+    fn into_iter(self) -> Self::IntoIter {
+        (&*self.0).into_iter()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -600,5 +676,39 @@ mod tests {
             }
         }
         assert_eq!(PMap::<u8>::new().get(&usize::MAX), None);
+    }
+
+    #[test]
+    fn a_range_is_what_a_slice_of_it_is() {
+        let p: PVec<usize> = (0..1000).collect();
+        let v: Vec<usize> = (0..1000).collect();
+        for (a, b) in [(0, 0), (0, 1000), (5, 37), (31, 33), (64, 64), (999, 1000), (100, 900)] {
+            assert_eq!(p.range(a..b).copied().collect::<Vec<_>>(), v[a..b], "{a}..{b}");
+            assert_eq!(p.range(a..b).rev().copied().collect::<Vec<_>>(), v[a..b].iter().rev().copied().collect::<Vec<_>>());
+            assert_eq!(p.range(a..b).len(), b - a);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn a_range_past_the_end_is_refused() {
+        let p: PVec<usize> = (0..10).collect();
+        let _ = p.range(5..11);
+    }
+
+    #[test]
+    fn a_shared_value_is_copied_only_when_a_copy_changes_it() {
+        let mut a: Shared<Vec<usize>> = vec![1, 2, 3].into();
+        let b = a.clone();
+        // a copy reads what the original holds, without a copy of its own
+        assert!(Rc::ptr_eq(&a.0, &b.0));
+        assert_eq!(b.iter().sum::<usize>(), 6);
+        // and changing one leaves the other as it was
+        a.push(4);
+        assert!(!Rc::ptr_eq(&a.0, &b.0));
+        assert_eq!(*a, vec![1, 2, 3, 4]);
+        assert_eq!(*b, vec![1, 2, 3]);
+        assert_eq!((&b).into_iter().count(), 3);
+        assert_eq!(b.into_inner(), vec![1, 2, 3]);
     }
 }

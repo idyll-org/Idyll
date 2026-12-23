@@ -103,6 +103,9 @@ pub struct BuildConfig {
     pub all_features: bool,
     /// `--target`: the triple of the system built for, if not this one
     pub target: Option<String>,
+    /// `-j`, `--parallel-parts`, `--timings`: how much of the build runs at
+    /// once, over the manifest's `[build]` (see [`crate::jobs`])
+    pub jobs: crate::jobs::JobsFlags,
 }
 
 impl From<Profile> for BuildConfig {
@@ -133,7 +136,7 @@ pub fn configure(graph: &mut PackageGraph, config: &BuildConfig, entry: &Path, t
     if let Some(triple) = &config.target {
         base = base.for_triple(triple);
     }
-    graph.jobs = crate::jobs::Jobs::for_path(entry);
+    graph.jobs = crate::jobs::Jobs::for_path(entry, config.jobs);
     let from_manifest = crate::profile::from_manifest(config.profile.profile, entry);
     for flag in from_manifest.cfg.iter().chain(&config.cfg) {
         base.flags.extend(idyllic_parser::cfg::flags(flag));
@@ -566,6 +569,8 @@ fn compile_graph_debugged(
     // build's order once they are all done, whichever finished first
     let mut said: Vec<Option<Reported>> = (0..n).map(|_| None).collect();
     let mut was_compiled = vec![false; n];
+    let mut took: Vec<Option<std::time::Duration>> = vec![None; n];
+    let started = std::time::Instant::now();
 
     // The bar counts every package in the graph. One found up to date moves it
     // on without a line of its own, as cargo does with a crate that is fresh.
@@ -594,12 +599,27 @@ fn compile_graph_debugged(
             fingerprints[pid] = built.fingerprint;
             said[pid] = built.said;
             was_compiled[pid] = built.compiled;
+            took[pid] = built.took;
             packages[pid] = built.package;
         }
     } else {
-        compile_at_once(&job, skip, &mut packages, &mut fingerprints, &mut said, &mut was_compiled, &mut bar);
+        compile_at_once(&job, skip, &mut packages, &mut fingerprints, &mut said, &mut was_compiled, &mut took, &mut bar);
     }
     drop(bar);
+    if graph.jobs.timings {
+        // (one at a time, or as many at once as there were threads)
+        let jobs = if graph.jobs.jobs <= 1 || graph.order().len() <= 1 { 1 } else { graph.jobs.jobs.min(graph.order().len()) };
+        let each: Vec<(String, std::time::Duration)> = graph
+            .order()
+            .iter()
+            .filter_map(|&pid| {
+                let pkg = &graph.packages[pid];
+                let version = pkg.version.as_deref().map(|v| format!(" v{v}")).unwrap_or_default();
+                took[pid].map(|d| (format!("{}{version}", pkg.name), d))
+            })
+            .collect();
+        status::timings(&each, started.elapsed(), jobs);
+    }
     let mut reported = Vec::new();
     let mut compiled = Vec::new();
     for &pid in graph.order() {
@@ -636,6 +656,8 @@ struct Built<P> {
     said: Option<Reported>,
     /// whether it was compiled rather than read back
     compiled: bool,
+    /// how long compiling it took, if it was compiled
+    took: Option<std::time::Duration>,
 }
 
 impl GraphJob<'_> {
@@ -655,6 +677,7 @@ impl GraphJob<'_> {
         let floor = self.floors[pid];
         let testing = self.tests.filter(|_| pid == self.graph.root());
         let reused = self.cache.filter(|_| testing.is_none()).and_then(|c| c.load(&self.idents[pid], fingerprint));
+        let mut took = None;
         let (cp, said, compiled) = match reused {
             // what compiling it said, said again
             Some((cp, (warnings, sources))) => {
@@ -685,7 +708,9 @@ impl GraphJob<'_> {
                 // run, whether or not it is the one asked for: what a
                 // dependent links is only its definitions, and one compiled
                 // package serves both.
+                let started = std::time::Instant::now();
                 let out = pipeline::check_package_with(&pkg.source(), deps, self.opts, true);
+                took = Some(started.elapsed());
                 let has_errors = out.has_errors();
                 let cp = out.checked.and_then(|c| c.compiled).filter(|_| !has_errors);
                 let said = (out.diagnostics, out.sources);
@@ -702,7 +727,7 @@ impl GraphJob<'_> {
         // what it embedded is part of it as its dependents and its
         // executable see it: a file edited makes them a change too
         let fingerprint = cp.as_ref().map_or(fingerprint, |cp| incremental::with_embedded(fingerprint, cp));
-        Built { package: cp, fingerprint, said, compiled }
+        Built { package: cp, fingerprint, said, compiled, took }
     }
 }
 
@@ -718,6 +743,7 @@ fn compile_at_once(
     fingerprints: &mut [u64],
     said: &mut [Option<Reported>],
     was_compiled: &mut [bool],
+    took: &mut [Option<std::time::Duration>],
     bar: &mut status::Building,
 ) {
     use std::sync::{mpsc, Arc, Mutex};
@@ -762,7 +788,7 @@ fn compile_at_once(
                             let all: Vec<&CompiledPackage> = deps.iter().map(|(id, _)| &have[id]).collect();
                             let built = job.build(pid, &all, |d| &have[&d], fingerprint, &dep_prints, &mut |_| ());
                             let package = built.package.map(|cp| postcard::to_allocvec(&cp).expect("a compiled package serializes"));
-                            Built { package, fingerprint: built.fingerprint, said: built.said, compiled: built.compiled }
+                            Built { package, fingerprint: built.fingerprint, said: built.said, compiled: built.compiled, took: built.took }
                         }));
                         if finished.send((pid, built)).is_err() {
                             break;
@@ -819,6 +845,7 @@ fn compile_at_once(
             fingerprints[pid] = built.fingerprint;
             said[pid] = built.said;
             was_compiled[pid] = built.compiled;
+            took[pid] = built.took;
             if let Some(b) = built.package {
                 packages[pid] = Some(postcard::from_bytes(&b).expect("a compiled package reads back"));
                 bytes[pid] = Some(Arc::new(b));

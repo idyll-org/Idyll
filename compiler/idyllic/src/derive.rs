@@ -270,6 +270,8 @@ pub(crate) fn quote(s: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            // (not the start of a hole)
+            '$' => out.push_str("\\$"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             c if (c as u32) < 32 || c as u32 == 127 => out.push_str(&format!("\\x{:02X}", c as u32)),
@@ -301,7 +303,7 @@ fn reflect_data(d: &Data, sources: &SourceMap) -> Reflected {
                 let fields = fields.iter().map(|f| reflect_term(f, sources)).collect::<Result<Vec<_>, _>>()?;
                 format!("{} {attrs} {} {}", elab("Ctor.Ctor"), quote(&name.node), list(fields))
             }
-            Ctor::Sig(ty) => format!("{} {attrs} {} ({})", elab("Ctor.CtorSig"), quote(&name.node), reflect_term(ty, sources)?),
+            Ctor::Sig(ty) => format!("{} {attrs} {} ({})", elab("Ctor.Sig"), quote(&name.node), reflect_term(ty, sources)?),
         });
     }
     Ok(format!("{} {attrs} {vis} {} {} {}", elab("Data.Data"), quote(&d.name.node), list(params), list(ctors)))
@@ -320,12 +322,12 @@ fn reflect_attrs(attrs: &[LAttr]) -> Reflected {
 
 fn reflect_lit(l: &Lit) -> Option<String> {
     Some(match l {
-        Lit::Unit => elab("Lit.LUnit"),
-        Lit::Int(n) if *n < 0 => format!("{} (0 - {})", elab("Lit.LInt"), n.unsigned_abs()),
-        Lit::Int(n) => format!("{} {n}", elab("Lit.LInt")),
-        Lit::Bool(b) => format!("{} {}", elab("Lit.LBool"), if *b { "True" } else { "False" }),
-        Lit::Str(s) => format!("{} {}", elab("Lit.LStr"), quote(s)),
-        Lit::Char(c) => format!("{} {}", elab("Lit.LChar"), idyllic_ast::show_char(*c)),
+        Lit::Unit => elab("Lit.Unit"),
+        Lit::Int(n) if *n < 0 => format!("{} (0 - {})", elab("Lit.Int"), n.unsigned_abs()),
+        Lit::Int(n) => format!("{} {n}", elab("Lit.Int")),
+        Lit::Bool(b) => format!("{} {}", elab("Lit.Bool"), if *b { "True" } else { "False" }),
+        Lit::Str(s) => format!("{} {}", elab("Lit.Str"), quote(s)),
+        Lit::Char(c) => format!("{} {}", elab("Lit.Char"), idyllic_ast::show_char(*c)),
         Lit::Float(_) | Lit::Float32(_) | Lit::Word(..) => return None,
     })
 }

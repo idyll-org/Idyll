@@ -41,9 +41,10 @@ arg : (i : Int) -> Maybe String ! Process
 arg i = argIn (argv ()) i
 
 argIn : (xs : Array String) -> (i : Int) -> Maybe String
-argIn xs i = case arrayIndex xs i of
-  Just ok -> Just (arrayAt xs i ok)
-  Nothing -> Nothing
+argIn xs i =
+  case arrayIndex xs i of
+    Just ok -> Just (arrayAt xs i ok)
+    Nothing -> Nothing
 
 -- The environment variable, or `fallback` if it is not set.
 @pub
@@ -83,11 +84,7 @@ record Command = {
 -- What a program run to its end answered: its exit status, -1 where a
 -- signal ended it, and what it wrote to standard output and standard error.
 @pub
-record Output = {
-  status : Int,
-  stdout : String,
-  stderr : String
-}
+record Output = { status : Int, stdout : String, stderr : String }
 
 -- `program`, with no arguments, here, in this program's environment.
 @pub
@@ -116,25 +113,42 @@ withDir dir (Command { program = p, args = xs, dir = bd, env = vs }) =
 @pub
 withEnv : String -> String -> (c : [1] Command) -> Command
 withEnv name value (Command { program = p, args = xs, dir = d, env = bvs }) =
-  let [vs] = bvs in Command { program = p, args = xs, dir = d, env = [L.append vs ((name, value) :: Nil)] }
+  let
+    [vs] = bvs
+  in Command { program = p, args = xs, dir = d, env = [L.append vs ((name, value) :: Nil)] }
 
 -- Run it to its end, keeping what it wrote: `Err` if it could not be
 -- started.
 @pub
 runCommand : (c : [1] Command) -> Result String Output ! Process
 runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
-  let [p] = bp in let [xs] = bxs in let [d] = bd in let [vs] = bvs in
-  case spawnCaptured p (arrayFromList xs) d (envOf vs) of
-  Ok out -> Ok (Output { status = processStatus out, stdout = processStdout out, stderr = processStderr out })
-  Err why -> Err why
+  let
+    [p] = bp
+  in let
+    [xs] = bxs
+  in let
+    [d] = bd
+  in let
+    [vs] = bvs
+  in case spawnCaptured p (arrayFromList xs) d (envOf vs) of
+    Ok out ->
+      Ok (Output {
+        status = processStatus out,
+        stdout = processStdout out,
+        stderr = processStderr out
+      })
+    Err why -> Err why
 
 -- Run it to its end, writing where this program does: its exit status, or
 -- `Err` if it could not be started.
 @pub
 runCommandInherit : (c : [1] Command) -> Result String Int ! Process
 runCommandInherit (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
-  let [p] = bp in let [xs] = bxs in let [d] = bd in let [vs] = bvs in
-  spawnInherited p (arrayFromList xs) d (envOf vs)
+  let
+    [p] = bp
+  in let
+    [xs] = bxs
+  in let [d] = bd in let [vs] = bvs in spawnInherited p (arrayFromList xs) d (envOf vs)
 
 -- Run `program` with `args` to its end, keeping what it wrote.
 @pub
@@ -152,10 +166,13 @@ runInherit program args = runCommandInherit (withArgs args (command program))
 -- and what it wrote to standard error.
 @pub
 runOk : String -> List String -> Result String String ! Process
-runOk program args = case run program args of
-  Err why -> Err why
-  Ok out -> if out.status == 0 then Ok out.stdout
-    else Err (program ++ " exited with status " ++ showInt out.status ++ ": " ++ out.stderr)
+runOk program args =
+  case run program args of
+    Err why -> Err why
+    Ok out ->
+      if out.status == 0
+        then Ok out.stdout
+        else Err (program ++ " exited with status " ++ showInt out.status ++ ": " ++ out.stderr)
 
 -- Whether it ended with status 0.
 @pub
@@ -163,4 +180,6 @@ succeeded : Output -> Bool
 succeeded out = out.status == 0
 
 envOf : List (String, String) -> Array EnvVar
-envOf vars = arrayFromList (L.map (\(v : (String, String)) -> case v of (name, value) -> envVar name value) vars)
+envOf vars =
+  arrayFromList (L.map (\(v : (String, String)) ->
+    case v of (name, value) -> envVar name value) vars)
