@@ -265,7 +265,9 @@ with its Emacs key bindings. You can move around a multi-line entry and fix earl
 before submitting it; pressing Enter on a non-empty line inserts a new
 line wherever the cursor is.
 
-Submitted entries are kept in `.repl_history` in the current directory.
+Submitted entries are kept in `repl_history` in your own data directory
+(`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
+macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started in.
 **Up** recalls the previous entry *as a whole*, with the cursor at its end.
 Pressing **Up** again moves the cursor up through that entry's lines, and
 once it reaches the first line the next **Up** recalls the entry before it.

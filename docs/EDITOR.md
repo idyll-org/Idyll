@@ -500,8 +500,10 @@ module parses again.
   over the cursor the checker gave one; over a space or a comment, nothing.
 - **Definition**: where the name is bound: in the file, in another module
   of the package, or, for one from Std or the prelude, in its source,
-  written out (once, unchanged after) to a directory of the system's
-  temporary one named for those sources, `idyll-std-<hash>`. A name another
+  written out (once, unchanged after) to a directory of the user's cache
+  named for those sources, `idyll/std-<hash>` (under `$XDG_CACHE_HOME` or
+  `~/.cache`, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows).
+  A name another
   package gives has no definition yet.
 - **References** and **document highlights**: every place the package names
   what the name at the cursor means (and what is bound at the same place:
