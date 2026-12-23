@@ -144,6 +144,15 @@ enum Cmd {
         #[command(flatten)]
         cfg: CfgArgs,
     },
+    /// The REPL, inside a package: its root module's definitions, its
+    /// modules and what it depends on are in scope, and it is read again
+    /// when one of its files changes (or on `:reload`), keeping what was
+    /// defined at the prompt. `idyll` alone is the REPL outside any package.
+    Repl {
+        /// The package, or a directory or file inside it.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Create a package: an `Idyll.toml` and a `src/Main.idl` that runs.
     /// `idyll new DIR` is the same, in a new directory.
     ///
@@ -487,12 +496,13 @@ fn command() -> ExitCode {
     });
     // Say what is being done -- `Compiling`, `Finished` -- except in the
     // REPL, whose terminal is not ours to write to.
-    if cli.cmd.is_some() {
+    if cli.cmd.as_ref().is_some_and(|c| !matches!(c, Cmd::Repl { .. })) {
         status::enable();
     }
     match cli.cmd {
         // No subcommand → interactive REPL.
-        None => repl::run(&opts, cli.cut),
+        None => repl::run(&opts, cli.cut, None),
+        Some(Cmd::Repl { path }) => repl::run(&opts, cli.cut, Some(&path)),
         Some(Cmd::Build { path, emit, packages, profile, cfg, target, debug_info }) => {
             let selected = select(&packages.selection(), &path);
             let mut profile = profile.resolve(&path);
