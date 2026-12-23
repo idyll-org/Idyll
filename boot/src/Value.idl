@@ -120,15 +120,17 @@ rowTails (Row ls ts) = M.toList ts
 @pub
 rowInsert : (r : Row) -> (key : String) -> (v : Value) -> (tail : Bool) -> Row
 rowInsert (Row ls ts) key v tail =
-  if tail then (if M.member key ts then Row ls ts else Row ls (M.insert key v ts))
-  else (if M.member key ls then Row ls ts else Row (M.insert key v ls) ts)
+  if tail
+    then (if M.member key ts then Row ls ts else Row ls (M.insert key v ts))
+    else (if M.member key ls then Row ls ts else Row (M.insert key v ls) ts)
 
 -- A row as a value: one that is a lone row variable is that variable.
 @pub
 rowValue : (r : Row) -> Value
-rowValue (Row ls ts) = case (M.null ls, M.toList ts) of
-  (True, (k, v) :: Nil) -> v
-  _ -> Value.Row (Row ls ts)
+rowValue (Row ls ts) =
+  case (M.null ls, M.toList ts) of
+    (True, (k, v) :: Nil) -> v
+    _ -> Value.Row (Row ls ts)
 
 @pub
 appendL : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
@@ -162,7 +164,8 @@ envGet (v :: rest) i = if i == 0 then v else envGet rest (i - 1)
 -- An environment without its `n` innermost values.
 @pub
 envOuter : (env : List Value) -> (n : Int) -> List Value ! Div
-envOuter env n = if n <= 0 then env else (case env of { Nil -> Nil; v :: rest -> envOuter rest (n - 1) })
+envOuter env n =
+  if n <= 0 then env else (case env of { Nil -> Nil; v :: rest -> envOuter rest (n - 1) })
 
 -- ---------------------------------------------------------------------------
 -- Symbolic grades
@@ -188,10 +191,11 @@ polyAtom key v = addTerm polyZero key (v :: Nil) G.one
 
 addTerm : (p : Poly) -> (key : String) -> (atoms : List Value) -> (g : Grade) -> Poly
 addTerm (Poly m) key atoms g =
-  if G.isZero g then Poly m
-  else (case M.lookup key m of
-    Just (as, h) -> Poly (M.insert key (as, G.add h g) m)
-    Nothing -> Poly (M.insert key (atoms, g) m))
+  if G.isZero g
+    then Poly m
+    else (case M.lookup key m of
+      Just (as, h) -> Poly (M.insert key (as, G.add h g) m)
+      Nothing -> Poly (M.insert key (atoms, g) m))
 
 @pub
 polyIsZero : (p : Poly) -> Bool
@@ -199,10 +203,11 @@ polyIsZero (Poly m) = M.null m
 
 @pub
 polyAsConstant : (p : Poly) -> Maybe Grade
-polyAsConstant (Poly m) = case M.toList m of
-  Nil -> Just G.zero
-  (k, (as, g)) :: Nil -> if k == "" then Just g else Nothing
-  _ -> Nothing
+polyAsConstant (Poly m) =
+  case M.toList m of
+    Nil -> Just G.zero
+    (k, (as, g)) :: Nil -> if k == "" then Just g else Nothing
+    _ -> Nothing
 
 -- Each monomial: its key, atoms and coefficient, constant term first.
 @pub
@@ -223,9 +228,10 @@ keysOf ((k, x) :: rest) = k :: keysOf rest
 
 @pub
 coefficient : (p : Poly) -> (key : String) -> Grade
-coefficient (Poly m) key = case M.lookup key m of
-  Just (as, g) -> g
-  Nothing -> G.zero
+coefficient (Poly m) key =
+  case M.lookup key m of
+    Just (as, g) -> g
+    Nothing -> G.zero
 
 @pub
 polyAdd : (p : Poly) -> (q : Poly) -> Poly
@@ -240,30 +246,49 @@ addAll p ((k, as, g) :: rest) = addAll (addTerm p k as g) rest
 polyJoin : (p : Poly) -> (q : Poly) -> Poly
 polyJoin (Poly a) (Poly b) = Poly (joinTheirs (joinMine (M.toList a) b a) (M.toList b))
 
-joinMine : (mine : List (String, (List Value, Grade))) -> (theirs : Map String (List Value, Grade)) -> (acc : Map String (List Value, Grade)) -> Map String (List Value, Grade)
+joinMine
+   : (mine : List (String, (List Value, Grade)))
+  -> (theirs : Map String (List Value, Grade))
+  -> (acc : Map String (List Value, Grade))
+  -> Map String (List Value, Grade)
 joinMine Nil theirs acc = acc
 joinMine ((k, (as, g)) :: rest) theirs acc =
-  if M.member k theirs then joinMine rest theirs acc else joinMine rest theirs (M.insert k (as, G.join g G.zero) acc)
+  if M.member k theirs
+    then joinMine rest theirs acc
+    else joinMine rest theirs (M.insert k (as, G.join g G.zero) acc)
 
-joinTheirs : (acc : Map String (List Value, Grade)) -> (theirs : List (String, (List Value, Grade))) -> Map String (List Value, Grade)
+joinTheirs
+   : (acc : Map String (List Value, Grade))
+  -> (theirs : List (String, (List Value, Grade)))
+  -> Map String (List Value, Grade)
 joinTheirs acc Nil = acc
-joinTheirs acc ((k, (as, g)) :: rest) = case M.lookup k acc of
-  Just (bs, h) -> joinTheirs (M.insert k (bs, G.join h g) acc) rest
-  Nothing -> joinTheirs (M.insert k (as, G.join g G.zero) acc) rest
+joinTheirs acc ((k, (as, g)) :: rest) =
+  case M.lookup k acc of
+    Just (bs, h) -> joinTheirs (M.insert k (bs, G.join h g) acc) rest
+    Nothing -> joinTheirs (M.insert k (as, G.join g G.zero) acc) rest
 
 @pub
 polyMul : (p : Poly) -> (q : Poly) -> Poly
 polyMul p q = mulRows (polyTerms p) (polyTerms q) polyZero
 
-mulRows : (ps : List (String, List Value, Grade)) -> (qs : List (String, List Value, Grade)) -> (acc : Poly) -> Poly
+mulRows
+   : (ps : List (String, List Value, Grade))
+  -> (qs : List (String, List Value, Grade))
+  -> (acc : Poly)
+  -> Poly
 mulRows Nil qs acc = acc
 mulRows (t :: rest) qs acc = mulRows rest qs (mulOne t qs acc)
 
-mulOne : (t : (String, List Value, Grade)) -> (qs : List (String, List Value, Grade)) -> (acc : Poly) -> Poly
+mulOne
+   : (t : (String, List Value, Grade))
+  -> (qs : List (String, List Value, Grade))
+  -> (acc : Poly)
+  -> Poly
 mulOne t Nil acc = acc
 mulOne (k1, a1, g1) ((k2, a2, g2) :: rest) acc =
-  let pairs = sortPairs (appendL (zipKeys (splitKey k1) a1) (zipKeys (splitKey k2) a2)) in
-  mulOne (k1, a1, g1) rest (addTerm acc (S.join sep (firsts pairs)) (seconds pairs) (G.mul g1 g2))
+  let
+    pairs = sortPairs (appendL (zipKeys (splitKey k1) a1) (zipKeys (splitKey k2) a2))
+  in mulOne (k1, a1, g1) rest (addTerm acc (S.join sep (firsts pairs)) (seconds pairs) (G.mul g1 g2))
 
 splitKey : (k : String) -> List String
 splitKey k = if k == "" then Nil else S.split sep k
@@ -287,14 +312,16 @@ sortPairs (p :: rest) = insertPair p (sortPairs rest)
 
 insertPair : (p : (String, Value)) -> (ps : List (String, Value)) -> List (String, Value)
 insertPair p Nil = p :: Nil
-insertPair (k, v) ((k2, v2) :: rest) = if k2 < k then (k2, v2) :: insertPair (k, v) rest else (k, v) :: (k2, v2) :: rest
+insertPair (k, v) ((k2, v2) :: rest) =
+  if k2 < k then (k2, v2) :: insertPair (k, v) rest else (k, v) :: (k2, v2) :: rest
 
 -- As a value: a polynomial that is one atom once is that atom.
 @pub
 polyValue : (p : Poly) -> Value
-polyValue (Poly m) = case M.toList m of
-  (k, (a :: Nil, g)) :: Nil -> if G.eq g G.one and k != "" then a else Value.Grade (Poly m)
-  _ -> Value.Grade (Poly m)
+polyValue (Poly m) =
+  case M.toList m of
+    (k, (a :: Nil, g)) :: Nil -> if G.eq g G.one and k != "" then a else Value.Grade (Poly m)
+    _ -> Value.Grade (Poly m)
 
 -- ---------------------------------------------------------------------------
 -- Natural numbers (`value.rs`'s `NatSum`; what computes with them is
@@ -341,9 +368,10 @@ natIsZero (NatSum d c as) = c == 0 and (case as of { Nil -> True; _ -> False })
 -- The atom it is, if it is one atom added once and nothing else.
 @pub
 natLoneAtom : (s : NatSum) -> Maybe Value
-natLoneAtom (NatSum d c as) = case as of
-  (k, v, n) :: Nil -> if n == 1 and c == 0 then Just v else Nothing
-  _ -> Nothing
+natLoneAtom (NatSum d c as) =
+  case as of
+    (k, v, n) :: Nil -> if n == 1 and c == 0 then Just v else Nothing
+    _ -> Nothing
 
 -- The atoms, each as many times as it is added, in order.
 @pub
@@ -366,9 +394,10 @@ natPred (NatSum d c as) = if c > 0 then Just (NatSum d (c - 1) as) else Nothing
 -- whether or not it has been through any arithmetic.
 @pub
 natValue : (s : NatSum) -> Value
-natValue s = case natLoneAtom s of
-  Just a -> a
-  Nothing -> Value.Nat s
+natValue s =
+  case natLoneAtom s of
+    Just a -> a
+    Nothing -> Value.Nat s
 
 -- ---------------------------------------------------------------------------
 -- Keys
@@ -401,15 +430,18 @@ atomKey (BoxIntro e) = "[" ++ atomKey e ++ "]"
 atomKey (BoxTy g a) = atomKey a ++ " [" ++ atomKey g ++ "]"
 atomKey (GradeRange lo hi) = "(" ++ atomKey lo ++ ".." ++ atomKey hi ++ ")"
 atomKey (Value.Grade p) = "(" ++ S.join "+" (gradeTermKeys (polyTerms p)) ++ ")"
-atomKey (Value.Nat (NatSum d c as)) = "(nat " ++ showInt c ++ " + " ++ S.join "+" (natTermKeys as) ++ ")"
+atomKey (Value.Nat (NatSum d c as)) =
+  "(nat " ++ showInt c ++ " + " ++ S.join "+" (natTermKeys as) ++ ")"
 atomKey (Prim p args) = C.primName p ++ S.join "" (argKeys args)
 atomKey (Comp t e) = "(" ++ atomKey t ++ " ! " ++ atomKey e ++ ")"
-atomKey (Value.Row r) = "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
+atomKey (Value.Row r) =
+  "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
 atomKey v = C.unsure
 
 gradeTermKeys : (ts : List (String, List Value, Grade)) -> List String
 gradeTermKeys Nil = Nil
-gradeTermKeys ((k, as, g) :: rest) = (G.show g ++ "*" ++ S.join "*" (splitKey k)) :: gradeTermKeys rest
+gradeTermKeys ((k, as, g) :: rest) =
+  (G.show g ++ "*" ++ S.join "*" (splitKey k)) :: gradeTermKeys rest
 
 natTermKeys : (as : List (String, Value, Int)) -> List String ! Div
 natTermKeys Nil = Nil
