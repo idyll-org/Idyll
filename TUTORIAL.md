@@ -2766,7 +2766,12 @@ seen to end where a test bounds what it counts. Counting down, a call on
 `n - 1` (or `n` less any number) ends where a test says `n` is above a
 number, as `n <= 0` does for the branch after it; counting up, a call on
 `i + 1` ends where a test says `i` is below a number, or below another
-parameter passed on as it is:
+parameter passed on as it is. An `Int` wraps, one past the largest being
+the smallest, so the step may not take it past the end before the test
+stops it: a number in the test must be at least the step from the end,
+and up to a parameter, which may be the largest `Int`, the step is `1`
+and the test is `i < n` (`i <= n` lets `i` reach the largest, and the
+next is the smallest):
 
 ```idris
 > countdown : Int -> Int
@@ -5174,8 +5179,9 @@ These aren't implemented yet. This section shrinks as they land.
   not as the literal that built it. Natively, an array or a vector as a
   program's answer is shown as `<value>`, as any structure is.
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only
-  where a test bounds what it counts by a number or, counting up, by a
-  parameter passed on as it is; any other bound (`n / 2`, a length worked
+  where a test bounds what it counts by a number or, counting up by 1, by a
+  parameter passed on as it is, and the step can't take it past the end of
+  `Int`; any other bound (`n / 2`, a length worked
   out) needs `! Div`, or `@terminating` to vouch for it. Only top-level definitions compute in
   types: one defined in a `let` inside a function stays put.
 - **More of effects.** Natively, a program with a handler keeps every

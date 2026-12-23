@@ -23,6 +23,15 @@
 //! again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to end, as it
 //! does not for a negative `n`.
 //!
+//! An `Int` wraps: one past the largest is the smallest. So a step counts
+//! only where it cannot go past the end before the test stops it. Counting
+//! down by `k` under a test that `n` is above `c`, `c` (or `c + 1`, where
+//! the test is strict) less `k` must be an `Int`; counting up to a number,
+//! the same the other way. Counting up to another parameter, which may be
+//! the largest `Int`, the step must be `1` and the test strict, `i < n`:
+//! `i + 2` from the largest less one, or `i + 1` from the largest where
+//! `i <= n`, goes round.
+//!
 //! The composed calls could be as many as there are summaries, so few are
 //! kept ([`terminates`]). What an argument is says which of the caller's
 //! parameters it came from, and there is one at most, so a summary is a
@@ -212,14 +221,16 @@ fn place(s: Slot, n: usize) -> Option<usize> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Atom {
     Var(Lvl),
-    Lit,
+    Lit(i64),
 }
 
-/// What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
+/// What a branch knows, of a test it is under: `lo < hi` (`strict`), or
+/// `lo <= hi`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Fact {
     lo: Atom,
     hi: Atom,
+    strict: bool,
 }
 
 /// How a recursive group's termination came out: whether it ends, and if
@@ -241,6 +252,9 @@ pub enum Counted {
     Down,
     /// `f n = f (n + 1)`
     Up,
+    /// by a step that a test stops, but not before it may go past the
+    /// largest or the smallest `Int`, and round: `if i < n then f (i + 2) n`
+    Past,
     /// either, where the call is in a definition local to another of the
     /// loop, so that a test in that is not known where the call is
     Apart,
@@ -643,7 +657,7 @@ impl Walk<'_> {
                 Some(Some((p, Rel::Same))) => Some(*p),
                 _ => None,
             },
-            Atom::Lit => None,
+            Atom::Lit(_) => None,
         }
     }
 
@@ -652,7 +666,7 @@ impl Walk<'_> {
         match c {
             Core::Runtime(_, inner) => self.atom(inner, lvl),
             Core::Var(i, _) => Some(Atom::Var(lvl - i - 1)),
-            _ => self.number(c).map(|_| Atom::Lit),
+            _ => self.number(c).map(Atom::Lit),
         }
     }
 
@@ -697,7 +711,7 @@ impl Walk<'_> {
             Core::App(f, b) => match &**f {
                 Core::App(op, a) if matches!(**op, Core::Prim(idyllic_builtins::Prim::IntLt)) => {
                     let (a, b) = (self.atom(a, lvl)?, self.atom(b, lvl)?);
-                    Some((Fact { lo: a, hi: b }, Fact { lo: b, hi: a }))
+                    Some((Fact { lo: a, hi: b, strict: true }, Fact { lo: b, hi: a, strict: false }))
                 }
                 _ => None,
             },
@@ -721,21 +735,53 @@ impl Walk<'_> {
 
     /// Whether a test around here says `p` is above a number.
     fn below(&self, p: usize) -> bool {
-        self.facts.iter().any(|f| f.lo == Atom::Lit && self.fact_param(f.hi) == Some(p))
+        self.facts.iter().any(|f| matches!(f.lo, Atom::Lit(_)) && self.fact_param(f.hi) == Some(p))
+    }
+
+    /// Whether one says it is above a number far enough from the smallest
+    /// `Int` that `p` less `k` is not past it.
+    fn below_by(&self, p: usize, k: i64) -> bool {
+        self.facts.iter().any(|f| match f.lo {
+            Atom::Lit(c) if self.fact_param(f.hi) == Some(p) => {
+                // (none is above the largest: there, nothing is called)
+                let least = if f.strict { c.checked_add(1) } else { Some(c) };
+                least.is_none_or(|m| m.checked_sub(k).is_some())
+            }
+            _ => false,
+        })
     }
 
     /// Whether one says it is below a number.
     fn above(&self, p: usize) -> bool {
-        self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && f.hi == Atom::Lit)
+        self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && matches!(f.hi, Atom::Lit(_)))
     }
 
-    /// Whether one says it is below the parameter `q`, or below some other
-    /// if there is none.
-    fn under_param(&self, p: usize, q: Option<usize>) -> bool {
-        self.facts.iter().any(|f| {
-            let hi = self.fact_param(f.hi);
-            self.fact_param(f.lo) == Some(p) && if q.is_some() { hi == q } else { hi.is_some() }
+    /// Whether one says it is below a number far enough from the largest
+    /// `Int` that `p` plus `k` is not past it.
+    fn above_by(&self, p: usize, k: i64) -> bool {
+        self.facts.iter().any(|f| match f.hi {
+            Atom::Lit(c) if self.fact_param(f.lo) == Some(p) => {
+                let most = if f.strict { c.checked_sub(1) } else { Some(c) };
+                most.is_none_or(|m| m.checked_add(k).is_some())
+            }
+            _ => false,
         })
+    }
+
+    /// Whether one says it is below another parameter.
+    fn under_param(&self, p: usize) -> bool {
+        self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && self.fact_param(f.hi).is_some())
+    }
+
+    /// Whether one says, strictly, that it is below the parameter `q`, or
+    /// below some other if there is none, so that `p` plus `k` is not past
+    /// the largest `Int`, whatever that parameter is: where `k` is `1`.
+    fn under_param_by(&self, p: usize, q: Option<usize>, k: i64) -> bool {
+        k == 1
+            && self.facts.iter().any(|f| {
+                let hi = self.fact_param(f.hi);
+                f.strict && self.fact_param(f.lo) == Some(p) && if q.is_some() { hi == q } else { hi.is_some() }
+            })
     }
 
     /// The summary of a call of a definition of `m` parameters with `args`.
@@ -747,8 +793,17 @@ impl Walk<'_> {
         for &(p, k) in steps.iter().flatten() {
             if k < 0 && !self.below(p) {
                 self.counted = Counted::Down;
-            } else if k > 0 && !self.above(p) && !self.under_param(p, None) && self.counted == Counted::No {
+            } else if k > 0 && !self.above(p) && !self.under_param(p) && self.counted == Counted::No {
                 self.counted = Counted::Up;
+            } else if self.counted == Counted::No {
+                let bounded = if k < 0 {
+                    self.below_by(p, -k)
+                } else {
+                    self.above_by(p, k) || self.under_param_by(p, None, k)
+                };
+                if !bounded {
+                    self.counted = Counted::Past;
+                }
             }
         }
         let from = |s: Slot, rel: Rel| place(s, n).map(|i| (i, rel));
@@ -757,17 +812,17 @@ impl Walk<'_> {
                 Slot::Param(j) => origins[j],
                 Slot::Down(j) => match (params[j], steps[j]) {
                     (Some(p), _) => from(Slot::Down(p), Rel::Same),
-                    (_, Some((p, k))) if k < 0 && self.below(p) => from(Slot::Down(p), Rel::Smaller),
+                    (_, Some((p, k))) if k < 0 && self.below_by(p, -k) => from(Slot::Down(p), Rel::Smaller),
                     _ => None,
                 },
                 Slot::Up(j) => match (params[j], steps[j]) {
                     (Some(p), _) => from(Slot::Up(p), Rel::Same),
-                    (_, Some((p, k))) if k > 0 && self.above(p) => from(Slot::Up(p), Rel::Smaller),
+                    (_, Some((p, k))) if k > 0 && self.above_by(p, k) => from(Slot::Up(p), Rel::Smaller),
                     _ => None,
                 },
                 Slot::Gap(jq, jp) => match (params[jq]?, params[jp], steps[jp]) {
                     (q, Some(p), _) if p != q => from(Slot::Gap(q, p), Rel::Same),
-                    (q, _, Some((p, k))) if p != q && k > 0 && self.under_param(p, Some(q)) => from(Slot::Gap(q, p), Rel::Smaller),
+                    (q, _, Some((p, k))) if p != q && self.under_param_by(p, Some(q), k) => from(Slot::Gap(q, p), Rel::Smaller),
                     _ => None,
                 },
             })
