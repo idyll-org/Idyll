@@ -65,20 +65,20 @@ use Certain (certain)
 -- a record with fields that are types, and a descriptor for each; nothing;
 -- a function given two values at once.
 @pub
-data Param = PmValue Rep | PmDesc | PmFamily | PmKeyed | PmHeld | PmDict Rep Int (List Int) | PmSkip | PmPair
+data Param = Value Rep | Desc | Family | Keyed | Held | Dict Rep Int (List Int) | Skip | Pair
 
-use Param (PmKeyed, PmHeld, PmDict, PmSkip)
+use Param (Keyed, Held, Dict, Skip)
 
 paramEq : (a : Param) -> (b : Param) -> Bool ! Div
 paramEq a b = case (a, b) of
-  (Param.PmValue r, Param.PmValue q) -> K.repEq r q
-  (Param.PmDesc, Param.PmDesc) -> True
-  (Param.PmFamily, Param.PmFamily) -> True
-  (PmKeyed, PmKeyed) -> True
-  (PmHeld, PmHeld) -> True
-  (PmDict r c fs, PmDict q d gs) -> K.repEq r q and c == d and intsEq fs gs
-  (PmSkip, PmSkip) -> True
-  (Param.PmPair, Param.PmPair) -> True
+  (Param.Value r, Param.Value q) -> K.repEq r q
+  (Param.Desc, Param.Desc) -> True
+  (Param.Family, Param.Family) -> True
+  (Keyed, Keyed) -> True
+  (Held, Held) -> True
+  (Dict r c fs, Dict q d gs) -> K.repEq r q and c == d and intsEq fs gs
+  (Skip, Skip) -> True
+  (Param.Pair, Param.Pair) -> True
   _ -> False
 
 intsEq : (xs : List Int) -> (ys : List Int) -> Bool
@@ -89,13 +89,13 @@ intsEq xs ys = False
 -- What a `def` made of part of another is of: a recursive definition
 -- inside another, by its unique, or anything else, by its symbol.
 @pub
-data Owner = OLocal Int | OPart Symbol
+data Owner = Local Int | Part Symbol
 
 use Owner.*
 
 ownerKey : (o : Owner) -> String ! Div
-ownerKey (OLocal u) = "L" ++ showInt u
-ownerKey (OPart s) = "P" ++ symbolText s
+ownerKey (Local u) = "L" ++ showInt u
+ownerKey (Part s) = "P" ++ symbolText s
 
 -- What a variable of Core's context is, in Cut: a value, and how its
 -- variable holds it; a type parameter (its descriptor variable, if there
@@ -104,9 +104,9 @@ ownerKey (OPart s) = "P" ++ symbolText s
 -- of its own; a top-level value; a top-level function, with its
 -- parameters; a primitive; a handler clause's resumption.
 @pub
-data Slot = SlVar String Rep | SlTypeVar (Maybe String) String | SlFamily String String | SlErased | SlMissing Owner | SlVal Symbol | SlDef Symbol (List Param) | SlPrim Int | SlResume String
+data Slot = Var String Rep | TypeVar (Maybe String) String | Family String String | Erased | Missing Owner | Val Symbol | Def Symbol (List Param) | Prim Int | Resume String
 
-use Slot (SlTypeVar, SlFamily, SlErased, SlMissing, SlResume)
+use Slot (TypeVar, Family, Erased, Missing, Resume)
 
 -- Where a term is lowered: what each variable in scope is, by level; the
 -- typer's scope; the fields that are types of the records bound at these
@@ -291,9 +291,9 @@ sameAsAny r = False
 -- Whether `env`'s variable at `lvl` is there when the program runs.
 there : (env : Env) -> (lvl : Int) -> Bool ! Div
 there env lvl = case slotAt env lvl of
-  Just SlErased -> False
-  Just (SlTypeVar Nothing a) -> False
-  Just (SlResume r) -> False
+  Just Erased -> False
+  Just (TypeVar Nothing a) -> False
+  Just (Resume r) -> False
   Just s -> True
   Nothing -> False
 
@@ -301,7 +301,7 @@ there env lvl = case slotAt env lvl of
 valueVar : (env : Env) -> (c : Core) -> Maybe String ! Div
 valueVar env c = case c of
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlVar v r) -> Just v
+    Just (Slot.Var v r) -> Just v
     _ -> Nothing)
   _ -> Nothing
 
@@ -403,7 +403,7 @@ holding : (l : Lw) -> (h : String) -> (told : Maybe Rep) -> (Bnd, Slot) ! Checks
 holding l h told =
   let n = name l h in
   let r = (case told of { Just x -> x; Nothing -> Any }) in
-  (bnd n r, Slot.SlVar n r)
+  (bnd n r, Slot.Var n r)
 
 -- ---------------------------------------------------------------------------
 -- Representations, as `env` has them
@@ -426,7 +426,7 @@ settled l env r = case r of
   TRep.Any -> Just Any
   TRep.Desc -> Just Desc
   TRep.Var lvl -> (case slotAt env lvl of
-    Just (SlTypeVar (Just d) a) -> Just (Rep.Var a)
+    Just (TypeVar (Just d) a) -> Just (Rep.Var a)
     _ -> Nothing)
   Field lvl i -> (case findField env.eFields lvl i of
     Just (Just d, a) -> Just (Rep.Var a)
@@ -477,21 +477,21 @@ tellable l env r = case Y.toldBy l.lwTy r of
 tellsAll : (l : Lw) -> (env : Env) -> (r : TRep) -> (ls : List Int) -> (all : Bool) -> (missing : List (Owner, Int)) -> (Bool, List (Owner, Int)) ! Checks
 tellsAll l env r Nil all missing = (all, missing)
 tellsAll l env r (lvl :: rest) all missing = case slotAt env lvl of
-  Just (SlMissing owner) -> tellsAll l env r rest all (V.snoc missing (owner, lvl))
+  Just (Missing owner) -> tellsAll l env r rest all (V.snoc missing (owner, lvl))
   slot -> tellsAll l env r rest (all and tells r slot) missing
 
 tells : (r : TRep) -> (slot : Maybe Slot) -> Bool
 tells r slot = case (r, slot) of
-  (TRep.Var x, Just (SlTypeVar (Just d) a)) -> True
-  (TRep.Var x, Just (Slot.SlVar v Desc)) -> True
-  (Of x, Just (SlTypeVar (Just d) a)) -> True
-  (Of x, Just (SlFamily d w)) -> True
-  (Of x, Just (Slot.SlVar v q)) -> True
-  (Field x i, Just (Slot.SlVar v q)) -> True
-  (Stuck x, Just SlErased) -> False
-  (Stuck x, Just (SlTypeVar Nothing a)) -> False
-  (Stuck x, Just (SlResume v)) -> False
-  (Stuck x, Just (SlMissing o)) -> False
+  (TRep.Var x, Just (TypeVar (Just d) a)) -> True
+  (TRep.Var x, Just (Slot.Var v Desc)) -> True
+  (Of x, Just (TypeVar (Just d) a)) -> True
+  (Of x, Just (Family d w)) -> True
+  (Of x, Just (Slot.Var v q)) -> True
+  (Field x i, Just (Slot.Var v q)) -> True
+  (Stuck x, Just Erased) -> False
+  (Stuck x, Just (TypeVar Nothing a)) -> False
+  (Stuck x, Just (Resume v)) -> False
+  (Stuck x, Just (Missing o)) -> False
   (Stuck x, Just s) -> True
   _ -> False
 
@@ -577,7 +577,7 @@ captured l env c = case Y.fst (appliedTo c) of
 firstCaptured : (l : Lw) -> (env : Env) -> (ls : List Int) -> Maybe TRep ! Checks
 firstCaptured l env Nil = Nothing
 firstCaptured l env (lvl :: rest) = case slotAt env lvl of
-  Just (Slot.SlVar v q) ->
+  Just (Slot.Var v q) ->
     if K.repEq q Desc then firstCaptured l env rest
     else
       let r = Y.rep l.lwTy env.eScope (Y.varType env.eScope lvl) in
@@ -624,7 +624,7 @@ refuse l env t r =
 firstErased : (env : Env) -> (ls : List Int) -> Maybe Int ! Div
 firstErased env Nil = Nothing
 firstErased env (lvl :: rest) = case slotAt env lvl of
-  Just SlErased -> Just lvl
+  Just Erased -> Just lvl
   _ -> firstErased env rest
 
 lookupMade : (ms : List (Int, String)) -> (lvl : Int) -> Maybe String
@@ -671,12 +671,12 @@ allHashed (p :: rest) = S.startsWith "#" p and allHashed rest
 toplevel : (l : Lw) -> (env : Env) -> (sym : Symbol) -> (rhs : Core) -> Slot ! Checks
 toplevel l env sym rhs =
   -- a type, a row or a type family is nothing at run time
-  if Y.isTypeFormer l.lwTy env.eScope rhs then SlErased
+  if Y.isTypeFormer l.lwTy env.eScope rhs then Erased
   else if isLambda rhs then
     let params = paramsOf l env rhs (Just sym) in
     let d = def l sym env rhs (Just sym) in
     let _ = pushDef l d in
-    Slot.SlDef sym params
+    Slot.Def sym params
   else
     let r = repOf l env rhs in
     -- one that may abort gives up where it is, as the program does
@@ -687,7 +687,7 @@ toplevel l env sym rhs =
         abortHandler l abort b body0 r Halt
       Nothing -> term l env rhs Halt) in
     let _ = setRef l.lwVals (Val { vlSymbol = sym, vlRep = r, vlBody = body } :: getRef l.lwVals) in
-    Slot.SlVal sym
+    Slot.Val sym
 
 -- Whether the program may put a release on a thread's release stack:
 -- whether one of its definitions mentions `threadDefer`.
@@ -740,20 +740,20 @@ paramsLoop l env c out = case lambda c of
       (env2, params, repVars) ->
         let fields = fieldsAt env2.eFields lvl in
         let p = (case lastSlot env2 of
-          Just (SlFamily d w) -> Param.PmFamily
+          Just (Family d w) -> Param.Family
           last ->
-            if V.lengthL env2.eKeys > keys then PmKeyed
-            else if (case last of { Just (Slot.SlVar v q) -> True; _ -> False }) and (case params of { b :: rest -> K.repEq b.bnRep Any; Nil -> False }) then PmHeld
+            if V.lengthL env2.eKeys > keys then Keyed
+            else if (case last of { Just (Slot.Var v q) -> True; _ -> False }) and (case params of { b :: rest -> K.repEq b.bnRep Any; Nil -> False }) then Held
             else (case params of
               b :: rest -> (case fields of
                 f :: fs ->
                   let tv = Y.varType env2.eScope lvl in
                   let ctor = (case Y.recordTypeFields l.lwTy tv of { Just (k, fs2) -> k; Nothing -> 0 }) in
-                  PmDict b.bnRep ctor fields
+                  Dict b.bnRep ctor fields
                 Nil -> (case repVars of
-                  Nil -> Param.PmValue b.bnRep
-                  _ -> Param.PmDesc))
-              Nil -> PmSkip)) in
+                  Nil -> Param.Value b.bnRep
+                  _ -> Param.Desc))
+              Nil -> Skip)) in
         paramsLoop l env2 body (V.snoc out p))
 
 fieldsAt : (fs : List (Int, Int, Maybe String, String)) -> (lvl : Int) -> List Int
@@ -762,7 +762,7 @@ fieldsAt ((k, i, d, a) :: rest) lvl = if k == lvl then i :: fieldsAt rest lvl el
 
 setPairs : (out : List Param) -> (ps : List Int) -> List Param
 setPairs out Nil = out
-setPairs out (p :: rest) = setPairs (Y.setNth out p Param.PmPair) rest
+setPairs out (p :: rest) = setPairs (Y.setNth out p Param.Pair) rest
 
 -- Which of the leading lambdas of `c`, the `def` `me`, bind a function
 -- that it only ever gives two values at once, or passes on in the same
@@ -785,7 +785,7 @@ pairsFrom l env body me lambdas base p =
   else
     let rest = (\(u : ()) -> pairsFrom l env body me lambdas base (p + 1)) in
     (case slotAt env (base + p) of
-      Just (Slot.SlVar v Ptr) ->
+      Just (Slot.Var v Ptr) ->
         let tv = Y.varType env.eScope (base + p) in
         if Y.takesValues l.lwTy env.eScope tv 2 then
           let f = lambdas - 1 - p in
@@ -940,26 +940,26 @@ liftSlots : (l : Lw) -> (dname : String) -> (u : Int) -> (env : Env) -> (uses : 
 liftSlots l dname u env uses lvl end at binders repVars params captured =
   if lvl >= end then (at, binders, repVars, params, captured)
   else
-    let slot = (case slotAt env lvl of { Just s -> s; Nothing -> SlErased }) in
+    let slot = (case slotAt env lvl of { Just s -> s; Nothing -> Erased }) in
     let used = (case slot of
-      Slot.SlVar v q -> if K.repEq q Desc then M.member lvl uses.usAll else M.member lvl uses.usValues
-      SlMissing owner -> let _ = (if M.member lvl uses.usValues then want l owner lvl else ()) in False
+      Slot.Var v q -> if K.repEq q Desc then M.member lvl uses.usAll else M.member lvl uses.usValues
+      Missing owner -> let _ = (if M.member lvl uses.usValues then want l owner lvl else ()) in False
       _ -> M.member lvl uses.usAll) in
     let next = (\(s2 : Slot) (at2 : Env) (b2 : List Bnd) (r2 : List (String, String)) (p2 : List Param) (c2 : List Int) ->
       liftSlots l dname u env uses (lvl + 1) end (pushSlot at2 s2) b2 r2 p2 c2) in
     let missing = (case slot of
-      Slot.SlVar v q -> True
-      SlTypeVar (Just d) a -> True
-      SlFamily d w -> True
-      SlMissing o -> True
+      Slot.Var v q -> True
+      TypeVar (Just d) a -> True
+      Family d w -> True
+      Missing o -> True
       _ -> False) in
-    if missing and (if used then False else True) then next (SlMissing (OLocal u)) at binders repVars params captured
+    if missing and (if used then False else True) then next (Missing (Local u)) at binders repVars params captured
     else (case slot of
       -- a type, only its descriptor there
-      Slot.SlVar x Desc -> liftType l x lvl at binders repVars params captured next
-      SlTypeVar (Just d) x -> liftType l x lvl at binders repVars params captured next
+      Slot.Var x Desc -> liftType l x lvl at binders repVars params captured next
+      TypeVar (Just d) x -> liftType l x lvl at binders repVars params captured next
       -- (how it is passed is by its type where this was defined)
-      Slot.SlVar x q ->
+      Slot.Var x q ->
         let tv = Y.varType at.eScope lvl in
         let r = Y.rep l.lwTy at.eScope tv in
         let keyedK = (case r of
@@ -976,17 +976,17 @@ liftSlots l dname u env uses lvl end at binders repVars params captured =
                 -- a record with fields that are types: their descriptors too
                 (case Y.recordTypeFields l.lwTy tv of
                   Just (ctor, f :: fs) -> (case liftFields l (hint x) lvl (f :: fs) atK binders2 repVarsK of
-                    (at3, binders3, repVars3) -> next slot2 at3 binders3 repVars3 (V.snoc params (PmDict rep ctor (fieldPlaces (f :: fs)))) (V.snoc captured lvl))
-                  _ -> next slot2 atK binders2 repVarsK (V.snoc params (if keyed then PmKeyed else if K.repEq rep Any then PmHeld else Param.PmValue rep)) (V.snoc captured lvl))))
-      SlFamily d w ->
+                    (at3, binders3, repVars3) -> next slot2 at3 binders3 repVars3 (V.snoc params (Dict rep ctor (fieldPlaces (f :: fs)))) (V.snoc captured lvl))
+                  _ -> next slot2 atK binders2 repVarsK (V.snoc params (if keyed then Keyed else if K.repEq rep Any then Held else Param.Value rep)) (V.snoc captured lvl))))
+      Family d w ->
         let dv = name l (hint d) in
         let wv = name l "which" in
-        next (SlFamily dv wv) at (V.appendL binders (bnd dv Desc :: bnd wv I64 :: Nil)) repVars (V.snoc params Param.PmFamily) (V.snoc captured lvl)
-      SlResume r -> if M.member lvl uses.usValues then
+        next (Family dv wv) at (V.appendL binders (bnd dv Desc :: bnd wv I64 :: Nil)) repVars (V.snoc params Param.Family) (V.snoc captured lvl)
+      Resume r -> if M.member lvl uses.usValues then
           let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (dname ++ " uses a handler's resumption, which is not lowered yet")) in
-          next SlErased at binders repVars params captured
-        else next SlErased at binders repVars params captured
-      _ -> next SlErased at binders repVars params captured)
+          next Erased at binders repVars params captured
+        else next Erased at binders repVars params captured
+      _ -> next Erased at binders repVars params captured)
 
 liftFields : (l : Lw) -> (h : String) -> (lvl : Int) -> (fs : List (Int, String)) -> (at : Env) -> (binders : List Bnd) -> (repVars : List (String, String)) -> (Env, List Bnd, List (String, String)) ! Checks
 liftFields l h lvl Nil at binders repVars = (at, binders, repVars)
@@ -1005,7 +1005,7 @@ liftType l x lvl at binders repVars params captured next =
   let h = hint x in
   let dv = name l ("d_" ++ h) in
   let av = name l h in
-  next (SlTypeVar (Just dv) av) at (V.snoc binders (bnd dv Desc)) (V.snoc repVars (av, dv)) (V.snoc params Param.PmDesc) (V.snoc captured lvl)
+  next (TypeVar (Just dv) av) at (V.snoc binders (bnd dv Desc)) (V.snoc repVars (av, dv)) (V.snoc params Param.Desc) (V.snoc captured lvl)
 
 -- `uses`, of the variables of `s` before `lvl`, and what tells how each
 -- value among them is represented.
@@ -1059,7 +1059,7 @@ notePairs : (l : Lw) -> (env : Env) -> (base : Int) -> (ps : List Int) -> () ! C
 notePairs l env base Nil = ()
 notePairs l env base (p :: rest) =
   let _ = (case slotAt env (base + p) of
-    Just (Slot.SlVar v q) -> insertS l.lwPairs v
+    Just (Slot.Var v q) -> insertS l.lwPairs v
     _ -> ()) in
   notePairs l env base rest
 
@@ -1147,13 +1147,13 @@ bindParam l env x grade t params repVars =
       if n > 0 then
         let d = name l ("d_" ++ x) in
         let w = name l "which" in
-        (pushSlot env1 (SlFamily d w), V.appendL params (bnd d Desc :: bnd w I64 :: Nil), repVars)
+        (pushSlot env1 (Family d w), V.appendL params (bnd d Desc :: bnd w I64 :: Nil), repVars)
       else
         let d = name l ("d_" ++ x) in
         let a = name l x in
-        (pushSlot env1 (SlTypeVar (Just d) a), V.snoc params (bnd d Desc), V.snoc repVars (a, d))
+        (pushSlot env1 (TypeVar (Just d) a), V.snoc params (bnd d Desc), V.snoc repVars (a, d))
     Nothing ->
-      if isZeroG grade then (pushSlot env1 SlErased, params, repVars)
+      if isZeroG grade then (pushSlot env1 Erased, params, repVars)
       else
         let lvl = Y.scopeLen scope - 1 in
         let tv = Y.varType scope lvl in
@@ -1196,7 +1196,7 @@ bindMethodParam l env x grade t asAny =
   let tv = Y.varType scope lvl in
   let r = Y.rep l.lwTy scope tv in
   if isZeroG grade then
-    let env2 = pushSlot { env1 | eErased = V.snoc env1.eErased env1.eCount } SlErased in
+    let env2 = pushSlot { env1 | eErased = V.snoc env1.eErased env1.eCount } Erased in
     let q = (if asAny then Rep.Unit else erasedAs (repTold l env2 r tv)) in
     (env2, bnd (name l x) q)
   else
@@ -1273,7 +1273,7 @@ takeN : {a : Type} -> (n : Int) -> (xs : List a) -> List a ! Div
 takeN n xs = if n <= 0 then Nil else (case xs of { Nil -> Nil; x :: rest -> x :: takeN (n - 1) rest })
 
 pushErased : (env : Env) -> (n : Int) -> Env
-pushErased env n = if n <= 0 then env else pushErased (pushSlot env SlErased) (n - 1)
+pushErased env n = if n <= 0 then env else pushErased (pushSlot env Erased) (n - 1)
 
 -- `[x] = e`: the box's one field.
 unbox : (l : Lw) -> (env : Env) -> (whole : Core) -> (e : Core) -> (k : Consumer) -> Statement ! Checks
@@ -1457,7 +1457,7 @@ atomAsAny l env c rest = case held l env c of
 held : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe String ! Div
 held l env c = case c of
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlVar v Any) -> Just v
+    Just (Slot.Var v Any) -> Just v
     _ -> Nothing)
   _ -> Nothing
 
@@ -1511,17 +1511,17 @@ plainOnes (c :: rest) = (c, False) :: plainOnes rest
 value : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe Producer ! Checks
 value l env c = case c of
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlVar v heldAs) ->
+    Just (Slot.Var v heldAs) ->
       let r = Y.repOf l.lwTy env.eScope c in
       (case settled l env r of
         Just q -> if K.repEq q heldAs or (sameAsAny q and sameAsAny heldAs) then Just (Var v) else Nothing
         Nothing -> if K.repEq heldAs Any then Nothing else Just (Var v))
-    Just (SlResume v) -> Just (Var v)
-    Just (SlMissing owner) -> let _ = want l owner (env.eCount - i - 1) in Just Producer.Unit
-    Just (Slot.SlVal s) -> Just (Producer.Val s)
-    Just SlErased -> Just Producer.Unit
-    Just (SlTypeVar d a) -> Just Producer.Unit
-    Just (SlFamily d w) -> Just Producer.Unit
+    Just (Resume v) -> Just (Var v)
+    Just (Missing owner) -> let _ = want l owner (env.eCount - i - 1) in Just Producer.Unit
+    Just (Slot.Val s) -> Just (Producer.Val s)
+    Just Erased -> Just Producer.Unit
+    Just (TypeVar d a) -> Just Producer.Unit
+    Just (Family d w) -> Just Producer.Unit
     _ -> Nothing)
   Core.Lit (Lit.Int n) -> Just (Producer.Int n)
   Core.Lit (Lit.Float x) -> Just (Producer.Float x)
@@ -1620,7 +1620,7 @@ usedHere l env c sym =
   let opaques = newRef M.empty in
   let _ = used c env.eCount 0 False uses opaques in
   let u1 = theirUses l (M.keys (getRef opaques)) (getRef uses) in
-  addValues u1 (wantedOf l (OPart sym))
+  addValues u1 (wantedOf l (Part sym))
 
 theirUses : (l : Lw) -> (us : List Int) -> (uses : Uses) -> Uses ! Checks
 theirUses l Nil uses = uses
@@ -1756,7 +1756,7 @@ copy l u at by =
       (case M.lookup u (getRef l.lwLocal) of
         Just (top, uses0) ->
           let uses1 = Uses { usValues = mapKeys to uses0.usValues, usAll = mapKeys to uses0.usAll } in
-          let wanted = wantedOf l (OLocal cp) in
+          let wanted = wantedOf l (Local cp) in
           let uses2 = addAll (addValues uses1 wanted) wanted in
           let _ = setRef l.lwLocal (M.insert cp (top, uses2) (getRef l.lwLocal)) in
           let _ = Y.declareCopy l.lwTy u cp d.rdLvl to in
@@ -1854,16 +1854,16 @@ enclosedSlots : (l : Lw) -> (env : Env) -> (uses : Uses) -> (sym : Symbol) -> (l
 enclosedSlots l env uses sym lvl to =
   if lvl >= env.eCount then to
   else
-    let slot = (case slotAt env lvl of { Just s -> s; Nothing -> SlErased }) in
+    let slot = (case slotAt env lvl of { Just s -> s; Nothing -> Erased }) in
     let usedV = M.member lvl uses.usValues in
     let push = (\(t2 : Enclosed) (s2 : Slot) -> enclosedSlots l env uses sym (lvl + 1) { t2 | enEnv = pushSlot t2.enEnv s2 }) in
     case slot of
       -- a type matched on, or that a clause is told: a type parameter
-      Slot.SlVar d Desc -> (case carried l to d (hint d) of
-        (to2, dv, av) -> push to2 (SlTypeVar (Just dv) av))
-      SlTypeVar (Just d) a -> (case carried l to d a of
-        (to2, dv, av) -> push to2 (SlTypeVar (Just dv) av))
-      Slot.SlVar v heldAs -> if usedV then
+      Slot.Var d Desc -> (case carried l to d (hint d) of
+        (to2, dv, av) -> push to2 (TypeVar (Just dv) av))
+      TypeVar (Just d) a -> (case carried l to d a of
+        (to2, dv, av) -> push to2 (TypeVar (Just dv) av))
+      Slot.Var v heldAs -> if usedV then
           let to2 = carriedFields l env.eFields lvl to in
           (case renamed l to2 env heldAs of
             (to3, r) -> (case holding l (hint v) (Just r) of
@@ -1872,18 +1872,18 @@ enclosedSlots l env uses sym lvl to =
                 let _ = (case M.lookup v (getRef l.lwConvertedTakes) of { Just tk -> setRef l.lwConvertedTakes (M.insert binder.bnName tk (getRef l.lwConvertedTakes)); Nothing -> () }) in
                 let _ = (if memberS v (getRef l.lwPairs) then insertS l.lwPairs binder.bnName else ()) in
                 push { to3 | enParams = V.snoc to3.enParams binder, enGiven = V.snoc to3.enGiven (Var v) } slot2))
-        else push to (SlMissing (OPart sym))
-      SlFamily d w ->
+        else push to (Missing (Part sym))
+      Family d w ->
         let dv = name l (hint d) in
         let wv = name l "which" in
-        push { to | enParams = V.appendL to.enParams (bnd dv Desc :: bnd wv I64 :: Nil), enGiven = V.appendL to.enGiven (Var d :: Var w :: Nil) } (SlFamily dv wv)
+        push { to | enParams = V.appendL to.enParams (bnd dv Desc :: bnd wv I64 :: Nil), enGiven = V.appendL to.enGiven (Var d :: Var w :: Nil) } (Family dv wv)
       -- (a resumption is a function like any other)
-      SlResume r -> if usedV then
+      Resume r -> if usedV then
           let p = name l (hint r) in
           let _ = (if memberS r (getRef l.lwBoxedResumes) then insertS l.lwBoxedResumes p else ()) in
-          push { to | enParams = V.snoc to.enParams (bnd p Ptr), enGiven = V.snoc to.enGiven (Var r) } (SlResume p)
-        else push to SlErased
-      SlMissing owner -> if usedV then let _ = want l owner lvl in push to (SlMissing owner) else push to (SlMissing (OPart sym))
+          push { to | enParams = V.snoc to.enParams (bnd p Ptr), enGiven = V.snoc to.enGiven (Var r) } (Resume p)
+        else push to Erased
+      Missing owner -> if usedV then let _ = want l owner lvl in push to (Missing owner) else push to (Missing (Part sym))
       other -> push to other
 
 carriedFields : (l : Lw) -> (fs : List (Int, Int, Maybe String, String)) -> (lvl : Int) -> (to : Enclosed) -> Enclosed ! Checks
@@ -2047,7 +2047,7 @@ applicationWalked l env c head args wk k0 =
       term l env (Let "given" first rest) k0
     Nothing ->
       let resumes = (case head of
-        Core.Var i x -> (case slotOfIndex env i of { Just (SlResume r) -> memberS r (getRef l.lwBoxedResumes); _ -> False })
+        Core.Var i x -> (case slotOfIndex env i of { Just (Resume r) -> memberS r (getRef l.lwBoxedResumes); _ -> False })
         _ -> False) in
       let on = onArgs l env head args resumes 0 in
       let reps0 = (case wk of { Just w -> repsOff w.wkArgs on; Nothing -> Nil }) in
@@ -2094,7 +2094,7 @@ applicationWalked l env c head args wk k0 =
                           let _ = insertS l.lwConverted v in
                           let tk = takesOf l env toT in
                           let _ = setRef l.lwConvertedTakes (M.insert v tk (getRef l.lwConvertedTakes)) in
-                          let inner = pushSlot { env | eScope = Y.bindValue env.eScope "given" fromT } (Slot.SlVar v Ptr) in
+                          let inner = pushSlot { env | eScope = Y.bindValue env.eScope "given" fromT } (Slot.Var v Ptr) in
                           let s2 = application l inner c2 k0 in
                           Statement.Cut q (MuTilde (bnd v Ptr) s2)
                         Nothing -> Error "not lowered"))
@@ -2131,7 +2131,7 @@ converted : (l : Lw) -> (env : Env) -> (p : Producer) -> (from0 : Value) -> (to0
 converted l env p from0 to0 =
   let sym = genericSymbol l in
   let vs = V.appendL (thereOnly env (Y.variablesIn l.lwTy from0)) (thereOnly env (Y.variablesIn l.lwTy to0)) in
-  let uses = Uses { usValues = trueKeys (V.appendL vs (wantedOf l (OPart sym))) M.empty, usAll = M.empty } in
+  let uses = Uses { usValues = trueKeys (V.appendL vs (wantedOf l (Part sym))) M.empty, usAll = M.empty } in
   let inside0 = enclosed l env uses sym Nothing in
   let f = name l "f" in
   case convLoop l env (Conv { cvInside = inside0, cvOut = env, cvFrom = from0, cvTo = to0, cvTaken = Nil, cvInner = Nil, cvBinders = Nil }) of
@@ -2185,7 +2185,7 @@ convLoop l env cv =
         Nothing -> let _ = refuse l out (Y.valueText l.lwTy out.eScope dom2) r in Nothing
         Just given ->
           let step = (\(inside : Enclosed) (slot : Slot) (cv2 : Conv) ->
-            let out2 = pushSlot { out | eScope = Y.bindValue out.eScope nm dom } SlErased in
+            let out2 = pushSlot { out | eScope = Y.bindValue out.eScope nm dom } Erased in
             let inside2 = { inside | enEnv = pushSlot { inside.enEnv | eScope = out2.eScope } slot } in
             convLoop l env { cv2 | cvInside = inside2, cvOut = out2, cvFrom = cod, cvTo = cod2 }) in
           if erased then
@@ -2193,9 +2193,9 @@ convLoop l env cv =
             -- uses it: `()` is passed on)
             let inside = cv.cvInside in
             let inside1 = { inside | enEnv = { inside.enEnv | eErased = V.snoc inside.enEnv.eErased inside.enEnv.eCount } } in
-            step inside1 SlErased { cv | cvTaken = V.snoc cv.cvTaken Nothing, cvBinders = V.snoc cv.cvBinders (bnd x (erasedAs given)) }
+            step inside1 Erased { cv | cvTaken = V.snoc cv.cvTaken Nothing, cvBinders = V.snoc cv.cvBinders (bnd x (erasedAs given)) }
           else (case renamed l cv.cvInside env given of
-            (inside1, rep) -> step inside1 (Slot.SlVar x rep) { cv | cvTaken = V.snoc cv.cvTaken (Just (x, dom, dom2)), cvInner = V.snoc cv.cvInner (bnd x rep), cvBinders = V.snoc cv.cvBinders (bnd x given) }))
+            (inside1, rep) -> step inside1 (Slot.Var x rep) { cv | cvTaken = V.snoc cv.cvTaken (Just (x, dom, dom2)), cvInner = V.snoc cv.cvInner (bnd x rep), cvBinders = V.snoc cv.cvBinders (bnd x given) }))
     _ -> Just cv
 
 takenReps : (l : Lw) -> (at : Env) -> (ts : List (Maybe (String, Value, Value))) -> List TRep ! Checks
@@ -2467,8 +2467,8 @@ takes : (l : Lw) -> (env : Env) -> (head : Core) -> Maybe Int ! Checks
 takes l env head = case head of
   Core.Prim p -> Just 2
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlDef s params) -> Just (V.lengthL params)
-    Just (Slot.SlPrim p) -> Just 2
+    Just (Slot.Def s params) -> Just (V.lengthL params)
+    Just (Slot.Prim p) -> Just 2
     _ -> Nothing)
   Opaque u x -> (case M.lookup u (ctors l) of
     Just ci -> Just (ci.ciParams + ci.ciFields)
@@ -2494,7 +2494,7 @@ reads l head = case head of
 takesHeld : (l : Lw) -> (env : Env) -> (head : Core) -> (i : Int) -> Bool ! Checks
 takesHeld l env head i = case head of
   Core.Var v x -> (case slotOfIndex env v of
-    Just (Slot.SlDef s params) -> (case nthL params i of { Just PmHeld -> True; _ -> False })
+    Just (Slot.Def s params) -> (case nthL params i of { Just Held -> True; _ -> False })
     _ -> False)
   Opaque u x -> (case M.lookup u (ctors l) of
     Just ci -> i >= ci.ciParams and (case nthL (unknownFields l u) (i - ci.ciParams) of { Just True -> True; _ -> False })
@@ -2502,10 +2502,10 @@ takesHeld l env head i = case head of
       Just o -> i >= o.oiErased and (case nthL (Y.fst (opBoxes l u)) (i - o.oiErased) of { Just True -> True; _ -> False })
       Nothing ->
         if M.member u (getRef l.lwLocal) then (case M.lookup u (getRef l.lwLifted) of
-          Just (s, params, captured) -> (case nthL params (V.lengthL captured + i) of { Just PmHeld -> True; _ -> False })
+          Just (s, params, captured) -> (case nthL params (V.lengthL captured + i) of { Just Held -> True; _ -> False })
           Nothing -> False)
         else (case recParams l u of
-          Just params -> (case nthL params i of { Just PmHeld -> True; _ -> False })
+          Just params -> (case nthL params i of { Just Held -> True; _ -> False })
           Nothing -> False)))
   _ -> False
 
@@ -2574,11 +2574,11 @@ applied : (l : Lw) -> (env : Env) -> (c : Core) -> (head : Core) -> (args : List
 applied l env c head args wants k = case head of
   Core.Prim p -> prim l env c p args k
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlPrim p) -> prim l env c p args k
-    Just (Slot.SlDef s params) -> (case (V.lengthL args == 2, intComparison s) of
+    Just (Slot.Prim p) -> prim l env c p args k
+    Just (Slot.Def s params) -> (case (V.lengthL args == 2, intComparison s) of
       (True, Just op) -> compared l env op args k
       _ -> call l env c s params args wants k)
-    Just (SlResume r) ->
+    Just (Resume r) ->
       if V.lengthL args > 1 and memberS r (getRef l.lwBoxedResumes) then
         (case args of
           a0 :: rest -> atomAsAny l env a0 (\(v : Producer) ->
@@ -2637,7 +2637,7 @@ appliedValue : (l : Lw) -> (env : Env) -> (c : Core) -> (head : Core) -> (args :
 appliedValue l env c head args wants k =
   let alone = (case (head, args) of
     (Core.Var i x, Nil) -> (case slotOfIndex env i of
-      Just (Slot.SlVar v heldAs) -> Just (Statement.Cut (Var v) (knownAs l env head heldAs k))
+      Just (Slot.Var v heldAs) -> Just (Statement.Cut (Var v) (knownAs l env head heldAs k))
       _ -> Nothing)
     _ -> Nothing) in
   case alone of
@@ -2735,7 +2735,7 @@ descriptorNamed env a = case slotDescriptor (M.values env.eSlots) a of
 
 slotDescriptor : (ss : List Slot) -> (a : String) -> Maybe String
 slotDescriptor Nil a = Nothing
-slotDescriptor (SlTypeVar (Just d) b :: rest) a = if b == a then Just d else slotDescriptor rest a
+slotDescriptor (TypeVar (Just d) b :: rest) a = if b == a then Just d else slotDescriptor rest a
 slotDescriptor (s :: rest) a = slotDescriptor rest a
 
 fieldDescriptor : (fs : List (Int, Int, Maybe String, String)) -> (a : String) -> Maybe String
@@ -2792,7 +2792,7 @@ descriptorsOf l env t n bound =
   if n == 0 then descriptorOf l env (Y.fst (Y.repOfFormer l.lwTy env.eScope t)) bound :: Nil
   else (case Y.bareVariable l.lwTy env.eScope t of
     Just lvl -> (case slotAt env lvl of
-      Just (SlFamily d w) -> Var d :: Var w :: Nil
+      Just (Family d w) -> Var d :: Var w :: Nil
       _ -> familyDescriptors l env t bound)
     Nothing -> familyDescriptors l env t bound)
 
@@ -2817,7 +2817,7 @@ which l env r own bound =
         (case Y.applied l.lwTy at of
           (lvl, args) ->
             if anyIn (Y.toldBy l.lwTy r) own then (case slotAt env lvl of
-              Just (SlFamily d w) ->
+              Just (Family d w) ->
                 -- `\a -> f (g a)`: as `g a` is, if what `f` makes is as
                 -- what it is given
                 let each = whichEach l env args own bound in
@@ -2875,7 +2875,7 @@ madeOf : (l : Lw) -> (env : Env) -> (r : TRep) -> (bound : Ref (List (String, Re
 madeOf l env r bound = case r of
   Of at -> (case Y.applied l.lwTy at of
     (lvl, args) -> (case slotAt env lvl of
-      Just (SlFamily d w) ->
+      Just (Family d w) ->
         let each = descriptorsEach l env args bound in
         chosen l (Var w) (Var d) each Desc bound
       _ -> untold l))
@@ -2942,8 +2942,8 @@ descriptorOf : (l : Lw) -> (env : Env) -> (r : TRep) -> (bound : Ref (List (Stri
 descriptorOf l env r bound = case r of
   TRep.Var lvl -> (case slotAt env lvl of
     -- (a record's field that is a type holds its descriptor)
-    Just (SlTypeVar (Just d) a) -> Var d
-    Just (Slot.SlVar d Desc) -> Var d
+    Just (TypeVar (Just d) a) -> Var d
+    Just (Slot.Var d Desc) -> Var d
     _ -> noDescriptor l env r lvl)
   _ -> (case key env r of
     Just (d, a) -> Var d
@@ -3147,11 +3147,11 @@ argumentsLoop l env params args wants i bound values descs paired after = case (
     let wanted = (case nthL wants i of { Just True -> True; _ -> False }) in
     let next = (\(v2 : List (Int, (Core, Bool))) (d2 : Map Int (List Producer)) (p2 : Map Int (Rep, Rep)) -> argumentsLoop l env ps as wants (i + 1) bound v2 d2 p2 after) in
     (case p of
-      PmSkip -> next values descs paired
+      Skip -> next values descs paired
       -- one of the caller's own, passed on as it is; a lambda of two
       -- values, an object that takes both; anything else, one that gives
       -- it one and then the other
-      Param.PmPair -> (case paired1 l env a of
+      Param.Pair -> (case paired1 l env a of
         Just v -> next values (M.insert i (Var v :: Nil) descs) paired
         Nothing -> (case pairClosure l env a of
           Just obj -> next values (M.insert i (obj :: Nil) descs) paired
@@ -3164,21 +3164,21 @@ argumentsLoop l env params args wants i bound values descs paired after = case (
             let x = (case heldReps of { h :: hs -> h; Nil -> Any }) in
             let y = (case heldReps of { h :: h2 :: hs -> h2; _ -> Any }) in
             next (V.snoc values (i, (a, False))) descs (M.insert i (x, y) paired)))
-      Param.PmDesc -> descArg l env a wanted 0 i bound values descs paired next
-      Param.PmFamily -> descArg l env a wanted 1 i bound values descs paired next
+      Param.Desc -> descArg l env a wanted 0 i bound values descs paired next
+      Param.Family -> descArg l env a wanted 1 i bound values descs paired next
       -- (one that is `any` is an element of an array or a cell that a
       -- native takes)
-      Param.PmValue r -> next (V.snoc values (i, (a, wanted))) descs paired
-      PmHeld -> (case a of
+      Param.Value r -> next (V.snoc values (i, (a, wanted))) descs paired
+      Held -> (case a of
         Core.Runtime Note.Erased x -> next values (M.insert i (toAny l env Producer.Unit Rep.Unit bound :: Nil) descs) paired
         _ -> next (V.snoc values (i, (a, True))) descs paired)
       -- (its descriptor is of what is given, which the caller knows)
-      PmKeyed ->
+      Keyed ->
         let r = (if wanted then TRep.Any else Y.repOf l.lwTy env.eScope a) in
         let t = Y.typeText l.lwTy env.eScope a in
         let d = descriptorFor l env t r bound in
         next (V.snoc values (i, (a, wanted))) (M.insert i (d :: Nil) descs) paired
-      PmDict r ctor fields ->
+      Dict r ctor fields ->
         let ds = dictDescriptors l env a ctor fields bound in
         argumentsLoop l env ps as wants (i + 1) bound (V.snoc values (i, (a, False))) descs paired (M.insert i ds after))
   _ -> (values, descs, paired, after)
@@ -3213,7 +3213,7 @@ descArg l env a wanted n i bound values descs paired next =
 paired1 : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe String ! Checks
 paired1 l env c = case c of
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlVar v q) -> if memberS v (getRef l.lwPairs) then Just v else Nothing
+    Just (Slot.Var v q) -> if memberS v (getRef l.lwPairs) then Just v else Nothing
     _ -> Nothing)
   _ -> Nothing
 
@@ -3268,7 +3268,7 @@ pairOf l f x y =
 
 anyPairParam : (ps : List Param) -> Bool
 anyPairParam Nil = False
-anyPairParam (Param.PmPair :: rest) = True
+anyPairParam (Param.Pair :: rest) = True
 anyPairParam (p :: rest) = anyPairParam rest
 
 -- A top-level function called: with all its arguments, a call; with more,
@@ -3282,7 +3282,7 @@ call l env whole s params args wants k =
       (head, all) -> (case Y.expanded l.lwTy env.eScope whole head all of
         Just expandedC -> term l env (givenMoved l env expandedC 0) k
         Nothing -> let _ = notLowered l "a function that takes one given two values at once, given only some of its arguments" in Error (symbolText s)))
-  else if V.lengthL args < np then partial l env whole (Head2.HCall s) params args wants k
+  else if V.lengthL args < np then partial l env whole (Head2.Call s) params args wants k
   else
     let now = takeN np args in
     let later = dropN np args in
@@ -3296,9 +3296,9 @@ call l env whole s params args wants k =
           Call s ps (MuTilde (bnd r Ptr) thenS :: Nil)))
 
 -- What a partial application is of.
-data Head2 = HCall Symbol | HCon Symbol | HPerform Symbol Bool | HPrimOp String Bool
+data Head2 = Call Symbol | Con Symbol | Perform Symbol Bool | PrimOp String Bool
 
-use Head2 (HPrimOp)
+use Head2 (PrimOp)
 
 -- A partial application: its arguments computed, then an object that
 -- takes the rest one `apply` at a time, and then does it.
@@ -3321,19 +3321,19 @@ waiting l env head given params remaining result =
   let bound = newRef Nil in
   let all = V.appendL given (waitingArgs l env params steps remaining bound) in
   let done = (case head of
-    Head2.HCall s -> Call s all (Consumer.Var k :: Nil)
-    Head2.HCon s -> Statement.Cut (Con s all) (Consumer.Var k)
-    Head2.HPerform s any ->
+    Head2.Call s -> Call s all (Consumer.Var k :: Nil)
+    Head2.Con s -> Statement.Cut (Con s all) (Consumer.Var k)
+    Head2.Perform s any ->
       let kk = (if any then fromAny l env (givenBack l env result) (Consumer.Var k) else Consumer.Var k) in
       Perform s all (untupled l s kk)
-    HPrimOp op True ->
+    PrimOp op True ->
       let x = name l "x" in
       let r = givenBack l env result in
       let give = Statement.Cut (Var x) (Consumer.Var k) in
       readStored l op all (MuTilde (bnd x r) give)
-    HPrimOp op False -> Prim op (primArgs op all) (Consumer.Var k :: Nil)) in
+    PrimOp op False -> Prim op (primArgs op all) (Consumer.Var k :: Nil)) in
   let done2 = binding (getRef bound) done in
-  let isCon = (case head of { Head2.HCon s -> True; _ -> False }) in
+  let isCon = (case head of { Head2.Con s -> True; _ -> False }) in
   wrapSteps l (V.reverseL steps) done2 k Nothing isCon
 
 anyRecordParam : (ps : List (TRep, Maybe Int, Bool, Bool)) -> Bool
@@ -3356,12 +3356,12 @@ waitingSteps l env ((r, former, erased, record) :: rest) =
 waitingArgs : (l : Lw) -> (env : Env) -> (params : List Param) -> (steps : List (List (Rep, String))) -> (remaining : List (TRep, Maybe Int, Bool, Bool)) -> (bound : Ref (List (String, Rep, Producer))) -> List Producer ! Checks
 waitingArgs l env (p :: ps) (st :: sts) ((r, f, erased, d) :: rs) bound =
   let here = (case (p, st) of
-    (PmSkip, _) -> Nil
-    (Param.PmValue q, _) -> if erased then Producer.Unit :: Nil else stepVars st
-    (PmHeld, (q, n) :: Nil) -> if erased then toAny l env Producer.Unit Rep.Unit bound :: Nil else toAny l env (Var n) q bound :: Nil
-    (PmHeld, _) -> if erased then toAny l env Producer.Unit Rep.Unit bound :: Nil else stepVars st
+    (Skip, _) -> Nil
+    (Param.Value q, _) -> if erased then Producer.Unit :: Nil else stepVars st
+    (Held, (q, n) :: Nil) -> if erased then toAny l env Producer.Unit Rep.Unit bound :: Nil else toAny l env (Var n) q bound :: Nil
+    (Held, _) -> if erased then toAny l env Producer.Unit Rep.Unit bound :: Nil else stepVars st
     -- (a value of what a family makes goes after its descriptor)
-    (PmKeyed, (q, n) :: Nil) -> descriptorShown env q :: Var n :: Nil
+    (Keyed, (q, n) :: Nil) -> descriptorShown env q :: Var n :: Nil
     _ -> stepVars st) in
   V.appendL here (waitingArgs l env ps sts rs bound)
 waitingArgs l env ps sts rs bound = Nil
@@ -3401,8 +3401,8 @@ prim : (l : Lw) -> (env : Env) -> (whole : Core) -> (p : Int) -> (args : List Co
 prim l env whole p args k =
   let op = (if p == 0 then "add" else if p == 1 then "mul" else if p == 2 then "sub" else if p == 3 then "div" else if p == 4 then "mod" else if p == 5 then "lt" else if p == 6 then "eq" else concatName) in
   let r = (if p == 7 then Str else I64) in
-  let params = Param.PmValue r :: Param.PmValue r :: Nil in
-  if V.lengthL args < 2 then partial l env whole (HPrimOp op False) params args Nil k
+  let params = Param.Value r :: Param.Value r :: Nil in
+  if V.lengthL args < 2 then partial l env whole (PrimOp op False) params args Nil k
   else atoms l env (takeN 2 args) (\(ps : List Producer) -> Prim op (primArgs op ps) (k :: Nil))
 
 -- The runtime's primitive `op` of `ps`, given to `k`. Its `arrayGetOr`
@@ -3607,7 +3607,7 @@ nativeHelper : (l : Lw) -> (nn : String) -> Maybe (Symbol, List Param) ! Checks
 nativeHelper l nn = case helperShape nn of
   Nothing -> Nothing
   Just (values, generic) ->
-    let params = V.appendL (if generic then Param.PmDesc :: Nil else Nil) (valueParams values) in
+    let params = V.appendL (if generic then Param.Desc :: Nil else Nil) (valueParams values) in
     let sym = idyll l.lwPackage ("#" ++ nn) in
     if memberS nn (getRef l.lwNativesMade) then Just (sym, params)
     else
@@ -3849,11 +3849,11 @@ native l env whole u nn args wants k = case arrayWritten l u nn args of
         nativePrim l env whole u nn args k params op infoParams
 
 skips : (n : Int) -> List Param
-skips n = if n <= 0 then Nil else PmSkip :: skips (n - 1)
+skips n = if n <= 0 then Nil else Skip :: skips (n - 1)
 
 valueParams : (rs : List Rep) -> List Param
 valueParams Nil = Nil
-valueParams (r :: rest) = Param.PmValue r :: valueParams rest
+valueParams (r :: rest) = Param.Value r :: valueParams rest
 
 -- A constructor of the prelude's, by name: its symbol, its data type
 -- declared for the program.
@@ -3916,7 +3916,7 @@ nativePrim : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : Str
 nativePrim l env whole u nn args k params op infoParams =
   let arity = nativeArity nn in
   let all = infoParams + arity + nativeProofs nn in
-  if V.lengthL args < all then partial l env whole (HPrimOp op (readsStored nn)) params args Nil k
+  if V.lengthL args < all then partial l env whole (PrimOp op (readsStored nn)) params args Nil k
   else
     let values = takeN arity (dropN infoParams args) in
     let later = dropN all args in
@@ -3976,31 +3976,31 @@ construct l env u info whole args wants k =
   let params = V.appendL (ctorParamsOf heldT 0 info.ciParams) (fieldParams heldT info.ciParams (Y.snd shape) (Y.fst shape) erased 0) in
   -- (and one that is a type that computes has none)
   let _ = checkComputes l env info params args wants 0 in
-  if V.lengthL args < V.lengthL params then partial l env whole (Head2.HCon s) params args wants k
+  if V.lengthL args < V.lengthL params then partial l env whole (Head2.Con s) params args wants k
   else arguments l env params (takeN (V.lengthL params) args) wants (\(ps : List Producer) -> Statement.Cut (Con s ps) k)
 
 heldParam : (heldT : List (Maybe Int)) -> (i : Int) -> Maybe Param ! Div
 heldParam heldT i = case nthL heldT i of
-  Just (Just n) -> Just (if n > 0 then Param.PmFamily else Param.PmDesc)
+  Just (Just n) -> Just (if n > 0 then Param.Family else Param.Desc)
   _ -> Nothing
 
 ctorParamsOf : (heldT : List (Maybe Int)) -> (i : Int) -> (n : Int) -> List Param ! Div
-ctorParamsOf heldT i n = if i >= n then Nil else (case heldParam heldT i of { Just p -> p; Nothing -> PmSkip }) :: ctorParamsOf heldT (i + 1) n
+ctorParamsOf heldT i n = if i >= n then Nil else (case heldParam heldT i of { Just p -> p; Nothing -> Skip }) :: ctorParamsOf heldT (i + 1) n
 
 fieldParams : (heldT : List (Maybe Int)) -> (params : Int) -> (fields : List TRep) -> (kinds : List Bool) -> (erased : List Bool) -> (i : Int) -> List Param ! Div
 fieldParams heldT params Nil kinds erased i = Nil
 fieldParams heldT params (r :: rest) kinds erased i =
-  let p = (if (case nthL erased i of { Just True -> True; _ -> False }) then PmSkip
+  let p = (if (case nthL erased i of { Just True -> True; _ -> False }) then Skip
     else (case fieldRep i r kinds of
-      Desc -> (case heldParam heldT (params + i) of { Just q -> q; Nothing -> Param.PmDesc })
-      Any -> PmHeld
-      q -> Param.PmValue q)) in
+      Desc -> (case heldParam heldT (params + i) of { Just q -> q; Nothing -> Param.Desc })
+      Any -> Held
+      q -> Param.Value q)) in
   p :: fieldParams heldT params rest kinds erased (i + 1)
 
 checkComputes : (l : Lw) -> (env : Env) -> (info : CtorInfo) -> (params : List Param) -> (args : List Core) -> (wants : List Bool) -> (i : Int) -> () ! Checks
 checkComputes l env info (p :: ps) (a0 :: as) wants i =
   let a = (case a0 of { Core.Runtime Note.Erased t -> t; _ -> a0 }) in
-  let _ = (if paramEq p Param.PmDesc and (case nthL wants i of { Just True -> False; _ -> True }) and Y.computes l.lwTy env.eScope a (\(lvl : Int) -> there env lvl) then
+  let _ = (if paramEq p Param.Desc and (case nthL wants i of { Just True -> False; _ -> True }) and Y.computes l.lwTy env.eScope a (\(lvl : Int) -> there env lvl) then
       notLowered l (holds info.ciName (Y.text l.lwTy env.eScope a) Nothing) else ()) in
   checkComputes l env info ps as wants (i + 1)
 checkComputes l env info ps as wants i = ()
@@ -4027,7 +4027,7 @@ perform l env whole u info args wants k =
   let boxes = opBoxes l u in
   let shape = (case Y.opShape l.lwTy u of { Just (ps, r) -> ps; Nothing -> Nil }) in
   let params = V.appendL (opErasedParams toldT 0 info.oiErased) (opValueParams shape (Y.fst boxes)) in
-  if V.lengthL args < n then partial l env whole (Head2.HPerform s (Y.snd boxes)) params args wants k
+  if V.lengthL args < n then partial l env whole (Head2.Perform s (Y.snd boxes)) params args wants k
   else
     let later = dropN n args in
     arguments l env params (takeN n args) wants (\(ps : List Producer) ->
@@ -4041,16 +4041,16 @@ perform l env whole u info args wants k =
 
 opErasedParams : (toldT : List (Int, Int)) -> (i : Int) -> (n : Int) -> List Param
 opErasedParams toldT i n = if i >= n then Nil else (case findTold toldT i of
-  Just 0 -> Param.PmDesc
-  Just k -> Param.PmFamily
-  Nothing -> PmSkip) :: opErasedParams toldT (i + 1) n
+  Just 0 -> Param.Desc
+  Just k -> Param.Family
+  Nothing -> Skip) :: opErasedParams toldT (i + 1) n
 
 findTold : (ts : List (Int, Int)) -> (i : Int) -> Maybe Int
 findTold Nil i = Nothing
 findTold ((j, n) :: rest) i = if j == i then Just n else findTold rest i
 
 opValueParams : (shape : List TRep) -> (slots : List Bool) -> List Param
-opValueParams (r :: rs) (any :: as) = (if any then PmHeld else Param.PmValue (declaredRep r)) :: opValueParams rs as
+opValueParams (r :: rs) (any :: as) = (if any then Held else Param.Value (declaredRep r)) :: opValueParams rs as
 opValueParams rs as = Nil
 
 -- Which of operation `u`'s arguments go in a box, and whether what it
@@ -4108,13 +4108,13 @@ caseOf l env whole scrutinee alts k = case alts of
       let xt = name l "u" in
       atom l env scrutinee (\(b : Producer) -> Prim "if" (b :: Nil) (MuTilde (bnd xf Rep.Unit) f :: MuTilde (bnd xt Rep.Unit) t :: Nil))
     else (case altScopes l env scrutinee alts Nil of
-      AsOpens r -> openedAfter l env whole r k
-      AsScopes scopes ->
+      Opens r -> openedAfter l env whole r k
+      Scopes scopes ->
         let arms = caseArms l env scrutinee alts scopes k in
         term l env scrutinee (Case arms))
 
 -- Each alternative's scope, or what is to be worked out first.
-data AltScopes = AsOpens TRep | AsScopes (List (Scope, List Value, List TRep))
+data AltScopes = Opens TRep | Scopes (List (Scope, List Value, List TRep))
 
 use AltScopes.*
 
@@ -4130,13 +4130,13 @@ findBoolAlt (alt :: rest) b = findBoolAlt rest b
 
 -- each alternative's scope, and how its variables are represented
 altScopes : (l : Lw) -> (env : Env) -> (scrutinee : Core) -> (alts : List CaseAlt) -> (acc : List (Scope, List Value, List TRep)) -> AltScopes ! Checks
-altScopes l env scrutinee Nil acc = AsScopes acc
+altScopes l env scrutinee Nil acc = Scopes acc
 altScopes l env scrutinee (alt :: rest) acc =
   let scope = Y.altScope l.lwTy env.eScope scrutinee alt in
   let types = slotTypes scope (Y.scopeLen env.eScope) (Y.scopeLen scope) in
   let reps = typesReps l scope types in
   case firstOpens l env reps of
-    Just r -> AsOpens r
+    Just r -> Opens r
     Nothing -> altScopes l env scrutinee rest (V.snoc acc (scope, types, reps))
 
 slotTypes : (s : Scope) -> (l : Int) -> (end : Int) -> List Value ! Div
@@ -4193,14 +4193,14 @@ armFields l env altName (x :: rest) i params heldT erased declared reps logical 
     -- a type is held as its descriptor
     Just (Just 0) ->
       let v = name l x in
-      next (pushSlot inner (Slot.SlVar v Desc)) (V.snoc fields (bnd v Desc)) outOf
+      next (pushSlot inner (Slot.Var v Desc)) (V.snoc fields (bnd v Desc)) outOf
     Just (Just n) ->
       let d = name l x in
       let w = name l "which" in
-      next (pushSlot inner (SlFamily d w)) (V.appendL fields (bnd d Desc :: bnd w I64 :: Nil)) outOf
+      next (pushSlot inner (Family d w)) (V.appendL fields (bnd d Desc :: bnd w I64 :: Nil)) outOf
     _ ->
       if i < params or (case nthL erased (i - params) of { Just True -> True; _ -> False }) then
-        next (pushSlot { inner | eMade = V.snoc inner.eMade (inner.eCount, altName) } SlErased) fields outOf
+        next (pushSlot { inner | eMade = V.snoc inner.eMade (inner.eCount, altName) } Erased) fields outOf
       else
         let v = name l x in
         let r = (case nthL logical i of { Just rr -> rr; Nothing -> Computed }) in
@@ -4209,7 +4209,7 @@ armFields l env altName (x :: rest) i params heldT erased declared reps logical 
         (case rep of
           Just q -> if any and (if sameAsAny q then False else True) then
               let b = name l "b" in
-              next (pushSlot inner (Slot.SlVar v q)) (V.snoc fields (bnd b Any)) (V.snoc outOf (b, bnd v q))
+              next (pushSlot inner (Slot.Var v q)) (V.snoc fields (bnd b Any)) (V.snoc outOf (b, bnd v q))
             else armHeld l inner x (Just q) any i types r fields outOf next
           Nothing -> armHeld l inner x Nothing any i types r fields outOf next)
 
@@ -4259,7 +4259,7 @@ handleClauses l env (OpClause op opName cErased cBody :: rest) acc =
         Just (x, g, t, body0) ->
           let r = name l "r" in
           let scope = (case t of { Just tc -> Y.bind l.lwTy inner2.eScope x tc; Nothing -> Y.bindUnknown inner2.eScope x }) in
-          let inner3 = pushSlot { inner2 | eScope = scope } (SlResume r) in
+          let inner3 = pushSlot { inner2 | eScope = scope } (Resume r) in
           let _ = (if Y.snd boxes then insertS l.lwBoxedResumes r else ()) in
           let kc = name l "k" in
           -- (what needs how a value of a type it is told is held is made a
@@ -4284,11 +4284,11 @@ clauseErased l env lam i n theirs toldT params =
       (case findTold toldT (theirs + i) of
         Just k ->
           let d = name l x in
-          if k == 0 then clauseErased l (pushSlot env1 (Slot.SlVar d Desc)) body (i + 1) n theirs toldT (V.snoc params (bnd d Desc))
+          if k == 0 then clauseErased l (pushSlot env1 (Slot.Var d Desc)) body (i + 1) n theirs toldT (V.snoc params (bnd d Desc))
           else
             let w = name l "which" in
-            clauseErased l (pushSlot env1 (SlFamily d w)) body (i + 1) n theirs toldT (V.appendL params (bnd d Desc :: bnd w I64 :: Nil))
-        Nothing -> clauseErased l (pushSlot env1 (SlTypeVar Nothing x)) body (i + 1) n theirs toldT params))
+            clauseErased l (pushSlot env1 (Family d w)) body (i + 1) n theirs toldT (V.appendL params (bnd d Desc :: bnd w I64 :: Nil))
+        Nothing -> clauseErased l (pushSlot env1 (TypeVar Nothing x)) body (i + 1) n theirs toldT params))
 
 clauseArgs : (l : Lw) -> (env : Env) -> (lam : Core) -> (i : Int) -> (n : Int) -> (slots : List Bool) -> (params : List Bnd) -> (unboxed : List (String, Bnd)) -> (Env, Core, List Bnd, List (String, Bnd)) ! Checks
 clauseArgs l env lam i n slots params unboxed =
@@ -5278,9 +5278,9 @@ rounds = 64
 -- What lowering a program comes to: its Cut, or the text that says why
 -- there is none (`loweredDump`'s).
 @pub
-data Outcome = OText String | OCut Program
+data Outcome = Text String | Cut Program
 
-use Outcome (OText)
+use Outcome (Text)
 
 -- A checked program lowered to Cut, as its text: `(unsupported ..)` for
 -- one this slice cannot lower, `(not lowered)` for one the lowering
@@ -5288,8 +5288,8 @@ use Outcome (OText)
 @pub
 loweredDump : (ck0 : Checked) -> String ! Checks
 loweredDump ck0 = case loweredProgram ck0 of
-  OText s -> s
-  Outcome.OCut p -> K.program p
+  Text s -> s
+  Outcome.Cut p -> K.program p
 
 -- A checked program lowered to Cut.
 @pub
@@ -5303,7 +5303,7 @@ loweredProgram ck0 = loweredMarked ck0 Nothing
 @pub
 loweredMarked : (ck0 : Checked) -> (mark : Maybe String) -> Outcome ! Checks
 loweredMarked ck0 mark = case prepared ck0 of
-  Nothing -> OText "(no expression)"
+  Nothing -> Text "(no expression)"
   Just (ck, program, live) ->
     let ty = newTyper ck.ckTc ck.ckCtx in
     let learned = Learned { lnWants = newRef M.empty, lnKnown = newRef M.empty, lnCopies = newRef M.empty, lnAgain = newRef False } in
@@ -5311,7 +5311,7 @@ loweredMarked ck0 mark = case prepared ck0 of
 
 roundsFrom : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (mark : Maybe String) -> (i : Int) -> Outcome ! Checks
 roundsFrom ck ty learned program live mark i =
-  if i >= rounds then OText "(not lowered)\nwhat the program's local functions use could not be worked out: this is not lowered yet"
+  if i >= rounds then Text "(not lowered)\nwhat the program's local functions use could not be worked out: this is not lowered yet"
   else
     let out = lowerOnce ck ty learned program live mark in
     if getRef learned.lnAgain then
@@ -5361,12 +5361,12 @@ liveRecs (d :: rest) live acc = liveRecs rest live (if M.member d.rdUnique live 
 
 pushPrims : (env : Env) -> (ps : List Int) -> Env
 pushPrims env Nil = env
-pushPrims env (p :: rest) = pushPrims (pushSlot env (Slot.SlPrim p)) rest
+pushPrims env (p :: rest) = pushPrims (pushSlot env (Slot.Prim p)) rest
 
 wantedToo : (l : Lw) -> (ls : List (Int, (Int, Uses))) -> (acc : Map Int (Int, Uses)) -> Map Int (Int, Uses) ! Checks
 wantedToo l Nil acc = acc
 wantedToo l ((u, (top, uses)) :: rest) acc =
-  let w = wantedOf l (OLocal u) in
+  let w = wantedOf l (Local u) in
   wantedToo l rest (M.insert u (top, addAll (addValues uses w) w) acc)
 
 -- The top-level definitions, and the scope at each level they reach.
@@ -5443,16 +5443,16 @@ entryOf l env c program mark =
   let _ = pushDef l (Def { dfSymbol = entry, dfRepVars = Nil, dfEffectVars = Nil, dfParams = Nil, dfConts = k :: Nil, dfRow = Nothing, dfBody = body }) in
   let p = declarations l entry answer in
   case getRef l.lwUnsup of
-    Just why -> OText ("(unsupported " ++ why ++ ")")
+    Just why -> Text ("(unsupported " ++ why ++ ")")
     Nothing -> (case getRef l.lwErrors of
       Nil ->
         -- (a program where a value is certainly not held as what takes it
         -- says would answer wrongly or crash, so it is never given to a
         -- runtime; asked once the lowering is the last)
         (case (if getRef l.lwLearned.lnAgain then Nil else certain p) of
-          Nil -> Outcome.OCut p
-          wrongs -> OText ("(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's"))
-      es -> OText ("(not lowered)\n" ++ S.join "\n" es))
+          Nil -> Outcome.Cut p
+          wrongs -> Text ("(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's"))
+      es -> Text ("(not lowered)\n" ++ S.join "\n" es))
 
 -- What a program run marked writes on standard output just before it
 -- exits of its own accord (`EXIT_MARK`).

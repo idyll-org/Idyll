@@ -29,7 +29,7 @@ use Scc (PreludeOrder, preludeOrder, sccModule, sccModuleWith)
 use Check (Base, checkPrelude, checkEntry)
 use Packages (Package, Checked, merge, link, checkedErrors, emptyPackage)
 use Lower (Outcome, loweredMarked)
-use Lower.Outcome (OText)
+use Lower.Outcome (Text)
 use Cut as K
 use Core as C
 use Parts (Part, parts, clash)
@@ -462,8 +462,8 @@ linkedProgram fr std packages mark = case (L.reverse packages, parsedWith fixed 
           (case root.pkCode.cdBody of
             Nothing -> Not "(nothing to run)"
             Just b -> (case loweredMarked linked mark of
-              OText s -> Not s
-              Outcome.OCut p -> Made.Cut (K.program p) linked.ckRanMain (bodyTypeOf linked) "" ""))))
+              Text s -> Not s
+              Outcome.Cut p -> Made.Cut (K.program p) linked.ckRanMain (bodyTypeOf linked) "" ""))))
   _ -> Not "(nothing to run)"
 
 -- The program's type, as the driver shows it after its answer, its
