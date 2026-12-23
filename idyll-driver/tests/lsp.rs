@@ -408,6 +408,44 @@ fn it_sets_out_and_outlines_a_file() {
     s.stop();
 }
 
+/// A message that is not JSON, or too long to be one an editor sends, is
+/// passed over, and the next answered.
+#[test]
+fn a_message_that_is_not_one_is_passed_over() {
+    let mut s = Server::start("not-a-message");
+    write!(s.stdin, "Content-Length: 5\r\n\r\nhello").unwrap();
+    let long = (64 << 20) + 1;
+    write!(s.stdin, "Content-Length: {long}\r\n\r\n").unwrap();
+    s.stdin.write_all(&vec![b' '; long]).unwrap();
+    let hover = s.at("textDocument/hover", "Main", 5, 1, json!({}));
+    assert!(hover["contents"].is_object(), "{hover}");
+    s.stop();
+}
+
+/// A long file's semantic tokens are found in time about linear in it: each
+/// name looked up among those resolved in order, not by trying them all
+/// (8,000 definitions took 15 s, and the server answered nothing else).
+#[test]
+fn semantic_tokens_of_a_long_file_take_little_time() {
+    let mut s = Server::start("semantic-long");
+    let mut text = MAIN.to_string();
+    for i in 0..8_000 {
+        text.push_str(&format!("\nf{i} : Int -> Int\nf{i} x = double x + {i}\n"));
+    }
+    s.edit("Main", &text);
+    let main = s.uri("Main");
+    // (analysed first, which is not what is timed)
+    s.at("textDocument/hover", "Main", 5, 1, json!({}));
+    let started = std::time::Instant::now();
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+    let took = started.elapsed();
+    let data = tokens["data"].as_array().unwrap();
+    // each definition's name twice, its type, `x` twice, `double` and its number
+    assert!(data.len() / 5 > 8_000 * 6, "{}", data.len() / 5);
+    assert!(took < Duration::from_secs(10), "took {took:?}");
+    s.stop();
+}
+
 #[test]
 fn it_completes_after_a_pipe_a_use_and_a_type() {
     let mut s = Server::start("completion-kinds");
