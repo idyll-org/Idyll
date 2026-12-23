@@ -183,10 +183,8 @@ impl State {
                     })
                     .ok()?,
                 );
-                for m in 0..pkg.read.modules.len() {
-                    if parses(&pkg.read.modules[m].text) {
-                        pkg.parsed.insert(m, facts.clone());
-                    }
+                for m in parsing(pkg) {
+                    pkg.parsed.insert(m, facts.clone());
                 }
                 pkg.facts = Some(facts.clone());
                 facts
@@ -194,6 +192,31 @@ impl State {
         };
         Some((pkg, facts))
     }
+}
+
+/// The modules of `pkg` that parse as they are now. One whose text is what
+/// it was in the last analysis it parsed in parses still, and is not read
+/// again: after an edit, that is all but the module edited. The rest (all
+/// of them, the first time) are read on as many threads as there are
+/// cores, since Std alone is 68 modules and reading them one by one took
+/// most of a second.
+fn parsing(pkg: &Package) -> Vec<usize> {
+    let modules = &pkg.read.modules;
+    let unchanged = |m: usize| pkg.parsed.get(&m).is_some_and(|then| then.analysis.sources.file(m).text == modules[m].text);
+    let (mut known, unknown): (Vec<usize>, Vec<usize>) = (0..modules.len()).partition(|&m| unchanged(m));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(unknown.len()).max(1);
+    let chunks: Vec<&[usize]> = unknown.chunks(unknown.len().div_ceil(threads).max(1)).collect();
+    std::thread::scope(|scope| {
+        let reading: Vec<_> = chunks
+            .iter()
+            .map(|chunk| scope.spawn(move || chunk.iter().copied().filter(|&m| parses(&modules[m].text)).collect::<Vec<usize>>()))
+            .collect();
+        for r in reading {
+            // (a module the parser panics on is one that does not parse)
+            known.extend(r.join().unwrap_or_default());
+        }
+    });
+    known
 }
 
 /// Whether `text` parses: a file half written does not.
