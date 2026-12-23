@@ -52,6 +52,34 @@ server. With one running, it gives:
   needs `glade`), beside the source, read in its package as a build reads
   it. It follows the cursor, and marks in the IR the name the cursor is on.
 
+## Colour theme
+
+The extension comes with the Idyll colour scheme, as two themes: **Idyll
+Dark** and **Idyll Light**, chosen with **Preferences: Color Theme**. They
+are Meadow's colours, unchanged. Each kind of name has a colour of its own:
+
+| What                          | Dark      | Light     |
+| ----------------------------- | --------- | --------- |
+| Keywords                      | `#B393F4` | `#8A3FB5` |
+| Types                         | `#FFB07A` | `#B4541A` |
+| Modules and paths             | `#E0A3F5` | `#9A3FB8` |
+| Constructors                  | `#889FEC` | `#3F5BC4` |
+| Functions and operations      | `#FFE08A` | `#9A6A0E` |
+| Variables and parameters      | `#A5B7F2` | `#4A67D6` |
+| Numbers                       | `#FFD866` | `#8A5D08` |
+| Strings                       | `#A9DC76` | `#1E7A4F` |
+| Attributes                    | `#E6B66C` | `#8A6A2A` |
+| Comments                      | `#8C898D` | `#5C6576` |
+
+Operators and punctuation are left the colour of the text. The window and the
+terminal's sixteen colours follow the same palette, with a royal blue accent.
+
+A type, a constructor and a module are all capitalised, and only the
+language server knows which is which, so those three are told apart by
+semantic tokens, with `idyll lsp` running. The themes are not tied to Idyll
+files, and colour any language whose server sends semantic tokens the same
+way.
+
 ## Debugging
 
 `idyll dap` is the debug adapter (docs/DEBUGGER.md): it builds the package
@@ -129,8 +157,9 @@ The test runner looks for `idyll` in the same places, and asks each it
 finds whether it has `idyll test --exact`; the debugger, whether it has
 `idyll dap` (started with nothing to read, it ends at once).
 
-`npm test` runs the search's tests and those of how "▶ Debug" splits the
-arguments typed for it (`node --test`, no VS Code needed).
+`npm test` runs the search's tests, those of how "▶ Debug" splits the
+arguments typed for it, and a check of the colour themes (`node --test`, no
+VS Code needed).
 `npm run test:e2e` runs the real VS Code, headless (under `xvfb-run -a` on
 Linux), with this extension, against `idyll lsp` on a small package
 (`test/e2e/fixture`), and asks for each of the server's features through
