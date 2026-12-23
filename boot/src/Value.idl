@@ -49,6 +49,15 @@ data Poly = Poly (Map String (List Value, Grade))
 @pub
 data Row = Row (Map String Value) (Map String Value)
 
+-- A natural number in normal form (`value.rs`'s `NatSum`): the data type
+-- it is of, a number, and a sum of atoms, the stuck values of the type,
+-- each with its key (`""` until it is worked out, `Eval.natKeyed`) and how
+-- many times it is added (never 0), in the order they came in, which is
+-- the order a sum is read back in (`Eval.natCore`). Never a lone atom
+-- (`natValue`).
+@pub
+data NatSum = NatSum Int Int (List (String, Value, Int))
+
 @pub
 data Value
   = Universe Int
@@ -66,6 +75,7 @@ data Value
   | Stuck Value (List Elim)
   | Grade Poly
   | GradeRange Value Value
+  | Nat NatSum
   | Comp Value Value
   | Row Row
   | Handle (List Value) Core
@@ -77,6 +87,7 @@ data Value
 use Elim.*
 use Closure.*
 use Poly.*
+use NatSum.*
 use Row.*
 use Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
 
@@ -286,6 +297,80 @@ polyValue (Poly m) = case M.toList m of
   _ -> Value.Grade (Poly m)
 
 -- ---------------------------------------------------------------------------
+-- Natural numbers (`value.rs`'s `NatSum`; what computes with them is
+-- `Eval.idl`'s)
+-- ---------------------------------------------------------------------------
+
+@pub
+natNumber : (d : Int) -> (c : Int) -> NatSum
+natNumber d c = NatSum d c Nil
+
+-- A stuck value, standing for itself, its key not worked out.
+@pub
+natAtom : (d : Int) -> (v : Value) -> NatSum
+natAtom d v = NatSum d 0 (("", v, 1) :: Nil)
+
+@pub
+natData : (s : NatSum) -> Int
+natData (NatSum d c as) = d
+
+@pub
+natConstant : (s : NatSum) -> Int
+natConstant (NatSum d c as) = c
+
+@pub
+natAtoms : (s : NatSum) -> List (String, Value, Int)
+natAtoms (NatSum d c as) = as
+
+@pub
+natAtomValues : (s : NatSum) -> List Value
+natAtomValues (NatSum d c as) = atomValuesOf as
+
+atomValuesOf : (as : List (String, Value, Int)) -> List Value
+atomValuesOf Nil = Nil
+atomValuesOf ((k, v, n) :: rest) = v :: atomValuesOf rest
+
+@pub
+natHasAtoms : (s : NatSum) -> Bool
+natHasAtoms (NatSum d c as) = case as of { Nil -> False; _ -> True }
+
+@pub
+natIsZero : (s : NatSum) -> Bool
+natIsZero (NatSum d c as) = c == 0 and (case as of { Nil -> True; _ -> False })
+
+-- The atom it is, if it is one atom added once and nothing else.
+@pub
+natLoneAtom : (s : NatSum) -> Maybe Value
+natLoneAtom (NatSum d c as) = case as of
+  (k, v, n) :: Nil -> if n == 1 and c == 0 then Just v else Nothing
+  _ -> Nothing
+
+-- The atoms, each as many times as it is added, in order.
+@pub
+natSpelled : (s : NatSum) -> List Value ! Div
+natSpelled (NatSum d c as) = spelledOf as
+
+spelledOf : (as : List (String, Value, Int)) -> List Value ! Div
+spelledOf Nil = Nil
+spelledOf ((k, v, n) :: rest) = timesOnto v n (spelledOf rest)
+
+timesOnto : (v : Value) -> (n : Int) -> (acc : List Value) -> List Value ! Div
+timesOnto v n acc = if n <= 0 then acc else timesOnto v (n - 1) (v :: acc)
+
+-- One less, if its number is not 0: what it is the successor of.
+@pub
+natPred : (s : NatSum) -> Maybe NatSum
+natPred (NatSum d c as) = if c > 0 then Just (NatSum d (c - 1) as) else Nothing
+
+-- As a value: a lone atom is that atom, so that a variable looks the same
+-- whether or not it has been through any arithmetic.
+@pub
+natValue : (s : NatSum) -> Value
+natValue s = case natLoneAtom s of
+  Just a -> a
+  Nothing -> Value.Nat s
+
+-- ---------------------------------------------------------------------------
 -- Keys
 -- ---------------------------------------------------------------------------
 
@@ -316,6 +401,7 @@ atomKey (BoxIntro e) = "[" ++ atomKey e ++ "]"
 atomKey (BoxTy g a) = atomKey a ++ " [" ++ atomKey g ++ "]"
 atomKey (GradeRange lo hi) = "(" ++ atomKey lo ++ ".." ++ atomKey hi ++ ")"
 atomKey (Value.Grade p) = "(" ++ S.join "+" (gradeTermKeys (polyTerms p)) ++ ")"
+atomKey (Value.Nat (NatSum d c as)) = "(nat " ++ showInt c ++ " + " ++ S.join "+" (natTermKeys as) ++ ")"
 atomKey (Prim p args) = C.primName p ++ S.join "" (argKeys args)
 atomKey (Comp t e) = "(" ++ atomKey t ++ " ! " ++ atomKey e ++ ")"
 atomKey (Value.Row r) = "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
@@ -324,6 +410,10 @@ atomKey v = C.unsure
 gradeTermKeys : (ts : List (String, List Value, Grade)) -> List String
 gradeTermKeys Nil = Nil
 gradeTermKeys ((k, as, g) :: rest) = (G.show g ++ "*" ++ S.join "*" (splitKey k)) :: gradeTermKeys rest
+
+natTermKeys : (as : List (String, Value, Int)) -> List String ! Div
+natTermKeys Nil = Nil
+natTermKeys ((k, v, n) :: rest) = (showInt n ++ "*" ++ atomKey v) :: natTermKeys rest
 
 argKeys : (args : List Value) -> List String ! Div
 argKeys Nil = Nil

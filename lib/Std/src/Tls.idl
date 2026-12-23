@@ -33,15 +33,25 @@ connect plain server = connectTrusting plain server ""
 -- The same, trusting the authority in the PEM file `authority` too (""
 -- for none).
 @pub
-connectTrusting : (plain : Stream) -> (server : String) -> (authority : String) -> Result String Stream ! {Net | e}
-connectTrusting plain server authority = case tlsConnect (streamId plain) server authority of
-  Ok n -> Ok (Stream.Stream n)
-  Err why -> Err why
+connectTrusting
+   : (plain : Stream)
+  -> (server : String)
+  -> (authority : String)
+  -> Result String Stream ! {Net | e}
+connectTrusting plain server authority =
+  case tlsConnect (streamId plain) server authority of
+    Ok n -> Ok (Stream.Stream n)
+    Err why -> Err why
 
 -- `plain`, a connection a listener took, as a TLS session's server: its
 -- certificate chain in the PEM file `certificate`, and its key in `key`.
 @pub
-accept : (plain : Stream) -> (certificate : String) -> (key : String) -> Result String Stream ! {Net | e}
-accept plain certificate key = case tlsAccept (streamId plain) certificate key of
-  Ok n -> Ok (Stream.Stream n)
-  Err why -> Err why
+accept
+   : (plain : Stream)
+  -> (certificate : String)
+  -> (key : String)
+  -> Result String Stream ! {Net | e}
+accept plain certificate key =
+  case tlsAccept (streamId plain) certificate key of
+    Ok n -> Ok (Stream.Stream n)
+    Err why -> Err why

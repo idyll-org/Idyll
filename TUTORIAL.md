@@ -3871,9 +3871,19 @@ parallel-parts = true    # each part of a package on a thread of its own
 ```
 
 `IDYLL_JOBS` and `IDYLL_PARALLEL_PARTS` say the same and win over the
-manifest; `IDYLL_JOBS=1` compiles one package at a time. Neither changes
-what is built: each package names its things from a slot of its own,
-whichever finishes first. `idyll clean` removes `target/`,
+manifest, and `-j N` and `--parallel-parts` on `idyll build`, `run` and
+`test` win over both; `-j 1` compiles one package at a time. Neither
+changes what is built: each package names its things from a slot of its
+own, whichever finishes first. `--timings` (or `IDYLL_TIMINGS=1`, or
+`timings = true` under `[build]`) says, once the build is done, how long
+it took and how long each package it compiled did, the slowest first:
+
+```
+     Timings 8 packages compiled in 1.33s, 3.77s of compiling, up to 4 at once
+                1.08s  Scythe v0.3.0
+                0.89s  Nettle v0.2.1
+                ...
+``` `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants). It never
 changes what a program means: a string, holes and all, and a macro's call

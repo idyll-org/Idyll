@@ -18,12 +18,28 @@ refuteThat cond msg = if cond then fail ("expected false: " ++ msg) else ()
 -- The assertion to reach for: the message says what was being checked, and
 -- the values speak for themselves.
 @pub
-assertEq : {a : Type} -> {auto e : PartialEq a} -> {auto d : Debug a} -> (actual : [] a) -> (expected : [] a) -> (msg : String) -> () ! Test
+assertEq
+   : {a : Type}
+  -> {auto e : PartialEq a}
+  -> {auto d : Debug a}
+  -> (actual : [] a)
+  -> (expected : [] a)
+  -> (msg : String)
+  -> () ! Test
 assertEq actual expected msg =
-  if actual == expected then () else fail (msg ++ ": expected " ++ debug expected ++ ", got " ++ debug actual)
+  if actual == expected
+    then ()
+    else fail (msg ++ ": expected " ++ debug expected ++ ", got " ++ debug actual)
 
 @pub
-assertNeq : {a : Type} -> {auto e : PartialEq a} -> {auto d : Debug a} -> (actual : [] a) -> (unexpected : [] a) -> (msg : String) -> () ! Test
+assertNeq
+   : {a : Type}
+  -> {auto e : PartialEq a}
+  -> {auto d : Debug a}
+  -> (actual : [] a)
+  -> (unexpected : [] a)
+  -> (msg : String)
+  -> () ! Test
 assertNeq actual unexpected msg =
   if actual != unexpected then () else fail (msg ++ ": expected anything but " ++ debug unexpected)
 
@@ -45,9 +61,10 @@ failWith msg = fail msg
 -- What `act` gave, or the message of the assertion it failed: the one
 -- place the `Test` effect is handled rather than left to the runtime.
 outcome : {a : Type} -> (act : (u : ()) -> a ! {Test | e}) -> Result String a ! e
-outcome act = handle act () with
-  return x -> Ok x
-  fail msg k -> Err msg
+outcome act =
+  handle act () with
+    return x -> Ok x
+    fail msg k -> Err msg
 
 -- Run `act` and say whether it failed an assertion.
 @pub
@@ -57,9 +74,10 @@ didFail act = Std.Result.isErr (outcome act)
 -- Run `act` and say whether it failed an assertion, and with what message.
 @pub
 failure : {a : Type} -> (act : (u : ()) -> a ! {Test | e}) -> (Bool, String) ! e
-failure act = case outcome act of
-  Ok x -> (False, "")
-  Err msg -> (True, msg)
+failure act =
+  case outcome act of
+    Ok x -> (False, "")
+    Err msg -> (True, msg)
 
 -- `act` must fail; if it does not, that is the failure.
 @pub
@@ -74,15 +92,20 @@ assertFails act msg = let failed = didFail act in assert failed ("expected a fai
 
 @pub
 testsStart : (total : Int) -> () ! Console
-testsStart total = putStrLn ("running " ++ showInt total ++ (if total == 1 then " test" else " tests"))
+testsStart total =
+  putStrLn ("running " ++ showInt total ++ (if total == 1 then " test" else " tests"))
 
 -- One test: `body`, its failure caught, and a line saying how it went; `1`
 -- if it passed, `0` if it failed.
 @pub
 testCase : (name : String) -> (body : (u : ()) -> () ! Eff) -> Int ! Eff
-testCase name body = handle body () with
-  return x -> let u = putStrLn ("test " ++ name ++ " ... ok") in 1
-  fail message k -> let u = putStrLn ("test " ++ name ++ " ... FAILED") in let v = putStrLn ("    " ++ message) in 0
+testCase name body =
+  handle body () with
+    return x -> let u = putStrLn ("test " ++ name ++ " ... ok") in 1
+    fail message k ->
+      let
+        u = putStrLn ("test " ++ name ++ " ... FAILED")
+      in let v = putStrLn ("    " ++ message) in 0
 
 -- Which test a program of tests is asked to run, by its first argument.
 -- `idyll test` runs each in a process of its own, so that a test stopped by an
@@ -91,9 +114,10 @@ testCase name body = handle body () with
 -- in turn.
 @pub
 testWanted : (u : ()) -> Int ! Eff
-testWanted u = case Std.Process.arg 0 of
-  Nothing -> 0 - 1
-  Just a -> if a == "names" then 0 - 2 else Std.Maybe.withDefault (0 - 1) (Std.String.toInt a)
+testWanted u =
+  case Std.Process.arg 0 of
+    Nothing -> 0 - 1
+    Just a -> if a == "names" then 0 - 2 else Std.Maybe.withDefault (0 - 1) (Std.String.toInt a)
 
 -- Before the tests, how many there are, if they all run.
 @pub
@@ -105,17 +129,17 @@ testsBegin k total = if k == 0 - 1 then testsStart total else ()
 @pub
 testAt : (k : Int) -> (i : Int) -> (name : String) -> (body : (u : ()) -> () ! Eff) -> Int ! Eff
 testAt k i name body =
-  if k == 0 - 1 then testCase name body
-  else if k == 0 - 2 then let u = putStrLn name in 1
-  else if k == i then testAlone body
-  else 1
+  if k == 0 - 1
+    then testCase name body
+    else if k == 0 - 2 then let u = putStrLn name in 1 else if k == i then testAlone body else 1
 
 -- A test run alone: what it prints is its own, and a failure is said on
 -- standard error, the program failing.
 testAlone : (body : (u : ()) -> () ! Eff) -> Int ! Eff
-testAlone body = handle body () with
-  return x -> 1
-  fail message k -> let u = putErr (message ++ "\n") in let v = exit 1 in 0
+testAlone body =
+  handle body () with
+    return x -> 1
+    fail message k -> let u = putErr (message ++ "\n") in let v = exit 1 in 0
 
 -- After the tests: how they went, if they all ran.
 @pub
@@ -126,6 +150,11 @@ testsEnd k passed total = if k == 0 - 1 then testsDone passed total else ()
 @pub
 testsDone : (passed : Int) -> (total : Int) -> () ! Eff
 testsDone passed total =
-  let failed = total - passed in
-  let u = putStrLn ("\ntest result: " ++ (if failed == 0 then "ok" else "FAILED") ++ ". " ++ showInt passed ++ " passed; " ++ showInt failed ++ " failed") in
-  if failed == 0 then () else exit 1
+  let
+    failed = total - passed
+  in let
+    u =
+      putStrLn ("\ntest result: " ++ (if failed == 0
+        then "ok"
+        else "FAILED") ++ ". " ++ showInt passed ++ " passed; " ++ showInt failed ++ " failed")
+  in if failed == 0 then () else exit 1

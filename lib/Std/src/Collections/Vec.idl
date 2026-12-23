@@ -53,12 +53,24 @@ map f Nil = Nil
 map f (Cons x xs) = Cons (f x) (map f xs)
 
 @pub
-foldr : {n : Nat} -> {a b : Type} -> (f : ((x : a) -> (acc : b) -> b ! e)) -> (z : b) -> (v : Vec n a) -> b ! e
+foldr
+   : {n : Nat}
+  -> {a b : Type}
+  -> (f : ((x : a) -> (acc : b) -> b ! e))
+  -> (z : b)
+  -> (v : Vec n a)
+  -> b ! e
 foldr f z Nil = z
 foldr f z (Cons x xs) = f x (foldr f z xs)
 
 @pub
-foldl : {n : Nat} -> {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (v : Vec n a) -> b ! e
+foldl
+   : {n : Nat}
+  -> {a b : Type}
+  -> (f : ((acc : b) -> (x : a) -> b ! e))
+  -> (z : b)
+  -> (v : Vec n a)
+  -> b ! e
 foldl f z Nil = z
 foldl f z (Cons x xs) = foldl f (f z x) xs
 
@@ -98,23 +110,27 @@ zip Nil Nil = Nil
 zip (Cons x xs) (Cons y ys) = Cons (x, y) (zip xs ys)
 
 @pub
-zipWith : {n : Nat} -> {a b c : Type} -> (f : a -> b -> c ! e) -> (xs : Vec n a) -> (ys : Vec n b) -> Vec n c ! e
+zipWith
+   : {n : Nat}
+  -> {a b c : Type}
+  -> (f : a -> b -> c ! e)
+  -> (xs : Vec n a)
+  -> (ys : Vec n b)
+  -> Vec n c ! e
 zipWith f Nil Nil = Nil
 zipWith f (Cons x xs) (Cons y ys) = Cons (f x y) (zipWith f xs ys)
 
 @pub
 unzip : {n : Nat} -> {a b : Type} -> Vec n (a, b) -> (Vec n a, Vec n b)
 unzip Nil = (Nil, Nil)
-unzip (Cons (x, y) rest) = case unzip rest of
-  (xs, ys) -> (Cons x xs, Cons y ys)
+unzip (Cons (x, y) rest) = case unzip rest of (xs, ys) -> (Cons x xs, Cons y ys)
 
 -- The first `n` elements and the rest, of a vector the type says is long
 -- enough to have them.
 @pub
 splitAt : {m : Nat} -> {a : Type} -> (n : Nat) -> Vec (n + m) a -> (Vec n a, Vec m a)
 splitAt Z v = (Nil, v)
-splitAt (S k) (Cons x xs) = case splitAt k xs of
-  (front, back) -> (Cons x front, back)
+splitAt (S k) (Cons x xs) = case splitAt k xs of (front, back) -> (Cons x front, back)
 
 @pub
 sum : {n : Nat} -> Vec n Int -> Int
@@ -136,5 +152,4 @@ fromList (x :: xs) = Cons x (fromList xs)
 @pub
 fromListSome : {a : Type} -> List a -> Sigma Nat (\n -> Vec n a)
 fromListSome List.Nil = Sigma Z Nil
-fromListSome (x :: xs) = case fromListSome xs of
-  Sigma n v -> Sigma (S n) (Cons x v)
+fromListSome (x :: xs) = case fromListSome xs of Sigma n v -> Sigma (S n) (Cons x v)
