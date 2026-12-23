@@ -15,6 +15,9 @@
 #                           no runtime. For idyllup to install as a tool of
 #                           its own.
 #
+# The steps that build and package one target are .github/actions/build,
+# which apple.yml uses too.
+#
 # Asset names carry no version, so an installer finds them by the release's
 # tag alone. The release's name says which build it is: `stable <version>
 # <day> <commit>`, or `nightly <day> <commit>`.
@@ -36,6 +39,15 @@
 # **Nightly** is `nightly.yml`, and **edge** (`master` each time it moves) is
 # `edge.yml`; each calls this workflow for the builds and publishes them
 # itself. A manual run builds everything and publishes nothing.
+#
+# **Apple silicon** (`aarch64-apple-darwin`) does not hold a release up when
+# no runner takes it: GitHub's macOS arm64 runners are at times too few, and
+# a job none takes is cancelled after a quarter of an hour. The release is
+# then published with every other target, as long as each required one (the
+# x86_64 Linux and Windows builds) and the extension were built, and its notes
+# say that the Apple-silicon build follows shortly. apple.yml builds it from
+# the release's commit when a runner is free and attaches it. An Apple build
+# that ran and failed holds the release up, as any required target's does.
 
 name: release
 
@@ -83,16 +95,7 @@ jobs:
           fetch-depth: 0
       - id: read
         name: Read the version and the runtimes
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' idyll-driver/Cargo.toml | head -n 1)
-          [ -n "$version" ] || { echo "no version in idyll-driver/Cargo.toml" >&2; exit 1; }
-          glade=$(awk '$1 == "glade" { print $2; exit }' release/requires.stable)
-          silo=$(awk '$1 == "silo" { print $2; exit }' release/requires.stable)
-          [ -n "$glade" ] && [ -n "$silo" ] || { echo "release/requires.stable names no glade or no silo" >&2; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "glade=$glade" >> "$GITHUB_OUTPUT"
-          echo "silo=$silo" >> "$GITHUB_OUTPUT"
-          echo "idyll $version; a stable build pins glade $glade and silo $silo"
+        run: sh .github/actions/build/info.sh >> "$GITHUB_OUTPUT"
 
       - name: The tag is the version
         if: env.CHANNEL == 'stable'
@@ -173,13 +176,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Apple silicon (aarch64-apple-darwin) is `apple`, below.
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
           - target: x86_64-apple-darwin
             os: macos-15-intel
             experimental: true
@@ -196,166 +198,53 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      # The macos-26 image's Command Line Tools
-      # link against an SDK they cannot read, and Xcode's is one they can.
-      - name: Use Xcode's SDK
-        if: runner.os == 'macOS'
-        run: |
-          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
-          sdk="$xcode/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
-          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
-          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
-          sudo ln -sfn "$sdk" /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
-
-      # Silo links with clang: the Windows images carry LLVM but leave it off
-      # the path.
-      - name: Put LLVM on the path
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
-
-      # Programs run on Idyll's runtimes, Glade and Silo, which the smoke
-      # test runs one on: their nightly builds, for an edge build their edge
-      # builds, and for a stable one the versions it pins.
-      - name: Install the runtimes
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GLADE: ${{ needs.checks.outputs.glade }}
-          SILO: ${{ needs.checks.outputs.silo }}
-        run: |
-          release=nightly
-          [ "$CHANNEL" = edge ] && release=edge
-          if [ "$CHANNEL" = stable ]; then
-            export IDYLL_GLADE_RELEASE="v$GLADE" IDYLL_SILO_RELEASE="v$SILO"
-          fi
-          IDYLL_RUNTIME_RELEASE=$release sh scripts/install.sh --runtimes-only
-          bin="$HOME/.idyll/bin"
-          [ "$RUNNER_OS" = Windows ] && bin="$(cygpath -w "$bin")"
-          echo "$bin" >> "$GITHUB_PATH"
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/build
         with:
-          targets: ${{ matrix.cross && matrix.target || '' }}
-
-      # What `idyll --version` says (`VERSION` in idyll-driver/src/main.rs).
-      - name: Say which build it is
-        shell: bash
-        env:
-          DAY: ${{ inputs.date }}
-          COMMIT: ${{ inputs.commit }}
-          CRATE: ${{ needs.checks.outputs.version }}
-        run: |
-          glade --version
-          silo --version
-          day="${DAY:-$(date -u +%Y-%m-%d)}"
-          commit="${COMMIT:-$(git rev-parse --short=7 HEAD)}"
-          case "$CHANNEL" in
-            stable) version="$CRATE ($day $commit)" ;;
-            *) version="$CRATE-$CHANNEL ($day $commit)" ;;
-          esac
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "IDYLL_VERSION=$version" >> "$GITHUB_ENV"
-          # Which runtimes the archive says it needs: a stable build the
-          # versions it was built with, any other the nightlies.
-          requires=release/requires
-          [ "$CHANNEL" = stable ] && requires=release/requires.stable
-          echo "REQUIRES=$requires" >> "$GITHUB_ENV"
-
-      # Linked with the NDK's clang for the oldest Android Termux runs on, and
-      # the C that crates build (chumsky's `stacker` builds `psm`'s assembly)
-      # compiled with the same clang and archived with its llvm-ar: cc-rs
-      # otherwise looks for an `aarch64-linux-android-clang` no runner has.
-      - name: Use the Android NDK
-        if: matrix.cross
-        run: |
-          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          test -x "$bin/aarch64-linux-android24-clang"
-          test -x "$bin/llvm-ar"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
-          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
-          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
-
-      - name: Build
-        if: ${{ !matrix.cross }}
-        shell: bash
-        run: cargo build --release --manifest-path idyll-driver/Cargo.toml
-
-      # For another system: what it is built into, checked to be that, with
-      # its version in it, but not run.
-      - name: Build (for another system)
-        if: matrix.cross
-        run: |
-          cargo build --release --manifest-path idyll-driver/Cargo.toml --target ${{ matrix.target }}
-          built="target/${{ matrix.target }}/release/idyll"
-          file "$built" | tee /dev/stderr | grep -q 'ARM aarch64'
-          grep -aqF "$VERSION" "$built"
-          mkdir -p "$RUNNER_TEMP/idyll" "$RUNNER_TEMP/idyll-fmt"
-          cp "$built" "$RUNNER_TEMP/idyll/idyll"
-          cp "$REQUIRES" "$RUNNER_TEMP/idyll/requires"
-          cp "$built" "$RUNNER_TEMP/idyll-fmt/idyll-fmt"
-
-      # The executable as it will be installed: a package made, run and
-      # tested by it, on the runtimes it was built with.
-      - name: Smoke test
-        if: ${{ !matrix.cross }}
-        shell: bash
-        run: |
-          exe=""
-          [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
-          dir="$RUNNER_TEMP/idyll"
-          mkdir -p "$dir"
-          cp "target/release/idyll$exe" "$dir/idyll$exe"
-          cp "$REQUIRES" "$dir/requires"
-          export IDYLL_HOME="$RUNNER_TEMP/idyll-home"
-          "$dir/idyll$exe" --version | grep -F "$VERSION"
-          cd "$RUNNER_TEMP"
-          "$dir/idyll$exe" new Smoke
-          cd Smoke
-          "$dir/idyll$exe" run | tail -1 | grep -qx 'Hello, world!'
-          printf '\nuse Std.Test (assert)\n\n@test\nadds : () -> () ! Eff\nadds () = assert (1 + 1 == 2) "adds"\n' > src/Smoke.idl
-          "$dir/idyll$exe" test | grep -q '1 passed; 0 failed'
-
-      # The same executable as `idyll-fmt`: it sets a file out, and `--check`
-      # fails on one that is not.
-      - name: Smoke test (idyll-fmt)
-        if: ${{ !matrix.cross }}
-        shell: bash
-        run: |
-          exe=""
-          [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
-          fmt="$RUNNER_TEMP/idyll-fmt"
-          mkdir -p "$fmt"
-          cp "target/release/idyll$exe" "$fmt/idyll-fmt$exe"
-          cd "$RUNNER_TEMP"
-          printf 'x  =   1\n' > untidy.idl
-          if "$fmt/idyll-fmt$exe" --check untidy.idl; then echo "--check passed a file not set out"; exit 1; fi
-          "$fmt/idyll-fmt$exe" untidy.idl
-          "$fmt/idyll-fmt$exe" --check untidy.idl
-          grep -qx 'x = 1' untidy.idl
-
-      - name: Package (unix)
-        if: runner.os != 'Windows'
-        run: |
-          tar -czf "idyll-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/idyll" idyll requires
-          tar -czf "idyll-fmt-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/idyll-fmt" idyll-fmt
-
-      - name: Package (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "$env:RUNNER_TEMP/idyll/idyll.exe", "$env:RUNNER_TEMP/idyll/requires" -DestinationPath "idyll-${{ matrix.target }}.zip"
-          Compress-Archive -Path "$env:RUNNER_TEMP/idyll-fmt/idyll-fmt.exe" -DestinationPath "idyll-fmt-${{ matrix.target }}.zip"
-
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross == true }}
+          channel: ${{ env.CHANNEL }}
+          date: ${{ inputs.date }}
+          commit: ${{ inputs.commit }}
+          version: ${{ needs.checks.outputs.version }}
+          glade: ${{ needs.checks.outputs.glade }}
+          silo: ${{ needs.checks.outputs.silo }}
+          token: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: idyll-${{ matrix.target }}
           path: |
             idyll-*.tar.gz
             idyll-*.zip
+          if-no-files-found: error
+
+  # Apple silicon, built as the others are, but in a job of its own: GitHub's
+  # macOS arm64 runners are at times too few, and a job that no runner takes
+  # is cancelled after a quarter of an hour of waiting. A release is then
+  # published without these archives (`assets` says which way it went), and
+  # apple.yml builds them from the release's commit and attaches them when a
+  # runner is free. A build that ran and failed holds the release up as any
+  # other required target's does.
+  apple:
+    name: aarch64-apple-darwin
+    needs: checks
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build
+        with:
+          target: aarch64-apple-darwin
+          channel: ${{ env.CHANNEL }}
+          date: ${{ inputs.date }}
+          commit: ${{ inputs.commit }}
+          version: ${{ needs.checks.outputs.version }}
+          glade: ${{ needs.checks.outputs.glade }}
+          silo: ${{ needs.checks.outputs.silo }}
+          token: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idyll-aarch64-apple-darwin
+          path: idyll-*.tar.gz
           if-no-files-found: error
 
   # The VS Code extension, attached beside the binaries.
@@ -377,10 +266,28 @@ jobs:
           path: editors/vscode/*.vsix
           if-no-files-found: error
 
-  # What is published, in one artifact.
+  # What is published, in one artifact: every target's archives and the
+  # extension, or every one but Apple silicon's when `apple` could not run.
+  # Each job after `build` says when it runs, since a job that is skipped or
+  # cancelled would otherwise skip every job after it. Not in a run that was
+  # cancelled (`edge`'s, when a newer push replaces it).
+  #
+  # Published when `checks`, `extension` and every required target of
+  # `build` passed (an experimental one may fail, as before), and `apple`
+  # either passed or did not finish: cancelled, which is how a job that no
+  # runner took ends. An `apple` that ran and failed fails this, as a
+  # required target does.
   assets:
-    needs: [build, extension]
+    needs: [checks, build, apple, extension]
+    if: >-
+      ${{ !cancelled()
+      && needs.checks.result == 'success'
+      && needs.build.result == 'success'
+      && needs.extension.result == 'success'
+      && needs.apple.result != 'failure' }}
     runs-on: ubuntu-latest
+    outputs:
+      apple: ${{ steps.check.outputs.apple }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -388,6 +295,33 @@ jobs:
           path: assets
           merge-multiple: true
       - run: ls -l assets
+      # A required target's archives are there, or nothing is published;
+      # Apple silicon's are there when `apple` passed. `apple=false` is what
+      # the publishing jobs read to say in the notes that they follow.
+      - id: check
+        name: Every required archive is there
+        env:
+          APPLE: ${{ needs.apple.result }}
+        run: |
+          required="idyll-x86_64-unknown-linux-gnu.tar.gz idyll-fmt-x86_64-unknown-linux-gnu.tar.gz
+            idyll-x86_64-pc-windows-msvc.zip idyll-fmt-x86_64-pc-windows-msvc.zip"
+          apple="idyll-aarch64-apple-darwin.tar.gz idyll-fmt-aarch64-apple-darwin.tar.gz"
+          [ "$APPLE" = success ] && required="$required $apple"
+          missing=""
+          for f in $required; do
+            [ -f "assets/$f" ] || missing="$missing $f"
+          done
+          ls assets/*.vsix >/dev/null 2>&1 || missing="$missing idyll-<version>.vsix"
+          if [ -n "$missing" ]; then
+            echo "missing from the assets:$missing" >&2
+            exit 1
+          fi
+          if [ "$APPLE" = success ]; then
+            echo "apple=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "apple=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::aarch64-apple-darwin was not built ($APPLE): published without it, and apple.yml attaches it when a macOS arm64 runner is free"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: assets
@@ -400,7 +334,10 @@ jobs:
   publish:
     needs: [checks, assets]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      ${{ !cancelled()
+      && needs.assets.result == 'success'
+      && github.event_name == 'push' && github.ref_type == 'tag' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -414,6 +351,7 @@ jobs:
           VERSION: ${{ needs.checks.outputs.version }}
           GLADE: ${{ needs.checks.outputs.glade }}
           SILO: ${{ needs.checks.outputs.silo }}
+          APPLE: ${{ needs.assets.outputs.apple }}
         run: |
           name="stable $VERSION $(date -u +%Y-%m-%d) $(git rev-parse --short=7 HEAD)"
           # A pre-release version is not what `/releases/latest` names.
@@ -426,6 +364,12 @@ jobs:
 
           Install it, with the runtimes it runs on, with [idyllup](https://github.com/idyll-org/Idyllup): \`idyllup install\`, or \`idyllup update\` where Idyll is installed already.
           NOTES
+          if [ "$APPLE" != true ]; then
+            cat >> notes.md <<NOTES
+
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: no macOS arm64 runner was free when this was built, and it is attached here once one is.
+          NOTES
+          fi
           gh release create "$TAG" $(find artifacts -type f) \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

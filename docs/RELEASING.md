@@ -16,6 +16,35 @@ repositories.
 `idyllup install` takes the newest stable (GitHub's `/releases/latest`);
 `idyllup install nightly` and `idyllup install edge` the others.
 
+## The Apple-silicon build, when no Mac is free
+
+Every release is meant to have an Apple-silicon build
+(`idyll-aarch64-apple-darwin.tar.gz` and
+`idyll-fmt-aarch64-apple-darwin.tar.gz`). GitHub's macOS arm64 runners are
+at times too few, and a job that no runner takes is cancelled after a
+quarter of an hour. So that one missing runner does not stop a release,
+`release.yml` builds Apple silicon in a job of its own (`apple`), and when
+that job is cancelled or never runs, the release is still published, on
+every channel, with the other targets, as long as each required one (x86_64
+Linux and Windows) and the extension were built. Its notes then say that the
+Apple-silicon build follows shortly. An Apple build that ran and failed
+holds the release up, as a required target's failure does.
+
+`apple.yml` then fills it in. Every half hour, whenever `edge`, `nightly` or
+`release` finishes, and by hand (for one tag, or all), it looks for an
+`edge`, `nightly` or `v*` release that lacks the Apple-silicon archives,
+builds them on a macOS arm64 runner from the commit the release's tag
+points at, with the same steps as `release.yml` (`.github/actions/build`)
+and the same version string (the channel, and the day and commit of the
+release's name), and attaches them with `gh release upload --clobber`. It
+attaches them only if the tag still points at that commit when they are
+built (`edge` and `nightly` move), and then takes the "follows shortly"
+sentence out of the release's notes. With no runner free again, the next
+run tries again.
+
+The x86_64 macOS, arm64 Linux and Android builds are experimental: a release
+may lack them, and nothing fills them in later.
+
 ## Which runtimes a build needs
 
 Each `idyll` archive carries a `requires` file naming the Glade and Silo it
@@ -56,7 +85,8 @@ So a stable Idyll never depends on a moving nightly.
 - the Glade and Silo that `release/requires.stable` names are released.
 
 It builds every target, smoke-tests the builds it can run, and publishes the
-release with GitHub's list of the pull requests merged since the version
+release (without Apple silicon's archives, which follow, when no macOS arm64
+runner was free; see above) with GitHub's list of the pull requests merged since the version
 before. A version with a pre-release part (`0.2.0-beta.1`) is published as a
 pre-release, which `idyllup install` does not take; any other becomes the
 latest.
