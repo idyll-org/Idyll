@@ -582,8 +582,12 @@ impl Walker<'_> {
             T::Handle(body, clauses) => {
                 self.term(body);
                 for c in clauses {
-                    for x in &c.params {
-                        self.bind(x, Kind::Parameter, TypeAt::Nowhere);
+                    for p in &c.params {
+                        self.bind(&p.name, Kind::Parameter, TypeAt::Nowhere);
+                        self.grade(&p.grade);
+                        if let Some(a) = &p.ty {
+                            self.term(a);
+                        }
                     }
                     self.term(&c.body);
                 }

@@ -45,11 +45,12 @@ use Syntax.Decl.*
 use Syntax.Ctor.*
 use Syntax.OpSig.*
 use Syntax.Use.*
-use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, PackageNames)
+use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, PackageNames)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
 use Hir.HHandler.*
+use Hir.HParam.*
 use Hir.HClause.*
 use Hir.HRhs.*
 use Hir.HPat.*
@@ -1225,11 +1226,16 @@ handlerClauses r Nil = Nil
 handlerClauses r (Clause op params body :: rest) =
   -- `return` is not a name
   let o = (if op == "return" then Nothing else Just (useName r op)) in
+  -- each parameter's annotation sees those before it, as a lambda's does
   let _ = push r in
-  let ps = bindNames r params in
+  let ps = clauseParams (bindParams r params) in
   let b = renameTerm r body in
   let _ = pop r in
   HHandler o ps b :: handlerClauses r rest
+
+clauseParams : (ps : List BoundParam) -> List HParam
+clauseParams Nil = Nil
+clauseParams (BoundParam x boxed g ty :: rest) = HParam x g ty :: clauseParams rest
 
 alternatives : (r : Rn) -> (alts : List Alt) -> List HClause ! Renames
 alternatives r Nil = Nil

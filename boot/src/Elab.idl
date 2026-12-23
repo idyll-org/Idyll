@@ -17,11 +17,12 @@
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
 use Syntax.Icit.*
-use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
+use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
 use Hir.HHandler.*
+use Hir.HParam.*
 use Hir.HClause.*
 use Hir.HRhs.*
 use Hir.HPat.*
@@ -2025,15 +2026,8 @@ checkLit t ctx e l expected =
 
 checkLam : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (ann : Maybe HGrade) -> (tyAnn : Maybe HTerm) -> (body : HTerm) -> (pgrade : Value) -> (pinType : Value) -> (dom : Value) -> (cod : Closure) -> (Core, Usage) ! Checks
 checkLam t ctx x ann tyAnn body pgrade pinType dom cod =
-  let _ = (case tyAnn of
-    Just ty -> (case checkType t ctx ty of
-      (c, annV) -> (if unify t ctx.lvl annV dom or postpone t ctx annV dom then () else err t "BinderMismatch"))
-    Nothing -> ()) in
-  let allowed = (case ann of
-    Nothing -> pgrade
-    Just (HGrade s r) ->
-      let a1 = writtenGrade t ctx s pgrade True pgrade in
-      (case r of { Just rt -> writtenGrade t ctx rt pinType False a1; Nothing -> a1 })) in
+  let _ = writtenType t ctx tyAnn dom in
+  let allowed = writtenGrades t ctx ann pgrade pinType in
   let name = idText x in
   let ctx2 = T.graded (T.bind ctx (idUnique x) name dom) allowed in
   case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
@@ -2043,8 +2037,24 @@ checkLam t ctx x ann tyAnn body pgrade pinType dom cod =
         let l = lam t ctx name allowed dom bodyC in
         (l, leaveBinder t ctx2 x allowed u1 False))
 
--- A grade written on a lambda's binder, against the one wanted: what the
--- body is held to.
+-- The type written on a binder, `(x : a)`, against the one it is given (a
+-- lambda's, by the function type wanted; a handler clause's, by its
+-- operation's): they must be the same.
+writtenType : (t : Tc) -> (ctx : Ctx) -> (tyAnn : Maybe HTerm) -> (dom : Value) -> () ! Checks
+writtenType t ctx Nothing dom = ()
+writtenType t ctx (Just ty) dom = case checkType t ctx ty of
+  (c, annV) -> (if unify t ctx.lvl annV dom or postpone t ctx annV dom then () else err t "BinderMismatch")
+
+-- The grades written on a binder, `(x : [g] a)`, against those it is given:
+-- what the body is held to.
+writtenGrades : (t : Tc) -> (ctx : Ctx) -> (ann : Maybe HGrade) -> (pgrade : Value) -> (pinType : Value) -> Value ! Checks
+writtenGrades t ctx Nothing pgrade pinType = pgrade
+writtenGrades t ctx (Just (HGrade s r)) pgrade pinType =
+  let a1 = writtenGrade t ctx s pgrade True pgrade in
+  case r of { Just rt -> writtenGrade t ctx rt pinType False a1; Nothing -> a1 }
+
+-- A grade written on a binder, against the one wanted: what the body is
+-- held to.
 writtenGrade : (t : Tc) -> (ctx : Ctx) -> (g : HTerm) -> (wanted : Value) -> (isSubject : Bool) -> (allowed : Value) -> Value ! Checks
 writtenGrade t ctx g wanted isSubject allowed = case checkGrade t ctx g of
   (gc, given) -> if unify t ctx.lvl given wanted then allowed else (let _ = err t "BinderGradeMismatch" in (if isSubject then given else allowed))
@@ -5385,6 +5395,9 @@ keysOf ((k, v) :: rest) = k :: keysOf rest
 oneV : Value
 oneV = V.polyValue (V.polyConstant G.one)
 
+anyV : Value
+anyV = V.polyValue (V.polyConstant G.any)
+
 handleBody : (t : Tc) -> (ctx : Ctx) -> (body : HTerm) -> (clauses : List HHandler) -> (expected : Maybe Value) -> (eff : Int) -> (info : EffectInfo) -> (Core, Value, Usage) ! Checks
 handleBody t ctx body clauses expected eff info =
   -- what is handled: the effect, at the arguments the body has it at
@@ -5429,17 +5442,20 @@ handleBody t ctx body clauses expected eff info =
 -- `return x -> ..`, or what there is without one.
 returnClause : (t : Tc) -> (ctx : Ctx) -> (cs : List HHandler) -> (bty : Value) -> (result : Value) -> (body : HTerm) -> (Core, Usage) ! Checks
 returnClause t ctx cs bty result body = case findReturn cs of
-  Just (x, rhs) ->
-    let inner = T.graded (T.bind ctx (idUnique x) (idText x) bty) oneV in
+  Just (HParam x g ty, rhs) ->
+    -- (what is written on it, `return (x : [1] a)`, must agree)
+    let _ = writtenType t ctx ty bty in
+    let one = writtenGrades t ctx g oneV anyV in
+    let inner = T.graded (T.bind ctx (idUnique x) (idText x) bty) one in
     (case check t inner rhs result of
       (cb, u0) ->
-        let u = leaveBinder t inner x oneV u0 False in
-        (lam t ctx (idText x) oneV bty cb, u))
+        let u = leaveBinder t inner x one u0 False in
+        (lam t ctx (idText x) one bty cb, u))
   Nothing ->
     let _ = (if subtype t ctx.lvl bty result then () else err t "Mismatch") in
     (lam t ctx "x" oneV bty (CVar 0 "x"), uNone)
 
-findReturn : (cs : List HHandler) -> Maybe (Id, HTerm)
+findReturn : (cs : List HHandler) -> Maybe (HParam, HTerm)
 findReturn Nil = Nothing
 findReturn (HHandler Nothing (x :: Nil) b :: rest) = Just (x, b)
 findReturn (c :: rest) = findReturn rest
@@ -5469,12 +5485,16 @@ implicitsOf t inner ty acc = case force t ty of
     implicitsOf t (T.bind inner (0 - 1) name dom) (apply t cod (V.vvar inner.lvl name)) ((name, inner, dom) :: acc)
   _ -> (V.reverseL acc, inner, ty)
 
--- Each argument, of the type the operation gives it.
-explicitsOf : (t : Tc) -> (inner : Ctx) -> (xs : List Id) -> (ty : Value) -> (acc : List (Id, Value, Ctx, Value)) -> Maybe (List (Id, Value, Ctx, Value), Ctx, Value) ! Checks
+-- Each argument, of the type the operation gives it, and at its grade:
+-- what is written on its binder, `op (x : [0] a) k`, must agree with both,
+-- as a lambda's must with the function type wanted.
+explicitsOf : (t : Tc) -> (inner : Ctx) -> (xs : List HParam) -> (ty : Value) -> (acc : List (Id, Value, Ctx, Value)) -> Maybe (List (Id, Value, Ctx, Value), Ctx, Value) ! Checks
 explicitsOf t inner Nil ty acc = Just (V.reverseL acc, inner, ty)
-explicitsOf t inner (x :: rest) ty acc = case force t ty of
+explicitsOf t inner (HParam x g ann :: rest) ty acc = case force t ty of
   VPi n i grade it dom cod ->
-    explicitsOf t (T.graded (T.bind inner (idUnique x) (idText x) dom) grade) rest (apply t cod (V.vvar inner.lvl (idText x))) ((x, grade, inner, dom) :: acc)
+    let _ = writtenType t inner ann dom in
+    let allowed = writtenGrades t inner g grade it in
+    explicitsOf t (T.graded (T.bind inner (idUnique x) (idText x) dom) allowed) rest (apply t cod (V.vvar inner.lvl (idText x))) ((x, allowed, inner, dom) :: acc)
   _ -> Nothing
 
 leaveXs : (t : Tc) -> (ctx : Ctx) -> (xs : List (Id, Value, Ctx, Value)) -> (u : Usage) -> Usage ! Checks
@@ -5494,10 +5514,10 @@ splitAtL n xs = if n <= 0 then (Nil, xs) else (case xs of
   Nil -> (Nil, Nil)
   x :: rest -> (case splitAtL (n - 1) rest of { (as, bs) -> (x :: as, bs) }))
 
-opClause : (t : Tc) -> (ctx : Ctx) -> (op : Int) -> (opInfo : OpInfo) -> (info : EffectInfo) -> (ps : List Id) -> (rhs : HTerm) -> (opTy : Value) -> (args : List Value) -> (result : Value) -> (resumed : Value) -> Maybe (OpClause, Usage) ! Checks
+opClause : (t : Tc) -> (ctx : Ctx) -> (op : Int) -> (opInfo : OpInfo) -> (info : EffectInfo) -> (ps : List HParam) -> (rhs : HTerm) -> (opTy : Value) -> (args : List Value) -> (result : Value) -> (resumed : Value) -> Maybe (OpClause, Usage) ! Checks
 opClause t ctx op opInfo info ps rhs opTy args result resumed =
   case splitAtL opInfo.oiArity ps of
-    (xs, k :: more) -> (case applyArgs t opTy args of
+    (xs, HParam k kAnn kTyAnn :: more) -> (case applyArgs t opTy args of
       Nothing -> Nothing
       Just ty1 -> (case implicitsOf t ctx ty1 Nil of
         (erased, inner, ty2) -> (case explicitsOf t inner xs ty2 Nil of
@@ -5508,7 +5528,10 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
               let l = innerX.lvl in
               let kC = CPi "y" Explicit (CGradeLit G.one) (CGradeLit G.any) (quote t l opResult) (CComp (quote t (l + 1) result) (quote t (l + 1) resumed)) in
               let kTy = eval t innerX.env kC in
-              let kGrade = eval t innerX.env (freshMeta t innerX ("how often " ++ opInfo.oiName ++ " resumes")) in
+              let kGrade0 = eval t innerX.env (freshMeta t innerX ("how often " ++ opInfo.oiName ++ " resumes")) in
+              -- (what is written on it, `(k : [0..1] _)`, says how often)
+              let _ = writtenType t innerX kTyAnn kTy in
+              let kGrade = writtenGrades t innerX kAnn kGrade0 anyV in
               let innerK = T.graded (T.bind innerX (idUnique k) (idText k) kTy) kGrade in
               (case check t innerK rhs result of
                 (cb, u0) ->

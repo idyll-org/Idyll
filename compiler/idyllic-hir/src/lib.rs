@@ -109,8 +109,17 @@ pub enum TermKind {
 pub struct HandleClause {
     pub id: NodeId,
     pub op: Option<Ident>,
-    pub params: Vec<Ident>,
+    pub params: Vec<ClauseParam>,
     pub body: Term,
+}
+
+/// A parameter of a handler's clause: its binder, and the grades and type
+/// written for it, `(x : [0] a)`, as a lambda's are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClauseParam {
+    pub name: Ident,
+    pub grade: Option<GradeAnn>,
+    pub ty: Option<Box<Term>>,
 }
 
 /// `effect E (a : k) .. where op : t; ..`

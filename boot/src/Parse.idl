@@ -1223,9 +1223,16 @@ caseExpr e i n =
 conditional : P Term
 conditional e i n = (via (both (both (right (just KIf) term) (right (just KThen) term)) (right (just KElse) term)) (\p -> case p of { ((c, a), b) -> TCase c (Alt (PLit (LBool True)) (Plain a) :: Alt (PLit (LBool False)) (Plain b) :: Nil) })) e i n
 
+-- A parameter of a handler's clause: a name, `_`, or names annotated as a
+-- lambda's binder's are, `(x : [0] a)`, each its own parameter.
+clauseParam : P (List Param)
+clauseParam e i n = (orElse
+  (via binderName (\x -> Param x False Nothing Nothing :: Nil))
+  (via (parens (both (many1 binderName) annotation)) (\p -> case p of { (names, (g, ty)) -> params names g (Just ty) }))) e i n
+
 handler : P Term
 handler e i n =
-  let clause = via (both (both lower (many binderName)) (right (just KRArrow) term)) (\p -> case p of { ((op, ps), body) -> Clause op ps body }) in
+  let clause = via (both (both lower (mapP concatList (many clauseParam))) (right (just KRArrow) term)) (\p -> case p of { ((op, ps), body) -> Clause op ps body }) in
   let clauses = sepBy True True clause semi in
   (via (both (right (just KHandle) (left term (just KWith))) (orElse (braces clauses) (laidOut clauses))) (\p -> case p of { (body, cs) -> THandle body cs })) e i n
 

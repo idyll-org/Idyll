@@ -14,11 +14,12 @@
 -- the rest is the Rust pass on the program's part, with the prelude's
 -- groups standing in a row before the program's, as they come there.
 
-use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, HGroup)
+use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, HGroup)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
 use Hir.HHandler.*
+use Hir.HParam.*
 use Hir.HClause.*
 use Hir.HRhs.*
 use Hir.HPat.*
@@ -187,7 +188,13 @@ freeGuards ((g, e) :: rest) out = freeGuards rest (free e (free g out))
 
 freeHandlers : (hs : List HHandler) -> (out : Uniques) -> Uniques ! Div
 freeHandlers Nil out = out
-freeHandlers (HHandler op ps body :: rest) out = freeHandlers rest (free body (addMaybeId op out))
+freeHandlers (HHandler op ps body :: rest) out = freeHandlers rest (free body (freeParams ps (addMaybeId op out)))
+
+-- (names are unique, so what a clause binds cannot be mistaken for anything
+-- outside it: only what is written on its parameters)
+freeParams : (ps : List HParam) -> (out : Uniques) -> Uniques ! Div
+freeParams Nil out = out
+freeParams (HParam x g ty :: rest) out = freeParams rest (freeOpt ty (freeGrade g out))
 
 freePats : (ps : List HPat) -> (out : Uniques) -> Uniques ! Div
 freePats Nil out = out
@@ -251,7 +258,11 @@ sccGrade (Just (HGrade s r)) = Just (HGrade (sccTerm s) (sccOpt r))
 
 sccHandlers : (hs : List HHandler) -> List HHandler ! {Mut, Div}
 sccHandlers Nil = Nil
-sccHandlers (HHandler op ps body :: rest) = HHandler op ps (sccTerm body) :: sccHandlers rest
+sccHandlers (HHandler op ps body :: rest) = HHandler op (sccHandlerParams ps) (sccTerm body) :: sccHandlers rest
+
+sccHandlerParams : (ps : List HParam) -> List HParam ! {Mut, Div}
+sccHandlerParams Nil = Nil
+sccHandlerParams (HParam x g ty :: rest) = HParam x (sccGrade g) (sccOpt ty) :: sccHandlerParams rest
 
 sccClauses : (cs : List HClause) -> List HClause ! {Mut, Div}
 sccClauses Nil = Nil
