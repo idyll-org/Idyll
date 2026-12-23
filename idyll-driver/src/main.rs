@@ -427,6 +427,34 @@ struct CfgArgs {
     /// Turn every feature of the package on.
     #[arg(long)]
     all_features: bool,
+    #[command(flatten)]
+    jobs: JobsArgs,
+}
+
+/// `-j`, `--parallel-parts` and `--timings`: how much of the build runs at
+/// once, over `[build]` in `Idyll.toml` and the `IDYLL_JOBS`,
+/// `IDYLL_PARALLEL_PARTS` and `IDYLL_TIMINGS` variables.
+#[derive(clap::Args)]
+struct JobsArgs {
+    /// How many packages are compiled at once: by default one per core
+    /// (`0` too). `-j 1` compiles one at a time.
+    #[arg(short = 'j', long, value_name = "N")]
+    jobs: Option<usize>,
+    /// Check each part of a package (the modules that import each other in
+    /// a circle, together) on a thread of its own, once the parts it imports
+    /// are checked, rather than one after another.
+    #[arg(long)]
+    parallel_parts: bool,
+    /// Say, once the build is done, how long each package it compiled took
+    /// and how long the whole build did.
+    #[arg(long)]
+    timings: bool,
+}
+
+impl JobsArgs {
+    fn flags(&self) -> idyll::jobs::JobsFlags {
+        idyll::jobs::JobsFlags { jobs: self.jobs, parallel_parts: self.parallel_parts.then_some(true), timings: self.timings.then_some(true) }
+    }
 }
 
 impl CfgArgs {
@@ -439,6 +467,7 @@ impl CfgArgs {
             no_default_features: self.no_default_features,
             all_features: self.all_features,
             target: target.map(str::to_string),
+            jobs: self.jobs.flags(),
         }
     }
 }
