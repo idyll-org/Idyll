@@ -2573,15 +2573,32 @@ Eq.Refl : {x : Nat} -> Eq x x
 cong Refl = Refl
 
 cong : {x : Nat} -> {y : Nat} -> (_ : [1] Eq x y) -> Eq (S x) (S y)
-> plusZero : (n : Nat) -> Eq (plus n Z) n
-plusZero Z = Refl
-plusZero (S k) = cong (plusZero k)
+> double : Nat -> Nat
+double Z = Z
+double (S n) = S (S (double n))
 
-plusZero : (n : [1] Nat) -> Eq (plus n Z) n
+double : (_ : [1] Nat) -> Nat
+> doubled : (n : Nat) -> Eq (double n) (plus n n)
+doubled Z = Refl
+doubled (S k) = cong (cong (doubled k))
+
+doubled : (n : [1] Nat) -> Eq (double n) (plus n n)
 ```
 
-`plusZero` needs both halves of this section: `plus (S k) Z` computes to
-`S (plus k Z)`, which is what `cong` gives.
+`doubled` needs both halves of this section: `double (S k)` computes to
+`S (S (double k))`, which is what `cong` twice gives, and `plus (S k)
+(S k)` is two more than `plus k k`.
+
+That last step is arithmetic, not computing. A type made like `Nat`, a
+constructor with no fields and one whose only field is the type itself,
+is a type of natural numbers, and a function that is seen to add them,
+as `plus` is, adds in a type: each side is a number and a sum of what is
+unknown in it, so `plus n Z` is `n`, `plus n (S Z)` is `S n`, and `plus n
+m` is `plus m n`, with nothing to prove. A number is one too, so `Vec
+1000 Int` is no thousand `S`s. Matching still sees `Z` and `S`: a
+constructor whose type ends in `plus n (S Z)` matches `S k`, with `k`
+being `n`. Only addition is: `times n m` and `times m n` still need a
+proof.
 
 ### Impossible cases and dot patterns
 

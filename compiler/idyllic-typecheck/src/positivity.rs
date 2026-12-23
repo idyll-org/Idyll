@@ -342,6 +342,7 @@ impl Checker {
             Value::Type(_) | Value::LitTy(_) | Value::Lit(_) | Value::Error | Value::Grade(_) | Value::GradeRange(..) => None,
             Value::Handle(..) => self.written(l, &v, target),
             Value::Prim(_, args) => args.iter().find_map(|a| self.mentions(l, a, target)),
+            Value::Nat(n) => n.atoms.iter().find_map(|(_, a, _)| self.mentions(l, a, target)),
             Value::Stuck(h, sp) => self.mentions(l, h, target).or_else(|| self.spine_mentions(l, sp, target)),
             Value::Pi { dom, cod, .. } => self
                 .mentions(l, dom, target)
