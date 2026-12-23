@@ -39,6 +39,7 @@ pub mod semver;
 pub mod status;
 pub mod target;
 pub mod testing;
+pub mod toml_text;
 pub mod update;
 pub mod viewer;
 pub mod workspace;
