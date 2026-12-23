@@ -874,7 +874,7 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
         }
     }
     let decls = crate::find::Decl::all(&all, &|_| false);
-    let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !d.name.starts_with("__")).collect();
+    let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !crate::find::hidden(&d.name)).collect();
     let index = crate::find::Index::new(decls);
     // where each is: a file of a package open, or the prelude's or Std's
     // source as written out, read once each
