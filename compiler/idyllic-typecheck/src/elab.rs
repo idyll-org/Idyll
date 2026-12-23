@@ -1467,6 +1467,10 @@ impl Checker {
         // binder's grade (see [`linear`])
         let ty = key.and_then(|_| ctx.binders.iter().rposition(|b| b.key == key)).map(|l| ctx.slot_ty(l).clone());
         if let Some(ty) = &ty {
+            // (and is not held where an operation may be resumed again)
+            if !in_type && !usage.is_unknown() {
+                self.note_held(ctx, node, Some(name), ty, usage);
+            }
             if !in_type && !usage.is_unknown() && self.linear_usage(ctx, node, name, ty, &used) {
                 return;
             }
@@ -2171,6 +2175,10 @@ impl Checker {
                     }
                     _ => {
                         let (core, ty, mut usage) = self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a);
+                        // (what it was given, for an argument after it)
+                        if let Some(given) = self.last_given.take() {
+                            self.given_before.insert(nid, given);
+                        }
                         // an auto argument after the last one given is
                         // found now: what it is for is all there
                         let (core, ty) = if given { (core, ty) } else { self.insert_autos(ctx, nid, core, ty, &mut usage) };
@@ -2323,6 +2331,8 @@ impl Checker {
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
+                // (held while the body runs, whose effects are taken next)
+                self.note_held(&ctx2, nid, Some(&name), &dom, &usage);
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 if !usage.is_unknown() {
@@ -2501,6 +2511,17 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
+                // the arguments `f` was given are held while this one is
+                // computed, after them: of no linear type if that may
+                // resume an operation more than once (see `linear`)
+                let mut given = self.given_before.remove(&node).map(|g| (*g).clone()).unwrap_or_default();
+                if !a_usage.is_unknown() {
+                    for (at, ty) in &given {
+                        self.note_held(ctx, *at, None, ty, &a_usage);
+                    }
+                }
+                given.push((a.id, dom.clone()));
+                self.last_given = Some(Rc::new(given));
                 // (its value is worked out only where something looks at it:
                 // where it is a type, or the result's type depends on it. A
                 // long term, a list literal of thousands, is an application
@@ -2647,6 +2668,8 @@ impl Checker {
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed).beside(beside);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
+                // (held while the body runs, whose effects are taken next)
+                self.note_held(&ctx2, nid, Some(&name), dom, &usage);
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);

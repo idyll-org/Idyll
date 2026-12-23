@@ -1446,6 +1446,35 @@ fn a_linear_value_is_never_shared() {
     assert_eq!(value(&format!("{m}case (Just (new 1 3), new 2 4 :: Nil) of\n  (Just a, b :: rest) -> (freeze a, freeze b)\n  other -> (#[0;], #[0;])")), "(#[3;], #[4; 4])");
 }
 
+// A handler that resumes an operation twice runs the rest of the
+// computation twice: what was made before it and is used after, once each
+// time, is used twice, so a linear value is not held across one.
+#[test]
+fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+             effect Choose where\n  @many flip : () -> Bool\n\n\
+             data Tree = Leaf (Array Int) | Node Tree Tree\n\n";
+    let both = |f: &str| format!("{m}{f}\n\nhandle f () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n");
+    let held = |src: &str| rejected(src).iter().filter(|e| e.contains("held where an operation may be resumed more than once")).count();
+    // bound before the operation and used after it
+    assert_eq!(held(&both("f : () -> Array Int ! Choose\nf u = let m = new 2 0 in if flip () then freeze (write m 0 1) else freeze m")), 1);
+    // a parameter is held from the start
+    assert_eq!(held(&format!("{m}g : (m : MArray Int) -> Array Int ! Choose\ng m = if flip () then freeze (write m 0 1) else freeze m\n\n1\n")), 1);
+    // an argument given before one that performs it
+    assert_eq!(held(&both("f : () -> Array Int ! Choose\nf u = freeze (write (new 2 0) 0 (if flip () then 1 else 2))")), 1);
+    // made after it, each branch its own
+    assert_eq!(
+        value(&both("f : () -> Array Int ! Choose\nf u = if flip () then (let m = new 2 0 in freeze (write m 0 1)) else freeze (new 2 0)")),
+        "Node (Leaf #[1; 0]) (Leaf #[0; 0])"
+    );
+    // and around an operation resumed at most once, as before
+    let once = "effect Coin where\n  toss : () -> Bool\n\n";
+    assert_eq!(
+        value(&format!("{m}{once}f : () -> Array Int ! Coin\nf u = let m = new 2 0 in if toss () then freeze (write m 0 1) else freeze m\n\nhandle f () with\n  toss _ k -> k True\n")),
+        "#[1; 0]"
+    );
+}
+
 #[test]
 fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
     // a function or constructor generic in the type of what it erases,

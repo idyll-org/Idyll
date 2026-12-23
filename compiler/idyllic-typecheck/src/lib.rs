@@ -427,6 +427,10 @@ pub enum TypeErrorKind {
     LinearUsage { name: String, ty: Rc<Core>, used: Rc<Core> },
     /// a value of a linear type boxed, to be used more than once
     LinearBox(Rc<Core>),
+    /// a value of a linear type held where an operation may be resumed
+    /// more than once, which would run what follows, and use it, again:
+    /// `name` (or the argument it is, if `None`) and its type
+    LinearAcrossMany { name: Option<String>, ty: Rc<Core> },
     /// a linear type given for a type parameter of something that may hold
     /// a value of that type more than once
     LinearInstance { ty: Rc<Core>, param: String },
@@ -822,6 +826,12 @@ impl TypeError {
                 .help(format!("a value of {ty} is changed in place, so it is never shared: each use must give it back for the next, as a write does")),
             TypeErrorKind::LinearBox(ty) => Diagnostic::error("a linear value boxed")
                 .label(here, format!("this is of type {ty}, which is linear, so it may not be boxed to be used more than once")),
+            TypeErrorKind::LinearAcrossMany { name, ty } => {
+                let what = name.as_ref().map_or_else(|| "this argument".to_string(), |x| format!("{x}"));
+                Diagnostic::error(format!("{} is held where an operation may be resumed more than once", name.as_deref().unwrap_or("a linear value")))
+                    .label(here, format!("{what} is of type {ty}, which is linear, and what follows may perform an @many operation, whose handler may run the rest more than once, each time with the same value"))
+                    .help("make it where no such operation follows, after the operation or inside a branch that performs none")
+            }
             TypeErrorKind::LinearInstance { ty, param } => Diagnostic::error("a linear type for a type parameter that is shared")
                 .label(here, format!("{ty} is linear, but this may hold a value of type {param} more than once"))
                 .help(format!("{ty} is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once")),
@@ -1503,6 +1513,12 @@ pub struct Checker {
     /// what a handler handles beside: checked to have none of them once
     /// the definition is closed (see [`handlers::RowWant`]).
     row_wants: Vec<handlers::RowWant>,
+    /// The arguments an application was given, by where it is (and the
+    /// last one's, `last_given`), for those given it after: each is held
+    /// while the next is computed (see [`linear`]). Forgotten once the
+    /// definition is closed.
+    given_before: HashMap<NodeId, Rc<Vec<(NodeId, VTy)>>>,
+    last_given: Option<Rc<Vec<(NodeId, VTy)>>>,
     /// the next key for a slot the checker makes itself (see
     /// [`Binder::key`]); counts down from the top, far from the renamer's
     /// uniques
@@ -1924,6 +1940,8 @@ pub fn check_module_placed(
         linear_datas: HashMap::new(),
         linear_wants: Vec::new(),
         row_wants: Vec::new(),
+        given_before: HashMap::new(),
+        last_given: None,
         next_key: usize::MAX,
         transparent: HashMap::new(),
         unfoldings: 0,

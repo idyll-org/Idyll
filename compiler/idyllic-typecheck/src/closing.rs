@@ -110,6 +110,7 @@ impl Checker {
         self.check_solutions();
         self.check_linear_wants();
         self.check_row_wants();
+        self.given_before.clear();
         self.check_undecided();
         self.closed = self.metas.len();
         if let Some(what) = self.still_open() {

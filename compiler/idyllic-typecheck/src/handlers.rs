@@ -128,6 +128,11 @@ pub(super) enum Wanted {
     /// effect it handles, `label`, which it would answer at its own
     /// parameters: the same.
     Handled { label: Rc<Value>, given: Rc<Value> },
+    /// A value of type `ty`, a variable (`name`) or an argument, held
+    /// where what follows has `effects`: if they may resume an operation
+    /// more than once, a value of a linear type held there would be used
+    /// once for each time (see [`super::linear`]).
+    Held { name: Option<String>, ty: VTy, effects: Rc<Value> },
 }
 
 impl Checker {
@@ -198,6 +203,12 @@ impl Checker {
                 Wanted::Handled { label, given } => {
                     let row = self.row([label.clone(), given.clone()].into_iter());
                     self.one_of_each_known(&w, &row, Some(label), w.ctx.lvl);
+                }
+                Wanted::Held { name, ty, effects } => {
+                    if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) {
+                        let ty = self.quote(w.ctx.lvl, ty.clone());
+                        self.error(w.node, TypeErrorKind::LinearAcrossMany { name: name.clone(), ty });
+                    }
                 }
             }
         }
