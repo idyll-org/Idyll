@@ -995,11 +995,13 @@ fn a_row_has_one_of_each_effect() {
 #[test]
 fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     let state = "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
-    let run = "runSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\n\
-               runSt init body = (handle body () with\n  \
+    let run = "threadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\n\
+               threadSt body = handle body () with\n  \
                  return x -> \\(st : s) -> x\n  \
                  get u k -> \\(st : s) -> k st st\n  \
-                 put new k -> \\(st : s) -> k () new) init\n\n";
+                 put new k -> \\(st : s) -> k () new\n\n\
+               runSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\n\
+               runSt init body = threadSt body init\n\n";
     let answers = |e: &str| {
         format!("this handler would also answer what {e} does: {e} may stand for effects that include St, at other parameters than this handler's, and a handler answers an operation by its name")
     };
