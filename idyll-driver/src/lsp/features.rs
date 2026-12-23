@@ -1042,7 +1042,11 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
                 }
                 if matches!(k, "OpIdent" | "ConOpIdent") {
                     plain("operator")
-                } else if k == "LowerIdent" && matches!(&text[s..e], "record" | "trait" | "instance" | "infixl" | "infixr" | "infix") {
+                } else if k == "LowerIdent"
+                    && matches!(&text[s..e], "record" | "trait" | "instance" | "infixl" | "infixr" | "infix" | "auto" | "as")
+                {
+                    // words the lexer leaves names, which the parser reads as
+                    // keywords where they stand: `{auto o : Ord a}`, `use M as N`
                     plain("keyword")
                 } else {
                     None

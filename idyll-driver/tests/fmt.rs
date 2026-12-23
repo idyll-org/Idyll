@@ -90,3 +90,22 @@ fn a_package_that_calls_macros_passes_check() {
     assert!(outcome.ok(), "{outcome:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// What CI runs (`idyll fmt --check`) fails on a long signature left on one
+// line, and passes once it is set out an entry a line: Std's `unionWith`
+// stood so before Std was formatted.
+#[test]
+fn check_fails_on_a_long_signature_on_one_line() {
+    let dir = scratch("fold");
+    let file = dir.join("a.idl");
+    let long = "unionWith : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (i : Int) -> (j : Int) -> (uf : List a) -> List a\nunionWith f i j uf = uf\n";
+    let folded = "unionWith\n   : {a : Type}\n  -> (f : ((x : a) -> (y : a) -> a))\n  -> (i : Int)\n  -> (j : Int)\n  -> (uf : List a)\n  -> List a\nunionWith f i j uf = uf\n";
+    std::fs::write(&file, long).unwrap();
+    let outcome = fmt(&[&file], true);
+    assert_eq!(outcome.unformatted, vec![file.clone()]);
+    assert!(!outcome.ok());
+    assert_eq!(fmt(&[&file], false).changed, vec![file.clone()]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), folded);
+    assert!(fmt(&[&file], true).ok(), "folded, it passes");
+    let _ = std::fs::remove_dir_all(&dir);
+}
