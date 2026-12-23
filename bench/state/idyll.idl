@@ -9,9 +9,10 @@ count : () -> Int ! {Store, Div}
 count u = let n = load () in if n == 0 then n else let v = save (n - 1) in count ()
 
 threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div
-threaded u = handle count () with
-  return x -> \(s : Int) -> x
-  load u k -> \(s : Int) -> k s s
-  save t k -> \(s : Int) -> k () t
+threaded u =
+  handle count () with
+    return x -> \(s : Int) -> x
+    load u k -> \(s : Int) -> k s s
+    save t k -> \(s : Int) -> k () t
 
 threaded () 10000000

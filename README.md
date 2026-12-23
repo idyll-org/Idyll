@@ -2,6 +2,34 @@
 
 The official implementation of the Idyll programming language.
 
+## Install
+
+**macOS, Linux and Android (Termux)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/idyll-org/Idyllup/main/scripts/idyllup-init.sh | sh
+```
+
+**Windows** (in PowerShell or a command prompt)
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/idyll-org/Idyllup/main/scripts/idyllup-init.ps1 | iex"
+```
+
+Either command installs [idyllup](https://github.com/idyll-org/Idyllup), the
+toolchain installer, and with it the latest Idyll and the runtimes it needs,
+Glade and Silo. They go in `~/.idyll/bin` (`%USERPROFILE%\.idyll\bin` on
+Windows), which is added to your `PATH`; open a new terminal afterwards. The
+download is checked against the release's checksums before it is run.
+
+```sh
+idyllup update      # bring Idyll, its runtimes and idyllup up to date
+idyllup uninstall   # remove them all, and the PATH entry
+```
+
+[Getting started](#getting-started) has the rest, including how to build
+Idyll from source.
+
 Idyll is a dependently typed functional language with **graded types** and
 **algebraic effects**. Types can mention values, and pattern matching refines
 them. Every variable has a grade that says how many times it is used.
@@ -103,8 +131,9 @@ The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
 ## Getting started
 
-Install Idyll with [idyllup](https://github.com/idyll-org/idyllup), which
-installs Glade and Silo too, since Idyll's programs run on them:
+Install Idyll with [idyllup](https://github.com/idyll-org/idyllup), as
+[Install](#install) says; it installs Glade and Silo too, since Idyll's
+programs run on them. Then:
 
 ```sh
 idyllup install              # the stable build

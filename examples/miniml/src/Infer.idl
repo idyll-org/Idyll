@@ -39,29 +39,30 @@ effect Infers = {Mut, Exn String, Div}
 
 newTv : (counter : Ref Int) -> (level : Int) -> Ty ! Mut
 newTv counter level =
-  let n = getRef counter in
-  let _ = setRef counter (n + 1) in
-  Ty.Var (newRef (Tv.Unbound n level))
+  let n = getRef counter in let _ = setRef counter (n + 1) in Ty.Var (newRef (Tv.Unbound n level))
 
 -- Links followed to what a type is now. Not path compression, which a toy
 -- can do without, but the same idea.
 force : (t : Ty) -> Ty ! {Mut, Div}
-force (Ty.Var r) = case getRef r of
-  Tv.Link inner -> force inner
-  Tv.Unbound n l -> Ty.Var r
+force (Ty.Var r) =
+  case getRef r of
+    Tv.Link inner -> force inner
+    Tv.Unbound n l -> Ty.Var r
 force other = other
 
 -- --- unification ---------------------------------------------------------------
 
 @pub
 typeName : (t : Ty) -> String ! {Mut, Div}
-typeName t = case force t of
-  Ty.Int -> "Int"
-  Ty.Bool -> "Bool"
-  Ty.Fun a b -> "(" ++ typeName a ++ " -> " ++ typeName b ++ ")"
-  Ty.Var r -> case getRef r of
-    Tv.Unbound n l -> "t" ++ S.fromInt n
-    Tv.Link inner -> typeName inner
+typeName t =
+  case force t of
+    Ty.Int -> "Int"
+    Ty.Bool -> "Bool"
+    Ty.Fun a b -> "(" ++ typeName a ++ " -> " ++ typeName b ++ ")"
+    Ty.Var r ->
+      case getRef r of
+        Tv.Unbound n l -> "t" ++ S.fromInt n
+        Tv.Link inner -> typeName inner
 
 -- The occurs check, which lowers levels too.
 --
@@ -69,54 +70,59 @@ typeName t = case force t of
 -- an infinite type, and pull every variable inside `t` down to `level`, so
 -- that one escaping into an outer scope stops being generalizable.
 occursAdjust : (id : Int) -> (level : Int) -> (t : Ty) -> () ! Infers
-occursAdjust id level t = case force t of
-  Ty.Var r -> case getRef r of
-    Tv.Unbound n l ->
-      if n == id then throw "occurs check: a type would contain itself"
-      else if l > level then setRef r (Tv.Unbound n level)
-      else ()
-    Tv.Link inner -> occursAdjust id level inner
-  Ty.Fun a b ->
-    let _ = occursAdjust id level a in
-    occursAdjust id level b
-  other -> ()
+occursAdjust id level t =
+  case force t of
+    Ty.Var r ->
+      case getRef r of
+        Tv.Unbound n l ->
+          if n == id
+            then throw "occurs check: a type would contain itself"
+            else if l > level then setRef r (Tv.Unbound n level) else ()
+        Tv.Link inner -> occursAdjust id level inner
+    Ty.Fun a b -> let _ = occursAdjust id level a in occursAdjust id level b
+    other -> ()
 
 -- Two variables are the same cell when, unbound, they have the same id:
 -- every cell `newTv` makes has an id of its own.
 unify : (a : Ty) -> (b : Ty) -> () ! Infers
-unify a b = case (force a, force b) of
-  (Ty.Int, Ty.Int) -> ()
-  (Ty.Bool, Ty.Bool) -> ()
-  (Ty.Fun a1 b1, Ty.Fun a2 b2) -> let _ = unify a1 a2 in unify b1 b2
-  (Ty.Var r1, Ty.Var r2) -> case (getRef r1, getRef r2) of
-    (Tv.Unbound n1 l1, Tv.Unbound n2 l2) ->
-      if n1 == n2 then ()
-      else let _ = occursAdjust n1 l1 (Ty.Var r2) in setRef r1 (Tv.Link (Ty.Var r2))
-    other -> bind r1 (Ty.Var r2)
-  (Ty.Var r, other) -> bind r other
-  (other, Ty.Var r) -> bind r other
-  (x, y) -> throw ("cannot unify " ++ typeName x ++ " with " ++ typeName y)
+unify a b =
+  case (force a, force b) of
+    (Ty.Int, Ty.Int) -> ()
+    (Ty.Bool, Ty.Bool) -> ()
+    (Ty.Fun a1 b1, Ty.Fun a2 b2) -> let _ = unify a1 a2 in unify b1 b2
+    (Ty.Var r1, Ty.Var r2) ->
+      case (getRef r1, getRef r2) of
+        (Tv.Unbound n1 l1, Tv.Unbound n2 l2) ->
+          if n1 == n2
+            then ()
+            else let _ = occursAdjust n1 l1 (Ty.Var r2) in setRef r1 (Tv.Link (Ty.Var r2))
+        other -> bind r1 (Ty.Var r2)
+    (Ty.Var r, other) -> bind r other
+    (other, Ty.Var r) -> bind r other
+    (x, y) -> throw ("cannot unify " ++ typeName x ++ " with " ++ typeName y)
 
 -- The variable in `r`, if unbound, made `t`; otherwise what it is unified
 -- with `t`.
 bind : (r : Ref Tv) -> (t : Ty) -> () ! Infers
-bind r t = case getRef r of
-  Tv.Unbound n l ->
-    let _ = occursAdjust n l t in
-    setRef r (Tv.Link t)
-  Tv.Link inner -> unify inner t
+bind r t =
+  case getRef r of
+    Tv.Unbound n l -> let _ = occursAdjust n l t in setRef r (Tv.Link t)
+    Tv.Link inner -> unify inner t
 
 -- --- generalizing and instantiating ----------------------------------------------
 
 -- Every `Unbound` id in `t` whose level is deeper than `level`: the
 -- variables this `let` owns, and so may quantify.
 freeAbove : (level : Int) -> (t : Ty) -> (acc : Vector Int) -> Vector Int ! {Mut, Div}
-freeAbove level t acc = case force t of
-  Ty.Var r -> case getRef r of
-    Tv.Unbound n l -> if l > level then (if V.elem n acc then acc else V.pushBack acc n) else acc
-    Tv.Link inner -> freeAbove level inner acc
-  Ty.Fun a b -> freeAbove level b (freeAbove level a acc)
-  other -> acc
+freeAbove level t acc =
+  case force t of
+    Ty.Var r ->
+      case getRef r of
+        Tv.Unbound n l ->
+          if l > level then (if V.elem n acc then acc else V.pushBack acc n) else acc
+        Tv.Link inner -> freeAbove level inner acc
+    Ty.Fun a b -> freeAbove level b (freeAbove level a acc)
+    other -> acc
 
 generalize : (level : Int) -> (t : Ty) -> Scheme ! {Mut, Div}
 generalize level t = Scheme.Forall (freeAbove level t V.empty) t
@@ -124,14 +130,17 @@ generalize level t = Scheme.Forall (freeAbove level t V.empty) t
 -- Each quantified id swapped for a fresh variable. Everything else is
 -- shared, which is what makes instantiating cheap.
 substitute : (pairs : Vector (Int, Ty)) -> (t : Ty) -> Ty ! {Mut, Div}
-substitute pairs t = case force t of
-  Ty.Var r -> case getRef r of
-    Tv.Unbound n l -> case V.find (\(p : (Int, Ty)) -> fstOf p == n) pairs of
-      Just p -> sndOf p
-      Nothing -> t
-    Tv.Link inner -> substitute pairs inner
-  Ty.Fun a b -> Ty.Fun (substitute pairs a) (substitute pairs b)
-  other -> other
+substitute pairs t =
+  case force t of
+    Ty.Var r ->
+      case getRef r of
+        Tv.Unbound n l ->
+          case V.find (\(p : (Int, Ty)) -> fstOf p == n) pairs of
+            Just p -> sndOf p
+            Nothing -> t
+        Tv.Link inner -> substitute pairs inner
+    Ty.Fun a b -> Ty.Fun (substitute pairs a) (substitute pairs b)
+    other -> other
 
 fstOf : (p : (Int, Ty)) -> Int
 fstOf (n, t) = n
@@ -156,59 +165,75 @@ lookupVar ((x, scheme) :: rest) name = if x == name then scheme else lookupVar r
 
 binOpType : (op : String) -> (Ty, Ty, Ty)
 binOpType op =
-  if op == "+" then (Ty.Int, Ty.Int, Ty.Int)
-  else if op == "-" then (Ty.Int, Ty.Int, Ty.Int)
-  else if op == "*" then (Ty.Int, Ty.Int, Ty.Int)
-  else if op == "/" then (Ty.Int, Ty.Int, Ty.Int)
-  else (Ty.Int, Ty.Int, Ty.Bool)
+  if op == "+"
+    then (Ty.Int, Ty.Int, Ty.Int)
+    else if op == "-"
+      then (Ty.Int, Ty.Int, Ty.Int)
+      else if op == "*"
+        then (Ty.Int, Ty.Int, Ty.Int)
+        else if op == "/" then (Ty.Int, Ty.Int, Ty.Int) else (Ty.Int, Ty.Int, Ty.Bool)
 
-infer : (counter : Ref Int) -> (env : List (String, Scheme)) -> (level : Int) -> (e : Expr) -> Ty ! Infers
+infer
+   : (counter : Ref Int)
+  -> (env : List (String, Scheme))
+  -> (level : Int)
+  -> (e : Expr)
+  -> Ty ! Infers
 infer counter env level (Expr.Int n) = Ty.Int
 infer counter env level (Expr.Bool b) = Ty.Bool
 infer counter env level (Expr.Var name) = instantiate counter level (lookupVar env name)
 infer counter env level (Expr.Lam param body) =
-  let argT = newTv counter level in
-  let bodyT = infer counter ((param, Scheme.Forall V.empty argT) :: env) level body in
-  Ty.Fun argT bodyT
+  let
+    argT = newTv counter level
+  in let
+    bodyT = infer counter ((param, Scheme.Forall V.empty argT) :: env) level body
+  in Ty.Fun argT bodyT
 infer counter env level (Expr.App f a) =
-  let fT = infer counter env level f in
-  let aT = infer counter env level a in
-  let resT = newTv counter level in
-  let _ = unify fT (Ty.Fun aT resT) in
-  resT
+  let
+    fT = infer counter env level f
+  in let
+    aT = infer counter env level a
+  in let resT = newTv counter level in let _ = unify fT (Ty.Fun aT resT) in resT
 -- The right-hand side is checked a level deeper, so the variables it
 -- invents are marked as its own. Whatever escaped into the environment was
 -- pulled back down by `occursAdjust`, and is not generalized here.
 infer counter env level (Expr.Let name rhs body) =
-  let rhsT = infer counter env (level + 1) rhs in
-  let scheme = generalize level rhsT in
-  infer counter ((name, scheme) :: env) level body
+  let
+    rhsT = infer counter env (level + 1) rhs
+  in let scheme = generalize level rhsT in infer counter ((name, scheme) :: env) level body
 -- The name is in scope while its own definition is checked, and
 -- monomorphically: a recursive call cannot be at another type. Only then is
 -- it generalized, for the body.
 infer counter env level (Expr.LetRec name param rhs body) =
-  let fT = newTv counter (level + 1) in
-  let argT = newTv counter (level + 1) in
-  let resT = newTv counter (level + 1) in
-  let inner = (param, Scheme.Forall V.empty argT) :: (name, Scheme.Forall V.empty fT) :: env in
-  let _ = unify fT (Ty.Fun argT resT) in
-  let bodyT = infer counter inner (level + 1) rhs in
-  let _ = unify resT bodyT in
-  infer counter ((name, generalize level fT) :: env) level body
+  let
+    fT = newTv counter (level + 1)
+  in let
+    argT = newTv counter (level + 1)
+  in let
+    resT = newTv counter (level + 1)
+  in let
+    inner = (param, Scheme.Forall V.empty argT) :: (name, Scheme.Forall V.empty fT) :: env
+  in let
+    _ = unify fT (Ty.Fun argT resT)
+  in let
+    bodyT = infer counter inner (level + 1) rhs
+  in let _ = unify resT bodyT in infer counter ((name, generalize level fT) :: env) level body
 infer counter env level (Expr.If c t f) =
-  let cT = infer counter env level c in
-  let _ = unify cT Ty.Bool in
-  let tT = infer counter env level t in
-  let fT = infer counter env level f in
-  let _ = unify tT fT in
-  tT
-infer counter env level (Expr.Bin op l r) = case binOpType op of
-  (lWant, rWant, out) ->
-    let lT = infer counter env level l in
-    let _ = unify lT lWant in
-    let rT = infer counter env level r in
-    let _ = unify rT rWant in
-    out
+  let
+    cT = infer counter env level c
+  in let
+    _ = unify cT Ty.Bool
+  in let
+    tT = infer counter env level t
+  in let fT = infer counter env level f in let _ = unify tT fT in tT
+infer counter env level (Expr.Bin op l r) =
+  case binOpType op of
+    (lWant, rWant, out) ->
+      let
+        lT = infer counter env level l
+      in let
+        _ = unify lT lWant
+      in let rT = infer counter env level r in let _ = unify rT rWant in out
 
 -- The type of a whole expression. `Err` is what a failed unification or an
 -- unbound name threw.

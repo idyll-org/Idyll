@@ -15,11 +15,15 @@ use Std.Collections.MArray (MArray, length, readOr, swap, freeze, thaw)
 -- always is: `sortFrom` counts below the length).
 sink : (m : MArray Int) -> (j : [] Int) -> MArray Int ! Div
 sink m j =
-  if j < 1 then m
-  else case readOr 0 m (j - 1) of
-    (before, m2) -> case readOr 0 m2 j of
-      (here, m3) -> let [x] = before in let [y] = here in
-        if y < x then sink (swap m3 (j - 1) j) (j - 1) else m3
+  if j < 1
+    then m
+    else case readOr 0 m (j - 1) of
+      (before, m2) ->
+        case readOr 0 m2 j of
+          (here, m3) ->
+            let
+              [x] = before
+            in let [y] = here in if y < x then sink (swap m3 (j - 1) j) (j - 1) else m3
 
 -- The elements from `i` up to `n` sunk into place, one after another.
 sortFrom : (m : MArray Int) -> (i : [] Int) -> (n : [] Int) -> MArray Int ! Div
@@ -28,5 +32,4 @@ sortFrom m i n = if i == n then m else sortFrom (sink m i) (i + 1) n
 -- An insertion sort, in a copy of `xs` that only it can see.
 @pub
 sort : (xs : [] Array Int) -> Array Int ! Div
-sort xs = case length (thaw xs) of
-  (count, m) -> let [n] = count in freeze (sortFrom m 1 n)
+sort xs = case length (thaw xs) of (count, m) -> let [n] = count in freeze (sortFrom m 1 n)
