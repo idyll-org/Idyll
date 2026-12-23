@@ -284,18 +284,18 @@ parens ts = Group Paren ts Nowhere
 @pub
 data Datum
   = Sym String
-  | DStr String
-  | DInt Int
-  | DBool Bool
-  | DList (List Datum)
+  | Str String
+  | Int Int
+  | Bool Bool
+  | List (List Datum)
   -- named fields, in the order they were written
   | Rec (List (String, Datum))
   -- a constructor and what it was applied to
   | Tag String (List Datum)
   -- source, as tokens: what a macro that writes code later puts in
-  | DCode (List TokenTree)
+  | Code (List TokenTree)
 
-use Datum.*
+use Datum (Sym, Rec, Tag)
 
 -- What a macro may ask of the compiler while it runs.
 --
@@ -327,23 +327,23 @@ instance Reflect Datum where
   fromDatum d = Ok d
 
 instance Reflect Int where
-  toDatum n = DInt n
-  fromDatum (DInt n) = Ok n
+  toDatum n = Datum.Int n
+  fromDatum (Datum.Int n) = Ok n
   fromDatum d = Err ("expected an Int, not " ++ describe d)
 
 instance Reflect String where
-  toDatum s = DStr s
-  fromDatum (DStr s) = Ok s
+  toDatum s = Datum.Str s
+  fromDatum (Datum.Str s) = Ok s
   fromDatum d = Err ("expected a String, not " ++ describe d)
 
 instance Reflect Bool where
-  toDatum b = DBool b
-  fromDatum (DBool b) = Ok b
+  toDatum b = Datum.Bool b
+  fromDatum (Datum.Bool b) = Ok b
   fromDatum d = Err ("expected a Bool, not " ++ describe d)
 
 instance Reflect a => Reflect (List a) where
-  toDatum xs = DList (L.map toDatum xs)
-  fromDatum (DList ds) = readAll ds
+  toDatum xs = Datum.List (L.map toDatum xs)
+  fromDatum (Datum.List ds) = readAll ds
   fromDatum d = Err ("expected a list, not " ++ describe d)
 
 instance Reflect a => Reflect (Maybe a) where
@@ -423,13 +423,13 @@ reads ds xs done = done
 @pub
 describe : Datum -> String
 describe (Sym s) = "the symbol " ++ s
-describe (DStr s) = "a String"
-describe (DInt n) = "an Int"
-describe (DBool b) = "a Bool"
-describe (DList ds) = "a list"
+describe (Datum.Str s) = "a String"
+describe (Datum.Int n) = "an Int"
+describe (Datum.Bool b) = "a Bool"
+describe (Datum.List ds) = "a list"
 describe (Rec fs) = "a record"
 describe (Tag t ds) = t
-describe (DCode ts) = "code"
+describe (Datum.Code ts) = "code"
 
 -- `lookup`, as a value of the macro's own type: an error if nothing is
 -- defined by that name, or what is is not one.
@@ -479,16 +479,16 @@ expanding settled scope first run input = case ran settled scope (\(u : ()) -> r
   Ran ts ds ws n -> (case failIn ts of
     Just (why, at) -> Failed at why
     Nothing -> Answered ts ds ws n)
-  RanWaiting x -> Waiting x
-  RanFailed at why -> Failed at why
+  Ran.Waiting x -> Waiting x
+  Ran.Failed at why -> Failed at why
 
 -- How a run of `body` under `Expand` ended: what it gave, what it defined,
 -- its warnings and the next fresh number; the name it waits on; or how it
 -- gave up.
 @pub
-data Ran (a : Type) = Ran a (List (String, String)) (List String) Int | RanWaiting String | RanFailed Loc String
+data Ran (a : Type) = Ran a (List (String, String)) (List String) Int | Waiting String | Failed Loc String
 
-use Ran.*
+use Ran (Ran)
 
 -- `body`, run under `Expand`, with `fresh` names numbered from `first`: what
 -- a macro's own tests can run it with, as the compiler does.
@@ -496,20 +496,20 @@ use Ran.*
 ran : {a : Type} -> (settled : Bool) -> (scope : List (String, Datum)) -> (body : (u : ()) -> a ! Expand) -> (first : Int) -> Ran a
 ran settled scope body first = (handle body () with
   return x -> \(n : Int) -> Ran x Nil Nil n
-  fail why k -> \(n : Int) -> RanFailed Nowhere why
-  failAt at why k -> \(n : Int) -> RanFailed at why
+  fail why k -> \(n : Int) -> Ran.Failed Nowhere why
+  failAt at why k -> \(n : Int) -> Ran.Failed at why
   warn w k -> \(n : Int) -> (case k () n of
     Ran x ds ws m -> Ran x ds (w :: ws) m
-    RanWaiting y -> RanWaiting y
-    RanFailed at why -> RanFailed at why)
+    Ran.Waiting y -> Ran.Waiting y
+    Ran.Failed at why -> Ran.Failed at why)
   fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)
   lookup x k -> \(n : Int) -> (case find x scope of
     Just d -> k (Just d) n
-    Nothing -> if settled then k Nothing n else RanWaiting x)
+    Nothing -> if settled then k Nothing n else Ran.Waiting x)
   define x d k -> \(n : Int) -> (case k () n of
     Ran y ds ws m -> Ran y ((x, datumSource d) :: ds) ws m
-    RanWaiting z -> RanWaiting z
-    RanFailed at why -> RanFailed at why)) first
+    Ran.Waiting z -> Ran.Waiting z
+    Ran.Failed at why -> Ran.Failed at why)) first
 
 @terminating
 failIn : List TokenTree -> Maybe (String, Loc)
@@ -527,13 +527,13 @@ find n ((m, d) :: rest) = if n == m then Just d else find n rest
 @terminating
 datumSource : Datum -> String
 datumSource (Sym s) = "(Std.Macro.Datum.Sym " ++ renderString s ++ ")"
-datumSource (DStr s) = "(Std.Macro.Datum.DStr " ++ renderString s ++ ")"
-datumSource (DInt n) = "(Std.Macro.Datum.DInt (" ++ intSource n ++ "))"
-datumSource (DBool b) = "(Std.Macro.Datum.DBool " ++ (if b then "True" else "False") ++ ")"
-datumSource (DList ds) = "(Std.Macro.Datum.DList " ++ listSource (L.map datumSource ds) ++ ")"
+datumSource (Datum.Str s) = "(Std.Macro.Datum.Str " ++ renderString s ++ ")"
+datumSource (Datum.Int n) = "(Std.Macro.Datum.Int (" ++ intSource n ++ "))"
+datumSource (Datum.Bool b) = "(Std.Macro.Datum.Bool " ++ (if b then "True" else "False") ++ ")"
+datumSource (Datum.List ds) = "(Std.Macro.Datum.List " ++ listSource (L.map datumSource ds) ++ ")"
 datumSource (Rec fs) = "(Std.Macro.Datum.Rec " ++ listSource (L.map fieldSource fs) ++ ")"
 datumSource (Tag t ds) = "(Std.Macro.Datum.Tag " ++ renderString t ++ " " ++ listSource (L.map datumSource ds) ++ ")"
-datumSource (DCode ts) = "(Std.Macro.Datum.DCode " ++ listSource (L.map tokenSource ts) ++ ")"
+datumSource (Datum.Code ts) = "(Std.Macro.Datum.Code " ++ listSource (L.map tokenSource ts) ++ ")"
 
 @terminating
 fieldSource : (String, Datum) -> String

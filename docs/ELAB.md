@@ -65,7 +65,7 @@ data Name = Local String | Global (List String)
 
 data Icit = Explicit | Implicit | Auto
 
-data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Char
+data Lit = Unit | Int Int | Bool Bool | Str String | Char Char
 
 -- `@token("+")`, `@skip`: an attribute's name and its literal arguments
 data Attr = Attr String (List Lit)
@@ -95,7 +95,7 @@ data Term
   | Array (List Term)              -- #[a, b]
   | Raw String                     -- source text, read as an expression
 
-data Pat = PVar String | PWild | PLit Lit | PCon Name (List Pat) | PTuple (List Pat)
+data Pat = Var String | Wild | Lit Lit | Con Name (List Pat) | Tuple (List Pat)
 
 data Alt = Alt Pat Term            -- p -> e
 data Clause = Clause (List Pat) Term   -- f p.. = e
@@ -104,7 +104,7 @@ data Param = Param String (Maybe Term)      -- a type parameter, and its kind
 
 -- a constructor: its attributes, its name, and its fields (`C a b`), or its
 -- full type (`C : a -> T a`)
-data Ctor = Ctor (List Attr) String (List Term) | CtorSig (List Attr) String Term
+data Ctor = Ctor (List Attr) String (List Term) | Sig (List Attr) String Term
 
 -- the declaration a derive is given (and one it can answer)
 data Data = Data (List Attr) Visibility String (List Param) (List Ctor)
@@ -116,6 +116,11 @@ data Decl
   | DataDecl Data
   | Source String                   -- declarations as source text
 ```
+
+Constructors live under their type, so `Lit`'s and `Pat`'s are written
+`Lit.Int 1` and `Pat.Var "x"`: `use Std.Elab.Lit.*` would hide the types
+`Int`, `Bool` and `Char`, and `Pat`'s `Var`, `Lit` and `Tuple` share their
+names with `Term`'s.
 
 Grades and effects are part of the reflected types because they are part of
 the syntax: a binder's grade is the third field of `Pi`, `a ! e` is `Eff`,

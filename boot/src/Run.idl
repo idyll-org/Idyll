@@ -47,8 +47,8 @@ made : (h : How) -> (mark : Maybe String) -> Made ! Eff
 made h mark =
   let profile = (if h.hwRelease then "release" else "debug") in
   case ready (preludeText h) of
-    Beyond w -> MadeNot ("(unsupported " ++ w ++ ")")
-    Stopped d -> MadeNot ("(stopped) " ++ d.dgMsg)
+    Beyond w -> Not ("(unsupported " ++ w ++ ")")
+    Stopped d -> Not ("(stopped) " ++ d.dgMsg)
     Done rd -> buildCut rd.rdPrep rd.rdStd h.hwDir (Config { cfProfile = profile, cfCfg = Nil, cfFeatures = Nil, cfNoDefaults = False, cfAll = False }) mark
 
 -- Where boot/ keeps what it makes of a build of the package at `root`.
@@ -111,8 +111,8 @@ buildPackage args =
   let h = howOf args noHow in
   let profile = (if h.hwRelease then "release" else "debug") in
   case made h Nothing of
-    MadeNot what -> refused what
-    MadeCut cut ranMain ty name root ->
+    Not what -> refused what
+    Cut cut ranMain ty name root ->
       let box = boxOf root profile in
       let wants = \(k : String) -> L.any (\(e : String) -> e == k) h.hwEmit in
       let _ = (if wants "cut" then
@@ -141,8 +141,8 @@ runPackage args =
   let profile = (if h.hwRelease then "release" else "debug") in
   if backendOf profile h.hwDir == "silo" then
     (case made h Nothing of
-      MadeNot what -> refused what
-      MadeCut cut ranMain ty name root ->
+      Not what -> refused what
+      Cut cut ranMain ty name root ->
         let box = boxOf root profile in
         (case silo cut box name of
           Ok exe -> (case Pr.runInherit exe h.hwArgs of
@@ -151,8 +151,8 @@ runPackage args =
           Err why -> failWith why))
   else
     (case made h (Just answerMark) of
-      MadeNot what -> refused what
-      MadeCut cut ranMain ty name root ->
+      Not what -> refused what
+      Cut cut ranMain ty name root ->
         let box = boxOf root profile in
         let file = P.join box ("cut/" ++ name ++ ".run.cut") in
         if writeFile file cut then
@@ -212,8 +212,8 @@ shown out ranMain ty =
 runCase : (rd : Ready) -> (text : String) -> String ! Eff
 runCase rd text = case caseConfig text of
   (entry :: more, config) -> (case buildCut rd.rdPrep rd.rdStd entry config (Just answerMark) of
-    MadeNot s -> s
-    MadeCut cut ranMain ty name root ->
+    Not s -> s
+    Cut cut ranMain ty name root ->
       let file = "/tmp/idyllboot-" ++ showInt (currentPid ()) ++ "/program.cut" in
       if writeFile file cut then
         (case Pr.run (runtime "glade" "IDYLL_GLADE") ("run" :: file :: Nil) of
