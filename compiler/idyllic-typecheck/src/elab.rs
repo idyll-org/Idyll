@@ -35,6 +35,7 @@ use std::rc::Rc;
 /// What a binding group still owes once its scope has been checked: the
 /// usage of each right-hand side, to be charged as often as the binding was
 /// actually used.
+#[derive(Clone)]
 pub(super) enum Pending {
     NonRec { unique: Option<usize>, rhs: Usage },
     Rec { uniques: Vec<Option<usize>>, rhs: Usage },
@@ -1985,7 +1986,7 @@ impl Checker {
     /// of it: `let y = e in body` uses what `e` uses once per use of `y`.  A
     /// recursive group can call itself any number of times, so if it is used
     /// at all, whatever it captures is used without restriction.
-    fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
+    pub(super) fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);

@@ -485,6 +485,18 @@ fn mutable_arrays() {
     assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
 }
 
+/// A `let`'s mutable array given to a binding after it in the same `let`
+/// is used there, as much as in its body.
+#[test]
+fn a_mutable_array_used_by_the_next_binding_is_used() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\ndata A = A (MArray Int)\n\n\
+             unA : A -> MArray Int\nunA (A.A m) = m\n\n";
+    let twice = format!("{m}let m = new 2 0\n    a = A.A m\nin (freeze (write (unA a) 0 1), freeze (write m 1 2))\n");
+    assert!(rejected(&twice).iter().any(|e| e == "a linear value used more than once"), "{:?}", rejected(&twice));
+    let once = format!("{m}let m = new 2 0\n    a = A.A m\nin freeze (write (unA a) 0 1)\n");
+    assert_eq!(value(&once), "#[1; 0]");
+}
+
 #[test]
 fn a_mutable_array_is_written_in_place() {
     // a million writes to an array of a million: a write that copied the
