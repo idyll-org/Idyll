@@ -261,6 +261,21 @@ fn it_says_what_is_wrong_where_it_is() {
     s.stop();
 }
 
+/// A module that embeds what is not a file of its package -- the server's
+/// own input among them -- is told so, and the server goes on answering.
+#[test]
+fn embedding_what_is_not_the_packages_is_said_and_answered() {
+    let mut s = Server::start("embed");
+    for path in ["/dev/stdin", "/dev/zero", "../../../../../../../../../../../etc/hostname"] {
+        s.edit("Geometry", &format!("{GEOMETRY}\nnote : String\nnote = includeStr \"{path}\"\n"));
+        let g = s.diagnostics("Geometry", |d| !d.is_empty());
+        assert!(g.iter().any(|d| d["message"].as_str().is_some_and(|m| m.starts_with("cannot embed"))), "{path}: {g:?}");
+        let h = s.at("textDocument/hover", "Main", 15, 22, json!({}));
+        assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("area : Int -> Int")), "{path}: {h}");
+    }
+    s.stop();
+}
+
 #[test]
 fn it_completes_what_is_in_scope() {
     let mut s = Server::start("completion");
