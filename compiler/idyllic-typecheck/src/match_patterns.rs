@@ -126,17 +126,19 @@ impl Checker {
     /// What `v`, a definition's value under arguments that are the
     /// variables from `base` on, is made of.
     fn shape(&self, base: Lvl, explicit: &[usize], v: Rc<Value>) -> Result<Shape, String> {
-        match &*self.force(v) {
-            Value::Lit(l) => Ok(Shape::Lit(l.clone())),
-            Value::Rigid(l, _, sp) if sp.is_empty() && *l >= base => Ok(Shape::Arg(l - base, explicit.contains(&(l - base)))),
-            Value::Opaque(u, name, sp) if self.ctors.contains_key(u) => {
-                let params = self.ctors[u].params;
+        let v = self.force(v);
+        let view = self.ctor_view(&v);
+        match (view, &*v) {
+            (_, Value::Lit(l)) => Ok(Shape::Lit(l.clone())),
+            (_, Value::Rigid(l, _, sp)) if sp.is_empty() && *l >= base => Ok(Shape::Arg(l - base, explicit.contains(&(l - base)))),
+            (Some((u, name, sp)), _) => {
+                let params = self.ctors[&u].params;
                 let mut fields = Vec::new();
                 for e in sp.iter().skip(params) {
                     let Elim::App(a) = e else { return Err("it unfolds to something other than constructors".into()) };
                     fields.push(self.shape(base, explicit, a.clone())?);
                 }
-                Ok(Shape::Con(*u, name.clone(), fields))
+                Ok(Shape::Con(u, name, fields))
             }
             _ => Err("it does not unfold to constructors, literals and its arguments".into()),
         }

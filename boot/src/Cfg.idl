@@ -17,7 +17,14 @@ use Std.String as S
 -- build's profile and backend, whether it is a test build, and the flags
 -- turned on (`fast`, `feature=gpu`), each as `--cfg` writes it.
 @pub
-record Cfg = { os : String, arch : String, profile : String, backend : String, test : Bool, flags : List String }
+record Cfg = {
+  os : String,
+  arch : String,
+  profile : String,
+  backend : String,
+  test : Bool,
+  flags : List String
+}
 
 -- A condition: a word (`unix`, `fast`), a key and a value (`os =
 -- "linux"`), or a call (`all(..)`, `any(..)`, `not(..)`).
@@ -36,7 +43,15 @@ use Cond.*
 -- too: Linux on x86_64, a debug build on Glade, no flags.
 @pub
 fixed : Cfg
-fixed = Cfg { os = "linux", arch = "x86_64", profile = "debug", backend = "glade", test = False, flags = Nil }
+fixed =
+  Cfg {
+    os = "linux",
+    arch = "x86_64",
+    profile = "debug",
+    backend = "glade",
+    test = False,
+    flags = Nil
+  }
 
 -- What the standard library and the prelude are built with: only the
 -- platform (`Cfg::platform`).
@@ -77,42 +92,52 @@ actual c _ = c.backend
 @terminating
 holds : (c : Cfg) -> (cond : Cond) -> Maybe Bool
 holds c (Word w) =
-  if w == "unix" or w == "windows" then Just (family c == w)
-  else if w == "debug" or w == "release" then Just (c.profile == w)
-  else if w == "test" then Just c.test
-  -- a key that is asked about with a value, bare
-  else if w == "os" or w == "arch" or w == "family" or w == "profile" or w == "backend" or w == "feature" then Nothing
-  -- any other word is a flag
-  else Just (hasFlag c w)
-holds c (Value key v) = case known key of
-  -- a key the build does not know is a flag, `feature=gpu` among them
-  Nothing -> Just (hasFlag c (key ++ "=" ++ v))
-  -- a value the key can never have
-  Just allowed -> if elemS v allowed then Just (actual c key == v) else Nothing
+  if w == "unix" or w == "windows"
+    then Just (family c == w)
+    else if w == "debug" or w == "release"
+      then Just (c.profile == w)
+      else if w == "test"
+        then Just c.test
+        -- a key that is asked about with a value, bare
+        else if w == "os" or w == "arch" or w == "family" or w == "profile" or w == "backend" or w == "feature"
+          then Nothing
+          -- any other word is a flag
+          else Just (hasFlag c w)
+holds c (Value key v) =
+  case known key of -- a key the build does not know is a flag, `feature=gpu` among them
+    Nothing -> Just (hasFlag c (key ++ "=" ++ v))
+    -- a value the key can never have
+    Just allowed -> if elemS v allowed then Just (actual c key == v) else Nothing
 holds c (Call f args) =
   -- (every argument read, so that an error in any is found)
-  if f == "all" then allOf c args True
-  else if f == "any" then anyOf c args False
-  else if f == "not" then (case args of
-    one :: Nil -> (case holds c one of { Just b -> Just (if b then False else True); Nothing -> Nothing })
-    -- `not` takes exactly one
-    _ -> Nothing)
-  -- no such combination
-  else Nothing
+  if f == "all"
+    then allOf c args True
+    else if f == "any"
+      then anyOf c args False
+      else if f == "not"
+        then (case args of
+          one :: Nil ->
+            (case holds c one of { Just b -> Just (if b then False else True); Nothing -> Nothing })
+          -- `not` takes exactly one
+          _ -> Nothing)
+        -- no such combination
+        else Nothing
 
 @terminating
 allOf : (c : Cfg) -> (args : List Cond) -> (acc : Bool) -> Maybe Bool
 allOf c Nil acc = Just acc
-allOf c (a :: rest) acc = case holds c a of
-  Just b -> allOf c rest (b and acc)
-  Nothing -> Nothing
+allOf c (a :: rest) acc =
+  case holds c a of
+    Just b -> allOf c rest (b and acc)
+    Nothing -> Nothing
 
 @terminating
 anyOf : (c : Cfg) -> (args : List Cond) -> (acc : Bool) -> Maybe Bool
 anyOf c Nil acc = Just acc
-anyOf c (a :: rest) acc = case holds c a of
-  Just b -> anyOf c rest (b or acc)
-  Nothing -> Nothing
+anyOf c (a :: rest) acc =
+  case holds c a of
+    Just b -> anyOf c rest (b or acc)
+    Nothing -> Nothing
 
 -- Whether every `@cfg` of `attrs` holds under `c`; `Nothing` if any cannot
 -- be read (one with more than one condition among them). With none, it
@@ -121,8 +146,9 @@ anyOf c (a :: rest) acc = case holds c a of
 enabled : (c : Cfg) -> (attrs : List CfgAttr) -> Maybe Bool
 enabled c Nil = Just True
 enabled c (CfgAttr conds :: rest) =
-  let one = (case conds of { cond :: Nil -> holds c cond; _ -> Nothing }) in
-  case (one, enabled c rest) of
+  let
+    one = (case conds of { cond :: Nil -> holds c cond; _ -> Nothing })
+  in case (one, enabled c rest) of
     (Just a, Just b) -> Just (a and b)
     _ -> Nothing
 
@@ -135,14 +161,17 @@ cfgOfKey key = fieldsOf (S.split ";" key) fixed
 
 fieldsOf : (parts : List String) -> (c : Cfg) -> Maybe Cfg ! Div
 fieldsOf Nil c = Just c
-fieldsOf (part :: rest) c = case S.indexOf "=" part of
-  Nothing -> Nothing
-  Just at ->
-    let k = stringSlice part 0 at in
-    let v = stringSlice part (at + 1) (stringByteLength part) in
-    case setField c k v of
-      Just c2 -> fieldsOf rest c2
-      Nothing -> Nothing
+fieldsOf (part :: rest) c =
+  case S.indexOf "=" part of
+    Nothing -> Nothing
+    Just at ->
+      let
+        k = stringSlice part 0 at
+      in let
+        v = stringSlice part (at + 1) (stringByteLength part)
+      in case setField c k v of
+        Just c2 -> fieldsOf rest c2
+        Nothing -> Nothing
 
 setField : (c : Cfg) -> (k : String) -> (v : String) -> Maybe Cfg ! Div
 setField c "os" v = Just { c | os = v }
