@@ -406,7 +406,7 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
 }
 
 const KEYWORDS: &[&str] = &[
-    "module", "use", "data", "record", "trait", "instance", "effect", "handle", "with", "let", "in", "where", "case", "of",
+    "module", "use", "data", "codata", "record", "trait", "instance", "effect", "handle", "with", "let", "in", "where", "case", "cocase", "of",
     "if", "then", "else", "and", "or", "infixl", "infixr", "infix", "Type",
 ];
 

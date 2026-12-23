@@ -2781,6 +2781,63 @@ arguments, each argument once at most. A lower-case name in a pattern is
 such a definition where that is what the name means, and a new variable
 otherwise: a variable of the same name in scope hides it.
 
+### Codata and copatterns
+
+A `data` type says how its values are built, and a `case` takes one apart.
+A `codata` type turns that around: it says how its values are *observed*,
+by its destructors, and a value is defined by what each observation gives.
+The declaration lists the destructors with their types, and each one's
+first explicit argument is the value observed: `codata Stream (a : Type)
+where Head : Stream a -> a; Tail : Stream a -> Stream a`, with one
+destructor to a line under the `where` as constructors are. Destructors
+are upper case, like constructors, and live under their type in the same
+way: `Stream.Head` names one, and `use Stream.*` brings them all in.
+
+A destructor is applied with a dot, as a field is: `s.Head`, `s.Tail.Head`,
+`(f x).Tail`. It is a function too, `Stream.Head s`, and can be passed on
+by name. The observed value is used at most once by default, `[0..1]`; a
+destructor whose type is `(s : [g] Stream a) -> ..` says otherwise, and a
+later destructor's type may mention an earlier one, `Snd : (p : Sigma a b)
+-> b p.Fst`.
+
+A value of a codata type is written with `cocase`, an alternative for each
+destructor, laid out as a `case`'s are: `cocase` then, in a column, `Head
+-> n` and `Tail -> nats (n + 1)`. A destructor that takes more arguments
+binds them in its alternative, `Walk v -> ..`. A definition can say the
+same by *copatterns*: an equation whose left-hand side is projected,
+`(nats n).Head = n` and `(nats n).Tail = nats (n + 1)`, one equation for
+each destructor, which may still match on the arguments, `(f (S n)).Tail =
+..`. A destructor that takes arguments takes them after its name,
+`(leaf x).Walk v = v.VisitLeaf x`, and projections nest, `(f p).Tail.Head =
+..`. A value with no arguments is projected by name alone: `ones.Head = 1`.
+
+Coverage is checked as it is for `case`: every destructor needs an
+alternative or an equation, and a missing one is named. A codata type with
+no destructors has one value, the empty `cocase`. Because only one
+destructor is ever observed at a time, a linear variable may be used once
+in *each* alternative, as it may in each branch of a `case`, where a
+record of functions would count every use against it.
+
+A destructor that binds a type, `Walk : Tree -> {a : Type} -> TreeVisitor
+a -> a`, makes its codata type large: `Tree : Type 1`, as a type with such a
+constructor would be, so a `Tree` can't go in a `List`. Idyll infers this
+when the declaration gives no kind.
+
+Two values of a codata type are the same when every observation of them
+is: a `cocase` compares with anything destructor by destructor. A
+definition by copatterns unfolds only when it is projected, so `(nats
+n).Tail` and `nats (n + 1)` are the same, but `nats n` itself is not
+unfolded into an infinite object.
+
+What corecursion is accepted is, for now, what recursion is: a definition
+whose equations call it again on arguments that don't get smaller is
+refused, even when each call is under a destructor. Say `@terminating` before
+its signature, or give it `Div` (`Tail : Stream a -> Stream a ! Div`), as
+for any recursion the checker can't see the end of. At run time, a codata
+value is one Cut object with a method for each destructor, and a
+projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
+a larger example, a tree given by how it is walked.
+
 ## Effects
 
 ### Rows
@@ -5122,6 +5179,9 @@ input can still be checked.
 | `data T a = C a | D` | a data type and its constructors |
 | `data T a : k where C : t` | a data type whose constructors give their types, and so can choose its indices |
 | `data Void` | a data type with no constructors |
+| `codata S a where D : S a -> t` | a codata type, given by its destructors; the first explicit argument is the value observed, `[0..1]` unless graded |
+| `s.D`, `S.D s`, `cocase D -> e; E x -> f` | a destructor applied, as a field or a function; a codata value, an alternative for each destructor |
+| `(f x).D = e`, `(f x).D.E y = e`, `v.D = e` | a definition by copatterns: an equation for each destructor, projections nesting |
 | `a -> b ! e`, `a -> b ! {Log, Div}`, `{Log \| e}` | a function with the effects in a row; a row with a variable for more |
 | `Effect`, `Div` | the type of rows, and the effect of maybe not terminating |
 | `x : Int ! Div` | a definition whose computation has effects |
@@ -5195,7 +5255,7 @@ input can still be checked.
 letters, digits, `_` or `'` (so `x'` and `go_2` are fine). Names you bind
 must be lower-case.
 
-**Reserved words.** `let`, `in`, `data`, `where`, `case`, `if`,
+**Reserved words.** `let`, `in`, `data`, `codata`, `where`, `case`, `cocase`, `if`,
 `then`, `else`, `effect`, `with`, `use`, `module`, `and`, `or`,
 `inf` and `Type` are used today. `mod` is reserved and can't be used as a name.
 `of` and `handle` are keywords only where they do a keyword's work, and

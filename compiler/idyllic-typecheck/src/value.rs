@@ -11,7 +11,7 @@
 //! eliminations waiting on it — because pattern unification needs to look at
 //! a meta's whole argument list at once.
 
-use super::core::{CaseAlt, Core, Level, Lvl, MetaVar};
+use super::core::{CaseAlt, CoMethod, Core, Level, Lvl, MetaVar};
 use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
@@ -29,6 +29,9 @@ pub enum Elim {
     /// Scrutinised by a `case` that cannot choose yet: the alternatives, and
     /// the environment they were found in.
     Case(Env, Rc<Vec<CaseAlt>>),
+    /// Observed by a destructor, by the unique of its name (and the name):
+    /// a codata value that is not a `cocase` yet.
+    Proj(usize, String),
 }
 
 /// Eliminations of a stuck head, in order: `f a b` has spine `[App a, App b]`.
@@ -271,6 +274,9 @@ pub enum Value {
     /// An effect row in normal form (see [`Row`]).  Never a lone variable,
     /// which is just that variable, as with grades.
     Row(Row),
+    /// A `cocase`, and the environment its methods were found in: what each
+    /// destructor gives is worked out when one observes it.
+    Cocase(Env, Rc<Vec<CoMethod>>),
     /// A `handle`, and the environment it was found in.  It cannot compute
     /// here: a handled computation runs only at run time.  (A computation
     /// with effects never gets into a type; this is what one that handles
@@ -604,6 +610,7 @@ pub fn atom_key(v: &Value) -> String {
                 // same alternatives: good enough for a grade, which is the
                 // only thing keyed)
                 Elim::Case(_, alts) => format!(" case@{:p}", Rc::as_ptr(alts)),
+                Elim::Proj(d, _) => format!(" .{d}"),
             })
             .collect::<String>()
     };
@@ -636,6 +643,6 @@ pub fn atom_key(v: &Value) -> String {
             let keys: Vec<&str> = r.labels.iter().chain(&r.tails).map(|(k, _)| k.as_str()).collect();
             format!("{{{}}}", keys.join(","))
         }
-        Value::Pi { .. } | Value::Lam(..) | Value::Handle(..) => format!("@{:p}", v as *const Value),
+        Value::Pi { .. } | Value::Lam(..) | Value::Handle(..) | Value::Cocase(..) => format!("@{:p}", v as *const Value),
     }
 }

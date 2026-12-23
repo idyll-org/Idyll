@@ -19,7 +19,7 @@
 //! never charged for its *types*: signatures, annotations and grades are
 //! elaborated for their meaning and their usage dropped.
 
-use super::core::{self, lit_builtin, Core, Level, Lvl, MetaVar, Note};
+use super::core::{self, lit_builtin, CoMethod, Core, Level, Lvl, MetaVar, Note};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -1774,7 +1774,7 @@ impl Checker {
                     }
                     if let Some(unique) = *unique {
                         let name = b.name.text.clone();
-                        views.push(self.without_div_lambdas(&core));
+                        views.push(self.without_div_parts(&core));
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
                         self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local, from: self.local_from, ty: None });
@@ -1827,8 +1827,9 @@ impl Checker {
                     false => Some(self.ends(&ctx_rec, &members)),
                 };
                 // What is called only inside a lambda whose type says `!
-                // Div` is called only where `Div` is allowed: the group may
-                // still be seen to end without it. (Not to unfold, though:
+                // Div`, or a method whose destructor's does, is called only
+                // where `Div` is allowed: the group may still be seen to end
+                // without it. (Not to unfold, though:
                 // it is ended only as far as what calls it can tell, and
                 // a type that unfolded it would go on unfolding what is
                 // in that lambda for ever.)
@@ -1867,40 +1868,61 @@ impl Checker {
         }
     }
 
-    /// `core` as the termination check sees it, if it has a lambda whose own
-    /// type says `! Div` (`tail = \u -> nats (n + 1)`, a `tail : () ->
-    /// Stream ! Div`): with what each such lambda does left out. Its body
-    /// runs only where it is applied, and applying it has the effect `Div`,
-    /// which whatever applies it has to say, all the way out to where a
-    /// signature allows it: so a call there is made only where something
-    /// says it may not end. `None` if there is no such lambda in it.
-    pub(super) fn without_div_lambdas(&self, core: &Rc<Core>) -> Option<Rc<Core>> {
-        let (lambdas, _) = &self.div_lambdas;
-        if lambdas.is_empty() {
+    /// `core` as the termination check sees it, if it has a part that runs
+    /// only where something says `! Div` (see [`DivPart`]): with what each
+    /// such part does left out. A lambda's body runs only where it is
+    /// applied, and applying it has the effect `Div`, which whatever applies
+    /// it has to say, all the way out to where a signature allows it; and so
+    /// does a method's, which runs only where its destructor observes the
+    /// value. So a call there is made only where something says it may not
+    /// end. `None` if there is no such part in it.
+    pub(super) fn without_div_parts(&self, core: &Rc<Core>) -> Option<Rc<Core>> {
+        let (parts, _) = &self.div_parts;
+        if parts.is_empty() {
             return None;
         }
         // (each part once, as it may be shared)
         let mut any = false;
-        core.each_node(&mut |c| any |= lambdas.contains(&Rc::as_ptr(c)));
+        core.each_node(&mut |c| any |= parts.contains_key(&Rc::as_ptr(c)));
         if !any {
             return None;
         }
-        Some(core.transform(0, &|c, _| {
-            if !lambdas.contains(&Rc::as_ptr(c)) {
-                return None;
-            }
+        Some(self.emptied_div_parts(core))
+    }
+
+    fn emptied_div_parts(&self, core: &Rc<Core>) -> Rc<Core> {
+        let (parts, _) = &self.div_parts;
+        core.transform(0, &|c, _| match parts.get(&Rc::as_ptr(c))? {
             // (its binder kept, as how many arguments a definition takes
             // is counted by its lambdas)
-            let mut lam = c;
-            let mut notes = Vec::new();
-            while let Core::Runtime(note, inner) = &**lam {
-                notes.push(note.clone());
-                lam = inner;
+            DivPart::Lambda => Some(emptied_under(c, 1)),
+            DivPart::Methods(which) => {
+                let mut c = c;
+                let mut notes = Vec::new();
+                while let Core::Runtime(note, inner) = &**c {
+                    notes.push(note.clone());
+                    c = inner;
+                }
+                let Core::Cocase(ms) = &**c else { return None };
+                let ms = ms
+                    .iter()
+                    .map(|m| match which.iter().find(|(d, _)| *d == m.dtor) {
+                        Some((_, lambdas)) => CoMethod { body: emptied_under(&m.body, *lambdas), ..m.clone() },
+                        None => CoMethod { body: self.emptied_div_parts(&m.body), ..m.clone() },
+                    })
+                    .collect();
+                let emptied = Rc::new(Core::Cocase(Rc::new(ms)));
+                Some(notes.into_iter().rev().fold(emptied, |c, note| Rc::new(Core::Runtime(note, c))))
             }
-            let Core::Lam(x, _) = &**lam else { return None };
-            let emptied = Rc::new(Core::Lam(x.clone(), Rc::new(Core::Lit(Lit::Unit))));
-            Some(notes.into_iter().rev().fold(emptied, |c, note| Rc::new(Core::Runtime(note, c))))
-        }))
+        })
+    }
+
+    /// Note a part of the top-level definition being checked that runs only
+    /// where something says `! Div` (see [`Checker::without_div_parts`]).
+    pub(super) fn note_div_part(&mut self, c: &Rc<Core>, part: DivPart) {
+        if self.div_parts.0.insert(Rc::as_ptr(c), part).is_none() {
+            self.div_parts.1.push(c.clone());
+        }
     }
 
     /// Whether a type says `! Div` where a call with `arity` arguments gets
@@ -1945,7 +1967,7 @@ impl Checker {
             let outer: HashSet<MetaVar> = self.inferred.keys().copied().collect();
             if self.lets == 0 {
                 self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
-                self.div_lambdas = Default::default();
+                self.div_parts = Default::default();
             }
             let (next, p, w) = self.check_group(&ctx, g);
             self.settle_rest(&outer);
@@ -2564,7 +2586,8 @@ impl Checker {
                 let built = matches!(&**head_of(&f_c), Core::Opaque(u, _) if self.ctors.contains_key(u));
                 let charged = if is_type && built { Poly::constant(Grade::ZERO) } else { self.to_poly(grade.clone()) };
                 let usage = f_usage + a_usage.scale(&charged) + Usage::effect(effects);
-                (Rc::new(Core::App(f_c, self.argument(&grade, a_c))), result, usage)
+                let applied = Rc::new(Core::App(f_c, self.argument(&grade, a_c)));
+                (self.projected(applied), result, usage)
             }
             None => {
                 let q = self.quote(ctx.lvl, f_ty.clone());
@@ -2572,6 +2595,24 @@ impl Checker {
                 err()
             }
         }
+    }
+
+    /// A destructor applied to its type's parameters and to the value it
+    /// observes, `D {a} e`, as the projection it is, `e.D` (docs/CODATA.md);
+    /// anything else as it is.
+    pub(super) fn projected(&self, c: Rc<Core>) -> Rc<Core> {
+        let mut args = 0;
+        let mut head = c.unplaced();
+        while let Core::App(f, _) = &**head {
+            args += 1;
+            head = f.unplaced();
+        }
+        let Core::Opaque(u, name) = &**head else { return c };
+        if self.dtors.get(u).is_none_or(|d| d.params + 1 != args) {
+            return c;
+        }
+        let Core::App(_, e) = &**c.unplaced() else { return c };
+        Rc::new(Core::Proj(e.clone(), *u, name.clone()))
     }
 
     fn recorded(&mut self, ctx: &Ctx, nid: NodeId, result: (Rc<Core>, VTy, Usage)) -> (Rc<Core>, VTy, Usage) {
@@ -2673,12 +2714,12 @@ impl Checker {
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
                 // (whether what it does may not end, which only running it
-                // with `Div` allowed does: see `without_div_lambdas`)
+                // with `Div` allowed does: see `without_div_parts`)
                 let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
-                if div && self.div_lambdas.0.insert(Rc::as_ptr(&lam)) {
-                    self.div_lambdas.1.push(lam.clone());
+                if div {
+                    self.note_div_part(&lam, DivPart::Lambda);
                 }
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);
                 (lam, usage)
@@ -2916,6 +2957,12 @@ impl Checker {
                         self.large.insert(d.name.unique.expect("found by it"), n);
                         (Rc::new(Core::Type(n)), 0)
                     }
+                    // a codata type one of whose destructors binds a type,
+                    // `{a : Type} -> ..`, is as large as that: `Type 1`
+                    None if d.codata && d.name.unique.is_some() && quantifies_over_types(d) => {
+                        self.large.insert(d.name.unique.expect("checked"), 1);
+                        (Rc::new(Core::Type(1)), 0)
+                    }
                     None => (Rc::new(Core::Type(0)), 0),
                 },
                 Some(k) => {
@@ -2951,8 +2998,14 @@ impl Checker {
             self.record(d.id, ty.clone());
             let ty = self.eval(&ctx.env, &ty);
             ctx = self.declare_constant(&ctx, &d.name, ty);
-            if let Some(u) = d.name.unique {
-                self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+            match (d.name.unique, d.codata) {
+                (Some(u), false) => {
+                    self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                }
+                (Some(u), true) => {
+                    self.codatas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                }
+                (None, _) => {}
             }
             kinds.push((ks, indices));
         }
@@ -2972,6 +3025,11 @@ impl Checker {
                 fields: Vec::new(),
             };
             let n = d.params.len();
+            if d.codata {
+                ctx = self.declare_dtors(ctx, d, &params, ks, *indices, &mut shape);
+                shapes.push(shape);
+                continue;
+            }
             for (tag, c) in d.ctors.iter().enumerate() {
                 let declared = match &c.shape {
                     hir::CtorShape::Fields(fields) if *indices == 0 => {
@@ -3009,6 +3067,106 @@ impl Checker {
             self.declare_seq(d);
         }
         (ctx, shapes)
+    }
+
+    /// A codata type's destructors (docs/CODATA.md): each declared with its
+    /// type, its type's parameters implicit and erased before it, and its
+    /// first explicit argument the value it observes, at the parameters. What
+    /// it gives after that is as a constructor's field is to its data type:
+    /// no larger than the type, and with the type only strictly positively
+    /// in it.
+    fn declare_dtors(&mut self, mut ctx: Ctx, d: &hir::DataDecl, params: &Ctx, ks: &[Rc<Core>], indices: usize, shape: &mut DataShape) -> Ctx {
+        let n = d.params.len();
+        // (a later destructor's type may observe the value with an earlier
+        // one, `Snd : (s : Sigma a b) -> b s.Fst`)
+        let mut params = params.clone();
+        if indices > 0 {
+            if let Some(k) = &d.kind {
+                self.error(k.id, TypeErrorKind::DataKindNotType(Rc::new(Core::Type(0))));
+            }
+        }
+        for (index, c) in d.ctors.iter().enumerate() {
+            let hir::CtorShape::Sig(sig) = &c.shape else {
+                self.error(c.id, TypeErrorKind::DtorSelf { dtor: c.name.text.clone(), data: d.name.text.clone() });
+                ctx = self.declare_constant(&ctx, &c.name, Rc::new(Value::Error));
+                continue;
+            };
+            let before = self.before_sig();
+            let (sig_c, _) = self.check_type(&params, sig);
+            let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(&params, sig, sig_c, before);
+            self.close_type(&params, true);
+            let mut types = params.types();
+            let fine = match &*self.force(sig_v) {
+                Value::Pi { name, icit: Icit::Explicit, dom, cod, .. } if extra == 0 => {
+                    let at_params = match &*self.force(dom.clone()) {
+                        Value::Opaque(u, _, sp) => {
+                            Some(*u) == d.name.unique
+                                && sp.len() == n
+                                && sp.iter().enumerate().all(|(j, e)| match e {
+                                    Elim::App(a) => matches!(&*self.force(a.clone()), Value::Rigid(l, _, s) if *l == shape.params_at + j && s.is_empty()),
+                                    _ => false,
+                                })
+                        }
+                        _ => false,
+                    };
+                    if at_params {
+                        let lvl = types.len();
+                        types.push_back((name.clone(), dom.clone()));
+                        let rest = self.apply(cod, vvar(lvl, name.clone()));
+                        // as large as the type, at most: each argument, and
+                        // what it gives
+                        let mut t = rest.clone();
+                        let mut inner = types.clone();
+                        loop {
+                            let forced = self.force(t.clone());
+                            let (piece, next) = match &*forced {
+                                Value::Pi { name, dom, cod, .. } => {
+                                    let l = inner.len();
+                                    (dom.clone(), Some((name.clone(), dom.clone(), self.apply(cod, vvar(l, name.clone())))))
+                                }
+                                Value::Comp(b, _) => (b.clone(), None),
+                                _ => (forced.clone(), None),
+                            };
+                            if let Some(level) = self.sort_of(&mut inner.clone(), piece).filter(|l| *l > self.data_level(d)) {
+                                self.error(sig.id, TypeErrorKind::LargeField { data: d.name.text.clone(), level });
+                                break;
+                            }
+                            let Some((x, dom, next)) = next else { break };
+                            inner.push_back((x, dom));
+                            t = next;
+                        }
+                        shape.fields.push(Field { node: sig.id, ctor: c.name.text.clone(), part: Part::Field, lvl: lvl + 1, ty: rest });
+                    }
+                    at_params
+                }
+                Value::Error => true,
+                _ => false,
+            };
+            if !fine {
+                self.error(sig.id, TypeErrorKind::DtorSelf { dtor: c.name.text.clone(), data: d.name.text.clone() });
+            }
+            // the parameters, implicit and erased
+            let ty = d.params.iter().zip(ks).rev().fold(sig_c, |acc, ((x, _), k)| {
+                Rc::new(Core::Pi {
+                    name: x.text.clone(),
+                    icit: Icit::Implicit,
+                    grade: Core::grade(Grade::ZERO),
+                    in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+                    dom: k.clone(),
+                    cod: acc,
+                })
+            });
+            let ty = if fine { self.eval(&ctx.env, &ty) } else { Rc::new(Value::Error) };
+            let shown = self.quote(ctx.lvl, ty.clone());
+            self.record(c.id, shown);
+            ctx = self.declare_constant(&ctx, &c.name, ty.clone());
+            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty);
+            if let (Some(u), Some(data), true) = (c.name.unique, d.name.unique, fine) {
+                let info = super::DtorInfo { name: c.name.text.clone(), data, data_name: d.name.text.clone(), index, params: n };
+                self.dtors.insert(u, info);
+            }
+        }
+        ctx
     }
 
     /// Which of a constructor's `count` fields a type may read off a known
@@ -3285,6 +3443,24 @@ fn at(place: Rc<super::core::Place>, core: Rc<Core>) -> Rc<Core> {
     Rc::new(Core::Runtime(Note::At(place), core))
 }
 
+/// Whether a codata type's destructor binds a type after the value it
+/// observes, `Walk : Tree -> {a : Type} -> ..`: then the type is large.
+fn quantifies_over_types(d: &hir::DataDecl) -> bool {
+    d.ctors.iter().any(|c| {
+        let hir::CtorShape::Sig(sig) = &c.shape else { return false };
+        let mut t = sig;
+        let mut first = true;
+        while let TermKind::Pi(_, _, _, dom, cod) = &t.kind {
+            if !first && matches!(dom.kind, TermKind::Type) {
+                return true;
+            }
+            first = false;
+            t = cod;
+        }
+        false
+    })
+}
+
 /// What of a function's right side is its body: under its lambdas, and
 /// the one equation's right side if it has one.
 fn body_of(rhs: &hir::Term) -> NodeId {
@@ -3398,6 +3574,27 @@ fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
         None
     });
     found.get()
+}
+
+/// A part of a definition that runs only where something says `! Div`
+/// (see [`Checker::without_div_parts`]).
+#[derive(Clone, Debug)]
+pub(super) enum DivPart {
+    /// a lambda whose own type says so
+    Lambda,
+    /// a `cocase` with methods whose destructors' types say so where they
+    /// get to: each by its destructor, with how many lambdas it starts with
+    Methods(Vec<(usize, usize)>),
+}
+
+/// `c` with what it does after its first `lambdas` lambdas left out: those
+/// lambdas kept, with the notes on them.
+fn emptied_under(c: &Rc<Core>, lambdas: usize) -> Rc<Core> {
+    match &**c {
+        Core::Runtime(note, inner) => Rc::new(Core::Runtime(note.clone(), emptied_under(inner, lambdas))),
+        Core::Lam(x, body) if lambdas > 0 => Rc::new(Core::Lam(x.clone(), emptied_under(body, lambdas - 1))),
+        _ => Rc::new(Core::Lit(Lit::Unit)),
+    }
 }
 
 /// What an application is of.

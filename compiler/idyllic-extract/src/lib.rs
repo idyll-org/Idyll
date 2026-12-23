@@ -1032,6 +1032,7 @@ impl Fn<'_, '_> {
                 self.call(b, s, c, &head, &args)
             }
             Core::Handle(..) => Err(format!("{}: a handler: an extracted function performs Mem, and handles nothing", b.name)),
+            Core::Cocase(_) | Core::Proj(..) => Err(format!("{}: a codata value: an extracted function has none", b.name)),
             Core::Error => Err(format!("{}: a term that did not check", b.name)),
             _ => Err(format!("{}: a type, where a value is wanted", b.name)),
         }

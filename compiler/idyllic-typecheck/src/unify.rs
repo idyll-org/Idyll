@@ -179,6 +179,19 @@ impl Checker {
                 let rhs = self.apply(b, fresh());
                 self.unify(l + 1, lhs, rhs)
             }
+            // two codata values are the same when each destructor observes
+            // the same of both
+            (Value::Cocase(e1, ms1), Value::Cocase(e2, ms2)) => {
+                let (e1, e2, ms1, ms2) = (e1.clone(), e2.clone(), ms1.clone(), ms2.clone());
+                ms1.len() == ms2.len()
+                    && ms1.iter().all(|m1| match ms2.iter().find(|m2| m2.dtor == m1.dtor) {
+                        Some(m2) => {
+                            let (a, b) = (self.eval(&e1, &m1.body), self.eval(&e2, &m2.body));
+                            self.unify(l, a, b)
+                        }
+                        None => false,
+                    })
+            }
             (Value::Type(i), Value::Type(j)) => i == j,
             (Value::LitTy(a), Value::LitTy(b)) => a == b,
             (Value::Lit(a), Value::Lit(b)) => a == b,
@@ -245,6 +258,25 @@ impl Checker {
             (Value::Nat(n), _) | (_, Value::Nat(n)) => {
                 let data = n.data;
                 self.unify_nat(l, data, t.clone(), u.clone())
+            }
+            // Eta for codata, lazily: a `cocase` equals anything each of
+            // whose observations equals its method's. Only ever against a
+            // `cocase` already there, never by expanding a value of a codata
+            // type, which for a recursive one would never end
+            // (docs/CODATA.md).
+            (Value::Cocase(env, ms), _) => {
+                let (env, ms) = (env.clone(), ms.clone());
+                ms.iter().all(|m| {
+                    let (a, b) = (self.eval(&env, &m.body), self.vproj(u.clone(), m.dtor, &m.name));
+                    self.unify(l, a, b)
+                })
+            }
+            (_, Value::Cocase(env, ms)) => {
+                let (env, ms) = (env.clone(), ms.clone());
+                ms.iter().all(|m| {
+                    let (a, b) = (self.vproj(t.clone(), m.dtor, &m.name), self.eval(&env, &m.body));
+                    self.unify(l, a, b)
+                })
             }
             // a pure type where one with effects is wanted, or the other way
             (Value::Comp(a, e), _) => {
@@ -373,6 +405,7 @@ impl Checker {
             && a.iter().zip(b).all(|pair| match pair {
                 (Elim::App(x), Elim::App(y)) => self.unify(l, x.clone(), y.clone()),
                 (Elim::Unbox, Elim::Unbox) => true,
+                (Elim::Proj(d, _), Elim::Proj(d2, _)) => d == d2,
                 // two stuck cases agree if their alternatives do, run on the
                 // same fresh fields
                 (Elim::Case(env, alts), Elim::Case(env2, alts2)) => {
@@ -788,6 +821,13 @@ impl Checker {
                 Core::GradeRange(self.rename(m, pren, lo.clone())?, self.rename(m, pren, hi.clone())?)
             }
             Value::BoxIntro(e) => Core::BoxIntro(self.rename(m, pren, e.clone())?),
+            Value::Cocase(env, ms) => {
+                let ms = ms
+                    .iter()
+                    .map(|cm| Some(super::core::CoMethod { body: self.rename(m, pren, self.eval(env, &cm.body))?, ..cm.clone() }))
+                    .collect::<Option<_>>()?;
+                Core::Cocase(Rc::new(ms))
+            }
             Value::Comp(t, e) => Core::Comp(self.rename(m, pren, t.clone())?, self.rename(m, pren, e.clone())?),
             Value::Handle(env, c) => {
                 let Core::Handle(body, ret, ops) = &**c else { unreachable!("a handle") };
@@ -826,6 +866,7 @@ impl Checker {
             Some(Rc::new(match elim {
                 Elim::App(v) => Core::App(acc, self.rename(m, pren, v.clone())?),
                 Elim::Unbox => Core::Unbox(acc),
+                Elim::Proj(d, n) => Core::Proj(acc, *d, n.clone()),
                 Elim::Case(env, alts) => {
                     let mut renamed = Vec::new();
                     for alt in alts.iter() {

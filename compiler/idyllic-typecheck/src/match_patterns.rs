@@ -52,7 +52,7 @@ impl Checker {
             PatKind::Con(c, ps) => c.unique.is_some_and(|u| self.match_patterns.contains(&u)) || ps.iter().any(|q| self.names_one(q)),
             PatKind::SeqCons(ps) => ps.iter().any(|q| self.names_one(q)),
             PatKind::As(_, q) | PatKind::Implicit(_, q) => self.names_one(q),
-            PatKind::Var(_) | PatKind::Wild | PatKind::Lit(_) | PatKind::Dot(_) | PatKind::SeqNil => false,
+            PatKind::Var(_) | PatKind::Wild | PatKind::Lit(_) | PatKind::Dot(_) | PatKind::SeqNil | PatKind::Proj(_) => false,
         }
     }
 

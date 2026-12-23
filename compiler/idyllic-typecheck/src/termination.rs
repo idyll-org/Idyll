@@ -406,8 +406,53 @@ impl Checker {
             let Elim::App(a) = elim else { return None };
             env = env.push(a.clone());
         }
-        let v = self.eval_tree(&env, &f.body)?;
-        Some(self.apply_spine(v, &sp[f.arity..]))
+        self.eval_tree_on(&env, &f.body, &sp[f.arity..])
+    }
+
+    /// [`Checker::eval_tree`], then the rest of the spine applied; but a
+    /// result split, a `cocase`, the case tree of a definition by
+    /// copatterns, goes on only into the method a projection next in the
+    /// spine chooses, given the arguments after it: so such a definition
+    /// unfolds only under enough projections, as in Agda (docs/CODATA.md).
+    fn eval_tree_on(&self, env: &Env, c: &Core, rest: &[Elim]) -> Option<Rc<Value>> {
+        match c {
+            Core::Runtime(_, inner) => self.eval_tree_on(env, inner, rest),
+            Core::Let(_, e, body) if self.tree_has_cocase(body) => self.eval_tree_on(&env.push(self.eval(env, e)), body, rest),
+            Core::Case(scrutinee, alts) if alts.iter().any(|a| self.tree_has_cocase(&a.body)) => {
+                let v = self.force(self.eval(env, scrutinee));
+                let (alt, fields) = self.choose(&v, alts)?;
+                let inner = fields.into_iter().fold(env.clone(), |e, f| e.push(f));
+                self.eval_tree_on(&inner, &alt.body, rest)
+            }
+            Core::Cocase(ms) => {
+                let (Elim::Proj(d, _), after) = rest.split_first()? else { return None };
+                let m = ms.iter().find(|m| m.dtor == *d)?;
+                self.method_on(env, &m.body, after)
+            }
+            _ => Some(self.apply_spine(self.eval_tree(env, c)?, rest)),
+        }
+    }
+
+    /// A method of a result split, given what is applied to it: its
+    /// lambdas take the arguments there are, and its case tree goes on.
+    fn method_on(&self, env: &Env, c: &Core, rest: &[Elim]) -> Option<Rc<Value>> {
+        match (c, rest.split_first()) {
+            (Core::Runtime(_, inner), _) => self.method_on(env, inner, rest),
+            (Core::Lam(_, body), Some((Elim::App(a), after))) => self.method_on(&env.push(a.clone()), body, after),
+            (Core::Lam(..), _) => Some(self.apply_spine(self.eval(env, c), rest)),
+            _ => self.eval_tree_on(env, c, rest),
+        }
+    }
+
+    /// Whether a case tree splits on its result somewhere: whether
+    /// [`Checker::eval_tree_on`] has more to do than [`Checker::eval_tree`].
+    fn tree_has_cocase(&self, c: &Core) -> bool {
+        match c {
+            Core::Cocase(_) => true,
+            Core::Runtime(_, inner) | Core::Let(_, _, inner) => self.tree_has_cocase(inner),
+            Core::Case(_, alts) => alts.iter().any(|a| self.tree_has_cocase(&a.body)),
+            _ => false,
+        }
     }
 
     /// A transparent definition applied to `sp`, unfolded even where its
@@ -973,7 +1018,11 @@ impl Walk<'_> {
                 self.term(a, lvl);
                 self.term(b, lvl);
             }
-            Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => self.term(a, lvl),
+            Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) | Core::Proj(a, ..) => self.term(a, lvl),
+            // a call in a method is made when the method is observed, and is
+            // a call like any other here (Phase C of docs/CODATA.md would
+            // count the observations it is under)
+            Core::Cocase(ms) => ms.iter().for_each(|m| self.term(&m.body, lvl)),
             Core::Type(_)
             | Core::LitTy(_)
             | Core::Lit(_)
