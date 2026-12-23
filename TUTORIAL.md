@@ -1387,7 +1387,8 @@ firstOr 0 (insert 5 (empty : List Int))     -- 5
 In the methods, `Elem` is the instance's own; outside, `Elem c` is the
 one the instance for `c` gives, which takes `c` by hand, since nothing
 else would say which instance it is. A trait with a field that is a type
-lives in `Type 1`, as any record with one does.
+lives in `Type 1`, as any record with one does, or with one that binds a
+type, `walk : {a : Type} -> Visitor a -> a`.
 
 The result type can depend on an argument in more interesting ways. Here
 `b` is a *function* from values to types, so the type of `f y` depends on
@@ -2784,6 +2785,13 @@ up : Int -> Int -> Int
 Calling a function with `Div` has `Div` too, so it spreads to whatever
 uses one, and a program may have it at the top: that is what running it
 might do.
+
+So a recursion that goes round only inside a lambda whose own type says
+`! Div` needs no `Div` of its own: `nats n = Stream { head = n, tail = \u
+-> nats (n + 1) }`, with a `tail : () -> Stream ! Div`, gives its stream
+at once, and the call runs only where something applies a tail, which has
+`Div`. Such a definition is not unfolded in a type, though, as one seen to
+end otherwise is.
 
 A definition that isn't a function says it with its type,
 `total : Int ! Div`. It is worked out once, before whatever uses it, and

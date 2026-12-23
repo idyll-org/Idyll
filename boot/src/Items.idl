@@ -407,6 +407,16 @@ endsInType TType = True
 endsInType (TApp TType a) = True
 endsInType _ = False
 
+-- Whether a field's type binds a type, at any depth of its arrows: `{a :
+-- Type} -> Visitor a -> a`, or `(f : {a : Type} -> a -> a) -> Int`. A
+-- function type is as large as its domain and its codomain, and one over
+-- `Type` lives in `Type 1`.
+quantifiesOverType : (t : Term) -> Bool
+quantifiesOverType (TPi x i g dom cod) = if endsInType dom then True else if quantifiesOverType dom then True else quantifiesOverType cod
+quantifiesOverType (TEff ty row) = quantifiesOverType ty
+quantifiesOverType (TApp f (TBox r)) = quantifiesOverType f
+quantifiesOverType _ = False
+
 -- `0..1`: a record may be dropped by reading one field.
 droppable : Grade
 droppable = Grade (TRange (TLit (LInt 0)) (TLit (LInt 1))) Nothing
@@ -430,7 +440,7 @@ foldFieldPis ((f, ty) :: rest) body = TPi (Just f) Explicit Nothing ty (foldFiel
 
 anyField : (fields : List (String, Term)) -> Bool
 anyField Nil = False
-anyField ((f, ty) :: rest) = if endsInType ty then True else anyField rest
+anyField ((f, ty) :: rest) = if endsInType ty then True else if quantifiesOverType ty then True else anyField rest
 
 -- Each field's projection, `Point.x`, its type mentioning the fields before
 -- it as read off `self`.

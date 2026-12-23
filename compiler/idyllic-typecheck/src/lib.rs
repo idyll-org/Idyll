@@ -1514,6 +1514,12 @@ pub struct Checker {
     /// The recursive groups inside the top-level definition being checked,
     /// to be judged again once it is closed.
     nested: Vec<closing::Nested>,
+    /// The lambdas of the top-level definition being checked whose own type
+    /// says `! Div`, `\u -> nats (n + 1)` as a `tail : () -> Stream ! Div`:
+    /// what is called only in one of them is called only where something
+    /// says it may not end (see [`Checker::without_div_lambdas`]). Each kept
+    /// by its address, and held so that no other term is made there.
+    div_lambdas: (HashSet<*const Core>, Vec<Rc<Core>>),
     /// How many of the recursive definitions had been made when the last
     /// declaration was closed.
     rec_closed: usize,
@@ -1907,6 +1913,7 @@ pub fn check_module_placed(
         closed: 0,
         settled: std::cell::Cell::new(0),
         nested: Vec::new(),
+        div_lambdas: (HashSet::new(), Vec::new()),
         rec_closed: 0,
         main: m.main,
         undecided: Vec::new(),
