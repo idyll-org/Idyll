@@ -67,6 +67,7 @@ pub struct CompiledPackage {
     pub ctors: Vec<(usize, CtorInfo)>,
     pub datas: Vec<(usize, Vec<usize>)>,
     pub positive_params: Vec<(usize, Vec<bool>)>,
+    pub covariant_params: Vec<(usize, Vec<bool>)>,
     pub seqs: Vec<(usize, (usize, usize))>,
     pub effects: Vec<(usize, EffectInfo)>,
     pub ops: Vec<(usize, OpInfo)>,
@@ -149,6 +150,7 @@ impl Checker {
             self.ctors.extend(p.ctors.iter().cloned());
             self.datas.extend(p.datas.iter().cloned());
             self.positive_params.extend(p.positive_params.iter().cloned());
+            self.covariant_params.extend(p.covariant_params.iter().cloned());
             self.seqs.extend(p.seqs.iter().cloned());
             self.effects.extend(p.effects.iter().cloned());
             self.ops.extend(p.ops.iter().cloned());
@@ -270,6 +272,7 @@ impl Checker {
             ctors: self.ctors.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, c)| (*u, c.clone())).collect(),
             datas: self.datas.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, c)| (*u, c.clone())).collect(),
             positive_params: self.positive_params.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, p)| (*u, p.clone())).collect(),
+            covariant_params: self.covariant_params.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, p)| (*u, p.clone())).collect(),
             seqs: self.seqs.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, s)| (*u, *s)).collect(),
             effects: self.effects.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, e)| (*u, e.clone())).collect(),
             ops: self.ops.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, o)| (*u, o.clone())).collect(),
@@ -504,6 +507,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             ctors,
             datas,
             positive_params,
+            covariant_params,
             seqs,
             effects,
             ops,
@@ -532,6 +536,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.ctors.extend(ctors.iter().cloned());
         out.datas.extend(datas.iter().cloned());
         out.positive_params.extend(positive_params.iter().cloned());
+        out.covariant_params.extend(covariant_params.iter().cloned());
         out.seqs.extend(seqs.iter().cloned());
         out.effects.extend(effects.iter().cloned());
         out.ops.extend(ops.iter().cloned());

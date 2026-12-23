@@ -1460,6 +1460,11 @@ pub struct Checker {
     /// for each data type, which of its parameters it uses strictly
     /// positively (see [`positivity`]); and for each native type, all
     positive_params: persistent::Shared<HashMap<usize, Vec<bool>>>,
+    /// for each data type and effect, which of its parameters one of it
+    /// may be widened in, as subtyping does (see [`positivity`]): those it
+    /// uses strictly positively, but never inside what is changed in
+    /// place; and for each native type, an array's only
+    covariant_params: persistent::Shared<HashMap<usize, Vec<bool>>>,
     /// every declared native, by its unique
     natives: HashMap<usize, natives::NativeInfo>,
     /// the definitions `@terminating` vouches for
@@ -1901,6 +1906,7 @@ pub fn check_module_placed(
         ctors: HashMap::new().into(),
         datas: HashMap::new().into(),
         positive_params: HashMap::new().into(),
+        covariant_params: HashMap::new().into(),
         natives: HashMap::new(),
         terminating: m.terminating.clone(),
         linear: false,
