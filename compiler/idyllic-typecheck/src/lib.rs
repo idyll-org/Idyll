@@ -112,6 +112,7 @@ mod exports;
 pub mod handlers;
 mod linear;
 mod literals;
+mod nats;
 mod match_patterns;
 mod matching;
 pub mod natives;
@@ -1514,6 +1515,12 @@ pub struct Checker {
     /// The recursive groups inside the top-level definition being checked,
     /// to be judged again once it is closed.
     nested: Vec<closing::Nested>,
+    /// The lambdas of the top-level definition being checked whose own type
+    /// says `! Div`, `\u -> nats (n + 1)` as a `tail : () -> Stream ! Div`:
+    /// what is called only in one of them is called only where something
+    /// says it may not end (see [`Checker::without_div_lambdas`]). Each kept
+    /// by its address, and held so that no other term is made there.
+    div_lambdas: (HashSet<*const Core>, Vec<Rc<Core>>),
     /// How many of the recursive definitions had been made when the last
     /// declaration was closed.
     rec_closed: usize,
@@ -1631,6 +1638,12 @@ pub struct Checker {
     naming: std::cell::Cell<bool>,
     /// the data types that live above `Type`, and where
     large: HashMap<usize, core::Level>,
+    /// what constants are to natural numbers, as far as that is known (see
+    /// [`nats`])
+    nat_roles: std::cell::RefCell<HashMap<usize, nats::NatRole>>,
+    /// each type of natural numbers' addition, by its unique and name, as
+    /// they are found
+    nat_plus: std::cell::RefCell<HashMap<usize, (usize, String)>>,
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
@@ -1907,6 +1920,7 @@ pub fn check_module_placed(
         closed: 0,
         settled: std::cell::Cell::new(0),
         nested: Vec::new(),
+        div_lambdas: (HashSet::new(), Vec::new()),
         rec_closed: 0,
         main: m.main,
         undecided: Vec::new(),
@@ -1950,6 +1964,8 @@ pub fn check_module_placed(
         delayed: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
+        nat_roles: Default::default(),
+        nat_plus: Default::default(),
         auto_given: false,
     };
     for b in m.groups.iter().flat_map(hir::BindGroup::binds) {

@@ -8,10 +8,17 @@
 
 -- A literal. A character is its code; a float, the text it prints as.
 @pub
-data Lit = Unit | Int Int | Bool Bool | Str String | Char Int | Float String
+data Lit
+  = Unit
+  | Int Int
+  | Bool Bool
+  | Str String
+  | Char Int
+  | Float String
   -- (the checker's: a number read at `Float32`, the text it prints as; an
   -- integer read at a sized type, the type's builtin and its bits)
-  | Float32 String | Word Int Int
+  | Float32 String
+  | Word Int Int
 
 -- How an argument is given: written, worked out, or found by search.
 @pub
@@ -111,21 +118,49 @@ data Ctor = Fields (List Term) | Sig Term
 -- a trait, and a trait's defaults (method, the default's name, whether the
 -- method is a function).
 @pub
-record Data = { dname : String, dparams : List (String, Maybe Term), kind : Maybe Term, ctors : List (String, Ctor), dseq : Maybe (String, String), dvis : Visibility, fields : Maybe (List String), isTrait : Bool, defaults : List (String, String, Bool) }
+record Data = {
+  dname : String,
+  dparams : List (String, Maybe Term),
+  kind : Maybe Term,
+  ctors : List (String, Ctor),
+  dseq : Maybe (String, String),
+  dvis : Visibility,
+  fields : Maybe (List String),
+  isTrait : Bool,
+  defaults : List (String, String, Bool)
+}
 
 -- An operation: its name, whether it may resume more than once, its type.
 @pub
 data OpSig = OpSig String Bool Term
 
 @pub
-record Effect = { ename : String, eparams : List (String, Maybe Term), ops : List OpSig, evis : Visibility }
+record Effect = {
+  ename : String,
+  eparams : List (String, Maybe Term),
+  ops : List OpSig,
+  evis : Visibility
+}
 
 -- `use`: whether `@pub`, the path, `.*`, the alias, the names.
 @pub
 data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
 
 @pub
-record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, matchPatterns : List String, body : Maybe Term, modules : List (String, Program), exports : List (String, String) }
+record Program = {
+  linear : Bool,
+  uses : List Use,
+  datas : List Data,
+  effects : List Effect,
+  decls : List Decl,
+  vis : List (String, Visibility),
+  terminating : List String,
+  hints : List String,
+  matchPatterns : List String,
+  body : Maybe Term,
+  modules : List (String, Program),
+  exports : List (String, String)
+}
 
 use Lit (Str, Word)
 use Icit.*
@@ -154,11 +189,16 @@ tuple = "(,)"
 substitute : (t : Term) -> (name : String) -> (by : Term) -> Term
 substitute (Var x) name by = if x == name then by else Var x
 substitute (Pi x icit g dom cod) name by =
-  let cod2 = case x of { Just y -> (if y == name then cod else substitute cod name by); Nothing -> substitute cod name by } in
-  Pi x icit g (substitute dom name by) cod2
+  let
+    cod2 =
+      case x of {
+        Just y -> (if y == name then cod else substitute cod name by); Nothing ->
+          substitute cod name by }
+  in Pi x icit g (substitute dom name by) cod2
 substitute (Lam (Param x u g ty) body) name by =
-  let ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing } in
-  Lam (Param x u g ty2) (if x == name then body else substitute body name by)
+  let
+    ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing }
+  in Lam (Param x u g ty2) (if x == name then body else substitute body name by)
 substitute (App f a) name by = App (substitute f name by) (substitute a name by)
 substitute (IApp f a) name by = IApp (substitute f name by) (substitute a name by)
 substitute (AApp f a) name by = AApp (substitute f name by) (substitute a name by)
@@ -167,7 +207,9 @@ substitute (Box e) name by = Box (substitute e name by)
 substitute (Range a b) name by = Range (substitute a name by) (substitute b name by)
 substitute (Term.Eff a b) name by = Term.Eff (substitute a name by) (substitute b name by)
 substitute (Row ls tl) name by =
-  Row (substituteAll ls name by) (case tl of { Just t -> Just (substitute t name by); Nothing -> Nothing })
+  Row
+    (substituteAll ls name by)
+    (case tl of { Just t -> Just (substitute t name by); Nothing -> Nothing })
 substitute (Seq es) name by = Seq (substituteAll es name by)
 substitute (Term.Array es) name by = Term.Array (substituteAll es name by)
 substitute (Record r fs) name by = Record r (substituteFields fs name by)
@@ -178,6 +220,11 @@ substituteAll : (ts : List Term) -> (name : String) -> (by : Term) -> List Term
 substituteAll Nil name by = Nil
 substituteAll (t :: rest) name by = substitute t name by :: substituteAll rest name by
 
-substituteFields : (fs : List (String, Term)) -> (name : String) -> (by : Term) -> List (String, Term)
+substituteFields
+   : (fs : List (String, Term))
+  -> (name : String)
+  -> (by : Term)
+  -> List (String, Term)
 substituteFields Nil name by = Nil
-substituteFields ((f, t) :: rest) name by = (f, substitute t name by) :: substituteFields rest name by
+substituteFields ((f, t) :: rest) name by =
+  (f, substitute t name by) :: substituteFields rest name by
