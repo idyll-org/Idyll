@@ -26,26 +26,17 @@ modify r f = setRef r (f (getRef r))
 -- `x` put in the cell, and what it held given back.
 @pub
 swap : {a : Type} -> (r : Ref a) -> (x : [] a) -> a ! Mut
-swap r x =
-  let old = getRef r in
-  let ignored = setRef r x in
-  old
+swap r x = let old = getRef r in let ignored = setRef r x in old
 
 -- `f` of what the cell holds, put in it, and what it held given back.
 @pub
 getAndModify : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> a ! {Mut | e}
-getAndModify r f =
-  let old = getRef r in
-  let ignored = setRef r (f old) in
-  old
+getAndModify r f = let old = getRef r in let ignored = setRef r (f old) in old
 
 -- `f` of what the cell holds, put in it, and given back.
 @pub
 modifyAndGet : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> a ! {Mut | e}
-modifyAndGet r f =
-  let next = f (getRef r) in
-  let ignored = setRef r next in
-  next
+modifyAndGet r f = let next = f (getRef r) in let ignored = setRef r next in next
 
 -- `n` added to a counter, and the new total given back.
 @pub

@@ -28,32 +28,42 @@ data CBuffer (a : Type) = CBuffer Ptr UInt32 Int
 @pub
 new : {a : Type} -> (width : Int) -> (len : UInt32) -> Result String (CBuffer a) ! Process
 new width len =
-  let p = Ffi.alloc (if toInt len == 0 then width else width * toInt len) in
-  if Ffi.isNull p then Err "no memory for the buffer" else Ok (CBuffer.CBuffer p len width)
+  let
+    p = Ffi.alloc (if toInt len == 0 then width else width * toInt len)
+  in if Ffi.isNull p then Err "no memory for the buffer" else Ok (CBuffer.CBuffer p len width)
 
 -- `xs`, in a buffer of their own, each `width` bytes.
 @pub
-fromList : {a : Type} -> Integer a => (width : Int) -> (xs : List a) -> Result String (CBuffer a) ! Process
-fromList width xs = case new width (toUInt32 (L.length xs)) of
-  Err why -> Err why
-  Ok b -> case write b xs of
+fromList
+   : {a : Type}
+  -> Integer a
+  => (width : Int)
+  -> (xs : List a)
+  -> Result String (CBuffer a) ! Process
+fromList width xs =
+  case new width (toUInt32 (L.length xs)) of
     Err why -> Err why
-    Ok u -> Ok b
+    Ok b ->
+      case write b xs of
+        Err why -> Err why
+        Ok u -> Ok b
 
 -- `xs` written over the buffer's elements, from the first: `Err` if there
 -- are more of them than it holds.
 @pub
 write : {a : Type} -> Integer a => (b : CBuffer a) -> (xs : List a) -> Result String () ! Process
 write (CBuffer.CBuffer p len width) xs =
-  if L.length xs > toInt len then Err "more elements than the buffer holds"
-  else Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
+  if L.length xs > toInt len
+    then Err "more elements than the buffer holds"
+    else Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
 
 -- Its elements, first to last.
 @pub
 toList : {a : Type} -> Integer a => (b : CBuffer a) -> Result String (List a) ! Process
-toList (CBuffer.CBuffer p len width) = case Ffi.readUnsigned p width (toInt len) of
-  Err why -> Err why
-  Ok ns -> Ok (L.map (\(n : Int) -> fromInt n) ns)
+toList (CBuffer.CBuffer p len width) =
+  case Ffi.readUnsigned p width (toInt len) of
+    Err why -> Err why
+    Ok ns -> Ok (L.map (\(n : Int) -> fromInt n) ns)
 
 -- How many elements it has.
 @pub

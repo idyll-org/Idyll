@@ -115,9 +115,10 @@ forEach f (x :: xs) = let u = f x in forEach f xs
 @pub
 filterMap : {a b : Type} -> (f : a -> Maybe b ! e) -> (xs : List a) -> List b ! e
 filterMap f Nil = Nil
-filterMap f (x :: xs) = case f x of
-  Nothing -> filterMap f xs
-  Just y -> y :: filterMap f xs
+filterMap f (x :: xs) =
+  case f x of
+    Nothing -> filterMap f xs
+    Just y -> y :: filterMap f xs
 
 -- The elements that pass the test, which looks at each and then keeps it.
 @pub
@@ -129,8 +130,8 @@ filter p (x :: xs) = if p x then x :: filter p xs else filter p xs
 @pub
 partition : {a : Type} -> (p : ((x : a) -> Bool ! e)) -> (xs : List a) -> (List a, List a) ! e
 partition p Nil = (Nil, Nil)
-partition p (x :: xs) = case partition p xs of
-  (yes, no) -> if p x then (x :: yes, no) else (yes, x :: no)
+partition p (x :: xs) =
+  case partition p xs of (yes, no) -> if p x then (x :: yes, no) else (yes, x :: no)
 
 -- The first element that passes the test.
 @pub
@@ -221,8 +222,7 @@ zipWith f (x :: xs) (y :: ys) = f x y :: zipWith f xs ys
 @pub
 unzip : {a b : Type} -> List (a, b) -> (List a, List b)
 unzip Nil = (Nil, Nil)
-unzip ((x, y) :: rest) = case unzip rest of
-  (xs, ys) -> (x :: xs, y :: ys)
+unzip ((x, y) :: rest) = case unzip rest of (xs, ys) -> (x :: xs, y :: ys)
 
 -- `sep` between each two elements.
 @pub
@@ -237,7 +237,12 @@ between sep (x :: xs) = sep :: x :: between sep xs
 
 -- The value for the first key equal to `key`, as `eq` says.
 @pub
-lookup : {k v : Type} -> (eq : ((x : k) -> (y : k) -> Bool)) -> (key : k) -> (pairs : List (k, v)) -> Maybe v
+lookup
+   : {k v : Type}
+  -> (eq : ((x : k) -> (y : k) -> Bool))
+  -> (key : k)
+  -> (pairs : List (k, v))
+  -> Maybe v
 lookup eq key Nil = Nothing
 lookup eq key ((k, v) :: rest) = if eq key k then Just v else lookup eq key rest
 
@@ -250,12 +255,18 @@ sortBy cmp (x :: xs) = insertBy cmp x (sortBy cmp xs)
 
 -- `x` in a list already in order, where it goes.
 @pub
-insertBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (xs : List a) -> List a
+insertBy
+   : {a : Type}
+  -> (cmp : ((x : a) -> (y : a) -> Ordering))
+  -> (x : a)
+  -> (xs : List a)
+  -> List a
 insertBy cmp x Nil = x :: Nil
-insertBy cmp x (y :: ys) = case cmp x y of
-  Greater -> y :: insertBy cmp x ys
-  Less -> x :: y :: ys
-  Equal -> x :: y :: ys
+insertBy cmp x (y :: ys) =
+  case cmp x y of
+    Greater -> y :: insertBy cmp x ys
+    Less -> x :: y :: ys
+    Equal -> x :: y :: ys
 
 -- The integers in increasing order.
 @pub

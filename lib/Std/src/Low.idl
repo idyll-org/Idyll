@@ -67,7 +67,14 @@ data Address (a : Type) (len : UInt32) = Address (Int [])
 --   give back NULL, the model says so rather than run out of memory.
 @pub
 @derive(Debug, PartialEq)
-data Fault = Freed Int | Popped Int | OutOfBounds Int Int Int | NotMalloced Int | NoFrame | Wild Int | TooBig Int
+data Fault
+  = Freed Int
+  | Popped Int
+  | OutOfBounds Int Int Int
+  | NotMalloced Int
+  | NoFrame
+  | Wild Int
+  | TooBig Int
 
 -- The most words one block of the model may have: 2^24.
 @pub
@@ -79,7 +86,8 @@ maxWords = 16777216
 describe : (f : Fault) -> String
 describe (Fault.Freed p) = "buffer " ++ showInt p ++ " used after it was freed"
 describe (Fault.Popped p) = "buffer " ++ showInt p ++ " used after its frame was popped"
-describe (Fault.OutOfBounds p i n) = "index " ++ showInt i ++ " out of bounds of buffer " ++ showInt p ++ ", of length " ++ showInt n
+describe (Fault.OutOfBounds p i n) =
+  "index " ++ showInt i ++ " out of bounds of buffer " ++ showInt p ++ ", of length " ++ showInt n
 describe (Fault.NotMalloced p) = "buffer " ++ showInt p ++ " freed, but alloca made it"
 describe Fault.NoFrame = "no frame pushed to allocate in or pop"
 describe (Fault.Wild p) = "no buffer was ever at " ++ showInt p
@@ -132,12 +140,27 @@ free (Buffer.Buffer (Address.Address bp)) = let [p] = bp in freeWords p
 -- the program runs, so the C that `idyllic --extract` makes checks nothing.
 -- (The model checks all the same: with the proof, it never finds one out.)
 @pub
-index : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (ok : [0] So (i < len)) -> a ! Mem
+index
+   : {a : Type}
+  -> {len : UInt32}
+  -> Integer a
+  => (b : Buffer a len)
+  -> (i : UInt32)
+  -> (ok : [0] So (i < len))
+  -> a ! Mem
 index b i ok = read b i
 
 -- `x`, written at `i`, which is in bounds, as `index`.
 @pub
-update : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (ok : [0] So (i < len)) -> (x : a) -> () ! Mem
+update
+   : {a : Type}
+  -> {len : UInt32}
+  -> Integer a
+  => (b : Buffer a len)
+  -> (i : UInt32)
+  -> (ok : [0] So (i < len))
+  -> (x : a)
+  -> () ! Mem
 update b i ok x = write b i x
 
 -- The element at `i`, checked: an `i` out of bounds stops the run, the
@@ -148,7 +171,14 @@ read (Buffer.Buffer (Address.Address bp)) i = let [p] = bp in fromInt (readWord 
 
 -- `x`, written at `i`, checked, as `read`.
 @pub
-write : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (x : a) -> () ! Mem
+write
+   : {a : Type}
+  -> {len : UInt32}
+  -> Integer a
+  => (b : Buffer a len)
+  -> (i : UInt32)
+  -> (x : a)
+  -> () ! Mem
 write (Buffer.Buffer (Address.Address bp)) i x = let [p] = bp in writeWord p i (toInt x)
 
 -- How many elements: what the type says.
@@ -163,7 +193,14 @@ toList b = toListBelow b len Nil
 
 -- The elements before `i`, then `acc`.
 @terminating
-toListBelow : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (acc : List a) -> List a ! Mem
+toListBelow
+   : {a : Type}
+  -> {len : UInt32}
+  -> Integer a
+  => (b : Buffer a len)
+  -> (i : UInt32)
+  -> (acc : List a)
+  -> List a ! Mem
 toListBelow b i acc = if i == 0 then acc else toListBelow b (i - 1) (read b (i - 1) :: acc)
 
 -- What `body` gives, run in a frame of its own: the buffers it allocates
@@ -172,11 +209,7 @@ toListBelow b i acc = if i == 0 then acc else toListBelow b (i - 1) (read b (i -
 -- never popped: C has no such exit, and the model does not make one up.
 @pub
 withFrame : {a : Type} -> (body : (u : ()) -> a ! {Mem | e}) -> a ! {Mem | e}
-withFrame body =
-  let u = pushFrame () in
-  let x = body () in
-  let v = popFrame () in
-  x
+withFrame body = let u = pushFrame () in let x = body () in let v = popFrame () in x
 
 -- --- the model ---------------------------------------------------------------
 
@@ -210,22 +243,29 @@ emptyHeap = Heap.Heap V.empty Nil
 -- Whether `b` may still be used in `h`.
 @pub
 live : {a : Type} -> {len : UInt32} -> (h : Heap) -> (b : Buffer a len) -> Bool
-live h (Buffer.Buffer (Address.Address bp)) = let [p] = bp in case liveBlock p h of
-  Ok found -> True
-  Err f -> False
+live h (Buffer.Buffer (Address.Address bp)) =
+  let
+    [p] = bp
+  in case liveBlock p h of
+    Ok found -> True
+    Err f -> False
 
 -- What `b` holds in `h`, first to last: nothing, if it has ended or no
 -- buffer was ever there.
 @pub
 contents : {a : Type} -> {len : UInt32} -> Integer a => (h : Heap) -> (b : Buffer a len) -> List a
-contents h (Buffer.Buffer (Address.Address bp)) = let [p] = bp in case blockAt p h of
-  Nothing -> Nil
-  Just (Block.Block origin status words) -> V.toList (V.map (\(w : Int) -> fromInt w) words)
+contents h (Buffer.Buffer (Address.Address bp)) =
+  let
+    [p] = bp
+  in case blockAt p h of
+    Nothing -> Nil
+    Just (Block.Block origin status words) -> V.toList (V.map (\(w : Int) -> fromInt w) words)
 
 -- Whether two buffers are apart: in the model, different blocks.
 @pub
 disjoint : {a b : Type} -> {n m : UInt32} -> (x : Buffer a n) -> (y : Buffer b m) -> Bool
-disjoint (Buffer.Buffer (Address.Address bp)) (Buffer.Buffer (Address.Address bq)) = let [p] = bp in let [q] = bq in p != q
+disjoint (Buffer.Buffer (Address.Address bp)) (Buffer.Buffer (Address.Address bq)) =
+  let [p] = bp in let [q] = bq in p != q
 
 -- The addresses of what `malloc` made and nothing freed: what a program
 -- that ended with `h` leaked.
@@ -235,7 +275,8 @@ leaked (Heap.Heap blocks frames) = leakedFrom 0 (V.toList blocks)
 
 leakedFrom : (i : Int) -> (blocks : List Block) -> List Int
 leakedFrom i Nil = Nil
-leakedFrom i (b :: rest) = if stillMalloced b then i :: leakedFrom (i + 1) rest else leakedFrom (i + 1) rest
+leakedFrom i (b :: rest) =
+  if stillMalloced b then i :: leakedFrom (i + 1) rest else leakedFrom (i + 1) rest
 
 stillMalloced : (b : Block) -> Bool
 stillMalloced (Block.Block Origin.Malloc Status.Live words) = True
@@ -247,12 +288,14 @@ blockAt p (Heap.Heap blocks frames) = V.get blocks p
 
 -- The block at `p`, where it came from and its words, if it is live.
 liveBlock : (p : Int) -> (h : Heap) -> Result Fault (Origin, Vector Int)
-liveBlock p h = case blockAt p h of
-  Nothing -> Err (Fault.Wild p)
-  Just (Block.Block origin status words) -> case status of
-    Status.Live -> Ok (origin, words)
-    Status.Freed -> Err (Fault.Freed p)
-    Status.Popped -> Err (Fault.Popped p)
+liveBlock p h =
+  case blockAt p h of
+    Nothing -> Err (Fault.Wild p)
+    Just (Block.Block origin status words) ->
+      case status of
+        Status.Live -> Ok (origin, words)
+        Status.Freed -> Err (Fault.Freed p)
+        Status.Popped -> Err (Fault.Popped p)
 
 -- `h` with `b` at `p`.
 putBlock : (p : Int) -> (b : Block) -> (h : Heap) -> Heap
@@ -262,9 +305,10 @@ pushFrameIn : (h : Heap) -> Heap
 pushFrameIn (Heap.Heap blocks frames) = Heap.Heap blocks (Nil :: frames)
 
 popFrameIn : (h : Heap) -> Result Fault Heap
-popFrameIn (Heap.Heap blocks frames) = case frames of
-  Nil -> Err Fault.NoFrame
-  top :: rest -> Ok (Heap.Heap (popAll top blocks) rest)
+popFrameIn (Heap.Heap blocks frames) =
+  case frames of
+    Nil -> Err Fault.NoFrame
+    top :: rest -> Ok (Heap.Heap (popAll top blocks) rest)
 
 popAll : (ps : List Int) -> (blocks : Vector Block) -> Vector Block
 popAll Nil blocks = blocks
@@ -275,43 +319,58 @@ popped (Block.Block origin status words) = Block.Block origin Status.Popped V.em
 
 -- A new block of `n` words, each `init`, and its address; or `TooBig`, if
 -- `n` is past what the model holds.
-fresh : (origin : Origin) -> (init : Int) -> (n : UInt32) -> (blocks : Vector Block) -> Result Fault (Int, Vector Block)
+fresh
+   : (origin : Origin)
+  -> (init : Int)
+  -> (n : UInt32)
+  -> (blocks : Vector Block)
+  -> Result Fault (Int, Vector Block)
 fresh origin init n blocks =
-  if toInt n > maxWords then Err (Fault.TooBig (toInt n))
-  else Ok (V.len blocks, V.pushBack blocks (Block.Block origin Status.Live (V.replicate (toInt n) init)))
+  if toInt n > maxWords
+    then Err (Fault.TooBig (toInt n))
+    else Ok (V.len blocks, V.pushBack blocks (Block.Block origin Status.Live (V.replicate (toInt n) init)))
 
 allocaIn : (init : Int) -> (n : UInt32) -> (h : Heap) -> Result Fault (Int, Heap)
-allocaIn init n (Heap.Heap blocks frames) = case frames of
-  Nil -> Err Fault.NoFrame
-  top :: rest -> case fresh Origin.Stack init n blocks of
-    Err f -> Err f
-    Ok (p, blocks2) -> Ok (p, Heap.Heap blocks2 ((p :: top) :: rest))
+allocaIn init n (Heap.Heap blocks frames) =
+  case frames of
+    Nil -> Err Fault.NoFrame
+    top :: rest ->
+      case fresh Origin.Stack init n blocks of
+        Err f -> Err f
+        Ok (p, blocks2) -> Ok (p, Heap.Heap blocks2 ((p :: top) :: rest))
 
 mallocIn : (init : Int) -> (n : UInt32) -> (h : Heap) -> Result Fault (Int, Heap)
-mallocIn init n (Heap.Heap blocks frames) = case fresh Origin.Malloc init n blocks of
-  Err f -> Err f
-  Ok (p, blocks2) -> Ok (p, Heap.Heap blocks2 frames)
+mallocIn init n (Heap.Heap blocks frames) =
+  case fresh Origin.Malloc init n blocks of
+    Err f -> Err f
+    Ok (p, blocks2) -> Ok (p, Heap.Heap blocks2 frames)
 
 freeIn : (p : Int) -> (h : Heap) -> Result Fault Heap
-freeIn p h = case liveBlock p h of
-  Err f -> Err f
-  Ok (origin, words) -> case origin of
-    Origin.Stack -> Err (Fault.NotMalloced p)
-    Origin.Malloc -> Ok (putBlock p (Block.Block Origin.Malloc Status.Freed V.empty) h)
+freeIn p h =
+  case liveBlock p h of
+    Err f -> Err f
+    Ok (origin, words) ->
+      case origin of
+        Origin.Stack -> Err (Fault.NotMalloced p)
+        Origin.Malloc -> Ok (putBlock p (Block.Block Origin.Malloc Status.Freed V.empty) h)
 
 readIn : (p : Int) -> (i : UInt32) -> (h : Heap) -> Result Fault Int
-readIn p i h = case liveBlock p h of
-  Err f -> Err f
-  Ok (origin, words) -> case V.get words (toInt i) of
-    Just x -> Ok x
-    Nothing -> Err (Fault.OutOfBounds p (toInt i) (V.len words))
+readIn p i h =
+  case liveBlock p h of
+    Err f -> Err f
+    Ok (origin, words) ->
+      case V.get words (toInt i) of
+        Just x -> Ok x
+        Nothing -> Err (Fault.OutOfBounds p (toInt i) (V.len words))
 
 writeIn : (p : Int) -> (i : UInt32) -> (x : Int) -> (h : Heap) -> Result Fault Heap
-writeIn p i x h = case liveBlock p h of
-  Err f -> Err f
-  Ok (origin, words) ->
-    if toInt i < V.len words then Ok (putBlock p (Block.Block origin Status.Live (V.set words (toInt i) x)) h)
-    else Err (Fault.OutOfBounds p (toInt i) (V.len words))
+writeIn p i x h =
+  case liveBlock p h of
+    Err f -> Err f
+    Ok (origin, words) ->
+      if toInt i < V.len words
+        then Ok (putBlock p (Block.Block origin Status.Live (V.set words (toInt i) x)) h)
+        else Err (Fault.OutOfBounds p (toInt i) (V.len words))
 
 -- --- running it --------------------------------------------------------------
 
@@ -319,37 +378,56 @@ writeIn p i x h = case liveBlock p h of
 -- `Err` the first fault the model caught it at, where it stopped.
 @pub
 runMem : {a : Type} -> (body : (u : ()) -> a ! {Mem | e}) -> Result Fault a ! e
-runMem body = case threaded body emptyHeap of
-  (r, h) -> r
+runMem body = case threaded body emptyHeap of (r, h) -> r
 
 -- Run `body` against the model from `h`: what `runMem` gives, and the
 -- memory it left, to look into with `live`, `contents` and `leaked`.
 @pub
-runMemFrom : {a : Type} -> (h : Heap) -> (body : (u : ()) -> a ! {Mem | e}) -> (Result Fault a, Heap) ! e
+runMemFrom
+   : {a : Type}
+  -> (h : Heap)
+  -> (body : (u : ()) -> a ! {Mem | e})
+  -> (Result Fault a, Heap) ! e
 runMemFrom h body = threaded body h
 
 -- `body`, as a function of the memory it starts with, as `Std.State`'s
 -- handler is of the state: each clause is one, passing on the memory that
 -- follows it, or stopping with a fault and the memory as it was.
-threaded : {a : Type} -> (body : (u : ()) -> a ! {Mem | e}) -> ((h : Heap) -> (Result Fault a, Heap) ! e) ! e
-threaded body = handle body () with
-  return x -> \(h : Heap) -> (Ok x, h)
-  pushFrame u k -> \(h : Heap) -> k () (pushFrameIn h)
-  popFrame u k -> \(h : Heap) -> case popFrameIn h of
-    Err f -> (Err f, h)
-    Ok h2 -> k () h2
-  allocaWords init len k -> \(h : Heap) -> case allocaIn init len h of
-    Err f -> (Err f, h)
-    Ok (p, h2) -> k p h2
-  mallocWords init len k -> \(h : Heap) -> case mallocIn init len h of
-    Err f -> (Err f, h)
-    Ok (p, h2) -> k p h2
-  freeWords p k -> \(h : Heap) -> case freeIn p h of
-    Err f -> (Err f, h)
-    Ok h2 -> k () h2
-  readWord p i k -> \(h : Heap) -> case readIn p i h of
-    Err f -> (Err f, h)
-    Ok x -> k x h
-  writeWord p i x k -> \(h : Heap) -> case writeIn p i x h of
-    Err f -> (Err f, h)
-    Ok h2 -> k () h2
+threaded
+   : {a : Type}
+  -> (body : (u : ()) -> a ! {Mem | e})
+  -> ((h : Heap) -> (Result Fault a, Heap) ! e) ! e
+threaded body =
+  handle body () with
+    return x -> \(h : Heap) -> (Ok x, h)
+    pushFrame u k -> \(h : Heap) -> k () (pushFrameIn h)
+    popFrame u k ->
+      \(h : Heap) ->
+        case popFrameIn h of
+          Err f -> (Err f, h)
+          Ok h2 -> k () h2
+    allocaWords init len k ->
+      \(h : Heap) ->
+        case allocaIn init len h of
+          Err f -> (Err f, h)
+          Ok (p, h2) -> k p h2
+    mallocWords init len k ->
+      \(h : Heap) ->
+        case mallocIn init len h of
+          Err f -> (Err f, h)
+          Ok (p, h2) -> k p h2
+    freeWords p k ->
+      \(h : Heap) ->
+        case freeIn p h of
+          Err f -> (Err f, h)
+          Ok h2 -> k () h2
+    readWord p i k ->
+      \(h : Heap) ->
+        case readIn p i h of
+          Err f -> (Err f, h)
+          Ok x -> k x h
+    writeWord p i x k ->
+      \(h : Heap) ->
+        case writeIn p i x h of
+          Err f -> (Err f, h)
+          Ok h2 -> k () h2

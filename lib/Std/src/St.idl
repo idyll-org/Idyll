@@ -127,18 +127,25 @@ fromVec v = M.thaw (V.toArray v)
 -- the vector made of them may be.
 @pub
 toVec : {a : Type} -> StArray a -> Vector a []
-toVec m = case M.length m of
-  (bn, m2) -> let [n] = bn in toVecFrom m2 n 0 V.empty
+toVec m = case M.length m of (bn, m2) -> let [n] = bn in toVecFrom m2 n 0 V.empty
 
 @terminating
-toVecFrom : {a : Type} -> StArray a -> (n : [] Int) -> (i : [] Int) -> (acc : [] Vector a) -> Vector a []
+toVecFrom
+   : {a : Type}
+  -> StArray a
+  -> (n : [] Int)
+  -> (i : [] Int)
+  -> (acc : [] Vector a)
+  -> Vector a []
 toVecFrom m n i acc =
-  if i >= n then (let ignored = M.freeze m in [acc])
-  else case M.tryRead m i of
-    (found, m2) -> case found of
-      Just b -> let [x] = b in toVecFrom m2 n (i + 1) (V.pushBack acc x)
-      -- (never: `i` is below the length)
-      Nothing -> let ignored = M.freeze m2 in [acc]
+  if i >= n
+    then (let ignored = M.freeze m in [acc])
+    else case M.tryRead m i of
+      (found, m2) ->
+        case found of
+          Just b -> let [x] = b in toVecFrom m2 n (i + 1) (V.pushBack acc x)
+          -- (never: `i` is below the length)
+          Nothing -> let ignored = M.freeze m2 in [acc]
 
 -- --- loops -------------------------------------------------------------------
 
@@ -146,11 +153,22 @@ toVecFrom m n i acc =
 -- state the one before gave back.
 @pub
 @terminating
-forRange : {s : Type} -> (lo : [] Int) -> (hi : [] Int) -> (f : [] ((i : [] Int) -> (st : s) -> s)) -> (st : s) -> s
+forRange
+   : {s : Type}
+  -> (lo : [] Int)
+  -> (hi : [] Int)
+  -> (f : [] ((i : [] Int) -> (st : s) -> s))
+  -> (st : s)
+  -> s
 forRange lo hi f st = if lo >= hi then st else forRange (lo + 1) hi f (f lo st)
 
 -- `step` while `cond` holds of the state, which each gives back.
 @pub
-while : {s : Type} -> (cond : [] ((st : s) -> (Bool [], s))) -> (step : [] ((st : s) -> s)) -> (st : s) -> s ! Div
-while cond step st = case cond st of
-  (b, st2) -> let [go] = b in if go then while cond step (step st2) else st2
+while
+   : {s : Type}
+  -> (cond : [] ((st : s) -> (Bool [], s)))
+  -> (step : [] ((st : s) -> s))
+  -> (st : s)
+  -> s ! Div
+while cond step st =
+  case cond st of (b, st2) -> let [go] = b in if go then while cond step (step st2) else st2
