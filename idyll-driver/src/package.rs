@@ -1102,6 +1102,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
             "build" => match key {
                 "jobs" => build.jobs = crate::jobs::parse_jobs(unquote(value)),
                 "parallel-parts" | "parallel_parts" => build.parallel_parts = crate::jobs::parse_bool(value),
+                "timings" => build.timings = crate::jobs::parse_bool(value),
                 _ => {}
             },
             // `[profile.release]`, `[profile.debug]`, or any other name a

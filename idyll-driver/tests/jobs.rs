@@ -62,9 +62,9 @@ fn built(who: &str, build: &str) -> (Vec<(String, std::ops::Range<usize>)>, Stri
 
 #[test]
 fn the_settings_come_from_the_manifest_at_the_root() {
-    let app = packages("settings", "jobs = 3\nparallel-parts = true");
+    let app = packages("settings", "jobs = 3\nparallel-parts = true\ntimings = true");
     let manifest = idyll::package::Manifest::load(&app).unwrap().unwrap();
-    assert_eq!(manifest.build, idyll::jobs::BuildSection { jobs: Some(3), parallel_parts: Some(true) });
+    assert_eq!(manifest.build, idyll::jobs::BuildSection { jobs: Some(3), parallel_parts: Some(true), timings: Some(true) });
 }
 
 #[test]
@@ -87,4 +87,23 @@ fn parts_checked_at_once_make_the_same_program() {
     assert_eq!(alone_cut, side_by_side_cut);
     // named apart, but the same program
     assert_eq!(in_order, alone_cut);
+}
+
+#[test]
+fn the_command_line_says_how_many_at_once_and_how_long_each_took() {
+    let app = packages("flags", "jobs = 4");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_idyll"))
+        .current_dir(&app)
+        .args(["build", "-j", "1", "--parallel-parts", "--timings"])
+        .env_remove("IDYLL_JOBS")
+        .env_remove("IDYLL_PARALLEL_PARTS")
+        .output()
+        .expect("the idyll binary runs");
+    let said = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    assert!(out.status.success(), "{said}");
+    // one at a time, as the command line says over the manifest's four
+    assert!(said.contains("Timings 3 packages compiled in") && said.contains("one at a time"), "{said}");
+    for name in ["App v0.1.0", "Util v0.1.0", "Text v0.1.0"] {
+        assert!(said.lines().any(|l| l.trim_end().ends_with(name) && l.trim_start().starts_with(char::is_numeric)), "{name}: {said}");
+    }
 }
