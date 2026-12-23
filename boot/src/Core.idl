@@ -1,14 +1,14 @@
 -- Core: the elaborated, fully explicit term language the checker works
 -- with, as `compiler/idyllic-typecheck/src/core.rs` has it. De Bruijn
--- indices (0 the innermost binder); the names in `CVar`, `CLam`, `CPi` and
--- `CLet` are hints for printing, and equality (`same`) ignores them.
+-- indices (0 the innermost binder); the names in `Core.Var`, `Core.Lam`, `Core.Pi` and
+-- `Core.Let` are hints for printing, and equality (`same`) ignores them.
 --
 -- Builtin types are their uniques (0 `Unit` .. 16 `Float32`), and
 -- primitives the index of theirs after them (`IntAdd` 0 .. `StrAppend` 7),
 -- as the renamer reserves them.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades (Grade, Ext)
 use Grades as G
@@ -16,19 +16,19 @@ use Std.String as S
 
 @pub
 data Note
-  = NErased
-  | NBinds (Maybe Grade) (Maybe Core)
-  | NForced
-  | NGoal String
-  | NHas Core
+  = Erased
+  | Binds (Maybe Grade) (Maybe Core)
+  | Forced
+  | Goal String
+  | Has Core
   -- (the termination check's alone: a part of a body read back that is
   -- value number `i` of what `Eval`'s consing keeps, so the same each
   -- place it is; see `Termination.ends`)
-  | NShared Int
+  | Shared Int
 
 -- What an alternative matches: a constructor, by its unique, or a `Bool`.
 @pub
-data Head = HCon Int | HBool Bool
+data Head = Con Int | Bool Bool
 
 -- An alternative: what it matches, the constructor's name, a hint for
 -- each variable its body binds, and the body.
@@ -42,37 +42,37 @@ data OpClause = OpClause Int String Int Core
 
 @pub
 data Core
-  = CType Int
-  | CLitTy Int
-  | CLit Lit
-  | CPrim Int
-  | CVar Int String
-  | COpaque Int String
-  | CMeta Int
+  = Universe Int
+  | LitTy Int
+  | Lit Lit
+  | Prim Int
+  | Var Int String
+  | Opaque Int String
+  | Meta Int
   -- name, icit, grade, in_type, dom, cod
-  | CPi String Icit Core Core Core Core
-  | CLam String Core
-  | CApp Core Core
-  | CBoxTy Core Core
-  | CBoxIntro Core
-  | CUnbox Core
-  | CLet String Core Core
-  | CGradeLit Grade
-  | CGradeAdd Core Core
-  | CGradeMul Core Core
-  | CGradeRange Core Core
-  | CCase Core (List CaseAlt)
-  | CRuntime Note Core
-  | CComp Core Core
-  | CRow (List Core) (List Core)
-  | CHandle Core Core (List OpClause)
-  | CError
+  | Pi String Icit Core Core Core Core
+  | Lam String Core
+  | App Core Core
+  | BoxTy Core Core
+  | BoxIntro Core
+  | Unbox Core
+  | Let String Core Core
+  | GradeLit Grade
+  | GradeAdd Core Core
+  | GradeMul Core Core
+  | GradeRange Core Core
+  | Case Core (List CaseAlt)
+  | Runtime Note Core
+  | Comp Core Core
+  | Row (List Core) (List Core)
+  | Handle Core Core (List OpClause)
+  | Error
 
 use Note.*
-use Head.*
+use Head (Con)
 use CaseAlt.*
 use OpClause.*
-use Core.*
+use Core (Universe, LitTy, Prim, Var, Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle, Error)
 
 -- ---------------------------------------------------------------------------
 -- Builtins and primitives
@@ -160,14 +160,14 @@ primsInOrder = 0 :: 1 :: 2 :: 5 :: 6 :: 3 :: 4 :: 7 :: Nil
 -- The primitive type of a literal.
 @pub
 litBuiltin : (l : Lit) -> Int
-litBuiltin LUnit = bUnit
-litBuiltin (LInt n) = bInt
-litBuiltin (LBool b) = bBool
-litBuiltin (LStr s) = bStr
-litBuiltin (LChar c) = bChar
-litBuiltin (LFloat f) = bFloat
-litBuiltin (LFloat32 f) = bFloat32
-litBuiltin (LWord b bits) = b
+litBuiltin Lit.Unit = bUnit
+litBuiltin (Lit.Int n) = bInt
+litBuiltin (Lit.Bool b) = bBool
+litBuiltin (Str s) = bStr
+litBuiltin (Lit.Char c) = bChar
+litBuiltin (Lit.Float f) = bFloat
+litBuiltin (Lit.Float32 f) = bFloat32
+litBuiltin (Word b bits) = b
 
 -- ---------------------------------------------------------------------------
 -- Sized integers (`idyllic_builtins::num`'s `Width`): the builtins 8
@@ -224,10 +224,10 @@ showWord b bits =
 
 @pub
 grade : (g : Grade) -> Core
-grade g = CGradeLit g
+grade g = GradeLit g
 
 isGrade : (c : Core) -> (g : Grade) -> Bool
-isGrade (CGradeLit h) g = G.eq h g
+isGrade (GradeLit h) g = G.eq h g
 isGrade c g = False
 
 -- ---------------------------------------------------------------------------
@@ -236,23 +236,23 @@ isGrade c g = False
 
 @pub
 litSame : (a : Lit) -> (b : Lit) -> Bool
-litSame LUnit LUnit = True
-litSame (LInt x) (LInt y) = x == y
-litSame (LBool x) (LBool y) = x == y
-litSame (LStr x) (LStr y) = x == y
-litSame (LChar x) (LChar y) = x == y
-litSame (LFloat x) (LFloat y) = x == y
-litSame (LFloat32 x) (LFloat32 y) = x == y
-litSame (LWord a x) (LWord b y) = a == b and x == y
+litSame Lit.Unit Lit.Unit = True
+litSame (Lit.Int x) (Lit.Int y) = x == y
+litSame (Lit.Bool x) (Lit.Bool y) = x == y
+litSame (Str x) (Str y) = x == y
+litSame (Lit.Char x) (Lit.Char y) = x == y
+litSame (Lit.Float x) (Lit.Float y) = x == y
+litSame (Lit.Float32 x) (Lit.Float32 y) = x == y
+litSame (Word a x) (Word b y) = a == b and x == y
 litSame a b = False
 
 noteSame : (a : Note) -> (b : Note) -> Bool ! Div
-noteSame NErased NErased = True
-noteSame (NBinds g t) (NBinds h u) = maybeGradeSame g h and maybeSame t u
-noteSame NForced NForced = True
-noteSame (NGoal x) (NGoal y) = x == y
-noteSame (NHas t) (NHas u) = same t u
-noteSame (NShared i) (NShared j) = i == j
+noteSame Erased Erased = True
+noteSame (Binds g t) (Binds h u) = maybeGradeSame g h and maybeSame t u
+noteSame Forced Forced = True
+noteSame (Goal x) (Goal y) = x == y
+noteSame (Has t) (Has u) = same t u
+noteSame (Shared i) (Shared j) = i == j
 noteSame a b = False
 
 maybeGradeSame : (a : Maybe Grade) -> (b : Maybe Grade) -> Bool
@@ -266,8 +266,8 @@ maybeSame (Just a) (Just b) = same a b
 maybeSame a b = False
 
 headSame : (a : Head) -> (b : Head) -> Bool
-headSame (HCon x) (HCon y) = x == y
-headSame (HBool x) (HBool y) = x == y
+headSame (Con x) (Con y) = x == y
+headSame (Head.Bool x) (Head.Bool y) = x == y
 headSame a b = False
 
 @pub
@@ -288,30 +288,30 @@ opsSame xs ys = False
 
 @pub
 same : (a : Core) -> (b : Core) -> Bool ! Div
-same CError CError = True
-same (CType a) (CType b) = a == b
-same (CLitTy a) (CLitTy b) = a == b
-same (CLit a) (CLit b) = litSame a b
-same (CPrim a) (CPrim b) = a == b
-same (CVar i x) (CVar j y) = i == j
-same (COpaque a x) (COpaque b y) = a == b
-same (CMeta a) (CMeta b) = a == b
-same (CPi x i g t d c) (CPi y j g2 t2 d2 c2) = i == j and same g g2 and same t t2 and same d d2 and same c c2
-same (CLam x b) (CLam y b2) = same b b2
-same (CGradeLit a) (CGradeLit b) = G.eq a b
-same (CApp f a) (CApp g b) = same f g and same a b
-same (CBoxTy f a) (CBoxTy g b) = same f g and same a b
-same (CGradeAdd f a) (CGradeAdd g b) = same f g and same a b
-same (CGradeMul f a) (CGradeMul g b) = same f g and same a b
-same (CGradeRange f a) (CGradeRange g b) = same f g and same a b
-same (CBoxIntro a) (CBoxIntro b) = same a b
-same (CUnbox a) (CUnbox b) = same a b
-same (CRuntime n a) (CRuntime m b) = noteSame n m and same a b
-same (CComp a e) (CComp b f) = same a b and same e f
-same (CRow l t) (CRow l2 t2) = sames l l2 and sames t t2
-same (CHandle b r ops) (CHandle b2 r2 ops2) = same b b2 and same r r2 and opsSame ops ops2
-same (CCase s alts) (CCase s2 alts2) = same s s2 and altsSame alts alts2
-same (CLet x a b) (CLet y a2 b2) = same a a2 and same b b2
+same Error Error = True
+same (Universe a) (Universe b) = a == b
+same (LitTy a) (LitTy b) = a == b
+same (Core.Lit a) (Core.Lit b) = litSame a b
+same (Prim a) (Prim b) = a == b
+same (Var i x) (Var j y) = i == j
+same (Opaque a x) (Opaque b y) = a == b
+same (Meta a) (Meta b) = a == b
+same (Pi x i g t d c) (Pi y j g2 t2 d2 c2) = i == j and same g g2 and same t t2 and same d d2 and same c c2
+same (Lam x b) (Lam y b2) = same b b2
+same (GradeLit a) (GradeLit b) = G.eq a b
+same (App f a) (App g b) = same f g and same a b
+same (BoxTy f a) (BoxTy g b) = same f g and same a b
+same (GradeAdd f a) (GradeAdd g b) = same f g and same a b
+same (GradeMul f a) (GradeMul g b) = same f g and same a b
+same (GradeRange f a) (GradeRange g b) = same f g and same a b
+same (BoxIntro a) (BoxIntro b) = same a b
+same (Unbox a) (Unbox b) = same a b
+same (Core.Runtime n a) (Core.Runtime m b) = noteSame n m and same a b
+same (Comp a e) (Comp b f) = same a b and same e f
+same (Row l t) (Row l2 t2) = sames l l2 and sames t t2
+same (Handle b r ops) (Handle b2 r2 ops2) = same b b2 and same r r2 and opsSame ops ops2
+same (Case s alts) (Case s2 alts2) = same s s2 and altsSame alts alts2
+same (Let x a b) (Let y a2 b2) = same a a2 and same b b2
 same a b = False
 
 -- ---------------------------------------------------------------------------
@@ -328,21 +328,21 @@ transform f d c = case f c d of
   Nothing -> inside f d c
 
 inside : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (c : Core) -> Core ! {Mut, Div}
-inside f d (CPi x i g t dom cod) = CPi x i (transform f d g) (transform f d t) (transform f d dom) (transform f (d + 1) cod)
-inside f d (CLam x b) = CLam x (transform f (d + 1) b)
-inside f d (CApp a b) = CApp (transform f d a) (transform f d b)
-inside f d (CBoxTy a b) = CBoxTy (transform f d a) (transform f d b)
-inside f d (CBoxIntro a) = CBoxIntro (transform f d a)
-inside f d (CUnbox a) = CUnbox (transform f d a)
-inside f d (CLet x e b) = CLet x (transform f d e) (transform f (d + 1) b)
-inside f d (CGradeAdd a b) = CGradeAdd (transform f d a) (transform f d b)
-inside f d (CGradeMul a b) = CGradeMul (transform f d a) (transform f d b)
-inside f d (CGradeRange a b) = CGradeRange (transform f d a) (transform f d b)
-inside f d (CCase s alts) = CCase (transform f d s) (altsIn f d alts)
-inside f d (CRuntime n a) = CRuntime (noteIn f d n) (transform f d a)
-inside f d (CComp a e) = CComp (transform f d a) (transform f d e)
-inside f d (CRow ls ts) = CRow (allIn f d ls) (allIn f d ts)
-inside f d (CHandle b r ops) = CHandle (transform f d b) (transform f d r) (opsIn f d ops)
+inside f d (Pi x i g t dom cod) = Pi x i (transform f d g) (transform f d t) (transform f d dom) (transform f (d + 1) cod)
+inside f d (Lam x b) = Lam x (transform f (d + 1) b)
+inside f d (App a b) = App (transform f d a) (transform f d b)
+inside f d (BoxTy a b) = BoxTy (transform f d a) (transform f d b)
+inside f d (BoxIntro a) = BoxIntro (transform f d a)
+inside f d (Unbox a) = Unbox (transform f d a)
+inside f d (Let x e b) = Let x (transform f d e) (transform f (d + 1) b)
+inside f d (GradeAdd a b) = GradeAdd (transform f d a) (transform f d b)
+inside f d (GradeMul a b) = GradeMul (transform f d a) (transform f d b)
+inside f d (GradeRange a b) = GradeRange (transform f d a) (transform f d b)
+inside f d (Case s alts) = Case (transform f d s) (altsIn f d alts)
+inside f d (Core.Runtime n a) = Core.Runtime (noteIn f d n) (transform f d a)
+inside f d (Comp a e) = Comp (transform f d a) (transform f d e)
+inside f d (Row ls ts) = Row (allIn f d ls) (allIn f d ts)
+inside f d (Handle b r ops) = Handle (transform f d b) (transform f d r) (opsIn f d ops)
 inside f d c = c
 
 allIn : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (cs : List Core) -> List Core ! {Mut, Div}
@@ -358,8 +358,8 @@ opsIn f d Nil = Nil
 opsIn f d (OpClause o n e b :: rest) = OpClause o n e (transform f d b) :: opsIn f d rest
 
 noteIn : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (n : Note) -> Note ! {Mut, Div}
-noteIn f d (NBinds g (Just t)) = NBinds g (Just (transform f d t))
-noteIn f d (NHas t) = NHas (transform f d t)
+noteIn f d (Binds g (Just t)) = Binds g (Just (transform f d t))
+noteIn f d (Has t) = Has (transform f d t)
 noteIn f d n = n
 
 @pub
@@ -370,27 +370,27 @@ lengthS (x :: rest) = 1 + lengthS rest
 -- Whether the term mentions the variable of index `i`.
 @pub
 mentions : (c : Core) -> (i : Int) -> Bool ! Div
-mentions (CVar j x) i = j == i
-mentions (CPi x ic g t dom cod) i = mentions g i or mentions t i or mentions dom i or mentions cod (i + 1)
-mentions (CLam x b) i = mentions b (i + 1)
-mentions (CApp a b) i = mentions a i or mentions b i
-mentions (CBoxTy a b) i = mentions a i or mentions b i
-mentions (CBoxIntro a) i = mentions a i
-mentions (CUnbox a) i = mentions a i
-mentions (CLet x e b) i = mentions e i or mentions b (i + 1)
-mentions (CGradeAdd a b) i = mentions a i or mentions b i
-mentions (CGradeMul a b) i = mentions a i or mentions b i
-mentions (CGradeRange a b) i = mentions a i or mentions b i
-mentions (CCase s alts) i = mentions s i or altsMention alts i
-mentions (CRuntime n a) i = noteMentions n i or mentions a i
-mentions (CComp a e) i = mentions a i or mentions e i
-mentions (CRow ls ts) i = anyMentions ls i or anyMentions ts i
-mentions (CHandle b r ops) i = mentions b i or mentions r i or opsMention ops i
+mentions (Var j x) i = j == i
+mentions (Pi x ic g t dom cod) i = mentions g i or mentions t i or mentions dom i or mentions cod (i + 1)
+mentions (Lam x b) i = mentions b (i + 1)
+mentions (App a b) i = mentions a i or mentions b i
+mentions (BoxTy a b) i = mentions a i or mentions b i
+mentions (BoxIntro a) i = mentions a i
+mentions (Unbox a) i = mentions a i
+mentions (Let x e b) i = mentions e i or mentions b (i + 1)
+mentions (GradeAdd a b) i = mentions a i or mentions b i
+mentions (GradeMul a b) i = mentions a i or mentions b i
+mentions (GradeRange a b) i = mentions a i or mentions b i
+mentions (Case s alts) i = mentions s i or altsMention alts i
+mentions (Core.Runtime n a) i = noteMentions n i or mentions a i
+mentions (Comp a e) i = mentions a i or mentions e i
+mentions (Row ls ts) i = anyMentions ls i or anyMentions ts i
+mentions (Handle b r ops) i = mentions b i or mentions r i or opsMention ops i
 mentions c i = False
 
 noteMentions : (n : Note) -> (i : Int) -> Bool ! Div
-noteMentions (NBinds g (Just t)) i = mentions t i
-noteMentions (NHas t) i = mentions t i
+noteMentions (Binds g (Just t)) i = mentions t i
+noteMentions (Has t) i = mentions t i
 noteMentions n i = False
 
 anyMentions : (cs : List Core) -> (i : Int) -> Bool ! Div
@@ -443,17 +443,17 @@ escapedByte b =
 
 @pub
 showLit : (l : Lit) -> String ! Div
-showLit LUnit = "()"
-showLit (LInt n) = showInt n
-showLit (LBool b) = if b then "True" else "False"
-showLit (LStr s) = debugString s
-showLit (LChar c) =
+showLit Lit.Unit = "()"
+showLit (Lit.Int n) = showInt n
+showLit (Lit.Bool b) = if b then "True" else "False"
+showLit (Str s) = debugString s
+showLit (Lit.Char c) =
   if c == 39 then "'\\''"
   else if c == 34 then "'\"'"
   else "'" ++ escapedByte c ++ "'"
-showLit (LFloat f) = f
-showLit (LFloat32 f) = f
-showLit (LWord b bits) = showWord b bits
+showLit (Lit.Float f) = f
+showLit (Lit.Float32 f) = f
+showLit (Word b bits) = showWord b bits
 
 -- Whether a binder's name is one the parser made up (a section's
 -- parameter, or the one a lambda's pattern is matched through), which a
@@ -474,14 +474,14 @@ infix lin a op b level prec = paren (prec > level) (go lin a level ++ op ++ go l
 
 -- `a`, if `g` is `Pair a`: a pair's type waiting for its second.
 pairOf : (g : Core) -> Maybe Core
-pairOf (CApp (COpaque u name) a) = if name == "Pair" then Just a else Nothing
+pairOf (App (Opaque u name) a) = if name == "Pair" then Just a else Nothing
 pairOf g = Nothing
 
 -- (tuples are printed with the linear flag of where they are; it matters
 -- only for arrows inside them, which is rare: see `tupleIn`)
 tupleIn : (lin : Bool) -> (rest : Core) -> (acc : String) -> String ! Div
 tupleIn lin rest acc = case rest of
-  CApp g b -> (case pairOf g of
+  App g b -> (case pairOf g of
     Just a -> tupleIn lin b (acc ++ go lin a 0 ++ ", ")
     Nothing -> acc ++ go lin rest 0)
   _ -> acc ++ go lin rest 0
@@ -515,44 +515,44 @@ opsShown lin Nil = ""
 opsShown lin (OpClause o name e body :: rest) = "; " ++ name ++ " " ++ go lin body 11 ++ opsShown lin rest
 
 go : (lin : Bool) -> (c : Core) -> (prec : Int) -> String ! Div
-go lin (CType n) prec = if n == 0 then "Type" else paren (prec > 10) ("Type " ++ showInt n)
-go lin (CLitTy b) prec = if b == bUnit then "()" else builtinName b
-go lin (CLit l) prec = showLit l
-go lin (CVar i n) prec = paren (prec > 10 and hasSpace n) n
-go lin (COpaque u n) prec = paren (prec > 10 and hasSpace n) n
-go lin (CMeta m) prec = "?" ++ showInt m
-go lin CError prec = "?!"
-go lin (CRuntime n inner) prec = go lin inner prec
-go lin (CComp t e) prec = paren (prec > 1) (go lin t 2 ++ " ! " ++ go lin e 10)
-go lin (CHandle body ret ops) prec =
+go lin (Universe n) prec = if n == 0 then "Type" else paren (prec > 10) ("Type " ++ showInt n)
+go lin (LitTy b) prec = if b == bUnit then "()" else builtinName b
+go lin (Core.Lit l) prec = showLit l
+go lin (Var i n) prec = paren (prec > 10 and hasSpace n) n
+go lin (Opaque u n) prec = paren (prec > 10 and hasSpace n) n
+go lin (Meta m) prec = "?" ++ showInt m
+go lin Error prec = "?!"
+go lin (Core.Runtime n inner) prec = go lin inner prec
+go lin (Comp t e) prec = paren (prec > 1) (go lin t 2 ++ " ! " ++ go lin e 10)
+go lin (Handle body ret ops) prec =
   paren (prec > 0) ("handle " ++ go lin body 0 ++ " with { return " ++ go lin ret 11 ++ opsShown lin ops ++ " }")
-go lin (CRow ls ts) prec = case (ls, ts) of
+go lin (Row ls ts) prec = case (ls, ts) of
   (l :: Nil, Nil) -> go lin l prec
   (Nil, t :: Nil) -> go lin t prec
   _ -> "{" ++ S.join ", " (goAll lin ls) ++ rowTails lin ts 0 (case ls of { Nil -> False; _ -> True }) ++ "}"
-go lin (CCase s alts) prec = paren (prec > 0) ("case " ++ go lin s 0 ++ " of { " ++ S.join "; " (altsShown lin alts) ++ " }")
-go lin (CBoxIntro e) prec = "[" ++ go lin e 0 ++ "]"
-go lin (CBoxTy g a) prec =
+go lin (Case s alts) prec = paren (prec > 0) ("case " ++ go lin s 0 ++ " of { " ++ S.join "; " (altsShown lin alts) ++ " }")
+go lin (BoxIntro e) prec = "[" ++ go lin e 0 ++ "]"
+go lin (BoxTy g a) prec =
   paren (prec > 10) (go lin a 10 ++ (if isGrade g G.any then " []" else " [" ++ go lin g 0 ++ "]"))
-go lin (CUnbox e) prec = paren (prec > 10) ("unbox " ++ go lin e 11)
-go lin (CGradeLit g) prec = paren (if G.isExact g then False else prec > 5) (G.show g)
-go lin (CGradeAdd a b) prec = infix lin a " + " b 6 prec
-go lin (CGradeMul a b) prec = infix lin a " * " b 7 prec
-go lin (CGradeRange a b) prec = paren (prec > 5) (go lin a 6 ++ ".." ++ go lin b 6)
-go lin (CPrim p) prec = "(" ++ primName p ++ ")"
-go lin (CApp g b) prec = case g of
-  CApp (CPrim p) a -> infix lin a (" " ++ primName p ++ " ") b (primPrec p) prec
+go lin (Unbox e) prec = paren (prec > 10) ("unbox " ++ go lin e 11)
+go lin (GradeLit g) prec = paren (if G.isExact g then False else prec > 5) (G.show g)
+go lin (GradeAdd a b) prec = infix lin a " + " b 6 prec
+go lin (GradeMul a b) prec = infix lin a " * " b 7 prec
+go lin (GradeRange a b) prec = paren (prec > 5) (go lin a 6 ++ ".." ++ go lin b 6)
+go lin (Prim p) prec = "(" ++ primName p ++ ")"
+go lin (App g b) prec = case g of
+  App (Prim p) a -> infix lin a (" " ++ primName p ++ " ") b (primPrec p) prec
   _ -> (case pairOf g of
     Just a -> "(" ++ tupleIn lin b (go lin a 0 ++ ", ") ++ ")"
     Nothing -> paren (prec > 10) (go lin g 10 ++ " " ++ go lin b 11))
-go lin (CLam x b) prec = paren (prec > 0) ("\\" ++ x ++ " -> " ++ go lin b 0)
-go lin (CLet x e b) prec = paren (prec > 0) ("let " ++ x ++ " = " ++ go lin e 0 ++ " in " ++ go lin b 0)
-go lin (CPi name Implicit g t dom cod) prec =
+go lin (Lam x b) prec = paren (prec > 0) ("\\" ++ x ++ " -> " ++ go lin b 0)
+go lin (Let x e b) prec = paren (prec > 0) ("let " ++ x ++ " = " ++ go lin e 0 ++ " in " ++ go lin b 0)
+go lin (Pi name Implicit g t dom cod) prec =
   paren (prec > 0) ("{" ++ binder lin name g t G.zero dom ++ "} -> " ++ go lin cod 0)
-go lin (CPi name Auto g t dom cod) prec =
+go lin (Pi name Auto g t dom cod) prec =
   if name == "_" and isGrade g G.any then paren (prec > 0) (go lin dom 1 ++ " => " ++ go lin cod 0)
   else paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
-go lin (CPi name Explicit g t dom cod) prec =
+go lin (Pi name Explicit g t dom cod) prec =
   let deflt = (if lin then G.one else G.any) in
   if (name == "_" or madeUp name) and isGrade g deflt and isGrade t G.any then
     paren (prec > 0) (go lin dom 1 ++ " -> " ++ go lin cod 0)

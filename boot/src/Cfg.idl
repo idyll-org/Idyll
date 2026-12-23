@@ -22,7 +22,7 @@ record Cfg = { os : String, arch : String, profile : String, backend : String, t
 -- A condition: a word (`unix`, `fast`), a key and a value (`os =
 -- "linux"`), or a call (`all(..)`, `any(..)`, `not(..)`).
 @pub
-data Cond = CWord String | CValue String String | CCall String (List Cond)
+data Cond = Word String | Value String String | Call String (List Cond)
 
 -- One `@cfg(..)`: what is between its parentheses (one condition, but
 -- several are read, to say so).
@@ -76,7 +76,7 @@ actual c _ = c.backend
 @pub
 @terminating
 holds : (c : Cfg) -> (cond : Cond) -> Maybe Bool
-holds c (CWord w) =
+holds c (Word w) =
   if w == "unix" or w == "windows" then Just (family c == w)
   else if w == "debug" or w == "release" then Just (c.profile == w)
   else if w == "test" then Just c.test
@@ -84,12 +84,12 @@ holds c (CWord w) =
   else if w == "os" or w == "arch" or w == "family" or w == "profile" or w == "backend" or w == "feature" then Nothing
   -- any other word is a flag
   else Just (hasFlag c w)
-holds c (CValue key v) = case known key of
+holds c (Value key v) = case known key of
   -- a key the build does not know is a flag, `feature=gpu` among them
   Nothing -> Just (hasFlag c (key ++ "=" ++ v))
   -- a value the key can never have
   Just allowed -> if elemS v allowed then Just (actual c key == v) else Nothing
-holds c (CCall f args) =
+holds c (Call f args) =
   -- (every argument read, so that an error in any is found)
   if f == "all" then allOf c args True
   else if f == "any" then anyOf c args False
