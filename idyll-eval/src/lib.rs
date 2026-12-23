@@ -996,9 +996,17 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() },
             |tail, head| Value::Con { name: "::".into(), tag: 1, fields: vec![head, Rc::new(tail)] },
         ),
+        // as many as asked for, if there is room for them: a count no
+        // memory holds stops the program, as an error of its own, rather
+        // than the interpreter
         Native::MArrayNew => {
-            let count = int(&args[0])?.max(0) as usize;
-            Value::Array(vec![args[1].clone(); count])
+            let count = int(&args[0])?.max(0);
+            let mut items = Vec::new();
+            if usize::try_from(count).map_or(true, |n| items.try_reserve_exact(n).is_err()) {
+                return Err(EvalError::Stopped(format!("marrayNew: no room for {count} elements")));
+            }
+            items.resize(count as usize, args[1].clone());
+            Value::Array(items)
         }
         Native::MArrayLen => pair(Rc::new(Value::Int(array(&args[0])?.len() as i64)), args[0].clone()),
         Native::MArrayGet => {
@@ -1117,9 +1125,24 @@ pub fn show(v: &Value) -> Option<String> {
             items.push(show(&rest)?);
             Some(format!("({})", items.join(", ")))
         }
-        // `x :: xs` is written the way it is read
+        // `x :: xs` is written the way it is read; along the list rather
+        // than down it, so that a long one needs no deeper a stack than a
+        // short one
         Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
-            Some(format!("{} :: {}", atom(&fields[0])?, show(&fields[1])?))
+            let mut items = vec![atom(&fields[0])?];
+            let mut rest = fields[1].clone();
+            loop {
+                let next = match &*rest {
+                    Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
+                        items.push(atom(&fields[0])?);
+                        fields[1].clone()
+                    }
+                    _ => break,
+                };
+                rest = next;
+            }
+            items.push(show(&rest)?);
+            Some(items.join(" :: "))
         }
         Value::Con { name, fields, .. } => {
             let mut out = name.to_string();
@@ -1174,6 +1197,58 @@ mod tests {
         let closure = Value::Closure { env, body: Rc::new(Core::Type(0)) };
         drop(list);
         drop(closure);
+    }
+
+    /// A long list is shown on a small stack, as a short one is: along the
+    /// list, not down it.
+    #[test]
+    fn a_long_list_is_shown_without_recursing() {
+        // (made on the small stack too: a value is no thread's to send)
+        let shown = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(|| {
+                let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() });
+                for n in (0..1_000_000).rev() {
+                    let head = Rc::new(Value::Int(n));
+                    list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list] });
+                }
+                show(&list)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+        assert!(shown.starts_with("0 :: 1 :: 2 :: "), "{}", &shown[..20]);
+        assert!(shown.ends_with(":: 999999 :: Nil"));
+        let nested = Value::Con {
+            name: "::".into(),
+            tag: 1,
+            fields: vec![
+                Rc::new(Value::Con {
+                    name: "::".into(),
+                    tag: 1,
+                    fields: vec![Rc::new(Value::Int(1)), Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() })],
+                }),
+                Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() }),
+            ],
+        };
+        assert_eq!(show(&nested).as_deref(), Some("(1 :: Nil) :: Nil"));
+    }
+
+    /// An array too large for any memory stops the program; it does not
+    /// bring the interpreter down.
+    #[test]
+    fn an_array_no_memory_holds_stops_the_program() {
+        for count in [i64::MAX, 1 << 62, 1 << 50] {
+            match native(Native::MArrayNew, &[Rc::new(Value::Int(count)), Rc::new(Value::Int(0))]) {
+                Err(EvalError::Stopped(why)) => assert!(why.contains("no room"), "{why}"),
+                other => panic!("marrayNew {count}: {:?}", other.map(|v| show(&v))),
+            }
+        }
+        match native(Native::MArrayNew, &[Rc::new(Value::Int(3)), Rc::new(Value::Int(7))]) {
+            Ok(v) => assert_eq!(show(&v).as_deref(), Some("#[7; 7; 7]")),
+            Err(e) => panic!("{e}"),
+        }
     }
 
     #[test]
