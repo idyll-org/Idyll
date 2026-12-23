@@ -154,7 +154,7 @@ record Rn = {
 
 -- What a dotted path names: a module, a directory of modules with no module
 -- of its own (in a package), or a name.
-data Target = ToModule Int | ToSpace Int (List String) | ToName Int
+data Target = Module Int | Space Int (List String) | Name Int
 
 use Target.*
 
@@ -527,7 +527,7 @@ useQualified r x =
   let segs = S.split "." x in
   let last = lastOr x segs in
   case resolvePath r segs of
-    Just (ToName u) -> Id last u
+    Just (Name u) -> Id last u
     Just other -> let _ = complain r in Id last (0 - 1)
     Nothing -> Id last (0 - 1)
 
@@ -569,8 +569,8 @@ underRoot : (r : Rn) -> (pkg : Int) -> (path : List String) -> Maybe Target ! Re
 underRoot r pkg path =
   let ms = getRef r.rMods in
   case moduleAtFrom ms pkg path 0 of
-    Just m -> Just (ToModule m)
-    Nothing -> if anyUnder ms pkg path then Just (ToSpace pkg path) else Nothing
+    Just m -> Just (Module m)
+    Nothing -> if anyUnder ms pkg path then Just (Space pkg path) else Nothing
 
 -- Where a dependency is among the packages, by its name (1 for the first).
 depIndex : (x : String) -> (deps : List String) -> (i : Int) -> Maybe Int
@@ -610,21 +610,21 @@ firstTarget r first =
   let c = current r in
   let alias = (if c >= 0 then M.lookup first (getMod r c).moAliases else Nothing) in
   case alias of
-    Just m -> Just (ToModule m)
+    Just m -> Just (Module m)
     Nothing -> (case lookup r first of
       -- the name a module of that name gives is the module's still
       Just u -> (case underRoot r 0 (first :: Nil) of
-        Just (ToModule m) ->
-          if m != c and exportedUnique (getMod r m) first == Just u then Just (ToModule m) else Just (ToName u)
-        _ -> Just (ToName u))
+        Just (Module m) ->
+          if m != c and exportedUnique (getMod r m) first == Just u then Just (Module m) else Just (Name u)
+        _ -> Just (Name u))
       Nothing ->
         if first == getRef r.rPackage and lengthL (getRef r.rMods) > 0 then
-          (case moduleAtFrom (getRef r.rMods) 0 Nil 0 of { Just m -> Just (ToModule m); Nothing -> Just (ToSpace 0 Nil) })
+          (case moduleAtFrom (getRef r.rMods) 0 Nil 0 of { Just m -> Just (Module m); Nothing -> Just (Space 0 Nil) })
         else (case underRoot r 0 (first :: Nil) of
           Just t -> Just t
           Nothing -> (case depIndex first (getRef r.rDeps) 1 of
             Just k -> (case moduleAtFrom (getRef r.rMods) k Nil 0 of
-              Just m -> Just (ToModule m)
+              Just m -> Just (Module m)
               Nothing -> let _ = complain r in Nothing)
             Nothing -> let _ = complain r in Nothing)))
 
@@ -640,28 +640,28 @@ walkPath r (seg :: rest) at = case stepPath r seg at of
   Nothing -> Nothing
 
 stepPath : (r : Rn) -> (seg : String) -> (at : Target) -> Maybe Target ! Renames
-stepPath r seg (ToSpace pkg path) = case underRoot r pkg (snoc path seg) of
+stepPath r seg (Space pkg path) = case underRoot r pkg (snoc path seg) of
   Just t -> Just t
   Nothing -> let _ = complain r in Nothing
-stepPath r seg (ToModule m) =
+stepPath r seg (Module m) =
   let mo = getMod r m in
   (case underRoot r mo.moPackage (snoc mo.moPath seg) of
     Just t -> Just t
     Nothing -> (case M.lookup seg mo.moExports of
       Just (u, vis) ->
         let _ = (if visible r m vis then () else complain r) in
-        Just (ToName u)
+        Just (Name u)
       Nothing -> (case memberOfNamesake r m seg of
-        Just u -> Just (ToName u)
+        Just u -> Just (Name u)
         Nothing -> let _ = complain r in Nothing)))
-stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
+stepPath r seg (Name u) = case M.lookup u (getRef r.rCtors) of
   Nothing -> let _ = complain r in Nothing
   Just cs -> (case findNamed seg cs of
-    Just c -> Just (ToName c)
+    Just c -> Just (Name c)
     -- a record's field, `Point.x`: its projection
     Nothing -> (case M.lookup u (getRef r.rFields) of
       Just fs -> (case findNamed seg fs of
-        Just p -> Just (ToName p)
+        Just p -> Just (Name p)
         Nothing -> let _ = complain r in Nothing)
       Nothing -> let _ = complain r in Nothing))
 
@@ -714,8 +714,8 @@ importEach r ((x, u) :: rest) public =
 renameUse : (r : Rn) -> (u : Use) -> () ! Renames
 renameUse r (Use public path glob alias names) = case resolvePath r path of
   Nothing -> ()
-  Just (ToSpace k p) -> complain r
-  Just (ToModule m) ->
+  Just (Space k p) -> complain r
+  Just (Module m) ->
     let c = current r in
     let _ = (case alias of
         Just a -> if c >= 0 then (let cm = getMod r c in setMod r c { cm | moAliases = M.insert a m cm.moAliases }) else ()
@@ -725,7 +725,7 @@ renameUse r (Use public path glob alias names) = case resolvePath r path of
         Just ns -> ns
         Nothing -> if isNothingM alias or glob then visibleExports r m (M.toList (getMod r m).moExports) else Nil) in
     importFrom r m wanted public
-  Just (ToName t) -> (case M.lookup t (getRef r.rCtors) of
+  Just (Name t) -> (case M.lookup t (getRef r.rCtors) of
     -- `use M.x`: the one name
     Nothing -> if glob or isJustM names then complain r else importName r (lastOr "" path) t public
     Just cs ->
