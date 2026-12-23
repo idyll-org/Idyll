@@ -133,6 +133,7 @@ pub fn configure(graph: &mut PackageGraph, config: &BuildConfig, entry: &Path, t
     if let Some(triple) = &config.target {
         base = base.for_triple(triple);
     }
+    graph.jobs = crate::jobs::Jobs::for_path(entry);
     let from_manifest = crate::profile::from_manifest(config.profile.profile, entry);
     for flag in from_manifest.cfg.iter().chain(&config.cfg) {
         base.flags.extend(idyllic_parser::cfg::flags(flag));
@@ -536,128 +537,284 @@ fn compile_graph_debugged(
     debug_info: bool,
 ) -> Compiled {
     let n = graph.packages.len();
+    // Each package's uniques are its own, not only apart from its own
+    // dependencies': two packages beside each other would otherwise share
+    // them, and one program holding both -- a package depending on each, or a
+    // workspace -- would have one stand for the other. Each has the slot of its
+    // place in the order, whatever the packages before it came to, so that it
+    // is named the same whichever of them finishes first (see
+    // `incremental::slot`).
     let mut floors = vec![0usize; n];
+    for (place, &pid) in graph.order().iter().enumerate() {
+        floors[pid] = incremental::slot(place);
+    }
+    let idents = identities(graph);
+    let job = GraphJob { graph, opts, cache, tests, debug_info, idents: &idents, floors: &floors, parallel_parts: graph.jobs.parallel_parts };
     let mut packages: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
     let mut fingerprints = vec![0u64; n];
-    let mut compiled = Vec::new();
-    let mut reported = Vec::new();
-    // Each package's uniques start above every package compiled before it,
-    // not only above its own dependencies: two packages beside each other
-    // would otherwise share them, and one program holding both -- a package
-    // depending on each, or a workspace -- would have one stand for the
-    // other. On a slot boundary, so that one package growing does not move
-    // the uniques of every package after it, which would make each of them a
-    // change.
-    // The first slot is above the builtins' and the prelude's uniques, which
-    // are the same in every package.
-    let mut floor = incremental::ID_CHUNK;
-    let idents = identities(graph);
+    // what each package said and whether it was compiled, by id: put in the
+    // build's order once they are all done, whichever finished first
+    let mut said: Vec<Option<Reported>> = (0..n).map(|_| None).collect();
+    let mut was_compiled = vec![false; n];
 
     // The bar counts every package in the graph. One found up to date moves it
     // on without a line of its own, as cargo does with a crate that is fresh.
     let mut bar = status::Building::new(graph.order().len());
-    for &pid in graph.order() {
-        floors[pid] = floor;
-        if Some(pid) == skip {
+    // (a package is compiled only once what it depends on is: those that
+    // depend on one that did not compile are not)
+    let ready = |pid: usize, packages: &[Option<CompiledPackage>]| -> bool {
+        graph.closure(pid).into_iter().filter(|&id| id != pid).all(|id| packages[id].is_some())
+    };
+    if graph.jobs.jobs <= 1 || graph.order().len() <= 1 {
+        // one at a time, here
+        for &pid in graph.order() {
             bar.step();
-            continue;
+            if Some(pid) == skip {
+                continue;
+            }
+            let dep_prints: Vec<u64> = graph.packages[pid].deps.iter().map(|&d| fingerprints[d]).collect();
+            fingerprints[pid] = incremental::fingerprint(&graph.packages[pid], &dep_prints, floors[pid]);
+            if !ready(pid, &packages) {
+                continue;
+            }
+            let closure: Vec<usize> = graph.closure(pid).into_iter().filter(|&id| id != pid).collect();
+            let all: Vec<&CompiledPackage> = closure.iter().map(|&id| packages[id].as_ref().expect("ready")).collect();
+            let by_id = |d: usize| packages[d].as_ref().expect("topological order");
+            let built = job.build(pid, &all, by_id, fingerprints[pid], &dep_prints, &mut |name| bar.working_on(name));
+            fingerprints[pid] = built.fingerprint;
+            said[pid] = built.said;
+            was_compiled[pid] = built.compiled;
+            packages[pid] = built.package;
         }
-        let pkg = &graph.packages[pid];
-        let dep_prints: Vec<u64> = pkg.deps.iter().map(|&d| fingerprints[d]).collect();
-        let fingerprint = incremental::fingerprint(pkg, &dep_prints, floor);
-        fingerprints[pid] = fingerprint;
-        bar.step();
-        // what it depends on, directly or not, in the order they are linked
-        let closure: Vec<usize> = graph.closure(pid).into_iter().filter(|&id| id != pid).collect();
-        let Some(all) = closure.iter().map(|&id| packages[id].as_ref()).collect::<Option<Vec<&CompiledPackage>>>()
-        else {
-            // (what it depends on was not compiled, which has said why) It
-            // keeps its slot all the same, so that the packages after it
-            // start where they did and are not compiled again for it.
-            floor = incremental::align(floor + 1);
-            continue;
-        };
-        let testing = tests.filter(|_| pid == graph.root());
-        let reused = cache.filter(|_| testing.is_none()).and_then(|c| c.load(&idents[pid], fingerprint));
-        let cp = match reused {
+    } else {
+        compile_at_once(&job, skip, &mut packages, &mut fingerprints, &mut said, &mut was_compiled, &mut bar);
+    }
+    drop(bar);
+    let mut reported = Vec::new();
+    let mut compiled = Vec::new();
+    for &pid in graph.order() {
+        if was_compiled[pid] {
+            compiled.push(graph.packages[pid].name.clone());
+        }
+        if let Some(r) = said[pid].take() {
+            reported.push(r);
+        }
+    }
+    Compiled { packages, reported, compiled, fingerprints, floors }
+}
+
+/// What compiling every package of a graph needs, whichever package and
+/// wherever it is compiled.
+struct GraphJob<'a> {
+    graph: &'a PackageGraph,
+    opts: &'a Options,
+    cache: Option<&'a Cache>,
+    tests: Option<&'a pipeline::TestSelection>,
+    debug_info: bool,
+    idents: &'a [String],
+    floors: &'a [usize],
+    parallel_parts: bool,
+}
+
+/// One package, compiled or read back.
+struct Built<P> {
+    /// it, if it compiled with no error
+    package: Option<P>,
+    /// its fingerprint, with what it embedded
+    fingerprint: u64,
+    /// what compiling it said, if anything
+    said: Option<Reported>,
+    /// whether it was compiled rather than read back
+    compiled: bool,
+}
+
+impl GraphJob<'_> {
+    /// The package `pid`, read back from the cache if its `fingerprint` is
+    /// there, or else compiled against `all`, everything it depends on in the
+    /// order they are linked, and `by_id`, each package by its id.
+    fn build<'p>(
+        &self,
+        pid: usize,
+        all: &[&'p CompiledPackage],
+        by_id: impl Fn(usize) -> &'p CompiledPackage,
+        fingerprint: u64,
+        dep_prints: &[u64],
+        starting: &mut dyn FnMut(&str),
+    ) -> Built<CompiledPackage> {
+        let pkg = &self.graph.packages[pid];
+        let floor = self.floors[pid];
+        let testing = self.tests.filter(|_| pid == self.graph.root());
+        let reused = self.cache.filter(|_| testing.is_none()).and_then(|c| c.load(&self.idents[pid], fingerprint));
+        let (cp, said, compiled) = match reused {
+            // what compiling it said, said again
             Some((cp, (warnings, sources))) => {
-                // what compiling it said, said again
-                if !warnings.is_empty() {
-                    reported.push(Reported { package: pkg.name.clone(), diagnostics: warnings, sources });
-                }
-                cp
+                let said = (!warnings.is_empty()).then(|| Reported { package: pkg.name.clone(), diagnostics: warnings, sources });
+                (Some(cp), said, false)
             }
             None => {
                 let version = pkg.version.as_deref().map(|v| format!(" v{v}")).unwrap_or_default();
                 status::status("Compiling", format!("{}{version} ({})", pkg.name, pkg.origin));
-                bar.working_on(&pkg.name);
+                starting(&pkg.name);
                 // every dependency by the name *this* package calls it, which
                 // is what its `use` lines say and need not be what it calls
                 // itself
-                let direct: Vec<(&str, &CompiledPackage)> = pkg
-                    .deps
-                    .iter()
-                    .zip(&pkg.dep_names)
-                    .map(|(&d, alias)| (alias.as_str(), packages[d].as_ref().expect("topological order")))
-                    .collect();
+                let direct: Vec<(&str, &CompiledPackage)> = pkg.deps.iter().zip(&pkg.dep_names).map(|(&d, alias)| (alias.as_str(), by_id(d))).collect();
                 // its parts compiled before, whose inputs did not change
-                let parts = cache.map(|cache| incremental::Parts {
-                    cache,
-                    ident: idents[pid].clone(),
-                    salt: incremental::parts_salt(pkg, &dep_prints, floor),
-                });
+                let parts = self.cache.map(|cache| incremental::Parts { cache, ident: self.idents[pid].clone(), salt: incremental::parts_salt(pkg, dep_prints, floor) });
                 let deps = Deps {
-                    all: &all,
+                    all,
                     direct: &direct,
                     first_unique: floor,
                     parts: parts.as_ref().map(|p| p as &dyn pipeline::PartStore),
                     tests: testing,
                     extracting: false,
-                    debug_info: debug_info.then_some(pkg.root.as_path()),
+                    debug_info: self.debug_info.then_some(pkg.root.as_path()),
+                    parallel_parts: self.parallel_parts,
                 };
                 // Every package is compiled as a program, its `main` to be
                 // run, whether or not it is the one asked for: what a
                 // dependent links is only its definitions, and one compiled
                 // package serves both.
-                let out = pipeline::check_package_with(&pkg.source(), deps, opts, true);
-                compiled.push(pkg.name.clone());
+                let out = pipeline::check_package_with(&pkg.source(), deps, self.opts, true);
                 let has_errors = out.has_errors();
-                let cp = out.checked.and_then(|c| c.compiled);
+                let cp = out.checked.and_then(|c| c.compiled).filter(|_| !has_errors);
                 let said = (out.diagnostics, out.sources);
-                let cp = match cp {
-                    Some(cp) if !has_errors => cp,
-                    // Its slot too: what it would have named its things with,
-                    // as far as it got.
-                    failed => {
-                        let end = failed.map_or(0, |cp| cp.uniques.end);
-                        floor = incremental::align(end.max(floor + 1));
-                        if !said.0.is_empty() {
-                            reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
-                        }
-                        continue;
-                    }
-                };
                 // Saved with no error, warnings and all: they are said again
                 // when it is read back. (A dependency with an error is never
                 // read back, nor is this compiled against it.)
-                if testing.is_none()
-                    && let Some(cache) = cache
-                {
-                    cache.store(&idents[pid], &cp, &said, fingerprint);
+                if let (Some(cp), None, Some(cache)) = (&cp, testing, self.cache) {
+                    cache.store(&self.idents[pid], cp, &said, fingerprint);
                 }
-                if !said.0.is_empty() {
-                    reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
-                }
-                cp
+                let said = (!said.0.is_empty()).then(|| Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
+                (cp, said, true)
             }
         };
-        floor = incremental::align(floor.max(cp.uniques.end));
         // what it embedded is part of it as its dependents and its
         // executable see it: a file edited makes them a change too
-        fingerprints[pid] = incremental::with_embedded(fingerprint, &cp);
-        packages[pid] = Some(cp);
+        let fingerprint = cp.as_ref().map_or(fingerprint, |cp| incremental::with_embedded(fingerprint, cp));
+        Built { package: cp, fingerprint, said, compiled }
     }
-    drop(bar);
-    Compiled { packages, reported, compiled, fingerprints, floors }
+}
+
+/// Every package of `job`'s graph compiled on a pool of `jobs` threads,
+/// each package handed to one once the packages it depends on are compiled:
+/// what [`compile_graph`] does with more than one job. A package is given to
+/// a thread as bytes, and comes back as bytes (see [`crate::jobs`]).
+#[allow(clippy::too_many_arguments)]
+fn compile_at_once(
+    job: &GraphJob<'_>,
+    skip: Option<usize>,
+    packages: &mut [Option<CompiledPackage>],
+    fingerprints: &mut [u64],
+    said: &mut [Option<Reported>],
+    was_compiled: &mut [bool],
+    bar: &mut status::Building,
+) {
+    use std::sync::{mpsc, Arc, Mutex};
+    let graph = job.graph;
+    let n = graph.packages.len();
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        Waiting,
+        Running,
+        Done,
+    }
+    struct Job {
+        pid: usize,
+        fingerprint: u64,
+        dep_prints: Vec<u64>,
+        /// everything it depends on, in the order they are linked
+        deps: Vec<(usize, Arc<Vec<u8>>)>,
+    }
+    let mut state = vec![State::Waiting; n];
+    let mut bytes: Vec<Option<Arc<Vec<u8>>>> = vec![None; n];
+    let workers = graph.jobs.jobs.min(graph.order().len()).max(1);
+    std::thread::scope(|s| {
+        let (jobs, taken) = mpsc::channel::<Job>();
+        let taken = Arc::new(Mutex::new(taken));
+        let (finished, results) = mpsc::channel::<(usize, std::thread::Result<Built<Vec<u8>>>)>();
+        for _ in 0..workers {
+            let taken = Arc::clone(&taken);
+            let finished = finished.clone();
+            std::thread::Builder::new()
+                .name("idyll-build".into())
+                .stack_size(crate::jobs::WORKER_STACK)
+                .spawn_scoped(s, move || {
+                    // each package it has been given, read back once
+                    let mut have: std::collections::HashMap<usize, CompiledPackage> = std::collections::HashMap::new();
+                    loop {
+                        let next = taken.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                        let Ok(Job { pid, fingerprint, dep_prints, deps }) = next else { break };
+                        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            for (id, b) in &deps {
+                                have.entry(*id).or_insert_with(|| postcard::from_bytes(b).expect("a compiled package reads back"));
+                            }
+                            let all: Vec<&CompiledPackage> = deps.iter().map(|(id, _)| &have[id]).collect();
+                            let built = job.build(pid, &all, |d| &have[&d], fingerprint, &dep_prints, &mut |_| ());
+                            let package = built.package.map(|cp| postcard::to_allocvec(&cp).expect("a compiled package serializes"));
+                            Built { package, fingerprint: built.fingerprint, said: built.said, compiled: built.compiled }
+                        }));
+                        if finished.send((pid, built)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .expect("a thread starts");
+        }
+        drop(finished);
+        let mut running = 0;
+        loop {
+            // every package whose dependencies are done: passed over if it is
+            // the one to leave out or one of them did not compile, or else
+            // handed to a thread
+            let mut moved = true;
+            while moved {
+                moved = false;
+                for &pid in graph.order() {
+                    let pkg = &graph.packages[pid];
+                    if state[pid] != State::Waiting || pkg.deps.iter().any(|&d| state[d] != State::Done) {
+                        continue;
+                    }
+                    moved = true;
+                    state[pid] = State::Done;
+                    if Some(pid) == skip {
+                        bar.step();
+                        continue;
+                    }
+                    let dep_prints: Vec<u64> = pkg.deps.iter().map(|&d| fingerprints[d]).collect();
+                    let fingerprint = incremental::fingerprint(pkg, &dep_prints, job.floors[pid]);
+                    fingerprints[pid] = fingerprint;
+                    let closure: Vec<usize> = graph.closure(pid).into_iter().filter(|&id| id != pid).collect();
+                    let deps: Option<Vec<(usize, Arc<Vec<u8>>)>> = closure.iter().map(|&id| bytes[id].clone().map(|b| (id, b))).collect();
+                    let Some(deps) = deps else {
+                        // (what it depends on was not compiled, which has
+                        // said why)
+                        bar.step();
+                        continue;
+                    };
+                    state[pid] = State::Running;
+                    bar.working_on(&pkg.name);
+                    jobs.send(Job { pid, fingerprint, dep_prints, deps }).expect("the threads wait for packages");
+                    running += 1;
+                }
+            }
+            if running == 0 {
+                break;
+            }
+            let (pid, built) = results.recv().expect("a thread answers");
+            let built = built.unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+            running -= 1;
+            state[pid] = State::Done;
+            bar.step();
+            fingerprints[pid] = built.fingerprint;
+            said[pid] = built.said;
+            was_compiled[pid] = built.compiled;
+            if let Some(b) = built.package {
+                packages[pid] = Some(postcard::from_bytes(&b).expect("a compiled package reads back"));
+                bytes[pid] = Some(Arc::new(b));
+            }
+        }
+        drop(jobs);
+    });
 }
 

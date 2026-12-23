@@ -23,13 +23,14 @@
 //! workspace recompiles `app`, and editing `util` recompiles `util` and what
 //! uses it -- but not a member beside it that does not.
 //!
-//! **Uniques.** Every package in a build names its things with uniques above
-//! those of every package compiled before it, so that packages linked
-//! together never share one (see `pipeline::compile_graph`). That makes a
-//! package's uniques depend on the sizes of unrelated packages ahead of it in
-//! the build order, which would make any edit anywhere a change to everything
-//! after it. So each package starts on a boundary of [`ID_CHUNK`]: a package
-//! growing within its chunk moves nobody else.
+//! **Uniques.** Every package in a build names its things with uniques of its
+//! own, so that packages linked together never share one (see
+//! `pipeline::compile_graph`): each from a slot of [`idyllic::pipeline::PACKAGE_SLOT`]
+//! uniques, the slot of its place in the build's order (see [`slot`]). That
+//! the slot depends on nothing but the place, and not on how big the packages
+//! before it came out, is what lets packages compile at the same time and
+//! still be named the same whichever finishes first, and means a package
+//! growing moves nobody else.
 //!
 //! The prelude is not kept here: it is checked with every package, and named
 //! the same in each.
@@ -46,12 +47,12 @@ use idyllic::pipeline::CompiledPackage;
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 
-/// Uniques per package slot -- see the module docs.
-pub const ID_CHUNK: usize = 1 << 16;
-
-/// `floor` rounded up to the next package slot.
-pub fn align(floor: usize) -> usize {
-    floor.div_ceil(ID_CHUNK) * ID_CHUNK
+/// The first unique the package at `place` in a build's order names its
+/// things with -- see the module docs. The first slot is above the
+/// builtins', the prelude's and the standard library's uniques, which are the
+/// same in every package.
+pub fn slot(place: usize) -> usize {
+    (place + 1) * idyllic::pipeline::PACKAGE_SLOT
 }
 
 /// What a saved package starts with, so that some other file is not taken for

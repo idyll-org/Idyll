@@ -537,9 +537,15 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   part beside its package (`incremental::Parts`, `<pkg>.part-<id>.ipk`)
   under a fingerprint of its modules and the parts it imports, so an edit
   checks only the parts it reaches. An instance is seen where its module is
-  imported. Not yet: the parts of one package on several threads (the
-  checker's `Rc`s keep a part to one thread; front/'s build, on Lingua's
-  `make!` parts, compiles them in parallel).
+  imported. 2026-12-23: packages compile at once by default, a pool of
+  threads (one per core) handed each package once its dependencies are
+  compiled, and with `[build] parallel-parts = true` (or
+  `IDYLL_PARALLEL_PARTS=1`) a package's parts are too (`idyll::jobs`). The
+  checker's `Rc`s keep a value to one thread, so a thread is given what it
+  checks against as bytes and reads them back once. Each package starts at
+  a fixed slot (`idyllic::pipeline::PACKAGE_SLOT` uniques, by its place in
+  the order), and each part, checked at once, at a window of its own
+  (`PART_WINDOW`), so what is built does not depend on which finishes first.
 
 *Done when:* a workspace with a git dependency builds, a second build reuses
 what it can, and the lockfile pins the dependency. **Met:** a second build

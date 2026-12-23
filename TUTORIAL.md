@@ -3839,7 +3839,24 @@ and what depends on it, and nothing else. So is the program, lowered to
 Cut, and so is what Glade compiles that to: a run of a program nothing of
 which has changed lowers and compiles nothing, and starts at once.
 `IDYLL_INCREMENTAL=0` keeps nothing, for ruling all of this out when
-something looks wrong. `idyll clean` removes `target/`,
+something looks wrong.
+
+Packages that do not depend on each other compile at the same time, one per
+core: a package is handed to a thread as soon as everything it depends on
+is compiled. Inside a package, its parts (the modules that import each
+other in a circle, together) are checked one after another, unless the
+manifest at the root of the build says otherwise:
+
+```toml
+[build]
+jobs = 4                 # packages compiled at once (default: one per core)
+parallel-parts = true    # each part of a package on a thread of its own
+```
+
+`IDYLL_JOBS` and `IDYLL_PARALLEL_PARTS` say the same and win over the
+manifest; `IDYLL_JOBS=1` compiles one package at a time. Neither changes
+what is built: each package names its things from a slot of its own,
+whichever finishes first. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants). It never
 changes what a program means: a string, holes and all, and a macro's call
