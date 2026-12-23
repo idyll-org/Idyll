@@ -6,6 +6,10 @@
 # `0.1.0-alpha-nightly (<day> <commit>)`. The `nightly` tag moves and its
 # release is replaced each time; it is a pre-release, so `/releases/latest`
 # never names it. `idyllup default nightly` is how a machine follows it.
+#
+# When no macOS arm64 runner takes release.yml's Apple-silicon build, the
+# release is published without it, its notes say so, and apple.yml attaches
+# it once a runner is free and while `nightly` is still at that commit.
 
 name: nightly
 
@@ -57,8 +61,17 @@ jobs:
       date: ${{ needs.changed.outputs.date }}
       commit: ${{ needs.changed.outputs.commit }}
 
+  # Published when release.yml's `assets` was: with every required target,
+  # and with Apple silicon's too unless no macOS arm64 runner took it, when
+  # apple.yml attaches it later. `build`, as a whole, then ends cancelled or
+  # failed, so this says when it runs; with no `assets` to download it fails.
+  # Not in a run that was cancelled.
   publish:
     needs: [changed, build]
+    if: >-
+      ${{ !cancelled()
+      && needs.changed.result == 'success'
+      && needs.changed.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +86,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAME: nightly ${{ needs.changed.outputs.date }} ${{ needs.changed.outputs.commit }}
         run: |
+          notes="\`master\` as of ${{ needs.changed.outputs.commit }}, built ${{ needs.changed.outputs.date }}. Install it with \`idyllup install nightly\`; \`idyllup default stable\` goes back."
+          if [ ! -f artifacts/idyll-aarch64-apple-darwin.tar.gz ]; then
+            notes="$notes
+
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: no macOS arm64 runner was free when this was built, and it is attached here once one is."
+          fi
           git tag -f nightly
           git push -f origin nightly
           gh release delete nightly --repo "$GITHUB_REPOSITORY" --yes || true
@@ -80,4 +99,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --title "$NAME" \
-            --notes "\`master\` as of ${{ needs.changed.outputs.commit }}, built ${{ needs.changed.outputs.date }}. Install it with \`idyllup install nightly\`; \`idyllup default stable\` goes back."
+            --notes "$notes"

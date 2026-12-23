@@ -509,6 +509,10 @@ pub enum TypeErrorKind {
     UniverseTooLarge { what: String, solution: Rc<Core>, allowed: core::Level, actual: core::Level },
     /// a computation with effects its type does not allow
     EffectNotAllowed { effects: Rc<Core>, allowed: Rc<Core> },
+    /// a row with two effects of the same head that cannot be made one,
+    /// `{State String, State Int}`: an operation is told by its name, not by
+    /// its effect's parameters, so a handler of either would answer both
+    EffectTwice { effect: String, first: Rc<Core>, second: Rc<Core> },
     /// a type whose computation has effects
     ImpureType(Rc<Core>),
     /// an argument with effects, where one has to be pure: erased, or one
@@ -1015,6 +1019,9 @@ impl TypeError {
                 Diagnostic::error(format!("{op}'s clause names {expected} things"))
                     .label(here, format!("{op} {} k -> .., for its {what} and the resumption", args.join(" ")))
             }
+            TypeErrorKind::EffectTwice { effect, first, second } => Diagnostic::error(format!("a row has one {effect} at most"))
+                .label(here, format!("this has both {first} and {second}, and a handler of either would answer the operations of both"))
+                .help(format!("an operation is told by its name, not by its effect's parameters: keep the two in one {effect} (of a pair, say), or make one of them an effect of its own")),
             TypeErrorKind::AmbiguousHandler { effect, row } => Diagnostic::error(format!("which {effect}?"))
                 .label(here, format!("the handled computation has the effects {row}")),
             TypeErrorKind::ResumedEffects { effect, row } => Diagnostic::error(format!("resuming this {effect} handler does what its clauses may not"))

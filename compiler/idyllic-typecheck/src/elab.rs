@@ -668,12 +668,41 @@ impl Checker {
     /// making a function has no effects.
     pub(super) fn close_effects(&mut self, ctx: &Ctx, node: NodeId, usage: &mut Usage, allowed: Rc<Value>) {
         let effects = self.row(usage.take_effects().into_iter());
+        if !usage.is_unknown() {
+            self.one_of_each(ctx, node, &effects);
+        }
         if usage.is_unknown() || self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
             return;
         }
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
         let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
+    }
+
+    /// A row has one effect of each head: two with the same head (`State
+    /// ?s` and `State Int`) are the same effect, their parameters made one.
+    /// Two that cannot be (`State String` and `State Int`) are reported, as
+    /// an operation is told apart by its name and not by its effect's
+    /// parameters, so whichever handler is nearer would answer both.
+    pub(super) fn one_of_each(&mut self, ctx: &Ctx, node: NodeId, row: &Rc<Value>) {
+        if self.row_has_error(row) {
+            return;
+        }
+        let labels: Vec<Rc<Value>> = self.row_parts(row).labels.into_iter().map(|(_, v)| v).collect();
+        for (i, x) in labels.iter().enumerate() {
+            let Some(h) = self.effect_head(x) else { continue };
+            for y in &labels[i + 1..] {
+                if self.effect_head(y) == Some(h) && !self.unify(ctx.lvl, x.clone(), y.clone()) {
+                    let effect = match &*self.force(x.clone()) {
+                        Value::Opaque(_, name, _) | Value::Rigid(_, name, _) => name.to_string(),
+                        _ => "effect".to_string(),
+                    };
+                    let (first, second) = (self.quote(ctx.lvl, x.clone()), self.quote(ctx.lvl, y.clone()));
+                    self.error(node, TypeErrorKind::EffectTwice { effect, first, second });
+                    return;
+                }
+            }
+        }
     }
 
     /// `effects ⊆ allowed`.  A row variable of `allowed` that is still a
@@ -2202,6 +2231,9 @@ impl Checker {
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
+                if !usage.is_unknown() {
+                    self.one_of_each(&ctx2, nid, &effects);
+                }
                 let body_ty = self.comp(body_ty, effects);
                 // a row still to be found is what calling it does, whatever
                 // it is called with: not one for each argument
@@ -2270,7 +2302,11 @@ impl Checker {
                 let labels = parts(self, &mut labels.iter());
                 let tails = parts(self, &mut tail.iter().map(|t| &**t));
                 let kind = if many { super::handlers::many_effect_kind() } else { Rc::new(Core::LitTy(Builtin::Effect)) };
-                (Rc::new(Core::Row(labels, tails)), self.eval(&ctx.env, &kind), Usage::none())
+                let row = Rc::new(Core::Row(labels, tails));
+                // (one of each effect, as every row has)
+                let value = self.eval(&ctx.env, &row);
+                self.one_of_each(ctx, nid, &value);
+                (row, self.eval(&ctx.env, &kind), Usage::none())
             }
             TermKind::Eff(..) => {
                 self.error(nid, TypeErrorKind::EffectOutsideArrow);
