@@ -322,6 +322,16 @@ impl Checker {
         false
     }
 
+    /// Whether two values of the natural numbers `data` can never be the
+    /// same: once what both have is taken away, one is a number alone, and
+    /// the other more than it is whatever its atoms are.
+    pub(super) fn nats_apart(&self, data: usize, a: Rc<Value>, b: Rc<Value>) -> bool {
+        let (a, b) = (self.to_nat(data, a), self.to_nat(data, b));
+        let (mut a, mut b) = (self.renat(&a), self.renat(&b));
+        NatSum::cancel(&mut a, &mut b);
+        (a.atoms.is_empty() && a.constant < b.constant) || (b.atoms.is_empty() && b.constant < a.constant)
+    }
+
     /// A value as a constructor applied to its arguments, if it is one: a
     /// sum whose number is not `0` is the successor of one less, and `0` is
     /// zero. A sum of atoms alone is no constructor yet.
