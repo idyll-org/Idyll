@@ -14,7 +14,7 @@ use Grades as G
 use Core (Core, CaseAlt)
 use Core.Core (Var, Meta, Let, GradeLit, GradeAdd, GradeMul)
 use Value (Value, Elim, Closure, Poly, Row)
-use Value.Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VHandle, VError, VUnsup, VShared, VDelayed)
+use Value.Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
 use Value.Elim.*
 use Value as V
 use Hir (HTerm)
@@ -614,7 +614,7 @@ unknownInfo Defined = False
 binderAt : (ctx : Ctx) -> (l : Int) -> Binder ! Div
 binderAt ctx l = case M.lookup l ctx.binders of
   Just b -> b
-  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = VError, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
+  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = Error, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
 
 -- The same with one slot more, of no name.
 @pub

@@ -16,7 +16,7 @@ use Core.CaseAlt.*
 use Core.OpClause.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
-use Value.Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VHandle, VError, VUnsup, VShared, VDelayed)
+use Value.Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
 use Value.Elim.*
 use Value.Closure.*
 use Value.Row.*
@@ -43,8 +43,8 @@ subtype t l actual0 expected0 =
   let expected = force t expected0 in
   if isEffectKind actual and rowKind t expected == Just True then True
   else case (actual, expected) of
-    (VType i, VType j) -> i <= j
-    (VPi name i1 g1 t1 d1 c1, VPi name2 i2 g2 t2 d2 c2) ->
+    (Universe i, Universe j) -> i <= j
+    (Pi name i1 g1 t1 d1 c1, Pi name2 i2 g2 t2 d2 c2) ->
       if i1 == i2 then
         let grades = (case (constantOf t g1, constantOf t g2) of
           (Just a, Just b) -> G.eq a b or G.fits a b
@@ -52,13 +52,13 @@ subtype t l actual0 expected0 =
         let x = V.vvar l name in
         grades and unify t l t1 t2 and unify t l d1 d2 and subtype t (l + 1) (apply t c1 x) (apply t c2 x)
       else unify t l actual expected
-    (VComp a e1, VComp b e2) -> subtype t l a b and effectsFit t l e1 e2
-    (VFlex m sp, VComp b e) -> unify t l actual expected
-    (a, VComp b e) -> subtype t l actual b
+    (Comp a e1, Comp b e2) -> subtype t l a b and effectsFit t l e1 e2
+    (Flex m sp, Comp b e) -> unify t l actual expected
+    (a, Comp b e) -> subtype t l actual b
     -- A data type holds what its parameters are where it uses them strictly
     -- positively, so one of it fits where the same type is wanted with a
     -- parameter its own fits; so does an array, never changed in place.
-    (VOpaque u n sa, VOpaque v n2 sb) ->
+    (Opaque u n sa, Opaque v n2 sb) ->
       if u == v and V.lengthL sa == V.lengthL sb and holdsItsParams t u and allApps sa and allApps sb then
         subtypeArgs t l (case M.lookup u (getRef t.positiveParams) of { Just ps -> ps; Nothing -> Nil }) sa sb
       else unify t l actual expected
@@ -69,10 +69,10 @@ subtype t l actual0 expected0 =
 -- unified as it is written, so that an instance keeps its name.
 widens : (t : Tc) -> (v : Value) -> Bool ! Checks
 widens t v = case force t v of
-  VPi n i g it d c -> True
-  VComp a e -> True
-  VType k -> True
-  VOpaque u n sp -> holdsItsParams t u
+  Pi n i g it d c -> True
+  Comp a e -> True
+  Universe k -> True
+  Opaque u n sp -> holdsItsParams t u
   _ -> False
 
 -- Whether a type constructor holds what its parameters are, and no more: a
@@ -82,20 +82,20 @@ holdsItsParams t u = M.member u (getRef t.datas) or M.lookup u (getRef t.natives
 
 allApps : (sp : List Elim) -> Bool
 allApps Nil = True
-allApps (EApp a :: rest) = allApps rest
+allApps (App a :: rest) = allApps rest
 allApps (e :: rest) = False
 
 -- Each argument fits its counterpart: by subtyping where the parameter is
 -- held strictly positively, and the same otherwise.
 subtypeArgs : (t : Tc) -> (l : Int) -> (positive : List Bool) -> (sa : List Elim) -> (sb : List Elim) -> Bool ! Checks
-subtypeArgs t l ps (EApp x :: ra) (EApp y :: rb) =
+subtypeArgs t l ps (App x :: ra) (App y :: rb) =
   let here = (case ps of { p :: more -> p; Nil -> False }) in
   let rest = (case ps of { p :: more -> more; Nil -> Nil }) in
   (if here and widens t x and widens t y then subtype t l x y else unify t l x y) and subtypeArgs t l rest ra rb
 subtypeArgs t l ps sa sb = True
 
 isEffectKind : (v : Value) -> Bool
-isEffectKind (VLitTy b) = b == C.bEffect
+isEffectKind (LitTy b) = b == C.bEffect
 isEffectKind v = False
 
 -- ---------------------------------------------------------------------------
@@ -154,7 +154,7 @@ notIn Nil ys = Nil
 notIn ((k, v) :: rest) ys = if hasKey k ys then notIn rest ys else v :: notIn rest ys
 
 isFlex : (v : Value) -> Bool
-isFlex (VFlex m sp) = True
+isFlex (Flex m sp) = True
 isFlex v = False
 
 flexOf : (ps : List (String, Value)) -> List Value
@@ -181,7 +181,7 @@ rowHasError t r =
 
 anyError : (vs : List Value) -> Bool
 anyError Nil = False
-anyError (VError :: rest) = True
+anyError (Error :: rest) = True
 anyError (v :: rest) = anyError rest
 
 @pub
@@ -217,21 +217,21 @@ sameOnes t l (b, u) x (y :: rest) = case effectHead t y of
 @pub
 sibling : (t : Tc) -> (tail : Value) -> Maybe Value ! Checks
 sibling t tail = case force t tail of
-  VFlex m sp ->
+  Flex m sp ->
     let info = T.metaInfo t m in
     (case info of
       MetaInfo origin ty spine ->
         let fresh = T.newMeta t origin ty spine in
         let _ = setRef t.opened (V.snoc (getRef t.opened) (fresh, V.lengthL sp)) in
-        Just (VFlex fresh sp))
+        Just (Flex fresh sp))
   _ -> Nothing
 
 -- The head of an effect with parameters, `State` of `State s`.
 @pub
 effectHead : (t : Tc) -> (v : Value) -> Maybe (Bool, Int) ! Checks
 effectHead t v = case force t v of
-  VOpaque u n sp -> (case sp of { Nil -> Nothing; _ -> Just (False, u) })
-  VRigid l n sp -> (case sp of { Nil -> Nothing; _ -> Just (True, l) })
+  Opaque u n sp -> (case sp of { Nil -> Nothing; _ -> Just (False, u) })
+  Rigid l n sp -> (case sp of { Nil -> Nothing; _ -> Just (True, l) })
   _ -> Nothing
 
 unifyRows : (t : Tc) -> (l : Int) -> (a : Value) -> (b : Value) -> (pair : Bool) -> Bool ! Checks
@@ -267,7 +267,7 @@ unifyRows t l ta ub pair =
 
 headOr : (vs : List Value) -> Value
 headOr (v :: rest) = v
-headOr Nil = VError
+headOr Nil = Error
 
 loneMeta : (ts : List Value) -> (ls : List Value) -> Bool
 loneMeta (x :: Nil) Nil = isFlex x
@@ -305,7 +305,7 @@ countHead h (Nothing :: rest) = countHead h rest
 findHead : (h : (Bool, Int)) -> (ys : List Value) -> (hs : List (Maybe (Bool, Int))) -> Value
 findHead (b, u) (y :: ys) (Just (b2, u2) :: hs) = if b == b2 and u == u2 then y else findHead (b, u) ys hs
 findHead h (y :: ys) (Nothing :: hs) = findHead h ys hs
-findHead h ys hs = VError
+findHead h ys hs = Error
 
 pairEach : (t : Tc) -> (l : Int) -> (la : List Value) -> (hs : List (Maybe (Bool, Int))) -> (ha : List (Maybe (Bool, Int))) -> (lb : List Value) -> (hb : List (Maybe (Bool, Int))) -> (paired : Bool) -> Maybe Bool ! Checks
 pairEach t l (x :: xs) (Just h :: hs) ha lb hb paired =
@@ -326,43 +326,43 @@ unify t l t0 u0 =
   let b = force t u0 in
   let fresh = V.vvar l "_" in
   case (a, b) of
-    (VError, _) -> True
-    (_, VError) -> True
-    (VUnsup w, _) -> let _ = T.unsupported t w in True
-    (_, VUnsup w) -> let _ = T.unsupported t w in True
-    (VLam x ca, VLam y cb) -> unify t (l + 1) (apply t ca fresh) (apply t cb fresh)
-    (VLam x ca, _) -> unify t (l + 1) (apply t ca fresh) (vapp t b fresh)
-    (_, VLam y cb) -> unify t (l + 1) (vapp t a fresh) (apply t cb fresh)
-    (VType i, VType j) -> i == j
-    (VLitTy x, VLitTy y) -> x == y
-    (Value.VLit x, Value.VLit y) -> litUnify t x y
-    (VPi n i g it d c, VPi n2 i2 g2 it2 d2 c2) ->
+    (Error, _) -> True
+    (_, Error) -> True
+    (Unsup w, _) -> let _ = T.unsupported t w in True
+    (_, Unsup w) -> let _ = T.unsupported t w in True
+    (Lam x ca, Lam y cb) -> unify t (l + 1) (apply t ca fresh) (apply t cb fresh)
+    (Lam x ca, _) -> unify t (l + 1) (apply t ca fresh) (vapp t b fresh)
+    (_, Lam y cb) -> unify t (l + 1) (vapp t a fresh) (apply t cb fresh)
+    (Universe i, Universe j) -> i == j
+    (LitTy x, LitTy y) -> x == y
+    (Value.Lit x, Value.Lit y) -> litUnify t x y
+    (Pi n i g it d c, Pi n2 i2 g2 it2 d2 c2) ->
       if i != i2 then False
       else if unify t l g g2 and unify t l it it2 and unify t l d d2 then unify t (l + 1) (apply t c fresh) (apply t c2 fresh)
       else False
-    (VBoxTy g x, VBoxTy g2 y) -> unify t l g g2 and unify t l x y
-    (VGradeRange lo hi, VGradeRange lo2 hi2) -> unify t l lo lo2 and unify t l hi hi2
-    (VBoxIntro x, VBoxIntro y) -> unify t l x y
-    (VHandle e1 c1, VHandle e2 c2) -> C.same (quote t l a) (quote t l b)
-    (VComp x e, VComp y f) -> unify t l x y and unify t l e f
-    (VRigid k n sp, VRigid k2 n2 sp2) -> if k == k2 then unifySpine t l sp sp2 else rest t l a b t0 u0
-    (VOpaque x n sp, VOpaque y n2 sp2) -> if x == y then unifySpine t l sp sp2 else rest t l a b t0 u0
-    (VFlex m sp, VFlex m2 sp2) -> if m == m2 then unifySpine t l sp sp2 else solve t l m sp u0
-    (VStuck h sp, VStuck h2 sp2) -> unify t l h h2 and unifySpine t l sp sp2
-    (VPrim p args, VPrim p2 args2) -> if p == p2 and V.lengthL args == V.lengthL args2 then unifyArgs t l args args2 else rest t l a b t0 u0
+    (BoxTy g x, BoxTy g2 y) -> unify t l g g2 and unify t l x y
+    (GradeRange lo hi, GradeRange lo2 hi2) -> unify t l lo lo2 and unify t l hi hi2
+    (BoxIntro x, BoxIntro y) -> unify t l x y
+    (Handle e1 c1, Handle e2 c2) -> C.same (quote t l a) (quote t l b)
+    (Comp x e, Comp y f) -> unify t l x y and unify t l e f
+    (Rigid k n sp, Rigid k2 n2 sp2) -> if k == k2 then unifySpine t l sp sp2 else rest t l a b t0 u0
+    (Opaque x n sp, Opaque y n2 sp2) -> if x == y then unifySpine t l sp sp2 else rest t l a b t0 u0
+    (Flex m sp, Flex m2 sp2) -> if m == m2 then unifySpine t l sp sp2 else solve t l m sp u0
+    (Stuck h sp, Stuck h2 sp2) -> unify t l h h2 and unifySpine t l sp sp2
+    (Prim p args, Prim p2 args2) -> if p == p2 and V.lengthL args == V.lengthL args2 then unifyArgs t l args args2 else rest t l a b t0 u0
     _ -> rest t l a b t0 u0
 
 -- What is left once neither side's head matched the other's.
 rest : (t : Tc) -> (l : Int) -> (a : Value) -> (b : Value) -> (t0 : Value) -> (u0 : Value) -> Bool ! Checks
 rest t l a b t0 u0 = case (a, b) of
-  (VFlex m sp, _) -> solve t l m sp u0
-  (_, VFlex m sp) -> solve t l m sp t0
-  (VComp x e, _) -> unify t l x b and unify t l e V.emptyRow
-  (_, VComp y f) -> unify t l a y and unify t l V.emptyRow f
-  (Value.Value.VRow r, _) -> unifyRows t l a b True
-  (_, Value.Value.VRow r) -> unifyRows t l a b True
-  (Value.VGrade p, _) -> gradesSame t a b
-  (_, Value.VGrade q) -> gradesSame t a b
+  (Flex m sp, _) -> solve t l m sp u0
+  (_, Flex m sp) -> solve t l m sp t0
+  (Comp x e, _) -> unify t l x b and unify t l e V.emptyRow
+  (_, Comp y f) -> unify t l a y and unify t l V.emptyRow f
+  (Value.Value.Row r, _) -> unifyRows t l a b True
+  (_, Value.Value.Row r) -> unifyRows t l a b True
+  (Value.Grade p, _) -> gradesSame t a b
+  (_, Value.Grade q) -> gradesSame t a b
   _ -> False
 
 gradesSame : (t : Tc) -> (a : Value) -> (b : Value) -> Bool ! Checks
@@ -391,9 +391,9 @@ unifySpine : (t : Tc) -> (l : Int) -> (a : List Elim) -> (b : List Elim) -> Bool
 unifySpine t l a b = if V.lengthL a != V.lengthL b then False else elimsSame t l a b
 
 elimsSame : (t : Tc) -> (l : Int) -> (a : List Elim) -> (b : List Elim) -> Bool ! Checks
-elimsSame t l (EApp x :: xs) (EApp y :: ys) = unify t l x y and elimsSame t l xs ys
-elimsSame t l (EUnbox :: xs) (EUnbox :: ys) = elimsSame t l xs ys
-elimsSame t l (ECase env alts :: xs) (ECase env2 alts2 :: ys) = altsUnify t l env alts env2 alts2 and elimsSame t l xs ys
+elimsSame t l (App x :: xs) (App y :: ys) = unify t l x y and elimsSame t l xs ys
+elimsSame t l (Unbox :: xs) (Unbox :: ys) = elimsSame t l xs ys
+elimsSame t l (Case env alts :: xs) (Case env2 alts2 :: ys) = altsUnify t l env alts env2 alts2 and elimsSame t l xs ys
 elimsSame t l Nil Nil = True
 elimsSame t l xs ys = False
 
@@ -483,7 +483,7 @@ solvePattern t gamma m sp rhs = case invert t gamma sp of
         (case violation t info value of
           Just kind ->
             let _ = T.report t kind in
-            let _ = T.setSolved t m VError info in
+            let _ = T.setSolved t m Error info in
             True
           Nothing ->
             let _ = T.setSolved t m value info in
@@ -573,37 +573,37 @@ detachRows t binder dom l cod = if mayBeInARow t l dom then () else detachRowsIn
 -- Whether something of this type might be, or be in, an effect of a row.
 mayBeInARow : (t : Tc) -> (l : Int) -> (ty : Value) -> Bool ! Checks
 mayBeInARow t l ty = case force t ty of
-  VType n -> True
-  VPi name i g it d c -> mayBeInARow t (l + 1) (apply t c (V.vvar l name))
+  Universe n -> True
+  Pi name i g it d c -> mayBeInARow t (l + 1) (apply t c (V.vvar l name))
   v -> (case rowKind t v of { Just k -> True; Nothing -> False })
 
 detachRowsIn : (t : Tc) -> (binder : Int) -> (l : Int) -> (v : Value) -> () ! Checks
 detachRowsIn t binder l v = case force t v of
-  VFlex m sp -> (case patternLevels t sp Nil of
+  Flex m sp -> (case patternLevels t sp Nil of
     Just ks -> if isRowMeta t m and T.member binder ks then (let _ = prune t m (allBut binder ks) in ()) else detachSpine t binder l sp
     Nothing -> detachSpine t binder l sp)
-  VRigid k n sp -> detachSpine t binder l sp
-  VOpaque u n sp -> detachSpine t binder l sp
-  VStuck h sp ->
+  Rigid k n sp -> detachSpine t binder l sp
+  Opaque u n sp -> detachSpine t binder l sp
+  Stuck h sp ->
     let _ = detachRowsIn t binder l h in
     detachSpine t binder l sp
-  VPi name i g it d c ->
+  Pi name i g it d c ->
     let _ = detachRowsIn t binder l g in
     let _ = detachRowsIn t binder l it in
     let _ = detachRowsIn t binder l d in
     detachRowsIn t binder (l + 1) (apply t c (V.vvar l name))
-  VComp a e ->
+  Comp a e ->
     let _ = detachRowsIn t binder l a in
     detachRowsIn t binder l e
-  Value.Value.VRow r -> detachAll t binder l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r)))
-  VBoxTy g a ->
+  Value.Value.Row r -> detachAll t binder l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r)))
+  BoxTy g a ->
     let _ = detachRowsIn t binder l g in
     detachRowsIn t binder l a
   _ -> ()
 
 detachSpine : (t : Tc) -> (binder : Int) -> (l : Int) -> (sp : List Elim) -> () ! Checks
 detachSpine t binder l Nil = ()
-detachSpine t binder l (EApp a :: rest) =
+detachSpine t binder l (App a :: rest) =
   let _ = detachRowsIn t binder l a in
   detachSpine t binder l rest
 detachSpine t binder l (e :: rest) = detachSpine t binder l rest
@@ -617,8 +617,8 @@ detachAll t binder l (v :: rest) =
 -- A spine's arguments, in order, if they are distinct variables.
 patternLevels : (t : Tc) -> (sp : List Elim) -> (seen : List Int) -> Maybe (List Int) ! Checks
 patternLevels t Nil seen = Just Nil
-patternLevels t (EApp v :: rest) seen = case force t v of
-  VRigid k n Nil -> if T.member k seen then Nothing else (case patternLevels t rest (k :: seen) of
+patternLevels t (App v :: rest) seen = case force t v of
+  Rigid k n Nil -> if T.member k seen then Nothing else (case patternLevels t rest (k :: seen) of
     Just more -> Just (k :: more)
     Nothing -> Nothing)
   _ -> Nothing
@@ -639,7 +639,7 @@ universeViolation : (t : Tc) -> (info : MetaInfo) -> (solution : Value) -> Maybe
 universeViolation t (MetaInfo origin mty spine) solution = case mty of
   Nothing -> Nothing
   Just (MetaTy types msp ty) -> (case force t ty of
-    VType allowed ->
+    Universe allowed ->
       let inst = applyAt t solution msp types in
       (case sortOf t types inst of
         Just actual -> if actual > allowed then Just "UniverseTooLarge" else Nothing
@@ -665,10 +665,10 @@ rowKindViolation t (MetaInfo origin mty spine) solution = case mty of
 @pub
 rowIsMany : (t : Tc) -> (types : T.Types) -> (r : Value) -> Bool ! Checks
 rowIsMany t types r = case force t r of
-  Value.Value.VRow rr -> anyMany t types (V.appendL (secondsOf (V.rowLabels rr)) (secondsOf (V.rowTails rr)))
-  VOpaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralMany t ty sp; Nothing -> False })
-  VRigid k n sp -> (case T.typeAt types k of { Just (x, ty) -> neutralMany t ty sp; Nothing -> False })
-  VFlex m sp -> (case T.metaInfo t m of
+  Value.Value.Row rr -> anyMany t types (V.appendL (secondsOf (V.rowLabels rr)) (secondsOf (V.rowTails rr)))
+  Opaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralMany t ty sp; Nothing -> False })
+  Rigid k n sp -> (case T.typeAt types k of { Just (x, ty) -> neutralMany t ty sp; Nothing -> False })
+  Flex m sp -> (case T.metaInfo t m of
     MetaInfo o (Just (MetaTy ts s mt)) sp2 -> rowKind t mt == Just True
     _ -> False)
   _ -> False
@@ -679,8 +679,8 @@ anyMany t types (v :: rest) = rowIsMany t types v or anyMany t types rest
 
 neutralMany : (t : Tc) -> (ty : Value) -> (sp : List Elim) -> Bool ! Checks
 neutralMany t ty Nil = rowKind t ty == Just True
-neutralMany t ty (EApp a :: rest) = case force t ty of
-  VPi n i g it d c -> neutralMany t (apply t c a) rest
+neutralMany t ty (App a :: rest) = case force t ty of
+  Pi n i g it d c -> neutralMany t (apply t c a) rest
   _ -> False
 neutralMany t ty (e :: rest) = False
 
@@ -689,17 +689,17 @@ neutralMany t ty (e :: rest) = False
 @pub
 sortOf : (t : Tc) -> (types : T.Types) -> (v0 : Value) -> Maybe Int ! Checks
 sortOf t types v0 = case force t v0 of
-  VType n -> Just (n + 1)
-  VLitTy b -> Just 0
-  VBoxTy g a -> sortOf t types a
-  VComp a e -> sortOf t types a
-  VPi name i g it dom cod ->
+  Universe n -> Just (n + 1)
+  LitTy b -> Just 0
+  BoxTy g a -> sortOf t types a
+  Comp a e -> sortOf t types a
+  Pi name i g it dom cod ->
     let d = sortOf t types dom in
     let l = T.typesCount types in
     let c = sortOf t (T.typesPush types name dom) (apply t cod (V.vvar l name)) in
     maxMaybe d c
-  VRigid k n sp -> (case T.typeAt types k of { Just (x, ty) -> neutralSort t ty sp; Nothing -> Nothing })
-  VOpaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralSort t ty sp; Nothing -> Nothing })
+  Rigid k n sp -> (case T.typeAt types k of { Just (x, ty) -> neutralSort t ty sp; Nothing -> Nothing })
+  Opaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralSort t ty sp; Nothing -> Nothing })
   _ -> Nothing
 
 -- (Rust's `Option::max`: `None` is the least)
@@ -709,10 +709,10 @@ maxMaybe a Nothing = a
 maxMaybe (Just x) (Just y) = Just (if x > y then x else y)
 
 neutralSort : (t : Tc) -> (ty : Value) -> (sp : List Elim) -> Maybe Int ! Checks
-neutralSort t ty Nil = case force t ty of { VType n -> Just n; _ -> Nothing }
+neutralSort t ty Nil = case force t ty of { Universe n -> Just n; _ -> Nothing }
 neutralSort t ty (e :: rest) = case (e, force t ty) of
-  (EApp a, VPi n i g it d c) -> neutralSort t (apply t c a) rest
-  (EUnbox, VBoxTy g a) -> neutralSort t a rest
+  (App a, Pi n i g it d c) -> neutralSort t (apply t c a) rest
+  (Unbox, BoxTy g a) -> neutralSort t a rest
   _ -> Nothing
 
 -- A meta's spine inverted, if it is distinct bound variables.
@@ -721,8 +721,8 @@ invert t gamma sp = invertFrom t sp 0 M.empty Nil gamma
 
 invertFrom : (t : Tc) -> (sp : List Elim) -> (dom : Int) -> (m : Map Int Int) -> (names : List String) -> (gamma : Int) -> Maybe Pren ! Checks
 invertFrom t Nil dom m names gamma = Just (Pren { pdom = dom, pcod = gamma, pmap = m, pnames = V.reverseL names })
-invertFrom t (EApp v :: rest) dom m names gamma = case force t v of
-  VRigid k n Nil -> if M.member k m then Nothing else invertFrom t rest (dom + 1) (M.insert k dom m) (n :: names) gamma
+invertFrom t (App v :: rest) dom m names gamma = case force t v of
+  Rigid k n Nil -> if M.member k m then Nothing else invertFrom t rest (dom + 1) (M.insert k dom m) (n :: names) gamma
   _ -> Nothing
 invertFrom t (e :: rest) dom m names gamma = Nothing
 
@@ -733,41 +733,41 @@ rename : (t : Tc) -> (m : Int) -> (pren : Pren) -> (v0 : Value) -> Maybe Core ! 
 rename t m pren v0 =
   let v = (if getRef t.naming then forceNamed t v0 else force t v0) in
   case v of
-    VType n -> Just (Core.Universe n)
-    VLitTy b -> Just (Core.LitTy b)
-    Value.VLit l -> Just (Core.Lit l)
-    VError -> Just Core.Error
-    VUnsup w -> let _ = T.unsupported t w in Just Core.Error
+    Universe n -> Just (Core.Universe n)
+    LitTy b -> Just (Core.LitTy b)
+    Value.Lit l -> Just (Core.Lit l)
+    Error -> Just Core.Error
+    Unsup w -> let _ = T.unsupported t w in Just Core.Error
     -- (never a value: an environment's only)
-    VDelayed n rhs env -> Just Core.Error
+    Delayed n rhs env -> Just Core.Error
     -- (made only within `Eval.consing`, which nothing is solved in)
-    VShared i w -> rename t m pren w
-    VFlex m2 sp ->
+    Shared i w -> rename t m pren w
+    Flex m2 sp ->
       if m2 == m then Nothing
       else (case prunable t pren sp of
         Just keep -> let _ = setRef t.prunes (V.snoc (getRef t.prunes) (m2, keep)) in Nothing
         Nothing -> renameSpine t m pren (Meta m2) sp)
-    VRigid k n sp -> (case M.lookup k pren.pmap of
+    Rigid k n sp -> (case M.lookup k pren.pmap of
       Just k2 -> renameSpine t m pren (Var (pren.pdom - k2 - 1) n) sp
       Nothing -> Nothing)
-    VOpaque u n sp -> renameSpine t m pren (Core.Opaque u n) sp
-    VStuck h sp -> (case rename t m pren h of { Just hc -> renameSpine t m pren hc sp; Nothing -> Nothing })
-    VPrim p args -> renameArgs t m pren (Core.Prim p) args
-    VLam x cl -> (case rename t m (lift pren x) (apply t cl (V.vvar pren.pcod x)) of
+    Opaque u n sp -> renameSpine t m pren (Core.Opaque u n) sp
+    Stuck h sp -> (case rename t m pren h of { Just hc -> renameSpine t m pren hc sp; Nothing -> Nothing })
+    Prim p args -> renameArgs t m pren (Core.Prim p) args
+    Lam x cl -> (case rename t m (lift pren x) (apply t cl (V.vvar pren.pcod x)) of
       Just b -> Just (Core.Lam x b)
       Nothing -> Nothing)
-    VPi name icit g it dom cod ->
+    Pi name icit g it dom cod ->
       (case (rename t m pren g, rename t m pren it, rename t m pren dom) of
         (Just gc, Just itc, Just dc) -> (case rename t m (lift pren name) (apply t cod (V.vvar pren.pcod name)) of
           Just cc -> Just (Core.Pi name icit gc itc dc cc)
           Nothing -> Nothing)
         _ -> Nothing)
-    VBoxTy g a -> both (rename t m pren g) (rename t m pren a) Core.BoxTy
-    Value.VGrade p -> polyCore t p (\(a : Value) -> rename t m pren a)
-    VGradeRange lo hi -> both (rename t m pren lo) (rename t m pren hi) Core.GradeRange
-    VBoxIntro e -> (case rename t m pren e of { Just c -> Just (Core.BoxIntro c); Nothing -> Nothing })
-    VComp ty e -> both (rename t m pren ty) (rename t m pren e) Core.Comp
-    VHandle env c -> (case c of
+    BoxTy g a -> both (rename t m pren g) (rename t m pren a) Core.BoxTy
+    Value.Grade p -> polyCore t p (\(a : Value) -> rename t m pren a)
+    GradeRange lo hi -> both (rename t m pren lo) (rename t m pren hi) Core.GradeRange
+    BoxIntro e -> (case rename t m pren e of { Just c -> Just (Core.BoxIntro c); Nothing -> Nothing })
+    Comp ty e -> both (rename t m pren ty) (rename t m pren e) Core.Comp
+    Handle env c -> (case c of
       Core.Handle b r ops -> (case renameOps t m pren env ops of
         Just ops2 -> (case rename t m pren (eval t env b) of
           Just bc -> (case rename t m pren (eval t env r) of
@@ -776,7 +776,7 @@ rename t m pren v0 =
           Nothing -> Nothing)
         Nothing -> Nothing)
       _ -> Nothing)
-    Value.Value.VRow r -> (case (renameAll t m pren (secondsOf (V.rowLabels r)), renameAll t m pren (secondsOf (V.rowTails r))) of
+    Value.Value.Row r -> (case (renameAll t m pren (secondsOf (V.rowLabels r)), renameAll t m pren (secondsOf (V.rowTails r))) of
       (Just ls, Just ts) -> Just (Core.Row ls ts)
       _ -> Nothing)
 
@@ -811,8 +811,8 @@ prunable t pren sp = case prunableFrom t pren sp Nil of
 
 prunableFrom : (t : Tc) -> (pren : Pren) -> (sp : List Elim) -> (seen : List Int) -> Maybe (List Bool) ! Checks
 prunableFrom t pren Nil seen = Just Nil
-prunableFrom t pren (EApp v :: rest) seen = case force t v of
-  VRigid k n Nil -> if T.member k seen then Nothing else (case prunableFrom t pren rest (k :: seen) of
+prunableFrom t pren (App v :: rest) seen = case force t v of
+  Rigid k n Nil -> if T.member k seen then Nothing else (case prunableFrom t pren rest (k :: seen) of
     Just more -> Just (M.member k pren.pmap :: more)
     Nothing -> Nothing)
   _ -> Nothing
@@ -825,9 +825,9 @@ allTrue (b :: rest) = b and allTrue rest
 renameSpine : (t : Tc) -> (m : Int) -> (pren : Pren) -> (head : Core) -> (sp : List Elim) -> Maybe Core ! Checks
 renameSpine t m pren head Nil = Just head
 renameSpine t m pren head (e :: rest) = case e of
-  EApp v -> (case rename t m pren v of { Just c -> renameSpine t m pren (Core.App head c) rest; Nothing -> Nothing })
-  EUnbox -> renameSpine t m pren (Core.Unbox head) rest
-  ECase env alts -> (case renameAlts t m pren env alts of
+  App v -> (case rename t m pren v of { Just c -> renameSpine t m pren (Core.App head c) rest; Nothing -> Nothing })
+  Unbox -> renameSpine t m pren (Core.Unbox head) rest
+  Case env alts -> (case renameAlts t m pren env alts of
     Just ralts -> renameSpine t m pren (Core.Case head ralts) rest
     Nothing -> Nothing)
 

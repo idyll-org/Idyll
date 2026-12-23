@@ -28,7 +28,7 @@ use Core.Head (Con)
 use Core.Note.*
 use Core.OpClause.*
 use Value (Value)
-use Value.Value (VType, VLitTy, VFlex, VRigid, VStuck, VError, VUnsup, VDelayed)
+use Value.Value (Universe, LitTy, Flex, Rigid, Stuck, Error, Unsup, Delayed)
 use Value as V
 use State (Tc, Checks, Ctx, Info, Unfold, Binder, Consing)
 use State.Info.*
@@ -321,7 +321,7 @@ number w c = case c of
   Core.Lit (Lit.Int k) -> Just k
   Core.Runtime n inner -> number w inner
   App f a -> if closedAt w c 0 then (case E.force w.wT (eval w.wT Nil c) of
-    Value.VLit (Lit.Int k) -> Just k
+    Value.Lit (Lit.Int k) -> Just k
     _ -> Nothing) else Nothing
   _ -> Nothing
 

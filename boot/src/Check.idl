@@ -30,7 +30,7 @@ use Core (Core)
 use Core.Core (Var, Opaque, Meta, Pi, App, Unbox, Let, GradeLit, GradeAdd, GradeMul, Case, Comp)
 use Core as C
 use Value (Value)
-use Value.Value (VType, VLitTy, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VPrim, VStuck, VGradeRange, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
+use Value.Value (Universe, LitTy, Lam, BoxTy, BoxIntro, Flex, Rigid, Prim, Stuck, GradeRange, Row, Handle, Error, Unsup, Shared, Delayed)
 use Value as V
 use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, Binder)
 use State.Info.*
@@ -76,15 +76,15 @@ builtinsIn : (ctx : Ctx) -> (b : Int) -> Ctx ! Div
 builtinsIn ctx b =
   if b > 16 then ctx
   else
-    let ty = (if b == C.bDiv then VLitTy C.bEffect else VType 0) in
-    builtinsIn (T.extend ctx (Just b) (C.builtinName b) ty Defined (VLitTy b)) (b + 1)
+    let ty = (if b == C.bDiv then LitTy C.bEffect else Universe 0) in
+    builtinsIn (T.extend ctx (Just b) (C.builtinName b) ty Defined (LitTy b)) (b + 1)
 
 primsIn : (t : Tc) -> (ctx : Ctx) -> (ps : List Int) -> Ctx ! Checks
 primsIn t ctx Nil = ctx
 primsIn t ctx (p :: rest) =
   let arg = Core.LitTy (C.primArgs p) in
   let ty = Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) arg (Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) arg (Core.LitTy (C.primResult p))) in
-  primsIn t (T.extend ctx (Just (C.primUnique p)) (C.primName p) (eval t Nil ty) Defined (VPrim p Nil)) rest
+  primsIn t (T.extend ctx (Just (C.primUnique p)) (C.primName p) (eval t Nil ty) Defined (Prim p Nil)) rest
 
 -- ---------------------------------------------------------------------------
 -- A module
@@ -176,7 +176,7 @@ declareNatives t ctx Nil types = ctx
 declareNatives t ctx ((x, ty) :: rest) types = case nativeNamed (idText x) of
   Nothing ->
     if types then declareNatives t ctx rest types
-    else (let _ = err t "UnknownNative" in declareNatives t (declareConstant t ctx (idUnique x) VError) rest types)
+    else (let _ = err t "UnknownNative" in declareNatives t (declareConstant t ctx (idUnique x) Error) rest types)
   Just native ->
     if native.nkType != types then declareNatives t ctx rest types
     else (case checkType t ctx ty of
@@ -247,7 +247,7 @@ foreignNatives : (t : Tc) -> (ctx : Ctx) -> (ns : List (Id, HTerm)) -> Ctx ! Che
 foreignNatives t ctx Nil = ctx
 foreignNatives t ctx ((x, ty) :: rest) =
   let _ = err t "NativeOutsideStd" in
-  foreignNatives t (declareConstant t ctx (idUnique x) VError) rest
+  foreignNatives t (declareConstant t ctx (idUnique x) Error) rest
 
 -- Data types, and their strict positivity.
 datasIn : (t : Tc) -> (ctx : Ctx) -> (ds : List HData) -> Ctx ! Checks
@@ -654,12 +654,12 @@ findBind u (b :: rest) = if bindUnique b == u then Just b else findBind u rest
 -- Whether `ty` is a function C can call (`c_function`).
 cFunction : (t : Tc) -> (lvl : Int) -> (ty : Value) -> (world : Value) -> Bool ! Checks
 cFunction t lvl ty world = case force t ty of
-  VError -> True
-  Value.VPi name Explicit g it dom cod ->
+  Error -> True
+  Value.Pi name Explicit g it dom cod ->
     if cType t dom then
       (case splitComp t (apply t cod (V.vvar lvl name)) of
         (result, effects) -> (case force t result of
-          Value.VPi n2 i2 g2 it2 d2 c2 -> cFunction t (lvl + 1) result world
+          Value.Pi n2 i2 g2 it2 d2 c2 -> cFunction t (lvl + 1) result world
           _ -> if cType t result then effectsFit t (lvl + 1) effects world else False))
     else False
   _ -> False
@@ -668,9 +668,9 @@ cFunction t lvl ty world = case force t ty of
 -- a `Bool`, a `Char`, or `()`.
 cType : (t : Tc) -> (ty : Value) -> Bool ! Checks
 cType t ty = case force t ty of
-  VLitTy b -> b == C.bInt or b == C.bBool or b == C.bChar or b == C.bUnit or (b >= 8 and b <= 16)
-  VBoxTy g a -> cType t a
-  VError -> True
+  LitTy b -> b == C.bInt or b == C.bBool or b == C.bChar or b == C.bUnit or (b >= 8 and b <= 16)
+  BoxTy g a -> cType t a
+  Error -> True
   _ -> False
 
 anyHinted : (bs : List (HBind, Bool, Bool)) -> Bool
@@ -684,9 +684,9 @@ worldOf t ctx = case M.lookup "Eff" t.prelude of
   Just u -> (case M.lookup u ctx.names of
     Just (Local l) -> eval t ctx.env (Var (ctx.lvl - l - 1) "Eff")
     Just (Const c ty) -> eval t ctx.env (Opaque c "Eff")
-    Just (Unavailable why) -> let _ = T.unsupported t why in VError
-    Nothing -> row t (VLitTy C.bDiv :: Nil))
-  Nothing -> row t (VLitTy C.bDiv :: Nil)
+    Just (Unavailable why) -> let _ = T.unsupported t why in Error
+    Nothing -> row t (LitTy C.bDiv :: Nil))
+  Nothing -> row t (LitTy C.bDiv :: Nil)
 
 -- Each definition at the top whose right-hand side has effects: what of
 -- them nothing will handle.
@@ -720,7 +720,7 @@ unhandled t ctx usage world = case effectsOf t usage of
 openTails : (t : Tc) -> (ts : List (String, Value)) -> List Value ! Checks
 openTails t Nil = Nil
 openTails t ((k, v) :: rest) = case force t v of
-  VFlex m sp -> v :: openTails t rest
+  Flex m sp -> v :: openTails t rest
   _ -> openTails t rest
 
 noMore : (t : Tc) -> (ctx : Ctx) -> (vs : List Value) -> () ! Checks
@@ -737,7 +737,7 @@ hasKey k ((k2, v) :: rest) = if k == k2 then True else hasKey k rest
 
 anyError : (t : Tc) -> (vs : List Value) -> Bool ! Checks
 anyError t Nil = False
-anyError t (v :: rest) = (case force t v of { VError -> True; _ -> False }) or anyError t rest
+anyError t (v :: rest) = (case force t v of { Error -> True; _ -> False }) or anyError t rest
 
 -- `main : () -> () ! e`, where the runtime handles every effect in `e`:
 -- whether it is (nothing if there is no `main`).
@@ -753,14 +753,14 @@ checkMain t ctx m world = case m.mmain of
     (case tyM of
       Nothing -> Just False
       Just ty ->
-        let unit = VLitTy C.bUnit in
+        let unit = LitTy C.bUnit in
         let fits = (case force t ty of
-          Value.VPi name Explicit g it dom cod -> (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
+          Value.Pi name Explicit g it dom cod -> (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
             (result, effects) ->
               if unify t ctx.lvl dom unit then
                 (if unify t (ctx.lvl + 1) result unit then effectsFit t (ctx.lvl + 1) effects world else False)
               else False)
-          VError -> True
+          Error -> True
           _ -> False) in
         let _ = (if fits then () else err t "MainType") in
         Just fits)

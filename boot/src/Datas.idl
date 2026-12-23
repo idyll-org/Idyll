@@ -19,8 +19,8 @@ use Core (Core)
 use Core.Core (Universe, Meta, Pi, GradeLit, GradeAdd, GradeMul)
 use Core as C
 use Value (Value, Elim, Closure)
-use Value.Value (VLitTy, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
-use Value.Elim (EApp, EUnbox)
+use Value.Value (LitTy, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Row, Handle, Error, Unsup, Shared, Delayed)
+use Value.Elim (App, Unbox)
 use Value as V
 use State (Tc, Checks, Ctx, CtorInfo)
 use State as T
@@ -60,8 +60,8 @@ kindsOf t ctx (d :: rest) inherited acc =
               let kc = knownCore t under.lvl kc0 kv in
               (case telescopeEnd t under.lvl kv of
                 (indices, end) -> (case end of
-                  Value.VType n -> let _ = (if n > 0 and u >= 0 then setRef t.large (M.insert u n (getRef t.large)) else ()) in (kc, indices)
-                  VError -> (kc, indices)
+                  Value.Universe n -> let _ = (if n > 0 and u >= 0 then setRef t.large (M.insert u n (getRef t.large)) else ()) in (kc, indices)
+                  Error -> (kc, indices)
                   _ -> let _ = err t "DataKindNotType" in (Universe 0, 0))))) in
       (case ki of
         (kind, indices) ->
@@ -77,7 +77,7 @@ paramKinds t under Nil ks = (under, V.reverseL ks)
 paramKinds t under ((x, kind) :: rest) ks =
   let kk = (case kind of
     Just k -> checkType t under k
-    Nothing -> (Universe 0, Value.VType 0)) in
+    Nothing -> (Universe 0, Value.Universe 0)) in
   case kk of
     (kc, kv) ->
       let _ = closeType t under False in
@@ -123,7 +123,7 @@ ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
     Fields fs -> if indices == 0 then Just (ctorFields t d params c fs shape) else (let _ = err t "IndexedNeedsSignatures" in Nothing)
     Sig sig -> Just (ctorSig t d params c sig indices shape)) in
   case declared of
-    Nothing -> ctorsOfData t (declareConstant t ctx (idUnique c) VError) params d ks indices rest (tag + 1) shape
+    Nothing -> ctorsOfData t (declareConstant t ctx (idUnique c) Error) params d ks indices rest (tag + 1) shape
     Just (ty0, implicit, fields, shape2) ->
       let ty = implicitParams (V.reverseL (zipParams d.hparams ks)) ty0 in
       let tyv = eval t ctx.env ty in
@@ -191,20 +191,20 @@ ctorSig t d params c sig indices shape =
               let n = V.lengthL d.hparams in
               let u = idUnique d.hname in
               let forced = (case ty of
-                VOpaque v name sp -> if v == u and V.lengthL sp == n + indices and atParams sp shape.sParamsAt 0 n then rigidLevels (dropS n sp) else (let _ = err t "CtorResult" in Nil)
-                VError -> Nil
+                Opaque v name sp -> if v == u and V.lengthL sp == n + indices and atParams sp shape.sParamsAt 0 n then rigidLevels (dropS n sp) else (let _ = err t "CtorResult" in Nil)
+                Error -> Nil
                 _ -> let _ = err t "CtorResult" in Nil) in
               let implicit = leadingImplicit binders in
               let _ = (if allErased t (takeS implicit binders) and noImplicit (dropS implicit binders) then () else err t "CtorImplicit") in
               let fields = slotFields t d c binders forced shape.sFields in
               let fields2 = (case ty of
-                VOpaque v name sp -> if v == u then V.appendL fields (indexFields c (dropS n sp) (V.lengthL types)) else fields
+                Opaque v name sp -> if v == u then V.appendL fields (indexFields c (dropS n sp) (V.lengthL types)) else fields
                 _ -> fields) in
               (sigC, implicit, V.lengthL binders - implicit, { shape | sFields = fields2 })))
 
 slotsOf : (t : Tc) -> (ty0 : Value) -> (types : List (String, Value)) -> (acc : List Slot) -> (List Slot, Value, List (String, Value)) ! Checks
 slotsOf t ty0 types acc = case force t ty0 of
-  Value.VPi name icit grade it dom cod ->
+  Value.Pi name icit grade it dom cod ->
     let lvl = V.lengthL types in
     slotsOf t (apply t cod (V.vvar lvl name)) (V.snoc types (name, dom)) (Slot lvl icit grade dom types :: acc)
   ty -> (V.reverseL acc, ty, types)
@@ -213,12 +213,12 @@ atParams : (sp : List Elim) -> (at : Int) -> (j : Int) -> (n : Int) -> Bool
 atParams sp at j n =
   if j >= n then True
   else (case sp of
-    EApp (VRigid l x Nil) :: rest -> l == at + j and atParams rest at (j + 1) n
+    App (Rigid l x Nil) :: rest -> l == at + j and atParams rest at (j + 1) n
     _ -> False)
 
 rigidLevels : (sp : List Elim) -> List Int
 rigidLevels Nil = Nil
-rigidLevels (EApp (VRigid l x Nil) :: rest) = l :: rigidLevels rest
+rigidLevels (App (Rigid l x Nil) :: rest) = l :: rigidLevels rest
 rigidLevels (e :: rest) = rigidLevels rest
 
 dropS : {a : Type} -> (k : Int) -> (xs : List a) -> List a ! Div
@@ -250,7 +250,7 @@ slotFields t d c (Slot lvl icit g dom types :: rest) forced acc =
 
 indexFields : (c : Id) -> (sp : List Elim) -> (lvl : Int) -> List Field
 indexFields c Nil lvl = Nil
-indexFields c (EApp a :: rest) lvl = Field { fCtor = idText c, fPart = 1, fLvl = lvl, fTy = a } :: indexFields c rest lvl
+indexFields c (App a :: rest) lvl = Field { fCtor = idText c, fPart = 1, fLvl = lvl, fTy = a } :: indexFields c rest lvl
 indexFields c (e :: rest) lvl = indexFields c rest lvl
 
 -- The data types whose kind is not written and that have a field of a
@@ -342,6 +342,6 @@ explicitNames sig = Nil
 opensOf : (t : Tc) -> (fs : List Field) -> (names : List String) -> List Bool ! Checks
 opensOf t Nil names = Nil
 opensOf t (f :: rest) names =
-  let isType = (case telescopeEnd t f.fLvl f.fTy of { (n, Value.VType k) -> True; _ -> False }) in
+  let isType = (case telescopeEnd t f.fLvl f.fTy of { (n, Value.Universe k) -> True; _ -> False }) in
   let isSuper = (case names of { n :: more -> S.startsWith "#super" n; Nil -> False }) in
   (isType or isSuper) :: opensOf t rest (case names of { n :: more -> more; Nil -> Nil })

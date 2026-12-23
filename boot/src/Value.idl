@@ -34,7 +34,7 @@ use OrdMap (Map)
 use Std.String as S
 
 @pub
-data Elim = EApp Value | EUnbox | ECase (List Value) (List CaseAlt)
+data Elim = App Value | Unbox | Case (List Value) (List CaseAlt)
 
 @pub
 data Closure = Closure (List Value) Core
@@ -51,46 +51,46 @@ data Row = Row (Map String Value) (Map String Value)
 
 @pub
 data Value
-  = VType Int
-  | VLitTy Int
-  | VLit Lit
+  = Universe Int
+  | LitTy Int
+  | Lit Lit
   -- name, icit, grade, in_type, dom, cod
-  | VPi String Icit Value Value Value Closure
-  | VLam String Closure
-  | VBoxTy Value Value
-  | VBoxIntro Value
-  | VFlex Int (List Elim)
-  | VRigid Int String (List Elim)
-  | VOpaque Int String (List Elim)
-  | VPrim Int (List Value)
-  | VStuck Value (List Elim)
-  | VGrade Poly
-  | VGradeRange Value Value
-  | VComp Value Value
-  | VRow Row
-  | VHandle (List Value) Core
-  | VError
-  | VUnsup String
-  | VShared Int Value
-  | VDelayed Int Core (List Value)
+  | Pi String Icit Value Value Value Closure
+  | Lam String Closure
+  | BoxTy Value Value
+  | BoxIntro Value
+  | Flex Int (List Elim)
+  | Rigid Int String (List Elim)
+  | Opaque Int String (List Elim)
+  | Prim Int (List Value)
+  | Stuck Value (List Elim)
+  | Grade Poly
+  | GradeRange Value Value
+  | Comp Value Value
+  | Row Row
+  | Handle (List Value) Core
+  | Error
+  | Unsup String
+  | Shared Int Value
+  | Delayed Int Core (List Value)
 
 use Elim.*
 use Closure.*
 use Poly.*
 use Row.*
-use Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VHandle, VError, VUnsup, VShared, VDelayed)
+use Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
 
 @pub
 vvar : (l : Int) -> (name : String) -> Value
-vvar l name = VRigid l name Nil
+vvar l name = Rigid l name Nil
 
 @pub
 vmeta : (m : Int) -> Value
-vmeta m = VFlex m Nil
+vmeta m = Flex m Nil
 
 @pub
 emptyRow : Value
-emptyRow = Value.VRow (Row M.empty M.empty)
+emptyRow = Value.Row (Row M.empty M.empty)
 
 @pub
 rowIsEmpty : (r : Row) -> Bool
@@ -117,7 +117,7 @@ rowInsert (Row ls ts) key v tail =
 rowValue : (r : Row) -> Value
 rowValue (Row ls ts) = case (M.null ls, M.toList ts) of
   (True, (k, v) :: Nil) -> v
-  _ -> Value.VRow (Row ls ts)
+  _ -> Value.Row (Row ls ts)
 
 @pub
 appendL : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
@@ -145,7 +145,7 @@ revOnto (x :: rest) acc = revOnto rest (x :: acc)
 -- `VDelayed` as it is: see `Eval.slotValue`).
 @pub
 envGet : (env : List Value) -> (i : Int) -> Value ! Div
-envGet Nil i = VError
+envGet Nil i = Error
 envGet (v :: rest) i = if i == 0 then v else envGet rest (i - 1)
 
 -- An environment without its `n` innermost values.
@@ -282,8 +282,8 @@ insertPair (k, v) ((k2, v2) :: rest) = if k2 < k then (k2, v2) :: insertPair (k,
 @pub
 polyValue : (p : Poly) -> Value
 polyValue (Poly m) = case M.toList m of
-  (k, (a :: Nil, g)) :: Nil -> if G.eq g G.one and k != "" then a else Value.VGrade (Poly m)
-  _ -> Value.VGrade (Poly m)
+  (k, (a :: Nil, g)) :: Nil -> if G.eq g G.one and k != "" then a else Value.Grade (Poly m)
+  _ -> Value.Grade (Poly m)
 
 -- ---------------------------------------------------------------------------
 -- Keys
@@ -303,22 +303,22 @@ padTo k s = if k <= 0 then s else padTo (k - 1) ("0" ++ s)
 -- it is ever compared (see `Eval.atomKeyOf`).
 @pub
 atomKey : (v : Value) -> String ! Div
-atomKey (VShared i v) = atomKey v
-atomKey (VRigid l n sp) = "v" ++ pad20 l ++ spineKey sp
-atomKey (VFlex m sp) = "?" ++ pad20 m ++ spineKey sp
-atomKey (VOpaque u n sp) = "c" ++ pad20 u ++ spineKey sp
-atomKey (VStuck h sp) = "(" ++ atomKey h ++ ")" ++ spineKey sp
-atomKey (VType n) = "Type " ++ showInt n
-atomKey (VLitTy b) = C.builtinName b
-atomKey (Value.VLit l) = C.showLit l
-atomKey VError = "!"
-atomKey (VBoxIntro e) = "[" ++ atomKey e ++ "]"
-atomKey (VBoxTy g a) = atomKey a ++ " [" ++ atomKey g ++ "]"
-atomKey (VGradeRange lo hi) = "(" ++ atomKey lo ++ ".." ++ atomKey hi ++ ")"
-atomKey (Value.VGrade p) = "(" ++ S.join "+" (gradeTermKeys (polyTerms p)) ++ ")"
-atomKey (VPrim p args) = C.primName p ++ S.join "" (argKeys args)
-atomKey (VComp t e) = "(" ++ atomKey t ++ " ! " ++ atomKey e ++ ")"
-atomKey (Value.VRow r) = "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
+atomKey (Shared i v) = atomKey v
+atomKey (Rigid l n sp) = "v" ++ pad20 l ++ spineKey sp
+atomKey (Flex m sp) = "?" ++ pad20 m ++ spineKey sp
+atomKey (Opaque u n sp) = "c" ++ pad20 u ++ spineKey sp
+atomKey (Stuck h sp) = "(" ++ atomKey h ++ ")" ++ spineKey sp
+atomKey (Universe n) = "Type " ++ showInt n
+atomKey (LitTy b) = C.builtinName b
+atomKey (Value.Lit l) = C.showLit l
+atomKey Error = "!"
+atomKey (BoxIntro e) = "[" ++ atomKey e ++ "]"
+atomKey (BoxTy g a) = atomKey a ++ " [" ++ atomKey g ++ "]"
+atomKey (GradeRange lo hi) = "(" ++ atomKey lo ++ ".." ++ atomKey hi ++ ")"
+atomKey (Value.Grade p) = "(" ++ S.join "+" (gradeTermKeys (polyTerms p)) ++ ")"
+atomKey (Prim p args) = C.primName p ++ S.join "" (argKeys args)
+atomKey (Comp t e) = "(" ++ atomKey t ++ " ! " ++ atomKey e ++ ")"
+atomKey (Value.Row r) = "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
 atomKey v = C.unsure
 
 gradeTermKeys : (ts : List (String, List Value, Grade)) -> List String
@@ -335,6 +335,6 @@ rowKeys ((k, v) :: rest) = k :: rowKeys rest
 
 spineKey : (sp : List Elim) -> String ! Div
 spineKey Nil = ""
-spineKey (EApp a :: rest) = " (" ++ atomKey a ++ ")" ++ spineKey rest
-spineKey (EUnbox :: rest) = " unbox" ++ spineKey rest
-spineKey (ECase env alts :: rest) = " case@" ++ C.unsure ++ spineKey rest
+spineKey (App a :: rest) = " (" ++ atomKey a ++ ")" ++ spineKey rest
+spineKey (Unbox :: rest) = " unbox" ++ spineKey rest
+spineKey (Case env alts :: rest) = " case@" ++ C.unsure ++ spineKey rest

@@ -11,7 +11,7 @@ use Core as C
 use Core.Core (Var, Meta, Let, GradeLit, GradeAdd, GradeMul)
 use Core.CaseAlt.*
 use Value (Value, Elim, Closure)
-use Value.Value (VType, VLitTy, VLit, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
+use Value.Value (Universe, LitTy, Lit, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Row, Handle, Error, Unsup, Shared, Delayed)
 use Value.Elim.*
 use Value as V
 use State (Tc, Checks, CtorInfo)
@@ -172,17 +172,17 @@ positive t l v0 target =
   case mentions t l v target of
     Nothing -> Nothing
     Just found -> (case v of
-      VPi n i g it dom cod -> (case mentions t l dom target of
+      Pi n i g it dom cod -> (case mentions t l dom target of
         Just f2 -> Just f2
         Nothing -> positive t (l + 1) (apply t cod (V.vvar l "_")) target)
-      VComp a e -> (case positive t l e target of { Just f2 -> Just f2; Nothing -> positive t l a target })
-      VRow r -> positiveAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
-      VBoxTy g a -> positive t l a target
-      VOpaque u n sp ->
+      Comp a e -> (case positive t l e target of { Just f2 -> Just f2; Nothing -> positive t l a target })
+      Row r -> positiveAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
+      BoxTy g a -> positive t l a target
+      Opaque u n sp ->
         (if isType target u then notInArguments t l sp target
          else if M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos) then nestedPositive t l (M.lookup u (getRef t.positiveParams)) sp 0 target found
          else Just found)
-      VRigid k n sp -> if isParam target k then notInArguments t l sp target else Just found
+      Rigid k n sp -> if isParam target k then notInArguments t l sp target else Just found
       _ -> Just found)
 
 secondsOf : (ps : List (String, Value)) -> List Value
@@ -197,7 +197,7 @@ positiveAll t l (v :: rest) target = case positive t l v target of
 
 nestedPositive : (t : Tc) -> (l : Int) -> (polarity : Maybe (List Bool)) -> (sp : List Elim) -> (i : Int) -> (target : Target) -> (found : Int) -> Maybe Int ! Checks
 nestedPositive t l polarity Nil i target found = Nothing
-nestedPositive t l polarity (EApp arg :: rest) i target found = case mentions t l arg target of
+nestedPositive t l polarity (App arg :: rest) i target found = case mentions t l arg target of
   Just f ->
     let ok = (case polarity of { Just ps -> nthB ps i; Nothing -> False }) in
     (if ok then (case positive t l arg target of { Just f2 -> Just f2; Nothing -> nestedPositive t l polarity rest (i + 1) target found }) else Just f)
@@ -206,7 +206,7 @@ nestedPositive t l polarity (e :: rest) i target found = Just found
 
 notInArguments : (t : Tc) -> (l : Int) -> (sp : List Elim) -> (target : Target) -> Maybe Int ! Checks
 notInArguments t l Nil target = Nothing
-notInArguments t l (EApp arg :: rest) target = case mentions t l arg target of
+notInArguments t l (App arg :: rest) target = case mentions t l arg target of
   Just f -> Just f
   Nothing -> notInArguments t l rest target
 notInArguments t l (e :: rest) target = notInArguments t l rest target
@@ -217,7 +217,7 @@ indexMentions : (t : Tc) -> (l : Int) -> (v0 : Value) -> (target : Target) -> Ma
 indexMentions t l v0 target =
   let v = force t v0 in
   case v of
-    VOpaque u n sp -> (case M.lookup u (getRef t.ctors) of
+    Opaque u n sp -> (case M.lookup u (getRef t.ctors) of
       Just info ->
         let params = (case M.lookup info.ciData (getRef t.positiveParams) of { Just ps -> V.lengthL ps; Nothing -> 0 }) in
         indexSpine t l (dropE params sp) target
@@ -229,7 +229,7 @@ dropE k sp = if k <= 0 then sp else (case sp of { Nil -> Nil; e :: rest -> dropE
 
 indexSpine : (t : Tc) -> (l : Int) -> (sp : List Elim) -> (target : Target) -> Maybe Int ! Checks
 indexSpine t l Nil target = Nothing
-indexSpine t l (EApp a :: rest) target = case indexMentions t l a target of
+indexSpine t l (App a :: rest) target = case indexMentions t l a target of
   Just f -> Just f
   Nothing -> indexSpine t l rest target
 indexSpine t l (e :: rest) target = indexSpine t l rest target
@@ -239,18 +239,18 @@ mentions : (t : Tc) -> (l : Int) -> (v0 : Value) -> (target : Target) -> Maybe I
 mentions t l v0 target =
   let v = force t v0 in
   case v of
-    VHandle env c -> written t l v target
-    VPrim p args -> mentionsAll t l args target
-    VStuck h sp -> (case mentions t l h target of { Just f -> Just f; Nothing -> spineMentions t l sp target })
-    VPi n i g it dom cod -> (case mentions t l dom target of { Just f -> Just f; Nothing -> mentions t (l + 1) (apply t cod (V.vvar l "_")) target })
-    VLam n body -> mentions t (l + 1) (apply t body (V.vvar l "_")) target
-    VBoxTy g a -> mentions t l a target
-    VBoxIntro a -> mentions t l a target
-    VComp a e -> (case mentions t l a target of { Just f -> Just f; Nothing -> mentions t l e target })
-    VRow r -> mentionsAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
-    VRigid k n sp -> if isParam target k then Just k else spineMentions t l sp target
-    VOpaque u n sp -> if isType target u then Just u else spineMentions t l sp target
-    VFlex m sp -> spineMentions t l sp target
+    Handle env c -> written t l v target
+    Prim p args -> mentionsAll t l args target
+    Stuck h sp -> (case mentions t l h target of { Just f -> Just f; Nothing -> spineMentions t l sp target })
+    Pi n i g it dom cod -> (case mentions t l dom target of { Just f -> Just f; Nothing -> mentions t (l + 1) (apply t cod (V.vvar l "_")) target })
+    Lam n body -> mentions t (l + 1) (apply t body (V.vvar l "_")) target
+    BoxTy g a -> mentions t l a target
+    BoxIntro a -> mentions t l a target
+    Comp a e -> (case mentions t l a target of { Just f -> Just f; Nothing -> mentions t l e target })
+    Row r -> mentionsAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
+    Rigid k n sp -> if isParam target k then Just k else spineMentions t l sp target
+    Opaque u n sp -> if isType target u then Just u else spineMentions t l sp target
+    Flex m sp -> spineMentions t l sp target
     _ -> Nothing
 
 mentionsAll : (t : Tc) -> (l : Int) -> (vs : List Value) -> (target : Target) -> Maybe Int ! Checks
@@ -263,9 +263,9 @@ spineMentions : (t : Tc) -> (l : Int) -> (sp : List Elim) -> (target : Target) -
 spineMentions t l Nil target = Nothing
 spineMentions t l (e :: rest) target =
   let here = (case e of
-    EApp a -> mentions t l a target
-    EUnbox -> Nothing
-    ECase env alts -> altsMention t l env alts target) in
+    App a -> mentions t l a target
+    Unbox -> Nothing
+    Case env alts -> altsMention t l env alts target) in
   case here of
     Just f -> Just f
     Nothing -> spineMentions t l rest target
@@ -378,7 +378,7 @@ opFields t lvl n (HOp x many ty :: rest) = case M.lookup (idU x) (getRef t.const
 
 opParts : (t : Tc) -> (name : String) -> (base : Int) -> (n : Int) -> (l : Int) -> (ty : Value) -> List Field ! Checks
 opParts t name base n l ty = case force t ty of
-  VPi pn i g it dom cod ->
+  Pi pn i g it dom cod ->
     let rest = opParts t name base n (l + 1) (apply t cod (V.vvar l "_")) in
     if l >= base + n then Field { fCtor = name, fPart = 2, fLvl = l, fTy = dom } :: rest else rest
   forced -> (case splitComp t forced of
