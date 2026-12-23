@@ -23,10 +23,14 @@ writeLines path lines = writeString path (Std.String.unlines lines)
 @pub
 existsAll : (paths : List String) -> Bool ! Fs
 existsAll Nil = True
-existsAll (p :: rest) = if exists p then existsAll rest else False
+existsAll (p :: rest)
+  | exists p = existsAll rest
+  | otherwise = False
 
 -- Whether some path exists; it stops at the first that does.
 @pub
 existsAny : (paths : List String) -> Bool ! Fs
 existsAny Nil = False
-existsAny (p :: rest) = if exists p then True else existsAny rest
+existsAny (p :: rest)
+  | exists p = True
+  | otherwise = existsAny rest

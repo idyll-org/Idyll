@@ -171,13 +171,16 @@ use Text.*
 -- is left for the grammar.
 @terminating
 skipSpace : (s : String) -> (n : Int) -> (i : Int) -> Int
-skipSpace s n i =
-  if i < n
-    then (let c = stringByteAt s i in if isSpaceByte c then skipSpace s n (i + 1) else i)
-    else i
+skipSpace s n i
+  | i < n = let c = stringByteAt s i in if isSpaceByte c then skipSpace s n (i + 1) else i
+  | otherwise = i
 
 isSpaceByte : (c : Int) -> Bool
-isSpaceByte c = if c == 32 then True else if c == 10 then True else if c == 13 then True else c == 9
+isSpaceByte c
+  | c == 32 = True
+  | c == 10 = True
+  | c == 13 = True
+  | otherwise = c == 9
 
 quick : (s : String) -> Maybe Json
 quick s =
@@ -189,10 +192,10 @@ quick s =
 
 @terminating
 scanValue : (s : String) -> (n : Int) -> (i : Int) -> Scan
-scanValue s n i =
-  if i >= n
-    then Lost
-    else let
+scanValue s n i
+  | i >= n = Lost
+  | otherwise =
+    let
       c = stringByteAt s i
     in if c == 34
       then textScanned (scanText s n (i + 1) (i + 1) Nil)
@@ -205,12 +208,11 @@ scanValue s n i =
             else if c >= 48 then (if c <= 57 then scanNumber s n i else scanWords s n i c) else Lost
 
 scanWords : (s : String) -> (n : Int) -> (i : Int) -> (c : Int) -> Scan
-scanWords s n i c =
-  if c == 116
-    then scanWord s n i "true" (Json.Bool True)
-    else if c == 102
-      then scanWord s n i "false" (Json.Bool False)
-      else if c == 110 then scanWord s n i "null" Null else Lost
+scanWords s n i c
+  | c == 116 = scanWord s n i "true" (Json.Bool True)
+  | c == 102 = scanWord s n i "false" (Json.Bool False)
+  | c == 110 = scanWord s n i "null" Null
+  | otherwise = Lost
 
 textScanned : (t : Text) -> Scan
 textScanned (Read text j) = Got (Json.String text) j
@@ -226,10 +228,10 @@ scanWord s n i word v =
 -- the piece being read began, `pieces` what came before it, last first.
 @terminating
 scanText : (s : String) -> (n : Int) -> (from : Int) -> (i : Int) -> (pieces : List String) -> Text
-scanText s n from i pieces =
-  if i >= n
-    then Unread
-    else let
+scanText s n from i pieces
+  | i >= n = Unread
+  | otherwise =
+    let
       c = stringByteAt s i
     in if c == 34
       then Read (joined (stringSlice s from i :: pieces)) (i + 1)
@@ -254,24 +256,24 @@ scanEscape
   -> (i : Int)
   -> (pieces : List String)
   -> Text
-scanEscape s n from i pieces =
-  if i + 1 >= n
-    then Unread
-    else if stringByteAt s (i + 1) == 117
-      then let
-        hi = hex4 s n (i + 2)
-      in if hi < 0
-        then Unread
-        else if hi >= 55296
-          then (if hi <= 56319
-            then scanPair s n from i pieces hi
-            else (if hi <= 57343
-              then Unread
-              else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)))
-          else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)
-      else case unescaped (stringByteAt s (i + 1)) of
-        Just e -> scanText s n (i + 2) (i + 2) (e :: stringSlice s from i :: pieces)
-        Nothing -> Unread
+scanEscape s n from i pieces
+  | i + 1 >= n = Unread
+  | stringByteAt s (i + 1) == 117 =
+    let
+      hi = hex4 s n (i + 2)
+    in if hi < 0
+      then Unread
+      else if hi >= 55296
+        then (if hi <= 56319
+          then scanPair s n from i pieces hi
+          else (if hi <= 57343
+            then Unread
+            else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)))
+        else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)
+  | otherwise =
+    case unescaped (stringByteAt s (i + 1)) of
+      Just e -> scanText s n (i + 2) (i + 2) (e :: stringSlice s from i :: pieces)
+      Nothing -> Unread
 
 @terminating
 scanPair
@@ -301,72 +303,74 @@ codeString k = charsToString (arrayFromList (charFromCode k :: Nil))
 
 -- The number the four hex digits of `s` at `i` write, or -1.
 hex4 : (s : String) -> (n : Int) -> (i : Int) -> Int
-hex4 s n i =
-  if i + 4 > n
-    then 0 - 1
-    else V.foldl (\(acc : Int) (k : Int) ->
+hex4 s n i
+  | i + 4 > n = 0 - 1
+  | otherwise =
+    V.foldl (\(acc : Int) (k : Int) ->
       let
         d = hexValue (stringByteAt s (i + k))
       in if acc < 0 then 0 - 1 else if d < 0 then 0 - 1 else acc * 16 + d) 0 (V.range 0 4)
 
 hexValue : (c : Int) -> Int
-hexValue c = if c >= 48 then (if c <= 57 then c - 48 else hexLetter c) else 0 - 1
+hexValue c
+  | c >= 48 = if c <= 57 then c - 48 else hexLetter c
+  | otherwise = 0 - 1
 
 hexLetter : (c : Int) -> Int
-hexLetter c =
-  if c >= 97
-    then (if c <= 102 then c - 87 else 0 - 1)
-    else if c >= 65 then (if c <= 70 then c - 55 else 0 - 1) else 0 - 1
+hexLetter c
+  | c >= 97 = if c <= 102 then c - 87 else 0 - 1
+  | c >= 65 = if c <= 70 then c - 55 else 0 - 1
+  | otherwise = 0 - 1
 
 -- What the character after a backslash stands for: `escapes`'.
 unescaped : (c : Int) -> Maybe String
-unescaped c =
-  if c == 34
-    then Just (codeString 34)
-    else if c == 92
-      then Just (codeString 92)
-      else if c == 47
-        then Just "/"
-        else if c == 110
-          then Just (codeString 10)
-          else if c == 114
-            then Just (codeString 13)
-            else if c == 116
-              then Just (codeString 9)
-              else if c == 98
-                then Just (codeString 8)
-                else if c == 102 then Just (codeString 12) else Nothing
+unescaped c
+  | c == 34 = Just (codeString 34)
+  | c == 92 = Just (codeString 92)
+  | c == 47 = Just "/"
+  | c == 110 = Just (codeString 10)
+  | c == 114 = Just (codeString 13)
+  | c == 116 = Just (codeString 9)
+  | c == 98 = Just (codeString 8)
+  | c == 102 = Just (codeString 12)
+  | otherwise = Nothing
 
 isDigitByte : (c : Int) -> Bool
-isDigitByte c = if c >= 48 then c <= 57 else False
+isDigitByte c
+  | c >= 48 = c <= 57
+  | otherwise = False
 
 @terminating
 digitsEnd : (s : String) -> (n : Int) -> (i : Int) -> Int
-digitsEnd s n i =
-  if i < n then (if isDigitByte (stringByteAt s i) then digitsEnd s n (i + 1) else i) else i
+digitsEnd s n i
+  | i < n = if isDigitByte (stringByteAt s i) then digitsEnd s n (i + 1) else i
+  | otherwise = i
 
 @terminating
 digitsValue : (s : String) -> (i : Int) -> (stop : Int) -> (acc : Int) -> Int
-digitsValue s i stop acc =
-  if i == stop then acc else digitsValue s (i + 1) stop (acc * 10 + (stringByteAt s i - 48))
+digitsValue s i stop acc
+  | i == stop = acc
+  | otherwise = digitsValue s (i + 1) stop (acc * 10 + (stringByteAt s i - 48))
 
 -- Whether `c` could go on a number: a fraction, an exponent, a sign.
 numberMore : (c : Int) -> Bool
-numberMore c =
-  if c == 46
-    then True
-    else if c == 101 then True else if c == 69 then True else if c == 43 then True else c == 45
+numberMore c
+  | c == 46 = True
+  | c == 101 = True
+  | c == 69 = True
+  | c == 43 = True
+  | otherwise = c == 45
 
 @terminating
 numberEnd : (s : String) -> (n : Int) -> (i : Int) -> Int
-numberEnd s n i =
-  if i < n
-    then (let
+numberEnd s n i
+  | i < n =
+    let
       c = stringByteAt s i
     in if numberMore c
       then numberEnd s n (i + 1)
-      else if isDigitByte c then numberEnd s n (i + 1) else i)
-    else i
+      else if isDigitByte c then numberEnd s n (i + 1) else i
+  | otherwise = i
 
 -- An integer of at most eighteen digits is added up here; anything else that
 -- starts as a number goes to the grammar's `number`, by itself (where one an
@@ -400,10 +404,9 @@ byGrammar s n i =
 -- From just past `[` and any space after it.
 @terminating
 scanArray : (s : String) -> (n : Int) -> (i : Int) -> Scan
-scanArray s n i =
-  if i < n
-    then (if stringByteAt s i == 93 then Got (Array V.empty) (i + 1) else scanItems s n i V.empty)
-    else Lost
+scanArray s n i
+  | i < n = if stringByteAt s i == 93 then Got (Array V.empty) (i + 1) else scanItems s n i V.empty
+  | otherwise = Lost
 
 @terminating
 scanItems : (s : String) -> (n : Int) -> (i : Int) -> (acc : Vector Json) -> Scan
@@ -424,30 +427,27 @@ scanItems s n i acc =
 -- From just past `{` and any space after it.
 @terminating
 scanObject : (s : String) -> (n : Int) -> (i : Int) -> Scan
-scanObject s n i =
-  if i < n
-    then (if stringByteAt s i == 125
-      then Got (Object V.empty) (i + 1)
-      else scanMembers s n i V.empty)
-    else Lost
+scanObject s n i
+  | i < n =
+    if stringByteAt s i == 125 then Got (Object V.empty) (i + 1) else scanMembers s n i V.empty
+  | otherwise = Lost
 
 @terminating
 scanMembers : (s : String) -> (n : Int) -> (i : Int) -> (acc : Vector (String, Json)) -> Scan
-scanMembers s n i acc =
-  if i >= n
-    then Lost
-    else if stringByteAt s i != 34
-      then Lost
-      else case scanText s n (i + 1) (i + 1) Nil of
-        Unread -> Lost
-        Read key j ->
-          let
-            k = skipSpace s n j
-          in if k >= n
+scanMembers s n i acc
+  | i >= n = Lost
+  | stringByteAt s i != 34 = Lost
+  | otherwise =
+    case scanText s n (i + 1) (i + 1) Nil of
+      Unread -> Lost
+      Read key j ->
+        let
+          k = skipSpace s n j
+        in if k >= n
+          then Lost
+          else if stringByteAt s k != 58
             then Lost
-            else if stringByteAt s k != 58
-              then Lost
-              else afterMember s n key (scanValue s n (skipSpace s n (k + 1))) acc
+            else afterMember s n key (scanValue s n (skipSpace s n (k + 1))) acc
 
 @terminating
 afterMember
@@ -575,7 +575,9 @@ whole negative digits =
 
 @terminating
 pastZeros : (s : String) -> (i : Int) -> (n : Int) -> Int
-pastZeros s i n = if i < n and stringByteAt s i == 48 then pastZeros s (i + 1) n else i
+pastZeros s i n
+  | i < n and stringByteAt s i == 48 = pastZeros s (i + 1) n
+  | otherwise = i
 
 -- A string. `\uXXXX` is read by the scanner (`scanText`); this, which a
 -- string reaches only when the scanner could not read it, has no rule for
@@ -633,15 +635,15 @@ renderIndented v = renderAt 0 v
 
 @terminating
 renderAt : (depth : Int) -> (v : Json) -> String
-renderAt depth (Array xs) =
-  if V.isEmpty xs
-    then "[]"
-    else "[\n" ++ S.join ",\n" (V.toList (V.map (\(x : Json) ->
+renderAt depth (Array xs)
+  | V.isEmpty xs = "[]"
+  | otherwise =
+    "[\n" ++ S.join ",\n" (V.toList (V.map (\(x : Json) ->
       pad (depth + 1) ++ renderAt (depth + 1) x) xs)) ++ "\n" ++ pad depth ++ "]"
-renderAt depth (Object fs) =
-  if V.isEmpty fs
-    then "{}"
-    else "{\n" ++ S.join ",\n" (V.toList (V.map (\(f : (String, Json)) ->
+renderAt depth (Object fs)
+  | V.isEmpty fs = "{}"
+  | otherwise =
+    "{\n" ++ S.join ",\n" (V.toList (V.map (\(f : (String, Json)) ->
       pad (depth + 1) ++ quote (fst f) ++ ": " ++ renderAt (depth + 1) (snd f)) fs)) ++ "\n" ++ pad depth ++ "}"
 renderAt depth v = render v
 
@@ -679,10 +681,10 @@ emitFrom text n from out =
 -- it is.
 @terminating
 unsafeFrom : (s : String) -> (i : Int) -> (n : Int) -> Int
-unsafeFrom s i n =
-  if i >= n
-    then n
-    else let
+unsafeFrom s i n
+  | i >= n = n
+  | otherwise =
+    let
       b = stringByteAt s i
     in if b == 34 then i else if b == 92 then i else if b < 32 then i else unsafeFrom s (i + 1) n
 
@@ -714,4 +716,6 @@ hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
 -- so JSON however long. What is not finite has no JSON, and is written
 -- `null`, as JavaScript, serde_json and aeson write it.
 showFloat : (x : Float) -> String
-showFloat x = if x - x == 0.0 then floatShow x else "null"
+showFloat x
+  | x - x == 0.0 = floatShow x
+  | otherwise = "null"

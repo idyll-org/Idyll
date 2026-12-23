@@ -221,19 +221,19 @@ charLiteral =
 
 @terminating
 lineStart : (input : String) -> (off : Int) -> Int
-lineStart input off =
-  if off <= 0
-    then 0
-    else case P.take1 input (off - 1) of
+lineStart input off
+  | off <= 0 = 0
+  | otherwise =
+    case P.take1 input (off - 1) of
       Just (c, next) -> if Ch.code c == 10 then off else lineStart input (off - 1)
       Nothing -> off
 
 @terminating
 columnFrom : (input : String) -> (i : Int) -> (stop : Int) -> (col : Int) -> Int
-columnFrom input i stop col =
-  if i >= stop
-    then col
-    else case P.take1 input i of
+columnFrom input i stop col
+  | i >= stop = col
+  | otherwise =
+    case P.take1 input i of
       Just (c, next) ->
         columnFrom input next stop (if Ch.code c == 9 then col + 8 - (col - 1) % 8 else col + 1)
       Nothing -> col
@@ -271,7 +271,10 @@ sameOrdering Greater Greater = True
 sameOrdering a b = False
 
 compareInt : (a : Int) -> (b : Int) -> Ordering
-compareInt a b = if a < b then Less else if a == b then Equal else Greater
+compareInt a b
+  | a < b = Less
+  | a == b = Equal
+  | otherwise = Greater
 
 -- The space `sc` skips, then the column it reached, if it is `want` of
 -- `ref`; a failure saying so otherwise.
@@ -329,13 +332,12 @@ itemsAt
   -> (p : Parser String b)
   -> (pos : Int)
   -> Parser String (Vector b)
-itemsAt ref lvl sc p pos =
-  if pos <= ref
-    then P.pure V.empty
-    else if pos == lvl
-      then P.lift2 (\(x : b) (xs : Vector b) -> V.pushFront xs x) p (P.defer (\(u : ()) ->
-        indentedItems ref lvl sc p))
-      else incorrectIndent Equal lvl pos
+itemsAt ref lvl sc p pos
+  | pos <= ref = P.pure V.empty
+  | pos == lvl =
+    P.lift2 (\(x : b) (xs : Vector b) -> V.pushFront xs x) p (P.defer (\(u : ()) ->
+      indentedItems ref lvl sc p))
+  | otherwise = incorrectIndent Equal lvl pos
 
 manyBlock
    : {a b c : Type}

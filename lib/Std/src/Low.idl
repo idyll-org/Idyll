@@ -201,7 +201,9 @@ toListBelow
   -> (i : UInt32)
   -> (acc : List a)
   -> List a ! Mem
-toListBelow b i acc = if i == 0 then acc else toListBelow b (i - 1) (read b (i - 1) :: acc)
+toListBelow b i acc
+  | i == 0 = acc
+  | otherwise = toListBelow b (i - 1) (read b (i - 1) :: acc)
 
 -- What `body` gives, run in a frame of its own: the buffers it allocates
 -- with `alloca` end when it does. If `body` is cut short by another effect
@@ -275,8 +277,9 @@ leaked (Heap.Heap blocks frames) = leakedFrom 0 (V.toList blocks)
 
 leakedFrom : (i : Int) -> (blocks : List Block) -> List Int
 leakedFrom i Nil = Nil
-leakedFrom i (b :: rest) =
-  if stillMalloced b then i :: leakedFrom (i + 1) rest else leakedFrom (i + 1) rest
+leakedFrom i (b :: rest)
+  | stillMalloced b = i :: leakedFrom (i + 1) rest
+  | otherwise = leakedFrom (i + 1) rest
 
 stillMalloced : (b : Block) -> Bool
 stillMalloced (Block.Block Origin.Malloc Status.Live words) = True
@@ -325,10 +328,10 @@ fresh
   -> (n : UInt32)
   -> (blocks : Vector Block)
   -> Result Fault (Int, Vector Block)
-fresh origin init n blocks =
-  if toInt n > maxWords
-    then Err (Fault.TooBig (toInt n))
-    else Ok (V.len blocks, V.pushBack blocks (Block.Block origin Status.Live (V.replicate (toInt n) init)))
+fresh origin init n blocks
+  | toInt n > maxWords = Err (Fault.TooBig (toInt n))
+  | otherwise =
+    Ok (V.len blocks, V.pushBack blocks (Block.Block origin Status.Live (V.replicate (toInt n) init)))
 
 allocaIn : (init : Int) -> (n : UInt32) -> (h : Heap) -> Result Fault (Int, Heap)
 allocaIn init n (Heap.Heap blocks frames) =

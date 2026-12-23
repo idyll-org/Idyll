@@ -86,7 +86,9 @@ record Report = {
 -- anyone looks at what it gives.
 @terminating
 spin : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
-spin n act = if n <= 0 then () else let x = act () in spin (n - 1) act
+spin n act
+  | n <= 0 = ()
+  | otherwise = let x = act () in spin (n - 1) act
 
 -- Nanoseconds for `n` calls, the loop around them included.
 timeLoop : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int ! {Time | e}
@@ -102,13 +104,16 @@ loopOverhead n = timeLoop n (\(u : ()) -> ())
 -- The count doubled until one sample lasts `target` nanoseconds.
 @terminating
 calibrate : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int -> Int ! {Time | e}
-calibrate n act target =
-  if n >= 100000000 then n else if timeLoop n act >= target then n else calibrate (n * 2) act target
+calibrate n act target
+  | n >= 100000000 = n
+  | timeLoop n act >= target = n
+  | otherwise = calibrate (n * 2) act target
 
 @terminating
 warmUp : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
-warmUp deadline act =
-  if monotonic () >= deadline then () else let u = spin 64 act in warmUp deadline act
+warmUp deadline act
+  | monotonic () >= deadline = ()
+  | otherwise = let u = spin 64 act in warmUp deadline act
 
 @terminating
 collect
@@ -118,8 +123,9 @@ collect
   -> (act : (u : ()) -> b ! {Time | e})
   -> Vector Int
   -> Vector Int ! {Time | e}
-collect k n act acc =
-  if k <= 0 then acc else collect (k - 1) n act (V.pushBack acc (timeLoop n act))
+collect k n act acc
+  | k <= 0 = acc
+  | otherwise = collect (k - 1) n act (V.pushBack acc (timeLoop n act))
 
 -- `act` measured under `config`, counting `units` of work a call.
 @pub
@@ -190,7 +196,9 @@ benchUnits name units act = benchUnitsWith defaultConfig name units act
 -- is a measurement that was made.
 @pub
 middle : (sorted : Vector Int) -> Int
-middle sorted = if V.isEmpty sorted then 0 else V.getOr 0 sorted (V.len sorted / 2)
+middle sorted
+  | V.isEmpty sorted = 0
+  | otherwise = V.getOr 0 sorted (V.len sorted / 2)
 
 -- ---------------------------------------------------------------------------
 -- Reporting
@@ -205,10 +213,15 @@ formatNanos ns = T.formatNanos ns
 @pub
 @terminating
 formatCount : (n : Int) -> String
-formatCount n = if n < 1000 then S.fromInt n else formatCount (n / 1000) ++ "_" ++ pad3 (n % 1000)
+formatCount n
+  | n < 1000 = S.fromInt n
+  | otherwise = formatCount (n / 1000) ++ "_" ++ pad3 (n % 1000)
 
 pad3 : Int -> String
-pad3 n = if n < 10 then "00" ++ S.fromInt n else if n < 100 then "0" ++ S.fromInt n else S.fromInt n
+pad3 n
+  | n < 10 = "00" ++ S.fromInt n
+  | n < 100 = "0" ++ S.fromInt n
+  | otherwise = S.fromInt n
 
 @pub
 formatReport : (r : Report) -> String
@@ -220,7 +233,9 @@ formatReport r =
 -- Units a second where the benchmark counts them, calls a second otherwise.
 @pub
 throughput : (r : Report) -> Int
-throughput r = if r.unitsPerCall > 1 then r.unitsPerSecond else r.perSecond
+throughput r
+  | r.unitsPerCall > 1 = r.unitsPerSecond
+  | otherwise = r.perSecond
 
 -- Padded to `width` characters: not bytes, of which `µs` has one more.
 padTo : Int -> String -> String

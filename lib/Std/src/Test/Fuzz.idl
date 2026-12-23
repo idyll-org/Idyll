@@ -84,8 +84,9 @@ charsOf s = V.fromList (S.chars s)
 
 @terminating
 changes : Vector String -> Vector String -> Vector Char -> Int -> Vector Char ! Gen
-changes corpus words cs left =
-  if left <= 0 then cs else changes corpus words (changed corpus words cs) (left - 1)
+changes corpus words cs left
+  | left <= 0 = cs
+  | otherwise = changes corpus words (changed corpus words cs) (left - 1)
 
 -- `cs` changed once: a run of it taken out; a run of it doubled; one of
 -- `words` put in; a run of another of `corpus` put in; a character put in;

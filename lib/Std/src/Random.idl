@@ -130,7 +130,9 @@ bool u = between 0 2 == 1
 -- One of the elements, chosen uniformly; `Nothing` if there are none.
 @pub
 choose : {a : Type} -> (v : Vector a) -> Maybe a ! Random
-choose v = if V.isEmpty v then Nothing else V.get v (between 0 (V.len v))
+choose v
+  | V.isEmpty v = Nothing
+  | otherwise = V.get v (between 0 (V.len v))
 
 -- The elements in an order chosen uniformly: Fisher-Yates, from the back.
 @pub
@@ -139,8 +141,9 @@ shuffle v = shuffleFrom (V.len v - 1) v
 
 @terminating
 shuffleFrom : {a : Type} -> (i : Int) -> (v : Vector a) -> Vector a ! Random
-shuffleFrom i v =
-  if i <= 0 then v else let j = between 0 (i + 1) in shuffleFrom (i - 1) (swapAt v i j)
+shuffleFrom i v
+  | i <= 0 = v
+  | otherwise = let j = between 0 (i + 1) in shuffleFrom (i - 1) (swapAt v i j)
 
 swapAt : {a : Type} -> (v : Vector a) -> (i : Int) -> (j : Int) -> Vector a
 swapAt v i j =
@@ -190,11 +193,11 @@ secureInt u = toInt (bytesGetU64BE (secureBytes 8) 0)
 -- the remainder is fair.
 @pub
 secureBetween : (lo : Int) -> (hi : Int) -> Int ! Entropy
-secureBetween lo hi =
-  if hi <= lo
-    then lo
-    else -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
-    -- would overflow, as from the least `Int` to the greatest
+secureBetween lo hi
+  | hi <= lo = lo
+  -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
+  -- would overflow, as from the least `Int` to the greatest
+  | otherwise =
     let
       span = toUInt64 hi - toUInt64 lo
     in let least = (toUInt64 0 - span) % span in lo + toInt (drawFrom 64 least span)

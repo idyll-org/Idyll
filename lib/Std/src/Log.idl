@@ -35,10 +35,11 @@ rank Level.Error = 3
 -- The level of a rank, the nearest where it is out of range.
 @pub
 levelOf : (n : [] Int) -> Level
-levelOf n =
-  if n <= 0
-    then Level.Debug
-    else if n == 1 then Level.Info else if n == 2 then Level.Warn else Level.Error
+levelOf n
+  | n <= 0 = Level.Debug
+  | n == 1 = Level.Info
+  | n == 2 = Level.Warn
+  | otherwise = Level.Error
 
 -- `message` at `level`.
 @pub

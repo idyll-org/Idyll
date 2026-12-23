@@ -108,8 +108,12 @@ back xs = dropN ((L.length xs + 1) / 2) xs
 
 takeN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
 takeN n Nil = Nil
-takeN n (x :: rest) = if n < 1 then Nil else x :: takeN (n - 1) rest
+takeN n (x :: rest)
+  | n < 1 = Nil
+  | otherwise = x :: takeN (n - 1) rest
 
 dropN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
 dropN n Nil = Nil
-dropN n (x :: rest) = if n < 1 then x :: rest else dropN (n - 1) rest
+dropN n (x :: rest)
+  | n < 1 = x :: rest
+  | otherwise = dropN (n - 1) rest

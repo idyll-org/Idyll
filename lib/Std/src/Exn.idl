@@ -64,9 +64,13 @@ ofMaybe err (Just x) = x
 -- Nothing, if `cond` holds; otherwise `err`, thrown.
 @pub
 ensure : {a : Type} -> Bool -> (err : a) -> () ! Exn a
-ensure cond err = if cond then () else throw err
+ensure cond err
+  | cond = ()
+  | otherwise = throw err
 
 -- Nothing, unless `cond` holds; then `err`, thrown.
 @pub
 refute : {a : Type} -> Bool -> (err : a) -> () ! Exn a
-refute cond err = if cond then throw err else ()
+refute cond err
+  | cond = throw err
+  | otherwise = ()

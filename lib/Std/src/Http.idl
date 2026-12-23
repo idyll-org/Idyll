@@ -168,8 +168,10 @@ bodyText r = bytesToString (Response.body r)
 -- for a 499, and one outside 100 to 599, which is no status, with nothing.
 @pub
 reason : (status : Int) -> String
-reason status =
-  if status < 300 then reason1 status else if status < 500 then reason3 status else reason5 status
+reason status
+  | status < 300 = reason1 status
+  | status < 500 = reason3 status
+  | otherwise = reason5 status
 
 reason1 : (status : Int) -> String
 reason1 status =
@@ -248,16 +250,13 @@ reason5 status =
     other -> classOf status
 
 classOf : (status : Int) -> String
-classOf status =
-  if status < 100 or status > 599
-    then ""
-    else if status < 200
-      then "Informational"
-      else if status < 300
-        then "Successful"
-        else if status < 400
-          then "Redirection"
-          else if status < 500 then "Client Error" else "Server Error"
+classOf status
+  | status < 100 or status > 599 = ""
+  | status < 200 = "Informational"
+  | status < 300 = "Successful"
+  | status < 400 = "Redirection"
+  | status < 500 = "Client Error"
+  | otherwise = "Server Error"
 
 -- --- limits ------------------------------------------------------------------
 
@@ -296,14 +295,11 @@ joinBytes parts = joinRange parts 0 (V.len parts)
 
 @terminating
 joinRange : (parts : Vector (Array UInt8)) -> (lo : Int) -> (hi : Int) -> Array UInt8
-joinRange parts lo hi =
-  if hi - lo <= 0
-    then bytesEmpty
-    else if hi - lo == 1
-      then V.getOr bytesEmpty parts lo
-      else let
-        mid = lo + (hi - lo) / 2
-      in bytesConcat (joinRange parts lo mid) (joinRange parts mid hi)
+joinRange parts lo hi
+  | hi - lo <= 0 = bytesEmpty
+  | hi - lo == 1 = V.getOr bytesEmpty parts lo
+  | otherwise =
+    let mid = lo + (hi - lo) / 2 in bytesConcat (joinRange parts lo mid) (joinRange parts mid hi)
 
 -- The byte at `i` of `b`, as an `Int`.
 byteOf : (b : Array UInt8) -> (i : Int) -> Int
@@ -315,15 +311,17 @@ allBytes keep t = allBytesFrom keep t 0
 
 @terminating
 allBytesFrom : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Bool
-allBytesFrom keep t i =
-  if i >= S.byteLength t
-    then True
-    else if keep (stringByteAt t i) then allBytesFrom keep t (i + 1) else False
+allBytesFrom keep t i
+  | i >= S.byteLength t = True
+  | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
+  | otherwise = False
 
 -- How many of `t`'s bytes from `i` on `keep` holds of, one after another.
 @terminating
 runOf : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Int
-runOf keep t i = if i < S.byteLength t and keep (stringByteAt t i) then runOf keep t (i + 1) else i
+runOf keep t i
+  | i < S.byteLength t and keep (stringByteAt t i) = runOf keep t (i + 1)
+  | otherwise = i
 
 -- A byte a token -- a method, a header's name -- may hold.
 tokenByte : (n : Int) -> Bool
@@ -402,7 +400,9 @@ quoted t =
   in if V.len cs > 64 then "`" ++ shown ++ "`..." else "`" ++ shown ++ "`"
 
 shownOr : (ch : Char) -> Char
-shownOr ch = if shownAs ch then ch else charFromCode 63
+shownOr ch
+  | shownAs ch = ch
+  | otherwise = charFromCode 63
 
 shownAs : (ch : Char) -> Bool
 shownAs ch =
@@ -431,8 +431,9 @@ failureText (Failure.Refused status why) = why
 
 -- A read that failed part way through a message: `408` where it timed out.
 readFailed : (why : String) -> Failure
-readFailed why =
-  if why == "timed out" then Failure.Refused 408 "timed out" else Failure.Refused 400 why
+readFailed why
+  | why == "timed out" = Failure.Refused 408 "timed out"
+  | otherwise = Failure.Refused 400 why
 
 refused : {a : Type} -> (status : Int) -> (why : String) -> Result Failure a
 refused status why = Err (Failure.Refused status why)
@@ -440,20 +441,19 @@ refused status why = Err (Failure.Refused status why)
 -- Where the first `\r\n\r\n` at or after `i` starts.
 @terminating
 blankAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
-blankAt b i =
-  if i + 3 >= bytesLength b
-    then Nothing
-    else if byteOf b i == 13 and byteOf b (i + 1) == 10 and byteOf b (i + 2) == 13 and byteOf b (i + 3) == 10
-      then Just i
-      else blankAt b (i + 1)
+blankAt b i
+  | i + 3 >= bytesLength b = Nothing
+  | byteOf b i == 13 and byteOf b (i + 1) == 10 and byteOf b (i + 2) == 13 and byteOf b (i + 3) == 10 =
+    Just i
+  | otherwise = blankAt b (i + 1)
 
 -- Where the first `\r\n` at or after `i` starts.
 @terminating
 lineEndAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
-lineEndAt b i =
-  if i + 1 >= bytesLength b
-    then Nothing
-    else if byteOf b i == 13 and byteOf b (i + 1) == 10 then Just i else lineEndAt b (i + 1)
+lineEndAt b i
+  | i + 1 >= bytesLength b = Nothing
+  | byteOf b i == 13 and byteOf b (i + 1) == 10 = Just i
+  | otherwise = lineEndAt b (i + 1)
 
 -- A head of at most `most` bytes, and what came after it, from `have` --
 -- what was read past the message before -- and what more `s` sends, for as
@@ -465,10 +465,9 @@ readHead
   -> (alive : (u : ()) -> Bool ! {Net | e})
   -> (have : Array UInt8)
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
-readHead s most alive have =
-  if bytesLength have == 0
-    then headFrom s most alive V.empty 0 bytesEmpty
-    else headWith s most alive V.empty 0 bytesEmpty have
+readHead s most alive have
+  | bytesLength have == 0 = headFrom s most alive V.empty 0 bytesEmpty
+  | otherwise = headWith s most alive V.empty 0 bytesEmpty have
 
 -- `parts` are the `total` bytes so far, `tail` the last three of them.
 @terminating
@@ -480,10 +479,10 @@ headFrom
   -> (total : Int)
   -> (tail : Array UInt8)
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
-headFrom s most alive parts total tail =
-  if total > 0 and not (alive ())
-    then refused 408 "the head took too long"
-    else case Net.read s 16384 of
+headFrom s most alive parts total tail
+  | total > 0 and not (alive ()) = refused 408 "the head took too long"
+  | otherwise =
+    case Net.read s 16384 of
       Err why -> if total == 0 then Err (Failure.Ended why) else Err (readFailed why)
       Ok more ->
         if bytesLength more > 0
@@ -538,10 +537,10 @@ takeAt
   -> (at : Int)
   -> (n : Int)
   -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
-takeAt s buf at n =
-  if bytesLength buf - at >= n
-    then Ok (bytesSlice buf at (at + n), buf, at + n)
-    else let
+takeAt s buf at n
+  | bytesLength buf - at >= n = Ok (bytesSlice buf at (at + n), buf, at + n)
+  | otherwise =
+    let
       first = bytesSlice buf at (bytesLength buf)
     in case gather s (V.fromList (first :: Nil)) (bytesLength first) n of
       Err f -> Err f
@@ -555,10 +554,10 @@ gather
   -> (got : Int)
   -> (n : Int)
   -> Result Failure (Array UInt8) ! {Net | e}
-gather s parts got n =
-  if got >= n
-    then Ok (joinBytes parts)
-    else case Net.read s (readSize (n - got)) of
+gather s parts got n
+  | got >= n = Ok (joinBytes parts)
+  | otherwise =
+    case Net.read s (readSize (n - got)) of
       Err why -> Err (readFailed why)
       Ok more ->
         if bytesLength more == 0
@@ -574,10 +573,10 @@ readToEnd
   -> (parts : Vector (Array UInt8))
   -> (got : Int)
   -> Result Failure (Array UInt8) ! {Net | e}
-readToEnd s most parts got =
-  if got > most
-    then refused 413 "the body is too large"
-    else case Net.read s 65536 of
+readToEnd s most parts got
+  | got > most = refused 413 "the body is too large"
+  | otherwise =
+    case Net.read s 65536 of
       Err why -> Err (readFailed why)
       Ok more ->
         if bytesLength more == 0
@@ -643,19 +642,19 @@ chunkOf
   -> (sofar : Int)
   -> (size : Int)
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
-chunkOf s lim buf1 at1 parts sofar size =
-  if size > lim.maxBody - sofar
-    then refused 413 "the body is too large"
-    else if size == 0
-      then case trailer s lim.maxHead buf1 at1 0 of
-        Err f -> Err f
-        Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
-      else case takeAt s buf1 at1 (size + 2) of
-        Err f -> Err f
-        Ok (chunk, buf2, at2) ->
-          if byteOf chunk size != 13 or byteOf chunk (size + 1) != 10
-            then refused 400 "a chunk is not ended by a line break"
-            else chunks s lim buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (sofar + size)
+chunkOf s lim buf1 at1 parts sofar size
+  | size > lim.maxBody - sofar = refused 413 "the body is too large"
+  | size == 0 =
+    case trailer s lim.maxHead buf1 at1 0 of
+      Err f -> Err f
+      Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
+  | otherwise =
+    case takeAt s buf1 at1 (size + 2) of
+      Err f -> Err f
+      Ok (chunk, buf2, at2) ->
+        if byteOf chunk size != 13 or byteOf chunk (size + 1) != 10
+          then refused 400 "a chunk is not ended by a line break"
+          else chunks s lim buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (sofar + size)
 
 -- A chunk's size line, `1*HEXDIG [ ext ]`: the size, of at most fifteen
 -- digits so that it cannot overflow. An extension may follow the digits
@@ -698,7 +697,9 @@ trailer s most buf at seen =
 
 -- A hexadecimal number.
 hexOf : (t : String) -> Maybe Int
-hexOf t = if t == "" then Nothing else L.foldl hexStep (Just 0) (S.chars (S.toLower t))
+hexOf t
+  | t == "" = Nothing
+  | otherwise = L.foldl hexStep (Just 0) (S.chars (S.toLower t))
 
 hexStep : (acc : Maybe Int) -> (ch : Char) -> Maybe Int
 hexStep Nothing ch = Nothing
@@ -713,8 +714,9 @@ hexDigit ch =
 -- A length: one to eighteen digits, so that it cannot overflow, and no
 -- sign.
 lengthOf : (t : String) -> Maybe Int
-lengthOf t =
-  if S.isEmpty t or S.byteLength t > 18 or not (allBytes digitByte t) then Nothing else S.toInt t
+lengthOf t
+  | S.isEmpty t or S.byteLength t > 18 or not (allBytes digitByte t) = Nothing
+  | otherwise = S.toInt t
 
 -- A message's headers: a line without a colon, a name that is not a token
 -- -- a space before the colon, a line folded onto the one before -- or a
@@ -782,7 +784,9 @@ statusLine start =
     else Nothing
 
 inStatusRange : (n : Int) -> Maybe Int
-inStatusRange n = if n >= 100 and n <= 599 then Just n else Nothing
+inStatusRange n
+  | n >= 100 and n <= 599 = Just n
+  | otherwise = Nothing
 
 -- Every value of the headers called `name`, whatever its case.
 allOf : (name : String) -> (headers : Vector (String, String)) -> Vector String
@@ -850,10 +854,10 @@ readBody
   -> (rest : Array UInt8)
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 readBody s lim Framing.NoBody rest = Ok (bytesEmpty, rest)
-readBody s lim (Framing.Length n) rest =
-  if n > lim.maxBody
-    then refused 413 "the body is too large"
-    else case takeAt s rest 0 n of
+readBody s lim (Framing.Length n) rest
+  | n > lim.maxBody = refused 413 "the body is too large"
+  | otherwise =
+    case takeAt s rest 0 n of
       Err f -> Err f
       Ok (body, buf, at) -> Ok (body, bytesSlice buf at (bytesLength buf))
 readBody s lim Framing.Chunks rest = chunks s lim rest 0 V.empty 0
@@ -903,17 +907,17 @@ requestBody
   -> (version : String)
   -> (headers : Vector (String, String))
   -> Result Failure (Request, Array UInt8, Bool) ! {Net | e}
-requestBody lim s rest method target version headers =
-  if not (hostOk version headers)
-    then refused 400 "an HTTP/1.1 request has one Host, and it is a host"
-    else if version == "HTTP/1.0" and not (V.isEmpty (allOf "Transfer-Encoding" headers))
-      then refused 400 "an HTTP/1.0 request is not chunked"
-      else case framingOf headers False of
-        Err f -> Err f
-        Ok framing ->
-          case readBody s lim framing rest of
-            Err f -> Err f
-            Ok (body, after) -> Ok (requestOf method target version headers body after)
+requestBody lim s rest method target version headers
+  | not (hostOk version headers) = refused 400 "an HTTP/1.1 request has one Host, and it is a host"
+  | version == "HTTP/1.0" and not (V.isEmpty (allOf "Transfer-Encoding" headers)) =
+    refused 400 "an HTTP/1.0 request is not chunked"
+  | otherwise =
+    case framingOf headers False of
+      Err f -> Err f
+      Ok framing ->
+        case readBody s lim framing rest of
+          Err f -> Err f
+          Ok (body, after) -> Ok (requestOf method target version headers body after)
 
 requestOf
    : (method : String)
@@ -1049,10 +1053,10 @@ passedOn namedHere h = let n = S.toLower (fst h) in not (hopByHop n) and not (ha
 -- Why `r` cannot be sent, if it cannot. A `1xx` is no answer: it says
 -- another is coming.
 unsendableResponse : (r : Response) -> Maybe String
-unsendableResponse r =
-  if r.status < 200 or r.status > 599
-    then Just ("the status " ++ showInt r.status ++ " is not one a response is sent with")
-    else unsendable (Response.headers r)
+unsendableResponse r
+  | r.status < 200 or r.status > 599 =
+    Just ("the status " ++ showInt r.status ++ " is not one a response is sent with")
+  | otherwise = unsendable (Response.headers r)
 
 -- Is the connection to be kept after `r`, where it would have been?
 keepsAfter : (keep : Bool) -> (r : Response) -> Bool
@@ -1060,18 +1064,17 @@ keepsAfter keep r = keep and not (has "close" (connectionOptions (Response.heade
 
 -- The length `r` is said with, answering `method`.
 lengthFor : (method : String) -> (r : Response) -> Vector (String, String)
-lengthFor method r =
-  if r.status < 200 or r.status == 204 or r.status == 304
-    then V.empty
-    else if method == "HEAD" and bytesLength (Response.body r) == 0
-      then let
-        given = allOf "Content-Length" (Response.headers r)
-      in let
-        n = V.getOr "" given 0
-      in if V.len given == 1 and M.isJust (lengthOf n)
-        then V.fromList (("Content-Length", n) :: Nil)
-        else V.fromList (("Content-Length", "0") :: Nil)
-      else V.fromList (("Content-Length", showInt (bytesLength (Response.body r))) :: Nil)
+lengthFor method r
+  | r.status < 200 or r.status == 204 or r.status == 304 = V.empty
+  | method == "HEAD" and bytesLength (Response.body r) == 0 =
+    let
+      given = allOf "Content-Length" (Response.headers r)
+    in let
+      n = V.getOr "" given 0
+    in if V.len given == 1 and M.isJust (lengthOf n)
+      then V.fromList (("Content-Length", n) :: Nil)
+      else V.fromList (("Content-Length", "0") :: Nil)
+  | otherwise = V.fromList (("Content-Length", showInt (bytesLength (Response.body r))) :: Nil)
 
 -- `r` to `s`, as an answer to a `GET`: see `writeResponseTo`.
 @pub
@@ -1146,10 +1149,10 @@ connection lim s handler have =
 -- timeout, from now. A read already under way may still take its own
 -- timeout, so a head takes at most twice that.
 deadline : (lim : Limits) -> ((u : ()) -> Bool ! Eff) ! Eff
-deadline lim =
-  if lim.timeout <= 0
-    then (\(u : ()) -> True)
-    else let until = monotonic () + lim.timeout * 1000000 in (\(u : ()) -> monotonic () < until)
+deadline lim
+  | lim.timeout <= 0 = \(u : ()) -> True
+  | otherwise =
+    let until = monotonic () + lim.timeout * 1000000 in (\(u : ()) -> monotonic () < until)
 
 -- `resp` to `s`, answering `method`, unless it cannot be sent; and then
 -- the next request.
@@ -1191,10 +1194,10 @@ linger s =
 
 @terminating
 lingerFor : (s : Stream) -> (left : Int) -> () ! {Net | e}
-lingerFor s left =
-  if left <= 0
-    then ()
-    else case Net.read s 65536 of
+lingerFor s left
+  | left <= 0 = ()
+  | otherwise =
+    case Net.read s 65536 of
       Err why -> ()
       Ok more ->
         if bytesLength more == 0 then () else lingerFor s (left - max 16384 (bytesLength more))
@@ -1427,7 +1430,9 @@ portOf : (t : String) -> Maybe Int
 portOf t = M.andThen inPortRange (lengthOf t)
 
 inPortRange : (n : Int) -> Maybe Int
-inPortRange n = if n >= 1 and n <= 65535 then Just n else Nothing
+inPortRange n
+  | n >= 1 and n <= 65535 = Just n
+  | otherwise = Nothing
 
 withoutFragment : (url : String) -> String
 withoutFragment url =
@@ -1561,7 +1566,9 @@ exchange lim method s head body =
             Ok r -> Ok r
 
 secured : (u : Url) -> (plain : Stream) -> Result String Stream ! {Net | e}
-secured u plain = if u.scheme == "https" then Tls.connect plain u.host else Ok plain
+secured u plain
+  | u.scheme == "https" = Tls.connect plain u.host
+  | otherwise = Ok plain
 
 @pub
 get : (url : String) -> Result String Response ! {Net | e}

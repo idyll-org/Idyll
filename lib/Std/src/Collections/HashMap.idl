@@ -128,7 +128,9 @@ sameKey
   -> (hk : Int)
   -> (key : k)
   -> Bool
-sameKey eh ek hk key = if eh == hk then ek == key else False
+sameKey eh ek hk key
+  | eh == hk = ek == key
+  | otherwise = False
 
 -- --- reading -----------------------------------------------------------------
 
@@ -164,10 +166,10 @@ lookupIn hk shift key (Bitmap bitmap slots) =
       Just (Child sub) -> lookupIn hk (shift + bitsPerLevel) key sub
       Just (Entry eh ek ev) -> if sameKey eh ek hk key then Just ev else Nothing
       Nothing -> Nothing
-lookupIn hk shift key (Collision ch pairs) =
-  if ch != hk
-    then Nothing
-    else case pairIndex key pairs of
+lookupIn hk shift key (Collision ch pairs)
+  | ch != hk = Nothing
+  | otherwise =
+    case pairIndex key pairs of
       Just i -> Std.Maybe.map snd (A.get pairs i)
       Nothing -> Nothing
 
@@ -257,10 +259,10 @@ split
   -> (k2 : k)
   -> (v2 : v)
   -> HNode k v
-split shift h1 k1 v1 h2 k2 v2 =
-  if shift > lastShift
-    then Collision h1 #[(k1, v1); (k2, v2)]
-    else let
+split shift h1 k1 v1 h2 k2 v2
+  | shift > lastShift = Collision h1 #[(k1, v1); (k2, v2)]
+  | otherwise =
+    let
       i1 = bitAnd (ushr h1 shift) 31
     in let
       i2 = bitAnd (ushr h2 shift) 31
@@ -332,19 +334,19 @@ deleteIn hk shift key (Bitmap bitmap slots) =
 -- had if that key had been inserted alone, which keeps a map's shape a
 -- function of what is in it.
 collapse : {k v : Type} -> (node : HNode k v) -> HSlot k v
-collapse (Collision ch pairs) =
-  if arrayLen pairs == 1
-    then case A.get pairs 0 of
+collapse (Collision ch pairs)
+  | arrayLen pairs == 1 =
+    case A.get pairs 0 of
       Just (ek, ev) -> Entry ch ek ev
       Nothing -> Child (Collision ch pairs)
-    else Child (Collision ch pairs)
-collapse (Bitmap bitmap slots) =
-  if arrayLen slots == 1
-    then case A.get slots 0 of
+  | otherwise = Child (Collision ch pairs)
+collapse (Bitmap bitmap slots)
+  | arrayLen slots == 1 =
+    case A.get slots 0 of
       Just (Entry eh ek ev) -> Entry eh ek ev
       Just (Child sub) -> Child (Bitmap bitmap slots)
       Nothing -> Child (Bitmap bitmap slots)
-    else Child (Bitmap bitmap slots)
+  | otherwise = Child (Bitmap bitmap slots)
 
 -- What `key` holds, given to `f`, if it holds anything.
 @pub
@@ -576,7 +578,9 @@ hashSum acc ((hk, key, val) :: rest) = hashSum (acc + combine hk (hash val)) res
 -- Two maps are equal when they hold the same keys with equal values,
 -- however they were built.
 instance PartialEq k => PartialEq v => PartialEq (HashMapBy k h v) where
-  (==) l r = if entryCount l == entryCount r then allIn (hashedEntries l) (rootOf r) else False
+  (==) l r
+    | entryCount l == entryCount r = allIn (hashedEntries l) (rootOf r)
+    | otherwise = False
 
 -- A map as it could be built, `HashMap.fromList #[("one", 1)]`, its
 -- entries in the fold's order.
