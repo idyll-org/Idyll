@@ -51,6 +51,18 @@ record ProfileConfig = { pcBackend : Maybe String, pcSample : Maybe Bool, pcCfg 
 @pub
 record WorkspaceManifest = { wmMembers : List String, wmExclude : List String, wmDefaults : List String, wmVersion : Maybe String, wmDeps : List Dependency }
 
+-- `[build]` (`jobs::BuildSection`): how much of a build runs at once,
+-- each part only if it says it. `bsJobs` is `Just 0` for `jobs = 0`, one
+-- per core, which the driver reads as the number of cores; `bsKnown` is
+-- false if the last `jobs` said a number boot/ cannot give as the driver
+-- does (that, or one past what an `Int` holds).
+@pub
+record BuildSection = { bsJobs : Maybe Int, bsKnown : Bool, bsParallel : Maybe Bool }
+
+@pub
+noBuild : BuildSection
+noBuild = BuildSection { bsJobs = Nothing, bsKnown = True, bsParallel = Nothing }
+
 @pub
 record Manifest = {
   mName : String,
@@ -61,7 +73,8 @@ record Manifest = {
   mFeatures : List (String, List String),
   mIsPackage : Bool,
   mWorkspace : Maybe WorkspaceManifest,
-  mProblems : List String
+  mProblems : List String,
+  mBuild : BuildSection
 }
 
 -- What a manifest takes from its workspace, still to be looked up.
@@ -78,7 +91,8 @@ record Pm = {
   pmSays : Bool,
   pmWorkspace : Maybe WorkspaceManifest,
   pmInherits : Inherits,
-  pmFeatures : List (String, List String)
+  pmFeatures : List (String, List String),
+  pmBuild : BuildSection
 }
 
 @pub
@@ -278,10 +292,10 @@ withWs pm w = { pm | pmWorkspace = Just w }
 @pub
 parseManifest : (text : String) -> (dir : String) -> (Manifest, Inherits) ! Div
 parseManifest text dir =
-  let start = Pm { pmName = packageName dir, pmVersion = "0.0.0", pmDeps = Nil, pmWarnings = Nil, pmProfiles = Nil, pmSection = "", pmSays = False, pmWorkspace = Nothing, pmInherits = Inherits { inVersion = False, inDeps = Nil }, pmFeatures = Nil } in
+  let start = Pm { pmName = packageName dir, pmVersion = "0.0.0", pmDeps = Nil, pmWarnings = Nil, pmProfiles = Nil, pmSection = "", pmSays = False, pmWorkspace = Nothing, pmInherits = Inherits { inVersion = False, inDeps = Nil }, pmFeatures = Nil, pmBuild = noBuild } in
   let pm = L.foldl manifestLine start (logicalLines text) in
   let isPkg = (case pm.pmWorkspace of { Nothing -> True; Just w -> pm.pmSays }) in
-  (Manifest { mName = pm.pmName, mVersion = pm.pmVersion, mDeps = pm.pmDeps, mWarnings = pm.pmWarnings, mProfiles = pm.pmProfiles, mFeatures = pm.pmFeatures, mIsPackage = isPkg, mWorkspace = pm.pmWorkspace, mProblems = Nil }, pm.pmInherits)
+  (Manifest { mName = pm.pmName, mVersion = pm.pmVersion, mDeps = pm.pmDeps, mWarnings = pm.pmWarnings, mProfiles = pm.pmProfiles, mFeatures = pm.pmFeatures, mIsPackage = isPkg, mWorkspace = pm.pmWorkspace, mProblems = Nil, mBuild = pm.pmBuild }, pm.pmInherits)
 
 manifestLine : (pm : Pm) -> (line : String) -> Pm ! Div
 manifestLine pm line = case header line of
@@ -327,6 +341,12 @@ keyValue pm "workspace.dependencies" key value = (case depSource value key of
     (case src of
       Just source -> (case depFeatures value of { (fs, d) -> let w = wsOf pm2 in withWs pm2 { w | wmDeps = snoc w.wmDeps (Dependency { depName = key, depSource = source, depFeatures = fs, depDefaults = d }) } })
       Nothing -> pm2))
+keyValue pm "build" key value =
+  let b = pm.pmBuild in
+  if key == "jobs" then (case parseJobs (unquote value) of
+    (n, known) -> { pm | pmBuild = { b | bsJobs = n, bsKnown = known } })
+  else if key == "parallel-parts" or key == "parallel_parts" then { pm | pmBuild = { b | bsParallel = parseBool value } }
+  else pm
 keyValue pm section key value =
   if section == "package" or section == "" then packageKey pm section key value
   else (case P.stripPrefix "profile." section of
@@ -342,6 +362,38 @@ packageKey pm0 section key value =
   else if key == "version" then { pm | pmVersion = unquote value }
   else if (case fromWorkspace key value of { Just k -> k == "version"; Nothing -> False }) then { pm | pmInherits = { inh | inVersion = True } }
   else pm
+
+-- `jobs = N` (`jobs::parse_jobs`, a `usize`): a number, `+` before it or
+-- not, none if it is no number or more than a `usize` holds; and whether
+-- boot/ knows it as the driver does (not `0`, which is one per core, nor
+-- more than an `Int` holds, which a `usize` may).
+parseJobs : (value : String) -> (Maybe Int, Bool) ! Div
+parseJobs value =
+  let v = P.trim value in
+  let digits = (case P.stripPrefix "+" v of { Just d -> d; Nothing -> v }) in
+  if S.isEmpty digits or (if allDigits digits 0 then False else True) then (Nothing, True)
+  else
+    let sig = dropZeros digits in
+    if S.byteLength sig > 20 then (Nothing, True)
+    else if S.byteLength sig > 18 then (Just 0, False)
+    else (case S.toInt digits of
+      Just n -> (Just n, n > 0)
+      Nothing -> (Nothing, True))
+
+allDigits : (s : String) -> (i : Int) -> Bool ! Div
+allDigits s i = if i >= S.byteLength s then True else (let c = stringByteAt s i in c >= 48 and c <= 57 and allDigits s (i + 1))
+
+dropZeros : (s : String) -> String ! Div
+dropZeros s = if S.byteLength s > 0 and stringByteAt s 0 == 48 then dropZeros (S.drop s 1) else s
+
+-- `true`, `1`, `yes`, `on`; `false`, `0`, `no`, `off`, quoted or not, in
+-- any case (`jobs::parse_bool`).
+parseBool : (value : String) -> Maybe Bool ! Div
+parseBool value =
+  let v = S.toLower (unquote value) in
+  if v == "true" or v == "1" or v == "yes" or v == "on" then Just True
+  else if v == "false" or v == "0" or v == "no" or v == "off" then Just False
+  else Nothing
 
 backendOf : (s : String) -> Maybe String
 backendOf "glade" = Just "glade"
@@ -511,6 +563,12 @@ optText : (m : Maybe String) -> String
 optText (Just s) = s
 optText Nothing = "-"
 
+-- `[build]`, if it said anything.
+buildDump : (b : BuildSection) -> List String
+buildDump b = case (b.bsJobs, b.bsParallel) of
+  (Nothing, Nothing) -> Nil
+  (j, p) -> ("build jobs " ++ (case j of { Just n -> showInt n; Nothing -> "-" }) ++ " parallel-parts " ++ optBool p) :: Nil
+
 optBool : (m : Maybe Bool) -> String
 optBool (Just True) = "true"
 optBool (Just False) = "false"
@@ -518,11 +576,16 @@ optBool Nothing = "-"
 
 -- A manifest written out, a line a thing: its name, version, whether it
 -- is a package's, its dependencies in order, its features and profiles by
--- name, its workspace, its warnings and problems
--- (`tests/support/differential.rs`'s `manifest_dump`).
+-- name, its workspace, its `[build]` if it says one, its warnings and
+-- problems (`tests/support/driver.rs`'s `manifest_dump`).
 @pub
 manifestDump : (m : Manifest) -> String ! Div
-manifestDump m = S.join "\n" (L.concat (
+manifestDump m =
+  if m.mBuild.bsKnown then manifestLines m
+  else "(unsupported `[build] jobs` of 0, the cores of the machine the driver runs on, or of more than an Int holds)"
+
+manifestLines : (m : Manifest) -> String ! Div
+manifestLines m = S.join "\n" (L.concat (
   (("name " ++ m.mName) :: ("version " ++ m.mVersion) :: ("package " ++ (if m.mIsPackage then "true" else "false")) :: Nil)
   :: L.map (\(d : Dependency) -> "dep " ++ depDump d) m.mDeps
   :: L.map (\(f : (String, List String)) -> (case f of { (k, v) -> "feature " ++ k ++ " " ++ listed v })) (byKey m.mFeatures)
@@ -530,6 +593,7 @@ manifestDump m = S.join "\n" (L.concat (
   :: (case m.mWorkspace of
     Just w -> ("workspace members " ++ listed w.wmMembers ++ " exclude " ++ listed w.wmExclude ++ " default-members " ++ listed w.wmDefaults ++ " version " ++ optText w.wmVersion) :: L.map (\(d : Dependency) -> "workspace-dep " ++ depDump d) w.wmDeps
     Nothing -> Nil)
+  :: buildDump m.mBuild
   :: L.map (\(w : String) -> "warning " ++ w) m.mWarnings
   :: L.map (\(p : String) -> "problem " ++ p) m.mProblems
   :: Nil))

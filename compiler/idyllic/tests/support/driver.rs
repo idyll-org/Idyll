@@ -59,6 +59,13 @@ pub fn manifest_dump(m: &Manifest) -> String {
         ));
         out.extend(w.deps.iter().map(|d| format!("workspace-dep {}", dep_dump(d))));
     }
+    if m.build != Default::default() {
+        out.push(format!(
+            "build jobs {} parallel-parts {}",
+            m.build.jobs.map_or("-".to_string(), |n| n.to_string()),
+            m.build.parallel_parts.map_or("-", |p| if p { "true" } else { "false" })
+        ));
+    }
     out.extend(m.warnings.iter().map(|w| format!("warning {w}")));
     out.extend(m.problems.iter().map(|p| format!("problem {p}")));
     out.join("\n")
@@ -581,6 +588,15 @@ pub const MANIFEST_CORNERS: &[&str] = &[
     "[workspace]\nmembers = [\"a\", \"b\"]\nexclude = [\"c\"]\ndefault_members = [\"a\"]\n[workspace.package]\nversion = \"9.9.9\"\nname = \"Ignored\"\n[workspace.dependencies]\nU = { path = \"u\" }\nV = \"v\"\nW = { git = \"w\", tag = \"t\", features = [\"f\"] }\n",
     "[package]\nname = \"Both\"\n[workspace]\nmembers = []\n",
     "name = \"TopWs\"\n[workspace.package]\n",
+    // how much of a build runs at once
+    "[package]\nname = \"Build\"\n[build]\njobs = 3\nparallel-parts = true\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = \"+04\"\nparallel_parts = \"NO\"\nunknown = 1\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = 2\njobs = many\nparallel-parts = On\nparallel-parts = maybe\n",
+    "[package]\nname = \"Build\"\n[ build ]\njobs = -1\nparallel-parts = \"\"yes\"\"\n[package]\nversion = \"1.0.0\"\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = 0\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = 99999999999999999999999\n",
+    "[package]\nname = \"Build\"\n[build]\nparallel-parts = 1\n[build.more]\njobs = 5\n",
+    "[workspace]\nmembers = []\n[build]\njobs = 1\nparallel-parts = off\n",
 ];
 
 /// Lockfiles: their entries, versions, comments, and what is passed over.

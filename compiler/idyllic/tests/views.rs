@@ -348,7 +348,7 @@ fn a_package_of_parts_gives_the_match_patterns_of_each() {
     };
     let out = pipeline::compile_package_with(
         &util,
-        Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None },
+        Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false },
         &OPTIONS,
     );
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
@@ -357,7 +357,7 @@ fn a_package_of_parts_gives_the_match_patterns_of_each() {
                name : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\nname three = \"three\"\nname four = \"four\"\n\
                name (succ2 n) = \"many\"\nname (S n) = \"one\"\n\n\
                (name Z, name (S Z), name two, name three, name four, name (S four))\n";
-    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None };
+    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     let out = pipeline::run_package_with(&package("App", app), deps, &OPTIONS, Vec::new());
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     match (&out.evaluation, &out.body_type) {

@@ -691,9 +691,10 @@ package model, is ported (`Driver.idl` writes each piece out for the tests):
   lines joined), `[package]`, `[dependencies]` (a bare path, `path`, `git`
   with `branch`, `tag`, `rev` or `version`, `features`,
   `default-features`, `workspace = true`), `[features]`, `[profile.*]`
-  (`backend`, `native`, `profile`, `cfg`), `[workspace]` and its
-  `package` and `dependencies`, with its warnings and problems, word for
-  word; `Manifest::load` (the file found by its name or misspelt, what a
+  (`backend`, `native`, `profile`, `cfg`), `[build]` (`jobs`,
+  `parallel-parts`, as `jobs.rs` reads them; `jobs = 0`, the machine's
+  cores, is `(unsupported ..)`), `[workspace]` and its `package` and
+  `dependencies`, with its warnings and problems, word for word; `Manifest::load` (the file found by its name or misspelt, what a
   member takes from its workspace filled in) and `find`.
 - `Semver.idl` is `semver.rs`: versions, kept as their digits so that every
   `u64` compares and prints as Rust's, pre-releases, requirements, `best`.
@@ -746,9 +747,11 @@ program together.
   and the packages it depends on, directly or not, compiled (each by the
   name it calls it, `gpDepNames`), as a program whose `main` is run, with
   the `@cfg` flags `configure` gave it. Its uniques start where the
-  driver's do: the first package's at `ID_CHUNK` (above Std's end), each
-  after on the next boundary of it. The first that does not compile
-  stops the build.
+  driver's do: the package at place k of the order at (k+1) *
+  `PACKAGE_SLOT` (1 << 32, `incremental::slot`), whatever the packages
+  before it came to. The first that does not compile stops the build.
+  (The driver compiles packages at once, on threads; boot/ one after
+  another, which names them the same.)
 - A package's operators are grouped by what its modules, the prelude and
   the packages it depends on declare (`fixities`), two that disagree an
   error; what it declares itself goes with it (`pkFixities`).
@@ -758,7 +761,10 @@ program together.
   the root's part last), each part renamed with the names of the parts it
   imports as modules of its own (`Rename.renamePart`, `rename_part`) and
   checked against them, its uniques on the next boundary of 4096 after the
-  part before; then made one package (`Packages.merge`): each part's code
+  part before (with `[build] parallel-parts`, each part in a window of
+  `PART_WINDOW`, 1 << 20, of its own, as the driver's parts checked at
+  once are, back to one after another if a part outgrows it; checked here
+  one after another all the same, and `IDYLL_PARALLEL_PARTS` not read); then made one package (`Packages.merge`): each part's code
   moved to the slots after those before it, its metavariables solved
   away. Std is compiled so too, as the driver compiles it.
 - The program (`Build.linkedProgram`): a program of nothing checked with
