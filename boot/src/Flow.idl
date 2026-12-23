@@ -14,10 +14,10 @@
 -- name, the last read winning, as the Rust one reads them.
 
 use Cut (Rep, Symbol, Bnd, Method, Producer, Consumer, Arm, Statement, Handler, Clause, OpDecl, EffectDecl, Def, Val, Program, child, symbolText, repText, repEq)
-use Cut.Rep (QI64, QWord, QF64, QF32, QStr, QPtr, QVar, QAny)
-use Cut.Producer (PCon, PTuple, PMu, PCocase)
-use Cut.Consumer (KHalt, KMuTilde, KCase)
-use Cut.Statement (SCall, SPrim, SLet, SHandle, SPerform, SError)
+use Cut.Rep (I64, Word, F64, F32, Str, Ptr, Var, Any)
+use Cut.Producer (Con, Tuple, Mu, Cocase)
+use Cut.Consumer (Halt, MuTilde, Case)
+use Cut.Statement (Call, Prim, Let, Handle, Perform, Error)
 use State (Checks)
 use Value as V
 use OrdMap as M
@@ -195,27 +195,27 @@ putAll f to held (t :: rest) =
 -- Where the value `p` makes is, and how it is held.
 producer : (f : Fw) -> (p : Producer) -> (Int, Maybe Rep) ! Checks
 producer f p = case p of
-  Producer.PVar x -> (place f (pVar x), M.lookup x (getRef f.fwHeld))
-  Producer.PVal s -> (place f ("l " ++ symbolText s), Nothing)
+  Producer.Var x -> (place f (pVar x), M.lookup x (getRef f.fwHeld))
+  Producer.Val s -> (place f ("l " ++ symbolText s), Nothing)
   _ ->
     let at = fresh f in
     (case p of
-      Producer.PInt n -> (at, Just QI64)
-      Producer.PFloat x -> (at, Just QF64)
-      Producer.PStr s -> (at, Just QStr)
-      Producer.PChar c -> (at, Just Rep.QChar)
-      Producer.PBool b -> (at, Just Rep.QBool)
-      Producer.PUnit -> (at, Just Rep.QUnit)
-      Producer.PDesc r -> let _ = put f at (Desc r) in (at, Just Rep.QDesc)
-      PCon c args -> let _ = eachField f c args 0 in (at, Just QPtr)
-      PTuple args -> let _ = eachTuple f args 0 in (at, Just QPtr)
-      Producer.PArray args -> let _ = eachStored f args in (at, Just QPtr)
-      PCocase ms ->
+      Producer.Int n -> (at, Just I64)
+      Producer.Float x -> (at, Just F64)
+      Producer.Str s -> (at, Just Str)
+      Producer.Char c -> (at, Just Rep.Char)
+      Producer.Bool b -> (at, Just Rep.Bool)
+      Producer.Unit -> (at, Just Rep.Unit)
+      Producer.Desc r -> let _ = put f at (Desc r) in (at, Just Rep.Desc)
+      Con c args -> let _ = eachField f c args 0 in (at, Just Ptr)
+      Tuple args -> let _ = eachTuple f args 0 in (at, Just Ptr)
+      Producer.Array args -> let _ = eachStored f args in (at, Just Ptr)
+      Cocase ms ->
         let o = M.size (getRef f.fwObjects) in
         let _ = setRef f.fwObjects (M.insert o ms (getRef f.fwObjects)) in
         let _ = put f at (Object o) in
         let _ = eachMethod f ms in
-        (at, Just QPtr)
+        (at, Just Ptr)
       _ -> (at, Nothing))
 
 eachMethod : (f : Fw) -> (ms : List Method) -> () ! Checks
@@ -276,22 +276,22 @@ eachOpArg f op (a :: rest) i =
 -- says), given to `k`: and the variable that takes it, if one does.
 give : (f : Fw) -> (from : Int) -> (held : Maybe Rep) -> (gives : Bool) -> (k : Consumer) -> Maybe Bnd ! Checks
 give f from held gives k = case k of
-  Consumer.KVar j ->
+  Consumer.Var j ->
     let to = place f (pCont j) in
     let _ = goesTo f from to gives in
     let _ = (if gives then () else put f to (Held held)) in
     Nothing
-  KHalt -> (case getRef f.fwHalt of
+  Halt -> (case getRef f.fwHalt of
     Just to -> let _ = goesTo f from to False in Nothing
     Nothing -> Nothing)
-  KMuTilde x s ->
+  MuTilde x s ->
     let _ = hold f x.bnName x.bnRep in
     let to = place f (pVar x.bnName) in
     let _ = goesTo f from to False in
     let _ = statement f s in
     Just x
-  KCase arms -> let _ = eachArm f arms in Nothing
-  Consumer.KMethod name args conts ->
+  Case arms -> let _ = eachArm f arms in Nothing
+  Consumer.Method name args conts ->
     let given = producersOf f args in
     let gives2 = fresh f in
     let wants = (case conts of
@@ -329,39 +329,39 @@ armFields f ctor (b :: rest) i =
 
 statement : (f : Fw) -> (s : Statement) -> () ! Checks
 statement f s = case s of
-  Statement.SCut (PMu k body) c ->
+  Statement.Cut (Mu k body) c ->
     let _ = statement f body in
     let from = place f (pCont k) in
     let _ = give f from Nothing True c in
     ()
-  Statement.SCut p c -> (case producer f p of
+  Statement.Cut p c -> (case producer f p of
     (from, held) -> let _ = give f from held False c in ())
-  SLet x p body ->
+  Let x p body ->
     let from = fst (producer f p) in
     let _ = hold f x.bnName x.bnRep in
     let to = place f (pVar x.bnName) in
     let _ = goesTo f from to False in
     statement f body
-  SCall g args conts ->
+  Call g args conts ->
     let froms = firstsOf (producersOf f args) in
     (case M.lookup (symbolText g) f.fwDefs of
       Nothing -> ()
       Just d ->
         let _ = paramsTo f froms d.dfParams in
         contsTo f d.dfConts conts)
-  SPrim op args conts ->
+  Prim op args conts ->
     let reads = op == "arrayGet" or op == "arrayGetOr" or op == "getRef" or op == "stGetArray" or op == "arrayPop" or op == "getCompact" in
     let stored = place f pStored in
     let _ = eachStored f args in
     let from = (if reads then stored else fresh f) in
     giveAll f from conts
-  SPerform op args k ->
+  Perform op args k ->
     let _ = eachOpArg f op args 0 in
     let from = place f (pGives op) in
     let held = M.lookup (symbolText op) f.fwOps in
     let _ = give f from held False k in
     ()
-  SHandle h ->
+  Handle h ->
     let gives = fresh f in
     let handle = M.size (getRef f.fwHandles) in
     let _ = setRef f.fwHandles (M.insert handle gives (getRef f.fwHandles)) in
@@ -378,7 +378,7 @@ statement f s = case s of
         let _ = statement f h.hdBody in
         let _ = give f gives Nothing True h.hdCont in
         ())
-  SError e -> ()
+  Error e -> ()
 
 firstsOf : (xs : List (Int, Maybe Rep)) -> List Int
 firstsOf Nil = Nil
@@ -408,7 +408,7 @@ eachClause f (c :: rest) gives handle =
   let _ = binds f c.clParams in
   let _ = clauseParams f c.clOp c.clParams 0 in
   let r = place f (pVar c.clResumption) in
-  let _ = hold f c.clResumption QPtr in
+  let _ = hold f c.clResumption Ptr in
   let _ = put f r (Resume c.clOp handle) in
   let k = place f (pCont c.clCont) in
   let _ = goesTo f k gives True in
@@ -479,7 +479,7 @@ calledEach f (s :: rest) t = let _ = called f s t in calledEach f rest t
 -- nothing if it is not known.
 ways : (f : Fw) -> (r : Rep) -> (deep : Int) -> Maybe (List Rep) ! Checks
 ways f r deep = case r of
-  QVar a -> (case M.lookup a f.fwDescs of
+  Var a -> (case M.lookup a f.fwDescs of
     Nothing -> Nothing
     Just d -> (case M.lookup (pVar d) (getRef f.fwIds) of
       Nothing -> Nothing
@@ -501,18 +501,18 @@ waysOf f (t :: rest) deep acc = waysOf f rest deep acc
 -- `goes`).
 @pub
 goes : (held : Rep) -> (want : Rep) -> Bool
-goes held want = repEq held want or repEq held Rep.QUnit or alike held want or (repEq want Rep.QUnit and (repEq held Rep.QDesc or alike held QAny))
+goes held want = repEq held want or repEq held Rep.Unit or alike held want or (repEq want Rep.Unit and (repEq held Rep.Desc or alike held Any))
 
 isPointer : (r : Rep) -> Bool
-isPointer QAny = True
-isPointer QPtr = True
-isPointer QStr = True
+isPointer Any = True
+isPointer Ptr = True
+isPointer Str = True
 isPointer r = False
 
 -- Whether one may be given for the other as it is.
 @pub
 alike : (a : Rep) -> (b : Rep) -> Bool
-alike a b = (repEq a QAny and isPointer b) or (repEq b QAny and isPointer a)
+alike a b = (repEq a Any and isPointer b) or (repEq b Any and isPointer a)
 
 -- Whether something that may be held each of `ways` cannot be what every
 -- function there, which has it as one of `theirs`, says: none fits, or it
@@ -525,7 +525,7 @@ unfit wayz theirs flip =
 
 allAny : (rs : List Rep) -> Bool
 allAny Nil = True
-allAny (r :: rest) = repEq r QAny and allAny rest
+allAny (r :: rest) = repEq r Any and allAny rest
 
 fitsOne : (w : Rep) -> (theirs : List Rep) -> (flip : Bool) -> Bool
 fitsOne w Nil flip = False
@@ -601,7 +601,7 @@ argWrongs f s objects resumed ((a, held) :: rest) i =
     Just given ->
       -- (one that takes a box is nowhere but where its clause resumes,
       -- or a part of that: so it is held to by itself)
-      if i == 0 and containsRep QAny resumed and unfit given (QAny :: Nil) False then
+      if i == 0 and containsRep Any resumed and unfit given (Any :: Nil) False then
         ("in " ++ s.siAt ++ ": a resumption is given " ++ listed given ++ ", and takes `any`") :: Nil
       else
         let takes = V.appendL (paramReps objects i) (if i == 0 then resumed else Nil) in

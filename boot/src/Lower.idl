@@ -38,11 +38,11 @@ use Typer.Shown (ShNumber, ShBox, ShData, ShNothing)
 use Typer.ShownField (SfType)
 use Typer as Y
 use Cut (Rep, Symbol, Bnd, EffectRow, Method, Producer, Consumer, Arm, Statement, Handler, Clause, DataDecl, OpDecl, EffectDecl, Kind, Def, Val, Export, Program, idyll, child, symEq, symbolText)
-use Cut.Rep (QI64, QWord, QF64, QF32, QStr, QPtr, QDesc, QAny)
-use Cut.Producer (PVar, PCon, PTuple, PMu, PCocase)
-use Cut.Consumer (KHalt, KMuTilde, KCase)
-use Cut.Statement (SCall, SPrim, SPerform, SError)
-use Cut.Kind (KManyEffect)
+use Cut.Rep (I64, Word, F64, F32, Str, Ptr, Desc, Any)
+use Cut.Producer (Var, Con, Tuple, Mu, Cocase)
+use Cut.Consumer (Halt, MuTilde, Case)
+use Cut.Statement (Call, Prim, Perform, Error)
+use Cut.Kind (ManyEffect)
 use Cut as K
 use Packages (Package, Checked)
 use Natives (NativeKind, nativeNamed)
@@ -278,14 +278,14 @@ shiftedUnder c by own = C.transform (\(x : Core) (d : Int) -> (case x of
 -- How an erased argument whose type is held as `rep` is bound by a
 -- function that is a value.
 erasedAs : (r : Rep) -> Rep
-erasedAs QAny = QPtr
+erasedAs Any = Ptr
 erasedAs r = r
 
 -- Whether a value represented as `rep` is so as `any` too.
 sameAsAny : (r : Rep) -> Bool
-sameAsAny QAny = True
-sameAsAny QPtr = True
-sameAsAny QStr = True
+sameAsAny Any = True
+sameAsAny Ptr = True
+sameAsAny Str = True
 sameAsAny r = False
 
 -- Whether `env`'s variable at `lvl` is there when the program runs.
@@ -307,7 +307,7 @@ valueVar env c = case c of
 
 -- `k`, given something in the variable `y`, bound again as `rep`.
 rebound : (y : String) -> (r : Rep) -> (k : Consumer) -> Consumer
-rebound y r k = KMuTilde (Bnd { bnName = y, bnRep = r }) (Statement.SCut (PVar y) k)
+rebound y r k = MuTilde (Bnd { bnName = y, bnRep = r }) (Statement.Cut (Var y) k)
 
 bnd : (name : String) -> (r : Rep) -> Bnd
 bnd name r = Bnd { bnName = name, bnRep = r }
@@ -315,21 +315,21 @@ bnd name r = Bnd { bnName = name, bnRep = r }
 -- `s`, with what it uses bound before it.
 binding : (bound : List (String, Rep, Producer)) -> (s : Statement) -> Statement
 binding Nil s = s
-binding ((name, r, p) :: rest) s = Statement.SCut p (KMuTilde (bnd name r) (binding rest s))
+binding ((name, r, p) :: rest) s = Statement.Cut p (MuTilde (bnd name r) (binding rest s))
 
 -- `boxed` if the descriptor `d` is of a word, and `asItIs` if it is of a
 -- pointer or a string.
 isPointer : (d : Producer) -> (b : String) -> (boxed : (String, Statement)) -> (asItIs : (String, Statement)) -> Statement
 isPointer d b (u, boxedS) (v, asItIsS) =
-  let test = SPrim "if" (PVar b :: Nil) (KMuTilde (bnd u Rep.QUnit) boxedS :: KMuTilde (bnd v Rep.QUnit) asItIsS :: Nil) in
-  SPrim "eq" (d :: Producer.PDesc QPtr :: Nil) (KMuTilde (bnd b Rep.QBool) test :: Nil)
+  let test = Prim "if" (Var b :: Nil) (MuTilde (bnd u Rep.Unit) boxedS :: MuTilde (bnd v Rep.Unit) asItIsS :: Nil) in
+  Prim "eq" (d :: Producer.Desc Ptr :: Nil) (MuTilde (bnd b Rep.Bool) test :: Nil)
 
 -- The runtime's primitive that joins strings.
 concatName : String
 concatName = "concatStrings"
 
 primArgs : (op : String) -> (args : List Producer) -> List Producer
-primArgs op args = if op == concatName then Producer.PArray args :: Nil else args
+primArgs op args = if op == concatName then Producer.Array args :: Nil else args
 
 -- Whether a native gives back whatever an array or a cell holds.
 readsStored : (n : String) -> Bool
@@ -402,7 +402,7 @@ anyDefNamed s (d :: rest) = symEq d.dfSymbol s or anyDefNamed s rest
 holding : (l : Lw) -> (h : String) -> (told : Maybe Rep) -> (Bnd, Slot) ! Checks
 holding l h told =
   let n = name l h in
-  let r = (case told of { Just x -> x; Nothing -> QAny }) in
+  let r = (case told of { Just x -> x; Nothing -> Any }) in
   (bnd n r, Slot.SlVar n r)
 
 -- ---------------------------------------------------------------------------
@@ -413,26 +413,26 @@ holding l h told =
 -- `Nothing` if nothing here says what it is.
 settled : (l : Lw) -> (env : Env) -> (r : TRep) -> Maybe Rep ! Checks
 settled l env r = case r of
-  TRep.RI64 -> Just QI64
-  TRep.RWord w -> Just (QWord w)
-  TRep.RF64 -> Just QF64
-  TRep.RF32 -> Just QF32
-  TRep.RBool -> Just Rep.QBool
-  TRep.RUnit -> Just Rep.QUnit
-  TRep.RErased -> Just Rep.QUnit
-  TRep.RStr -> Just QStr
-  TRep.RChar -> Just Rep.QChar
-  TRep.RPtr -> Just QPtr
-  TRep.RAny -> Just QAny
-  TRep.RDesc -> Just QDesc
+  TRep.RI64 -> Just I64
+  TRep.RWord w -> Just (Word w)
+  TRep.RF64 -> Just F64
+  TRep.RF32 -> Just F32
+  TRep.RBool -> Just Rep.Bool
+  TRep.RUnit -> Just Rep.Unit
+  TRep.RErased -> Just Rep.Unit
+  TRep.RStr -> Just Str
+  TRep.RChar -> Just Rep.Char
+  TRep.RPtr -> Just Ptr
+  TRep.RAny -> Just Any
+  TRep.RDesc -> Just Desc
   TRep.RVar lvl -> (case slotAt env lvl of
-    Just (SlTypeVar (Just d) a) -> Just (Rep.QVar a)
+    Just (SlTypeVar (Just d) a) -> Just (Rep.Var a)
     _ -> Nothing)
   RField lvl i -> (case findField env.eFields lvl i of
-    Just (Just d, a) -> Just (Rep.QVar a)
-    _ -> (case key env r of { Just (d, a) -> Just (Rep.QVar a); Nothing -> Nothing }))
-  ROf at -> (case key env r of { Just (d, a) -> Just (Rep.QVar a); Nothing -> Nothing })
-  RStuck at -> (case key env r of { Just (d, a) -> Just (Rep.QVar a); Nothing -> Nothing })
+    Just (Just d, a) -> Just (Rep.Var a)
+    _ -> (case key env r of { Just (d, a) -> Just (Rep.Var a); Nothing -> Nothing }))
+  ROf at -> (case key env r of { Just (d, a) -> Just (Rep.Var a); Nothing -> Nothing })
+  RStuck at -> (case key env r of { Just (d, a) -> Just (Rep.Var a); Nothing -> Nothing })
   RComputed -> Nothing
 
 findField : (fs : List (Int, Int, Maybe String, String)) -> (lvl : Int) -> (i : Int) -> Maybe (Maybe String, String)
@@ -483,7 +483,7 @@ tellsAll l env r (lvl :: rest) all missing = case slotAt env lvl of
 tells : (r : TRep) -> (slot : Maybe Slot) -> Bool
 tells r slot = case (r, slot) of
   (TRep.RVar x, Just (SlTypeVar (Just d) a)) -> True
-  (TRep.RVar x, Just (Slot.SlVar v QDesc)) -> True
+  (TRep.RVar x, Just (Slot.SlVar v Desc)) -> True
   (ROf x, Just (SlTypeVar (Just d) a)) -> True
   (ROf x, Just (SlFamily d w)) -> True
   (ROf x, Just (Slot.SlVar v q)) -> True
@@ -578,7 +578,7 @@ firstCaptured : (l : Lw) -> (env : Env) -> (ls : List Int) -> Maybe TRep ! Check
 firstCaptured l env Nil = Nothing
 firstCaptured l env (lvl :: rest) = case slotAt env lvl of
   Just (Slot.SlVar v q) ->
-    if K.repEq q QDesc then firstCaptured l env rest
+    if K.repEq q Desc then firstCaptured l env rest
     else
       let r = Y.rep l.lwTy env.eScope (Y.varType env.eScope lvl) in
       if (case r of { TRep.RVar x -> True; ROf x -> True; RField x i -> True; _ -> False }) and opens l env r then Just r else firstCaptured l env rest
@@ -594,7 +594,7 @@ repOf l env c =
     Nothing ->
       let t = Y.typeText l.lwTy env.eScope c in
       let _ = refuse l env t r in
-      QAny
+      Any
 
 -- Refuse a program that does more with a value of type `t` than is
 -- lowered, `t` being a type that computes: `Of b`, an `Int` or a
@@ -683,9 +683,9 @@ toplevel l env sym rhs =
     let body = (case mayAbort l env rhs of
       Just abort ->
         let b = name l "b" in
-        let body0 = term l env rhs (Consumer.KVar b) in
-        abortHandler l abort b body0 r KHalt
-      Nothing -> term l env rhs KHalt) in
+        let body0 = term l env rhs (Consumer.Var b) in
+        abortHandler l abort b body0 r Halt
+      Nothing -> term l env rhs Halt) in
     let _ = setRef l.lwVals (Val { vlSymbol = sym, vlRep = r, vlBody = body } :: getRef l.lwVals) in
     Slot.SlVal sym
 
@@ -743,7 +743,7 @@ paramsLoop l env c out = case lambda c of
           Just (SlFamily d w) -> Param.PmFamily
           last ->
             if V.lengthL env2.eKeys > keys then PmKeyed
-            else if (case last of { Just (Slot.SlVar v q) -> True; _ -> False }) and (case params of { b :: rest -> K.repEq b.bnRep QAny; Nil -> False }) then PmHeld
+            else if (case last of { Just (Slot.SlVar v q) -> True; _ -> False }) and (case params of { b :: rest -> K.repEq b.bnRep Any; Nil -> False }) then PmHeld
             else (case params of
               b :: rest -> (case fields of
                 f :: fs ->
@@ -785,7 +785,7 @@ pairsFrom l env body me lambdas base p =
   else
     let rest = (\(u : ()) -> pairsFrom l env body me lambdas base (p + 1)) in
     (case slotAt env (base + p) of
-      Just (Slot.SlVar v QPtr) ->
+      Just (Slot.SlVar v Ptr) ->
         let tv = Y.varType env.eScope (base + p) in
         if Y.takesValues l.lwTy env.eScope tv 2 then
           let f = lambdas - 1 - p in
@@ -933,7 +933,7 @@ liftEffectVars : (l : Lw) -> (env : Env) -> (lvl : Int) -> (end : Int) -> (acc :
 liftEffectVars l env lvl end acc =
   if lvl >= end then acc
   else (case Y.effectVar l.lwTy env.eScope lvl of
-    Just (e, many) -> liftEffectVars l env (lvl + 1) end (V.snoc acc (lvl, name l e, if many then KManyEffect else Kind.KEffect))
+    Just (e, many) -> liftEffectVars l env (lvl + 1) end (V.snoc acc (lvl, name l e, if many then ManyEffect else Kind.Effect))
     Nothing -> liftEffectVars l env (lvl + 1) end acc)
 
 liftSlots : (l : Lw) -> (dname : String) -> (u : Int) -> (env : Env) -> (uses : Uses) -> (lvl : Int) -> (end : Int) -> (at : Env) -> (binders : List Bnd) -> (repVars : List (String, String)) -> (params : List Param) -> (captured : List Int) -> (Env, List Bnd, List (String, String), List Param, List Int) ! Checks
@@ -942,7 +942,7 @@ liftSlots l dname u env uses lvl end at binders repVars params captured =
   else
     let slot = (case slotAt env lvl of { Just s -> s; Nothing -> SlErased }) in
     let used = (case slot of
-      Slot.SlVar v q -> if K.repEq q QDesc then M.member lvl uses.usAll else M.member lvl uses.usValues
+      Slot.SlVar v q -> if K.repEq q Desc then M.member lvl uses.usAll else M.member lvl uses.usValues
       SlMissing owner -> let _ = (if M.member lvl uses.usValues then want l owner lvl else ()) in False
       _ -> M.member lvl uses.usAll) in
     let next = (\(s2 : Slot) (at2 : Env) (b2 : List Bnd) (r2 : List (String, String)) (p2 : List Param) (c2 : List Int) ->
@@ -956,7 +956,7 @@ liftSlots l dname u env uses lvl end at binders repVars params captured =
     if missing and (if used then False else True) then next (SlMissing (OLocal u)) at binders repVars params captured
     else (case slot of
       -- a type, only its descriptor there
-      Slot.SlVar x QDesc -> liftType l x lvl at binders repVars params captured next
+      Slot.SlVar x Desc -> liftType l x lvl at binders repVars params captured next
       SlTypeVar (Just d) x -> liftType l x lvl at binders repVars params captured next
       -- (how it is passed is by its type where this was defined)
       Slot.SlVar x q ->
@@ -977,11 +977,11 @@ liftSlots l dname u env uses lvl end at binders repVars params captured =
                 (case Y.recordTypeFields l.lwTy tv of
                   Just (ctor, f :: fs) -> (case liftFields l (hint x) lvl (f :: fs) atK binders2 repVarsK of
                     (at3, binders3, repVars3) -> next slot2 at3 binders3 repVars3 (V.snoc params (PmDict rep ctor (fieldPlaces (f :: fs)))) (V.snoc captured lvl))
-                  _ -> next slot2 atK binders2 repVarsK (V.snoc params (if keyed then PmKeyed else if K.repEq rep QAny then PmHeld else Param.PmValue rep)) (V.snoc captured lvl))))
+                  _ -> next slot2 atK binders2 repVarsK (V.snoc params (if keyed then PmKeyed else if K.repEq rep Any then PmHeld else Param.PmValue rep)) (V.snoc captured lvl))))
       SlFamily d w ->
         let dv = name l (hint d) in
         let wv = name l "which" in
-        next (SlFamily dv wv) at (V.appendL binders (bnd dv QDesc :: bnd wv QI64 :: Nil)) repVars (V.snoc params Param.PmFamily) (V.snoc captured lvl)
+        next (SlFamily dv wv) at (V.appendL binders (bnd dv Desc :: bnd wv I64 :: Nil)) repVars (V.snoc params Param.PmFamily) (V.snoc captured lvl)
       SlResume r -> if M.member lvl uses.usValues then
           let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (dname ++ " uses a handler's resumption, which is not lowered yet")) in
           next SlErased at binders repVars params captured
@@ -994,7 +994,7 @@ liftFields l h lvl ((i, nm) :: rest) at binders repVars =
   let ofn = h ++ "_" ++ nm in
   let dv = name l ("d_" ++ ofn) in
   let av = name l ofn in
-  liftFields l h lvl rest { at | eFields = V.snoc at.eFields (lvl, i, Just dv, av) } (V.snoc binders (bnd dv QDesc)) (V.snoc repVars (av, dv))
+  liftFields l h lvl rest { at | eFields = V.snoc at.eFields (lvl, i, Just dv, av) } (V.snoc binders (bnd dv Desc)) (V.snoc repVars (av, dv))
 
 fieldPlaces : (fs : List (Int, String)) -> List Int
 fieldPlaces Nil = Nil
@@ -1005,7 +1005,7 @@ liftType l x lvl at binders repVars params captured next =
   let h = hint x in
   let dv = name l ("d_" ++ h) in
   let av = name l h in
-  next (SlTypeVar (Just dv) av) at (V.snoc binders (bnd dv QDesc)) (V.snoc repVars (av, dv)) (V.snoc params Param.PmDesc) (V.snoc captured lvl)
+  next (SlTypeVar (Just dv) av) at (V.snoc binders (bnd dv Desc)) (V.snoc repVars (av, dv)) (V.snoc params Param.PmDesc) (V.snoc captured lvl)
 
 -- `uses`, of the variables of `s` before `lvl`, and what tells how each
 -- value among them is represented.
@@ -1049,7 +1049,7 @@ defParams l env c params repVars = case lambda c of
     -- an effect variable: declared, `<e: Effect>`, and erased
     let env1 = (case t of
       Just tc -> (case Y.effectBinderKind l.lwTy env.eScope tc of
-        Just many -> { env | eEffectVars = V.snoc env.eEffectVars (Y.scopeLen env.eScope, name l x, if many then KManyEffect else Kind.KEffect) }
+        Just many -> { env | eEffectVars = V.snoc env.eEffectVars (Y.scopeLen env.eScope, name l x, if many then ManyEffect else Kind.Effect) }
         Nothing -> env)
       Nothing -> env) in
     (case bindParam l env1 x grade t params repVars of
@@ -1082,7 +1082,7 @@ finishedWith l sym env params repVars r takesAny takesDesc body =
   let _ = (if takesAny then insertS l.lwAsAny k else ()) in
   let _ = (if takesDesc then insertS l.lwAsDesc k else ()) in
   let _ = setRef l.lwFrames (V.snoc (getRef l.lwFrames) sym) in
-  let s = body (Consumer.KVar k) in
+  let s = body (Consumer.Var k) in
   let _ = setRef l.lwFrames (Y.dropLast (getRef l.lwFrames)) in
   Def { dfSymbol = sym, dfRepVars = repVars, dfEffectVars = effectVarsOf env.eEffectVars, dfParams = params, dfConts = k :: Nil, dfRow = r, dfBody = s }
 
@@ -1147,11 +1147,11 @@ bindParam l env x grade t params repVars =
       if n > 0 then
         let d = name l ("d_" ++ x) in
         let w = name l "which" in
-        (pushSlot env1 (SlFamily d w), V.appendL params (bnd d QDesc :: bnd w QI64 :: Nil), repVars)
+        (pushSlot env1 (SlFamily d w), V.appendL params (bnd d Desc :: bnd w I64 :: Nil), repVars)
       else
         let d = name l ("d_" ++ x) in
         let a = name l x in
-        (pushSlot env1 (SlTypeVar (Just d) a), V.snoc params (bnd d QDesc), V.snoc repVars (a, d))
+        (pushSlot env1 (SlTypeVar (Just d) a), V.snoc params (bnd d Desc), V.snoc repVars (a, d))
     Nothing ->
       if isZeroG grade then (pushSlot env1 SlErased, params, repVars)
       else
@@ -1184,7 +1184,7 @@ recordFields l x lvl ((i, nm) :: rest) env params repVars =
   let h = x ++ "_" ++ nm in
   let d = name l ("d_" ++ h) in
   let a = name l h in
-  recordFields l x lvl rest { env | eFields = V.snoc env.eFields (lvl, i, Just d, a) } (V.snoc params (bnd d QDesc)) (V.snoc repVars (a, d))
+  recordFields l x lvl rest { env | eFields = V.snoc env.eFields (lvl, i, Just d, a) } (V.snoc params (bnd d Desc)) (V.snoc repVars (a, d))
 
 -- A method's parameter (a closure's, or a handler clause's), and the same
 -- for one that is erased.
@@ -1197,7 +1197,7 @@ bindMethodParam l env x grade t asAny =
   let r = Y.rep l.lwTy scope tv in
   if isZeroG grade then
     let env2 = pushSlot { env1 | eErased = V.snoc env1.eErased env1.eCount } SlErased in
-    let q = (if asAny then Rep.QUnit else erasedAs (repTold l env2 r tv)) in
+    let q = (if asAny then Rep.Unit else erasedAs (repTold l env2 r tv)) in
     (env2, bnd (name l x) q)
   else
     let tld = (case settled l env1 r of
@@ -1214,8 +1214,8 @@ bindMethodParam l env x grade t asAny =
 term : (l : Lw) -> (env : Env) -> (c : Core) -> (k : Consumer) -> Statement ! Checks
 term l env c k =
   -- (once the program is beyond this slice, nothing more is lowered)
-  if (case getRef l.lwUnsup of { Just w -> True; Nothing -> False }) then SError "unsupported"
-  else if (case k of { Consumer.KVar kv -> memberS kv (getRef l.lwAsDesc); _ -> False }) then described l env c k
+  if (case getRef l.lwUnsup of { Just w -> True; Nothing -> False }) then Error "unsupported"
+  else if (case k of { Consumer.Var kv -> memberS kv (getRef l.lwAsDesc); _ -> False }) then described l env c k
   else
     let any = takesAny l k in
     case needs l env c any of
@@ -1234,7 +1234,7 @@ termOf l env c k = case c of
   Core.Prim p -> application l env c k
   Opaque u x -> application l env c k
   App f a -> application l env c k
-  Core.Runtime Note.Erased e -> Statement.SCut Producer.PUnit k
+  Core.Runtime Note.Erased e -> Statement.Cut Producer.Unit k
   Core.Runtime (Goal x) e -> goalReached l x
   Core.Runtime Forced inner -> (case inner of
     Core.Case scrutinee alts -> (case alts of
@@ -1243,11 +1243,11 @@ termOf l env c k = case c of
         let scope = Y.altScope l.lwTy env.eScope scrutinee (CaseAlt h n vs body) in
         let innerEnv = pushErased (knowing l env scope) (V.lengthL vs) in
         term l innerEnv body k
-      Nil -> SError "a case with no alternatives was reached")
+      Nil -> Error "a case with no alternatives was reached")
     _ -> term l env inner k)
   Core.Runtime (Binds g t) (Unbox e) -> unbox l env c e k
-  Core.Runtime n inner -> if isLambda c then Statement.SCut (closure l env c) k else term l env inner k
-  Lam x b -> Statement.SCut (closure l env c) k
+  Core.Runtime n inner -> if isLambda c then Statement.Cut (closure l env c) k else term l env inner k
+  Lam x b -> Statement.Cut (closure l env c) k
   Let x rhs body ->
     let r = Y.repOf l.lwTy env.eScope rhs in
     let tld = settled l env r in
@@ -1258,13 +1258,13 @@ termOf l env c k = case c of
         let rest = term l inner body k in
         boundTo l env rhs binder asAny rest)
   Core.Case scrutinee alts -> caseOf l env c scrutinee alts k
-  BoxIntro e -> atom l env e (\(p : Producer) -> Statement.SCut (PTuple (p :: Nil)) k)
+  BoxIntro e -> atom l env e (\(p : Producer) -> Statement.Cut (Tuple (p :: Nil)) k)
   Unbox e -> unbox l env c e k
   Handle body ret clauses -> handle l env body ret clauses k
-  Meta m -> let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet") in SError "a hole"
-  Core.Error -> SError "this does not type check"
+  Meta m -> let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet") in Error "a hole"
+  Core.Error -> Error "this does not type check"
   -- a type, a grade or an effect is nothing at run time
-  _ -> Statement.SCut Producer.PUnit k
+  _ -> Statement.Cut Producer.Unit k
 
 dropN : {a : Type} -> (n : Int) -> (xs : List a) -> List a ! Div
 dropN n xs = if n <= 0 then xs else (case xs of { Nil -> Nil; x :: rest -> dropN (n - 1) rest })
@@ -1280,7 +1280,7 @@ unbox : (l : Lw) -> (env : Env) -> (whole : Core) -> (e : Core) -> (k : Consumer
 unbox l env whole e k =
   let x = name l "x" in
   let r = repOf l env whole in
-  term l env e (KCase (K.Arm { armCtor = Nothing, armFields = bnd x r :: Nil, armBody = Statement.SCut (PVar x) k } :: Nil))
+  term l env e (Case (K.Arm { armCtor = Nothing, armFields = bnd x r :: Nil, armBody = Statement.Cut (Var x) k } :: Nil))
 
 -- `c`'s value as a producer, for `rest` to use.
 atom : (l : Lw) -> (env : Env) -> (c : Core) -> (rest : (p : Producer) -> Statement ! Checks) -> Statement ! Checks
@@ -1289,7 +1289,7 @@ atom l env c rest = case value l env c of
   Nothing ->
     let v = name l "v" in
     let r = repOf l env c in
-    let body = rest (PVar v) in
+    let body = rest (Var v) in
     boundTo l env c (bnd v r) False body
 
 -- Whether `c`'s value is held as `any`.
@@ -1304,19 +1304,19 @@ answered l env c k = if isAny l env c then insertS l.lwAsAny k else ()
 -- Whether `k` takes what it is given as `any`.
 takesAny : (l : Lw) -> (k : Consumer) -> Bool ! Checks
 takesAny l k = case k of
-  Consumer.KVar kv -> memberS kv (getRef l.lwAsAny)
+  Consumer.Var kv -> memberS kv (getRef l.lwAsAny)
   _ -> False
 
 -- What gives `k` the value of `c` as `any`, given it as it is.
 givenAny : (l : Lw) -> (env : Env) -> (c : Core) -> (k : Consumer) -> Consumer ! Checks
 givenAny l env c k =
   let r = repOf l env c in
-  if K.repEq r QAny or makes l c then k
+  if K.repEq r Any or makes l c then k
   else
     let v = name l "v" in
     let bound = newRef Nil in
-    let p = toAny l env (PVar v) r bound in
-    KMuTilde (bnd v r) (binding (getRef bound) (Statement.SCut p k))
+    let p = toAny l env (Var v) r bound in
+    MuTilde (bnd v r) (binding (getRef bound) (Statement.Cut p k))
 
 -- Whether `c` is made where it is: a function, a string or a
 -- constructor's value.
@@ -1335,18 +1335,18 @@ makes l c = case c of
 -- optimiser sees through (`#any`).
 kept : (l : Lw) -> (p : Producer) -> (r : Rep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
 kept l p r bound = case p of
-  PVar x -> if K.repEq r QAny then p else
+  Var x -> if K.repEq r Any then p else
     let k = name l "k" in
     let v = name l "v" in
     let sym = keeper l r in
-    let _ = setRef bound (V.snoc (getRef bound) (v, QAny, PMu k (SCall sym (p :: Nil) (Consumer.KVar k :: Nil)))) in
-    PVar v
+    let _ = setRef bound (V.snoc (getRef bound) (v, Any, Mu k (Call sym (p :: Nil) (Consumer.Var k :: Nil)))) in
+    Var v
   _ -> p
 
 -- The `def` that gives what it is given, a pointer or a string, as `any`.
 keeper : (l : Lw) -> (r : Rep) -> Symbol ! Checks
 keeper l r =
-  let sym = child (idyll "Prelude" "#any") (if K.repEq r QStr then "str" else "ptr") in
+  let sym = child (idyll "Prelude" "#any") (if K.repEq r Str then "str" else "ptr") in
   if anyDefNamed sym (getRef l.lwKeepers) then sym
   else
     let x = name l "x" in
@@ -1354,11 +1354,11 @@ keeper l r =
     let b = name l "b" in
     let no = name l "u" in
     let yes = name l "u" in
-    let unit = (\(u : String) (s : Statement) -> KMuTilde (bnd u Rep.QUnit) s) in
-    let given = Statement.SCut (PVar x) (Consumer.KVar k) in
-    let again = SCall sym (PVar x :: Nil) (Consumer.KVar k :: Nil) in
-    let test = SPrim "if" (PVar b :: Nil) (unit no given :: unit yes again :: Nil) in
-    let body = SPrim "eq" (Producer.PInt 0 :: Producer.PInt 1 :: Nil) (KMuTilde (bnd b Rep.QBool) test :: Nil) in
+    let unit = (\(u : String) (s : Statement) -> MuTilde (bnd u Rep.Unit) s) in
+    let given = Statement.Cut (Var x) (Consumer.Var k) in
+    let again = Call sym (Var x :: Nil) (Consumer.Var k :: Nil) in
+    let test = Prim "if" (Var b :: Nil) (unit no given :: unit yes again :: Nil) in
+    let body = Prim "eq" (Producer.Int 0 :: Producer.Int 1 :: Nil) (MuTilde (bnd b Rep.Bool) test :: Nil) in
     let _ = setRef l.lwKeepers (V.snoc (getRef l.lwKeepers) (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd x r :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })) in
     sym
 
@@ -1369,15 +1369,15 @@ noEffects = K.EffectRow { erEffects = Nil, erVars = Nil }
 -- `x` holds it.
 boundTo : (l : Lw) -> (env : Env) -> (c : Core) -> (x : Bnd) -> (asAny : Bool) -> (rest : Statement) -> Statement ! Checks
 boundTo l env c x asAny rest =
-  if asAny or K.repEq x.bnRep QAny then termAsAny l env c x.bnName rest
+  if asAny or K.repEq x.bnRep Any then termAsAny l env c x.bnName rest
   else term l env c (takenApart x rest)
 
 -- What takes a value into `x` for `rest`: `μ̃ x. rest`, but where all
 -- `rest` does is take `x` apart, and its arms do not name it, the `case`.
 takenApart : (x : Bnd) -> (rest : Statement) -> Consumer ! Div
 takenApart x rest = case rest of
-  Statement.SCut (PVar v) (KCase arms) -> if v == x.bnName and K.repEq x.bnRep QPtr and (if anyArmNames arms x.bnName then False else True) then KCase arms else KMuTilde x rest
-  _ -> KMuTilde x rest
+  Statement.Cut (Var v) (Case arms) -> if v == x.bnName and K.repEq x.bnRep Ptr and (if anyArmNames arms x.bnName then False else True) then Case arms else MuTilde x rest
+  _ -> MuTilde x rest
 
 anyArmNames : (arms : List Arm) -> (x : String) -> Bool ! Div
 anyArmNames Nil x = False
@@ -1386,13 +1386,13 @@ anyArmNames (a :: rest) x = namesStmt a.armBody x or anyArmNames rest x
 -- Whether `s` names the variable (or continuation) `x` anywhere.
 namesStmt : (s : Statement) -> (x : String) -> Bool ! Div
 namesStmt s x = case s of
-  Statement.SCut p c -> namesProd p x or namesCons c x
-  SCall f ps cs -> anyProd ps x or anyCons cs x
-  SPrim op ps cs -> anyProd ps x or anyCons cs x
-  Statement.SLet b p rest -> namesProd p x or namesStmt rest x
-  Statement.SHandle h -> (case h.hdRet of { (b, k, s2) -> namesStmt s2 x }) or namesStmt h.hdBody x or namesCons h.hdCont x or anyClause h.hdClauses x
-  SPerform op ps c -> anyProd ps x or namesCons c x
-  SError e -> False
+  Statement.Cut p c -> namesProd p x or namesCons c x
+  Call f ps cs -> anyProd ps x or anyCons cs x
+  Prim op ps cs -> anyProd ps x or anyCons cs x
+  Statement.Let b p rest -> namesProd p x or namesStmt rest x
+  Statement.Handle h -> (case h.hdRet of { (b, k, s2) -> namesStmt s2 x }) or namesStmt h.hdBody x or namesCons h.hdCont x or anyClause h.hdClauses x
+  Perform op ps c -> anyProd ps x or namesCons c x
+  Error e -> False
 
 anyClause : (cs : List Clause) -> (x : String) -> Bool ! Div
 anyClause Nil x = False
@@ -1400,12 +1400,12 @@ anyClause (c :: rest) x = namesStmt c.clBody x or anyClause rest x
 
 namesProd : (p : Producer) -> (x : String) -> Bool ! Div
 namesProd p x = case p of
-  PVar v -> v == x
-  PCon k ps -> anyProd ps x
-  PTuple ps -> anyProd ps x
-  Producer.PArray ps -> anyProd ps x
-  PMu k s -> namesStmt s x
-  PCocase ms -> anyMethod ms x
+  Var v -> v == x
+  Con k ps -> anyProd ps x
+  Tuple ps -> anyProd ps x
+  Producer.Array ps -> anyProd ps x
+  Mu k s -> namesStmt s x
+  Cocase ms -> anyMethod ms x
   _ -> False
 
 anyMethod : (ms : List Method) -> (x : String) -> Bool ! Div
@@ -1418,11 +1418,11 @@ anyProd (p :: rest) x = namesProd p x or anyProd rest x
 
 namesCons : (c : Consumer) -> (x : String) -> Bool ! Div
 namesCons c x = case c of
-  Consumer.KVar v -> v == x
-  KHalt -> False
-  KMuTilde b s -> namesStmt s x
-  KCase arms -> anyArmNames arms x
-  Consumer.KMethod m ps cs -> anyProd ps x or anyCons cs x
+  Consumer.Var v -> v == x
+  Halt -> False
+  MuTilde b s -> namesStmt s x
+  Case arms -> anyArmNames arms x
+  Consumer.Method m ps cs -> anyProd ps x or anyCons cs x
 
 anyCons : (cs : List Consumer) -> (x : String) -> Bool ! Div
 anyCons Nil x = False
@@ -1433,13 +1433,13 @@ termAsAny : (l : Lw) -> (env : Env) -> (c : Core) -> (v : String) -> (rest : Sta
 termAsAny l env c v rest =
   let j = name l "j" in
   let _ = insertS l.lwAsAny j in
-  let s = term l env c (Consumer.KVar j) in
-  Statement.SCut (PMu j s) (KMuTilde (bnd v QAny) rest)
+  let s = term l env c (Consumer.Var j) in
+  Statement.Cut (Mu j s) (MuTilde (bnd v Any) rest)
 
 -- `c`'s value as a producer that is `any`, for `rest` to use.
 atomAsAny : (l : Lw) -> (env : Env) -> (c : Core) -> (rest : (p : Producer) -> Statement ! Checks) -> Statement ! Checks
 atomAsAny l env c rest = case held l env c of
-  Just v -> rest (PVar v)
+  Just v -> rest (Var v)
   Nothing ->
     let r = Y.repOf l.lwTy env.eScope c in
     (case settled l env r of
@@ -1450,14 +1450,14 @@ atomAsAny l env c rest = case held l env c of
         binding (getRef bound) s)
       Nothing ->
         let v = name l "v" in
-        let body = rest (PVar v) in
+        let body = rest (Var v) in
         termAsAny l env c v body)
 
 -- The variable `c` is, if it is one that holds its value as `any`.
 held : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe String ! Div
 held l env c = case c of
   Core.Var i x -> (case slotOfIndex env i of
-    Just (Slot.SlVar v QAny) -> Just v
+    Just (Slot.SlVar v Any) -> Just v
     _ -> Nothing)
   _ -> Nothing
 
@@ -1470,8 +1470,8 @@ knownAs l env c heldAs k =
     Just q ->
       if K.repEq q heldAs then k
       else if sameAsAny q and sameAsAny heldAs then plainly l q k
-      else if (if K.repEq heldAs QAny then False else True) then (case k of
-        KMuTilde x s -> if K.repEq x.bnRep q then k else rebound (name l "v") q k
+      else if (if K.repEq heldAs Any then False else True) then (case k of
+        MuTilde x s -> if K.repEq x.bnRep q then k else rebound (name l "v") q k
         _ -> rebound (name l "v") q k)
       else k
     Nothing -> k
@@ -1481,16 +1481,16 @@ knownAs l env c heldAs k =
 plainly : (l : Lw) -> (r : Rep) -> (k : Consumer) -> Consumer ! Checks
 plainly l r k =
   let varies = (case k of
-    Consumer.KVar j -> if memberS j (getRef l.lwAsAny) then False else True
-    KMuTilde x s -> (case x.bnRep of { Rep.QVar a -> True; _ -> False })
+    Consumer.Var j -> if memberS j (getRef l.lwAsAny) then False else True
+    MuTilde x s -> (case x.bnRep of { Rep.Var a -> True; _ -> False })
     _ -> False) in
-  if varies and (if K.repEq r QAny then False else True) then rebound (name l "v") r k else k
+  if varies and (if K.repEq r Any then False else True) then rebound (name l "v") r k else k
 
 -- `s`, with `x` bound to what `heldV`, which is `any`, is.
 takenOut : (l : Lw) -> (env : Env) -> (heldV : String) -> (x : Bnd) -> (s : Statement) -> Statement ! Checks
 takenOut l env heldV x s =
-  let thenS = fromAny l env x.bnRep (KMuTilde x s) in
-  Statement.SCut (PVar heldV) thenS
+  let thenS = fromAny l env x.bnRep (MuTilde x s) in
+  Statement.Cut (Var heldV) thenS
 
 -- Several terms' values, in order, each as `any` that says so.
 gathered : (l : Lw) -> (env : Env) -> (cs : List (Core, Bool)) -> (done : List Producer) -> (rest : (ps : List Producer) -> Statement ! Checks) -> Statement ! Checks
@@ -1514,28 +1514,28 @@ value l env c = case c of
     Just (Slot.SlVar v heldAs) ->
       let r = Y.repOf l.lwTy env.eScope c in
       (case settled l env r of
-        Just q -> if K.repEq q heldAs or (sameAsAny q and sameAsAny heldAs) then Just (PVar v) else Nothing
-        Nothing -> if K.repEq heldAs QAny then Nothing else Just (PVar v))
-    Just (SlResume v) -> Just (PVar v)
-    Just (SlMissing owner) -> let _ = want l owner (env.eCount - i - 1) in Just Producer.PUnit
-    Just (Slot.SlVal s) -> Just (Producer.PVal s)
-    Just SlErased -> Just Producer.PUnit
-    Just (SlTypeVar d a) -> Just Producer.PUnit
-    Just (SlFamily d w) -> Just Producer.PUnit
+        Just q -> if K.repEq q heldAs or (sameAsAny q and sameAsAny heldAs) then Just (Var v) else Nothing
+        Nothing -> if K.repEq heldAs Any then Nothing else Just (Var v))
+    Just (SlResume v) -> Just (Var v)
+    Just (SlMissing owner) -> let _ = want l owner (env.eCount - i - 1) in Just Producer.Unit
+    Just (Slot.SlVal s) -> Just (Producer.Val s)
+    Just SlErased -> Just Producer.Unit
+    Just (SlTypeVar d a) -> Just Producer.Unit
+    Just (SlFamily d w) -> Just Producer.Unit
     _ -> Nothing)
-  Core.Lit (Lit.Int n) -> Just (Producer.PInt n)
-  Core.Lit (Lit.Float x) -> Just (Producer.PFloat x)
-  Core.Lit (Lit.Str s) -> Just (Producer.PStr s)
-  Core.Lit (Lit.Char ch) -> Just (Producer.PChar ch)
-  Core.Lit (Lit.Bool b) -> Just (Producer.PBool b)
-  Core.Lit Lit.Unit -> Just Producer.PUnit
-  Core.Runtime Note.Erased e -> Just Producer.PUnit
+  Core.Lit (Lit.Int n) -> Just (Producer.Int n)
+  Core.Lit (Lit.Float x) -> Just (Producer.Float x)
+  Core.Lit (Lit.Str s) -> Just (Producer.Str s)
+  Core.Lit (Lit.Char ch) -> Just (Producer.Char ch)
+  Core.Lit (Lit.Bool b) -> Just (Producer.Bool b)
+  Core.Lit Lit.Unit -> Just Producer.Unit
+  Core.Runtime Note.Erased e -> Just Producer.Unit
   _ -> if isLambda c and (case needs l env c False of { Nothing -> True; _ -> False }) then Just (closure l env c) else Nothing
 
 -- A lambda as codata: an object whose `apply` takes its argument.
 closure : (l : Lw) -> (env : Env) -> (c : Core) -> Producer ! Checks
 closure l env c = case lambda c of
-  Nothing -> Producer.PUnit
+  Nothing -> Producer.Unit
   Just (x, grade, t, body) ->
     -- (the last of several binders: a closure that a closure makes)
     let last = (case getRef l.lwCurried of { Just cur -> Y.exactly cur c; Nothing -> False }) in
@@ -1543,7 +1543,7 @@ closure l env c = case lambda c of
     let generic = (case t of
       Just tc -> (case Y.typeBinder l.lwTy env.eScope tc of { Just n -> True; Nothing -> False })
       Nothing -> False) in
-    if generic then (case t of { Just tc -> genericClosure l env c x grade tc body; Nothing -> Producer.PUnit })
+    if generic then (case t of { Just tc -> genericClosure l env c x grade tc body; Nothing -> Producer.Unit })
     else (case bindMethodParam l env x grade t False of
       (inner, param) ->
         let r = row l inner body in
@@ -1551,12 +1551,12 @@ closure l env c = case lambda c of
         let _ = answered l inner body k in
         let s = (if isLambda body then
             let _ = setRef l.lwCurried (Just body) in
-            let s0 = term l inner body (Consumer.KVar k) in
+            let s0 = term l inner body (Consumer.Var k) in
             let _ = setRef l.lwCurried Nothing in
             s0
-          else if last then opened l inner body Nothing (Consumer.KVar k)
-          else term l inner body (Consumer.KVar k)) in
-        PCocase (K.Method { mtName = "apply", mtParams = param :: Nil, mtConts = k :: Nil, mtRow = r, mtBody = s } :: Nil))
+          else if last then opened l inner body Nothing (Consumer.Var k)
+          else term l inner body (Consumer.Var k)) in
+        Cocase (K.Method { mtName = "apply", mtParams = param :: Nil, mtConts = k :: Nil, mtRow = r, mtBody = s } :: Nil))
 
 -- A closure generic in a type, `\a -> body` with `a : Type`: what comes
 -- after `a` is a `def` of its own, generic in `a`'s representation.
@@ -1575,8 +1575,8 @@ genericClosure l env c x grade t body =
       (case descParams l x reps inside.enGiven Nil of
         (given, binders) ->
           let k = name l "k" in
-          let call = binding inside.enBound (SCall sym given (Consumer.KVar k :: Nil)) in
-          PCocase (K.Method { mtName = "apply", mtParams = binders, mtConts = k :: Nil, mtRow = r, mtBody = call } :: Nil))
+          let call = binding inside.enBound (Call sym given (Consumer.Var k :: Nil)) in
+          Cocase (K.Method { mtName = "apply", mtParams = binders, mtConts = k :: Nil, mtRow = r, mtBody = call } :: Nil))
 
 repsOfBnds : (bs : List Bnd) -> List Rep
 repsOfBnds Nil = Nil
@@ -1586,7 +1586,7 @@ descParams : (l : Lw) -> (x : String) -> (reps : List Rep) -> (given : List Prod
 descParams l x Nil given binders = (given, binders)
 descParams l x (r :: rest) given binders =
   let d = name l ("d_" ++ x) in
-  descParams l x rest (V.snoc given (PVar d)) (V.snoc binders (bnd d r))
+  descParams l x rest (V.snoc given (Var d)) (V.snoc binders (bnd d r))
 
 -- The name of a `def` made of part of the one being lowered, or of the
 -- program's expression.
@@ -1801,10 +1801,10 @@ opened l env body ofR k =
   let inside = enclosed l env uses sym ofR in
   -- (a `k` that takes what it is given as `any`, or a descriptor, does)
   let ta = takesAny l k in
-  let td = (case k of { Consumer.KVar kv -> memberS kv (getRef l.lwAsDesc); _ -> False }) in
+  let td = (case k of { Consumer.Var kv -> memberS kv (getRef l.lwAsDesc); _ -> False }) in
   let d = finishedFor l sym inside.enEnv body inside.enParams inside.enRepVars ta td in
   let _ = pushDef l d in
-  binding inside.enBound (SCall sym inside.enGiven (k :: Nil))
+  binding inside.enBound (Call sym inside.enGiven (k :: Nil))
 
 -- What the `def` `sym`, made of something in `env` that uses `uses` of
 -- it, is given, and the scope it has that in.
@@ -1843,7 +1843,7 @@ bindKey l env r params repVars =
   else
     let d = name l "d_of" in
     let a = name l "of" in
-    ({ env | eKeys = V.snoc env.eKeys (r, d, a) }, V.snoc params (bnd d QDesc), V.snoc repVars (a, d), True)
+    ({ env | eKeys = V.snoc env.eKeys (r, d, a) }, V.snoc params (bnd d Desc), V.snoc repVars (a, d), True)
 
 carriedKeys : (l : Lw) -> (keys : List (TRep, String, String)) -> (to : Enclosed) -> Enclosed ! Checks
 carriedKeys l Nil to = to
@@ -1859,7 +1859,7 @@ enclosedSlots l env uses sym lvl to =
     let push = (\(t2 : Enclosed) (s2 : Slot) -> enclosedSlots l env uses sym (lvl + 1) { t2 | enEnv = pushSlot t2.enEnv s2 }) in
     case slot of
       -- a type matched on, or that a clause is told: a type parameter
-      Slot.SlVar d QDesc -> (case carried l to d (hint d) of
+      Slot.SlVar d Desc -> (case carried l to d (hint d) of
         (to2, dv, av) -> push to2 (SlTypeVar (Just dv) av))
       SlTypeVar (Just d) a -> (case carried l to d a of
         (to2, dv, av) -> push to2 (SlTypeVar (Just dv) av))
@@ -1871,17 +1871,17 @@ enclosedSlots l env uses sym lvl to =
                 let _ = (if memberS v (getRef l.lwConverted) then insertS l.lwConverted binder.bnName else ()) in
                 let _ = (case M.lookup v (getRef l.lwConvertedTakes) of { Just tk -> setRef l.lwConvertedTakes (M.insert binder.bnName tk (getRef l.lwConvertedTakes)); Nothing -> () }) in
                 let _ = (if memberS v (getRef l.lwPairs) then insertS l.lwPairs binder.bnName else ()) in
-                push { to3 | enParams = V.snoc to3.enParams binder, enGiven = V.snoc to3.enGiven (PVar v) } slot2))
+                push { to3 | enParams = V.snoc to3.enParams binder, enGiven = V.snoc to3.enGiven (Var v) } slot2))
         else push to (SlMissing (OPart sym))
       SlFamily d w ->
         let dv = name l (hint d) in
         let wv = name l "which" in
-        push { to | enParams = V.appendL to.enParams (bnd dv QDesc :: bnd wv QI64 :: Nil), enGiven = V.appendL to.enGiven (PVar d :: PVar w :: Nil) } (SlFamily dv wv)
+        push { to | enParams = V.appendL to.enParams (bnd dv Desc :: bnd wv I64 :: Nil), enGiven = V.appendL to.enGiven (Var d :: Var w :: Nil) } (SlFamily dv wv)
       -- (a resumption is a function like any other)
       SlResume r -> if usedV then
           let p = name l (hint r) in
           let _ = (if memberS r (getRef l.lwBoxedResumes) then insertS l.lwBoxedResumes p else ()) in
-          push { to | enParams = V.snoc to.enParams (bnd p QPtr), enGiven = V.snoc to.enGiven (PVar r) } (SlResume p)
+          push { to | enParams = V.snoc to.enParams (bnd p Ptr), enGiven = V.snoc to.enGiven (Var r) } (SlResume p)
         else push to SlErased
       SlMissing owner -> if usedV then let _ = want l owner lvl in push to (SlMissing owner) else push to (SlMissing (OPart sym))
       other -> push to other
@@ -1902,17 +1902,17 @@ carried l to d a =
   let h = hint a in
   let dv = name l ("d_" ++ h) in
   let av = name l h in
-  ({ to | enParams = V.snoc to.enParams (bnd dv QDesc), enRepVars = V.snoc to.enRepVars (av, dv), enGiven = V.snoc to.enGiven (PVar d), enRepNames = M.insert a av to.enRepNames }, dv, av)
+  ({ to | enParams = V.snoc to.enParams (bnd dv Desc), enRepVars = V.snoc to.enRepVars (av, dv), enGiven = V.snoc to.enGiven (Var d), enRepNames = M.insert a av to.enRepNames }, dv, av)
 
 -- `r`, of a variable of `env`'s, as what is being made a `def` of its own
 -- has it.
 renamed : (l : Lw) -> (to : Enclosed) -> (env : Env) -> (r : Rep) -> (Enclosed, Rep) ! Checks
 renamed l to env r = case r of
-  Rep.QVar a -> (case M.lookup a to.enRepNames of
-    Just a2 -> (to, Rep.QVar a2)
+  Rep.Var a -> (case M.lookup a to.enRepNames of
+    Just a2 -> (to, Rep.Var a2)
     Nothing -> (case descriptorNamed env a of
-      Just (PVar d) -> (case carried l to d a of
-        (to2, dv, av) -> (to2, Rep.QVar av))
+      Just (Var d) -> (case carried l to d a of
+        (to2, dv, av) -> (to2, Rep.Var av))
       _ -> let _ = unsupported l "a representation variable with no descriptor" in (to, r)))
   _ -> (to, r)
 
@@ -2010,10 +2010,10 @@ application l env c k0 = case c of
   -- Cut writes no literal of a sized integer or a `Float32`
   Core.Lit (Lit.Word w bits) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
-    SPrim ("to" ++ C.builtinName w) (Producer.PInt (wordValue w bits) :: Nil) (k :: Nil)
+    Prim ("to" ++ C.builtinName w) (Producer.Int (wordValue w bits) :: Nil) (k :: Nil)
   Core.Lit (Lit.Float32 x) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
-    SPrim "toFloat32" (Producer.PFloat (floatShow (float32ToFloat (floatToFloat32 (L.floatValue x)))) :: Nil) (k :: Nil)
+    Prim "toFloat32" (Producer.Float (floatShow (float32ToFloat (floatToFloat32 (L.floatValue x)))) :: Nil) (k :: Nil)
   _ -> (case appliedTo c of
     (head, args0) ->
       -- (a lambda read back from a value, its binders' types from where
@@ -2094,11 +2094,11 @@ applicationWalked l env c head args wk k0 =
                           let _ = insertS l.lwConverted v in
                           let tk = takesOf l env toT in
                           let _ = setRef l.lwConvertedTakes (M.insert v tk (getRef l.lwConvertedTakes)) in
-                          let inner = pushSlot { env | eScope = Y.bindValue env.eScope "given" fromT } (Slot.SlVar v QPtr) in
+                          let inner = pushSlot { env | eScope = Y.bindValue env.eScope "given" fromT } (Slot.SlVar v Ptr) in
                           let s2 = application l inner c2 k0 in
-                          Statement.SCut q (KMuTilde (bnd v QPtr) s2)
-                        Nothing -> SError "not lowered"))
-                      Nothing -> SError "not lowered"))
+                          Statement.Cut q (MuTilde (bnd v Ptr) s2)
+                        Nothing -> Error "not lowered"))
+                      Nothing -> Error "not lowered"))
                 Nil -> applicationRest l env c head args wk waits k0)))
 
 -- How a function of type `ty` takes its first two values, as `converted`
@@ -2113,7 +2113,7 @@ takesLoop l env scope t out =
     Nothing -> out
     Just (nm, erased, dom, cod) ->
       let r = Y.rep l.lwTy scope dom in
-      let q = (case settled l env r of { Just x -> x; Nothing -> QAny }) in
+      let q = (case settled l env r of { Just x -> x; Nothing -> Any }) in
       takesLoop l env (Y.bindValue scope nm dom) cod (V.snoc out q))
 
 -- What converting a function walks: what it is made in, the scope outside
@@ -2139,7 +2139,7 @@ converted l env p from0 to0 =
     Just cv ->
       let inside = cv.cvInside in
       let at = inside.enEnv in
-      let params = V.appendL (V.snoc inside.enParams (bnd f QPtr)) cv.cvInner in
+      let params = V.appendL (V.snoc inside.enParams (bnd f Ptr)) cv.cvInner in
       let repVars = inside.enRepVars in
       -- what is to be worked out of what it is given, each in turn
       let tr = takenReps l at cv.cvTaken in
@@ -2163,13 +2163,13 @@ converted l env p from0 to0 =
               finishedWith l sym at params repVars Nothing False False (\(k : Consumer) ->
                 let bound = newRef Nil in
                 let all = V.appendL passed (descriptorsEach l at keys bound) in
-                binding (getRef bound) (SCall toldS all (k :: Nil))))) in
+                binding (getRef bound) (Call toldS all (k :: Nil))))) in
       let _ = pushDef l df in
       if getRef fine then
         -- the object: one `apply` for each, the last calling it
         let all = V.appendL (V.snoc inside.enGiven p) (takenVars cv.cvTaken) in
         let k = name l "k" in
-        convObject l (V.reverseL cv.cvBinders) (SCall sym all (Consumer.KVar k :: Nil)) k Nothing Nothing
+        convObject l (V.reverseL cv.cvBinders) (Call sym all (Consumer.Var k :: Nil)) k Nothing Nothing
       else Nothing
 
 convLoop : (l : Lw) -> (env : Env) -> (cv : Conv) -> Maybe Conv ! Checks
@@ -2225,12 +2225,12 @@ bindKeys l env (r :: rest) params repVars = case bindKey l env r params repVars 
 
 bndVars : (bs : List Bnd) -> List Producer
 bndVars Nil = Nil
-bndVars (b :: rest) = PVar b.bnName :: bndVars rest
+bndVars (b :: rest) = Var b.bnName :: bndVars rest
 
 takenVars : (ts : List (Maybe (String, Value, Value))) -> List Producer
 takenVars Nil = Nil
 takenVars (Nothing :: rest) = takenVars rest
-takenVars (Just (x, a, b) :: rest) = PVar x :: takenVars rest
+takenVars (Just (x, a, b) :: rest) = Var x :: takenVars rest
 
 thereOnly : (env : Env) -> (ls : List Int) -> List Int ! Div
 thereOnly env Nil = Nil
@@ -2250,37 +2250,37 @@ convBody l at2 f cv fine k =
   let given = convGiven l at2 cv.cvTaken fine bound outOf in
   let after = returned l at2 cv.cvFrom cv.cvTo k in
   let heads = convHeads l (V.lengthL given - 1) in
-  let s0 = convChain (V.reverseL (zipHeads given (f :: heads))) after (SError "a function takes something") in
+  let s0 = convChain (V.reverseL (zipHeads given (f :: heads))) after (Error "a function takes something") in
   let s1 = binding (getRef bound) s0 in
   convTakenOut l at2 (V.reverseL (getRef outOf)) s1
 
 convGiven : (l : Lw) -> (at2 : Env) -> (ts : List (Maybe (String, Value, Value))) -> (fine : Ref Bool) -> (bound : Ref (List (String, Rep, Producer))) -> (outOf : Ref (List (String, Bnd))) -> List Producer ! Checks
 convGiven l at2 Nil fine bound outOf = Nil
-convGiven l at2 (Nothing :: rest) fine bound outOf = Producer.PUnit :: convGiven l at2 rest fine bound outOf
+convGiven l at2 (Nothing :: rest) fine bound outOf = Producer.Unit :: convGiven l at2 rest fine bound outOf
 convGiven l at2 (Just (x, dom, dom2) :: rest) fine bound outOf =
   let here = Y.rep l.lwTy at2.eScope dom in
   let there2 = Y.rep l.lwTy at2.eScope dom2 in
   let takesAnyH = Y.repEq here TRep.RAny in
   let isAnyT = Y.repEq there2 TRep.RAny in
   let p = (case Y.arrow l.lwTy at2.eScope dom of
-    Just ar -> if Y.same l.lwTy dom dom2 then PVar x
-      else (case converted l at2 (PVar x) dom2 dom of
-        Just (PMu kk ss) ->
+    Just ar -> if Y.same l.lwTy dom dom2 then Var x
+      else (case converted l at2 (Var x) dom2 dom of
+        Just (Mu kk ss) ->
           let g = name l "g" in
-          let _ = setRef bound (V.snoc (getRef bound) (g, QPtr, PMu kk ss)) in
-          PVar g
+          let _ = setRef bound (V.snoc (getRef bound) (g, Ptr, Mu kk ss)) in
+          Var g
         Just q -> q
-        Nothing -> let _ = setRef fine False in Producer.PUnit)
+        Nothing -> let _ = setRef fine False in Producer.Unit)
     Nothing ->
-      if takesAnyH == isAnyT then PVar x
+      if takesAnyH == isAnyT then Var x
       else if isAnyT then
         let rep = repTold l at2 here dom in
         let y = name l "v" in
         let _ = setRef outOf (V.snoc (getRef outOf) (x, bnd y rep)) in
-        PVar y
+        Var y
       else
         let rep = repTold l at2 there2 dom2 in
-        toAny l at2 (PVar x) rep bound) in
+        toAny l at2 (Var x) rep bound) in
   p :: convGiven l at2 rest fine bound outOf
 
 convHeads : (l : Lw) -> (n : Int) -> List String ! Checks
@@ -2295,8 +2295,8 @@ zipHeads ys hs = Nil
 convChain : (ps : List (Producer, String)) -> (after : Consumer) -> (last : Statement) -> Statement
 convChain Nil after last = last
 convChain ((y, h) :: rest) after last =
-  let s = Statement.SCut (PVar h) (Consumer.KMethod "apply" (y :: Nil) (after :: Nil)) in
-  convChain rest (KMuTilde (bnd h QPtr) s) s
+  let s = Statement.Cut (Var h) (Consumer.Method "apply" (y :: Nil) (after :: Nil)) in
+  convChain rest (MuTilde (bnd h Ptr) s) s
 
 convTakenOut : (l : Lw) -> (at2 : Env) -> (xs : List (String, Bnd)) -> (s : Statement) -> Statement ! Checks
 convTakenOut l at2 Nil s = s
@@ -2308,10 +2308,10 @@ convObject : (l : Lw) -> (bs : List Bnd) -> (body : Statement) -> (cont : String
 convObject l Nil body cont r object = object
 convObject l (b :: rest) body cont r object =
   let next = (case object of
-    Just inner -> let c2 = name l "k" in (Statement.SCut inner (Consumer.KVar c2), c2, Just noEffects)
+    Just inner -> let c2 = name l "k" in (Statement.Cut inner (Consumer.Var c2), c2, Just noEffects)
     Nothing -> (body, cont, r)) in
   case next of
-    (body2, cont2, r2) -> convObject l rest body2 cont2 r2 (Just (PCocase (K.Method { mtName = "apply", mtParams = b :: Nil, mtConts = cont2 :: Nil, mtRow = r2, mtBody = body2 } :: Nil)))
+    (body2, cont2, r2) -> convObject l rest body2 cont2 r2 (Just (Cocase (K.Method { mtName = "apply", mtParams = b :: Nil, mtConts = cont2 :: Nil, mtRow = r2, mtBody = body2 } :: Nil)))
 
 -- What gives `k` a value as one of type `to`, given it as one of type
 -- `from`: what a function made another gives back.
@@ -2322,12 +2322,12 @@ returned l env fromT toT k =
   case (Y.repEq here TRep.RAny, Y.repEq there2 TRep.RAny) of
     (False, True) ->
       let rep = repTold l env here fromT in
-      if K.repEq rep QAny then k
+      if K.repEq rep Any then k
       else
         let v = name l "v" in
         let bound = newRef Nil in
-        let p = toAny l env (PVar v) rep bound in
-        KMuTilde (bnd v rep) (binding (getRef bound) (Statement.SCut p k))
+        let p = toAny l env (Var v) rep bound in
+        MuTilde (bnd v rep) (binding (getRef bound) (Statement.Cut p k))
     (True, False) ->
       let rep = repTold l env there2 toT in
       fromAny l env rep k
@@ -2583,13 +2583,13 @@ applied l env c head args wants k = case head of
         (case args of
           a0 :: rest -> atomAsAny l env a0 (\(v : Producer) ->
             let g = name l "g" in
-            let thenS = applyArgs l env (PVar g) rest Nil k in
-            Statement.SCut (PVar r) (Consumer.KMethod "apply" (v :: Nil) (KMuTilde (bnd g QPtr) thenS :: Nil)))
-          Nil -> SError "resume")
+            let thenS = applyArgs l env (Var g) rest Nil k in
+            Statement.Cut (Var r) (Consumer.Method "apply" (v :: Nil) (MuTilde (bnd g Ptr) thenS :: Nil)))
+          Nil -> Error "resume")
       else if V.lengthL args == 1 then
         (case args of
-          a0 :: rest -> gathered l env ((a0, memberS r (getRef l.lwBoxedResumes)) :: Nil) Nil (\(vs : List Producer) -> Statement.SCut (PVar r) (Consumer.KMethod "resume" vs (k :: Nil)))
-          Nil -> SError "resume")
+          a0 :: rest -> gathered l env ((a0, memberS r (getRef l.lwBoxedResumes)) :: Nil) Nil (\(vs : List Producer) -> Statement.Cut (Var r) (Consumer.Method "resume" vs (k :: Nil)))
+          Nil -> Error "resume")
       else appliedValue l env c head args wants k
     _ -> appliedValue l env c head args wants k)
   Opaque u nm -> (case M.lookup u (ctors l) of
@@ -2601,7 +2601,7 @@ applied l env c head args wants k = case head of
         Nothing ->
           if M.member u (getRef l.lwLocal) then
             (case lift l u env of
-              Nothing -> SError nm
+              Nothing -> Error nm
               Just (s, params, captured) ->
                 -- what it captured, from where it is used, first
                 let all = V.appendL (capturedVars env captured) args in
@@ -2617,7 +2617,7 @@ applied l env c head args wants k = case head of
                   Just (s, params) -> call l env c s params args wants k
                   -- (nothing here defines it: a type former, or a
                   -- definition of a package the program was not linked with)
-                  Nothing -> let _ = notLowered l (nm ++ ", a type or a definition not linked, is used as a value") in SError nm))))))
+                  Nothing -> let _ = notLowered l (nm ++ ", a type or a definition not linked, is used as a value") in Error nm))))))
   _ -> appliedValue l env c head args wants k
 
 symbolIntComparison : (l : Lw) -> (u : Int) -> Maybe String ! Div
@@ -2637,20 +2637,20 @@ appliedValue : (l : Lw) -> (env : Env) -> (c : Core) -> (head : Core) -> (args :
 appliedValue l env c head args wants k =
   let alone = (case (head, args) of
     (Core.Var i x, Nil) -> (case slotOfIndex env i of
-      Just (Slot.SlVar v heldAs) -> Just (Statement.SCut (PVar v) (knownAs l env head heldAs k))
+      Just (Slot.SlVar v heldAs) -> Just (Statement.Cut (Var v) (knownAs l env head heldAs k))
       _ -> Nothing)
     _ -> Nothing) in
   case alone of
     Just s -> s
     Nothing -> (case paired l env head of
       -- a function of the `def`'s given two values at once
-      Just v -> applyPair l env (PVar v) args wants k
+      Just v -> applyPair l env (Var v) args wants k
       Nothing -> (case value l env head of
         Just f -> applyArgs l env f args wants k
         Nothing ->
           let fv = name l "f" in
-          let rest = applyArgs l env (PVar fv) args wants k in
-          term l env head (KMuTilde (bnd fv QPtr) rest)))
+          let rest = applyArgs l env (Var fv) args wants k in
+          term l env head (MuTilde (bnd fv Ptr) rest)))
 
 -- One of the prelude's comparisons of `Int`s that is no primitive of
 -- Idyll's: the runtime's primitive of the same test.
@@ -2662,41 +2662,41 @@ intComparison s =
   else Nothing
 
 compared : (l : Lw) -> (env : Env) -> (op : String) -> (args : List Core) -> (k : Consumer) -> Statement ! Checks
-compared l env op args k = atoms l env args (\(ps : List Producer) -> SPrim op ps (k :: Nil))
+compared l env op args k = atoms l env args (\(ps : List Producer) -> Prim op ps (k :: Nil))
 
 -- `p`, of representation `r`, as `any` holds it: a pointer or a string as
 -- it is, and a word in a box.
 toAny : (l : Lw) -> (env : Env) -> (p : Producer) -> (r : Rep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
 toAny l env p r bound = case r of
-  QAny -> kept l p r bound
-  QPtr -> kept l p r bound
-  QStr -> kept l p r bound
-  Rep.QVar a -> (case descriptorNamed env a of
+  Any -> kept l p r bound
+  Ptr -> kept l p r bound
+  Str -> kept l p r bound
+  Rep.Var a -> (case descriptorNamed env a of
     Nothing -> p
     Just d ->
       let k = name l "k" in
       let b = name l "b" in
       let u = name l "u" in
       let v = name l "u" in
-      let boxed = PCon (boxCtor l) (p :: Nil) in
-      let to = (\(x : Producer) -> Statement.SCut x (Consumer.KVar k)) in
+      let boxed = Con (boxCtor l) (p :: Nil) in
+      let to = (\(x : Producer) -> Statement.Cut x (Consumer.Var k)) in
       -- (one that is a pointer, bound again as `any`, which it is)
       let w = name l "v" in
-      let asItIs = KMuTilde (bnd w QAny) (to (PVar w)) in
-      let body = isPointer d b (u, to boxed) (v, Statement.SCut p asItIs) in
+      let asItIs = MuTilde (bnd w Any) (to (Var w)) in
+      let body = isPointer d b (u, to boxed) (v, Statement.Cut p asItIs) in
       let made = name l "v" in
-      let _ = setRef bound (V.snoc (getRef bound) (made, QAny, PMu k body)) in
-      PVar made)
-  _ -> PCon (boxCtor l) (p :: Nil)
+      let _ = setRef bound (V.snoc (getRef bound) (made, Any, Mu k body)) in
+      Var made)
+  _ -> Con (boxCtor l) (p :: Nil)
 
 -- What gives `k` a value of representation `r`, given it as `any` holds
 -- it.
 fromAny : (l : Lw) -> (env : Env) -> (r : Rep) -> (k : Consumer) -> Consumer ! Checks
 fromAny l env r k = case r of
-  QAny -> plainly l r k
-  QPtr -> plainly l r k
-  QStr -> plainly l r k
-  Rep.QVar a -> (case descriptorNamed env a of
+  Any -> plainly l r k
+  Ptr -> plainly l r k
+  Str -> plainly l r k
+  Rep.Var a -> (case descriptorNamed env a of
     Nothing -> k
     Just d ->
       let x = name l "x" in
@@ -2706,31 +2706,31 @@ fromAny l env r k = case r of
       let v = name l "u" in
       let heldV = name l "v" in
       let whole = name l "v" in
-      let arm = K.Arm { armCtor = Just (boxCtor l), armFields = bnd heldV r :: Nil, armBody = Statement.SCut (PVar heldV) (Consumer.KVar j) } in
-      let boxed = Statement.SCut (PVar x) (KCase (arm :: Nil)) in
-      let asItIs = Statement.SCut (PVar x) (KMuTilde (bnd whole r) (Statement.SCut (PVar whole) (Consumer.KVar j))) in
+      let arm = K.Arm { armCtor = Just (boxCtor l), armFields = bnd heldV r :: Nil, armBody = Statement.Cut (Var heldV) (Consumer.Var j) } in
+      let boxed = Statement.Cut (Var x) (Case (arm :: Nil)) in
+      let asItIs = Statement.Cut (Var x) (MuTilde (bnd whole r) (Statement.Cut (Var whole) (Consumer.Var j))) in
       let body = isPointer d b (u, boxed) (v, asItIs) in
-      KMuTilde (bnd x QAny) (Statement.SCut (PMu j body) k))
+      MuTilde (bnd x Any) (Statement.Cut (Mu j body) k))
   -- (there is one, in a box or not)
-  Rep.QUnit ->
+  Rep.Unit ->
     let u = name l "u" in
-    KMuTilde (bnd u QAny) (Statement.SCut Producer.PUnit k)
+    MuTilde (bnd u Any) (Statement.Cut Producer.Unit k)
   _ -> unboxing l r k
 
 -- The descriptor of a representation as `env` has it.
 descriptorShown : (env : Env) -> (r : Rep) -> Producer ! Div
 descriptorShown env r = case r of
-  Rep.QVar a -> (case descriptorNamed env a of { Just p -> p; Nothing -> Producer.PDesc QAny })
-  _ -> Producer.PDesc r
+  Rep.Var a -> (case descriptorNamed env a of { Just p -> p; Nothing -> Producer.Desc Any })
+  _ -> Producer.Desc r
 
 -- The descriptor of the representation variable `a`, where it has one.
 descriptorNamed : (env : Env) -> (a : String) -> Maybe Producer ! Div
 descriptorNamed env a = case slotDescriptor (M.values env.eSlots) a of
-  Just d -> Just (PVar d)
+  Just d -> Just (Var d)
   Nothing -> (case fieldDescriptor env.eFields a of
-    Just d -> Just (PVar d)
+    Just d -> Just (Var d)
     Nothing -> (case keyDescriptor env.eKeys a of
-      Just d -> Just (PVar d)
+      Just d -> Just (Var d)
       Nothing -> Nothing))
 
 slotDescriptor : (ss : List Slot) -> (a : String) -> Maybe String
@@ -2749,7 +2749,7 @@ keyDescriptor ((r, d, b) :: rest) a = if b == a then Just d else keyDescriptor r
 -- `f a b ..`, `f` a value: `<f | apply(a; μ̃ g. <g | apply(b; k)>)>`.
 applyArgs : (l : Lw) -> (env : Env) -> (f : Producer) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
 applyArgs l env f args wants k = case args of
-  Nil -> Statement.SCut f k
+  Nil -> Statement.Cut f k
   first :: rest ->
     let asAny = (case wants of { w :: ws -> w; Nil -> False }) in
     let wantsRest = (case wants of { w :: ws -> ws; Nil -> Nil }) in
@@ -2759,24 +2759,24 @@ applyArgs l env f args wants k = case args of
       Just n ->
         let bound = newRef Nil in
         let ds = (case (asAny, n) of
-          (True, 0) -> Producer.PDesc QAny :: Nil
-          (True, _) -> Producer.PDesc QAny :: Producer.PInt (0 - 1) :: Nil
+          (True, 0) -> Producer.Desc Any :: Nil
+          (True, _) -> Producer.Desc Any :: Producer.Int (0 - 1) :: Nil
           _ -> descriptors l env a n bound) in
         let s = applyOne l env f ds rest wantsRest k in
         binding (getRef bound) s
       Nothing ->
-        if erased then applyOne l env f (Producer.PUnit :: Nil) rest wantsRest k
+        if erased then applyOne l env f (Producer.Unit :: Nil) rest wantsRest k
         else
           let thenS = (\(p : Producer) -> applyOne l env f (p :: Nil) rest wantsRest k) in
           if asAny then atomAsAny l env first thenS else atom l env first thenS)
 
 applyOne : (l : Lw) -> (env : Env) -> (f : Producer) -> (given : List Producer) -> (rest : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
 applyOne l env f given rest wants k = case rest of
-  Nil -> Statement.SCut f (Consumer.KMethod "apply" given (k :: Nil))
+  Nil -> Statement.Cut f (Consumer.Method "apply" given (k :: Nil))
   _ ->
     let g = name l "g" in
-    let thenS = applyArgs l env (PVar g) rest wants k in
-    Statement.SCut f (Consumer.KMethod "apply" given (KMuTilde (bnd g QPtr) thenS :: Nil))
+    let thenS = applyArgs l env (Var g) rest wants k in
+    Statement.Cut f (Consumer.Method "apply" given (MuTilde (bnd g Ptr) thenS :: Nil))
 
 -- What is passed for the type or type family `t`, which takes `n` types.
 descriptors : (l : Lw) -> (env : Env) -> (t : Core) -> (n : Int) -> (bound : Ref (List (String, Rep, Producer))) -> List Producer ! Checks
@@ -2792,7 +2792,7 @@ descriptorsOf l env t n bound =
   if n == 0 then descriptorOf l env (Y.fst (Y.repOfFormer l.lwTy env.eScope t)) bound :: Nil
   else (case Y.bareVariable l.lwTy env.eScope t of
     Just lvl -> (case slotAt env lvl of
-      Just (SlFamily d w) -> PVar d :: PVar w :: Nil
+      Just (SlFamily d w) -> Var d :: Var w :: Nil
       _ -> familyDescriptors l env t bound)
     Nothing -> familyDescriptors l env t bound)
 
@@ -2807,7 +2807,7 @@ which : (l : Lw) -> (env : Env) -> (r : TRep) -> (own : List Int) -> (bound : Re
 which l env r own bound =
   let mine = (case r of
     TRep.RVar lvl -> (case indexOfInt lvl own 0 of
-      Just i -> Just (Producer.PDesc QPtr, Producer.PInt i)
+      Just i -> Just (Producer.Desc Ptr, Producer.Int i)
       Nothing -> Nothing)
     _ -> Nothing) in
   case mine of
@@ -2821,12 +2821,12 @@ which l env r own bound =
                 -- `\a -> f (g a)`: as `g a` is, if what `f` makes is as
                 -- what it is given
                 let each = whichEach l env args own bound in
-                let dd = chosen l (PVar w) (PVar d) (firstsP each) QDesc bound in
-                let ww = chosen l (PVar w) (Producer.PInt (0 - 1)) (secondsP each) QI64 bound in
+                let dd = chosen l (Var w) (Var d) (firstsP each) Desc bound in
+                let ww = chosen l (Var w) (Producer.Int (0 - 1)) (secondsP each) I64 bound in
                 (dd, ww)
-              _ -> (untold l, Producer.PInt (0 - 1)))
-            else (descriptorOf l env r bound, Producer.PInt (0 - 1)))
-      _ -> (descriptorOf l env r bound, Producer.PInt (0 - 1)))
+              _ -> (untold l, Producer.Int (0 - 1)))
+            else (descriptorOf l env r bound, Producer.Int (0 - 1)))
+      _ -> (descriptorOf l env r bound, Producer.Int (0 - 1)))
 
 whichEach : (l : Lw) -> (env : Env) -> (args : List TRep) -> (own : List Int) -> (bound : Ref (List (String, Rep, Producer))) -> List (Producer, Producer) ! Checks
 whichEach l env Nil own bound = Nil
@@ -2849,10 +2849,10 @@ anyIn (x :: rest) ys = Y.memberInt x ys or anyIn rest ys
 chosen : (l : Lw) -> (whichP : Producer) -> (other : Producer) -> (each : List Producer) -> (r : Rep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
 chosen l whichP other each r bound =
   let k = name l "k" in
-  let s = chosenFrom l whichP k (V.reverseL (indexed each 0)) (Statement.SCut other (Consumer.KVar k)) in
+  let s = chosenFrom l whichP k (V.reverseL (indexed each 0)) (Statement.Cut other (Consumer.Var k)) in
   let x = name l "d" in
-  let _ = setRef bound (V.snoc (getRef bound) (x, r, PMu k s)) in
-  PVar x
+  let _ = setRef bound (V.snoc (getRef bound) (x, r, Mu k s)) in
+  Var x
 
 chosenFrom : (l : Lw) -> (whichP : Producer) -> (k : String) -> (each : List (Int, Producer)) -> (s : Statement) -> Statement ! Checks
 chosenFrom l whichP k Nil s = s
@@ -2860,10 +2860,10 @@ chosenFrom l whichP k ((i, p) :: rest) s =
   let b = name l "b" in
   let u = name l "u" in
   let v = name l "u" in
-  let found = Statement.SCut p (Consumer.KVar k) in
-  let test = SPrim "if" (PVar b :: Nil) (KMuTilde (bnd u Rep.QUnit) s :: KMuTilde (bnd v Rep.QUnit) found :: Nil) in
-  let is = KMuTilde (bnd b Rep.QBool) test in
-  chosenFrom l whichP k rest (SPrim "eq" (whichP :: Producer.PInt i :: Nil) (is :: Nil))
+  let found = Statement.Cut p (Consumer.Var k) in
+  let test = Prim "if" (Var b :: Nil) (MuTilde (bnd u Rep.Unit) s :: MuTilde (bnd v Rep.Unit) found :: Nil) in
+  let is = MuTilde (bnd b Rep.Bool) test in
+  chosenFrom l whichP k rest (Prim "eq" (whichP :: Producer.Int i :: Nil) (is :: Nil))
 
 indexed : {a : Type} -> (xs : List a) -> (i : Int) -> List (Int, a)
 indexed Nil i = Nil
@@ -2877,7 +2877,7 @@ madeOf l env r bound = case r of
     (lvl, args) -> (case slotAt env lvl of
       Just (SlFamily d w) ->
         let each = descriptorsEach l env args bound in
-        chosen l (PVar w) (PVar d) each QDesc bound
+        chosen l (Var w) (Var d) each Desc bound
       _ -> untold l))
   _ -> untold l
 
@@ -2903,7 +2903,7 @@ untold : (l : Lw) -> Producer ! Checks
 untold l =
   let t = (case getRef l.lwTelling of { Just x -> x; Nothing -> "?" }) in
   let _ = notLowered l ("how a value of the type " ++ t ++ " is represented is not told (given as a type, for an `{a : Type} ->`, and not by a family, it is)") in
-  Producer.PDesc QAny
+  Producer.Desc Any
 
 -- The descriptor of the type that the record at `lvl` holds as its field
 -- `i`, read off the record: one that came with no descriptor for it.
@@ -2919,10 +2919,10 @@ readOff l env lvl i bound =
     Just rd ->
       let j = name l "j" in
       let _ = insertS l.lwAsDesc j in
-      let s = described l env rd (Consumer.KVar j) in
+      let s = described l env rd (Consumer.Var j) in
       let d = name l "d" in
-      let _ = setRef bound (V.snoc (getRef bound) (d, QDesc, PMu j s)) in
-      PVar d
+      let _ = setRef bound (V.snoc (getRef bound) (d, Desc, Mu j s)) in
+      Var d
 
 -- The descriptor of the type `Of b` that `at` is, worked out from what `b`
 -- is as the family's definition says, with what that takes `bound`.
@@ -2931,10 +2931,10 @@ describe l env at bound =
   let t = Y.stuckType l.lwTy at env.eCount in
   let j = name l "j" in
   let _ = insertS l.lwAsDesc j in
-  let s = described l env t (Consumer.KVar j) in
+  let s = described l env t (Consumer.Var j) in
   let d = name l "d" in
-  let _ = setRef bound (V.snoc (getRef bound) (d, QDesc, PMu j s)) in
-  PVar d
+  let _ = setRef bound (V.snoc (getRef bound) (d, Desc, Mu j s)) in
+  Var d
 
 -- The descriptor of a representation the typer gave, with what has to be
 -- worked out first `bound`.
@@ -2942,19 +2942,19 @@ descriptorOf : (l : Lw) -> (env : Env) -> (r : TRep) -> (bound : Ref (List (Stri
 descriptorOf l env r bound = case r of
   TRep.RVar lvl -> (case slotAt env lvl of
     -- (a record's field that is a type holds its descriptor)
-    Just (SlTypeVar (Just d) a) -> PVar d
-    Just (Slot.SlVar d QDesc) -> PVar d
+    Just (SlTypeVar (Just d) a) -> Var d
+    Just (Slot.SlVar d Desc) -> Var d
     _ -> noDescriptor l env r lvl)
   _ -> (case key env r of
-    Just (d, a) -> PVar d
+    Just (d, a) -> Var d
     Nothing -> (case r of
       RField lvl i -> (case findField env.eFields lvl i of
-        Just (Just d, a) -> PVar d
+        Just (Just d, a) -> Var d
         _ -> if tellable l env r then readOff l env lvl i bound else noDescriptor l env r lvl)
       ROf at -> madeOf l env r bound
       RStuck at -> if tellable l env r then describe l env at bound else untold l
       _ -> (case settled l env r of
-        Just q -> Producer.PDesc q
+        Just q -> Producer.Desc q
         Nothing -> untold l)))
 
 -- The descriptor of a type that the variable at `lvl` says, where nothing
@@ -2975,7 +2975,7 @@ noDescriptor l env r lvl =
 repTold : (l : Lw) -> (env : Env) -> (r : TRep) -> (t : Value) -> Rep ! Checks
 repTold l env r t = case settled l env r of
   Just q -> q
-  Nothing -> let _ = refuse l env (Y.valueText l.lwTy env.eScope t) r in QAny
+  Nothing -> let _ = refuse l env (Y.valueText l.lwTy env.eScope t) r in Any
 
 -- `k` given the descriptor of the type `c`: the alternatives of a `case`
 -- are each looked at in turn, as the program's own are.
@@ -3000,7 +3000,7 @@ described l env c0 k =
             (Opaque u x, args) -> (case family l u of
               Just (sym, params) ->
                 if V.lengthL params == V.lengthL args then
-                  Just (arguments l env params args Nil (\(ps : List Producer) -> SCall sym ps (k :: Nil)))
+                  Just (arguments l env params args Nil (\(ps : List Producer) -> Call sym ps (k :: Nil)))
                 else Nothing
               Nothing -> Nothing)
             _ -> Nothing)
@@ -3015,12 +3015,12 @@ described l env c0 k =
           -- (one no step of this could make anything else of is told by
           -- nothing: not asked of itself again)
           let d = (case (r, key env r) of
-            (r2, Just (dd, a)) -> PVar dd
+            (r2, Just (dd, a)) -> Var dd
             (RStuck at, Nothing) -> untold l
             (RComputed, Nothing) -> untold l
             _ -> descriptorOf l env r bound) in
           let _ = setRef l.lwTelling outer in
-          binding (getRef bound) (Statement.SCut d k))
+          binding (getRef bound) (Statement.Cut d k))
 
 -- Each alternative's body applied to `args`, under its variables.
 appliedAlts : (alts : List CaseAlt) -> (args : List Core) -> List CaseAlt ! Checks
@@ -3056,7 +3056,7 @@ family l u = case M.lookup u (getRef l.lwFamilies) of
             let _ = setRef l.lwFrames (sym :: Nil) in
             let k = name l "k" in
             let _ = insertS l.lwAsDesc k in
-            let s = described l env2 body (Consumer.KVar k) in
+            let s = described l env2 body (Consumer.Var k) in
             let _ = setRef l.lwFrames outer in
             let _ = pushDef l (Def { dfSymbol = sym, dfRepVars = repVars, dfEffectVars = Nil, dfParams = binders, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = s }) in
             Just (sym, params)))
@@ -3152,7 +3152,7 @@ argumentsLoop l env params args wants i bound values descs paired after = case (
       -- values, an object that takes both; anything else, one that gives
       -- it one and then the other
       Param.PmPair -> (case paired1 l env a of
-        Just v -> next values (M.insert i (PVar v :: Nil) descs) paired
+        Just v -> next values (M.insert i (Var v :: Nil) descs) paired
         Nothing -> (case pairClosure l env a of
           Just obj -> next values (M.insert i (obj :: Nil) descs) paired
           Nothing ->
@@ -3161,8 +3161,8 @@ argumentsLoop l env params args wants i bound values descs paired after = case (
                 Just tk -> tk
                 Nothing -> pairReps l env a)
               Nothing -> pairReps l env a) in
-            let x = (case heldReps of { h :: hs -> h; Nil -> QAny }) in
-            let y = (case heldReps of { h :: h2 :: hs -> h2; _ -> QAny }) in
+            let x = (case heldReps of { h :: hs -> h; Nil -> Any }) in
+            let y = (case heldReps of { h :: h2 :: hs -> h2; _ -> Any }) in
             next (V.snoc values (i, (a, False))) descs (M.insert i (x, y) paired)))
       Param.PmDesc -> descArg l env a wanted 0 i bound values descs paired next
       Param.PmFamily -> descArg l env a wanted 1 i bound values descs paired next
@@ -3170,7 +3170,7 @@ argumentsLoop l env params args wants i bound values descs paired after = case (
       -- native takes)
       Param.PmValue r -> next (V.snoc values (i, (a, wanted))) descs paired
       PmHeld -> (case a of
-        Core.Runtime Note.Erased x -> next values (M.insert i (toAny l env Producer.PUnit Rep.QUnit bound :: Nil) descs) paired
+        Core.Runtime Note.Erased x -> next values (M.insert i (toAny l env Producer.Unit Rep.Unit bound :: Nil) descs) paired
         _ -> next (V.snoc values (i, (a, True))) descs paired)
       -- (its descriptor is of what is given, which the caller knows)
       PmKeyed ->
@@ -3197,14 +3197,14 @@ pairReps l env a = case Y.functionParams l.lwTy env.eScope a 2 of
 
 settledOrAny : (l : Lw) -> (env : Env) -> (ps : List (TRep, Maybe Int, Bool, Bool)) -> List Rep ! Checks
 settledOrAny l env Nil = Nil
-settledOrAny l env ((r, f, e, d) :: rest) = (case settled l env r of { Just q -> q; Nothing -> QAny }) :: settledOrAny l env rest
+settledOrAny l env ((r, f, e, d) :: rest) = (case settled l env r of { Just q -> q; Nothing -> Any }) :: settledOrAny l env rest
 
 descArg : (l : Lw) -> (env : Env) -> (a : Core) -> (wanted : Bool) -> (n : Int) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> (values : List (Int, (Core, Bool))) -> (descs : Map Int (List Producer)) -> (paired : Map Int (Rep, Rep)) -> (next : (v2 : List (Int, (Core, Bool))) -> (d2 : Map Int (List Producer)) -> (p2 : Map Int (Rep, Rep)) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks
 descArg l env a wanted n i bound values descs paired next =
   let t = (case a of { Core.Runtime Note.Erased x -> x; _ -> a }) in
   let ds = (case (wanted, n) of
-    (True, 0) -> Producer.PDesc QAny :: Nil
-    (True, _) -> Producer.PDesc QAny :: Producer.PInt (0 - 1) :: Nil
+    (True, 0) -> Producer.Desc Any :: Nil
+    (True, _) -> Producer.Desc Any :: Producer.Int (0 - 1) :: Nil
     _ -> descriptors l env t n bound) in
   next values (M.insert i ds descs) paired
 
@@ -3223,8 +3223,8 @@ paired l env c = paired1 l env c
 -- `f x y`, `f` a function given two values at once.
 applyPair : (l : Lw) -> (env : Env) -> (f : Producer) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
 applyPair l env f args wants k =
-  if V.lengthL args != 2 then let _ = notLowered l "a function given two values at once is given another number" in SError "apply2"
-  else gathered l env (wantedArgs args wants 0) Nil (\(ps : List Producer) -> Statement.SCut f (Consumer.KMethod "apply2" ps (k :: Nil)))
+  if V.lengthL args != 2 then let _ = notLowered l "a function given two values at once is given another number" in Error "apply2"
+  else gathered l env (wantedArgs args wants 0) Nil (\(ps : List Producer) -> Statement.Cut f (Consumer.Method "apply2" ps (k :: Nil)))
 
 wantedArgs : (args : List Core) -> (wants : List Bool) -> (i : Int) -> List (Core, Bool) ! Div
 wantedArgs Nil wants i = Nil
@@ -3249,11 +3249,11 @@ pairClosure l env c = case lambda c of
             let _ = answered l inner body k in
             let s = (if isLambda body then
                 let _ = setRef l.lwCurried (Just body) in
-                let s0 = term l inner body (Consumer.KVar k) in
+                let s0 = term l inner body (Consumer.Var k) in
                 let _ = setRef l.lwCurried Nothing in
                 s0
-              else opened l inner body Nothing (Consumer.KVar k)) in
-            Just (PCocase (K.Method { mtName = "apply2", mtParams = px :: py :: Nil, mtConts = k :: Nil, mtRow = r, mtBody = s } :: Nil)))))
+              else opened l inner body Nothing (Consumer.Var k)) in
+            Just (Cocase (K.Method { mtName = "apply2", mtParams = px :: py :: Nil, mtConts = k :: Nil, mtRow = r, mtBody = s } :: Nil)))))
 
 -- A function `f`, given one value at a time, as one given two at once.
 pairOf : (l : Lw) -> (f : Producer) -> (x : Rep) -> (y : Rep) -> Producer ! Checks
@@ -3262,9 +3262,9 @@ pairOf l f x y =
   let yv = name l "y" in
   let k = name l "k" in
   let g = name l "g" in
-  let thenS = Statement.SCut (PVar g) (Consumer.KMethod "apply" (PVar yv :: Nil) (Consumer.KVar k :: Nil)) in
-  let body = Statement.SCut f (Consumer.KMethod "apply" (PVar xv :: Nil) (KMuTilde (bnd g QPtr) thenS :: Nil)) in
-  PCocase (K.Method { mtName = "apply2", mtParams = bnd xv x :: bnd yv y :: Nil, mtConts = k :: Nil, mtRow = Nothing, mtBody = body } :: Nil)
+  let thenS = Statement.Cut (Var g) (Consumer.Method "apply" (Var yv :: Nil) (Consumer.Var k :: Nil)) in
+  let body = Statement.Cut f (Consumer.Method "apply" (Var xv :: Nil) (MuTilde (bnd g Ptr) thenS :: Nil)) in
+  Cocase (K.Method { mtName = "apply2", mtParams = bnd xv x :: bnd yv y :: Nil, mtConts = k :: Nil, mtRow = Nothing, mtBody = body } :: Nil)
 
 anyPairParam : (ps : List Param) -> Bool
 anyPairParam Nil = False
@@ -3281,7 +3281,7 @@ call l env whole s params args wants k =
     (case appliedTo whole of
       (head, all) -> (case Y.expanded l.lwTy env.eScope whole head all of
         Just expandedC -> term l env (givenMoved l env expandedC 0) k
-        Nothing -> let _ = notLowered l "a function that takes one given two values at once, given only some of its arguments" in SError (symbolText s)))
+        Nothing -> let _ = notLowered l "a function that takes one given two values at once, given only some of its arguments" in Error (symbolText s)))
   else if V.lengthL args < np then partial l env whole (Head2.HCall s) params args wants k
   else
     let now = takeN np args in
@@ -3289,11 +3289,11 @@ call l env whole s params args wants k =
     let after = dropN np wants in
     arguments l env params now wants (\(ps : List Producer) ->
       (case later of
-        Nil -> SCall s ps (k :: Nil)
+        Nil -> Call s ps (k :: Nil)
         _ ->
           let r = name l "r" in
-          let thenS = applyArgs l env (PVar r) later after k in
-          SCall s ps (KMuTilde (bnd r QPtr) thenS :: Nil)))
+          let thenS = applyArgs l env (Var r) later after k in
+          Call s ps (MuTilde (bnd r Ptr) thenS :: Nil)))
 
 -- What a partial application is of.
 data Head2 = HCall Symbol | HCon Symbol | HPerform Symbol Bool | HPrimOp String Bool
@@ -3309,7 +3309,7 @@ partial l env whole head params args wants k =
   case Y.functionParams l.lwTy env.eScope whole (V.lengthL rest) of
     (remaining, result) -> arguments l env given args wants (\(givenPs : List Producer) ->
       let obj = waiting l env head givenPs rest remaining result in
-      Statement.SCut obj k)
+      Statement.Cut obj k)
 
 -- The object a partial application is: one `apply` for each parameter
 -- still to come, the last doing what `head` does with all of them.
@@ -3321,17 +3321,17 @@ waiting l env head given params remaining result =
   let bound = newRef Nil in
   let all = V.appendL given (waitingArgs l env params steps remaining bound) in
   let done = (case head of
-    Head2.HCall s -> SCall s all (Consumer.KVar k :: Nil)
-    Head2.HCon s -> Statement.SCut (PCon s all) (Consumer.KVar k)
+    Head2.HCall s -> Call s all (Consumer.Var k :: Nil)
+    Head2.HCon s -> Statement.Cut (Con s all) (Consumer.Var k)
     Head2.HPerform s any ->
-      let kk = (if any then fromAny l env (givenBack l env result) (Consumer.KVar k) else Consumer.KVar k) in
-      SPerform s all (untupled l s kk)
+      let kk = (if any then fromAny l env (givenBack l env result) (Consumer.Var k) else Consumer.Var k) in
+      Perform s all (untupled l s kk)
     HPrimOp op True ->
       let x = name l "x" in
       let r = givenBack l env result in
-      let give = Statement.SCut (PVar x) (Consumer.KVar k) in
-      readStored l op all (KMuTilde (bnd x r) give)
-    HPrimOp op False -> SPrim op (primArgs op all) (Consumer.KVar k :: Nil)) in
+      let give = Statement.Cut (Var x) (Consumer.Var k) in
+      readStored l op all (MuTilde (bnd x r) give)
+    HPrimOp op False -> Prim op (primArgs op all) (Consumer.Var k :: Nil)) in
   let done2 = binding (getRef bound) done in
   let isCon = (case head of { Head2.HCon s -> True; _ -> False }) in
   wrapSteps l (V.reverseL steps) done2 k Nothing isCon
@@ -3344,12 +3344,12 @@ waitingSteps : (l : Lw) -> (env : Env) -> (ps : List (TRep, Maybe Int, Bool, Boo
 waitingSteps l env Nil = Nil
 waitingSteps l env ((r, former, erased, record) :: rest) =
   let here = (case former of
-    Just 0 -> (QDesc, name l "a") :: Nil
-    Just n -> let a1 = name l "a" in let a2 = name l "a" in (QDesc, a1) :: (QI64, a2) :: Nil
+    Just 0 -> (Desc, name l "a") :: Nil
+    Just n -> let a1 = name l "a" in let a2 = name l "a" in (Desc, a1) :: (I64, a2) :: Nil
     Nothing ->
       let q = (case settled l env r of
         Just x -> x
-        Nothing -> let _ = notLowered l "what is given only some of its arguments waits for one of a type that computes" in QAny) in
+        Nothing -> let _ = notLowered l "what is given only some of its arguments waits for one of a type that computes" in Any) in
       (if erased then erasedAs q else q, name l "a") :: Nil) in
   here :: waitingSteps l env rest
 
@@ -3357,34 +3357,34 @@ waitingArgs : (l : Lw) -> (env : Env) -> (params : List Param) -> (steps : List 
 waitingArgs l env (p :: ps) (st :: sts) ((r, f, erased, d) :: rs) bound =
   let here = (case (p, st) of
     (PmSkip, _) -> Nil
-    (Param.PmValue q, _) -> if erased then Producer.PUnit :: Nil else stepVars st
-    (PmHeld, (q, n) :: Nil) -> if erased then toAny l env Producer.PUnit Rep.QUnit bound :: Nil else toAny l env (PVar n) q bound :: Nil
-    (PmHeld, _) -> if erased then toAny l env Producer.PUnit Rep.QUnit bound :: Nil else stepVars st
+    (Param.PmValue q, _) -> if erased then Producer.Unit :: Nil else stepVars st
+    (PmHeld, (q, n) :: Nil) -> if erased then toAny l env Producer.Unit Rep.Unit bound :: Nil else toAny l env (Var n) q bound :: Nil
+    (PmHeld, _) -> if erased then toAny l env Producer.Unit Rep.Unit bound :: Nil else stepVars st
     -- (a value of what a family makes goes after its descriptor)
-    (PmKeyed, (q, n) :: Nil) -> descriptorShown env q :: PVar n :: Nil
+    (PmKeyed, (q, n) :: Nil) -> descriptorShown env q :: Var n :: Nil
     _ -> stepVars st) in
   V.appendL here (waitingArgs l env ps sts rs bound)
 waitingArgs l env ps sts rs bound = Nil
 
 stepVars : (st : List (Rep, String)) -> List Producer
 stepVars Nil = Nil
-stepVars ((q, n) :: rest) = PVar n :: stepVars rest
+stepVars ((q, n) :: rest) = Var n :: stepVars rest
 
 -- (innermost first: the last parameter's object does it)
 wrapSteps : (l : Lw) -> (steps : List (List (Rep, String))) -> (body : Statement) -> (cont : String) -> (obj : Maybe Producer) -> (isCon : Bool) -> Producer ! Checks
 wrapSteps l Nil body cont obj isCon = case obj of
   Just o -> o
-  Nothing -> PMu cont body
+  Nothing -> Mu cont body
 wrapSteps l (st :: rest) body cont obj isCon =
   let makesIt = (case obj of { Just o -> True; Nothing -> isCon }) in
   let next = (case obj of
-    Just inner -> let outer = name l "k" in (Statement.SCut inner (Consumer.KVar outer), outer)
+    Just inner -> let outer = name l "k" in (Statement.Cut inner (Consumer.Var outer), outer)
     Nothing -> (body, cont)) in
   (case next of
     (body2, cont2) ->
       let ps = stepBnds st in
       let r = (if makesIt then Just noEffects else Nothing) in
-      wrapSteps l rest body2 cont2 (Just (PCocase (K.Method { mtName = "apply", mtParams = ps, mtConts = cont2 :: Nil, mtRow = r, mtBody = body2 } :: Nil))) isCon)
+      wrapSteps l rest body2 cont2 (Just (Cocase (K.Method { mtName = "apply", mtParams = ps, mtConts = cont2 :: Nil, mtRow = r, mtBody = body2 } :: Nil))) isCon)
 
 stepBnds : (st : List (Rep, String)) -> List Bnd
 stepBnds Nil = Nil
@@ -3394,16 +3394,16 @@ stepBnds ((q, n) :: rest) = bnd n q :: stepBnds rest
 givenBack : (l : Lw) -> (env : Env) -> (r : TRep) -> Rep ! Checks
 givenBack l env r = case settled l env r of
   Just q -> q
-  Nothing -> let _ = notLowered l "what gives a value of a type that computes is given only some of its arguments" in QAny
+  Nothing -> let _ = notLowered l "what gives a value of a type that computes is given only some of its arguments" in Any
 
 -- A primitive, applied.
 prim : (l : Lw) -> (env : Env) -> (whole : Core) -> (p : Int) -> (args : List Core) -> (k : Consumer) -> Statement ! Checks
 prim l env whole p args k =
   let op = (if p == 0 then "add" else if p == 1 then "mul" else if p == 2 then "sub" else if p == 3 then "div" else if p == 4 then "mod" else if p == 5 then "lt" else if p == 6 then "eq" else concatName) in
-  let r = (if p == 7 then QStr else QI64) in
+  let r = (if p == 7 then Str else I64) in
   let params = Param.PmValue r :: Param.PmValue r :: Nil in
   if V.lengthL args < 2 then partial l env whole (HPrimOp op False) params args Nil k
-  else atoms l env (takeN 2 args) (\(ps : List Producer) -> SPrim op (primArgs op ps) (k :: Nil))
+  else atoms l env (takeN 2 args) (\(ps : List Producer) -> Prim op (primArgs op ps) (k :: Nil))
 
 -- The runtime's primitive `op` of `ps`, given to `k`. Its `arrayGetOr`
 -- gives the default past the end of an array, but stops at an index below
@@ -3411,20 +3411,20 @@ prim l env whole p args k =
 -- greatest there is.
 readStored : (l : Lw) -> (op : String) -> (ps : List Producer) -> (k : Consumer) -> Statement ! Checks
 readStored l op ps k =
-  let inPlace = (case nthL ps 2 of { Just (Producer.PInt n) -> n >= 0; _ -> False }) in
-  if op != "arrayGetOr" or V.lengthL ps != 3 or inPlace then SPrim op ps (k :: Nil)
+  let inPlace = (case nthL ps 2 of { Just (Producer.Int n) -> n >= 0; _ -> False }) in
+  if op != "arrayGetOr" or V.lengthL ps != 3 or inPlace then Prim op ps (k :: Nil)
   else
     let j = name l "j" in
     let no = name l "u" in
     let below = name l "u" in
     let i = name l "i" in
     let givenP = nthOr ps 2 in
-    let ps2 = V.appendL (takeN 2 ps) (PVar i :: Nil) in
-    let toJ = (\(nm : String) (p : Producer) -> KMuTilde (bnd nm Rep.QUnit) (Statement.SCut p (Consumer.KVar j))) in
+    let ps2 = V.appendL (takeN 2 ps) (Var i :: Nil) in
+    let toJ = (\(nm : String) (p : Producer) -> MuTilde (bnd nm Rep.Unit) (Statement.Cut p (Consumer.Var j))) in
     -- (a test's continuations: where it is false, then where it is true)
-    let test = SPrim "lt" (givenP :: Producer.PInt 0 :: Nil) (toJ no givenP :: toJ below (Producer.PInt 9223372036854775807) :: Nil) in
-    let readS = SPrim op ps2 (k :: Nil) in
-    Statement.SCut (PMu j test) (KMuTilde (bnd i QI64) readS)
+    let test = Prim "lt" (givenP :: Producer.Int 0 :: Nil) (toJ no givenP :: toJ below (Producer.Int 9223372036854775807) :: Nil) in
+    let readS = Prim op ps2 (k :: Nil) in
+    Statement.Cut (Mu j test) (MuTilde (bnd i I64) readS)
 
 -- The elements of an array written out, `#[x; y]`, if `head` given `args`
 -- is one.
@@ -3495,9 +3495,9 @@ numArity op = if op == "Add" or op == "Sub" or op == "Mul" or op == "Div" or op 
 -- How a number of the type `t` (`int8`, `float`) is held.
 numRep : (t : String) -> Rep
 numRep t =
-  if t == "int" then QI64 else if t == "float" then QF64 else if t == "float32" then QF32
-  else if t == "int8" then QWord 8 else if t == "int16" then QWord 9 else if t == "int32" then QWord 10
-  else if t == "uint8" then QWord 11 else if t == "uint16" then QWord 12 else if t == "uint32" then QWord 13 else QWord 14
+  if t == "int" then I64 else if t == "float" then F64 else if t == "float32" then F32
+  else if t == "int8" then Word 8 else if t == "int16" then Word 9 else if t == "int32" then Word 10
+  else if t == "uint8" then Word 11 else if t == "uint16" then Word 12 else if t == "uint32" then Word 13 else Word 14
 
 numTypeName : (t : String) -> String
 numTypeName t =
@@ -3508,8 +3508,8 @@ numTypeName t =
 -- What each argument of a numeric operation is, at `t`.
 numTakes : (t : String) -> (op : String) -> List Rep
 numTakes t op =
-  if op == "Shl" or op == "Shr" or op == "Ushr" then numRep t :: QI64 :: Nil
-  else if op == "FromInt" then repeatRep QI64 (numArity op)
+  if op == "Shl" or op == "Shr" or op == "Ushr" then numRep t :: I64 :: Nil
+  else if op == "FromInt" then repeatRep I64 (numArity op)
   else repeatRep (numRep t) (numArity op)
 
 repeatRep : (r : Rep) -> (n : Int) -> List Rep
@@ -3546,56 +3546,56 @@ primName nn = if nn == "arrayAt" then "arrayGet" else if nn == "stmNewIO" then "
 -- What a native that is the runtime's primitive of its name takes.
 nativeReps : (nn : String) -> List Rep
 nativeReps nn =
-  if nn == "arrayLen" or nn == "arrayPop" then QPtr :: Nil
-  else if nn == "arrayAt" then QPtr :: QI64 :: Nil
-  else if nn == "arrayGetOr" then QAny :: QPtr :: QI64 :: Nil
-  else if nn == "arraySet" then QPtr :: QI64 :: QAny :: Nil
-  else if nn == "arrayPush" then QPtr :: QAny :: Nil
-  else if nn == "arraySlice" then QPtr :: QI64 :: QI64 :: Nil
-  else if nn == "arrayConcat" then QPtr :: QPtr :: Nil
-  else if nn == "stringByteLength" then QStr :: Nil
-  else if nn == "stringSlice" then QStr :: QI64 :: QI64 :: Nil
-  else if nn == "stringCompare" then QStr :: QStr :: Nil
-  else if nn == "stringIndexOf" then QStr :: QStr :: QI64 :: Nil
-  else if nn == "stringToChars" then QStr :: Nil
-  else if nn == "charsToString" then QPtr :: Nil
-  else if nn == "charCode" then Rep.QChar :: Nil
-  else if nn == "charFromCode" then QI64 :: Nil
-  else if nn == "stringHash" then QStr :: Nil
-  else if nn == "charHash" then Rep.QChar :: Nil
-  else if nn == "boolHash" then Rep.QBool :: Nil
-  else if nn == "stringToBytes" or nn == "bytesFromHex" then QStr :: Nil
-  else if nn == "bytesToString" or nn == "bytesToHex" then QPtr :: Nil
-  else if nn == "newRef" then QAny :: Nil
-  else if nn == "getRef" then QPtr :: Nil
-  else if nn == "setRef" then QPtr :: QAny :: Nil
-  else if nn == "threadAwait" or nn == "threadCancel" or nn == "channelReceive" or nn == "stmRead" or nn == "threadDefer" then QPtr :: Nil
-  else if nn == "threadTake" then QI64 :: Rep.QBool :: Nil
-  else if nn == "threadFail" then QStr :: Nil
-  else if nn == "threadYield" or nn == "threadCancelled" or nn == "channelNew" or nn == "stmBegin" or nn == "stmCommit" or nn == "stmWait" or nn == "stmNest" or nn == "stmMerge" or nn == "stmRollback" then Rep.QUnit :: Nil
-  else if nn == "channelSend" or nn == "stmWrite" then QPtr :: QAny :: Nil
-  else if nn == "stmNew" or nn == "stmNewIO" then QAny :: Nil
+  if nn == "arrayLen" or nn == "arrayPop" then Ptr :: Nil
+  else if nn == "arrayAt" then Ptr :: I64 :: Nil
+  else if nn == "arrayGetOr" then Any :: Ptr :: I64 :: Nil
+  else if nn == "arraySet" then Ptr :: I64 :: Any :: Nil
+  else if nn == "arrayPush" then Ptr :: Any :: Nil
+  else if nn == "arraySlice" then Ptr :: I64 :: I64 :: Nil
+  else if nn == "arrayConcat" then Ptr :: Ptr :: Nil
+  else if nn == "stringByteLength" then Str :: Nil
+  else if nn == "stringSlice" then Str :: I64 :: I64 :: Nil
+  else if nn == "stringCompare" then Str :: Str :: Nil
+  else if nn == "stringIndexOf" then Str :: Str :: I64 :: Nil
+  else if nn == "stringToChars" then Str :: Nil
+  else if nn == "charsToString" then Ptr :: Nil
+  else if nn == "charCode" then Rep.Char :: Nil
+  else if nn == "charFromCode" then I64 :: Nil
+  else if nn == "stringHash" then Str :: Nil
+  else if nn == "charHash" then Rep.Char :: Nil
+  else if nn == "boolHash" then Rep.Bool :: Nil
+  else if nn == "stringToBytes" or nn == "bytesFromHex" then Str :: Nil
+  else if nn == "bytesToString" or nn == "bytesToHex" then Ptr :: Nil
+  else if nn == "newRef" then Any :: Nil
+  else if nn == "getRef" then Ptr :: Nil
+  else if nn == "setRef" then Ptr :: Any :: Nil
+  else if nn == "threadAwait" or nn == "threadCancel" or nn == "channelReceive" or nn == "stmRead" or nn == "threadDefer" then Ptr :: Nil
+  else if nn == "threadTake" then I64 :: Rep.Bool :: Nil
+  else if nn == "threadFail" then Str :: Nil
+  else if nn == "threadYield" or nn == "threadCancelled" or nn == "channelNew" or nn == "stmBegin" or nn == "stmCommit" or nn == "stmWait" or nn == "stmNest" or nn == "stmMerge" or nn == "stmRollback" then Rep.Unit :: Nil
+  else if nn == "channelSend" or nn == "stmWrite" then Ptr :: Any :: Nil
+  else if nn == "stmNew" or nn == "stmNewIO" then Any :: Nil
   -- (a compact region's, from master's #141)
-  else if nn == "compact" then QAny :: Nil
-  else if nn == "getCompact" or nn == "compactSize" then QPtr :: Nil
-  else if nn == "compactAdd" then QPtr :: QAny :: Nil
+  else if nn == "compact" then Any :: Nil
+  else if nn == "getCompact" or nn == "compactSize" then Ptr :: Nil
+  else if nn == "compactAdd" then Ptr :: Any :: Nil
   else Nil
 
 -- The natives the runtime has no primitive for (`lower/natives.rs`): what
 -- each takes, and whether it is generic in an element type.
 helperShape : (nn : String) -> Maybe (List Rep, Bool)
 helperShape nn =
-  if nn == "arrayToList" or nn == "arrayFromList" or nn == "marrayLen" or nn == "marrayFreeze" or nn == "marrayThaw" then Just (QPtr :: Nil, True)
-  else if nn == "marrayNew" then Just (QI64 :: QAny :: Nil, True)
-  else if nn == "marrayGet" then Just (QPtr :: QI64 :: Nil, True)
-  else if nn == "marrayGetOr" then Just (QAny :: QPtr :: QI64 :: Nil, True)
-  else if nn == "marraySet" then Just (QPtr :: QI64 :: QAny :: Nil, True)
-  else if nn == "stringByteAt" then Just (QStr :: QI64 :: Nil, False)
-  else if nn == "ffiArg" then Just (QI64 :: QI64 :: QF64 :: QStr :: Nil, False)
-  else if nn == "ffiAnswerInt" or nn == "ffiAnswerFloat" or nn == "ffiAnswerText" then Just (QPtr :: Nil, False)
-  else if nn == "envVar" then Just (QStr :: QStr :: Nil, False)
-  else if nn == "processStatus" or nn == "processStdout" or nn == "processStderr" then Just (QPtr :: Nil, False)
-  else if nn == "threadSpawn" then Just (QPtr :: Nil, True)
+  if nn == "arrayToList" or nn == "arrayFromList" or nn == "marrayLen" or nn == "marrayFreeze" or nn == "marrayThaw" then Just (Ptr :: Nil, True)
+  else if nn == "marrayNew" then Just (I64 :: Any :: Nil, True)
+  else if nn == "marrayGet" then Just (Ptr :: I64 :: Nil, True)
+  else if nn == "marrayGetOr" then Just (Any :: Ptr :: I64 :: Nil, True)
+  else if nn == "marraySet" then Just (Ptr :: I64 :: Any :: Nil, True)
+  else if nn == "stringByteAt" then Just (Str :: I64 :: Nil, False)
+  else if nn == "ffiArg" then Just (I64 :: I64 :: F64 :: Str :: Nil, False)
+  else if nn == "ffiAnswerInt" or nn == "ffiAnswerFloat" or nn == "ffiAnswerText" then Just (Ptr :: Nil, False)
+  else if nn == "envVar" then Just (Str :: Str :: Nil, False)
+  else if nn == "processStatus" or nn == "processStdout" or nn == "processStderr" then Just (Ptr :: Nil, False)
+  else if nn == "threadSpawn" then Just (Ptr :: Nil, True)
   else Nothing
 
 -- What a native with no primitive is called as, and its parameters (its
@@ -3620,25 +3620,25 @@ nativeHelper l nn = case helperShape nn of
 readAnswer : (l : Lw) -> (pair : Symbol) -> (x : Producer) -> (m : String) -> (k : Consumer) -> Statement ! Checks
 readAnswer l pair x m k =
   let b = name l "b" in
-  let answer = Statement.SCut (PCon pair (PVar b :: PVar m :: Nil)) k in
-  Statement.SCut (PTuple (x :: Nil)) (KMuTilde (bnd b QPtr) answer)
+  let answer = Statement.Cut (Con pair (Var b :: Var m :: Nil)) k in
+  Statement.Cut (Tuple (x :: Nil)) (MuTilde (bnd b Ptr) answer)
 
 -- (`name : rep`, then `body`)
 bindTo : (x : String) -> (r : Rep) -> (body : Statement) -> Consumer
-bindTo x r body = KMuTilde (bnd x r) body
+bindTo x r body = MuTilde (bnd x r) body
 
 -- A native's `def`, generic in the element type `a` (`d` its descriptor).
 nativeDef : (sym : Symbol) -> (d : String) -> (a : String) -> (params : List Bnd) -> (k : String) -> (body : Statement) -> Def
-nativeDef sym d a params k body = Def { dfSymbol = sym, dfRepVars = (a, d) :: Nil, dfEffectVars = Nil, dfParams = bnd d QDesc :: params, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }
+nativeDef sym d a params k body = Def { dfSymbol = sym, dfRepVars = (a, d) :: Nil, dfEffectVars = Nil, dfParams = bnd d Desc :: params, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }
 
 makeNative : (l : Lw) -> (nn : String) -> (sym : Symbol) -> Maybe () ! Checks
 makeNative l nn sym =
   let d = name l "d" in
   let a = name l "a" in
-  let elem = Rep.QVar a in
+  let elem = Rep.Var a in
   let k = name l "k" in
-  let kv = Consumer.KVar k in
-  let v = (\(x : String) -> PVar x) in
+  let kv = Consumer.Var k in
+  let v = (\(x : String) -> Var x) in
   -- from the last element back, consing each onto what follows it
   if nn == "arrayToList" then (case (preludeCtor l "Nil", preludeCtor l "::") of
     (Just nil, Just cons) ->
@@ -3646,8 +3646,8 @@ makeNative l nn sym =
       let xs = name l "xs" in
       let len = name l "n" in
       let i = name l "i" in
-      let body = SPrim "arrayLen" (v xs :: Nil) (bindTo len QI64 (SPrim "sub" (v len :: Producer.PInt 1 :: Nil) (bindTo i QI64 (SCall go (v d :: v xs :: v i :: PCon nil Nil :: Nil) (kv :: Nil)) :: Nil)) :: Nil) in
-      let _ = pushDef l (nativeDef sym d a (bnd xs QPtr :: Nil) k body) in
+      let body = Prim "arrayLen" (v xs :: Nil) (bindTo len I64 (Prim "sub" (v len :: Producer.Int 1 :: Nil) (bindTo i I64 (Call go (v d :: v xs :: v i :: Con nil Nil :: Nil) (kv :: Nil)) :: Nil)) :: Nil) in
+      let _ = pushDef l (nativeDef sym d a (bnd xs Ptr :: Nil) k body) in
       let k2 = name l "k" in
       let xs2 = name l "xs" in
       let i2 = name l "i" in
@@ -3657,9 +3657,9 @@ makeNative l nn sym =
       let j = name l "j" in
       let u = name l "u" in
       let w = name l "u" in
-      let step = SPrim "arrayGet" (v xs2 :: v i2 :: Nil) (bindTo e elem (Statement.SCut (PCon cons (v e :: v acc :: Nil)) (bindTo c QPtr (SPrim "sub" (v i2 :: Producer.PInt 1 :: Nil) (bindTo j QI64 (SCall go (v d :: v xs2 :: v j :: v c :: Nil) (Consumer.KVar k2 :: Nil)) :: Nil)))) :: Nil) in
-      let body2 = SPrim "lt" (v i2 :: Producer.PInt 0 :: Nil) (bindTo u Rep.QUnit step :: bindTo w Rep.QUnit (Statement.SCut (v acc) (Consumer.KVar k2)) :: Nil) in
-      let _ = pushDef l (nativeDef go d a (bnd xs2 QPtr :: bnd i2 QI64 :: bnd acc QPtr :: Nil) k2 body2) in
+      let step = Prim "arrayGet" (v xs2 :: v i2 :: Nil) (bindTo e elem (Statement.Cut (Con cons (v e :: v acc :: Nil)) (bindTo c Ptr (Prim "sub" (v i2 :: Producer.Int 1 :: Nil) (bindTo j I64 (Call go (v d :: v xs2 :: v j :: v c :: Nil) (Consumer.Var k2 :: Nil)) :: Nil)))) :: Nil) in
+      let body2 = Prim "lt" (v i2 :: Producer.Int 0 :: Nil) (bindTo u Rep.Unit step :: bindTo w Rep.Unit (Statement.Cut (v acc) (Consumer.Var k2)) :: Nil) in
+      let _ = pushDef l (nativeDef go d a (bnd xs2 Ptr :: bnd i2 I64 :: bnd acc Ptr :: Nil) k2 body2) in
       Just ()
     _ -> Nothing)
   -- the list counted, then written into a mutable array of that length,
@@ -3673,9 +3673,9 @@ makeNative l nn sym =
       let t = name l "t" in
       let len = name l "n" in
       let m = name l "m" in
-      let start = SCall count (v d :: v t :: Producer.PInt 1 :: Nil) (bindTo len QI64 (SPrim "stNewArray" (v len :: v h :: Nil) (bindTo m QPtr (SCall fill (v d :: v m :: v t :: Producer.PInt 1 :: Nil) (kv :: Nil)) :: Nil)) :: Nil) in
-      let arms = K.Arm { armCtor = Just nil, armFields = Nil, armBody = Statement.SCut (Producer.PArray Nil) kv } :: K.Arm { armCtor = Just cons, armFields = bnd h elem :: bnd t QPtr :: Nil, armBody = start } :: Nil in
-      let _ = pushDef l (nativeDef sym d a (bnd list QPtr :: Nil) k (Statement.SCut (v list) (KCase arms))) in
+      let start = Call count (v d :: v t :: Producer.Int 1 :: Nil) (bindTo len I64 (Prim "stNewArray" (v len :: v h :: Nil) (bindTo m Ptr (Call fill (v d :: v m :: v t :: Producer.Int 1 :: Nil) (kv :: Nil)) :: Nil)) :: Nil) in
+      let arms = K.Arm { armCtor = Just nil, armFields = Nil, armBody = Statement.Cut (Producer.Array Nil) kv } :: K.Arm { armCtor = Just cons, armFields = bnd h elem :: bnd t Ptr :: Nil, armBody = start } :: Nil in
+      let _ = pushDef l (nativeDef sym d a (bnd list Ptr :: Nil) k (Statement.Cut (v list) (Case arms))) in
       -- how many elements the list has, added to `n`
       let k2 = name l "k" in
       let l2 = name l "l" in
@@ -3683,8 +3683,8 @@ makeNative l nn sym =
       let h2 = name l "h" in
       let t2 = name l "t" in
       let more = name l "n" in
-      let arms2 = K.Arm { armCtor = Just nil, armFields = Nil, armBody = Statement.SCut (v n2) (Consumer.KVar k2) } :: K.Arm { armCtor = Just cons, armFields = bnd h2 elem :: bnd t2 QPtr :: Nil, armBody = SPrim "add" (v n2 :: Producer.PInt 1 :: Nil) (bindTo more QI64 (SCall count (v d :: v t2 :: v more :: Nil) (Consumer.KVar k2 :: Nil)) :: Nil) } :: Nil in
-      let _ = pushDef l (nativeDef count d a (bnd l2 QPtr :: bnd n2 QI64 :: Nil) k2 (Statement.SCut (v l2) (KCase arms2))) in
+      let arms2 = K.Arm { armCtor = Just nil, armFields = Nil, armBody = Statement.Cut (v n2) (Consumer.Var k2) } :: K.Arm { armCtor = Just cons, armFields = bnd h2 elem :: bnd t2 Ptr :: Nil, armBody = Prim "add" (v n2 :: Producer.Int 1 :: Nil) (bindTo more I64 (Call count (v d :: v t2 :: v more :: Nil) (Consumer.Var k2 :: Nil)) :: Nil) } :: Nil in
+      let _ = pushDef l (nativeDef count d a (bnd l2 Ptr :: bnd n2 I64 :: Nil) k2 (Statement.Cut (v l2) (Case arms2))) in
       -- the list written into `m` from place `i` on, and `m` frozen once
       -- it is all written
       let k3 = name l "k" in
@@ -3695,16 +3695,16 @@ makeNative l nn sym =
       let t3 = name l "t" in
       let u3 = name l "u" in
       let j3 = name l "j" in
-      let next = SPrim "add" (v i3 :: Producer.PInt 1 :: Nil) (bindTo j3 QI64 (SCall fill (v d :: v m3 :: v t3 :: v j3 :: Nil) (Consumer.KVar k3 :: Nil)) :: Nil) in
-      let arms3 = K.Arm { armCtor = Just nil, armFields = Nil, armBody = SPrim "stFreeze" (v m3 :: Nil) (Consumer.KVar k3 :: Nil) } :: K.Arm { armCtor = Just cons, armFields = bnd h3 elem :: bnd t3 QPtr :: Nil, armBody = SPrim "stSetArray" (v m3 :: v i3 :: v h3 :: Nil) (bindTo u3 Rep.QUnit next :: Nil) } :: Nil in
-      let _ = pushDef l (nativeDef fill d a (bnd m3 QPtr :: bnd l3 QPtr :: bnd i3 QI64 :: Nil) k3 (Statement.SCut (v l3) (KCase arms3))) in
+      let next = Prim "add" (v i3 :: Producer.Int 1 :: Nil) (bindTo j3 I64 (Call fill (v d :: v m3 :: v t3 :: v j3 :: Nil) (Consumer.Var k3 :: Nil)) :: Nil) in
+      let arms3 = K.Arm { armCtor = Just nil, armFields = Nil, armBody = Prim "stFreeze" (v m3 :: Nil) (Consumer.Var k3 :: Nil) } :: K.Arm { armCtor = Just cons, armFields = bnd h3 elem :: bnd t3 Ptr :: Nil, armBody = Prim "stSetArray" (v m3 :: v i3 :: v h3 :: Nil) (bindTo u3 Rep.Unit next :: Nil) } :: Nil in
+      let _ = pushDef l (nativeDef fill d a (bnd m3 Ptr :: bnd l3 Ptr :: bnd i3 I64 :: Nil) k3 (Statement.Cut (v l3) (Case arms3))) in
       Just ()
     _ -> Nothing)
   -- `n` copies of `x`
   else if nn == "marrayNew" then
     let count = name l "n" in
     let x = name l "x" in
-    let _ = pushDef l (nativeDef sym d a (bnd count QI64 :: bnd x elem :: Nil) k (SPrim "stNewArray" (v count :: v x :: Nil) (kv :: Nil))) in
+    let _ = pushDef l (nativeDef sym d a (bnd count I64 :: bnd x elem :: Nil) k (Prim "stNewArray" (v count :: v x :: Nil) (kv :: Nil))) in
     Just ()
   -- a read gives back the array, with what it read boxed
   else if nn == "marrayLen" then (case preludeCtor l "Pair" of
@@ -3712,7 +3712,7 @@ makeNative l nn sym =
       let m = name l "m" in
       let len = name l "n" in
       let answer = readAnswer l pair (v len) m kv in
-      let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: Nil) k (SPrim "stArrayLen" (v m :: Nil) (bindTo len QI64 answer :: Nil))) in
+      let _ = pushDef l (nativeDef sym d a (bnd m Ptr :: Nil) k (Prim "stArrayLen" (v m :: Nil) (bindTo len I64 answer :: Nil))) in
       Just ()
     Nothing -> Nothing)
   else if nn == "marrayGet" then (case preludeCtor l "Pair" of
@@ -3721,7 +3721,7 @@ makeNative l nn sym =
       let i = name l "i" in
       let e = name l "e" in
       let answer = readAnswer l pair (v e) m kv in
-      let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: bnd i QI64 :: Nil) k (SPrim "stGetArray" (v m :: v i :: Nil) (bindTo e elem answer :: Nil))) in
+      let _ = pushDef l (nativeDef sym d a (bnd m Ptr :: bnd i I64 :: Nil) k (Prim "stGetArray" (v m :: v i :: Nil) (bindTo e elem answer :: Nil))) in
       Just ()
     Nothing -> Nothing)
   -- the element, or `d` where the index is not one of the array's
@@ -3737,15 +3737,15 @@ makeNative l nn sym =
       let over = name l "u" in
       let e = name l "x" in
       let under = name l "u" in
-      let joined = (\(p : Producer) -> Statement.SCut p (Consumer.KVar j)) in
-      let read = SPrim "stGetArray" (v m :: v i :: Nil) (bindTo e elem (joined (v e)) :: Nil) in
-      let within = SPrim "lt" (v i :: v len :: Nil) (bindTo over Rep.QUnit (joined (v x)) :: bindTo at Rep.QUnit read :: Nil) in
-      let test = SPrim "lt" (v i :: Producer.PInt 0 :: Nil) (bindTo below Rep.QUnit within :: bindTo under Rep.QUnit (joined (v x)) :: Nil) in
-      let found = SPrim "stArrayLen" (v m :: Nil) (bindTo len QI64 test :: Nil) in
+      let joined = (\(p : Producer) -> Statement.Cut p (Consumer.Var j)) in
+      let read = Prim "stGetArray" (v m :: v i :: Nil) (bindTo e elem (joined (v e)) :: Nil) in
+      let within = Prim "lt" (v i :: v len :: Nil) (bindTo over Rep.Unit (joined (v x)) :: bindTo at Rep.Unit read :: Nil) in
+      let test = Prim "lt" (v i :: Producer.Int 0 :: Nil) (bindTo below Rep.Unit within :: bindTo under Rep.Unit (joined (v x)) :: Nil) in
+      let found = Prim "stArrayLen" (v m :: Nil) (bindTo len I64 test :: Nil) in
       let vv = name l "v" in
       let answer = readAnswer l pair (v vv) m kv in
-      let body = Statement.SCut (PMu j found) (bindTo vv elem answer) in
-      let _ = pushDef l (nativeDef sym d a (bnd x elem :: bnd m QPtr :: bnd i QI64 :: Nil) k body) in
+      let body = Statement.Cut (Mu j found) (bindTo vv elem answer) in
+      let _ = pushDef l (nativeDef sym d a (bnd x elem :: bnd m Ptr :: bnd i I64 :: Nil) k body) in
       Just ()
     Nothing -> Nothing)
   -- written in place, and given back
@@ -3754,20 +3754,20 @@ makeNative l nn sym =
     let i = name l "i" in
     let x = name l "x" in
     let u = name l "u" in
-    let body = SPrim "stSetArray" (v m :: v i :: v x :: Nil) (bindTo u Rep.QUnit (Statement.SCut (v m) kv) :: Nil) in
-    let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: bnd i QI64 :: bnd x elem :: Nil) k body) in
+    let body = Prim "stSetArray" (v m :: v i :: v x :: Nil) (bindTo u Rep.Unit (Statement.Cut (v m) kv) :: Nil) in
+    let _ = pushDef l (nativeDef sym d a (bnd m Ptr :: bnd i I64 :: bnd x elem :: Nil) k body) in
     Just ()
   -- a copy, under the other type
   else if nn == "marrayFreeze" or nn == "marrayThaw" then
     let m = name l "m" in
     let op = (if nn == "marrayFreeze" then "stFreeze" else "stThaw") in
-    let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: Nil) k (SPrim op (v m :: Nil) (kv :: Nil))) in
+    let _ = pushDef l (nativeDef sym d a (bnd m Ptr :: Nil) k (Prim op (v m :: Nil) (kv :: Nil))) in
     Just ()
   else if nn == "stringByteAt" then let _ = makeByteAt l sym in Just ()
   -- the runtime's, told first how what the thread answers is held
   else if nn == "threadSpawn" then
     let f = name l "f" in
-    let _ = pushDef l (nativeDef sym d a (bnd f QPtr :: Nil) k (SPrim "threadSpawn" (Producer.PDesc elem :: v f :: Nil) (kv :: Nil))) in
+    let _ = pushDef l (nativeDef sym d a (bnd f Ptr :: Nil) k (Prim "threadSpawn" (Producer.Desc elem :: v f :: Nil) (kv :: Nil))) in
     Just ()
   else if (case helperShape nn of { Just x -> True; Nothing -> False }) then let _ = makeFfi l nn sym in Just ()
   else Nothing
@@ -3778,24 +3778,24 @@ makeNative l nn sym =
 makeFfi : (l : Lw) -> (nn : String) -> (sym : Symbol) -> () ! Checks
 makeFfi l nn sym =
   let k = name l "k" in
-  let shape = (if nn == "ffiArg" then (True, QI64 :: QI64 :: QF64 :: QStr :: Nil, 0)
-    else if nn == "envVar" then (True, QStr :: QStr :: Nil, 0)
-    else if nn == "ffiAnswerInt" then (False, QI64 :: QF64 :: QStr :: Nil, 0)
-    else if nn == "ffiAnswerFloat" then (False, QI64 :: QF64 :: QStr :: Nil, 1)
-    else if nn == "ffiAnswerText" then (False, QI64 :: QF64 :: QStr :: Nil, 2)
-    else if nn == "processStatus" then (False, QI64 :: QStr :: QStr :: Nil, 0)
-    else if nn == "processStdout" then (False, QI64 :: QStr :: QStr :: Nil, 1)
-    else (False, QI64 :: QStr :: QStr :: Nil, 2)) in
+  let shape = (if nn == "ffiArg" then (True, I64 :: I64 :: F64 :: Str :: Nil, 0)
+    else if nn == "envVar" then (True, Str :: Str :: Nil, 0)
+    else if nn == "ffiAnswerInt" then (False, I64 :: F64 :: Str :: Nil, 0)
+    else if nn == "ffiAnswerFloat" then (False, I64 :: F64 :: Str :: Nil, 1)
+    else if nn == "ffiAnswerText" then (False, I64 :: F64 :: Str :: Nil, 2)
+    else if nn == "processStatus" then (False, I64 :: Str :: Str :: Nil, 0)
+    else if nn == "processStdout" then (False, I64 :: Str :: Str :: Nil, 1)
+    else (False, I64 :: Str :: Str :: Nil, 2)) in
   case shape of
     (made, reps, part) ->
       let names = ffiNames l reps in
       let fields = ffiFields names reps in
-      let pb = (if made then (fields, Statement.SCut (PTuple (namesVars names)) (Consumer.KVar k))
+      let pb = (if made then (fields, Statement.Cut (Tuple (namesVars names)) (Consumer.Var k))
         else
           let t = name l "t" in
           let picked = (case nthL names part of { Just x -> x; Nothing -> "?" }) in
-          let arm = K.Arm { armCtor = Nothing, armFields = fields, armBody = Statement.SCut (PVar picked) (Consumer.KVar k) } in
-          (bnd t QPtr :: Nil, Statement.SCut (PVar t) (KCase (arm :: Nil)))) in
+          let arm = K.Arm { armCtor = Nothing, armFields = fields, armBody = Statement.Cut (Var picked) (Consumer.Var k) } in
+          (bnd t Ptr :: Nil, Statement.Cut (Var t) (Case (arm :: Nil)))) in
       (case pb of
         (params, body) -> pushDef l (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = params, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }))
 
@@ -3809,7 +3809,7 @@ ffiFields xs rs = Nil
 
 namesVars : (names : List String) -> List Producer
 namesVars Nil = Nil
-namesVars (x :: rest) = PVar x :: namesVars rest
+namesVars (x :: rest) = Var x :: namesVars rest
 
 -- `stringByteAt`, which takes no type: the runtime's byte is a `u8`, made
 -- an `Int`.
@@ -3819,15 +3819,15 @@ makeByteAt l sym =
   let s = name l "s" in
   let i = name l "i" in
   let b = name l "b" in
-  let thenK = KMuTilde (bnd b (QWord 11)) (SPrim "toInt" (PVar b :: Nil) (Consumer.KVar k :: Nil)) in
-  let body = SPrim "stringByteAt" (PVar s :: PVar i :: Nil) (thenK :: Nil) in
-  pushDef l (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd s QStr :: bnd i QI64 :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })
+  let thenK = MuTilde (bnd b (Word 11)) (Prim "toInt" (Var b :: Nil) (Consumer.Var k :: Nil)) in
+  let body = Prim "stringByteAt" (Var s :: Var i :: Nil) (thenK :: Nil) in
+  pushDef l (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd s Str :: bnd i I64 :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })
 
 -- A native: an array's operation is the runtime's primitive of the same
 -- name, and a literal, `#[a; b]`, an array.
 native : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : String) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
 native l env whole u nn args wants k = case arrayWritten l u nn args of
-  Just items -> atoms l env items (\(ps : List Producer) -> Statement.SCut (Producer.PArray ps) k)
+  Just items -> atoms l env items (\(ps : List Producer) -> Statement.Cut (Producer.Array ps) k)
   Nothing ->
     -- one the runtime has no primitive for: a `def` of the program's
     -- own, generic in the element as its type is
@@ -3836,7 +3836,7 @@ native l env whole u nn args wants k = case arrayWritten l u nn args of
      Nothing ->
       let reps = (case numNative nn of { Just (t, op) -> numTakes t op; Nothing -> nativeReps nn }) in
       if (case reps of { Nil -> True; _ -> False }) and nativeArity nn > 0 then
-        let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (nn ++ " is not lowered yet")) in SError nn
+        let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (nn ++ " is not lowered yet")) in Error nn
       else
         let infoParams = nativeParams l u in
         -- (its proofs, after what it takes, are erased as its type
@@ -3882,29 +3882,29 @@ untupled l op k =
       Just con ->
         let fields = namedEach l "f" reps in
         let kept = namedEach l "g" reps in
-        let made = PCon con (bndVars fields) in
+        let made = Con con (bndVars fields) in
         let r = name l "r" in
         if inOk then
           (case (preludeCtor l "Ok", preludeCtor l "Err") of
             (Just ok, Just err) ->
               let t = name l "t" in
               let e = name l "e" in
-              let inner = eitherTupled t fields kept con (PCon ok (made :: Nil)) (PVar r) k in
-              let arms = Arm { armCtor = Just err, armFields = bnd e QStr :: Nil, armBody = Statement.SCut (PVar r) k } :: Arm { armCtor = Just ok, armFields = bnd t QPtr :: Nil, armBody = inner } :: Nil in
-              KMuTilde (bnd r QPtr) (Statement.SCut (PVar r) (KCase arms))
+              let inner = eitherTupled t fields kept con (Con ok (made :: Nil)) (Var r) k in
+              let arms = Arm { armCtor = Just err, armFields = bnd e Str :: Nil, armBody = Statement.Cut (Var r) k } :: Arm { armCtor = Just ok, armFields = bnd t Ptr :: Nil, armBody = inner } :: Nil in
+              MuTilde (bnd r Ptr) (Statement.Cut (Var r) (Case arms))
             _ -> k)
-        else KMuTilde (bnd r QPtr) (eitherTupled r fields kept con made (PVar r) k))
+        else MuTilde (bnd r Ptr) (eitherTupled r fields kept con made (Var r) k))
 
 -- `whole`, matched: the runtime's tuple made `gives` (what `k` is given in
 -- its place), or the constructor given on as it is.
 eitherTupled : (whole : String) -> (fields : List Bnd) -> (kept : List Bnd) -> (con : Symbol) -> (gives : Producer) -> (asIs : Producer) -> (k : Consumer) -> Statement
 eitherTupled whole fields kept con gives asIs k =
-  Statement.SCut (PVar whole) (KCase (Arm { armCtor = Nothing, armFields = fields, armBody = Statement.SCut gives k } :: Arm { armCtor = Just con, armFields = kept, armBody = Statement.SCut asIs k } :: Nil))
+  Statement.Cut (Var whole) (Case (Arm { armCtor = Nothing, armFields = fields, armBody = Statement.Cut gives k } :: Arm { armCtor = Just con, armFields = kept, armBody = Statement.Cut asIs k } :: Nil))
 
 untupledShape : (path : List String) -> Maybe (String, List Rep, Bool)
-untupledShape ("Net" :: "tcpAccept" :: Nil) = Just ("Pair", QI64 :: QStr :: Nil, True)
-untupledShape ("Terminal" :: "terminalSize" :: Nil) = Just ("Pair", QI64 :: QI64 :: Nil, False)
-untupledShape ("Terminal" :: "readKey" :: Nil) = Just ("TerminalEvent", QI64 :: QStr :: QI64 :: Nil, False)
+untupledShape ("Net" :: "tcpAccept" :: Nil) = Just ("Pair", I64 :: Str :: Nil, True)
+untupledShape ("Terminal" :: "terminalSize" :: Nil) = Just ("Pair", I64 :: I64 :: Nil, False)
+untupledShape ("Terminal" :: "readKey" :: Nil) = Just ("TerminalEvent", I64 :: Str :: I64 :: Nil, False)
 untupledShape path = Nothing
 
 namedEach : (l : Lw) -> (h : String) -> (reps : List Rep) -> List Bnd ! Checks
@@ -3922,47 +3922,47 @@ nativePrim l env whole u nn args k params op infoParams =
     let later = dropN all args in
     -- What an array or a cell holds comes out as whatever was stored,
     -- which only a binder can say how it is represented
-    let storedQ = readsStored nn and (case later of { Nil -> True; _ -> False }) and (case k of { KMuTilde b s -> False; _ -> True }) in
-    let stored = (if storedQ then (let r = repOf l env whole in if K.repEq r QPtr then Nothing else Just r) else Nothing) in
+    let storedQ = readsStored nn and (case later of { Nil -> True; _ -> False }) and (case k of { MuTilde b s -> False; _ -> True }) in
+    let stored = (if storedQ then (let r = repOf l env whole in if K.repEq r Ptr then Nothing else Just r) else Nothing) in
     atoms l env values (\(ps : List Producer) ->
       (case stored of
         Just r ->
           let x = name l "x" in
-          let give = Statement.SCut (PVar x) k in
-          readStored l op ps (KMuTilde (bnd x r) give)
+          let give = Statement.Cut (Var x) k in
+          readStored l op ps (MuTilde (bnd x r) give)
         Nothing -> (case later of
           Nil -> readStored l op ps k
           _ ->
             let rv = name l "r" in
-            let thenS = applyArgs l env (PVar rv) later Nil k in
+            let thenS = applyArgs l env (Var rv) later Nil k in
             -- (a function, as it is applied)
-            readStored l op ps (KMuTilde (bnd rv QPtr) thenS))))
+            readStored l op ps (MuTilde (bnd rv Ptr) thenS))))
 
 -- How a constructor's field of representation `r` is declared, `kinds`
 -- saying which of its data type's parameters are types.
 fieldRep : (i : Int) -> (r : TRep) -> (kinds : List Bool) -> Rep ! Div
 fieldRep i r kinds = case r of
-  ROf at -> Rep.QVar ("f" ++ showInt i)
-  TRep.RVar k -> if (case nthL kinds k of { Just True -> True; _ -> False }) then Rep.QVar ("a" ++ showInt k) else QAny
-  TRep.RDesc -> QDesc
+  ROf at -> Rep.Var ("f" ++ showInt i)
+  TRep.RVar k -> if (case nthL kinds k of { Just True -> True; _ -> False }) then Rep.Var ("a" ++ showInt k) else Any
+  TRep.RDesc -> Desc
   other -> declaredRep other
 
 -- What an operation's slot of representation `r` is declared to take or
 -- give: `any` for anything not known when it is declared.
 declaredRep : (r : TRep) -> Rep
 declaredRep r = case r of
-  TRep.RI64 -> QI64
-  TRep.RWord w -> QWord w
-  TRep.RF64 -> QF64
-  TRep.RF32 -> QF32
-  TRep.RBool -> Rep.QBool
-  TRep.RUnit -> Rep.QUnit
-  TRep.RErased -> Rep.QUnit
-  TRep.RStr -> QStr
-  TRep.RChar -> Rep.QChar
-  TRep.RPtr -> QPtr
-  TRep.RDesc -> QDesc
-  _ -> QAny
+  TRep.RI64 -> I64
+  TRep.RWord w -> Word w
+  TRep.RF64 -> F64
+  TRep.RF32 -> F32
+  TRep.RBool -> Rep.Bool
+  TRep.RUnit -> Rep.Unit
+  TRep.RErased -> Rep.Unit
+  TRep.RStr -> Str
+  TRep.RChar -> Rep.Char
+  TRep.RPtr -> Ptr
+  TRep.RDesc -> Desc
+  _ -> Any
 
 -- A constructor applied.
 construct : (l : Lw) -> (env : Env) -> (u : Int) -> (info : CtorInfo) -> (whole : Core) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
@@ -3977,7 +3977,7 @@ construct l env u info whole args wants k =
   -- (and one that is a type that computes has none)
   let _ = checkComputes l env info params args wants 0 in
   if V.lengthL args < V.lengthL params then partial l env whole (Head2.HCon s) params args wants k
-  else arguments l env params (takeN (V.lengthL params) args) wants (\(ps : List Producer) -> Statement.SCut (PCon s ps) k)
+  else arguments l env params (takeN (V.lengthL params) args) wants (\(ps : List Producer) -> Statement.Cut (Con s ps) k)
 
 heldParam : (heldT : List (Maybe Int)) -> (i : Int) -> Maybe Param ! Div
 heldParam heldT i = case nthL heldT i of
@@ -3992,8 +3992,8 @@ fieldParams heldT params Nil kinds erased i = Nil
 fieldParams heldT params (r :: rest) kinds erased i =
   let p = (if (case nthL erased i of { Just True -> True; _ -> False }) then PmSkip
     else (case fieldRep i r kinds of
-      QDesc -> (case heldParam heldT (params + i) of { Just q -> q; Nothing -> Param.PmDesc })
-      QAny -> PmHeld
+      Desc -> (case heldParam heldT (params + i) of { Just q -> q; Nothing -> Param.PmDesc })
+      Any -> PmHeld
       q -> Param.PmValue q)) in
   p :: fieldParams heldT params rest kinds erased (i + 1)
 
@@ -4013,7 +4013,7 @@ unknownFields l u = case Y.ctorShape l.lwTy u of
 
 anyFieldsOf : (fields : List TRep) -> (kinds : List Bool) -> (i : Int) -> List Bool ! Div
 anyFieldsOf Nil kinds i = Nil
-anyFieldsOf (r :: rest) kinds i = K.repEq (fieldRep i r kinds) QAny :: anyFieldsOf rest kinds (i + 1)
+anyFieldsOf (r :: rest) kinds i = K.repEq (fieldRep i r kinds) Any :: anyFieldsOf rest kinds (i + 1)
 
 -- An operation, performed.
 perform : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (info : OpInfo) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
@@ -4035,9 +4035,9 @@ perform l env whole u info args wants k =
         Nil -> k
         _ ->
           let r = name l "r" in
-          let thenS = applyArgs l env (PVar r) later Nil k in
-          KMuTilde (bnd r QPtr) thenS) in
-      SPerform s ps (untupled l s kk))
+          let thenS = applyArgs l env (Var r) later Nil k in
+          MuTilde (bnd r Ptr) thenS) in
+      Perform s ps (untupled l s kk))
 
 opErasedParams : (toldT : List (Int, Int)) -> (i : Int) -> (n : Int) -> List Param
 opErasedParams toldT i n = if i >= n then Nil else (case findTold toldT i of
@@ -4057,12 +4057,12 @@ opValueParams rs as = Nil
 -- gives back comes in one.
 opBoxes : (l : Lw) -> (u : Int) -> (List Bool, Bool) ! Checks
 opBoxes l u = case Y.opShape l.lwTy u of
-  Just (params, result) -> (anyReps params, K.repEq (declaredRep result) QAny)
+  Just (params, result) -> (anyReps params, K.repEq (declaredRep result) Any)
   Nothing -> (Nil, True)
 
 anyReps : (rs : List TRep) -> List Bool
 anyReps Nil = Nil
-anyReps (r :: rest) = K.repEq (declaredRep r) QAny :: anyReps rest
+anyReps (r :: rest) = K.repEq (declaredRep r) Any :: anyReps rest
 
 -- The box a value goes in where `any` is wanted.
 boxCtor : (l : Lw) -> Symbol ! Checks
@@ -4073,8 +4073,8 @@ unboxing : (l : Lw) -> (r : Rep) -> (k : Consumer) -> Consumer ! Checks
 unboxing l r k =
   let b = name l "b" in
   let v = name l "v" in
-  let arm = K.Arm { armCtor = Just (boxCtor l), armFields = bnd v r :: Nil, armBody = Statement.SCut (PVar v) k } in
-  KMuTilde (bnd b QPtr) (Statement.SCut (PVar b) (KCase (arm :: Nil)))
+  let arm = K.Arm { armCtor = Just (boxCtor l), armFields = bnd v r :: Nil, armBody = Statement.Cut (Var v) k } in
+  MuTilde (bnd b Ptr) (Statement.Cut (Var b) (Case (arm :: Nil)))
 
 -- ---------------------------------------------------------------------------
 -- `case` and `handle`
@@ -4089,29 +4089,29 @@ caseOf l env whole scrutinee alts k = case alts of
     let tld = settled l env r in
     let asAny = (case tld of { Nothing -> True; _ -> False }) in
     (case holding l "v" tld of
-      (binder, slot) -> boundTo l env scrutinee binder asAny (SError "no alternative for this"))
+      (binder, slot) -> boundTo l env scrutinee binder asAny (Error "no alternative for this"))
   _ ->
-    if (case k of { Consumer.KVar x -> False; KHalt -> False; _ -> True }) then
+    if (case k of { Consumer.Var x -> False; Halt -> False; _ -> True }) then
       let j = name l "j" in
       let _ = answered l env whole j in
-      let inner = caseOf l env whole scrutinee alts (Consumer.KVar j) in
-      Statement.SCut (PMu j inner) k
+      let inner = caseOf l env whole scrutinee alts (Consumer.Var j) in
+      Statement.Cut (Mu j inner) k
     else if allBools alts then
       let arm = (\(b : Bool) -> (case findBoolAlt alts b of
         Just body ->
           let inner = knowing l env (Y.boolScope l.lwTy env.eScope scrutinee b) in
           term l inner body k
-        Nothing -> SError "no alternative for this")) in
+        Nothing -> Error "no alternative for this")) in
       let f = arm False in
       let t = arm True in
       let xf = name l "u" in
       let xt = name l "u" in
-      atom l env scrutinee (\(b : Producer) -> SPrim "if" (b :: Nil) (KMuTilde (bnd xf Rep.QUnit) f :: KMuTilde (bnd xt Rep.QUnit) t :: Nil))
+      atom l env scrutinee (\(b : Producer) -> Prim "if" (b :: Nil) (MuTilde (bnd xf Rep.Unit) f :: MuTilde (bnd xt Rep.Unit) t :: Nil))
     else (case altScopes l env scrutinee alts Nil of
       AsOpens r -> openedAfter l env whole r k
       AsScopes scopes ->
         let arms = caseArms l env scrutinee alts scopes k in
-        term l env scrutinee (KCase arms))
+        term l env scrutinee (Case arms))
 
 -- Each alternative's scope, or what is to be worked out first.
 data AltScopes = AsOpens TRep | AsScopes (List (Scope, List Value, List TRep))
@@ -4193,11 +4193,11 @@ armFields l env altName (x :: rest) i params heldT erased declared reps logical 
     -- a type is held as its descriptor
     Just (Just 0) ->
       let v = name l x in
-      next (pushSlot inner (Slot.SlVar v QDesc)) (V.snoc fields (bnd v QDesc)) outOf
+      next (pushSlot inner (Slot.SlVar v Desc)) (V.snoc fields (bnd v Desc)) outOf
     Just (Just n) ->
       let d = name l x in
       let w = name l "which" in
-      next (pushSlot inner (SlFamily d w)) (V.appendL fields (bnd d QDesc :: bnd w QI64 :: Nil)) outOf
+      next (pushSlot inner (SlFamily d w)) (V.appendL fields (bnd d Desc :: bnd w I64 :: Nil)) outOf
     _ ->
       if i < params or (case nthL erased (i - params) of { Just True -> True; _ -> False }) then
         next (pushSlot { inner | eMade = V.snoc inner.eMade (inner.eCount, altName) } SlErased) fields outOf
@@ -4209,7 +4209,7 @@ armFields l env altName (x :: rest) i params heldT erased declared reps logical 
         (case rep of
           Just q -> if any and (if sameAsAny q then False else True) then
               let b = name l "b" in
-              next (pushSlot inner (Slot.SlVar v q)) (V.snoc fields (bnd b QAny)) (V.snoc outOf (b, bnd v q))
+              next (pushSlot inner (Slot.SlVar v q)) (V.snoc fields (bnd b Any)) (V.snoc outOf (b, bnd v q))
             else armHeld l inner x (Just q) any i types r fields outOf next
           Nothing -> armHeld l inner x Nothing any i types r fields outOf next)
 
@@ -4228,16 +4228,16 @@ handle : (l : Lw) -> (env : Env) -> (body : Core) -> (ret : Core) -> (clauses : 
 handle l env body ret clauses k =
   let cutClauses = handleClauses l env clauses Nil in
   case lambda ret of
-    Nothing -> SError "a handler returns no function"
+    Nothing -> Error "a handler returns no function"
     Just (x, grade, t, retBody) -> (case bindMethodParam l env x grade t False of
       (inner, xb) ->
         let kc = name l "k" in
         let _ = answered l inner retBody kc in
-        let s = term l inner retBody (Consumer.KVar kc) in
+        let s = term l inner retBody (Consumer.Var kc) in
         let b = name l "b" in
         let _ = answered l env body b in
-        let bodyS = term l env body (Consumer.KVar b) in
-        Statement.SHandle (K.Handler { hdClauses = cutClauses, hdRet = (xb, kc, s), hdBodyCont = b, hdBody = bodyS, hdCont = k }))
+        let bodyS = term l env body (Consumer.Var b) in
+        Statement.Handle (K.Handler { hdClauses = cutClauses, hdRet = (xb, kc, s), hdBodyCont = b, hdBody = bodyS, hdCont = k }))
 
 handleClauses : (l : Lw) -> (env : Env) -> (clauses : List OpClause) -> (acc : List Clause) -> List Clause ! Checks
 handleClauses l env Nil acc = acc
@@ -4268,7 +4268,7 @@ handleClauses l env (OpClause op opName cErased cBody :: rest) acc =
             Just tc -> if Y.snd boxes or (case toldT of { Nil -> False; _ -> True }) then resuming l inner3 tc body0 else body0
             Nothing -> body0) in
           let _ = answered l inner3 body kc in
-          let s0 = term l inner3 body (Consumer.KVar kc) in
+          let s0 = term l inner3 body (Consumer.Var kc) in
           let s = takenOutAll l inner3 (V.reverseL unboxed) s0 in
           let opS = symbolOr l op opName in
           handleClauses l env rest (V.snoc acc (K.Clause { clOp = opS, clParams = params2, clResumption = r, clCont = kc, clBody = s })))))
@@ -4284,10 +4284,10 @@ clauseErased l env lam i n theirs toldT params =
       (case findTold toldT (theirs + i) of
         Just k ->
           let d = name l x in
-          if k == 0 then clauseErased l (pushSlot env1 (Slot.SlVar d QDesc)) body (i + 1) n theirs toldT (V.snoc params (bnd d QDesc))
+          if k == 0 then clauseErased l (pushSlot env1 (Slot.SlVar d Desc)) body (i + 1) n theirs toldT (V.snoc params (bnd d Desc))
           else
             let w = name l "which" in
-            clauseErased l (pushSlot env1 (SlFamily d w)) body (i + 1) n theirs toldT (V.appendL params (bnd d QDesc :: bnd w QI64 :: Nil))
+            clauseErased l (pushSlot env1 (SlFamily d w)) body (i + 1) n theirs toldT (V.appendL params (bnd d Desc :: bnd w I64 :: Nil))
         Nothing -> clauseErased l (pushSlot env1 (SlTypeVar Nothing x)) body (i + 1) n theirs toldT params))
 
 clauseArgs : (l : Lw) -> (env : Env) -> (lam : Core) -> (i : Int) -> (n : Int) -> (slots : List Bool) -> (params : List Bnd) -> (unboxed : List (String, Bnd)) -> (Env, Core, List Bnd, List (String, Bnd)) ! Checks
@@ -4301,7 +4301,7 @@ clauseArgs l env lam i n slots params unboxed =
         (env2, xb) ->
           if any and (if sameAsAny xb.bnRep then False else True) then
             let b = name l "b" in
-            clauseArgs l env2 body (i + 1) n slots (V.snoc params (bnd b QAny)) (V.snoc unboxed (b, xb))
+            clauseArgs l env2 body (i + 1) n slots (V.snoc params (bnd b Any)) (V.snoc unboxed (b, xb))
           else clauseArgs l env2 body (i + 1) n slots (V.snoc params xb) unboxed))
 
 -- The body of a clause of an operation with types of its own, whose
@@ -4418,10 +4418,10 @@ goalReached l x =
         (Just putErrS, Just exitS) ->
           let u = name l "u" in
           let w = name l "u" in
-          let thenExit = SPerform exitS (Producer.PInt 1 :: Nil) (KMuTilde (bnd w Rep.QUnit) (SError said)) in
-          SPerform putErrS (Producer.PStr (said ++ "\n") :: Nil) (KMuTilde (bnd u Rep.QUnit) thenExit)
-        _ -> SError said)
-    _ -> SError said
+          let thenExit = Perform exitS (Producer.Int 1 :: Nil) (MuTilde (bnd w Rep.Unit) (Error said)) in
+          Perform putErrS (Producer.Str (said ++ "\n") :: Nil) (MuTilde (bnd u Rep.Unit) thenExit)
+        _ -> Error said)
+    _ -> Error said
 
 -- `body`, sending its value to `b`, run under a handler for the prelude's
 -- `Abort` that does what Idyll's world does.
@@ -4440,18 +4440,18 @@ abortHandler l abort b body r k = case (preludeOp l "putErr", preludeOp l "exit"
         let u = name l "u" in
         let w = name l "u" in
         if getRef l.lwReleases then
-          let clauseBody = SPrim "abort" (PVar message :: Nil) (Consumer.KVar kc :: Nil) in
-          let clause = K.Clause { clOp = abortS, clParams = bnd message QStr :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
+          let clauseBody = Prim "abort" (Var message :: Nil) (Consumer.Var kc :: Nil) in
+          let clause = K.Clause { clOp = abortS, clParams = bnd message Str :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
           let x = name l "x" in
           let kr = name l "k" in
-          Statement.SHandle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, Statement.SCut (PVar x) (Consumer.KVar kr)), hdBodyCont = b, hdBody = body, hdCont = k })
+          Statement.Handle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, Statement.Cut (Var x) (Consumer.Var kr)), hdBodyCont = b, hdBody = body, hdCont = k })
         else
-          let thenExit = SPerform exitS (Producer.PInt 1 :: Nil) (KMuTilde (bnd w Rep.QUnit) (Statement.SCut (PVar w) (Consumer.KVar kc))) in
-          let clauseBody = SPrim concatName (primArgs concatName (PVar message :: Producer.PStr "\n" :: Nil)) (KMuTilde (bnd lineV QStr) (SPerform putErrS (PVar lineV :: Nil) (KMuTilde (bnd u Rep.QUnit) thenExit)) :: Nil) in
-          let clause = K.Clause { clOp = abortS, clParams = bnd message QStr :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
+          let thenExit = Perform exitS (Producer.Int 1 :: Nil) (MuTilde (bnd w Rep.Unit) (Statement.Cut (Var w) (Consumer.Var kc))) in
+          let clauseBody = Prim concatName (primArgs concatName (Var message :: Producer.Str "\n" :: Nil)) (MuTilde (bnd lineV Str) (Perform putErrS (Var lineV :: Nil) (MuTilde (bnd u Rep.Unit) thenExit)) :: Nil) in
+          let clause = K.Clause { clOp = abortS, clParams = bnd message Str :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
           let x = name l "x" in
           let kr = name l "k" in
-          Statement.SHandle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, Statement.SCut (PVar x) (Consumer.KVar kr)), hdBodyCont = b, hdBody = body, hdCont = k })
+          Statement.Handle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, Statement.Cut (Var x) (Consumer.Var kr)), hdBodyCont = b, hdBody = body, hdCont = k })
       _ -> body)
   _ -> body
 
@@ -4472,55 +4472,55 @@ nestedSize = 65536
 showAnswer : (l : Lw) -> (s : Scope) -> (t : Value) -> (k : Consumer) -> Maybe (Rep, Consumer) ! Checks
 showAnswer l s t k =
   let v = name l "answer" in
-  case showValue l s t (PVar v) k False of
+  case showValue l s t (Var v) k False of
     Nothing -> Nothing
     Just body -> (case flatRep l s t of
       Nothing -> Nothing
-      Just r -> Just (r, KMuTilde (bnd v r) body))
+      Just r -> Just (r, MuTilde (bnd v r) body))
 
 -- A representation for a closed type.
 flatRep : (l : Lw) -> (s : Scope) -> (t : Value) -> Maybe Rep ! Checks
 flatRep l s t = case Y.rep l.lwTy s t of
-  TRep.RI64 -> Just QI64
-  TRep.RWord w -> Just (QWord w)
-  TRep.RF64 -> Just QF64
-  TRep.RF32 -> Just QF32
-  TRep.RBool -> Just Rep.QBool
-  TRep.RUnit -> Just Rep.QUnit
-  TRep.RErased -> Just Rep.QUnit
-  TRep.RStr -> Just QStr
-  TRep.RChar -> Just Rep.QChar
-  TRep.RPtr -> Just QPtr
-  TRep.RDesc -> Just QDesc
-  TRep.RAny -> Just QAny
+  TRep.RI64 -> Just I64
+  TRep.RWord w -> Just (Word w)
+  TRep.RF64 -> Just F64
+  TRep.RF32 -> Just F32
+  TRep.RBool -> Just Rep.Bool
+  TRep.RUnit -> Just Rep.Unit
+  TRep.RErased -> Just Rep.Unit
+  TRep.RStr -> Just Str
+  TRep.RChar -> Just Rep.Char
+  TRep.RPtr -> Just Ptr
+  TRep.RDesc -> Just Desc
+  TRep.RAny -> Just Any
   _ -> Nothing
 
 text : (t : String) -> Producer
-text t = Producer.PStr t
+text t = Producer.Str t
 
 concat : (parts : List Producer) -> (k : Consumer) -> Statement
-concat parts k = SPrim concatName (primArgs concatName parts) (k :: Nil)
+concat parts k = Prim concatName (primArgs concatName parts) (k :: Nil)
 
 strBinder : (n : String) -> (body : Statement) -> Consumer
-strBinder n body = KMuTilde (bnd n QStr) body
+strBinder n body = MuTilde (bnd n Str) body
 
 primThen : (op : String) -> (args : List Producer) -> (x : String) -> (r : Rep) -> (body : Statement) -> Statement
-primThen op args x r body = SPrim op args (KMuTilde (bnd x r) body :: Nil)
+primThen op args x r body = Prim op args (MuTilde (bnd x r) body :: Nil)
 
 unitBinder : (n : String) -> (body : Statement) -> Consumer
-unitBinder n body = KMuTilde (bnd n Rep.QUnit) body
+unitBinder n body = MuTilde (bnd n Rep.Unit) body
 
 testEq : (l : Lw) -> (a : Producer) -> (b : Producer) -> (no : Statement) -> (yes : Statement) -> Statement ! Checks
 testEq l a b no yes =
   let u1 = name l "u" in
   let u2 = name l "u" in
-  SPrim "eq" (a :: b :: Nil) (unitBinder u1 no :: unitBinder u2 yes :: Nil)
+  Prim "eq" (a :: b :: Nil) (unitBinder u1 no :: unitBinder u2 yes :: Nil)
 
 testLt : (l : Lw) -> (a : Producer) -> (b : Producer) -> (no : Statement) -> (yes : Statement) -> Statement ! Checks
 testLt l a b no yes =
   let u1 = name l "u" in
   let u2 = name l "u" in
-  SPrim "lt" (a :: b :: Nil) (unitBinder u1 no :: unitBinder u2 yes :: Nil)
+  Prim "lt" (a :: b :: Nil) (unitBinder u1 no :: unitBinder u2 yes :: Nil)
 
 -- What shows a type: `idyll:Main/"#show Maybe (Int, Bool)"`.
 named : (package : String) -> (what : String) -> (keyT : String) -> Symbol
@@ -4531,14 +4531,14 @@ named package what keyT = K.Symbol { symPackage = package, symPath = ("#" ++ wha
 showValue : (l : Lw) -> (s : Scope) -> (t : Value) -> (x : Producer) -> (k : Consumer) -> (atom : Bool) -> Maybe Statement ! Checks
 showValue l s t x k atom = case Y.shown l.lwTy s t of
   Shown.ShInt -> (case getRef l.lwShowInt of
-    Just si -> Just (SCall si (x :: Nil) (k :: Nil))
+    Just si -> Just (Call si (x :: Nil) (k :: Nil))
     Nothing -> Nothing)
   Shown.ShBool ->
     let f = name l "u" in
     let tt = name l "u" in
-    Just (SPrim "if" (x :: Nil) (KMuTilde (bnd f Rep.QUnit) (Statement.SCut (text "False") k) :: KMuTilde (bnd tt Rep.QUnit) (Statement.SCut (text "True") k) :: Nil))
-  Shown.ShUnit -> Just (Statement.SCut (text "()") k)
-  ShNumber -> Just (SPrim "display" (x :: Nil) (k :: Nil))
+    Just (Prim "if" (x :: Nil) (MuTilde (bnd f Rep.Unit) (Statement.Cut (text "False") k) :: MuTilde (bnd tt Rep.Unit) (Statement.Cut (text "True") k) :: Nil))
+  Shown.ShUnit -> Just (Statement.Cut (text "()") k)
+  ShNumber -> Just (Prim "display" (x :: Nil) (k :: Nil))
   -- in single quotes, escaped as a one-character string is, but for `'`,
   -- and `"`, which needs no escape here
   Shown.ShChar ->
@@ -4546,16 +4546,16 @@ showValue l s t x k atom = case Y.shown l.lwTy s t of
     let code = name l "code" in
     let one = name l "s" in
     let e = name l "e" in
-    let quoted = concat (text "'" :: PVar e :: text "'" :: Nil) k in
-    let general = primThen "charsToString" (Producer.PArray (x :: Nil) :: Nil) one QStr (SCall escape (PVar one :: Nil) (strBinder e quoted :: Nil)) in
-    let notQuote = testEq l (PVar code) (Producer.PInt 34) general (Statement.SCut (text "'\"'") k) in
-    let body = testEq l (PVar code) (Producer.PInt 39) notQuote (Statement.SCut (text "'\\''") k) in
-    Just (primThen "charCode" (x :: Nil) code QI64 body)
+    let quoted = concat (text "'" :: Var e :: text "'" :: Nil) k in
+    let general = primThen "charsToString" (Producer.Array (x :: Nil) :: Nil) one Str (Call escape (Var one :: Nil) (strBinder e quoted :: Nil)) in
+    let notQuote = testEq l (Var code) (Producer.Int 34) general (Statement.Cut (text "'\"'") k) in
+    let body = testEq l (Var code) (Producer.Int 39) notQuote (Statement.Cut (text "'\\''") k) in
+    Just (primThen "charCode" (x :: Nil) code I64 body)
   Shown.ShStr ->
     let escape = escapeDef l in
     let e = name l "e" in
-    let quoted = concat (text "\"" :: PVar e :: text "\"" :: Nil) k in
-    Just (SCall escape (x :: Nil) (strBinder e quoted :: Nil))
+    let quoted = concat (text "\"" :: Var e :: text "\"" :: Nil) k in
+    Just (Call escape (x :: Nil) (strBinder e quoted :: Nil))
   -- a box is the IR's one-element tuple
   ShBox inner ->
     let v = name l "x" in
@@ -4563,12 +4563,12 @@ showValue l s t x k atom = case Y.shown l.lwTy s t of
       Nothing -> Nothing
       Just r ->
         let tv = name l "s" in
-        let wrap = concat (text "[" :: PVar tv :: text "]" :: Nil) k in
-        (case showValue l s inner (PVar v) (strBinder tv wrap) False of
+        let wrap = concat (text "[" :: Var tv :: text "]" :: Nil) k in
+        (case showValue l s inner (Var v) (strBinder tv wrap) False of
           Nothing -> Nothing
-          Just body -> Just (Statement.SCut x (KCase (K.Arm { armCtor = Nothing, armFields = bnd v r :: Nil, armBody = body } :: Nil)))))
+          Just body -> Just (Statement.Cut x (Case (K.Arm { armCtor = Nothing, armFields = bnd v r :: Nil, armBody = body } :: Nil)))))
   Shown.ShArray elem -> (case arrayShow l s t elem of
-    Just sym -> Just (SCall sym (x :: Nil) (k :: Nil))
+    Just sym -> Just (Call sym (x :: Nil) (k :: Nil))
     Nothing -> Nothing)
   ShData key0 cs ->
     let key = shownAs l s key0 t in
@@ -4586,7 +4586,7 @@ showValue l s t x k atom = case Y.shown l.lwTy s t of
                 Nothing -> Nothing)
           _ -> Just defs.sdShow) in
         (case which of
-          Just w -> Just (SCall w (x :: Nil) (k :: Nil))
+          Just w -> Just (Call w (x :: Nil) (k :: Nil))
           Nothing -> Nothing))
   ShNothing -> Nothing
 
@@ -4596,11 +4596,11 @@ showAll l s Nil got done = Just (done got)
 showAll l s ((field, x, atom) :: items) got done = case field of
   ShownField.SfValue t ->
     let tn = name l "s" in
-    (case showAll l s items (V.snoc got (PVar tn)) done of
+    (case showAll l s items (V.snoc got (Var tn)) done of
       Nothing -> Nothing
       Just rest -> showValue l s t x (strBinder tn rest) atom)
   -- what is not there at run time is written as a pattern leaves it out
-  _ -> showAll l s items (V.snoc got (Producer.PStr "_")) done
+  _ -> showAll l s items (V.snoc got (Producer.Str "_")) done
 
 -- What the type `t`, written out as `key`, is called by what shows its
 -- values: another that is written alike is numbered.
@@ -4662,7 +4662,7 @@ dataDefs l s defs cs =
   case dataArms l s cs k Nil of
     Nothing -> Nothing
     Just arms ->
-      let body = Statement.SCut (PVar x) (KCase arms) in
+      let body = Statement.Cut (Var x) (Case arms) in
       let _ = pushShow l defs.sdShow x k body in
       Just ()
 
@@ -4675,15 +4675,15 @@ dataArms l s (c :: rest) k acc =
     Just sym -> (case shownFields l s c of
       Nothing -> Nothing
       Just (fields, vars) ->
-        let kv = Consumer.KVar k in
+        let kv = Consumer.Var k in
         let bodyM = (case (c.scName, c.scFields) of
-          (nm, Nil) -> Just (Statement.SCut (Producer.PStr nm) kv)
+          (nm, Nil) -> Just (Statement.Cut (Producer.Str nm) kv)
           -- `x :: xs`, written as it is read
           ("::", head :: tail :: Nil) ->
             showAll l s ((head, nthOr vars 0, True) :: (tail, nthOr vars 1, False) :: Nil) Nil (\(ss : List Producer) ->
-              concat (nthOr ss 0 :: Producer.PStr " :: " :: nthOr ss 1 :: Nil) kv)
+              concat (nthOr ss 0 :: Producer.Str " :: " :: nthOr ss 1 :: Nil) kv)
           (nm, tys) ->
-            showAll l s (zipFields tys vars) Nil (\(ss : List Producer) -> concat (Producer.PStr nm :: spaced ss) kv)) in
+            showAll l s (zipFields tys vars) Nil (\(ss : List Producer) -> concat (Producer.Str nm :: spaced ss) kv)) in
         (case bodyM of
           Nothing -> Nothing
           Just body0 ->
@@ -4695,7 +4695,7 @@ dataArms l s (c :: rest) k acc =
 nthOr : (xs : List Producer) -> (i : Int) -> Producer ! Div
 nthOr xs i = case nthL xs i of
   Just p -> p
-  Nothing -> Producer.PUnit
+  Nothing -> Producer.Unit
 
 zipFields : (tys : List ShownField) -> (vars : List Producer) -> List (ShownField, Producer, Bool)
 zipFields (t :: ts) (v :: vs) = (t, v, True) :: zipFields ts vs
@@ -4703,14 +4703,14 @@ zipFields ts vs = Nil
 
 spaced : (ps : List Producer) -> List Producer
 spaced Nil = Nil
-spaced (p :: rest) = Producer.PStr " " :: p :: spaced rest
+spaced (p :: rest) = Producer.Str " " :: p :: spaced rest
 
 heldFields : (l : Lw) -> (nowhere : Env) -> (fields : List (Bnd, Bool)) -> (body : Statement) -> (held : List Bnd) -> (Statement, List Bnd) ! Checks
 heldFields l nowhere Nil body held = (body, held)
 heldFields l nowhere ((f, any) :: rest) body held =
   if any and (if sameAsAny f.bnRep then False else True) then
     let b = name l "b" in
-    heldFields l nowhere rest (takenOut l nowhere b f body) (V.snoc held (bnd b QAny))
+    heldFields l nowhere rest (takenOut l nowhere b f body) (V.snoc held (bnd b Any))
   else heldFields l nowhere rest body (V.snoc held f)
 
 -- A binder for each field a constructor's value holds, with whether it is
@@ -4728,18 +4728,18 @@ heldTypeBinders : (l : Lw) -> (hs : List (Maybe Int)) -> (acc : List (Bnd, Bool)
 heldTypeBinders l Nil acc = acc
 heldTypeBinders l (Nothing :: rest) acc = heldTypeBinders l rest acc
 heldTypeBinders l (Just n :: rest) acc =
-  let d = (bnd (name l "d") QDesc, False) in
+  let d = (bnd (name l "d") Desc, False) in
   let acc2 = V.snoc acc d in
-  heldTypeBinders l rest (if n > 0 then V.snoc acc2 (bnd (name l "w") QI64, False) else acc2)
+  heldTypeBinders l rest (if n > 0 then V.snoc acc2 (bnd (name l "w") I64, False) else acc2)
 
 shownFieldsLoop : (l : Lw) -> (s : Scope) -> (c : ShownCtor) -> (declared : List Bool) -> (heldT : List (Maybe Int)) -> (params : Int) -> (fs : List ShownField) -> (i : Int) -> (binders : List (Bnd, Bool)) -> (vars : List Producer) -> Maybe (List (Bnd, Bool), List Producer) ! Checks
 shownFieldsLoop l s c declared heldT params Nil i binders vars = Just (binders, vars)
 shownFieldsLoop l s c declared heldT params (f :: rest) i binders vars =
   let next = (\(b2 : List (Bnd, Bool)) (v2 : List Producer) -> shownFieldsLoop l s c declared heldT params rest (i + 1) b2 v2) in
   case f of
-    ShownField.SfErased -> next binders (V.snoc vars Producer.PUnit)
+    ShownField.SfErased -> next binders (V.snoc vars Producer.Unit)
     _ ->
-      let repM = (case f of { ShownField.SfValue t -> flatRep l s t; _ -> Just QDesc }) in
+      let repM = (case f of { ShownField.SfValue t -> flatRep l s t; _ -> Just Desc }) in
       (case repM of
         Nothing -> Nothing
         Just r ->
@@ -4747,9 +4747,9 @@ shownFieldsLoop l s c declared heldT params (f :: rest) i binders vars =
           let any = (case nthL declared i of { Just True -> True; _ -> False }) or (case nthL c.scHeld i of { Just TRep.RAny -> True; _ -> False }) in
           let b2 = V.snoc binders (bnd nm r, any) in
           let b3 = (case nthL heldT (params + i) of
-            Just (Just n) -> if n > 0 then V.snoc b2 (bnd (name l "w") QI64, False) else b2
+            Just (Just n) -> if n > 0 then V.snoc b2 (bnd (name l "w") I64, False) else b2
             _ -> b2) in
-          next b3 (V.snoc vars (PVar nm)))
+          next b3 (V.snoc vars (Var nm)))
 
 -- A data type's values as a field: in parentheses, if its constructor has
 -- fields of its own.
@@ -4760,7 +4760,7 @@ atomDef l s defs atom cs =
   case atomArms l s defs cs x k Nil of
     Nothing -> Nothing
     Just arms ->
-      let _ = pushShow l atom x k (Statement.SCut (PVar x) (KCase arms)) in
+      let _ = pushShow l atom x k (Statement.Cut (Var x) (Case arms)) in
       Just ()
 
 atomArms : (l : Lw) -> (s : Scope) -> (defs : ShowDefs) -> (cs : List ShownCtor) -> (x : String) -> (k : String) -> (acc : List Arm) -> Maybe (List Arm) ! Checks
@@ -4772,18 +4772,18 @@ atomArms l s defs (c :: rest) x k acc = case symbol l c.scUnique of
     Just (fields, vars) ->
       -- (not looked at: one that may be in a box is bound as that)
       let fs = anyBinders fields in
-      let whole = PVar x :: Nil in
+      let whole = Var x :: Nil in
       let body = (case c.scFields of
-        Nil -> SCall defs.sdShow whole (Consumer.KVar k :: Nil)
+        Nil -> Call defs.sdShow whole (Consumer.Var k :: Nil)
         _ ->
           let tn = name l "s" in
-          let wrap = concat (Producer.PStr "(" :: PVar tn :: Producer.PStr ")" :: Nil) (Consumer.KVar k) in
-          SCall defs.sdShow whole (strBinder tn wrap :: Nil)) in
+          let wrap = concat (Producer.Str "(" :: Var tn :: Producer.Str ")" :: Nil) (Consumer.Var k) in
+          Call defs.sdShow whole (strBinder tn wrap :: Nil)) in
       atomArms l s defs rest x k (V.snoc acc (K.Arm { armCtor = Just sym, armFields = fs, armBody = body })))
 
 anyBinders : (fs : List (Bnd, Bool)) -> List Bnd
 anyBinders Nil = Nil
-anyBinders ((b, any) :: rest) = (if any then bnd b.bnName QAny else b) :: anyBinders rest
+anyBinders ((b, any) :: rest) = (if any then bnd b.bnName Any else b) :: anyBinders rest
 
 -- `(1, True)`, and a pair nested to the right as a longer tuple: its
 -- items, then the parentheses.
@@ -4805,8 +4805,8 @@ tupleDefs l s defs pair = case defs.sdItems of
             (case flatRep l s second of
               Nothing -> Nothing
               Just rb ->
-                let a = PVar fa in
-                let b = PVar fb in
+                let a = Var fa in
+                let b = Var fb in
                 let restItems = (case Y.shown l.lwTy s second of
                   ShData key0 cs2 -> (case cs2 of
                     c2 :: Nil -> if isPair c2 and isPrelude l c2.scUnique then
@@ -4818,12 +4818,12 @@ tupleDefs l s defs pair = case defs.sdItems of
                 (case restItems of
                   Nothing -> Nothing
                   Just ri ->
-                    let kv = Consumer.KVar k in
+                    let kv = Consumer.Var k in
                     let ta = name l "s" in
                     let tb = name l "s" in
-                    let joined = concat (PVar ta :: Producer.PStr ", " :: PVar tb :: Nil) kv in
+                    let joined = concat (Var ta :: Producer.Str ", " :: Var tb :: Nil) kv in
                     let restM = (case ri of
-                      Just items -> Just (SCall items (b :: Nil) (strBinder tb joined :: Nil))
+                      Just items -> Just (Call items (b :: Nil) (strBinder tb joined :: Nil))
                       Nothing -> showValue l s second b (strBinder tb joined) False) in
                     (case restM of
                       Nothing -> Nothing
@@ -4831,13 +4831,13 @@ tupleDefs l s defs pair = case defs.sdItems of
                         Nothing -> Nothing
                         Just body ->
                           let arm = K.Arm { armCtor = Just sym, armFields = bnd fa ra :: bnd fb rb :: Nil, armBody = body } in
-                          let _ = pushShow l itemsDef x k (Statement.SCut (PVar x) (KCase (arm :: Nil))) in
+                          let _ = pushShow l itemsDef x k (Statement.Cut (Var x) (Case (arm :: Nil))) in
                           -- the whole: in parentheses
                           let x2 = name l "x" in
                           let k2 = name l "k" in
                           let tn = name l "s" in
-                          let wrap = concat (Producer.PStr "(" :: PVar tn :: Producer.PStr ")" :: Nil) (Consumer.KVar k2) in
-                          let whole = SCall itemsDef (PVar x2 :: Nil) (strBinder tn wrap :: Nil) in
+                          let wrap = concat (Producer.Str "(" :: Var tn :: Producer.Str ")" :: Nil) (Consumer.Var k2) in
+                          let whole = Call itemsDef (Var x2 :: Nil) (strBinder tn wrap :: Nil) in
                           let _ = pushShow l defs.sdShow x2 k2 whole in
                           Just ())))))
       _ -> Nothing)
@@ -4866,33 +4866,33 @@ arrayShow l s array elem = case Y.typeKey l.lwTy s array of
         (case flatRep l s elem of
           Nothing -> Nothing
           Just r ->
-            let kv = Consumer.KVar k in
-            let more = SCall items (PVar xs :: PVar j :: PVar n :: Nil) (strBinder restV (concat (PVar se :: Producer.PStr "; " :: PVar restV :: Nil) kv) :: Nil) in
-            let lastS = Statement.SCut (PVar se) kv in
+            let kv = Consumer.Var k in
+            let more = Call items (Var xs :: Var j :: Var n :: Nil) (strBinder restV (concat (Var se :: Producer.Str "; " :: Var restV :: Nil) kv) :: Nil) in
+            let lastS = Statement.Cut (Var se) kv in
             let u1 = name l "u" in
             let u2 = name l "u" in
-            let next = SPrim "add" (PVar i :: Producer.PInt 1 :: Nil) (KMuTilde (bnd j QI64) (SPrim "eq" (PVar j :: PVar n :: Nil) (unitBinder u1 more :: unitBinder u2 lastS :: Nil)) :: Nil) in
-            (case showValue l s elem (PVar e) (strBinder se next) False of
+            let next = Prim "add" (Var i :: Producer.Int 1 :: Nil) (MuTilde (bnd j I64) (Prim "eq" (Var j :: Var n :: Nil) (unitBinder u1 more :: unitBinder u2 lastS :: Nil)) :: Nil) in
+            (case showValue l s elem (Var e) (strBinder se next) False of
               Nothing -> let _ = setRef l.lwShows (M.insert key Nothing (getRef l.lwShows)) in Nothing
               Just shownS ->
-                let body = SPrim "arrayGet" (PVar xs :: PVar i :: Nil) (KMuTilde (bnd e r) shownS :: Nil) in
-                let _ = setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def { dfSymbol = items, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd xs QPtr :: bnd i QI64 :: bnd n QI64 :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })) in
+                let body = Prim "arrayGet" (Var xs :: Var i :: Nil) (MuTilde (bnd e r) shownS :: Nil) in
+                let _ = setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def { dfSymbol = items, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd xs Ptr :: bnd i I64 :: bnd n I64 :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })) in
                 -- the whole: brackets, and a `;` after one element alone
                 let xs2 = name l "xs" in
                 let n2 = name l "n" in
                 let k2 = name l "k" in
                 let t2 = name l "s" in
-                let kv2 = Consumer.KVar k2 in
-                let one = concat (Producer.PStr "#[" :: PVar t2 :: Producer.PStr ";]" :: Nil) kv2 in
-                let many = concat (Producer.PStr "#[" :: PVar t2 :: Producer.PStr "]" :: Nil) kv2 in
+                let kv2 = Consumer.Var k2 in
+                let one = concat (Producer.Str "#[" :: Var t2 :: Producer.Str ";]" :: Nil) kv2 in
+                let many = concat (Producer.Str "#[" :: Var t2 :: Producer.Str "]" :: Nil) kv2 in
                 let u3 = name l "u" in
                 let u4 = name l "u" in
-                let bracket = SPrim "eq" (PVar n2 :: Producer.PInt 1 :: Nil) (unitBinder u3 many :: unitBinder u4 one :: Nil) in
-                let nonempty = SCall items (PVar xs2 :: Producer.PInt 0 :: PVar n2 :: Nil) (strBinder t2 bracket :: Nil) in
-                let empty = Statement.SCut (Producer.PStr "#[;]") kv2 in
+                let bracket = Prim "eq" (Var n2 :: Producer.Int 1 :: Nil) (unitBinder u3 many :: unitBinder u4 one :: Nil) in
+                let nonempty = Call items (Var xs2 :: Producer.Int 0 :: Var n2 :: Nil) (strBinder t2 bracket :: Nil) in
+                let empty = Statement.Cut (Producer.Str "#[;]") kv2 in
                 let u5 = name l "u" in
                 let u6 = name l "u" in
-                let body2 = SPrim "arrayLen" (PVar xs2 :: Nil) (KMuTilde (bnd n2 QI64) (SPrim "eq" (PVar n2 :: Producer.PInt 0 :: Nil) (unitBinder u5 nonempty :: unitBinder u6 empty :: Nil)) :: Nil) in
+                let body2 = Prim "arrayLen" (Var xs2 :: Nil) (MuTilde (bnd n2 I64) (Prim "eq" (Var n2 :: Producer.Int 0 :: Nil) (unitBinder u5 nonempty :: unitBinder u6 empty :: Nil)) :: Nil) in
                 let _ = pushShow l showS xs2 k2 body2 in
                 Just showS)))
 
@@ -4911,14 +4911,14 @@ makeEscape : (l : Lw) -> (escape : Symbol) -> () ! Checks
 makeEscape l escape =
   let go = child escape "go" in
   let byte = child escape "byte" in
-  let var = (\(x : String) -> PVar x) in
-  let int = (\(n : Int) -> Producer.PInt n) in
+  let var = (\(x : String) -> Var x) in
+  let int = (\(n : Int) -> Producer.Int n) in
   -- escape(s) = go(s, 0, 0, the length, "")
   let st = name l "s" in
   let n = name l "n" in
   let k = name l "k" in
-  let body = primThen "stringByteLength" (var st :: Nil) n QI64 (SCall go (var st :: int 0 :: int 0 :: var n :: Producer.PStr "" :: Nil) (Consumer.KVar k :: Nil)) in
-  let _ = pushDefShow l escape ((st, QStr) :: Nil) k body in
+  let body = primThen "stringByteLength" (var st :: Nil) n I64 (Call go (var st :: int 0 :: int 0 :: var n :: Producer.Str "" :: Nil) (Consumer.Var k :: Nil)) in
+  let _ = pushDefShow l escape ((st, Str) :: Nil) k body in
   -- go(s, start, i, n, acc)
   let st2 = name l "s" in
   let start = name l "start" in
@@ -4933,24 +4933,24 @@ makeEscape l escape =
   let run = name l "run" in
   let acc2 = name l "acc" in
   let lastV = name l "run" in
-  let kv = Consumer.KVar k2 in
-  let plain = SCall go (var st2 :: var start :: var j :: var n2 :: var acc :: Nil) (kv :: Nil) in
-  let escaped = primThen "stringSlice" (var st2 :: var start :: var i :: Nil) run QStr
-                  (concat (var acc :: var run :: var e :: Nil) (strBinder acc2 (SCall go (var st2 :: var j :: var j :: var n2 :: var acc2 :: Nil) (kv :: Nil)))) in
-  let which = primThen "stringByteLength" (var e :: Nil) len QI64 (testEq l (var len) (int 0) escaped plain) in
-  let after = primThen "add" (var i :: int 1 :: Nil) j QI64 which in
+  let kv = Consumer.Var k2 in
+  let plain = Call go (var st2 :: var start :: var j :: var n2 :: var acc :: Nil) (kv :: Nil) in
+  let escaped = primThen "stringSlice" (var st2 :: var start :: var i :: Nil) run Str
+                  (concat (var acc :: var run :: var e :: Nil) (strBinder acc2 (Call go (var st2 :: var j :: var j :: var n2 :: var acc2 :: Nil) (kv :: Nil)))) in
+  let which = primThen "stringByteLength" (var e :: Nil) len I64 (testEq l (var len) (int 0) escaped plain) in
+  let after = primThen "add" (var i :: int 1 :: Nil) j I64 which in
   -- (a byte as the runtime has one, made an `Int`)
   let u = name l "u" in
-  let given = SCall byte (var b :: Nil) (strBinder e after :: Nil) in
-  let stepS = primThen "stringByteAt" (var st2 :: var i :: Nil) u (QWord 11) (primThen "toInt" (var u :: Nil) b QI64 given) in
-  let end = primThen "stringSlice" (var st2 :: var start :: var n2 :: Nil) lastV QStr (concat (var acc :: var lastV :: Nil) kv) in
+  let given = Call byte (var b :: Nil) (strBinder e after :: Nil) in
+  let stepS = primThen "stringByteAt" (var st2 :: var i :: Nil) u (Word 11) (primThen "toInt" (var u :: Nil) b I64 given) in
+  let end = primThen "stringSlice" (var st2 :: var start :: var n2 :: Nil) lastV Str (concat (var acc :: var lastV :: Nil) kv) in
   let body2 = testEq l (var i) (var n2) stepS end in
-  let _ = pushDefShow l go ((st2, QStr) :: (start, QI64) :: (i, QI64) :: (n2, QI64) :: (acc, QStr) :: Nil) k2 body2 in
+  let _ = pushDefShow l go ((st2, Str) :: (start, I64) :: (i, I64) :: (n2, I64) :: (acc, Str) :: Nil) k2 body2 in
   -- byte(b): how it is escaped, or "" if it needs none
   let b3 = name l "b" in
   let k3 = name l "k" in
-  let kv3 = Consumer.KVar k3 in
-  let digits = Producer.PStr "0123456789abcdef" in
+  let kv3 = Consumer.Var k3 in
+  let digits = Producer.Str "0123456789abcdef" in
   let hi = name l "hi" in
   let lo = name l "lo" in
   let h1 = name l "hi" in
@@ -4959,23 +4959,23 @@ makeEscape l escape =
   let dl = name l "d" in
   -- `\u{1b}`: lower-case hex digits, no leading zero
   let written = testEq l (var hi) (int 0)
-                  (concat (Producer.PStr "\\u{" :: var dh :: var dl :: Producer.PStr "}" :: Nil) kv3)
-                  (concat (Producer.PStr "\\u{" :: var dl :: Producer.PStr "}" :: Nil) kv3) in
-  let unicode = primThen "div" (var b3 :: int 16 :: Nil) hi QI64
-                  (primThen "mod" (var b3 :: int 16 :: Nil) lo QI64
-                    (primThen "add" (var hi :: int 1 :: Nil) h1 QI64
-                      (primThen "add" (var lo :: int 1 :: Nil) l1 QI64
-                        (primThen "stringSlice" (digits :: var hi :: var h1 :: Nil) dh QStr
-                          (primThen "stringSlice" (digits :: var lo :: var l1 :: Nil) dl QStr written))))) in
+                  (concat (Producer.Str "\\u{" :: var dh :: var dl :: Producer.Str "}" :: Nil) kv3)
+                  (concat (Producer.Str "\\u{" :: var dl :: Producer.Str "}" :: Nil) kv3) in
+  let unicode = primThen "div" (var b3 :: int 16 :: Nil) hi I64
+                  (primThen "mod" (var b3 :: int 16 :: Nil) lo I64
+                    (primThen "add" (var hi :: int 1 :: Nil) h1 I64
+                      (primThen "add" (var lo :: int 1 :: Nil) l1 I64
+                        (primThen "stringSlice" (digits :: var hi :: var h1 :: Nil) dh Str
+                          (primThen "stringSlice" (digits :: var lo :: var l1 :: Nil) dl Str written))))) in
   -- another byte below a space, or DEL; anything else is itself
-  let control = testLt l (var b3) (int 32) (Statement.SCut (Producer.PStr "") kv3) unicode in
+  let control = testLt l (var b3) (int 32) (Statement.Cut (Producer.Str "") kv3) unicode in
   let body3 = testEq l (var b3) (int 127) control unicode in
   let body4 = escapes l (var b3) kv3 body3 ((0, "\\0") :: (13, "\\r") :: (9, "\\t") :: (10, "\\n") :: (92, "\\\\") :: (34, "\\\"") :: Nil) in
-  pushDefShow l byte ((b3, QI64) :: Nil) k3 body4
+  pushDefShow l byte ((b3, I64) :: Nil) k3 body4
 
 escapes : (l : Lw) -> (b : Producer) -> (k : Consumer) -> (body : Statement) -> (es : List (Int, String)) -> Statement ! Checks
 escapes l b k body Nil = body
-escapes l b k body ((code, escaped) :: rest) = escapes l b k (testEq l b (Producer.PInt code) body (Statement.SCut (Producer.PStr escaped) k)) rest
+escapes l b k body ((code, escaped) :: rest) = escapes l b k (testEq l b (Producer.Int code) body (Statement.Cut (Producer.Str escaped) k)) rest
 
 pushDefShow : (l : Lw) -> (sym : Symbol) -> (params : List (String, Rep)) -> (k : String) -> (body : Statement) -> () ! Checks
 pushDefShow l sym params k body =
@@ -4987,7 +4987,7 @@ pairsBnds ((n, r) :: rest) = bnd n r :: pairsBnds rest
 
 pushShow : (l : Lw) -> (sym : Symbol) -> (x : String) -> (k : String) -> (body : Statement) -> () ! Checks
 pushShow l sym x k body =
-  setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd x QPtr :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }))
+  setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd x Ptr :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }))
 
 -- ---------------------------------------------------------------------------
 -- The program
@@ -5029,7 +5029,7 @@ declarations : (l : Lw) -> (entry : Symbol) -> (answer : Bool) -> Program ! Chec
 declarations l entry answer =
   let datas0 = dataDecls l (M.keys (getRef l.lwDatas)) in
   -- the box of what goes where an operation takes or gives `any`
-  let datas = (if getRef l.lwBoxesUsed then V.snoc datas0 (K.DataDecl { ddSymbol = idyll "Prelude" "#Box", ddRepVars = "a0" :: Nil, ddCtors = ("Box", Rep.QVar "a0" :: Nil) :: Nil }) else datas0) in
+  let datas = (if getRef l.lwBoxesUsed then V.snoc datas0 (K.DataDecl { ddSymbol = idyll "Prelude" "#Box", ddRepVars = "a0" :: Nil, ddCtors = ("Box", Rep.Var "a0" :: Nil) :: Nil }) else datas0) in
   -- the roles, for the prelude's types the program uses
   let rolesOut = rolesOf datas roles in
   -- the effects, and the world's operations left to the runtime
@@ -5068,7 +5068,7 @@ ctorDecls l ((u, c) :: rest) =
   let shape = (case Y.ctorShape l.lwTy u of { Just sh -> sh; Nothing -> (Nil, Nil) }) in
   let erased = Y.erasedFields l.lwTy u in
   let heldT = Y.heldTypes l.lwTy u in
-  let types = (\(n : Maybe Int) -> (case n of { Nothing -> Nil; Just 0 -> QDesc :: Nil; Just k -> QDesc :: QI64 :: Nil })) in
+  let types = (\(n : Maybe Int) -> (case n of { Nothing -> Nil; Just 0 -> Desc :: Nil; Just k -> Desc :: I64 :: Nil })) in
   let fields = V.appendL (typesOfHeld types (takeN c.ciParams heldT)) (declFields l heldT c.ciParams (Y.snd shape) (Y.fst shape) erased 0 types) in
   (c.ciName, fields) :: ctorDecls l rest
 
@@ -5081,7 +5081,7 @@ declFields l heldT params Nil kinds erased i types = Nil
 declFields l heldT params (r :: rest) kinds erased i types =
   let here = (if (case nthL erased i of { Just True -> True; _ -> False }) then Nil
     else (case fieldRep i r kinds of
-      QDesc -> types (case nthL heldT (params + i) of { Just h -> h; Nothing -> Nothing })
+      Desc -> types (case nthL heldT (params + i) of { Just h -> h; Nothing -> Nothing })
       q -> q :: Nil)) in
   V.appendL here (declFields l heldT params rest kinds erased (i + 1) types)
 
@@ -5091,7 +5091,7 @@ repVarsIn ((n, fs) :: rest) acc = repVarsIn rest (varsOfReps fs acc)
 
 varsOfReps : (rs : List Rep) -> (acc : List String) -> List String
 varsOfReps Nil acc = acc
-varsOfReps (Rep.QVar a :: rest) acc = varsOfReps rest (if memberString a acc then acc else V.snoc acc a)
+varsOfReps (Rep.Var a :: rest) acc = varsOfReps rest (if memberString a acc then acc else V.snoc acc a)
 varsOfReps (r :: rest) acc = varsOfReps rest acc
 
 memberString : (x : String) -> (xs : List String) -> Bool
@@ -5142,7 +5142,7 @@ opDecls l ((u, o) :: rest) =
 
 opToldReps : (ts : List (Int, Int)) -> List Rep
 opToldReps Nil = Nil
-opToldReps ((i, n) :: rest) = V.appendL (if n == 0 then QDesc :: Nil else QDesc :: QI64 :: Nil) (opToldReps rest)
+opToldReps ((i, n) :: rest) = V.appendL (if n == 0 then Desc :: Nil else Desc :: I64 :: Nil) (opToldReps rest)
 
 declaredReps : (rs : List TRep) -> List Rep
 declaredReps Nil = Nil
@@ -5411,12 +5411,12 @@ entryOf l env c program mark =
       let kAnswer = (case mark of
         Just m ->
           let s = name l "s" in
-          KMuTilde (bnd s QStr) (SPrim concatName (primArgs concatName (Producer.PStr m :: PVar s :: Nil)) (Consumer.KVar k :: Nil))
-        Nothing -> Consumer.KVar k) in
+          MuTilde (bnd s Str) (Prim concatName (primArgs concatName (Producer.Str m :: Var s :: Nil)) (Consumer.Var k :: Nil))
+        Nothing -> Consumer.Var k) in
       showAnswer l env.eScope tv kAnswer
     Nothing -> Nothing) in
   let answer = (case shown of { Just x -> True; Nothing -> False }) in
-  let kEntry = (case shown of { Just (r, sk) -> sk; Nothing -> Consumer.KVar k }) in
+  let kEntry = (case shown of { Just (r, sk) -> sk; Nothing -> Consumer.Var k }) in
   let _ = (if answer then setRef l.lwDefs (V.appendL (V.reverseL (getRef l.lwShowDefs)) (getRef l.lwDefs)) else ()) in
   let entry = idyll l.lwPackage "#entry" in
   -- `abort`, which no runtime operation does, given up on in the program's
@@ -5428,11 +5428,11 @@ entryOf l env c program mark =
   -- a handler of `exit` can go round it once it is known whether the
   -- program exits (`exitMarked`)
   let exitB = (case mark of { Just m -> Just (name l "b"); Nothing -> Nothing }) in
-  let kInner = (case exitB of { Just b -> Consumer.KVar b; Nothing -> kEntry }) in
+  let kInner = (case exitB of { Just b -> Consumer.Var b; Nothing -> kEntry }) in
   let body1 = (case aborts of
     Just abort ->
       let b = name l "b" in
-      let body0 = term l env c (Consumer.KVar b) in
+      let body0 = term l env c (Consumer.Var b) in
       let r = repOf l env c in
       let _ = setRef l.lwHandledByEntry (Just abort) in
       abortHandler l abort b body0 r kInner
@@ -5473,7 +5473,7 @@ answerMark = charString (charFromCode 30)
 -- no handler: `b` is bound round `body`.
 exitMarked : (l : Lw) -> (b : String) -> (body : Statement) -> (r : Rep) -> (k : Consumer) -> Statement ! Checks
 exitMarked l b body r k =
-  let unhandled = Statement.SCut (PMu b body) k in
+  let unhandled = Statement.Cut (Mu b body) k in
   case (preludeOp l "exit", preludeOp l "putStr") of
     (Just (exit, process), Just (putStr, console)) ->
       if M.member exit (getRef l.lwPerformed) then
@@ -5486,12 +5486,12 @@ exitMarked l b body r k =
             let kc = name l "k" in
             let u = name l "u" in
             let w = name l "u" in
-            let thenExit = SPerform exitS (PVar code :: Nil) (KMuTilde (bnd w Rep.QUnit) (Statement.SCut (PVar w) (Consumer.KVar kc))) in
-            let clauseBody = SPerform putStrS (Producer.PStr exitMark :: Nil) (KMuTilde (bnd u Rep.QUnit) thenExit) in
-            let clause = K.Clause { clOp = exitS, clParams = bnd code QI64 :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
+            let thenExit = Perform exitS (Var code :: Nil) (MuTilde (bnd w Rep.Unit) (Statement.Cut (Var w) (Consumer.Var kc))) in
+            let clauseBody = Perform putStrS (Producer.Str exitMark :: Nil) (MuTilde (bnd u Rep.Unit) thenExit) in
+            let clause = K.Clause { clOp = exitS, clParams = bnd code I64 :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
             let x = name l "x" in
             let kr = name l "k" in
-            Statement.SHandle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, Statement.SCut (PVar x) (Consumer.KVar kr)), hdBodyCont = b, hdBody = body, hdCont = k })
+            Statement.Handle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, Statement.Cut (Var x) (Consumer.Var kr)), hdBodyCont = b, hdBody = body, hdCont = k })
           _ -> unhandled)
       else unhandled
     _ -> unhandled

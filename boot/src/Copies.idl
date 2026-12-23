@@ -14,10 +14,10 @@
 -- pointer, and with one a string and the others words, and the other way.
 
 use Cut (Rep, Symbol, Bnd, Method, Producer, Consumer, Arm, Statement, Handler, Clause, DataDecl, OpDecl, EffectDecl, Def, Val, Program, child, symbolText, repText, repEq)
-use Cut.Rep (QI64, QWord, QF64, QF32, QStr, QPtr, QVar, QAny)
-use Cut.Producer (PDesc, PCon, PTuple, PMu, PCocase)
-use Cut.Consumer (KHalt, KMuTilde, KCase)
-use Cut.Statement (SCall, SPrim, SLet, SHandle, SPerform, SError)
+use Cut.Rep (I64, Word, F64, F32, Str, Ptr, Var, Any)
+use Cut.Producer (Desc, Con, Tuple, Mu, Cocase)
+use Cut.Consumer (Halt, MuTilde, Case)
+use Cut.Statement (Call, Prim, Let, Handle, Perform, Error)
 use State (Checks)
 use Value as V
 use OrdMap as M
@@ -102,7 +102,7 @@ eachDef : (c : Cy) -> (ds : List Def) -> () ! Checks
 eachDef c Nil = ()
 eachDef c (d :: rest) =
   let n = V.lengthL d.dfRepVars in
-  let fours = (QI64 :: QF64 :: QStr :: QPtr :: Nil) in
+  let fours = (I64 :: F64 :: Str :: Ptr :: Nil) in
   let uniform = mapAll fours n in
   let mixed = mixedFrom 0 n in
   let _ = wantEach c d (V.appendL uniform mixed) in
@@ -117,7 +117,7 @@ repeatRep r n = if n <= 0 then Nil else r :: repeatRep r (n - 1)
 
 -- For each `i`, the one a string and the others words, then the other way.
 mixedFrom : (i : Int) -> (n : Int) -> List (List Rep)
-mixedFrom i n = if i >= n then Nil else oneAt i 0 n QStr QI64 :: oneAt i 0 n QI64 QStr :: mixedFrom (i + 1) n
+mixedFrom i n = if i >= n then Nil else oneAt i 0 n Str I64 :: oneAt i 0 n I64 Str :: mixedFrom (i + 1) n
 
 oneAt : (i : Int) -> (j : Int) -> (n : Int) -> (one : Rep) -> (others : Rep) -> List Rep
 oneAt i j n one others = if j >= n then Nil else (if i == j then one else others) :: oneAt i (j + 1) n one others
@@ -148,9 +148,9 @@ heldOf (b :: bs) (r :: rs) acc = heldOf bs rs (M.insert b.bnName r acc)
 heldOf bs rs acc = acc
 
 knownRep : (k : Known) -> (r : Rep) -> Rep
-knownRep k (QVar a) = case M.lookup a k.knReps of
+knownRep k (Var a) = case M.lookup a k.knReps of
   Just q -> q
-  Nothing -> QVar a
+  Nothing -> Var a
 knownRep k r = r
 
 -- `k`, with `binders` held as they say as well.
@@ -195,30 +195,30 @@ drain c = case getRef c.cyFront of
 -- Whether a value held so is a word, and not a pointer.
 word : (r : Rep) -> Bool
 word r = case r of
-  QPtr -> False
-  QStr -> False
-  QAny -> False
-  QVar a -> False
+  Ptr -> False
+  Str -> False
+  Any -> False
+  Var a -> False
   _ -> True
 
 -- How `p` is held: nothing for what is computed.
 held : (c : Cy) -> (p : Producer) -> (k : Known) -> Maybe Rep ! Checks
 held c p k = case p of
-  Producer.PVar x -> M.lookup x k.knHeld
-  Producer.PVal s -> (case M.lookup (symbolText s) c.cyVals of { Just r -> Just r; Nothing -> Just QPtr })
-  Producer.PInt n -> Just QI64
-  Producer.PFloat x -> Just QF64
-  Producer.PStr s -> Just QStr
-  Producer.PChar ch -> Just Rep.QChar
-  Producer.PBool b -> Just Rep.QBool
-  Producer.PUnit -> Just Rep.QUnit
-  PDesc r -> Just Rep.QDesc
-  PMu j s -> Nothing
-  _ -> Just QPtr
+  Producer.Var x -> M.lookup x k.knHeld
+  Producer.Val s -> (case M.lookup (symbolText s) c.cyVals of { Just r -> Just r; Nothing -> Just Ptr })
+  Producer.Int n -> Just I64
+  Producer.Float x -> Just F64
+  Producer.Str s -> Just Str
+  Producer.Char ch -> Just Rep.Char
+  Producer.Bool b -> Just Rep.Bool
+  Producer.Unit -> Just Rep.Unit
+  Desc r -> Just Rep.Desc
+  Mu j s -> Nothing
+  _ -> Just Ptr
 
 given : (c : Cy) -> (p : Producer) -> (to : Rep) -> (k : Known) -> (what : String) -> () ! Checks
 given c p to k what =
-  if repEq to QAny then (case held c p k of
+  if repEq to Any then (case held c p k of
     Just r -> if word r then
       let at = (case getRef c.cyAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" }) in
       let said = at ++ what ++ " is `any`, and is given `" ++ repText r ++ "` in a copy" in
@@ -233,15 +233,15 @@ anyString x (y :: rest) = x == y or anyString x rest
 
 producer : (c : Cy) -> (p : Producer) -> (k : Known) -> () ! Checks
 producer c p k = case p of
-  PCon con args ->
+  Con con args ->
     let _ = (case M.lookup (symbolText con) c.cyFields of
       Just fields -> fieldsGiven c con args fields 0 k
       Nothing -> ()) in
     producers c args k
-  PTuple items -> producers c items k
-  Producer.PArray items -> producers c items k
-  PMu j s -> statement c s k
-  PCocase ms -> eachMethod c ms k
+  Tuple items -> producers c items k
+  Producer.Array items -> producers c items k
+  Mu j s -> statement c s k
+  Cocase ms -> eachMethod c ms k
   _ -> ()
 
 fieldsGiven : (c : Cy) -> (con : Symbol) -> (args : List Producer) -> (fields : List Rep) -> (i : Int) -> (k : Known) -> () ! Checks
@@ -261,9 +261,9 @@ eachMethod c (m :: rest) k = let _ = statement c m.mtBody (withBinders k m.mtPar
 -- `j`, given `p` if that is known.
 consumer : (c : Cy) -> (p : Maybe Producer) -> (j : Consumer) -> (k : Known) -> () ! Checks
 consumer c p j k = case j of
-  KMuTilde x s -> bound c p x s k
-  KCase arms -> eachArm c arms k
-  Consumer.KMethod m args conts ->
+  MuTilde x s -> bound c p x s k
+  Case arms -> eachArm c arms k
+  Consumer.Method m args conts ->
     let _ = producers c args k in
     consumers c conts k
   _ -> ()
@@ -282,12 +282,12 @@ bound : (c : Cy) -> (p : Maybe Producer) -> (x : Bnd) -> (s : Statement) -> (k :
 bound c p x s k =
   let put = (case p of
     Just q -> (case q of
-      Producer.PVar v -> held c q k
-      Producer.PInt n -> held c q k
-      Producer.PFloat f -> held c q k
-      Producer.PChar ch -> held c q k
-      Producer.PBool b -> held c q k
-      Producer.PUnit -> held c q k
+      Producer.Var v -> held c q k
+      Producer.Int n -> held c q k
+      Producer.Float f -> held c q k
+      Producer.Char ch -> held c q k
+      Producer.Bool b -> held c q k
+      Producer.Unit -> held c q k
       _ -> Nothing)
     Nothing -> Nothing) in
   let h = (case put of { Just r -> r; Nothing -> knownRep k x.bnRep }) in
@@ -295,13 +295,13 @@ bound c p x s k =
 
 statement : (c : Cy) -> (s : Statement) -> (k : Known) -> () ! Checks
 statement c s k = case s of
-  Statement.SCut p j ->
+  Statement.Cut p j ->
     let _ = producer c p k in
     consumer c (Just p) j k
-  SLet x p rest ->
+  Let x p rest ->
     let _ = producer c p k in
     bound c (Just p) x rest k
-  SCall f args conts ->
+  Call f args conts ->
     let _ = producers c args k in
     let _ = consumers c conts k in
     (case M.lookup (symbolText f) c.cyDefs of
@@ -315,22 +315,22 @@ statement c s k = case s of
           let selfCalls = callsSelf c f d in
           let gs = givenAll c f args d.dfParams there selfCalls k in
           if anyVar reps then () else want c f reps gs))
-  SPrim op args conts ->
+  Prim op args conts ->
     let _ = producers c args k in
     consumers c conts k
-  SPerform op args j ->
+  Perform op args j ->
     let _ = (case M.lookup (symbolText op) c.cyOps of
       Just ps -> opArgs c op args ps 0 k
       Nothing -> ()) in
     let _ = producers c args k in
     consumer c Nothing j k
-  SHandle h ->
+  Handle h ->
     let _ = eachClause c h.hdClauses k in
     let _ = (case h.hdRet of
       (x, j, body) -> statement c body (withBinders k (x :: Nil))) in
     let _ = statement c h.hdBody k in
     consumer c Nothing h.hdCont k
-  SError e -> ()
+  Error e -> ()
 
 eachClause : (c : Cy) -> (cs : List Clause) -> (k : Known) -> () ! Checks
 eachClause c Nil k = ()
@@ -351,8 +351,8 @@ toldAll d ((a, desc) :: rest) args k =
     Just i -> nthP args i
     Nothing -> Nothing) in
   let told = (case at of
-    Just (PDesc r) -> Just (knownRep k r)
-    Just (Producer.PVar x) -> (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (QVar x) })
+    Just (Desc r) -> Just (knownRep k r)
+    Just (Producer.Var x) -> (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (Var x) })
     _ -> Nothing) in
   case told of
     Nothing -> Nothing
@@ -370,7 +370,7 @@ nthP (p :: rest) i = if i == 0 then Just p else nthP rest (i - 1)
 
 anyVar : (rs : List Rep) -> Bool
 anyVar Nil = False
-anyVar (QVar a :: rest) = True
+anyVar (Var a :: rest) = True
 anyVar (r :: rest) = anyVar rest
 
 givenAll : (c : Cy) -> (f : Symbol) -> (args : List Producer) -> (bs : List Bnd) -> (there : Known) -> (selfCalls : Bool) -> (k : Known) -> List Rep ! Checks
@@ -395,13 +395,13 @@ callsSelf c f d =
 -- Whether `s` calls the `def` named `f`.
 calls : (s : Statement) -> (f : String) -> Bool ! Div
 calls s f = case s of
-  Statement.SCut p j -> callsIn p f or callsOf j f
-  SLet x p rest -> callsIn p f or calls rest f
-  SCall g args conts -> symbolText g == f or anyIn args f or anyOf conts f
-  SPrim op args conts -> anyIn args f or anyOf conts f
-  SPerform op args j -> anyIn args f or callsOf j f
-  SHandle h -> anyClause h.hdClauses f or (case h.hdRet of { (x, j, body) -> calls body f }) or calls h.hdBody f or callsOf h.hdCont f
-  SError e -> False
+  Statement.Cut p j -> callsIn p f or callsOf j f
+  Let x p rest -> callsIn p f or calls rest f
+  Call g args conts -> symbolText g == f or anyIn args f or anyOf conts f
+  Prim op args conts -> anyIn args f or anyOf conts f
+  Perform op args j -> anyIn args f or callsOf j f
+  Handle h -> anyClause h.hdClauses f or (case h.hdRet of { (x, j, body) -> calls body f }) or calls h.hdBody f or callsOf h.hdCont f
+  Error e -> False
 
 anyClause : (cs : List Clause) -> (f : String) -> Bool ! Div
 anyClause Nil f = False
@@ -417,11 +417,11 @@ anyOf (j :: rest) f = callsOf j f or anyOf rest f
 
 callsIn : (p : Producer) -> (f : String) -> Bool ! Div
 callsIn p f = case p of
-  PCon k items -> anyIn items f
-  PTuple items -> anyIn items f
-  Producer.PArray items -> anyIn items f
-  PMu j s -> calls s f
-  PCocase ms -> anyMethod ms f
+  Con k items -> anyIn items f
+  Tuple items -> anyIn items f
+  Producer.Array items -> anyIn items f
+  Mu j s -> calls s f
+  Cocase ms -> anyMethod ms f
   _ -> False
 
 anyMethod : (ms : List Method) -> (f : String) -> Bool ! Div
@@ -430,9 +430,9 @@ anyMethod (m :: rest) f = calls m.mtBody f or anyMethod rest f
 
 callsOf : (j : Consumer) -> (f : String) -> Bool ! Div
 callsOf j f = case j of
-  KMuTilde x s -> calls s f
-  KCase arms -> anyArm arms f
-  Consumer.KMethod m args conts -> anyIn args f or anyOf conts f
+  MuTilde x s -> calls s f
+  Case arms -> anyArm arms f
+  Consumer.Method m args conts -> anyIn args f or anyOf conts f
   _ -> False
 
 anyArm : (arms : List Arm) -> (f : String) -> Bool ! Div
