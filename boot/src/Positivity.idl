@@ -324,6 +324,7 @@ mentions t l v0 target =
   in case v of
     Handle env c -> written t l v target
     Prim p args -> mentionsAll t l args target
+    Value.Nat s -> mentionsAll t l (V.natAtomValues s) target
     Stuck h sp ->
       (case mentions t l h target of { Just f -> Just f; Nothing -> spineMentions t l sp target })
     Pi n i g it dom cod ->

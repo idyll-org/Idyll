@@ -36,7 +36,7 @@ use Core.Core (Prim, Var, Meta, Lam, App, BoxIntro, Unbox, Let, GradeLit, GradeA
 use Core.Note (Erased, Binds, Forced, Has, Shared)
 use Core.OpClause.*
 use Core as C
-use Value (Value, Elim, Closure, Poly, Row)
+use Value (Value, Elim, Closure, Poly, Row, NatSum)
 use Value.Value (Universe, LitTy, Pi, BoxTy, Flex, Rigid, Opaque, Unsup, Delayed)
 use Value.Closure.*
 use Value as V
@@ -4457,15 +4457,17 @@ simplifyCon t ctx p pat cu args target rest =
             then (let _ = err t "NotAConstructorOf" in (Failed, p))
             else if V.lengthL args != info.ciFields
               then (let _ = err t "WrongFieldCount" in (Failed, p))
-              else (case force t (targetValue t ctx target) of
-                Opaque c2 n2 sp ->
-                  (if M.member c2 (getRef t.ctors)
-                    then (if c2 != cu
-                      then (Fails, p)
-                      else simplify t ctx { p | pConstraints = V.appendL (zipTargets args (fieldTargets t ctx target cu sp)) rest })
-                    else (cannotSplit t (Opaque c2 n2 sp), p))
-                Rigid k n2 Nil -> (Step.Split k ByCon, p)
-                v -> (cannotSplit t v, p)))
+              else let
+                v = force t (targetValue t ctx target)
+              in (case E.ctorView t v of
+                Just (c2, n2, sp) ->
+                  (if c2 != cu
+                    then (Fails, p)
+                    else simplify t ctx { p | pConstraints = V.appendL (zipTargets args (fieldTargets t ctx target cu sp)) rest })
+                Nothing ->
+                  (case v of
+                    Rigid k n2 Nil -> (Step.Split k ByCon, p)
+                    _ -> (cannotSplit t v, p))))
         Value.Error -> (Failed, p)
         _ -> let _ = err t "NotAConstructorOf" in (Failed, p))
 
@@ -4981,19 +4983,21 @@ unfoldedOf
   -> (explicit : List Int)
   -> (v : Value)
   -> Maybe Unfolded ! Checks
-unfoldedOf t base explicit v =
-  case force t v of
+unfoldedOf t base explicit v0 =
+  let
+    v = force t v0
+  in case v of
     Value.Lit l -> Just (Unfolded.Lit l)
     Rigid l x Nil ->
       if l >= base then Just (Arg (l - base) (elemInt (l - base) explicit)) else Nothing
-    Opaque u name sp ->
-      (case M.lookup u (getRef t.ctors) of
-        Just info ->
-          (case unfoldedFields t base explicit (E.dropL info.ciParams sp) of
+    -- (a natural number as its constructors)
+    _ ->
+      (case E.ctorView t v of
+        Just (u, name, sp) ->
+          (case unfoldedFields t base explicit (E.dropL (ctorInfo t u).ciParams sp) of
             Just fields -> Just (Unfolded.Con u name fields)
             Nothing -> Nothing)
         Nothing -> Nothing)
-    _ -> Nothing
 
 unfoldedFields
    : (t : Tc)
@@ -5134,14 +5138,14 @@ mayMatch t ctx p left =
                 Just info -> Just (u, info); Nothing -> Nothing }); Nothing -> Nothing }) of
             Nothing -> mayMatch t ctx p more
             Just (u, info) ->
-              (case force t (targetValue t ctx target) of
-                Opaque c2 n sp ->
-                  (if M.member c2 (getRef t.ctors) and c2 != u
+              let
+                v = force t (targetValue t ctx target)
+              in (case (E.ctorView t v, v) of
+                (Just (c2, n, sp), _) ->
+                  (if c2 != u
                     then False
-                    else if c2 == u
-                      then mayMatch t ctx p (V.appendL more (zipTargets args (fieldTargets t ctx target u sp)))
-                      else mayMatch t ctx p more)
-                Rigid k n Nil ->
+                    else mayMatch t ctx p (V.appendL more (zipTargets args (fieldTargets t ctx target u sp))))
+                (Nothing, Rigid k n Nil) ->
                   (case force t (T.binderAt ctx k).bTy of
                     Opaque d dn dsp ->
                       (if d != info.ciData
@@ -5824,6 +5828,8 @@ solveIndices t ctx ((a0, b0) :: rest) sigma =
     (Nothing, Just y) -> solveVar t ctx rest sigma y a
     (Nothing, Nothing) ->
       (case (a, b) of
+        (Value.Nat s, _) -> natIndices t ctx rest sigma (V.natData s) a b
+        (_, Value.Nat s) -> natIndices t ctx rest sigma (V.natData s) a b
         (Opaque c1 n1 s1, Opaque c2 n2 s2) ->
           (if M.member c1 (getRef t.ctors) and M.member c2 (getRef t.ctors)
             then (if c1 != c2
@@ -5833,6 +5839,60 @@ solveIndices t ctx ((a0, b0) :: rest) sigma =
         (Value.Lit x, Value.Lit y) ->
           if C.litSame x y then solveIndices t ctx rest sigma else Just Nothing
         _ -> others t ctx rest sigma a b)
+
+-- Natural numbers, as sums (see `Eval`'s): what both have is taken away.
+-- `0 = n + 1` has no solution; `0 = n + m` has one, each atom `0`; a
+-- variable that is all one side has left is what the other has, `n + 1 =
+-- k + 1` giving `n = k`. Nothing else is solved: `n + m = k + j` may hold
+-- in many ways.
+natIndices
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (rest : List (Value, Value))
+  -> (sigma : Map Int Value)
+  -> (d : Int)
+  -> (a : Value)
+  -> (b : Value)
+  -> Maybe (Maybe (Map Int Value)) ! Checks
+natIndices t ctx rest sigma d a b =
+  case E.natCancelled t d a b of
+    (p, q) ->
+      (if V.natIsZero p and V.natIsZero q
+        then solveIndices t ctx rest sigma
+        else if V.natIsZero p or V.natIsZero q
+          then let
+            left = (if V.natIsZero p then q else p)
+          in (if V.natConstant left > 0
+            then Just Nothing
+            else if allIndexVars t ctx (V.natAtomValues left)
+              then solveIndices t ctx (V.appendL rest (zerosFor (V.natAtomValues left) d)) sigma
+              else others t ctx rest sigma a b)
+          else (case indexAtom t ctx p of
+            Just x -> solveIndices t ctx (V.snoc rest (x, V.natValue q)) sigma
+            Nothing ->
+              (case indexAtom t ctx q of
+                Just y -> solveIndices t ctx (V.snoc rest (V.natValue p, y)) sigma
+                Nothing -> others t ctx rest sigma a b)))
+
+allIndexVars : (t : Tc) -> (ctx : Ctx) -> (vs : List Value) -> Bool ! Checks
+allIndexVars t ctx Nil = True
+allIndexVars t ctx (v :: rest) =
+  (case indexVar ctx (force t v) of {
+    Just x -> True; Nothing -> False }) and allIndexVars t ctx rest
+
+zerosFor : (vs : List Value) -> (d : Int) -> List (Value, Value)
+zerosFor Nil d = Nil
+zerosFor (v :: rest) d = (v, Value.Nat (V.natNumber d 0)) :: zerosFor rest d
+
+-- The lone atom of a sum, if it is a variable to be solved.
+indexAtom : (t : Tc) -> (ctx : Ctx) -> (s : NatSum) -> Maybe Value ! Checks
+indexAtom t ctx s =
+  case V.natLoneAtom s of
+    Just x ->
+      (case indexVar ctx (force t x) of
+        Just k -> Just x
+        Nothing -> Nothing)
+    Nothing -> Nothing
 
 others
    : (t : Tc)
@@ -5869,8 +5929,14 @@ rigidlyIn : (t : Tc) -> (x : Int) -> (v : Value) -> Bool ! Checks
 rigidlyIn t x v =
   case force t v of
     Rigid y n sp -> (case sp of { Nil -> y == x; _ -> False })
+    -- `x = x + 1` has no solution, but `x = x + y` has, `y = 0`
+    Value.Nat s -> V.natConstant s > 0 and anyRigidlyL t x (V.natAtomValues s)
     Opaque c n sp -> M.member c (getRef t.ctors) and anyRigidly t x sp
     _ -> False
+
+anyRigidlyL : (t : Tc) -> (x : Int) -> (vs : List Value) -> Bool ! Checks
+anyRigidlyL t x Nil = False
+anyRigidlyL t x (a :: rest) = rigidlyIn t x a or anyRigidlyL t x rest
 
 anyRigidly : (t : Tc) -> (x : Int) -> (sp : List Elim) -> Bool ! Checks
 anyRigidly t x Nil = False
@@ -6701,8 +6767,18 @@ literalThrough : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! 
 literalThrough t ctx l ty =
   let
     method = (case l of { Lit.Float f -> "fromFloat"; _ -> "fromInt" })
+  in -- (not declared yet: a data type's declaration, `Nil : Vec 0 a`, is
+  -- checked before the prelude's definitions are, and a type is what it is
+  -- wanted for there. A natural number is its constructors, as `fromInt`
+  -- makes it)
+  let
+    undeclared =
+      (\(u : ()) ->
+        case E.natLiteral t l ty of
+          Just c -> c
+          Nothing -> let _ = err t "Mismatch" in Error)
   in case M.lookup method t.prelude of
-    Nothing -> let _ = err t "Mismatch" in Error
+    Nothing -> undeclared ()
     Just u ->
       (case lookup t ctx (Id method u) of
         Found f0 fty0 k ->
@@ -6716,7 +6792,7 @@ literalThrough t ctx l ty =
                         then App f (Core.Lit l)
                         else (let _ = err t "Mismatch" in Error))
                 _ -> let _ = err t "Mismatch" in Error))
-        _ -> let _ = err t "Mismatch" in Error)
+        _ -> undeclared ())
 
 -- ---------------------------------------------------------------------------
 -- Placeholders written over, and method calls of known instances made

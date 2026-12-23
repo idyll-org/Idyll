@@ -112,6 +112,7 @@ mod exports;
 pub mod handlers;
 mod linear;
 mod literals;
+mod nats;
 mod match_patterns;
 mod matching;
 pub mod natives;
@@ -1631,6 +1632,12 @@ pub struct Checker {
     naming: std::cell::Cell<bool>,
     /// the data types that live above `Type`, and where
     large: HashMap<usize, core::Level>,
+    /// what constants are to natural numbers, as far as that is known (see
+    /// [`nats`])
+    nat_roles: std::cell::RefCell<HashMap<usize, nats::NatRole>>,
+    /// each type of natural numbers' addition, by its unique and name, as
+    /// they are found
+    nat_plus: std::cell::RefCell<HashMap<usize, (usize, String)>>,
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
@@ -1950,6 +1957,8 @@ pub fn check_module_placed(
         delayed: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
+        nat_roles: Default::default(),
+        nat_plus: Default::default(),
         auto_given: false,
     };
     for b in m.groups.iter().flat_map(hir::BindGroup::binds) {

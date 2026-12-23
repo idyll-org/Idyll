@@ -2094,6 +2094,8 @@ impl Typer {
                         _ => false,
                     })
             }
+            // (natural numbers: one is always more than the other can be)
+            (Value::Nat(n), _) | (_, Value::Nat(n)) => self.chk.nats_apart(n.data, a.clone(), b.clone()),
             (Value::Lit(a), Value::Lit(b)) => a != b,
             (Value::LitTy(a), Value::LitTy(b)) => a != b,
             (Value::Opaque(u, _, _), Value::LitTy(_) | Value::Pi { .. } | Value::BoxTy(..))

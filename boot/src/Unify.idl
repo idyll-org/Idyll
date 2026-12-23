@@ -15,7 +15,7 @@ use Core.Core (Var, Meta, Let, GradeLit, GradeAdd, GradeMul)
 use Core.CaseAlt.*
 use Core.OpClause.*
 use Core as C
-use Value (Value, Elim, Closure, Poly, Row)
+use Value (Value, Elim, Closure, Poly, Row, NatSum)
 use Value.Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
 use Value.Elim.*
 use Value.Closure.*
@@ -27,6 +27,7 @@ use State.MetaInfo.*
 use State.MetaTy.*
 use State.Origin.*
 use State as T
+use Eval as E
 use Eval (force, forceNamed, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, polyCore, secondsOf, pushVars)
 use OrdMap as M
 use OrdMap (Map)
@@ -454,6 +455,10 @@ rest t l a b t0 u0 =
   case (a, b) of
     (Flex m sp, _) -> solve t l m sp u0
     (_, Flex m sp) -> solve t l m sp t0
+    -- natural numbers: equal when their normal forms are (see `Eval`'s), a
+    -- metavariable that is all one side has left solved
+    (Value.Nat s, _) -> unifyNat t l (V.natData s) a b
+    (_, Value.Nat s) -> unifyNat t l (V.natData s) a b
     (Comp x e, _) -> unify t l x b and unify t l e V.emptyRow
     (_, Comp y f) -> unify t l a y and unify t l V.emptyRow f
     (Value.Value.Row r, _) -> unifyRows t l a b True
@@ -461,6 +466,43 @@ rest t l a b t0 u0 =
     (Value.Grade p, _) -> gradesSame t a b
     (_, Value.Grade q) -> gradesSame t a b
     _ -> False
+
+-- Whether two values of the natural numbers `d` are the same: their sums
+-- are, once what they have in common is taken away from both. A
+-- metavariable that is all one side has left is solved with what the
+-- other has (`?n + 1 =? m + 3` solves `?n := m + 2`). Where each side has
+-- as many atoms left, and no number, they are unified in order, as the
+-- calls of `+` they came from would have been. Anything else is a
+-- mismatch, as it would have been (`nats.rs`'s `unify_nat`).
+unifyNat : (t : Tc) -> (l : Int) -> (d : Int) -> (a : Value) -> (b : Value) -> Bool ! Checks
+unifyNat t l d a b =
+  case E.natCancelled t d a b of
+    (p, q) ->
+      (if V.natIsZero p and V.natIsZero q
+        then True
+        else (case flexAtom p of
+          Just x -> unify t l x (V.natValue q)
+          Nothing ->
+            (case flexAtom q of
+              Just y -> unify t l (V.natValue p) y
+              Nothing ->
+                let
+                  xs = V.natSpelled p
+                in let
+                  ys = V.natSpelled q
+                in (if V.natConstant p == V.natConstant q and V.lengthL xs == V.lengthL ys
+                  then unifyPairs t l xs ys
+                  else False))))
+
+flexAtom : (s : NatSum) -> Maybe Value
+flexAtom s =
+  case V.natLoneAtom s of
+    Just (Flex m sp) -> Just (Flex m sp)
+    _ -> Nothing
+
+unifyPairs : (t : Tc) -> (l : Int) -> (xs : List Value) -> (ys : List Value) -> Bool ! Checks
+unifyPairs t l (x :: xs) (y :: ys) = unify t l x y and unifyPairs t l xs ys
+unifyPairs t l xs ys = True
 
 gradesSame : (t : Tc) -> (a : Value) -> (b : Value) -> Bool ! Checks
 gradesSame t a b =
@@ -992,6 +1034,7 @@ rename t m pren v0 =
         _ -> Nothing)
     BoxTy g a -> both (rename t m pren g) (rename t m pren a) Core.BoxTy
     Value.Grade p -> polyCore t p (\(a : Value) -> rename t m pren a)
+    Value.Nat s -> E.natCore t s (\(a : Value) -> rename t m pren a)
     GradeRange lo hi -> both (rename t m pren lo) (rename t m pren hi) Core.GradeRange
     BoxIntro e ->
       (case rename t m pren e of { Just c -> Just (Core.BoxIntro c); Nothing -> Nothing })

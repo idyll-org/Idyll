@@ -304,7 +304,10 @@ record Tc = {
 -- worked out to, by its number (the Rust `Checker::delayed`), which a
 -- trial's copy carries and puts back (`copyTc`, `restoreTc`), and the
 -- number of the next, which it does not put back, so that a number is
--- never another's.
+-- never another's. And what constants are to natural numbers, as far as
+-- that is known, and each type of natural numbers' addition, by its unique
+-- and name, as they are found (`Eval.natRole`, the Rust `nat_roles` and
+-- `nat_plus`), which a trial's copy carries and puts back.
 @pub
 record Aside = {
   aLog : List String,
@@ -313,8 +316,16 @@ record Aside = {
   aConsing : Maybe Consing,
   aTops : Map Int Int,
   aDelayed : Map Int Value,
-  aNextDelayed : Int
+  aNextDelayed : Int,
+  aNatRoles : Map Int NatRole,
+  aNatPlus : Map Int (Int, String)
 }
+
+-- What a constant is to the natural numbers of a data type, by its unique
+-- (`nats.rs`'s `NatRole`): its zero, its successor, its addition, or none
+-- of those.
+@pub
+data NatRole = Zero Int | Succ Int | Plus Int | NoRole
 
 -- What `Eval.consing` keeps, Idyll having no addresses to key it by as the
 -- Rust one does: each value a number, the same for two made the same way
@@ -357,6 +368,22 @@ delayedOf t = (getRef t.aside).aDelayed
 @pub
 setDelayed : (t : Tc) -> (m : Map Int Value) -> () ! Checks
 setDelayed t m = let a = getRef t.aside in setRef t.aside { a | aDelayed = m }
+
+@pub
+natRolesOf : (t : Tc) -> Map Int NatRole ! Checks
+natRolesOf t = (getRef t.aside).aNatRoles
+
+@pub
+setNatRoles : (t : Tc) -> (m : Map Int NatRole) -> () ! Checks
+setNatRoles t m = let a = getRef t.aside in setRef t.aside { a | aNatRoles = m }
+
+@pub
+natPlusOf : (t : Tc) -> Map Int (Int, String) ! Checks
+natPlusOf t = (getRef t.aside).aNatPlus
+
+@pub
+setNatPlus : (t : Tc) -> (m : Map Int (Int, String)) -> () ! Checks
+setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
 
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
@@ -576,7 +603,9 @@ newTc prelude firstUnique =
       aConsing = Nothing,
       aTops = M.empty,
       aDelayed = M.empty,
-      aNextDelayed = 0
+      aNextDelayed = 0,
+      aNatRoles = M.empty,
+      aNatPlus = M.empty
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -655,7 +684,9 @@ copyTc t =
       aConsing = consingOf t,
       aTops = topsOf t,
       aDelayed = delayedOf t,
-      aNextDelayed = (getRef t.aside).aNextDelayed
+      aNextDelayed = (getRef t.aside).aNextDelayed,
+      aNatRoles = natRolesOf t,
+      aNatPlus = natPlusOf t
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -791,7 +822,9 @@ restoreTc t s =
         aConsing = consingOf s,
         aTops = topsOf s,
         aDelayed = delayedOf s,
-        aNextDelayed = (getRef t.aside).aNextDelayed
+        aNextDelayed = (getRef t.aside).aNextDelayed,
+        aNatRoles = natRolesOf s,
+        aNatPlus = natPlusOf s
       })
   in setRef t.autoGiven (getRef s.autoGiven)
 
