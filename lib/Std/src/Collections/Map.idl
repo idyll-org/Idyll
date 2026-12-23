@@ -14,6 +14,7 @@ use Std.Cmp (Ord, compare)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Tuple (fst, snd)
+use Std.Hash (Hash, hash, combine)
 
 @pub
 data MapBy (k : Type) (o : Ord k) (v : Type) = Tip | Node (MapBy k o v) k v (MapBy k o v)
@@ -174,3 +175,28 @@ foldr f z (Node l key val r) = foldr f (f key val (foldr f z r)) l
 forEach : {k v : Type} -> {auto o : Ord k} -> (f : ((key : k) -> (val : v) -> () ! e)) -> (m : Map k v) -> () ! e
 forEach f Tip = ()
 forEach f (Node l key val r) = let u = forEach f l in let w = f key val in forEach f r
+
+-- ---------------------------------------------------------------------------
+-- Comparing, showing and hashing
+-- ---------------------------------------------------------------------------
+
+-- Every `(key, value)` pair in key order, by the order the map's type
+-- names, which needs no `Ord` found where it is asked for.
+entries : {k v : Type} -> {o : Ord k} -> (m : MapBy k o v) -> List (k, v)
+entries m = entriesOnto Nil m
+
+entriesOnto : {k v : Type} -> {o : Ord k} -> (acc : List (k, v)) -> (m : MapBy k o v) -> List (k, v)
+entriesOnto acc Tip = acc
+entriesOnto acc (Node l key val r) = entriesOnto ((key, val) :: entriesOnto acc r) l
+
+-- Two maps are equal when their entries are, however they were built: both
+-- are in the one order their type names.
+instance PartialEq k => PartialEq v => PartialEq (MapBy k o v) where
+  (==) l r = entries l == entries r
+
+-- A map as it could be built, `Map.fromList #[(1, "one")]`.
+instance Debug k => Debug v => Debug (MapBy k o v) where
+  debug m = "Map.fromList " ++ debug (entries m)
+
+instance Hash k => Hash v => Hash (MapBy k o v) where
+  hash m = combine 18 (hash (entries m))

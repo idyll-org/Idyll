@@ -43,6 +43,7 @@ use Std.Yield (Yield)
 use Std.Collections.Array as A
 use Std.Tuple (fst, snd)
 use Std.Num.Int as I
+use Std.Hash (Hash, hash, combine)
 
 -- Tuning.
 
@@ -773,6 +774,10 @@ instance PartialEq a => PartialEq (Vector a) where
 -- A vector as its elements, `#[1, 2]`.
 instance Debug a => Debug (Vector a) where
   debug v = showWith (\(x : a) -> debug x) v
+
+-- By its elements, as equal vectors have them however they were built.
+instance Hash a => Hash (Vector a) where
+  hash v = combine 15 (hash (toList v))
 
 -- A literal is a vector where one is wanted: `(#[1, 2, 3] : Vector Int)`.
 instance Sequence (Vector a) where

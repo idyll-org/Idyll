@@ -60,6 +60,39 @@ fn a_row_is_a_set() {
 }
 
 #[test]
+fn a_row_is_a_types_argument() {
+    // `Box {Ask}` gives the row `{Ask}` for `Box`'s effect, though braces
+    // after a name are an implicit argument elsewhere: `Box` takes none,
+    // and takes an effect, as an alias of the row is given
+    let boxed = "effect Ask where\n  ask : () -> Int\n\neffect Log where\n  log : () -> ()\n\n\
+                 record Box (e : Effect) = { run : () -> Int ! e }\n\n";
+    accepts(&format!(
+        "{boxed}asking : Box {{Ask}}\nasking = Box {{ run = \\(u : ()) -> ask () }}\n\n\
+         effect Asking = {{Ask}}\n\nsame : Box Asking\nsame = asking\n\n\
+         bare : Box Ask\nbare = asking\n"
+    ));
+    // several effects, and a row with a tail, are rows to the parser
+    accepts(&format!(
+        "{boxed}both : Box {{Ask, Log}}\nboth = Box {{ run = \\(u : ()) -> let _ = log () in ask () }}\n\n\
+         open : {{e : Effect}} -> Box {{Ask | e}}\nopen = Box {{ run = \\(u : ()) -> ask () }}\n"
+    ));
+    // what the row allows is what the record's function may do
+    rejects(
+        &format!("{boxed}asking : Box {{Ask}}\nasking = Box {{ run = \\(u : ()) -> let _ = log () in ask () }}\n"),
+        &["type mismatch: expected Box Ask, but this has type Box {Ask, Log | {}}"],
+    );
+    // and an implicit argument is still one where one is taken
+    rejects(&format!("{boxed}Box {{Int}}\n"), &["type mismatch: expected Effect, but this has type Type"]);
+}
+
+#[test]
+fn an_effects_argument_may_be_a_tuple() {
+    let st = "effect St (s : Type) where\n  peek : () -> s\n\n";
+    accepts(&format!("{st}first : () -> Int ! St (Int, Bool)\nfirst u = case peek () of\n  (n, _) -> n\n"));
+    accepts(&format!("{st}unit : () -> () ! {{St (), Div}}\nunit u = peek ()\n"));
+}
+
+#[test]
 fn a_lambdas_row_is_what_its_body_does() {
     assert_eq!(ty(&format!("{SPIN}\\(n : Int) -> spin n")), "(n : Int) -> Int ! Div");
     assert_eq!(ty(&format!("{SPIN}\\(n : Int) -> n")), "(n : Int) -> Int");
