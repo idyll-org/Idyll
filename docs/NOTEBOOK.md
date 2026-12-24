@@ -31,6 +31,12 @@ The code is in `idyll-driver/src/notebook/`.
 | `j` `k`, `↓` `↑` | The next or the last cell. |
 | `g` `G`, `Home` `End` | The first or the last cell. |
 | `Ctrl-d` `Ctrl-u`, `PgDn` `PgUp` | Scroll half a screen. |
+| `Enter` | Edit the chosen cell, in normal mode. |
+| `i`, `a` | Edit it, typing at its start or its end. |
+| `o` | A new code cell after the chosen one. |
+| `Space c c`, `Space c e`, `Space c s` | A new code cell, `eval` cell or sketch after the chosen one. |
+| `Space c k` | Keep the last entry at the prompt as a cell: code if it declared something, `eval` if not. |
+| `Space c o` | Edit the chosen cell in `$VISUAL` or `$EDITOR`. |
 | `Space r` | Run the chosen `eval` cell. |
 | `Space R` | Run every `eval` cell, in order. |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the cells. |
@@ -58,14 +64,27 @@ waits on them. A notebook in a package's directory sees the package, as
 
 ## Editing
 
-Cells are edited in any editor for now: the notebook watches its file and
-reads it again when it changes, so it can sit beside VS Code or Helix.
-Editing inside the notebook is the next stage.
+A cell is edited in place, with Helix's keys, in its own box (titled
+`insert` or `normal` while it is). In normal mode `h` `j` `k` `l` and the
+arrows move, `w` `b` `e` move by words and select the word moved over,
+`gh` `gl` go to the line's ends and `gg` `ge` to the cell's; `x` selects
+the line (again, the next too), `d` deletes what is selected, `c` does that
+and inserts, `y` copies, `p` `P` paste after and before, `u` `U` undo and
+redo, `i` `a` `I` `A` `o` `O` insert, and `Esc` leaves the cell. In insert
+mode keys type, `Enter` starts a line indented as the last one (two more
+after `=`, `where`, `of` or `let`), `Tab` is two spaces, and `Esc` goes back
+to normal mode.
+
+The notebook is saved half a second after each change, and its code is
+checked again then. It also watches its file and reads it again when
+another editor changes it, so it can sit beside VS Code or Helix; changes
+made in both at once keep the notebook's. `Space c o` hands the chosen
+cell to `$VISUAL` or `$EDITOR` in a file of its own, named as Idyll so the
+editor colours it, and takes it back when the editor ends.
 
 ## Not built yet
 
-In the design's order: editing cells in the notebook (Helix keys, new
-cells, autosave, `$EDITOR`); the start screen of bare `idyll` and the
+In the design's order: the start screen of bare `idyll` and the
 default folder; the file tree, the Space menu and the finder and `:ir` as
 panes; language features, the goals pane and goal mode; then MCP, the
 debugger, packaging and the GUI. A run's `timeout=` is not used yet (every

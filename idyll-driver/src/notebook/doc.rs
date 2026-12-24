@@ -175,6 +175,46 @@ impl Notebook {
         }
     }
 
+    /// Make a cell's body `body`: the cell, by its index, as the text read
+    /// again has it, if it is still a cell there (a fence typed into it can
+    /// end it, or start another).
+    pub fn set_body(&mut self, cell: usize, body: &str) -> Option<usize> {
+        let c = self.read.cells.get(cell)?;
+        let start = c.body.start;
+        let mut text = self.text.clone();
+        text.replace_range(c.body.clone(), body);
+        self.replace(text);
+        self.read.cells.iter().position(|c| c.body.start == start)
+    }
+
+    /// A new, empty cell of `kind` after `after` (and its output), or at
+    /// the end of a notebook with no cell chosen: its index.
+    pub fn insert_cell(&mut self, after: Option<usize>, kind: Kind, body: &str) -> usize {
+        let at = match after {
+            Some(i) if i < self.read.cells.len() => self.cell_end(i),
+            _ => self.text.len(),
+        };
+        let info = match kind {
+            Kind::Code => "idyll",
+            Kind::Run => "idyll eval",
+            Kind::Sketch => "idyll skip",
+        };
+        let body = if body.is_empty() || body.ends_with('\n') { body.to_string() } else { format!("{body}\n") };
+        let lead = if at == 0 || self.text[..at].ends_with("\n\n") {
+            ""
+        } else if self.text[..at].ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        let cell = format!("{lead}```{info}\n{body}```\n");
+        let fence_at = at + lead.len();
+        let mut text = self.text.clone();
+        text.insert_str(at, &cell);
+        self.replace(text);
+        self.read.cells.iter().position(|c| c.fence.start == fence_at).unwrap_or(0)
+    }
+
     /// Write `results` (a run cell, the hash it was run at, and what it
     /// came to) into the text as each cell's output block, replacing the
     /// one it had or adding one after it. A cell never closed gets none.
@@ -318,6 +358,26 @@ mod tests {
     #[test]
     fn an_output_with_a_fence_in_it_gets_a_longer_one() {
         assert_eq!(output_block("ab12", "```\nx\n"), "````output ab12\n```\nx\n````\n");
+    }
+
+    #[test]
+    fn a_cell_is_added_after_the_chosen_one_and_its_output() {
+        let mut nb = book(COLLATZ);
+        let i = nb.insert_cell(Some(1), Kind::Code, "x = 1");
+        assert_eq!(i, 2);
+        assert_eq!(nb.cell_text(2), "x = 1\n");
+        assert!(nb.text.contains("```output 0000\n27 : Int\n```\n\n```idyll\nx = 1\n```\n\nThe end."), "{}", nb.text);
+        let mut empty = book("");
+        assert_eq!(empty.insert_cell(None, Kind::Run, ""), 0);
+        assert_eq!(empty.text, "```idyll eval\n```\n");
+    }
+
+    #[test]
+    fn a_body_set_keeps_the_cell() {
+        let mut nb = book(COLLATZ);
+        assert_eq!(nb.set_body(1, "steps 9\n"), Some(1));
+        assert_eq!(nb.cell_text(1), "steps 9\n");
+        assert_eq!(nb.output_text(1), Some("27 : Int\n"));
     }
 
     #[test]

@@ -56,8 +56,9 @@ pub enum Reply {
     Ran { generation: u64, cell: usize, hash: String, said: String },
     /// A run of cells over.
     Done { generation: u64 },
-    /// What an entry at the prompt came to.
-    Answered { entry: String, said: String },
+    /// What an entry at the prompt came to, and whether it was
+    /// declarations, kept by the prompt's session.
+    Answered { entry: String, said: String, declares: bool },
 }
 
 /// What the worker keeps between requests.
@@ -90,7 +91,7 @@ pub fn start(opts: Options) -> (Sender<Request>, Receiver<Reply>) {
                 // a compiler that gives up says so, and the notebook stays
                 let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.handle(request, &replies)));
                 if answered.is_err() {
-                    let _ = replies.send(Reply::Answered { entry: String::new(), said: "the compiler stopped with an error of its own (a bug: please report it)".into() });
+                    let _ = replies.send(Reply::Answered { entry: String::new(), said: "the compiler stopped with an error of its own (a bug: please report it)".into(), declares: false });
                 }
             }
         })
@@ -144,15 +145,16 @@ impl State {
                 let said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
                 // `: Int` says of what
                 let said = if said.starts_with(": ") { format!("{} {said}", entry[3..].trim()) } else { said };
-                let _ = replies.send(Reply::Answered { entry, said });
+                let _ = replies.send(Reply::Answered { entry, said, declares: false });
             }
             Request::Prompt { entry } => {
                 let entered = self.prompt.enter_in(&entry, &self.opts, Mode::Run);
-                if keeps(&entered.output) {
+                let declares = keeps(&entered.output);
+                if declares {
                     self.kept.push(entry.clone());
                 }
                 let said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
-                let _ = replies.send(Reply::Answered { entry, said });
+                let _ = replies.send(Reply::Answered { entry, said, declares });
             }
         }
     }
