@@ -85,7 +85,7 @@ def idyll:Prelude/negativeDigits (fuel_61: ptr, n_62: i64; k_63: ptr) ! {} =
 
 def idyll:Main/"#entry" (; k_76: ptr) =
   <cocase {
-    apply(n_78: i64; k_79: ptr) ! {} =>
+    apply(n_78: unit; k_79: ptr) ! {} =>
       <5 | k_79>
   } | apply(unit; μ̃ answer_77: i64.
     idyll:Prelude/showInt(answer_77; k_76))>

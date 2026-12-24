@@ -47,17 +47,7 @@ mod tutorial_examples;
 /// The programs the AxCut machine is known to disagree on, each with why. A
 /// program listed here that agrees fails the test, as one that is no longer
 /// compiled does, so that the list is only ever what is wrong today.
-const MACHINE_KNOWN_FAILURES: &[(&str, &str)] = &[
-    ("handwritten-0216", ERASED_AS_TYPED),
-    ("handwritten-0230", ERASED_AS_TYPED),
-    ("handwritten-0231", ERASED_AS_TYPED),
-    ("handwritten-0243", ERASED_AS_TYPED),
-    ("handwritten-0269", ERASED_AS_TYPED),
-    ("tutorial-md-5131", ERASED_AS_TYPED),
-];
-
-const ERASED_AS_TYPED: &str = "an erased parameter of a function that is a value is bound at its \
-     type's representation, and its callers give it `()`";
+const MACHINE_KNOWN_FAILURES: &[(&str, &str)] = &[];
 
 /// What the specification says a program does.
 struct Spec {

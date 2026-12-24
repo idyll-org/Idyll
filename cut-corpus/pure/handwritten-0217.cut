@@ -70,7 +70,7 @@ def idyll:Main/f."#generic1" (; k_69: ptr) ! {} =
 
 def idyll:Main/f (x_62: i64; k_63: ptr) ! {} =
   <cocase {
-    apply(y_65: i64; k_66: ptr) ! {} =>
+    apply(y_65: unit; k_66: ptr) ! {} =>
       <cocase {
         apply(p_67: ptr; k_68: ptr) ! {} =>
           idyll:Main/f."#generic1"(; k_68)

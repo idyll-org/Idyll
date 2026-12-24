@@ -12,7 +12,7 @@ native {
 
 effect idyll:Prelude/Console { putStr(str) -> unit; putErr(str) -> unit; readLine(unit) -> ptr }
 
-effect idyll:Main/Ask { ask(i64, i64) -> i64; say(desc, any, i64) -> unit }
+effect idyll:Main/Ask { ask(unit, i64) -> i64; say(desc, any, unit) -> unit }
 
 val idyll:Prelude/digitFuel : ptr =
   <idyll:Prelude/DigitFuel.Spent | μ̃ v_20: ptr.
@@ -87,10 +87,10 @@ def idyll:Main/sayIt <e_71: Effect> (h_72: ptr; k_73: ptr) ! {idyll:Main/Ask | e
 
 def idyll:Main/run (b_75: ptr; k_76: ptr) ! {idyll:Prelude/Console} =
   handle {
-    idyll:Main/Ask.ask(p_77: i64, n_78: i64; r_79: ptr, k_80: ptr) =>
+    idyll:Main/Ask.ask(p_77: unit, n_78: i64; r_79: ptr, k_80: ptr) =>
       prim add(n_78, 1; μ̃ v_81: i64.
         <r_79 | resume(v_81; k_80)>);
-    idyll:Main/Ask.say(a_82: desc, x_83: any, q_84: i64; r_85: ptr, k_86: ptr) =>
+    idyll:Main/Ask.say(a_82: desc, x_83: any, q_84: unit; r_85: ptr, k_86: ptr) =>
       perform idyll:Prelude/Console.putStr("said "; μ̃ u_88: unit.
         <unit | μ̃ v_87: unit.
           <r_85 | resume(v_87; k_86)>>);
@@ -122,7 +122,7 @@ def idyll:Main/"#entry" (; k_107: ptr) =
   idyll:Main/run(cocase {
     apply(u_109: unit; k_110: ptr) ! {idyll:Main/Ask, idyll:Prelude/Console} =>
       <cocase {
-        apply(a_126: i64; k_129: ptr) ! {} =>
+        apply(a_126: unit; k_129: ptr) ! {} =>
           <cocase {
             apply(a_127: i64; k_128: ptr) =>
               perform idyll:Main/Ask.ask(unit, a_127; k_128)
@@ -135,12 +135,12 @@ def idyll:Main/"#entry" (; k_107: ptr) =
           } | μ̃ v_122: ptr.
             idyll:Main/ap1(v_122; μ̃ b_112: i64.
               <cocase {
-                apply(a_120: i64; k_121: ptr) =>
+                apply(a_120: unit; k_121: ptr) =>
                   perform idyll:Main/Ask.say(desc(str), "x", unit; k_121)
               } | μ̃ v_119: ptr.
                 idyll:Main/sayIt(v_119; μ̃ c_113: unit.
                   <cocase {
-                    apply(a_117: i64; k_118: ptr) =>
+                    apply(a_117: unit; k_118: ptr) =>
                       perform idyll:Main/Ask.say(desc(i64), idyll:Prelude/"#Box".Box(7), unit; k_118)
                   } | μ̃ v_116: ptr.
                     idyll:Main/sayIt(v_116; μ̃ d_114: unit.
