@@ -900,6 +900,15 @@ impl View {
         out
     }
 
+    /// `text` with what is between backticks coloured, the backticks left
+    /// out.
+    fn backticked(&self, text: &str) -> Vec<Span<'static>> {
+        text.split('`')
+            .enumerate()
+            .map(|(i, bit)| if i % 2 == 1 { Span::styled(bit.to_string(), self.style(Style::new().fg(Color::Yellow))) } else { Span::raw(bit.to_string()) })
+            .collect()
+    }
+
     /// A cell's code, coloured by its tokens, each line cut at `width`.
     fn code(&self, cell: usize, width: usize) -> Vec<Line<'static>> {
         let text = self.notebook.cell_text(cell).trim_end_matches(['\n', '\r']);
@@ -1063,7 +1072,13 @@ impl View {
             text.trim_end().lines().map(str::to_string).collect()
         };
         for l in lines.iter().take(most - 1) {
-            out.push(Line::raw(format!(" {l}")));
+            if self.note.is_some() {
+                // the course's words, with code between backticks coloured
+                // as the prose's is
+                out.push(Line::from(self.backticked(&format!(" {l}"))));
+            } else {
+                out.push(Line::raw(format!(" {l}")));
+            }
         }
         if lines.len() > most - 1 {
             out.push(Line::styled(format!(" … {} more lines", lines.len() - (most - 1)), self.dim()));
