@@ -40,7 +40,7 @@ use Eval (force, eval, quote, splitComp, apply, row, rowParts)
 use Eval as E
 use Unify (unify, effectsFit)
 use Handlers (declareEffects, declareOps)
-use Elab (Usage, Pending, resolve, specialize, resolveRecDefs, specializeRecDefs, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
+use Elab (Usage, Pending, checkedAgain, resolve, specialize, resolveRecDefs, specializeRecDefs, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity, effectShapes)
 use Scc (Ordered)
@@ -486,10 +486,11 @@ checkEntry (Base base ctx00 pc) deps o entry =
         Just body ->
           let _ = setRef t.linear m.mlinear in
           let mark = V.lengthL (getRef t.recDefs) in
-          (case infer t ctx body of
+          -- (checked again if a term was put off in it)
+          (case checkedAgain t (\(x : ()) -> (case infer t ctx body of
+              (c00, ty0, u0) -> let _ = settleDeferred t in (c00, ty0, u0))) of
             (c0, ty, u) ->
               let _ = setRef uses (Just u) in
-              let _ = settleDeferred t in
               let c1 = resolve t c0 ctx.lvl in
               let _ = resolveRecDefs t mark in
               let c = specialize t ctx c1 ctx.lvl in
