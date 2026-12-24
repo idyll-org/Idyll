@@ -7,7 +7,7 @@
 --
 --   Syntax.idl   the expression and type trees
 --   Parser.idl   source text to `Expr`, with `Std.String.Parse`
---   Infer.idl    Hindley-Milner, Algorithm J, with `Ref`s for type variables
+--   Infer.idl    Hindley-Milner, Algorithm J, type variables in a union-find
 --   Eval.idl     a tree-walking interpreter, with a `Ref` to tie `let rec`
 --
 -- The language: integers, booleans, `fun`, application, `let`, `let rec`,
