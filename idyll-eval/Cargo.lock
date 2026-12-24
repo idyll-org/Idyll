@@ -108,7 +108,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "axcut"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=47c7bb0fb078222bdc75636a845b66d4d3701f8c#47c7bb0fb078222bdc75636a845b66d4d3701f8c"
+source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
 dependencies = [
  "cut-intern",
  "cut-rt",
@@ -223,7 +223,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "cut"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=47c7bb0fb078222bdc75636a845b66d4d3701f8c#47c7bb0fb078222bdc75636a845b66d4d3701f8c"
+source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
 dependencies = [
  "axcut",
  "cut-intern",
@@ -235,7 +235,7 @@ dependencies = [
 [[package]]
 name = "cut-intern"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=47c7bb0fb078222bdc75636a845b66d4d3701f8c#47c7bb0fb078222bdc75636a845b66d4d3701f8c"
+source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
 dependencies = [
  "lasso",
  "once_cell",
@@ -245,7 +245,7 @@ dependencies = [
 [[package]]
 name = "cut-rt"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=47c7bb0fb078222bdc75636a845b66d4d3701f8c#47c7bb0fb078222bdc75636a845b66d4d3701f8c"
+source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
 dependencies = [
  "cut-intern",
  "cut-span",
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "cut-span"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=47c7bb0fb078222bdc75636a845b66d4d3701f8c#47c7bb0fb078222bdc75636a845b66d4d3701f8c"
+source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
 dependencies = [
  "chumsky",
  "serde",

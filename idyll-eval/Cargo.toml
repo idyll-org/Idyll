@@ -19,9 +19,8 @@ idyllic-world = { path = "../compiler/idyllic-world" }
 [dev-dependencies]
 # The back end's reference machines: Cut's reference interpreter and the AxCut
 # machine, from Glade, where the back end lives (`tests/machines.rs`).
-# Pinned to Glade's reference-interp-prims branch until it merges (Glade PR).
-axcut = { git = "https://github.com/idyll-org/Glade", rev = "47c7bb0fb078222bdc75636a845b66d4d3701f8c" }
-cut = { git = "https://github.com/idyll-org/Glade", rev = "47c7bb0fb078222bdc75636a845b66d4d3701f8c" }
+axcut = { git = "https://github.com/idyll-org/Glade", rev = "b17afe0548afe86f22e9ebb7be2558e96e11f932" }
+cut = { git = "https://github.com/idyll-org/Glade", rev = "b17afe0548afe86f22e9ebb7be2558e96e11f932" }
 idyllic = { path = "../compiler/idyllic" }
 idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }
