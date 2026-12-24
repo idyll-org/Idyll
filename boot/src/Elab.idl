@@ -5565,7 +5565,13 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
 -- type that says no grade is `[1]`; a value of a linear type is never
 -- boxed; a linear type is given for a type parameter only of something
 -- that holds values of it at most once (`noteLinearWant`, checked when the
--- definition closes); and no top-level definition is of a linear type.
+-- definition closes), and so is it for a parameter that makes types, or one
+-- held only as what one is given (`f a`), with the function's domains
+-- looked at with it in place (`sharedInstance`); a constructor's field
+-- that holds a type of the constructor's own that its result does not show
+-- (`hiddenIn`) may be shared, `[]`, where it says no grade (`Datas.idl`'s
+-- `sharedFields`), and with a grade written that keeps it to a use it makes
+-- the data type linear; and no top-level definition is of a linear type.
 -- ---------------------------------------------------------------------------
 
 -- `[0..1]`: at most once.
@@ -5641,43 +5647,122 @@ anyCtorLinear : (t : Tc) -> (cs : List Int) -> Bool ! Checks
 anyCtorLinear t Nil = False
 anyCtorLinear t (c :: rest) = case M.lookup c (getRef t.constants) of
   Nothing -> anyCtorLinear t rest
-  Just ty -> if fieldLinear t ty 0 then True else anyCtorLinear t rest
+  Just ty -> if fieldLinear t ty 0 Nil then True else anyCtorLinear t rest
 
-fieldLinear : (t : Tc) -> (ty : Value) -> (l : Int) -> Bool ! Checks
-fieldLinear t ty l = case force t ty of
+-- A constructor's field of a linear type; or, its binders all gone past,
+-- a field held at a grade that keeps it to a use, of a type the result
+-- does not show, which may be a linear one.
+fieldLinear : (t : Tc) -> (ty : Value) -> (l : Int) -> (binders : List (Int, Icit, Value, Value)) -> Bool ! Checks
+fieldLinear t ty l binders = case force t ty of
   Pi name icit g it dom cod ->
     if icit == Explicit and isLinear t dom then True
-    else fieldLinear t (apply t cod (V.vvar l name)) (l + 1)
+    else fieldLinear t (apply t cod (V.vvar l name)) (l + 1) (V.snoc binders (l, icit, g, dom))
+  result -> keptHidden t binders (hiddenIn t (levelTypes binders) result)
+
+levelTypes : (bs : List (Int, Icit, Value, Value)) -> List (Int, Value)
+levelTypes Nil = Nil
+levelTypes ((l, i, g, dom) :: rest) = (l, dom) :: levelTypes rest
+
+-- Whether an explicit field held at a grade that keeps it to a use (not
+-- `[]`, not `[0]`) holds one of the `hidden` binders.
+keptHidden : (t : Tc) -> (bs : List (Int, Icit, Value, Value)) -> (hidden : List Int) -> Bool ! Checks
+keptHidden t Nil hidden = False
+keptHidden t ((l, icit, g, dom) :: rest) hidden =
+  let shared = (case constantOf t g of { Just gr -> gr == G.any or gr == G.zero; Nothing -> False }) in
+  if icit == Explicit and (if shared then False else True) and holdsAny t dom hidden then True
+  else keptHidden t rest hidden
+
+-- Whether `ty` holds, through an application or not, any of the variables
+-- at `ls`.
+@pub
+holdsAny : (t : Tc) -> (ty : Value) -> (ls : List Int) -> Bool ! Checks
+holdsAny t ty Nil = False
+holdsAny t ty (l :: rest) = if holds t ty l True then True else holdsAny t ty rest
+
+-- Of a constructor's binders, each at its level with its type, and the
+-- type it makes: the binders of types (or of what makes them) that the type
+-- does not show as linearity looks at it, as an argument of a data type or
+-- an array (`isLinear`). `{a : Type} -> a -> Ex`'s `a`, and `Cons : .. -> a
+-- -> Env (Sn g a)`'s, which is in an index.
+@pub
+hiddenIn : (t : Tc) -> (binders : List (Int, Value)) -> (result : Value) -> List Int ! Checks
+hiddenIn t Nil result = Nil
+hiddenIn t ((l, dom) :: rest) result =
+  if makesTypes t l dom and (if shows t result l then False else True) then l :: hiddenIn t rest result
+  else hiddenIn t rest result
+
+-- Whether `ty` is the type variable at `a`, or has it among the arguments
+-- of a data type or an array, or in a box.
+shows : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
+shows t ty a = case force t ty of
+  Rigid l n spine -> l == a and (case spine of { Nil -> True; _ -> False })
+  Opaque u n spine ->
+    if M.member u (getRef t.datas) or M.lookup u (getRef t.natives) == Just "Array" then anyShows t (appArgs spine) a
+    else False
+  BoxTy g inner -> shows t inner a
+  Value.Comp inner r -> shows t inner a
+  _ -> False
+
+anyShows : (t : Tc) -> (xs : List Value) -> (a : Int) -> Bool ! Checks
+anyShows t Nil a = False
+anyShows t (x :: rest) a = if shows t x a then True else anyShows t rest a
+
+-- Whether `ty`, at level `l`, is `Type` or a function that makes one.
+makesTypes : (t : Tc) -> (l : Int) -> (ty : Value) -> Bool ! Checks
+makesTypes t l ty = case force t ty of
+  Universe n -> True
+  Pi name icit g it dom cod -> makesTypes t (l + 1) (apply t cod (V.vvar l name))
   _ -> False
 
 -- Whether `ty` holds a value of the type variable at `a`: is it, or has it
 -- among a data type's arguments or in a box, but not under a function type.
-holds : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
-holds t ty a = case force t ty of
-  Rigid l n spine -> l == a and (case spine of { Nil -> True; _ -> False })
-  Opaque u n spine -> anyHolds t spine a
-  BoxTy g inner -> holds t inner a
-  Value.Comp inner r -> holds t inner a
+-- And `through` a variable's application: `a ()`, where `a` makes types,
+-- or `f a`, where `f` may give back what it is given.
+holds : (t : Tc) -> (ty : Value) -> (a : Int) -> (through : Bool) -> Bool ! Checks
+holds t ty a through = case force t ty of
+  Rigid l n spine ->
+    if l == a then (case spine of { Nil -> True; _ -> through })
+    else through and anyHolds t spine a through
+  Opaque u n spine -> anyHolds t spine a through
+  BoxTy g inner -> holds t inner a through
+  Value.Comp inner r -> holds t inner a through
   _ -> False
 
-anyHolds : (t : Tc) -> (spine : List Elim) -> (a : Int) -> Bool ! Checks
-anyHolds t Nil a = False
-anyHolds t (Elim.App x :: rest) a = if holds t x a then True else anyHolds t rest a
-anyHolds t (e :: rest) a = anyHolds t rest a
+anyHolds : (t : Tc) -> (spine : List Elim) -> (a : Int) -> (through : Bool) -> Bool ! Checks
+anyHolds t Nil a through = False
+anyHolds t (Elim.App x :: rest) a through = if holds t x a through then True else anyHolds t rest a through
+anyHolds t (e :: rest) a through = anyHolds t rest a through
 
 -- Whether a function type, after its implicit type parameter `name` bound
 -- at `lvl` (its body `cod`), takes a value holding one of that type at a
 -- grade that allows more than one use.
-shares : (t : Tc) -> (lvl : Int) -> (name : String) -> (cod : Closure) -> Bool ! Checks
-shares t lvl name cod = sharesFrom t lvl (apply t cod (V.vvar lvl name)) (lvl + 1)
+shares : (t : Tc) -> (lvl : Int) -> (name : String) -> (cod : Closure) -> (through : Bool) -> Bool ! Checks
+shares t lvl name cod through = sharesFrom t lvl (apply t cod (V.vvar lvl name)) (lvl + 1) through
 
-sharesFrom : (t : Tc) -> (a : Int) -> (ty : Value) -> (l : Int) -> Bool ! Checks
-sharesFrom t a ty l = case force t ty of
+sharesFrom : (t : Tc) -> (a : Int) -> (ty : Value) -> (l : Int) -> (through : Bool) -> Bool ! Checks
+sharesFrom t a ty l through = case force t ty of
   Pi name icit grade it dom cod ->
     let once = (case constantOf t grade of { Just g -> G.fits g atMostOnce; Nothing -> False }) in
-    if (if once then False else holds t dom a) then True
+    if (if once then False else holds t dom a through) then True
     else (case splitComp t (apply t cod (V.vvar l name)) of
-      (next, effects) -> sharesFrom t a next (l + 1))
+      (next, effects) -> sharesFrom t a next (l + 1) through)
+  _ -> False
+
+-- Of a function type whose parameter at `lvl` (its body `cod`) is given
+-- `given`: whether a domain that holds the parameter, at a grade that
+-- allows more than one use, is a linear type with `given` in its place.
+sharedInstance : (t : Tc) -> (lvl : Int) -> (name : String) -> (cod : Closure) -> (given : Value) -> Bool ! Checks
+sharedInstance t lvl name cod given = sharedFrom t lvl (apply t cod (V.vvar lvl name)) (apply t cod given) (lvl + 1)
+
+sharedFrom : (t : Tc) -> (a : Int) -> (written : Value) -> (instance : Value) -> (l : Int) -> Bool ! Checks
+sharedFrom t a written instance l = case force t written of
+  Pi name icit grade it dom cod -> (case force t instance of
+    Pi nameI icitI gradeI itI domI codI ->
+      let once = (case constantOf t grade of { Just g -> G.fits g atMostOnce; Nothing -> False }) in
+      if (if once then False else holds t dom a True) and isLinear t domI then True
+      else (case (splitComp t (apply t cod (V.vvar l name)), splitComp t (apply t codI (V.vvar l name))) of
+        ((next, e1), (nextI, e2)) -> sharedFrom t a next nextI (l + 1))
+    _ -> False)
   _ -> False
 
 -- An implicit argument `given` inserted for the parameter `name` of a
@@ -5689,14 +5774,21 @@ sharesFrom t a ty l = case force t ty of
 noteLinearWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (dom : Value) -> (cod : Closure) -> (given : Value) -> () ! Checks
 noteLinearWant t ctx name dom cod given =
   let isType = (case force t dom of { Universe n -> True; _ -> False }) in
-  if isType then
-    let _ = (if shares t ctx.lvl name cod then pushWant t ctx name given Unshared else ()) in
-    (if compacts t ctx.lvl name cod then pushWant t ctx name given Compactable else ())
+  -- (a parameter that makes types, `f : () -> Type`, is checked with the
+  -- rest of the function's type: each domain it may share is to be no
+  -- linear type with the argument in place, and what it answers a
+  -- `Compact` of is to be what a region may hold)
+  if isType or makesTypes t ctx.lvl dom then
+    let family = (if isType then False else True) in
+    let _ = (if (if family then False else shares t ctx.lvl name cod False) then pushWant t ctx name given Unshared Nothing
+      else if shares t ctx.lvl name cod True then pushWant t ctx name given Unshared (Just cod)
+      else ()) in
+    (if compacts t ctx.lvl name cod then pushWant t ctx name given Compactable (if family then Just cod else Nothing) else ())
   else ()
 
-pushWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (given : Value) -> (w : Want) -> () ! Checks
-pushWant t ctx name given w =
-  T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name, lwWant = w }))
+pushWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (given : Value) -> (w : Want) -> (within : Maybe Closure) -> () ! Checks
+pushWant t ctx name given w within =
+  T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name, lwWant = w, lwWithin = within }))
 
 -- The type parameters given what may be linear types, or what a compact
 -- region may not hold: each that is one is an error.
@@ -5709,9 +5801,11 @@ checkLinearWants t =
 wantsEach : (t : Tc) -> (ws : List LinearWant) -> () ! Checks
 wantsEach t Nil = ()
 wantsEach t (w :: rest) =
-  let _ = (case w.lwWant of
-    Unshared -> if isLinear t w.lwGiven then err t "LinearInstance" else ()
-    Compactable -> (case uncompactable t w.lwGiven of
+  let _ = (case (w.lwWant, w.lwWithin) of
+    (Unshared, Just cod) -> if sharedInstance t w.lwLvl w.lwParam cod w.lwGiven then err t "LinearInstance" else ()
+    (Compactable, Just cod) -> if compactedInstance t w.lwLvl cod w.lwGiven then err t "Uncompactable" else ()
+    (Unshared, Nothing) -> if isLinear t w.lwGiven then err t "LinearInstance" else ()
+    (Compactable, Nothing) -> (case uncompactable t w.lwGiven of
       Just what -> err t "Uncompactable"
       Nothing -> ())) in
   wantsEach t rest
@@ -5836,6 +5930,38 @@ compactsFrom t a ty l = case splitComp t (force t ty) of
   (body, effects) -> (case force t body of
     Pi name icit grade it dom cod -> compactsFrom t a (apply t cod (V.vvar l name)) (l + 1)
     forced -> compactOf t forced a)
+
+-- Of a function type whose parameter at `lvl` (its body `cod`) makes
+-- types, and is given `given`: whether what it answers a `Compact` of, with
+-- `given` in place, is something a region may not hold.
+compactedInstance : (t : Tc) -> (lvl : Int) -> (cod : Closure) -> (given : Value) -> Bool ! Checks
+compactedInstance t lvl cod given = compactedFrom t (apply t cod given) (lvl + 1)
+
+compactedFrom : (t : Tc) -> (ty : Value) -> (l : Int) -> Bool ! Checks
+compactedFrom t ty l = case splitComp t (force t ty) of
+  (body, effects) -> (case force t body of
+    Pi name icit grade it dom cod -> compactedFrom t (apply t cod (V.vvar l name)) (l + 1)
+    forced -> anyUncompactable t (compactsHeld t forced Nil))
+
+anyUncompactable : (t : Tc) -> (xs : List Value) -> Bool ! Checks
+anyUncompactable t Nil = False
+anyUncompactable t (x :: rest) = case uncompactable t x of
+  Just what -> True
+  Nothing -> anyUncompactable t rest
+
+-- What each `Compact` that `ty` is, or holds, is of.
+compactsHeld : (t : Tc) -> (ty : Value) -> (acc : List Value) -> List Value ! Checks
+compactsHeld t ty acc = case force t ty of
+  Opaque u n spine ->
+    if M.lookup u (getRef t.natives) == Just "Compact" then V.appendL acc (appArgs spine)
+    else heldEach t (appArgs spine) acc
+  BoxTy g inner -> compactsHeld t inner acc
+  Value.Comp inner r -> compactsHeld t inner acc
+  _ -> acc
+
+heldEach : (t : Tc) -> (xs : List Value) -> (acc : List Value) -> List Value ! Checks
+heldEach t Nil acc = acc
+heldEach t (x :: rest) acc = heldEach t rest (compactsHeld t x acc)
 
 -- Whether `ty` is, or holds, a `Compact` of something that mentions the
 -- type variable at `a`.

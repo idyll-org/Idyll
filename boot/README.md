@@ -473,7 +473,17 @@ whose types were not known yet then, `Linears.lUndecided`); matching a
 value of one gives its fields of other types as often as wanted; and a
 definition of one at the top is used at most once by the program, its
 uses counted back from the expression's or `main`'s through each
-definition's own (`LinearTopLevel` where there is neither). The state is
+definition's own (`LinearTopLevel` where there is neither). A parameter
+that makes types (`(f : [0] () -> Type) -> (x : [] f ()) -> ..`), or a type
+parameter held only as what one is given (`(x : [] f a)`), is checked with
+the rest of the function's type (`LinearWant`'s `lwWithin`): each domain
+it may share is to be no linear type with the argument in place
+(`sharedInstance`), and what it answers a `Compact` of what a region may
+hold (`compactedInstance`). A constructor's field that holds a type of the
+constructor's own that its result does not show (`hiddenIn`: `MkEx : {a :
+Type} -> a -> (a -> Array Int) -> Ex`) is `[]`, not `[1]`, where it says no
+grade (`Datas.idl`'s `sharedFields`); written with a grade that keeps it to
+a use, it makes the data type linear (`fieldLinear`). The state is
 one more cell of `Tc`, a record of its own (`State.Linears`), and a trial
 in a search rolls back what it left undecided.
 
