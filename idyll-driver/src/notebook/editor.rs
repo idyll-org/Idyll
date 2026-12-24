@@ -265,10 +265,11 @@ impl CellEditor {
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
                 let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
                 let to = if down { line + 1 } else { line.wrapping_sub(1) };
-                let want = *self.column.get_or_insert(col);
+                let want = self.column.unwrap_or(col);
                 if to >= self.lines() {
                     return Some(if down { Edit::Below { column: want } } else { Edit::Above { column: want } });
                 }
+                self.column = Some(want);
                 self.cursor = (self.line_start(to) + want).min(self.line_end(to));
             }
             KeyCode::Home => self.cursor = self.line_start(line),
@@ -616,6 +617,26 @@ mod tests {
         keys(&mut e, "jj");
         assert_eq!(e.position(), (2, 4));
         assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), Edit::Below { column: 4 });
+    }
+
+    #[test]
+    fn up_in_insert_mode_on_the_first_line_says_above() {
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Insert);
+        e.put_line_col(0, 2);
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)), Edit::Above { column: 2 });
+        assert_eq!(e.position(), (0, 2), "the cursor does not move");
+        assert_eq!(e.mode, Mode::Insert);
+    }
+
+    #[test]
+    fn a_press_at_the_edge_keeps_no_column() {
+        let mut e = CellEditor::new(0, "one two\nab", Mode::Insert);
+        e.put_cursor(e.body().len() - 1);
+        assert_eq!(e.position(), (1, 2));
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)), Edit::Below { column: 2 });
+        keys(&mut e, "cdef");
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)), Edit::Moved);
+        assert_eq!(e.position(), (0, 6), "the column typed to, not the one before the press");
     }
 
     #[test]
