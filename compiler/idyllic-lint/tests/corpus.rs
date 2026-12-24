@@ -5,10 +5,19 @@
 //! names and generated names are numbered afresh (as the guards sweep's
 //! `cutcmp.py` did).
 
+mod support;
+
 use idyllic::pipeline::{self, Options};
 use idyllic_diagnostics::{Applicability, OutputStyle};
-use idyllic_lint::{fix, lint, Config, NoFacts};
+use idyllic_lint::{fix, lint, Config};
 use std::collections::BTreeMap;
+use support::Checked;
+
+/// The rules whose safe fixes have to give the same Cut. `compare-plus-one`
+/// is not one: its fix changes the arithmetic on purpose (`a < 9 + 1` to
+/// `a <= 9`), and it is safe because a literal below the largest `Int` does
+/// not wrap, which its golden files show.
+const SAME_CUT: &[&str] = &["guards", "let-chain"];
 
 const CORPORA: &[&str] = &[
     include_str!("../../idyllic/tests/corpus/exhaustive.txt"),
@@ -83,7 +92,8 @@ fn every_safe_fix_in_the_corpora_gives_the_same_cut() {
     let mut wrong = Vec::new();
     for corpus in CORPORA {
         for src in corpus.replace("\r\n", "\n").split("\n%%%\n") {
-            let found = lint(src, &NoFacts, &Config::default());
+            let mut found = lint(src, &Checked::new(src), &Config::default());
+            found.diagnostics.retain(|d| d.code.as_deref().is_some_and(|c| SAME_CUT.contains(&c)));
             let safe: Vec<_> = found.diagnostics.iter().filter(|d| d.fixes.iter().any(|f| f.applicability == Applicability::Safe)).collect();
             if safe.is_empty() {
                 continue;

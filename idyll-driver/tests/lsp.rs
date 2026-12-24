@@ -688,3 +688,19 @@ fn a_lint_with_a_fix_is_a_quick_fix() {
     assert!(all[0]["edit"]["changes"][&main][0]["newText"].as_str().unwrap().contains("  | otherwise = n\n"), "{all}");
     s.stop();
 }
+
+#[test]
+fn a_lint_that_asks_for_types_has_the_checkers() {
+    let mut s = Server::start("typed-lint");
+    let text = format!("{MAIN}\nnear : Int -> Int -> Bool\nnear a b = a < b + 1\n\nnearly : Float -> Float -> Bool\nnearly a b = a < b + 1.0\n");
+    s.edit("Main", &text);
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "compare-plus-one");
+    assert_eq!(found[0]["range"], range(18, 11, 20));
+    let main = s.uri("Main");
+    let actions = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(18, 11, 12), "context": { "diagnostics": found } }));
+    assert_eq!(actions[0]["title"], "Write `a <= b` (unsafe: check what it does)", "{actions}");
+    assert_eq!(actions[0]["isPreferred"], false);
+    s.stop();
+}

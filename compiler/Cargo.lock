@@ -637,6 +637,7 @@ dependencies = [
  "idyllic-cut",
  "idyllic-diagnostics",
  "idyllic-format",
+ "idyllic-hir",
  "idyllic-span",
 ]
 

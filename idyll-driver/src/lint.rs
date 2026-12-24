@@ -10,8 +10,67 @@
 use crate::editor::names;
 use crate::package::Manifest;
 use idyllic_diagnostics::{Diagnostic, OutputStyle, Severity};
-use idyllic_lint::{Config, Level, NoFacts};
+use idyllic::pipeline::Analysis;
+use idyllic_lint::{Config, Facts, Level};
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+
+/// What the checker knows of module `module` of an analysed package.
+pub struct Checked<'a> {
+    pub analysis: &'a Analysis,
+    pub module: usize,
+}
+
+impl Facts for Checked<'_> {
+    fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
+        type_at(self.analysis, self.module, span)
+    }
+}
+
+/// The type the checker gave the term that covers exactly `span` of module
+/// `module`.
+pub fn type_at(analysis: &Analysis, module: usize, span: idyllic_span::Span) -> Option<String> {
+    let checked = analysis.checked.as_ref()?;
+    let base = analysis.sources.file(module).base;
+    let (from, to) = (base + span.start, base + span.end);
+    for id in 0..analysis.spans.len() {
+        let Some(s) = analysis.spans.get(idyllic_hir::NodeId(id)) else { continue };
+        if s.start != from || s.end != to {
+            continue;
+        }
+        let Some(Some(ty)) = checked.node_types.get(id) else { continue };
+        let ty = ty.clone().zonked(&checked.meta_solutions);
+        if !ty.mentions_error() {
+            return Some(ty.to_string());
+        }
+    }
+    None
+}
+
+/// The facts about a file, its package analysed only once a rule asks.
+struct Lazily<'a> {
+    file: &'a Path,
+    text: &'a str,
+    analysed: OnceCell<Option<(names::Read, Analysis)>>,
+}
+
+impl Facts for Lazily<'_> {
+    fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
+        let (read, analysis) = self
+            .analysed
+            .get_or_init(|| {
+                let read = names::read_as(self.file, Some(self.text.to_string())).ok()?;
+                let analysis = read.analyse(None, true);
+                Some((read, analysis))
+            })
+            .as_ref()?;
+        type_at(analysis, read.this, span)
+    }
+}
+
+fn facts<'a>(file: &'a Path, text: &'a str) -> Lazily<'a> {
+    Lazily { file, text, analysed: OnceCell::new() }
+}
 
 pub struct Options {
     /// Files or directories; a directory means every `.idl` under it, as
@@ -187,7 +246,7 @@ pub fn run(opts: &Options) -> Outcome {
             }
         }
         config.set(denied.iter().copied(), Level::Deny);
-        let found = idyllic_lint::lint(&text, &NoFacts, &config);
+        let found = idyllic_lint::lint(&text, &facts(&file, &text), &config);
         if let Some(why) = found.skipped {
             outcome.skipped.push((file, why));
             continue;
@@ -228,7 +287,7 @@ fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, outcome: &mut Out
         return;
     }
     outcome.fixed.push((linted.file.clone(), fixed.applied));
-    let again = idyllic_lint::lint(&fixed.text, &NoFacts, config);
+    let again = idyllic_lint::lint(&fixed.text, &facts(&linted.file, &fixed.text), config);
     linted.text = fixed.text;
     linted.diagnostics = again.diagnostics;
 }

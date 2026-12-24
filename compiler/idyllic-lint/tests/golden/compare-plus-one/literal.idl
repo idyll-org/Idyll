@@ -1,0 +1,2 @@
+inRange : Int -> Bool
+inRange a = a < 9 + 1 and 0 + 1 <= a

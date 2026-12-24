@@ -1,13 +1,17 @@
 //! The rules, held to golden files: each `tests/golden/<rule>/<case>.idl`
 //! beside what `idyll lint` says of it (`.diagnostics`) and, where it
-//! offers fixes, the file with them all made (`.fixed`). boot/'s port of
-//! the linter is to be held to the same files.
+//! offers fixes, the file with them all made (`.fixed`). Each file is
+//! checked, so a rule that asks for types has them. boot/'s port of the
+//! linter is to be held to the same files.
 //!
 //! `IDYLL_BLESS=1 cargo test -p idyllic-lint --test golden` writes them
 //! afresh, to be read before they are kept.
 
-use idyllic_lint::{fix, lint, Config, NoFacts, Severity};
+mod support;
+
+use idyllic_lint::{fix, lint, Config, Severity};
 use std::path::Path;
+use support::Checked;
 
 /// Each finding as a line: where, how loud, the rule, what it says, and
 /// the label of each fix.
@@ -60,7 +64,7 @@ fn each_rule_says_and_fixes_what_its_golden_files_say() {
         for file in files {
             cases += 1;
             let src = std::fs::read_to_string(&file).unwrap();
-            let found = lint(&src, &NoFacts, &Config::default());
+            let found = lint(&src, &Checked::new(&src), &Config::default());
             assert!(found.skipped.is_none(), "{}: {:?}", file.display(), found.skipped);
             compare(&file.with_extension("diagnostics"), &said(&src, &found.diagnostics), bless, &mut wrong);
             let fixes = fix::chosen(&found.diagnostics, true);
@@ -69,7 +73,7 @@ fn each_rule_says_and_fixes_what_its_golden_files_say() {
             } else {
                 let text = idyllic_lint::fixed(&src, &fixes).unwrap_or_else(|why| panic!("{}: {why}", file.display())).text;
                 // and fixed, the rule has nothing more to say
-                let again = lint(&text, &NoFacts, &Config::default());
+                let again = lint(&text, &Checked::new(&text), &Config::default());
                 let left: Vec<_> = again.diagnostics.iter().filter(|d| d.code.as_deref() == Some(&rule) && !d.fixes.is_empty()).collect();
                 assert!(left.is_empty(), "{}: fixed, it still says {left:?}\n{text}", file.display());
                 text
