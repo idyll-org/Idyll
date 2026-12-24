@@ -137,10 +137,10 @@ toVecFrom
   -> (i : [] Int)
   -> (acc : [] Vector a)
   -> Vector a []
-toVecFrom m n i acc =
-  if i >= n
-    then (let ignored = M.freeze m in [acc])
-    else case M.tryRead m i of
+toVecFrom m n i acc
+  | i >= n = let ignored = M.freeze m in [acc]
+  | otherwise =
+    case M.tryRead m i of
       (found, m2) ->
         case found of
           Just b -> let [x] = b in toVecFrom m2 n (i + 1) (V.pushBack acc x)
@@ -157,18 +157,15 @@ forRange
    : {s : Type}
   -> (lo : [] Int)
   -> (hi : [] Int)
-  -> (f : [] ((i : [] Int) -> (st : s) -> s))
-  -> (st : s)
+  -> (f : [] ((i : [] Int) -> s -> s))
   -> s
-forRange lo hi f st = if lo >= hi then st else forRange (lo + 1) hi f (f lo st)
+  -> s
+forRange lo hi f st
+  | lo >= hi = st
+  | otherwise = forRange (lo + 1) hi f (f lo st)
 
 -- `step` while `cond` holds of the state, which each gives back.
 @pub
-while
-   : {s : Type}
-  -> (cond : [] ((st : s) -> (Bool [], s)))
-  -> (step : [] ((st : s) -> s))
-  -> (st : s)
-  -> s ! Div
+while : {s : Type} -> (cond : [] (s -> (Bool [], s))) -> (step : [] (s -> s)) -> s -> s ! Div
 while cond step st =
   case cond st of (b, st2) -> let [go] = b in if go then while cond step (step st2) else st2

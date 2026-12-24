@@ -287,12 +287,35 @@ impl Checker {
     }
 
     pub fn apply_spine(&self, head: Rc<Value>, sp: &[Elim]) -> Rc<Value> {
-        sp.iter().fold(head, |acc, elim| match elim {
-            Elim::App(a) => self.vapp(acc, a.clone()),
-            Elim::Unbox => self.vunbox(acc),
-            Elim::Case(env, alts) => self.vcase(acc, env, alts),
-            Elim::Proj(d, n) => self.vproj(acc, *d, n),
-        })
+        let mut acc = head;
+        let mut at = 0;
+        while let Some(elim) = sp.get(at) {
+            acc = match elim {
+                // a run of arguments at once (see `vapps`)
+                Elim::App(_) => {
+                    let run = sp[at..].iter().take_while(|e| matches!(e, Elim::App(_))).count();
+                    let args = sp[at..at + run].iter().map(|e| match e {
+                        Elim::App(a) => a.clone(),
+                        _ => unreachable!("only arguments are taken"),
+                    });
+                    at += run;
+                    self.vapps(acc, &mut args.into_iter())
+                }
+                Elim::Unbox => {
+                    at += 1;
+                    self.vunbox(acc)
+                }
+                Elim::Case(env, alts) => {
+                    at += 1;
+                    self.vcase(acc, env, alts)
+                }
+                Elim::Proj(d, n) => {
+                    at += 1;
+                    self.vproj(acc, *d, n)
+                }
+            };
+        }
+        acc
     }
 
     /// Evaluate a Core term in an environment.  Total: eliminating a value of
@@ -326,11 +349,7 @@ impl Checker {
             Core::Lam(x, b) => {
                 Rc::new(Value::Lam(x.clone(), Closure { env: env.clone(), body: b.clone() }))
             }
-            Core::App(f, a) => {
-                let f = self.eval_part(env, f);
-                let a = self.eval_part(env, a);
-                self.vapp(f, a)
-            }
+            Core::App(..) => self.eval_apps(env, c),
             Core::BoxTy(g, a) => Rc::new(Value::BoxTy(self.eval_part(env, g), self.eval_part(env, a))),
             Core::GradeLit(g) => Poly::constant(*g).into_value(),
             Core::GradeAdd(a, b) => (self.to_poly(self.eval_part(env, a)) + self.to_poly(self.eval_part(env, b))).into_value(),
@@ -353,6 +372,55 @@ impl Checker {
                 let e = self.eval_part(env, e);
                 self.eval_part(&env.push(e), body)
             }
+        }
+    }
+
+    /// An application, `f a b c`, evaluated at once: a head that is stuck,
+    /// as a metavariable applied to every variable bound is, takes all of
+    /// its arguments in one spine, rather than a copy of it for each.
+    fn eval_apps(&self, env: &Env, c: &Core) -> Rc<Value> {
+        let mut args = Vec::new();
+        let mut at = c;
+        // (down to its head, or to an application shared, which is
+        // evaluated as a part is, once)
+        let f = loop {
+            match at {
+                Core::App(f, a) => {
+                    args.push(a);
+                    if Rc::strong_count(f) > 1 {
+                        break self.eval_part(env, f);
+                    }
+                    at = f;
+                }
+                head => break self.eval(env, head),
+            }
+        };
+        self.vapps(f, &mut args.into_iter().rev().map(|a| self.eval_part(env, a)))
+    }
+
+    /// `f` applied to each of `args` in turn: a head that is stuck takes
+    /// all that are left in one spine, rather than a copy of it for each.
+    fn vapps(&self, mut f: Rc<Value>, args: &mut dyn Iterator<Item = Rc<Value>>) -> Rc<Value> {
+        let pushed = |sp: &Spine, args: &mut dyn Iterator<Item = Rc<Value>>| {
+            let mut sp = sp.clone();
+            sp.extend(args.map(Elim::App));
+            sp
+        };
+        loop {
+            f = match &*f {
+                Value::Flex(m, sp) => return Rc::new(Value::Flex(*m, pushed(sp, args))),
+                Value::Rigid(l, n, sp) => return Rc::new(Value::Rigid(*l, n.clone(), pushed(sp, args))),
+                // (a destructor is not stuck: given its parameters, it
+                // observes the next argument, as `vapp` has it)
+                Value::Opaque(u, n, sp) if self.dtors.get(u).is_none() => {
+                    return Rc::new(Value::Opaque(*u, n.clone(), pushed(sp, args)));
+                }
+                Value::Stuck(h, sp) => return Rc::new(Value::Stuck(h.clone(), pushed(sp, args))),
+                _ => match args.next() {
+                    Some(a) => self.vapp(f, a),
+                    None => return f,
+                },
+            };
         }
     }
 

@@ -14,10 +14,12 @@ use Std.String (unwords)
 use Std.Collections.List as L
 
 -- State: each line numbered, the next number kept in the state.
-numbered : (lines : List String) -> List String ! State Int
+numbered : List String -> List String ! State Int
 numbered Nil = Nil
 numbered (line :: rest) =
-  let n = get () in let u = put (n + 1) in (showInt n ++ ". " ++ line) :: numbered rest
+  let n = get ()
+      u = put (n + 1)
+  in (showInt n ++ ". " ++ line) :: numbered rest
 
 -- Exceptions: the mean of some numbers, which there must be some of.
 mean : (xs : [] List Int) -> Int ! Exn String
@@ -28,40 +30,34 @@ mean xs = L.sum xs / L.length xs
 fibs : (a : [] Int) -> (b : [] Int) -> (limit : [] Int) -> () ! {Yield Int, Div}
 fibs a b limit = if limit < a + 1 then () else let u = yield a in fibs b (a + b) limit
 
-showResult : (r : Result String Int) -> String
+showResult : Result String Int -> String
 showResult (Ok n) = "Ok " ++ showInt n
 showResult (Err e) = "Err (" ++ e ++ ")"
 
-showTriangle : (t : (Int, Int, Int)) -> String
+showTriangle : (Int, Int, Int) -> String
 showTriangle (a, b, c) = showInt a ++ "-" ++ showInt b ++ "-" ++ showInt c
 
 -- What a run with the log kept found.
-keptReport : (run : (Int, List String)) -> String
+keptReport : (Int, List String) -> String
 keptReport (n, ms) = showInt n ++ " steps, " ++ showInt (L.length ms) ++ " messages"
 
 main : () -> () ! Eff
 main () =
-  let
-    u1 = putStrLn "Collatz from 6, the log printed as it goes:"
-  in let
-    steps = printed (\() -> collatz 6)
-  in let
-    u2 = putStrLn ("  " ++ showInt steps ++ " steps")
-  in let
-    u3 = putStrLn ("From 3, the log kept: " ++ keptReport (kept (\() -> collatz 3)))
-  in let
-    u4 =
-      putStrLn ("From 27, the log thrown away: " ++ showInt (quiet (\() -> collatz 27)) ++ " steps")
-  in let
-    u5 = printLines (fst (runState 1 (\() -> numbered #["apples", "pears", "plums"])))
-  in let
-    u6 =
-      printLines #[
-        "mean of 1 2 3 4: " ++ showResult (toResult (\() -> mean #[1, 2, 3, 4])),
-        "mean of nothing: " ++ showResult (toResult (\() -> mean Nil))
-      ]
-  in let
-    u7 =
-      putStrLn ("Fibonacci below 100: " ++ unwords (L.map showInt (collect (\() -> fibs 0 1 100))))
+  let u1 = putStrLn "Collatz from 6, the log printed as it goes:"
+      steps = printed (\() -> collatz 6)
+      u2 = putStrLn ("  " ++ showInt steps ++ " steps")
+      u3 = putStrLn ("From 3, the log kept: " ++ keptReport (kept (\() -> collatz 3)))
+      u4 =
+        putStrLn ("From 27, the log thrown away: " ++ showInt (quiet (\() ->
+          collatz 27)) ++ " steps")
+      u5 = printLines (fst (runState 1 (\() -> numbered #["apples", "pears", "plums"])))
+      u6 =
+        printLines #[
+          "mean of 1 2 3 4: " ++ showResult (toResult (\() -> mean #[1, 2, 3, 4])),
+          "mean of nothing: " ++ showResult (toResult (\() -> mean Nil))
+        ]
+      u7 =
+        putStrLn ("Fibonacci below 100: " ++ unwords (L.map showInt (collect (\() ->
+          fibs 0 1 100))))
   in putStrLn ("Right triangles with sides up to 20: " ++ unwords (L.map showTriangle (all (\() ->
     triangle 20))))

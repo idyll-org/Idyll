@@ -189,15 +189,13 @@ tuple = "(,)"
 substitute : (t : Term) -> (name : String) -> (by : Term) -> Term
 substitute (Var x) name by = if x == name then by else Var x
 substitute (Pi x icit g dom cod) name by =
-  let
-    cod2 =
-      case x of {
-        Just y -> (if y == name then cod else substitute cod name by); Nothing ->
-          substitute cod name by }
+  let cod2 =
+        case x of {
+          Just y -> (if y == name then cod else substitute cod name by); Nothing ->
+            substitute cod name by }
   in Pi x icit g (substitute dom name by) cod2
 substitute (Lam (Param x u g ty) body) name by =
-  let
-    ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing }
+  let ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing }
   in Lam (Param x u g ty2) (if x == name then body else substitute body name by)
 substitute (App f a) name by = App (substitute f name by) (substitute a name by)
 substitute (IApp f a) name by = IApp (substitute f name by) (substitute a name by)

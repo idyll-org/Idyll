@@ -220,10 +220,8 @@ showWord b bits =
       then showInt bits
       else -- `bits + 2^64`, which is `a + 2^63` for `a = bits - minInt`, and
       -- `2^63` is `922337203685477580 * 10 + 8`
-      let
-        a = bits + 9223372036854775807 + 1
-      in let
-        low = a % 10 + 8
+      let a = bits + 9223372036854775807 + 1
+      in let low = a % 10 + 8
       in showInt (a / 10 + 922337203685477580 + low / 10) ++ showInt (low % 10))
     else if wordSigned b
       then (let m = twoTo (wordWidth b) in showInt (if bits >= m / 2 then bits - m else bits))
@@ -512,15 +510,13 @@ binder
   -> (dom : Core)
   -> String ! Div
 binder lin x g t deflt dom =
-  let
-    shown = if madeUp x then "_" else x
-  in let
-    gr =
-      (if isGrade t G.any
-        then (if isGrade g deflt
-          then ""
-          else if isGrade g G.any then "[] " else "[" ++ go lin g 0 ++ "] ")
-        else "(" ++ go lin g 0 ++ ", " ++ go lin t 0 ++ ") ")
+  let shown = if madeUp x then "_" else x
+  in let gr =
+           (if isGrade t G.any
+             then (if isGrade g deflt
+               then ""
+               else if isGrade g G.any then "[] " else "[" ++ go lin g 0 ++ "] ")
+             else "(" ++ go lin g 0 ++ ", " ++ go lin t 0 ++ ") ")
   in shown ++ " : " ++ gr ++ go lin dom 0
 
 infix
@@ -627,8 +623,7 @@ go lin (Pi name Auto g t dom cod) prec =
     then paren (prec > 0) (go lin dom 1 ++ " => " ++ go lin cod 0)
     else paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
 go lin (Pi name Explicit g t dom cod) prec =
-  let
-    deflt = (if lin then G.one else G.any)
+  let deflt = (if lin then G.one else G.any)
   in if (name == "_" or madeUp name) and isGrade g deflt and isGrade t G.any
     then paren (prec > 0) (go lin dom 1 ++ " -> " ++ go lin cod 0)
     else paren (prec > 0) ("(" ++ binder lin name g t deflt dom ++ ") -> " ++ go lin cod 0)

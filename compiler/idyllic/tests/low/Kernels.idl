@@ -34,19 +34,16 @@ reverse b = swapFrom b 0
 swapFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
 swapFrom b i =
   if i < len / 2
-    then let
-      j = len - 1 - i
-    in case holds (i < len) of
-      Just ok ->
-        case holds (j < len) of
-          Just ok2 ->
-            let
-              x = index b i ok
-            in let
-              y = index b j ok2
-            in let u = update b i ok y in let v = update b j ok2 x in swapFrom b (i + 1)
-          Nothing -> ()
-      Nothing -> ()
+    then let j = len - 1 - i
+         in case holds (i < len) of
+           Just ok ->
+             case holds (j < len) of
+               Just ok2 ->
+                 let x = index b i ok
+                 in let y = index b j ok2
+                 in let u = update b i ok y in let v = update b j ok2 x in swapFrom b (i + 1)
+               Nothing -> ()
+           Nothing -> ()
     else ()
 
 -- FNV-1a, 32 bits, of a buffer of bytes.
@@ -107,9 +104,9 @@ schedule w = scheduleFrom w 16
 scheduleFrom : (w : Buffer UInt32 64) -> (t : UInt32) -> () ! Mem
 scheduleFrom w t =
   if t < 64
-    then let
-      x = sigma1 (read w (t - 2)) + read w (t - 7) + sigma0 (read w (t - 15)) + read w (t - 16)
-    in let u = write w t x in scheduleFrom w (t + 1)
+    then let x =
+               sigma1 (read w (t - 2)) + read w (t - 7) + sigma0 (read w (t - 15)) + read w (t - 16)
+         in let u = write w t x in scheduleFrom w (t + 1)
     else ()
 
 -- Bytes of a pattern, `i * 7 + 3` at `i`.
@@ -148,10 +145,8 @@ reversedOf n =
 @extract
 squaresOf : (n : [] UInt32) -> UInt32 ! Mem
 squaresOf n =
-  let
-    u = pushFrame ()
-  in let
-    b = alloca (0 : UInt32) n
+  let u = pushFrame ()
+  in let b = alloca (0 : UInt32) n
   in let v = squares b 0 in let s = sum b in let w = popFrame () in s
 
 @terminating
@@ -166,8 +161,7 @@ squares b i =
 @extract
 scheduleOf : (seed : UInt32) -> UInt32 ! Mem
 scheduleOf seed =
-  let
-    w = malloc (0 : UInt32) 64
+  let w = malloc (0 : UInt32) 64
   in let u = fill w seed 0 in let v = schedule w in let s = sum w in let x = free w in s
 
 @terminating

@@ -1,0 +1,65 @@
++++
+title = "Dependent pairs"
++++
+# Dependent pairs
+
+How long is a vector after `filter`? That depends on its elements, so no
+type written in advance can say. A dependent pair says "some length, and a
+vector that long":
+
+```idyll skip
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+```
+
+`Sigma` is the name of the type and of its one constructor. The second
+part's type depends on the first part: `Sigma Nat (\k -> Vec k Int)` is a
+length `k` and a `Vec k Int`, and `Sigma (S Z) (Cons 7 Nil)` is one.
+
+`case e of` matches on a value in the middle of an expression: under it, a
+line for each pattern, an arrow, and what to give. This takes a pair apart
+so. (`first` gives a pair's length, and `listOf` the elements of a vector
+as a list.)
+
+```idyll eval
+case (Sigma (S Z) (Cons 7 Nil) : Sigma Nat (\k -> Vec k Int)) of
+  Sigma k v -> listOf v
+```
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+
+listOf : {n : Nat} -> {a : Type} -> Vec n a -> List a
+listOf Nil = List.Nil
+listOf (Cons x xs) = x :: listOf xs
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+```
+
+## Your turn
+
+Define `filter : (a -> Bool) -> Vec n a -> Sigma Nat (\k -> Vec k a)`,
+which keeps the elements the test holds of. Put an equation for `Nil` and
+one for `Cons` in place of the one there, with its goal `?filter`: edit
+the cell below (`Enter`), then check it with `Space l k`.
+
+```idyll id=exercise
+filter : (a -> Bool) -> Vec n a -> Sigma Nat (\k -> Vec k a)
+filter p v = ?filter
+```

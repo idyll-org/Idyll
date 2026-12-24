@@ -22,7 +22,7 @@ pub struct Live {
     stamp: Stamp,
 }
 
-/// What a package's files are on disk -- each `.idl` under `src/`, and its
+/// What a package's files are on disk -- each `.idl` (or `.lidl`) under `src/`, and its
 /// manifest and lockfile -- with when each last changed and how long it is:
 /// enough to tell that one was edited, added or removed.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -64,7 +64,8 @@ impl Stamp {
     }
 }
 
-/// Every `.idl` file under `dir`, but in hidden directories and `target`.
+/// Every module file (`.idl` or `.lidl`) under `dir`, but in hidden
+/// directories and `target`.
 fn idl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.filter_map(Result::ok) {
@@ -75,7 +76,7 @@ fn idl_files(dir: &Path, out: &mut Vec<PathBuf>) {
         }
         if path.is_dir() {
             idl_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "idl") {
+        } else if idyllic::literate::is_module_file(&path) {
             out.push(path);
         }
     }

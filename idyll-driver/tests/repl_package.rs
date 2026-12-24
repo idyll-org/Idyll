@@ -171,7 +171,7 @@ fn a_root_that_ends_in_an_expression_is_taken_without_it() {
         let app = dir.join("closing");
         write(&app.join("src/Main.idl"), "double n = n * 2\n\ndouble 21\n");
         let (live, mut session) = inside(&app);
-        assert_eq!(live.loaded.left_out(), Some("double 21"));
+        assert_eq!(live.loaded.left_out().as_deref(), Some("double 21"));
         assert_eq!(type_of(&mut session, "double 2"), "Int");
         assert_eq!(define(&mut session, "quad n = double (double n)"), vec!["quad"]);
     })

@@ -62,13 +62,13 @@ setBlack t =
 insert : Tree -> Int -> Bool -> Tree
 insert t k v = setBlack (ins t k v)
 
-fold : {a : Type} -> Tree -> a -> (f : Int -> Bool -> a -> a) -> a
+fold : {a : Type} -> Tree -> a -> (Int -> Bool -> a -> a) -> a
 fold t b f =
   case t of
     Node _ l k v r -> fold r (f k v (fold l b f)) f
     Leaf -> b
 
-makeTree : (n : Int) -> Tree -> Tree ! Div
+makeTree : Int -> Tree -> Tree ! Div
 makeTree n t = if n <= 0 then t else let n1 = n - 1 in makeTree n1 (insert t n1 (n1 % 10 == 0))
 
 main : () -> () ! Eff
