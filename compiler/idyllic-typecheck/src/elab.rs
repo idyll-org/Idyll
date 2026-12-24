@@ -29,7 +29,7 @@ use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
 use idyllic_hir::{self as hir, NodeId, TermKind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a binding group still owes once its scope has been checked: the
@@ -345,7 +345,7 @@ impl Checker {
     /// Whether `m` is a grade being worked out from a definition's uses, or
     /// a join of such.
     fn worked_out(&self, m: MetaVar) -> bool {
-        self.inferred.contains_key(&m) || self.joins.iter().any(|(j, _, _)| *j == m)
+        self.inferred.contains_key(&m) || self.join_index(m).is_some()
     }
 
     /// How many variables the metavariable `m` is applied to: those of the
@@ -1189,6 +1189,7 @@ impl Checker {
             let q = theirs.remove(&k).unwrap_or_default();
             let joined = if self.waits_on(&p).is_some() || self.waits_on(&q).is_some() {
                 let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None, Rc::new([]));
+                debug_assert!(self.joins.last().is_none_or(|(last, _, _)| *last < j), "joins in the order of their metas");
                 self.joins.push((j, p, q));
                 Poly::atom(Rc::new(Value::Flex(j, Default::default())))
             } else {
@@ -1201,27 +1202,39 @@ impl Checker {
         a
     }
 
+    /// Where the join `n` is in `joins`, if it is one. Each join's meta is
+    /// made fresh as it is put there, and a roll-back forgets metas and
+    /// joins together, so they are in the order of their metas.
+    fn join_index(&self, n: MetaVar) -> Option<usize> {
+        self.joins.binary_search_by_key(&n, |(j, _, _)| *j).ok()
+    }
+
     /// A join meta still standing for its join: what it joins.
-    fn unsolved_join(&self, n: MetaVar) -> Option<(Poly, Poly)> {
+    fn unsolved_join(&self, n: MetaVar) -> Option<(&Poly, &Poly)> {
         if !matches!(self.metas[n], MetaEntry::Unsolved(_)) {
             return None;
         }
-        self.joins.iter().find(|(j, _, _)| *j == n).map(|(_, p, q)| (p.clone(), q.clone()))
+        self.join_index(n).map(|i| (&self.joins[i].1, &self.joins[i].2))
     }
 
     /// The first grade still being worked out that `p` mentions, itself or
     /// in a join it mentions.
     fn waits_on(&self, p: &Poly) -> Option<MetaVar> {
+        self.waits_on_in(p, &mut HashMap::new())
+    }
+
+    /// [`Self::waits_on`], with what each join met waits on kept in `known`
+    /// (a join may be met many times over, in the parts of others), for as
+    /// long as nothing changes.
+    fn waits_on_in(&self, p: &Poly, known: &mut HashMap<MetaVar, Option<MetaVar>>) -> Option<MetaVar> {
         for (atoms, _) in p.terms() {
             for a in atoms {
                 if let Some(m) = self.unsettled(a) {
                     return Some(m);
                 }
                 if let Value::Flex(n, _) = &*self.force(a.clone()) {
-                    if let Some((p, q)) = self.unsolved_join(*n) {
-                        if let Some(m) = self.waits_on(&p).or_else(|| self.waits_on(&q)) {
-                            return Some(m);
-                        }
+                    if let Some(m) = self.join_waits_on(*n, known) {
+                        return Some(m);
                     }
                 }
             }
@@ -1229,14 +1242,30 @@ impl Checker {
         None
     }
 
+    /// What the join `n` waits on, if it is one still standing: the first
+    /// grade still being worked out in either of its parts.
+    fn join_waits_on(&self, n: MetaVar, known: &mut HashMap<MetaVar, Option<MetaVar>>) -> Option<MetaVar> {
+        if let Some(m) = known.get(&n) {
+            return *m;
+        }
+        let m = self.unsolved_join(n).and_then(|(p, q)| self.waits_on_in(p, known).or_else(|| self.waits_on_in(q, known)));
+        known.insert(n, m);
+        m
+    }
+
     /// Solve each join whose parts no longer wait on anything, now that a
     /// grade is settled; one with a grade variable in it, at `[]`.
     fn solve_joins(&mut self) {
         loop {
+            let mut known = HashMap::new();
             let ready: Vec<(MetaVar, Poly, Poly)> = self
                 .joins
                 .iter()
-                .filter(|(j, p, q)| matches!(self.metas[*j], MetaEntry::Unsolved(_)) && self.waits_on(p).is_none() && self.waits_on(q).is_none())
+                .filter(|(j, p, q)| {
+                    matches!(self.metas[*j], MetaEntry::Unsolved(_))
+                        && self.waits_on_in(p, &mut known).is_none()
+                        && self.waits_on_in(q, &mut known).is_none()
+                })
                 .cloned()
                 .collect();
             if ready.is_empty() {
@@ -1297,20 +1326,25 @@ impl Checker {
     /// checked against it. A `()` may be used as often as wanted, whatever
     /// its grade says, so its grade stays `[]`, as is written least.
     pub(super) fn settle_grade(&mut self, m: MetaVar, used: Option<&Poly>, unit: bool) {
-        let waiting = self.inferred.get(&m).map(|i| i.waiting.clone()).unwrap_or_default();
         let candidates = [Grade::ONE, Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"), Grade::ANY];
         let mut chosen = Grade::ANY;
         if let (Some(used), false) = (used, unit) {
+            let waiting = self.inferred.get(&m).map_or(&[][..], |i| &i.waiting[..]);
             for c in candidates {
-                let direct = self.grade_under(used, m, c).is_some_and(|u| u.fits(c));
-                let rest = waiting.iter().all(|w| {
-                    let allowed = self.to_poly(self.force(w.allowed.clone()));
-                    match (self.grade_under(&w.used, m, c), self.grade_under(&allowed, m, c)) {
-                        (Some(u), Some(a)) => u.fits(a),
-                        _ => false,
-                    }
-                });
-                if direct && rest {
+                // (what each join comes to, with `m` at `c`, kept from one
+                // question to the next: nothing changes while they are asked)
+                let mut known = HashMap::new();
+                let direct = self.grade_under_in(used, m, c, &mut known).is_some_and(|u| u.fits(c));
+                let mut rest = || {
+                    waiting.iter().all(|w| {
+                        let allowed = self.to_poly(self.force(w.allowed.clone()));
+                        match (self.grade_under_in(&w.used, m, c, &mut known), self.grade_under_in(&allowed, m, c, &mut known)) {
+                            (Some(u), Some(a)) => u.fits(a),
+                            _ => false,
+                        }
+                    })
+                };
+                if direct && rest() {
                     chosen = c;
                     break;
                 }
@@ -1322,7 +1356,14 @@ impl Checker {
     /// `p`'s grade with the meta `m` taken at `c` and every other grade
     /// still being worked out at `[]`; `None` if it mentions anything else
     /// not known (a grade variable).
-    fn grade_under(&mut self, p: &Poly, m: MetaVar, c: Grade) -> Option<Grade> {
+    fn grade_under(&self, p: &Poly, m: MetaVar, c: Grade) -> Option<Grade> {
+        self.grade_under_in(p, m, c, &mut HashMap::new())
+    }
+
+    /// [`Self::grade_under`], with what each join met comes to kept in
+    /// `known` (a join may be met many times over, in the parts of others),
+    /// for as long as nothing changes and `m` and `c` stay the same.
+    fn grade_under_in(&self, p: &Poly, m: MetaVar, c: Grade, known: &mut HashMap<MetaVar, Option<Grade>>) -> Option<Grade> {
         let p = self.renormalise(p);
         let mut total = Grade::ZERO;
         for (atoms, coefficient) in p.terms() {
@@ -1332,10 +1373,7 @@ impl Checker {
                     Value::Flex(n, _) if *n == m => c,
                     Value::Flex(n, _) if self.inferred.contains_key(n) => Grade::ANY,
                     // a join still standing: worked out from its parts
-                    Value::Flex(n, _) => {
-                        let (p, q) = self.unsolved_join(*n)?;
-                        self.grade_under(&p, m, c)?.join(self.grade_under(&q, m, c)?)
-                    }
+                    Value::Flex(n, _) => self.join_under(*n, m, c, known)?,
                     _ => return None,
                 };
                 product = product * g;
@@ -1343,6 +1381,18 @@ impl Checker {
             total = total + product;
         }
         Some(total)
+    }
+
+    /// What the join `n` comes to, as [`Self::grade_under_in`] works it
+    /// out: `None` if it is no join still standing, or a part of it is not
+    /// known.
+    fn join_under(&self, n: MetaVar, m: MetaVar, c: Grade, known: &mut HashMap<MetaVar, Option<Grade>>) -> Option<Grade> {
+        if let Some(g) = known.get(&n) {
+            return *g;
+        }
+        let g = self.unsolved_join(n).and_then(|(p, q)| Some(self.grade_under_in(p, m, c, known)?.join(self.grade_under_in(q, m, c, known)?)));
+        known.insert(n, g);
+        g
     }
 
     /// Solve a grade being worked out as `g`, and check what waited on it.
