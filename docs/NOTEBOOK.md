@@ -91,6 +91,8 @@ the tree hands it to `$EDITOR`.
     top right when the code or the cell changed since it was run;
   - a sketch (```` ```idyll skip ````) in a dashed box.
   The chosen cell's box is drawn in colour.
+- The side pane on the right, when it is open: what code is at each stage
+  of the compiler (below, under The finder and the IR pane).
 - Above the prompt, what the last entry came to, or what is wrong with the
   code.
 - The REPL's prompt, and a line of the keys that work now.
@@ -116,7 +118,9 @@ goals' and lesson's menus the same way.
 | `Space n` | A new notebook, in the notebooks folder. |
 | `Space e` | Show the file tree, and go to it, or hide it. |
 | `Space f` | Open a file by name, from a picker that floats over the notebook. |
-| `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The file tree, the notebook, or the other of the two. |
+| `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt. |
+| `Space i` | The chosen cell at each stage of the compiler, in the side pane. |
+| `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The pane to the left or the right (the file tree, the notebook, the side pane), or the next. |
 | `Space r` | Run the chosen `eval` cell. |
 | `Space R` | Run every `eval` cell, in order. |
 | `Space g t`, `Space g g` | Tactic mode, on the first goal in the chosen cell; the goals in the code. |
@@ -124,8 +128,43 @@ goals' and lesson's menus the same way.
 | `q`, `Ctrl-c` | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
-`:t E` gives the type of `E`, `:tactic ?name` begins tactic mode on a goal,
-`:w PATH` moves the notebook, and `:q` leaves.
+`Ctrl-f` finds a name to put in, `:t E` gives the type of `E`, `:ir E`
+shows `E` at each stage of the compiler, `:tactic ?name` begins tactic mode
+on a goal, `:w PATH` moves the notebook, and `:q` leaves.
+
+## The finder and the IR pane
+
+`Space F`, or `Ctrl-f` in the cells or at the prompt, floats the line
+REPL's finder (its `Ctrl-F`, `idyll-driver/src/finder.rs`) over the
+notebook: what the notebook's prompt sees, the module's code, its
+package's and the prelude's, by name or by type as Hoogle matches one, or
+`?` and a type for proof search. `Enter` puts the name chosen on the prompt
+at its cursor, and the prompt has the keys; a name that needs a `use` is
+said so, and the `use` is entered before the line it was chosen for. The
+module's own declarations are found at their lines in the notebook. What
+the finder searches comes from the worker, made again only once the code
+or the prompt's declarations have changed, so the first opening after a
+change may say "a moment"; keys typed meanwhile are kept for it.
+
+`Space i` shows the chosen cell at each stage of the compiler, in the line
+REPL's `:ir` viewer (`idyll-driver/src/viewer.rs`): its tokens, syntax
+tree, HIR, Core, Cut, the Cut inlined, AxCut and LLVM IR, each a tab. A
+code cell is shown after the notebook's other code cells, and an `eval` cell
+or a sketch after all of them. At the prompt, `:ir CODE` shows `CODE`
+after the prompt's session, `:ir` alone the last entry at the prompt (the
+chosen cell when nothing has been entered), and `:ir core,cut CODE` only
+the stages named. What is wrong with the code is said above the prompt.
+The stages are worked out on the worker; the pane says "a moment" until
+they come.
+
+The viewer opens in the side pane, on the right of the notebook, and has
+the keys: `←` `→` (or `h` `l`, `Tab`, a stage's number) move between the
+stages, `↑` `↓`, `PgUp` `PgDn`, `g` `G` scroll, `:` goes to the prompt, and
+`Esc` or `q` closes it, the keys going back where they were. `Ctrl-w h`
+leaves it open beside the notebook, and `Ctrl-w l` goes back to it. A
+screen narrower than 100 columns has no room for it beside the notebook,
+so there it floats over the notebook while it has the keys, and is behind
+it while it has not.
 
 ## Running
 
@@ -237,9 +276,12 @@ in a proof; the notebook does not check for that yet.
 
 ## Not built yet
 
-In the design's order: the finder and `:ir` as panes, the side pane on the
-right, and opening a file that is not a notebook (an `.idl` module is
-handed to `$EDITOR` for now); language features and the goals pane; then MCP, the
-debugger, packaging and the GUI. A run's `timeout=` is not used yet (every
+In the design's order: opening a file that is not a notebook (an `.idl`
+module is handed to `$EDITOR` for now), and other panes in the side pane;
+language features and the goals pane; then MCP, the debugger, packaging and
+the GUI. The finder's proof search (`?` and a type) runs where the finder
+does, so the screen waits on it, as the line REPL's does; `:ir` does not
+see the notebook's package, as the line REPL's does not see its, and the
+viewer's lines are cut at the pane's edge, not wrapped. A run's `timeout=` is not used yet (every
 run has the REPL's 20 seconds), a run cannot be stopped from the notebook,
 and the prompt takes one line at a time.

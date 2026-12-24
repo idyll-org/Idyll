@@ -220,7 +220,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                 match &mut screen {
                     Screen::Start(s) => s.reply(reply),
                     Screen::Notebook(v) => {
-                        v.reply(reply);
+                        for request in v.reply(reply) {
+                            let _ = to_worker.send(request);
+                        }
                         // (what the notebook wrote itself is not a change to read)
                         seen = stamp(&v.notebook.path);
                     }

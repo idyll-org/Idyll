@@ -75,3 +75,60 @@ fn what_is_wrong_with_the_code_is_said_at_the_notebooks_own_lines() {
         _ => panic!("a load"),
     }
 }
+
+#[test]
+fn the_finder_searches_what_the_prompt_sees_and_ir_shows_a_cell_at_each_stage() {
+    let nb = Notebook::new(Path::new("Collatz.lidl"), BOOK.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    assert!(matches!(next(&from), Reply::Loaded { errors: 0, .. }));
+
+    // the module's own declarations, and the prelude's, as the prompt names them
+    to.send(Request::Catalog { stamp: 7 }).expect("sent");
+    let catalog = match next(&from) {
+        Reply::Catalog { stamp: 7, catalog } => catalog,
+        _ => panic!("a catalog"),
+    };
+    let steps = catalog.index.decls.iter().position(|d| d.name == "steps").expect("steps is found");
+    assert_eq!(catalog.choose(steps).text, "steps");
+    // at its line in the notebook
+    assert_eq!(catalog.index.decls[steps].location, Some(("Collatz.lidl".to_string(), 6)));
+    assert!(catalog.index.decls.iter().any(|d| d.name == "showInt"), "the prelude's too");
+    // and what is declared at the prompt, once it is
+    to.send(Request::Prompt { entry: "halve : Int -> Int ! Div\nhalve n = n / 2".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { declares: true, .. }));
+    to.send(Request::Catalog { stamp: 8 }).expect("sent");
+    assert!(matches!(next(&from), Reply::Catalog { catalog, .. } if catalog.index.decls.iter().any(|d| d.name == "halve")));
+
+    // a run cell, after the module's code: every stage, and no errors
+    let code: String = nb.cells().iter().enumerate().filter(|(_, c)| c.kind == idyllic::literate::Kind::Code).map(|(i, _)| nb.cell_text(i).to_string()).collect();
+    to.send(Request::Ir { ask: 1, earlier: Some(code), code: Some("steps 27\n".into()), wanted: Vec::new() }).expect("sent");
+    match next(&from) {
+        Reply::Ir { ask: 1, title, tabs, errors } => {
+            assert_eq!(title, "steps 27");
+            assert!(errors.is_none(), "{errors:?}");
+            let names: Vec<&str> = tabs.iter().map(|t| t.name.as_str()).collect();
+            assert!(names.starts_with(&["tokens", "ast", "hir", "core", "cut"]), "{names:?}");
+            let core = tabs.iter().find(|t| t.name == "core").expect("core");
+            assert!(core.text.contains("steps"), "{}", core.text);
+        }
+        _ => panic!("the stages"),
+    }
+    // the stages asked for, of code after the prompt's session
+    to.send(Request::Ir { ask: 1, earlier: None, code: Some("halve 8".into()), wanted: vec!["core".into()] }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { tabs, errors: None, .. } if tabs.len() == 1 && tabs[0].name == "core"));
+    // the last entry at the prompt, and what is wrong with code that does not check
+    to.send(Request::Prompt { entry: "steps 6".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { .. }));
+    to.send(Request::Ir { ask: 1, earlier: None, code: None, wanted: vec!["core".into()] }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { title, tabs, .. } if title == "steps 6" && tabs.len() == 1));
+    to.send(Request::Ir { ask: 1, earlier: None, code: Some("steps \"no\"".into()), wanted: Vec::new() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { errors: Some(e), .. } if !e.is_empty()));
+}
+
+#[test]
+fn ir_with_nothing_entered_says_so() {
+    let (to, from) = worker::start(OPTS);
+    to.send(Request::Ir { ask: 1, earlier: None, code: None, wanted: Vec::new() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { tabs, errors: Some(e), .. } if tabs.is_empty() && e.contains("nothing has been entered")));
+}

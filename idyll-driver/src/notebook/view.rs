@@ -13,7 +13,10 @@
 //! shown above the prompt.
 //!
 //! The file tree ([`super::tree`]) is on the left when it is shown, and the
-//! file picker floats over the notebook while it is open.
+//! file picker floats over the notebook while it is open, as the finder
+//! ([`crate::finder`], `Space F`) does. The side pane on the right holds
+//! the IR viewer ([`crate::viewer`], `Space i` and `:ir`), or floats over
+//! the notebook when the screen has no room for it beside.
 
 use super::doc::{Notebook, Piece};
 use super::editor::{CellEditor, Edit, Mode};
@@ -22,7 +25,9 @@ use super::prompt::{Prompt, Said};
 use super::tactic;
 use super::tree::{Picked, Picker, Tree, TreeStep};
 use super::worker::{Goal, Reply, Request, RunCell, Token};
+use crate::finder::{self, Catalog, Choice, Held};
 use crate::highlight::Theme;
+use crate::viewer::Viewer;
 use idyllic::literate::Kind;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -32,10 +37,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
 use ratatui::Frame;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long after a change the notebook is saved, and read again.
 const SETTLE: Duration = Duration::from_millis(500);
+
+/// How wide the screen has to be for the side pane to go beside the
+/// notebook, rather than float over it.
+const SIDE_ROOM: u16 = 100;
 
 /// Where keys go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +56,8 @@ pub enum Focus {
     Prompt,
     /// in the file tree
     Tree,
+    /// in the side pane
+    Side,
 }
 
 /// What a key asks of whoever runs the screen.
@@ -128,7 +140,44 @@ pub struct View {
     picker: Option<Picker>,
     /// `Ctrl-w` was pressed, and the next key says which pane to go to
     window: bool,
+    /// the declaration finder, while it is open
+    finder: Option<Finder>,
+    /// what the finder searched last, with the stamp it was asked for with
+    catalog: Option<(u64, Arc<Catalog>)>,
+    /// counted up whenever what the prompt sees may have changed (a load,
+    /// or declarations kept at the prompt): a catalog asked for with an
+    /// earlier stamp is out of date
+    known: u64,
+    /// the `use` lines that names chosen in the finder need, entered
+    /// before the next entry at the prompt
+    needs: Vec<String>,
+    /// whether code has been entered at the prompt, for `:ir` alone to show
+    entered: bool,
+    /// the side pane, while it is open, and where the keys were before it
+    /// took them
+    side: Option<Side>,
+    side_from: Focus,
+    /// how many times `:ir` has been asked for
+    asked: u64,
     plain: bool,
+}
+
+/// The declaration finder, floating over the notebook.
+enum Finder {
+    /// what it searches is asked for, and not here yet: the keys typed
+    /// meanwhile, for it to take when it opens
+    Waiting(Vec<KeyEvent>),
+    /// open, over the catalog it was opened with
+    Open { catalog: Arc<Catalog>, held: Held },
+}
+
+/// What the side pane holds.
+enum Side {
+    /// `:ir` is asked for, and not answered yet: which asking it is, and
+    /// the code's first line
+    Waiting(u64, String),
+    /// what the code is at each stage of the compiler
+    Ir(Viewer),
 }
 
 /// A proof in tactic mode: the goals still to do, the first worked on.
@@ -185,6 +234,14 @@ impl View {
             tree_shown: false,
             picker: None,
             window: false,
+            finder: None,
+            catalog: None,
+            known: 0,
+            needs: Vec::new(),
+            entered: false,
+            side: None,
+            side_from: Focus::Cells,
+            asked: 0,
             plain: std::env::var_os("NO_COLOR").is_some(),
         }
     }
@@ -320,6 +377,7 @@ impl View {
     /// every change to the file.
     pub fn load(&mut self) -> Request {
         self.generation += 1;
+        self.known += 1;
         self.loaded = false;
         self.tokens.clear();
         self.queued.clear();
@@ -359,8 +417,11 @@ impl View {
         Some(Request::Run { generation: self.generation, cells })
     }
 
-    /// What the worker said.
-    pub fn reply(&mut self, reply: Reply) {
+    /// What the worker said, and what to send it on account of that: what
+    /// keys typed ahead of the finder ask for, once it has opened and a
+    /// name is chosen.
+    pub fn reply(&mut self, reply: Reply) -> Vec<Request> {
+        let mut requests = Vec::new();
         match reply {
             Reply::Loaded { generation, problems, errors, tokens, goals } if generation == self.generation => {
                 self.tokens = tokens;
@@ -395,14 +456,41 @@ impl View {
                 self.queued.clear();
             }
             Reply::Answered { entry, said, declares } => {
+                if declares {
+                    self.known += 1;
+                }
                 self.note = None;
                 self.answer = Some((entry, said, declares));
             }
+            Reply::Catalog { stamp, catalog } => {
+                let catalog: Arc<Catalog> = Arc::from(catalog);
+                self.catalog = Some((stamp, catalog.clone()));
+                // (one a little out of date is still worth searching, and
+                // the next opening asks again)
+                if matches!(self.finder, Some(Finder::Waiting(_)))
+                    && let Some(Finder::Waiting(typed)) = self.finder.take()
+                {
+                    let held = self.fresh_picker(&catalog);
+                    self.finder = Some(Finder::Open { catalog, held });
+                    // the finder's keys, and once it has closed, the
+                    // notebook's, as far as they only ask the worker
+                    for key in typed {
+                        let step = self.key(key);
+                        let more = step.quit || step.external.is_some() || step.move_to.is_some() || step.new_notebook || step.open.is_some() || step.contents || step.edit_file.is_some();
+                        requests.extend(step.requests);
+                        if more {
+                            break;
+                        }
+                    }
+                }
+            }
+            Reply::Ir { ask, title, tabs, errors } => self.ir_shown(ask, title, tabs, errors),
             Reply::Checked { generation, passed, said } if generation == self.generation => self.checked(passed, said),
             Reply::Tried { generation, chosen, why } if generation == self.generation => self.tried(chosen, why),
             // about text since replaced
             _ => {}
         }
+        requests
     }
 
     pub fn busy(&self) -> bool {
@@ -618,11 +706,12 @@ impl View {
             'l' => ("Space l · the lesson", vec![("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")]),
             'g' => ("Space g · goals", vec![("t", "tactic mode on a goal"), ("g", "list the goals")]),
             _ => {
-                let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("c", "cells…"), ("g", "goals…")];
+                let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("i", "this cell at each stage"), ("c", "cells…"), ("g", "goals…")];
                 if self.lesson.is_some() {
                     entries.push(("l", "the lesson…"));
                 }
                 entries.push(("f", "open a file…"));
+                entries.push(("F", "find a declaration…"));
                 entries.push(("e", if self.tree_shown() { "hide the file tree" } else { "the file tree" }));
                 entries.push(("n", "a new notebook"));
                 entries.push(("Esc", "nothing"));
@@ -862,9 +951,172 @@ impl View {
         }
     }
 
+    /// A finder over `catalog`, as it starts, held for the next key.
+    fn fresh_picker(&self, catalog: &Catalog) -> Held {
+        let picker = finder::Picker::new(catalog);
+        if self.plain { picker.plain().hold() } else { picker.hold() }
+    }
+
+    /// `Space F`, or `Ctrl-f`: the declaration finder, over what the prompt
+    /// sees. What it searches comes from the worker, asked for again only
+    /// when the code or the prompt's declarations have changed since.
+    fn open_finder(&mut self, step: &mut Step) {
+        match self.catalog.clone() {
+            Some((stamp, catalog)) if stamp == self.known => {
+                let held = self.fresh_picker(&catalog);
+                self.finder = Some(Finder::Open { catalog, held });
+            }
+            _ => {
+                self.finder = Some(Finder::Waiting(Vec::new()));
+                step.requests.push(Request::Catalog { stamp: self.known });
+            }
+        }
+    }
+
+    /// A key while the finder is open.
+    fn finder_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match self.finder.take() {
+            Some(Finder::Open { catalog, held }) => {
+                let mut picker = finder::Picker::resume(&catalog, held);
+                match picker.key(key) {
+                    finder::Step::Continue => {
+                        let held = picker.hold();
+                        self.finder = Some(Finder::Open { catalog, held });
+                    }
+                    finder::Step::Cancel => {}
+                    finder::Step::Choose(choice) => self.chose(choice),
+                }
+            }
+            Some(Finder::Waiting(mut typed)) => {
+                let closes = matches!(key.code, KeyCode::Esc) || (ctrl && matches!(key.code, KeyCode::Char('c' | 'f')));
+                if !closes {
+                    typed.push(key);
+                    self.finder = Some(Finder::Waiting(typed));
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// A name chosen in the finder: on the prompt at its cursor, and the
+    /// prompt has the keys, as the REPL's `Ctrl-F` does. A `use` the name
+    /// needs is entered before the line it was chosen for.
+    fn chose(&mut self, choice: Choice) {
+        if let Some(line) = choice.needs {
+            self.message = format!("Enter enters {line} first");
+            if !self.needs.contains(&line) {
+                self.needs.push(line);
+            }
+        }
+        self.prompt.insert(&choice.text);
+        self.focus = Focus::Prompt;
+    }
+
+    /// `:ir [stages] [CODE]` and `Space i` (`rest` `None`): what code is at
+    /// each stage of the compiler, shown in the side pane once the worker
+    /// has worked it out. `CODE` is entered after the prompt's session;
+    /// with none, `:ir` shows the last entry at the prompt, or else the
+    /// chosen cell, as `Space i` does, after the rest of the notebook's
+    /// code.
+    fn ir(&mut self, rest: Option<&str>, step: &mut Step) {
+        let rest = rest.unwrap_or("").trim();
+        let stage = |s: &str| idyllic::inspect::STAGES.iter().any(|(n, _)| *n == s);
+        // `:ir core,cut CODE` asks for those stages only
+        let (wanted, code): (Vec<String>, &str) = match rest.split_once(char::is_whitespace) {
+            Some((first, code)) if first.split(',').all(stage) => (first.split(',').map(str::to_string).collect(), code.trim()),
+            None if !rest.is_empty() && rest.split(',').all(stage) => (rest.split(',').map(str::to_string).collect(), ""),
+            _ => (Vec::new(), rest),
+        };
+        let (earlier, code, title) = if !code.is_empty() {
+            (None, Some(code.to_string()), code.lines().next().unwrap_or("").to_string())
+        } else if self.entered && self.focus == Focus::Prompt {
+            // (the worker knows which entry was last, and names it)
+            (None, None, "the last entry".to_string())
+        } else {
+            let Some(cell) = self.selected_cell() else {
+                self.message = "Space i shows the chosen cell at each stage of the compiler; choose a cell first, or :ir CODE".into();
+                return;
+            };
+            let text = self.notebook.cell_text(cell).to_string();
+            if text.trim().is_empty() {
+                self.message = "the cell is empty: there is nothing to show".into();
+                return;
+            }
+            // the rest of the module's code, which the cell's sees
+            let others: String = self.notebook.cells().iter().enumerate().filter(|(i, c)| *i != cell && c.kind == Kind::Code).map(|(i, _)| format!("{}\n", self.notebook.cell_text(i).trim_end())).collect();
+            let title = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+            (Some(others), Some(text), title)
+        };
+        if self.focus != Focus::Side {
+            self.side_from = self.focus;
+        }
+        self.asked += 1;
+        self.side = Some(Side::Waiting(self.asked, title));
+        self.focus = Focus::Side;
+        step.requests.push(Request::Ir { ask: self.asked, earlier, code, wanted });
+    }
+
+    /// What `:ir` came to, in the side pane, if it is still waiting for it.
+    fn ir_shown(&mut self, ask: u64, title: String, tabs: Vec<crate::viewer::Tab>, errors: Option<String>) {
+        let Some(Side::Waiting(waits, asked)) = &self.side else { return };
+        if *waits != ask {
+            return;
+        }
+        let title = if title.is_empty() { asked.clone() } else { title };
+        if tabs.is_empty() {
+            self.close_side();
+            self.note = Some((":ir".into(), errors.unwrap_or_else(|| "there was nothing to show".into())));
+            return;
+        }
+        let viewer = Viewer::new(&title, tabs);
+        self.side = Some(Side::Ir(if self.plain { viewer.plain() } else { viewer }));
+        if let Some(errors) = errors {
+            self.note = Some(("what is wrong with it".into(), errors));
+        }
+    }
+
+    /// Close the side pane, the keys going back where they were.
+    fn close_side(&mut self) {
+        self.side = None;
+        if self.focus == Focus::Side {
+            self.focus = match self.side_from {
+                Focus::Prompt => Focus::Prompt,
+                Focus::Tree if self.tree_shown() => Focus::Tree,
+                _ => Focus::Cells,
+            };
+        }
+    }
+
+    /// A key in the side pane: the viewer's, but `:`, which is the
+    /// prompt's.
+    fn side_key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Char(':') {
+            self.focus = Focus::Prompt;
+            self.prompt.set(":");
+            return;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let close = match self.side.as_mut() {
+            Some(Side::Ir(viewer)) => viewer.key(key),
+            Some(Side::Waiting(..)) => matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) || (ctrl && key.code == KeyCode::Char('c')),
+            None => {
+                self.focus = Focus::Cells;
+                false
+            }
+        };
+        if close {
+            self.close_side();
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let mut step = Step::default();
         self.message.clear();
+        if self.finder.is_some() {
+            self.finder_key(key);
+            return step;
+        }
         if let Some(picker) = self.picker.as_mut() {
             match picker.key(key) {
                 Picked::Nothing => {}
@@ -881,7 +1133,7 @@ impl View {
             self.window_key(key);
             return step;
         }
-        if ctrl_w && self.space.is_none() && matches!(self.focus, Focus::Cells | Focus::Tree) {
+        if ctrl_w && self.space.is_none() && matches!(self.focus, Focus::Cells | Focus::Tree | Focus::Side) {
             self.window = true;
             return step;
         }
@@ -890,25 +1142,33 @@ impl View {
             Focus::Edit => self.edit_key(key),
             Focus::Prompt => self.prompt_key(key, &mut step),
             Focus::Tree => self.tree_key(key, &mut step),
+            Focus::Side => self.side_key(key),
         }
         step
     }
 
-    /// The key after `Ctrl-w`: `h` the file tree (shown, if it is not), `l`
-    /// the notebook, `w` (or `Ctrl-w` again) the other of the two.
+    /// The key after `Ctrl-w`, as Helix's window keys: `h` the pane to the
+    /// left (the file tree, shown if it is not, from the notebook), `l` the
+    /// one to the right (the side pane, when it is open), `w` (or `Ctrl-w`
+    /// again) the next, round from the right to the left.
     fn window_key(&mut self, key: KeyEvent) {
-        let to_tree = match key.code {
-            KeyCode::Char('h') | KeyCode::Left => true,
-            KeyCode::Char('l') | KeyCode::Right => false,
-            KeyCode::Char('w') => self.focus != Focus::Tree,
+        let side = self.side.is_some();
+        let to = match (key.code, self.focus) {
+            (KeyCode::Char('h') | KeyCode::Left, Focus::Side) => Focus::Cells,
+            (KeyCode::Char('h') | KeyCode::Left, _) => Focus::Tree,
+            (KeyCode::Char('l') | KeyCode::Right, Focus::Tree) => Focus::Cells,
+            (KeyCode::Char('l') | KeyCode::Right, _) if side => Focus::Side,
+            (KeyCode::Char('l') | KeyCode::Right, _) => Focus::Cells,
+            (KeyCode::Char('w'), Focus::Tree) => Focus::Cells,
+            (KeyCode::Char('w'), Focus::Side) if self.tree_shown() => Focus::Tree,
+            (KeyCode::Char('w'), Focus::Side) => Focus::Cells,
+            (KeyCode::Char('w'), _) if side => Focus::Side,
+            (KeyCode::Char('w'), _) => Focus::Tree,
             _ => return,
         };
-        if to_tree && !self.tree_shown() {
-            self.toggle_tree();
-        } else if to_tree {
-            self.focus = Focus::Tree;
-        } else {
-            self.focus = Focus::Cells;
+        match to {
+            Focus::Tree if !self.tree_shown() => self.toggle_tree(),
+            to => self.focus = to,
         }
     }
 
@@ -992,6 +1252,7 @@ impl View {
         match key.code {
             KeyCode::Char('q') => step.quit = true,
             KeyCode::Char('c') if ctrl => step.quit = true,
+            KeyCode::Char('f') if ctrl => self.open_finder(step),
             KeyCode::Char(' ') => self.space = Some(' '),
             KeyCode::Enter if n > 0 => self.edit(Mode::Normal, false),
             KeyCode::Char('i') if n > 0 => self.edit(Mode::Insert, false),
@@ -1025,6 +1286,8 @@ impl View {
                 KeyCode::Char('n') => step.new_notebook = true,
                 KeyCode::Char('e') => self.toggle_tree(),
                 KeyCode::Char('f') => self.picker = Some(Picker::new(&self.project())),
+                KeyCode::Char('F') => self.open_finder(step),
+                KeyCode::Char('i') => self.ir(None, step),
                 KeyCode::Char('g') => {
                     self.space = Some('g');
                     return;
@@ -1060,6 +1323,10 @@ impl View {
     }
 
     fn prompt_key(&mut self, key: KeyEvent, step: &mut Step) {
+        if key.code == KeyCode::Char('f') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.open_finder(step);
+            return;
+        }
         match self.prompt.key(key) {
             Said::Nothing => {}
             Said::Leave => self.focus = Focus::Cells,
@@ -1080,10 +1347,19 @@ impl View {
                 },
                 _ if entry.starts_with(":answer ") => self.answer_lesson(entry[8..].trim(), step),
                 _ if entry.starts_with(":w ") => step.move_to = Some(PathBuf::from(entry[3..].trim())),
+                ":ir" => self.ir(Some(""), step),
+                _ if entry.starts_with(":ir ") => self.ir(Some(&entry[4..]), step),
                 _ if entry.starts_with(':') && !entry.starts_with(":t ") => {
-                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :tactic ?goal, :w PATH, :learn, :answer and :q");
+                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :ir CODE, :tactic ?goal, :w PATH, :learn, :answer and :q");
                 }
-                _ => step.requests.push(Request::Prompt { entry }),
+                _ => {
+                    // what names chosen in the finder need, first
+                    for line in self.needs.drain(..) {
+                        step.requests.push(Request::Prompt { entry: line });
+                    }
+                    self.entered |= !entry.starts_with(":t ");
+                    step.requests.push(Request::Prompt { entry });
+                }
             },
         }
     }
@@ -1122,17 +1398,68 @@ impl View {
             }
             None => body,
         };
+        // the side pane on the right, when the screen has room for it
+        // beside the notebook; without, it floats over the notebook while
+        // it has the keys
+        let side_w = (area.width * 2 / 5).clamp(40, 90);
+        let wide = area.width >= SIDE_ROOM && body.width >= side_w + 30;
+        let (body, side) = if self.side.is_some() && wide {
+            let [left, right] = Layout::horizontal([Constraint::Min(30), Constraint::Length(side_w)]).areas(body);
+            (left, Some(right))
+        } else {
+            (body, None)
+        };
         self.draw_body(frame, body);
         frame.render_widget(Paragraph::new(below), answer);
         self.draw_prompt(frame, prompt);
         self.draw_hints(frame, hints);
+        let over = Rect { height: area.height.saturating_sub(2), ..area };
+        match side {
+            Some(rect) => self.draw_side(frame, rect),
+            None if self.focus == Focus::Side => self.draw_side(frame, finder::popup(over)),
+            None => {}
+        }
         if let Some(prefix) = self.space {
             self.draw_menu(frame, prefix, body);
         }
         if let Some(picker) = self.picker.as_mut() {
-            let over = Rect { height: area.height.saturating_sub(2), ..area };
             picker.draw(frame, over, self.plain);
         }
+        match self.finder.take() {
+            Some(Finder::Open { catalog, held }) => {
+                let mut picker = finder::Picker::resume(&catalog, held);
+                picker.draw_over(frame, over);
+                let held = picker.hold();
+                self.finder = Some(Finder::Open { catalog, held });
+            }
+            Some(Finder::Waiting(typed)) => {
+                let so_far: String = typed.iter().filter_map(|k| if let KeyCode::Char(c) = k.code { Some(c) } else { None }).collect();
+                let what = if so_far.is_empty() { "a moment: what is in scope is being read".to_string() } else { format!("a moment: what is in scope is being read, and then {so_far}") };
+                self.draw_waiting(frame, finder::popup(over), " Find a declaration ", &what);
+                self.finder = Some(Finder::Waiting(typed));
+            }
+            None => {}
+        }
+    }
+
+    /// The side pane in `area`.
+    fn draw_side(&mut self, frame: &mut Frame, area: Rect) {
+        let on = self.focus == Focus::Side;
+        match self.side.as_mut() {
+            Some(Side::Ir(viewer)) => viewer.draw_in(frame, area, on),
+            Some(Side::Waiting(_, title)) => {
+                let title = format!(" :ir {} ", finder::truncate(title, (area.width as usize).saturating_sub(10).max(8)));
+                self.draw_waiting(frame, area, &title, "a moment: the compiler is at work");
+            }
+            None => {}
+        }
+    }
+
+    /// A box titled `title` in `area`, saying `what` is being waited for.
+    fn draw_waiting(&self, frame: &mut Frame, area: Rect, title: &str, what: &str) {
+        frame.render_widget(ratatui::widgets::Clear, area);
+        let block = Block::bordered().border_type(BorderType::Rounded).title(Line::styled(title.to_string(), self.style(Style::new().bold())));
+        frame.render_widget(Paragraph::new(Line::styled(format!(" {what}"), self.dim())).block(block), area);
     }
 
     /// The Space menu, floating at the bottom right of the notebook, as
@@ -1558,8 +1885,14 @@ impl View {
             self.message.clone()
         } else if self.picker.is_some() {
             "FILES  type to narrow · ↑↓ choose · Enter open · Esc close".into()
+        } else if self.finder.is_some() {
+            "FIND  a name, a type like Int -> String, or ? and a type · ↑↓ choose · Enter onto the prompt · Esc close".into()
+        } else if self.window && self.side.is_some() {
+            "Ctrl-w  h the pane to the left · l the pane to the right · w the next".into()
         } else if self.window {
             "Ctrl-w  h the file tree · l the notebook · w the other".into()
+        } else if self.focus == Focus::Side {
+            "IR  ←→ stage · ↑↓ scroll · Ctrl-w h the notebook · : the prompt · Esc close".into()
         } else if let Some(prefix) = self.space {
             let (title, _) = self.menu(prefix);
             format!("{title}: the next key says what to do · Esc nothing")
@@ -1573,12 +1906,12 @@ impl View {
         } else if self.focus == Focus::Prompt && self.proof.is_some() {
             "TACTIC  intro x · intros · exact e · apply f · cases x · induction x · search · undo · :qed keep · :abandon".into()
         } else if self.focus == Focus::Prompt {
-            "Enter run · ↑↓ earlier entries · :t E its type · :tactic ?goal · Esc back to the cells".into()
+            "Enter run · ↑↓ earlier entries · Ctrl-f find · :t E its type · :ir E its stages · :tactic ?goal · Esc back".into()
         } else {
             if self.lesson.is_some() {
                 "j/k cell · Enter edit · Space l k check · Space l h hint · Space r run · Tab prompt · q quit".into()
             } else {
-                "j/k cell · Enter edit · o new cell · Space r run · Space f files · Space e tree · Tab prompt · q quit".into()
+                "j/k cell · Enter edit · o new cell · Space r run · Space f files · Space F find · Space i IR · Tab prompt · q quit".into()
             }
         };
         frame.render_widget(Paragraph::new(Line::styled(format!(" {hints}"), self.dim())), area);
@@ -2041,5 +2374,236 @@ mod tests {
         let chosen = next.tree.as_ref().and_then(|t| t.selected()).map(|r| r.path.clone());
         assert_eq!(chosen, Some(dir.join("Primes.lidl").canonicalize().expect("there")), "the notebook open is chosen in it");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn press_key(v: &mut View, code: KeyCode) -> Step {
+        v.key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    /// What the finder searches after `code`, as the worker makes it.
+    fn catalog_of(code: &str) -> Box<Catalog> {
+        let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+        let checked = idyllic::pipeline::check(code, &opts);
+        let decls = crate::find::Decl::all(&checked.declarations, &|ty| crate::find::bare(code, ty));
+        Box::new(Catalog::new(crate::find::Index::new(decls), code.to_string(), Some(opts)))
+    }
+
+    #[test]
+    fn space_capital_f_floats_the_finder_and_a_name_chosen_goes_on_the_prompt() {
+        let mut v = view();
+        let _ = v.load();
+        press(&mut v, " ");
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("│ F    find a declaration…")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("│ i    this cell at each stage")), "{}", s.join("\n"));
+        // what it searches is asked of the worker, and a moment shown
+        let step = v.key(key('F'));
+        let stamp = match step.requests.as_slice() {
+            [Request::Catalog { stamp }] => *stamp,
+            _ => panic!("the catalog asked for"),
+        };
+        let s = screen(&mut v, 100, 30);
+        assert!(s.iter().any(|l| l.contains("a moment")), "{}", s.join("\n"));
+        assert!(s.last().is_some_and(|l| l.contains("FIND")), "{}", s.join("\n"));
+        // keys typed while it waits are the finder's, once it opens
+        press(&mut v, "ste");
+        assert_eq!(v.focus, Focus::Cells);
+        assert!(screen(&mut v, 100, 30).iter().any(|l| l.contains("and then ste")));
+        v.reply(Reply::Catalog { stamp, catalog: catalog_of("steps : Int -> Int\nsteps n = n\n") });
+        let s = screen(&mut v, 100, 30);
+        assert!(s.iter().any(|l| l.contains("Find a declaration")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("│❯ ste ")), "{}", s.join("\n"));
+        press(&mut v, "ps");
+        let s = screen(&mut v, 100, 30);
+        assert!(s.iter().any(|l| l.contains("fun    steps")), "{}", s.join("\n"));
+        press_key(&mut v, KeyCode::Enter);
+        assert_eq!(v.focus, Focus::Prompt, "the prompt has the keys");
+        assert_eq!(v.prompt.text(), "steps");
+        assert!(!screen(&mut v, 100, 30).iter().any(|l| l.contains("Find a declaration")), "closed once chosen");
+        // again, from the prompt, with Ctrl-f: nothing has changed, so
+        // nothing is asked, and the name goes in at the cursor
+        press(&mut v, " 2");
+        let step = v.key(ctrl('f'));
+        assert!(step.requests.is_empty(), "the catalog is up to date");
+        press(&mut v, "steps");
+        press_key(&mut v, KeyCode::Enter);
+        assert_eq!(v.prompt.text(), "steps 2steps");
+        // Esc closes it, choosing nothing; after a load it is asked again
+        press_key(&mut v, KeyCode::Esc);
+        let _ = v.load();
+        let step = v.key(key('F'));
+        assert!(step.requests.is_empty(), "F at the cells is no key of its own");
+        let step = v.key(ctrl('f'));
+        assert!(matches!(step.requests.as_slice(), [Request::Catalog { stamp: s }] if *s > stamp));
+        press_key(&mut v, KeyCode::Esc);
+        assert!(v.finder.is_none());
+    }
+
+    #[test]
+    fn keys_typed_before_the_finder_opens_are_taken_when_it_does() {
+        let mut v = view();
+        let step = v.key(ctrl('f'));
+        let stamp = match step.requests.as_slice() {
+            [Request::Catalog { stamp }] => *stamp,
+            _ => panic!("the catalog asked for"),
+        };
+        // a name, chosen, then more of the line, entered
+        press(&mut v, "steps");
+        press_key(&mut v, KeyCode::Enter);
+        press(&mut v, " 2");
+        press_key(&mut v, KeyCode::Enter);
+        let sent = v.reply(Reply::Catalog { stamp, catalog: catalog_of("steps : Int -> Int\nsteps n = n\n") });
+        assert!(matches!(sent.as_slice(), [Request::Prompt { entry }] if entry == "steps 2"), "{} sent", sent.len());
+        assert_eq!(v.focus, Focus::Prompt);
+        assert!(v.finder.is_none());
+    }
+
+    #[test]
+    fn a_name_that_needs_a_use_has_it_entered_before_the_line() {
+        let mut v = view();
+        v.chose(Choice { text: "len".into(), needs: Some("use Std.Collections.Vector (len)".into()) });
+        assert_eq!(v.focus, Focus::Prompt);
+        let step = press_key(&mut v, KeyCode::Enter);
+        let entries: Vec<&str> = step.requests.iter().filter_map(|r| if let Request::Prompt { entry } = r { Some(entry.as_str()) } else { None }).collect();
+        assert_eq!(entries, ["use Std.Collections.Vector (len)", "len"]);
+        assert!(v.needs.is_empty());
+    }
+
+    fn tabs() -> Vec<crate::viewer::Tab> {
+        let tab = |name: &str| crate::viewer::Tab { name: name.into(), about: format!("what {name} is"), text: format!("{name} of the cell\n") };
+        vec![tab("tokens"), tab("core"), tab("cut")]
+    }
+
+    #[test]
+    fn space_i_shows_the_cell_at_each_stage_in_a_pane_beside_the_notebook() {
+        let mut v = view();
+        // the eval cell: after the module's code
+        press(&mut v, "jj");
+        match v.key(key(' ')).requests.as_slice() {
+            [] => {}
+            _ => panic!("Space alone asks nothing"),
+        }
+        let step = v.key(key('i'));
+        match step.requests.as_slice() {
+            [Request::Ir { earlier: Some(earlier), code: Some(code), wanted, .. }] => {
+                assert_eq!(earlier, "steps : Int -> Int\nsteps n = n\n");
+                assert_eq!(code, "steps 27\n");
+                assert!(wanted.is_empty());
+            }
+            _ => panic!("the cell's stages asked for"),
+        }
+        assert_eq!(v.focus, Focus::Side);
+        let s = screen(&mut v, 120, 30);
+        let all = s.join("\n");
+        assert!(s.iter().any(|l| l.contains("│ steps n = n") && l.ends_with("│")), "the pane beside the notebook: {all}");
+        assert!(s.iter().any(|l| l.contains("╭ :ir steps 27 ")), "{all}");
+        assert!(s.iter().any(|l| l.contains("a moment")), "{all}");
+        v.reply(Reply::Ir { ask: v.asked, title: "steps 27".into(), tabs: tabs(), errors: None });
+        let s = screen(&mut v, 120, 30);
+        let all = s.join("\n");
+        assert!(s.iter().any(|l| l.contains("│ steps n = n")), "{all}");
+        assert!(s.iter().any(|l| l.contains("│tokens of the cell")), "{all}");
+        assert!(s.last().is_some_and(|l| l.contains("IR")), "{all}");
+        // its keys are the viewer's: the next stage
+        press_key(&mut v, KeyCode::Right);
+        assert!(screen(&mut v, 120, 30).iter().any(|l| l.contains("core of the cell")));
+        // Ctrl-w h, the notebook, its keys again; Ctrl-w l, the pane
+        v.key(ctrl('w'));
+        v.key(key('h'));
+        assert_eq!(v.focus, Focus::Cells);
+        v.key(key('k'));
+        assert_eq!(v.selected_cell(), None, "k moves in the notebook");
+        let s = screen(&mut v, 120, 30);
+        assert!(s.iter().any(|l| l.contains("core of the cell")), "the pane stays beside it: {}", s.join("\n"));
+        v.key(ctrl('w'));
+        v.key(key('l'));
+        assert_eq!(v.focus, Focus::Side);
+        v.key(ctrl('w'));
+        v.key(ctrl('w'));
+        assert_eq!(v.focus, Focus::Cells, "the next, round to the left: no tree, so the notebook");
+        v.key(ctrl('w'));
+        v.key(key('w'));
+        assert_eq!(v.focus, Focus::Side);
+        // q closes it, and the keys go back where they were
+        v.key(key('q'));
+        assert_eq!(v.focus, Focus::Cells);
+        assert!(!screen(&mut v, 120, 30).iter().any(|l| l.contains(":ir")));
+        // prose chosen: nothing to show
+        let step = press_key(&mut v, KeyCode::Char(' '));
+        assert!(step.requests.is_empty());
+        assert!(v.key(key('i')).requests.is_empty());
+        assert!(v.message.contains("choose a cell"), "{}", v.message);
+    }
+
+    #[test]
+    fn on_a_narrow_screen_the_side_pane_floats_over_the_notebook_while_it_has_the_keys() {
+        let mut v = view();
+        let _ = v.key(key(' '));
+        let _ = v.key(key('i'));
+        v.reply(Reply::Ir { ask: v.asked, title: "steps : Int -> Int".into(), tabs: tabs(), errors: Some("an error, said".into()) });
+        let s = screen(&mut v, 80, 30);
+        let all = s.join("\n");
+        assert!(s.iter().any(|l| l.contains("tokens of the cell")), "{all}");
+        assert!(!s.iter().any(|l| l.contains("│ steps n = n")), "over the notebook: {all}");
+        // what is wrong with the code is said above the prompt
+        assert!(s.iter().any(|l| l.contains("what is wrong with it")), "{all}");
+        v.key(ctrl('w'));
+        v.key(key('h'));
+        let s = screen(&mut v, 80, 30);
+        assert!(!s.iter().any(|l| l.contains("tokens of the cell")), "behind the notebook: {}", s.join("\n"));
+        v.key(ctrl('w'));
+        v.key(key('l'));
+        press_key(&mut v, KeyCode::Esc);
+        assert!(v.side.is_none());
+        assert_eq!(v.focus, Focus::Cells);
+    }
+
+    #[test]
+    fn ir_at_the_prompt_shows_code_the_last_entry_or_the_chosen_cell() {
+        let mut v = view();
+        let enter = |v: &mut View, line: &str| {
+            v.key(key(':'));
+            for c in line.chars().skip(1) {
+                v.key(key(c));
+            }
+            press_key(v, KeyCode::Enter)
+        };
+        let step = enter(&mut v, ":ir core,cut steps 3");
+        match step.requests.as_slice() {
+            [Request::Ir { earlier: None, code: Some(code), wanted, .. }] => {
+                assert_eq!(code, "steps 3");
+                assert_eq!(wanted, &["core", "cut"]);
+            }
+            _ => panic!("the stages of the code"),
+        }
+        // the pane had the keys; Esc gives them back to the prompt
+        assert_eq!(v.focus, Focus::Side);
+        press_key(&mut v, KeyCode::Esc);
+        assert_eq!(v.focus, Focus::Prompt);
+        press_key(&mut v, KeyCode::Esc);
+        // nothing entered yet: the chosen cell
+        let step = enter(&mut v, ":ir");
+        assert!(matches!(step.requests.as_slice(), [Request::Ir { earlier: Some(_), code: Some(c), .. }] if c.starts_with("steps : Int")));
+        // nothing to show: said above the prompt, and the pane closed
+        v.reply(Reply::Ir { ask: v.asked, title: String::new(), tabs: Vec::new(), errors: Some("nothing here".into()) });
+        assert!(v.side.is_none());
+        assert_eq!(v.focus, Focus::Prompt);
+        assert!(v.below(60).iter().any(|l| l.to_string().contains("nothing here")));
+        // once something is entered, :ir alone is the last entry
+        press_key(&mut v, KeyCode::Tab);
+        press(&mut v, "steps 6");
+        let step = press_key(&mut v, KeyCode::Enter);
+        assert!(matches!(step.requests.as_slice(), [Request::Prompt { .. }]));
+        press_key(&mut v, KeyCode::Esc);
+        let step = enter(&mut v, ":ir");
+        assert!(matches!(step.requests.as_slice(), [Request::Ir { earlier: None, code: None, .. }]));
+        let s = screen(&mut v, 120, 30);
+        assert!(s.iter().any(|l| l.contains(":ir the last entry")), "{}", s.join("\n"));
+        // (an answer to an :ir asked before is not this one's)
+        v.reply(Reply::Ir { ask: v.asked - 1, title: "older".into(), tabs: tabs(), errors: None });
+        assert!(matches!(v.side, Some(Side::Waiting(..))));
+        v.reply(Reply::Ir { ask: v.asked, title: "steps 6".into(), tabs: tabs(), errors: None });
+        let s = screen(&mut v, 120, 30);
+        assert!(s.iter().any(|l| l.contains(":ir steps 6")), "{}", s.join("\n"));
     }
 }
