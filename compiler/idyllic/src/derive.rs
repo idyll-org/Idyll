@@ -25,9 +25,10 @@ use idyllic_diagnostics::Diagnostic;
 use idyllic_parser::Fixities;
 use idyllic_span::{SourceMap, Span};
 
-/// The steps a derive may take before it is taken to have run away. Scythe's
-/// lexer derive, which builds a minimised automaton, takes about 3 · 10^8.
-const FUEL: u64 = 20_000_000_000;
+/// The steps a derive may take before it is taken to have run away (it runs
+/// in every build and in the editor, as a macro does). Scythe's lexer
+/// derive, which builds a minimised automaton, takes about 3 · 10^8.
+const FUEL: u64 = 2_000_000_000;
 
 /// Run every derive in `programs` (the package's modules, as parsed), adding
 /// what each writes to its module. What goes wrong is reported in
@@ -123,10 +124,14 @@ impl Runner<'_, '_> {
         }
         let checked = checked.checked?;
         let mut world = idyllic_world::World::captured();
-        let outcome = match idyll_eval::evaluate_in(&checked, FUEL, &mut world) {
+        let outcome = match idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut crate::macros::watch()) {
             Some(Ok(outcome)) => outcome,
             Some(Err(e)) => {
-                self.diagnostics.push(Diagnostic::error(format!("@derive({}) did not finish: {e}", name.node)).label(at, format!("{function} stopped here")));
+                let why = match e {
+                    idyll_eval::EvalError::OutOfFuel => format!("it took more than {FUEL} steps"),
+                    e => e.to_string(),
+                };
+                self.diagnostics.push(Diagnostic::error(format!("@derive({}) did not finish: {why}", name.node)).label(at, format!("{function} stopped here")));
                 return None;
             }
             None => return None,

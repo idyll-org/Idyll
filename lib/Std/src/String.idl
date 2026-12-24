@@ -309,8 +309,15 @@ fromBool b
   | b = "True"
   | otherwise = "False"
 
--- The digits of `s` from byte `i` on, read onto `acc`; `Nothing` at a byte
--- that is no digit.
+-- The least `Int`, -2^63, which has no `Int` of the opposite sign.
+leastInt : Int
+leastInt = 0 - 9223372036854775807 - 1
+
+-- The digits of `s` from byte `i` on, read onto `acc` as a number no greater
+-- than 0, so that the least `Int` can be read too; `Nothing` at a byte that
+-- is no digit, and once the number would be less than the least `Int`
+-- rather than wrap round. (`/` rounds toward 0, so `(leastInt + d) / 10` is
+-- the least `acc` that `acc * 10 - d` leaves an `Int`.)
 @terminating
 digitsFrom : String -> Int -> Int -> Maybe Int
 digitsFrom s i acc
@@ -319,21 +326,29 @@ digitsFrom s i acc
     let
       c = stringByteAt s i
     in if (if 47 < c then c < 58 else False)
-      then digitsFrom s (i + 1) (acc * 10 + (c - 48))
+      then (if acc < (leastInt + (c - 48)) / 10
+        then Nothing
+        else digitsFrom s (i + 1) (acc * 10 - (c - 48)))
       else Nothing
 
 -- `s` read as a base-ten integer, with an optional leading `-`. `Nothing`
--- unless the whole string is digits.
+-- unless the whole string is digits, and for a number no `Int` holds (one
+-- below -2^63 or above 2^63 - 1), which is never wrapped round to one that
+-- does.
 @pub
 toInt : String -> Maybe Int
 toInt s
   | isEmpty s = Nothing
-  | stringByteAt s 0 == 45 = if byteLength s == 1 then Nothing else negated (digitsFrom s 1 0)
-  | otherwise = digitsFrom s 0 0
+  | stringByteAt s 0 == 45 = if byteLength s == 1 then Nothing else digitsFrom s 1 0
+  | otherwise = negated (digitsFrom s 0 0)
 
+-- The opposite of a number read as `digitsFrom` reads it: `Nothing` for
+-- the least `Int`, whose opposite is no `Int`.
 negated : Maybe Int -> Maybe Int
 negated Nothing = Nothing
-negated (Just n) = Just (0 - n)
+negated (Just n)
+  | n == leastInt = Nothing
+  | otherwise = Just (0 - n)
 
 -- ---------------------------------------------------------------------------
 -- Characters

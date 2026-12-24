@@ -19,20 +19,21 @@ use Rep (I64, Word, F64, F32, Str, Ptr, Desc, Var, Any)
 
 @pub
 repEq : (a : Rep) -> (b : Rep) -> Bool
-repEq a b = case (a, b) of
-  (I64, I64) -> True
-  (Word x, Word y) -> x == y
-  (F64, F64) -> True
-  (F32, F32) -> True
-  (Rep.Bool, Rep.Bool) -> True
-  (Rep.Char, Rep.Char) -> True
-  (Rep.Unit, Rep.Unit) -> True
-  (Str, Str) -> True
-  (Ptr, Ptr) -> True
-  (Desc, Desc) -> True
-  (Var x, Var y) -> x == y
-  (Any, Any) -> True
-  _ -> False
+repEq a b =
+  case (a, b) of
+    (I64, I64) -> True
+    (Word x, Word y) -> x == y
+    (F64, F64) -> True
+    (F32, F32) -> True
+    (Rep.Bool, Rep.Bool) -> True
+    (Rep.Char, Rep.Char) -> True
+    (Rep.Unit, Rep.Unit) -> True
+    (Str, Str) -> True
+    (Ptr, Ptr) -> True
+    (Desc, Desc) -> True
+    (Var x, Var y) -> x == y
+    (Any, Any) -> True
+    _ -> False
 
 -- A flat, globally unique name, `idyll:App/Math.double`: its package and
 -- its path, the module path then the name.
@@ -61,27 +62,35 @@ child s name = { s | symPath = V.snoc s.symPath name }
 
 -- `Math.double` as its segments, and `List.::` as `List` and `::`.
 splitPath : (path : String) -> List String ! Div
-splitPath path = case S.indexOf "." path of
-  Just i ->
-    let head = S.slice path 0 i in
-    let tail = S.slice path (i + 1) (S.byteLength path) in
-    if isIdent (replaceAll "'" "_" head) and (if S.isEmpty tail then False else True) then head :: splitPath tail
-    else path :: Nil
-  Nothing -> path :: Nil
+splitPath path =
+  case S.indexOf "." path of
+    Just i ->
+      let
+        head = S.slice path 0 i
+      in let
+        tail = S.slice path (i + 1) (S.byteLength path)
+      in if isIdent (replaceAll "'" "_" head) and (if S.isEmpty tail then False else True)
+        then head :: splitPath tail
+        else path :: Nil
+    Nothing -> path :: Nil
 
 isIdent : (s : String) -> Bool ! Div
 isIdent s =
-  let n = S.byteLength s in
-  if n == 0 then False
-  else (let c = byteOr s 0 in isAlpha c or c == 95) and identRest s 1 n
+  let
+    n = S.byteLength s
+  in if n == 0 then False else (let c = byteOr s 0 in isAlpha c or c == 95) and identRest s 1 n
 
 identRest : (s : String) -> (i : Int) -> (n : Int) -> Bool ! Div
-identRest s i n = if i >= n then True else (let c = byteOr s i in isAlpha c or isDigit c or c == 95) and identRest s (i + 1) n
+identRest s i n =
+  if i >= n
+    then True
+    else (let c = byteOr s i in isAlpha c or isDigit c or c == 95) and identRest s (i + 1) n
 
 byteOr : (s : String) -> (i : Int) -> Int
-byteOr s i = case S.byteAt s i of
-  Just b -> b
-  Nothing -> 0
+byteOr s i =
+  case S.byteAt s i of
+    Just b -> b
+    Nothing -> 0
 
 -- Each `needle` in `s` made `with`.
 @pub
@@ -98,7 +107,8 @@ isDigit c = c >= 48 and c <= 57
 -- identifier.
 @pub
 segment : (seg : String) -> String ! Div
-segment seg = if isIdent seg then seg else "\"" ++ replaceAll "\"" "\\\"" (replaceAll "\\" "\\\\" seg) ++ "\""
+segment seg =
+  if isIdent seg then seg else "\"" ++ replaceAll "\"" "\\\"" (replaceAll "\\" "\\\\" seg) ++ "\""
 
 @pub
 symbolText : (s : Symbol) -> String ! Div
@@ -119,7 +129,13 @@ record EffectRow = { erEffects : List Symbol, erVars : List String }
 
 -- A method of an object: `apply(x: i64; k) ! {E} => s`.
 @pub
-record Method = { mtName : String, mtParams : List Bnd, mtConts : List String, mtRow : Maybe EffectRow, mtBody : Statement }
+record Method = {
+  mtName : String,
+  mtParams : List Bnd,
+  mtConts : List String,
+  mtRow : Maybe EffectRow,
+  mtBody : Statement
+}
 
 -- What makes a value.
 @pub
@@ -166,11 +182,23 @@ data Statement
 
 -- `handle { clauses; return(..) } in μ b. body ; cont`
 @pub
-record Handler = { hdClauses : List Clause, hdRet : (Bnd, String, Statement), hdBodyCont : String, hdBody : Statement, hdCont : Consumer }
+record Handler = {
+  hdClauses : List Clause,
+  hdRet : (Bnd, String, Statement),
+  hdBodyCont : String,
+  hdBody : Statement,
+  hdCont : Consumer
+}
 
 -- `E.op(x: rep, ..; r, k) => s`
 @pub
-record Clause = { clOp : Symbol, clParams : List Bnd, clResumption : String, clCont : String, clBody : Statement }
+record Clause = {
+  clOp : Symbol,
+  clParams : List Bnd,
+  clResumption : String,
+  clCont : String,
+  clBody : Statement
+}
 
 -- `data S <'a> { K(rep, ..); .. }`
 @pub
@@ -191,7 +219,15 @@ use Kind (ManyEffect)
 
 -- `def S <'a = d; e: Effect> (params; conts) ! {E | e} = body`
 @pub
-record Def = { dfSymbol : Symbol, dfRepVars : List (String, String), dfEffectVars : List (String, Kind), dfParams : List Bnd, dfConts : List String, dfRow : Maybe EffectRow, dfBody : Statement }
+record Def = {
+  dfSymbol : Symbol,
+  dfRepVars : List (String, String),
+  dfEffectVars : List (String, Kind),
+  dfParams : List Bnd,
+  dfConts : List String,
+  dfRow : Maybe EffectRow,
+  dfBody : Statement
+}
 
 -- `val S : rep = s`
 @pub
@@ -226,19 +262,29 @@ use Statement.*
 
 @pub
 repText : (r : Rep) -> String
-repText r = case r of
-  I64 -> "i64"
-  Rep.Bool -> "bool"
-  Rep.Unit -> "unit"
-  Str -> "str"
-  Word b -> (if b == 8 then "i8" else if b == 9 then "i16" else if b == 10 then "i32" else if b == 11 then "u8" else if b == 12 then "u16" else if b == 13 then "u32" else "u64")
-  F64 -> "f64"
-  F32 -> "f32"
-  Rep.Char -> "char"
-  Ptr -> "ptr"
-  Desc -> "desc"
-  Var a -> "'" ++ a
-  Any -> "any"
+repText r =
+  case r of
+    I64 -> "i64"
+    Rep.Bool -> "bool"
+    Rep.Unit -> "unit"
+    Str -> "str"
+    Word b ->
+      (if b == 8
+        then "i8"
+        else if b == 9
+          then "i16"
+          else if b == 10
+            then "i32"
+            else if b == 11
+              then "u8"
+              else if b == 12 then "u16" else if b == 13 then "u32" else "u64")
+    F64 -> "f64"
+    F32 -> "f32"
+    Rep.Char -> "char"
+    Ptr -> "ptr"
+    Desc -> "desc"
+    Var a -> "'" ++ a
+    Any -> "any"
 
 bndText : (b : Bnd) -> String
 bndText b = b.bnName ++ ": " ++ repText b.bnRep
@@ -264,7 +310,8 @@ contTexts (k :: rest) = (k ++ ": ptr") :: contTexts rest
 -- A string in quotes, escaped as `print.rs`'s `string`.
 @pub
 string : (s : String) -> String ! Div
-string s = "\"" ++ replaceAll "\r" "\\r" (replaceAll "\t" "\\t" (replaceAll "\n" "\\n" (replaceAll "\"" "\\\"" (replaceAll "\\" "\\\\" s)))) ++ "\""
+string s =
+  "\"" ++ replaceAll "\r" "\\r" (replaceAll "\t" "\\t" (replaceAll "\n" "\\n" (replaceAll "\"" "\\\"" (replaceAll "\\" "\\\\" s)))) ++ "\""
 
 character : (c : Int) -> String ! Div
 character c = "'\\u{" ++ hex c ++ "}'"
@@ -285,37 +332,43 @@ line indent = "\n" ++ S.repeat "  " (if indent < deepest then indent else deepes
 rowText : (row : Maybe EffectRow) -> String ! Div
 rowText Nothing = ""
 rowText (Just r) =
-  let effects = S.join ", " (symbolTexts r.erEffects) in
-  let vars = (case r.erVars of
-    Nil -> ""
-    vs -> (if S.isEmpty effects then "" else " ") ++ "| " ++ S.join ", " vs) in
-  " ! {" ++ effects ++ vars ++ "}"
+  let
+    effects = S.join ", " (symbolTexts r.erEffects)
+  in let
+    vars =
+      (case r.erVars of
+        Nil -> ""
+        vs -> (if S.isEmpty effects then "" else " ") ++ "| " ++ S.join ", " vs)
+  in " ! {" ++ effects ++ vars ++ "}"
 
 symbolTexts : (ss : List Symbol) -> List String ! Div
 symbolTexts Nil = Nil
 symbolTexts (s :: rest) = symbolText s :: symbolTexts rest
 
 producer : (p : Producer) -> (indent : Int) -> String ! Div
-producer p indent = case p of
-  Producer.Var x -> x
-  Producer.Val s -> symbolText s
-  Producer.Int n -> showInt n
-  Producer.Float x -> x
-  Producer.Str s -> string s
-  Producer.Char c -> character c
-  Producer.Bool b -> if b then "true" else "false"
-  Producer.Unit -> "unit"
-  Producer.Desc r -> "desc(" ++ repText r ++ ")"
-  Con k args -> symbolText k ++ (case args of { Nil -> ""; _ -> argsText args indent })
-  Tuple args -> "#tuple" ++ argsText args indent
-  Producer.Array args -> "[" ++ S.join ", " (producers args indent) ++ "]"
-  Mu k s -> "μ " ++ k ++ "." ++ nested s (indent + 1)
-  Cocase ms -> "cocase {" ++ methods ms indent True ++ line indent ++ "}"
+producer p indent =
+  case p of
+    Producer.Var x -> x
+    Producer.Val s -> symbolText s
+    Producer.Int n -> showInt n
+    Producer.Float x -> x
+    Producer.Str s -> string s
+    Producer.Char c -> character c
+    Producer.Bool b -> if b then "true" else "false"
+    Producer.Unit -> "unit"
+    Producer.Desc r -> "desc(" ++ repText r ++ ")"
+    Con k args -> symbolText k ++ (case args of { Nil -> ""; _ -> argsText args indent })
+    Tuple args -> "#tuple" ++ argsText args indent
+    Producer.Array args -> "[" ++ S.join ", " (producers args indent) ++ "]"
+    Mu k s -> "μ " ++ k ++ "." ++ nested s (indent + 1)
+    Cocase ms -> "cocase {" ++ methods ms indent True ++ line indent ++ "}"
 
 methods : (ms : List Method) -> (indent : Int) -> (first : Bool) -> String ! Div
 methods Nil indent first = ""
 methods (m :: rest) indent first =
-  (if first then "" else ";") ++ line (indent + 1) ++ m.mtName ++ params m.mtParams m.mtConts ++ rowText m.mtRow ++ " =>" ++ nested m.mtBody (indent + 2) ++ methods rest indent False
+  (if first
+    then ""
+    else ";") ++ line (indent + 1) ++ m.mtName ++ params m.mtParams m.mtConts ++ rowText m.mtRow ++ " =>" ++ nested m.mtBody (indent + 2) ++ methods rest indent False
 
 producers : (ps : List Producer) -> (indent : Int) -> List String ! Div
 producers Nil indent = Nil
@@ -325,47 +378,56 @@ argsText : (args : List Producer) -> (indent : Int) -> String ! Div
 argsText args indent = "(" ++ S.join ", " (producers args indent) ++ ")"
 
 callText : (args : List Producer) -> (conts : List Consumer) -> (indent : Int) -> String ! Div
-callText args conts indent = "(" ++ S.join ", " (producers args indent) ++ "; " ++ S.join ", " (consumers conts indent) ++ ")"
+callText args conts indent =
+  "(" ++ S.join ", " (producers args indent) ++ "; " ++ S.join ", " (consumers conts indent) ++ ")"
 
 consumers : (cs : List Consumer) -> (indent : Int) -> List String ! Div
 consumers Nil indent = Nil
 consumers (c :: rest) indent = consumer c indent :: consumers rest indent
 
 consumer : (c : Consumer) -> (indent : Int) -> String ! Div
-consumer c indent = case c of
-  Consumer.Var k -> k
-  Halt -> "halt"
-  MuTilde x s -> "μ̃ " ++ bndText x ++ "." ++ nested s (indent + 1)
-  Case arms -> "case {" ++ armsText arms indent True ++ line indent ++ "}"
-  Consumer.Method m args conts -> m ++ callText args conts indent
+consumer c indent =
+  case c of
+    Consumer.Var k -> k
+    Halt -> "halt"
+    MuTilde x s -> "μ̃ " ++ bndText x ++ "." ++ nested s (indent + 1)
+    Case arms -> "case {" ++ armsText arms indent True ++ line indent ++ "}"
+    Consumer.Method m args conts -> m ++ callText args conts indent
 
 armsText : (arms : List Arm) -> (indent : Int) -> (first : Bool) -> String ! Div
 armsText Nil indent first = ""
 armsText (a :: rest) indent first =
-  let head = (case a.armCtor of { Just k -> symbolText k; Nothing -> "#tuple" }) in
-  let fields = (case (a.armFields, a.armCtor) of
-    (Nil, Just k) -> ""
-    (fs, _) -> "(" ++ bndsText fs ++ ")") in
-  (if first then "" else ";") ++ line (indent + 1) ++ head ++ fields ++ " =>" ++ nested a.armBody (indent + 2) ++ armsText rest indent False
+  let
+    head = (case a.armCtor of { Just k -> symbolText k; Nothing -> "#tuple" })
+  in let
+    fields =
+      (case (a.armFields, a.armCtor) of
+        (Nil, Just k) -> ""
+        (fs, _) -> "(" ++ bndsText fs ++ ")")
+  in (if first
+    then ""
+    else ";") ++ line (indent + 1) ++ head ++ fields ++ " =>" ++ nested a.armBody (indent + 2) ++ armsText rest indent False
 
 nested : (s : Statement) -> (indent : Int) -> String ! Div
 nested s indent = line indent ++ statement s indent
 
 @pub
 statement : (s : Statement) -> (indent : Int) -> String ! Div
-statement s indent = case s of
-  Cut p c -> "<" ++ producer p indent ++ " | " ++ consumer c indent ++ ">"
-  Call f args conts -> symbolText f ++ callText args conts indent
-  Prim op args conts -> "prim " ++ op ++ callText args conts indent
-  Let x p body -> "let " ++ bndText x ++ " = " ++ producer p indent ++ " in" ++ nested body indent
-  Perform op args c -> "perform " ++ symbolText op ++ callText args (c :: Nil) indent
-  Error msg -> "error " ++ string msg
-  Handle h ->
-    let clauses = clausesText h.hdClauses indent in
-    (case h.hdRet of
-      (x, k, body) ->
-        "handle {" ++ clauses ++ line (indent + 1) ++ "return" ++ params (x :: Nil) (k :: Nil) ++ " =>" ++ nested body (indent + 2)
-          ++ line indent ++ "} in μ " ++ h.hdBodyCont ++ "." ++ nested h.hdBody (indent + 1) ++ line indent ++ "; " ++ consumer h.hdCont indent)
+statement s indent =
+  case s of
+    Cut p c -> "<" ++ producer p indent ++ " | " ++ consumer c indent ++ ">"
+    Call f args conts -> symbolText f ++ callText args conts indent
+    Prim op args conts -> "prim " ++ op ++ callText args conts indent
+    Let x p body -> "let " ++ bndText x ++ " = " ++ producer p indent ++ " in" ++ nested body indent
+    Perform op args c -> "perform " ++ symbolText op ++ callText args (c :: Nil) indent
+    Error msg -> "error " ++ string msg
+    Handle h ->
+      let
+        clauses = clausesText h.hdClauses indent
+      in (case h.hdRet of
+        (x, k, body) ->
+          "handle {" ++ clauses ++ line (indent + 1) ++ "return" ++ params (x :: Nil) (k :: Nil) ++ " =>" ++ nested body (indent + 2)
+            ++ line indent ++ "} in μ " ++ h.hdBodyCont ++ "." ++ nested h.hdBody (indent + 1) ++ line indent ++ "; " ++ consumer h.hdCont indent)
 
 clausesText : (cs : List Clause) -> (indent : Int) -> String ! Div
 clausesText Nil indent = ""
@@ -376,33 +438,50 @@ clausesText (c :: rest) indent =
 @pub
 program : (p : Program) -> String ! Div
 program p =
-  let head = (case p.pgEntry of
-    Just entry -> "entry " ++ symbolText entry ++ "\n" ++ "answer " ++ (if p.pgAnswerStr then "str" else "none") ++ "\n"
-    Nothing -> "") in
-  let exports = S.concatAll (exportLines p.pgExports) in
-  let datas = S.concatAll (dataLines p.pgDatas) in
-  let roles = (case p.pgRoles of
-    Nil -> ""
-    rs -> "\nroles {\n" ++ S.concatAll (roleLines rs) ++ "}\n") in
-  let natives = (case p.pgNatives of
-    Nil -> ""
-    ns -> "\nnative {\n" ++ S.concatAll (nativeLines ns) ++ "}\n") in
-  let effects = S.concatAll (effectLines p.pgEffects) in
-  let vals = S.concatAll (valLines p.pgVals) in
-  let defs = S.concatAll (defLines p.pgDefs) in
-  "cut 0\n" ++ head ++ exports ++ datas ++ roles ++ natives ++ effects ++ vals ++ defs
+  let
+    head =
+      (case p.pgEntry of
+        Just entry ->
+          "entry " ++ symbolText entry ++ "\n" ++ "answer " ++ (if p.pgAnswerStr
+            then "str"
+            else "none") ++ "\n"
+        Nothing -> "")
+  in let
+    exports = S.concatAll (exportLines p.pgExports)
+  in let
+    datas = S.concatAll (dataLines p.pgDatas)
+  in let
+    roles =
+      (case p.pgRoles of
+        Nil -> ""
+        rs -> "\nroles {\n" ++ S.concatAll (roleLines rs) ++ "}\n")
+  in let
+    natives =
+      (case p.pgNatives of
+        Nil -> ""
+        ns -> "\nnative {\n" ++ S.concatAll (nativeLines ns) ++ "}\n")
+  in let
+    effects = S.concatAll (effectLines p.pgEffects)
+  in let
+    vals = S.concatAll (valLines p.pgVals)
+  in let
+    defs = S.concatAll (defLines p.pgDefs)
+  in "cut 0\n" ++ head ++ exports ++ datas ++ roles ++ natives ++ effects ++ vals ++ defs
 
 exportLines : (es : List Export) -> List String ! Div
 exportLines Nil = Nil
-exportLines (e :: rest) = ("export " ++ string e.exName ++ " = " ++ symbolText e.exSymbol ++ " -> " ++ repText e.exResult ++ "\n") :: exportLines rest
+exportLines (e :: rest) =
+  ("export " ++ string e.exName ++ " = " ++ symbolText e.exSymbol ++ " -> " ++ repText e.exResult ++ "\n") :: exportLines rest
 
 dataLines : (ds : List DataDecl) -> List String ! Div
 dataLines Nil = Nil
 dataLines (d :: rest) =
-  let vars = (case d.ddRepVars of
-    Nil -> ""
-    vs -> " <" ++ S.join ", " (quoteVars vs) ++ ">") in
-  ("\ndata " ++ symbolText d.ddSymbol ++ vars ++ " { " ++ S.join "; " (ctorTexts d.ddCtors) ++ " }\n") :: dataLines rest
+  let
+    vars =
+      (case d.ddRepVars of
+        Nil -> ""
+        vs -> " <" ++ S.join ", " (quoteVars vs) ++ ">")
+  in ("\ndata " ++ symbolText d.ddSymbol ++ vars ++ " { " ++ S.join "; " (ctorTexts d.ddCtors) ++ " }\n") :: dataLines rest
 
 quoteVars : (vs : List String) -> List String
 quoteVars Nil = Nil
@@ -410,9 +489,10 @@ quoteVars (v :: rest) = ("'" ++ v) :: quoteVars rest
 
 ctorTexts : (cs : List (String, List Rep)) -> List String ! Div
 ctorTexts Nil = Nil
-ctorTexts ((k, fields) :: rest) = (case fields of
-  Nil -> segment k
-  fs -> segment k ++ "(" ++ S.join ", " (repTexts fs) ++ ")") :: ctorTexts rest
+ctorTexts ((k, fields) :: rest) =
+  (case fields of
+    Nil -> segment k
+    fs -> segment k ++ "(" ++ S.join ", " (repTexts fs) ++ ")") :: ctorTexts rest
 
 repTexts : (rs : List Rep) -> List String
 repTexts Nil = Nil
@@ -424,26 +504,37 @@ roleLines ((role, k) :: rest) = ("  " ++ role ++ " = " ++ symbolText k ++ "\n") 
 
 nativeLines : (ns : List (Symbol, String)) -> List String ! Div
 nativeLines Nil = Nil
-nativeLines ((op, runtime) :: rest) = ("  " ++ symbolText op ++ " = " ++ runtime ++ "\n") :: nativeLines rest
+nativeLines ((op, runtime) :: rest) =
+  ("  " ++ symbolText op ++ " = " ++ runtime ++ "\n") :: nativeLines rest
 
 effectLines : (es : List EffectDecl) -> List String ! Div
 effectLines Nil = Nil
-effectLines (e :: rest) = ("\neffect " ++ symbolText e.edSymbol ++ " { " ++ S.join "; " (opTexts e.edOps) ++ " }\n") :: effectLines rest
+effectLines (e :: rest) =
+  ("\neffect " ++ symbolText e.edSymbol ++ " { " ++ S.join "; " (opTexts e.edOps) ++ " }\n") :: effectLines rest
 
 opTexts : (os : List OpDecl) -> List String ! Div
 opTexts Nil = Nil
-opTexts (o :: rest) = ((if o.odMany then "@many " else "") ++ segment o.odName ++ "(" ++ S.join ", " (repTexts o.odParams) ++ ") -> " ++ repText o.odResult) :: opTexts rest
+opTexts (o :: rest) =
+  ((if o.odMany
+    then "@many "
+    else "") ++ segment o.odName ++ "(" ++ S.join ", " (repTexts o.odParams) ++ ") -> " ++ repText o.odResult) :: opTexts rest
 
 valLines : (vs : List Val) -> List String ! Div
 valLines Nil = Nil
-valLines (v :: rest) = ("\nval " ++ symbolText v.vlSymbol ++ " : " ++ repText v.vlRep ++ " =" ++ nested v.vlBody 1 ++ "\n") :: valLines rest
+valLines (v :: rest) =
+  ("\nval " ++ symbolText v.vlSymbol ++ " : " ++ repText v.vlRep ++ " =" ++ nested v.vlBody 1 ++ "\n") :: valLines rest
 
 defLines : (ds : List Def) -> List String ! Div
 defLines Nil = Nil
 defLines (d :: rest) =
-  let head = V.appendL (case d.dfRepVars of { Nil -> Nil; rv -> S.join ", " (repVarTexts rv) :: Nil }) (case d.dfEffectVars of { Nil -> Nil; ev -> S.join ", " (effectVarTexts ev) :: Nil }) in
-  let generics = (case head of { Nil -> ""; hs -> " <" ++ S.join "; " hs ++ ">" }) in
-  ("\ndef " ++ symbolText d.dfSymbol ++ generics ++ " " ++ params d.dfParams d.dfConts ++ rowText d.dfRow ++ " =" ++ nested d.dfBody 1 ++ "\n") :: defLines rest
+  let
+    head =
+      V.appendL (case d.dfRepVars of {
+        Nil -> Nil; rv -> S.join ", " (repVarTexts rv) :: Nil }) (case d.dfEffectVars of {
+        Nil -> Nil; ev -> S.join ", " (effectVarTexts ev) :: Nil })
+  in let
+    generics = (case head of { Nil -> ""; hs -> " <" ++ S.join "; " hs ++ ">" })
+  in ("\ndef " ++ symbolText d.dfSymbol ++ generics ++ " " ++ params d.dfParams d.dfConts ++ rowText d.dfRow ++ " =" ++ nested d.dfBody 1 ++ "\n") :: defLines rest
 
 repVarTexts : (rv : List (String, String)) -> List String
 repVarTexts Nil = Nil

@@ -6,8 +6,10 @@
 --
 -- Separators: `/` always works, and `\` is taken on input too, as Windows
 -- writes it. Output always uses `/`, which every Windows API also takes.
--- There is no attempt at UNC paths, drive-relative paths, or the other
--- corners of Windows path semantics.
+-- A drive, `C:`, is one only on Windows: anywhere else `c:x` is a name like
+-- any other, relative as it is to the system the program runs on. There is
+-- no attempt at UNC paths, drive-relative paths, or the other corners of
+-- Windows path semantics.
 
 use Std.Bool (not)
 use Std.String as S
@@ -69,10 +71,17 @@ parent p =
       then (if S.byteLength p == 1 then Nothing else Just separator)
       else Just (S.slice p 0 n)
 
--- The last component: `fileName "a/b/c.txt"` is `"c.txt"`.
+-- The last component: `fileName "a/b/c.txt"` is `"c.txt"`. `""` when that
+-- is `.` or `..`, which name no file but a directory already in the path:
+-- so `join dir (fileName name)` stays in `dir`.
 @pub
 fileName : (p : String) -> String
-fileName p = let n = lastSeparator p in if n < 0 then p else S.drop p (n + 1)
+fileName p =
+  let
+    n = lastSeparator p
+  in let
+    name = if n < 0 then p else S.drop p (n + 1)
+  in if name == "." or name == ".." then "" else name
 
 -- The last component without its extension.
 @pub
@@ -125,11 +134,21 @@ isAbsolute p
 isRelative : (p : String) -> Bool
 isRelative p = not (isAbsolute p)
 
--- `C:` and the like: only the shape is looked at, not the letter.
+-- `C:` and the like, on Windows: a letter and a colon.
+@cfg(windows)
 hasDrive : String -> Bool
 hasDrive p
   | S.byteLength p < 2 = False
-  | otherwise = byteAt p 1 == 58
+  | otherwise = byteAt p 1 == 58 and isLetter (byteAt p 0)
+
+-- Anywhere else a colon is a byte of a name like any other.
+@cfg(not(windows))
+hasDrive : String -> Bool
+hasDrive p = False
+
+@cfg(windows)
+isLetter : Int -> Bool
+isLetter b = (64 < b and b < 91) or (96 < b and b < 123)
 
 -- ---------------------------------------------------------------------------
 -- Normalising

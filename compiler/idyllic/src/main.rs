@@ -174,7 +174,10 @@ fn compile_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
     }
 
     let Some(exe) = &cli.output else { return ExitCode::SUCCESS };
-    let dir = std::env::temp_dir().join(format!("idyllic-{}", std::process::id()));
+    let dir = match idyllic::runtime::private_dir("idyllic") {
+        Ok(dir) => dir,
+        Err(e) => return fail(format!("cannot make a directory to build in: {e}")),
+    };
     let name = exe.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
     let built = idyllic::runtime::build(cut, idyllic::runtime::Runtime::Silo, &dir, &name)
         .and_then(|made| std::fs::copy(&made, exe).map(|_| ()).map_err(|e| format!("cannot write {}: {e}", exe.display())));

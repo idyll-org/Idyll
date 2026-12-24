@@ -160,6 +160,7 @@ fn every_kind_there_is_is_in_docs_editor() {
     sources.extend(BROKEN.iter().map(|(_, s)| s.to_string()));
     sources.push(DECLARED.to_owned());
     sources.push("x = 0b101 + 0o17 + 0xff + 1.5 + inf + ∞ + ?goal\ny = `div`\nz = M.T\nw = M.f\n".to_owned());
+    sources.push("codata S where\n  Hd : S -> Int\n  Tl : S -> S\n\nones : S\nones = cocase\n  Hd -> 1\n  Tl -> ones\n\n(from n).Hd = n\n".to_owned());
     let mut seen = std::collections::BTreeSet::new();
     for source in &sources {
         let tree = read("kinds", source);
