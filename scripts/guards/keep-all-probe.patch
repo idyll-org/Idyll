@@ -1,0 +1,4774 @@
+diff --git a/compiler/idyllic-cut/src/lower.rs b/compiler/idyllic-cut/src/lower.rs
+index 6a39db94..4e9cc9eb 100644
+--- a/compiler/idyllic-cut/src/lower.rs
++++ b/compiler/idyllic-cut/src/lower.rs
+@@ -420,6 +420,10 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
+     if !tc.ran_main {
+         tc.roots.extend(show_int);
+     }
++    if std::env::var_os("IDYLL_KEEP_ALL").is_some() {
++        let all: Vec<usize> = tc.toplevel.iter().copied().chain(tc.rec_defs.iter().map(|d| d.unique)).collect();
++        tc.roots.extend(all);
++    }
+     // a hole is lowered as what it was solved with: first, so that what
+     // only a solution uses is kept
+     let solutions = tc.meta_solutions.clone();
+diff --git a/compiler/idyllic-typecheck/src/lib.rs b/compiler/idyllic-typecheck/src/lib.rs
+index 2d0207f1..467e3839 100644
+--- a/compiler/idyllic-typecheck/src/lib.rs
++++ b/compiler/idyllic-typecheck/src/lib.rs
+@@ -2094,7 +2094,7 @@ pub fn check_module_placed(
+             (call, Rc::new(Core::LitTy(Builtin::Unit)))
+         }),
+         // a library of what C may call, and nothing of its own to run
+-        (None, _) if entry && (!exports.is_empty() || m.extracting) => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
++        (None, _) if entry && (!exports.is_empty() || m.extracting || std::env::var_os("IDYLL_KEEP_ALL").is_some()) => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
+         (None, _) => None,
+     };
+     let mut uses = match (uses, exports.is_empty()) {
+diff --git a/lib/Std/src/Bench.idl b/lib/Std/src/Bench.idl
+index ff1c8019..df4f6e4d 100644
+--- a/lib/Std/src/Bench.idl
++++ b/lib/Std/src/Bench.idl
+@@ -86,7 +86,9 @@ record Report = {
+ -- anyone looks at what it gives.
+ @terminating
+ spin : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
+-spin n act = if n <= 0 then () else let x = act () in spin (n - 1) act
++spin n act
++  | n <= 0 = ()
++  | otherwise = let x = act () in spin (n - 1) act
+ 
+ -- Nanoseconds for `n` calls, the loop around them included.
+ timeLoop : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int ! {Time | e}
+@@ -102,13 +104,16 @@ loopOverhead n = timeLoop n (\(u : ()) -> ())
+ -- The count doubled until one sample lasts `target` nanoseconds.
+ @terminating
+ calibrate : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int -> Int ! {Time | e}
+-calibrate n act target =
+-  if n >= 100000000 then n else if timeLoop n act >= target then n else calibrate (n * 2) act target
++calibrate n act target
++  | n >= 100000000 = n
++  | timeLoop n act >= target = n
++  | otherwise = calibrate (n * 2) act target
+ 
+ @terminating
+ warmUp : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
+-warmUp deadline act =
+-  if monotonic () >= deadline then () else let u = spin 64 act in warmUp deadline act
++warmUp deadline act
++  | monotonic () >= deadline = ()
++  | otherwise = let u = spin 64 act in warmUp deadline act
+ 
+ @terminating
+ collect
+@@ -118,8 +123,9 @@ collect
+   -> (act : (u : ()) -> b ! {Time | e})
+   -> Vector Int
+   -> Vector Int ! {Time | e}
+-collect k n act acc =
+-  if k <= 0 then acc else collect (k - 1) n act (V.pushBack acc (timeLoop n act))
++collect k n act acc
++  | k <= 0 = acc
++  | otherwise = collect (k - 1) n act (V.pushBack acc (timeLoop n act))
+ 
+ -- `act` measured under `config`, counting `units` of work a call.
+ @pub
+@@ -190,7 +196,9 @@ benchUnits name units act = benchUnitsWith defaultConfig name units act
+ -- is a measurement that was made.
+ @pub
+ middle : (sorted : Vector Int) -> Int
+-middle sorted = if V.isEmpty sorted then 0 else V.getOr 0 sorted (V.len sorted / 2)
++middle sorted
++  | V.isEmpty sorted = 0
++  | otherwise = V.getOr 0 sorted (V.len sorted / 2)
+ 
+ -- ---------------------------------------------------------------------------
+ -- Reporting
+@@ -205,10 +213,15 @@ formatNanos ns = T.formatNanos ns
+ @pub
+ @terminating
+ formatCount : (n : Int) -> String
+-formatCount n = if n < 1000 then S.fromInt n else formatCount (n / 1000) ++ "_" ++ pad3 (n % 1000)
++formatCount n
++  | n < 1000 = S.fromInt n
++  | otherwise = formatCount (n / 1000) ++ "_" ++ pad3 (n % 1000)
+ 
+ pad3 : Int -> String
+-pad3 n = if n < 10 then "00" ++ S.fromInt n else if n < 100 then "0" ++ S.fromInt n else S.fromInt n
++pad3 n
++  | n < 10 = "00" ++ S.fromInt n
++  | n < 100 = "0" ++ S.fromInt n
++  | otherwise = S.fromInt n
+ 
+ @pub
+ formatReport : (r : Report) -> String
+@@ -220,7 +233,9 @@ formatReport r =
+ -- Units a second where the benchmark counts them, calls a second otherwise.
+ @pub
+ throughput : (r : Report) -> Int
+-throughput r = if r.unitsPerCall > 1 then r.unitsPerSecond else r.perSecond
++throughput r
++  | r.unitsPerCall > 1 = r.unitsPerSecond
++  | otherwise = r.perSecond
+ 
+ -- Padded to `width` characters: not bytes, of which `µs` has one more.
+ padTo : Int -> String -> String
+diff --git a/lib/Std/src/Bool.idl b/lib/Std/src/Bool.idl
+index 8f90953c..a5b75f11 100644
+--- a/lib/Std/src/Bool.idl
++++ b/lib/Std/src/Bool.idl
+@@ -4,17 +4,25 @@
+ 
+ @pub
+ not : Bool -> Bool
+-not b = if b then False else True
++not b
++  | b = False
++  | otherwise = True
+ 
+ @pub
+ xor : Bool -> Bool -> Bool
+-xor a b = if a then not b else b
++xor a b
++  | a = not b
++  | otherwise = b
+ 
+ @pub
+ implies : Bool -> Bool -> Bool
+ -- (A Bool not needed is still taken apart, which uses it.)
+-implies a b = if a then b else (if b then True else True)
++implies a b
++  | a = b
++  | otherwise = if b then True else True
+ 
+ @pub
+ show : Bool -> String
+-show b = if b then "True" else "False"
++show b
++  | b = "True"
++  | otherwise = "False"
+diff --git a/lib/Std/src/Bytes.idl b/lib/Std/src/Bytes.idl
+index ccbc4402..b0dbad0b 100644
+--- a/lib/Std/src/Bytes.idl
++++ b/lib/Std/src/Bytes.idl
+@@ -86,7 +86,9 @@ at b i = toInt (arrayGetOr (toUInt8 0) b i)
+ -- `n` bytes from `i`, the first the least significant.
+ @terminating
+ little : (b : Array UInt8) -> (i : Int) -> (n : Int) -> Int
+-little b i n = if n <= 0 then 0 else bitOr (at b i) (shl (little b (i + 1) (n - 1)) 8)
++little b i n
++  | n <= 0 = 0
++  | otherwise = bitOr (at b i) (shl (little b (i + 1) (n - 1)) 8)
+ 
+ -- `n` bytes from `i`, the first the most significant.
+ big : (b : Array UInt8) -> (i : Int) -> (n : Int) -> Int
+@@ -94,7 +96,9 @@ big b i n = bigFrom b i n 0
+ 
+ @terminating
+ bigFrom : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (acc : Int) -> Int
+-bigFrom b i n acc = if n <= 0 then acc else bigFrom b (i + 1) (n - 1) (bitOr (shl acc 8) (at b i))
++bigFrom b i n acc
++  | n <= 0 = acc
++  | otherwise = bigFrom b (i + 1) (n - 1) (bitOr (shl acc 8) (at b i))
+ 
+ @pub
+ bytesGetU16LE : (b : Array UInt8) -> (i : Int) -> UInt16
+@@ -125,14 +129,16 @@ bytesGetU64BE b i = toUInt64 (big b i 8)
+ -- `b` with the low `n` bytes of `v` from `i`, the least significant first.
+ @terminating
+ putLittle : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (v : Int) -> Array UInt8
+-putLittle b i n v =
+-  if n <= 0 then b else putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
++putLittle b i n v
++  | n <= 0 = b
++  | otherwise = putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
+ 
+ -- The same, the most significant first.
+ @terminating
+ putBig : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (v : Int) -> Array UInt8
+-putBig b i n v =
+-  if n <= 0 then b else putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
++putBig b i n v
++  | n <= 0 = b
++  | otherwise = putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
+ 
+ @pub
+ bytesSetU16LE
+diff --git a/lib/Std/src/Char.idl b/lib/Std/src/Char.idl
+index 532888d7..e3ed9d35 100644
+--- a/lib/Std/src/Char.idl
++++ b/lib/Std/src/Char.idl
+@@ -33,16 +33,22 @@ fromCode n = charFromCode n
+ 
+ -- Whether `lo <= n <= hi`.
+ between : Int -> Int -> Int -> Bool
+-between lo hi n = if lo < n + 1 then n < hi + 1 else False
++between lo hi n
++  | lo < n + 1 = n < hi + 1
++  | otherwise = False
+ 
+ @pub
+ isScalar : Int -> Bool
+-isScalar n = if between 0 1114111 n then not (between 55296 57343 n) else False
++isScalar n
++  | between 0 1114111 n = not (between 55296 57343 n)
++  | otherwise = False
+ 
+ -- The character of a code point, if it is one.
+ @pub
+ fromCodeSafe : Int -> Maybe Char
+-fromCodeSafe n = if isScalar n then Just (charFromCode n) else Nothing
++fromCodeSafe n
++  | isScalar n = Just (charFromCode n)
++  | otherwise = Nothing
+ 
+ -- A string of just `c`.
+ @pub
+@@ -63,8 +69,10 @@ isDigit c = between 48 57 (code c)
+ 
+ @pub
+ isHexDigit : Char -> Bool
+-isHexDigit c =
+-  if isDigit c then True else if between 97 102 (code c) then True else between 65 70 (code c)
++isHexDigit c
++  | isDigit c = True
++  | between 97 102 (code c) = True
++  | otherwise = between 65 70 (code c)
+ 
+ @pub
+ isLower : Char -> Bool
+@@ -76,11 +84,15 @@ isUpper c = between 65 90 (code c)
+ 
+ @pub
+ isAlpha : Char -> Bool
+-isAlpha c = if isLower c then True else isUpper c
++isAlpha c
++  | isLower c = True
++  | otherwise = isUpper c
+ 
+ @pub
+ isAlphaNum : Char -> Bool
+-isAlphaNum c = if isAlpha c then True else isDigit c
++isAlphaNum c
++  | isAlpha c = True
++  | otherwise = isDigit c
+ 
+ -- Space, tab, newline, carriage return, form feed, vertical tab.
+ @pub
+@@ -93,11 +105,15 @@ isSpace c = let n = code c in if n == 32 then True else between 9 13 n
+ 
+ @pub
+ toUpper : Char -> Char
+-toUpper c = if isLower c then charFromCode (code c - 32) else c
++toUpper c
++  | isLower c = charFromCode (code c - 32)
++  | otherwise = c
+ 
+ @pub
+ toLower : Char -> Char
+-toLower c = if isUpper c then charFromCode (code c + 32) else c
++toLower c
++  | isUpper c = charFromCode (code c + 32)
++  | otherwise = c
+ 
+ -- ---------------------------------------------------------------------------
+ -- Digits
+@@ -106,15 +122,17 @@ toLower c = if isUpper c then charFromCode (code c + 32) else c
+ -- `'7'` to `7`; `Nothing` for anything that is not a decimal digit.
+ @pub
+ digitToInt : Char -> Maybe Int
+-digitToInt c = if isDigit c then Just (code c - 48) else Nothing
++digitToInt c
++  | isDigit c = Just (code c - 48)
++  | otherwise = Nothing
+ 
+ -- `0` to `15` as `'0'` to `'f'`; `Nothing` outside that.
+ @pub
+ fromHexDigit : Int -> Maybe Char
+-fromHexDigit n =
+-  if between 0 9 n
+-    then Just (charFromCode (48 + n))
+-    else if between 10 15 n then Just (charFromCode (87 + n)) else Nothing
++fromHexDigit n
++  | between 0 9 n = Just (charFromCode (48 + n))
++  | between 10 15 n = Just (charFromCode (87 + n))
++  | otherwise = Nothing
+ 
+ @pub
+ hexDigitToInt : Char -> Maybe Int
+@@ -139,7 +157,10 @@ equal a b = code a == code b
+ -- By code point.
+ @pub
+ compare : Char -> Char -> Ordering
+-compare a b = if code a < code b then Less else if code a == code b then Equal else Greater
++compare a b
++  | code a < code b = Less
++  | code a == code b = Equal
++  | otherwise = Greater
+ 
+ @pub
+ isBetween : (lo : Char) -> (hi : Char) -> Char -> Bool
+@@ -148,4 +169,6 @@ isBetween lo hi c = between (code lo) (code hi) (code c)
+ -- In single quotes: `show 'a'` is `"'a'"`. (Only `'` is escaped.)
+ @pub
+ show : Char -> String
+-show c = if code c == 39 then "'\\''" else "'" ++ toString c ++ "'"
++show c
++  | code c == 39 = "'\\''"
++  | otherwise = "'" ++ toString c ++ "'"
+diff --git a/lib/Std/src/Cmp.idl b/lib/Std/src/Cmp.idl
+index ce950fd4..c70e214e 100644
+--- a/lib/Std/src/Cmp.idl
++++ b/lib/Std/src/Cmp.idl
+@@ -12,7 +12,10 @@ use Std.Ordering.Ordering.*
+ @pub
+ trait PartialOrd a => Ord (a : Type) where
+   compare : (x : [] a) -> (y : [] a) -> Ordering
+-  compare x y = if x < y then Less else if y < x then Greater else Equal
++  compare x y
++    | x < y = Less
++    | y < x = Greater
++    | otherwise = Equal
+ 
+ instance Ord Int where
+ 
+@@ -39,12 +42,16 @@ instance Ord UInt64 where
+ -- The smaller of two; the first, if they are equal.
+ @pub
+ min : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
+-min x y = if y < x then y else x
++min x y
++  | y < x = y
++  | otherwise = x
+ 
+ -- The larger of two; the second, if they are equal.
+ @pub
+ max : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
+-max x y = if y < x then x else y
++max x y
++  | y < x = x
++  | otherwise = y
+ 
+ -- `x`, kept between `lo` and `hi`.
+ @pub
+@@ -142,4 +149,6 @@ lexicographic cmp (x :: xs) (y :: ys) =
+ 
+ @pub
+ compareBool : (x : Bool) -> (y : Bool) -> Ordering
+-compareBool x y = if x then (if y then Equal else Greater) else (if y then Less else Equal)
++compareBool x y
++  | x = if y then Equal else Greater
++  | otherwise = if y then Less else Equal
+diff --git a/lib/Std/src/Collections/Array.idl b/lib/Std/src/Collections/Array.idl
+index f0cf025f..1188028c 100644
+--- a/lib/Std/src/Collections/Array.idl
++++ b/lib/Std/src/Collections/Array.idl
+@@ -41,7 +41,9 @@ isEmpty xs = arrayLen xs == 0
+ -- Whether `i` is an index of `xs`.
+ @pub
+ inRange : {a : Type} -> (xs : Array a) -> (i : Int) -> Bool
+-inRange xs i = if i < 0 then False else i < arrayLen xs
++inRange xs i
++  | i < 0 = False
++  | otherwise = i < arrayLen xs
+ 
+ -- The element at `i`, counting from zero, if there is one.
+ @pub
+@@ -67,7 +69,9 @@ last xs = get xs (arrayLen xs - 1)
+ -- `xs` with `x` at `i`, if `i` is an index of it; `xs` as it was if not.
+ @pub
+ set : {a : Type} -> (xs : Array a) -> (i : Int) -> (x : a) -> Array a
+-set xs i x = if inRange xs i then arraySet xs i x else xs
++set xs i x
++  | inRange xs i = arraySet xs i x
++  | otherwise = xs
+ 
+ -- `xs` with what is at `i` replaced by `f` of it.
+ @pub
+@@ -85,7 +89,9 @@ push xs x = arrayPush xs x
+ -- All but the last; an empty array stays empty.
+ @pub
+ pop : {a : Type} -> (xs : Array a) -> Array a
+-pop xs = if arrayLen xs == 0 then xs else arrayPop xs
++pop xs
++  | arrayLen xs == 0 = xs
++  | otherwise = arrayPop xs
+ 
+ -- The elements from `from` up to but not including `to`, as far as there
+ -- are any.
+@@ -250,11 +256,15 @@ range lo hi = rangeFrom lo hi #[; ]
+ -- `lo`. (`hi` may be the largest `Int`: nothing past it is counted to.)
+ @pub
+ rangeInclusive : (lo : Int) -> (hi : Int) -> Array Int
+-rangeInclusive lo hi = if hi < lo then #[; ] else arrayPush (range lo hi) hi
++rangeInclusive lo hi
++  | hi < lo = #[; ]
++  | otherwise = arrayPush (range lo hi) hi
+ 
+ @terminating
+ rangeFrom : (i : Int) -> (hi : Int) -> Array Int -> Array Int
+-rangeFrom i hi acc = if i < hi then rangeFrom (i + 1) hi (arrayPush acc i) else acc
++rangeFrom i hi acc
++  | i < hi = rangeFrom (i + 1) hi (arrayPush acc i)
++  | otherwise = acc
+ 
+ -- `n` copies of `x`.
+ @pub
+@@ -263,7 +273,9 @@ replicate n x = replicateOnto n x #[; ]
+ 
+ @terminating
+ replicateOnto : {a : Type} -> (n : Int) -> (x : a) -> Array a -> Array a
+-replicateOnto n x acc = if n < 1 then acc else replicateOnto (n - 1) x (arrayPush acc x)
++replicateOnto n x acc
++  | n < 1 = acc
++  | otherwise = replicateOnto (n - 1) x (arrayPush acc x)
+ 
+ -- `f` of the elements in the same places, as many as the shorter has.
+ @pub
+diff --git a/lib/Std/src/Collections/HashMap.idl b/lib/Std/src/Collections/HashMap.idl
+index 37fdbc52..5eb483ff 100644
+--- a/lib/Std/src/Collections/HashMap.idl
++++ b/lib/Std/src/Collections/HashMap.idl
+@@ -128,7 +128,9 @@ sameKey
+   -> (hk : Int)
+   -> (key : k)
+   -> Bool
+-sameKey eh ek hk key = if eh == hk then ek == key else False
++sameKey eh ek hk key
++  | eh == hk = ek == key
++  | otherwise = False
+ 
+ -- --- reading -----------------------------------------------------------------
+ 
+@@ -164,10 +166,10 @@ lookupIn hk shift key (Bitmap bitmap slots) =
+       Just (Child sub) -> lookupIn hk (shift + bitsPerLevel) key sub
+       Just (Entry eh ek ev) -> if sameKey eh ek hk key then Just ev else Nothing
+       Nothing -> Nothing
+-lookupIn hk shift key (Collision ch pairs) =
+-  if ch != hk
+-    then Nothing
+-    else case pairIndex key pairs of
++lookupIn hk shift key (Collision ch pairs)
++  | ch != hk = Nothing
++  | otherwise =
++    case pairIndex key pairs of
+       Just i -> Std.Maybe.map snd (A.get pairs i)
+       Nothing -> Nothing
+ 
+@@ -257,10 +259,10 @@ split
+   -> (k2 : k)
+   -> (v2 : v)
+   -> HNode k v
+-split shift h1 k1 v1 h2 k2 v2 =
+-  if shift > lastShift
+-    then Collision h1 #[(k1, v1); (k2, v2)]
+-    else let
++split shift h1 k1 v1 h2 k2 v2
++  | shift > lastShift = Collision h1 #[(k1, v1); (k2, v2)]
++  | otherwise =
++    let
+       i1 = bitAnd (ushr h1 shift) 31
+     in let
+       i2 = bitAnd (ushr h2 shift) 31
+@@ -332,19 +334,19 @@ deleteIn hk shift key (Bitmap bitmap slots) =
+ -- had if that key had been inserted alone, which keeps a map's shape a
+ -- function of what is in it.
+ collapse : {k v : Type} -> (node : HNode k v) -> HSlot k v
+-collapse (Collision ch pairs) =
+-  if arrayLen pairs == 1
+-    then case A.get pairs 0 of
++collapse (Collision ch pairs)
++  | arrayLen pairs == 1 =
++    case A.get pairs 0 of
+       Just (ek, ev) -> Entry ch ek ev
+       Nothing -> Child (Collision ch pairs)
+-    else Child (Collision ch pairs)
+-collapse (Bitmap bitmap slots) =
+-  if arrayLen slots == 1
+-    then case A.get slots 0 of
++  | otherwise = Child (Collision ch pairs)
++collapse (Bitmap bitmap slots)
++  | arrayLen slots == 1 =
++    case A.get slots 0 of
+       Just (Entry eh ek ev) -> Entry eh ek ev
+       Just (Child sub) -> Child (Bitmap bitmap slots)
+       Nothing -> Child (Bitmap bitmap slots)
+-    else Child (Bitmap bitmap slots)
++  | otherwise = Child (Bitmap bitmap slots)
+ 
+ -- What `key` holds, given to `f`, if it holds anything.
+ @pub
+@@ -576,7 +578,9 @@ hashSum acc ((hk, key, val) :: rest) = hashSum (acc + combine hk (hash val)) res
+ -- Two maps are equal when they hold the same keys with equal values,
+ -- however they were built.
+ instance PartialEq k => PartialEq v => PartialEq (HashMapBy k h v) where
+-  (==) l r = if entryCount l == entryCount r then allIn (hashedEntries l) (rootOf r) else False
++  (==) l r
++    | entryCount l == entryCount r = allIn (hashedEntries l) (rootOf r)
++    | otherwise = False
+ 
+ -- A map as it could be built, `HashMap.fromList #[("one", 1)]`, its
+ -- entries in the fold's order.
+diff --git a/lib/Std/src/Collections/HashTable.idl b/lib/Std/src/Collections/HashTable.idl
+index e5b28275..e7e109a7 100644
+--- a/lib/Std/src/Collections/HashTable.idl
++++ b/lib/Std/src/Collections/HashTable.idl
+@@ -62,7 +62,9 @@ capacityFor n = capacityUp initialCapacity (n * 4 / 3 + 1)
+ 
+ @terminating
+ capacityUp : (c : [] Int) -> (want : [] Int) -> Int
+-capacityUp c want = if c >= want then c else capacityUp (c * 2) want
++capacityUp c want
++  | c >= want = c
++  | otherwise = capacityUp (c * 2) want
+ 
+ -- How many entries, and the table back.
+ @pub
+@@ -317,7 +319,9 @@ clear (HashTable.Table slots n tombs) =
+ 
+ @terminating
+ emptied : {k v : Type} -> MArray (Slot k v) -> (i : [] Int) -> (cap : [] Int) -> MArray (Slot k v)
+-emptied slots i cap = if i >= cap then slots else emptied (M.write slots i Slot.Empty) (i + 1) cap
++emptied slots i cap
++  | i >= cap = slots
++  | otherwise = emptied (M.write slots i Slot.Empty) (i + 1) cap
+ 
+ -- The table rebuilt once three quarters of its slots are entries or
+ -- tombstones: twice the size if it is the entries that fill it, the same
+@@ -344,10 +348,10 @@ moved
+   -> (i : [] Int)
+   -> (cap : [] Int)
+   -> MArray (Slot k v)
+-moved old fresh mask i cap =
+-  if i >= cap
+-    then (let ignored = M.freeze old in fresh)
+-    else case M.readOr Slot.Empty old i of
++moved old fresh mask i cap
++  | i >= cap = let ignored = M.freeze old in fresh
++  | otherwise =
++    case M.readOr Slot.Empty old i of
+       (b, o2) ->
+         let
+           [slot] = b
+@@ -405,10 +409,10 @@ foldSlots
+   -> (i : [] Int)
+   -> (cap : [] Int)
+   -> a []
+-foldSlots f acc slots i cap =
+-  if i >= cap
+-    then (let ignored = M.freeze slots in [acc])
+-    else case M.readOr Slot.Empty slots i of
++foldSlots f acc slots i cap
++  | i >= cap = let ignored = M.freeze slots in [acc]
++  | otherwise =
++    case M.readOr Slot.Empty slots i of
+       (b, s2) ->
+         let
+           [slot] = b
+diff --git a/lib/Std/src/Collections/List.idl b/lib/Std/src/Collections/List.idl
+index 246a2a1c..0927e0a8 100644
+--- a/lib/Std/src/Collections/List.idl
++++ b/lib/Std/src/Collections/List.idl
+@@ -124,7 +124,9 @@ filterMap f (x :: xs) =
+ @pub
+ filter : {a : Type} -> (p : ((x : a) -> Bool ! e)) -> (xs : List a) -> List a ! e
+ filter p Nil = Nil
+-filter p (x :: xs) = if p x then x :: filter p xs else filter p xs
++filter p (x :: xs)
++  | p x = x :: filter p xs
++  | otherwise = filter p xs
+ 
+ -- Those that pass, and those that do not.
+ @pub
+@@ -137,19 +139,25 @@ partition p (x :: xs) =
+ @pub
+ find : {a : Type} -> (p : ((x : a) -> Bool ! e)) -> (xs : List a) -> Maybe a ! e
+ find p Nil = Nothing
+-find p (x :: xs) = if p x then Just x else find p xs
++find p (x :: xs)
++  | p x = Just x
++  | otherwise = find p xs
+ 
+ -- Whether every element passes; it stops at the first that fails.
+ @pub
+ all : {a : Type} -> (p : a -> Bool ! e) -> (xs : List a) -> Bool ! e
+ all p Nil = True
+-all p (x :: xs) = if p x then all p xs else False
++all p (x :: xs)
++  | p x = all p xs
++  | otherwise = False
+ 
+ -- Whether some element passes; it stops at the first that does.
+ @pub
+ any : {a : Type} -> (p : a -> Bool ! e) -> (xs : List a) -> Bool ! e
+ any p Nil = False
+-any p (x :: xs) = if p x then True else any p xs
++any p (x :: xs)
++  | p x = True
++  | otherwise = any p xs
+ 
+ @pub
+ sum : List Int -> Int
+@@ -244,7 +252,9 @@ lookup
+   -> (pairs : List (k, v))
+   -> Maybe v
+ lookup eq key Nil = Nothing
+-lookup eq key ((k, v) :: rest) = if eq key k then Just v else lookup eq key rest
++lookup eq key ((k, v) :: rest)
++  | eq key k = Just v
++  | otherwise = lookup eq key rest
+ 
+ -- The list in order, as `cmp` compares: an insertion sort, stable, and seen
+ -- to end, as it only ever takes lists apart.
+diff --git a/lib/Std/src/Collections/MArray.idl b/lib/Std/src/Collections/MArray.idl
+index 0b0acb8c..6fef0681 100644
+--- a/lib/Std/src/Collections/MArray.idl
++++ b/lib/Std/src/Collections/MArray.idl
+@@ -154,4 +154,6 @@ generateFrom
+   -> (f : [] ((i : [] Int) -> a))
+   -> (i : [] Int)
+   -> MArray a
+-generateFrom m n f i = if i < n then generateFrom (marraySet m i (f i)) n f (i + 1) else m
++generateFrom m n f i
++  | i < n = generateFrom (marraySet m i (f i)) n f (i + 1)
++  | otherwise = m
+diff --git a/lib/Std/src/Collections/Tree.idl b/lib/Std/src/Collections/Tree.idl
+index a805aad8..5938e275 100644
+--- a/lib/Std/src/Collections/Tree.idl
++++ b/lib/Std/src/Collections/Tree.idl
+@@ -42,13 +42,18 @@ depth (Node l x r) = 1 + max (depth l) (depth r)
+ @pub
+ insert : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Tree a
+ insert x Leaf = Node Leaf x Leaf
+-insert x (Node l y r) =
+-  if x < y then Node (insert x l) y r else if y < x then Node l y (insert x r) else Node l y r
++insert x (Node l y r)
++  | x < y = Node (insert x l) y r
++  | y < x = Node l y (insert x r)
++  | otherwise = Node l y r
+ 
+ @pub
+ member : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Bool
+ member x Leaf = False
+-member x (Node l y r) = if x < y then member x l else if y < x then member x r else True
++member x (Node l y r)
++  | x < y = member x l
++  | y < x = member x r
++  | otherwise = True
+ 
+ @pub
+ minElem : {a : Type} -> (t : Tree a) -> Maybe a
+@@ -82,8 +87,10 @@ removeRoot l r = spliceMin l r
+ @pub
+ delete : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Tree a
+ delete x Leaf = Leaf
+-delete x (Node l y r) =
+-  if x < y then Node (delete x l) y r else if y < x then Node l y (delete x r) else removeRoot l r
++delete x (Node l y r)
++  | x < y = Node (delete x l) y r
++  | y < x = Node l y (delete x r)
++  | otherwise = removeRoot l r
+ 
+ -- ---------------------------------------------------------------------------
+ -- Converting
+@@ -154,4 +161,7 @@ lessList : {a : Type} -> {auto o : PartialOrd a} -> List a -> List a -> Bool
+ lessList Nil Nil = False
+ lessList Nil (y :: ys) = True
+ lessList (x :: xs) Nil = False
+-lessList (x :: xs) (y :: ys) = if x < y then True else if y < x then False else lessList xs ys
++lessList (x :: xs) (y :: ys)
++  | x < y = True
++  | y < x = False
++  | otherwise = lessList xs ys
+diff --git a/lib/Std/src/Collections/UnionFind.idl b/lib/Std/src/Collections/UnionFind.idl
+index 58a0e3a1..6a55cb38 100644
+--- a/lib/Std/src/Collections/UnionFind.idl
++++ b/lib/Std/src/Collections/UnionFind.idl
+@@ -56,7 +56,9 @@ empty = Forest V.empty V.empty V.empty 0
+ -- The elements `0` to `n - 1`, each in a group of its own holding `x`.
+ @pub
+ make : {a : Type} -> (n : Int) -> (x : a) -> UnionFind a
+-make n x = if n < 1 then empty else Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
++make n x
++  | n < 1 = empty
++  | otherwise = Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
+ 
+ -- A new element, in a group of its own holding `x`: it is the number
+ -- `size` was, given with the union-find that has it.
+@@ -81,7 +83,9 @@ count (Forest parents sizes values parts) = parts
+ -- Whether `i` is an element.
+ @pub
+ member : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Bool
+-member i uf = if i < 0 then False else i < size uf
++member i uf
++  | i < 0 = False
++  | otherwise = i < size uf
+ 
+ -- Finding.
+ 
+@@ -140,10 +144,10 @@ unionWith
+   -> (j : Int)
+   -> (uf : UnionFind a)
+   -> UnionFind a
+-unionWith f i j uf =
+-  if same i j uf
+-    then uf
+-    else if member i uf and member j uf then join f (find i uf) (find j uf) uf else uf
++unionWith f i j uf
++  | same i j uf = uf
++  | member i uf and member j uf = join f (find i uf) (find j uf) uf
++  | otherwise = uf
+ 
+ -- Two representatives' groups, joined: the smaller tree goes under the
+ -- larger, so no path grows unless the group it is in at least doubles.
+diff --git a/lib/Std/src/Collections/Vector.idl b/lib/Std/src/Collections/Vector.idl
+index 0c9a3aed..98913b78 100644
+--- a/lib/Std/src/Collections/Vector.idl
++++ b/lib/Std/src/Collections/Vector.idl
+@@ -59,13 +59,17 @@ bits = 5
+ -- 2 to the `n`.
+ @terminating
+ pow2 : (n : Int) -> Int
+-pow2 n = if n < 1 then 1 else 2 * pow2 (n - 1)
++pow2 n
++  | n < 1 = 1
++  | otherwise = 2 * pow2 (n - 1)
+ 
+ -- Arrays, end on.
+ 
+ -- The last element, or `d` if there is none.
+ aLast : {a : Type} -> (d : a) -> (xs : Array a) -> a
+-aLast d xs = if arrayLen xs == 0 then d else arrayGetOr d xs (arrayLen xs - 1)
++aLast d xs
++  | arrayLen xs == 0 = d
++  | otherwise = arrayGetOr d xs (arrayLen xs - 1)
+ 
+ aInit : {a : Type} -> (xs : Array a) -> Array a
+ aInit xs = arraySlice xs 0 (arrayLen xs - 1)
+@@ -106,10 +110,9 @@ nodeCap shift = pow2 (shift + bits)
+ nodeLen : {a : Type} -> (shift : Int) -> (node : VNode a) -> Int
+ nodeLen shift (Leaf xs) = arrayLen xs
+ nodeLen shift (Branch (Just sizes) kids) = aLast 0 sizes
+-nodeLen shift (Branch Nothing kids) =
+-  if arrayLen kids == 0
+-    then 0
+-    else (arrayLen kids - 1) * pow2 shift + nodeLen (shift - bits) (aLast emptyNode kids)
++nodeLen shift (Branch Nothing kids)
++  | arrayLen kids == 0 = 0
++  | otherwise = (arrayLen kids - 1) * pow2 shift + nodeLen (shift - bits) (aLast emptyNode kids)
+ 
+ -- The running lengths of `kids`, children of a node at `shift`.
+ sizesOf : {a : Type} -> (shift : Int) -> (kids : Array (VNode a)) -> Array Int
+@@ -158,7 +161,9 @@ findSlot sizes i k =
+ 
+ -- `i`, inside the child at `slot` of a relaxed branch.
+ within : (sizes : Array Int) -> (i : Int) -> (slot : Int) -> Int
+-within sizes i slot = if slot == 0 then i else i - arrayGetOr 0 sizes (slot - 1)
++within sizes i slot
++  | slot == 0 = i
++  | otherwise = i - arrayGetOr 0 sizes (slot - 1)
+ 
+ -- The element at `i` of a node, which is in range: `Nothing` if it were
+ -- not.
+@@ -200,7 +205,9 @@ nodeUpdate shift (Branch (Just sizes) kids) i x =
+ 
+ -- Where the chunk from `i` ends, in an array `n` long.
+ chunkEnd : (i : Int) -> (n : Int) -> Int
+-chunkEnd i n = if i + width < n then i + width else n
++chunkEnd i n
++  | i + width < n = i + width
++  | otherwise = n
+ 
+ -- The array, in leaves of `width`.
+ leavesOf : {a : Type} -> (xs : Array a) -> Array (VNode a)
+@@ -208,10 +215,10 @@ leavesOf xs = leavesFrom xs 0 #[; ]
+ 
+ @terminating
+ leavesFrom : {a : Type} -> (xs : Array a) -> (i : Int) -> Array (VNode a) -> Array (VNode a)
+-leavesFrom xs i acc =
+-  if i < arrayLen xs
+-    then leavesFrom xs (chunkEnd i (arrayLen xs)) (arrayPush acc (Leaf (arraySlice xs i (chunkEnd i (arrayLen xs)))))
+-    else acc
++leavesFrom xs i acc
++  | i < arrayLen xs =
++    leavesFrom xs (chunkEnd i (arrayLen xs)) (arrayPush acc (Leaf (arraySlice xs i (chunkEnd i (arrayLen xs)))))
++  | otherwise = acc
+ 
+ -- The nodes, in balanced branches of `width`.
+ group : {a : Type} -> (nodes : Array (VNode a)) -> Array (VNode a)
+@@ -224,10 +231,10 @@ groupFrom
+   -> (i : Int)
+   -> Array (VNode a)
+   -> Array (VNode a)
+-groupFrom nodes i acc =
+-  if i < arrayLen nodes
+-    then groupFrom nodes (chunkEnd i (arrayLen nodes)) (arrayPush acc (Branch Nothing (arraySlice nodes i (chunkEnd i (arrayLen nodes)))))
+-    else acc
++groupFrom nodes i acc
++  | i < arrayLen nodes =
++    groupFrom nodes (chunkEnd i (arrayLen nodes)) (arrayPush acc (Branch Nothing (arraySlice nodes i (chunkEnd i (arrayLen nodes)))))
++  | otherwise = acc
+ 
+ -- The tree of a non-empty array: its root, and the root's shift.
+ buildNode : {a : Type} -> (xs : Array a) -> VNode a
+@@ -238,12 +245,15 @@ buildShift xs = buildLevel bits (leavesOf xs)
+ 
+ @terminating
+ buildUp : {a : Type} -> (nodes : Array (VNode a)) -> VNode a
+-buildUp nodes = if arrayLen nodes < width + 1 then Branch Nothing nodes else buildUp (group nodes)
++buildUp nodes
++  | arrayLen nodes < width + 1 = Branch Nothing nodes
++  | otherwise = buildUp (group nodes)
+ 
+ @terminating
+ buildLevel : {a : Type} -> (level : Int) -> (nodes : Array (VNode a)) -> Int
+-buildLevel level nodes =
+-  if arrayLen nodes < width + 1 then level else buildLevel (level + bits) (group nodes)
++buildLevel level nodes
++  | arrayLen nodes < width + 1 = level
++  | otherwise = buildLevel (level + bits) (group nodes)
+ 
+ -- Every element of a node, in order.
+ @terminating
+@@ -263,19 +273,19 @@ nodesToArray kids i acc =
+ -- A path down to a leaf of `chunk`, from `shift`.
+ @terminating
+ newSpine : {a : Type} -> (shift : Int) -> (chunk : Array a) -> VNode a
+-newSpine shift chunk =
+-  if shift == 0 then Leaf chunk else Branch Nothing #[newSpine (shift - bits) chunk; ]
++newSpine shift chunk
++  | shift == 0 = Leaf chunk
++  | otherwise = Branch Nothing #[newSpine (shift - bits) chunk; ]
+ 
+ -- `chunk`, as the last leaf of `node`, which has room for it.
+ @terminating
+ appendChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array a) -> VNode a
+ appendChunk shift (Leaf xs) chunk = Leaf xs
+-appendChunk shift (Branch sizes kids) chunk =
+-  if shift == bits
+-    then rebuild shift sizes (arrayPush kids (Leaf chunk))
+-    else if nodeLen (shift - bits) (aLast emptyNode kids) + width < nodeCap (shift - bits) + 1
+-      then rebuild shift sizes (aSetLast kids (appendChunk (shift - bits) (aLast emptyNode kids) chunk))
+-      else rebuild shift sizes (arrayPush kids (newSpine (shift - bits) chunk))
++appendChunk shift (Branch sizes kids) chunk
++  | shift == bits = rebuild shift sizes (arrayPush kids (Leaf chunk))
++  | nodeLen (shift - bits) (aLast emptyNode kids) + width < nodeCap (shift - bits) + 1 =
++    rebuild shift sizes (aSetLast kids (appendChunk (shift - bits) (aLast emptyNode kids) chunk))
++  | otherwise = rebuild shift sizes (arrayPush kids (newSpine (shift - bits) chunk))
+ 
+ -- Whether a node at `shift` has room for another chunk.
+ fits : {a : Type} -> (shift : Int) -> (node : VNode a) -> Bool
+@@ -284,32 +294,32 @@ fits shift node = nodeLen shift node + width < nodeCap shift + 1
+ -- After a chunk is pushed onto the back (or the front): the shift, which
+ -- is one level more if the root was full, and the root.
+ pushedShift : {a : Type} -> (shift : Int) -> (node : VNode a) -> Int
+-pushedShift shift node = if fits shift node then shift else shift + bits
++pushedShift shift node
++  | fits shift node = shift
++  | otherwise = shift + bits
+ 
+ pushBackNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array a) -> VNode a
+-pushBackNode shift node chunk =
+-  if fits shift node
+-    then appendChunk shift node chunk
+-    else appendChunk (shift + bits) (Branch Nothing #[node; ]) chunk
++pushBackNode shift node chunk
++  | fits shift node = appendChunk shift node chunk
++  | otherwise = appendChunk (shift + bits) (Branch Nothing #[node; ]) chunk
+ 
+ -- The last leaf's elements, and the node without it.
+ @terminating
+ lastChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> Array a
+ lastChunk shift (Leaf xs) = xs
+-lastChunk shift (Branch sizes kids) =
+-  if shift == bits
+-    then leafOf (aLast emptyNode kids)
+-    else lastChunk (shift - bits) (aLast emptyNode kids)
++lastChunk shift (Branch sizes kids)
++  | shift == bits = leafOf (aLast emptyNode kids)
++  | otherwise = lastChunk (shift - bits) (aLast emptyNode kids)
+ 
+ @terminating
+ popBackNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> VNode a
+ popBackNode shift (Leaf xs) = emptyNode
+-popBackNode shift (Branch sizes kids) =
+-  if shift == bits
+-    then rebuild shift sizes (aInit kids)
+-    else if nodeLen (shift - bits) (popBackNode (shift - bits) (aLast emptyNode kids)) == 0
+-      then rebuild shift sizes (aInit kids)
+-      else rebuild shift sizes (aSetLast kids (popBackNode (shift - bits) (aLast emptyNode kids)))
++popBackNode shift (Branch sizes kids)
++  | shift == bits = rebuild shift sizes (aInit kids)
++  | nodeLen (shift - bits) (popBackNode (shift - bits) (aLast emptyNode kids)) == 0 =
++    rebuild shift sizes (aInit kids)
++  | otherwise =
++    rebuild shift sizes (aSetLast kids (popBackNode (shift - bits) (aLast emptyNode kids)))
+ 
+ -- What a leaf holds; a branch where a leaf should be, nothing.
+ leafOf : {a : Type} -> (node : VNode a) -> Array a
+@@ -321,22 +331,20 @@ leafOf (Branch sizes kids) = #[; ]
+ @terminating
+ shrunkShift : {a : Type} -> (shift : Int) -> (node : VNode a) -> Int
+ shrunkShift shift (Leaf xs) = shift
+-shrunkShift shift (Branch sizes kids) =
+-  if bits < shift
+-    then (if arrayLen kids == 1
+-      then shrunkShift (shift - bits) (arrayGetOr emptyNode kids 0)
+-      else shift)
+-    else shift
++shrunkShift shift (Branch sizes kids)
++  | bits < shift =
++    if arrayLen kids == 1 then shrunkShift (shift - bits) (arrayGetOr emptyNode kids 0) else shift
++  | otherwise = shift
+ 
+ @terminating
+ shrunkNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> VNode a
+ shrunkNode shift (Leaf xs) = Leaf xs
+-shrunkNode shift (Branch sizes kids) =
+-  if bits < shift
+-    then (if arrayLen kids == 1
++shrunkNode shift (Branch sizes kids)
++  | bits < shift =
++    if arrayLen kids == 1
+       then shrunkNode (shift - bits) (arrayGetOr emptyNode kids 0)
+-      else Branch sizes kids)
+-    else Branch sizes kids
++      else Branch sizes kids
++  | otherwise = Branch sizes kids
+ 
+ -- A whole chunk, onto the bottom left: what is in front of the first leaf
+ -- makes the branches relaxed.
+@@ -344,37 +352,34 @@ shrunkNode shift (Branch sizes kids) =
+ @terminating
+ prependChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array a) -> VNode a
+ prependChunk shift (Leaf xs) chunk = Leaf xs
+-prependChunk shift (Branch sizes kids) chunk =
+-  if shift == bits
+-    then relaxed shift (arrayConcat #[Leaf chunk; ] kids)
+-    else if nodeLen (shift - bits) (arrayGetOr emptyNode kids 0) + width < nodeCap (shift - bits) + 1
+-      then relaxed shift (arraySet kids 0 (prependChunk (shift - bits) (arrayGetOr emptyNode kids 0) chunk))
+-      else relaxed shift (arrayConcat #[newSpine (shift - bits) chunk; ] kids)
++prependChunk shift (Branch sizes kids) chunk
++  | shift == bits = relaxed shift (arrayConcat #[Leaf chunk; ] kids)
++  | nodeLen (shift - bits) (arrayGetOr emptyNode kids 0) + width < nodeCap (shift - bits) + 1 =
++    relaxed shift (arraySet kids 0 (prependChunk (shift - bits) (arrayGetOr emptyNode kids 0) chunk))
++  | otherwise = relaxed shift (arrayConcat #[newSpine (shift - bits) chunk; ] kids)
+ 
+ pushFrontNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array a) -> VNode a
+-pushFrontNode shift node chunk =
+-  if fits shift node
+-    then prependChunk shift node chunk
+-    else prependChunk (shift + bits) (Branch Nothing #[node; ]) chunk
++pushFrontNode shift node chunk
++  | fits shift node = prependChunk shift node chunk
++  | otherwise = prependChunk (shift + bits) (Branch Nothing #[node; ]) chunk
+ 
+ -- The first leaf's elements, and the node without it.
+ @terminating
+ firstChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> Array a
+ firstChunk shift (Leaf xs) = xs
+-firstChunk shift (Branch sizes kids) =
+-  if shift == bits
+-    then leafOf (arrayGetOr emptyNode kids 0)
+-    else firstChunk (shift - bits) (arrayGetOr emptyNode kids 0)
++firstChunk shift (Branch sizes kids)
++  | shift == bits = leafOf (arrayGetOr emptyNode kids 0)
++  | otherwise = firstChunk (shift - bits) (arrayGetOr emptyNode kids 0)
+ 
+ @terminating
+ popFrontNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> VNode a
+ popFrontNode shift (Leaf xs) = emptyNode
+-popFrontNode shift (Branch sizes kids) =
+-  if shift == bits
+-    then relaxed shift (aTail kids)
+-    else if nodeLen (shift - bits) (popFrontNode (shift - bits) (arrayGetOr emptyNode kids 0)) == 0
+-      then relaxed shift (aTail kids)
+-      else relaxed shift (arraySet kids 0 (popFrontNode (shift - bits) (arrayGetOr emptyNode kids 0)))
++popFrontNode shift (Branch sizes kids)
++  | shift == bits = relaxed shift (aTail kids)
++  | nodeLen (shift - bits) (popFrontNode (shift - bits) (arrayGetOr emptyNode kids 0)) == 0 =
++    relaxed shift (aTail kids)
++  | otherwise =
++    relaxed shift (arraySet kids 0 (popFrontNode (shift - bits) (arrayGetOr emptyNode kids 0)))
+ 
+ -- Making one.
+ 
+@@ -391,19 +396,18 @@ singleton x = Single #[x; ]
+ -- last is full; the rest waits in the back buffer.
+ @pub
+ fromArray : {a : Type} -> (xs : Array a) -> Vector a
+-fromArray xs =
+-  if arrayLen xs == 0
+-    then Empty
+-    else if arrayLen xs < width + 1
+-      then Single xs
+-      else Full
+-        (arrayLen xs)
+-        (buildShift (wholeOf xs))
+-        #[; ]
+-        #[; ]
+-        (buildNode (wholeOf xs))
+-        #[; ]
+-        (arraySlice xs (wholeCount xs) (arrayLen xs))
++fromArray xs
++  | arrayLen xs == 0 = Empty
++  | arrayLen xs < width + 1 = Single xs
++  | otherwise =
++    Full
++      (arrayLen xs)
++      (buildShift (wholeOf xs))
++      #[; ]
++      #[; ]
++      (buildNode (wholeOf xs))
++      #[; ]
++      (arraySlice xs (wholeCount xs) (arrayLen xs))
+ 
+ -- How many elements of `xs` make whole chunks, and those.
+ wholeCount : {a : Type} -> (xs : Array a) -> Int
+@@ -449,8 +453,9 @@ getOuterF
+   -> (oB : Array a)
+   -> (i : Int)
+   -> Maybe a
+-getOuterF sh oF iF mid iB oB i =
+-  if i < arrayLen oF then A.get oF i else getInnerF sh iF mid iB oB (i - arrayLen oF)
++getOuterF sh oF iF mid iB oB i
++  | i < arrayLen oF = A.get oF i
++  | otherwise = getInnerF sh iF mid iB oB (i - arrayLen oF)
+ 
+ getInnerF
+    : {a : Type}
+@@ -461,8 +466,9 @@ getInnerF
+   -> (oB : Array a)
+   -> (i : Int)
+   -> Maybe a
+-getInnerF sh iF mid iB oB i =
+-  if i < arrayLen iF then A.get iF i else getMid sh mid iB oB (i - arrayLen iF)
++getInnerF sh iF mid iB oB i
++  | i < arrayLen iF = A.get iF i
++  | otherwise = getMid sh mid iB oB (i - arrayLen iF)
+ 
+ getMid
+    : {a : Type}
+@@ -472,21 +478,28 @@ getMid
+   -> (oB : Array a)
+   -> (i : Int)
+   -> Maybe a
+-getMid sh mid iB oB i =
+-  if i < nodeLen sh mid then nodeIndex sh mid i else getBack iB oB (i - nodeLen sh mid)
++getMid sh mid iB oB i
++  | i < nodeLen sh mid = nodeIndex sh mid i
++  | otherwise = getBack iB oB (i - nodeLen sh mid)
+ 
+ getBack : {a : Type} -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> Maybe a
+-getBack iB oB i = if i < arrayLen iB then A.get iB i else A.get oB (i - arrayLen iB)
++getBack iB oB i
++  | i < arrayLen iB = A.get iB i
++  | otherwise = A.get oB (i - arrayLen iB)
+ 
+ -- Whether `i` is an index of `v`.
+ @pub
+ inRange : {a : Type} -> (v : Vector a) -> (i : Int) -> Bool
+-inRange v i = if i < 0 then False else i < len v
++inRange v i
++  | i < 0 = False
++  | otherwise = i < len v
+ 
+ -- The element at `i`, counting from zero, if there is one.
+ @pub
+ get : {a : Type} -> (v : Vector a) -> (i : Int) -> Maybe a
+-get v i = if inRange v i then getU v i else Nothing
++get v i
++  | inRange v i = getU v i
++  | otherwise = Nothing
+ 
+ -- The element at `i`, or `fallback`.
+ @pub
+@@ -511,15 +524,16 @@ nth i v = get v i
+ -- `v` with `x` at `i`, if `i` is an index of it; `v` as it was if not.
+ @pub
+ set : {a : Type} -> (v : Vector a) -> (i : Int) -> (x : a) -> Vector a
+-set v i x = if inRange v i then setU v i x else v
++set v i x
++  | inRange v i = setU v i x
++  | otherwise = v
+ 
+ setU : {a : Type} -> (v : Vector a) -> (i : Int) -> (x : a) -> Vector a
+ setU Empty i x = Empty
+ setU (Single xs) i x = Single (arraySet xs i x)
+-setU (Full n sh oF iF mid iB oB) i x =
+-  if i < arrayLen oF
+-    then Full n sh (arraySet oF i x) iF mid iB oB
+-    else setInnerF n sh oF iF mid iB oB (i - arrayLen oF) x
++setU (Full n sh oF iF mid iB oB) i x
++  | i < arrayLen oF = Full n sh (arraySet oF i x) iF mid iB oB
++  | otherwise = setInnerF n sh oF iF mid iB oB (i - arrayLen oF) x
+ 
+ setInnerF
+    : {a : Type}
+@@ -533,10 +547,9 @@ setInnerF
+   -> (i : Int)
+   -> a
+   -> Vector a
+-setInnerF n sh oF iF mid iB oB i x =
+-  if i < arrayLen iF
+-    then Full n sh oF (arraySet iF i x) mid iB oB
+-    else setMid n sh oF iF mid iB oB (i - arrayLen iF) x
++setInnerF n sh oF iF mid iB oB i x
++  | i < arrayLen iF = Full n sh oF (arraySet iF i x) mid iB oB
++  | otherwise = setMid n sh oF iF mid iB oB (i - arrayLen iF) x
+ 
+ setMid
+    : {a : Type}
+@@ -550,10 +563,9 @@ setMid
+   -> (i : Int)
+   -> a
+   -> Vector a
+-setMid n sh oF iF mid iB oB i x =
+-  if i < nodeLen sh mid
+-    then Full n sh oF iF (nodeUpdate sh mid i x) iB oB
+-    else setBack n sh oF iF mid iB oB (i - nodeLen sh mid) x
++setMid n sh oF iF mid iB oB i x
++  | i < nodeLen sh mid = Full n sh oF iF (nodeUpdate sh mid i x) iB oB
++  | otherwise = setBack n sh oF iF mid iB oB (i - nodeLen sh mid) x
+ 
+ setBack
+    : {a : Type}
+@@ -567,10 +579,9 @@ setBack
+   -> (i : Int)
+   -> a
+   -> Vector a
+-setBack n sh oF iF mid iB oB i x =
+-  if i < arrayLen iB
+-    then Full n sh oF iF mid (arraySet iB i x) oB
+-    else Full n sh oF iF mid iB (arraySet oB (i - arrayLen iB) x)
++setBack n sh oF iF mid iB oB i x
++  | i < arrayLen iB = Full n sh oF iF mid (arraySet iB i x) oB
++  | otherwise = Full n sh oF iF mid iB (arraySet oB (i - arrayLen iB) x)
+ 
+ -- `v` with what is at `i` replaced by `f` of it.
+ @pub
+@@ -585,16 +596,13 @@ updateAt v i f =
+ @pub
+ pushBack : {a : Type} -> (v : Vector a) -> a -> Vector a
+ pushBack Empty x = Single #[x; ]
+-pushBack (Single xs) x =
+-  if arrayLen xs < width
+-    then Single (arrayPush xs x)
+-    else Full (width + 1) bits xs #[; ] emptyNode #[; ] #[x; ]
+-pushBack (Full n sh oF iF mid iB oB) x =
+-  if arrayLen oB < width
+-    then Full (n + 1) sh oF iF mid iB (arrayPush oB x)
+-    else if arrayLen iB == 0
+-      then Full (n + 1) sh oF iF mid oB #[x; ]
+-      else Full (n + 1) (pushedShift sh mid) oF iF (pushBackNode sh mid iB) oB #[x; ]
++pushBack (Single xs) x
++  | arrayLen xs < width = Single (arrayPush xs x)
++  | otherwise = Full (width + 1) bits xs #[; ] emptyNode #[; ] #[x; ]
++pushBack (Full n sh oF iF mid iB oB) x
++  | arrayLen oB < width = Full (n + 1) sh oF iF mid iB (arrayPush oB x)
++  | arrayLen iB == 0 = Full (n + 1) sh oF iF mid oB #[x; ]
++  | otherwise = Full (n + 1) (pushedShift sh mid) oF iF (pushBackNode sh mid iB) oB #[x; ]
+ 
+ -- The one shape an empty vector has, `Empty`, and the small one for what
+ -- fits in a chunk: every way of emptying a vector comes through here.
+@@ -615,54 +623,45 @@ normalize v = v
+ popBack : {a : Type} -> (v : Vector a) -> Vector a
+ popBack Empty = Empty
+ popBack (Single xs) = normalize (Single (aInit xs))
+-popBack (Full n sh oF iF mid iB oB) =
+-  if 0 < arrayLen oB
+-    then normalize (Full (n - 1) sh oF iF mid iB (aInit oB))
+-    -- a buffer one short is no chunk: it moves to the outer place, since
+-    -- what sits in an inner one is pushed into the tree whole
+-    else if 0 < arrayLen iB
+-      then normalize (Full (n - 1) sh oF iF mid #[; ] (aInit iB))
+-      else if 0 < nodeLen sh mid
+-        then normalize (Full (n - 1) (shrunkShift sh (popBackNode sh mid)) oF iF (shrunkNode sh (popBackNode sh mid)) #[
+-          ;
+-        ] (aInit (lastChunk sh mid)))
+-        else if 0 < arrayLen iF
+-          then normalize (Full (n - 1) sh oF #[; ] mid #[; ] (aInit iF))
+-          else normalize (Full (n - 1) sh (aInit oF) #[; ] mid #[; ] #[; ])
++popBack (Full n sh oF iF mid iB oB)
++  | 0 < arrayLen oB = normalize (Full (n - 1) sh oF iF mid iB (aInit oB))
++  -- a buffer one short is no chunk: it moves to the outer place, since
++  -- what sits in an inner one is pushed into the tree whole
++  | 0 < arrayLen iB = normalize (Full (n - 1) sh oF iF mid #[; ] (aInit iB))
++  | 0 < nodeLen sh mid =
++    normalize (Full (n - 1) (shrunkShift sh (popBackNode sh mid)) oF iF (shrunkNode sh (popBackNode sh mid)) #[
++      ;
++    ] (aInit (lastChunk sh mid)))
++  | 0 < arrayLen iF = normalize (Full (n - 1) sh oF #[; ] mid #[; ] (aInit iF))
++  | otherwise = normalize (Full (n - 1) sh (aInit oF) #[; ] mid #[; ] #[; ])
+ 
+ -- Pushing and popping at the front.
+ 
+ @pub
+ pushFront : {a : Type} -> (v : Vector a) -> a -> Vector a
+ pushFront Empty x = Single #[x; ]
+-pushFront (Single xs) x =
+-  if arrayLen xs < width
+-    then Single (arrayConcat #[x; ] xs)
+-    else Full (width + 1) bits #[x; ] #[; ] emptyNode #[; ] xs
+-pushFront (Full n sh oF iF mid iB oB) x =
+-  if arrayLen oF < width
+-    then Full (n + 1) sh (arrayConcat #[x; ] oF) iF mid iB oB
+-    else if arrayLen iF == 0
+-      then Full (n + 1) sh #[x; ] oF mid iB oB
+-      else Full (n + 1) (pushedShift sh mid) #[x; ] oF (pushFrontNode sh mid iF) iB oB
++pushFront (Single xs) x
++  | arrayLen xs < width = Single (arrayConcat #[x; ] xs)
++  | otherwise = Full (width + 1) bits #[x; ] #[; ] emptyNode #[; ] xs
++pushFront (Full n sh oF iF mid iB oB) x
++  | arrayLen oF < width = Full (n + 1) sh (arrayConcat #[x; ] oF) iF mid iB oB
++  | arrayLen iF == 0 = Full (n + 1) sh #[x; ] oF mid iB oB
++  | otherwise = Full (n + 1) (pushedShift sh mid) #[x; ] oF (pushFrontNode sh mid iF) iB oB
+ 
+ -- All but the first; an empty vector stays empty.
+ @pub
+ popFront : {a : Type} -> (v : Vector a) -> Vector a
+ popFront Empty = Empty
+ popFront (Single xs) = normalize (Single (aTail xs))
+-popFront (Full n sh oF iF mid iB oB) =
+-  if 0 < arrayLen oF
+-    then normalize (Full (n - 1) sh (aTail oF) iF mid iB oB)
+-    else if 0 < arrayLen iF
+-      then normalize (Full (n - 1) sh (aTail iF) #[; ] mid iB oB)
+-      else if 0 < nodeLen sh mid
+-        then normalize (Full (n - 1) (shrunkShift sh (popFrontNode sh mid)) (aTail (firstChunk sh mid)) #[
+-          ;
+-        ] (shrunkNode sh (popFrontNode sh mid)) iB oB)
+-        else if 0 < arrayLen iB
+-          then normalize (Full (n - 1) sh (aTail iB) #[; ] mid #[; ] oB)
+-          else normalize (Full (n - 1) sh (aTail oB) #[; ] mid #[; ] #[; ])
++popFront (Full n sh oF iF mid iB oB)
++  | 0 < arrayLen oF = normalize (Full (n - 1) sh (aTail oF) iF mid iB oB)
++  | 0 < arrayLen iF = normalize (Full (n - 1) sh (aTail iF) #[; ] mid iB oB)
++  | 0 < nodeLen sh mid =
++    normalize (Full (n - 1) (shrunkShift sh (popFrontNode sh mid)) (aTail (firstChunk sh mid)) #[
++      ;
++    ] (shrunkNode sh (popFrontNode sh mid)) iB oB)
++  | 0 < arrayLen iB = normalize (Full (n - 1) sh (aTail iB) #[; ] mid #[; ] oB)
++  | otherwise = normalize (Full (n - 1) sh (aTail oB) #[; ] mid #[; ] #[; ])
+ 
+ -- Converting.
+ 
+@@ -682,7 +681,9 @@ toList v = arrayToList (toArray v)
+ -- One vector, then the other.
+ @pub
+ append : {a : Type} -> (l : Vector a) -> (r : Vector a) -> Vector a
+-append l r = if isEmpty l then r else appendFrom l (toArray r) 0
++append l r
++  | isEmpty l = r
++  | otherwise = appendFrom l (toArray r) 0
+ 
+ @terminating
+ appendFrom : {a : Type} -> (v : Vector a) -> (xs : Array a) -> (i : Int) -> Vector a
+@@ -693,7 +694,9 @@ appendFrom v xs i =
+ 
+ -- `n` kept between `0` and the length of `xs`.
+ clampTo : {a : Type} -> (xs : Array a) -> (n : Int) -> Int
+-clampTo xs n = if n < 0 then 0 else (if n < arrayLen xs then n else arrayLen xs)
++clampTo xs n
++  | n < 0 = 0
++  | otherwise = if n < arrayLen xs then n else arrayLen xs
+ 
+ -- The first `n` elements, and the rest.
+ @pub
+@@ -791,7 +794,9 @@ elem x v = elemBy (\(p : Int) (q : Int) -> p == q) x v
+ 
+ @pub
+ notElem : (x : Int) -> (v : Vector Int) -> Bool
+-notElem x v = if elem x v then False else True
++notElem x v
++  | elem x v = False
++  | otherwise = True
+ 
+ @pub
+ sum : (v : Vector Int) -> Int
+@@ -949,7 +954,9 @@ equalBy
+   -> (l : Vector a)
+   -> (r : Vector a)
+   -> Bool
+-equalBy eq l r = if len l == len r then sameFrom eq (toArray l) (toArray r) 0 else False
++equalBy eq l r
++  | len l == len r = sameFrom eq (toArray l) (toArray r) 0
++  | otherwise = False
+ 
+ @terminating
+ sameFrom
+diff --git a/lib/Std/src/Elab.idl b/lib/Std/src/Elab.idl
+index 78932b6b..3a887b9b 100644
+--- a/lib/Std/src/Elab.idl
++++ b/lib/Std/src/Elab.idl
+@@ -199,8 +199,9 @@ attrArgs (Attr name args) = args
+ @pub
+ attrsNamed : String -> List Attr -> List (List Lit)
+ attrsNamed name Nil = Nil
+-attrsNamed name (Attr n args :: rest) =
+-  if n == name then args :: attrsNamed name rest else attrsNamed name rest
++attrsNamed name (Attr n args :: rest)
++  | n == name = args :: attrsNamed name rest
++  | otherwise = attrsNamed name rest
+ 
+ -- Whether an attribute called `name` is among `attrs`.
+ @pub
+@@ -367,10 +368,9 @@ renderParams (Param p (Just k) :: rest) =
+ @terminating
+ renderCtors : List Ctor -> String
+ renderCtors Nil = ""
+-renderCtors cs =
+-  if allFields cs
+-    then " = " ++ S.join " | " (renderFieldCtors cs)
+-    else " where\n" ++ S.join "\n" (renderSigCtors cs)
++renderCtors cs
++  | allFields cs = " = " ++ S.join " | " (renderFieldCtors cs)
++  | otherwise = " where\n" ++ S.join "\n" (renderSigCtors cs)
+ 
+ allFields : List Ctor -> Bool
+ allFields Nil = True
+@@ -424,7 +424,9 @@ renderLits (l :: rest) = renderLit l :: renderLits rest
+ @pub
+ renderLit : Lit -> String
+ renderLit Lit.Unit = "()"
+-renderLit (Lit.Int n) = if n < 0 then "(0 - " ++ showInt (0 - n) ++ ")" else showInt n
++renderLit (Lit.Int n)
++  | n < 0 = "(0 - " ++ showInt (0 - n) ++ ")"
++  | otherwise = showInt n
+ renderLit (Lit.Bool True) = "True"
+ renderLit (Lit.Bool False) = "False"
+ renderLit (Lit.Str s) = "\"" ++ escapeChars (S.chars s) ++ "\""
+@@ -457,7 +459,9 @@ hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
+ -- A name as a binder or a reference: an operator in parentheses.
+ @pub
+ binderName : String -> String
+-binderName name = if isOperator name then "(" ++ name ++ ")" else name
++binderName name
++  | isOperator name = "(" ++ name ++ ")"
++  | otherwise = name
+ 
+ isOperator : String -> Bool
+ isOperator name =
+diff --git a/lib/Std/src/Exn.idl b/lib/Std/src/Exn.idl
+index b01711be..b0a39020 100644
+--- a/lib/Std/src/Exn.idl
++++ b/lib/Std/src/Exn.idl
+@@ -64,9 +64,13 @@ ofMaybe err (Just x) = x
+ -- Nothing, if `cond` holds; otherwise `err`, thrown.
+ @pub
+ ensure : {a : Type} -> Bool -> (err : a) -> () ! Exn a
+-ensure cond err = if cond then () else throw err
++ensure cond err
++  | cond = ()
++  | otherwise = throw err
+ 
+ -- Nothing, unless `cond` holds; then `err`, thrown.
+ @pub
+ refute : {a : Type} -> Bool -> (err : a) -> () ! Exn a
+-refute cond err = if cond then throw err else ()
++refute cond err
++  | cond = throw err
++  | otherwise = ()
+diff --git a/lib/Std/src/Ffi.idl b/lib/Std/src/Ffi.idl
+index 52ab1569..7dfe6c73 100644
+--- a/lib/Std/src/Ffi.idl
++++ b/lib/Std/src/Ffi.idl
+@@ -305,7 +305,9 @@ scalarSize CType.F32 = 4
+ scalarSize t = 8
+ 
+ larger : Int -> Int -> Int
+-larger a b = if a > b then a else b
++larger a b
++  | a > b = a
++  | otherwise = b
+ 
+ widest : List CType -> Int -> Int
+ widest Nil a = a
+@@ -318,11 +320,15 @@ offsetOf fields i = fieldsEnd (before i fields) 0 (alignOf (fieldAt i fields))
+ 
+ before : Int -> List CType -> List CType
+ before i Nil = Nil
+-before i (f :: rest) = if i <= 0 then Nil else f :: before (i - 1) rest
++before i (f :: rest)
++  | i <= 0 = Nil
++  | otherwise = f :: before (i - 1) rest
+ 
+ fieldAt : Int -> List CType -> CType
+ fieldAt i Nil = CType.U8
+-fieldAt i (f :: rest) = if i <= 0 then f else fieldAt (i - 1) rest
++fieldAt i (f :: rest)
++  | i <= 0 = f
++  | otherwise = fieldAt (i - 1) rest
+ 
+ -- Where the fields end, laid out from `at`, and then where one aligned to
+ -- `next` would start.
+@@ -331,7 +337,9 @@ fieldsEnd Nil at next = roundUp at next
+ fieldsEnd (f :: rest) at next = fieldsEnd rest (roundUp at (alignOf f) + sizeOf f) next
+ 
+ roundUp : Int -> Int -> Int
+-roundUp n to = if to <= 1 then n else ((n + to - 1) / to) * to
++roundUp n to
++  | to <= 1 = n
++  | otherwise = ((n + to - 1) / to) * to
+ 
+ -- Field `i` of the struct of `fields` at `p`.
+ @pub
+diff --git a/lib/Std/src/Fs.idl b/lib/Std/src/Fs.idl
+index ec3ed03f..4a3d7a8c 100644
+--- a/lib/Std/src/Fs.idl
++++ b/lib/Std/src/Fs.idl
+@@ -23,10 +23,14 @@ writeLines path lines = writeString path (Std.String.unlines lines)
+ @pub
+ existsAll : (paths : List String) -> Bool ! Fs
+ existsAll Nil = True
+-existsAll (p :: rest) = if exists p then existsAll rest else False
++existsAll (p :: rest)
++  | exists p = existsAll rest
++  | otherwise = False
+ 
+ -- Whether some path exists; it stops at the first that does.
+ @pub
+ existsAny : (paths : List String) -> Bool ! Fs
+ existsAny Nil = False
+-existsAny (p :: rest) = if exists p then True else existsAny rest
++existsAny (p :: rest)
++  | exists p = True
++  | otherwise = existsAny rest
+diff --git a/lib/Std/src/Http.idl b/lib/Std/src/Http.idl
+index c58dd08a..79a4ae97 100644
+--- a/lib/Std/src/Http.idl
++++ b/lib/Std/src/Http.idl
+@@ -168,8 +168,10 @@ bodyText r = bytesToString (Response.body r)
+ -- for a 499, and one outside 100 to 599, which is no status, with nothing.
+ @pub
+ reason : (status : Int) -> String
+-reason status =
+-  if status < 300 then reason1 status else if status < 500 then reason3 status else reason5 status
++reason status
++  | status < 300 = reason1 status
++  | status < 500 = reason3 status
++  | otherwise = reason5 status
+ 
+ reason1 : (status : Int) -> String
+ reason1 status =
+@@ -248,16 +250,13 @@ reason5 status =
+     other -> classOf status
+ 
+ classOf : (status : Int) -> String
+-classOf status =
+-  if status < 100 or status > 599
+-    then ""
+-    else if status < 200
+-      then "Informational"
+-      else if status < 300
+-        then "Successful"
+-        else if status < 400
+-          then "Redirection"
+-          else if status < 500 then "Client Error" else "Server Error"
++classOf status
++  | status < 100 or status > 599 = ""
++  | status < 200 = "Informational"
++  | status < 300 = "Successful"
++  | status < 400 = "Redirection"
++  | status < 500 = "Client Error"
++  | otherwise = "Server Error"
+ 
+ -- --- limits ------------------------------------------------------------------
+ 
+@@ -296,14 +295,11 @@ joinBytes parts = joinRange parts 0 (V.len parts)
+ 
+ @terminating
+ joinRange : (parts : Vector (Array UInt8)) -> (lo : Int) -> (hi : Int) -> Array UInt8
+-joinRange parts lo hi =
+-  if hi - lo <= 0
+-    then bytesEmpty
+-    else if hi - lo == 1
+-      then V.getOr bytesEmpty parts lo
+-      else let
+-        mid = lo + (hi - lo) / 2
+-      in bytesConcat (joinRange parts lo mid) (joinRange parts mid hi)
++joinRange parts lo hi
++  | hi - lo <= 0 = bytesEmpty
++  | hi - lo == 1 = V.getOr bytesEmpty parts lo
++  | otherwise =
++    let mid = lo + (hi - lo) / 2 in bytesConcat (joinRange parts lo mid) (joinRange parts mid hi)
+ 
+ -- The byte at `i` of `b`, as an `Int`.
+ byteOf : (b : Array UInt8) -> (i : Int) -> Int
+@@ -315,15 +311,17 @@ allBytes keep t = allBytesFrom keep t 0
+ 
+ @terminating
+ allBytesFrom : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Bool
+-allBytesFrom keep t i =
+-  if i >= S.byteLength t
+-    then True
+-    else if keep (stringByteAt t i) then allBytesFrom keep t (i + 1) else False
++allBytesFrom keep t i
++  | i >= S.byteLength t = True
++  | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
++  | otherwise = False
+ 
+ -- How many of `t`'s bytes from `i` on `keep` holds of, one after another.
+ @terminating
+ runOf : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Int
+-runOf keep t i = if i < S.byteLength t and keep (stringByteAt t i) then runOf keep t (i + 1) else i
++runOf keep t i
++  | i < S.byteLength t and keep (stringByteAt t i) = runOf keep t (i + 1)
++  | otherwise = i
+ 
+ -- A byte a token -- a method, a header's name -- may hold.
+ tokenByte : (n : Int) -> Bool
+@@ -402,7 +400,9 @@ quoted t =
+   in if V.len cs > 64 then "`" ++ shown ++ "`..." else "`" ++ shown ++ "`"
+ 
+ shownOr : (ch : Char) -> Char
+-shownOr ch = if shownAs ch then ch else charFromCode 63
++shownOr ch
++  | shownAs ch = ch
++  | otherwise = charFromCode 63
+ 
+ shownAs : (ch : Char) -> Bool
+ shownAs ch =
+@@ -431,8 +431,9 @@ failureText (Failure.Refused status why) = why
+ 
+ -- A read that failed part way through a message: `408` where it timed out.
+ readFailed : (why : String) -> Failure
+-readFailed why =
+-  if why == "timed out" then Failure.Refused 408 "timed out" else Failure.Refused 400 why
++readFailed why
++  | why == "timed out" = Failure.Refused 408 "timed out"
++  | otherwise = Failure.Refused 400 why
+ 
+ refused : {a : Type} -> (status : Int) -> (why : String) -> Result Failure a
+ refused status why = Err (Failure.Refused status why)
+@@ -440,20 +441,19 @@ refused status why = Err (Failure.Refused status why)
+ -- Where the first `\r\n\r\n` at or after `i` starts.
+ @terminating
+ blankAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
+-blankAt b i =
+-  if i + 3 >= bytesLength b
+-    then Nothing
+-    else if byteOf b i == 13 and byteOf b (i + 1) == 10 and byteOf b (i + 2) == 13 and byteOf b (i + 3) == 10
+-      then Just i
+-      else blankAt b (i + 1)
++blankAt b i
++  | i + 3 >= bytesLength b = Nothing
++  | byteOf b i == 13 and byteOf b (i + 1) == 10 and byteOf b (i + 2) == 13 and byteOf b (i + 3) == 10 =
++    Just i
++  | otherwise = blankAt b (i + 1)
+ 
+ -- Where the first `\r\n` at or after `i` starts.
+ @terminating
+ lineEndAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
+-lineEndAt b i =
+-  if i + 1 >= bytesLength b
+-    then Nothing
+-    else if byteOf b i == 13 and byteOf b (i + 1) == 10 then Just i else lineEndAt b (i + 1)
++lineEndAt b i
++  | i + 1 >= bytesLength b = Nothing
++  | byteOf b i == 13 and byteOf b (i + 1) == 10 = Just i
++  | otherwise = lineEndAt b (i + 1)
+ 
+ -- A head of at most `most` bytes, and what came after it, from `have` --
+ -- what was read past the message before -- and what more `s` sends, for as
+@@ -465,10 +465,9 @@ readHead
+   -> (alive : (u : ()) -> Bool ! {Net | e})
+   -> (have : Array UInt8)
+   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+-readHead s most alive have =
+-  if bytesLength have == 0
+-    then headFrom s most alive V.empty 0 bytesEmpty
+-    else headWith s most alive V.empty 0 bytesEmpty have
++readHead s most alive have
++  | bytesLength have == 0 = headFrom s most alive V.empty 0 bytesEmpty
++  | otherwise = headWith s most alive V.empty 0 bytesEmpty have
+ 
+ -- `parts` are the `total` bytes so far, `tail` the last three of them.
+ @terminating
+@@ -480,10 +479,10 @@ headFrom
+   -> (total : Int)
+   -> (tail : Array UInt8)
+   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+-headFrom s most alive parts total tail =
+-  if total > 0 and not (alive ())
+-    then refused 408 "the head took too long"
+-    else case Net.read s 16384 of
++headFrom s most alive parts total tail
++  | total > 0 and not (alive ()) = refused 408 "the head took too long"
++  | otherwise =
++    case Net.read s 16384 of
+       Err why -> if total == 0 then Err (Failure.Ended why) else Err (readFailed why)
+       Ok more ->
+         if bytesLength more > 0
+@@ -538,10 +537,10 @@ takeAt
+   -> (at : Int)
+   -> (n : Int)
+   -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
+-takeAt s buf at n =
+-  if bytesLength buf - at >= n
+-    then Ok (bytesSlice buf at (at + n), buf, at + n)
+-    else let
++takeAt s buf at n
++  | bytesLength buf - at >= n = Ok (bytesSlice buf at (at + n), buf, at + n)
++  | otherwise =
++    let
+       first = bytesSlice buf at (bytesLength buf)
+     in case gather s (V.fromList (first :: Nil)) (bytesLength first) n of
+       Err f -> Err f
+@@ -555,10 +554,10 @@ gather
+   -> (got : Int)
+   -> (n : Int)
+   -> Result Failure (Array UInt8) ! {Net | e}
+-gather s parts got n =
+-  if got >= n
+-    then Ok (joinBytes parts)
+-    else case Net.read s (readSize (n - got)) of
++gather s parts got n
++  | got >= n = Ok (joinBytes parts)
++  | otherwise =
++    case Net.read s (readSize (n - got)) of
+       Err why -> Err (readFailed why)
+       Ok more ->
+         if bytesLength more == 0
+@@ -574,10 +573,10 @@ readToEnd
+   -> (parts : Vector (Array UInt8))
+   -> (got : Int)
+   -> Result Failure (Array UInt8) ! {Net | e}
+-readToEnd s most parts got =
+-  if got > most
+-    then refused 413 "the body is too large"
+-    else case Net.read s 65536 of
++readToEnd s most parts got
++  | got > most = refused 413 "the body is too large"
++  | otherwise =
++    case Net.read s 65536 of
+       Err why -> Err (readFailed why)
+       Ok more ->
+         if bytesLength more == 0
+@@ -643,19 +642,19 @@ chunkOf
+   -> (sofar : Int)
+   -> (size : Int)
+   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+-chunkOf s lim buf1 at1 parts sofar size =
+-  if size > lim.maxBody - sofar
+-    then refused 413 "the body is too large"
+-    else if size == 0
+-      then case trailer s lim.maxHead buf1 at1 0 of
+-        Err f -> Err f
+-        Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
+-      else case takeAt s buf1 at1 (size + 2) of
+-        Err f -> Err f
+-        Ok (chunk, buf2, at2) ->
+-          if byteOf chunk size != 13 or byteOf chunk (size + 1) != 10
+-            then refused 400 "a chunk is not ended by a line break"
+-            else chunks s lim buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (sofar + size)
++chunkOf s lim buf1 at1 parts sofar size
++  | size > lim.maxBody - sofar = refused 413 "the body is too large"
++  | size == 0 =
++    case trailer s lim.maxHead buf1 at1 0 of
++      Err f -> Err f
++      Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
++  | otherwise =
++    case takeAt s buf1 at1 (size + 2) of
++      Err f -> Err f
++      Ok (chunk, buf2, at2) ->
++        if byteOf chunk size != 13 or byteOf chunk (size + 1) != 10
++          then refused 400 "a chunk is not ended by a line break"
++          else chunks s lim buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (sofar + size)
+ 
+ -- A chunk's size line, `1*HEXDIG [ ext ]`: the size, of at most fifteen
+ -- digits so that it cannot overflow. An extension may follow the digits
+@@ -698,7 +697,9 @@ trailer s most buf at seen =
+ 
+ -- A hexadecimal number.
+ hexOf : (t : String) -> Maybe Int
+-hexOf t = if t == "" then Nothing else L.foldl hexStep (Just 0) (S.chars (S.toLower t))
++hexOf t
++  | t == "" = Nothing
++  | otherwise = L.foldl hexStep (Just 0) (S.chars (S.toLower t))
+ 
+ hexStep : (acc : Maybe Int) -> (ch : Char) -> Maybe Int
+ hexStep Nothing ch = Nothing
+@@ -713,8 +714,9 @@ hexDigit ch =
+ -- A length: one to eighteen digits, so that it cannot overflow, and no
+ -- sign.
+ lengthOf : (t : String) -> Maybe Int
+-lengthOf t =
+-  if S.isEmpty t or S.byteLength t > 18 or not (allBytes digitByte t) then Nothing else S.toInt t
++lengthOf t
++  | S.isEmpty t or S.byteLength t > 18 or not (allBytes digitByte t) = Nothing
++  | otherwise = S.toInt t
+ 
+ -- A message's headers: a line without a colon, a name that is not a token
+ -- -- a space before the colon, a line folded onto the one before -- or a
+@@ -782,7 +784,9 @@ statusLine start =
+     else Nothing
+ 
+ inStatusRange : (n : Int) -> Maybe Int
+-inStatusRange n = if n >= 100 and n <= 599 then Just n else Nothing
++inStatusRange n
++  | n >= 100 and n <= 599 = Just n
++  | otherwise = Nothing
+ 
+ -- Every value of the headers called `name`, whatever its case.
+ allOf : (name : String) -> (headers : Vector (String, String)) -> Vector String
+@@ -850,10 +854,10 @@ readBody
+   -> (rest : Array UInt8)
+   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+ readBody s lim Framing.NoBody rest = Ok (bytesEmpty, rest)
+-readBody s lim (Framing.Length n) rest =
+-  if n > lim.maxBody
+-    then refused 413 "the body is too large"
+-    else case takeAt s rest 0 n of
++readBody s lim (Framing.Length n) rest
++  | n > lim.maxBody = refused 413 "the body is too large"
++  | otherwise =
++    case takeAt s rest 0 n of
+       Err f -> Err f
+       Ok (body, buf, at) -> Ok (body, bytesSlice buf at (bytesLength buf))
+ readBody s lim Framing.Chunks rest = chunks s lim rest 0 V.empty 0
+@@ -903,17 +907,17 @@ requestBody
+   -> (version : String)
+   -> (headers : Vector (String, String))
+   -> Result Failure (Request, Array UInt8, Bool) ! {Net | e}
+-requestBody lim s rest method target version headers =
+-  if not (hostOk version headers)
+-    then refused 400 "an HTTP/1.1 request has one Host, and it is a host"
+-    else if version == "HTTP/1.0" and not (V.isEmpty (allOf "Transfer-Encoding" headers))
+-      then refused 400 "an HTTP/1.0 request is not chunked"
+-      else case framingOf headers False of
+-        Err f -> Err f
+-        Ok framing ->
+-          case readBody s lim framing rest of
+-            Err f -> Err f
+-            Ok (body, after) -> Ok (requestOf method target version headers body after)
++requestBody lim s rest method target version headers
++  | not (hostOk version headers) = refused 400 "an HTTP/1.1 request has one Host, and it is a host"
++  | version == "HTTP/1.0" and not (V.isEmpty (allOf "Transfer-Encoding" headers)) =
++    refused 400 "an HTTP/1.0 request is not chunked"
++  | otherwise =
++    case framingOf headers False of
++      Err f -> Err f
++      Ok framing ->
++        case readBody s lim framing rest of
++          Err f -> Err f
++          Ok (body, after) -> Ok (requestOf method target version headers body after)
+ 
+ requestOf
+    : (method : String)
+@@ -1049,10 +1053,10 @@ passedOn namedHere h = let n = S.toLower (fst h) in not (hopByHop n) and not (ha
+ -- Why `r` cannot be sent, if it cannot. A `1xx` is no answer: it says
+ -- another is coming.
+ unsendableResponse : (r : Response) -> Maybe String
+-unsendableResponse r =
+-  if r.status < 200 or r.status > 599
+-    then Just ("the status " ++ showInt r.status ++ " is not one a response is sent with")
+-    else unsendable (Response.headers r)
++unsendableResponse r
++  | r.status < 200 or r.status > 599 =
++    Just ("the status " ++ showInt r.status ++ " is not one a response is sent with")
++  | otherwise = unsendable (Response.headers r)
+ 
+ -- Is the connection to be kept after `r`, where it would have been?
+ keepsAfter : (keep : Bool) -> (r : Response) -> Bool
+@@ -1060,18 +1064,17 @@ keepsAfter keep r = keep and not (has "close" (connectionOptions (Response.heade
+ 
+ -- The length `r` is said with, answering `method`.
+ lengthFor : (method : String) -> (r : Response) -> Vector (String, String)
+-lengthFor method r =
+-  if r.status < 200 or r.status == 204 or r.status == 304
+-    then V.empty
+-    else if method == "HEAD" and bytesLength (Response.body r) == 0
+-      then let
+-        given = allOf "Content-Length" (Response.headers r)
+-      in let
+-        n = V.getOr "" given 0
+-      in if V.len given == 1 and M.isJust (lengthOf n)
+-        then V.fromList (("Content-Length", n) :: Nil)
+-        else V.fromList (("Content-Length", "0") :: Nil)
+-      else V.fromList (("Content-Length", showInt (bytesLength (Response.body r))) :: Nil)
++lengthFor method r
++  | r.status < 200 or r.status == 204 or r.status == 304 = V.empty
++  | method == "HEAD" and bytesLength (Response.body r) == 0 =
++    let
++      given = allOf "Content-Length" (Response.headers r)
++    in let
++      n = V.getOr "" given 0
++    in if V.len given == 1 and M.isJust (lengthOf n)
++      then V.fromList (("Content-Length", n) :: Nil)
++      else V.fromList (("Content-Length", "0") :: Nil)
++  | otherwise = V.fromList (("Content-Length", showInt (bytesLength (Response.body r))) :: Nil)
+ 
+ -- `r` to `s`, as an answer to a `GET`: see `writeResponseTo`.
+ @pub
+@@ -1146,10 +1149,10 @@ connection lim s handler have =
+ -- timeout, from now. A read already under way may still take its own
+ -- timeout, so a head takes at most twice that.
+ deadline : (lim : Limits) -> ((u : ()) -> Bool ! Eff) ! Eff
+-deadline lim =
+-  if lim.timeout <= 0
+-    then (\(u : ()) -> True)
+-    else let until = monotonic () + lim.timeout * 1000000 in (\(u : ()) -> monotonic () < until)
++deadline lim
++  | lim.timeout <= 0 = \(u : ()) -> True
++  | otherwise =
++    let until = monotonic () + lim.timeout * 1000000 in (\(u : ()) -> monotonic () < until)
+ 
+ -- `resp` to `s`, answering `method`, unless it cannot be sent; and then
+ -- the next request.
+@@ -1191,10 +1194,10 @@ linger s =
+ 
+ @terminating
+ lingerFor : (s : Stream) -> (left : Int) -> () ! {Net | e}
+-lingerFor s left =
+-  if left <= 0
+-    then ()
+-    else case Net.read s 65536 of
++lingerFor s left
++  | left <= 0 = ()
++  | otherwise =
++    case Net.read s 65536 of
+       Err why -> ()
+       Ok more ->
+         if bytesLength more == 0 then () else lingerFor s (left - max 16384 (bytesLength more))
+@@ -1427,7 +1430,9 @@ portOf : (t : String) -> Maybe Int
+ portOf t = M.andThen inPortRange (lengthOf t)
+ 
+ inPortRange : (n : Int) -> Maybe Int
+-inPortRange n = if n >= 1 and n <= 65535 then Just n else Nothing
++inPortRange n
++  | n >= 1 and n <= 65535 = Just n
++  | otherwise = Nothing
+ 
+ withoutFragment : (url : String) -> String
+ withoutFragment url =
+@@ -1561,7 +1566,9 @@ exchange lim method s head body =
+             Ok r -> Ok r
+ 
+ secured : (u : Url) -> (plain : Stream) -> Result String Stream ! {Net | e}
+-secured u plain = if u.scheme == "https" then Tls.connect plain u.host else Ok plain
++secured u plain
++  | u.scheme == "https" = Tls.connect plain u.host
++  | otherwise = Ok plain
+ 
+ @pub
+ get : (url : String) -> Result String Response ! {Net | e}
+diff --git a/lib/Std/src/Json.idl b/lib/Std/src/Json.idl
+index 7c931cf3..cca49cae 100644
+--- a/lib/Std/src/Json.idl
++++ b/lib/Std/src/Json.idl
+@@ -171,13 +171,16 @@ use Text.*
+ -- is left for the grammar.
+ @terminating
+ skipSpace : (s : String) -> (n : Int) -> (i : Int) -> Int
+-skipSpace s n i =
+-  if i < n
+-    then (let c = stringByteAt s i in if isSpaceByte c then skipSpace s n (i + 1) else i)
+-    else i
++skipSpace s n i
++  | i < n = let c = stringByteAt s i in if isSpaceByte c then skipSpace s n (i + 1) else i
++  | otherwise = i
+ 
+ isSpaceByte : (c : Int) -> Bool
+-isSpaceByte c = if c == 32 then True else if c == 10 then True else if c == 13 then True else c == 9
++isSpaceByte c
++  | c == 32 = True
++  | c == 10 = True
++  | c == 13 = True
++  | otherwise = c == 9
+ 
+ quick : (s : String) -> Maybe Json
+ quick s =
+@@ -189,10 +192,10 @@ quick s =
+ 
+ @terminating
+ scanValue : (s : String) -> (n : Int) -> (i : Int) -> Scan
+-scanValue s n i =
+-  if i >= n
+-    then Lost
+-    else let
++scanValue s n i
++  | i >= n = Lost
++  | otherwise =
++    let
+       c = stringByteAt s i
+     in if c == 34
+       then textScanned (scanText s n (i + 1) (i + 1) Nil)
+@@ -205,12 +208,11 @@ scanValue s n i =
+             else if c >= 48 then (if c <= 57 then scanNumber s n i else scanWords s n i c) else Lost
+ 
+ scanWords : (s : String) -> (n : Int) -> (i : Int) -> (c : Int) -> Scan
+-scanWords s n i c =
+-  if c == 116
+-    then scanWord s n i "true" (Json.Bool True)
+-    else if c == 102
+-      then scanWord s n i "false" (Json.Bool False)
+-      else if c == 110 then scanWord s n i "null" Null else Lost
++scanWords s n i c
++  | c == 116 = scanWord s n i "true" (Json.Bool True)
++  | c == 102 = scanWord s n i "false" (Json.Bool False)
++  | c == 110 = scanWord s n i "null" Null
++  | otherwise = Lost
+ 
+ textScanned : (t : Text) -> Scan
+ textScanned (Read text j) = Got (Json.String text) j
+@@ -226,10 +228,10 @@ scanWord s n i word v =
+ -- the piece being read began, `pieces` what came before it, last first.
+ @terminating
+ scanText : (s : String) -> (n : Int) -> (from : Int) -> (i : Int) -> (pieces : List String) -> Text
+-scanText s n from i pieces =
+-  if i >= n
+-    then Unread
+-    else let
++scanText s n from i pieces
++  | i >= n = Unread
++  | otherwise =
++    let
+       c = stringByteAt s i
+     in if c == 34
+       then Read (joined (stringSlice s from i :: pieces)) (i + 1)
+@@ -254,24 +256,24 @@ scanEscape
+   -> (i : Int)
+   -> (pieces : List String)
+   -> Text
+-scanEscape s n from i pieces =
+-  if i + 1 >= n
+-    then Unread
+-    else if stringByteAt s (i + 1) == 117
+-      then let
+-        hi = hex4 s n (i + 2)
+-      in if hi < 0
+-        then Unread
+-        else if hi >= 55296
+-          then (if hi <= 56319
+-            then scanPair s n from i pieces hi
+-            else (if hi <= 57343
+-              then Unread
+-              else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)))
+-          else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)
+-      else case unescaped (stringByteAt s (i + 1)) of
+-        Just e -> scanText s n (i + 2) (i + 2) (e :: stringSlice s from i :: pieces)
+-        Nothing -> Unread
++scanEscape s n from i pieces
++  | i + 1 >= n = Unread
++  | stringByteAt s (i + 1) == 117 =
++    let
++      hi = hex4 s n (i + 2)
++    in if hi < 0
++      then Unread
++      else if hi >= 55296
++        then (if hi <= 56319
++          then scanPair s n from i pieces hi
++          else (if hi <= 57343
++            then Unread
++            else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)))
++        else scanText s n (i + 6) (i + 6) (codeString hi :: stringSlice s from i :: pieces)
++  | otherwise =
++    case unescaped (stringByteAt s (i + 1)) of
++      Just e -> scanText s n (i + 2) (i + 2) (e :: stringSlice s from i :: pieces)
++      Nothing -> Unread
+ 
+ @terminating
+ scanPair
+@@ -301,72 +303,74 @@ codeString k = charsToString (arrayFromList (charFromCode k :: Nil))
+ 
+ -- The number the four hex digits of `s` at `i` write, or -1.
+ hex4 : (s : String) -> (n : Int) -> (i : Int) -> Int
+-hex4 s n i =
+-  if i + 4 > n
+-    then 0 - 1
+-    else V.foldl (\(acc : Int) (k : Int) ->
++hex4 s n i
++  | i + 4 > n = 0 - 1
++  | otherwise =
++    V.foldl (\(acc : Int) (k : Int) ->
+       let
+         d = hexValue (stringByteAt s (i + k))
+       in if acc < 0 then 0 - 1 else if d < 0 then 0 - 1 else acc * 16 + d) 0 (V.range 0 4)
+ 
+ hexValue : (c : Int) -> Int
+-hexValue c = if c >= 48 then (if c <= 57 then c - 48 else hexLetter c) else 0 - 1
++hexValue c
++  | c >= 48 = if c <= 57 then c - 48 else hexLetter c
++  | otherwise = 0 - 1
+ 
+ hexLetter : (c : Int) -> Int
+-hexLetter c =
+-  if c >= 97
+-    then (if c <= 102 then c - 87 else 0 - 1)
+-    else if c >= 65 then (if c <= 70 then c - 55 else 0 - 1) else 0 - 1
++hexLetter c
++  | c >= 97 = if c <= 102 then c - 87 else 0 - 1
++  | c >= 65 = if c <= 70 then c - 55 else 0 - 1
++  | otherwise = 0 - 1
+ 
+ -- What the character after a backslash stands for: `escapes`'.
+ unescaped : (c : Int) -> Maybe String
+-unescaped c =
+-  if c == 34
+-    then Just (codeString 34)
+-    else if c == 92
+-      then Just (codeString 92)
+-      else if c == 47
+-        then Just "/"
+-        else if c == 110
+-          then Just (codeString 10)
+-          else if c == 114
+-            then Just (codeString 13)
+-            else if c == 116
+-              then Just (codeString 9)
+-              else if c == 98
+-                then Just (codeString 8)
+-                else if c == 102 then Just (codeString 12) else Nothing
++unescaped c
++  | c == 34 = Just (codeString 34)
++  | c == 92 = Just (codeString 92)
++  | c == 47 = Just "/"
++  | c == 110 = Just (codeString 10)
++  | c == 114 = Just (codeString 13)
++  | c == 116 = Just (codeString 9)
++  | c == 98 = Just (codeString 8)
++  | c == 102 = Just (codeString 12)
++  | otherwise = Nothing
+ 
+ isDigitByte : (c : Int) -> Bool
+-isDigitByte c = if c >= 48 then c <= 57 else False
++isDigitByte c
++  | c >= 48 = c <= 57
++  | otherwise = False
+ 
+ @terminating
+ digitsEnd : (s : String) -> (n : Int) -> (i : Int) -> Int
+-digitsEnd s n i =
+-  if i < n then (if isDigitByte (stringByteAt s i) then digitsEnd s n (i + 1) else i) else i
++digitsEnd s n i
++  | i < n = if isDigitByte (stringByteAt s i) then digitsEnd s n (i + 1) else i
++  | otherwise = i
+ 
+ @terminating
+ digitsValue : (s : String) -> (i : Int) -> (stop : Int) -> (acc : Int) -> Int
+-digitsValue s i stop acc =
+-  if i == stop then acc else digitsValue s (i + 1) stop (acc * 10 + (stringByteAt s i - 48))
++digitsValue s i stop acc
++  | i == stop = acc
++  | otherwise = digitsValue s (i + 1) stop (acc * 10 + (stringByteAt s i - 48))
+ 
+ -- Whether `c` could go on a number: a fraction, an exponent, a sign.
+ numberMore : (c : Int) -> Bool
+-numberMore c =
+-  if c == 46
+-    then True
+-    else if c == 101 then True else if c == 69 then True else if c == 43 then True else c == 45
++numberMore c
++  | c == 46 = True
++  | c == 101 = True
++  | c == 69 = True
++  | c == 43 = True
++  | otherwise = c == 45
+ 
+ @terminating
+ numberEnd : (s : String) -> (n : Int) -> (i : Int) -> Int
+-numberEnd s n i =
+-  if i < n
+-    then (let
++numberEnd s n i
++  | i < n =
++    let
+       c = stringByteAt s i
+     in if numberMore c
+       then numberEnd s n (i + 1)
+-      else if isDigitByte c then numberEnd s n (i + 1) else i)
+-    else i
++      else if isDigitByte c then numberEnd s n (i + 1) else i
++  | otherwise = i
+ 
+ -- An integer of at most eighteen digits is added up here; anything else that
+ -- starts as a number goes to the grammar's `number`, by itself (where one an
+@@ -400,10 +404,9 @@ byGrammar s n i =
+ -- From just past `[` and any space after it.
+ @terminating
+ scanArray : (s : String) -> (n : Int) -> (i : Int) -> Scan
+-scanArray s n i =
+-  if i < n
+-    then (if stringByteAt s i == 93 then Got (Array V.empty) (i + 1) else scanItems s n i V.empty)
+-    else Lost
++scanArray s n i
++  | i < n = if stringByteAt s i == 93 then Got (Array V.empty) (i + 1) else scanItems s n i V.empty
++  | otherwise = Lost
+ 
+ @terminating
+ scanItems : (s : String) -> (n : Int) -> (i : Int) -> (acc : Vector Json) -> Scan
+@@ -424,30 +427,27 @@ scanItems s n i acc =
+ -- From just past `{` and any space after it.
+ @terminating
+ scanObject : (s : String) -> (n : Int) -> (i : Int) -> Scan
+-scanObject s n i =
+-  if i < n
+-    then (if stringByteAt s i == 125
+-      then Got (Object V.empty) (i + 1)
+-      else scanMembers s n i V.empty)
+-    else Lost
++scanObject s n i
++  | i < n =
++    if stringByteAt s i == 125 then Got (Object V.empty) (i + 1) else scanMembers s n i V.empty
++  | otherwise = Lost
+ 
+ @terminating
+ scanMembers : (s : String) -> (n : Int) -> (i : Int) -> (acc : Vector (String, Json)) -> Scan
+-scanMembers s n i acc =
+-  if i >= n
+-    then Lost
+-    else if stringByteAt s i != 34
+-      then Lost
+-      else case scanText s n (i + 1) (i + 1) Nil of
+-        Unread -> Lost
+-        Read key j ->
+-          let
+-            k = skipSpace s n j
+-          in if k >= n
++scanMembers s n i acc
++  | i >= n = Lost
++  | stringByteAt s i != 34 = Lost
++  | otherwise =
++    case scanText s n (i + 1) (i + 1) Nil of
++      Unread -> Lost
++      Read key j ->
++        let
++          k = skipSpace s n j
++        in if k >= n
++          then Lost
++          else if stringByteAt s k != 58
+             then Lost
+-            else if stringByteAt s k != 58
+-              then Lost
+-              else afterMember s n key (scanValue s n (skipSpace s n (k + 1))) acc
++            else afterMember s n key (scanValue s n (skipSpace s n (k + 1))) acc
+ 
+ @terminating
+ afterMember
+@@ -575,7 +575,9 @@ whole negative digits =
+ 
+ @terminating
+ pastZeros : (s : String) -> (i : Int) -> (n : Int) -> Int
+-pastZeros s i n = if i < n and stringByteAt s i == 48 then pastZeros s (i + 1) n else i
++pastZeros s i n
++  | i < n and stringByteAt s i == 48 = pastZeros s (i + 1) n
++  | otherwise = i
+ 
+ -- A string. `\uXXXX` is read by the scanner (`scanText`); this, which a
+ -- string reaches only when the scanner could not read it, has no rule for
+@@ -633,15 +635,15 @@ renderIndented v = renderAt 0 v
+ 
+ @terminating
+ renderAt : (depth : Int) -> (v : Json) -> String
+-renderAt depth (Array xs) =
+-  if V.isEmpty xs
+-    then "[]"
+-    else "[\n" ++ S.join ",\n" (V.toList (V.map (\(x : Json) ->
++renderAt depth (Array xs)
++  | V.isEmpty xs = "[]"
++  | otherwise =
++    "[\n" ++ S.join ",\n" (V.toList (V.map (\(x : Json) ->
+       pad (depth + 1) ++ renderAt (depth + 1) x) xs)) ++ "\n" ++ pad depth ++ "]"
+-renderAt depth (Object fs) =
+-  if V.isEmpty fs
+-    then "{}"
+-    else "{\n" ++ S.join ",\n" (V.toList (V.map (\(f : (String, Json)) ->
++renderAt depth (Object fs)
++  | V.isEmpty fs = "{}"
++  | otherwise =
++    "{\n" ++ S.join ",\n" (V.toList (V.map (\(f : (String, Json)) ->
+       pad (depth + 1) ++ quote (fst f) ++ ": " ++ renderAt (depth + 1) (snd f)) fs)) ++ "\n" ++ pad depth ++ "}"
+ renderAt depth v = render v
+ 
+@@ -679,10 +681,10 @@ emitFrom text n from out =
+ -- it is.
+ @terminating
+ unsafeFrom : (s : String) -> (i : Int) -> (n : Int) -> Int
+-unsafeFrom s i n =
+-  if i >= n
+-    then n
+-    else let
++unsafeFrom s i n
++  | i >= n = n
++  | otherwise =
++    let
+       b = stringByteAt s i
+     in if b == 34 then i else if b == 92 then i else if b < 32 then i else unsafeFrom s (i + 1) n
+ 
+@@ -714,4 +716,6 @@ hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
+ -- so JSON however long. What is not finite has no JSON, and is written
+ -- `null`, as JavaScript, serde_json and aeson write it.
+ showFloat : (x : Float) -> String
+-showFloat x = if x - x == 0.0 then floatShow x else "null"
++showFloat x
++  | x - x == 0.0 = floatShow x
++  | otherwise = "null"
+diff --git a/lib/Std/src/Log.idl b/lib/Std/src/Log.idl
+index 36869968..d04da048 100644
+--- a/lib/Std/src/Log.idl
++++ b/lib/Std/src/Log.idl
+@@ -35,10 +35,11 @@ rank Level.Error = 3
+ -- The level of a rank, the nearest where it is out of range.
+ @pub
+ levelOf : (n : [] Int) -> Level
+-levelOf n =
+-  if n <= 0
+-    then Level.Debug
+-    else if n == 1 then Level.Info else if n == 2 then Level.Warn else Level.Error
++levelOf n
++  | n <= 0 = Level.Debug
++  | n == 1 = Level.Info
++  | n == 2 = Level.Warn
++  | otherwise = Level.Error
+ 
+ -- `message` at `level`.
+ @pub
+diff --git a/lib/Std/src/Low.idl b/lib/Std/src/Low.idl
+index 220351dd..932f5bcb 100644
+--- a/lib/Std/src/Low.idl
++++ b/lib/Std/src/Low.idl
+@@ -201,7 +201,9 @@ toListBelow
+   -> (i : UInt32)
+   -> (acc : List a)
+   -> List a ! Mem
+-toListBelow b i acc = if i == 0 then acc else toListBelow b (i - 1) (read b (i - 1) :: acc)
++toListBelow b i acc
++  | i == 0 = acc
++  | otherwise = toListBelow b (i - 1) (read b (i - 1) :: acc)
+ 
+ -- What `body` gives, run in a frame of its own: the buffers it allocates
+ -- with `alloca` end when it does. If `body` is cut short by another effect
+@@ -275,8 +277,9 @@ leaked (Heap.Heap blocks frames) = leakedFrom 0 (V.toList blocks)
+ 
+ leakedFrom : (i : Int) -> (blocks : List Block) -> List Int
+ leakedFrom i Nil = Nil
+-leakedFrom i (b :: rest) =
+-  if stillMalloced b then i :: leakedFrom (i + 1) rest else leakedFrom (i + 1) rest
++leakedFrom i (b :: rest)
++  | stillMalloced b = i :: leakedFrom (i + 1) rest
++  | otherwise = leakedFrom (i + 1) rest
+ 
+ stillMalloced : (b : Block) -> Bool
+ stillMalloced (Block.Block Origin.Malloc Status.Live words) = True
+@@ -325,10 +328,10 @@ fresh
+   -> (n : UInt32)
+   -> (blocks : Vector Block)
+   -> Result Fault (Int, Vector Block)
+-fresh origin init n blocks =
+-  if toInt n > maxWords
+-    then Err (Fault.TooBig (toInt n))
+-    else Ok (V.len blocks, V.pushBack blocks (Block.Block origin Status.Live (V.replicate (toInt n) init)))
++fresh origin init n blocks
++  | toInt n > maxWords = Err (Fault.TooBig (toInt n))
++  | otherwise =
++    Ok (V.len blocks, V.pushBack blocks (Block.Block origin Status.Live (V.replicate (toInt n) init)))
+ 
+ allocaIn : (init : Int) -> (n : UInt32) -> (h : Heap) -> Result Fault (Int, Heap)
+ allocaIn init n (Heap.Heap blocks frames) =
+diff --git a/lib/Std/src/Low/Host.idl b/lib/Std/src/Low/Host.idl
+index 31a13841..c4216920 100644
+--- a/lib/Std/src/Low/Host.idl
++++ b/lib/Std/src/Low/Host.idl
+@@ -52,10 +52,9 @@ fromList width xs =
+ -- are more of them than it holds.
+ @pub
+ write : {a : Type} -> Integer a => (b : CBuffer a) -> (xs : List a) -> Result String () ! Process
+-write (CBuffer.CBuffer p len width) xs =
+-  if L.length xs > toInt len
+-    then Err "more elements than the buffer holds"
+-    else Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
++write (CBuffer.CBuffer p len width) xs
++  | L.length xs > toInt len = Err "more elements than the buffer holds"
++  | otherwise = Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
+ 
+ -- Its elements, first to last.
+ @pub
+diff --git a/lib/Std/src/Macro.idl b/lib/Std/src/Macro.idl
+index 2e3013c2..d6081d5e 100644
+--- a/lib/Std/src/Macro.idl
++++ b/lib/Std/src/Macro.idl
+@@ -125,8 +125,9 @@ splitOn p ts = splitting p ts Nil
+ @terminating
+ splitting : String -> List TokenTree -> List TokenTree -> List (List TokenTree)
+ splitting p Nil current = L.reverse current :: Nil
+-splitting p (t :: rest) current =
+-  if isPunct p t then L.reverse current :: splitting p rest Nil else splitting p rest (t :: current)
++splitting p (t :: rest) current
++  | isPunct p t = L.reverse current :: splitting p rest Nil
++  | otherwise = splitting p rest (t :: current)
+ 
+ -- A token as it is written.
+ @pub
+@@ -408,7 +409,9 @@ reflectInstance t ps ctors =
+     ++ "  fromDatum other = Err (\"expected a " ++ t ++ ", not \" ++ Std.Macro.describe other)\n"
+ 
+ fieldNames : String -> Int -> Int -> List String
+-fieldNames x i n = if i >= n then Nil else (x ++ showInt i) :: fieldNames x (i + 1) n
++fieldNames x i n
++  | i >= n = Nil
++  | otherwise = (x ++ showInt i) :: fieldNames x (i + 1) n
+ 
+ toClause : String -> Ctor -> String
+ toClause t c =
+@@ -468,7 +471,9 @@ defineAs n x = define n (toDatum x)
+ @pub
+ field : String -> List (String, Datum) -> Result String Datum
+ field n Nil = Err ("no field " ++ n)
+-field n ((m, d) :: rest) = if n == m then Ok d else field n rest
++field n ((m, d) :: rest)
++  | n == m = Ok d
++  | otherwise = field n rest
+ 
+ -- --- running a macro ---------------------------------------------------------
+ --
+@@ -558,7 +563,9 @@ failIn (t :: rest) = failIn rest
+ 
+ find : String -> List (String, Datum) -> Maybe Datum
+ find n Nil = Nothing
+-find n ((m, d) :: rest) = if n == m then Just d else find n rest
++find n ((m, d) :: rest)
++  | n == m = Just d
++  | otherwise = find n rest
+ 
+ -- A datum as the Idyll that builds it, which the compiler gives the next
+ -- macros that ask for it.
+@@ -583,7 +590,9 @@ listSource : List String -> String
+ listSource xs = "(" ++ S.join " :: " (L.append xs ("Nil" :: Nil)) ++ ")"
+ 
+ intSource : Int -> String
+-intSource n = if n < 0 then "0 - " ++ showInt (0 - n) else showInt n
++intSource n
++  | n < 0 = "0 - " ++ showInt (0 - n)
++  | otherwise = showInt n
+ 
+ -- A token as the Idyll that builds it.
+ @pub
+@@ -711,14 +720,16 @@ isOp op = (op == "*") or ((op == "+") or (op == "?"))
+ @terminating
+ matched : List Piece -> List TokenTree -> Maybe (List (String, Took), List TokenTree)
+ matched Nil ts = Just (Nil, ts)
+-matched (Exact p :: ps) (t :: ts) = if same p t then matched ps ts else Nothing
++matched (Exact p :: ps) (t :: ts)
++  | same p t = matched ps ts
++  | otherwise = Nothing
+ matched (Exact p :: ps) Nil = Nothing
+-matched (Within d inner :: ps) (Group e its at :: ts) =
+-  if sameDelim d e
+-    then (case matched inner its of
++matched (Within d inner :: ps) (Group e its at :: ts)
++  | sameDelim d e =
++    case matched inner its of
+       Just (took, Nil) -> joined took (matched ps ts)
+-      _ -> Nothing)
+-    else Nothing
++      _ -> Nothing
++  | otherwise = Nothing
+ matched (Within d inner :: ps) ts = Nothing
+ matched (Var x kind at :: ps) ts =
+   case taken kind (stopAt ps) ts of
+@@ -767,18 +778,17 @@ joined took (Just (more, rest)) = Just (L.append took more, rest)
+ @terminating
+ taken : String -> Maybe TokenTree -> List TokenTree -> Maybe (List TokenTree, List TokenTree)
+ taken kind stop Nil = Nothing
+-taken kind stop (t :: rest) =
+-  if kind == "tt"
+-    then Just (t :: Nil, rest)
+-    else if kind == "ident"
+-      then (case t of
+-        Word w at -> Just (t :: Nil, rest)
+-        _ -> Nothing)
+-      else if kind == "lit"
+-        then (if isLit t then Just (t :: Nil, rest) else Nothing)
+-        else (case upTo stop (t :: rest) Nil of
+-          (Nil, more) -> Nothing
+-          (these, more) -> Just (these, more))
++taken kind stop (t :: rest)
++  | kind == "tt" = Just (t :: Nil, rest)
++  | kind == "ident" =
++    case t of
++      Word w at -> Just (t :: Nil, rest)
++      _ -> Nothing
++  | kind == "lit" = if isLit t then Just (t :: Nil, rest) else Nothing
++  | otherwise =
++    case upTo stop (t :: rest) Nil of
++      (Nil, more) -> Nothing
++      (these, more) -> Just (these, more)
+ 
+ isLit : TokenTree -> Bool
+ isLit (Str s at) = True
+@@ -790,8 +800,9 @@ isLit t = False
+ @terminating
+ upTo : Maybe TokenTree -> List TokenTree -> List TokenTree -> (List TokenTree, List TokenTree)
+ upTo stop Nil acc = (L.reverse acc, Nil)
+-upTo stop (t :: rest) acc =
+-  if ends stop t then (L.reverse acc, t :: rest) else upTo stop rest (t :: acc)
++upTo stop (t :: rest) acc
++  | ends stop t = (L.reverse acc, t :: rest)
++  | otherwise = upTo stop rest (t :: acc)
+ 
+ ends : Maybe TokenTree -> TokenTree -> Bool
+ ends (Just s) t = same s t or (isPunct "," t or isPunct ";" t)
+@@ -874,10 +885,10 @@ written
+   -> Int
+   -> Int
+   -> List TokenTree ! Expand
+-written took inner sep i n =
+-  if i >= n
+-    then Nil
+-    else let
++written took inner sep i n
++  | i >= n = Nil
++  | otherwise =
++    let
+       once = filled (L.append (nth took i) took) inner
+       more = written took inner sep (i + 1) n
+     in if i + 1 < n
+@@ -916,9 +927,13 @@ nth (other :: rest) i = nth rest i
+ @terminating
+ findTook : String -> List (String, Took) -> Maybe Took
+ findTook x Nil = Nothing
+-findTook x ((y, t) :: rest) = if x == y then Just t else findTook x rest
++findTook x ((y, t) :: rest)
++  | x == y = Just t
++  | otherwise = findTook x rest
+ 
+ @terminating
+ itemAt : {a : Type} -> Int -> List a -> Maybe a
+ itemAt i Nil = Nothing
+-itemAt i (x :: rest) = if i == 0 then Just x else itemAt (i - 1) rest
++itemAt i (x :: rest)
++  | i == 0 = Just x
++  | otherwise = itemAt (i - 1) rest
+diff --git a/lib/Std/src/Num/BigInt.idl b/lib/Std/src/Num/BigInt.idl
+index cc243c9a..ac33928b 100644
+--- a/lib/Std/src/Num/BigInt.idl
++++ b/lib/Std/src/Num/BigInt.idl
+@@ -54,11 +54,11 @@ one = Big 1 #[1; ]
+ -- An `Int`, any of them, `Int`'s smallest included.
+ @pub
+ fromInt : (n : Int) -> BigInt
+-fromInt n =
+-  if n == 0
+-    then zero
+-    else -- (the magnitude of `Int`'s smallest wraps to itself, which read as
+-    -- unsigned, as the logical shifts read it, is 2^63)
++fromInt n
++  | n == 0 = zero
++  -- (the magnitude of `Int`'s smallest wraps to itself, which read as
++  -- unsigned, as the logical shifts read it, is 2^63)
++  | otherwise =
+     let
+       m = if n < 0 then 0 - n else n
+     in Big
+@@ -67,7 +67,9 @@ fromInt n =
+ 
+ -- A sign and a magnitude whose limbs are in range: zero if there are none.
+ signed : (s : Int) -> (mag : Array Int) -> BigInt
+-signed s mag = if arrayLen mag == 0 then zero else Big s mag
++signed s mag
++  | arrayLen mag == 0 = zero
++  | otherwise = Big s mag
+ 
+ -- ---------------------------------------------------------------------------
+ -- Reading it
+@@ -96,7 +98,9 @@ isEven (Big s mag) = bitAnd (arrayGetOr 0 mag 0) 1 == 0
+ 
+ @pub
+ isOdd : (n : BigInt) -> Bool
+-isOdd n = if isEven n then False else True
++isOdd n
++  | isEven n = False
++  | otherwise = True
+ 
+ -- How many bits the magnitude takes: `0` for zero, `8` for 255 and for
+ -- -255.
+@@ -137,10 +141,9 @@ toFloat (Big s mag) = let f = floatFrom mag (arrayLen mag - 1) 0.0 in if s < 0 t
+ 
+ @terminating
+ floatFrom : (mag : Array Int) -> (i : Int) -> (acc : Float) -> Float
+-floatFrom mag i acc =
+-  if i < 0
+-    then acc
+-    else floatFrom mag (i - 1) (acc * 2147483648.0 + intToFloat (arrayGetOr 0 mag i))
++floatFrom mag i acc
++  | i < 0 = acc
++  | otherwise = floatFrom mag (i - 1) (acc * 2147483648.0 + intToFloat (arrayGetOr 0 mag i))
+ 
+ -- ---------------------------------------------------------------------------
+ -- Arithmetic
+@@ -156,16 +159,14 @@ abs (Big s mag) = Big (s * s) mag
+ 
+ @pub
+ add : (x : BigInt) -> (y : BigInt) -> BigInt
+-add (Big sa a) (Big sb b) =
+-  if sa == 0
+-    then Big sb b
+-    else if sb == 0
+-      then Big sa a
+-      else if sa == sb
+-        then Big sa (magAdd a b)
+-        else let
+-          c = magCompare a b
+-        in if c == 0 then zero else if 0 < c then Big sa (magSub a b) else Big sb (magSub b a)
++add (Big sa a) (Big sb b)
++  | sa == 0 = Big sb b
++  | sb == 0 = Big sa a
++  | sa == sb = Big sa (magAdd a b)
++  | otherwise =
++    let
++      c = magCompare a b
++    in if c == 0 then zero else if 0 < c then Big sa (magSub a b) else Big sb (magSub b a)
+ 
+ @pub
+ sub : (x : BigInt) -> (y : BigInt) -> BigInt
+@@ -179,26 +180,24 @@ mul (Big sa a) (Big sb b) = signed (sa * sb) (magMul a b)
+ -- `x`: `Int`'s `/` and `%`. Dividing by zero is an error.
+ @pub
+ quotRem : (x : BigInt) -> (y : BigInt) -> (BigInt, BigInt)
+-quotRem (Big sa a) (Big sb b) =
+-  if sb == 0
+-    then (byZero sb, byZero sb)
+-    else if magCompare a b < 0
+-      then (zero, Big sa a)
+-      else case magDivMod a b of (q, r) -> (signed (sa * sb) q, signed sa r)
++quotRem (Big sa a) (Big sb b)
++  | sb == 0 = (byZero sb, byZero sb)
++  | magCompare a b < 0 = (zero, Big sa a)
++  | otherwise = case magDivMod a b of (q, r) -> (signed (sa * sb) q, signed sa r)
+ 
+ @pub
+ quot : (x : BigInt) -> (y : BigInt) -> BigInt
+-quot (Big sa a) (Big sb b) =
+-  if sb == 0
+-    then byZero sb
+-    else if magCompare a b < 0 then zero else case magDivMod a b of (q, r) -> signed (sa * sb) q
++quot (Big sa a) (Big sb b)
++  | sb == 0 = byZero sb
++  | magCompare a b < 0 = zero
++  | otherwise = case magDivMod a b of (q, r) -> signed (sa * sb) q
+ 
+ @pub
+ rem : (x : BigInt) -> (y : BigInt) -> BigInt
+-rem (Big sa a) (Big sb b) =
+-  if sb == 0
+-    then remByZero sb
+-    else if magCompare a b < 0 then Big sa a else case magDivMod a b of (q, r) -> signed sa r
++rem (Big sa a) (Big sb b)
++  | sb == 0 = remByZero sb
++  | magCompare a b < 0 = Big sa a
++  | otherwise = case magDivMod a b of (q, r) -> signed sa r
+ 
+ -- The quotient, rounded toward negative infinity, and the remainder, with
+ -- the sign of `y`: `divMod (fromInt (0 - 7)) (fromInt 2)` is `(-4, 1)`.
+@@ -228,14 +227,16 @@ remByZero z = fromInt (1 % z)
+ -- -1, and an error for zero.
+ @pub
+ pow : (base : BigInt) -> (e : Int) -> BigInt
+-pow base e = if e < 0 then quot one (powFrom base (0 - e) one) else powFrom base e one
++pow base e
++  | e < 0 = quot one (powFrom base (0 - e) one)
++  | otherwise = powFrom base e one
+ 
+ @terminating
+ powFrom : (b : BigInt) -> (e : Int) -> (acc : BigInt) -> BigInt
+-powFrom b e acc =
+-  if e == 0
+-    then acc
+-    else let
++powFrom b e acc
++  | e == 0 = acc
++  | otherwise =
++    let
+       acc2 = if bitAnd e 1 == 1 then mul acc b else acc
+     in if e == 1 then acc2 else powFrom (mul b b) (ushr e 1) acc2
+ 
+@@ -247,16 +248,18 @@ gcd (Big sa a) (Big sb b) = signed 1 (magGcd a b)
+ -- The least common multiple, never negative: zero if either is.
+ @pub
+ lcm : (a : BigInt) -> (b : BigInt) -> BigInt
+-lcm a b = if isZero a or isZero b then zero else abs (mul (quot a (gcd a b)) b)
++lcm a b
++  | isZero a or isZero b = zero
++  | otherwise = abs (mul (quot a (gcd a b)) b)
+ 
+ -- The largest `r` with `r * r <= n`, by Newton's method. A negative `n`
+ -- has none, and is the error dividing by zero is.
+ @pub
+ sqrt : (n : BigInt) -> BigInt
+-sqrt n =
+-  if isNegative n
+-    then byZero 0
+-    else if isZero n then zero else newton n (pow (fromInt 2) ((bitLength n + 1) / 2))
++sqrt n
++  | isNegative n = byZero 0
++  | isZero n = zero
++  | otherwise = newton n (pow (fromInt 2) ((bitLength n + 1) / 2))
+ 
+ -- From an `x` at least the root, each step is smaller until the root.
+ @terminating
+@@ -273,10 +276,11 @@ compare x y = let c = compareInt x y in if c < 0 then Less else if c == 0 then E
+ 
+ -- `-1`, `0` or `1`, as `x` is below, at or above `y`.
+ compareInt : (x : BigInt) -> (y : BigInt) -> Int
+-compareInt (Big sa a) (Big sb b) =
+-  if sa < sb
+-    then 0 - 1
+-    else if sb < sa then 1 else if sa < 0 then magCompare b a else magCompare a b
++compareInt (Big sa a) (Big sb b)
++  | sa < sb = 0 - 1
++  | sb < sa = 1
++  | sa < 0 = magCompare b a
++  | otherwise = magCompare a b
+ 
+ @pub
+ equal : (x : BigInt) -> (y : BigInt) -> Bool
+@@ -288,11 +292,15 @@ lessThan x y = compareInt x y < 0
+ 
+ @pub
+ max : (x : BigInt) -> (y : BigInt) -> BigInt
+-max x y = if lessThan x y then y else x
++max x y
++  | lessThan x y = y
++  | otherwise = x
+ 
+ @pub
+ min : (x : BigInt) -> (y : BigInt) -> BigInt
+-min x y = if lessThan y x then y else x
++min x y
++  | lessThan y x = y
++  | otherwise = x
+ 
+ -- ---------------------------------------------------------------------------
+ -- Text
+@@ -316,10 +324,10 @@ toHex n = toStringRadix 16 n
+ -- other base is base 10.
+ @pub
+ toStringRadix : (radix : Int) -> (n : BigInt) -> String
+-toStringRadix radix (Big s mag) =
+-  if s == 0
+-    then "0"
+-    else let
++toStringRadix radix (Big s mag)
++  | s == 0 = "0"
++  | otherwise =
++    let
+       r = if radix < 2 or 36 < radix then 10 else radix
+     in let
+       k = chunkDigits r
+@@ -334,7 +342,9 @@ chunkDigits r = countPowers r 1 0
+ 
+ @terminating
+ countPowers : (r : Int) -> (p : Int) -> (k : Int) -> Int
+-countPowers r p k = if 2147483647 < p * r then k else countPowers r (p * r) (k + 1)
++countPowers r p k
++  | 2147483647 < p * r = k
++  | otherwise = countPowers r (p * r) (k + 1)
+ 
+ power : (r : Int) -> (k : Int) -> Int
+ power r k = I.pow r (Std.Num.Nat.fromInt k)
+@@ -357,14 +367,16 @@ chunksOf r k big mag acc =
+ -- `k` digits of `chunk`, zeros in front, before `acc`.
+ @terminating
+ padded : (r : Int) -> (k : Int) -> (chunk : Int) -> (acc : List Char) -> List Char
+-padded r k chunk acc =
+-  if k == 0 then acc else padded r (k - 1) (chunk / r) (digitChar (chunk % r) :: acc)
++padded r k chunk acc
++  | k == 0 = acc
++  | otherwise = padded r (k - 1) (chunk / r) (digitChar (chunk % r) :: acc)
+ 
+ -- The digits of `chunk`, with none of the zeros in front, before `acc`.
+ @terminating
+ leading : (r : Int) -> (chunk : Int) -> (acc : List Char) -> List Char
+-leading r chunk acc =
+-  if chunk == 0 then acc else leading r (chunk / r) (digitChar (chunk % r) :: acc)
++leading r chunk acc
++  | chunk == 0 = acc
++  | otherwise = leading r (chunk / r) (digitChar (chunk % r) :: acc)
+ 
+ digitChar : (d : Int) -> Char
+ digitChar d = charFromCode (if d < 10 then 48 + d else 87 + d)
+@@ -416,10 +428,10 @@ readFrom
+   -> (count : Int)
+   -> (mag : Array Int)
+   -> Maybe (Array Int)
+-readFrom r k big s i n chunk count mag =
+-  if n < i + 1
+-    then Just (magMulSmall mag (power r count) chunk)
+-    else let
++readFrom r k big s i n chunk count mag
++  | n < i + 1 = Just (magMulSmall mag (power r count) chunk)
++  | otherwise =
++    let
+       d = digitValue (stringByteAt s i)
+     in if d < 0 or r < d + 1
+       then Nothing
+@@ -429,10 +441,11 @@ readFrom r k big s i n chunk count mag =
+ 
+ -- What a byte is as a digit, of any base up to 36: `-1` if it is none.
+ digitValue : (c : Int) -> Int
+-digitValue c =
+-  if 47 < c and c < 58
+-    then c - 48
+-    else if 96 < c and c < 123 then c - 87 else if 64 < c and c < 91 then c - 55 else 0 - 1
++digitValue c
++  | 47 < c and c < 58 = c - 48
++  | 96 < c and c < 123 = c - 87
++  | 64 < c and c < 91 = c - 55
++  | otherwise = 0 - 1
+ 
+ -- ---------------------------------------------------------------------------
+ -- Bits, as if in two's complement with as many sign bits as wanted
+@@ -442,8 +455,9 @@ digitValue c =
+ @pub
+ @terminating
+ shiftLeft : (n : BigInt) -> (k : Int) -> BigInt
+-shiftLeft (Big s mag) k =
+-  if k < 0 then shiftRight (Big s mag) (0 - k) else signed s (magShiftLeft mag k)
++shiftLeft (Big s mag) k
++  | k < 0 = shiftRight (Big s mag) (0 - k)
++  | otherwise = signed s (magShiftLeft mag k)
+ 
+ -- `n` divided by 2^k, rounded toward negative infinity: `n` shifted right
+ -- `k` bits, arithmetically, as `shr` shifts an `Int` (left, for a negative
+@@ -462,7 +476,9 @@ shiftRight (Big s mag) k =
+ -- Whether bit `k` is set, in two's complement for a negative `n`.
+ @pub
+ testBit : (n : BigInt) -> (k : Int) -> Bool
+-testBit n k = if k < 0 then False else isOdd (shiftRight n k)
++testBit n k
++  | k < 0 = False
++  | otherwise = isOdd (shiftRight n k)
+ 
+ @pub
+ andBits : (x : BigInt) -> (y : BigInt) -> BigInt
+@@ -488,10 +504,9 @@ popCount (Big s mag) = popFrom mag 0 0
+ 
+ @terminating
+ popFrom : (mag : Array Int) -> (i : Int) -> (acc : Int) -> Int
+-popFrom mag i acc =
+-  if arrayLen mag < i + 1
+-    then acc
+-    else popFrom mag (i + 1) (acc + Std.Num.Bits.popCount (arrayGetOr 0 mag i))
++popFrom mag i acc
++  | arrayLen mag < i + 1 = acc
++  | otherwise = popFrom mag (i + 1) (acc + Std.Num.Bits.popCount (arrayGetOr 0 mag i))
+ 
+ -- `op` (0 and, 1 or, 2 xor) on two's complement limbs, one more than
+ -- either magnitude has, so that the top one holds only sign bits.
+@@ -510,10 +525,10 @@ bitwiseFrom
+   -> (n : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-bitwiseFrom op a b i n acc =
+-  if n < i + 1
+-    then acc
+-    else let
++bitwiseFrom op a b i n acc
++  | n < i + 1 = acc
++  | otherwise =
++    let
+       x = arrayGetOr 0 a i
+     in let
+       y = arrayGetOr 0 b i
+@@ -524,20 +539,22 @@ bitwiseFrom op a b i n acc =
+ -- `n` limbs of two's complement: the magnitude, or for a negative number
+ -- the bits of `|x| - 1` flipped.
+ twos : (s : Int) -> (mag : Array Int) -> (n : Int) -> Array Int
+-twos s mag n =
+-  if s < 0 then flipFrom (magSub mag #[1; ]) 0 n #[; ] else padFrom mag (arrayLen mag) n
++twos s mag n
++  | s < 0 = flipFrom (magSub mag #[1; ]) 0 n #[; ]
++  | otherwise = padFrom mag (arrayLen mag) n
+ 
+ @terminating
+ flipFrom : (mag : Array Int) -> (i : Int) -> (n : Int) -> (acc : Array Int) -> Array Int
+-flipFrom mag i n acc =
+-  if n < i + 1
+-    then acc
+-    else flipFrom mag (i + 1) n (arrayPush acc (bitXor (arrayGetOr 0 mag i) 2147483647))
++flipFrom mag i n acc
++  | n < i + 1 = acc
++  | otherwise = flipFrom mag (i + 1) n (arrayPush acc (bitXor (arrayGetOr 0 mag i) 2147483647))
+ 
+ -- `mag` with zero limbs on top, to `n` of them.
+ @terminating
+ padFrom : (mag : Array Int) -> (i : Int) -> (n : Int) -> Array Int
+-padFrom mag i n = if n < i + 1 then mag else padFrom (arrayPush mag 0) (i + 1) n
++padFrom mag i n
++  | n < i + 1 = mag
++  | otherwise = padFrom (arrayPush mag 0) (i + 1) n
+ 
+ -- The number two's complement limbs stand for: negative if the top limb's
+ -- top bit is set.
+@@ -609,8 +626,9 @@ instance Hash BigInt where
+ 
+ @terminating
+ hashFrom : (mag : Array Int) -> (i : Int) -> (h : Int) -> Int
+-hashFrom mag i h =
+-  if arrayLen mag < i + 1 then h else hashFrom mag (i + 1) (combine h (arrayGetOr 0 mag i))
++hashFrom mag i h
++  | arrayLen mag < i + 1 = h
++  | otherwise = hashFrom mag (i + 1) (combine h (arrayGetOr 0 mag i))
+ 
+ -- There is no width to shift within, so `ushr` is `shr`; and `popCount`
+ -- counts the magnitude's bits.
+@@ -636,7 +654,10 @@ trim xs = let k = topFrom xs (arrayLen xs) in if k == arrayLen xs then xs else a
+ 
+ @terminating
+ topFrom : (xs : Array Int) -> (k : Int) -> Int
+-topFrom xs k = if k < 1 then 0 else if arrayGetOr 0 xs (k - 1) == 0 then topFrom xs (k - 1) else k
++topFrom xs k
++  | k < 1 = 0
++  | arrayGetOr 0 xs (k - 1) == 0 = topFrom xs (k - 1)
++  | otherwise = k
+ 
+ -- How many bits a magnitude takes.
+ magBits : (mag : Array Int) -> Int
+@@ -646,7 +667,9 @@ magBits mag =
+ -- How many bits a limb takes.
+ @terminating
+ limbBits : (x : Int) -> (k : Int) -> Int
+-limbBits x k = if x == 0 then k else limbBits (ushr x 1) (k + 1)
++limbBits x k
++  | x == 0 = k
++  | otherwise = limbBits (ushr x 1) (k + 1)
+ 
+ -- `-1`, `0` or `1`, as `a` is below, at or above `b`.
+ magCompare : (a : Array Int) -> (b : Array Int) -> Int
+@@ -657,10 +680,10 @@ magCompare a b =
+ 
+ @terminating
+ compareFrom : (a : Array Int) -> (b : Array Int) -> (i : Int) -> Int
+-compareFrom a b i =
+-  if i < 0
+-    then 0
+-    else let
++compareFrom a b i
++  | i < 0 = 0
++  | otherwise =
++    let
+       x = arrayGetOr 0 a i
+     in let
+       y = arrayGetOr 0 b i
+@@ -678,10 +701,10 @@ addFrom
+   -> (carry : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-addFrom a b i n carry acc =
+-  if n < i + 1
+-    then (if carry == 0 then acc else arrayPush acc carry)
+-    else let
++addFrom a b i n carry acc
++  | n < i + 1 = if carry == 0 then acc else arrayPush acc carry
++  | otherwise =
++    let
+       t = arrayGetOr 0 a i + arrayGetOr 0 b i + carry
+     in addFrom a b (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+ 
+@@ -698,10 +721,10 @@ subFrom
+   -> (borrow : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-subFrom a b i n borrow acc =
+-  if n < i + 1
+-    then acc
+-    else let
++subFrom a b i n borrow acc
++  | n < i + 1 = acc
++  | otherwise =
++    let
+       t = arrayGetOr 0 a i - arrayGetOr 0 b i - borrow
+     in if t < 0
+       then subFrom a b (i + 1) n 1 (arrayPush acc (t + 2147483648))
+@@ -720,18 +743,19 @@ mulSmallFrom
+   -> (carry : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-mulSmallFrom a m i n carry acc =
+-  if n < i + 1
+-    then pushCarry carry acc
+-    else let
++mulSmallFrom a m i n carry acc
++  | n < i + 1 = pushCarry carry acc
++  | otherwise =
++    let
+       t = arrayGetOr 0 a i * m + carry
+     in mulSmallFrom a m (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+ 
+ -- `acc` with the limbs of `carry` on top.
+ @terminating
+ pushCarry : (carry : Int) -> (acc : Array Int) -> Array Int
+-pushCarry carry acc =
+-  if carry == 0 then acc else pushCarry (ushr carry 31) (arrayPush acc (bitAnd carry 2147483647))
++pushCarry carry acc
++  | carry == 0 = acc
++  | otherwise = pushCarry (ushr carry 31) (arrayPush acc (bitAnd carry 2147483647))
+ 
+ -- The schoolbook product, a column at a time: column `k` is the sum of
+ -- `a[i] * b[k - i]`, whose low and high halves are summed apart, so that
+@@ -761,10 +785,9 @@ nextColumn
+   -> (carry : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-nextColumn a b n m k carry acc =
+-  if n + m < k + 2
+-    then pushCarry carry acc
+-    else column a b n m k (I.max 0 (k - m + 1)) (I.min k (n - 1)) carry 0 acc
++nextColumn a b n m k carry acc
++  | n + m < k + 2 = pushCarry carry acc
++  | otherwise = column a b n m k (I.max 0 (k - m + 1)) (I.min k (n - 1)) carry 0 acc
+ 
+ -- The rest of column `k`, from `a[i]` to `a[last]`: `lo` and `hi` sum the
+ -- low 31 bits and the rest of each product.
+@@ -781,10 +804,10 @@ column
+   -> (hi : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-column a b n m k i last lo hi acc =
+-  if last < i
+-    then nextColumn a b n m (k + 1) (ushr lo 31 + hi) (arrayPush acc (bitAnd lo 2147483647))
+-    else let
++column a b n m k i last lo hi acc
++  | last < i = nextColumn a b n m (k + 1) (ushr lo 31 + hi) (arrayPush acc (bitAnd lo 2147483647))
++  | otherwise =
++    let
+       p = arrayGetOr 0 a i * arrayGetOr 0 b (k - i)
+     in column a b n m k (i + 1) last (lo + bitAnd p 2147483647) (hi + ushr p 31) acc
+ 
+@@ -802,27 +825,26 @@ divSmallFrom
+   -> (r : Int)
+   -> (acc : Array Int)
+   -> (Array Int, Int)
+-divSmallFrom a d i r acc =
+-  if i < 0
+-    then (trim (reversed acc), r)
+-    else let
+-      t = shl r 31 + arrayGetOr 0 a i
+-    in divSmallFrom a d (i - 1) (t % d) (arrayPush acc (t / d))
++divSmallFrom a d i r acc
++  | i < 0 = (trim (reversed acc), r)
++  | otherwise =
++    let t = shl r 31 + arrayGetOr 0 a i in divSmallFrom a d (i - 1) (t % d) (arrayPush acc (t / d))
+ 
+ reversed : (xs : Array Int) -> Array Int
+ reversed xs = reverseFrom xs (arrayLen xs - 1) #[; ]
+ 
+ @terminating
+ reverseFrom : (xs : Array Int) -> (i : Int) -> (acc : Array Int) -> Array Int
+-reverseFrom xs i acc =
+-  if i < 0 then acc else reverseFrom xs (i - 1) (arrayPush acc (arrayGetOr 0 xs i))
++reverseFrom xs i acc
++  | i < 0 = acc
++  | otherwise = reverseFrom xs (i - 1) (arrayPush acc (arrayGetOr 0 xs i))
+ 
+ -- `a` divided by `b`, not zero: the quotient and the remainder.
+ magDivMod : (a : Array Int) -> (b : Array Int) -> (Array Int, Array Int)
+-magDivMod a b =
+-  if arrayLen b == 1
+-    then (case magDivSmall a (arrayGetOr 0 b 0) of (q, r) -> (q, trim #[r; ]))
+-    else if magCompare a b < 0 then (#[; ], a) else knuth a b
++magDivMod a b
++  | arrayLen b == 1 = case magDivSmall a (arrayGetOr 0 b 0) of (q, r) -> (q, trim #[r; ])
++  | magCompare a b < 0 = (#[; ], a)
++  | otherwise = knuth a b
+ 
+ -- Knuth's algorithm D (The Art of Computer Programming, 4.3.1), for a
+ -- divisor of two limbs or more: both shifted left until the divisor's top
+@@ -854,10 +876,10 @@ knuthFrom
+   -> (r : Array Int)
+   -> (qs : Array Int)
+   -> (Array Int, Array Int)
+-knuthFrom u v n shift j r qs =
+-  if j < 0
+-    then (trim (reversed qs), unshiftBits (trim r) shift)
+-    else let
++knuthFrom u v n shift j r qs
++  | j < 0 = (trim (reversed qs), unshiftBits (trim r) shift)
++  | otherwise =
++    let
+       w = arrayConcat #[arrayGetOr 0 u j; ] r
+     in let
+       q = guess w v n
+@@ -882,10 +904,10 @@ guess w v n =
+ 
+ @terminating
+ lowered : (q : Int) -> (r : Int) -> (v1 : Int) -> (v2 : Int) -> (w2 : Int) -> Int
+-lowered q r v1 v2 w2 =
+-  if 2147483647 < r
+-    then q
+-    else if 2147483647 < q or shl r 31 + w2 < q * v2 then lowered (q - 1) (r + v1) v1 v2 w2 else q
++lowered q r v1 v2 w2
++  | 2147483647 < r = q
++  | 2147483647 < q or shl r 31 + w2 < q * v2 = lowered (q - 1) (r + v1) v1 v2 w2
++  | otherwise = q
+ 
+ -- `w - q * v`, the `n + 1` limbs of `w`, then a limb that is 1 if that
+ -- went below zero (when the limbs are what it is plus `B^(n+1)`).
+@@ -900,14 +922,15 @@ subMulFrom
+   -> (borrow : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-subMulFrom w v q i n carry borrow acc =
+-  if i == n
+-    then let
++subMulFrom w v q i n carry borrow acc
++  | i == n =
++    let
+       t = arrayGetOr 0 w n - carry - borrow
+     in if t < 0
+       then arrayPush (arrayPush acc (bitAnd t 2147483647)) 1
+       else arrayPush (arrayPush acc t) 0
+-    else let
++  | otherwise =
++    let
+       p = q * arrayGetOr 0 v i + carry
+     in let
+       t = arrayGetOr 0 w i - bitAnd p 2147483647 - borrow
+@@ -926,17 +949,19 @@ addBackFrom
+   -> (carry : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-addBackFrom d v i n carry acc =
+-  if n < i
+-    then acc
+-    else let
++addBackFrom d v i n carry acc
++  | n < i = acc
++  | otherwise =
++    let
+       t = arrayGetOr 0 d i + arrayGetOr 0 v i + carry
+     in addBackFrom d v (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+ 
+ -- Shifted left `k` bits, fewer than 31: one limb more, if the top one
+ -- spills.
+ shiftBits : (a : Array Int) -> (k : Int) -> Array Int
+-shiftBits a k = if k == 0 then a else shiftBitsFrom a k 0 (arrayLen a) 0 #[; ]
++shiftBits a k
++  | k == 0 = a
++  | otherwise = shiftBitsFrom a k 0 (arrayLen a) 0 #[; ]
+ 
+ @terminating
+ shiftBitsFrom
+@@ -947,16 +972,18 @@ shiftBitsFrom
+   -> (carry : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-shiftBitsFrom a k i n carry acc =
+-  if n < i + 1
+-    then (if carry == 0 then acc else arrayPush acc carry)
+-    else let
++shiftBitsFrom a k i n carry acc
++  | n < i + 1 = if carry == 0 then acc else arrayPush acc carry
++  | otherwise =
++    let
+       t = shl (arrayGetOr 0 a i) k + carry
+     in shiftBitsFrom a k (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+ 
+ -- Shifted right `k` bits, fewer than 31.
+ unshiftBits : (a : Array Int) -> (k : Int) -> Array Int
+-unshiftBits a k = if k == 0 then a else trim (unshiftFrom a k 0 (arrayLen a) #[; ])
++unshiftBits a k
++  | k == 0 = a
++  | otherwise = trim (unshiftFrom a k 0 (arrayLen a) #[; ])
+ 
+ @terminating
+ unshiftFrom
+@@ -966,19 +993,22 @@ unshiftFrom
+   -> (n : Int)
+   -> (acc : Array Int)
+   -> Array Int
+-unshiftFrom a k i n acc =
+-  if n < i + 1
+-    then acc
+-    else unshiftFrom a k (i + 1) n (arrayPush acc (bitAnd (ushr (arrayGetOr 0 a i) k + shl (arrayGetOr 0 a (i + 1)) (31 - k)) 2147483647))
++unshiftFrom a k i n acc
++  | n < i + 1 = acc
++  | otherwise =
++    unshiftFrom a k (i + 1) n (arrayPush acc (bitAnd (ushr (arrayGetOr 0 a i) k + shl (arrayGetOr 0 a (i + 1)) (31 - k)) 2147483647))
+ 
+ -- Shifted left `k` bits, any number of them.
+ magShiftLeft : (a : Array Int) -> (k : Int) -> Array Int
+-magShiftLeft a k =
+-  if arrayLen a == 0 then a else arrayConcat (zeros (k / 31) #[; ]) (shiftBits a (k % 31))
++magShiftLeft a k
++  | arrayLen a == 0 = a
++  | otherwise = arrayConcat (zeros (k / 31) #[; ]) (shiftBits a (k % 31))
+ 
+ @terminating
+ zeros : (k : Int) -> (acc : Array Int) -> Array Int
+-zeros k acc = if k < 1 then acc else zeros (k - 1) (arrayPush acc 0)
++zeros k acc
++  | k < 1 = acc
++  | otherwise = zeros (k - 1) (arrayPush acc 0)
+ 
+ -- Shifted right `k` bits, any number of them, rounding down.
+ magShiftRight : (a : Array Int) -> (k : Int) -> Array Int
+@@ -988,9 +1018,7 @@ magShiftRight a k = unshiftBits (arraySlice a (k / 31) (arrayLen a)) (k % 31)
+ -- limb, and then `Int`'s.
+ @terminating
+ magGcd : (a : Array Int) -> (b : Array Int) -> Array Int
+-magGcd a b =
+-  if arrayLen b == 0
+-    then a
+-    else if arrayLen a < 2 and arrayLen b < 2
+-      then trim #[I.gcd (arrayGetOr 0 a 0) (arrayGetOr 0 b 0); ]
+-      else case magDivMod a b of (q, r) -> magGcd b r
++magGcd a b
++  | arrayLen b == 0 = a
++  | arrayLen a < 2 and arrayLen b < 2 = trim #[I.gcd (arrayGetOr 0 a 0) (arrayGetOr 0 b 0); ]
++  | otherwise = case magDivMod a b of (q, r) -> magGcd b r
+diff --git a/lib/Std/src/Num/Float.idl b/lib/Std/src/Num/Float.idl
+index 6bfc1a7b..046e3e0a 100644
+--- a/lib/Std/src/Num/Float.idl
++++ b/lib/Std/src/Num/Float.idl
+@@ -27,7 +27,9 @@ tau = 6.283185307179586
+ 
+ @pub
+ abs : (x : Float) -> Float
+-abs x = if x < 0.0 then 0.0 - x else x
++abs x
++  | x < 0.0 = 0.0 - x
++  | otherwise = x
+ 
+ -- The least whole number at or above `x`.
+ @pub
+@@ -37,7 +39,9 @@ ceil x = let f = floor x in if toFloat f < x then f + 1 else f
+ -- The whole number nearest `x`, a half away from zero.
+ @pub
+ round : (x : Float) -> Int
+-round x = if x < 0.0 then 0 - floor (0.5 - x) else floor (x + 0.5)
++round x
++  | x < 0.0 = 0 - floor (0.5 - x)
++  | otherwise = floor (x + 0.5)
+ 
+ -- Whether `x` is not a number, and whether it is a finite one.
+ @pub
+@@ -56,21 +60,23 @@ isFinite x = x - x == 0.0
+ -- NaN being below nothing, so `Std.Cmp`'s `min` and `max` are not for it.)
+ @pub
+ min : (x : Float) -> (y : Float) -> Float
+-min x y =
+-  if isNaN x
+-    then y
+-    else if isNaN y
+-      then x
+-      else if x < y then x else if y < x then y else if 1.0 / x < 0.0 then x else y
++min x y
++  | isNaN x = y
++  | isNaN y = x
++  | x < y = x
++  | y < x = y
++  | 1.0 / x < 0.0 = x
++  | otherwise = y
+ 
+ @pub
+ max : (x : Float) -> (y : Float) -> Float
+-max x y =
+-  if isNaN x
+-    then y
+-    else if isNaN y
+-      then x
+-      else if x < y then y else if y < x then x else if 1.0 / x < 0.0 then y else x
++max x y
++  | isNaN x = y
++  | isNaN y = x
++  | x < y = y
++  | y < x = x
++  | 1.0 / x < 0.0 = y
++  | otherwise = x
+ 
+ -- ---------------------------------------------------------------------------
+ -- Roots
+@@ -79,23 +85,25 @@ max x y =
+ -- The square root: what is not a number for `x` below zero.
+ @pub
+ sqrt : (x : Float) -> Float
+-sqrt x =
+-  if x == 0.0 or not (isFinite x)
+-    then (if x < 0.0 then 0.0 / 0.0 else x)
+-    else if x < 0.0 then 0.0 / 0.0 else scaled x 1.0
++sqrt x
++  | x == 0.0 or not (isFinite x) = if x < 0.0 then 0.0 / 0.0 else x
++  | x < 0.0 = 0.0 / 0.0
++  | otherwise = scaled x 1.0
+ 
+ -- `x` brought into [1, 4) by fours, its root's scale kept in `s`, which the
+ -- root there (by Newton's method from a guess within a half) is put back at.
+ @terminating
+ scaled : Float -> Float -> Float
+-scaled x s =
+-  if x >= 4.0
+-    then scaled (x / 4.0) (s * 2.0)
+-    else if x < 1.0 then scaled (x * 4.0) (s / 2.0) else newton x ((1.0 + x) / 2.0) 6 * s
++scaled x s
++  | x >= 4.0 = scaled (x / 4.0) (s * 2.0)
++  | x < 1.0 = scaled (x * 4.0) (s / 2.0)
++  | otherwise = newton x ((1.0 + x) / 2.0) 6 * s
+ 
+ @terminating
+ newton : Float -> Float -> Int -> Float
+-newton x y n = if n == 0 then y else newton x ((y + x / y) / 2.0) (n - 1)
++newton x y n
++  | n == 0 = y
++  | otherwise = newton x ((y + x / y) / 2.0) (n - 1)
+ 
+ -- ---------------------------------------------------------------------------
+ -- Sines and cosines
+@@ -145,10 +153,10 @@ cosNear r =
+ 
+ @pub
+ sin : (x : Float) -> Float
+-sin x =
+-  if not (isFinite x)
+-    then 0.0 / 0.0
+-    else case quadrant x of
++sin x
++  | not (isFinite x) = 0.0 / 0.0
++  | otherwise =
++    case quadrant x of
+       (0, r) -> sinNear r
+       (1, r) -> cosNear r
+       (2, r) -> 0.0 - sinNear r
+@@ -156,10 +164,10 @@ sin x =
+ 
+ @pub
+ cos : (x : Float) -> Float
+-cos x =
+-  if not (isFinite x)
+-    then 0.0 / 0.0
+-    else case quadrant x of
++cos x
++  | not (isFinite x) = 0.0 / 0.0
++  | otherwise =
++    case quadrant x of
+       (0, r) -> cosNear r
+       (1, r) -> 0.0 - sinNear r
+       (2, r) -> 0.0 - cosNear r
+@@ -186,14 +194,20 @@ root3 = 1.7320508075688772
+ -- needs in sixteen terms.
+ @pub
+ atan : (x : Float) -> Float
+-atan x = if isNaN x then x else if x < 0.0 then 0.0 - atanPositive (0.0 - x) else atanPositive x
++atan x
++  | isNaN x = x
++  | x < 0.0 = 0.0 - atanPositive (0.0 - x)
++  | otherwise = atanPositive x
+ 
+ atanPositive : Float -> Float
+-atanPositive x = if x > 1.0 then pi / 2.0 - atanSmall (1.0 / x) else atanSmall x
++atanPositive x
++  | x > 1.0 = pi / 2.0 - atanSmall (1.0 / x)
++  | otherwise = atanSmall x
+ 
+ atanSmall : Float -> Float
+-atanSmall x =
+-  if x > tanTwelfth then pi / 6.0 + atanSeries ((x * root3 - 1.0) / (x + root3)) else atanSeries x
++atanSmall x
++  | x > tanTwelfth = pi / 6.0 + atanSeries ((x * root3 - 1.0) / (x + root3))
++  | otherwise = atanSeries x
+ 
+ atanSeries : Float -> Float
+ atanSeries x = let x2 = x * x in x * atanFrom x2 15 0.0
+@@ -201,10 +215,10 @@ atanSeries x = let x2 = x * x in x * atanFrom x2 15 0.0
+ -- 1 - x²/3 + x⁴/5 - ..., to the term of `n`, by Horner's rule from the last.
+ @terminating
+ atanFrom : Float -> Int -> Float -> Float
+-atanFrom x2 n acc =
+-  if n < 0
+-    then acc
+-    else let
++atanFrom x2 n acc
++  | n < 0 = acc
++  | otherwise =
++    let
+       term = 1.0 / toFloat (2 * n + 1)
+     in let
+       signed = if n % 2 == 0 then term else 0.0 - term
+@@ -214,14 +228,13 @@ atanFrom x2 n acc =
+ -- `y` first, as C's `atan2` has it.
+ @pub
+ atan2 : (y : Float) -> (x : Float) -> Float
+-atan2 y x =
+-  if isNaN x or isNaN y
+-    then 0.0 / 0.0
+-    else if x > 0.0
+-      then atan (y / x)
+-      else if x < 0.0
+-        then (if y < 0.0 then atan (y / x) - pi else atan (y / x) + pi)
+-        else if y > 0.0 then pi / 2.0 else if y < 0.0 then 0.0 - pi / 2.0 else 0.0
++atan2 y x
++  | isNaN x or isNaN y = 0.0 / 0.0
++  | x > 0.0 = atan (y / x)
++  | x < 0.0 = if y < 0.0 then atan (y / x) - pi else atan (y / x) + pi
++  | y > 0.0 = pi / 2.0
++  | y < 0.0 = 0.0 - pi / 2.0
++  | otherwise = 0.0
+ 
+ -- The length of (`x`, `y`).
+ @pub
+@@ -232,11 +245,15 @@ hypot x y = sqrt (x * x + y * y)
+ -- in [0, π]: what is not a number outside [-1, 1].
+ @pub
+ asin : (x : Float) -> Float
+-asin x = if not (abs x <= 1.0) then 0.0 / 0.0 else atan2 x (sqrt ((1.0 - x) * (1.0 + x)))
++asin x
++  | not (abs x <= 1.0) = 0.0 / 0.0
++  | otherwise = atan2 x (sqrt ((1.0 - x) * (1.0 + x)))
+ 
+ @pub
+ acos : (x : Float) -> Float
+-acos x = if not (abs x <= 1.0) then 0.0 / 0.0 else atan2 (sqrt ((1.0 - x) * (1.0 + x))) x
++acos x
++  | not (abs x <= 1.0) = 0.0 / 0.0
++  | otherwise = atan2 (sqrt ((1.0 - x) * (1.0 + x))) x
+ 
+ -- ---------------------------------------------------------------------------
+ -- Exponentials and logarithms
+@@ -260,73 +277,72 @@ root2 = 1.4142135623730951
+ -- series is summed to its twentieth term and scaled by 2 to the `k`.
+ @pub
+ exp : (x : Float) -> Float
+-exp x =
+-  if isNaN x
+-    then x
+-    else if x > 709.782712893384
+-      then 1.0 / 0.0
+-      else if x < 0.0 - 745.1332191019411
+-        then 0.0
+-        else let
+-          k = round (x / ln2)
+-        in let
+-          kf = toFloat k
+-        in let r = (x - kf * ln2Hi) - kf * ln2Lo in timesTwoTo (expFrom r 20 1.0) k
++exp x
++  | isNaN x = x
++  | x > 709.782712893384 = 1.0 / 0.0
++  | x < 0.0 - 745.1332191019411 = 0.0
++  | otherwise =
++    let
++      k = round (x / ln2)
++    in let
++      kf = toFloat k
++    in let r = (x - kf * ln2Hi) - kf * ln2Lo in timesTwoTo (expFrom r 20 1.0) k
+ 
+ -- 1 + r (1 + r/2 (1 + r/3 (...))), from the term of `n` in.
+ @terminating
+ expFrom : Float -> Int -> Float -> Float
+-expFrom r n acc = if n == 0 then acc else expFrom r (n - 1) (1.0 + r * acc / toFloat n)
++expFrom r n acc
++  | n == 0 = acc
++  | otherwise = expFrom r (n - 1) (1.0 + r * acc / toFloat n)
+ 
+ -- `x` times 2 to the `k`, a factor of two at a time: exact while what it
+ -- makes is a normal float.
+ @terminating
+ timesTwoTo : Float -> Int -> Float
+-timesTwoTo x k =
+-  if k > 0 then timesTwoTo (x * 2.0) (k - 1) else if k < 0 then timesTwoTo (x / 2.0) (k + 1) else x
++timesTwoTo x k
++  | k > 0 = timesTwoTo (x * 2.0) (k - 1)
++  | k < 0 = timesTwoTo (x / 2.0) (k + 1)
++  | otherwise = x
+ 
+ -- The natural logarithm: `x` as 2 to the `k` times `m`, `m` within a factor
+ -- of √2 of 1, whose logarithm is 2 atanh ((m - 1) / (m + 1)) by its series.
+ -- What is not a number below zero, and minus infinity at it.
+ @pub
+ ln : (x : Float) -> Float
+-ln x =
+-  if isNaN x or x < 0.0
+-    then 0.0 / 0.0
+-    else if x == 0.0 then 0.0 - 1.0 / 0.0 else if not (isFinite x) then x else lnFrom x 0
++ln x
++  | isNaN x or x < 0.0 = 0.0 / 0.0
++  | x == 0.0 = 0.0 - 1.0 / 0.0
++  | not (isFinite x) = x
++  | otherwise = lnFrom x 0
+ 
+ @terminating
+ lnFrom : Float -> Int -> Float
+-lnFrom m k =
+-  if m >= root2
+-    then lnFrom (m / 2.0) (k + 1)
+-    else if m < root2 / 2.0
+-      then lnFrom (m * 2.0) (k - 1)
+-      else let
+-        s = (m - 1.0) / (m + 1.0)
+-      in let kf = toFloat k in kf * ln2Hi + (kf * ln2Lo + 2.0 * s * atanhFrom (s * s) 12 0.0)
++lnFrom m k
++  | m >= root2 = lnFrom (m / 2.0) (k + 1)
++  | m < root2 / 2.0 = lnFrom (m * 2.0) (k - 1)
++  | otherwise =
++    let
++      s = (m - 1.0) / (m + 1.0)
++    in let kf = toFloat k in kf * ln2Hi + (kf * ln2Lo + 2.0 * s * atanhFrom (s * s) 12 0.0)
+ 
+ -- 1 + s²/3 + s⁴/5 + ..., to the term of `n`, by Horner's rule from the last.
+ @terminating
+ atanhFrom : Float -> Int -> Float -> Float
+-atanhFrom s2 n acc =
+-  if n < 0 then acc else atanhFrom s2 (n - 1) (1.0 / toFloat (2 * n + 1) + s2 * acc)
++atanhFrom s2 n acc
++  | n < 0 = acc
++  | otherwise = atanhFrom s2 (n - 1) (1.0 / toFloat (2 * n + 1) + s2 * acc)
+ 
+ -- `x` to the `y`: e to the `y` ln `x`; a negative `x` only to a whole `y`.
+ @pub
+ pow : (x : Float) -> (y : Float) -> Float
+-pow x y =
+-  if y == 0.0
+-    then 1.0
+-    else if isNaN x or isNaN y
+-      then 0.0 / 0.0
+-      else if x > 0.0
+-        then exp (y * ln x)
+-        else if x == 0.0
+-          then (if y > 0.0 then 0.0 else 1.0 / 0.0)
+-          else if toFloat (floor y) == y and abs y < 9007199254740992.0
+-            then let p = exp (y * ln (0.0 - x)) in if floor y % 2 == 0 then p else 0.0 - p
+-            else 0.0 / 0.0
++pow x y
++  | y == 0.0 = 1.0
++  | isNaN x or isNaN y = 0.0 / 0.0
++  | x > 0.0 = exp (y * ln x)
++  | x == 0.0 = if y > 0.0 then 0.0 else 1.0 / 0.0
++  | toFloat (floor y) == y and abs y < 9007199254740992.0 =
++    let p = exp (y * ln (0.0 - x)) in if floor y % 2 == 0 then p else 0.0 - p
++  | otherwise = 0.0 / 0.0
+ 
+ -- ---------------------------------------------------------------------------
+ -- Reading a decimal
+@@ -376,25 +392,28 @@ digitAt s i = stringByteAt s i - 48
+ 
+ @terminating
+ pastZeros : (s : String) -> (i : Int) -> (n : Int) -> Int
+-pastZeros s i n = if i < n and digitAt s i == 0 then pastZeros s (i + 1) n else i
++pastZeros s i n
++  | i < n and digitAt s i == 0 = pastZeros s (i + 1) n
++  | otherwise = i
+ 
+ -- Where the zeros that end `s` (its first `n` bytes) start; `s` has a digit
+ -- that is not one.
+ @terminating
+ zerosFrom : (s : String) -> (n : Int) -> Int
+-zerosFrom s n = if digitAt s (n - 1) == 0 then zerosFrom s (n - 1) else n
++zerosFrom s n
++  | digitAt s (n - 1) == 0 = zerosFrom s (n - 1)
++  | otherwise = n
+ 
+ -- `digits`, which neither start nor end with a zero, × 10^`e`; `point` says
+ -- how long its whole part is, so 10^(`point` - 1) <= it < 10^`point`. 1e309
+ -- is past every float and 1e-324 under half the least of them, so neither end
+ -- needs a number that long worked out.
+ nearestOf : (digits : String) -> (e : Int) -> (point : Int) -> Float
+-nearestOf digits e point =
+-  if point > 309
+-    then 1.0 / 0.0
+-    else if point < 0 - 323
+-      then 0.0
+-      else if oneStep digits e then atOneStep digits e else rounded (bigDigits digits 0 Nil) e
++nearestOf digits e point
++  | point > 309 = 1.0 / 0.0
++  | point < 0 - 323 = 0.0
++  | oneStep digits e = atOneStep digits e
++  | otherwise = rounded (bigDigits digits 0 Nil) e
+ 
+ -- What one operation gets right by itself: digits a float holds exactly and
+ -- a power of ten it holds exactly (the largest is 10^22), so that dividing or
+@@ -409,12 +428,15 @@ atOneStep digits e =
+ 
+ @terminating
+ tenTo : (k : Int) -> Float
+-tenTo k = if k <= 0 then 1.0 else 10.0 * tenTo (k - 1)
++tenTo k
++  | k <= 0 = 1.0
++  | otherwise = 10.0 * tenTo (k - 1)
+ 
+ @terminating
+ smallDigits : (s : String) -> (i : Int) -> (acc : Int) -> Int
+-smallDigits s i acc =
+-  if i >= stringByteLength s then acc else smallDigits s (i + 1) (acc * 10 + digitAt s i)
++smallDigits s i acc
++  | i >= stringByteLength s = acc
++  | otherwise = smallDigits s (i + 1) (acc * 10 + digitAt s i)
+ 
+ -- The number as a fraction, whole numbers over each other, and the division
+ -- that gives a float's worth of its bits and a few more: a power of two
+@@ -461,25 +483,27 @@ ofQuotient q inexact at =
+ 
+ @terminating
+ bitsOf : (q : Int) -> (n : Int) -> Int
+-bitsOf q n = if q == 0 then n else bitsOf (q / 2) (n + 1)
++bitsOf q n
++  | q == 0 = n
++  | otherwise = bitsOf (q / 2) (n + 1)
+ 
+ @terminating
+ twoTo : (k : Int) -> Int
+-twoTo k = if k <= 0 then 1 else 2 * twoTo (k - 1)
++twoTo k
++  | k <= 0 = 1
++  | otherwise = 2 * twoTo (k - 1)
+ 
+ -- `x` × 2^`k`, where that is a float. `ofQuotient` has seen to it that it is,
+ -- so no step here rounds: going down, every step's answer is coarser than
+ -- the end's; going up, the steps can only overflow, and so does the end.
+ @terminating
+ scaledBy : (x : Float) -> (k : Int) -> Float
+-scaledBy x k =
+-  if k >= 30
+-    then scaledBy (x * 1073741824.0) (k - 30)
+-    else if k <= 0 - 30
+-      then scaledBy (x / 1073741824.0) (k + 30)
+-      else if k > 0
+-        then scaledBy (x * 2.0) (k - 1)
+-        else if k < 0 then scaledBy (x * 0.5) (k + 1) else x
++scaledBy x k
++  | k >= 30 = scaledBy (x * 1073741824.0) (k - 30)
++  | k <= 0 - 30 = scaledBy (x / 1073741824.0) (k + 30)
++  | k > 0 = scaledBy (x * 2.0) (k - 1)
++  | k < 0 = scaledBy (x * 0.5) (k + 1)
++  | otherwise = x
+ 
+ -- --- whole numbers past an Int -------------------------------------------------
+ 
+@@ -492,25 +516,30 @@ limb = 4294967296
+ -- `n` × `m` + `c`, where `m` and `c` are under 2^31, so no step overflows.
+ @terminating
+ bigMulAdd : (n : List Int) -> (m : Int) -> (c : Int) -> List Int
+-bigMulAdd Nil m c = if c == 0 then Nil else c :: Nil
++bigMulAdd Nil m c
++  | c == 0 = Nil
++  | otherwise = c :: Nil
+ bigMulAdd (d :: ds) m c = let t = d * m + c in (t % limb) :: bigMulAdd ds m (t / limb)
+ 
+ @terminating
+ bigDigits : (s : String) -> (i : Int) -> (acc : List Int) -> List Int
+-bigDigits s i acc =
+-  if i >= stringByteLength s then acc else bigDigits s (i + 1) (bigMulAdd acc 10 (digitAt s i))
++bigDigits s i acc
++  | i >= stringByteLength s = acc
++  | otherwise = bigDigits s (i + 1) (bigMulAdd acc 10 (digitAt s i))
+ 
+ -- `n` × 10^`k`, nine digits at a time.
+ @terminating
+ bigTimesTenTo : (n : List Int) -> (k : Int) -> List Int
+-bigTimesTenTo n k =
+-  if k >= 9
+-    then bigTimesTenTo (bigMulAdd n 1000000000 0) (k - 9)
+-    else if k > 0 then bigMulAdd n (smallTenTo k) 0 else n
++bigTimesTenTo n k
++  | k >= 9 = bigTimesTenTo (bigMulAdd n 1000000000 0) (k - 9)
++  | k > 0 = bigMulAdd n (smallTenTo k) 0
++  | otherwise = n
+ 
+ @terminating
+ smallTenTo : (k : Int) -> Int
+-smallTenTo k = if k <= 0 then 1 else 10 * smallTenTo (k - 1)
++smallTenTo k
++  | k <= 0 = 1
++  | otherwise = 10 * smallTenTo (k - 1)
+ 
+ -- `n` × 2^`k`: whole limbs of zeros, then the bits left over.
+ bigShl : (n : List Int) -> (k : Int) -> List Int
+@@ -521,7 +550,9 @@ bigShl n k =
+ 
+ @terminating
+ zerosBefore : (k : Int) -> (n : List Int) -> List Int
+-zerosBefore k n = if k <= 0 then n else zerosBefore (k - 1) (0 :: n)
++zerosBefore k n
++  | k <= 0 = n
++  | otherwise = zerosBefore (k - 1) (0 :: n)
+ 
+ -- How many bits `n` takes.
+ @terminating
+@@ -566,10 +597,10 @@ trimmed (d :: ds) =
+ -- down, where it has none above that bit.
+ @terminating
+ quotientOf : (num : List Int) -> (den : List Int) -> (i : Int) -> (q : Int) -> (Int, Bool)
+-quotientOf num den i q =
+-  if i < 0
+-    then (q, isNonZero num)
+-    else let
++quotientOf num den i q
++  | i < 0 = (q, isNonZero num)
++  | otherwise =
++    let
+       part = bigShl den i
+     in if bigCompare num part >= 0
+       then quotientOf (bigSub num part) den (i - 1) (q * 2 + 1)
+diff --git a/lib/Std/src/Num/Int.idl b/lib/Std/src/Num/Int.idl
+index 07ab016d..9691fa7c 100644
+--- a/lib/Std/src/Num/Int.idl
++++ b/lib/Std/src/Num/Int.idl
+@@ -14,19 +14,28 @@ negate n = 0 - n
+ 
+ @pub
+ abs : (n : Int) -> Int
+-abs n = if n < 0 then 0 - n else n
++abs n
++  | n < 0 = 0 - n
++  | otherwise = n
+ 
+ @pub
+ signum : (n : Int) -> Int
+-signum n = if n < 0 then 0 - 1 else if n == 0 then 0 else 1
++signum n
++  | n < 0 = 0 - 1
++  | n == 0 = 0
++  | otherwise = 1
+ 
+ @pub
+ max : (a : Int) -> (b : Int) -> Int
+-max a b = if a < b then b else a
++max a b
++  | a < b = b
++  | otherwise = a
+ 
+ @pub
+ min : (a : Int) -> (b : Int) -> Int
+-min a b = if a < b then a else b
++min a b
++  | a < b = a
++  | otherwise = b
+ 
+ -- `n`, but no lower than `lo` and no higher than `hi`: `clamp 0 10 42` is
+ -- 10. (Where `hi` is below `lo`, the answer is `lo`.)
+@@ -46,11 +55,16 @@ pred n = n - 1
+ 
+ @pub
+ compare : (a : Int) -> (b : Int) -> Ordering
+-compare a b = if a < b then Less else if a == b then Equal else Greater
++compare a b
++  | a < b = Less
++  | a == b = Equal
++  | otherwise = Greater
+ 
+ @pub
+ lessOrEqual : (a : Int) -> (b : Int) -> Bool
+-lessOrEqual a b = if a < b then True else a == b
++lessOrEqual a b
++  | a < b = True
++  | otherwise = a == b
+ 
+ @pub
+ greaterThan : Int -> Int -> Bool
+@@ -62,7 +76,9 @@ isEven n = n % 2 == 0
+ 
+ @pub
+ isOdd : Int -> Bool
+-isOdd n = if n % 2 == 0 then False else True
++isOdd n
++  | n % 2 == 0 = False
++  | otherwise = True
+ 
+ -- `base` multiplied by itself `e` times: `pow 2 (Std.Num.Nat.fromInt 10)` is 1024.
+ @pub
+@@ -82,11 +98,16 @@ gcd a b = euclid oneTwentyEight (abs a) (abs b)
+ -- before it multiplies, so it overflows only when the answer does.
+ @pub
+ lcm : (a : Int) -> (b : Int) -> Int
+-lcm a b = if a == 0 then 0 else if b == 0 then 0 else abs (a / gcd a b * b)
++lcm a b
++  | a == 0 = 0
++  | b == 0 = 0
++  | otherwise = abs (a / gcd a b * b)
+ 
+ euclid : (fuel : Nat) -> (a : Int) -> (b : Int) -> Int
+ euclid Z a b = a
+-euclid (S fuel) a b = if b == 0 then a else euclid fuel b (a % b)
++euclid (S fuel) a b
++  | b == 0 = a
++  | otherwise = euclid fuel b (a % b)
+ 
+ oneTwentyEight : Nat
+ oneTwentyEight = N.fromInt 128
+diff --git a/lib/Std/src/Num/Nat.idl b/lib/Std/src/Num/Nat.idl
+index cb15a5d0..17b5a1b2 100644
+--- a/lib/Std/src/Num/Nat.idl
++++ b/lib/Std/src/Num/Nat.idl
+@@ -115,8 +115,9 @@ fromInt n = bits sixtyFour n
+ 
+ bits : (fuel : Nat) -> (n : Int) -> Nat
+ bits Z n = Z
+-bits (S fuel) n =
+-  if n < 1 then Z else plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
++bits (S fuel) n
++  | n < 1 = Z
++  | otherwise = plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
+ 
+ sixtyFour : Nat
+ sixtyFour = double (double (double (double (double (double (S Z))))))
+diff --git a/lib/Std/src/Path.idl b/lib/Std/src/Path.idl
+index fc9902b7..f6f207ac 100644
+--- a/lib/Std/src/Path.idl
++++ b/lib/Std/src/Path.idl
+@@ -21,11 +21,16 @@ separator = "/"
+ -- Whether a byte is a separator, `/` or `\`.
+ @pub
+ isSeparator : (b : Int) -> Bool
+-isSeparator b = if b == 47 then True else b == 92
++isSeparator b
++  | b == 47 = True
++  | otherwise = b == 92
+ 
+ -- The byte at `i`, or 0 (never a separator or a dot) if there is none.
+ byteAt : String -> Int -> Int
+-byteAt p i = if i < 0 then 0 else if i < S.byteLength p then stringByteAt p i else 0
++byteAt p i
++  | i < 0 = 0
++  | i < S.byteLength p = stringByteAt p i
++  | otherwise = 0
+ 
+ -- ---------------------------------------------------------------------------
+ -- Joining
+@@ -35,12 +40,12 @@ byteAt p i = if i < 0 then 0 else if i < S.byteLength p then stringByteAt p i el
+ -- Rust's `Path::join`: joining onto it would make a path nobody meant.
+ @pub
+ join : (a : String) -> (b : String) -> String
+-join a b =
+-  if S.isEmpty a
+-    then b
+-    else if S.isEmpty b
+-      then a
+-      else if isAbsolute b then b else if endsWithSeparator a then a ++ b else a ++ separator ++ b
++join a b
++  | S.isEmpty a = b
++  | S.isEmpty b = a
++  | isAbsolute b = b
++  | endsWithSeparator a = a ++ b
++  | otherwise = a ++ separator ++ b
+ 
+ -- Every part joined, in order.
+ @pub
+@@ -111,7 +116,10 @@ components p = L.filter (\(c : String) -> not (S.isEmpty c)) (splitAny p)
+ 
+ @pub
+ isAbsolute : (p : String) -> Bool
+-isAbsolute p = if S.isEmpty p then False else if isSeparator (byteAt p 0) then True else hasDrive p
++isAbsolute p
++  | S.isEmpty p = False
++  | isSeparator (byteAt p 0) = True
++  | otherwise = hasDrive p
+ 
+ @pub
+ isRelative : (p : String) -> Bool
+@@ -119,7 +127,9 @@ isRelative p = not (isAbsolute p)
+ 
+ -- `C:` and the like: only the shape is looked at, not the letter.
+ hasDrive : String -> Bool
+-hasDrive p = if S.byteLength p < 2 then False else byteAt p 1 == 58
++hasDrive p
++  | S.byteLength p < 2 = False
++  | otherwise = byteAt p 1 == 58
+ 
+ -- ---------------------------------------------------------------------------
+ -- Normalising
+@@ -146,17 +156,16 @@ normalize p =
+ 
+ -- A component onto what came before it, innermost first.
+ pushPart : (abs : Bool) -> List String -> String -> List String
+-pushPart abs acc c =
+-  if c == "."
+-    then acc
+-    else if not (c == "..")
+-      then c :: acc
+-      else case acc of -- nothing is above a drive, or the root
+-        Nil -> if abs then Nil else c :: Nil
+-        prev :: rest ->
+-          if prev == ".."
+-            then c :: acc
+-            else if hasDrive prev then (if L.isEmpty rest then acc else rest) else rest
++pushPart abs acc c
++  | c == "." = acc
++  | not (c == "..") = c :: acc
++  | otherwise =
++    case acc of -- nothing is above a drive, or the root
++      Nil -> if abs then Nil else c :: Nil
++      prev :: rest ->
++        if prev == ".."
++          then c :: acc
++          else if hasDrive prev then (if L.isEmpty rest then acc else rest) else rest
+ 
+ -- ---------------------------------------------------------------------------
+ -- Bytes
+@@ -172,25 +181,27 @@ splitAny p = L.reverse (splitFrom p 0 0 Nil)
+ 
+ @terminating
+ splitFrom : String -> (start : Int) -> (i : Int) -> List String -> List String
+-splitFrom p start i acc =
+-  if i >= S.byteLength p
+-    then S.slice p start i :: acc
+-    else if isSeparator (byteAt p i)
+-      then splitFrom p (i + 1) (i + 1) (S.slice p start i :: acc)
+-      else splitFrom p start (i + 1) acc
++splitFrom p start i acc
++  | i >= S.byteLength p = S.slice p start i :: acc
++  | isSeparator (byteAt p i) = splitFrom p (i + 1) (i + 1) (S.slice p start i :: acc)
++  | otherwise = splitFrom p start (i + 1) acc
+ 
+ lastSeparator : String -> Int
+ lastSeparator p = lastSeparatorFrom p (S.byteLength p - 1)
+ 
+ @terminating
+ lastSeparatorFrom : String -> (i : Int) -> Int
+-lastSeparatorFrom p i =
+-  if i < 0 then 0 - 1 else if isSeparator (byteAt p i) then i else lastSeparatorFrom p (i - 1)
++lastSeparatorFrom p i
++  | i < 0 = 0 - 1
++  | isSeparator (byteAt p i) = i
++  | otherwise = lastSeparatorFrom p (i - 1)
+ 
+ lastDot : String -> Int
+ lastDot name = lastDotFrom name (S.byteLength name - 1)
+ 
+ @terminating
+ lastDotFrom : String -> (i : Int) -> Int
+-lastDotFrom name i =
+-  if i < 0 then 0 - 1 else if byteAt name i == 46 then i else lastDotFrom name (i - 1)
++lastDotFrom name i
++  | i < 0 = 0 - 1
++  | byteAt name i == 46 = i
++  | otherwise = lastDotFrom name (i - 1)
+diff --git a/lib/Std/src/Random.idl b/lib/Std/src/Random.idl
+index d1afec48..a37ea7b7 100644
+--- a/lib/Std/src/Random.idl
++++ b/lib/Std/src/Random.idl
+@@ -130,7 +130,9 @@ bool u = between 0 2 == 1
+ -- One of the elements, chosen uniformly; `Nothing` if there are none.
+ @pub
+ choose : {a : Type} -> (v : Vector a) -> Maybe a ! Random
+-choose v = if V.isEmpty v then Nothing else V.get v (between 0 (V.len v))
++choose v
++  | V.isEmpty v = Nothing
++  | otherwise = V.get v (between 0 (V.len v))
+ 
+ -- The elements in an order chosen uniformly: Fisher-Yates, from the back.
+ @pub
+@@ -139,8 +141,9 @@ shuffle v = shuffleFrom (V.len v - 1) v
+ 
+ @terminating
+ shuffleFrom : {a : Type} -> (i : Int) -> (v : Vector a) -> Vector a ! Random
+-shuffleFrom i v =
+-  if i <= 0 then v else let j = between 0 (i + 1) in shuffleFrom (i - 1) (swapAt v i j)
++shuffleFrom i v
++  | i <= 0 = v
++  | otherwise = let j = between 0 (i + 1) in shuffleFrom (i - 1) (swapAt v i j)
+ 
+ swapAt : {a : Type} -> (v : Vector a) -> (i : Int) -> (j : Int) -> Vector a
+ swapAt v i j =
+@@ -190,11 +193,11 @@ secureInt u = toInt (bytesGetU64BE (secureBytes 8) 0)
+ -- the remainder is fair.
+ @pub
+ secureBetween : (lo : Int) -> (hi : Int) -> Int ! Entropy
+-secureBetween lo hi =
+-  if hi <= lo
+-    then lo
+-    else -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
+-    -- would overflow, as from the least `Int` to the greatest
++secureBetween lo hi
++  | hi <= lo = lo
++  -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
++  -- would overflow, as from the least `Int` to the greatest
++  | otherwise =
+     let
+       span = toUInt64 hi - toUInt64 lo
+     in let least = (toUInt64 0 - span) % span in lo + toInt (drawFrom 64 least span)
+diff --git a/lib/Std/src/Ref.idl b/lib/Std/src/Ref.idl
+index 2cbc612d..76f65cf3 100644
+--- a/lib/Std/src/Ref.idl
++++ b/lib/Std/src/Ref.idl
+@@ -47,4 +47,6 @@ bump r n = modifyAndGet r (\(x : a) -> x + n)
+ @pub
+ @terminating
+ repeatN : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> () ! e
+-repeatN n act = if n <= 0 then () else let ignored = act () in repeatN (n - 1) act
++repeatN n act
++  | n <= 0 = ()
++  | otherwise = let ignored = act () in repeatN (n - 1) act
+diff --git a/lib/Std/src/Sort.idl b/lib/Std/src/Sort.idl
+index 0777e0f9..d643582f 100644
+--- a/lib/Std/src/Sort.idl
++++ b/lib/Std/src/Sort.idl
+@@ -108,8 +108,12 @@ back xs = dropN ((L.length xs + 1) / 2) xs
+ 
+ takeN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
+ takeN n Nil = Nil
+-takeN n (x :: rest) = if n < 1 then Nil else x :: takeN (n - 1) rest
++takeN n (x :: rest)
++  | n < 1 = Nil
++  | otherwise = x :: takeN (n - 1) rest
+ 
+ dropN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
+ dropN n Nil = Nil
+-dropN n (x :: rest) = if n < 1 then x :: rest else dropN (n - 1) rest
++dropN n (x :: rest)
++  | n < 1 = x :: rest
++  | otherwise = dropN (n - 1) rest
+diff --git a/lib/Std/src/St.idl b/lib/Std/src/St.idl
+index b3d1a5b6..df856987 100644
+--- a/lib/Std/src/St.idl
++++ b/lib/Std/src/St.idl
+@@ -137,10 +137,10 @@ toVecFrom
+   -> (i : [] Int)
+   -> (acc : [] Vector a)
+   -> Vector a []
+-toVecFrom m n i acc =
+-  if i >= n
+-    then (let ignored = M.freeze m in [acc])
+-    else case M.tryRead m i of
++toVecFrom m n i acc
++  | i >= n = let ignored = M.freeze m in [acc]
++  | otherwise =
++    case M.tryRead m i of
+       (found, m2) ->
+         case found of
+           Just b -> let [x] = b in toVecFrom m2 n (i + 1) (V.pushBack acc x)
+@@ -160,7 +160,9 @@ forRange
+   -> (f : [] ((i : [] Int) -> (st : s) -> s))
+   -> (st : s)
+   -> s
+-forRange lo hi f st = if lo >= hi then st else forRange (lo + 1) hi f (f lo st)
++forRange lo hi f st
++  | lo >= hi = st
++  | otherwise = forRange (lo + 1) hi f (f lo st)
+ 
+ -- `step` while `cond` holds of the state, which each gives back.
+ @pub
+diff --git a/lib/Std/src/Stm.idl b/lib/Std/src/Stm.idl
+index e356bd6b..d4cffee0 100644
+--- a/lib/Std/src/Stm.idl
++++ b/lib/Std/src/Stm.idl
+@@ -67,7 +67,9 @@ retry u = retrySignal ()
+ -- Carry on only if `ok`; otherwise `retry`.
+ @pub
+ check : (ok : Bool) -> () ! Stm
+-check ok = if ok then () else retry ()
++check ok
++  | ok = ()
++  | otherwise = retry ()
+ 
+ -- `body`, and how it ended. (Its `Stm` is handled here, its log's
+ -- operations being the runtime's.)
+diff --git a/lib/Std/src/Stream.idl b/lib/Std/src/Stream.idl
+index 9e0d4ac1..779d00e2 100644
+--- a/lib/Std/src/Stream.idl
++++ b/lib/Std/src/Stream.idl
+@@ -210,13 +210,17 @@ ofVec v = V.forEach (\(x : a) -> yield x) v
+ @pub
+ @terminating
+ range : (lo : Int) -> (hi : Int) -> () ! Yield Int
+-range lo hi = if lo >= hi then () else let u = yield lo in range (lo + 1) hi
++range lo hi
++  | lo >= hi = ()
++  | otherwise = let u = yield lo in range (lo + 1) hi
+ 
+ -- `x`, `n` times.
+ @pub
+ @terminating
+ repeat : {a : Type} -> (n : Int) -> (x : a) -> () ! Yield a
+-repeat n x = if n <= 0 then () else let u = yield x in repeat (n - 1) x
++repeat n x
++  | n <= 0 = ()
++  | otherwise = let u = yield x in repeat (n - 1) x
+ 
+ -- `start`, `f start`, `f (f start)`, ..., `n` of them.
+ @pub
+@@ -227,4 +231,6 @@ iterate
+   -> (f : ((x : a) -> a ! {Yield a | e}))
+   -> (start : a)
+   -> () ! {Yield a | e}
+-iterate n f start = if n <= 0 then () else let u = yield start in iterate (n - 1) f (f start)
++iterate n f start
++  | n <= 0 = ()
++  | otherwise = let u = yield start in iterate (n - 1) f (f start)
+diff --git a/lib/Std/src/String.idl b/lib/Std/src/String.idl
+index b08c3cb5..000a7a9a 100644
+--- a/lib/Std/src/String.idl
++++ b/lib/Std/src/String.idl
+@@ -79,7 +79,9 @@ unwords ss = join " " ss
+ @pub
+ @terminating
+ repeat : String -> Int -> String
+-repeat s n = if n < 1 then "" else s ++ repeat s (n - 1)
++repeat s n
++  | n < 1 = ""
++  | otherwise = s ++ repeat s (n - 1)
+ 
+ -- `n` copies of `s`, for a count that is a `Nat`.
+ @pub
+@@ -119,8 +121,10 @@ drop s n = slice s n (byteLength s)
+ -- The byte at `i`, if there is one.
+ @pub
+ byteAt : String -> Int -> Maybe Int
+-byteAt s i =
+-  if i < 0 then Nothing else if i < byteLength s then Just (stringByteAt s i) else Nothing
++byteAt s i
++  | i < 0 = Nothing
++  | i < byteLength s = Just (stringByteAt s i)
++  | otherwise = Nothing
+ 
+ -- ---------------------------------------------------------------------------
+ -- Searching
+@@ -168,7 +172,9 @@ cutFrom s sep i =
+ -- nothing has no useful answer.
+ @pub
+ split : (sep : String) -> String -> List String
+-split sep s = if isEmpty sep then s :: Nil else cutFrom s sep 0
++split sep s
++  | isEmpty sep = s :: Nil
++  | otherwise = cutFrom s sep 0
+ 
+ -- ---------------------------------------------------------------------------
+ -- Comparing
+@@ -204,11 +210,15 @@ greaterOrEqual a b = 0 - 1 < stringCompare a b
+ -- The one that sorts first, and the one that sorts last.
+ @pub
+ minOf : String -> String -> String
+-minOf a b = if stringCompare b a < 0 then b else a
++minOf a b
++  | stringCompare b a < 0 = b
++  | otherwise = a
+ 
+ @pub
+ maxOf : String -> String -> String
+-maxOf a b = if 0 < stringCompare b a then b else a
++maxOf a b
++  | 0 < stringCompare b a = b
++  | otherwise = a
+ 
+ -- ---------------------------------------------------------------------------
+ -- Whitespace
+@@ -217,19 +227,25 @@ maxOf a b = if 0 < stringCompare b a then b else a
+ -- Space, tab, newline, carriage return.
+ @pub
+ isSpaceByte : Int -> Bool
+-isSpaceByte c = if c == 32 then True else if c == 9 then True else if c == 10 then True else c == 13
++isSpaceByte c
++  | c == 32 = True
++  | c == 9 = True
++  | c == 10 = True
++  | otherwise = c == 13
+ 
+ @terminating
+ startOfText : String -> Int -> Int
+-startOfText s i =
+-  if byteLength s < i + 1
+-    then i
+-    else if isSpaceByte (stringByteAt s i) then startOfText s (i + 1) else i
++startOfText s i
++  | byteLength s < i + 1 = i
++  | isSpaceByte (stringByteAt s i) = startOfText s (i + 1)
++  | otherwise = i
+ 
+ @terminating
+ endOfText : String -> Int -> Int
+-endOfText s i =
+-  if i < 1 then 0 else if isSpaceByte (stringByteAt s (i - 1)) then endOfText s (i - 1) else i
++endOfText s i
++  | i < 1 = 0
++  | isSpaceByte (stringByteAt s (i - 1)) = endOfText s (i - 1)
++  | otherwise = i
+ 
+ @pub
+ trimStart : String -> String
+@@ -246,8 +262,9 @@ trim s = trimEnd (trimStart s)
+ -- `s` cut into lines. A newline at the end makes no last, empty line.
+ @pub
+ lines : String -> List String
+-lines s =
+-  if isEmpty s then Nil else split "\n" (if endsWith "\n" s then take s (byteLength s - 1) else s)
++lines s
++  | isEmpty s = Nil
++  | otherwise = split "\n" (if endsWith "\n" s then take s (byteLength s - 1) else s)
+ 
+ -- `s` cut at its runs of whitespace, none of which is a word.
+ @pub
+@@ -260,7 +277,9 @@ spaced s = fromChars (L.map (\(c : Char) -> if isSpaceByte (charCode c) then ' '
+ 
+ nonEmpty : List String -> List String
+ nonEmpty Nil = Nil
+-nonEmpty (w :: rest) = if isEmpty w then nonEmpty rest else w :: nonEmpty rest
++nonEmpty (w :: rest)
++  | isEmpty w = nonEmpty rest
++  | otherwise = w :: nonEmpty rest
+ 
+ -- ---------------------------------------------------------------------------
+ -- ASCII case
+@@ -286,16 +305,18 @@ fromInt n = showInt n
+ 
+ @pub
+ fromBool : Bool -> String
+-fromBool b = if b then "True" else "False"
++fromBool b
++  | b = "True"
++  | otherwise = "False"
+ 
+ -- The digits of `s` from byte `i` on, read onto `acc`; `Nothing` at a byte
+ -- that is no digit.
+ @terminating
+ digitsFrom : String -> Int -> Int -> Maybe Int
+-digitsFrom s i acc =
+-  if byteLength s < i + 1
+-    then Just acc
+-    else let
++digitsFrom s i acc
++  | byteLength s < i + 1 = Just acc
++  | otherwise =
++    let
+       c = stringByteAt s i
+     in if (if 47 < c then c < 58 else False)
+       then digitsFrom s (i + 1) (acc * 10 + (c - 48))
+@@ -305,12 +326,10 @@ digitsFrom s i acc =
+ -- unless the whole string is digits.
+ @pub
+ toInt : String -> Maybe Int
+-toInt s =
+-  if isEmpty s
+-    then Nothing
+-    else if stringByteAt s 0 == 45
+-      then (if byteLength s == 1 then Nothing else negated (digitsFrom s 1 0))
+-      else digitsFrom s 0 0
++toInt s
++  | isEmpty s = Nothing
++  | stringByteAt s 0 == 45 = if byteLength s == 1 then Nothing else negated (digitsFrom s 1 0)
++  | otherwise = digitsFrom s 0 0
+ 
+ negated : Maybe Int -> Maybe Int
+ negated Nothing = Nothing
+diff --git a/lib/Std/src/String/Parse.idl b/lib/Std/src/String/Parse.idl
+index 7a0503ee..a98407c2 100644
+--- a/lib/Std/src/String/Parse.idl
++++ b/lib/Std/src/String/Parse.idl
+@@ -116,23 +116,22 @@ decodeAt s i =
+ 
+ @terminating
+ stringWhile : (s : String) -> (f : Char -> Bool) -> (i : Int) -> Int
+-stringWhile s f i =
+-  if i >= stringByteLength s
+-    then i
+-    else case decodeAt s i of (c, j) -> if f c then stringWhile s f j else i
++stringWhile s f i
++  | i >= stringByteLength s = i
++  | otherwise = case decodeAt s i of (c, j) -> if f c then stringWhile s f j else i
+ 
+ @terminating
+ stringSkip : (s : String) -> (n : Int) -> (i : Int) -> Maybe Int
+-stringSkip s n i =
+-  if n <= 0
+-    then Just i
+-    else if i >= stringByteLength s
+-      then Nothing
+-      else case decodeAt s i of (c, j) -> stringSkip s (n - 1) j
++stringSkip s n i
++  | n <= 0 = Just i
++  | i >= stringByteLength s = Nothing
++  | otherwise = case decodeAt s i of (c, j) -> stringSkip s (n - 1) j
+ 
+ instance Stream String where
+   Token = Char
+-  take1 s off = if off >= stringByteLength s then Nothing else Just (decodeAt s off)
++  take1 s off
++    | off >= stringByteLength s = Nothing
++    | otherwise = Just (decodeAt s off)
+   takeN s n off =
+     case stringSkip s n off of
+       Nothing -> Nothing
+@@ -144,8 +143,9 @@ instance Stream String where
+   chunkLength s = S.charLength s
+   chunkEmpty s = stringByteLength s == 0
+   showToken input c = showChar c
+-  showTokens input cs =
+-    if V.len cs == 1 then showChar (V.getOr ' ' cs 0) else debug (charsToString (V.toArray cs))
++  showTokens input cs
++    | V.len cs == 1 = showChar (V.getOr ' ' cs 0)
++    | otherwise = debug (charsToString (V.toArray cs))
+ 
+ -- As megaparsec shows a `Char` stream: a character hard to see by its
+ -- name, one character in single quotes, several in double quotes; and a
+@@ -177,7 +177,9 @@ instance Display t => Stream (Vector t) where
+     case V.get v off of
+       Just x -> Just (x, off + 1)
+       Nothing -> Nothing
+-  takeN v n off = if off + n > V.len v then Nothing else Just (V.slice v off (off + n), off + n)
++  takeN v n off
++    | off + n > V.len v = Nothing
++    | otherwise = Just (V.slice v off (off + n), off + n)
+   takeWhile v f off = let stop = vectorWhile v f off in (V.slice v off stop, stop)
+   tokenToChunk x = V.singleton x
+   tokensToChunk xs = xs
+@@ -240,7 +242,9 @@ mergeError a b =
+ 
+ -- What an error at `off` says it wanted: hints for whatever comes next.
+ hintsOf : {s : Type} -> (off : Int) -> (e : ParseError s) -> Vector (ErrorItem s)
+-hintsOf off (Trivial o u xs) = if o == off then xs else V.empty
++hintsOf off (Trivial o u xs)
++  | o == off = xs
++  | otherwise = V.empty
+ hintsOf off (Fancy o ms) = V.empty
+ 
+ -- An error at `off` that consumed nothing, told what the parser before it
+@@ -251,10 +255,10 @@ withHints
+   -> (hints : Vector (ErrorItem s))
+   -> (e : ParseError s)
+   -> ParseError s
+-withHints off hints e =
+-  if V.isEmpty hints
+-    then e
+-    else case e of
++withHints off hints e
++  | V.isEmpty hints = e
++  | otherwise =
++    case e of
+       Trivial o u xs -> if o == off then Trivial o u (V.append xs hints) else e
+       Fancy o ms -> e
+ 
+@@ -751,8 +755,9 @@ skipSome p = void (some p)
+ 
+ @terminating
+ countLoop : {s a : Type} -> (n : Int) -> (p : Parser s a) -> (acc : Vector a) -> Parser s (Vector a)
+-countLoop n p acc =
+-  if n <= 0 then pure acc else bind p (\(x : a) -> countLoop (n - 1) p (V.pushBack acc x))
++countLoop n p acc
++  | n <= 0 = pure acc
++  | otherwise = bind p (\(x : a) -> countLoop (n - 1) p (V.pushBack acc x))
+ 
+ -- `n` of `p`.
+ @pub
+diff --git a/lib/Std/src/String/Parse/Char.idl b/lib/Std/src/String/Parse/Char.idl
+index 76bcaa8e..3e8bbd75 100644
+--- a/lib/Std/src/String/Parse/Char.idl
++++ b/lib/Std/src/String/Parse/Char.idl
+@@ -59,7 +59,9 @@ stringCI text =
+     if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
+ 
+ isHorizontal : (c : Char) -> Bool
+-isHorizontal c = if Ch.code c == 32 then True else Ch.code c == 9
++isHorizontal c
++  | Ch.code c == 32 = True
++  | otherwise = Ch.code c == 9
+ 
+ -- Any white space, maybe none.
+ @pub
+diff --git a/lib/Std/src/String/Parse/Lexer.idl b/lib/Std/src/String/Parse/Lexer.idl
+index 69c56f1a..9676c4e0 100644
+--- a/lib/Std/src/String/Parse/Lexer.idl
++++ b/lib/Std/src/String/Parse/Lexer.idl
+@@ -221,19 +221,19 @@ charLiteral =
+ 
+ @terminating
+ lineStart : (input : String) -> (off : Int) -> Int
+-lineStart input off =
+-  if off <= 0
+-    then 0
+-    else case P.take1 input (off - 1) of
++lineStart input off
++  | off <= 0 = 0
++  | otherwise =
++    case P.take1 input (off - 1) of
+       Just (c, next) -> if Ch.code c == 10 then off else lineStart input (off - 1)
+       Nothing -> off
+ 
+ @terminating
+ columnFrom : (input : String) -> (i : Int) -> (stop : Int) -> (col : Int) -> Int
+-columnFrom input i stop col =
+-  if i >= stop
+-    then col
+-    else case P.take1 input i of
++columnFrom input i stop col
++  | i >= stop = col
++  | otherwise =
++    case P.take1 input i of
+       Just (c, next) ->
+         columnFrom input next stop (if Ch.code c == 9 then col + 8 - (col - 1) % 8 else col + 1)
+       Nothing -> col
+@@ -271,7 +271,10 @@ sameOrdering Greater Greater = True
+ sameOrdering a b = False
+ 
+ compareInt : (a : Int) -> (b : Int) -> Ordering
+-compareInt a b = if a < b then Less else if a == b then Equal else Greater
++compareInt a b
++  | a < b = Less
++  | a == b = Equal
++  | otherwise = Greater
+ 
+ -- The space `sc` skips, then the column it reached, if it is `want` of
+ -- `ref`; a failure saying so otherwise.
+@@ -329,13 +332,12 @@ itemsAt
+   -> (p : Parser String b)
+   -> (pos : Int)
+   -> Parser String (Vector b)
+-itemsAt ref lvl sc p pos =
+-  if pos <= ref
+-    then P.pure V.empty
+-    else if pos == lvl
+-      then P.lift2 (\(x : b) (xs : Vector b) -> V.pushFront xs x) p (P.defer (\(u : ()) ->
+-        indentedItems ref lvl sc p))
+-      else incorrectIndent Equal lvl pos
++itemsAt ref lvl sc p pos
++  | pos <= ref = P.pure V.empty
++  | pos == lvl =
++    P.lift2 (\(x : b) (xs : Vector b) -> V.pushFront xs x) p (P.defer (\(u : ()) ->
++      indentedItems ref lvl sc p))
++  | otherwise = incorrectIndent Equal lvl pos
+ 
+ manyBlock
+    : {a b c : Type}
+diff --git a/lib/Std/src/Terminal.idl b/lib/Std/src/Terminal.idl
+index 4f9eed07..dca0ddab 100644
+--- a/lib/Std/src/Terminal.idl
++++ b/lib/Std/src/Terminal.idl
+@@ -184,51 +184,36 @@ fed events body =
+ -- `TerminalEvent`: the runtime's numbers.
+ 
+ decode : (raw : TerminalEvent) -> Event
+-decode (TerminalEvent.TerminalEvent n text held) =
+-  if n == 0
+-    then Event.Closed
+-    else if n == 20
+-      then Event.Resized
+-      else if n == 21
+-        then Event.Pasted text
+-        else Event.Pressed (Key {
+-          code = codeOf n text,
+-          shift = testBit held 0,
+-          alt = testBit held 1,
+-          ctrl = testBit held 2
+-        })
++decode (TerminalEvent.TerminalEvent n text held)
++  | n == 0 = Event.Closed
++  | n == 20 = Event.Resized
++  | n == 21 = Event.Pasted text
++  | otherwise =
++    Event.Pressed (Key {
++      code = codeOf n text,
++      shift = testBit held 0,
++      alt = testBit held 1,
++      ctrl = testBit held 2
++    })
+ 
+ codeOf : (n : Int) -> (text : String) -> Code
+-codeOf n text =
+-  if n == 1
+-    then Code.Character text
+-    else if n == 2
+-      then Code.Enter
+-      else if n == 3
+-        then Code.Tab
+-        else if n == 4
+-          then Code.Backspace
+-          else if n == 5
+-            then Code.Delete
+-            else if n == 7
+-              then Code.Up
+-              else if n == 8
+-                then Code.Down
+-                else if n == 9
+-                  then Code.Left
+-                  else if n == 10
+-                    then Code.Right
+-                    else if n == 11
+-                      then Code.Home
+-                      else if n == 12
+-                        then Code.End
+-                        else if n == 13
+-                          then Code.PageUp
+-                          else if n == 14
+-                            then Code.PageDown
+-                            else if n == 15
+-                              then Code.Insert
+-                              else if n >= 100 then Code.Function (n - 100) else Code.Escape
++codeOf n text
++  | n == 1 = Code.Character text
++  | n == 2 = Code.Enter
++  | n == 3 = Code.Tab
++  | n == 4 = Code.Backspace
++  | n == 5 = Code.Delete
++  | n == 7 = Code.Up
++  | n == 8 = Code.Down
++  | n == 9 = Code.Left
++  | n == 10 = Code.Right
++  | n == 11 = Code.Home
++  | n == 12 = Code.End
++  | n == 13 = Code.PageUp
++  | n == 14 = Code.PageDown
++  | n == 15 = Code.Insert
++  | n >= 100 = Code.Function (n - 100)
++  | otherwise = Code.Escape
+ 
+ encode : (event : Maybe Event) -> TerminalEvent
+ encode Nothing = TerminalEvent.TerminalEvent 0 "" 0
+diff --git a/lib/Std/src/Test.idl b/lib/Std/src/Test.idl
+index 395ab9f4..8a8b9f60 100644
+--- a/lib/Std/src/Test.idl
++++ b/lib/Std/src/Test.idl
+@@ -9,11 +9,15 @@
+ 
+ @pub
+ assert : (cond : Bool) -> (msg : String) -> () ! Test
+-assert cond msg = if cond then () else fail msg
++assert cond msg
++  | cond = ()
++  | otherwise = fail msg
+ 
+ @pub
+ refuteThat : (cond : Bool) -> (msg : String) -> () ! Test
+-refuteThat cond msg = if cond then fail ("expected false: " ++ msg) else ()
++refuteThat cond msg
++  | cond = fail ("expected false: " ++ msg)
++  | otherwise = ()
+ 
+ -- The assertion to reach for: the message says what was being checked, and
+ -- the values speak for themselves.
+@@ -26,10 +30,9 @@ assertEq
+   -> (expected : [] a)
+   -> (msg : String)
+   -> () ! Test
+-assertEq actual expected msg =
+-  if actual == expected
+-    then ()
+-    else fail (msg ++ ": expected " ++ debug expected ++ ", got " ++ debug actual)
++assertEq actual expected msg
++  | actual == expected = ()
++  | otherwise = fail (msg ++ ": expected " ++ debug expected ++ ", got " ++ debug actual)
+ 
+ @pub
+ assertNeq
+@@ -40,8 +43,9 @@ assertNeq
+   -> (unexpected : [] a)
+   -> (msg : String)
+   -> () ! Test
+-assertNeq actual unexpected msg =
+-  if actual != unexpected then () else fail (msg ++ ": expected anything but " ++ debug unexpected)
++assertNeq actual unexpected msg
++  | actual != unexpected = ()
++  | otherwise = fail (msg ++ ": expected anything but " ++ debug unexpected)
+ 
+ @pub
+ assertTrue : (actual : Bool) -> (msg : String) -> () ! Test
+@@ -122,16 +126,19 @@ testWanted u =
+ -- Before the tests, how many there are, if they all run.
+ @pub
+ testsBegin : (k : Int) -> (total : Int) -> () ! Eff
+-testsBegin k total = if k == 0 - 1 then testsStart total else ()
++testsBegin k total
++  | k == 0 - 1 = testsStart total
++  | otherwise = ()
+ 
+ -- The test numbered `i`, `name`: run among the others (`testCase`), alone,
+ -- or named, as `k` asks (see `testWanted`); `1` unless it failed.
+ @pub
+ testAt : (k : Int) -> (i : Int) -> (name : String) -> (body : (u : ()) -> () ! Eff) -> Int ! Eff
+-testAt k i name body =
+-  if k == 0 - 1
+-    then testCase name body
+-    else if k == 0 - 2 then let u = putStrLn name in 1 else if k == i then testAlone body else 1
++testAt k i name body
++  | k == 0 - 1 = testCase name body
++  | k == 0 - 2 = let u = putStrLn name in 1
++  | k == i = testAlone body
++  | otherwise = 1
+ 
+ -- A test run alone: what it prints is its own, and a failure is said on
+ -- standard error, the program failing.
+@@ -144,7 +151,9 @@ testAlone body =
+ -- After the tests: how they went, if they all ran.
+ @pub
+ testsEnd : (k : Int) -> (passed : Int) -> (total : Int) -> () ! Eff
+-testsEnd k passed total = if k == 0 - 1 then testsDone passed total else ()
++testsEnd k passed total
++  | k == 0 - 1 = testsDone passed total
++  | otherwise = ()
+ 
+ -- How they went; the program fails, exit status 1, if any did.
+ @pub
+diff --git a/lib/Std/src/Test/Fuzz.idl b/lib/Std/src/Test/Fuzz.idl
+index 5ba232c3..934b098d 100644
+--- a/lib/Std/src/Test/Fuzz.idl
++++ b/lib/Std/src/Test/Fuzz.idl
+@@ -84,8 +84,9 @@ charsOf s = V.fromList (S.chars s)
+ 
+ @terminating
+ changes : Vector String -> Vector String -> Vector Char -> Int -> Vector Char ! Gen
+-changes corpus words cs left =
+-  if left <= 0 then cs else changes corpus words (changed corpus words cs) (left - 1)
++changes corpus words cs left
++  | left <= 0 = cs
++  | otherwise = changes corpus words (changed corpus words cs) (left - 1)
+ 
+ -- `cs` changed once: a run of it taken out; a run of it doubled; one of
+ -- `words` put in; a run of another of `corpus` put in; a character put in;
+diff --git a/lib/Std/src/Test/Property.idl b/lib/Std/src/Test/Property.idl
+index 5b97bdaa..66c704ac 100644
+--- a/lib/Std/src/Test/Property.idl
++++ b/lib/Std/src/Test/Property.idl
+@@ -64,7 +64,9 @@ effect Gen where -- A number from 0 up to, and not including, the one given; 0 w
+ -- between them. Smaller draws are nearer `lo`.
+ @pub
+ between : (lo : [] Int) -> (hi : [] Int) -> Int ! Gen
+-between lo hi = if hi <= lo then lo else lo + pick (hi - lo)
++between lo hi
++  | hi <= lo = lo
++  | otherwise = lo + pick (hi - lo)
+ 
+ -- `False` when it shrinks.
+ @pub
+@@ -74,7 +76,9 @@ bool u = pick 2 == 1
+ -- One of `xs`, the first when it shrinks; `Nothing` of none.
+ @pub
+ element : {a : Type} -> (xs : Vector a) -> Maybe a ! Gen
+-element xs = if V.isEmpty xs then Nothing else V.get xs (pick (V.len xs))
++element xs
++  | V.isEmpty xs = Nothing
++  | otherwise = V.get xs (pick (V.len xs))
+ 
+ -- What one of the generators `first` and `rest` makes: `first`'s when it
+ -- shrinks, so put the simplest first.
+@@ -96,7 +100,9 @@ oneOf first rest =
+ -- `Nothing`, or what `item` makes: `Nothing` when it shrinks.
+ @pub
+ maybe : {a : Type} -> (item : (u : ()) -> a ! {Gen | e}) -> Maybe a ! {Gen | e}
+-maybe item = if pick 4 == 0 then Nothing else Just (item ())
++maybe item
++  | pick 4 == 0 = Nothing
++  | otherwise = Just (item ())
+ 
+ -- At most `most` of what `item` makes, about five on average. One draw
+ -- before each says whether there is another, so a vector shrinks by ending.
+@@ -111,10 +117,10 @@ vectorFrom
+   -> (item : (u : ()) -> a ! {Gen | e})
+   -> Vector a
+   -> Vector a ! {Gen | e}
+-vectorFrom most item acc =
+-  if V.len acc >= most
+-    then acc
+-    else if pick 6 == 0 then acc else vectorFrom most item (V.pushBack acc (item ()))
++vectorFrom most item acc
++  | V.len acc >= most = acc
++  | pick 6 == 0 = acc
++  | otherwise = vectorFrom most item (V.pushBack acc (item ()))
+ 
+ -- A character that prints, of ASCII's: `a` when it shrinks.
+ @pub
+@@ -293,10 +299,10 @@ firstFailing
+   -> (prop : (u : ()) -> () ! {Gen, Test | e})
+   -> (n : Int)
+   -> Maybe (Int, Vector Int, String) ! e
+-firstFailing c prop n =
+-  if n >= c.runs
+-    then Nothing
+-    else case attempt prop V.empty True (seed (c.seed + n * 7919)) of
++firstFailing c prop n
++  | n >= c.runs = Nothing
++  | otherwise =
++    case attempt prop V.empty True (seed (c.seed + n * 7919)) of
+       ((True, why), used) -> Just (n, used, why)
+       ((False, why), used) -> firstFailing c prop (n + 1)
+ 
+@@ -324,7 +330,9 @@ shrunk prop draws why left =
+ -- place they differ. A case is only ever replaced by one before it, which
+ -- is why shrinking ends.
+ before : (a : Vector Int) -> (b : Vector Int) -> Bool
+-before a b = if V.len a != V.len b then V.len a < V.len b else beforeAt a b 0
++before a b
++  | V.len a != V.len b = V.len a < V.len b
++  | otherwise = beforeAt a b 0
+ 
+ @terminating
+ beforeAt : (a : Vector Int) -> (b : Vector Int) -> (i : Int) -> Bool
+@@ -344,17 +352,16 @@ withoutRuns
+   -> (at : Int)
+   -> (left : Int)
+   -> (Vector Int, String, Int) ! e
+-withoutRuns prop draws why size at left =
+-  if size <= 0 or left <= 0
+-    then (draws, why, left)
+-    else if at >= V.len draws
+-      then withoutRuns prop draws why (size / 2) 0 left
+-      else case attempt prop (V.append (V.take draws at) (V.drop draws (at + size))) False 0 of
+-        ((True, said), used) ->
+-          if before used draws
+-            then withoutRuns prop used said size at (left - 1)
+-            else withoutRuns prop draws why size (at + size) (left - 1)
+-        ((False, said), used) -> withoutRuns prop draws why size (at + size) (left - 1)
++withoutRuns prop draws why size at left
++  | size <= 0 or left <= 0 = (draws, why, left)
++  | at >= V.len draws = withoutRuns prop draws why (size / 2) 0 left
++  | otherwise =
++    case attempt prop (V.append (V.take draws at) (V.drop draws (at + size))) False 0 of
++      ((True, said), used) ->
++        if before used draws
++          then withoutRuns prop used said size at (left - 1)
++          else withoutRuns prop draws why size (at + size) (left - 1)
++      ((False, said), used) -> withoutRuns prop draws why size (at + size) (left - 1)
+ 
+ -- `draws` with each made as small as the case still fails with.
+ @terminating
+@@ -365,10 +372,10 @@ lowered
+   -> (i : Int)
+   -> (left : Int)
+   -> (Vector Int, String, Int) ! e
+-lowered prop draws why i left =
+-  if left <= 0
+-    then (draws, why, left)
+-    else case V.get draws i of
++lowered prop draws why i left
++  | left <= 0 = (draws, why, left)
++  | otherwise =
++    case V.get draws i of
+       Nothing -> (draws, why, left)
+       Just v ->
+         if v <= 0
+@@ -386,10 +393,10 @@ firstBefore
+   -> (values : List Int)
+   -> (left : Int)
+   -> (Maybe (Vector Int, String), Int) ! e
+-firstBefore prop draws i values left =
+-  if left <= 0
+-    then (Nothing, left)
+-    else case values of
++firstBefore prop draws i values left
++  | left <= 0 = (Nothing, left)
++  | otherwise =
++    case values of
+       Nil -> (Nothing, left)
+       v :: rest ->
+         case attempt prop (V.set draws i v) False 0 of
+diff --git a/lib/Std/src/Thread.idl b/lib/Std/src/Thread.idl
+index 9d6934a2..a31e2b7d 100644
+--- a/lib/Std/src/Thread.idl
++++ b/lib/Std/src/Thread.idl
+@@ -391,10 +391,10 @@ remote (Remote ch) op =
+ @pub
+ @terminating
+ awaitHosted : {a : Type} -> {e : Effect} -> (g : [] Guest e a) -> a ! {e | Thread}
+-awaitHosted (Guest t done ch) =
+-  if hasEnded done
+-    then await t
+-    else case channelReceive ch of
++awaitHosted (Guest t done ch)
++  | hasEnded done = await t
++  | otherwise =
++    case channelReceive ch of
+       Perform f -> let u = f () in awaitHosted (Guest t done ch)
+       Ended -> awaitHosted (Guest t done ch)
+ 
+diff --git a/lib/Std/src/Time.idl b/lib/Std/src/Time.idl
+index cf74f52b..730c6e5d 100644
+--- a/lib/Std/src/Time.idl
++++ b/lib/Std/src/Time.idl
+@@ -129,7 +129,9 @@ timeRuns label n act =
+ 
+ @terminating
+ repeatRuns : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> a ! e
+-repeatRuns n act = if n <= 1 then act () else let x = act () in repeatRuns (n - 1) act
++repeatRuns n act
++  | n <= 1 = act ()
++  | otherwise = let x = act () in repeatRuns (n - 1) act
+ 
+ -- --- handling ----------------------------------------------------------------
+ 
+@@ -183,26 +185,21 @@ minInt = 0 - maxInt - 1
+ @pub
+ @terminating
+ formatNanos : (ns : Int) -> String
+-formatNanos ns =
+-  if ns < 0
+-    then "-" ++ formatNanos (if ns == minInt then maxInt else 0 - ns)
+-    else if ns < 1000
+-      then S.fromInt ns ++ "ns"
+-      else if ns < 999500
+-        then threeFigures ns nanosPerMicro ++ "µs"
+-        else if ns < 999500000
+-          then threeFigures ns nanosPerMilli ++ "ms"
+-          else if ns < 59950000000
+-            then threeFigures ns nanosPerSecond ++ "s"
+-            else if ns < 3599950000000
+-              then let
+-                tenths = (ns + 50000000) / 100000000
+-              in S.fromInt (tenths / 600) ++ "m " ++ pad2 (tenths % 600 / 10) ++ "." ++ S.fromInt (tenths % 10) ++ "s"
+-              else if ns < 86399500000000
+-                then let
+-                  secs = (ns + 500000000) / nanosPerSecond
+-                in S.fromInt (secs / 3600) ++ "h " ++ pad2 (secs % 3600 / 60) ++ "m " ++ pad2 (secs % 60) ++ "s"
+-                else formatMinutes (roundDiv ns 60000000000)
++formatNanos ns
++  | ns < 0 = "-" ++ formatNanos (if ns == minInt then maxInt else 0 - ns)
++  | ns < 1000 = S.fromInt ns ++ "ns"
++  | ns < 999500 = threeFigures ns nanosPerMicro ++ "µs"
++  | ns < 999500000 = threeFigures ns nanosPerMilli ++ "ms"
++  | ns < 59950000000 = threeFigures ns nanosPerSecond ++ "s"
++  | ns < 3599950000000 =
++    let
++      tenths = (ns + 50000000) / 100000000
++    in S.fromInt (tenths / 600) ++ "m " ++ pad2 (tenths % 600 / 10) ++ "." ++ S.fromInt (tenths % 10) ++ "s"
++  | ns < 86399500000000 =
++    let
++      secs = (ns + 500000000) / nanosPerSecond
++    in S.fromInt (secs / 3600) ++ "h " ++ pad2 (secs % 3600 / 60) ++ "m " ++ pad2 (secs % 60) ++ "s"
++  | otherwise = formatMinutes (roundDiv ns 60000000000)
+ 
+ -- A duration in milliseconds, as `formatNanos` writes it: for any duration a
+ -- clock can show, counting in minutes past about 292 years, where
+@@ -210,12 +207,10 @@ formatNanos ns =
+ @pub
+ @terminating
+ formatMillis : (ms : Int) -> String
+-formatMillis ms =
+-  if ms < 0
+-    then "-" ++ formatMillis (if ms == minInt then maxInt else 0 - ms)
+-    else if ms < 9223372036854
+-      then formatNanos (ms * nanosPerMilli)
+-      else formatMinutes (roundDiv ms 60000)
++formatMillis ms
++  | ms < 0 = "-" ++ formatMillis (if ms == minInt then maxInt else 0 - ms)
++  | ms < 9223372036854 = formatNanos (ms * nanosPerMilli)
++  | otherwise = formatMinutes (roundDiv ms 60000)
+ 
+ -- `3d 04h 05m`.
+ formatMinutes : (mins : Int) -> String
+@@ -344,14 +339,11 @@ formatAgo at past =
+ 
+ -- The largest whole unit of a positive duration in milliseconds.
+ coarse : (ms : Int) -> String
+-coarse ms =
+-  if ms < millisPerMinute
+-    then S.fromInt (ms / millisPerSecond) ++ "s"
+-    else if ms < millisPerHour
+-      then S.fromInt (ms / millisPerMinute) ++ "m"
+-      else if ms < millisPerDay
+-        then S.fromInt (ms / millisPerHour) ++ "h"
+-        else groupDigits (ms / millisPerDay) ++ "d"
++coarse ms
++  | ms < millisPerMinute = S.fromInt (ms / millisPerSecond) ++ "s"
++  | ms < millisPerHour = S.fromInt (ms / millisPerMinute) ++ "m"
++  | ms < millisPerDay = S.fromInt (ms / millisPerHour) ++ "h"
++  | otherwise = groupDigits (ms / millisPerDay) ++ "d"
+ 
+ @pub
+ monthName : (m : Int) -> String
+@@ -391,7 +383,9 @@ clockOf t = pad2 t.hour ++ ":" ++ pad2 t.minute ++ ":" ++ pad2 t.second ++ "." +
+ 
+ -- Four digits at least, and a sign before the year 0.
+ yearOf : (y : Int) -> String
+-yearOf y = if y < 0 then "-" ++ padTo 4 (0 - y) else padTo 4 y
++yearOf y
++  | y < 0 = "-" ++ padTo 4 (0 - y)
++  | otherwise = padTo 4 y
+ 
+ -- --- arithmetic and digits ---------------------------------------------------
+ 
+@@ -429,7 +423,7 @@ padTo width n =
+ -- `1_234_567`, so that a big count reads at a glance.
+ @terminating
+ groupDigits : (n : Int) -> String
+-groupDigits n =
+-  if n < 0
+-    then "-" ++ groupDigits (0 - n)
+-    else if n < 1000 then S.fromInt n else groupDigits (n / 1000) ++ "_" ++ pad3 (n % 1000)
++groupDigits n
++  | n < 0 = "-" ++ groupDigits (0 - n)
++  | n < 1000 = S.fromInt n
++  | otherwise = groupDigits (n / 1000) ++ "_" ++ pad3 (n % 1000)
