@@ -211,7 +211,9 @@ impl Checker {
                     let row = self.row([label.clone(), given.clone()].into_iter());
                     self.one_of_each_known(&w, &row, Some(label), w.ctx.lvl);
                 }
-                Wanted::Left { part, effects, outer } => self.check_left(w.node, part, effects, *outer),
+                Wanted::Left { part, effects, outer } => {
+                    self.check_left(w.node, part, effects, *outer);
+                }
                 Wanted::Held { name, ty, effects } => {
                     if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) {
                         let ty = self.quote(w.ctx.lvl, ty.clone());

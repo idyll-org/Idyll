@@ -45,6 +45,7 @@ fn value(src: &str) -> String {
 
 const ALTERNATIVE: &str = "an alternative of this";
 const CLAUSE: &str = "this clause";
+const LET: &str = "this";
 
 const PACK: &str = "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\n\
                     data Pack : Type 1 where\n  Mk : {t : Type} -> t -> Pack\n\nuse Pack.*\n\n\
@@ -193,9 +194,44 @@ fn nor_does_what_a_return_clause_is_given() {
 fn a_let_whose_definition_has_effects_is_known_only_in_its_body() {
     let ask = "effect Ask where\n  ask : () -> Int\n\n";
     let src = |n: &str| format!("{AT}{ask}f : () -> Int ! Ask\nf u = handle (let n = {n} in at {{n}} ()) with\n  at _ k -> k 1\n\nhandle f () with\n  ask _ k -> k 1\n");
-    stays_in("the body of this", "At n", &src("ask ()"));
+    stays_in(LET, "At n", &src("ask ()"));
     // one with none is what it is defined as
     assert_eq!(value(&src("2 + 1")), "1 : Int");
+}
+
+/// The definitions of a `let` after it see it as the body does, and what
+/// they do is done where the `let` is.
+#[test]
+fn nor_do_the_definitions_after_it_let_it_out() {
+    let ask = "effect Ask where\n  ask : () -> Int\n\n";
+    let src = |n: &str| format!("{AT}{ask}f : () -> Int ! Ask\nf u = handle (let {{ n = {n}; m = at {{n}} () }} in m) with\n  at _ k -> k 1\n\nhandle f () with\n  ask _ k -> k 1\n");
+    stays_in(LET, "At n", &src("ask ()"));
+    assert_eq!(value(&src("2 + 1")), "1 : Int");
+    // `x.T`, out of the `let`, was the `x.T` of the operation's own `x`
+    let any = "codata Any : Type 1 where\n  T : Any -> Type\n  V : (x : Any) -> x.T\n\n\
+               effect Exn (e : Type) where\n  throw : {x : Any} -> e -> x.T\n\neffect Get where\n  get : () -> Any\n\n\
+               s : Any\ns.T = String\ns.V = \"hello\"\n\nn : Any\nn.T = Int\nn.V = 1\n\n\
+               f : () -> Int ! Get\nf u = handle (1 + (let { x = get (); y = throw {x.T} {n} (x.V) } in y)) with\n  throw e k -> k e\n\n\
+               handle f () with\n  get _ k -> k s\n";
+    stays_in(LET, "Exn x.T", any);
+}
+
+/// `let [n] = e in ..`: with effects in `e`, `n` has no value to go by, any
+/// more than in `let n = e in ..`.
+#[test]
+fn an_opened_box_is_known_only_in_its_body_as_a_let_is() {
+    let ask = "effect Ask where\n  ask : () -> Int\n\n";
+    let src = |n: &str| format!("{AT}{ask}f : () -> Int ! Ask\nf u = handle (let [n] = [{n}] in at {{n}} ()) with\n  at _ k -> k 1\n\nhandle f () with\n  ask _ k -> k 1\n");
+    stays_in(LET, "At n", &src("ask ()"));
+    assert_eq!(value(&src("2 + 1")), "1 : Int");
+    // the two are two runs of `ask`, and need not agree
+    let same = "data Same : Int -> Int -> Type where\n  Refl : {x : Int} -> Same x x\n\n";
+    let two = |a: &str| format!("{ask}{same}f : () -> Int ! Ask\nf u = let [n] = [{a}] in let [m] = [{a}] in let p = (Same.Refl : Same n m) in m - n\n\nhandle f () with\n  ask _ k -> k 1\n");
+    rejects(&two("ask ()"), &["type mismatch: expected Same n m, but this has type Same n n"]);
+    assert_eq!(value(&two("3")), "0 : Int");
+    // and no type of what it is in may mention it
+    let ty = format!("{ask}{same}f : () -> Int ! Ask\nf u = let p = (let [n] = ([ask ()] : Int []) in (Same.Refl : Same n n)) in 1\n\nhandle f () with\n  ask _ k -> k 1\n");
+    rejects(&ty, &["a type cannot depend on this: the type of this depends on n, whose definition has effects"]);
 }
 
 // ---------------------------------------------------------------------------

@@ -707,15 +707,10 @@ impl Checker {
         }
         let kept: Vec<Lvl> = ctx.bound_levels().filter(|l| *l < outer).collect();
         self.narrow_in(FAR, &effects, &kept);
-        let parts = self.row_parts(&effects);
-        let (lost, left): (Vec<_>, Vec<_>) =
-            parts.labels.into_iter().chain(parts.tails).map(|(_, v)| v).partition(|v| told_by(&self.quote(FAR, v.clone()), outer));
-        if !lost.is_empty() {
-            let lost = self.row(lost.into_iter());
-            self.error(node, TypeErrorKind::EffectEscapes { part, effects: self.quote(FAR, lost) });
+        let (left, sound) = self.check_left(node, part, &effects, outer);
+        if !sound {
             usage.add_effect(Rc::new(Value::Error));
         }
-        let left = self.row(left.into_iter());
         let core = self.quote(FAR, left.clone());
         let mut open = mentions_level(&core, FAR, &inside);
         // (a search is made with all there is in `ctx`, applied to none of it)
@@ -727,15 +722,18 @@ impl Checker {
         usage.add_effect(left);
     }
 
-    /// The effects left with something still to be found in them, now that
-    /// nothing is (see [`Self::leave_effects`]).
-    pub(super) fn check_left(&mut self, node: NodeId, part: &'static str, effects: &Rc<Value>, outer: Lvl) {
+    /// What of `effects` is told by nothing bound in the `part` they are
+    /// left from, and whether that is all of them; the rest is reported.
+    pub(super) fn check_left(&mut self, node: NodeId, part: &'static str, effects: &Rc<Value>, outer: Lvl) -> (Rc<Value>, bool) {
         let parts = self.row_parts(effects);
-        let lost = parts.labels.into_iter().chain(parts.tails).map(|(_, v)| v).filter(|v| told_by(&self.quote(FAR, v.clone()), outer));
-        let lost = self.row(lost);
-        if !self.row_is_empty(&lost) {
+        let (lost, left): (Vec<_>, Vec<_>) =
+            parts.labels.into_iter().chain(parts.tails).map(|(_, v)| v).partition(|v| told_by(&self.quote(FAR, v.clone()), outer));
+        let sound = lost.is_empty();
+        if !sound {
+            let lost = self.row(lost.into_iter());
             self.error(node, TypeErrorKind::EffectEscapes { part, effects: self.quote(FAR, lost) });
         }
+        (self.row(left.into_iter()), sound)
     }
 
     /// A row has one effect of each head: two with the same head (`State
@@ -2208,6 +2206,27 @@ impl Checker {
         }
     }
 
+    /// The type `ty` of the body of the `let` at `nid`, checked in `ctx`,
+    /// where the `let` is, of `outer` variables: it may not mention what
+    /// only has a value at run time.
+    fn leave_type(&mut self, ctx: &Ctx, outer: Lvl, nid: NodeId, ty: VTy) -> VTy {
+        let quoted = self.quote(ctx.lvl, ty.clone());
+        let opaque = |k: &Lvl| ctx.binders[*k].info == BinderInfo::Opaque && mentions(&quoted, ctx.lvl - k - 1);
+        let Some(k) = (outer..ctx.lvl).find(opaque) else { return ty };
+        self.error(nid, TypeErrorKind::EffectfulLetEscapes(ctx.slot_name(k).clone()));
+        Rc::new(Value::Error)
+    }
+
+    /// Leaving the `let` at `nid` for the context it is in, of `outer`
+    /// variables: what all of it uses, and does, from its body's `usage` and
+    /// its definitions', each of which sees those before it.
+    fn leave_let(&mut self, ctx: &Ctx, outer: Lvl, nid: NodeId, usage: Usage, pending: Vec<Pending>) -> Usage {
+        self.linear_lets(ctx, outer, nid, &usage, &pending);
+        let mut usage = Self::leave_groups(usage, pending);
+        self.leave_effects(ctx, outer, nid, LET, &mut usage);
+        usage
+    }
+
     /// Charge each definition's right-hand side for the uses its scope made
     /// of it: `let y = e in body` uses what `e` uses once per use of `y`.  A
     /// recursive group can call itself any number of times, so if it is used
@@ -2569,6 +2588,8 @@ impl Checker {
             TermKind::LetBox(x, boxed, body) => match self.unbox(ctx, x, boxed) {
                 Some((ctx2, grade, unboxed, boxed_usage)) => {
                     let (body_c, ty, mut usage) = self.infer(&ctx2, body);
+                    let ty = self.leave_type(&ctx2, ctx.lvl, nid, ty);
+                    self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
                     self.leave_binder(&ctx2, nid, x, grade, &mut usage, false);
                     let core = Rc::new(Core::Let(x.text.clone(), unboxed, body_c));
                     (core, ty, boxed_usage + usage)
@@ -2577,21 +2598,9 @@ impl Checker {
             },
             TermKind::Let(groups, body) => {
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
-                let (body_c, ty, mut usage) = self.infer(&ctx2, body);
-                // the type may not mention what only has a value at run time
-                let quoted = self.quote(ctx2.lvl, ty.clone());
-                let escaped = (ctx.lvl..ctx2.lvl)
-                    .find(|&k| ctx2.binders[k].info == BinderInfo::Opaque && mentions(&quoted, ctx2.lvl - k - 1));
-                let ty = match escaped {
-                    Some(k) => {
-                        self.error(nid, TypeErrorKind::EffectfulLetEscapes(ctx2.slot_name(k).clone()));
-                        Rc::new(Value::Error)
-                    }
-                    None => ty,
-                };
-                self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
-                self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                (Self::wrap_lets(body_c, wraps), ty, Self::leave_groups(usage, pending))
+                let (body_c, ty, usage) = self.infer(&ctx2, body);
+                let ty = self.leave_type(&ctx2, ctx.lvl, nid, ty);
+                (Self::wrap_lets(body_c, wraps), ty, self.leave_let(&ctx2, ctx.lvl, nid, usage, pending))
             }
             TermKind::Case(scrutinee, clauses) => self.case_of(ctx, nid, scrutinee, clauses, None),
             // a row: effects and row variables
@@ -2836,8 +2845,13 @@ impl Checker {
         let unboxed = Rc::new(Core::Unbox(boxed_c));
         let ty = Some(self.quote(ctx.lvl, a.clone()));
         let unboxed = Rc::new(Core::Runtime(Note::Binds { grade: self.constant(&grade), ty }, unboxed));
-        // (worked out if a type asks for it, as a `let`'s is)
-        Some((ctx.define_delayed(x, a, unboxed.clone()), grade, unboxed, boxed_usage))
+        // (worked out if a type asks for it, as a `let`'s is; and as with a
+        // `let`, one with effects has a value only at run time)
+        let inside = match self.effects_of(&boxed_usage) {
+            Some(_) => ctx.define_opaque(x, a),
+            None => ctx.define_delayed(x, a, unboxed.clone()),
+        };
+        Some((inside, grade, unboxed, boxed_usage))
     }
 
     // -----------------------------------------------------------------------
@@ -3011,6 +3025,7 @@ impl Checker {
             (TermKind::LetBox(x, boxed, body), _) => match self.unbox(ctx, x, boxed) {
                 Some((ctx2, grade, unboxed, boxed_usage)) => {
                     let (body_c, mut usage) = self.check(&ctx2, body, expected.clone());
+                    self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
                     self.leave_binder(&ctx2, nid, x, grade, &mut usage, false);
                     (Rc::new(Core::Let(x.text.clone(), unboxed, body_c)), boxed_usage + usage)
                 }
@@ -3018,10 +3033,8 @@ impl Checker {
             },
             (TermKind::Let(groups, body), _) => {
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
-                let (body_c, mut usage) = self.check(&ctx2, body, expected.clone());
-                self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
-                self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                (Self::wrap_lets(body_c, wraps), Self::leave_groups(usage, pending))
+                let (body_c, usage) = self.check(&ctx2, body, expected.clone());
+                (Self::wrap_lets(body_c, wraps), self.leave_let(&ctx2, ctx.lvl, nid, usage, pending))
             }
             // Everything else: infer, fill in any implicit arguments, then
             // unify.
@@ -3739,8 +3752,8 @@ pub(super) const IMPLICIT: &str = "the implicit argument ";
 /// How a metavariable made with no type to say is described, if it is a type.
 const TYPES: [&str; 4] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"];
 
-/// What [`Checker::leave_effects`] calls the body of a `let`.
-const LET: &str = "the body of this";
+/// What [`Checker::leave_effects`] calls a `let`.
+const LET: &str = "this";
 
 /// Further than every level there is.
 const FAR: Lvl = 1 << 32;
