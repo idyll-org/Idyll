@@ -153,27 +153,29 @@ s to 7.
 
 ## Ordered maps
 
-`ordmap/idyll.idl` times Std's `Map`, an AVL tree whose height is in its
-type, beside the unbalanced search tree it replaced (copied into the file),
-on 4,999 keys: inserted in order and scattered (`7919 * i % 4999`), every
-key looked up, and every key deleted in the order it went in.
+`ordmap/` times Std's `Map`, an AVL tree whose height is in its type
+(`idyll.idl`), beside the unbalanced search tree it replaced, copied into
+`unbalanced.idl`. Each inserts 2,999 keys, looks every one up and deletes
+every one, first with the keys in order and then scattered
+(`7919 * i % 2999`); both answer 8991002. `run.sh` builds each with
+`idyllic -o` and times it.
 
-    idyllic bench/ordmap/idyll.idl
+    bench/ordmap/run.sh
 
-The cloud's Linux machine (4 cores), 2026-12-24, on Glade. Median time for
-all 4,999 keys.
+The cloud's Linux machine (4 cores), 2026-12-24, on Silo; milliseconds,
+start-up included.
 
-| | AVL (Std) | unbalanced (before) |
+| | best | median |
 | --- | ---: | ---: |
-| insert, sorted | 14.1 ms | 1.80 s |
-| insert, scattered | 15.7 ms | 18.2 ms |
-| look up, sorted | 11.6 ms | 1.51 s |
-| look up, scattered | 7.3 ms | 9.5 ms |
-| delete, sorted | 5.8 ms | 1.2 ms |
-| delete, scattered | 9.1 ms | 10.1 ms |
+| AVL (Std) | 21 | 23 |
+| unbalanced (before) | 530 | 547 |
 
-Keys in order made the old tree a list as long as the map, so inserting and
-looking up were 100 to 130 times slower than they are now. Scattered keys
-keep even the old tree fairly low, and there the AVL tree is still 10 to 25%
-faster, being lower. Deleting sorted keys in the order they went in is the
-one case the old tree won: its smallest key was always at the root.
+Keys in order made the old tree a list as long as the map, so each insert
+and lookup took time linear in the size: that is nearly all of the 24-fold
+difference, and it grows with the map (at 4,999 keys it was 53 ms against
+1,648 ms). Timed a step at a time with `Std.Bench` on Glade at 4,999 keys,
+scattered keys keep even the old tree fairly low, and there the AVL tree
+was still 10 to 25% faster at inserting, looking up and deleting, being
+lower; deleting sorted keys in the order they went in was the one step the
+old tree won (1.2 ms against 5.8 ms), since its smallest key was always at
+the root.
