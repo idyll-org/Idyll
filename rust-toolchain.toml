@@ -1,0 +1,7 @@
+# The Rust that Idyll is built with: every job in CI and every release build
+# (.github/actions/setup and .github/actions/build install it), so that the
+# platforms of one release, and a release and the CI run that let it through,
+# are built by the same compiler. rustup reads this in the checkout too.
+# Moved by hand, in a pull request of its own.
+[toolchain]
+channel = "1.100.1"

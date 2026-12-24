@@ -4,17 +4,20 @@ inputs:
   runtimes:
     description: whether to install the runtimes, glade and silo
     default: "true"
-  token:
-    description: a token for GitHub's API, so the installer is not held to the unauthenticated limit
-    required: true
 runs:
   using: composite
   steps:
+    # The toolchain rust-toolchain.toml names, with rustup, which every
+    # runner image has; cargo, run in the checkout, then uses it.
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      shell: bash
+      run: |
+        channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')
+        [ -n "$channel" ] || { echo "rust-toolchain.toml names no channel" >&2; exit 1; }
+        rustup toolchain install "$channel" --profile minimal
 
     - name: Cache Rust builds
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: |
           compiler -> ../target
@@ -24,8 +27,6 @@ runs:
     - name: Install the runtimes (nightly)
       if: inputs.runtimes == 'true'
       shell: bash
-      env:
-        GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         sh scripts/install.sh --runtimes-only
         echo "$HOME/.idyll/bin" >> "$GITHUB_PATH"

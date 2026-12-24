@@ -576,6 +576,10 @@ impl Checker {
                 if m.failed {
                     usage = Usage::unknown();
                 }
+                // (held while they run, whose effects are taken next)
+                if !usage.is_unknown() {
+                    self.note_held(&ctx2, m.node, Some(&hint), dom, &usage);
+                }
                 // what the equations do is what calling the function does
                 self.close_effects(&ctx2, m.node, &mut usage, effects);
                 self.leave_key(&ctx2, m.node, (Some(key), &hint), grade.clone(), &mut usage, false);
@@ -1511,6 +1515,11 @@ impl Checker {
         whole: Option<String>,
     ) {
         let used = usage.take(Some(key));
+        // (not held where an operation may be resumed again: see `linear`)
+        if let Some(l) = ctx.binders.iter().rposition(|b| b.key == Some(key)).filter(|_| !usage.is_unknown()) {
+            let ty = ctx.slot_ty(l).clone();
+            self.note_held(ctx, node, Some(name), &ty, usage);
+        }
         if usage.is_unknown() || self.fits_or_waits(ctx, node, name, &used, allowed.clone(), Some(whole.clone())) {
             return;
         }
