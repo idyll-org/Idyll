@@ -993,8 +993,12 @@ is a data type with a field of a linear type, or applied to one (`Pair
 - a linear type is given for a type parameter only of something that holds
   values of that type at most once: a pair, a list, `Maybe`, whose fields
   are linear, but not `dup : {a : Type} -> (x : [] a) -> (a, a)`;
-- and a top-level definition of one is used at most once by the program,
-  a library having none (any module could use it).
+- a top-level definition of one is used at most once by the program,
+  a library having none (any module could use it);
+- and a value of one is not held where an operation may be resumed more
+  than once (`@many`, see [Not going on, going on
+  twice](#not-going-on-going-on-twice)): resuming it twice runs the rest
+  of the computation twice, each time with the same value.
 
 A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
@@ -3293,6 +3297,16 @@ computation that also had `State Int` would answer the `get`s of both.
 a body does (`a row has one State at most`), and so is `{State s, State
 t}` of two type variables; `{State _, State Int}` is the one `State Int`.
 Two states are one state of a pair, or an effect of each.
+
+So a row variable beside an effect, `{State s | e}`, stands for effects
+with no other `State` in them, and the signature that binds it is what
+says so: every use of a function gives `e` such a row. A handler of
+`State` around something whose row ends in a variable is fine where the
+signature puts `State` beside that variable, as `Std.State`'s `threaded`
+does with `(body : () -> a ! {State s | e})`, and an error where it says
+nothing of it, as `(f : () -> Int ! e) -> Int ! e` says nothing: a caller
+could give that `e` a `State String`, whose `get`s the handler would answer
+with its own state.
 
 ### Effect polymorphism
 

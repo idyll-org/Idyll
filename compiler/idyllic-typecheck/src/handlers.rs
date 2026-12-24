@@ -40,9 +40,23 @@
 //! once, which is what lets the back end keep the continuation on a stack.
 //! The declaration is on the operation because the back end needs it where
 //! the operation is performed, which knows nothing of the handler.
+//!
+//! A handler answers an operation by its name, whatever its effect's
+//! parameters, so a row has one effect of each head (`{State String, State
+//! Int}` is an error). A row variable beside an effect, `{State s | e}`, is
+//! then to stand for effects with no `State` in them, and what a handler of
+//! `State` handles is to have none in its row variables but the one it
+//! handles: one there would be answered at this handler's parameters, not
+//! its own. What says a row variable has none is the type that binds it:
+//! every use of `threaded : (body : () -> a ! {State s | e}) -> ..` gives
+//! its `e` a row without a `State` ([`Checker::note_rows`]), so inside,
+//! `e` is known to have none ([`Beside`]), and `handle body () with ..`
+//! answers only `body`'s own. A function that says nothing of its `e`,
+//! `(f : () -> Int ! e) -> Int ! e`, may be given any row for it, so it
+//! may not handle a `State` around `f` ([`RowWant`]).
 
-use super::core::{Core, OpClause};
-use super::value::{vvar, VTy, Value};
+use super::core::{Core, Lvl, OpClause};
+use super::value::{vvar, Closure, VTy, Value};
 use super::{Checker, Ctx, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::Icit;
@@ -88,7 +102,164 @@ pub(super) fn many_effect_kind() -> Rc<Core> {
     Rc::new(Core::BoxTy(Core::grade(Grade::ANY), Rc::new(Core::LitTy(Builtin::Effect))))
 }
 
+/// The effects a function type has beside the row variable it binds, in
+/// its rows: `State s` of `(body : () -> a ! {State s | e}) -> ..`. (Each is
+/// read where it is, under the variable and the binders inside the type it
+/// is under; only its head is looked at.)
+pub type Beside = Rc<Vec<Rc<Value>>>;
+
+/// What is to have one effect of each head, checked once the definition is
+/// closed and every row variable in it found.
+#[derive(Clone)]
+pub struct RowWant {
+    pub(super) ctx: Ctx,
+    pub(super) node: NodeId,
+    pub(super) wanted: Wanted,
+}
+
+#[derive(Clone)]
+pub(super) enum Wanted {
+    /// The rows of a type a row variable was given in (each with the level
+    /// it is read at): an effect of the same head at other parameters is
+    /// one twice, and a row variable beside an effect is to be one known to
+    /// have none of it ([`Beside`]).
+    Rows(Vec<(Rc<Value>, Lvl)>),
+    /// The row variables of what a handler handles, `given`, beside the
+    /// effect it handles, `label`, which it would answer at its own
+    /// parameters: the same.
+    Handled { label: Rc<Value>, given: Rc<Value> },
+    /// A value of type `ty`, a variable (`name`) or an argument, held
+    /// where what follows has `effects`: if they may resume an operation
+    /// more than once, a value of a linear type held there would be used
+    /// once for each time (see [`super::linear`]).
+    Held { name: Option<String>, ty: VTy, effects: Rc<Value> },
+}
+
 impl Checker {
+    /// What a function type `(name : dom) -> cod` has beside its variable,
+    /// if it binds a row variable and has anything beside it.
+    pub(super) fn beside(&mut self, ctx: &Ctx, name: &str, dom: &VTy, cod: &Closure) -> Option<Beside> {
+        self.row_kind(dom)?;
+        let body = self.apply(cod, vvar(ctx.lvl, name.to_string()));
+        let body = self.quote(ctx.lvl + 1, body);
+        // each row whose variables include it (index `d`, `d` binders in),
+        // and its effects
+        let found = std::cell::RefCell::new(Vec::new());
+        body.transform(0, &|c, d| {
+            if let Core::Row(labels, tails) = &**c {
+                if tails.iter().any(|t| matches!(&**super::elab::head_of(t), Core::Var(i, _) if *i == d)) {
+                    found.borrow_mut().extend(labels.iter().map(|l| (l.clone(), d)));
+                }
+            }
+            None
+        });
+        let found = found.into_inner();
+        if found.is_empty() {
+            return None;
+        }
+        let under = ctx.bind(None, name, dom.clone());
+        Some(Rc::new(found.into_iter().map(|(label, d)| self.eval(&self.dummies(&under, d).env, &label)).collect()))
+    }
+
+    /// `ctx` with `n` binders more, of nothing in particular: to read what
+    /// is under binders, whose variables it may mention.
+    fn dummies(&self, ctx: &Ctx, n: usize) -> Ctx {
+        (0..n).fold(ctx.clone(), |at, _| at.bind(None, "_", Rc::new(Value::Error)))
+    }
+
+    /// `ty`, a type whose row variables have just been given rows: each of
+    /// its rows to have one effect of each head once they are known.
+    pub(super) fn note_rows(&mut self, ctx: &Ctx, node: NodeId, ty: &VTy) {
+        let core = self.quote(ctx.lvl, ty.clone());
+        let found = std::cell::RefCell::new(Vec::new());
+        core.transform(0, &|c, d| {
+            if matches!(&**c, Core::Row(..)) {
+                found.borrow_mut().push((c.clone(), d));
+            }
+            None
+        });
+        let rows = found
+            .into_inner()
+            .into_iter()
+            .map(|(row, d)| {
+                let at = self.dummies(ctx, d);
+                (self.eval(&at.env, &row), at.lvl)
+            })
+            .collect();
+        self.row_wants.push(RowWant { ctx: ctx.clone(), node, wanted: Wanted::Rows(rows) });
+    }
+
+    /// Each row noted, now that every row variable in it is known.
+    pub(super) fn check_row_wants(&mut self) {
+        for w in std::mem::take(&mut self.row_wants) {
+            match &w.wanted {
+                Wanted::Rows(rows) => {
+                    for (row, lvl) in rows {
+                        if !self.one_of_each_known(&w, row, None, *lvl) {
+                            break;
+                        }
+                    }
+                }
+                Wanted::Handled { label, given } => {
+                    let row = self.row([label.clone(), given.clone()].into_iter());
+                    self.one_of_each_known(&w, &row, Some(label), w.ctx.lvl);
+                }
+                Wanted::Held { name, ty, effects } => {
+                    if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) {
+                        let ty = self.quote(w.ctx.lvl, ty.clone());
+                        self.error(w.node, TypeErrorKind::LinearAcrossMany { name: name.clone(), ty });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether `row`, read at `lvl`, has one effect of each head (or of the
+    /// head of `only`, if given), its row variables (those of `w`'s
+    /// context) known to have none of the heads beside them; reported if
+    /// not.
+    fn one_of_each_known(&mut self, w: &RowWant, row: &Rc<Value>, only: Option<&Rc<Value>>, lvl: Lvl) -> bool {
+        if self.row_has_error(row) {
+            return true;
+        }
+        let parts = self.row_parts(row);
+        let labels: Vec<Rc<Value>> = parts.labels.iter().map(|(_, v)| v.clone()).collect();
+        let only_head = only.and_then(|l| self.effect_head(l));
+        let wanted = |c: &Self, x: &Rc<Value>| only.is_none() || (c.effect_head(x).is_some() && c.effect_head(x) == only_head);
+        for (i, x) in labels.iter().enumerate() {
+            let Some(head) = self.effect_head(x) else { continue };
+            if !wanted(self, x) {
+                continue;
+            }
+            let effect = match &*self.force(x.clone()) {
+                Value::Opaque(_, name, _) | Value::Rigid(_, name, _) => name.to_string(),
+                _ => "effect".to_string(),
+            };
+            let twice = labels[i + 1..].iter().find(|y| self.effect_head(y) == Some(head) && self.effect_key(x) != self.effect_key(y));
+            if let Some(y) = twice {
+                let (first, second) = (self.quote(lvl, x.clone()), self.quote(lvl, y.clone()));
+                self.error(w.node, TypeErrorKind::EffectTwice { effect, first, second });
+                return false;
+            }
+            for (_, tail) in &parts.tails {
+                let Value::Rigid(k, ..) = &*self.force(tail.clone()) else { continue };
+                // (a variable the type binds itself is that type's to say)
+                if *k >= w.ctx.lvl {
+                    continue;
+                }
+                let known = w.ctx.binders.get(*k).and_then(|b| b.beside.clone());
+                if known.is_some_and(|known| known.iter().any(|l| self.effect_head(l) == Some(head))) {
+                    continue;
+                }
+                let row = self.quote(w.ctx.lvl, tail.clone());
+                let handled = only.is_some();
+                self.error(w.node, TypeErrorKind::MayHaveEffect { effect, row, handled });
+                return false;
+            }
+        }
+        true
+    }
+
     /// Which kind of row a type is: `Some(false)` for `Effect`, `Some(true)`
     /// for `Effect []`, and `None` for neither.
     pub(super) fn row_kind(&self, ty: &Rc<Value>) -> Option<bool> {
@@ -307,6 +478,21 @@ impl Checker {
                 return err();
             }
         };
+        // its row variables may stand for more of the effect, which this
+        // handler would answer too, at its own parameters: they are to be
+        // known to have none (see `RowWant`)
+        if !parts.tails.is_empty() {
+            let label = match ours.as_slice() {
+                [(_, label)] => label.clone(),
+                _ => {
+                    let at = |c: Rc<Core>, a: &Rc<Value>| Rc::new(Core::App(c, self.quote(ctx.lvl, a.clone())));
+                    let c = args.iter().fold(Rc::new(Core::Opaque(effect, info.name.clone())), at);
+                    self.eval(&ctx.env, &c)
+                }
+            };
+            let given = self.row(parts.tails.iter().map(|(_, v)| v.clone()));
+            self.row_wants.push(RowWant { ctx: ctx.clone(), node: nid, wanted: Wanted::Handled { label, given } });
+        }
         let handled: Vec<String> = ours.iter().map(|(k, _)| k.clone()).collect();
         let rest = self.row(
             parts.labels.iter().filter(|(k, _)| !handled.contains(k)).chain(&parts.tails).map(|(_, v)| v.clone()),
