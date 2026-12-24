@@ -258,8 +258,9 @@ secureBetween lo hi
 -- handler of `Entropy` that always answers the same bytes ends here too.)
 @terminating
 drawFrom : (tries : Int) -> (least : UInt64) -> (span : UInt64) -> UInt64 ! Entropy
-drawFrom tries least span =
-  let x = bytesGetU64BE (secureBytes 8) 0
-  in if x >= least
-    then x % span
-    else if tries <= 1 then x % span else drawFrom (tries - 1) least span
+drawFrom tries least span
+  | x >= least = x % span
+  | tries <= 1 = x % span
+  | otherwise = drawFrom (tries - 1) least span
+  where
+    x = bytesGetU64BE (secureBytes 8) 0

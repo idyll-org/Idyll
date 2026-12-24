@@ -188,7 +188,12 @@ equal a b = stringCompare a b == 0
 -- the characters' code points, and a prefix before what it prefixes.
 @pub
 compare : String -> String -> Ordering
-compare a b = let n = stringCompare a b in if n < 0 then Less else if n == 0 then Equal else Greater
+compare a b
+  | n < 0 = Less
+  | n == 0 = Equal
+  | otherwise = Greater
+  where
+    n = stringCompare a b
 
 @pub
 lessThan : String -> String -> Bool
@@ -235,7 +240,7 @@ isSpaceByte c
 @terminating
 startOfText : String -> Int -> Int
 startOfText s i
-  | byteLength s < i + 1 = i
+  | byteLength s <= i = i
   | isSpaceByte (stringByteAt s i) = startOfText s (i + 1)
   | otherwise = i
 
@@ -320,7 +325,7 @@ leastInt = 0 - 9223372036854775807 - 1
 @terminating
 digitsFrom : String -> Int -> Int -> Maybe Int
 digitsFrom s i acc
-  | byteLength s < i + 1 = Just acc
+  | byteLength s <= i = Just acc
   | otherwise =
     let c = stringByteAt s i
     in if (if 47 < c then c < 58 else False)

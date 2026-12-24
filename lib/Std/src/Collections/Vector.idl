@@ -243,13 +243,13 @@ buildShift xs = buildLevel bits (leavesOf xs)
 @terminating
 buildUp : {a : Type} -> (nodes : Array (VNode a)) -> VNode a
 buildUp nodes
-  | arrayLen nodes < width + 1 = Branch Nothing nodes
+  | arrayLen nodes <= width = Branch Nothing nodes
   | otherwise = buildUp (group nodes)
 
 @terminating
 buildLevel : {a : Type} -> (level : Int) -> (nodes : Array (VNode a)) -> Int
 buildLevel level nodes
-  | arrayLen nodes < width + 1 = level
+  | arrayLen nodes <= width = level
   | otherwise = buildLevel (level + bits) (group nodes)
 
 -- Every element of a node, in order.
@@ -395,7 +395,7 @@ singleton x = Single #[x; ]
 fromArray : {a : Type} -> (xs : Array a) -> Vector a
 fromArray xs
   | arrayLen xs == 0 = Empty
-  | arrayLen xs < width + 1 = Single xs
+  | arrayLen xs <= width = Single xs
   | otherwise =
     Full
       (arrayLen xs)
@@ -609,7 +609,7 @@ normalize (Single xs)
 normalize (Full n sh oF iF mid iB oB)
   | n == 0 = Empty
 normalize (Full n sh oF iF mid iB oB)
-  | n < width + 1 =
+  | n <= width =
     if nodeLen sh mid == 0
       then Single (arrayConcat (arrayConcat (arrayConcat oF iF) iB) oB)
       else Full n sh oF iF mid iB oB

@@ -136,13 +136,13 @@ fromHexDigit n
 
 @pub
 hexDigitToInt : Char -> Maybe Int
-hexDigitToInt c =
-  let n = code c
-  in if isDigit c
-    then Just (n - 48)
-    else if between 97 102 n
-      then Just (n - 87)
-      else if between 65 70 n then Just (n - 55) else Nothing
+hexDigitToInt c
+  | isDigit c = Just (n - 48)
+  | between 97 102 n = Just (n - 87)
+  | between 65 70 n = Just (n - 55)
+  | otherwise = Nothing
+  where
+    n = code c
 
 -- ---------------------------------------------------------------------------
 -- Comparing
