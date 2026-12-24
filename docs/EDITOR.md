@@ -491,6 +491,18 @@ module parses again.
   the prelude alone is not said. Each module of the package is told, open
   or not, and each open file is told, if only that nothing is wrong. An
   error in one module is never drawn in another.
+- **Lints** (in the same `publishDiagnostics`): what `idyll lint` finds
+  in each open file (docs/LINT.md), once the checker is done with its
+  package, with its package's `[lint]` table. Each has `source` `idyll
+  lint`, its rule as its `code`, and the style guide's rule as its
+  `codeDescription`; a hint has severity 4, which an editor draws faintly.
+  A file not open is not linted.
+- **Code actions** (`quickfix` and `source.fixAll.idyll`): for each lint
+  in the range asked about, a quick fix for each of its fixes, the safe
+  one preferred and an unsafe one saying so in its title; and, if the file
+  has any safe fix, "Fix all safe lints in the file", one edit of the
+  whole file as `idyll lint --fix` would write it (but for the package
+  being checked again, which `--fix` does). Only the file's text is read.
 - **Hover**: on a name, its type as the checker worked it out (or as the
   package that gives it compiled it), what it is (`value`, `type`,
   `constructor`, ... as `idyll names` has kinds), the module it is from if

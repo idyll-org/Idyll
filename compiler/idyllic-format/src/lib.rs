@@ -100,6 +100,26 @@ pub fn format_keeping(src: &str) -> Result<(String, Vec<usize>), Vec<Diagnostic>
     }
 }
 
+/// `src` as the lossless tree, or what is wrong with it: what `idyll lint`
+/// reads (`idyllic-lint`). Like [`format`], it reads only a program the
+/// parser accepts.
+pub fn tree_of(src: &str) -> Result<tree::Syntax, Vec<Diagnostic>> {
+    let lexed = idyllic_lexer::tokenize(src);
+    let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
+    let mut problems = lexed.diagnostics.clone();
+    problems.extend(laid.errors.iter().map(|e| e.to_diagnostic()));
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    idyllic_parser::parse(src.len(), &without_macros(&laid.tokens))?;
+    tree::read(src, &lexed, &laid).map_err(|at| {
+        vec![Diagnostic::error("this cannot be read as a tree").label(
+            Span::at(at),
+            "the parser reads this, but the formatter's grammar has no rule for it",
+        )]
+    })
+}
+
 /// Where each of the file's items starts.
 fn items_of(tree: &tree::Syntax) -> Vec<usize> {
     match tree {

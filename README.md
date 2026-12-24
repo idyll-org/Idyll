@@ -154,7 +154,7 @@ Silo than any installed, idyllup fetches one beside the others. Idyll's own cach
 
 Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
 `idyll new Hello` makes a package, and `idyll run`, `test`, `build`,
-`check`, `add`, `clean` and `fmt` work in it.
+`check`, `add`, `clean`, `fmt` and `lint` work in it (docs/LINT.md).
 `idyll help` says the rest.
 
 Each release also has the formatter on its own, `idyll-fmt FILES...

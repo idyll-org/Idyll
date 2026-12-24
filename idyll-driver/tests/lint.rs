@@ -1,0 +1,105 @@
+//! `idyll lint`: which files it reads, what turns lints on and off, and
+//! what it fails on. What each rule finds is `idyllic-lint`'s to test.
+
+use idyll::lint::{run, Options, Outcome};
+use idyllic_diagnostics::OutputStyle;
+use std::path::{Path, PathBuf};
+
+fn scratch(who: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("idyll-lint-{}-{who}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    dir
+}
+
+fn lint(paths: &[&Path], deny: &[&str]) -> Outcome {
+    let paths = paths.iter().map(|p| p.to_path_buf()).collect();
+    let deny = deny.iter().map(|d| d.to_string()).collect();
+    run(&Options { paths, fix: false, unsafe_fixes: false, deny, style: OutputStyle::PLAIN })
+}
+
+const CLEAN: &str = "f : Int -> Int\nf n = n\n";
+const MISTYPED: &str = "@allow(\"gaurds\")\nf : Int -> Int\nf n = n\n";
+
+#[test]
+fn a_clean_package_passes() {
+    let dir = scratch("clean");
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Demo\"\n").unwrap();
+    std::fs::write(dir.join("src/Main.idl"), CLEAN).unwrap();
+    let out = lint(&[&dir], &["warnings"]);
+    assert_eq!(out.files.len(), 1);
+    assert!(out.ok(), "{out:?}");
+    assert_eq!(out.counts(), (0, 0, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_warning_fails_only_under_deny_warnings() {
+    let dir = scratch("warn");
+    let file = dir.join("src/Main.idl");
+    std::fs::write(&file, MISTYPED).unwrap();
+    let out = lint(&[&file], &[]);
+    assert_eq!(out.counts(), (0, 1, 0));
+    assert_eq!(out.files[0].diagnostics[0].code.as_deref(), Some("unknown-lint"));
+    assert!(out.ok());
+    assert!(!lint(&[&file], &["warnings"]).ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_table_or_deny_naming_no_lint_is_a_problem() {
+    let dir = scratch("table");
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Demo\"\n\n[lint]\nallow = [\"guards\", \"nope\"]\ndeny = [\"let-chain\"]\n").unwrap();
+    std::fs::write(dir.join("src/Main.idl"), CLEAN).unwrap();
+    let out = lint(&[&dir], &[]);
+    assert_eq!(out.problems.len(), 1, "{:?}", out.problems);
+    assert!(out.problems[0].contains("`nope`"), "{:?}", out.problems);
+    assert!(!out.ok());
+    let (config, _) = idyll::lint::config_for(&dir.join("src/Main.idl"));
+    assert_eq!(config.level("guards"), idyllic_lint::Level::Allow);
+    assert_eq!(config.level("let-chain"), idyllic_lint::Level::Deny);
+    let denied = lint(&[&dir.join("src/Main.idl")], &["gaurds"]);
+    assert!(denied.problems.iter().any(|p| p.contains("--deny gaurds")), "{:?}", denied.problems);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_workspaces_table_is_its_members() {
+    let dir = scratch("workspace");
+    std::fs::write(dir.join("Idyll.toml"), "[workspace]\nmembers = [\"app\"]\n\n[lint]\nallow = [\"guards\", \"ctor-prefix\"]\n").unwrap();
+    std::fs::create_dir_all(dir.join("app/src")).unwrap();
+    std::fs::write(dir.join("app/Idyll.toml"), "[package]\nname = \"App\"\n\n[lint]\ndeny = [\"ctor-prefix\"]\n").unwrap();
+    std::fs::write(dir.join("app/src/Main.idl"), CLEAN).unwrap();
+    let (config, unknown) = idyll::lint::config_for(&dir.join("app/src/Main.idl"));
+    assert!(unknown.is_empty());
+    assert_eq!(config.level("guards"), idyllic_lint::Level::Allow);
+    assert_eq!(config.level("ctor-prefix"), idyllic_lint::Level::Deny);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_that_does_not_parse_is_skipped_and_said() {
+    let dir = scratch("skipped");
+    let file = dir.join("src/Main.idl");
+    std::fs::write(&file, "f = = 1\n").unwrap();
+    let out = lint(&[&file], &["warnings"]);
+    assert_eq!(out.skipped.len(), 1);
+    assert!(out.ok());
+    assert_eq!(out.json()["skipped"][0]["file"], file.display().to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn json_says_where_by_line_and_column() {
+    let dir = scratch("json");
+    let file = dir.join("src/Main.idl");
+    std::fs::write(&file, MISTYPED).unwrap();
+    let json = lint(&[&file], &[]).json();
+    assert_eq!(json["format"], "idyll-lint/1");
+    let d = &json["files"][0]["diagnostics"][0];
+    assert_eq!(d["rule"], "unknown-lint");
+    assert_eq!(d["severity"], "warning");
+    assert_eq!(d["start"], serde_json::json!({ "offset": 7, "line": 1, "column": 8 }));
+    assert_eq!(json["counts"]["warnings"], 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -204,6 +204,13 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     for (attr, at) in attrs {
         match attr {
             Attribute::Cfg(c) => cfgs.push(c),
+            // `@allow("guards")` is `idyll lint`'s, which reads it off the
+            // source: the compiler has nothing to do with it (docs/LINT.md)
+            Attribute::Other(a) if a.node.name.node == "allow" => {
+                if a.node.args.is_empty() || a.node.args.iter().any(|l| !matches!(l, Lit::Str(_))) {
+                    return Err((a.span, "@allow takes the names of lints, each a string: @allow(\"guards\")".into()));
+                }
+            }
             Attribute::Other(a) => others.push(a),
             Attribute::Derive(ts) if derive.is_none() => derive = Some((ts, at)),
             Attribute::Seq(s) if seq.is_none() => seq = Some(s),

@@ -29,6 +29,7 @@ pub mod git;
 pub mod incremental;
 pub mod init;
 pub mod jobs;
+pub mod lint;
 pub mod lock;
 pub mod live;
 pub mod lsp;

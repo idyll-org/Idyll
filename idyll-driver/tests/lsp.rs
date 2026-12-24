@@ -638,3 +638,28 @@ both p q = p and q
     }
     s.stop();
 }
+
+#[test]
+fn it_says_what_idyll_lint_finds_and_answers_for_code_actions() {
+    let mut s = Server::start("lint");
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"gaurds\")\n"));
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    let d = &found[0];
+    assert_eq!(d["source"], "idyll lint");
+    assert_eq!(d["code"], "unknown-lint");
+    assert_eq!(d["severity"], 2);
+    assert_eq!(d["range"], range(4, 7, 15));
+    assert!(d["message"].as_str().unwrap().starts_with("no lint is called `gaurds`"), "{d}");
+    // nothing to fix, and an answer that says so
+    let main = s.uri("Main");
+    let actions = s.ask(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": main }, "range": range(4, 0, 16), "context": { "diagnostics": found } }),
+    );
+    assert_eq!(actions, json!([]));
+    // and once the name is right, nothing to say
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"guards\")\n"));
+    assert_eq!(s.diagnostics("Main", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+}

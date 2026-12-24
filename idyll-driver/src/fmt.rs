@@ -33,7 +33,7 @@ impl Outcome {
 
 /// The `.idl` files `path` names, in order: itself, or those under it, but
 /// for what is built and what is hidden.
-fn sources(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+pub(crate) fn sources(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if !path.is_dir() {
         out.push(path.to_path_buf());
         return Ok(());
