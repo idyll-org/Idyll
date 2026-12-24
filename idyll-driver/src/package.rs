@@ -1435,7 +1435,7 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!("no .idl modules under {}", src_root.display()),
+            format!("no .idl or .lidl modules under {}", src_root.display()),
         )));
     }
     Ok(modules)
@@ -1482,7 +1482,7 @@ fn collect_idl(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let path = entry.path();
         if path.is_dir() {
             collect_idl(&path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("idl") {
+        } else if idyllic::literate::is_module_file(&path) {
             out.push(path);
         }
     }
@@ -1560,10 +1560,9 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
             .collect();
         for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
-            let name = if last {
-                part.strip_suffix(".idl").unwrap_or(part)
-            } else {
-                part
+            let (name, extension) = match part.rsplit_once('.') {
+                Some((stem, ext)) if last => (stem, ext),
+                _ => (*part, ""),
             };
             let good = if is_module_name(name) {
                 name.to_string()
@@ -1571,7 +1570,7 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
                 bad = true;
                 pascal_case(name)
             };
-            fixed.push(if last { format!("{good}.idl") } else { good });
+            fixed.push(if last { format!("{good}.{extension}") } else { good });
         }
         if bad {
             renames.push((rel.to_path_buf(), fixed));

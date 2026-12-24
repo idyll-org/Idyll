@@ -1,8 +1,9 @@
 # Idyll for VS Code
 
-Language support for Idyll (`.idl`). Syntax highlighting is a TextMate
-grammar, there from the start, **Idyll: Run Test** runs the `@test` under
-the cursor with the `idyll` you have, and F5 debugs (`idyll dap`, below).
+Language support for Idyll (`.idl`) and literate Idyll (`.lidl`). Syntax
+highlighting is a TextMate grammar, there from the start, **Idyll: Run
+Test** runs the `@test` under the cursor with the `idyll` you have, and F5
+debugs (`idyll dap`, below).
 
 Everything else comes from a language server, `idyll lsp`, which the Rust
 `idyll` serves (docs/EDITOR.md says what it answers and how). An `idyll`
@@ -51,6 +52,17 @@ server. With one running, it gives:
   Idyll's runtimes are handed) or as AxCut (what they lower it to; this one
   needs `glade`), beside the source, read in its package as a build reads
   it. It follows the cursor, and marks in the IR the name the cursor is on.
+
+## Literate Idyll
+
+A `.lidl` file is a literate module: Markdown, with Idyll in fenced cells
+(```` ```idyll ````, ```` ```idyll eval ```` for an entry run against the
+module, ```` ```idyll skip ```` for a sketch). It is highlighted as Markdown
+with Idyll inside each cell, and the server serves it as it does a `.idl`
+file: semantic highlighting, diagnostics, hover and the rest work in its
+code cells, at the file's own lines and columns, and formatting sets out
+the code cells and leaves the prose alone. Breakpoints and the **▶ Debug**
+and **▶ Test** links work in it too.
 
 ## Colour theme
 

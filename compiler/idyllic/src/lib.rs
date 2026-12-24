@@ -14,6 +14,7 @@ mod derive;
 mod macros;
 pub mod extract;
 pub mod inspect;
+pub mod literate;
 pub mod runtime;
 pub mod parts;
 pub mod pipeline;
