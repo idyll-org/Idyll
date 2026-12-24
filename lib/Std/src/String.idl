@@ -242,7 +242,7 @@ isSpaceByte c
 @terminating
 startOfText : String -> Int -> Int
 startOfText s i
-  | byteLength s < i + 1 = i
+  | byteLength s <= i = i
   | isSpaceByte (stringByteAt s i) = startOfText s (i + 1)
   | otherwise = i
 
@@ -327,7 +327,7 @@ leastInt = 0 - 9223372036854775807 - 1
 @terminating
 digitsFrom : String -> Int -> Int -> Maybe Int
 digitsFrom s i acc
-  | byteLength s < i + 1 = Just acc
+  | byteLength s <= i = Just acc
   | otherwise =
     let
       c = stringByteAt s i
