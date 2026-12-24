@@ -946,7 +946,9 @@ impl Checker {
         if clause.pats.len() != m.arg_types.len() {
             return true;
         }
-        for (pat, ty) in clause.pats.iter().zip(&m.arg_types) {
+        // (each argument's type is in the context of the arguments before
+        // it, as long as the level it is bound at, not in `ctx`)
+        for ((pat, ty), &at) in clause.pats.iter().zip(&m.arg_types).zip(&m.args) {
             let pat = peel(pat);
             let PatKind::Con(c, _) = &pat.kind else { continue };
             let Some(u) = self.pattern_ctor(ctx, pat, c, ty) else { return false };
@@ -956,7 +958,7 @@ impl Checker {
             };
             let ty = self.force(ty.clone());
             if !matches!(&*ty, Value::Opaque(d, _, _) if *d == info.data) {
-                let data = self.quote(ctx.lvl, ty);
+                let data = self.quote(at, ty);
                 self.error(pat.id, TypeErrorKind::NotAConstructorOf { ctor: c.text.clone(), data });
                 return false;
             }
