@@ -5,4 +5,5 @@ all : Int
 all = 1
 
 check : Array Int -> Bool
-check xs = Std.Collections.Array.all (\x -> x > all) xs and Std.Collections.Array.any (\x -> x < 0) xs
+check xs =
+  Std.Collections.Array.all (\x -> x > all) xs and Std.Collections.Array.any (\x -> x < 0) xs
