@@ -92,8 +92,9 @@ level in.
 
 A chain of `|>` steps (or of `<|` steps) that fits on one line stays on
 one. One that does not puts the value alone on its first line and each
-step on a line of its own, a level in, its operator first. A chain that
-mixes other operators with the pipes is left as it was written.
+step on a line of its own, a level in, its operator first. A chain inside
+brackets (an argument, an operand, a list's item) and one that mixes other
+operators with the pipes are left as they were written.
 (*Chris*, 2026-12-24.)
 
 ```idris
