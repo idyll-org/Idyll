@@ -6769,15 +6769,16 @@ literalThrough t ctx l ty =
     method = (case l of { Lit.Float f -> "fromFloat"; _ -> "fromInt" })
   in -- (not declared yet: a data type's declaration, `Nil : Vec 0 a`, is
   -- checked before the prelude's definitions are, and a type is what it is
-  -- wanted for there. A natural number is its constructors, as `fromInt`
-  -- makes it)
+  -- wanted for there, the prelude's groups being in the Rust checker's
+  -- module (`T.notYetOf`). A natural number is its constructors, as
+  -- `fromInt` makes it)
   let
     undeclared =
       (\(u : ()) ->
         case E.natLiteral t l ty of
           Just c -> c
           Nothing -> let _ = err t "Mismatch" in Error)
-  in case M.lookup method t.prelude of
+  in case (if memberS method (T.notYetOf t) then Nothing else M.lookup method t.prelude) of
     Nothing -> undeclared ()
     Just u ->
       (case lookup t ctx (Id method u) of

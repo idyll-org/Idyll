@@ -303,13 +303,38 @@ fetch_runtime() {
         verify "$repo" "$release" "$into" "$archive"
         say "fetched $name ($release) for $triple"
         case "$archive" in
-            *.zip) (cd "$into" && unzip -q -o "$archive") || err "could not unpack $archive" ;;
+            *.zip) unpack_zip "$into" "$archive" || err "could not unpack $archive" ;;
             *) tar -xzf "$into/$archive" -C "$into" || err "could not unpack $archive" ;;
         esac
         return 0
     done
     return 1
 }
+
+# Unpack the zip archive `$2` in the directory `$1`, overwriting what is
+# there. Git for Windows's bash, which the Windows runners and most Windows
+# users run this script in, has no unzip, and its own tar reads no zips; but
+# Windows has its own tar, bsdtar, which does, and PowerShell's
+# Expand-Archive besides. So: unzip where there is one, and otherwise
+# Windows's tar, or PowerShell where there is no such tar.
+unpack_zip() {
+    if command -v unzip >/dev/null 2>&1; then
+        (cd "$1" && unzip -q -o "$2")
+    elif ! on_windows; then
+        say "no unzip, to unpack $2 with"
+        return 1
+    elif [ -x "$(cygpath -S)/tar.exe" ]; then
+        (cd "$1" && "$(cygpath -S)/tar.exe" -xf "$2")
+    else
+        IDYLL_ZIP="$(cygpath -w "$1/$2")" IDYLL_INTO="$(cygpath -w "$1")" MSYS2_ARG_CONV_EXCL='*' \
+            powershell.exe -NoProfile -NonInteractive -Command "$WINDOWS_UNZIP"
+    fi
+}
+
+WINDOWS_UNZIP='
+$ErrorActionPreference = "Stop"
+Expand-Archive -LiteralPath $env:IDYLL_ZIP -DestinationPath $env:IDYLL_INTO -Force
+'
 
 # Check the file `$3/$4`, downloaded from the release `$2` of the repository
 # `$1`, against that release's SHA256SUMS: stop if it is not what that says.
