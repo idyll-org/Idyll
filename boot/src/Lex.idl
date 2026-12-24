@@ -8,6 +8,7 @@
 -- by hand, a byte at a time, each rule taking as much as its pattern would
 -- and no more:
 --
+--   * a byte order mark at the start is read past;
 --   * spaces, tabs, \x05 and \x0b are skipped; `\r\n`, `\n`, `\r` and \x0c
 --     are each one newline, a token, for the layout pass to see;
 --   * `--` starts a comment to the end of the line, skipped, wherever an
@@ -357,10 +358,43 @@ wrong out = { out | errors = out.errors + 1 }
 lex : (src : String) -> Vector Tok ! Div
 lex src = (lexed src).toks
 
--- The same, with what was wrong.
+-- The same, with what was wrong. A byte order mark at the start (EF BB
+-- BF), as some editors begin a file with, is no token; a character that
+-- changes the direction text is shown in, in a comment, a string or a
+-- character literal, is something wrong (`directionControls`).
 @pub
 lexed : (src : String) -> Lexed ! Div
-lexed src = lexFrom src 0 0 (Lexed { toks = V.empty, errors = 0 })
+lexed src =
+  let from = if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0 in
+  let out = lexFrom src 0 from (Lexed { toks = V.empty, errors = 0 }) in
+  { out | errors = out.errors + directionControls src out.toks }
+
+-- Whether the character at `i` changes the direction text is shown in:
+-- U+202A to U+202E (E2 80 AA-AE, embeddings and overrides) and U+2066 to
+-- U+2069 (E2 81 A6-A9, isolates).
+changesDirection : (s : String) -> (i : Int) -> Bool
+changesDirection s i =
+  if byte s i == 226 then
+    let b1 = byte s (i + 1) in
+    let b2 = byte s (i + 2) in
+    (b1 == 128 and b2 >= 170 and b2 <= 174) or (b1 == 129 and b2 >= 166 and b2 <= 169)
+  else False
+
+-- How many characters of `src` that change the direction text is shown in
+-- are not already an error token of their own: those in a comment, a
+-- string or a character literal. An editor shows the text around one in
+-- another order than the compiler reads it, so they are refused, as the
+-- Rust lexer refuses them.
+directionControls : (src : String) -> (toks : Vector Tok) -> Int ! Div
+directionControls src toks =
+  let unexpected = V.foldl (\(n : Int) (t : Tok) -> if t.kind == Error and changesDirection src t.start then n + 1 else n) 0 toks in
+  countDirection src 0 0 - unexpected
+
+countDirection : (s : String) -> (i : Int) -> (n : Int) -> Int ! Div
+countDirection s i n =
+  if i >= stringByteLength s then n
+  else if changesDirection s i then countDirection s (i + 3) (n + 1)
+  else countDirection s (i + 1) n
 
 -- The tokens of `s` from byte `i`, after `out`; `s` starts at byte `base`
 -- of the source, as a hole's text does.
