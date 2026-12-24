@@ -395,6 +395,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pipe_chain_inside_brackets_is_kept_as_written() {
+        // an argument, and an operand, on lines too long for one: a step a
+        // line would read as the steps of what is around it
+        let arg = "x = paint (prColors printer) (plain |> cyan |> dim |> bold) (padLeft 5 (showInt count)) (rest of the stuff)\n";
+        let operand = "y = quote ++ (text |> stringToChars |> concatMap escapeChar |> charsToString |> concatAll) ++ quote ++ more\n";
+        for long in [arg, operand] {
+            let out = once(long);
+            assert!(out.contains("|> cyan |> dim |> bold") || out.contains("|> stringToChars |> concatMap"), "{out}");
+            assert!(!out.contains("\n    |>"), "{out}");
+        }
+        // the same chain as a whole body is a step a line
+        assert!(once("z = plain |> cyan |> dim |> bold |> underline |> blink |> reverse |> hidden |> strike |> italic |> done\n").contains("\n    |> cyan"));
+    }
+
+    #[test]
     fn a_chain_of_other_operators_is_not_a_pipe() {
         assert_eq!(once("x = xs |> sum + 1\n"), "x = xs |> sum + 1\n");
         assert_eq!(once("y = a |> f <| b\n"), "y = a |> f <| b\n");
