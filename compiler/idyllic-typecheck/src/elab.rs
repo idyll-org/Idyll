@@ -19,7 +19,7 @@
 //! never charged for its *types*: signatures, annotations and grades are
 //! elaborated for their meaning and their usage dropped.
 
-use super::core::{self, lit_builtin, Core, Level, Lvl, MetaVar, Note};
+use super::core::{self, lit_builtin, CoMethod, Core, Level, Lvl, MetaVar, Note};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -999,10 +999,15 @@ impl Checker {
     /// at, and the backend is told not to compute it: this is where erasure
     /// stops being a promise and becomes a fact.
     pub(super) fn argument(&self, grade: &Rc<Value>, arg: Rc<Core>) -> Rc<Core> {
-        match self.constant(grade) {
-            Some(g) if g.is_zero() => Rc::new(Core::Runtime(Note::Erased, arg)),
-            _ => arg,
+        match self.erased(grade) {
+            true => Rc::new(Core::Runtime(Note::Erased, arg)),
+            false => arg,
         }
+    }
+
+    /// Whether an argument for a parameter of grade `grade` is erased.
+    pub(super) fn erased(&self, grade: &Rc<Value>) -> bool {
+        self.constant(grade).is_some_and(|g| g.is_zero())
     }
 
     /// Whether a type is small enough to solve meta `m` with, as far as is
@@ -1071,7 +1076,8 @@ impl Checker {
         loop {
             ty = self.force(ty);
             let Value::Pi { icit: Icit::Auto, grade, dom, cod, .. } = &*ty else { return (core, ty) };
-            let arg = self.auto_argument(ctx, node, dom.clone());
+            let arg = self.auto_argument_in(ctx, node, dom.clone(), false, !self.erased(grade));
+            self.charge_found(ctx, node, &arg, grade, usage);
             let arg_v = self.eval(&ctx.env, &arg);
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
             ty = self.given(cod, arg_v, usage);
@@ -1088,7 +1094,9 @@ impl Checker {
             // an auto argument is found by search; an implicit one, worked out
             let arg = if *icit == Icit::Auto {
                 let later = self.mentioned_after(ctx, cod, name);
-                self.auto_argument_in(ctx, node, dom.clone(), later)
+                let arg = self.auto_argument_in(ctx, node, dom.clone(), later, !self.erased(grade));
+                self.charge_found(ctx, node, &arg, grade, usage);
+                arg
             } else {
                 let desc = MetaOrigin::Inferred(format!("the implicit argument {name}"));
                 self.fresh_meta_with(ctx, node, desc, Some(dom.clone()))
@@ -1758,6 +1766,9 @@ impl Checker {
                 // 3. check each right-hand side against its own signature.
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();
+                // (and each as the termination check may also see it, with
+                // what only its lambdas that say `! Div` do left out)
+                let mut views = Vec::new();
                 for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
@@ -1776,6 +1787,7 @@ impl Checker {
                     }
                     if let Some(unique) = *unique {
                         let name = b.name.text.clone();
+                        views.push(self.without_div_parts(&core));
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
                         self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local, from: self.local_from, ty: None });
@@ -1795,6 +1807,7 @@ impl Checker {
                     self.specialize_rec_defs(&ctx_rec, mark);
                     members = members.into_iter().map(|(u, core)| (u, self.resolve(&core, ctx_rec.lvl))).collect();
                     members = members.into_iter().map(|(u, core)| (u, self.specialize(&ctx_rec, &core, ctx_rec.lvl))).collect();
+                    views = views.into_iter().map(|v| v.map(|v| self.specialize(&ctx_rec, &self.resolve(&v, ctx_rec.lvl), ctx_rec.lvl))).collect();
                     sound = self.close_definition(&ctx_rec, &named);
                     // an instance with no parameters: what of it a method
                     // call can be made into
@@ -1826,6 +1839,21 @@ impl Checker {
                     false if sound => Some(self.check_termination(&ctx_rec, &members)),
                     false => Some(self.ends(&ctx_rec, &members)),
                 };
+                // What is called only inside a lambda whose type says `!
+                // Div`, or a method whose destructor's does, is called only
+                // where `Div` is allowed: the group may still be seen to end
+                // without it. (Not to unfold, though:
+                // it is ended only as far as what calls it can tell, and
+                // a type that unfolded it would go on unfolding what is
+                // in that lambda for ever.)
+                let viewed: Option<Vec<(usize, Rc<Core>)>> = views
+                    .iter()
+                    .any(Option::is_some)
+                    .then(|| members.iter().zip(&views).map(|((u, core), v)| (*u, v.clone().unwrap_or_else(|| core.clone()))).collect());
+                let ended = match (ended, &viewed) {
+                    (Some(e), Some(viewed)) if !e.ends => Some(self.ends(&ctx_rec, viewed)),
+                    (ended, _) => ended,
+                };
                 self.unfold_instances(&ctx_rec, &members);
                 // one inside another definition with something still to be
                 // found in it, which may be a call, is asked of at the end
@@ -1837,7 +1865,7 @@ impl Checker {
                     }
                 }
                 if self.lets > 0 {
-                    let group = Rc::new(members.clone());
+                    let group = Rc::new(viewed.unwrap_or_else(|| members.clone()));
                     for (unique, name, node, ty) in named {
                         self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged });
                     }
@@ -1850,6 +1878,63 @@ impl Checker {
                 let uniques = bs.iter().map(|b| b.name.unique).collect();
                 (ctx_rec, Pending::Rec { uniques, rhs }, None)
             }
+        }
+    }
+
+    /// `core` as the termination check sees it, if it has a part that runs
+    /// only where something says `! Div` (see [`DivPart`]): with what each
+    /// such part does left out. A lambda's body runs only where it is
+    /// applied, and applying it has the effect `Div`, which whatever applies
+    /// it has to say, all the way out to where a signature allows it; and so
+    /// does a method's, which runs only where its destructor observes the
+    /// value. So a call there is made only where something says it may not
+    /// end. `None` if there is no such part in it.
+    pub(super) fn without_div_parts(&self, core: &Rc<Core>) -> Option<Rc<Core>> {
+        let (parts, _) = &self.div_parts;
+        if parts.is_empty() {
+            return None;
+        }
+        // (each part once, as it may be shared)
+        let mut any = false;
+        core.each_node(&mut |c| any |= parts.contains_key(&Rc::as_ptr(c)));
+        if !any {
+            return None;
+        }
+        Some(self.emptied_div_parts(core))
+    }
+
+    fn emptied_div_parts(&self, core: &Rc<Core>) -> Rc<Core> {
+        let (parts, _) = &self.div_parts;
+        core.transform(0, &|c, _| match parts.get(&Rc::as_ptr(c))? {
+            // (its binder kept, as how many arguments a definition takes
+            // is counted by its lambdas)
+            DivPart::Lambda => Some(emptied_under(c, 1)),
+            DivPart::Methods(which) => {
+                let mut c = c;
+                let mut notes = Vec::new();
+                while let Core::Runtime(note, inner) = &**c {
+                    notes.push(note.clone());
+                    c = inner;
+                }
+                let Core::Cocase(ms) = &**c else { return None };
+                let ms = ms
+                    .iter()
+                    .map(|m| match which.iter().find(|(d, _)| *d == m.dtor) {
+                        Some((_, lambdas)) => CoMethod { body: emptied_under(&m.body, *lambdas), ..m.clone() },
+                        None => CoMethod { body: self.emptied_div_parts(&m.body), ..m.clone() },
+                    })
+                    .collect();
+                let emptied = Rc::new(Core::Cocase(Rc::new(ms)));
+                Some(notes.into_iter().rev().fold(emptied, |c, note| Rc::new(Core::Runtime(note, c))))
+            }
+        })
+    }
+
+    /// Note a part of the top-level definition being checked that runs only
+    /// where something says `! Div` (see [`Checker::without_div_parts`]).
+    pub(super) fn note_div_part(&mut self, c: &Rc<Core>, part: DivPart) {
+        if self.div_parts.0.insert(Rc::as_ptr(c), part).is_none() {
+            self.div_parts.1.push(c.clone());
         }
     }
 
@@ -1895,6 +1980,7 @@ impl Checker {
             let outer: HashSet<MetaVar> = self.inferred.keys().copied().collect();
             if self.lets == 0 {
                 self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
+                self.div_parts = Default::default();
             }
             let (next, p, w) = self.check_group(&ctx, g);
             self.settle_rest(&outer);
@@ -2066,7 +2152,10 @@ impl Checker {
             TermKind::Search => {
                 let ty_c = self.fresh_meta(ctx, nid, "what to look for");
                 let ty = self.eval(&ctx.env, &ty_c);
-                (self.auto_argument(ctx, nid, ty.clone()), ty, Usage::none())
+                let found = self.auto_argument(ctx, nid, ty.clone());
+                let mut usage = Usage::none();
+                self.charge_found(ctx, nid, &found, &Poly::constant(Grade::ONE).into_value(), &mut usage);
+                (found, ty, usage)
             }
             TermKind::Hole => {
                 let ty_c = self.fresh_meta(ctx, nid, "the type of this hole");
@@ -2513,7 +2602,8 @@ impl Checker {
                 let built = matches!(&**head_of(&f_c), Core::Opaque(u, _) if self.ctors.contains_key(u));
                 let charged = if is_type && built { Poly::constant(Grade::ZERO) } else { self.to_poly(grade.clone()) };
                 let usage = f_usage + a_usage.scale(&charged) + Usage::effect(effects);
-                (Rc::new(Core::App(f_c, self.argument(&grade, a_c))), result, usage)
+                let applied = Rc::new(Core::App(f_c, self.argument(&grade, a_c)));
+                (self.projected(applied), result, usage)
             }
             None => {
                 let q = self.quote(ctx.lvl, f_ty.clone());
@@ -2521,6 +2611,24 @@ impl Checker {
                 err()
             }
         }
+    }
+
+    /// A destructor applied to its type's parameters and to the value it
+    /// observes, `D {a} e`, as the projection it is, `e.D` (docs/CODATA.md);
+    /// anything else as it is.
+    pub(super) fn projected(&self, c: Rc<Core>) -> Rc<Core> {
+        let mut args = 0;
+        let mut head = c.unplaced();
+        while let Core::App(f, _) = &**head {
+            args += 1;
+            head = f.unplaced();
+        }
+        let Core::Opaque(u, name) = &**head else { return c };
+        if self.dtors.get(u).is_none_or(|d| d.params + 1 != args) {
+            return c;
+        }
+        let Core::App(_, e) = &**c.unplaced() else { return c };
+        Rc::new(Core::Proj(e.clone(), *u, name.clone()))
     }
 
     fn recorded(&mut self, ctx: &Ctx, nid: NodeId, result: (Rc<Core>, VTy, Usage)) -> (Rc<Core>, VTy, Usage) {
@@ -2621,8 +2729,14 @@ impl Checker {
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
+                // (whether what it does may not end, which only running it
+                // with `Div` allowed does: see `without_div_parts`)
+                let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
+                if div {
+                    self.note_div_part(&lam, DivPart::Lambda);
+                }
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);
                 (lam, usage)
             }
@@ -2725,7 +2839,12 @@ impl Checker {
             // use is not known yet, so nothing is held to its grade over it
             (TermKind::Goal(name), _) => (self.elab_goal(ctx, nid, name, expected.clone()), Usage::unknown()),
             // what a search for something of the type expected finds
-            (TermKind::Search, _) => (self.auto_argument(ctx, nid, expected.clone()), Usage::none()),
+            (TermKind::Search, _) => {
+                let found = self.auto_argument(ctx, nid, expected.clone());
+                let mut usage = Usage::none();
+                self.charge_found(ctx, nid, &found, &Poly::constant(Grade::ONE).into_value(), &mut usage);
+                (found, usage)
+            }
             (TermKind::LetBox(x, boxed, body), _) => match self.unbox(ctx, x, boxed) {
                 Some((ctx2, grade, unboxed, boxed_usage)) => {
                     let (body_c, mut usage) = self.check(&ctx2, body, expected.clone());
@@ -2859,6 +2978,12 @@ impl Checker {
                         self.large.insert(d.name.unique.expect("found by it"), n);
                         (Rc::new(Core::Type(n)), 0)
                     }
+                    // a codata type one of whose destructors binds a type,
+                    // `{a : Type} -> ..`, is as large as that: `Type 1`
+                    None if d.codata && d.name.unique.is_some() && quantifies_over_types(d) => {
+                        self.large.insert(d.name.unique.expect("checked"), 1);
+                        (Rc::new(Core::Type(1)), 0)
+                    }
                     None => (Rc::new(Core::Type(0)), 0),
                 },
                 Some(k) => {
@@ -2894,8 +3019,14 @@ impl Checker {
             self.record(d.id, ty.clone());
             let ty = self.eval(&ctx.env, &ty);
             ctx = self.declare_constant(&ctx, &d.name, ty);
-            if let Some(u) = d.name.unique {
-                self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+            match (d.name.unique, d.codata) {
+                (Some(u), false) => {
+                    self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                }
+                (Some(u), true) => {
+                    self.codatas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                }
+                (None, _) => {}
             }
             kinds.push((ks, indices));
         }
@@ -2915,6 +3046,11 @@ impl Checker {
                 fields: Vec::new(),
             };
             let n = d.params.len();
+            if d.codata {
+                ctx = self.declare_dtors(ctx, d, &params, ks, *indices, &mut shape);
+                shapes.push(shape);
+                continue;
+            }
             for (tag, c) in d.ctors.iter().enumerate() {
                 let declared = match &c.shape {
                     hir::CtorShape::Fields(fields) if *indices == 0 => {
@@ -2952,6 +3088,106 @@ impl Checker {
             self.declare_seq(d);
         }
         (ctx, shapes)
+    }
+
+    /// A codata type's destructors (docs/CODATA.md): each declared with its
+    /// type, its type's parameters implicit and erased before it, and its
+    /// first explicit argument the value it observes, at the parameters. What
+    /// it gives after that is as a constructor's field is to its data type:
+    /// no larger than the type, and with the type only strictly positively
+    /// in it.
+    fn declare_dtors(&mut self, mut ctx: Ctx, d: &hir::DataDecl, params: &Ctx, ks: &[Rc<Core>], indices: usize, shape: &mut DataShape) -> Ctx {
+        let n = d.params.len();
+        // (a later destructor's type may observe the value with an earlier
+        // one, `Snd : (s : Sigma a b) -> b s.Fst`)
+        let mut params = params.clone();
+        if indices > 0 {
+            if let Some(k) = &d.kind {
+                self.error(k.id, TypeErrorKind::DataKindNotType(Rc::new(Core::Type(0))));
+            }
+        }
+        for (index, c) in d.ctors.iter().enumerate() {
+            let hir::CtorShape::Sig(sig) = &c.shape else {
+                self.error(c.id, TypeErrorKind::DtorSelf { dtor: c.name.text.clone(), data: d.name.text.clone() });
+                ctx = self.declare_constant(&ctx, &c.name, Rc::new(Value::Error));
+                continue;
+            };
+            let before = self.before_sig();
+            let (sig_c, _) = self.check_type(&params, sig);
+            let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(&params, sig, sig_c, before);
+            self.close_type(&params, true);
+            let mut types = params.types();
+            let fine = match &*self.force(sig_v) {
+                Value::Pi { name, icit: Icit::Explicit, dom, cod, .. } if extra == 0 => {
+                    let at_params = match &*self.force(dom.clone()) {
+                        Value::Opaque(u, _, sp) => {
+                            Some(*u) == d.name.unique
+                                && sp.len() == n
+                                && sp.iter().enumerate().all(|(j, e)| match e {
+                                    Elim::App(a) => matches!(&*self.force(a.clone()), Value::Rigid(l, _, s) if *l == shape.params_at + j && s.is_empty()),
+                                    _ => false,
+                                })
+                        }
+                        _ => false,
+                    };
+                    if at_params {
+                        let lvl = types.len();
+                        types.push_back((name.clone(), dom.clone()));
+                        let rest = self.apply(cod, vvar(lvl, name.clone()));
+                        // as large as the type, at most: each argument, and
+                        // what it gives
+                        let mut t = rest.clone();
+                        let mut inner = types.clone();
+                        loop {
+                            let forced = self.force(t.clone());
+                            let (piece, next) = match &*forced {
+                                Value::Pi { name, dom, cod, .. } => {
+                                    let l = inner.len();
+                                    (dom.clone(), Some((name.clone(), dom.clone(), self.apply(cod, vvar(l, name.clone())))))
+                                }
+                                Value::Comp(b, _) => (b.clone(), None),
+                                _ => (forced.clone(), None),
+                            };
+                            if let Some(level) = self.sort_of(&mut inner.clone(), piece).filter(|l| *l > self.data_level(d)) {
+                                self.error(sig.id, TypeErrorKind::LargeField { data: d.name.text.clone(), level });
+                                break;
+                            }
+                            let Some((x, dom, next)) = next else { break };
+                            inner.push_back((x, dom));
+                            t = next;
+                        }
+                        shape.fields.push(Field { node: sig.id, ctor: c.name.text.clone(), part: Part::Field, lvl: lvl + 1, ty: rest });
+                    }
+                    at_params
+                }
+                Value::Error => true,
+                _ => false,
+            };
+            if !fine {
+                self.error(sig.id, TypeErrorKind::DtorSelf { dtor: c.name.text.clone(), data: d.name.text.clone() });
+            }
+            // the parameters, implicit and erased
+            let ty = d.params.iter().zip(ks).rev().fold(sig_c, |acc, ((x, _), k)| {
+                Rc::new(Core::Pi {
+                    name: x.text.clone(),
+                    icit: Icit::Implicit,
+                    grade: Core::grade(Grade::ZERO),
+                    in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+                    dom: k.clone(),
+                    cod: acc,
+                })
+            });
+            let ty = if fine { self.eval(&ctx.env, &ty) } else { Rc::new(Value::Error) };
+            let shown = self.quote(ctx.lvl, ty.clone());
+            self.record(c.id, shown);
+            ctx = self.declare_constant(&ctx, &c.name, ty.clone());
+            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty);
+            if let (Some(u), Some(data), true) = (c.name.unique, d.name.unique, fine) {
+                let info = super::DtorInfo { name: c.name.text.clone(), data, data_name: d.name.text.clone(), index, params: n };
+                self.dtors.insert(u, info);
+            }
+        }
+        ctx
     }
 
     /// Which of a constructor's `count` fields a type may read off a known
@@ -3228,6 +3464,24 @@ fn at(place: Rc<super::core::Place>, core: Rc<Core>) -> Rc<Core> {
     Rc::new(Core::Runtime(Note::At(place), core))
 }
 
+/// Whether a codata type's destructor binds a type after the value it
+/// observes, `Walk : Tree -> {a : Type} -> ..`: then the type is large.
+fn quantifies_over_types(d: &hir::DataDecl) -> bool {
+    d.ctors.iter().any(|c| {
+        let hir::CtorShape::Sig(sig) = &c.shape else { return false };
+        let mut t = sig;
+        let mut first = true;
+        while let TermKind::Pi(_, _, _, dom, cod) = &t.kind {
+            if !first && matches!(dom.kind, TermKind::Type) {
+                return true;
+            }
+            first = false;
+            t = cod;
+        }
+        false
+    })
+}
+
 /// What of a function's right side is its body: under its lambdas, and
 /// the one equation's right side if it has one.
 fn body_of(rhs: &hir::Term) -> NodeId {
@@ -3341,6 +3595,27 @@ fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
         None
     });
     found.get()
+}
+
+/// A part of a definition that runs only where something says `! Div`
+/// (see [`Checker::without_div_parts`]).
+#[derive(Clone, Debug)]
+pub(super) enum DivPart {
+    /// a lambda whose own type says so
+    Lambda,
+    /// a `cocase` with methods whose destructors' types say so where they
+    /// get to: each by its destructor, with how many lambdas it starts with
+    Methods(Vec<(usize, usize)>),
+}
+
+/// `c` with what it does after its first `lambdas` lambdas left out: those
+/// lambdas kept, with the notes on them.
+fn emptied_under(c: &Rc<Core>, lambdas: usize) -> Rc<Core> {
+    match &**c {
+        Core::Runtime(note, inner) => Rc::new(Core::Runtime(note.clone(), emptied_under(inner, lambdas))),
+        Core::Lam(x, body) if lambdas > 0 => Rc::new(Core::Lam(x.clone(), emptied_under(body, lambdas - 1))),
+        _ => Rc::new(Core::Lit(Lit::Unit)),
+    }
 }
 
 /// What an application is of.

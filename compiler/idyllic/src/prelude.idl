@@ -498,7 +498,8 @@ charFromCode : Int -> Char
 -- at the type wanted, an `Int` or a `Float` if nothing says which. Mixing
 -- two types is a type error: a conversion says which is meant, `toInt x`,
 -- `toFloat n`, `toInt8 n`, `floor f`. A conversion to a sized integer keeps
--- the low bits.
+-- the low bits. `floor` of a float past `Int`'s range is the nearest `Int`,
+-- the least or the greatest; of a NaN or an infinity, it stops the program.
 
 Int64 : Type
 Int64 = Int

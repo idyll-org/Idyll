@@ -101,9 +101,29 @@ pub enum Core {
     /// `handle body with clauses`: the body, the `return` clause (a lambda),
     /// and a clause for each of the effect's operations, in order.
     Handle(Rc<Core>, Rc<Core>, Rc<Vec<OpClause>>),
+    /// A value of a codata type: what each of its destructors gives, in the
+    /// order they are declared, as terms of the context the `cocase` is in
+    /// (one that takes arguments is a lambda). Nothing in it is computed
+    /// until a destructor observes it (docs/CODATA.md).
+    Cocase(Rc<Vec<CoMethod>>),
+    /// `e.D`: the destructor `D` (by the unique of its name, and its name
+    /// for display) observing the codata value `e`. Its type's parameters
+    /// are not kept: `e`'s type says what they are.
+    Proj(Rc<Core>, usize, String),
     /// Stands in for a subterm that failed to elaborate, so that one error
     /// does not cascade into a hundred.
     Error,
+}
+
+/// A destructor's method in a [`Core::Cocase`]: what observing the value
+/// with it gives.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CoMethod {
+    /// the destructor, by the unique of its name
+    pub dtor: usize,
+    /// its name, for display
+    pub name: String,
+    pub body: Rc<Core>,
 }
 
 /// What an alternative matches: a declared constructor, by the unique of its
@@ -277,6 +297,10 @@ impl PartialEq for Core {
                     && ops.len() == ops2.len()
                     && ops.iter().zip(ops2.iter()).all(|(x, y)| x.op == y.op && x.body == y.body)
             }
+            (Cocase(ms), Cocase(ms2)) => {
+                ms.len() == ms2.len() && ms.iter().zip(ms2.iter()).all(|(a, b)| a.dtor == b.dtor && a.body == b.body)
+            }
+            (Proj(a, d, _), Proj(b, d2, _)) => d == d2 && a == b,
             (Case(s, alts), Case(s2, alts2)) => {
                 s == s2
                     && alts.len() == alts2.len()
@@ -459,6 +483,19 @@ impl fmt::Display for Core {
                     }
                     write!(f, " }}")
                 }),
+                Core::Cocase(ms) => paren(prec > 0, f, |f| {
+                    write!(f, "cocase {{")?;
+                    for (i, m) in ms.iter().enumerate() {
+                        write!(f, "{} {} -> ", if i > 0 { ";" } else { "" }, m.name)?;
+                        go(&m.body, 0, f)?;
+                    }
+                    write!(f, " }}")
+                }),
+                // tighter than application, as it is written
+                Core::Proj(e, _, d) => {
+                    go(e, 11, f)?;
+                    write!(f, ".{d}")
+                }
                 Core::BoxIntro(e) => {
                     write!(f, "[")?;
                     go(e, 0, f)?;
@@ -613,7 +650,8 @@ impl Core {
             Core::Var(..) | Core::Opaque(..) | Core::Meta(_) => {}
             Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::GradeLit(_) | Core::Error => {}
             Core::Pi { grade, in_type, dom, cod, .. } => [grade, in_type, dom, cod].into_iter().for_each(f),
-            Core::Lam(_, a) | Core::BoxIntro(a) | Core::Unbox(a) => f(a),
+            Core::Lam(_, a) | Core::BoxIntro(a) | Core::Unbox(a) | Core::Proj(a, ..) => f(a),
+            Core::Cocase(ms) => ms.iter().for_each(|m| f(&m.body)),
             Core::App(a, b)
             | Core::BoxTy(a, b)
             | Core::Let(_, a, b)
@@ -677,6 +715,10 @@ impl Core {
             Core::BoxTy(a, b) => Rc::new(Core::BoxTy(go(a, depth), go(b, depth))),
             Core::BoxIntro(a) => Rc::new(Core::BoxIntro(go(a, depth))),
             Core::Unbox(a) => Rc::new(Core::Unbox(go(a, depth))),
+            Core::Proj(a, d, n) => Rc::new(Core::Proj(go(a, depth), *d, n.clone())),
+            Core::Cocase(ms) => {
+                Rc::new(Core::Cocase(Rc::new(ms.iter().map(|m| CoMethod { body: go(&m.body, depth), ..m.clone() }).collect())))
+            }
             Core::Let(x, e, b) => Rc::new(Core::Let(x.clone(), go(e, depth), go(b, depth + 1))),
             Core::GradeAdd(a, b) => Rc::new(Core::GradeAdd(go(a, depth), go(b, depth))),
             Core::GradeMul(a, b) => Rc::new(Core::GradeMul(go(a, depth), go(b, depth))),
@@ -761,6 +803,10 @@ impl Core {
             Core::BoxTy(a, b) => Rc::new(Core::BoxTy(go(a, depth), go(b, depth))),
             Core::BoxIntro(a) => Rc::new(Core::BoxIntro(go(a, depth))),
             Core::Unbox(a) => Rc::new(Core::Unbox(go(a, depth))),
+            Core::Proj(a, d, n) => Rc::new(Core::Proj(go(a, depth), *d, n.clone())),
+            Core::Cocase(ms) => {
+                Rc::new(Core::Cocase(Rc::new(ms.iter().map(|m| CoMethod { body: go(&m.body, depth), ..m.clone() }).collect())))
+            }
             Core::Let(x, e, b) => Rc::new(Core::Let(x.clone(), go(e, depth), go(b, depth + 1))),
             Core::GradeAdd(a, b) => Rc::new(Core::GradeAdd(go(a, depth), go(b, depth))),
             Core::GradeMul(a, b) => Rc::new(Core::GradeMul(go(a, depth), go(b, depth))),

@@ -640,6 +640,10 @@ fn strings_are_taken_apart_by_bytes_and_characters() {
     assert_eq!(value(&format!("{s}lines \"one\\ntwo\\n\"")), "\"one\" :: \"two\" :: Nil");
     assert_eq!(value(&format!("{s}(trim \"  x  \", toUpper \"Hello, é!\")")), "(\"x\", \"HELLO, é!\")");
     assert_eq!(value(&format!("{s}(toInt \"-42\", toInt \"4x\", toInt \"-\")")), "(Just -42, Nothing, Nothing)");
+    // the greatest and least `Int`, and nothing past them: a number no `Int`
+    // holds is `Nothing`, not what it wraps round to
+    assert_eq!(value(&format!("{s}(toInt \"9223372036854775807\", toInt \"-9223372036854775808\", toInt \"0009\", toInt \"-0\")")), "(Just 9223372036854775807, Just -9223372036854775808, Just 9, Just 0)");
+    assert_eq!(value(&format!("{s}(toInt \"9223372036854775808\", toInt \"-9223372036854775809\", toInt \"18446744073709551696\", toInt \"99999999999999999999999\")")), "(Nothing, Nothing, Nothing, Nothing)");
     assert_eq!(value(&format!("{s}(charAt \"héllo\" 1, fromChars (chars \"round trip é\"))")), "(Just 'é', \"round trip é\")");
     assert_eq!(value(&format!("{s}(equal \"a\" \"a\", compare \"apple\" \"apricot\", join \"-\" #[\"a\", \"b\"], repeat \"ab\" 3)")), "(True, Less, \"a-b\", \"ababab\")");
     let c = "use Std.Char (isDigit, isSpace, isAlpha, toUpper, digitToInt, hexDigitToInt, fromCodeSafe)\n\n";
@@ -853,7 +857,7 @@ fn keys_whose_hashes_collide_are_told_apart_and_the_hash_is_in_the_type() {
 }
 
 const RANDOM: &str = "use Std.Random (withSeed, withSeedFrom, between, step, seed, shuffle, choose, nextFloat)\n\
-                      use Std.Collections.Vector as V\nuse Std.Tuple (snd)\n\n";
+                      use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\nuse Std.Tuple (snd)\n\n";
 
 #[test]
 fn a_seed_gives_the_same_numbers_on_every_engine() {
@@ -881,6 +885,22 @@ fn random_numbers_keep_to_their_ranges_and_runs_repeat() {
         )),
         "(True, False, True, 5, 5, Nothing, 15, False)"
     );
+}
+
+/// A seeded draw over a span wider than an `Int` holds, from the least
+/// `Int` to the greatest or nearly, falls anywhere in it, not at one end.
+#[test]
+fn a_seeded_draw_spans_the_widest_ranges() {
+    let src = format!(
+        "{RANDOM}least : Int\nleast = 0 - 9223372036854775807 - 1\n\nmost : Int\nmost = 9223372036854775807\n\n\
+         lo : Int\nlo = 0 - 4611686018427387904\n\nhi : Int\nhi = 6917529027641081856\n\n\
+         draws : (a : [] Int) -> (b : [] Int) -> Vector Int ! Random\ndraws a b = V.map (\\(i : Int) -> between a b) (V.range 0 50)\n\n\
+         count : (p : Int -> Bool) -> (xs : Vector Int) -> Int\ncount p xs = V.len (V.filter p xs)\n\n\
+         (withSeed 1 (\\u -> count (\\(x : Int) -> x == least) (draws least most)), \
+         withSeed 2 (\\u -> count (\\(x : Int) -> x < lo or x >= hi) (draws lo hi)), \
+         withSeed 2 (\\u -> count (\\(x : Int) -> x > 0 - 2305843009213693952 and x < 2305843009213693952) (draws lo hi)) > 5)\n"
+    );
+    assert_eq!(value(&src), "(0, 0, True)");
 }
 
 #[test]
@@ -1069,6 +1089,26 @@ fn json_values_are_read() {
         value(&src),
         "(Null, Bool True, Int -7, String \"hi\", Float 2000.0, Float -0.25, Float 1.5, \"[1,2]\", \"{\\\"a\\\":1}\", \"[[1],[2]]\", \"[]\", True, \
          String \"a\\nb\\t\\\"c\\\\d/e\", String \"A😀\", Int 123456789012345678)"
+    );
+}
+
+/// What RFC 8259 says is not JSON is not read as it: a number with a leading
+/// zero, a control character in a string unescaped. An object's repeated
+/// name is kept, and `get` answers its last member, as JavaScript does.
+#[test]
+fn json_is_read_as_its_rfc_has_it() {
+    let body = r#"isBad : (text : String) -> Bool
+isBad text = case J.parse text of
+  Ok v -> False
+  Err e -> True
+
+(V.all isBad (vec ("007" :: "-01" :: "00" :: "01.5" :: "-00.5" :: "[1, 02]" :: "{\"a\": 012}" :: "\"a\nb\"" :: "\"a\tb\"" :: "[\"\x01\"]" :: Nil)),
+ (parsed "0", parsed "-0", parsed "0.5", parsed "0e2", parsed "[0, 10, 100]" == J.jArray (vec (Json.Int 0 :: Json.Int 10 :: Json.Int 100 :: Nil)), parsed "\"a\\tb\""),
+ (J.get "a" (parsed "{\"a\": 1, \"b\": 2, \"a\": 3}"), J.render (parsed "{\"a\":1,\"a\":3}")))
+"#;
+    assert_eq!(
+        value(&format!("{JSON}{body}")),
+        r#"(True, (Int 0, Int 0, Float 0.5, Float 0.0, True, String "a\tb"), Just (Int 3), "{\"a\":1,\"a\":3}")"#
     );
 }
 
@@ -1522,11 +1562,24 @@ fn paths() {
     assert_eq!(run("P.withExtension \"a/b/c.txt\" \"md\""), "\"a/b/c.md\"");
     assert_eq!(run("P.withFileName \"a/b/c.txt\" \"d.md\""), "\"a/b/d.md\"");
     assert_eq!(run("P.components \"/a//b/\""), "\"a\" :: \"b\" :: Nil");
-    assert_eq!(run("P.isAbsolute \"C:/a\""), "True");
     assert_eq!(run("P.normalize \"a/./b/../c\""), "\"a/c\"");
     assert_eq!(run("P.normalize \"/../a\""), "\"/a\"", "the root has no parent");
     assert_eq!(run("P.normalize \"../a\""), "\"../a\"", "a leading .. stays");
-    assert_eq!(run("P.normalize \"C:\\\\Users\\\\me\\\\..\\\\you\""), "\"C:/Users/you\"", "a drive stays first");
+    // `.` and `..` are no file's name: what is joined onto a directory stays
+    // in it
+    assert_eq!(run("(P.fileName \"uploads/..\", P.fileName \"..\", P.fileName \"a/.\", P.fileName \"a/..b\")"), "(\"\", \"\", \"\", \"..b\")");
+    assert_eq!(run("P.join \"/srv/uploads\" (P.fileName \"../..\")"), "\"/srv/uploads\"");
+    // a drive is one on Windows alone (Std is built for the system it runs on)
+    if cfg!(windows) {
+        assert_eq!(run("P.isAbsolute \"C:/a\""), "True");
+        assert_eq!(run("P.normalize \"C:\\\\Users\\\\me\\\\..\\\\you\""), "\"C:/Users/you\"", "a drive stays first");
+        assert_eq!(run("P.join \"/srv/uploads\" \"c:evil\""), "\"c:evil\"");
+    } else {
+        assert_eq!(run("(P.isAbsolute \"C:/a\", P.isAbsolute \"a:b\")"), "(False, False)");
+        assert_eq!(run("P.join \"/srv/uploads\" \"c:evil\""), "\"/srv/uploads/c:evil\"");
+        assert_eq!(run("P.normalize \"x:y/../b\""), "\"b\"");
+        assert_eq!(run("P.normalize \"C:\\\\Users\\\\me\\\\..\\\\you\""), "\"C:/Users/you\"", "`\\\\` is still a separator");
+    }
 }
 
 /// `Std.Log`: lines at levels, captured, silenced or filtered by a

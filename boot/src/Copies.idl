@@ -54,17 +54,21 @@ noKnown = Known { knReps = M.empty, knDescs = M.empty, knHeld = M.empty }
 @pub
 copiesCheck : (p : Program) -> List String ! Checks
 copiesCheck p =
-  let c = Cy {
-    cyDefs = defsBy p.pgDefs M.empty,
-    cyVals = valsBy p.pgVals M.empty,
-    cyFields = ctorsBy p.pgDatas M.empty,
-    cyOps = opsBy p.pgEffects M.empty,
-    cySeen = newRef M.empty, cyFront = newRef Nil, cyBack = newRef Nil,
-    cyAt = newRef Nothing, cyWrong = newRef Nil, cySelf = newRef M.empty } in
-  let _ = eachVal c p.pgVals in
-  let _ = eachDef c p.pgDefs in
-  let _ = drain c in
-  getRef c.cyWrong
+  let
+    c =
+      Cy {
+        cyDefs = defsBy p.pgDefs M.empty,
+        cyVals = valsBy p.pgVals M.empty,
+        cyFields = ctorsBy p.pgDatas M.empty,
+        cyOps = opsBy p.pgEffects M.empty,
+        cySeen = newRef M.empty,
+        cyFront = newRef Nil,
+        cyBack = newRef Nil,
+        cyAt = newRef Nothing,
+        cyWrong = newRef Nil,
+        cySelf = newRef M.empty
+      }
+  in let _ = eachVal c p.pgVals in let _ = eachDef c p.pgDefs in let _ = drain c in getRef c.cyWrong
 
 defsBy : (ds : List Def) -> (acc : Map String Def) -> Map String Def ! Div
 defsBy Nil acc = acc
@@ -78,7 +82,11 @@ ctorsBy : (ds : List DataDecl) -> (acc : Map String (List Rep)) -> Map String (L
 ctorsBy Nil acc = acc
 ctorsBy (d :: rest) acc = ctorsBy rest (ctorsOf d.ddSymbol d.ddCtors acc)
 
-ctorsOf : (s : Symbol) -> (cs : List (String, List Rep)) -> (acc : Map String (List Rep)) -> Map String (List Rep) ! Div
+ctorsOf
+   : (s : Symbol)
+  -> (cs : List (String, List Rep))
+  -> (acc : Map String (List Rep))
+  -> Map String (List Rep) ! Div
 ctorsOf s Nil acc = acc
 ctorsOf s ((k, fields) :: rest) acc = ctorsOf s rest (M.insert (symbolText (child s k)) fields acc)
 
@@ -86,27 +94,30 @@ opsBy : (es : List EffectDecl) -> (acc : Map String (List Rep)) -> Map String (L
 opsBy Nil acc = acc
 opsBy (e :: rest) acc = opsBy rest (opsOf e.edSymbol e.edOps acc)
 
-opsOf : (s : Symbol) -> (os : List OpDecl) -> (acc : Map String (List Rep)) -> Map String (List Rep) ! Div
+opsOf
+   : (s : Symbol)
+  -> (os : List OpDecl)
+  -> (acc : Map String (List Rep))
+  -> Map String (List Rep) ! Div
 opsOf s Nil acc = acc
 opsOf s (o :: rest) acc = opsOf s rest (M.insert (symbolText (child s o.odName)) o.odParams acc)
 
 eachVal : (c : Cy) -> (vs : List Val) -> () ! Checks
 eachVal c Nil = ()
 eachVal c (v :: rest) =
-  let _ = setRef c.cyAt (Just v.vlSymbol) in
-  let _ = statement c v.vlBody noKnown in
-  eachVal c rest
+  let _ = setRef c.cyAt (Just v.vlSymbol) in let _ = statement c v.vlBody noKnown in eachVal c rest
 
 -- Each `def`, at each way of being it is to be right at.
 eachDef : (c : Cy) -> (ds : List Def) -> () ! Checks
 eachDef c Nil = ()
 eachDef c (d :: rest) =
-  let n = V.lengthL d.dfRepVars in
-  let fours = (I64 :: F64 :: Str :: Ptr :: Nil) in
-  let uniform = mapAll fours n in
-  let mixed = mixedFrom 0 n in
-  let _ = wantEach c d (V.appendL uniform mixed) in
-  eachDef c rest
+  let
+    n = V.lengthL d.dfRepVars
+  in let
+    fours = (I64 :: F64 :: Str :: Ptr :: Nil)
+  in let
+    uniform = mapAll fours n
+  in let mixed = mixedFrom 0 n in let _ = wantEach c d (V.appendL uniform mixed) in eachDef c rest
 
 mapAll : (rs : List Rep) -> (n : Int) -> List (List Rep)
 mapAll Nil n = Nil
@@ -117,29 +128,39 @@ repeatRep r n = if n <= 0 then Nil else r :: repeatRep r (n - 1)
 
 -- For each `i`, the one a string and the others words, then the other way.
 mixedFrom : (i : Int) -> (n : Int) -> List (List Rep)
-mixedFrom i n = if i >= n then Nil else oneAt i 0 n Str I64 :: oneAt i 0 n I64 Str :: mixedFrom (i + 1) n
+mixedFrom i n =
+  if i >= n then Nil else oneAt i 0 n Str I64 :: oneAt i 0 n I64 Str :: mixedFrom (i + 1) n
 
 oneAt : (i : Int) -> (j : Int) -> (n : Int) -> (one : Rep) -> (others : Rep) -> List Rep
-oneAt i j n one others = if j >= n then Nil else (if i == j then one else others) :: oneAt i (j + 1) n one others
+oneAt i j n one others =
+  if j >= n then Nil else (if i == j then one else others) :: oneAt i (j + 1) n one others
 
 wantEach : (c : Cy) -> (d : Def) -> (ats : List (List Rep)) -> () ! Checks
 wantEach c d Nil = ()
 wantEach c d (reps :: rest) =
-  let there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty } in
-  let _ = want c d.dfSymbol reps (paramReps there d.dfParams) in
-  wantEach c d rest
+  let
+    there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty }
+  in let _ = want c d.dfSymbol reps (paramReps there d.dfParams) in wantEach c d rest
 
 paramReps : (k : Known) -> (bs : List Bnd) -> List Rep
 paramReps k Nil = Nil
 paramReps k (b :: rest) = knownRep k b.bnRep :: paramReps k rest
 
 -- Each representation variable, what it is at.
-repsOf : (rvs : List (String, String)) -> (reps : List Rep) -> (acc : Map String Rep) -> Map String Rep
+repsOf
+   : (rvs : List (String, String))
+  -> (reps : List Rep)
+  -> (acc : Map String Rep)
+  -> Map String Rep
 repsOf ((a, d) :: rvs) (r :: rs) acc = repsOf rvs rs (M.insert a r acc)
 repsOf rvs rs acc = acc
 
 -- Each descriptor, what it says.
-descsOf : (rvs : List (String, String)) -> (reps : List Rep) -> (acc : Map String Rep) -> Map String Rep
+descsOf
+   : (rvs : List (String, String))
+  -> (reps : List Rep)
+  -> (acc : Map String Rep)
+  -> Map String Rep
 descsOf ((a, d) :: rvs) (r :: rs) acc = descsOf rvs rs (M.insert d r acc)
 descsOf rvs rs acc = acc
 
@@ -148,15 +169,17 @@ heldOf (b :: bs) (r :: rs) acc = heldOf bs rs (M.insert b.bnName r acc)
 heldOf bs rs acc = acc
 
 knownRep : (k : Known) -> (r : Rep) -> Rep
-knownRep k (Var a) = case M.lookup a k.knReps of
-  Just q -> q
-  Nothing -> Var a
+knownRep k (Var a) =
+  case M.lookup a k.knReps of
+    Just q -> q
+    Nothing -> Var a
 knownRep k r = r
 
 -- `k`, with `binders` held as they say as well.
 withBinders : (k : Known) -> (bs : List Bnd) -> Known
 withBinders k Nil = k
-withBinders k (b :: rest) = withBinders { k | knHeld = M.insert b.bnName (knownRep k b.bnRep) k.knHeld } rest
+withBinders k (b :: rest) =
+  withBinders { k | knHeld = M.insert b.bnName (knownRep k b.bnRep) k.knHeld } rest
 
 repsKey : (rs : List Rep) -> String
 repsKey rs = S.join "," (repTexts rs)
@@ -167,87 +190,119 @@ repTexts (r :: rest) = repText r :: repTexts rest
 
 want : (c : Cy) -> (s : Symbol) -> (reps : List Rep) -> (given : List Rep) -> () ! Checks
 want c s reps given =
-  let key = symbolText s ++ " " ++ repsKey reps ++ " " ++ repsKey given in
-  if M.member key (getRef c.cySeen) then ()
-  else
-    let _ = setRef c.cySeen (M.insert key True (getRef c.cySeen)) in
-    setRef c.cyBack (Copy { cySymbol = s, cyReps = reps, cyGiven = given } :: getRef c.cyBack)
+  let
+    key = symbolText s ++ " " ++ repsKey reps ++ " " ++ repsKey given
+  in if M.member key (getRef c.cySeen)
+    then ()
+    else let
+      _ = setRef c.cySeen (M.insert key True (getRef c.cySeen))
+    in setRef c.cyBack (Copy { cySymbol = s, cyReps = reps, cyGiven = given } :: getRef c.cyBack)
 
 -- Each copy, first first, until none is left.
 drain : (c : Cy) -> () ! Checks
-drain c = case getRef c.cyFront of
-  cp :: rest ->
-    let _ = setRef c.cyFront rest in
-    let _ = (case M.lookup (symbolText cp.cySymbol) c.cyDefs of
-      Just d ->
-        let _ = setRef c.cyAt (Just cp.cySymbol) in
-        let known = Known { knReps = repsOf d.dfRepVars cp.cyReps M.empty, knDescs = descsOf d.dfRepVars cp.cyReps M.empty, knHeld = heldOf d.dfParams cp.cyGiven M.empty } in
-        statement c d.dfBody known
-      Nothing -> ()) in
-    drain c
-  Nil -> (case getRef c.cyBack of
-    Nil -> ()
-    back ->
-      let _ = setRef c.cyFront (V.reverseL back) in
-      let _ = setRef c.cyBack Nil in
-      drain c)
+drain c =
+  case getRef c.cyFront of
+    cp :: rest ->
+      let
+        _ = setRef c.cyFront rest
+      in let
+        _ =
+          (case M.lookup (symbolText cp.cySymbol) c.cyDefs of
+            Just d ->
+              let
+                _ = setRef c.cyAt (Just cp.cySymbol)
+              in let
+                known =
+                  Known {
+                    knReps = repsOf d.dfRepVars cp.cyReps M.empty,
+                    knDescs = descsOf d.dfRepVars cp.cyReps M.empty,
+                    knHeld = heldOf d.dfParams cp.cyGiven M.empty
+                  }
+              in statement c d.dfBody known
+            Nothing -> ())
+      in drain c
+    Nil ->
+      (case getRef c.cyBack of
+        Nil -> ()
+        back ->
+          let _ = setRef c.cyFront (V.reverseL back) in let _ = setRef c.cyBack Nil in drain c)
 
 -- Whether a value held so is a word, and not a pointer.
 word : (r : Rep) -> Bool
-word r = case r of
-  Ptr -> False
-  Str -> False
-  Any -> False
-  Var a -> False
-  _ -> True
+word r =
+  case r of
+    Ptr -> False
+    Str -> False
+    Any -> False
+    Var a -> False
+    _ -> True
 
 -- How `p` is held: nothing for what is computed.
 held : (c : Cy) -> (p : Producer) -> (k : Known) -> Maybe Rep ! Checks
-held c p k = case p of
-  Producer.Var x -> M.lookup x k.knHeld
-  Producer.Val s -> (case M.lookup (symbolText s) c.cyVals of { Just r -> Just r; Nothing -> Just Ptr })
-  Producer.Int n -> Just I64
-  Producer.Float x -> Just F64
-  Producer.Str s -> Just Str
-  Producer.Char ch -> Just Rep.Char
-  Producer.Bool b -> Just Rep.Bool
-  Producer.Unit -> Just Rep.Unit
-  Desc r -> Just Rep.Desc
-  Mu j s -> Nothing
-  _ -> Just Ptr
+held c p k =
+  case p of
+    Producer.Var x -> M.lookup x k.knHeld
+    Producer.Val s ->
+      (case M.lookup (symbolText s) c.cyVals of { Just r -> Just r; Nothing -> Just Ptr })
+    Producer.Int n -> Just I64
+    Producer.Float x -> Just F64
+    Producer.Str s -> Just Str
+    Producer.Char ch -> Just Rep.Char
+    Producer.Bool b -> Just Rep.Bool
+    Producer.Unit -> Just Rep.Unit
+    Desc r -> Just Rep.Desc
+    Mu j s -> Nothing
+    _ -> Just Ptr
 
 given : (c : Cy) -> (p : Producer) -> (to : Rep) -> (k : Known) -> (what : String) -> () ! Checks
 given c p to k what =
-  if repEq to Any then (case held c p k of
-    Just r -> if word r then
-      let at = (case getRef c.cyAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" }) in
-      let said = at ++ what ++ " is `any`, and is given `" ++ repText r ++ "` in a copy" in
-      if anyString said (getRef c.cyWrong) then () else setRef c.cyWrong (V.snoc (getRef c.cyWrong) said)
-      else ()
-    Nothing -> ())
-  else ()
+  if repEq to Any
+    then (case held c p k of
+      Just r ->
+        if word r
+          then let
+            at = (case getRef c.cyAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
+          in let
+            said = at ++ what ++ " is `any`, and is given `" ++ repText r ++ "` in a copy"
+          in if anyString said (getRef c.cyWrong)
+            then ()
+            else setRef c.cyWrong (V.snoc (getRef c.cyWrong) said)
+          else ()
+      Nothing -> ())
+    else ()
 
 anyString : (x : String) -> (xs : List String) -> Bool
 anyString x Nil = False
 anyString x (y :: rest) = x == y or anyString x rest
 
 producer : (c : Cy) -> (p : Producer) -> (k : Known) -> () ! Checks
-producer c p k = case p of
-  Con con args ->
-    let _ = (case M.lookup (symbolText con) c.cyFields of
-      Just fields -> fieldsGiven c con args fields 0 k
-      Nothing -> ()) in
-    producers c args k
-  Tuple items -> producers c items k
-  Producer.Array items -> producers c items k
-  Mu j s -> statement c s k
-  Cocase ms -> eachMethod c ms k
-  _ -> ()
+producer c p k =
+  case p of
+    Con con args ->
+      let
+        _ =
+          (case M.lookup (symbolText con) c.cyFields of
+            Just fields -> fieldsGiven c con args fields 0 k
+            Nothing -> ())
+      in producers c args k
+    Tuple items -> producers c items k
+    Producer.Array items -> producers c items k
+    Mu j s -> statement c s k
+    Cocase ms -> eachMethod c ms k
+    _ -> ()
 
-fieldsGiven : (c : Cy) -> (con : Symbol) -> (args : List Producer) -> (fields : List Rep) -> (i : Int) -> (k : Known) -> () ! Checks
+fieldsGiven
+   : (c : Cy)
+  -> (con : Symbol)
+  -> (args : List Producer)
+  -> (fields : List Rep)
+  -> (i : Int)
+  -> (k : Known)
+  -> () ! Checks
 fieldsGiven c con (a :: as) (r :: rs) i k =
-  let _ = given c a r k ("the field " ++ showInt i ++ " of " ++ symbolText con) in
-  fieldsGiven c con as rs (i + 1) k
+  let
+    _ = given c a r k ("the field " ++ showInt i ++ " of " ++ symbolText con)
+  in fieldsGiven c con as rs (i + 1) k
 fieldsGiven c con args fields i k = ()
 
 producers : (c : Cy) -> (ps : List Producer) -> (k : Known) -> () ! Checks
@@ -256,17 +311,17 @@ producers c (p :: rest) k = let _ = producer c p k in producers c rest k
 
 eachMethod : (c : Cy) -> (ms : List Method) -> (k : Known) -> () ! Checks
 eachMethod c Nil k = ()
-eachMethod c (m :: rest) k = let _ = statement c m.mtBody (withBinders k m.mtParams) in eachMethod c rest k
+eachMethod c (m :: rest) k =
+  let _ = statement c m.mtBody (withBinders k m.mtParams) in eachMethod c rest k
 
 -- `j`, given `p` if that is known.
 consumer : (c : Cy) -> (p : Maybe Producer) -> (j : Consumer) -> (k : Known) -> () ! Checks
-consumer c p j k = case j of
-  MuTilde x s -> bound c p x s k
-  Case arms -> eachArm c arms k
-  Consumer.Method m args conts ->
-    let _ = producers c args k in
-    consumers c conts k
-  _ -> ()
+consumer c p j k =
+  case j of
+    MuTilde x s -> bound c p x s k
+    Case arms -> eachArm c arms k
+    Consumer.Method m args conts -> let _ = producers c args k in consumers c conts k
+    _ -> ()
 
 consumers : (c : Cy) -> (js : List Consumer) -> (k : Known) -> () ! Checks
 consumers c Nil k = ()
@@ -274,91 +329,124 @@ consumers c (j :: rest) k = let _ = consumer c Nothing j k in consumers c rest k
 
 eachArm : (c : Cy) -> (arms : List Arm) -> (k : Known) -> () ! Checks
 eachArm c Nil k = ()
-eachArm c (a :: rest) k = let _ = statement c a.armBody (withBinders k a.armFields) in eachArm c rest k
+eachArm c (a :: rest) k =
+  let _ = statement c a.armBody (withBinders k a.armFields) in eachArm c rest k
 
 -- `s`, with `x` bound to `p` if that is known: (a variable or a literal is
 -- put for it).
-bound : (c : Cy) -> (p : Maybe Producer) -> (x : Bnd) -> (s : Statement) -> (k : Known) -> () ! Checks
+bound
+   : (c : Cy)
+  -> (p : Maybe Producer)
+  -> (x : Bnd)
+  -> (s : Statement)
+  -> (k : Known)
+  -> () ! Checks
 bound c p x s k =
-  let put = (case p of
-    Just q -> (case q of
-      Producer.Var v -> held c q k
-      Producer.Int n -> held c q k
-      Producer.Float f -> held c q k
-      Producer.Char ch -> held c q k
-      Producer.Bool b -> held c q k
-      Producer.Unit -> held c q k
-      _ -> Nothing)
-    Nothing -> Nothing) in
-  let h = (case put of { Just r -> r; Nothing -> knownRep k x.bnRep }) in
-  statement c s { k | knHeld = M.insert x.bnName h k.knHeld }
+  let
+    put =
+      (case p of
+        Just q ->
+          (case q of
+            Producer.Var v -> held c q k
+            Producer.Int n -> held c q k
+            Producer.Float f -> held c q k
+            Producer.Char ch -> held c q k
+            Producer.Bool b -> held c q k
+            Producer.Unit -> held c q k
+            _ -> Nothing)
+        Nothing -> Nothing)
+  in let
+    h = (case put of { Just r -> r; Nothing -> knownRep k x.bnRep })
+  in statement c s { k | knHeld = M.insert x.bnName h k.knHeld }
 
 statement : (c : Cy) -> (s : Statement) -> (k : Known) -> () ! Checks
-statement c s k = case s of
-  Statement.Cut p j ->
-    let _ = producer c p k in
-    consumer c (Just p) j k
-  Let x p rest ->
-    let _ = producer c p k in
-    bound c (Just p) x rest k
-  Call f args conts ->
-    let _ = producers c args k in
-    let _ = consumers c conts k in
-    (case M.lookup (symbolText f) c.cyDefs of
-      Nothing -> ()
-      -- (one called at what is not known here is called as it is
-      -- written, and that is looked at already)
-      Just d -> (case toldAll d d.dfRepVars args k of
+statement c s k =
+  case s of
+    Statement.Cut p j -> let _ = producer c p k in consumer c (Just p) j k
+    Let x p rest -> let _ = producer c p k in bound c (Just p) x rest k
+    Call f args conts ->
+      let
+        _ = producers c args k
+      in let
+        _ = consumers c conts k
+      in (case M.lookup (symbolText f) c.cyDefs of
         Nothing -> ()
-        Just reps ->
-          let there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty } in
-          let selfCalls = callsSelf c f d in
-          let gs = givenAll c f args d.dfParams there selfCalls k in
-          if anyVar reps then () else want c f reps gs))
-  Prim op args conts ->
-    let _ = producers c args k in
-    consumers c conts k
-  Perform op args j ->
-    let _ = (case M.lookup (symbolText op) c.cyOps of
-      Just ps -> opArgs c op args ps 0 k
-      Nothing -> ()) in
-    let _ = producers c args k in
-    consumer c Nothing j k
-  Handle h ->
-    let _ = eachClause c h.hdClauses k in
-    let _ = (case h.hdRet of
-      (x, j, body) -> statement c body (withBinders k (x :: Nil))) in
-    let _ = statement c h.hdBody k in
-    consumer c Nothing h.hdCont k
-  Error e -> ()
+        -- (one called at what is not known here is called as it is
+        -- written, and that is looked at already)
+        Just d ->
+          (case toldAll d d.dfRepVars args k of
+            Nothing -> ()
+            Just reps ->
+              let
+                there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty }
+              in let
+                selfCalls = callsSelf c f d
+              in let
+                gs = givenAll c f args d.dfParams there selfCalls k
+              in if anyVar reps then () else want c f reps gs))
+    Prim op args conts -> let _ = producers c args k in consumers c conts k
+    Perform op args j ->
+      let
+        _ =
+          (case M.lookup (symbolText op) c.cyOps of
+            Just ps -> opArgs c op args ps 0 k
+            Nothing -> ())
+      in let _ = producers c args k in consumer c Nothing j k
+    Handle h ->
+      let
+        _ = eachClause c h.hdClauses k
+      in let
+        _ = (case h.hdRet of (x, j, body) -> statement c body (withBinders k (x :: Nil)))
+      in let _ = statement c h.hdBody k in consumer c Nothing h.hdCont k
+    Error e -> ()
 
 eachClause : (c : Cy) -> (cs : List Clause) -> (k : Known) -> () ! Checks
 eachClause c Nil k = ()
-eachClause c (cl :: rest) k = let _ = statement c cl.clBody (withBinders k cl.clParams) in eachClause c rest k
+eachClause c (cl :: rest) k =
+  let _ = statement c cl.clBody (withBinders k cl.clParams) in eachClause c rest k
 
-opArgs : (c : Cy) -> (op : Symbol) -> (args : List Producer) -> (ps : List Rep) -> (i : Int) -> (k : Known) -> () ! Checks
+opArgs
+   : (c : Cy)
+  -> (op : Symbol)
+  -> (args : List Producer)
+  -> (ps : List Rep)
+  -> (i : Int)
+  -> (k : Known)
+  -> () ! Checks
 opArgs c op (a :: as) (r :: rs) i k =
-  let _ = given c a r k ("the argument " ++ showInt i ++ " of " ++ symbolText op) in
-  opArgs c op as rs (i + 1) k
+  let
+    _ = given c a r k ("the argument " ++ showInt i ++ " of " ++ symbolText op)
+  in opArgs c op as rs (i + 1) k
 opArgs c op args ps i k = ()
 
 -- What each representation variable of `d` is told it is by the call's
 -- descriptors; nothing if one is not a descriptor or a variable.
-toldAll : (d : Def) -> (rvs : List (String, String)) -> (args : List Producer) -> (k : Known) -> Maybe (List Rep)
+toldAll
+   : (d : Def)
+  -> (rvs : List (String, String))
+  -> (args : List Producer)
+  -> (k : Known)
+  -> Maybe (List Rep)
 toldAll d Nil args k = Just Nil
 toldAll d ((a, desc) :: rest) args k =
-  let at = (case paramAt d.dfParams desc 0 of
-    Just i -> nthP args i
-    Nothing -> Nothing) in
-  let told = (case at of
-    Just (Desc r) -> Just (knownRep k r)
-    Just (Producer.Var x) -> (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (Var x) })
-    _ -> Nothing) in
-  case told of
+  let
+    at =
+      (case paramAt d.dfParams desc 0 of
+        Just i -> nthP args i
+        Nothing -> Nothing)
+  in let
+    told =
+      (case at of
+        Just (Desc r) -> Just (knownRep k r)
+        Just (Producer.Var x) ->
+          (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (Var x) })
+        _ -> Nothing)
+  in case told of
     Nothing -> Nothing
-    Just r -> (case toldAll d rest args k of
-      Just more -> Just (r :: more)
-      Nothing -> Nothing)
+    Just r ->
+      (case toldAll d rest args k of
+        Just more -> Just (r :: more)
+        Nothing -> Nothing)
 
 paramAt : (ps : List Bnd) -> (d : String) -> (i : Int) -> Maybe Int
 paramAt Nil d i = Nothing
@@ -373,35 +461,48 @@ anyVar Nil = False
 anyVar (Var a :: rest) = True
 anyVar (r :: rest) = anyVar rest
 
-givenAll : (c : Cy) -> (f : Symbol) -> (args : List Producer) -> (bs : List Bnd) -> (there : Known) -> (selfCalls : Bool) -> (k : Known) -> List Rep ! Checks
+givenAll
+   : (c : Cy)
+  -> (f : Symbol)
+  -> (args : List Producer)
+  -> (bs : List Bnd)
+  -> (there : Known)
+  -> (selfCalls : Bool)
+  -> (k : Known)
+  -> List Rep ! Checks
 givenAll c f (a :: as) (b :: bs) there selfCalls k =
-  let to = knownRep there b.bnRep in
-  let _ = given c a to k ("`" ++ b.bnName ++ "` of " ++ symbolText f) in
-  let g = (if selfCalls then to else (case held c a k of { Just r -> r; Nothing -> to })) in
-  g :: givenAll c f as bs there selfCalls k
+  let
+    to = knownRep there b.bnRep
+  in let
+    _ = given c a to k ("`" ++ b.bnName ++ "` of " ++ symbolText f)
+  in let
+    g = (if selfCalls then to else (case held c a k of { Just r -> r; Nothing -> to }))
+  in g :: givenAll c f as bs there selfCalls k
 givenAll c f args bs there selfCalls k = Nil
 
 -- Whether `d`, the definition of `f`, calls `f`.
 callsSelf : (c : Cy) -> (f : Symbol) -> (d : Def) -> Bool ! Checks
 callsSelf c f d =
-  let key = symbolText f in
-  case M.lookup key (getRef c.cySelf) of
+  let
+    key = symbolText f
+  in case M.lookup key (getRef c.cySelf) of
     Just b -> b
     Nothing ->
-      let b = calls d.dfBody key in
-      let _ = setRef c.cySelf (M.insert key b (getRef c.cySelf)) in
-      b
+      let b = calls d.dfBody key in let _ = setRef c.cySelf (M.insert key b (getRef c.cySelf)) in b
 
 -- Whether `s` calls the `def` named `f`.
 calls : (s : Statement) -> (f : String) -> Bool ! Div
-calls s f = case s of
-  Statement.Cut p j -> callsIn p f or callsOf j f
-  Let x p rest -> callsIn p f or calls rest f
-  Call g args conts -> symbolText g == f or anyIn args f or anyOf conts f
-  Prim op args conts -> anyIn args f or anyOf conts f
-  Perform op args j -> anyIn args f or callsOf j f
-  Handle h -> anyClause h.hdClauses f or (case h.hdRet of { (x, j, body) -> calls body f }) or calls h.hdBody f or callsOf h.hdCont f
-  Error e -> False
+calls s f =
+  case s of
+    Statement.Cut p j -> callsIn p f or callsOf j f
+    Let x p rest -> callsIn p f or calls rest f
+    Call g args conts -> symbolText g == f or anyIn args f or anyOf conts f
+    Prim op args conts -> anyIn args f or anyOf conts f
+    Perform op args j -> anyIn args f or callsOf j f
+    Handle h ->
+      anyClause h.hdClauses f or (case h.hdRet of {
+        (x, j, body) -> calls body f }) or calls h.hdBody f or callsOf h.hdCont f
+    Error e -> False
 
 anyClause : (cs : List Clause) -> (f : String) -> Bool ! Div
 anyClause Nil f = False
@@ -416,24 +517,26 @@ anyOf Nil f = False
 anyOf (j :: rest) f = callsOf j f or anyOf rest f
 
 callsIn : (p : Producer) -> (f : String) -> Bool ! Div
-callsIn p f = case p of
-  Con k items -> anyIn items f
-  Tuple items -> anyIn items f
-  Producer.Array items -> anyIn items f
-  Mu j s -> calls s f
-  Cocase ms -> anyMethod ms f
-  _ -> False
+callsIn p f =
+  case p of
+    Con k items -> anyIn items f
+    Tuple items -> anyIn items f
+    Producer.Array items -> anyIn items f
+    Mu j s -> calls s f
+    Cocase ms -> anyMethod ms f
+    _ -> False
 
 anyMethod : (ms : List Method) -> (f : String) -> Bool ! Div
 anyMethod Nil f = False
 anyMethod (m :: rest) f = calls m.mtBody f or anyMethod rest f
 
 callsOf : (j : Consumer) -> (f : String) -> Bool ! Div
-callsOf j f = case j of
-  MuTilde x s -> calls s f
-  Case arms -> anyArm arms f
-  Consumer.Method m args conts -> anyIn args f or anyOf conts f
-  _ -> False
+callsOf j f =
+  case j of
+    MuTilde x s -> calls s f
+    Case arms -> anyArm arms f
+    Consumer.Method m args conts -> anyIn args f or anyOf conts f
+    _ -> False
 
 anyArm : (arms : List Arm) -> (f : String) -> Bool ! Div
 anyArm Nil f = False

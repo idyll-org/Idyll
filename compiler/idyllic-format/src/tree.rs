@@ -75,6 +75,8 @@ pub enum Kind {
     Lam,
     LetE,
     CaseE,
+    /// `cocase` and a block of alternatives, `D x -> e` (docs/CODATA.md)
+    CocaseE,
     Alt,
     AltPlain,
     AltGuards,
@@ -629,7 +631,7 @@ impl Reader {
             }
             match r.nth(0) {
                 Some(Token::Module) => r.module_decl(),
-                Some(Token::Data) => r.data_decl(),
+                Some(Token::Data | Token::Codata) => r.data_decl(),
                 Some(Token::Effect) => r.effect_decl(),
                 Some(Token::Use) => r.use_decl(),
                 _ if r.macro_decl_at() => r.macro_decl(),
@@ -1222,6 +1224,15 @@ impl Reader {
                 r.term()?;
                 r.expect(Token::Of)?;
                 r.block(Self::alt)
+            }),
+            // (an empty one, `cocase {}`, at the end of a line or of the file:
+            // the layout opens no block for it there)
+            Some(Token::Cocase) => self.node(Kind::CocaseE, |r| {
+                r.advance();
+                match r.nth(0) {
+                    Some(Token::LBrace | Token::VLBrace) => r.block(Self::alt),
+                    _ => Ok(()),
+                }
             }),
             Some(Token::If) => self.node(Kind::IfE, |r| {
                 r.advance();

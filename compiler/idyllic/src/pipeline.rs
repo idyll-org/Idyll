@@ -229,7 +229,9 @@ pub fn embedded_unchanged(package: &CompiledPackage) -> bool {
     package
         .embedded
         .iter()
-        .all(|(file, digest)| std::fs::read_to_string(file).is_ok_and(|text| rename::embedded_digest(&text) == *digest))
+        .all(|(file, digest)| {
+            rename::read_embedded(std::path::Path::new(file), None).is_ok_and(|(_, text)| rename::embedded_digest(&text) == *digest)
+        })
 }
 
 /// Read a package from a directory: its name from `Idyll.toml`'s `[package]`

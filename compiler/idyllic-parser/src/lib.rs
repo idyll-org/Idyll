@@ -1150,22 +1150,52 @@ where
         sigs.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
         sigs.delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
     ));
-    let body = choice((ctors, just(Token::Where).ignore_then(block))).or_not().map(Option::unwrap_or_default);
-    just(Token::Data)
-        .ignore_then(upper)
+    let body = choice((ctors.map(|cs| (true, cs)), just(Token::Where).ignore_then(block).map(|cs| (false, cs))))
+        .or_not()
+        .map(|b| b.unwrap_or((false, Vec::new())));
+    // `codata T where D : T -> a`: a type of destructors, each written with
+    // its whole type, the value observed its first explicit argument
+    let keyword = choice((just(Token::Data).to(false), just(Token::Codata).to(true)));
+    keyword
+        .then(upper)
         .then(param.repeated().collect::<Vec<_>>())
         .then(just(Token::Colon).ignore_then(term).or_not())
         .then(body)
-        .map_with(|(((name, params), kind), ctors), e| {
+        .validate(|((((codata, name), params), kind), (fields, ctors)), e, emitter| {
+            if codata && fields {
+                emitter.emit(Rich::custom(e.span(), "a codata type is declared by its destructors' types, `codata T where D : T -> a`"));
+            }
             let visibility = Visibility::Private;
             let ctor_attrs: Vec<Vec<LAttr>> = ctors.iter().map(|(a, _): &(Vec<LAttr>, _)| a.clone()).collect();
             let ctor_attrs = if ctor_attrs.iter().all(Vec::is_empty) { Vec::new() } else { ctor_attrs };
-            let ctors = ctors.into_iter().map(|(_, c)| c).collect();
-            let data = Data { name, params, kind, ctors, seq: None, visibility, fields: None, defaults: Vec::new(), is_trait: false, attrs: Vec::new(), ctor_attrs, derives: Vec::new() };
+            let ctors: Vec<(Ident, Ctor)> = ctors.into_iter().map(|(_, c)| c).collect();
+            // a destructor takes the value it observes at `[0..1]`, as a
+            // record's projection does, unless it says otherwise
+            let ctors = if codata { ctors.into_iter().map(|(d, c)| (d, observing(c))).collect() } else { ctors };
+            let data = Data { name, params, kind, ctors, seq: None, visibility, fields: None, defaults: Vec::new(), is_trait: false, codata, attrs: Vec::new(), ctor_attrs, derives: Vec::new() };
             Spanned::new(data, span_of(e.span()))
         })
         .labelled("data declaration")
         .boxed()
+}
+
+/// A destructor's type, its first argument, the value observed, at
+/// `[0..1]` if it says no grade (docs/CODATA.md).
+fn observing(c: Ctor) -> Ctor {
+    let Ctor::Sig(ty) = c else { return c };
+    let Spanned { node, span } = ty;
+    let node = match node {
+        Term::Pi(x, Icit::Explicit, None, dom, cod) => {
+            let at = |t| Spanned::new(t, dom.span);
+            let droppable = GradeAnn {
+                subject: Box::new(at(Term::Range(Box::new(at(Term::Lit(Lit::Int(0)))), Box::new(at(Term::Lit(Lit::Int(1))))))),
+                in_type: None,
+            };
+            Term::Pi(x, Icit::Explicit, Some(droppable), dom, cod)
+        }
+        other => other,
+    };
+    Ctor::Sig(Spanned::new(node, span))
 }
 
 /// `record Point = { x : Int, y : Int }`: a data type with one constructor,
@@ -1400,6 +1430,21 @@ fn ends_in_type(t: &LTerm) -> bool {
     }
 }
 
+/// Whether a field's type binds a type, at any depth of its arrows: `{a :
+/// Type} -> Visitor a -> a`, or `(f : {a : Type} -> a -> a) -> Int`, whose
+/// argument does. A function type is as large as its domain and its
+/// codomain, and one over `Type`, a type itself or a type constructor, lives
+/// in `Type 1`.
+fn quantifies_over_type(t: &LTerm) -> bool {
+    match &t.node {
+        Term::Pi(_, _, _, dom, cod) => ends_in_type(dom) || quantifies_over_type(dom) || quantifies_over_type(cod),
+        // (`a -> b ! e`, and a type that may be used so many times, `a [r]`)
+        Term::Eff(ty, _) => quantifies_over_type(ty),
+        Term::App(f, r) if matches!(r.node, Term::BoxIntro(_)) => quantifies_over_type(f),
+        _ => false,
+    }
+}
+
 /// `instance Describe Int where` and a block of its methods' equations, or
 /// with what it needs first, `instance Describe a => Describe (List a)
 /// where`; or named, `instance loud : Describe Int where`, which only being
@@ -1517,9 +1562,9 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
     let ctor_ty = fields.iter().rev().fold(whole.clone(), |acc, (f, ty)| {
         at(Term::Pi(Some(f.clone()), Icit::Explicit, None, Box::new(ty.clone()), Box::new(acc)))
     });
-    // one with a field that is a type (a trait's associated type) lives in
-    // `Type 1`
-    let large = fields.iter().any(|(_, ty)| ends_in_type(ty));
+    // one with a field that is a type (a trait's associated type), or that
+    // binds one (`walk : {a : Type} -> Visitor a -> a`), lives in `Type 1`
+    let large = fields.iter().any(|(_, ty)| ends_in_type(ty) || quantifies_over_type(ty));
     let data = Spanned::new(
         Data {
             name: name.clone(),
@@ -1531,6 +1576,7 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
             fields: Some(fields.iter().map(|(f, _)| f.clone()).collect()),
             defaults: Vec::new(),
             is_trait: false,
+            codata: false,
             attrs: Vec::new(),
             ctor_attrs: Vec::new(),
             derives: Vec::new(),
@@ -2485,19 +2531,21 @@ where
         local.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
         local.delimited_by(just(Token::LBrace), just(Token::RBrace)),
     )));
-    let plain_rhs = choice((
+    let plain_rhs_choice = choice((
         just(Token::Eq).ignore_then(term.clone()).map(Rhs::Plain),
         guard.repeated().at_least(1).collect::<Vec<(LTerm, LTerm)>>().map(Rhs::Guarded),
     ))
     .then(where_clause.or_not())
     .map(|(rhs, local)| with_where(rhs, local));
+    let plain_rhs = plain_rhs_choice.boxed();
+    let plain_rhs_again = plain_rhs.clone();
     let name = lower().or(operator_name().delimited_by(just(Token::LParen), just(Token::RParen)));
     // `f n with e`, and a block of equations, `f p | q = ..` or `... | q =
     // ..`, each perhaps with a `with` of its own (docs/VIEWS.md)
     let flat_params = params.clone().map(|groups| groups.into_iter().flatten().collect::<Vec<LPat>>());
     let rhs = with_rhs(
         1,
-        &plain_rhs.boxed(),
+        &plain_rhs,
         &name.clone().then(flat_params.clone()).boxed(),
         &pattern(apat.clone()).boxed(),
         &term.clone().boxed(),
@@ -2513,7 +2561,7 @@ where
     // reported there, not at the `=` that an alternative stopped at.
     let no_rhs = none_of([Token::Eq, Token::Bar, Token::With]).rewind().ignored().or(end()).to(None);
     let prefix = def_name
-        .then(flat_params)
+        .then(flat_params.clone())
         .then(just(Token::Colon).ignore_then(comp(term.clone())).or_not())
         .then(rhs.clone().map(Some).or(no_rhs))
         .try_map(|(((f, pats), ty), rhs), span| match rhs {
@@ -2532,6 +2580,35 @@ where
             }
             d
         });
+    // `(f p).D q = e`, `((f p).D q).E r = e`, `(f p).D.E = e`: an equation
+    // for what destructors observe of `f p` (docs/CODATA.md). Its patterns
+    // are `f`'s, then `.D` and what `D` takes, and so on; the projection
+    // follows a closing parenthesis, as `.e` is a dot pattern anywhere else.
+    let dtor_path = select! {
+        Token::UpperIdent(s) = e => vec![Spanned::new(s, span_of(e.span()))],
+        Token::QualUpper(s) = e => segments(&s, span_of(e.span())),
+    }
+    .labelled("destructor");
+    let projections = just(Token::Period)
+        .ignore_then(dtor_path)
+        .then(params.clone().map(|groups| groups.into_iter().flatten().collect::<Vec<LPat>>()));
+    // (`ones.Head = 1`: what has no arguments needs no parentheses)
+    let bare = name.clone().map(|f| (f, Vec::new()));
+    let copattern_lhs = recursive(|lhs: Recursive<dyn Parser<'t, I, (Ident, Vec<LPat>), Extra<'t>>>| {
+        choice((lhs, name.clone().then(flat_params.clone())))
+            .delimited_by(just(Token::LParen), just(Token::RParen))
+            .or(bare)
+            .then(projections)
+            .map(|((f, mut pats), (dtors, args)): ((Ident, Vec<LPat>), (Vec<Ident>, Vec<LPat>))| {
+                for d in dtors {
+                    let span = d.span;
+                    pats.push(Spanned::new(Pat::Proj(d), span));
+                }
+                pats.extend(args);
+                (f, pats)
+            })
+    });
+    let copattern = copattern_lhs.then(plain_rhs_again).map(|((f, pats), rhs)| Decl::Def(f, pats, None, rhs));
     // `Z + m = m`, `S n + m = S (n + m)`, ``a `plus` b = ..``
     let backticked = select! { Token::BacktickIdent(s) = e if !s.contains('.') => Spanned::new(s, span_of(e.span())) };
     let infix = operand(apat.clone())
@@ -2553,7 +2630,7 @@ where
     let sig = name.then_ignore(just(Token::Colon)).then(comp(term)).map(|(f, ty)| Decl::Sig(f, ty));
     // `x : a = e` and `x : a` share a prefix; the equation is tried first and
     // backtracks at the missing `=`
-    choice((wild, prefix, infix, sig)).map_with(|d, e| Spanned::new(d, span_of(e.span()))).labelled("declaration").boxed()
+    choice((wild, copattern, prefix, infix, sig)).map_with(|d, e| Spanned::new(d, span_of(e.span()))).labelled("declaration").boxed()
 }
 
 /// An operator between operands: any but `..`, an interval's, which is
@@ -2718,11 +2795,20 @@ where
         .labelled("atom")
         .boxed();
 
-        // `p.x`, `p.pos.x`: fields, read off what comes before
+        // `p.x`, `p.pos.x`: fields, read off what comes before; and `s.Tail`,
+        // `s.Tail.Head`, a codata value's destructors (which the lexer makes
+        // one qualified name, `Tail.Head`, taken apart again here)
+        let projected = choice((
+            lower().map(|f| vec![f]),
+            select! { Token::UpperIdent(s) = e => vec![Spanned::new(s, span_of(e.span()))] },
+            select! { Token::QualUpper(s) = e => segments(&s, span_of(e.span())) },
+        ));
         let atom = atom
-            .foldl(just(Token::Period).ignore_then(lower()).repeated(), |e: LTerm, f: Ident| {
-                let span = e.span.merge(f.span);
-                Spanned::new(Term::Proj(Box::new(e), f), span)
+            .foldl(just(Token::Period).ignore_then(projected).repeated(), |e: LTerm, fs: Vec<Ident>| {
+                fs.into_iter().fold(e, |e, f| {
+                    let span = e.span.merge(f.span);
+                    Spanned::new(Term::Proj(Box::new(e), f), span)
+                })
             })
             .boxed();
         // an argument, or an implicit one given by hand, `{Int}`, or an auto
@@ -2920,7 +3006,7 @@ where
         ));
         // as with an equation's `=`, an `->` or `|` commits to the alternative
         let no_rhs = none_of([Token::RArrow, Token::Bar]).rewind().ignored().or(end()).to(None);
-        let alt = pattern(apattern(term.clone())).then(alt_rhs.map(Some).or(no_rhs)).try_map(|(pat, rhs), span| match rhs {
+        let alt = pattern(apattern(term.clone())).then(alt_rhs.clone().map(Some).or(no_rhs)).try_map(|(pat, rhs), span| match rhs {
             Some(rhs) => Ok(Alt { pat, rhs }),
             // `Nil impossible`
             None => match pat.node {
@@ -2943,6 +3029,34 @@ where
             .map_with(|((case_span, scrutinee), alts), e| {
                 let span = case_span.merge(span_of(e.span()));
                 Spanned::new(Term::Case(Box::new(scrutinee), alts), span)
+            })
+            .boxed();
+
+        // `cocase D x -> a; E -> b`: a codata value, by what each destructor
+        // gives. `cocase` opens a layout block, as `of` does; with nothing in
+        // it, it is the value of a codata type with no destructors.
+        let dtor_name = select! {
+            Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())),
+            Token::QualUpper(s) = e => Spanned::new(s, span_of(e.span())),
+        }
+        .labelled("destructor");
+        let co_alt = dtor_name
+            .then(apattern(term.clone()).repeated().collect::<Vec<LPat>>())
+            .then(alt_rhs.clone())
+            .map(|((dtor, pats), rhs)| CoAlt { dtor, pats, rhs });
+        let co_alts = co_alt.separated_by(semi.clone()).allow_trailing().collect::<Vec<CoAlt>>();
+        let cocase = just(Token::Cocase)
+            .map_with(|_, e| span_of(e.span()))
+            .then(
+                choice((
+                    co_alts.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
+                    co_alts.delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
+                ))
+                .or_not(),
+            )
+            .map_with(|(at, alts), e| {
+                let span = at.merge(span_of(e.span()));
+                Spanned::new(Term::Cocase(alts.unwrap_or_default()), span)
             })
             .boxed();
 
@@ -2986,6 +3100,6 @@ where
             })
             .boxed();
 
-        choice((lambda, let_box, let_expr, case, conditional, handle, pi_or_arrow))
+        choice((lambda, let_box, let_expr, case, cocase, conditional, handle, pi_or_arrow))
     })
 }

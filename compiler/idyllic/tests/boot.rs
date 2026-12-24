@@ -830,6 +830,54 @@ const TYPE_CORNERS: &[&str] = &[
     "use Nat2.*\nuse Vec2.*\nuse Proxy.*\nuse A.*\nuse B.*\ndata Nat2 = Z2 | S2 Nat2\ndata Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\ndata Proxy : Nat2 -> Type where\n  P : Proxy k\ndata A = Pick (Proxy (S2 Z2)) (Vec2 (S2 (S2 Z2)) Int)\ndata B = Pick (Proxy (S2 (S2 Z2))) (Vec2 (S2 (S2 Z2)) Int)\nVecOf : {k : [] Nat2} -> Proxy k -> Type\nVecOf {k} _ = Vec2 k Int\ng = (\\q -> let T = VecOf q in Pick q (VCons 1 (VCons 2 VNil) : T)) P\n1",
 ];
 
+/// A type of natural numbers of a program's own (`tests/nats.rs`'s `OWN`):
+/// its addition, one recursing on the other argument, a function that is
+/// not addition though it looks like it, multiplication, equality, and a
+/// vector whose constructors are written with the addition. What
+/// [`NAT_CORNERS`] are written after.
+const NATS: &str = "data N = Zz | Ss N\n\nuse N.*\n\nadd : N -> N -> N\nadd Zz m = m\nadd (Ss n) m = Ss (add n m)\n\naddR : N -> N -> N\naddR n Zz = n\naddR n (Ss m) = Ss (addR n m)\n\nfake : N -> N -> N\nfake Zz m = m\nfake (Ss n) m = Ss (Ss (fake n m))\n\nmul : N -> N -> N\nmul Zz m = Zz\nmul (Ss n) m = add m (mul n m)\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\nuse Same.*\n\ndata V : N -> Type where\n  VNil : V Zz\n  VCons : Int -> V n -> V (add n (Ss Zz))\n\nuse V.*\n\n";
+
+/// Natural numbers in types, as numbers (`nats.rs`, `tests/nats.rs`), each
+/// after [`NATS`]: checked as [`TYPE_CORNERS`] are, after them.
+const NAT_CORNERS: &[&str] = &[
+    // a successor is one more whichever way it is written
+    "one : (n : N) -> Same (Ss n) (add n (Ss Zz))\none n = Refl\n\nother : (n : N) -> Same (add (Ss Zz) n) (add n (Ss Zz))\nother n = Refl\n\nright : (n : N) -> Same (addR n (Ss Zz)) (Ss n)\nright n = Refl\n\n()\n",
+    // addition is commutative and associative; a sum of several atoms read back
+    // with the addition found first (`add`, the first unique), whichever is written
+    "comm : (n : N) -> (m : N) -> Same (add n m) (add m n)\ncomm n m = Refl\n\nassoc : (a : N) -> (b : N) -> (c : N) -> Same (add (add a b) c) (add a (add b c))\nassoc a b c = Refl\n\ntwice : (n : N) -> Same (add n n) (addR n n)\ntwice n = Refl\n\n()\n",
+    "twice : (n : N) -> Same (addR n n) (add n n)\ntwice n = Refl\n\ncomm : (n : N) -> (m : N) -> Same (add n m) (addR m n)\ncomm n m = Refl\n\n()\n",
+    // what is not addition is not taken for it; nor is multiplication normalised; `Ss n` is not `n`
+    "bad : (n : N) -> (m : N) -> Same (fake n m) (fake m n)\nbad n m = Refl\n\n()\n",
+    "bad : (n : N) -> (m : N) -> Same (mul n m) (mul m n)\nbad n m = Refl\n\n()\n",
+    "bad : (n : N) -> Same (Ss n) n\nbad n = Refl\n\n()\n",
+    // matching sees zero and successor of a sum
+    "hd : {n : N} -> V (Ss n) -> Int\nhd (VCons x xs) = x\n\ntl : {n : N} -> V (add n (Ss Zz)) -> V n\ntl (VCons x xs) = xs\n\nnone : V Zz -> Int\nnone VNil = 0\n\nlen : {n : N} -> V n -> N\nlen VNil = Zz\nlen (VCons x xs) = Ss (len xs)\n\n()\n",
+    // an index found by taking away what both sides have
+    "two : V (Ss (Ss Zz))\ntwo = VCons 1 (VCons 2 VNil)\n\nthree : V (add (Ss Zz) (Ss (Ss Zz)))\nthree = VCons 0 two\n\n()\n",
+    // literals in a data type's declaration, at a type of natural numbers and
+    // at one that is not
+    "data W : N -> Type where\n  W0 : W 0\n  W1 : W 1\n  W2 : W 2 -> W (add 1 1)\n\nuse W.*\n\nw : W (Ss Zz)\nw = W1\n\nw2 : W (Ss (Ss Zz))\nw2 = W2 (W2 W0)\n\n()\n",
+    "data T3 = A3 | B3 | C3\n\nuse T3.*\n\ndata Q : T3 -> Type where\n  Q0 : Q 0\n\n()\n",
+    // indices unified: `0 = n + 1` absurd, `0 = n + m` solved, `n = n + 1`
+    // absurd, and `n = n + m` stuck
+    "nope : V Zz -> Int\nnope VNil = 0\nnope (VCons x xs) impossible\n\ndata IsZ : N -> Type where\n  ItIs : IsZ Zz\n\nuse IsZ.*\n\nboth : (n : N) -> (m : N) -> IsZ (add n m) -> Same n m\nboth n m ItIs = Refl\n\nloopy : (n : N) -> Same n (Ss n) -> Int\nloopy n Refl impossible\n\n()\n",
+    "stuck : (n : N) -> (m : N) -> Same n (add n m) -> Int\nstuck n m Refl = 0\n\n()\n",
+    // a metavariable that is all one side has left, solved; one that is added
+    // to itself, not
+    "two : V (Ss (Ss Zz))\ntwo = VCons 1 (VCons 2 VNil)\n\nvtail : {n : N} -> V (Ss n) -> V n\nvtail (VCons x xs) = xs\n\nt1 : V (Ss Zz)\nt1 = vtail two\n\n()\n",
+    "two : V (Ss (Ss Zz))\ntwo = VCons 1 (VCons 2 VNil)\n\ndbl : {n : N} -> V (add n n) -> Int\ndbl v = 0\n\nd2 : Int\nd2 = dbl two\n\n()\n",
+    // a type family on a sum: stuck on atoms alone, chosen on one with a number
+    "T : N -> Type\nT Zz = Int\nT (Ss k) = Bool\n\ntf : (n : N) -> (m : N) -> T (add n m) -> T (add m n)\ntf n m x = x\n\ntg : (n : N) -> T (Ss (add n Zz)) -> Bool\ntg n x = x\n\nth : (n : N) -> T (add n (Ss Zz)) -> Bool\nth n x = x\n\n()\n",
+    // positivity through a sum
+    "data P : N -> Type where\n  PZ : P Zz\n  PC : P (add n n) -> P (Ss n)\n\nuse P.*\n\ndata R (k : N) : N -> Type where\n  RC : R k (add k (Ss Zz))\n\ndata Bad : N -> Type where\n  BadC : (Bad (add n n) -> Int) -> Bad (Ss n)\n\n()\n",
+    // a recursion judged with an addition of data in it, which adds
+    "loop2 : N -> N\nloop2 Zz = add (Ss Zz) (Ss (Ss Zz))\nloop2 (Ss k) = loop2 k\n\ncount : N -> Int\ncount Zz = 0\ncount (Ss k) = 1 + count k\n\nbig : Int\nbig = count (add (Ss (Ss Zz)) (loop2 (Ss Zz)))\n\nbig\n",
+    // a nested type indexed by a sum, shown
+    "data P : N -> Type -> Type where\n  Zero : {a : Type} -> a -> P Zz a\n  Succ : {a : Type} -> {n : N} -> P n (a, a) -> P (add n (Ss Zz)) a\n\nuse P.*\n\nSucc (Succ (Zero ((1, 2), (3, 4))))\n",
+    // sums of several atoms, each way round
+    "f : {n : N} -> (m : N) -> V (add n m) -> V (add m n)\nf m v = v\n\ng : (n : N) -> V (add n (add n n)) -> V (add (add n n) n)\ng n v = v\n\n()\n",
+];
+
 /// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
 /// which the corpus has none of yet: checked as [`TYPE_CORNERS`] are, after
 /// them; and lowered with the corpus (`boot_lowers_as_this_compiler_does`).
@@ -879,6 +927,9 @@ const VIEW_CORNERS: &[&str] = &[
     "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf Z m = 0\nf (S n) m with isZero m\n  f (S n) m | True = 1\n  f (S Z) m | False = 2\n  f (S (S k)) m | False = 3",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*\nlen : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} xs with n\n  ... | Z = Z\n  ... | S m = S m\nhd : {a : Type} -> {n : Nat} -> Vec (S n) a -> a\nhd xs with xs\n  ... | VCons y ys = y",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with (isZero n, n)\n  ... | (True, _) = 0\n  ... | (False, Z) = 1\n  ... | (False, S _) = 2",
+    // a match pattern that unfolds to a sum (`nats.rs`): seen as the
+    // successor it is
+    "data N = Zz | Ss N\n\nuse N.*\n\nadd : N -> N -> N\nadd Zz m = m\nadd (Ss n) m = Ss (add n m)\n\n@match_pattern\nsucc1 : N -> N\nsucc1 n = add n (Ss Zz)\n\nname : N -> String\nname Zz = \"zero\"\nname (succ1 k) = \"more\"\n\nname (Ss Zz)\n",
 ];
 
 /// The natives of mutable arrays, as `Std.Collections.MArray` declares
@@ -990,8 +1041,14 @@ fn boot_checks_linear_types_as_this_compiler_does() {
 fn boot_checks_the_corners_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
-    let programs: Vec<(String, String)> =
-        TYPE_CORNERS.iter().chain(VIEW_CORNERS).enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+    let programs: Vec<(String, String)> = TYPE_CORNERS
+        .iter()
+        .chain(VIEW_CORNERS)
+        .map(|src| src.to_string())
+        .chain(NAT_CORNERS.iter().map(|src| format!("{NATS}{src}")))
+        .enumerate()
+        .map(|(i, src)| (format!("corner-{i:02}"), src))
+        .collect();
     agree_on(
         boot(),
         &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
@@ -1235,13 +1292,32 @@ const PACKAGE_CORNERS: &[&str] = &[
     "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int) []\nz = [make (\\y -> y)]",
 ];
 
+/// Std's `Nat`, and a vector of it written with numbers and `+`, `Nil : Vec
+/// 0 a` and `Cons : a -> Vec n a -> Vec (n + 1) a` (`tests/nats.rs`'s
+/// `STD_VEC`): what [`STD_VEC_CORNERS`] are written after.
+const STD_VEC: &str = "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\ndata Vec : Nat -> Type -> Type where\n  Nil : Vec 0 a\n  Cons : a -> Vec n a -> Vec (n + 1) a\n\nuse Vec.*\n\n";
+
+/// Natural numbers in types with Std, each after [`STD_VEC`]: checked as
+/// [`PACKAGE_CORNERS`] are, after them.
+const STD_VEC_CORNERS: &[&str] = &[
+    // Std's `Nat` with numbers and `n + 1`, and one that does not hold
+    "three : Vec 3 Int\nthree = Cons 1 (Cons 2 (Cons 3 Nil))\n\nhead : {n : Nat} -> Vec (n + 1) a -> a\nhead (Cons x xs) = x\n\nfirst : {n : Nat} -> Vec (S n) a -> a\nfirst v = head v\n\nsnoc : {n : Nat} -> Vec n a -> a -> Vec (1 + n) a\nsnoc Nil y = Cons y Nil\nsnoc (Cons x xs) y = Cons x (snoc xs y)\n\nbig : Eq (500 + 500) 1000\nbig = Refl\n\nzero : (n : Nat) -> Eq (n + 0) n\nzero n = Refl\n\n()\n",
+    "bad : (n : Nat) -> Eq (n + 1) n\nbad n = Refl\n\n()\n",
+    "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",
+];
+
 #[test]
 fn boot_checks_programs_with_std_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let files = prelude_and_std();
-    let programs: Vec<(String, String)> =
-        PACKAGE_CORNERS.iter().enumerate().map(|(i, src)| (format!("package-corner-{i:02}"), src.to_string())).collect();
+    let programs: Vec<(String, String)> = PACKAGE_CORNERS
+        .iter()
+        .map(|src| src.to_string())
+        .chain(STD_VEC_CORNERS.iter().map(|src| format!("{STD_VEC}{src}")))
+        .enumerate()
+        .map(|(i, src)| (format!("package-corner-{i:02}"), src))
+        .collect();
     agree_on(
         boot(),
         &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
@@ -1719,8 +1795,12 @@ fn boot_lowers_as_this_compiler_does() {
 
 /// What the corpus has none of, lowered: the natives with no primitive
 /// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
-/// `make_ffi`), the runtime's tuples made and taken apart.
+/// `make_ffi`), the runtime's tuples made and taken apart; and a nested
+/// type indexed by a sum, shown (`typer.rs`'s `apart`).
 const LOWER_CORNERS: &[&str] = &[
+    // a nested type indexed by a natural number written with an addition:
+    // only `Zero` at the depth its index says (`nats_apart`)
+    "data N = Zz | Ss N\n\nuse N.*\n\nadd : N -> N -> N\nadd Zz m = m\nadd (Ss n) m = Ss (add n m)\n\ndata P : N -> Type -> Type where\n  Zero : {a : Type} -> a -> P Zz a\n  Succ : {a : Type} -> {n : N} -> P n (a, a) -> P (add n (Ss Zz)) a\n\nuse P.*\n\nSucc (Succ (Succ (Zero (((1, 2), (3, 4)), ((5, 6), (7, 8))))))\n",
     // a command run with a variable of its own: `envVar`, `processStatus`, `processStdout`, `processStderr`
     "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
     // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`

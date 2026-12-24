@@ -23,24 +23,40 @@ Every release is meant to have an Apple-silicon build
 `idyll-fmt-aarch64-apple-darwin.tar.gz`). GitHub's macOS arm64 runners are
 at times too few, and a job that no runner takes is cancelled after a
 quarter of an hour. So that one missing runner does not stop a release,
-`release.yml` builds Apple silicon in a job of its own (`apple`), and when
-that job is cancelled or never runs, the release is still published, on
-every channel, with the other targets, as long as each required one (x86_64
+`release.yml` builds Apple silicon for a version in a job of its own
+(`apple`), and when that job is cancelled or never runs, the release is
+still published with the other targets, as long as each required one (x86_64
 Linux and Windows) and the extension were built. Its notes then say that the
 Apple-silicon build follows shortly. An Apple build that ran and failed
-holds the release up, as a required target's failure does.
+holds the release up, as a required target's failure does. A nightly or edge
+build is always published without it (so that a Mac job no runner took
+does not mark every such run failed), and its notes say the same.
 
 `apple.yml` then fills it in. Every half hour, whenever `edge`, `nightly` or
 `release` finishes, and by hand (for one tag, or all), it looks for an
-`edge`, `nightly` or `v*` release that lacks the Apple-silicon archives,
-builds them on a macOS arm64 runner from the commit the release's tag
-points at, with the same steps as `release.yml` (`.github/actions/build`)
-and the same version string (the channel, and the day and commit of the
-release's name), and attaches them with `gh release upload --clobber`. It
-attaches them only if the tag still points at that commit when they are
-built (`edge` and `nightly` move), and then takes the "follows shortly"
-sentence out of the release's notes. With no runner free again, the next
-run tries again.
+`edge`, `nightly` or `v*` release (a version's only if its commit is on
+`master`) that lacks the Apple-silicon archives, builds them on a macOS
+arm64 runner from the commit the release's tag points at, with the same
+steps as `release.yml` (`.github/actions/build`) and the same version string
+(the channel, and the day and commit of the release's name), and, in a job
+of its own that alone may write, attaches them to that release by its id,
+adds them to its `SHA256SUMS` and attests them. It attaches them only if the
+tag still points at that commit when they are built (`edge` and `nightly`
+move), and then takes the "follows shortly" sentence out of the release's
+notes. With no runner free again, the next run tries again; a build that
+failed three times for the same release and commit is left until someone
+runs `apple.yml` by hand for its tag.
+
+## Checking a download
+
+Every release has `SHA256SUMS`, the SHA-256 of each archive and of the
+extension (`sha256sum -c --ignore-missing SHA256SUMS`, or `shasum -a 256 -c`
+on macOS), and a build provenance attestation for each of them:
+
+    gh attestation verify idyll-x86_64-unknown-linux-gnu.tar.gz --repo idyll-org/idyll
+
+`scripts/install.sh` checks the runtimes it downloads against their
+release's `SHA256SUMS` where it has one.
 
 The x86_64 macOS, arm64 Linux and Android builds are experimental: a release
 may lack them, and nothing fills them in later.

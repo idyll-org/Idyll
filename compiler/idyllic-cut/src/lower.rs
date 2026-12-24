@@ -282,6 +282,7 @@ struct Lower<'t> {
     typer: &'t mut Typer,
     symbols: &'t HashMap<usize, (String, String)>,
     ctors: &'t HashMap<usize, idyllic_typecheck::CtorInfo>,
+    dtors: &'t HashMap<usize, idyllic_typecheck::DtorInfo>,
     ops: &'t HashMap<usize, idyllic_typecheck::handlers::OpInfo>,
     natives: &'t HashMap<usize, NativeInfo>,
     recs: HashMap<usize, RecDef>,
@@ -480,6 +481,7 @@ fn lower_once(
         typer: &mut tc.typer,
         symbols: &tc.symbols,
         ctors: &tc.ctors,
+        dtors: &tc.dtors,
         ops: &tc.ops,
         natives: &tc.natives,
         recs,
@@ -729,6 +731,8 @@ fn mentions(c: &Core, u: usize) -> bool {
         Core::Case(s, alts) => mentions(s, u) || alts.iter().any(|a| mentions(&a.body, u)),
         Core::Row(a, b) => a.iter().chain(b).any(|c| mentions(c, u)),
         Core::Handle(b, r, ops) => mentions(b, u) || mentions(r, u) || ops.iter().any(|o| mentions(&o.body, u)),
+        Core::Proj(e, ..) => mentions(e, u),
+        Core::Cocase(ms) => ms.iter().any(|m| mentions(&m.body, u)),
         _ => false,
     }
 }
@@ -1330,7 +1334,8 @@ impl Lower<'_> {
             Core::Let(_, e, b) => go(e, depth) && go(b, depth + 1),
             Core::Case(scrutinee, alts) => go(scrutinee, depth) && alts.iter().all(|a| go(&a.body, depth + a.vars.len())),
             Core::Handle(b, r, ops) => go(b, depth) && go(r, depth) && ops.iter().all(|o| go(&o.body, depth)),
-            Core::Runtime(_, e) | Core::BoxIntro(e) | Core::Unbox(e) => go(e, depth),
+            Core::Runtime(_, e) | Core::BoxIntro(e) | Core::Unbox(e) | Core::Proj(e, ..) => go(e, depth),
+            Core::Cocase(ms) => ms.iter().all(|m| go(&m.body, depth)),
             // (a type mentions no value that is run)
             _ => true,
         }
@@ -1731,8 +1736,11 @@ impl Lower<'_> {
             Core::Runtime(Note::Binds { .. }, inner) => inner,
             _ => c,
         };
-        let makes = matches!(**inner, Core::Lam(..) | Core::BoxIntro(_) | Core::Unbox(_) | Core::Handle(..));
+        let makes = matches!(**inner, Core::Lam(..) | Core::BoxIntro(_) | Core::Unbox(_) | Core::Handle(..) | Core::Cocase(_));
         let k = if any && makes { self.given_any(env, c, k) } else { k };
+        if let Some(observed) = self.destructor_applied(c) {
+            return self.term(env, &observed, k);
+        }
         match &**c {
             Core::Var(..) | Core::Lit(_) | Core::Prim(_) | Core::Opaque(..) | Core::App(..) => self.application(env, c, k),
             Core::Runtime(Note::Erased, _) => Statement::Cut(Producer::Unit, k),
@@ -1795,6 +1803,11 @@ impl Lower<'_> {
                 self.errors.push("a hole's solution is not lowered yet".into());
                 Statement::Error("a hole".into())
             }
+            Core::Cocase(ms) => {
+                let p = self.cocase(env, ms);
+                Statement::Cut(p, k)
+            }
+            Core::Proj(e, d, _) => self.projection(env, c, e, *d, k),
             Core::Error => Statement::Error("this does not type check".into()),
         }
     }
@@ -1907,7 +1920,7 @@ impl Lower<'_> {
             c = inner;
         }
         match &**c {
-            Core::Lam(..) | Core::BoxIntro(_) | Core::Lit(Lit::Str(_)) => true,
+            Core::Lam(..) | Core::BoxIntro(_) | Core::Lit(Lit::Str(_)) | Core::Cocase(_) => true,
             _ => matches!(&*applied_to(c).0, Core::Opaque(u, _) if self.ctors.contains_key(u)),
         }
     }
@@ -2101,8 +2114,80 @@ impl Lower<'_> {
             // (one whose argument is of a type to be worked out is made where
             // that is)
             _ if lambda(c).is_some() && self.needs(env, c, false).is_none() => self.closure(env, c),
+            Core::Cocase(ms) => self.cocase(env, ms),
+            Core::Runtime(Note::Has(_), inner) if matches!(**inner, Core::Cocase(_)) => return self.value(env, inner),
             _ => return None,
         })
+    }
+
+    /// A value of a codata type (docs/CODATA.md): an object with a method
+    /// for each destructor, in the order they are declared and named as
+    /// they are, which gives what the destructor observes: the method's
+    /// body, run when it is called. One that takes arguments gives a
+    /// function of them, a closure as any lambda is (and one that takes a
+    /// type first, `Walk : Tree -> {a : Type} -> ..`, a closure generic in
+    /// it, which passes its descriptor on to a `def` of its own).
+    fn cocase(&mut self, env: &Env, ms: &[idyllic_typecheck::core::CoMethod]) -> Producer {
+        let mut ms: Vec<&idyllic_typecheck::core::CoMethod> = ms.iter().collect();
+        ms.sort_by_key(|m| self.dtors.get(&m.dtor).map_or(usize::MAX, |d| d.index));
+        let mut methods = Vec::new();
+        for m in ms {
+            let k = self.name("k");
+            self.answered(env, &m.body, &k);
+            let row = self.row(env, &m.body);
+            let body = match lambda(&m.body) {
+                Some(_) => self.term(env, &m.body, Consumer::Var(k.clone())),
+                // what it does, a `def` of its own that it calls, as a
+                // closure's body is
+                None => self.opened(env, &m.body, None, Consumer::Var(k.clone())),
+            };
+            methods.push(Method { name: m.name.clone(), params: Vec::new(), conts: vec![k], row, body });
+        }
+        Producer::Cocase(methods)
+    }
+
+    /// A destructor applied to anything but what the elaborator makes a
+    /// projection of, its type's parameters and the value it observes: given
+    /// those and more, the projection applied to the rest; given only the
+    /// parameters, a function of the value, `\s -> s.D` (as `map
+    /// Stream.Head` is given it).
+    fn destructor_applied(&self, c: &Rc<Core>) -> Option<Rc<Core>> {
+        let (head, args) = applied_to(c);
+        let Core::Opaque(u, name) = &*head else { return None };
+        let info = self.dtors.get(u)?;
+        if args.len() > info.params {
+            let observed = Rc::new(Core::Proj(args[info.params].clone(), *u, name.clone()));
+            return Some(args[info.params + 1..].iter().fold(observed, |f, a| Rc::new(Core::App(f, a.clone()))));
+        }
+        if args.len() < info.params {
+            return None;
+        }
+        // (its type, `T a`, as the parameters given say)
+        let ty = args.iter().fold(Rc::new(Core::Opaque(info.data, info.data_name.clone())), |t, a| {
+            let a = match &**a {
+                Core::Runtime(Note::Erased, a) => a.clone(),
+                _ => a.clone(),
+            };
+            Rc::new(Core::App(t, a))
+        });
+        let body = Rc::new(Core::Proj(Rc::new(Core::Var(0, "self".into())), *u, name.clone()));
+        let droppable = Grade::range(Grade::ZERO, Grade::ONE);
+        Some(Rc::new(Core::Runtime(Note::Binds { grade: droppable, ty: Some(ty) }, Rc::new(Core::Lam("self".into(), body)))))
+    }
+
+    /// `e.D`: the method for `D` of the object `e` is, called; what it gives,
+    /// given to `k`. (What `D` is then applied to is applied to that.)
+    fn projection(&mut self, env: &Env, c: &Rc<Core>, e: &Rc<Core>, d: usize, k: Consumer) -> Statement {
+        let name = self.dtors.get(&d).map_or_else(|| "?".to_string(), |d| d.name.clone());
+        let k = match (self.is_any(env, c), self.takes_any(&k)) {
+            (true, false) => {
+                let rep = self.rep_of(env, c);
+                self.from_any(env, &rep, k)
+            }
+            (false, true) => self.given_any(env, c, k),
+            _ => k,
+        };
+        self.atom(env, e, Box::new(move |_, p| Statement::Cut(p, Consumer::Method(name, Vec::new(), vec![k]))))
     }
 
     /// A lambda as codata: an object whose `apply` takes its argument.  A
@@ -4906,7 +4991,12 @@ fn used(c: &Core, at: usize, depth: usize, erased: bool, uses: &mut Uses, opaque
             }
             go(a, depth, false);
         }
-        Core::BoxIntro(a) | Core::Unbox(a) => go(a, depth, false),
+        Core::BoxIntro(a) | Core::Unbox(a) | Core::Proj(a, ..) => go(a, depth, false),
+        Core::Cocase(ms) => {
+            for m in ms.iter() {
+                go(&m.body, depth, false);
+            }
+        }
         Core::Case(scrutinee, alts) => {
             go(scrutinee, depth, false);
             for alt in alts.iter() {
