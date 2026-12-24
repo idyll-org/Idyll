@@ -394,14 +394,11 @@ concatL (xs :: rest) = appendL xs (concatL rest)
 @pub
 moduleDump : (m : HModule) -> String ! Div
 moduleDump m =
-  let
-    body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil })
-  in let
-    mainLine =
-      (case m.mmain of {
-        Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil })
-  in let
-    linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil
+  let body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil })
+  in let mainLine =
+           (case m.mmain of {
+             Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil })
+  in let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil
   in S.join "\n" (concatL (linesOf dataLine m.mdatas :: linesOf (\(t
      : (Id, List Int, List (Int, Int, Int))) ->
     traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf bindLine m.mbinds :: body :: mainLine :: linear :: Nil))
@@ -416,22 +413,18 @@ orderedDump
   -> (groups : List (HGroup (HBind, Bool, Bool)))
   -> String ! Div
 orderedDump m after groups =
-  let
-    body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil })
-  in let
-    mainLine =
-      (case m.mmain of {
-        Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil })
-  in let
-    linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil
+  let body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil })
+  in let mainLine =
+           (case m.mmain of {
+             Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil })
+  in let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil
   in S.join "\n" (concatL (dataAfterLines m.mdatas after :: linesOf (\(t
      : (Id, List Int, List (Int, Int, Int))) ->
     traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf groupLine groups :: body :: mainLine :: linear :: Nil))
 
 dataAfterLines : (ds : List HData) -> (after : List Int) -> List String ! Div
 dataAfterLines (d :: ds) (n :: ns) =
-  let
-    line = dataLine d
+  let line = dataLine d
   in (stringSlice line 0 (stringByteLength line - 1) ++ " (after " ++ showInt n ++ "))") :: dataAfterLines ds ns
 dataAfterLines ds ns = Nil
 

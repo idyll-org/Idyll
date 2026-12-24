@@ -57,8 +57,7 @@ use Std.String as S
 
 initial : (t : Tc) -> Ctx ! Checks
 initial t =
-  let
-    ctx = primsIn t (builtinsIn T.emptyCtx 0) C.primsInOrder
+  let ctx = primsIn t (builtinsIn T.emptyCtx 0) C.primsInOrder
   in -- (the definitions already in the context, by their names: what a
   -- dependency's closed terms name them by, as `import` has them)
   let _ = T.setGlobals t (definedIn ctx 0 (T.globals t)) in ctx
@@ -67,37 +66,33 @@ definedIn : (ctx : Ctx) -> (l : Int) -> (acc : Map Int Value) -> Map Int Value !
 definedIn ctx l acc =
   if l >= ctx.lvl
     then acc
-    else let
-      b = T.binderAt ctx l
-    in (case b.bKey of
-      Just k ->
-        definedIn ctx (l + 1) (if b.bInfo == Defined
-          then M.insert k (V.envGet ctx.env (ctx.lvl - l - 1)) acc
-          else acc)
-      Nothing -> definedIn ctx (l + 1) acc)
+    else let b = T.binderAt ctx l
+         in (case b.bKey of
+           Just k ->
+             definedIn ctx (l + 1) (if b.bInfo == Defined
+               then M.insert k (V.envGet ctx.env (ctx.lvl - l - 1)) acc
+               else acc)
+           Nothing -> definedIn ctx (l + 1) acc)
 
 builtinsIn : (ctx : Ctx) -> (b : Int) -> Ctx ! Div
 builtinsIn ctx b =
   if b > 16
     then ctx
-    else let
-      ty = (if b == C.bDiv then LitTy C.bEffect else Universe 0)
-    in builtinsIn (T.extend ctx (Just b) (C.builtinName b) ty Defined (LitTy b)) (b + 1)
+    else let ty = (if b == C.bDiv then LitTy C.bEffect else Universe 0)
+         in builtinsIn (T.extend ctx (Just b) (C.builtinName b) ty Defined (LitTy b)) (b + 1)
 
 primsIn : (t : Tc) -> (ctx : Ctx) -> (ps : List Int) -> Ctx ! Checks
 primsIn t ctx Nil = ctx
 primsIn t ctx (p :: rest) =
-  let
-    arg = Core.LitTy (C.primArgs p)
-  in let
-    ty =
-      Pi
-        "_"
-        Explicit
-        (GradeLit G.one)
-        (GradeLit G.any)
-        arg
-        (Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) arg (Core.LitTy (C.primResult p)))
+  let arg = Core.LitTy (C.primArgs p)
+  in let ty =
+           Pi
+             "_"
+             Explicit
+             (GradeLit G.one)
+             (GradeLit G.any)
+             arg
+             (Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) arg (Core.LitTy (C.primResult p)))
   in primsIn t (T.extend ctx (Just (C.primUnique p)) (C.primName p) (eval t Nil ty) Defined (Prim p Nil)) rest
 
 -- ---------------------------------------------------------------------------
@@ -138,15 +133,12 @@ bindId (HBind x ty r lin) = x
 noteFlags : (t : Tc) -> (bs : List (HBind, Bool, Bool)) -> () ! Checks
 noteFlags t Nil = ()
 noteFlags t ((b, vouched, hinted) :: rest) =
-  let
-    u = bindUnique b
-  in let
-    _ =
-      (if vouched and u >= 0
-        then setRef t.terminating (M.insert u True (getRef t.terminating))
-        else ())
-  in let
-    _ = (if hinted and u >= 0 then setRef t.hints (M.insert u True (getRef t.hints)) else ())
+  let u = bindUnique b
+  in let _ =
+           (if vouched and u >= 0
+             then setRef t.terminating (M.insert u True (getRef t.terminating))
+             else ())
+  in let _ = (if hinted and u >= 0 then setRef t.hints (M.insert u True (getRef t.hints)) else ())
   in noteFlags t rest
 
 noteMethods
@@ -156,22 +148,19 @@ noteMethods
   -> () ! Checks
 noteMethods t names Nil = ()
 noteMethods t names ((x, supers, methods) :: rest) =
-  let
-    _ = setRef t.traits (M.insert (idUnique x) True (getRef t.traits))
+  let _ = setRef t.traits (M.insert (idUnique x) True (getRef t.traits))
   in let _ = noteEach t names methods in noteMethods t names rest
 
 noteEach : (t : Tc) -> (names : Map Int String) -> (ms : List (Int, Int, Int)) -> () ! Checks
 noteEach t names Nil = ()
 noteEach t names ((m, field, n) :: rest) =
-  let
-    _ = setRef t.methodNames (M.insert m (M.getOr "" m names) (getRef t.methodNames))
+  let _ = setRef t.methodNames (M.insert m (M.getOr "" m names) (getRef t.methodNames))
   in noteEach t names rest
 
 noteMethodTables : (t : Tc) -> (traits : List (Id, List Int, List (Int, Int, Int))) -> () ! Checks
 noteMethodTables t Nil = ()
 noteMethodTables t ((x, supers, methods) :: rest) =
-  let
-    _ = setRef t.supers (M.insert (idUnique x) supers (getRef t.supers))
+  let _ = setRef t.supers (M.insert (idUnique x) supers (getRef t.supers))
   in let _ = noteTriples t (idUnique x) methods in noteMethodTables t rest
 
 noteTriples : (t : Tc) -> (tr : Int) -> (ms : List (Int, Int, Int)) -> () ! Checks
@@ -184,11 +173,10 @@ noteTriples t tr ((m, field, n) :: rest) =
 noteHintNames : (t : Tc) -> (q : Map Int String) -> (bs : List (HBind, Bool, Bool)) -> () ! Checks
 noteHintNames t q Nil = ()
 noteHintNames t q ((b, v, h) :: rest) =
-  let
-    _ =
-      (if h
-        then setRef t.hintNames (M.insert (bindUnique b) (qualified q (bindId b)) (getRef t.hintNames))
-        else ())
+  let _ =
+        (if h
+          then setRef t.hintNames (M.insert (bindUnique b) (qualified q (bindId b)) (getRef t.hintNames))
+          else ())
   in noteHintNames t q rest
 
 namesOf : (bs : List (HBind, Bool, Bool)) -> (acc : Map Int String) -> Map Int String
@@ -211,51 +199,40 @@ declareNatives t ctx ((x, ty) :: rest) types =
     Nothing ->
       if types
         then declareNatives t ctx rest types
-        else (let
-          _ = err t "UnknownNative"
-        in declareNatives t (declareConstant t ctx (idUnique x) Error) rest types)
+        else (let _ = err t "UnknownNative"
+              in declareNatives t (declareConstant t ctx (idUnique x) Error) rest types)
     Just native ->
       if native.nkType != types
         then declareNatives t ctx rest types
         else (case checkType t ctx ty of
           (sig0, v0) ->
-            let
-              _ = closeType t ctx True
-            in let
-              sig = knownCore t ctx.lvl sig0 v0
-            in let
-              arity = shapeArity sig 0 0
-            in let
-              fits =
-                (if native.nkType
-                  then endsInUniverse sig
-                  else arity == native.nkArity + native.nkProofs and erasedLast sig native.nkProofs and endsInEffects sig == (native.nkEffect != Nothing))
-            in let
-              _ =
-                (if fits
-                  then ()
-                  else (case sig of { Core.Error -> (); _ -> err t "NativeSignature" }))
-            in let
-              tyv = eval t ctx.env sig
-            in let
-              ctx2 = declareConstant t ctx (idUnique x) tyv
-            in let
-              _ = setRef t.natives (M.insert (idUnique x) (idText x) (getRef t.natives))
+            let _ = closeType t ctx True
+            in let sig = knownCore t ctx.lvl sig0 v0
+            in let arity = shapeArity sig 0 0
+            in let fits =
+                     (if native.nkType
+                       then endsInUniverse sig
+                       else arity == native.nkArity + native.nkProofs and erasedLast sig native.nkProofs and endsInEffects sig == (native.nkEffect != Nothing))
+            in let _ =
+                     (if fits
+                       then ()
+                       else (case sig of { Core.Error -> (); _ -> err t "NativeSignature" }))
+            in let tyv = eval t ctx.env sig
+            in let ctx2 = declareConstant t ctx (idUnique x) tyv
+            in let _ = setRef t.natives (M.insert (idUnique x) (idText x) (getRef t.natives))
             in -- (an array holds its elements, and so mentions them only
             -- positively: a data type may have itself in one)
-            let
-              _ =
-                (if native.nkType
-                  then setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
-                  else ())
+            let _ =
+                  (if native.nkType
+                    then setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
+                    else ())
             in -- (one of the prelude's whose type this checker cannot check is
             -- unavailable)
             (case getRef t.unsup of
               Just why ->
                 if getRef t.inPrelude
-                  then (let
-                    _ = setRef t.unsup Nothing
-                  in declareNatives t (T.declareUnavailable ctx2 (idUnique x) ("the prelude's " ++ idText x ++ ", " ++ why)) rest types)
+                  then (let _ = setRef t.unsup Nothing
+                        in declareNatives t (T.declareUnavailable ctx2 (idUnique x) ("the prelude's " ++ idText x ++ ", " ++ why)) rest types)
                   else declareNatives t ctx2 rest types
               Nothing -> declareNatives t ctx2 rest types))
 
@@ -270,8 +247,7 @@ shapeArity c params arity = arity
 -- Whether a type's last `n` binders are explicit and at grade `0`.
 erasedLast : (c : Core) -> (n : Int) -> Bool ! Div
 erasedLast c n =
-  let
-    bs = binders c
+  let bs = binders c
   in let k = V.lengthL bs in if k < n then False else allErased (E.dropL (k - n) bs)
 
 binders : (c : Core) -> List (Icit, Core)
@@ -307,8 +283,7 @@ trues n = if n <= 0 then Nil else True :: trues (n - 1)
 foreignNatives : (t : Tc) -> (ctx : Ctx) -> (ns : List (Id, HTerm)) -> Ctx ! Checks
 foreignNatives t ctx Nil = ctx
 foreignNatives t ctx ((x, ty) :: rest) =
-  let
-    _ = err t "NativeOutsideStd"
+  let _ = err t "NativeOutsideStd"
   in foreignNatives t (declareConstant t ctx (idUnique x) Error) rest
 
 -- Data types, and their strict positivity.
@@ -334,10 +309,8 @@ declareDatasAt
   -> (ds : List (HData, Int, Int))
   -> (Ctx, List DataShape) ! Checks
 declareDatasAt t lits ctx ds =
-  let
-    saved = T.notYetOf t
-  in let
-    _ = T.setNotYet t (notYetAt lits (preludeAt ds))
+  let saved = T.notYetOf t
+  in let _ = T.setNotYet t (notYetAt lits (preludeAt ds))
   in let r = declareDatas t ctx (firstsD ds) in let _ = T.setNotYet t saved in r
 
 preludeAt : (ds : List (HData, Int, Int)) -> Int
@@ -377,22 +350,15 @@ groupsAndDatas t lits ctx prelude gs ds g pending =
   case (gs, ds) of
     (Nil, Nil) -> (ctx, pending)
     _ ->
-      let
-        upto = (case ds of { (d, a, p) :: more -> a; Nil -> g + V.lengthL gs })
-      in let
-        k = (if upto > g then upto - g else 0)
-      in let
-        here = takeG k gs
+      let upto = (case ds of { (d, a, p) :: more -> a; Nil -> g + V.lengthL gs })
+      in let k = (if upto > g then upto - g else 0)
+      in let here = takeG k gs
       in (case groupsIn t ctx prelude here pending of
         (ctx2, pending2) ->
-          let
-            g2 = g + V.lengthL here
-          in let
-            gs2 = dropG k gs
-          in let
-            ready = readyDatas ds g2 (preludeAt ds)
-          in let
-            rest = dropG (V.lengthL ready) ds
+          let g2 = g + V.lengthL here
+          in let gs2 = dropG k gs
+          in let ready = readyDatas ds g2 (preludeAt ds)
+          in let rest = dropG (V.lengthL ready) ds
           in (case ready of
             Nil ->
               (case gs2 of
@@ -428,30 +394,23 @@ groupsIn
   -> (Ctx, (List Pending, List Wrap)) ! Checks
 groupsIn t ctx prelude Nil pending = (ctx, pending)
 groupsIn t ctx prelude (g :: rest) pending0 =
-  let
-    errors = getRef t.errors
+  let errors = getRef t.errors
   in case enterGroups t ctx (plainGroup g :: Nil) of
     (ctx2, ps0, ws) ->
-      let
-        ps = (ps0, ws)
-      in let
-        pending = pending0
+      let ps = (ps0, ws)
+      in let pending = pending0
       in (if prelude
         then (case getRef t.unsup of
           Just why ->
-            let
-              _ = T.logLine t ("unavailable " ++ S.join " " (namesIn (bindsOf g)) ++ ": " ++ why)
-            in let
-              _ = setRef t.unsup Nothing
-            in let
-              _ = setRef t.errors errors
+            let _ = T.logLine t ("unavailable " ++ S.join " " (namesIn (bindsOf g)) ++ ": " ++ why)
+            in let _ = setRef t.unsup Nothing
+            in let _ = setRef t.errors errors
             in groupsIn t (unavailableAll ctx2 (bindsOf g) why) prelude rest (appendBoth pending ps)
           Nothing ->
-            let
-              _ =
-                (if V.lengthL (getRef t.errors) != V.lengthL errors
-                  then T.logLine t ("errors in " ++ S.join " " (namesIn (bindsOf g)) ++ ": " ++ S.join " " (getRef t.errors))
-                  else ())
+            let _ =
+                  (if V.lengthL (getRef t.errors) != V.lengthL errors
+                    then T.logLine t ("errors in " ++ S.join " " (namesIn (bindsOf g)) ++ ": " ++ S.join " " (getRef t.errors))
+                    else ())
             in groupsIn t ctx2 prelude rest (appendBoth pending ps))
         else groupsIn t ctx2 prelude rest (appendBoth pending ps))
 
@@ -508,46 +467,34 @@ declarations
   -> (trusted : Bool)
   -> (Ctx, (List Pending, List Wrap)) ! Checks
 declarations t ctx0 o prelude trusted =
-  let
-    m = o.oModule
-  in let
-    names = namesOf (allBinds o.oGroups) M.empty
-  in let
-    _ = noteFlags t (allBinds o.oGroups)
-  in let
-    _ = noteMethods t names m.mtraits
-  in let
-    _ = noteMethodTables t m.mtraits
-  in let
-    _ = noteHintNames t m.mqualifiers (allBinds o.oGroups)
+  let m = o.oModule
+  in let names = namesOf (allBinds o.oGroups) M.empty
+  in let _ = noteFlags t (allBinds o.oGroups)
+  in let _ = noteMethods t names m.mtraits
+  in let _ = noteMethodTables t m.mtraits
+  in let _ = noteHintNames t m.mqualifiers (allBinds o.oGroups)
   in -- (only the prelude and Std may declare natives: what one is, its type
   -- included, is taken at its word)
-  let
-    ctx1 =
-      (if trusted then declareNatives t ctx0 m.mnatives True else foreignNatives t ctx0 m.mnatives)
-  in let
-    ctx2 = declareEffects t ctx1 m.meffects
-  in let
-    lits = literalGroups t o.oPreludeGroupOf ("fromInt" :: "fromFloat" :: Nil)
+  let ctx1 =
+        (if trusted
+          then declareNatives t ctx0 m.mnatives True
+          else foreignNatives t ctx0 m.mnatives)
+  in let ctx2 = declareEffects t ctx1 m.meffects
+  in let lits = literalGroups t o.oPreludeGroupOf ("fromInt" :: "fromFloat" :: Nil)
   in case splitFirst (zipAfter m.mdatas o.oAfter o.oPreludeBefore) of
     (first, rest) ->
       -- the data types that mention no definition, then the operations,
       -- which may mention them (and a data type may mention an effect,
       -- whose operations mention it)
-      let
-        declared = (case first of { Nil -> (ctx2, Nil); _ -> declareDatasAt t lits ctx2 first })
+      let declared = (case first of { Nil -> (ctx2, Nil); _ -> declareDatasAt t lits ctx2 first })
       in (case declared of
         (ctx3, shapes) ->
-          let
-            ctx4 = declareOps t ctx3 m.meffects
-          in let
-            _ = checkPositivity t (V.appendL shapes (effectShapes t ctx4.lvl m.meffects))
-          in let
-            ctx5 = (if trusted then declareNatives t ctx4 m.mnatives False else ctx4)
+          let ctx4 = declareOps t ctx3 m.meffects
+          in let _ = checkPositivity t (V.appendL shapes (effectShapes t ctx4.lvl m.meffects))
+          in let ctx5 = (if trusted then declareNatives t ctx4 m.mnatives False else ctx4)
           in -- the hints, by their signatures, for a search to find whatever
           -- order they are checked in
-          let
-            ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups))
+          let ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups))
           in groupsAndDatas t lits ctx6 prelude o.oGroups rest 0 (Nil, Nil))
 
 hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
@@ -576,28 +523,19 @@ record PreludeCode = {
 @pub
 checkPrelude : (o : Ordered) -> Base ! Checks
 checkPrelude o =
-  let
-    t = T.newTc (preludeNames o) 1099511627776
-  in let
-    _ = setRef t.inPrelude True
-  in let
-    ctx0 = initial t
+  let t = T.newTc (preludeNames o) 1099511627776
+  in let _ = setRef t.inPrelude True
+  in let ctx0 = initial t
   in case declarations t ctx0 o True True of
     (ctx, (pending, wraps)) ->
-      let
-        world = worldOf t ctx
-      in let
-        _ = unhandledGroups t ctx world o.oGroups pending
-      in let
-        _ =
-          (case getRef t.unsup of {
-            Just why -> T.logLine t ("unsupported at the end: " ++ why); Nothing -> () })
-      in let
-        _ = closeDefinition t ctx
-      in let
-        _ = setRef t.inPrelude False
-      in let
-        _ = setRef t.recorded M.empty
+      let world = worldOf t ctx
+      in let _ = unhandledGroups t ctx world o.oGroups pending
+      in let _ =
+               (case getRef t.unsup of {
+                 Just why -> T.logLine t ("unsupported at the end: " ++ why); Nothing -> () })
+      in let _ = closeDefinition t ctx
+      in let _ = setRef t.inPrelude False
+      in let _ = setRef t.recorded M.empty
       in Base
         t
         ctx
@@ -675,132 +613,100 @@ checkEntry
   -> (entry : Bool)
   -> (String, Checked, List (Int, Int)) ! Checks
 checkEntry (Base base ctx00 pc) deps o entry =
-  let
-    t = T.copyTc base
-  in let
-    _ = setRef t.errors Nil
+  let t = T.copyTc base
+  in let _ = setRef t.errors Nil
   in -- (what this checker names afresh, a local definition's copy, it names
   -- after the program's own uniques, as the Rust checker does, which checks
   -- the prelude with each program: after what the prelude named so)
-  let
-    _ = setRef t.nextUnique (o.oModule.mnext + (getRef base.nextUnique - 1099511627776))
-  in let
-    _ = setRef t.mainUnique (case o.oModule.mmain of { Just u -> u; Nothing -> 0 - 1 })
-  in let
-    m = o.oModule
-  in let
-    _ = T.setMatchPatterns t m.mmatchPatterns
-  in let
-    ctx0 = importPackages t ctx00 deps
+  let _ = setRef t.nextUnique (o.oModule.mnext + (getRef base.nextUnique - 1099511627776))
+  in let _ = setRef t.mainUnique (case o.oModule.mmain of { Just u -> u; Nothing -> 0 - 1 })
+  in let m = o.oModule
+  in let _ = T.setMatchPatterns t m.mmatchPatterns
+  in let ctx0 = importPackages t ctx00 deps
   in -- (only the prelude and Std may declare natives: what one is, its type
   -- included, is taken at its word)
   case declarations t ctx0 o False (m.mpackage == "Std") of
     (ctx, (pending, wraps)) ->
       -- what is left over at the top is run there, where the runtime
       -- handles the effects in the prelude's `Eff`, and nothing else
-      let
-        world = worldOf t ctx
-      in let
-        _ = unhandledGroups t ctx world o.oGroups pending
-      in let
-        mainFits = checkMain t ctx m world
+      let world = worldOf t ctx
+      in let _ = unhandledGroups t ctx world o.oGroups pending
+      in let mainFits = checkMain t ctx m world
       in -- what C may call, which is used whatever else is
-      let
-        exports = checkExports t ctx m world
+      let exports = checkExports t ctx m world
       in -- what the program uses of its top-level definitions: its
       -- expression's uses, or `main`, used once
-      let
-        uses = newRef (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing })
-      in let
-        body =
-          (case m.mbody of
-            Just body ->
-              let
-                _ = setRef t.linear m.mlinear
-              in let
-                mark = V.lengthL (getRef t.recDefs)
-              in (case infer t ctx body of
-                (c0, ty, u) ->
-                  let
-                    _ = setRef uses (Just u)
-                  in let
-                    _ = settleDeferred t
-                  in let
-                    c1 = resolve t c0 ctx.lvl
-                  in let
-                    _ = resolveRecDefs t mark
-                  in let
-                    c = specialize t ctx c1 ctx.lvl
-                  in let
-                    _ = specializeRecDefs t ctx mark
-                  in -- (a `main` that is wrong has said so already)
-                  let
-                    _ = (case mainFits of { Just False -> (); _ -> unhandled t ctx u world })
-                  in let
-                    _ = settleDefinition t
-                  in let q = quote t ctx.lvl ty in let _ = closeDefinition t ctx in Just (c, q))
-            Nothing ->
-              (case (m.mmain, mainFits) of -- `main ()`
-                (Just mu, Just True) ->
-                  if entry
-                    then (case mainCore ctx mu of
-                      Just f -> Just (App f (Core.Lit Lit.Unit), Core.LitTy C.bUnit)
-                      Nothing -> Nothing)
-                    else Nothing
-                -- a library of what C may call, and nothing of its own to run
-                _ ->
-                  if entry and (case exports of { Nil -> False; _ -> True })
-                    then Just (Core.Lit Lit.Unit, Core.LitTy C.bUnit)
-                    else Nothing))
-      in let
-        bodyType =
-          (case m.mbody of
-            Just b0 -> (case body of { Just (c, q) -> Just q; Nothing -> Nothing })
-            Nothing -> Nothing)
-      in let
-        _ =
-          (case exports of
-            Nil -> ()
-            _ ->
-              setRef uses (Just (usedToo (case getRef uses of {
-                Just u -> u; Nothing -> uNone }) exports)))
-      in let
-        _ = checkInstances t ctx m.mfirst
-      in let
-        _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses)
-      in let
-        _ = closeDefinition t ctx
-      in let
-        ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False })
-      in let
-        symbols = V.appendL pc.pcSymbols (symbolsIn (packageLabel m) m (allBinds o.oGroups))
-      in let
-        compiled =
-          compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn (packageLabel m) m (allBinds o.oGroups))
-      in let
-        ahead = V.reverseL (T.aheadUses t)
-      in let
-        toplevel = V.appendL pc.pcToplevel (toplevelOf (plainGroups o.oGroups) wraps)
-      in let
-        ck =
-          Checked {
-            ckTc = t,
-            ckCtx = ctx,
-            ckProgram = (case body of {
-              Just (c, q) -> Just (wrapAllLets c (V.appendL pc.pcLets (justs wraps))); Nothing ->
-                Nothing }),
-            ckBodyType = (case body of { Just (c, q) -> Just q; Nothing -> Nothing }),
-            ckRanMain = ranMain,
-            ckRecDefs = getRef t.recDefs,
-            ckToplevel = toplevel,
-            ckPreludeLets = pc.pcLets,
-            ckPure = pureIn ctx toplevel M.empty,
-            ckRoots = rootsOf exports M.empty,
-            ckSymbols = P.insertAll symbols M.empty,
-            ckSolutions = P.metaSolutions t,
-            ckExports = exports,
-            ckCompiled = compiled
-          }
+      let uses = newRef (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing })
+      in let body =
+               (case m.mbody of
+                 Just body ->
+                   let _ = setRef t.linear m.mlinear
+                   in let mark = V.lengthL (getRef t.recDefs)
+                   in (case infer t ctx body of
+                     (c0, ty, u) ->
+                       let _ = setRef uses (Just u)
+                       in let _ = settleDeferred t
+                       in let c1 = resolve t c0 ctx.lvl
+                       in let _ = resolveRecDefs t mark
+                       in let c = specialize t ctx c1 ctx.lvl
+                       in let _ = specializeRecDefs t ctx mark
+                       in -- (a `main` that is wrong has said so already)
+                       let _ = (case mainFits of { Just False -> (); _ -> unhandled t ctx u world })
+                       in let _ = settleDefinition t
+                       in let q = quote t ctx.lvl ty
+                       in let _ = closeDefinition t ctx in Just (c, q))
+                 Nothing ->
+                   (case (m.mmain, mainFits) of -- `main ()`
+                     (Just mu, Just True) ->
+                       if entry
+                         then (case mainCore ctx mu of
+                           Just f -> Just (App f (Core.Lit Lit.Unit), Core.LitTy C.bUnit)
+                           Nothing -> Nothing)
+                         else Nothing
+                     -- a library of what C may call, and nothing of its own to run
+                     _ ->
+                       if entry and (case exports of { Nil -> False; _ -> True })
+                         then Just (Core.Lit Lit.Unit, Core.LitTy C.bUnit)
+                         else Nothing))
+      in let bodyType =
+               (case m.mbody of
+                 Just b0 -> (case body of { Just (c, q) -> Just q; Nothing -> Nothing })
+                 Nothing -> Nothing)
+      in let _ =
+               (case exports of
+                 Nil -> ()
+                 _ ->
+                   setRef uses (Just (usedToo (case getRef uses of {
+                     Just u -> u; Nothing -> uNone }) exports)))
+      in let _ = checkInstances t ctx m.mfirst
+      in let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses)
+      in let _ = closeDefinition t ctx
+      in let ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False })
+      in let symbols = V.appendL pc.pcSymbols (symbolsIn (packageLabel m) m (allBinds o.oGroups))
+      in let compiled =
+               compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn (packageLabel m) m (allBinds o.oGroups))
+      in let ahead = V.reverseL (T.aheadUses t)
+      in let toplevel = V.appendL pc.pcToplevel (toplevelOf (plainGroups o.oGroups) wraps)
+      in let ck =
+               Checked {
+                 ckTc = t,
+                 ckCtx = ctx,
+                 ckProgram = (case body of {
+                   Just (c, q) ->
+                     Just (wrapAllLets c (V.appendL pc.pcLets (justs wraps))); Nothing ->
+                     Nothing }),
+                 ckBodyType = (case body of { Just (c, q) -> Just q; Nothing -> Nothing }),
+                 ckRanMain = ranMain,
+                 ckRecDefs = getRef t.recDefs,
+                 ckToplevel = toplevel,
+                 ckPreludeLets = pc.pcLets,
+                 ckPure = pureIn ctx toplevel M.empty,
+                 ckRoots = rootsOf exports M.empty,
+                 ckSymbols = P.insertAll symbols M.empty,
+                 ckSolutions = P.metaSolutions t,
+                 ckExports = exports,
+                 ckCompiled = compiled
+               }
       in (case getRef t.unsup of
         Just why -> ("(unsupported " ++ why ++ ")", ck, ahead)
         Nothing -> (dump t o bodyType, ck, ahead))
@@ -853,8 +759,7 @@ symbolsIn
   -> (bs : List (HBind, Bool, Bool))
   -> List (Int, (String, String))
 symbolsIn package m bs =
-  let
-    q = m.mqualifiers
+  let q = m.mqualifiers
   in V.appendL (dataSymbols package q m.mdatas) (V.appendL (effectSymbols package q m.meffects) (bindSymbols package q bs))
 
 -- What a package is known by in its symbols: its name, and its version
@@ -875,8 +780,7 @@ dataSymbols
   -> List (Int, (String, String))
 dataSymbols package q Nil = Nil
 dataSymbols package q (d :: rest) =
-  let
-    name = qualified q d.hname
+  let name = qualified q d.hname
   in V.appendL (symbolOf package d.hname name) (V.appendL (ctorSymbols package name d.hctors) (dataSymbols package q rest))
 
 ctorSymbols
@@ -895,8 +799,7 @@ effectSymbols
   -> List (Int, (String, String))
 effectSymbols package q Nil = Nil
 effectSymbols package q (HEffect x ps ops :: rest) =
-  let
-    name = qualified q x
+  let name = qualified q x
   in V.appendL (symbolOf package x name) (V.appendL (opSymbols package name ops) (effectSymbols package q rest))
 
 opSymbols
@@ -1019,11 +922,10 @@ unhandledGroups
   -> (ps : List Pending)
   -> () ! Checks
 unhandledGroups t ctx world (g :: gs) (p :: ps) =
-  let
-    _ =
-      (case (g, p) of
-        (NonRec b, Pending.NonRec u usage) -> unhandled t ctx usage world
-        _ -> ())
+  let _ =
+        (case (g, p) of
+          (NonRec b, Pending.NonRec u usage) -> unhandled t ctx usage world
+          _ -> ())
   in unhandledGroups t ctx world gs ps
 unhandledGroups t ctx world gs ps = ()
 
@@ -1034,19 +936,14 @@ unhandled t ctx usage world =
   case effectsOf t usage of
     Nothing -> ()
     Just effects ->
-      let
-        parts0 = rowParts t effects
-      in let
-        handled = rowParts t world
+      let parts0 = rowParts t effects
+      in let handled = rowParts t world
       in -- a row variable nothing has said anything about, at the top, where
       -- nothing more will: no more effects
-      let
-        _ = noMore t ctx (openTails t (V.rowTails parts0))
-      in let
-        parts = rowParts t effects
-      in let
-        left =
-          V.appendL (unhandledLabels (V.rowLabels parts) (V.rowLabels handled)) (E.secondsOf (V.rowTails parts))
+      let _ = noMore t ctx (openTails t (V.rowTails parts0))
+      in let parts = rowParts t effects
+      in let left =
+               V.appendL (unhandledLabels (V.rowLabels parts) (V.rowLabels handled)) (E.secondsOf (V.rowTails parts))
       in -- (an effect that is an error has been reported already)
       if anyError t left
         then ()
@@ -1085,56 +982,45 @@ checkMain t ctx m world =
   case m.mmain of
     Nothing -> Nothing
     Just u ->
-      let
-        tyM =
-          (case M.lookup u ctx.names of
-            Just (Local l) -> Just (T.binderAt ctx l).bTy
-            Just (Const c ty) -> Just ty
-            Just (Unavailable why) -> let _ = T.unsupported t why in Nothing
-            Nothing -> Nothing)
+      let tyM =
+            (case M.lookup u ctx.names of
+              Just (Local l) -> Just (T.binderAt ctx l).bTy
+              Just (Const c ty) -> Just ty
+              Just (Unavailable why) -> let _ = T.unsupported t why in Nothing
+              Nothing -> Nothing)
       in (case tyM of
         Nothing -> Just False
         Just ty ->
-          let
-            unit = LitTy C.bUnit
-          in let
-            fits =
-              (case force t ty of
-                Value.Pi name Explicit g it dom cod ->
-                  (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
-                    (result, effects) ->
-                      if unify t ctx.lvl dom unit
-                        then (if unify t (ctx.lvl + 1) result unit
-                          then effectsFit t (ctx.lvl + 1) effects world
-                          else False)
-                        else False)
-                Error -> True
-                _ -> False)
+          let unit = LitTy C.bUnit
+          in let fits =
+                   (case force t ty of
+                     Value.Pi name Explicit g it dom cod ->
+                       (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
+                         (result, effects) ->
+                           if unify t ctx.lvl dom unit
+                             then (if unify t (ctx.lvl + 1) result unit
+                               then effectsFit t (ctx.lvl + 1) effects world
+                               else False)
+                             else False)
+                     Error -> True
+                     _ -> False)
           in let _ = (if fits then () else err t "MainType") in Just fits)
 
 -- The dump: each declaration with its type, the expression's, and the
 -- errors by kind, sorted.
 dump : (t : Tc) -> (o : Ordered) -> (bodyType : Maybe Core) -> String ! Checks
 dump t o bodyType =
-  let
-    lin = o.oModule.mlinear
-  in let
-    rec = getRef t.recorded
-  in let
-    q = o.oModule.mqualifiers
-  in let
-    datas = dataLines q lin rec o.oModule.mdatas
-  in let
-    binds =
-      V.appendL (effectLines q lin rec o.oModule.meffects) (bindLines q lin rec (allBinds o.oGroups))
-  in let
-    body = (case bodyType of { Just ty -> ("body : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
-  in let
-    errors = errorLines (getRef t.errors)
-  in let
-    lines = sortLines (V.appendL datas (V.appendL binds (V.appendL body errors)))
-  in let
-    text = S.join "\n" lines
+  let lin = o.oModule.mlinear
+  in let rec = getRef t.recorded
+  in let q = o.oModule.mqualifiers
+  in let datas = dataLines q lin rec o.oModule.mdatas
+  in let binds =
+           V.appendL (effectLines q lin rec o.oModule.meffects) (bindLines q lin rec (allBinds o.oGroups))
+  in let body =
+           (case bodyType of { Just ty -> ("body : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
+  in let errors = errorLines (getRef t.errors)
+  in let lines = sortLines (V.appendL datas (V.appendL binds (V.appendL body errors)))
+  in let text = S.join "\n" lines
   in if S.contains C.unsure text then "(unsupported printing)" else text
 
 -- A name as the dump writes it: one of a module other than the root under
@@ -1153,12 +1039,10 @@ dataLines
   -> List String ! Div
 dataLines q lin rec Nil = Nil
 dataLines q lin rec (d :: rest) =
-  let
-    name = qualified q d.hname
-  in let
-    own =
-      (case M.lookup (idUnique d.hname) rec of {
-        Just ty -> (name ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
+  let name = qualified q d.hname
+  in let own =
+           (case M.lookup (idUnique d.hname) rec of {
+             Just ty -> (name ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
   in V.appendL own (V.appendL (ctorLines lin rec name d.hctors) (dataLines q lin rec rest))
 
 ctorLines
@@ -1182,10 +1066,9 @@ effectLines
   -> List String ! Div
 effectLines q lin rec Nil = Nil
 effectLines q lin rec (HEffect x ps ops :: rest) =
-  let
-    own =
-      (case M.lookup (idUnique x) rec of {
-        Just ty -> (qualified q x ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
+  let own =
+        (case M.lookup (idUnique x) rec of {
+          Just ty -> (qualified q x ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
   in V.appendL own (V.appendL (opLines q lin rec ops) (effectLines q lin rec rest))
 
 opLines

@@ -26,8 +26,7 @@ use Parsed.*
 -- character's escapes, a string piece's.
 literalOk : (src : String) -> (t : Tok) -> Bool ! Div
 literalOk src t =
-  let
-    text = stringSlice src t.start t.stop
+  let text = stringSlice src t.start t.stop
   in if t.kind == Str
     then isJustL (L.string text)
     else if t.kind == Kind.Char
@@ -60,31 +59,26 @@ parsedWith
   -> (src : String)
   -> Parsed ! Div
 parsedWith cfg table src =
-  let
-    lx = lexed src
-  in let
-    laid = laidOut src (Lexed.toks lx)
+  let lx = lexed src
+  in let laid = laidOut src (Lexed.toks lx)
   in if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) ->
     if literalOk src t then False else True) (Lexed.toks lx)
     then Refused
-    else let
-      written = V.filter (\(t : Tok) -> t.kind != Newline) laid.out
-    in let
-      fixities = (case table of { Just t -> t; Nothing -> declared src written })
-    in let
-      env = Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
-    in case top env 0 0 of
-      No -> Refused
-      Yes ats j n ->
-        if n > 0
-          then Refused
-          else (case build cfg ats False of { Just p -> Parsed p; Nothing -> Refused })
+    else let written = V.filter (\(t : Tok) -> t.kind != Newline) laid.out
+         in let fixities = (case table of { Just t -> t; Nothing -> declared src written })
+         in let env =
+                  Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
+         in case top env 0 0 of
+           No -> Refused
+           Yes ats j n ->
+             if n > 0
+               then Refused
+               else (case build cfg ats False of { Just p -> Parsed p; Nothing -> Refused })
 
 -- The tokens of `src`, laid out, newlines left out: what the fixities it
 -- declares and the macros it calls are read from.
 @pub
 laidTokens : (src : String) -> Vector Tok ! Div
 laidTokens src =
-  let
-    lx = lexed src
+  let lx = lexed src
   in let laid = laidOut src (Lexed.toks lx) in V.filter (\(t : Tok) -> t.kind != Newline) laid.out
