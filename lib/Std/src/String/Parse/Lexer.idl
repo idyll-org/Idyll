@@ -26,46 +26,41 @@ use Std.Ordering.Ordering.*
 -- them in an error: `sp` for the white space, `lineComment` and
 -- `blockComment` for the comments (`P.empty` for a kind there is none of).
 @pub
-space
-   : {a b c : Type}
-  -> (sp : Parser String a)
-  -> (lineComment : Parser String b)
-  -> (blockComment : Parser String c)
-  -> Parser String ()
+space : {a b c : Type} -> Parser String a -> Parser String b -> Parser String c -> Parser String ()
 space sp lineComment blockComment =
   P.hidden (P.skipMany (P.choice (V.fromList (P.void sp :: P.void lineComment :: P.void blockComment :: Nil))))
 
 -- `p`, and the space after it.
 @pub
-lexeme : {a b : Type} -> (sc : Parser String a) -> (p : Parser String b) -> Parser String b
+lexeme : {a b : Type} -> Parser String a -> Parser String b -> Parser String b
 lexeme sc p = P.thenSkip p sc
 
 -- This text, and the space after it.
 @pub
-symbol : {a : Type} -> (sc : Parser String a) -> (text : String) -> Parser String String
+symbol : {a : Type} -> Parser String a -> String -> Parser String String
 symbol sc text = lexeme sc (C.string text)
 
 -- This text in any mix of cases, and the space after it.
 @pub
-symbolCI : {a : Type} -> (sc : Parser String a) -> (text : String) -> Parser String String
+symbolCI : {a : Type} -> Parser String a -> String -> Parser String String
 symbolCI sc text = lexeme sc (C.stringCI text)
 
 -- A comment from `prefix` to the end of the line, the newline left.
 @pub
-skipLineComment : (prefix : String) -> Parser String ()
+skipLineComment : String -> Parser String ()
 skipLineComment prefix =
   P.skipThen (C.string prefix) (P.void (P.takeWhileP (\(c : Char) -> Ch.code c != 10)))
 
 -- A comment from `start` to the first `stop`.
 @pub
-skipBlockComment : (start : String) -> (stop : String) -> Parser String ()
+skipBlockComment : String -> String -> Parser String ()
 skipBlockComment start stop =
   P.skipThen (C.string start) (P.void (P.manyTill P.anySingle (C.string stop)))
 
 -- The same, with comments inside it closed one at a time.
 @pub
 @terminating
-skipBlockCommentNested : (start : String) -> (stop : String) -> Parser String ()
+skipBlockCommentNested : String -> String -> Parser String ()
 skipBlockCommentNested start stop =
   let
     nested = P.void (P.defer (\(u : ()) -> skipBlockCommentNested start stop))
@@ -74,13 +69,13 @@ skipBlockCommentNested start stop =
 
 -- --- numbers -------------------------------------------------------------------
 
-digitOf : (c : Char) -> Int
+digitOf : Char -> Int
 digitOf c =
   case Ch.hexDigitToInt c of
     Just d -> d
     Nothing -> 0
 
-digitsIn : (base : Int) -> (chunk : String) -> Int
+digitsIn : Int -> String -> Int
 digitsIn base chunk =
   V.foldl (\(acc : Int) (c : Char) -> acc * base + digitOf c) 0 (V.fromArray (stringToChars chunk))
 
@@ -132,15 +127,15 @@ exponent =
     s * n) sign exponentDigits)
 
 -- The float the text stands for, to the last bit: see `F.fromDecimal`.
-floatOf : (whole : String) -> (frac : Maybe String) -> (e : Int) -> Float
+floatOf : String -> Maybe String -> Int -> Float
 floatOf whole frac e =
   let decimals = decimalsOf frac in F.fromDecimal (whole ++ decimals) (e - S.byteLength decimals)
 
-decimalsOf : (frac : Maybe String) -> String
+decimalsOf : Maybe String -> String
 decimalsOf (Just ds) = ds
 decimalsOf Nothing = ""
 
-exponentAfter : (frac : Maybe String) -> Parser String Int
+exponentAfter : Maybe String -> Parser String Int
 exponentAfter (Just ds) = P.option 0 exponent
 exponentAfter Nothing = exponent
 
@@ -154,23 +149,19 @@ float =
     parts = P.lift2 (\(w : String) (f : Maybe String) -> (w, f)) digits fraction
   in P.label "a floating-point number" (P.try (P.bind parts floatAfter))
 
-floatAfter : (wf : (String, Maybe String)) -> Parser String Float
+floatAfter : (String, Maybe String) -> Parser String Float
 floatAfter (w, f) = P.map (floatOf w f) (exponentAfter f)
 
 -- `p`, with a sign before it, `+` or `-`, and maybe space between.
 @pub
-signed : {a : Type} -> (sc : Parser String a) -> (p : Parser String Int) -> Parser String Int
+signed : {a : Type} -> Parser String a -> Parser String Int -> Parser String Int
 signed sc p =
   let
     s = P.alt (P.mapTo (\(x : Int) -> x) (C.char '+')) (P.mapTo (\(x : Int) -> 0 - x) (C.char '-'))
   in P.apply (P.option (\(x : Int) -> x) (lexeme sc s)) p
 
 @pub
-signedFloat
-   : {a : Type}
-  -> (sc : Parser String a)
-  -> (p : Parser String Float)
-  -> Parser String Float
+signedFloat : {a : Type} -> Parser String a -> Parser String Float -> Parser String Float
 signedFloat sc p =
   let
     s =
@@ -180,7 +171,7 @@ signedFloat sc p =
 
 -- --- characters ----------------------------------------------------------------
 
-byCode : (n : Int) -> Parser String Char
+byCode : Int -> Parser String Char
 byCode n =
   case Ch.fromCodeSafe n of
     Just c -> P.pure c
@@ -198,7 +189,7 @@ unicodeEscape =
   in P.skipThen (C.string "u{") (P.bind code (\(ds : String) -> byCode (digitsIn 16 ds)))
 
 -- `n` as the escape for code `k`.
-escape : (n : Char) -> (k : Int) -> Parser String Char
+escape : Char -> Int -> Parser String Char
 escape n k = P.mapTo (Ch.fromCode k) (C.char n)
 
 escapes : Vector (Parser String Char)
@@ -218,7 +209,7 @@ charLiteral =
 -- --- indentation ---------------------------------------------------------------
 
 @terminating
-lineStart : (input : String) -> (off : Int) -> Int
+lineStart : String -> Int -> Int
 lineStart input off
   | off <= 0 = 0
   | otherwise =
@@ -227,7 +218,7 @@ lineStart input off
       Nothing -> off
 
 @terminating
-columnFrom : (input : String) -> (i : Int) -> (stop : Int) -> (col : Int) -> Int
+columnFrom : String -> Int -> Int -> Int -> Int
 columnFrom input i stop col
   | i >= stop = col
   | otherwise =
@@ -236,7 +227,7 @@ columnFrom input i stop col
         columnFrom input next stop (if Ch.code c == 9 then col + 8 - (col - 1) % 8 else col + 1)
       Nothing -> col
 
-columnAt : (input : String) -> (off : Int) -> Int
+columnAt : String -> Int -> Int
 columnAt input off = columnFrom input (lineStart input off) off 1
 
 -- The column the offset reached is at, from 1; a tab moves on to the next
@@ -248,27 +239,22 @@ indentLevel = P.lift2 columnAt P.getInput P.getOffset
 -- A failure saying the indentation is `actual` where it should be `want`
 -- of `ref`.
 @pub
-incorrectIndent
-   : {a : Type}
-  -> (want : Ordering)
-  -> (ref : Int)
-  -> (actual : Int)
-  -> Parser String a
+incorrectIndent : {a : Type} -> Ordering -> Int -> Int -> Parser String a
 incorrectIndent want ref actual =
   P.fail ("incorrect indentation (got " ++ S.fromInt actual ++ ", should be " ++ howOf want ++ " " ++ S.fromInt ref ++ ")")
 
-howOf : (want : Ordering) -> String
+howOf : Ordering -> String
 howOf Less = "less than"
 howOf Equal = "equal to"
 howOf Greater = "greater than"
 
-sameOrdering : (a : Ordering) -> (b : Ordering) -> Bool
+sameOrdering : Ordering -> Ordering -> Bool
 sameOrdering Less Less = True
 sameOrdering Equal Equal = True
 sameOrdering Greater Greater = True
 sameOrdering a b = False
 
-compareInt : (a : Int) -> (b : Int) -> Ordering
+compareInt : Int -> Int -> Ordering
 compareInt a b
   | a < b = Less
   | a == b = Equal
@@ -277,19 +263,14 @@ compareInt a b
 -- The space `sc` skips, then the column it reached, if it is `want` of
 -- `ref`; a failure saying so otherwise.
 @pub
-indentGuard
-   : {a : Type}
-  -> (sc : Parser String a)
-  -> (want : Ordering)
-  -> (ref : Int)
-  -> Parser String Int
+indentGuard : {a : Type} -> Parser String a -> Ordering -> Int -> Parser String Int
 indentGuard sc want ref =
   P.skipThen sc (P.bind indentLevel (\(at : Int) ->
     if sameOrdering (compareInt at ref) want then P.pure at else incorrectIndent want ref at))
 
 -- `p`, at the first column.
 @pub
-nonIndented : {a b : Type} -> (sc : Parser String a) -> (p : Parser String b) -> Parser String b
+nonIndented : {a b : Type} -> Parser String a -> Parser String b -> Parser String b
 nonIndented sc p = P.skipThen (indentGuard sc Equal 1) p
 
 -- What `indentBlock` is to read: nothing more (`None`); or the lines
@@ -302,17 +283,17 @@ data IndentOpt (a : Type) (b : Type)
   | Many (Maybe Int) (Vector b -> Parser String a) (Parser String b)
   | Some (Maybe Int) (Vector b -> Parser String a) (Parser String b)
 
-orAt : (indent : Maybe Int) -> (lvl : Int) -> Int
+orAt : Maybe Int -> Int -> Int
 orAt (Just at) lvl = at
 orAt Nothing lvl = lvl
 
 @terminating
 indentedItems
    : {a b : Type}
-  -> (ref : Int)
-  -> (lvl : Int)
-  -> (sc : Parser String a)
-  -> (p : Parser String b)
+  -> Int
+  -> Int
+  -> Parser String a
+  -> Parser String b
   -> Parser String (Vector b)
 indentedItems ref lvl sc p =
   P.skipThen sc (P.bind indentLevel (\(pos : Int) ->
@@ -324,11 +305,11 @@ indentedItems ref lvl sc p =
 @terminating
 itemsAt
    : {a b : Type}
-  -> (ref : Int)
-  -> (lvl : Int)
-  -> (sc : Parser String a)
-  -> (p : Parser String b)
-  -> (pos : Int)
+  -> Int
+  -> Int
+  -> Parser String a
+  -> Parser String b
+  -> Int
   -> Parser String (Vector b)
 itemsAt ref lvl sc p pos
   | pos <= ref = P.pure V.empty
@@ -339,11 +320,11 @@ itemsAt ref lvl sc p pos
 
 manyBlock
    : {a b c : Type}
-  -> (sc : Parser String a)
-  -> (ref : Int)
-  -> (indent : Maybe Int)
-  -> (f : Vector c -> Parser String b)
-  -> (p : Parser String c)
+  -> Parser String a
+  -> Int
+  -> Maybe Int
+  -> (Vector c -> Parser String b)
+  -> Parser String c
   -> Parser String b
 manyBlock sc ref indent f p =
   let
@@ -356,11 +337,11 @@ manyBlock sc ref indent f p =
 
 someBlock
    : {a b c : Type}
-  -> (sc : Parser String a)
-  -> (ref : Int)
-  -> (indent : Maybe Int)
-  -> (f : Vector c -> Parser String b)
-  -> (p : Parser String c)
+  -> Parser String a
+  -> Int
+  -> Maybe Int
+  -> (Vector c -> Parser String b)
+  -> Parser String c
   -> Parser String b
 someBlock sc ref indent f p =
   P.bind (P.skipThen C.eol (indentGuard sc Greater ref)) (\(pos : Int) ->
@@ -375,11 +356,7 @@ someBlock sc ref indent f p =
 
 -- A line and the lines indented under it, as `r` says to read them.
 @pub
-indentBlock
-   : {a b c : Type}
-  -> (sc : Parser String a)
-  -> (r : Parser String (IndentOpt b c))
-  -> Parser String b
+indentBlock : {a b c : Type} -> Parser String a -> Parser String (IndentOpt b c) -> Parser String b
 indentBlock sc r =
   P.skipThen sc (P.bind indentLevel (\(ref : Int) ->
     P.bind r (\(opt : IndentOpt b c) ->
@@ -394,8 +371,8 @@ indentBlock sc r =
 @pub
 lineFold
    : {a b : Type}
-  -> (sc : Parser String a)
-  -> (action : Parser String () -> Parser String b)
+  -> Parser String a
+  -> (Parser String () -> Parser String b)
   -> Parser String b
 lineFold sc action =
   P.skipThen sc (P.bind indentLevel (\(lvl : Int) -> action (P.void (indentGuard sc Greater lvl))))

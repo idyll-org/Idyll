@@ -10,12 +10,12 @@ pair x y = (x, y)
 
 -- The first; the second is dropped.
 @pub
-fst : {a b : Type} -> (p : (a, b)) -> a
+fst : {a b : Type} -> (a, b) -> a
 fst (x, y) = x
 
 -- The second; the first is dropped.
 @pub
-snd : {a b : Type} -> (p : (a, b)) -> b
+snd : {a b : Type} -> (a, b) -> b
 snd (x, y) = y
 
 @pub
@@ -23,28 +23,23 @@ swap : {a b : Type} -> (a, b) -> (b, a)
 swap (x, y) = (y, x)
 
 @pub
-mapFst : {a b c : Type} -> (f : (x : a) -> c ! e) -> (p : (a, b)) -> (c, b) ! e
+mapFst : {a b c : Type} -> (a -> c ! e) -> (a, b) -> (c, b) ! e
 mapFst f (x, y) = (f x, y)
 
 @pub
-mapSnd : {a b c : Type} -> (f : (y : b) -> c ! e) -> (p : (a, b)) -> (a, c) ! e
+mapSnd : {a b c : Type} -> (b -> c ! e) -> (a, b) -> (a, c) ! e
 mapSnd f (x, y) = (x, f y)
 
 @pub
-mapBoth
-   : {a b c d : Type}
-  -> (f : (x : a) -> c ! e)
-  -> (g : (y : b) -> d ! e)
-  -> (p : (a, b))
-  -> (c, d) ! e
+mapBoth : {a b c d : Type} -> (a -> c ! e) -> (b -> d ! e) -> (a, b) -> (c, d) ! e
 mapBoth f g (x, y) = (f x, g y)
 
 -- A function of a pair, as a function of two arguments.
 @pub
-curry : {a b c : Type} -> (f : (a, b) -> c ! e) -> (x : a) -> (y : b) -> c ! e
+curry : {a b c : Type} -> ((a, b) -> c ! e) -> a -> b -> c ! e
 curry f x y = f (x, y)
 
 -- A function of two arguments, as a function of a pair.
 @pub
-uncurry : {a b c : Type} -> (f : (x : a) -> (y : b) -> c ! e) -> (p : (a, b)) -> c ! e
+uncurry : {a b c : Type} -> (a -> b -> c ! e) -> (a, b) -> c ! e
 uncurry f (x, y) = f x y

@@ -25,12 +25,12 @@ programs =
   ]
 
 -- What running a program came to.
-outcome : (r : Result String (Value, Int)) -> String
+outcome : Result String (Value, Int) -> String
 outcome (Ok (v, steps)) = showValue v ++ ", in " ++ showInt steps ++ " steps"
 outcome (Err message) = "error: " ++ message
 
 -- A program run with its steps counted from 0.
-counted : (e : [] Expr) -> (u : ()) -> (Value, Int) ! {Exn String, Div}
+counted : (e : [] Expr) -> () -> (Value, Int) ! {Exn String, Div}
 counted e u = runState 0 (\() -> eval Nil e)
 
 -- A program's text, and what reading and running it came to.

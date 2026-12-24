@@ -50,18 +50,18 @@ concatAll (s :: rest) = s ++ concatAll rest
 -- The strings, with `sep` between each two: `join ", " #["a", "b"]` is
 -- `"a, b"`.
 @pub
-join : (sep : String) -> List String -> String
+join : String -> List String -> String
 join sep Nil = ""
 join sep (s :: rest) = s ++ joined sep rest
 
 -- `sep` in front of each.
-joined : (sep : String) -> List String -> String
+joined : String -> List String -> String
 joined sep Nil = ""
 joined sep (s :: rest) = sep ++ s ++ joined sep rest
 
 -- The same, by the name a list's has.
 @pub
-intercalate : (sep : String) -> List String -> String
+intercalate : String -> List String -> String
 intercalate sep xs = join sep xs
 
 -- Each followed by a newline.
@@ -85,7 +85,7 @@ repeat s n
 
 -- `n` copies of `s`, for a count that is a `Nat`.
 @pub
-replicate : Nat -> (s : String) -> String
+replicate : Nat -> String -> String
 replicate Z s = ""
 replicate (S n) s = s ++ replicate n s
 
@@ -133,26 +133,26 @@ byteAt s i
 -- The byte offset of the first `needle` in `s` at or after byte `from`, if
 -- it is there.
 @pub
-indexOfFrom : (needle : String) -> String -> Int -> Maybe Int
+indexOfFrom : String -> String -> Int -> Maybe Int
 indexOfFrom needle s from = let i = stringIndexOf s needle from in if i < 0 then Nothing else Just i
 
 -- The byte offset of the first `needle` in `s`, if it is there. An empty
 -- needle is found at 0.
 @pub
-indexOf : (needle : String) -> String -> Maybe Int
+indexOf : String -> String -> Maybe Int
 indexOf needle s = indexOfFrom needle s 0
 
 @pub
-contains : (needle : String) -> String -> Bool
+contains : String -> String -> Bool
 contains needle s = 0 - 1 < stringIndexOf s needle 0
 
 @pub
-startsWith : (prefix : String) -> String -> Bool
+startsWith : String -> String -> Bool
 startsWith prefix s =
   let n = byteLength prefix in if byteLength s < n then False else equal (slice s 0 n) prefix
 
 @pub
-endsWith : (suffix : String) -> String -> Bool
+endsWith : String -> String -> Bool
 endsWith suffix s =
   let
     n = byteLength suffix
@@ -161,7 +161,7 @@ endsWith suffix s =
 
 -- The pieces of `s` from byte `i` on, cut at each `sep`.
 @terminating
-cutFrom : String -> (sep : String) -> Int -> List String
+cutFrom : String -> String -> Int -> List String
 cutFrom s sep i =
   let
     k = stringIndexOf s sep i
@@ -172,7 +172,7 @@ cutFrom s sep i =
 -- `s` cut at every `sep`. An empty `sep` gives `s` whole, since splitting on
 -- nothing has no useful answer.
 @pub
-split : (sep : String) -> String -> List String
+split : String -> String -> List String
 split sep s
   | isEmpty sep = s :: Nil
   | otherwise = cutFrom s sep 0
@@ -190,7 +190,12 @@ equal a b = stringCompare a b == 0
 -- the characters' code points, and a prefix before what it prefixes.
 @pub
 compare : String -> String -> Ordering
-compare a b = let n = stringCompare a b in if n < 0 then Less else if n == 0 then Equal else Greater
+compare a b
+  | n < 0 = Less
+  | n == 0 = Equal
+  | otherwise = Greater
+  where
+    n = stringCompare a b
 
 @pub
 lessThan : String -> String -> Bool
@@ -237,7 +242,7 @@ isSpaceByte c
 @terminating
 startOfText : String -> Int -> Int
 startOfText s i
-  | byteLength s < i + 1 = i
+  | byteLength s <= i = i
   | isSpaceByte (stringByteAt s i) = startOfText s (i + 1)
   | otherwise = i
 
@@ -301,7 +306,7 @@ toLower s = fromChars (L.map C.toLower (chars s))
 
 -- `n` in base ten.
 @pub
-fromInt : (n : Int) -> String
+fromInt : Int -> String
 fromInt n = showInt n
 
 @pub
@@ -322,7 +327,7 @@ leastInt = 0 - 9223372036854775807 - 1
 @terminating
 digitsFrom : String -> Int -> Int -> Maybe Int
 digitsFrom s i acc
-  | byteLength s < i + 1 = Just acc
+  | byteLength s <= i = Just acc
   | otherwise =
     let
       c = stringByteAt s i
@@ -387,9 +392,9 @@ charAt s i =
 -- A list, written the way Idyll writes one, `#[1, 2, 3]`, each element as
 -- `show` writes it.
 @pub
-fromList : {a : Type} -> (show : ((x : a) -> String ! e)) -> (xs : List a) -> String ! e
+fromList : {a : Type} -> (a -> String ! e) -> List a -> String ! e
 fromList show xs = "#[" ++ join ", " (shown show xs) ++ "]"
 
-shown : {a : Type} -> (show : ((x : a) -> String ! e)) -> (xs : List a) -> List String ! e
+shown : {a : Type} -> (a -> String ! e) -> List a -> List String ! e
 shown show Nil = Nil
 shown show (x :: rest) = show x :: shown show rest

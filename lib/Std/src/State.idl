@@ -12,36 +12,36 @@ use Std.Thread (Remote, With, remote)
 @pub
 effect State (s : Type) where
   get : () -> s
-  put : (new : s) -> ()
+  put : s -> ()
 
 -- Change the state with `f`, which may look at it as often as it likes.
 @pub
-modify : {s : Type} -> (f : ((x : s) -> s)) -> () ! State s
+modify : {s : Type} -> (s -> s) -> () ! State s
 modify f = put (f (get ()))
 
 -- Run `body` from the state `init`: what it gives, and the state it left.
 @pub
-runState : {s a : Type} -> (init : s) -> (body : (u : ()) -> a ! {State s | e}) -> (a, s) ! e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
 runState init body = threaded body init
 
 -- What `body` gives, run from `init`; the state it left is dropped.
 @pub
-evalState : {s a : Type} -> (init : s) -> (body : (u : ()) -> a ! {State s | e}) -> a ! e
+evalState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> a ! e
 evalState init body = Std.Tuple.fst (runState init body)
 
 -- The state `body` left, run from `init`; what it gave is dropped.
 @pub
-execState : {s a : Type} -> (init : s) -> (body : (u : ()) -> a ! {State s | e}) -> s ! e
+execState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> s ! e
 execState init body = Std.Tuple.snd (runState init body)
 
 -- The state, read through `f`.
 @pub
-gets : {s b : Type} -> (f : ((x : s) -> b)) -> b ! State s
+gets : {s b : Type} -> (s -> b) -> b ! State s
 gets f = f (get ())
 
 -- Put `new`, and give the state it replaced.
 @pub
-swap : {s : Type} -> (new : s) -> s ! State s
+swap : {s : Type} -> s -> s ! State s
 swap new =
   let
     old = get ()
@@ -51,7 +51,7 @@ swap new =
 -- `body`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it. (Handling runs `body` at once, up
 -- to its first operation, so that has the effects too.)
-threaded : {s a : Type} -> (body : (u : ()) -> a ! {State s | e}) -> ((st : s) -> (a, s) ! e) ! e
+threaded : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
 threaded body =
   handle body () with
     return x -> \(st : s) -> (x, st)
@@ -68,7 +68,7 @@ threaded body =
 forward
    : {s a : Type}
   -> (p : [] Remote (With (State s) e))
-  -> (body : (u : ()) -> a ! {State s | r})
+  -> (() -> a ! {State s | r})
   -> a ! {Thread | r}
 forward p body =
   handle body () with

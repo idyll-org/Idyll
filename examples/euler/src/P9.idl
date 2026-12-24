@@ -3,7 +3,7 @@
 
 -- The product for the first `a` and `b` from these on that make one, `c`
 -- being what is left of the thousand.
-search : (a : Int) -> (b : Int) -> Int ! Div
+search : Int -> Int -> Int ! Div
 search a b =
   let
     c = 1000 - a - b

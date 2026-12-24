@@ -18,31 +18,31 @@ use Std.Collections.Vector (Vector)
 
 -- --- tokens ----------------------------------------------------------------
 
-isIdentStart : (c : Char) -> Bool
+isIdentStart : Char -> Bool
 isIdentStart c = if Ch.isAlpha c then True else charCode c == 95
 
-isIdentChar : (c : Char) -> Bool
+isIdentChar : Char -> Bool
 isIdentChar c = if isIdentStart c then True else Ch.isDigit c
 
 -- White space and `--` comments: what may sit between two tokens.
 sc : Parser String ()
 sc = L.space C.space1 (L.skipLineComment "--") (P.empty : Parser String ())
 
-lexeme : {a : Type} -> (p : Parser String a) -> Parser String a
+lexeme : {a : Type} -> Parser String a -> Parser String a
 lexeme p = L.lexeme sc p
 
-symbol : (s : String) -> Parser String String
+symbol : String -> Parser String String
 symbol s = L.symbol sc s
 
 -- A keyword is a word that does not start a longer name, so `let` is not
 -- the first three characters of `letter`.
-keyword : (s : String) -> Parser String String
+keyword : String -> Parser String String
 keyword s = lexeme (P.try (P.thenSkip (C.string s) (P.notFollowedBy (P.satisfy isIdentChar))))
 
 reserved : Vector String
 reserved = V.fromList #["let", "rec", "in", "fun", "if", "then", "else", "true", "false"]
 
-isReserved : (name : String) -> Bool
+isReserved : String -> Bool
 isReserved name = V.any (\(r : String) -> r == name) reserved
 
 -- A name, refusing the reserved words, so `let` cannot be a variable.
@@ -57,7 +57,7 @@ ident =
   P.label "an identifier" (P.try (P.bind (lexeme (P.lift2 (\(c : Char) (cs : String) ->
     Ch.toString c ++ cs) (P.satisfy isIdentStart) (P.takeWhileP isIdentChar))) named))
 
-named : (name : String) -> Parser String String
+named : String -> Parser String String
 named name =
   if isReserved name then P.fail ("`" ++ name ++ "` is a keyword, not a name") else P.pure name
 
@@ -76,39 +76,39 @@ boolLit =
 
 -- `f x y`: application binds tightest, and to the left.
 @terminating
-appE : (u : ()) -> Parser String Expr
+appE : () -> Parser String Expr
 appE u =
   P.keep (P.many (P.defer atomE)) (P.keep (P.defer atomE) (P.pure (\(f : Expr) (args
      : Vector Expr) ->
     V.foldl (\(g : Expr) (a : Expr) -> Expr.App g a) f args)))
 
 -- A chain of operators that associate to the left, at one precedence.
-binaryE : (ops : Vector String) -> (next : (u : ()) -> Parser String Expr) -> Parser String Expr
+binaryE : Vector String -> (() -> Parser String Expr) -> Parser String Expr
 binaryE ops next =
   P.chainl1 (P.defer next) (P.choice (V.map (\(o : String) ->
     P.mapTo (\(l : Expr) (r : Expr) -> Expr.Bin o l r) (symbol o)) ops))
 
 @terminating
-mulE : (u : ()) -> Parser String Expr
+mulE : () -> Parser String Expr
 mulE u = binaryE (V.fromList #["*", "/"]) appE
 
 @terminating
-addE : (u : ()) -> Parser String Expr
+addE : () -> Parser String Expr
 addE u = binaryE (V.fromList #["+", "-"]) mulE
 
 @terminating
-cmpE : (u : ()) -> Parser String Expr
+cmpE : () -> Parser String Expr
 cmpE u = binaryE (V.fromList #["==", "<=", ">=", "<", ">"]) addE
 
 @terminating
-atomE : (u : ()) -> Parser String Expr
+atomE : () -> Parser String Expr
 atomE u =
   P.choice (V.fromList (intLit :: boolLit :: P.map (\(n : String) ->
     Expr.Var n) ident :: P.between (symbol "(") (symbol ")") (P.defer exprE) :: Nil))
 
 -- `fun x y -> e` is `fun x -> fun y -> e`.
 @terminating
-lamE : (u : ()) -> Parser String Expr
+lamE : () -> Parser String Expr
 lamE u =
   let
     whole =
@@ -117,7 +117,7 @@ lamE u =
   in P.keep (P.defer exprE) (P.skip (symbol "->") (P.keep (P.some ident) (P.skip (keyword "fun") whole)))
 
 @terminating
-ifE : (u : ()) -> Parser String Expr
+ifE : () -> Parser String Expr
 ifE u =
   let
     whole = P.pure (\(c : Expr) (t : Expr) (e : Expr) -> Expr.If c t e)
@@ -131,7 +131,7 @@ data LetParts = LetParts (Maybe String) String (Vector String) Expr Expr
 -- the right-hand side, and `let rec` with none is refused, since a
 -- recursive value that is no function has nothing to stand on.
 @terminating
-letE : (u : ()) -> Parser String Expr
+letE : () -> Parser String Expr
 letE u =
   let
     whole =
@@ -142,10 +142,10 @@ letE u =
       P.keep (P.defer exprE) (P.skip (keyword "in") (P.keep (P.defer exprE) (P.skip (symbol "=") (P.keep (P.many ident) (P.keep ident (P.keep (P.optional (keyword "rec")) (P.skip (keyword "let") whole)))))))
   in P.bind parts built
 
-lams : (args : Vector String) -> (body : Expr) -> Expr
+lams : Vector String -> Expr -> Expr
 lams args body = V.foldr (\(a : String) (acc : Expr) -> Expr.Lam a acc) body args
 
-built : (read : LetParts) -> Parser String Expr
+built : LetParts -> Parser String Expr
 built (LetParts.LetParts Nothing name args rhs body) = P.pure (Expr.Let name (lams args rhs) body)
 built (LetParts.LetParts (Just r) name args rhs body) =
   case V.get args 0 of
@@ -153,13 +153,13 @@ built (LetParts.LetParts (Just r) name args rhs body) =
     Just first -> P.pure (Expr.LetRec name first (lams (V.drop args 1) rhs) body)
 
 @terminating
-exprE : (u : ()) -> Parser String Expr
+exprE : () -> Parser String Expr
 exprE u = P.choice (V.fromList (P.defer letE :: P.defer lamE :: P.defer ifE :: P.defer cmpE :: Nil))
 
 -- A whole program: an expression, and nothing after it. An error says at
 -- which offset, and what went wrong there.
 @pub
-parse : (src : String) -> Result String Expr
+parse : String -> Result String Expr
 parse src =
   case P.runParser (P.skipThen sc (P.thenSkip (P.defer exprE) P.eof)) src of
     Ok e -> Ok e

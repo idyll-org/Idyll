@@ -16,15 +16,15 @@ data Ticket = Ticket Int
 
 -- A ticket for a seat.
 @pub
-issue : (seat : Int) -> Ticket
+issue : Int -> Ticket
 issue seat = Ticket seat
 
 -- The seat a ticket was for, the ticket used up.
 @pub
-redeem : (t : Ticket) -> Int
+redeem : Ticket -> Int
 redeem (Ticket seat) = seat
 
 -- Two tickets traded for one: the first is given back, the second torn up.
 @pub
-trade : (keep : Ticket) -> (tear : Ticket) -> (Ticket, Int)
+trade : Ticket -> Ticket -> (Ticket, Int)
 trade keep tear = (keep, redeem tear)
