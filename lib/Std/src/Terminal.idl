@@ -130,7 +130,11 @@ leaveRaw u = let b = rawMode False in ()
 @pub
 withRawMode : {a : Type} -> (body : (u : ()) -> a ! {Terminal | e}) -> a ! {Terminal | e}
 withRawMode body =
-  let on = rawMode True in let answer = body () in let off = rawMode False in answer
+  let
+    on = rawMode True
+    answer = body ()
+    off = rawMode False
+  in answer
 
 -- Columns and rows, or `(0, 0)` where there is no terminal to ask.
 @pub
@@ -239,7 +243,6 @@ encode (Just (Event.Pressed k)) =
   let
     held =
       (if keyShift k then 1 else 0) + (if keyAlt k then 2 else 0) + (if keyCtrl k then 4 else 0)
-  in let
     pair = codeNumber (keyCode k)
   in TerminalEvent.TerminalEvent (numberOf pair) (textOf pair) held
 

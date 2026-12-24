@@ -83,7 +83,8 @@ played : (you : Choice) -> (me : Choice) -> Maybe Outcome ! Console
 played you me =
   let
     o = judge you me
-  in let _ = println ("I played " ++ choiceName me ++ ". " ++ outcomeLine o) in Just o
+    _ = println ("I played " ++ choiceName me ++ ". " ++ outcomeLine o)
+  in Just o
 
 tally : (wins : Int) -> (losses : Int) -> (draws : Int) -> (Int, Int, Int) ! {Console, Random, Div}
 tally wins losses draws =
@@ -126,7 +127,6 @@ judgingAgreesWithBeating : () -> () ! Test
 judgingAgreesWithBeating u =
   let
     _ = assertEq (judge Rock Scissors) Win "rock beats scissors"
-  in let
     _ = assertEq (judge Scissors Rock) Lose "and loses the other way round"
   in assertEq (judge Paper Paper) Draw "a draw"
 
@@ -135,9 +135,7 @@ inputIsForgiving : () -> () ! Test
 inputIsForgiving u =
   let
     _ = assertEq (parseChoice "ROCK") (Just Rock) "case"
-  in let
     _ = assertEq (parseChoice " p ") (Just Paper) "space and shorthand"
-  in let
     _ = assertEq (parseChoice "Scissors") (Just Scissors) "a capital"
   in assertEq (parseChoice "banana") Nothing "not a move"
 

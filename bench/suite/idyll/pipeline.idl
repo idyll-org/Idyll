@@ -23,4 +23,7 @@ start ch p =
 
 main : () -> () ! Eff
 main () =
-  let ch = Thread.newChannel () in let u = start ch 0 in println (drain ch (producers * each) 0)
+  let
+    ch = Thread.newChannel ()
+    u = start ch 0
+  in println (drain ch (producers * each) 0)
