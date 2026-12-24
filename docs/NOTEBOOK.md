@@ -17,6 +17,17 @@ notebooks folder, the tour and the line REPL. The prompt at the bottom is
 ready at once, so an expression typed first runs as it did at the REPL;
 with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
 `:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
+
+With nothing typed, `Delete` or `Backspace` (the Mac's delete key) on a
+notebook asks `Delete notes.lidl? y/n` on the line at the bottom; `y`
+deletes it and any other key keeps it. A deleted notebook goes to the
+system's trash, where it can be brought back from, or, on a system with no
+trash, to the `.trash` folder in the notebooks folder; the line says which,
+and the notebook leaves the list and the notebooks opened lately. Only a
+notebook file can be deleted: not the new notebook, **Learn**, the course's
+lessons, the tour or the line REPL. (A lesson opened before is listed as
+its notebook in the `Learn` folder, and deleting that puts the work done in
+it in the trash; the lesson opens again as it ships.)
 `idyll --plain`, or `idyll` with no terminal (a script, a pipe), is the
 line REPL as before.
 
