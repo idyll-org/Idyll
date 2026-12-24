@@ -699,8 +699,7 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
     let value = Sig::of_core(&ty).as_ty();
     // what is in scope is told from this reading too, which has the file as
     // it is now but for the pipe, where the last that parsed may be older
-    let index = names::Index::new(read, &analysis);
-    let facts = Facts { analysis, index };
+    let facts = Facts::of(read, analysis);
     let (analysis, index) = (&facts.analysis, &facts.index);
     let now = At { pkg: at.pkg, facts: &facts, module: at.module, text: at.text, offset: at.offset, encoding: at.encoding };
     // the modules that declare the value's type, as a `use` writes them
