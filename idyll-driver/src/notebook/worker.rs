@@ -36,6 +36,21 @@ pub enum Request {
     Run { generation: u64, cells: Vec<RunCell> },
     /// An entry at the prompt.
     Prompt { entry: String },
+    /// Check a lesson's exercise (see [`super::learn`]): each step after the
+    /// notebook's code, in order, until one fails.
+    Check { generation: u64, steps: Vec<CheckStep> },
+}
+
+/// One step of checking an exercise.
+#[derive(Clone, Debug)]
+pub enum CheckStep {
+    /// the notebook's code checks, and has no goal left in it
+    NoGoals,
+    /// `code`, declarations, checks after it; `fails` says what it means
+    /// when it does not
+    Declares { code: String, fails: String },
+    /// `expr`, run, says `want`, as the prompt says it
+    Says { expr: String, want: String },
 }
 
 pub struct RunCell {
@@ -56,6 +71,9 @@ pub enum Reply {
     Ran { generation: u64, cell: usize, hash: String, said: String },
     /// A run of cells over.
     Done { generation: u64 },
+    /// What checking an exercise came to: whether it passed, and what to
+    /// say of it.
+    Checked { generation: u64, passed: bool, said: Vec<String> },
     /// What an entry at the prompt came to, and whether it was
     /// declarations, kept by the prompt's session.
     Answered { entry: String, said: String, declares: bool },
@@ -139,6 +157,10 @@ impl State {
                 }
                 let _ = replies.send(Reply::Done { generation });
             }
+            Request::Check { generation, steps } => {
+                let (passed, said) = self.check(&steps);
+                let _ = replies.send(Reply::Checked { generation, passed, said });
+            }
             Request::Prompt { entry } if entry.starts_with(":t ") => {
                 let mut entered = self.prompt.enter_in(&entry[3..], &self.opts, Mode::Check);
                 entered.output.printed.clear();
@@ -157,6 +179,44 @@ impl State {
                 let _ = replies.send(Reply::Answered { entry, said, declares });
             }
         }
+    }
+
+    /// Check an exercise: whether it passed, and what to say of it.
+    fn check(&self, steps: &[CheckStep]) -> (bool, Vec<String>) {
+        let (mut session, checked) = self.module();
+        let first_error = |out: &Output| out.diagnostics.iter().find(|d| d.is_error()).map(|d| d.message.clone());
+        let mut said = Vec::new();
+        for step in steps {
+            match step {
+                CheckStep::NoGoals => {
+                    if let Some(why) = first_error(&checked) {
+                        return (false, vec![format!("the code does not check yet: {why}")]);
+                    }
+                    let goals: Vec<String> = checked.diagnostics.iter().filter(|d| d.message.starts_with("goal ?")).map(|d| d.message.clone()).collect();
+                    if !goals.is_empty() {
+                        let mut out = vec!["there are goals still to fill:".to_string()];
+                        out.extend(goals.into_iter().map(|g| format!("  {g}")));
+                        return (false, out);
+                    }
+                }
+                CheckStep::Declares { code, fails } => {
+                    let out = session.enter_in(code, &self.opts, Mode::Lower).output;
+                    if let Some(why) = first_error(&out) {
+                        return (false, vec![fails.clone(), format!("  ({why})")]);
+                    }
+                }
+                CheckStep::Says { expr, want } => {
+                    let entered = session.enter_in(expr, &self.opts, Mode::Run);
+                    let got = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
+                    if got.trim() != want.trim() {
+                        let got = got.trim().lines().next().unwrap_or("nothing").to_string();
+                        return (false, vec![format!("`{expr}` says {got}, and the lesson wants {}", want.trim())]);
+                    }
+                    said.push(format!("`{expr}` is {}", want.trim()));
+                }
+            }
+        }
+        (true, said)
     }
 
     /// A fresh session with the module in it: inside the package, if the

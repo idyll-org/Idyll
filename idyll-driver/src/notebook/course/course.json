@@ -1,0 +1,21 @@
+{
+  "parts": ["Types are values", "Indexed families", "Proofs", "Further"],
+  "lessons": [
+    {
+      "id": "types-are-values",
+      "file": "01-types-are-values.lidl",
+      "part": 0,
+      "kind": "define",
+      "name": "pick",
+      "want": "(b : Bool) -> Pick b",
+      "tests": [["pick True", "42 : Int"], ["pick False", "\"forty-two\" : String"]],
+      "hints": [
+        "Each equation of `pick` has its own result type: `Pick True` computes to `Int`, so `pick True = ..` wants an `Int`.",
+        "Put 42 in place of `?int` and \"forty-two\" in place of `?string`."
+      ],
+      "solution": "Pick : Bool -> Type\nPick True = Int\nPick False = String\n\npick : (b : Bool) -> Pick b\npick True = 42\npick False = \"forty-two\"\n",
+      "wrong": "Pick : Bool -> Type\nPick True = Int\nPick False = String\n\npick : (b : Bool) -> Pick b\npick True = 7\npick False = \"seven\"\n",
+      "why": "`pick True` must be a `Pick True`, which computes to `Int`, so 42 fits there; a string fits only where the type is `Pick False`."
+    }
+  ]
+}
