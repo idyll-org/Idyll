@@ -89,7 +89,7 @@ impl Cache {
     /// `Json@1.2.0`, so that two versions of one package in a build keep a
     /// file each.)
     pub fn load(&self, ident: &str, fingerprint: u64) -> Option<(CompiledPackage, Warnings)> {
-        let payload = read(&self.dir.join(format!("{ident}.ipk")), MAGIC, fingerprint)?;
+        let payload = read(&self.dir.join(format!("{}.ipk", file_stem(ident))), MAGIC, fingerprint)?;
         let (package, warnings): (CompiledPackage, Warnings) = postcard::from_bytes(&payload).ok()?;
         unchanged(&package).then_some((package, warnings))
     }
@@ -105,7 +105,7 @@ impl Cache {
         let Ok(payload) = postcard::to_stdvec(&(package, &warnings.0, sources)) else {
             return;
         };
-        write(&self.dir.join(format!("{ident}.ipk")), MAGIC, &payload, fingerprint);
+        write(&self.dir.join(format!("{}.ipk", file_stem(ident))), MAGIC, &payload, fingerprint);
     }
 }
 
@@ -141,8 +141,19 @@ impl Parts<'_> {
     fn part_file(&self, id: &str) -> PathBuf {
         let mut h = hasher();
         text(&mut h, id);
-        self.cache.dir.join(format!("{}.part-{:016x}.ipk", self.ident, h.finish()))
+        self.cache.dir.join(format!("{}.part-{:016x}.ipk", file_stem(&self.ident), h.finish()))
     }
+}
+
+/// `ident` as the start of a file name in the cache: as it is, but for
+/// anything a name and a version never hold -- a separator above all --
+/// so that a file is only ever written in the cache's own directory.
+fn file_stem(ident: &str) -> String {
+    let safe = ident
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "@.+-_".contains(c) { c } else { '_' })
+        .collect::<String>();
+    if safe.starts_with('.') { format!("_{safe}") } else { safe }
 }
 
 /// What a package's parts are compiled from besides their own modules: the
@@ -330,4 +341,19 @@ fn compiler() -> u64 {
         }
         h.finish()
     })
+}
+
+#[cfg(test)]
+mod file_name_tests {
+    use super::file_stem;
+
+    #[test]
+    fn a_cache_file_is_named_inside_the_cache() {
+        assert_eq!(file_stem("Json@1.2.0-rc.1"), "Json@1.2.0-rc.1");
+        assert_eq!(file_stem("Main"), "Main");
+        for ident in ["App@0.1.0/../../../x", "..", "A@1\\..\\x", "/abs"] {
+            let stem = file_stem(ident);
+            assert!(!stem.contains(['/', '\\']) && !stem.starts_with('.'), "{ident} -> {stem}");
+        }
+    }
 }

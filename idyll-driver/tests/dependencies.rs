@@ -643,3 +643,141 @@ fn a_version_dependency_reads_back_as_one() {
         }
     );
 }
+
+/// A resolver of this test's own, with its own cache.
+fn resolver_in(app: &Path, cache: &Path) -> Resolver {
+    let mut r = Resolver::for_entry(app);
+    r.cache = cache.to_path_buf();
+    r
+}
+
+/// `--locked` leaves the lockfile exactly as it is: a build that would
+/// rewrite it -- an entry nothing uses any more, a tree that is not the
+/// commit's -- stops instead.
+#[test]
+fn a_locked_build_leaves_the_lockfile_as_it_is() {
+    let Some(repo) = dependency_repo("repo-locked", "locked") else {
+        eprintln!("skipped: no usable git");
+        return;
+    };
+    let app = app_using("app-locked", &repo);
+    let cache = scratch("cache-locked");
+    pipeline::discover_with(&[&app], &mut resolver_in(&app, &cache)).expect("a first build pins");
+    let lock_file = app.join("Idyll.lock");
+    let pinned = std::fs::read_to_string(&lock_file).unwrap();
+
+    // as it was written: a locked build goes ahead
+    let mut r = resolver_in(&app, &cache);
+    r.locked = true;
+    pipeline::discover_with(&[&app], &mut r).expect("nothing to change");
+
+    let stale = format!("{pinned}\n[[package]]\nname = \"Gone\"\nsource = \"git+https://example.com/gone\"\nrev = \"{}\"\n", "b".repeat(40));
+    std::fs::write(&lock_file, &stale).unwrap();
+    let mut r = resolver_in(&app, &cache);
+    r.locked = true;
+    let err = pipeline::discover_with(&[&app], &mut r).expect_err("a lockfile that would change");
+    assert!(err.msg.contains("--locked"), "{}", err.msg);
+    assert_eq!(std::fs::read_to_string(&lock_file).unwrap(), stale, "untouched");
+}
+
+/// The lockfile's `tree` is checked: a commit whose source is not the tree
+/// recorded for it stops the build rather than being written over.
+#[test]
+fn a_tree_that_is_not_the_commits_is_refused() {
+    let Some(repo) = dependency_repo("repo-tree", "tree") else {
+        eprintln!("skipped: no usable git");
+        return;
+    };
+    let app = app_using("app-tree", &repo);
+    let cache = scratch("cache-tree");
+    pipeline::discover_with(&[&app], &mut resolver_in(&app, &cache)).expect("a first build pins");
+    let lock_file = app.join("Idyll.lock");
+    let real = Lock::load(&app).packages[0].tree.clone();
+    let wrong = std::fs::read_to_string(&lock_file).unwrap().replace(&real, &"0".repeat(40));
+    std::fs::write(&lock_file, &wrong).unwrap();
+    for cache in [cache, scratch("cache-tree-fresh")] {
+        let err = pipeline::discover_with(&[&app], &mut resolver_in(&app, &cache)).expect_err("a tree that is not the commit's");
+        assert!(err.msg.contains("tree") && err.msg.contains("Idyll.lock"), "{}", err.msg);
+        assert_eq!(std::fs::read_to_string(&lock_file).unwrap(), wrong, "untouched");
+    }
+}
+
+/// A checkout in the cache is the commit it is named for: one edited since
+/// it was unpacked is unpacked again, not built as it now is.
+#[test]
+fn a_checkout_edited_in_the_cache_is_not_built_as_it_is() {
+    let Some(repo) = dependency_repo("repo-edited", "as committed") else {
+        eprintln!("skipped: no usable git");
+        return;
+    };
+    let app = app_using("app-edited", &repo);
+    let cache = scratch("cache-edited");
+    let graph = pipeline::discover_with(&[&app], &mut resolver_in(&app, &cache)).expect("a first build pins");
+    let greet = graph.packages.iter().find(|p| p.name == "Greet").expect("the dependency");
+    let lib = greet.root.join("src/Lib.idl");
+    std::fs::write(&lib, greeting("edited in the cache")).unwrap();
+    std::fs::write(greet.root.join("src/Extra.idl"), "@pub x : Int\nx = 1\n").unwrap();
+    let mut r = resolver_in(&app, &cache);
+    r.net = Net::Offline;
+    let graph = pipeline::discover_with(&[&app], &mut r).expect("built from the commit");
+    let greet = graph.packages.iter().find(|p| p.name == "Greet").expect("the dependency");
+    let text: Vec<&str> = greet.modules.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(text, [greeting("as committed").as_str()]);
+}
+
+/// A git dependency's path dependencies are its own repository's: one that
+/// is anywhere else on the machine is refused, and one inside is built.
+#[test]
+fn a_git_dependency_depends_only_on_paths_in_its_own_repository() {
+    let dir = scratch("confined");
+    let elsewhere = dir.join("Elsewhere");
+    std::fs::create_dir_all(elsewhere.join("src")).unwrap();
+    std::fs::write(elsewhere.join("Idyll.toml"), "[package]\nname = \"Elsewhere\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(elsewhere.join("src/Lib.idl"), "@pub x : Int\nx = 1\n").unwrap();
+    for (what, path, ok) in [
+        ("absolute", elsewhere.display().to_string(), false),
+        ("up", "../../../../../../../../../../../..".to_string() + &elsewhere.display().to_string(), false),
+        ("inside", "libs/Inner".to_string(), true),
+    ] {
+        let Some(repo) = dependency_repo(&format!("repo-confined-{what}"), "confined") else {
+            eprintln!("skipped: no usable git");
+            return;
+        };
+        std::fs::create_dir_all(repo.join("libs/Inner/src")).unwrap();
+        std::fs::write(repo.join("libs/Inner/Idyll.toml"), "[package]\nname = \"Inner\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(repo.join("libs/Inner/src/Lib.idl"), "@pub x : Int\nx = 1\n").unwrap();
+        std::fs::write(
+            repo.join("Idyll.toml"),
+            format!("[package]\nname = \"Greet\"\nversion = \"0.1.0\"\n\n[dependencies]\nOther = {{ path = \"{path}\" }}\n"),
+        )
+        .unwrap();
+        let d = repo.display().to_string();
+        assert!(commit(&d, "with a path dependency") && git(&["-C", &d, "tag", "-f", "v1.0.0"]));
+        let app = app_using(&format!("app-confined-{what}"), &repo);
+        let got = pipeline::discover_with(&[&app], &mut resolver_in(&app, &scratch(&format!("cache-confined-{what}"))));
+        match (ok, got) {
+            (true, Ok(graph)) => assert!(graph.packages.iter().any(|p| p.name == "Inner")),
+            (false, Err(e)) => assert!(e.msg.contains("inside its own repository"), "{what}: {}", e.msg),
+            (_, other) => panic!("{what}: {:?}", other.map(|g| g.packages.iter().map(|p| p.name.clone()).collect::<Vec<_>>())),
+        }
+    }
+}
+
+/// A version is a release, and nothing else: one that is a path is
+/// refused before anything is written by it.
+#[test]
+fn a_version_that_is_not_a_release_is_refused() {
+    let dir = scratch("bad-version");
+    let app = dir.join("Deep/Er/App");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0/../../../../escaped\"\n").unwrap();
+    std::fs::write(app.join("src/Main.idl"), "1\n").unwrap();
+    let out = build_in(&app, "bad-version", |_| {});
+    let said = said(&out).join("\n");
+    assert!(said.contains("is not a version"), "{said}");
+    let mut stray = Vec::new();
+    for d in [dir.clone(), dir.join("Deep"), dir.join("Deep/Er")] {
+        stray.extend(std::fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "ipk")));
+    }
+    assert!(stray.is_empty(), "{stray:?}");
+}
