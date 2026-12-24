@@ -63,8 +63,7 @@ joinAll parts = L.foldl (\(acc : String) (p : String) -> join acc p) "" parts
 @pub
 parent : (p : String) -> Maybe String
 parent p =
-  let
-    n = lastSeparator p
+  let n = lastSeparator p
   in if n < 0
     then Nothing
     else if n == 0
@@ -77,18 +76,16 @@ parent p =
 @pub
 fileName : (p : String) -> String
 fileName p =
-  let
-    n = lastSeparator p
-    name = if n < 0 then p else S.drop p (n + 1)
+  let n = lastSeparator p
+      name = if n < 0 then p else S.drop p (n + 1)
   in if name == "." or name == ".." then "" else name
 
 -- The last component without its extension.
 @pub
 fileStem : (p : String) -> String
 fileStem p =
-  let
-    name = fileName p
-    d = lastDot name
+  let name = fileName p
+      d = lastDot name
   in if d <= 0 then name else S.slice name 0 d
 
 -- The extension, without its dot, or `""` if there is none. A leading dot
@@ -96,9 +93,8 @@ fileStem p =
 @pub
 extension : (p : String) -> String
 extension p =
-  let
-    name = fileName p
-    d = lastDot name
+  let name = fileName p
+      d = lastDot name
   in if d <= 0 then "" else S.drop name (d + 1)
 
 @pub
@@ -166,12 +162,11 @@ isLetter b = (64 < b and b < 91) or (96 < b and b < 123)
 @pub
 normalize : (p : String) -> String
 normalize p =
-  let
-    abs = isAbsolute p
-    parts =
-      L.reverse (L.foldl (\(acc : List String) (c : String) ->
-        pushPart abs acc c) Nil (components p))
-    body = S.join separator parts
+  let abs = isAbsolute p
+      parts =
+        L.reverse (L.foldl (\(acc : List String) (c : String) ->
+          pushPart abs acc c) Nil (components p))
+      body = S.join separator parts
   in if hasDrive p
     then body
     else if abs then separator ++ body else if S.isEmpty body then "." else body

@@ -160,8 +160,7 @@ lookupIn
   -> (node : HNode k v)
   -> Maybe v
 lookupIn hk shift key (Bitmap bitmap slots) =
-  let
-    bit = bitAt hk shift
+  let bit = bitAt hk shift
   in if bitAnd bitmap bit == 0
     then Nothing
     else case A.get slots (slotIndex bitmap bit) of
@@ -230,9 +229,8 @@ insertIn hk shift key val (Collision ch pairs) =
     Just i -> (Collision ch (arraySet pairs i (key, val)), False)
     Nothing -> (Collision ch (arrayPush pairs (key, val)), True)
 insertIn hk shift key val (Bitmap bitmap slots) =
-  let
-    bit = bitAt hk shift
-    i = slotIndex bitmap bit
+  let bit = bitAt hk shift
+      i = slotIndex bitmap bit
   in if bitAnd bitmap bit == 0
     then (Bitmap (bitOr bitmap bit) (arrayInsert slots i (Entry hk key val)), True)
     else case A.get slots i of
@@ -263,9 +261,8 @@ split
 split shift h1 k1 v1 h2 k2 v2
   | shift > lastShift = Collision h1 #[(k1, v1); (k2, v2)]
   | otherwise =
-    let
-      i1 = bitAnd (ushr h1 shift) 31
-      i2 = bitAnd (ushr h2 shift) 31
+    let i1 = bitAnd (ushr h1 shift) 31
+        i2 = bitAnd (ushr h2 shift) 31
     in if i1 == i2
       then Bitmap
         (shl 1 i1)
@@ -309,25 +306,23 @@ deleteIn hk shift key (Collision ch pairs) =
     Just i -> (Collision ch (arrayRemove pairs i), True)
     Nothing -> (Collision ch pairs, False)
 deleteIn hk shift key (Bitmap bitmap slots) =
-  let
-    bit = bitAt hk shift
+  let bit = bitAt hk shift
   in if bitAnd bitmap bit == 0
     then (Bitmap bitmap slots, False)
-    else let
-      i = slotIndex bitmap bit
-    in case A.get slots i of
-      Just (Entry eh ek ev) ->
-        if sameKey eh ek hk key
-          then (Bitmap (bitXor bitmap bit) (arrayRemove slots i), True)
-          else (Bitmap bitmap slots, False)
-      Just (Child sub) ->
-        case deleteIn hk (shift + bitsPerLevel) key sub of
-          (sub2, removed) ->
-            if removed
-              then (Bitmap bitmap (arraySet slots i (collapse sub2)), True)
-              else (Bitmap bitmap slots, False)
-      -- (never: the bitmap says the slot is there)
-      Nothing -> (Bitmap bitmap slots, False)
+    else let i = slotIndex bitmap bit
+         in case A.get slots i of
+           Just (Entry eh ek ev) ->
+             if sameKey eh ek hk key
+               then (Bitmap (bitXor bitmap bit) (arrayRemove slots i), True)
+               else (Bitmap bitmap slots, False)
+           Just (Child sub) ->
+             case deleteIn hk (shift + bitsPerLevel) key sub of
+               (sub2, removed) ->
+                 if removed
+                   then (Bitmap bitmap (arraySet slots i (collapse sub2)), True)
+                   else (Bitmap bitmap slots, False)
+           -- (never: the bitmap says the slot is there)
+           Nothing -> (Bitmap bitmap slots, False)
 
 -- What a child that just lost an entry becomes in its parent's slot. A node
 -- down to one entry is that entry, the shape the same contents would have

@@ -187,8 +187,7 @@ isSpaceByte c
 
 quick : (s : String) -> Maybe Json
 quick s =
-  let
-    n = stringByteLength s
+  let n = stringByteLength s
   in case scanValue s n (skipSpace s n 0) of
     Got v i -> if skipSpace s n i == n then Just v else Nothing
     Lost -> Nothing
@@ -198,8 +197,7 @@ scanValue : (s : String) -> (n : Int) -> (i : Int) -> Scan
 scanValue s n i
   | i >= n = Lost
   | otherwise =
-    let
-      c = stringByteAt s i
+    let c = stringByteAt s i
     in if c == 34
       then textScanned (scanText s n (i + 1) (i + 1) Nil)
       else if c == 123
@@ -223,8 +221,7 @@ textScanned Unread = Lost
 
 scanWord : (s : String) -> (n : Int) -> (i : Int) -> (word : String) -> (v : Json) -> Scan
 scanWord s n i word v =
-  let
-    j = i + stringByteLength word
+  let j = i + stringByteLength word
   in if j <= n then (if stringSlice s i j == word then Got v j else Lost) else Lost
 
 -- The text of a string, from just past its opening quote: `from` is where
@@ -234,8 +231,7 @@ scanText : (s : String) -> (n : Int) -> (from : Int) -> (i : Int) -> (pieces : L
 scanText s n from i pieces
   | i >= n = Unread
   | otherwise =
-    let
-      c = stringByteAt s i
+    let c = stringByteAt s i
     in if c == 34
       then Read (joined (stringSlice s from i :: pieces)) (i + 1)
       else if c == 92
@@ -265,8 +261,7 @@ scanEscape
 scanEscape s n from i pieces
   | i + 1 >= n = Unread
   | stringByteAt s (i + 1) == 117 =
-    let
-      hi = hex4 s n (i + 2)
+    let hi = hex4 s n (i + 2)
     in if hi < 0
       then Unread
       else if hi >= 55296
@@ -291,13 +286,12 @@ scanPair
   -> (hi : Int)
   -> Text
 scanPair s n from i pieces hi =
-  let
-    lo =
-      if i + 7 < n
-        then (if stringByteAt s (i + 6) == 92
-          then (if stringByteAt s (i + 7) == 117 then hex4 s n (i + 8) else 0 - 1)
-          else 0 - 1)
-        else 0 - 1
+  let lo =
+        if i + 7 < n
+          then (if stringByteAt s (i + 6) == 92
+            then (if stringByteAt s (i + 7) == 117 then hex4 s n (i + 8) else 0 - 1)
+            else 0 - 1)
+          else 0 - 1
   in if lo < 56320
     then Unread
     else if lo > 57343
@@ -313,8 +307,7 @@ hex4 s n i
   | i + 4 > n = 0 - 1
   | otherwise =
     V.foldl (\(acc : Int) (k : Int) ->
-      let
-        d = hexValue (stringByteAt s (i + k))
+      let d = hexValue (stringByteAt s (i + k))
       in if acc < 0 then 0 - 1 else if d < 0 then 0 - 1 else acc * 16 + d) 0 (V.range 0 4)
 
 hexValue : (c : Int) -> Int
@@ -371,8 +364,7 @@ numberMore c
 numberEnd : (s : String) -> (n : Int) -> (i : Int) -> Int
 numberEnd s n i
   | i < n =
-    let
-      c = stringByteAt s i
+    let c = stringByteAt s i
     in if numberMore c
       then numberEnd s n (i + 1)
       else if isDigitByte c then numberEnd s n (i + 1) else i
@@ -383,10 +375,9 @@ numberEnd s n i
 -- `Int` cannot hold is a `Float`), and so does a leading zero, to be refused.
 scanNumber : (s : String) -> (n : Int) -> (i : Int) -> Scan
 scanNumber s n i =
-  let
-    negative = stringByteAt s i == 45
-    start = if negative then i + 1 else i
-    stop = digitsEnd s n start
+  let negative = stringByteAt s i == 45
+      start = if negative then i + 1 else i
+      stop = digitsEnd s n start
   in if stop == start
     then Lost
     else if (if stop - start > 1 then stringByteAt s start == 48 else False)
@@ -395,14 +386,12 @@ scanNumber s n i =
         then byGrammar s n i
         else if stop - start > 18
           then byGrammar s n i
-          else let
-            v = digitsValue s start stop 0
-          in Got (Json.Int (if negative then 0 - v else v)) stop
+          else let v = digitsValue s start stop 0
+               in Got (Json.Int (if negative then 0 - v else v)) stop
 
 byGrammar : (s : String) -> (n : Int) -> (i : Int) -> Scan
 byGrammar s n i =
-  let
-    j = numberEnd s n i
+  let j = numberEnd s n i
   in case P.runParser (P.thenSkip (number ()) P.eof) (stringSlice s i j) of
     Ok v -> Got v j
     Err e -> Lost
@@ -420,15 +409,13 @@ scanItems s n i acc =
   case scanValue s n i of
     Lost -> Lost
     Got v j ->
-      let
-        k = skipSpace s n j
+      let k = skipSpace s n j
       in if k >= n
         then Lost
-        else let
-          c = stringByteAt s k
-        in if c == 44
-          then scanItems s n (skipSpace s n (k + 1)) (V.pushBack acc v)
-          else if c == 93 then Got (Array (V.pushBack acc v)) (k + 1) else Lost
+        else let c = stringByteAt s k
+             in if c == 44
+               then scanItems s n (skipSpace s n (k + 1)) (V.pushBack acc v)
+               else if c == 93 then Got (Array (V.pushBack acc v)) (k + 1) else Lost
 
 -- From just past `{` and any space after it.
 @terminating
@@ -447,8 +434,7 @@ scanMembers s n i acc
     case scanText s n (i + 1) (i + 1) Nil of
       Unread -> Lost
       Read key j ->
-        let
-          k = skipSpace s n j
+        let k = skipSpace s n j
         in if k >= n
           then Lost
           else if stringByteAt s k != 58
@@ -465,15 +451,13 @@ afterMember
   -> Scan
 afterMember s n key Lost acc = Lost
 afterMember s n key (Got v m) acc =
-  let
-    q = skipSpace s n m
+  let q = skipSpace s n m
   in if q >= n
     then Lost
-    else let
-      c = stringByteAt s q
-    in if c == 44
-      then scanMembers s n (skipSpace s n (q + 1)) (V.pushBack acc (key, v))
-      else if c == 125 then Got (Object (V.pushBack acc (key, v))) (q + 1) else Lost
+    else let c = stringByteAt s q
+         in if c == 44
+           then scanMembers s n (skipSpace s n (q + 1)) (V.pushBack acc (key, v))
+           else if c == 125 then Got (Object (V.pushBack acc (key, v))) (q + 1) else Lost
 
 -- --- the grammar -------------------------------------------------------------
 
@@ -535,8 +519,7 @@ member u =
 -- neither that an `Int` cannot hold.
 number : (u : ()) -> Parser String Json
 number u =
-  let
-    minus = P.option False (P.mapTo True (C.char '-'))
+  let minus = P.option False (P.mapTo True (C.char '-'))
   in P.label "a number" (P.bind minus (\(negative : Bool) ->
     P.skipThen noLeadingZero (P.alt (floatOf negative) (integerOf negative))))
 
@@ -556,8 +539,7 @@ floatOf negative =
 
 integerOf : (negative : Bool) -> Parser String Json
 integerOf negative =
-  let
-    digits = P.takeWhile1P "a digit" (\(c : Char) -> isDigitByte (charCode c))
+  let digits = P.takeWhile1P "a digit" (\(c : Char) -> isDigitByte (charCode c))
   in P.label "an integer" (P.map (whole negative) digits)
 
 -- What an `Int` holds at most, and how far below zero it goes, as digits, to
@@ -571,17 +553,15 @@ leastInt = "9223372036854775808"
 -- Whether an `Int` holds these digits, which do not start with a zero.
 fitsInt : (negative : Bool) -> (digits : String) -> Bool
 fitsInt negative digits =
-  let
-    n = S.byteLength digits
+  let n = S.byteLength digits
   in n < 19 or (n == 19 and stringCompare digits (if negative then leastInt else mostInt) <= 0)
 
 -- Digits an `Int` cannot hold are the nearest `Float`, as they are to most
 -- things that read JSON, rather than whatever they wrap round to.
 whole : (negative : Bool) -> (digits : String) -> Json
 whole negative digits =
-  let
-    n = S.byteLength digits
-    start = pastZeros digits 0 n
+  let n = S.byteLength digits
+      start = pastZeros digits 0 n
   in if fitsInt negative (stringSlice digits start n)
     then let k = digitsValue digits start n 0 in Json.Int (if negative then 0 - k else k)
     else let x = F.fromDecimal digits 0 in Json.Float (if negative then x * (0.0 - 1.0) else x)
@@ -597,8 +577,7 @@ pastZeros s i n
 -- one.
 stringLit : (u : ()) -> Parser String String
 stringLit u =
-  let
-    chars = P.skipThen (C.char '"') (P.manyTill (P.alt escape plainChar) (C.char '"'))
+  let chars = P.skipThen (C.char '"') (P.manyTill (P.alt escape plainChar) (C.char '"'))
   in P.label "a string" (P.map (\(cs : Vector Char) -> charsToString (V.toArray cs)) chars)
 
 -- Any character but a quote, a backslash or a control character, which
@@ -684,12 +663,11 @@ emitString text out =
 @terminating
 emitFrom : (text : String) -> (n : Int) -> (from : Int) -> (out : List String) -> List String
 emitFrom text n from out =
-  let
-    j = unsafeFrom text from n
-    out2 =
-      if from == 0
-        then (if j >= n then text :: out else stringSlice text from j :: out)
-        else (if j > from then stringSlice text from j :: out else out)
+  let j = unsafeFrom text from n
+      out2 =
+        if from == 0
+          then (if j >= n then text :: out else stringSlice text from j :: out)
+          else (if j > from then stringSlice text from j :: out else out)
   in if j >= n then out2 else emitFrom text n (j + 1) (escapeOf (stringByteAt text j) :: out2)
 
 -- Where the first byte of `s` at or after `i` that is to be escaped is: a
@@ -700,14 +678,12 @@ unsafeFrom : (s : String) -> (i : Int) -> (n : Int) -> Int
 unsafeFrom s i n
   | i >= n = n
   | otherwise =
-    let
-      b = stringByteAt s i
+    let b = stringByteAt s i
     in if b == 34 then i else if b == 92 then i else if b < 32 then i else unsafeFrom s (i + 1) n
 
 escapeOf : (c : Int) -> String
 escapeOf c =
-  let
-    bs = codeString 92
+  let bs = codeString 92
   in if c == 34
     then bs ++ codeString 34
     else if c == 92

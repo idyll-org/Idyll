@@ -106,10 +106,9 @@ both
   -> (g : [] ((u : ()) -> b ! Eff))
   -> (a, b) ! Thread
 both f g =
-  let
-    x = spawn f
-    y = spawn g
-    first = await x
+  let x = spawn f
+      y = spawn g
+      first = await x
   in (first, await y)
 
 -- Wait for every thread, in order.
@@ -168,11 +167,10 @@ bracket
   -> (act : [] ((x : [] r) -> a ! {Runtime | e}))
   -> a ! {Runtime | e}
 bracket acquire release act =
-  let
-    it = acquire ()
-    key = threadDefer (\u -> release it)
-    out = act it
-    done = releaseFrom key False
+  let it = acquire ()
+      key = threadDefer (\u -> release it)
+      out = act it
+      done = releaseFrom key False
   in out
 
 -- `act`, and `release` afterwards, however `act` ends.
@@ -214,15 +212,14 @@ race
   -> Either a b ! Runtime
 race f g =
   finally (\u -> ()) (\u ->
-    let
-      ended = newChannel ()
-      left = spawn (\v -> finally (\w -> send ended True) f)
-      d = defer (\v -> cancel left)
-      right = spawn (\v -> finally (\w -> send ended False) g)
-      e = defer (\v -> cancel right)
-      first = receive ended
-      c = if first then cancel right else cancel left
-      second = receive ended
+    let ended = newChannel ()
+        left = spawn (\v -> finally (\w -> send ended True) f)
+        d = defer (\v -> cancel left)
+        right = spawn (\v -> finally (\w -> send ended False) g)
+        e = defer (\v -> cancel right)
+        first = receive ended
+        c = if first then cancel right else cancel left
+        second = receive ended
     in if first then Left (await left) else Right (await right))
 
 -- `Just` what `act` answers, or `Nothing` if it has not answered within
@@ -334,9 +331,8 @@ spawnHosted
   -> (body : [] ((p : [] Remote e) -> a ! Eff))
   -> Guest e a ! Thread
 spawnHosted (Host ch) body =
-  let
-    done = stmNewIO False
-    t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch))
+  let done = stmNewIO False
+      t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch))
   in Guest t done ch
 
 -- What a guest does on its way out, however it ends (a release of its
@@ -350,10 +346,9 @@ ended ch done = let w = Stm.atomically (\u -> Stm.writeTVar done True) in channe
 -- follows the write is still to come.
 hasEnded : (done : [] TVar Bool) -> Bool ! Thread
 hasEnded done =
-  let
-    b = stmBegin ()
-    seen = peek done
-    ok = stmCommit ()
+  let b = stmBegin ()
+      seen = peek done
+      ok = stmCommit ()
   in case seen of
     Just x -> if ok then x else False
     Nothing -> False
@@ -376,9 +371,8 @@ remote
   -> (op : [] ((u : ()) -> r ! e))
   -> r ! Thread
 remote (Remote ch) op =
-  let
-    answer = channelNew ()
-    u = channelSend ch (Perform (\v -> channelSend answer (op ())))
+  let answer = channelNew ()
+      u = channelSend ch (Perform (\v -> channelSend answer (op ())))
   in channelReceive answer
 
 -- Wait for a guest to end, and take a copy of what it answered, performing

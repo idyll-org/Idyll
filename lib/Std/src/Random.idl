@@ -43,9 +43,8 @@ mixB = 0 - 7723592293110705685
 
 mix : (z0 : [] Int) -> Int
 mix z0 =
-  let
-    z1 = bitXor z0 (ushr z0 30) * mixA
-    z2 = bitXor z1 (ushr z1 27) * mixB
+  let z1 = bitXor z0 (ushr z0 30) * mixA
+      z2 = bitXor z1 (ushr z1 27) * mixB
   in bitXor z2 (ushr z2 31)
 
 -- One step: the next value and the state to continue from.
@@ -249,9 +248,8 @@ secureBetween lo hi
   -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
   -- would overflow, as from the least `Int` to the greatest
   | otherwise =
-    let
-      span = toUInt64 hi - toUInt64 lo
-      least = (toUInt64 0 - span) % span
+    let span = toUInt64 hi - toUInt64 lo
+        least = (toUInt64 0 - span) % span
     in lo + toInt (drawFrom 64 least span)
 
 -- A draw of 64 bits at or above `least`, as a remainder of `span`: each
@@ -261,8 +259,7 @@ secureBetween lo hi
 @terminating
 drawFrom : (tries : Int) -> (least : UInt64) -> (span : UInt64) -> UInt64 ! Entropy
 drawFrom tries least span =
-  let
-    x = bytesGetU64BE (secureBytes 8) 0
+  let x = bytesGetU64BE (secureBytes 8) 0
   in if x >= least
     then x % span
     else if tries <= 1 then x % span else drawFrom (tries - 1) least span

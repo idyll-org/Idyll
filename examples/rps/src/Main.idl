@@ -81,9 +81,8 @@ answered answer =
 
 played : (you : Choice) -> (me : Choice) -> Maybe Outcome ! Console
 played you me =
-  let
-    o = judge you me
-    _ = println ("I played " ++ choiceName me ++ ". " ++ outcomeLine o)
+  let o = judge you me
+      _ = println ("I played " ++ choiceName me ++ ". " ++ outcomeLine o)
   in Just o
 
 tally : (wins : Int) -> (losses : Int) -> (draws : Int) -> (Int, Int, Int) ! {Console, Random, Div}
@@ -96,8 +95,7 @@ tally wins losses draws =
 
 game : () -> () ! {Console, Random, Div}
 game u =
-  let
-    _ = println "Rock paper scissors. Ctrl-D or `quit` to stop."
+  let _ = println "Rock paper scissors. Ctrl-D or `quit` to stop."
   in case tally 0 0 0 of
     (wins, losses, draws) ->
       println ("\nYou won " ++ display wins ++ ", lost " ++ display losses ++ ", drew " ++ display draws ++ ".")
@@ -125,18 +123,16 @@ beatingIsACycle u = assertEq (beats (beats (beats Rock))) Rock "rock -> scissors
 @test
 judgingAgreesWithBeating : () -> () ! Test
 judgingAgreesWithBeating u =
-  let
-    _ = assertEq (judge Rock Scissors) Win "rock beats scissors"
-    _ = assertEq (judge Scissors Rock) Lose "and loses the other way round"
+  let _ = assertEq (judge Rock Scissors) Win "rock beats scissors"
+      _ = assertEq (judge Scissors Rock) Lose "and loses the other way round"
   in assertEq (judge Paper Paper) Draw "a draw"
 
 @test
 inputIsForgiving : () -> () ! Test
 inputIsForgiving u =
-  let
-    _ = assertEq (parseChoice "ROCK") (Just Rock) "case"
-    _ = assertEq (parseChoice " p ") (Just Paper) "space and shorthand"
-    _ = assertEq (parseChoice "Scissors") (Just Scissors) "a capital"
+  let _ = assertEq (parseChoice "ROCK") (Just Rock) "case"
+      _ = assertEq (parseChoice " p ") (Just Paper) "space and shorthand"
+      _ = assertEq (parseChoice "Scissors") (Just Scissors) "a capital"
   in assertEq (parseChoice "banana") Nothing "not a move"
 
 -- The whole game, with no terminal and no entropy: `withInput` gives the
@@ -146,10 +142,9 @@ inputIsForgiving u =
 @test
 playsAFullRound : () -> () ! {Test, Console, Div}
 playsAFullRound u =
-  let
-    played =
-      withOutput (\_ ->
-        R.withSeed 7 (\_ -> withInput (V.fromList #["rock", "nonsense", "paper", "quit"]) game))
+  let played =
+        withOutput (\_ ->
+          R.withSeed 7 (\_ -> withInput (V.fromList #["rock", "nonsense", "paper", "quit"]) game))
   in case played of
     (x, transcript) ->
       assertTrue (S.contains "You won 1, lost 0, drew 1." transcript) "the game plays through to its summary"

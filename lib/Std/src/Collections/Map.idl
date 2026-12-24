@@ -217,9 +217,8 @@ forEach
   -> () ! e
 forEach f Tip = ()
 forEach f (Node l key val r) =
-  let
-    u = forEach f l
-    w = f key val
+  let u = forEach f l
+      w = f key val
   in forEach f r
 
 -- ---------------------------------------------------------------------------

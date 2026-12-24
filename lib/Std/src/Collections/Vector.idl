@@ -175,8 +175,7 @@ nodeIndex shift (Branch Nothing kids) i =
     Just kid -> nodeIndex (shift - bits) kid (i % pow2 shift)
     Nothing -> Nothing
 nodeIndex shift (Branch (Just sizes) kids) i =
-  let
-    slot = findSlot sizes i 0
+  let slot = findSlot sizes i 0
   in case A.get kids slot of
     Just kid -> nodeIndex (shift - bits) kid (within sizes i slot)
     Nothing -> Nothing
@@ -185,15 +184,13 @@ nodeIndex shift (Branch (Just sizes) kids) i =
 nodeUpdate : {a : Type} -> (shift : Int) -> (node : VNode a) -> (i : Int) -> a -> VNode a
 nodeUpdate shift (Leaf xs) i x = Leaf (A.set xs i x)
 nodeUpdate shift (Branch Nothing kids) i x =
-  let
-    slot = i / pow2 shift
+  let slot = i / pow2 shift
   in case A.get kids slot of
     Just kid ->
       Branch Nothing (arraySet kids slot (nodeUpdate (shift - bits) kid (i % pow2 shift) x))
     Nothing -> Branch Nothing kids
 nodeUpdate shift (Branch (Just sizes) kids) i x =
-  let
-    slot = findSlot sizes i 0
+  let slot = findSlot sizes i 0
   in case A.get kids slot of
     Just kid ->
       Branch

@@ -35,9 +35,8 @@ rounds b r h = if r == 0 then h else rounds b (r - 1) (fnvFrom b 0 h)
 @extract
 fnvBench : (n : [] UInt32) -> (r : UInt32) -> UInt32 ! Mem
 fnvBench n r =
-  let
-    b = malloc (0 : UInt8) n
-    u = pattern b 0
-    h = rounds b r 2166136261
-    v = free b
+  let b = malloc (0 : UInt8) n
+      u = pattern b 0
+      h = rounds b r 2166136261
+      v = free b
   in h

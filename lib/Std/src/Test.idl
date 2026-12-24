@@ -107,9 +107,8 @@ testCase name body =
   handle body () with
     return x -> let u = putStrLn ("test " ++ name ++ " ... ok") in 1
     fail message k ->
-      let
-        u = putStrLn ("test " ++ name ++ " ... FAILED")
-        v = putStrLn ("    " ++ message)
+      let u = putStrLn ("test " ++ name ++ " ... FAILED")
+          v = putStrLn ("    " ++ message)
       in 0
 
 -- Which test a program of tests is asked to run, by its first argument.
@@ -148,9 +147,8 @@ testAlone body =
   handle body () with
     return x -> 1
     fail message k ->
-      let
-        u = putErr (message ++ "\n")
-        v = exit 1
+      let u = putErr (message ++ "\n")
+          v = exit 1
       in 0
 
 -- After the tests: how they went, if they all ran.
@@ -164,10 +162,9 @@ testsEnd k passed total
 @pub
 testsDone : (passed : Int) -> (total : Int) -> () ! Eff
 testsDone passed total =
-  let
-    failed = total - passed
-    u =
-      putStrLn ("\ntest result: " ++ (if failed == 0
-        then "ok"
-        else "FAILED") ++ ". " ++ showInt passed ++ " passed; " ++ showInt failed ++ " failed")
+  let failed = total - passed
+      u =
+        putStrLn ("\ntest result: " ++ (if failed == 0
+          then "ok"
+          else "FAILED") ++ ". " ++ showInt passed ++ " passed; " ++ showInt failed ++ " failed")
   in if failed == 0 then () else exit 1

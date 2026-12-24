@@ -62,11 +62,10 @@ letters b i =
 @extract
 reverseInto : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> () ! Mem
 reverseInto src dst =
-  let
-    u = pushFrame ()
-    tmp = alloca (0 : UInt8) len
-    v = copy src tmp 0
-    w = reverseFrom tmp dst 0
+  let u = pushFrame ()
+      tmp = alloca (0 : UInt8) len
+      v = copy src tmp 0
+      w = reverseFrom tmp dst 0
   in popFrame ()
 
 @terminating
@@ -97,12 +96,11 @@ reverseFrom src dst i =
 -- what the specification says of them.
 sumOfSquares : (n : [] UInt32) -> (UInt32, Bool) ! Mem
 sumOfSquares n =
-  let
-    b = malloc (0 : UInt32) n
-    u = squares b 0
-    s = sum b
-    ok = s == spec (toList b)
-    v = free b
+  let b = malloc (0 : UInt32) n
+      u = squares b 0
+      s = sum b
+      ok = s == spec (toList b)
+      v = free b
   in (s, ok)
 
 -- The squares below `n`, summed, in scratch space on the stack: what C
@@ -111,30 +109,27 @@ sumOfSquares n =
 squaresBelow : (n : [] UInt32) -> UInt32 ! Mem
 squaresBelow n =
   withFrame (\(u : ()) ->
-    let
-      b = alloca (0 : UInt32) n
-      v = squares b 0
+    let b = alloca (0 : UInt32) n
+        v = squares b 0
     in sum b)
 
 -- Five letters, reversed.
 reversed : () -> List UInt8 ! Mem
 reversed u =
-  let
-    src = malloc (0 : UInt8) 5
-    dst = malloc (0 : UInt8) 5
-    v = letters src 0
-    w = reverseInto src dst
-    out = toList dst
-    x = free src
-    y = free dst
+  let src = malloc (0 : UInt8) 5
+      dst = malloc (0 : UInt8) 5
+      v = letters src 0
+      w = reverseInto src dst
+      out = toList dst
+      x = free src
+      y = free dst
   in out
 
 -- A buffer summed after it was freed.
 afterFree : () -> UInt32 ! Mem
 afterFree u =
-  let
-    b = malloc (1 : UInt32) 4
-    v = free b
+  let b = malloc (1 : UInt32) 4
+      v = free b
   in sum b
 
 -- One past the end, read with no proof: `read` checks.

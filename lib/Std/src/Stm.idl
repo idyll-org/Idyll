@@ -89,8 +89,7 @@ orElse
   -> (second : [] ((u : ()) -> a ! Stm))
   -> a ! Stm
 orElse first second =
-  let
-    n = stmNest ()
+  let n = stmNest ()
   in case attempt first of
     Done x -> let m = stmMerge () in x
     Retried -> let r = stmRollback () in second ()
@@ -100,8 +99,7 @@ orElse first second =
 @pub
 atomically : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> a ! {Thread, Div}
 atomically body =
-  let
-    b = stmBegin ()
+  let b = stmBegin ()
   in case attempt body of
     Done x -> if stmCommit () then x else atomically body
     Retried -> let w = stmWait () in atomically body

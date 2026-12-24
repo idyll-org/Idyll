@@ -94,9 +94,8 @@ contAt s i = bitAnd (byteAt s i) 63
 -- byte that starts no whole character reads as U+FFFD.
 decodeAt : (s : String) -> (i : Int) -> (Char, Int)
 decodeAt s i =
-  let
-    n = stringByteLength s
-    b = byteAt s i
+  let n = stringByteLength s
+      b = byteAt s i
   in if b < 128
     then (charFromCode b, i + 1)
     else if b >= 192
@@ -151,8 +150,7 @@ instance Stream String where
 -- `String`'s offsets are its source's.
 showChar : (c : Char) -> String
 showChar c =
-  let
-    n = charCode c
+  let n = charCode c
   in if n == 10
     then "newline"
     else if n == 13
@@ -225,9 +223,8 @@ orElse Nothing y = y
 @pub
 mergeError : {s : Type} -> (a : ParseError s) -> (b : ParseError s) -> ParseError s
 mergeError a b =
-  let
-    oa = errorOffset a
-    ob = errorOffset b
+  let oa = errorOffset a
+      ob = errorOffset b
   in if oa > ob
     then a
     else if ob > oa
@@ -628,8 +625,7 @@ chunk want =
           then Done (next > off) got next V.empty
           else Failed False (Trivial off (Just (Tokens got)) (V.singleton (Tokens want)))
       Nothing ->
-        let
-          left = rest input off
+        let left = rest input off
         in Failed
           False
           (Trivial off (Just (if chunkEmpty left
@@ -863,8 +859,7 @@ dedupe xs =
 -- `a`, `a or b`, `a, b, or c`.
 orList : (xs : Vector String) -> String
 orList xs =
-  let
-    n = V.len xs
+  let n = V.len xs
   in if n == 0
     then ""
     else if n == 1
@@ -879,11 +874,10 @@ orList xs =
 parseErrorTextPretty : {s : Type} -> {auto st : Stream s} -> (e : ParseError s) -> String
 parseErrorTextPretty (Fancy o messages) = S.join "\n" (V.toList (dedupe messages)) ++ "\n"
 parseErrorTextPretty (Trivial o unexpected expected) =
-  let
-    u = unexpectedLine unexpected
-    wants = dedupe (V.map (\(i : ErrorItem s) -> showItem i) expected)
-    x = if V.isEmpty wants then "" else "expecting " ++ orList wants ++ "\n"
-    text = u ++ x
+  let u = unexpectedLine unexpected
+      wants = dedupe (V.map (\(i : ErrorItem s) -> showItem i) expected)
+      x = if V.isEmpty wants then "" else "expecting " ++ orList wants ++ "\n"
+      text = u ++ x
   in if S.isEmpty text then "unknown parse error\n" else text
 
 unexpectedLine : {s : Type} -> {auto st : Stream s} -> (item : Maybe (ErrorItem s)) -> String

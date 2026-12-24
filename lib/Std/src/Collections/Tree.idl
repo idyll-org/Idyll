@@ -133,9 +133,8 @@ map f (Node l x r) = Node (map f l) (f x) (map f r)
 forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (t : Tree a) -> () ! e
 forEach f Leaf = ()
 forEach f (Node l x r) =
-  let
-    u = forEach f l
-    v = f x
+  let u = forEach f l
+      v = f x
   in forEach f r
 
 -- Yield every element in order, for `Std.Stream`.
@@ -143,9 +142,8 @@ forEach f (Node l x r) =
 toStream : {a : Type} -> (t : Tree a) -> () ! Yield a
 toStream Leaf = ()
 toStream (Node l x r) =
-  let
-    u = toStream l
-    v = yield x
+  let u = toStream l
+      v = yield x
   in toStream r
 
 -- ---------------------------------------------------------------------------

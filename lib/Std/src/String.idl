@@ -154,17 +154,15 @@ startsWith prefix s =
 @pub
 endsWith : (suffix : String) -> String -> Bool
 endsWith suffix s =
-  let
-    n = byteLength suffix
-    m = byteLength s
+  let n = byteLength suffix
+      m = byteLength s
   in if m < n then False else equal (slice s (m - n) m) suffix
 
 -- The pieces of `s` from byte `i` on, cut at each `sep`.
 @terminating
 cutFrom : String -> (sep : String) -> Int -> List String
 cutFrom s sep i =
-  let
-    k = stringIndexOf s sep i
+  let k = stringIndexOf s sep i
   in if k < 0
     then slice s i (byteLength s) :: Nil
     else slice s i k :: cutFrom s sep (k + byteLength sep)
@@ -324,8 +322,7 @@ digitsFrom : String -> Int -> Int -> Maybe Int
 digitsFrom s i acc
   | byteLength s < i + 1 = Just acc
   | otherwise =
-    let
-      c = stringByteAt s i
+    let c = stringByteAt s i
     in if (if 47 < c then c < 58 else False)
       then (if acc < (leastInt + (c - 48)) / 10
         then Nothing
@@ -374,8 +371,7 @@ charLength s = arrayLen (stringToChars s)
 @pub
 charAt : String -> Int -> Maybe Char
 charAt s i =
-  let
-    cs = stringToChars s
+  let cs = stringToChars s
   in case arrayIndex cs i of
     Just ok -> Just (arrayAt cs i ok)
     Nothing -> Nothing

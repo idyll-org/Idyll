@@ -64,8 +64,7 @@ fuzzWith
   -> () ! {Test | e}
 fuzzWith c corpus words prop =
   checkWith c (\(u : ()) ->
-    let
-      input = mutated corpus words
+    let input = mutated corpus words
     in case failure (\(v : ()) -> prop input) of
       (True, why) -> failWith "${why}\n  for ${input:?}"
       (False, why) -> ())
@@ -75,8 +74,7 @@ fuzzWith c corpus words prop =
 @pub
 mutated : (corpus : Vector String) -> (words : Vector String) -> String ! Gen
 mutated corpus words =
-  let
-    start = charsOf (M.withDefault "" (element corpus))
+  let start = charsOf (M.withDefault "" (element corpus))
   in S.fromChars (V.toList (changes corpus words start (pick 9)))
 
 charsOf : String -> Vector Char
@@ -99,10 +97,9 @@ changed
   -> (cs : Vector Char)
   -> Vector Char ! Gen
 changed corpus words cs =
-  let
-    kind = pick 6
-    at = pick (V.len cs + 1)
-    n = between 1 17
+  let kind = pick 6
+      at = pick (V.len cs + 1)
+      n = between 1 17
   in if kind == 0
     then V.append (V.take cs at) (V.drop cs (at + n))
     else if kind == 1
@@ -110,10 +107,9 @@ changed corpus words cs =
       else if kind == 2
         then V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
         else if kind == 3
-          then let
-            other = charsOf (M.withDefault "" (element corpus))
-            from = pick (V.len other + 1)
-          in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
+          then let other = charsOf (M.withDefault "" (element corpus))
+                   from = pick (V.len other + 1)
+               in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
           else if kind == 4
             then V.concat (V.fromList (V.take cs at :: V.fromList (anyChar () :: Nil) :: V.drop cs at :: Nil))
             else if at < V.len cs then V.set cs at (anyChar ()) else V.pushBack cs (anyChar ())

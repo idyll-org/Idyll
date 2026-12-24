@@ -110,17 +110,15 @@ atomE u =
 @terminating
 lamE : (u : ()) -> Parser String Expr
 lamE u =
-  let
-    whole =
-      P.pure (\(names : Vector String) (body : Expr) ->
-        V.foldr (\(n : String) (acc : Expr) -> Expr.Lam n acc) body names)
+  let whole =
+        P.pure (\(names : Vector String) (body : Expr) ->
+          V.foldr (\(n : String) (acc : Expr) -> Expr.Lam n acc) body names)
   in P.keep (P.defer exprE) (P.skip (symbol "->") (P.keep (P.some ident) (P.skip (keyword "fun") whole)))
 
 @terminating
 ifE : (u : ()) -> Parser String Expr
 ifE u =
-  let
-    whole = P.pure (\(c : Expr) (t : Expr) (e : Expr) -> Expr.If c t e)
+  let whole = P.pure (\(c : Expr) (t : Expr) (e : Expr) -> Expr.If c t e)
   in P.keep (P.defer exprE) (P.skip (keyword "else") (P.keep (P.defer exprE) (P.skip (keyword "then") (P.keep (P.defer exprE) (P.skip (keyword "if") whole)))))
 
 -- What `let [rec] name args = rhs in body` read: whether `rec`, the name,
@@ -133,13 +131,12 @@ data LetParts = LetParts (Maybe String) String (Vector String) Expr Expr
 @terminating
 letE : (u : ()) -> Parser String Expr
 letE u =
-  let
-    whole =
-      P.pure (\(isRec : Maybe String) (name : String) (args : Vector String) (rhs : Expr) (body
-         : Expr) ->
-        LetParts isRec name args rhs body)
-    parts =
-      P.keep (P.defer exprE) (P.skip (keyword "in") (P.keep (P.defer exprE) (P.skip (symbol "=") (P.keep (P.many ident) (P.keep ident (P.keep (P.optional (keyword "rec")) (P.skip (keyword "let") whole)))))))
+  let whole =
+        P.pure (\(isRec : Maybe String) (name : String) (args : Vector String) (rhs : Expr) (body
+           : Expr) ->
+          LetParts isRec name args rhs body)
+      parts =
+        P.keep (P.defer exprE) (P.skip (keyword "in") (P.keep (P.defer exprE) (P.skip (symbol "=") (P.keep (P.many ident) (P.keep ident (P.keep (P.optional (keyword "rec")) (P.skip (keyword "let") whole)))))))
   in P.bind parts built
 
 lams : (args : Vector String) -> (body : Expr) -> Expr

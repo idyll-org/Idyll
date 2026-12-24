@@ -205,8 +205,7 @@ bytesFed input body =
     return x -> \(at : Int) -> x
     readExact n k ->
       \(at : Int) ->
-        let
-          end = S.byteLength input
+        let end = S.byteLength input
         in if n >= 0 and at + n <= end
           then k (Just (S.slice input at (at + n))) (at + n)
           else k Nothing end

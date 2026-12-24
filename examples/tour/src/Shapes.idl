@@ -45,7 +45,6 @@ describe (Triangle a b c) = "a triangle"
 @pub
 distance : (p : Point) -> (q : Point) -> Float
 distance p q =
-  let
-    dx = p.x - q.x
-    dy = p.y - q.y
+  let dx = p.x - q.x
+      dy = p.y - q.y
   in sqrt (dx * dx + dy * dy)

@@ -89,8 +89,7 @@ oneOf
   -> (rest : Vector ((u : ()) -> a ! {Gen | e}))
   -> a ! {Gen | e}
 oneOf first rest =
-  let
-    k = pick (V.len rest + 1)
+  let k = pick (V.len rest + 1)
   in if k == 0
     then first ()
     else case V.get rest (k - 1) of
@@ -132,8 +131,7 @@ char u = C.fromCode (32 + (pick 95 + 65) % 95)
 @pub
 anyChar : (u : ()) -> Char ! Gen
 anyChar u =
-  let
-    kind = pick 8
+  let kind = pick 8
   in if kind < 6
     then char ()
     else if kind == 6 then C.fromCode (pick 55296) else C.fromCode (57344 + pick 1056768)
@@ -207,8 +205,7 @@ forAllWith
   -> () ! {Test | e}
 forAllWith c gen prop =
   checkWith c (\(u : ()) ->
-    let
-      x = gen ()
+    let x = gen ()
     in case failure (\(v : ()) -> prop x) of
       (True, why) -> failWith "${why}\n  for ${x:?}"
       (False, why) -> ())

@@ -56,8 +56,7 @@ word (c :: rest) acc =
 symbol : (c : Char) -> (rest : List Char) -> List Token ! {Exn String, Div}
 symbol '-' ('>' :: rest) = Symbol "->" :: tokens rest
 symbol c rest =
-  let
-    s = C.toString c
+  let s = C.toString c
   in if contains s "+-*/()=\\" then Symbol s :: tokens rest else throw ("unexpected " ++ C.show c)
 
 -- Whether a token is this word or symbol.
