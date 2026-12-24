@@ -12,7 +12,9 @@
 //! or before, `u` `U` undo and redo; `i` `a` `I` `A` `o` `O` insert, and
 //! `Esc` leaves the cell. In **insert** mode keys type, `Enter` starts a
 //! line indented as the one before it, `Tab` is two spaces, and `Esc` goes
-//! back to normal mode.
+//! back to normal mode. `j` or `k` (or `Down` or `Up`, in either mode)
+//! past the last or first line moves nothing and says so, for the view to
+//! go on into the piece below or above.
 //!
 //! Positions are in characters, as the rope's are.
 
@@ -38,6 +40,12 @@ pub enum Edit {
     Hover,
     /// `g d`: go to the definition of the name at the cursor
     Definition,
+    /// `k` or `Up` on the first line: the cursor would go above the text,
+    /// at `column`, the column `j` and `k` keep to; it has not moved
+    Above { column: usize },
+    /// `j` or `Down` on the last line: the cursor would go below the text,
+    /// at `column`; it has not moved
+    Below { column: usize },
 }
 
 pub struct CellEditor {
@@ -126,6 +134,21 @@ impl CellEditor {
         self.cursor = at.min(self.text.len_chars());
         self.anchor = None;
         self.column = None;
+    }
+
+    /// The cursor put on `line` (or the last, if there are fewer) at
+    /// `column` (or the line's end, if it is shorter), nothing selected;
+    /// `j` and `k` keep to `column` from here.
+    pub fn put_line_col(&mut self, line: usize, column: usize) {
+        let line = line.min(self.lines() - 1);
+        self.cursor = (self.line_start(line) + column).min(self.line_end(line));
+        self.anchor = None;
+        self.column = Some(column);
+    }
+
+    /// The cursor's line.
+    pub fn line(&self) -> usize {
+        self.position().0
     }
 
     /// What is selected, as a range of characters, end excluded.
@@ -220,16 +243,15 @@ impl CellEditor {
                 self.insert(&c.to_string());
                 Edit::Changed
             }
-            KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End => {
-                self.motion(key.code);
-                Edit::Moved
-            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End => self.motion(key.code).unwrap_or(Edit::Moved),
             _ => Edit::Moved,
         }
     }
 
-    /// A move of the cursor by an arrow or `h` `j` `k` `l`.
-    fn motion(&mut self, code: KeyCode) -> bool {
+    /// A move of the cursor by an arrow or `h` `j` `k` `l`: `Moved`, or
+    /// `Above` or `Below` where `k` or `j` would leave the text, and
+    /// nothing if the key is no move.
+    fn motion(&mut self, code: KeyCode) -> Option<Edit> {
         let (line, col) = self.position();
         match code {
             KeyCode::Left | KeyCode::Char('h') => {
@@ -243,17 +265,17 @@ impl CellEditor {
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
                 let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
                 let to = if down { line + 1 } else { line.wrapping_sub(1) };
-                if to < self.lines() {
-                    let want = *self.column.get_or_insert(col);
-                    let start = self.line_start(to);
-                    self.cursor = (start + want).min(self.line_end(to));
+                let want = *self.column.get_or_insert(col);
+                if to >= self.lines() {
+                    return Some(if down { Edit::Below { column: want } } else { Edit::Above { column: want } });
                 }
+                self.cursor = (self.line_start(to) + want).min(self.line_end(to));
             }
             KeyCode::Home => self.cursor = self.line_start(line),
             KeyCode::End => self.cursor = self.line_end(line),
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(Edit::Moved)
     }
 
     fn class(c: char) -> u8 {
@@ -437,8 +459,11 @@ impl CellEditor {
                 return Edit::Changed;
             }
             code => {
-                if self.motion(code) {
+                if let Some(edit) = self.motion(code) {
                     self.anchor = None;
+                    if edit != Edit::Moved {
+                        return edit;
+                    }
                 }
             }
         }
@@ -556,5 +581,48 @@ mod tests {
         keys(&mut e, "x");
         assert_eq!(e.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), Edit::Moved);
         assert_eq!(e.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), Edit::Leave);
+    }
+
+    #[test]
+    fn j_on_the_last_line_says_below() {
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Normal);
+        e.put_line_col(1, 3);
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), Edit::Below { column: 3 });
+        assert_eq!(e.position(), (1, 3), "the cursor does not move");
+    }
+
+    #[test]
+    fn k_on_the_first_line_says_above() {
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Normal);
+        e.put_line_col(0, 2);
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)), Edit::Above { column: 2 });
+        assert_eq!(e.position(), (0, 2), "the cursor does not move");
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)), Edit::Above { column: 2 });
+    }
+
+    #[test]
+    fn down_in_insert_mode_on_the_last_line_says_below() {
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Insert);
+        e.put_line_col(1, 4);
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)), Edit::Below { column: 4 });
+        assert_eq!(e.position(), (1, 4), "the cursor does not move");
+        assert_eq!(e.mode, Mode::Insert);
+    }
+
+    #[test]
+    fn the_column_kept_across_a_short_line_is_the_one_reported() {
+        let mut e = CellEditor::new(0, "three\na\nfour", Mode::Normal);
+        e.put_line_col(0, 4);
+        keys(&mut e, "jj");
+        assert_eq!(e.position(), (2, 4));
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), Edit::Below { column: 4 });
+    }
+
+    #[test]
+    fn put_line_col_clamps() {
+        let mut e = CellEditor::new(0, "ab\ncde", Mode::Normal);
+        e.put_line_col(9, 99);
+        assert_eq!(e.line(), 1);
+        assert_eq!(e.position(), (1, 3));
     }
 }

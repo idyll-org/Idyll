@@ -738,6 +738,7 @@ impl View {
         }
         match editor.key(key) {
             Edit::Moved => {}
+            Edit::Above { .. } | Edit::Below { .. } => {}
             Edit::Hover => self.hover(step),
             Edit::Definition => self.definition(step),
             Edit::Leave => {
