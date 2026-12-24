@@ -45,17 +45,15 @@ hexFrom : (s : String) -> (i : Int) -> (n : Int) -> (acc : Int) -> Maybe Int ! D
 hexFrom s i n acc =
   if n == 0
     then Just acc
-    else (let
-      d = hexDigit (byteOr s i)
-    in if d < 0 then Nothing else hexFrom s (i + 1) (n - 1) (acc * 16 + d))
+    else (let d = hexDigit (byteOr s i)
+          in if d < 0 then Nothing else hexFrom s (i + 1) (n - 1) (acc * 16 + d))
 
 -- The text of a quoted value, `"…"` or `'…'` with nothing after it but
 -- spaces; `Nothing` when `value` is not one string (`toml_text::string`).
 @pub
 tomlString : (value : String) -> Maybe String ! Div
 tomlString value =
-  let
-    v = P.trim value
+  let v = P.trim value
   in case P.stripPrefix "'" v of
     Just rest ->
       (case P.splitOnce 39 rest of
@@ -72,30 +70,27 @@ quotedFrom : (s : String) -> (run : Int) -> (i : Int) -> (acc : List String) -> 
 quotedFrom s run i acc =
   if i >= S.byteLength s
     then Nothing
-    else (let
-      b = stringByteAt s i
-    in let
-      taken = S.slice s run i :: acc
-    in if b == 34
-      then (if P.trim (S.drop s (i + 1)) == ""
-        then Just (S.concatAll (L.reverse taken))
-        else Nothing)
-      else if b == 92
-        then (let
-          e = byteOr s (i + 1)
-        in if e == 34 or e == 92
-          then quotedFrom s (i + 2) (i + 2) (P.byteString e :: taken)
-          else if e == 117
-            then (case hexAt s (i + 2) 4 of
-              Just c -> quotedFrom s (i + 6) (i + 6) (encode c :: taken)
-              Nothing -> quotedFrom s (i + 1) (i + 1) ("\\" :: taken))
-            else if e == 85
-              then (case hexAt s (i + 2) 8 of
-                Just c -> quotedFrom s (i + 10) (i + 10) (encode c :: taken)
-                Nothing -> quotedFrom s (i + 1) (i + 1) ("\\" :: taken))
-              -- anything else is a backslash, as it always was
-              else quotedFrom s (i + 1) (i + 1) ("\\" :: taken))
-        else quotedFrom s run (i + 1) acc)
+    else (let b = stringByteAt s i
+          in let taken = S.slice s run i :: acc
+          in if b == 34
+            then (if P.trim (S.drop s (i + 1)) == ""
+              then Just (S.concatAll (L.reverse taken))
+              else Nothing)
+            else if b == 92
+              then (let e = byteOr s (i + 1)
+                    in if e == 34 or e == 92
+                      then quotedFrom s (i + 2) (i + 2) (P.byteString e :: taken)
+                      else if e == 117
+                        then (case hexAt s (i + 2) 4 of
+                          Just c -> quotedFrom s (i + 6) (i + 6) (encode c :: taken)
+                          Nothing -> quotedFrom s (i + 1) (i + 1) ("\\" :: taken))
+                        else if e == 85
+                          then (case hexAt s (i + 2) 8 of
+                            Just c -> quotedFrom s (i + 10) (i + 10) (encode c :: taken)
+                            Nothing -> quotedFrom s (i + 1) (i + 1) ("\\" :: taken))
+                          -- anything else is a backslash, as it always was
+                          else quotedFrom s (i + 1) (i + 1) ("\\" :: taken))
+              else quotedFrom s run (i + 1) acc)
 
 -- The byte where a quoted string that starts at `start` of `text` ends
 -- (one past its closing quote), or the end of `text` if it does not
@@ -108,11 +103,10 @@ endFrom : (text : String) -> (q : Int) -> (i : Int) -> Int ! Div
 endFrom text q i =
   if i >= S.byteLength text
     then S.byteLength text
-    else (let
-      b = stringByteAt text i
-    in if b == 92 and q == 34
-      then endFrom text q (i + 2)
-      else if b == q then i + 1 else endFrom text q (i + 1))
+    else (let b = stringByteAt text i
+          in if b == 92 and q == 34
+            then endFrom text q (i + 2)
+            else if b == q then i + 1 else endFrom text q (i + 1))
 
 hex4 : (c : Int) -> String
 hex4 c =
@@ -133,19 +127,17 @@ quoteFrom : (s : String) -> (run : Int) -> (i : Int) -> (acc : List String) -> L
 quoteFrom s run i acc =
   if i >= S.byteLength s
     then S.slice s run i :: acc
-    else (let
-      b = stringByteAt s i
-    in let
-      taken = S.slice s run i :: acc
-    in if b == 34
-      then quoteFrom s (i + 1) (i + 1) ("\\\"" :: taken)
-      else if b == 92
-        then quoteFrom s (i + 1) (i + 1) ("\\\\" :: taken)
-        else if b < 32 or b == 127
-          then quoteFrom s (i + 1) (i + 1) (("\\u" ++ hex4 b) :: taken)
-          else if b == 194 and byteOr s (i + 1) >= 128 and byteOr s (i + 1) <= 159
-            then quoteFrom s (i + 2) (i + 2) (("\\u" ++ hex4 (byteOr s (i + 1))) :: taken)
-            else quoteFrom s run (i + 1) acc)
+    else (let b = stringByteAt s i
+          in let taken = S.slice s run i :: acc
+          in if b == 34
+            then quoteFrom s (i + 1) (i + 1) ("\\\"" :: taken)
+            else if b == 92
+              then quoteFrom s (i + 1) (i + 1) ("\\\\" :: taken)
+              else if b < 32 or b == 127
+                then quoteFrom s (i + 1) (i + 1) (("\\u" ++ hex4 b) :: taken)
+                else if b == 194 and byteOr s (i + 1) >= 128 and byteOr s (i + 1) <= 159
+                  then quoteFrom s (i + 2) (i + 2) (("\\u" ++ hex4 (byteOr s (i + 1))) :: taken)
+                  else quoteFrom s run (i + 1) acc)
 
 -- ---------------------------------------------------------------------------
 -- escape_debug
@@ -187,29 +179,26 @@ escapeFrom : (s : String) -> (run : Int) -> (i : Int) -> (acc : List String) -> 
 escapeFrom s run i acc =
   if i >= S.byteLength s
     then S.slice s run i :: acc
-    else (let
-      w = widthOf (stringByteAt s i)
-    in let
-      c = codeAt s i
-    in let
-      taken = S.slice s run i :: acc
-    in if c == 0
-      then escaped s (i + w) taken "\\0"
-      else if c == 9
-        then escaped s (i + w) taken "\\t"
-        else if c == 13
-          then escaped s (i + w) taken "\\r"
-          else if c == 10
-            then escaped s (i + w) taken "\\n"
-            else if c == 92
-              then escaped s (i + w) taken "\\\\"
-              else if c == 34
-                then escaped s (i + w) taken "\\\""
-                else if c == 39
-                  then escaped s (i + w) taken "\\'"
-                  else if unprintable c or (i == 0 and extends c)
-                    then escaped s (i + w) taken ("\\u{" ++ lowerHex c ++ "}")
-                    else escapeFrom s run (i + w) acc)
+    else (let w = widthOf (stringByteAt s i)
+          in let c = codeAt s i
+          in let taken = S.slice s run i :: acc
+          in if c == 0
+            then escaped s (i + w) taken "\\0"
+            else if c == 9
+              then escaped s (i + w) taken "\\t"
+              else if c == 13
+                then escaped s (i + w) taken "\\r"
+                else if c == 10
+                  then escaped s (i + w) taken "\\n"
+                  else if c == 92
+                    then escaped s (i + w) taken "\\\\"
+                    else if c == 34
+                      then escaped s (i + w) taken "\\\""
+                      else if c == 39
+                        then escaped s (i + w) taken "\\'"
+                        else if unprintable c or (i == 0 and extends c)
+                          then escaped s (i + w) taken ("\\u{" ++ lowerHex c ++ "}")
+                          else escapeFrom s run (i + w) acc)
 
 escaped : (s : String) -> (next : Int) -> (taken : List String) -> (e : String) -> List String ! Div
 escaped s next taken e = escapeFrom s next next (e :: taken)

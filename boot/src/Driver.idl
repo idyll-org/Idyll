@@ -54,12 +54,9 @@ orNone show Nothing = "none"
 @pub
 semverCase : (text : String) -> String ! Div
 semverCase text =
-  let
-    texts = saying text
-  in let
-    vs = L.filterMap parseVersion texts
-  in let
-    rs = L.filterMap parseReq texts
+  let texts = saying text
+  in let vs = L.filterMap parseVersion texts
+  in let rs = L.filterMap parseReq texts
   in S.join "\n" (L.concat (
     L.concatMap (\(t : String) ->
       ("version " ++ t ++ ": " ++ orNone showVersion (parseVersion t)) :: ("req " ++ t ++ ": " ++ orNone showReq (parseReq t)) :: Nil) texts
@@ -93,10 +90,8 @@ lockedDump p =
 @pub
 lockCase : (text : String) -> String ! Div
 lockCase text =
-  let
-    ps = parseLock text
-  in let
-    inserted = L.foldl (\(acc : List Locked) (p : Locked) -> insertLocked p acc) Nil ps
+  let ps = parseLock text
+  in let inserted = L.foldl (\(acc : List Locked) (p : Locked) -> insertLocked p acc) Nil ps
   in S.join "\n" (L.concat (
     L.map lockedDump ps
       :: (("inserted " ++ showInt (L.length inserted)) :: Nil)

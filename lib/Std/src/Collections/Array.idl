@@ -31,23 +31,23 @@ singleton : {a : Type} -> a -> Array a
 singleton x = #[x; ]
 
 @pub
-length : {a : Type} -> (xs : Array a) -> Int
+length : {a : Type} -> Array a -> Int
 length xs = arrayLen xs
 
 @pub
-isEmpty : {a : Type} -> (xs : Array a) -> Bool
+isEmpty : {a : Type} -> Array a -> Bool
 isEmpty xs = arrayLen xs == 0
 
 -- Whether `i` is an index of `xs`.
 @pub
-inRange : {a : Type} -> (xs : Array a) -> (i : Int) -> Bool
+inRange : {a : Type} -> Array a -> Int -> Bool
 inRange xs i
   | i < 0 = False
   | otherwise = i < arrayLen xs
 
 -- The element at `i`, counting from zero, if there is one.
 @pub
-get : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe a
+get : {a : Type} -> Array a -> Int -> Maybe a
 get xs i =
   case arrayIndex xs i of
     Just ok -> Just (arrayAt xs i ok)
@@ -55,27 +55,27 @@ get xs i =
 
 -- The element at `i`, or `fallback` if there is none.
 @pub
-getOr : {a : Type} -> (fallback : a) -> (xs : Array a) -> Int -> a
+getOr : {a : Type} -> a -> Array a -> Int -> a
 getOr fallback xs i = arrayGetOr fallback xs i
 
 @pub
-first : {a : Type} -> (xs : Array a) -> Maybe a
+first : {a : Type} -> Array a -> Maybe a
 first xs = get xs 0
 
 @pub
-last : {a : Type} -> (xs : Array a) -> Maybe a
+last : {a : Type} -> Array a -> Maybe a
 last xs = get xs (arrayLen xs - 1)
 
 -- `xs` with `x` at `i`, if `i` is an index of it; `xs` as it was if not.
 @pub
-set : {a : Type} -> (xs : Array a) -> (i : Int) -> (x : a) -> Array a
+set : {a : Type} -> Array a -> Int -> a -> Array a
 set xs i x
   | inRange xs i = arraySet xs i x
   | otherwise = xs
 
 -- `xs` with what is at `i` replaced by `f` of it.
 @pub
-update : {a : Type} -> (xs : Array a) -> (i : Int) -> (f : ((x : a) -> a ! e)) -> Array a ! e
+update : {a : Type} -> Array a -> Int -> (a -> a ! e) -> Array a ! e
 update xs i f =
   case arrayIndex xs i of
     Just ok -> arraySet xs i (f (arrayAt xs i ok))
@@ -88,7 +88,7 @@ push xs x = arrayPush xs x
 
 -- All but the last; an empty array stays empty.
 @pub
-pop : {a : Type} -> (xs : Array a) -> Array a
+pop : {a : Type} -> Array a -> Array a
 pop xs
   | arrayLen xs == 0 = xs
   | otherwise = arrayPop xs
@@ -96,15 +96,15 @@ pop xs
 -- The elements from `from` up to but not including `to`, as far as there
 -- are any.
 @pub
-slice : {a : Type} -> (xs : Array a) -> Int -> Int -> Array a
+slice : {a : Type} -> Array a -> Int -> Int -> Array a
 slice xs from to = arraySlice xs from to
 
 @pub
-take : {a : Type} -> (xs : Array a) -> Int -> Array a
+take : {a : Type} -> Array a -> Int -> Array a
 take xs n = arraySlice xs 0 n
 
 @pub
-drop : {a : Type} -> (xs : Array a) -> Int -> Array a
+drop : {a : Type} -> Array a -> Int -> Array a
 drop xs n = arraySlice xs n (arrayLen xs)
 
 @pub
@@ -125,17 +125,11 @@ toList xs = arrayToList xs
 
 -- `f` of each element, in order.
 @pub
-map : {a b : Type} -> (f : ((x : a) -> b ! e)) -> (xs : Array a) -> Array b ! e
+map : {a b : Type} -> (a -> b ! e) -> Array a -> Array b ! e
 map f xs = mapFrom f xs 0 #[; ]
 
 @terminating
-mapFrom
-   : {a b : Type}
-  -> (f : ((x : a) -> b ! e))
-  -> (xs : Array a)
-  -> (i : Int)
-  -> Array b
-  -> Array b ! e
+mapFrom : {a b : Type} -> (a -> b ! e) -> Array a -> Int -> Array b -> Array b ! e
 mapFrom f xs i acc =
   case arrayIndex xs i of
     Just ok -> mapFrom f xs (i + 1) (arrayPush acc (f (arrayAt xs i ok)))
@@ -143,17 +137,11 @@ mapFrom f xs i acc =
 
 -- `f (.. (f (f z x0) x1) ..) xn`, from the left.
 @pub
-foldl : {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (xs : Array a) -> b ! e
+foldl : {a b : Type} -> (b -> a -> b ! e) -> b -> Array a -> b ! e
 foldl f z xs = foldlFrom f z xs 0
 
 @terminating
-foldlFrom
-   : {a b : Type}
-  -> (f : ((acc : b) -> (x : a) -> b ! e))
-  -> (z : b)
-  -> (xs : Array a)
-  -> (i : Int)
-  -> b ! e
+foldlFrom : {a b : Type} -> (b -> a -> b ! e) -> b -> Array a -> Int -> b ! e
 foldlFrom f z xs i =
   case arrayIndex xs i of
     Just ok -> foldlFrom f (f z (arrayAt xs i ok)) xs (i + 1)
@@ -161,17 +149,11 @@ foldlFrom f z xs i =
 
 -- `f x0 (f x1 (.. (f xn z)))`, from the right.
 @pub
-foldr : {a b : Type} -> (f : ((x : a) -> (acc : b) -> b ! e)) -> (z : b) -> (xs : Array a) -> b ! e
+foldr : {a b : Type} -> (a -> b -> b ! e) -> b -> Array a -> b ! e
 foldr f z xs = foldrFrom f z xs (arrayLen xs - 1)
 
 @terminating
-foldrFrom
-   : {a b : Type}
-  -> (f : ((x : a) -> (acc : b) -> b ! e))
-  -> (z : b)
-  -> (xs : Array a)
-  -> (i : Int)
-  -> b ! e
+foldrFrom : {a b : Type} -> (a -> b -> b ! e) -> b -> Array a -> Int -> b ! e
 foldrFrom f z xs i =
   case arrayIndex xs i of
     Just ok -> foldrFrom f (f (arrayAt xs i ok) z) xs (i - 1)
@@ -179,22 +161,16 @@ foldrFrom f z xs i =
 
 -- `f` of each element, for what it does.
 @pub
-forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (xs : Array a) -> () ! e
+forEach : {a : Type} -> (a -> () ! e) -> Array a -> () ! e
 forEach f xs = foldl (\(u : ()) (x : a) -> f x) () xs
 
 -- The elements that pass the test.
 @pub
-filter : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Array a ! e
+filter : {a : Type} -> (a -> Bool ! e) -> Array a -> Array a ! e
 filter keep xs = filterFrom keep xs 0 #[; ]
 
 @terminating
-filterFrom
-   : {a : Type}
-  -> (keep : ((x : a) -> Bool ! e))
-  -> (xs : Array a)
-  -> (i : Int)
-  -> Array a
-  -> Array a ! e
+filterFrom : {a : Type} -> (a -> Bool ! e) -> Array a -> Int -> Array a -> Array a ! e
 filterFrom keep xs i acc =
   case arrayIndex xs i of
     Just ok ->
@@ -206,16 +182,11 @@ filterFrom keep xs i acc =
 -- Where the first element that passes the test is, if any does; it stops
 -- there.
 @pub
-findIndex : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Maybe Int ! e
+findIndex : {a : Type} -> (a -> Bool ! e) -> Array a -> Maybe Int ! e
 findIndex keep xs = findFrom keep xs 0
 
 @terminating
-findFrom
-   : {a : Type}
-  -> (keep : ((x : a) -> Bool ! e))
-  -> (xs : Array a)
-  -> (i : Int)
-  -> Maybe Int ! e
+findFrom : {a : Type} -> (a -> Bool ! e) -> Array a -> Int -> Maybe Int ! e
 findFrom keep xs i =
   case arrayIndex xs i of
     Just ok -> if keep (arrayAt xs i ok) then Just i else findFrom keep xs (i + 1)
@@ -223,79 +194,67 @@ findFrom keep xs i =
 
 -- The first element that passes the test.
 @pub
-find : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Maybe a ! e
+find : {a : Type} -> (a -> Bool ! e) -> Array a -> Maybe a ! e
 find keep xs =
   case findIndex keep xs of
     Nothing -> Nothing
     Just i -> get xs i
 
 @pub
-any : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Bool ! e
+any : {a : Type} -> (a -> Bool ! e) -> Array a -> Bool ! e
 any keep xs = isJust (findIndex keep xs)
 
 @pub
-all : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Bool ! e
+all : {a : Type} -> (a -> Bool ! e) -> Array a -> Bool ! e
 all keep xs = isNothing (findIndex (\(x : a) -> if keep x then False else True) xs)
 
 -- Whether some element is `x`, as `eq` says.
 @pub
-containsBy : {a : Type} -> (eq : ((x : a) -> (y : a) -> Bool)) -> (x : a) -> (xs : Array a) -> Bool
+containsBy : {a : Type} -> (a -> a -> Bool) -> a -> Array a -> Bool
 containsBy eq x xs = any (\(y : a) -> eq x y) xs
 
 -- The elements, last first.
 @pub
-reverse : {a : Type} -> (xs : Array a) -> Array a
+reverse : {a : Type} -> Array a -> Array a
 reverse xs = foldr (\(x : a) (acc : Array a) -> arrayPush acc x) #[; ] xs
 
 -- The integers from `lo` up to but not including `hi`.
 @pub
-range : (lo : Int) -> (hi : Int) -> Array Int
+range : Int -> Int -> Array Int
 range lo hi = rangeFrom lo hi #[; ]
 
 -- The integers from `lo` up to and including `hi`: none if `hi` is below
 -- `lo`. (`hi` may be the largest `Int`: nothing past it is counted to.)
 @pub
-rangeInclusive : (lo : Int) -> (hi : Int) -> Array Int
+rangeInclusive : Int -> Int -> Array Int
 rangeInclusive lo hi
   | hi < lo = #[; ]
   | otherwise = arrayPush (range lo hi) hi
 
 @terminating
-rangeFrom : (i : Int) -> (hi : Int) -> Array Int -> Array Int
+rangeFrom : Int -> Int -> Array Int -> Array Int
 rangeFrom i hi acc
   | i < hi = rangeFrom (i + 1) hi (arrayPush acc i)
   | otherwise = acc
 
 -- `n` copies of `x`.
 @pub
-replicate : {a : Type} -> (n : Int) -> (x : a) -> Array a
+replicate : {a : Type} -> Int -> a -> Array a
 replicate n x = replicateOnto n x #[; ]
 
 @terminating
-replicateOnto : {a : Type} -> (n : Int) -> (x : a) -> Array a -> Array a
+replicateOnto : {a : Type} -> Int -> a -> Array a -> Array a
 replicateOnto n x acc
   | n < 1 = acc
   | otherwise = replicateOnto (n - 1) x (arrayPush acc x)
 
 -- `f` of the elements in the same places, as many as the shorter has.
 @pub
-zipWith
-   : {a b c : Type}
-  -> (f : ((x : a) -> (y : b) -> c ! e))
-  -> (xs : Array a)
-  -> (ys : Array b)
-  -> Array c ! e
+zipWith : {a b c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Array c ! e
 zipWith f xs ys = zipFrom f xs ys 0 #[; ]
 
 @terminating
-zipFrom
-   : {a b c : Type}
-  -> (f : ((x : a) -> (y : b) -> c ! e))
-  -> (xs : Array a)
-  -> (ys : Array b)
-  -> (i : Int)
-  -> Array c
-  -> Array c ! e
+zipFrom : {a b c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Int -> Array c -> Array c ! e
 zipFrom f xs ys i acc =
   case arrayIndex xs i of
     Just okx ->
@@ -306,27 +265,27 @@ zipFrom f xs ys i acc =
     Nothing -> acc
 
 @pub
-zip : {a b : Type} -> (xs : Array a) -> (ys : Array b) -> Array (a, b)
+zip : {a b : Type} -> Array a -> Array b -> Array (a, b)
 zip xs ys = zipWith (\(x : a) (y : b) -> (x, y)) xs ys
 
 @pub
-sum : (xs : Array Int) -> Int
+sum : Array Int -> Int
 sum xs = foldl (\(acc : Int) (x : Int) -> acc + x) 0 xs
 
 @pub
-product : (xs : Array Int) -> Int
+product : Array Int -> Int
 product xs = foldl (\(acc : Int) (x : Int) -> acc * x) 1 xs
 
 -- The arrays, one after another.
 @pub
-concat : {a : Type} -> (xss : Array (Array a)) -> Array a
+concat : {a : Type} -> Array (Array a) -> Array a
 concat xss = foldl (\(acc : Array a) (xs : Array a) -> arrayConcat acc xs) #[; ] xss
 
 -- Indices the types check.
 
 -- How many elements, as a `Nat`.
 @pub
-size : {a : Type} -> (xs : Array a) -> Nat
+size : {a : Type} -> Array a -> Nat
 size xs = Std.Num.Nat.fromInt (arrayLen xs)
 
 -- An index of something `n` long: an `Int`, with the proof that it is one,
@@ -338,12 +297,12 @@ data Index (n : Int) : Type where
 
 -- The `Int` an index is.
 @pub
-indexInt : {n : Int} -> (ix : Index n) -> Int
+indexInt : {n : Int} -> Index n -> Int
 indexInt (Index.Index i ok) = i
 
 -- `i`, as an index of `xs`, if it is one.
 @pub
-checkIndex : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe (Index (arrayLen xs))
+checkIndex : {a : Type} -> (xs : Array a) -> Int -> Maybe (Index (arrayLen xs))
 checkIndex xs i =
   case arrayIndex xs i of
     Just ok -> Just (Index.Index i ok)
@@ -364,8 +323,8 @@ indices xs = indicesBelow xs (arrayLen xs - 1) Nil
 indicesBelow
    : {a : Type}
   -> (xs : Array a)
-  -> (i : Int)
-  -> (acc : List (Index (arrayLen xs)))
+  -> Int
+  -> List (Index (arrayLen xs))
   -> List (Index (arrayLen xs))
 indicesBelow xs i acc =
   case checkIndex xs i of

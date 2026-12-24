@@ -21,23 +21,23 @@ use Vec.*
 
 -- The first element of a vector that has one, which the type says.
 @pub
-head : {n : Nat} -> {a : Type} -> (v : Vec (n + 1) a) -> a
+head : {n : Nat} -> {a : Type} -> Vec (n + 1) a -> a
 head (Cons x xs) = x
 
 -- All but the first.
 @pub
-tail : {n : Nat} -> {a : Type} -> (v : Vec (n + 1) a) -> Vec n a
+tail : {n : Nat} -> {a : Type} -> Vec (n + 1) a -> Vec n a
 tail (Cons x xs) = xs
 
 -- The element at an index below the length: always there.
 @pub
-index : {n : Nat} -> {a : Type} -> Fin n -> (v : Vec n a) -> a
+index : {n : Nat} -> {a : Type} -> Fin n -> Vec n a -> a
 index FZ (Cons x xs) = x
 index (FS i) (Cons x xs) = index i xs
 
 -- How many elements: `n`, counted (see `lengthIsIndex`).
 @pub
-length : {n : Nat} -> {a : Type} -> (v : Vec n a) -> Nat
+length : {n : Nat} -> {a : Type} -> Vec n a -> Nat
 length Nil = Z
 length (Cons x xs) = S (length xs)
 
@@ -48,35 +48,23 @@ lengthIsIndex Nil = Refl
 lengthIsIndex (Cons x xs) = cong S (lengthIsIndex xs)
 
 @pub
-map : {n : Nat} -> {a b : Type} -> (f : a -> b ! e) -> (v : Vec n a) -> Vec n b ! e
+map : {n : Nat} -> {a b : Type} -> (a -> b ! e) -> Vec n a -> Vec n b ! e
 map f Nil = Nil
 map f (Cons x xs) = Cons (f x) (map f xs)
 
 @pub
-foldr
-   : {n : Nat}
-  -> {a b : Type}
-  -> (f : ((x : a) -> (acc : b) -> b ! e))
-  -> (z : b)
-  -> (v : Vec n a)
-  -> b ! e
+foldr : {n : Nat} -> {a b : Type} -> (a -> b -> b ! e) -> b -> Vec n a -> b ! e
 foldr f z Nil = z
 foldr f z (Cons x xs) = f x (foldr f z xs)
 
 @pub
-foldl
-   : {n : Nat}
-  -> {a b : Type}
-  -> (f : ((acc : b) -> (x : a) -> b ! e))
-  -> (z : b)
-  -> (v : Vec n a)
-  -> b ! e
+foldl : {n : Nat} -> {a b : Type} -> (b -> a -> b ! e) -> b -> Vec n a -> b ! e
 foldl f z Nil = z
 foldl f z (Cons x xs) = foldl f (f z x) xs
 
 -- `f` of each element, first to last, for what it does.
 @pub
-forEach : {n : Nat} -> {a : Type} -> (f : ((x : a) -> () ! e)) -> (v : Vec n a) -> () ! e
+forEach : {n : Nat} -> {a : Type} -> (a -> () ! e) -> Vec n a -> () ! e
 forEach f Nil = ()
 forEach f (Cons x xs) = let u = f x in forEach f xs
 
@@ -99,7 +87,7 @@ reverse (Cons x xs) = snoc (reverse xs) x
 
 -- `n` copies of `x`: the length is the argument.
 @pub
-replicate : {a : Type} -> (n : Nat) -> (x : a) -> Vec n a
+replicate : {a : Type} -> (n : Nat) -> a -> Vec n a
 replicate Z x = Nil
 replicate (S n) x = Cons x (replicate n x)
 
@@ -110,13 +98,7 @@ zip Nil Nil = Nil
 zip (Cons x xs) (Cons y ys) = Cons (x, y) (zip xs ys)
 
 @pub
-zipWith
-   : {n : Nat}
-  -> {a b c : Type}
-  -> (f : a -> b -> c ! e)
-  -> (xs : Vec n a)
-  -> (ys : Vec n b)
-  -> Vec n c ! e
+zipWith : {n : Nat} -> {a b c : Type} -> (a -> b -> c ! e) -> Vec n a -> Vec n b -> Vec n c ! e
 zipWith f Nil Nil = Nil
 zipWith f (Cons x xs) (Cons y ys) = Cons (f x y) (zipWith f xs ys)
 

@@ -1,0 +1,42 @@
++++
+title = "Matching teaches the types"
++++
+# Matching teaches the types
+
+Matching on a vector also tells the checker about its length. Here the
+vector is a `Vec (S n) a`. `Nil` has length `Z`, which is never `S n`, so
+there is no `Nil` case to write, and none is missing:
+
+```idyll skip
+head : Vec (S n) a -> a
+head (Cons x xs) = x
+```
+
+`head Nil` is not a crash when the program runs but an error when it is
+checked. And inside the `Cons` case the checker knows more: `xs` has length
+`n`.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+```
+
+## Your turn
+
+Define `tail : Vec (S n) a -> Vec n a`: all but the first element. Fill in
+the goal `?rest`: edit the cell below (`Enter`), then check it with
+`Space l k`.
+
+```idyll id=exercise
+tail : Vec (S n) a -> Vec n a
+tail (Cons x xs) = ?rest
+```

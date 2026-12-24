@@ -488,7 +488,12 @@ answers no, is a mismatch too); one meaning that fits is elaborated for real, no
 `NoMeaning`, several put the term off behind a placeholder till the
 definition is done, when `settleDeferred` tries it again, round after round
 with the searches and the literals, and reports what is left
-`AmbiguousName`. A constructor in a pattern is the one of the type matched
+`AmbiguousName`. The placeholder uses nothing and does nothing, which the
+term need not: so a top-level definition (and the program's expression) a
+term was put off in is checked again from a copy of the checker taken
+before it, every name meaning what was chosen for it, and that check is the
+one kept (`checkedAgain`, counting the terms given a meaning in
+`Aside.aSettled`). A constructor in a pattern is the one of the type matched
 against. The Rust checker keeps what it chose by node, and boot/'s HIR has
 no nodes: the renamer numbers each use of a name with several meanings
 instead, put in front of them, negative (`Hir.HTerm`), and the checker
@@ -524,7 +529,9 @@ hold (`compactedInstance`). A constructor's field that holds a type of the
 constructor's own that its result does not show (`hiddenIn`: `MkEx : {a :
 Type} -> a -> (a -> Array Int) -> Ex`) is `[]`, not `[1]`, where it says no
 grade (`Datas.idl`'s `sharedFields`); written with a grade that keeps it to
-a use, it makes the data type linear (`fieldLinear`). The state is
+a use, it makes the data type linear (`fieldLinear`). A `let`'s binder of a linear type is held to its uses in the body and
+in the later bindings of the same `let`, each charged once per use of it,
+as `leaveGroups` charges it (`linearLets`). The state is
 one more cell of `Tc`, a record of its own (`State.Linears`), and a trial
 in a search rolls back what it left undecided.
 

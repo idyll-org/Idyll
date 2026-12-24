@@ -9,35 +9,29 @@ use Std.Low (Mem, Buffer, index, update, malloc, free)
 use Std.Num.Bits (Bits, bitXor)
 
 @terminating
-pattern : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
+pattern : {len : [] UInt32} -> Buffer UInt8 len -> UInt32 -> () ! Mem
 pattern b i =
   case holds (i < len) of
     Just ok -> let u = update b i ok (toUInt8 (i * 7 + 3)) in pattern b (i + 1)
     Nothing -> ()
 
 @terminating
-fnvFrom
-   : {len : [] UInt32}
-  -> (b : Buffer UInt8 len)
-  -> (i : UInt32)
-  -> (h : UInt32)
-  -> UInt32 ! Mem
+fnvFrom : {len : [] UInt32} -> Buffer UInt8 len -> UInt32 -> UInt32 -> UInt32 ! Mem
 fnvFrom b i h =
   case holds (i < len) of
     Just ok -> fnvFrom b (i + 1) (bitXor h (toUInt32 (index b i ok)) * 16777619)
     Nothing -> h
 
 @terminating
-rounds : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (r : UInt32) -> (h : UInt32) -> UInt32 ! Mem
+rounds : {len : [] UInt32} -> Buffer UInt8 len -> UInt32 -> UInt32 -> UInt32 ! Mem
 rounds b r h = if r == 0 then h else rounds b (r - 1) (fnvFrom b 0 h)
 
 @pub
 @extract
-fnvBench : (n : [] UInt32) -> (r : UInt32) -> UInt32 ! Mem
+fnvBench : (n : [] UInt32) -> UInt32 -> UInt32 ! Mem
 fnvBench n r =
-  let
-    b = malloc (0 : UInt8) n
-    u = pattern b 0
-    h = rounds b r 2166136261
-    v = free b
+  let b = malloc (0 : UInt8) n
+      u = pattern b 0
+      h = rounds b r 2166136261
+      v = free b
   in h

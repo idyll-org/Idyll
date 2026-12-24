@@ -54,20 +54,19 @@ noKnown = Known { knReps = M.empty, knDescs = M.empty, knHeld = M.empty }
 @pub
 copiesCheck : (p : Program) -> List String ! Checks
 copiesCheck p =
-  let
-    c =
-      Cy {
-        cyDefs = defsBy p.pgDefs M.empty,
-        cyVals = valsBy p.pgVals M.empty,
-        cyFields = ctorsBy p.pgDatas M.empty,
-        cyOps = opsBy p.pgEffects M.empty,
-        cySeen = newRef M.empty,
-        cyFront = newRef Nil,
-        cyBack = newRef Nil,
-        cyAt = newRef Nothing,
-        cyWrong = newRef Nil,
-        cySelf = newRef M.empty
-      }
+  let c =
+        Cy {
+          cyDefs = defsBy p.pgDefs M.empty,
+          cyVals = valsBy p.pgVals M.empty,
+          cyFields = ctorsBy p.pgDatas M.empty,
+          cyOps = opsBy p.pgEffects M.empty,
+          cySeen = newRef M.empty,
+          cyFront = newRef Nil,
+          cyBack = newRef Nil,
+          cyAt = newRef Nothing,
+          cyWrong = newRef Nil,
+          cySelf = newRef M.empty
+        }
   in let _ = eachVal c p.pgVals in let _ = eachDef c p.pgDefs in let _ = drain c in getRef c.cyWrong
 
 defsBy : (ds : List Def) -> (acc : Map String Def) -> Map String Def ! Div
@@ -111,12 +110,9 @@ eachVal c (v :: rest) =
 eachDef : (c : Cy) -> (ds : List Def) -> () ! Checks
 eachDef c Nil = ()
 eachDef c (d :: rest) =
-  let
-    n = V.lengthL d.dfRepVars
-  in let
-    fours = (I64 :: F64 :: Str :: Ptr :: Nil)
-  in let
-    uniform = mapAll fours n
+  let n = V.lengthL d.dfRepVars
+  in let fours = (I64 :: F64 :: Str :: Ptr :: Nil)
+  in let uniform = mapAll fours n
   in let mixed = mixedFrom 0 n in let _ = wantEach c d (V.appendL uniform mixed) in eachDef c rest
 
 mapAll : (rs : List Rep) -> (n : Int) -> List (List Rep)
@@ -138,8 +134,7 @@ oneAt i j n one others =
 wantEach : (c : Cy) -> (d : Def) -> (ats : List (List Rep)) -> () ! Checks
 wantEach c d Nil = ()
 wantEach c d (reps :: rest) =
-  let
-    there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty }
+  let there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty }
   in let _ = want c d.dfSymbol reps (paramReps there d.dfParams) in wantEach c d rest
 
 paramReps : (k : Known) -> (bs : List Bnd) -> List Rep
@@ -190,36 +185,34 @@ repTexts (r :: rest) = repText r :: repTexts rest
 
 want : (c : Cy) -> (s : Symbol) -> (reps : List Rep) -> (given : List Rep) -> () ! Checks
 want c s reps given =
-  let
-    key = symbolText s ++ " " ++ repsKey reps ++ " " ++ repsKey given
+  let key = symbolText s ++ " " ++ repsKey reps ++ " " ++ repsKey given
   in if M.member key (getRef c.cySeen)
     then ()
-    else let
-      _ = setRef c.cySeen (M.insert key True (getRef c.cySeen))
-    in setRef c.cyBack (Copy { cySymbol = s, cyReps = reps, cyGiven = given } :: getRef c.cyBack)
+    else let _ = setRef c.cySeen (M.insert key True (getRef c.cySeen))
+         in setRef c.cyBack (Copy {
+           cySymbol = s,
+           cyReps = reps,
+           cyGiven = given
+         } :: getRef c.cyBack)
 
 -- Each copy, first first, until none is left.
 drain : (c : Cy) -> () ! Checks
 drain c =
   case getRef c.cyFront of
     cp :: rest ->
-      let
-        _ = setRef c.cyFront rest
-      in let
-        _ =
-          (case M.lookup (symbolText cp.cySymbol) c.cyDefs of
-            Just d ->
-              let
-                _ = setRef c.cyAt (Just cp.cySymbol)
-              in let
-                known =
-                  Known {
-                    knReps = repsOf d.dfRepVars cp.cyReps M.empty,
-                    knDescs = descsOf d.dfRepVars cp.cyReps M.empty,
-                    knHeld = heldOf d.dfParams cp.cyGiven M.empty
-                  }
-              in statement c d.dfBody known
-            Nothing -> ())
+      let _ = setRef c.cyFront rest
+      in let _ =
+               (case M.lookup (symbolText cp.cySymbol) c.cyDefs of
+                 Just d ->
+                   let _ = setRef c.cyAt (Just cp.cySymbol)
+                   in let known =
+                            Known {
+                              knReps = repsOf d.dfRepVars cp.cyReps M.empty,
+                              knDescs = descsOf d.dfRepVars cp.cyReps M.empty,
+                              knHeld = heldOf d.dfParams cp.cyGiven M.empty
+                            }
+                   in statement c d.dfBody known
+                 Nothing -> ())
       in drain c
     Nil ->
       (case getRef c.cyBack of
@@ -260,13 +253,13 @@ given c p to k what =
     then (case held c p k of
       Just r ->
         if word r
-          then let
-            at = (case getRef c.cyAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
-          in let
-            said = at ++ what ++ " is `any`, and is given `" ++ repText r ++ "` in a copy"
-          in if anyString said (getRef c.cyWrong)
-            then ()
-            else setRef c.cyWrong (V.snoc (getRef c.cyWrong) said)
+          then let at =
+                     (case getRef c.cyAt of {
+                       Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
+               in let said = at ++ what ++ " is `any`, and is given `" ++ repText r ++ "` in a copy"
+               in if anyString said (getRef c.cyWrong)
+                 then ()
+                 else setRef c.cyWrong (V.snoc (getRef c.cyWrong) said)
           else ()
       Nothing -> ())
     else ()
@@ -279,11 +272,10 @@ producer : (c : Cy) -> (p : Producer) -> (k : Known) -> () ! Checks
 producer c p k =
   case p of
     Con con args ->
-      let
-        _ =
-          (case M.lookup (symbolText con) c.cyFields of
-            Just fields -> fieldsGiven c con args fields 0 k
-            Nothing -> ())
+      let _ =
+            (case M.lookup (symbolText con) c.cyFields of
+              Just fields -> fieldsGiven c con args fields 0 k
+              Nothing -> ())
       in producers c args k
     Tuple items -> producers c items k
     Producer.Array items -> producers c items k
@@ -300,8 +292,7 @@ fieldsGiven
   -> (k : Known)
   -> () ! Checks
 fieldsGiven c con (a :: as) (r :: rs) i k =
-  let
-    _ = given c a r k ("the field " ++ showInt i ++ " of " ++ symbolText con)
+  let _ = given c a r k ("the field " ++ showInt i ++ " of " ++ symbolText con)
   in fieldsGiven c con as rs (i + 1) k
 fieldsGiven c con args fields i k = ()
 
@@ -342,21 +333,19 @@ bound
   -> (k : Known)
   -> () ! Checks
 bound c p x s k =
-  let
-    put =
-      (case p of
-        Just q ->
-          (case q of
-            Producer.Var v -> held c q k
-            Producer.Int n -> held c q k
-            Producer.Float f -> held c q k
-            Producer.Char ch -> held c q k
-            Producer.Bool b -> held c q k
-            Producer.Unit -> held c q k
-            _ -> Nothing)
-        Nothing -> Nothing)
-  in let
-    h = (case put of { Just r -> r; Nothing -> knownRep k x.bnRep })
+  let put =
+        (case p of
+          Just q ->
+            (case q of
+              Producer.Var v -> held c q k
+              Producer.Int n -> held c q k
+              Producer.Float f -> held c q k
+              Producer.Char ch -> held c q k
+              Producer.Bool b -> held c q k
+              Producer.Unit -> held c q k
+              _ -> Nothing)
+          Nothing -> Nothing)
+  in let h = (case put of { Just r -> r; Nothing -> knownRep k x.bnRep })
   in statement c s { k | knHeld = M.insert x.bnName h k.knHeld }
 
 statement : (c : Cy) -> (s : Statement) -> (k : Known) -> () ! Checks
@@ -365,10 +354,8 @@ statement c s k =
     Statement.Cut p j -> let _ = producer c p k in consumer c (Just p) j k
     Let x p rest -> let _ = producer c p k in bound c (Just p) x rest k
     Call f args conts ->
-      let
-        _ = producers c args k
-      in let
-        _ = consumers c conts k
+      let _ = producers c args k
+      in let _ = consumers c conts k
       in (case M.lookup (symbolText f) c.cyDefs of
         Nothing -> ()
         -- (one called at what is not known here is called as it is
@@ -377,26 +364,20 @@ statement c s k =
           (case toldAll d d.dfRepVars args k of
             Nothing -> ()
             Just reps ->
-              let
-                there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty }
-              in let
-                selfCalls = callsSelf c f d
-              in let
-                gs = givenAll c f args d.dfParams there selfCalls k
+              let there = { noKnown | knReps = repsOf d.dfRepVars reps M.empty }
+              in let selfCalls = callsSelf c f d
+              in let gs = givenAll c f args d.dfParams there selfCalls k
               in if anyVar reps then () else want c f reps gs))
     Prim op args conts -> let _ = producers c args k in consumers c conts k
     Perform op args j ->
-      let
-        _ =
-          (case M.lookup (symbolText op) c.cyOps of
-            Just ps -> opArgs c op args ps 0 k
-            Nothing -> ())
+      let _ =
+            (case M.lookup (symbolText op) c.cyOps of
+              Just ps -> opArgs c op args ps 0 k
+              Nothing -> ())
       in let _ = producers c args k in consumer c Nothing j k
     Handle h ->
-      let
-        _ = eachClause c h.hdClauses k
-      in let
-        _ = (case h.hdRet of (x, j, body) -> statement c body (withBinders k (x :: Nil)))
+      let _ = eachClause c h.hdClauses k
+      in let _ = (case h.hdRet of (x, j, body) -> statement c body (withBinders k (x :: Nil)))
       in let _ = statement c h.hdBody k in consumer c Nothing h.hdCont k
     Error e -> ()
 
@@ -414,8 +395,7 @@ opArgs
   -> (k : Known)
   -> () ! Checks
 opArgs c op (a :: as) (r :: rs) i k =
-  let
-    _ = given c a r k ("the argument " ++ showInt i ++ " of " ++ symbolText op)
+  let _ = given c a r k ("the argument " ++ showInt i ++ " of " ++ symbolText op)
   in opArgs c op as rs (i + 1) k
 opArgs c op args ps i k = ()
 
@@ -429,18 +409,16 @@ toldAll
   -> Maybe (List Rep)
 toldAll d Nil args k = Just Nil
 toldAll d ((a, desc) :: rest) args k =
-  let
-    at =
-      (case paramAt d.dfParams desc 0 of
-        Just i -> nthP args i
-        Nothing -> Nothing)
-  in let
-    told =
-      (case at of
-        Just (Desc r) -> Just (knownRep k r)
-        Just (Producer.Var x) ->
-          (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (Var x) })
-        _ -> Nothing)
+  let at =
+        (case paramAt d.dfParams desc 0 of
+          Just i -> nthP args i
+          Nothing -> Nothing)
+  in let told =
+           (case at of
+             Just (Desc r) -> Just (knownRep k r)
+             Just (Producer.Var x) ->
+               (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (Var x) })
+             _ -> Nothing)
   in case told of
     Nothing -> Nothing
     Just r ->
@@ -471,20 +449,16 @@ givenAll
   -> (k : Known)
   -> List Rep ! Checks
 givenAll c f (a :: as) (b :: bs) there selfCalls k =
-  let
-    to = knownRep there b.bnRep
-  in let
-    _ = given c a to k ("`" ++ b.bnName ++ "` of " ++ symbolText f)
-  in let
-    g = (if selfCalls then to else (case held c a k of { Just r -> r; Nothing -> to }))
+  let to = knownRep there b.bnRep
+  in let _ = given c a to k ("`" ++ b.bnName ++ "` of " ++ symbolText f)
+  in let g = (if selfCalls then to else (case held c a k of { Just r -> r; Nothing -> to }))
   in g :: givenAll c f as bs there selfCalls k
 givenAll c f args bs there selfCalls k = Nil
 
 -- Whether `d`, the definition of `f`, calls `f`.
 callsSelf : (c : Cy) -> (f : Symbol) -> (d : Def) -> Bool ! Checks
 callsSelf c f d =
-  let
-    key = symbolText f
+  let key = symbolText f
   in case M.lookup key (getRef c.cySelf) of
     Just b -> b
     Nothing ->

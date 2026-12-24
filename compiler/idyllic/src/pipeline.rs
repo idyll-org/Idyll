@@ -236,9 +236,10 @@ pub fn embedded_unchanged(package: &CompiledPackage) -> bool {
 
 /// Read a package from a directory: its name from `Idyll.toml`'s `[package]`
 /// (or the directory's), and its modules from `src/`, where `Main.idl` or
-/// `Lib.idl` is the root and `src/Math.idl` is the module `Math`.  Module
-/// files, and directories under `src/`, are PascalCase, since each is a name
-/// in a `use` path.
+/// `Lib.idl` is the root and `src/Math.idl` is the module `Math`.  A module
+/// may be literate, `src/Math.lidl` ([`crate::literate`]), but not both.
+/// Module files, and directories under `src/`, are PascalCase, since each is
+/// a name in a `use` path.
 pub fn load_package(dir: &std::path::Path) -> Result<PackageSource, String> {
     let manifest = dir.join("Idyll.toml");
     let version = std::fs::read_to_string(&manifest).ok().and_then(|text| manifest_field(&text, "version"));
@@ -254,10 +255,16 @@ pub fn load_package(dir: &std::path::Path) -> Result<PackageSource, String> {
     let src = dir.join("src");
     let mut files = Vec::new();
     collect_modules(&src, &mut Vec::new(), &mut files)?;
+    for (i, (path, file)) in files.iter().enumerate() {
+        if let Some((_, other)) = files[..i].iter().find(|(p, _)| p == path) {
+            let shown = |f: &std::path::Path| f.strip_prefix(dir).unwrap_or(f).display().to_string();
+            return Err(format!("{} and {} would both be the module {}; keep one", shown(other), shown(file), path.join(".")));
+        }
+    }
     let roots: Vec<usize> = files.iter().enumerate().filter(|(_, (p, _))| matches!(&p[..], [r] if r == "Main" || r == "Lib")).map(|(i, _)| i).collect();
     let root = match roots.as_slice() {
         [i] => *i,
-        [] => return Err(format!("{} has no src/Main.idl or src/Lib.idl", dir.display())),
+        [] => return Err(format!("{} has no src/Main.idl or src/Lib.idl (or .lidl)", dir.display())),
         _ => return Err(format!("{} has both src/Main.idl and src/Lib.idl; a package has one root", dir.display())),
     };
     let mut modules = Vec::new();
@@ -291,7 +298,8 @@ fn manifest_field(text: &str, field: &str) -> Option<String> {
     None
 }
 
-/// The `.idl` files under `dir`, each with its module path.
+/// The module files under `dir`, `.idl` and `.lidl`, each with its module
+/// path.
 fn collect_modules(
     dir: &std::path::Path,
     path: &mut Vec<String>,
@@ -320,7 +328,7 @@ fn collect_modules(
             path.push(stem);
             collect_modules(&entry, path, out)?;
             path.pop();
-        } else if entry.extension().is_some_and(|e| e == "idl") {
+        } else if crate::literate::is_module_file(&entry) {
             pascal(&stem, "module file", &entry)?;
             let mut module = path.clone();
             module.push(stem);
@@ -357,11 +365,24 @@ pub(crate) struct Lexed {
 
 /// How a macro's program is checked: quietly, its errors read by the macro
 /// pass rather than printed.
-const MACRO_OPTIONS: Options = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
+pub(crate) const MACRO_OPTIONS: Options = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
 
 pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
     let file = map.add(name, text);
+    lexed(map, file, diagnostics)
+}
+
+/// [`lex`], of a file already added to `map`.
+pub(crate) fn lexed(map: &SourceMap, file: usize, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
     let base = map.file(file).base;
+    let (name, text) = (map.file(file).name.as_str(), map.file(file).text.as_str());
+    // a literate module is read as its code cells, blanked around, so that
+    // its spans are the file's own, and the map keeps the file as written
+    let literate = crate::literate::is_literate(name).then(|| crate::literate::read(text));
+    if let Some(literate) = &literate {
+        diagnostics.extend(literate_problems(literate).into_iter().map(|d| d.shifted(base)));
+    }
+    let text = literate.as_ref().map_or(text, |l| l.code.as_str());
     let lexed = lexer::tokenize(text);
     diagnostics.extend(lexed.diagnostics.into_iter().map(|d| d.shifted(base)));
     let laid_out = layout::layout(&LineIndex::new(text), &lexed.tokens);
@@ -372,6 +393,28 @@ pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut
         .map(|t| Spanned::new(t.node, Span::new(t.span.start + base, t.span.end + base)))
         .collect();
     Lexed { base, end: base + text.len(), tokens }
+}
+
+/// What is wrong with a literate module's Markdown, as diagnostics: the
+/// reader's problems, and front matter of its own `[dependencies]`, which a
+/// module of a package has in the package's `Idyll.toml`.
+fn literate_problems(literate: &crate::literate::Literate) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = literate
+        .problems
+        .iter()
+        .map(|p| {
+            let d = if p.error { Diagnostic::error(&p.message) } else { Diagnostic::warning(&p.message) };
+            d.label(Span::new(p.span.start, p.span.end), &p.label)
+        })
+        .collect();
+    if let Some(deps) = literate.front.as_ref().and_then(|f| f.dependencies.clone()) {
+        out.push(
+            Diagnostic::error("a module of a package takes its dependencies from the package's Idyll.toml, not its own front matter")
+                .label(Span::new(deps.start, deps.end), "a notebook's own dependencies")
+                .help("move them to [dependencies] in Idyll.toml"),
+        );
+    }
+    out
 }
 
 /// Parse a file lexed, its operators grouped by `fixities`, and what its
@@ -395,13 +438,13 @@ pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cf
 /// read whole, with what all its modules do. Its own, once each, go with it
 /// to the packages that depend on it. Two that disagree are an error, where
 /// the later is declared.
-struct PackageFixities {
-    whole: parser::Fixities,
-    parts: Vec<parser::Fixities>,
-    own: Vec<(String, idyllic_ast::Fixity)>,
+pub(crate) struct PackageFixities {
+    pub(crate) whole: parser::Fixities,
+    pub(crate) parts: Vec<parser::Fixities>,
+    pub(crate) own: Vec<(String, idyllic_ast::Fixity)>,
 }
 
-fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: &[crate::parts::Part], diagnostics: &mut Vec<Diagnostic>) -> PackageFixities {
+pub(crate) fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: &[crate::parts::Part], diagnostics: &mut Vec<Diagnostic>) -> PackageFixities {
     let nowhere = Span::new(0, 0);
     let mut elsewhere: Vec<(idyllic_ast::Ident, idyllic_ast::Fixity)> =
         deps.iter().flat_map(|p| p.fixities.iter().map(|(op, f)| (Spanned::new(op.clone(), nowhere), *f))).collect();
@@ -443,7 +486,7 @@ fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: 
 }
 
 /// A fingerprint of a fixity table, for what a part is compiled from.
-fn fixity_salt(table: &parser::Fixities) -> u64 {
+pub(crate) fn fixity_salt(table: &parser::Fixities) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut entries: Vec<_> = table.iter().collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -930,7 +973,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     // calls' places (docs/MACROS.md)
     crate::macros::expand(package, deps, &MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
-    let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
+    let code: Vec<std::borrow::Cow<'_, str>> = package.modules.iter().map(|m| crate::literate::code(&m.file, &m.text)).collect();
+    let texts: Vec<&str> = code.iter().map(|c| c.as_ref()).collect();
     let parts = crate::parts::parts(&package.name, &paths, &texts);
     let before = diagnostics.len();
     let fixity = fixities(deps.all, &prelude_file, &files, &parts, &mut diagnostics);
@@ -1080,6 +1124,11 @@ pub struct Analysis {
     pub occurrences: Vec<rename::Occurrence>,
     /// The package checked, if that was asked for.
     pub checked: Option<typecheck::TypeCheckResult>,
+    /// What it was checked against besides its dependencies: for a part
+    /// of a package read a part at a time (see [`crate::editing`]), the
+    /// parts of its own package it imports, compiled. None for a package
+    /// read whole.
+    pub imported: Vec<std::rc::Rc<CompiledPackage>>,
 }
 
 /// Read and rename a package whole, against `deps` and Std, and with
@@ -1103,7 +1152,8 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     // calls' places (docs/MACROS.md)
     crate::macros::expand(package, deps, &MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
-    let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
+    let code: Vec<std::borrow::Cow<'_, str>> = package.modules.iter().map(|m| crate::literate::code(&m.file, &m.text)).collect();
+    let texts: Vec<&str> = code.iter().map(|c| c.as_ref()).collect();
     let parts = crate::parts::parts(&package.name, &paths, &texts);
     let fixity = fixities(deps.all, &prelude_file, &files, &parts, &mut diagnostics);
     // every module with every module's fixities, as a package read whole is
@@ -1167,7 +1217,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     if let Some(checked) = &checked {
         occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
     }
-    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked }
+    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked, imported: Vec::new() }
 }
 
 /// Where a package built to be debugged was written (see
@@ -1206,7 +1256,7 @@ fn places(package: &PackageSource, debug_info: Option<&std::path::Path>, sources
 /// is compiled from (see [`PartStore`]): `imported` are the keys of the
 /// parts before it, of which it imports those its [`crate::parts::Part`]
 /// says.
-fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, visibility: bool, imported: &[u64], salt: u64) -> (String, u64) {
+pub(crate) fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, visibility: bool, imported: &[u64], salt: u64) -> (String, u64) {
     use std::hash::Hasher;
     let mut h = std::hash::DefaultHasher::new();
     let text = |h: &mut std::hash::DefaultHasher, s: &str| {
@@ -1237,7 +1287,7 @@ fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, vi
 /// `includeStr` and their digests: what the parts that import it are keyed
 /// by, so that a file edited is a change to them too. The same `key` for a
 /// part that embeds nothing.
-fn embedded_key(key: u64, embedded: &[(String, u64)]) -> u64 {
+pub(crate) fn embedded_key(key: u64, embedded: &[(String, u64)]) -> u64 {
     use std::hash::Hasher;
     if embedded.is_empty() {
         return key;
@@ -1359,36 +1409,38 @@ fn parted(
 
 /// What a part of a package is checked from, besides the packages and the
 /// parts it is checked against.
-struct PartInputs<'a> {
-    package: &'a PackageSource,
-    asts: &'a [idyllic_ast::Program],
-    prelude: &'a idyllic_ast::Program,
-    sources: &'a SourceMap,
-    visibility_mentioned: bool,
-    entry: bool,
-    debug_info: Option<&'a std::path::Path>,
+pub(crate) struct PartInputs<'a> {
+    pub(crate) package: &'a PackageSource,
+    pub(crate) asts: &'a [idyllic_ast::Program],
+    pub(crate) prelude: &'a idyllic_ast::Program,
+    pub(crate) sources: &'a SourceMap,
+    pub(crate) visibility_mentioned: bool,
+    pub(crate) entry: bool,
+    pub(crate) debug_info: Option<&'a std::path::Path>,
 }
 
 /// A part of a package, checked.
-struct PartChecked {
-    module: idyllic_hir::Module,
-    spans: idyllic_hir::SpanTable,
-    checked: typecheck::TypeCheckResult,
+pub(crate) struct PartChecked {
+    pub(crate) module: idyllic_hir::Module,
+    pub(crate) spans: idyllic_hir::SpanTable,
+    pub(crate) checked: typecheck::TypeCheckResult,
     /// what renaming and checking it said
-    said: Vec<Diagnostic>,
+    pub(crate) said: Vec<Diagnostic>,
     /// the files it embedded with `includeStr`, and their digests
-    embedded: Vec<(String, u64)>,
+    pub(crate) embedded: Vec<(String, u64)>,
     declared: Vec<Declaration>,
     /// its definitions' types, each by where in the sources it is
     decls: Vec<(usize, String, String)>,
     /// the unique after the last it named anything with
-    end: usize,
+    pub(crate) end: usize,
+    /// every name written in it, bound or used (see [`Analysis::occurrences`])
+    pub(crate) occurrences: Vec<rename::Occurrence>,
 }
 
 /// A part of a package renamed and checked, its own things named from
 /// `first` on, against `all`, every package the package depends on, and
 /// `imported`, the compiled parts it imports.
-fn check_part(
+pub(crate) fn check_part(
     inputs: &PartInputs<'_>,
     part: &crate::parts::Part,
     all: &[&CompiledPackage],
@@ -1422,7 +1474,9 @@ fn check_part(
     let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);
     let declared = declarations(&checked, &renamed.spans, sources);
     let decls = checked.decl_types.iter().map(|(id, x, ty)| (renamed.spans.get(*id).map_or(usize::MAX, |s| s.start), x.clone(), ty.to_string())).collect();
-    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end }
+    let mut occurrences = renamed.occurrences;
+    occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
+    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end, occurrences }
 }
 
 /// What a part built to be debugged is keyed by besides (see
@@ -2028,7 +2082,7 @@ impl Loaded {
     /// A package with what it depends on, compiled, and what compiling it
     /// said: one with errors is no package a session can be inside.
     pub fn new(package: PackageSource, all: Vec<CompiledPackage>, direct: Vec<(String, usize)>, first_unique: usize, opts: &Options) -> (Loaded, Output) {
-        let cut = package.modules.first().map_or(0, |root| body_start(&root.text, &package.cfg).unwrap_or(root.text.len()));
+        let cut = package.modules.first().map_or(0, |root| body_start(&crate::literate::code(&root.file, &root.text), &package.cfg).unwrap_or(root.text.len()));
         let mut loaded = Loaded { package, all, direct, first_unique, cut, opened: None, declared: Vec::new() };
         let mut compiled = loaded.root_cut();
         compiled.version = loaded.package.version.clone();
@@ -2057,16 +2111,40 @@ impl Loaded {
 
     /// The root module's own text, without the expression it ends in, if
     /// it ends in one, and the line breaks after that.
-    pub fn root_text(&self) -> &str {
-        self.package.modules.first().map_or("", |m| m.text[..self.cut.min(m.text.len())].trim_end())
+    pub fn root_text(&self) -> std::borrow::Cow<'_, str> {
+        let Some(m) = self.package.modules.first() else { return "".into() };
+        let cut = self.cut.min(m.text.len());
+        if !crate::literate::is_literate(&m.file) {
+            return m.text[..cut].trim_end().into();
+        }
+        // a literate root keeps its prose and fences, and the expression is
+        // blanked out of the cell it is in
+        let mut text = m.text.clone().into_bytes();
+        let read = crate::literate::read(&m.text);
+        let end = read.cells.iter().find(|c| c.body.contains(&cut)).map_or(cut, |c| c.body.end);
+        for b in &mut text[cut..end] {
+            if *b != b'\n' && *b != b'\r' {
+                *b = b' ';
+            }
+        }
+        String::from_utf8(text).map_or_else(|_| m.text.clone().into(), Into::into)
+    }
+
+    /// [`Loaded::root_text`] as Idyll: a literate root's code cells, blanked
+    /// around.
+    pub fn root_code(&self) -> String {
+        let text = self.root_text();
+        let file = self.package.modules.first().map_or("", |m| m.file.as_str());
+        crate::literate::code(file, &text).into_owned()
     }
 
     /// The expression the root module ends in, which the session leaves
     /// out, if it ends in one.
-    pub fn left_out(&self) -> Option<&str> {
+    pub fn left_out(&self) -> Option<String> {
         let root = self.package.modules.first()?;
-        let rest = root.text.get(self.cut..)?.trim();
-        (!rest.is_empty()).then_some(rest)
+        let code = crate::literate::code(&root.file, &root.text);
+        let rest = code.get(self.cut..)?.trim();
+        (!rest.is_empty()).then(|| rest.to_string())
     }
 
     /// Whether it checked: a session can be inside it.
@@ -2098,7 +2176,7 @@ impl Loaded {
     /// package from the package's name.
     fn root_uses(&self) -> Vec<idyllic_ast::Use> {
         let children = self.children();
-        let mut uses = parsed(self.root_text(), &self.package.cfg).map_or_else(Vec::new, |p| p.uses.into_iter().map(|u| u.node).collect());
+        let mut uses = parsed(&self.root_code(), &self.package.cfg).map_or_else(Vec::new, |p| p.uses.into_iter().map(|u| u.node).collect());
         for u in &mut uses {
             if u.path.first().is_some_and(|first| children.contains(&first.node)) {
                 u.path.insert(0, Spanned::new(self.package.name.clone(), Span::new(0, 0)));
