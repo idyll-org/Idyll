@@ -43,9 +43,19 @@ of its own that alone may write, attaches them to that release by its id,
 adds them to its `SHA256SUMS` and attests them. It attaches them only if the
 tag still points at that commit when they are built (`edge` and `nightly`
 move), and then takes the "follows shortly" sentence out of the release's
-notes. With no runner free again, the next run tries again; a build that
-failed three times for the same release and commit is left until someone
-runs `apple.yml` by hand for its tag.
+notes. With no runner free again, it starts itself again, until one is; a
+build that failed three times for the same release and commit is left until
+someone runs `apple.yml` by hand for its tag.
+
+Until then, the newest Apple-silicon build of `edge` and of `nightly` is the
+one kept under a tag of its own, `edge-aarch64-apple-darwin` and
+`nightly-aarch64-apple-darwin`. `apple.yml` puts every edge and nightly build
+it makes there, also one that `edge` moved past while it was built, and
+replaces it only with a later commit's. A release's files there are the two
+archives and their `SHA256SUMS`, and its name says which build it is, as the
+channel's own does (`nightly <day> <commit>`). On a machine whose build the
+channel's newest release does not have yet, idyllup installs the one under
+`<channel>-<target>`, and says so.
 
 ## Checking a download
 

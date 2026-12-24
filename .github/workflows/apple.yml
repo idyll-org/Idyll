@@ -25,17 +25,25 @@
 # that builds nothing, is the one that writes, and it writes to the release
 # it found (by its id), never to whatever release the tag names by then.
 #
-# `edge` and `nightly` move. A build is attached only if the tag still points
-# at the commit it was built from when the build is done; one that has moved
-# is left to the next run, which builds the new commit if its release lacks
-# the archives too. A version's tag is built only if its commit is on
-# `master`.
+# `edge` and `nightly` move, `edge` as often as every few minutes, and each
+# time to a release with no Apple-silicon build yet. So the newest build of
+# each that there is, is also kept on its own, in a pre-release under the
+# tag `edge-aarch64-apple-darwin` or `nightly-aarch64-apple-darwin`, named as
+# the release it is of (`nightly <day> <commit>`), which is replaced only by
+# a newer build and is never without one: what idyllup installs on Apple
+# silicon while the newest release has none. A build is attached to `edge` or
+# `nightly` itself only if the tag still points at the commit it was built
+# from when the build is done; one that has moved meanwhile is kept there
+# alone, and the next run builds the new commit. A version's tag is built
+# only if its commit is on `master`.
 #
 # It runs every half hour, when edge, nightly or release finishes, and by
 # hand (for one release's tag, or every release). With no runner free, the
-# Mac job is cancelled, and the next run tries again. A build that failed
-# three times for the same release and commit is not tried again on its own:
-# that needs someone to look at it, and a run by hand for its tag.
+# Mac job is cancelled after a quarter of an hour, and `again` starts this
+# workflow over, until a runner takes it (GitHub skips many of the half-hour
+# runs). A build that failed three times for the same release and commit is
+# not tried again on its own: that needs someone to look at it, and a run by
+# hand for its tag.
 
 name: apple
 
@@ -52,7 +60,7 @@ on:
         type: string
         default: ""
 
-# Every job reads, and no more, but `attach`.
+# Every job reads, and no more, but `attach` and `again`.
 permissions:
   contents: read
 
@@ -178,18 +186,35 @@ jobs:
       SHA: ${{ matrix.sha }}
     steps:
       # It may have waited, for a runner or behind another run for the same
-      # tag: the release may have its archives by now, or have moved on.
+      # tag: the release may have its archives by now, or have moved on. An
+      # edge or nightly that has moved on is built all the same, now that
+      # there is a runner, unless a build of that commit or a later one is
+      # kept already: it is newer than the one that is.
       - id: still
-        name: The release still lacks them, at the same commit
+        name: The build is still wanted
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           WANTED: ${{ matrix.lacks }}
+          CHANNEL: ${{ matrix.channel }}
         run: |
           set -euo pipefail
           ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
           sha=${ref#* }
           [ "${ref%% *}" = tag ] && sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)
+          if [ "$sha" != "$SHA" ] && [ "$CHANNEL" != stable ]; then
+            # `ahead`: this commit is after the one kept.
+            on=$(gh api "repos/$GITHUB_REPOSITORY/compare/$TAG-aarch64-apple-darwin...$SHA" --jq .status) || on=none
+            case "$on" in
+              ahead|none)
+                echo "$TAG has moved from ${SHA:0:7} to ${sha:0:7}: built for $TAG-aarch64-apple-darwin"
+                echo "build=true" >> "$GITHUB_OUTPUT" ;;
+              *)
+                echo "$TAG has moved from ${SHA:0:7} to ${sha:0:7}, and as new a build is kept: left to the next run"
+                echo "build=false" >> "$GITHUB_OUTPUT" ;;
+            esac
+            exit 0
+          fi
           if ! have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | join(" ")'); then
             echo "$TAG has no release now (being replaced?): left to the next run"
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -246,7 +271,8 @@ jobs:
           path: idyll-*aarch64-apple-darwin.tar.gz
           if-no-files-found: error
 
-  # What `build` made, attached to the release it was built for: the release
+  # What `build` made, kept as the newest build of its channel for Apple
+  # silicon, and attached to the release it was built for: the release
   # by its id, so that an upload lands on that release or, once it is deleted
   # (edge and nightly replace theirs each time they move), fails, and never
   # on the one that replaced it. Only while the tag still points at the
@@ -281,22 +307,65 @@ jobs:
         with:
           pattern: apple-${{ matrix.tag }}
           path: built
+      - id: built
+        name: Whether anything was built
+        shell: bash
+        run: |
+          if [ -d "built/apple-$TAG" ]; then
+            ls -l "built/apple-$TAG"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "nothing was built for $TAG in this run"
+          fi
+
+      # Kept first, and attached after, so that what is kept is never older
+      # than what was attached. The commit is checked out for its tag to be
+      # pushed, as edge.yml pushes `edge`; nothing in it is run.
+      - if: steps.built.outputs.built == 'true' && matrix.channel != 'stable'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.sha }}
+          path: commit
+      - name: Keep it as the newest for Apple silicon
+        if: steps.built.outputs.built == 'true' && matrix.channel != 'stable'
+        shell: bash
+        env:
+          NAME: nightly ${{ matrix.date }} ${{ matrix.commit }}
+        run: |
+          set -euo pipefail
+          kept="$TAG-aarch64-apple-darwin"
+          # A release of a later commit, or of this one, is left. With no
+          # release (or none yet), whatever the tag says.
+          if gh release view "$kept" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            on=$(gh api "repos/$GITHUB_REPOSITORY/compare/$kept...$SHA" --jq .status) || on=none
+            case "$on" in
+              ahead|none) ;;
+              *) echo "$kept is as new already ($on): left"; exit 0 ;;
+            esac
+          fi
+          mkdir "$RUNNER_TEMP/kept"
+          cp "built/apple-$TAG"/idyll-*aarch64-apple-darwin.tar.gz "$RUNNER_TEMP/kept/"
+          (cd "$RUNNER_TEMP/kept" && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          git -C commit tag -f "$kept"
+          git -C commit push -f origin "refs/tags/$kept"
+          gh release delete "$kept" --repo "$GITHUB_REPOSITORY" --yes || true
+          gh release create "$kept" "$RUNNER_TEMP/kept"/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --title "$NAME" \
+            --notes "The newest \`$TAG\` build for Apple silicon (aarch64-apple-darwin), as of $COMMIT. \`idyllup install $TAG\` installs it on Apple silicon while the \`$TAG\` release itself has none yet."
 
       - id: attach
         name: Attach
+        if: ${{ !cancelled() && steps.built.outputs.built == 'true' }}
         shell: bash
         env:
           LACKS: ${{ matrix.lacks }}
         run: |
           set -euo pipefail
           echo "attached=" >> "$GITHUB_OUTPUT"
-          dir="built/apple-$TAG"
-          if [ ! -d "$dir" ]; then
-            echo "nothing was built for $TAG in this run"
-            exit 0
-          fi
-          cd "$dir"
-          ls -l
+          cd "built/apple-$TAG"
           at() {
             local ref sha
             ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
@@ -357,7 +426,7 @@ jobs:
             upload SHA256SUMS text/plain
           fi
 
-      - if: steps.attach.outputs.attached != ''
+      - if: ${{ !cancelled() && steps.built.outputs.built == 'true' }}
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: built/apple-${{ matrix.tag }}/idyll-*aarch64-apple-darwin.tar.gz
@@ -377,3 +446,40 @@ jobs:
             grep -vF "$follows" notes.md > notes.new || true
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F "body=@notes.new" >/dev/null
           fi
+
+  # A Mac job that no runner took ends cancelled, after a quarter of an hour
+  # of waiting. This starts the workflow again, which looks afresh at what
+  # each release lacks and waits for a runner anew, and so on until one takes
+  # it: a run started by hand or by this is one GitHub does not skip, as it
+  # does most of the half-hour ones. Not for a build that failed, nor for one
+  # cancelled at once (by a later run for the same tag, or by hand), nor
+  # where a later run is under way, which does this itself: so there is one
+  # such chain at most.
+  again:
+    name: try again
+    needs: [missing, build, attach]
+    if: ${{ !cancelled() && needs.missing.outputs.releases != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          waited=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            [.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0)
+              | select((.completed_at | fromdate) - (.created_at | fromdate) > 600) | .name] | join(", ")')
+          if [ -z "$waited" ]; then
+            echo "no build went without a runner"
+            exit 0
+          fi
+          later=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apple.yml/runs?per_page=30" --jq "
+            [.workflow_runs[] | select(.status != \"completed\" and .id > $GITHUB_RUN_ID) | .id] | join(\" \")")
+          if [ -n "$later" ]; then
+            echo "no runner took: $waited. A later run is under way ($later), and tries again"
+            exit 0
+          fi
+          echo "no runner took: $waited. Starting again"
+          gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
