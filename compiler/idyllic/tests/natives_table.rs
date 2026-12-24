@@ -3,8 +3,8 @@
 //! so that a native added or changed here is added or changed there in the
 //! same change, rather than found later by boot/'s differential tests.
 //!
-//! Only the table is written out (the lines after `table =`, to `Nil`); the
-//! rest of the file is boot/'s own. To write it out again:
+//! Only the table is written out (the lines after `table =`, to `Nil`), set
+//! out as `idyll fmt` sets it out; the rest of the file is boot/'s own. To write it out again:
 //!
 //!     IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table
 //!
@@ -78,7 +78,15 @@ fn render() -> String {
         ));
     }
     out.push_str("  Nil\n");
-    out
+    set_out(&out)
+}
+
+/// The table as `idyll fmt` sets it out, as it is in boot/, which CI holds
+/// to `idyll fmt --check`.
+fn set_out(table: &str) -> String {
+    let item = format!("table =\n{table}");
+    let out = idyllic_format::format(&item).unwrap_or_else(|e| panic!("the table does not parse: {e:?}"));
+    out.strip_prefix("table =\n").unwrap_or_else(|| panic!("`idyll fmt` moved `table =`:\n{out}")).to_string()
 }
 
 #[test]
@@ -87,8 +95,15 @@ fn boots_table_of_natives_is_native_all() {
     let file = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("no {} ({e})", path.display()));
     let start = file.find("\ntable =\n").map(|i| i + "\ntable =\n".len());
     let start = start.unwrap_or_else(|| panic!("{}: no line `table =`", path.display()));
-    let end = file[start..].find("\n  Nil\n").map(|i| start + i + "\n  Nil\n".len());
-    let end = end.unwrap_or_else(|| panic!("{}: no line `  Nil` ending the table", path.display()));
+    let end = file[start..]
+        .split_inclusive('\n')
+        .scan(start, |at, line| {
+            *at += line.len();
+            Some((*at, line))
+        })
+        .find(|(_, line)| line.trim() == "Nil")
+        .map(|(at, _)| at);
+    let end = end.unwrap_or_else(|| panic!("{}: no line `Nil` ending the table", path.display()));
     let (old, new) = (&file[start..end], render());
     if old == new {
         return;

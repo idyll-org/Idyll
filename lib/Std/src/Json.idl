@@ -8,7 +8,10 @@
 --
 -- The grammar is written with `Std.String.Parse`, following RFC 8259 but for
 -- one gap noted at `stringLit`; it says what is wrong with text that is not
--- JSON. Text is read first by a scanner over its bytes, written as loops,
+-- JSON: a number with a leading zero (`007`) is not, nor is a string with a
+-- control character in it unescaped (a line break, a tab). An object whose
+-- names repeat is read with every member, in order, and `get` answers the
+-- last of them, as JavaScript and most other readers do. Text is read first by a scanner over its bytes, written as loops,
 -- which answers only what the grammar would and gives up wherever it is not
 -- sure, to the grammar. Writing a value out is the inverse of reading it,
 -- to the last bit of every finite float (`-0.0` too); a float that is not
@@ -108,13 +111,13 @@ asObject : (v : Json) -> Maybe (Vector (String, Json))
 asObject (Object fs) = Just fs
 asObject other = Nothing
 
--- What `key` holds, if this is an object with it.
+-- What `key` holds, if this is an object with it: the last member it names,
+-- where more than one does.
 @pub
 get : (key : String) -> (v : Json) -> Maybe Json
 get key (Object fields) =
-  case V.find (\(f : (String, Json)) -> fst f == key) fields of
-    Just f -> Just (snd f)
-    Nothing -> Nothing
+  V.foldl (\(found : Maybe Json) (f : (String, Json)) ->
+    if fst f == key then Just (snd f) else found) Nothing fields
 get key other = Nothing
 
 -- The element at `i`, if this is an array with one.
@@ -233,7 +236,10 @@ scanText s n from i pieces =
       c = stringByteAt s i
     in if c == 34
       then Read (joined (stringSlice s from i :: pieces)) (i + 1)
-      else if c == 92 then scanEscape s n from i pieces else scanText s n from (i + 1) pieces
+      else if c == 92
+        then scanEscape s n from i pieces
+        -- a control character, left to the grammar to refuse
+        else if c < 32 then Unread else scanText s n from (i + 1) pieces
 
 joined : (pieces : List String) -> String
 joined (p :: Nil) = p
@@ -370,7 +376,7 @@ numberEnd s n i =
 
 -- An integer of at most eighteen digits is added up here; anything else that
 -- starts as a number goes to the grammar's `number`, by itself (where one an
--- `Int` cannot hold is a `Float`).
+-- `Int` cannot hold is a `Float`), and so does a leading zero, to be refused.
 scanNumber : (s : String) -> (n : Int) -> (i : Int) -> Scan
 scanNumber s n i =
   let
@@ -381,13 +387,15 @@ scanNumber s n i =
     stop = digitsEnd s n start
   in if stop == start
     then Lost
-    else if (if stop < n then numberMore (stringByteAt s stop) else False)
-      then byGrammar s n i
-      else if stop - start > 18
+    else if (if stop - start > 1 then stringByteAt s start == 48 else False)
+      then Lost
+      else if (if stop < n then numberMore (stringByteAt s stop) else False)
         then byGrammar s n i
-        else let
-          v = digitsValue s start stop 0
-        in Got (Json.Int (if negative then 0 - v else v)) stop
+        else if stop - start > 18
+          then byGrammar s n i
+          else let
+            v = digitsValue s start stop 0
+          in Got (Json.Int (if negative then 0 - v else v)) stop
 
 byGrammar : (s : String) -> (n : Int) -> (i : Int) -> Scan
 byGrammar s n i =
@@ -532,7 +540,15 @@ number u =
   let
     minus = P.option False (P.mapTo True (C.char '-'))
   in P.label "a number" (P.bind minus (\(negative : Bool) ->
-    P.alt (floatOf negative) (integerOf negative)))
+    P.skipThen noLeadingZero (P.alt (floatOf negative) (integerOf negative))))
+
+-- Not a zero with another digit after it: `0` and `0.5` are numbers, `007`
+-- and `00.5` are not (RFC 8259, section 6).
+noLeadingZero : Parser String ()
+noLeadingZero =
+  P.label "a number with no leading zero" (P.notFollowedBy (P.try (P.skipThen (C.char '0') (P.satisfy (\(c
+     : Char) ->
+    isDigitByte (charCode c))))))
 
 -- Negated by multiplying: `0.0 - x` is `0.0`, not `-0.0`, where `x` is
 -- `0.0`, so `-0.0` would not read back as it was written.
@@ -586,8 +602,12 @@ stringLit u =
     chars = P.skipThen (C.char '"') (P.manyTill (P.alt escape plainChar) (C.char '"'))
   in P.label "a string" (P.map (\(cs : Vector Char) -> charsToString (V.toArray cs)) chars)
 
+-- Any character but a quote, a backslash or a control character, which
+-- must be escaped (RFC 8259, section 7).
 plainChar : Parser String Char
-plainChar = P.satisfy (\(c : Char) -> if charCode c == 34 then False else charCode c != 92)
+plainChar =
+  P.satisfy (\(c : Char) ->
+    if charCode c == 34 then False else if charCode c == 92 then False else charCode c >= 32)
 
 escapeAs : (c : Char) -> (k : Int) -> Parser String Char
 escapeAs c k = P.mapTo (charFromCode k) (C.char c)

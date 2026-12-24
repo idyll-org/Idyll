@@ -24,6 +24,7 @@ pub mod editor;
 pub mod find;
 pub mod finder;
 pub mod fmt;
+pub mod framing;
 pub mod git;
 pub mod incremental;
 pub mod init;
@@ -41,6 +42,7 @@ pub mod status;
 pub mod target;
 pub mod testing;
 pub mod update;
+pub mod user_dirs;
 pub mod viewer;
 pub mod workspace;
 

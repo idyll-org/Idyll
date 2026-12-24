@@ -189,6 +189,11 @@ pub enum PatKind {
     /// `{p}`: the next implicit argument (`@{p}`: the next auto one),
     /// matched against `p`. Only an equation's own patterns may be one.
     Implicit(idyllic_ast::Icit, Box<Pattern>),
+    /// `.D`: a copattern, the destructor `D` of what the patterns before it
+    /// define (docs/CODATA.md). Only among an equation's own patterns: the
+    /// patterns after it are for what `D` takes. A `cocase` is a function
+    /// of no arguments by such equations, each starting with one.
+    Proj(Ident),
 }
 
 /// `data T (a : k) .. : kind where ..` or `data T (a : k) .. = C t .. | ..`
@@ -209,6 +214,10 @@ pub struct DataDecl {
     pub linear: bool,
     /// whether it is a trait's record, which instances are of
     pub is_trait: bool,
+    /// whether it is `codata`: its `ctors` are then its destructors, each
+    /// a [`CtorShape::Sig`] whose first explicit argument is the value
+    /// observed
+    pub codata: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +403,10 @@ pub struct PackageNames {
     /// its definitions `@match_pattern` lets a pattern name
     #[serde(default)]
     pub match_patterns: Vec<usize>,
+    /// its codata types, whose destructors are in `fields` as a record's
+    /// projections are
+    #[serde(default)]
+    pub codatas: Vec<usize>,
 }
 
 /// A type's constructors, or an effect's operations: each name, with its

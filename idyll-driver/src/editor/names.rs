@@ -627,7 +627,7 @@ impl Walker<'_> {
             P::Con(_, ps) | P::SeqCons(ps) => ps.iter().for_each(|q| self.pattern(q)),
             P::Implicit(_, q) => self.pattern(q),
             P::Dot(t) => self.term(t),
-            P::Wild | P::Lit(_) | P::SeqNil => {}
+            P::Wild | P::Lit(_) | P::SeqNil | P::Proj(_) => {}
         }
     }
 }

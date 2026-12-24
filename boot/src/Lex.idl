@@ -146,42 +146,61 @@ opKind w = if stringByteAt w 0 == 58 then ConOp else Op
 
 -- Past the `.Upper` segments after an upper-case name that ends at `i`.
 uppers : (s : String) -> (i : Int) -> Int ! Div
-uppers s i = if byte s i == 46 and isUpper (byte s (i + 1)) then uppers s (while isNameByte s (i + 2)) else i
+uppers s i =
+  if byte s i == 46 and isUpper (byte s (i + 1)) then uppers s (while isNameByte s (i + 2)) else i
 
 -- An upper-case name at `i`: a name, `Type`, or a qualified name.
 upperWord : (s : String) -> (i : Int) -> Tok ! Div
 upperWord s i =
-  let first = while isNameByte s (i + 1) in
-  let segs = uppers s first in
-  if byte s segs == 46 and isLowerStart (byte s (segs + 1))
-  then Tok { kind = QualLower, start = i, stop = while isNameByte s (segs + 2) }
-  else if segs > first then Tok { kind = QualUpper, start = i, stop = segs }
-  else if stringSlice s i first == "Type" then Tok { kind = TypeKeyword, start = i, stop = first }
-  else Tok { kind = Upper, start = i, stop = first }
+  let
+    first = while isNameByte s (i + 1)
+  in let
+    segs = uppers s first
+  in if byte s segs == 46 and isLowerStart (byte s (segs + 1))
+    then Tok { kind = QualLower, start = i, stop = while isNameByte s (segs + 2) }
+    else if segs > first
+      then Tok { kind = QualUpper, start = i, stop = segs }
+      else if stringSlice s i first == "Type"
+        then Tok { kind = TypeKeyword, start = i, stop = first }
+        else Tok { kind = Upper, start = i, stop = first }
 
 -- A number at `i`, whose first byte is a digit.
 number : (s : String) -> (i : Int) -> Tok ! Div
 number s i =
-  let next = byte s (i + 1) in
-  let prefixed = \(radix : Int) (p : (b : Int) -> Bool) -> if byte s i == 48 and next == radix and p (byte s (i + 2)) then while p s (i + 2) else 0 - 1 in
-  let bin = prefixed 98 isBinDigit in
-  let oct = prefixed 111 isOctDigit in
-  let hex = prefixed 120 isHexDigit in
-  let digits = while isDigit s i in
-  if bin > 0 then Tok { kind = Kind.Int, start = i, stop = bin }
-  else if oct > 0 then Tok { kind = Kind.Int, start = i, stop = oct }
-  else if hex > 0 then Tok { kind = Kind.Int, start = i, stop = hex }
-  else if byte s digits == 46 and isDigit (byte s (digits + 1)) then Tok { kind = Kind.Float, start = i, stop = while isDigit s (digits + 1) }
-  else if byte s i == 48 then Tok { kind = Kind.Int, start = i, stop = i + 1 }
-  else Tok { kind = Kind.Int, start = i, stop = digits }
+  let
+    next = byte s (i + 1)
+  in let
+    prefixed =
+      \(radix : Int) (p : (b : Int) -> Bool) ->
+        if byte s i == 48 and next == radix and p (byte s (i + 2)) then while p s (i + 2) else 0 - 1
+  in let
+    bin = prefixed 98 isBinDigit
+  in let
+    oct = prefixed 111 isOctDigit
+  in let
+    hex = prefixed 120 isHexDigit
+  in let
+    digits = while isDigit s i
+  in if bin > 0
+    then Tok { kind = Kind.Int, start = i, stop = bin }
+    else if oct > 0
+      then Tok { kind = Kind.Int, start = i, stop = oct }
+      else if hex > 0
+        then Tok { kind = Kind.Int, start = i, stop = hex }
+        else if byte s digits == 46 and isDigit (byte s (digits + 1))
+          then Tok { kind = Kind.Float, start = i, stop = while isDigit s (digits + 1) }
+          else if byte s i == 48
+            then Tok { kind = Kind.Int, start = i, stop = i + 1 }
+            else Tok { kind = Kind.Int, start = i, stop = digits }
 
 -- A run of operator characters at `i`, or the comment `--` starts.
 operator : (s : String) -> (i : Int) -> Maybe Tok ! Div
 operator s i =
-  if byte s i == 45 and byte s (i + 1) == 45 then Nothing
-  else
-    let end = while isOpByte s i in
-    Just (Tok { kind = opKind (stringSlice s i end), start = i, stop = end })
+  if byte s i == 45 and byte s (i + 1) == 45
+    then Nothing
+    else let
+      end = while isOpByte s i
+    in Just (Tok { kind = opKind (stringSlice s i end), start = i, stop = end })
 
 -- Past a comment from `i`: up to the end of its line.
 comment : (s : String) -> (i : Int) -> Int ! Div
@@ -195,13 +214,17 @@ backtick s i = backtickSegment s i (i + 1)
 
 backtickSegment : (s : String) -> (start : Int) -> (j : Int) -> Tok ! Div
 backtickSegment s start j =
-  if isLetter (byte s j) then
-    let end = while isNameByte s (j + 1) in
-    let b = byte s end in
-    if b == 96 then Tok { kind = Backtick, start = start, stop = end + 1 }
-    else if b == 46 then backtickSegment s start (end + 1)
-    else Tok { kind = Error, start = start, stop = end }
-  else Tok { kind = Error, start = start, stop = (if j > start + 1 then j else start + 1) }
+  if isLetter (byte s j)
+    then let
+      end = while isNameByte s (j + 1)
+    in let
+      b = byte s end
+    in if b == 96
+      then Tok { kind = Backtick, start = start, stop = end + 1 }
+      else if b == 46
+        then backtickSegment s start (end + 1)
+        else Tok { kind = Error, start = start, stop = end }
+    else Tok { kind = Error, start = start, stop = (if j > start + 1 then j else start + 1) }
 
 -- A character at `i`, its quote: `'c'`, `'\n'`, `'\u{1F600}'`. As logos
 -- has it, `''` is an error of two bytes, a quote with nothing after it on
@@ -209,26 +232,32 @@ backtickSegment s start j =
 -- the quote it lacks.
 character : (s : String) -> (i : Int) -> Tok ! Div
 character s i =
-  let c = byte s (i + 1) in
-  if c == 39 then Tok { kind = Error, start = i, stop = i + 2 }
-  else if isLineEnd c then Tok { kind = Error, start = i, stop = i + 1 }
-  else if c == 92 and isLineEnd (byte s (i + 2)) then Tok { kind = Error, start = i, stop = i + 1 }
-  else
-    let w = charBody s i in
-    if byte s (i + 1 + w) == 39 then Tok { kind = Kind.Char, start = i, stop = i + w + 2 }
-    else Tok { kind = Error, start = i, stop = i + 1 + w }
+  let
+    c = byte s (i + 1)
+  in if c == 39
+    then Tok { kind = Error, start = i, stop = i + 2 }
+    else if isLineEnd c
+      then Tok { kind = Error, start = i, stop = i + 1 }
+      else if c == 92 and isLineEnd (byte s (i + 2))
+        then Tok { kind = Error, start = i, stop = i + 1 }
+        else let
+          w = charBody s i
+        in if byte s (i + 1 + w) == 39
+          then Tok { kind = Kind.Char, start = i, stop = i + w + 2 }
+          else Tok { kind = Error, start = i, stop = i + 1 + w }
 
 -- The bytes of the character whose quote is at `i`, past the quote: one
 -- character, one escape, or an escape with digits (`\x`, `\u`, `\U`) as
 -- far as its digits and braces go, which the quote must then follow.
 charBody : (s : String) -> (i : Int) -> Int ! Div
 charBody s i =
-  let c = byte s (i + 1) in
-  let e = byte s (i + 2) in
-  if c == 92 and (e == 120 or e == 117 or e == 85) and isEscapeDigit (byte s (i + 3)) then
-    while isEscapeDigit s (i + 3) - (i + 1)
-  else if c == 92 then 1 + widthAt s (i + 2)
-  else widthOf c
+  let
+    c = byte s (i + 1)
+  in let
+    e = byte s (i + 2)
+  in if c == 92 and (e == 120 or e == 117 or e == 85) and isEscapeDigit (byte s (i + 3))
+    then while isEscapeDigit s (i + 3) - (i + 1)
+    else if c == 92 then 1 + widthAt s (i + 2) else widthOf c
 
 -- A hexadecimal digit or a brace: what an escape with digits is read as
 -- far as.
@@ -243,11 +272,17 @@ plainString s i = plainFrom s i (i + 1)
 
 plainFrom : (s : String) -> (start : Int) -> (j : Int) -> Tok ! Div
 plainFrom s start j =
-  let b = byte s j in
-  if b == 34 then Tok { kind = Str, start = start, stop = j + 1 }
-  else if isLineEnd b then Tok { kind = Error, start = start, stop = j }
-  else if b == 92 then (if isLineEnd (byte s (j + 1)) then Tok { kind = Error, start = start, stop = j } else plainFrom s start (j + 1 + widthAt s (j + 1)))
-  else plainFrom s start (j + 1)
+  let
+    b = byte s j
+  in if b == 34
+    then Tok { kind = Str, start = start, stop = j + 1 }
+    else if isLineEnd b
+      then Tok { kind = Error, start = start, stop = j }
+      else if b == 92
+        then (if isLineEnd (byte s (j + 1))
+          then Tok { kind = Error, start = start, stop = j }
+          else plainFrom s start (j + 1 + widthAt s (j + 1)))
+        else plainFrom s start (j + 1)
 
 -- ---------------------------------------------------------------------------
 -- Strings with holes
@@ -264,33 +299,46 @@ interpolated s start = scanString s (start + 1) V.empty
 
 scanString : (s : String) -> (i : Int) -> (holes : Vector (Int, Int)) -> Maybe Read ! Div
 scanString s i holes =
-  let b = byte s i in
-  if isLineEnd b then (if V.isEmpty holes then Nothing else Just (Read.Read i False holes))
-  else if b == 34 then (if V.isEmpty holes then Nothing else Just (Read.Read (i + 1) True holes))
-  else if b == 92 then scanString s (i + 1 + widthAt s (i + 1)) holes
-  else if b == 36 and byte s (i + 1) == 123 then
-    case holeEnd s (i + 2) (i + 2) 0 of
-      Just close -> scanString s (close + 1) (V.pushBack holes (i + 2, close))
-      -- a hole never closed runs to the end
-      Nothing -> Just (Read.Read (stringByteLength s) False (V.pushBack holes (i + 2, stringByteLength s)))
-  else scanString s (i + widthAt s i) holes
+  let
+    b = byte s i
+  in if isLineEnd b
+    then (if V.isEmpty holes then Nothing else Just (Read.Read i False holes))
+    else if b == 34
+      then (if V.isEmpty holes then Nothing else Just (Read.Read (i + 1) True holes))
+      else if b == 92
+        then scanString s (i + 1 + widthAt s (i + 1)) holes
+        else if b == 36 and byte s (i + 1) == 123
+          then case holeEnd s (i + 2) (i + 2) 0 of
+            Just close -> scanString s (close + 1) (V.pushBack holes (i + 2, close))
+            -- a hole never closed runs to the end
+            Nothing ->
+              Just (Read.Read (stringByteLength s) False (V.pushBack holes (i + 2, stringByteLength s)))
+          else scanString s (i + widthAt s i) holes
 
 -- Where the hole whose text starts at `open` ends: its `}`, past any braces,
 -- strings and characters inside it.
 holeEnd : (s : String) -> (open : Int) -> (i : Int) -> (depth : Int) -> Maybe Int ! Div
 holeEnd s open i depth =
-  let b = byte s i in
-  if b < 0 or b == 10 or b == 13 then Nothing
-  else if b == 123 then holeEnd s open (i + 1) (depth + 1)
-  else if b == 125 then (if depth == 0 then Just i else holeEnd s open (i + 1) (depth - 1))
-  else if b == 34 then (case stringEnd s (i + 1) of
-    Just j -> holeEnd s open j depth
-    Nothing -> Nothing)
-  -- an apostrophe after a word character is part of a name (`xs'`)
-  else if b == 39 and not (i > open and isWordByte (byte s (i - 1))) then
-    let n = charBody s i in
-    if byte s (i + 1 + n) == 39 then holeEnd s open (i + n + 2) depth else holeEnd s open (i + 1) depth
-  else holeEnd s open (i + 1) depth
+  let
+    b = byte s i
+  in if b < 0 or b == 10 or b == 13
+    then Nothing
+    else if b == 123
+      then holeEnd s open (i + 1) (depth + 1)
+      else if b == 125
+        then (if depth == 0 then Just i else holeEnd s open (i + 1) (depth - 1))
+        else if b == 34
+          then (case stringEnd s (i + 1) of
+            Just j -> holeEnd s open j depth
+            Nothing -> Nothing)
+          -- an apostrophe after a word character is part of a name (`xs'`)
+          else if b == 39 and not (i > open and isWordByte (byte s (i - 1)))
+            then let
+              n = charBody s i
+            in if byte s (i + 1 + n) == 39
+              then holeEnd s open (i + n + 2) depth
+              else holeEnd s open (i + 1) depth
+            else holeEnd s open (i + 1) depth
 
 not : (b : Bool) -> Bool
 not b = if b then False else True
@@ -301,41 +349,80 @@ isWordByte b = isDigit b or isUpper b or (b >= 97 and b <= 122) or b == 95
 -- Past the string whose text starts at `i`, holes and all.
 stringEnd : (s : String) -> (i : Int) -> Maybe Int ! Div
 stringEnd s i =
-  let b = byte s i in
-  if b < 0 or b == 10 or b == 13 then Nothing
-  else if b == 34 then Just (i + 1)
-  else if b == 92 then stringEnd s (i + 2)
-  else if b == 36 and byte s (i + 1) == 123 then (case holeEnd s (i + 2) (i + 2) 0 of
-    Just c -> stringEnd s (c + 1)
-    Nothing -> Nothing)
-  else stringEnd s (i + 1)
+  let
+    b = byte s i
+  in if b < 0 or b == 10 or b == 13
+    then Nothing
+    else if b == 34
+      then Just (i + 1)
+      else if b == 92
+        then stringEnd s (i + 2)
+        else if b == 36 and byte s (i + 1) == 123
+          then (case holeEnd s (i + 2) (i + 2) 0 of
+            Just c -> stringEnd s (c + 1)
+            Nothing -> Nothing)
+          else stringEnd s (i + 1)
 
 -- Nothing but spaces: what a hole may not hold.
 isBlankText : (s : String) -> (i : Int) -> (end : Int) -> Bool ! Div
 isBlankText s i end =
-  if i >= end then True
-  else
-    let b = byte s i in
-    if b == 32 or b == 9 or b == 10 or b == 13 or b == 11 or b == 12 then isBlankText s (i + 1) end else False
+  if i >= end
+    then True
+    else let
+      b = byte s i
+    in if b == 32 or b == 9 or b == 10 or b == 13 or b == 11 or b == 12
+      then isBlankText s (i + 1) end
+      else False
 
 -- A string read by hand, as its pieces and the tokens of its holes, each
 -- hole's text lexed again on its own.
-pieces : (s : String) -> (base : Int) -> (start : Int) -> (read : Read) -> (out : Lexed) -> Lexed ! Div
-pieces s base start (Read.Read end closed holes) out = piecesFrom s base end closed holes 0 start out
+pieces
+   : (s : String)
+  -> (base : Int)
+  -> (start : Int)
+  -> (read : Read)
+  -> (out : Lexed)
+  -> Lexed ! Div
+pieces s base start (Read.Read end closed holes) out =
+  piecesFrom s base end closed holes 0 start out
 
-piecesFrom : (s : String) -> (base : Int) -> (end : Int) -> (closed : Bool) -> (holes : Vector (Int, Int)) -> (k : Int) -> (from : Int) -> (out : Lexed) -> Lexed ! Div
-piecesFrom s base end closed holes k from out = case V.get holes k of
-  Nothing ->
-    let last = push out (Tok { kind = InterpEnd, start = base + from, stop = base + end }) in
-    if closed then last else wrong last
-  Just (open, close) ->
-    let piece = Tok { kind = (if k == 0 then InterpStart else InterpMid), start = base + from, stop = base + open } in
-    let out2 = push out piece in
-    let hole = Tok { kind = Error, start = base + open, stop = base + close } in
-    let out3 = if isBlankText s open close then push out2 hole else lexFrom (stringSlice s open close) (base + open) 0 out2 in
-    -- a `${` never closed: the string ends with it
-    if k + 1 == V.len holes and close >= stringByteLength s then wrong out3
-    else piecesFrom s base end closed holes (k + 1) close out3
+piecesFrom
+   : (s : String)
+  -> (base : Int)
+  -> (end : Int)
+  -> (closed : Bool)
+  -> (holes : Vector (Int, Int))
+  -> (k : Int)
+  -> (from : Int)
+  -> (out : Lexed)
+  -> Lexed ! Div
+piecesFrom s base end closed holes k from out =
+  case V.get holes k of
+    Nothing ->
+      let
+        last = push out (Tok { kind = InterpEnd, start = base + from, stop = base + end })
+      in if closed then last else wrong last
+    Just (open, close) ->
+      let
+        piece =
+          Tok {
+            kind = (if k == 0 then InterpStart else InterpMid),
+            start = base + from,
+            stop = base + open
+          }
+      in let
+        out2 = push out piece
+      in let
+        hole = Tok { kind = Error, start = base + open, stop = base + close }
+      in let
+        out3 =
+          if isBlankText s open close
+            then push out2 hole
+            else lexFrom (stringSlice s open close) (base + open) 0 out2
+      in -- a `${` never closed: the string ends with it
+      if k + 1 == V.len holes and close >= stringByteLength s
+        then wrong out3
+        else piecesFrom s base end closed holes (k + 1) close out3
 
 -- ---------------------------------------------------------------------------
 -- The lexer
@@ -347,7 +434,11 @@ record Lexed = { toks : Vector Tok, errors : Int }
 
 -- A token after the others; an error token is something wrong.
 push : (out : Lexed) -> (t : Tok) -> Lexed
-push out t = Lexed { toks = V.pushBack out.toks t, errors = (if t.kind == Error then out.errors + 1 else out.errors) }
+push out t =
+  Lexed {
+    toks = V.pushBack out.toks t,
+    errors = (if t.kind == Error then out.errors + 1 else out.errors)
+  }
 
 -- Something wrong that is no token.
 wrong : (out : Lexed) -> Lexed
@@ -400,52 +491,90 @@ countDirection s i n =
 -- of the source, as a hole's text does.
 lexFrom : (s : String) -> (base : Int) -> (i : Int) -> (out : Lexed) -> Lexed ! Div
 lexFrom s base i out =
-  let b = byte s i in
-  if b < 0 then out
-  else if isBlank b then lexFrom s base (while isBlank s i) out
-  else if b == 13 and byte s (i + 1) == 10 then lexFrom s base (i + 2) (push out (Tok { kind = Newline, start = base + i, stop = base + i + 2 }))
-  else if b == 10 or b == 13 or b == 12 then lexFrom s base (i + 1) (push out (Tok { kind = Newline, start = base + i, stop = base + i + 1 }))
-  else if b == 34 then
-    let plain = plainString s i in
-    case interpolated s i of
-      Just (Read.Read end closed holes) ->
-        let after = if plain.stop > end then plain.stop else end in
-        lexFrom s base after (pieces s base i (Read.Read end closed holes) out)
-      Nothing -> taken s base plain out
-  else if b == 45 and byte s (i + 1) == 45 then lexFrom s base (comment s i) out
-  else taken s base (tokenAt s i b) out
+  let
+    b = byte s i
+  in if b < 0
+    then out
+    else if isBlank b
+      then lexFrom s base (while isBlank s i) out
+      else if b == 13 and byte s (i + 1) == 10
+        then lexFrom s base (i + 2) (push out (Tok {
+          kind = Newline,
+          start = base + i,
+          stop = base + i + 2
+        }))
+        else if b == 10 or b == 13 or b == 12
+          then lexFrom s base (i + 1) (push out (Tok {
+            kind = Newline,
+            start = base + i,
+            stop = base + i + 1
+          }))
+          else if b == 34
+            then let
+              plain = plainString s i
+            in case interpolated s i of
+              Just (Read.Read end closed holes) ->
+                let
+                  after = if plain.stop > end then plain.stop else end
+                in lexFrom s base after (pieces s base i (Read.Read end closed holes) out)
+              Nothing -> taken s base plain out
+            else if b == 45 and byte s (i + 1) == 45
+              then lexFrom s base (comment s i) out
+              else taken s base (tokenAt s i b) out
 
 -- A token, put after `out`, and lexing on from its end.
 taken : (s : String) -> (base : Int) -> (t : Tok) -> (out : Lexed) -> Lexed ! Div
-taken s base t out = lexFrom s base t.stop (push out (Tok { kind = t.kind, start = base + t.start, stop = base + t.stop }))
+taken s base t out =
+  lexFrom s base t.stop (push out (Tok {
+    kind = t.kind,
+    start = base + t.start,
+    stop = base + t.stop
+  }))
 
 -- The token at `i`, whose first byte `b` is no space, newline, quote or
 -- comment.
 tokenAt : (s : String) -> (i : Int) -> (b : Int) -> Tok ! Div
 tokenAt s i b =
-  if isUpper b then upperWord s i
-  else if isLowerStart b then
-    let end = while isNameByte s (i + 1) in
-    Tok { kind = lowerKind (stringSlice s i end), start = i, stop = end }
-  else if isDigit b then number s i
-  else if b == 63 and isLowerStart (byte s (i + 1)) then Tok { kind = Goal, start = i, stop = while isNameByte s (i + 2) }
-  else if isOpByte b then case operator s i of
-    Just t -> t
-    Nothing -> Tok { kind = Error, start = i, stop = i + 1 }
-  else if b == 39 then character s i
-  else if b == 96 then backtick s i
-  else if b == 40 then one LParen i
-  else if b == 41 then one RParen i
-  else if b == 123 then one LBrace i
-  else if b == 125 then one RBrace i
-  else if b == 91 then one LBracket i
-  else if b == 93 then one RBracket i
-  else if b == 35 then one Hash i
-  else if b == 59 then one Semi i
-  else if b == 44 then one Comma i
-  -- `∞`, the infinite grade: E2 88 9E
-  else if b == 226 and byte s (i + 1) == 136 and byte s (i + 2) == 158 then Tok { kind = Infinity, start = i, stop = i + 3 }
-  else Tok { kind = Error, start = i, stop = i + widthOf b }
+  if isUpper b
+    then upperWord s i
+    else if isLowerStart b
+      then let
+        end = while isNameByte s (i + 1)
+      in Tok { kind = lowerKind (stringSlice s i end), start = i, stop = end }
+      else if isDigit b
+        then number s i
+        else if b == 63 and isLowerStart (byte s (i + 1))
+          then Tok { kind = Goal, start = i, stop = while isNameByte s (i + 2) }
+          else if isOpByte b
+            then case operator s i of
+              Just t -> t
+              Nothing -> Tok { kind = Error, start = i, stop = i + 1 }
+            else if b == 39
+              then character s i
+              else if b == 96
+                then backtick s i
+                else if b == 40
+                  then one LParen i
+                  else if b == 41
+                    then one RParen i
+                    else if b == 123
+                      then one LBrace i
+                      else if b == 125
+                        then one RBrace i
+                        else if b == 91
+                          then one LBracket i
+                          else if b == 93
+                            then one RBracket i
+                            else if b == 35
+                              then one Hash i
+                              else if b == 59
+                                then one Semi i
+                                else if b == 44
+                                  then one Comma i
+                                  -- `∞`, the infinite grade: E2 88 9E
+                                  else if b == 226 and byte s (i + 1) == 136 and byte s (i + 2) == 158
+                                    then Tok { kind = Infinity, start = i, stop = i + 3 }
+                                    else Tok { kind = Error, start = i, stop = i + widthOf b }
 
 one : (k : Kind) -> (i : Int) -> Tok
 one k i = Tok { kind = k, start = i, stop = i + 1 }

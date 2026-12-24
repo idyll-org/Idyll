@@ -36,7 +36,7 @@ const QUIET: Duration = Duration::from_millis(150);
 /// VS Code extension's probe does: `idyll lsp --stdio`, with nothing to read)
 /// is no failure.
 pub fn serve() -> Result<(), String> {
-    let (connection, io) = Connection::stdio();
+    let (connection, io) = stdio();
     let (id, params) = match connection.initialize_start() {
         Ok(started) => started,
         Err(_) => {
@@ -60,6 +60,58 @@ pub fn serve() -> Result<(), String> {
     drop(connection);
     let _ = io.join();
     outcome
+}
+
+/// The connection over standard input and output, as `lsp-server`'s
+/// `Connection::stdio` makes it, but reading messages as the debug adapter
+/// does (see [`crate::framing`]): a header line, or a body, longer than any
+/// an editor sends is not taken into memory, and a message that is not one
+/// is passed over. Its threads, to join once the connection is dropped.
+fn stdio() -> (Connection, Io) {
+    let (to_writer, from_server) = crossbeam_channel::bounded::<Message>(0);
+    let writer = std::thread::Builder::new()
+        .name("LspServerWriter".to_owned())
+        .spawn(move || {
+            let stdout = std::io::stdout();
+            let mut stdout = stdout.lock();
+            from_server.into_iter().try_for_each(|m| m.write(&mut stdout))
+        })
+        .expect("the writer starts");
+    let (to_server, from_reader) = crossbeam_channel::bounded::<Message>(0);
+    let reader = std::thread::Builder::new()
+        .name("LspServerReader".to_owned())
+        .spawn(move || {
+            let stdin = std::io::stdin();
+            let mut stdin = stdin.lock();
+            while let Some(frame) = crate::framing::read_frame(&mut stdin) {
+                let crate::framing::Frame::Body(body) = frame else { continue };
+                let Ok(msg) = serde_json::from_slice::<Message>(&body) else { continue };
+                let exit = matches!(&msg, Message::Notification(n) if n.method == "exit");
+                if to_server.send(msg).is_err() || exit {
+                    break;
+                }
+            }
+        })
+        .expect("the reader starts");
+    (Connection { sender: to_writer, receiver: from_reader }, Io { reader, writer })
+}
+
+/// The threads of a connection [`stdio`] made.
+struct Io {
+    reader: std::thread::JoinHandle<()>,
+    writer: std::thread::JoinHandle<std::io::Result<()>>,
+}
+
+impl Io {
+    /// Wait for the writer to have written everything sent (and the reader
+    /// to have stopped, if it has: one waiting on an editor that is still
+    /// there is left to end with the process).
+    fn join(self) -> std::io::Result<()> {
+        if self.reader.is_finished() {
+            let _ = self.reader.join();
+        }
+        self.writer.join().unwrap_or(Ok(()))
+    }
 }
 
 /// UTF-8 positions where the editor can take them; UTF-16, the protocol's

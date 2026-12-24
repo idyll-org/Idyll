@@ -190,6 +190,27 @@ fn secure_bytes_are_the_systems_and_a_handler_answers_instead() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Where each engine could have gone its own way: an empty array popped
+/// stops the program on the interpreter, on Glade and on the Cut test
+/// machine (`idyllic_cut::run`) alike; and `floor` of a finite `Float` past
+/// `Int`'s range is the nearest `Int`, on the interpreter and on Glade.
+#[test]
+fn the_edges_of_arrays_and_floor_agree_with_glade() {
+    let mut failures = Vec::new();
+    let pop = "arrayLen (arrayPop (arrayFromList (Nil : List Int)))\n";
+    let out = pipeline::run(pop, &OPTIONS);
+    assert_eq!(reference(&out), Ok(Some(Answer::Stopped)));
+    assert!(check("an empty array popped", pop, &out, &mut failures));
+    let cut = idyllic_cut::parse::program(out.cut.as_deref().expect("its Cut")).expect("its Cut reads back");
+    let (_, ended) = idyllic_cut::run::run(&cut, 100_000);
+    assert!(matches!(ended, Outcome::Stopped(_)), "the Cut test machine: {ended:?}");
+    let floor = "(floor 100000000000000000000000000000.0, floor (0.0 - 100000000000000000000000000000.0))\n";
+    let out = pipeline::run(floor, &OPTIONS);
+    assert_eq!(reference(&out), Ok(Some(Answer::Shown("(9223372036854775807, -9223372036854775808)".into()))));
+    assert!(check("floor past Int's range", floor, &out, &mut failures));
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// Compact regions (`Std.Compact`): the interpreter copies nothing, but
 /// checks what goes in and counts what Glade's region would hold, so the
 /// two agree on what comes back, on what a region's size does, and on

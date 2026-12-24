@@ -27,8 +27,52 @@ use idyllic_lexer::token::Token;
 use idyllic_span::{SourceMap, Span, Spanned};
 use std::rc::Rc;
 
-/// The steps one call may take.
-const FUEL: u64 = 20_000_000_000;
+/// The steps one call may take: what runs at compile time runs in every
+/// build and in the editor, so one that runs away is stopped, and said to
+/// have, rather than waited on. A macro of this repository's takes fewer
+/// than 10^5 (a derive may take more: see `crate::derive::FUEL`).
+const FUEL: u64 = 200_000_000;
+
+/// How many macro calls a package's expansion may make, each nested one
+/// counted, and how many tokens they may be given and write in all: an
+/// expansion that calls itself twice, or doubles what it is given, nests no
+/// deeper than [`DEPTH`] and yet runs 2^64 calls, or writes 2^64 tokens. A
+/// package of this repository's makes a few dozen calls, of a few hundred
+/// tokens. `IDYLL_MACRO_CALLS` and `IDYLL_MACRO_TOKENS` say otherwise.
+const CALLS: usize = 1_000;
+const TOKENS: usize = 200_000;
+
+/// What the environment variable `name` says a budget is, or `default`.
+fn budget(name: &str, default: usize) -> usize {
+    std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default)
+}
+
+/// How much more memory a macro's or a derive's run may take than the
+/// process held when it started, before it is stopped, where that can be
+/// read (it is the whole process's, so it is generous).
+const MEMORY: u64 = 2 << 30;
+
+/// What watches a compile-time run (see `idyll_eval::evaluate_watched`):
+/// it is stopped once it has taken [`MEMORY`] more than there was when it
+/// started.
+pub(crate) fn watch() -> impl FnMut(u64) -> Option<String> {
+    let start = resident();
+    move |_| {
+        let (Some(start), Some(now)) = (start, resident()) else { return None };
+        (now > start + MEMORY).then(|| format!("it took more than {} MiB of memory", MEMORY >> 20))
+    }
+}
+
+/// How much memory the process holds, in bytes, where that can be read.
+fn resident() -> Option<u64> {
+    if cfg!(target_os = "linux") {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        Some(pages * 4096)
+    } else {
+        None
+    }
+}
 
 /// How deep expansions may nest: a macro's answer may call macros, whose
 /// answers may too, up to here.
@@ -48,7 +92,19 @@ pub(crate) fn expand(
     if !files.iter().any(|f| !calls_in(&f.tokens).is_empty() || f.tokens.iter().any(|t| matches!(&t.node, Token::LowerIdent(m) if m == "macro"))) {
         return;
     }
-    let mut run = Expander { package, deps, opts, sources, diagnostics, fresh: 0, scope: Vec::new(), patterns: Vec::new() };
+    let mut run = Expander {
+        package,
+        deps,
+        opts,
+        sources,
+        diagnostics,
+        fresh: 0,
+        scope: Vec::new(),
+        patterns: Vec::new(),
+        calls: 0,
+        tokens: 0,
+        spent: None,
+    };
     // the package's pattern macros, each taken out of its module: a call to
     // one is answered by its rules, wherever in the package it is
     for f in files.iter_mut() {
@@ -67,10 +123,25 @@ pub(crate) fn expand(
         let before = (run.scope.len(), run.patterns.len());
         let mut waiting = Vec::new();
         for (i, call) in pending {
+            let (name, at) = (call.name.clone(), call.at);
             match run.call(&files[i].tokens, &call, &uses[i], settled, 0) {
                 Ran::Written(tokens) => done.push((i, call, tokens)),
                 Ran::Waiting => waiting.push((i, call)),
                 Ran::Failed => done.push((i, call, Vec::new())),
+            }
+            // the budget spent, said once, at the call written in the
+            // package that spent the last of it
+            if let Some(Some(why)) = run.spent.as_mut().map(Option::take) {
+                run.diagnostics.push(
+                    Diagnostic::error(format!("expanding {name}! {why}"))
+                        .label(at, "this call")
+                        .help(format!(
+                            "a package's macros may make {} calls, those their answers make included, and be given and write {} tokens in all: \
+                             one whose answer calls it again more than once, or doubles what it is given, never stops (docs/MACROS.md)",
+                            budget("IDYLL_MACRO_CALLS", CALLS),
+                            budget("IDYLL_MACRO_TOKENS", TOKENS)
+                        )),
+                );
             }
         }
         if waiting.is_empty() {
@@ -230,6 +301,13 @@ struct Expander<'a, 'd> {
     /// the package's pattern macros: each name, and the Idyll that builds
     /// its rules as tokens
     patterns: Vec<(String, String)>,
+    /// how many calls have been run, and how many tokens they were given
+    /// and wrote
+    calls: usize,
+    tokens: usize,
+    /// once one of those is more than a package may spend, why (until it
+    /// is said)
+    spent: Option<Option<String>>,
 }
 
 impl Expander<'_, '_> {
@@ -354,8 +432,22 @@ impl Expander<'_, '_> {
 
     /// Run one call, and anything its answer calls in turn.
     fn call(&mut self, tokens: &[Tok], call: &Call, uses: &str, settled: bool, depth: usize) -> Ran {
+        // (what is left once the budget is spent expands to nothing)
+        if self.spent.is_some() {
+            return Ran::Failed;
+        }
+        self.calls += 1;
+        if self.calls > budget("IDYLL_MACRO_CALLS", CALLS) {
+            self.spent = Some(Some(format!("made more than {} macro calls", budget("IDYLL_MACRO_CALLS", CALLS))));
+            return Ran::Failed;
+        }
         if depth > DEPTH {
             self.diagnostics.push(Diagnostic::error(format!("{}! expands into itself more than {DEPTH} deep", call.name)).label(call.at, "this call"));
+            return Ran::Failed;
+        }
+        self.tokens += call.end - call.start;
+        if self.tokens > budget("IDYLL_MACRO_TOKENS", TOKENS) {
+            self.spent = Some(Some(format!("was given and wrote more than {} tokens", budget("IDYLL_MACRO_TOKENS", TOKENS))));
             return Ran::Failed;
         }
         let input = match self.reflect(&tokens[call.start + 3..call.end - 1]) {
@@ -400,10 +492,14 @@ impl Expander<'_, '_> {
         }
         let Some(checked) = checked.checked else { return Ran::Failed };
         let mut world = idyllic_world::World::captured();
-        let outcome = match idyll_eval::evaluate_in(&checked, FUEL, &mut world) {
+        let outcome = match idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut watch()) {
             Some(Ok(outcome)) => outcome,
             Some(Err(e)) => {
-                self.diagnostics.push(Diagnostic::error(format!("{}! did not finish: {e}", call.name)).label(call.at, "this call"));
+                let why = match e {
+                    idyll_eval::EvalError::OutOfFuel => format!("it took more than {FUEL} steps"),
+                    e => e.to_string(),
+                };
+                self.diagnostics.push(Diagnostic::error(format!("{}! did not finish: {why}", call.name)).label(call.at, "this call"));
                 return Ran::Failed;
             }
             None => return Ran::Failed,
@@ -439,6 +535,13 @@ impl Expander<'_, '_> {
 
     /// What a macro answered, as the tokens that go in the call's place.
     fn write(&mut self, trees: &[Tree], call: &Call, uses: &str, settled: bool, depth: usize) -> Ran {
+        // (counted before it is written out: a doubling one's last answer
+        // is most of what it wrote)
+        self.tokens += count(trees);
+        if self.tokens > budget("IDYLL_MACRO_TOKENS", TOKENS) {
+            self.spent = Some(Some(format!("was given and wrote more than {} tokens", budget("IDYLL_MACRO_TOKENS", TOKENS))));
+            return Ran::Failed;
+        }
         let mut out = Rendered::default();
         out.trees(trees, call.item);
         // a place counts only if it is a place in what is being compiled:
@@ -707,6 +810,24 @@ enum Tree {
     Group(&'static str, Vec<Tree>),
     Laid(Vec<Vec<Tree>>),
     Code(String),
+}
+
+/// How many tokens `trees` are, about: a piece of code a word each.
+fn count(trees: &[Tree]) -> usize {
+    let mut n = 0;
+    let mut todo: Vec<&Tree> = trees.iter().collect();
+    while let Some(t) = todo.pop() {
+        match t {
+            Tree::Group(_, inside) => {
+                n += 2;
+                todo.extend(inside);
+            }
+            Tree::Laid(lines) => todo.extend(lines.iter().flatten()),
+            Tree::Code(code) => n += code.split_whitespace().count().max(1),
+            _ => n += 1,
+        }
+    }
+    n
 }
 
 enum Expansion {
