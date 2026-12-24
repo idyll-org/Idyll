@@ -11,7 +11,9 @@ triple : (n : [] Int) -> (s : [] Int) -> Int ! {Choose, Div}
 triple n s =
   let
     i = choice n
-  in let j = choice (i - 1) in let k = choice (j - 1) in if i + j + k == s then 1 else fail ()
+    j = choice (i - 1)
+    k = choice (j - 1)
+  in if i + j + k == s then 1 else fail ()
 
 handle triple 300 300 with
   flip u k -> k True + k False

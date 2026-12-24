@@ -158,13 +158,9 @@ join
 join f ri rj (Forest parents sizes values parts) =
   let
     si = V.getOr 1 sizes ri
-  in let
     sj = V.getOr 1 sizes rj
-  in let
     top = if si < sj then rj else ri
-  in let
     under = if si < sj then ri else rj
-  in let
     held = both f (V.get values ri) (V.get values rj)
   in Forest
     (V.set parents under top)
@@ -189,7 +185,6 @@ groups : {a : Type} -> (uf : UnionFind a) -> List (List Int)
 groups uf =
   let
     start = (V.replicate (size uf) (0 - 1), V.empty)
-  in let
     gathered =
       V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) ->
         place uf acc i) start (V.range 0 (size uf))
@@ -207,7 +202,6 @@ place
 place uf (slot, out) i =
   let
     r = find i uf
-  in let
     k = V.getOr (0 - 1) slot r
   in if k < 0
     then (V.set slot r (V.len out), V.pushBack out (V.pushBack V.empty i))

@@ -64,7 +64,6 @@ eval env (Expr.Lam param body) = Value.Closure param body env
 eval env (Expr.App f a) =
   let
     fv = eval env f
-  in let
     av = eval env a
   in case fv of
     Value.Closure param body closed -> eval ((param, newRef av) :: closed) body
@@ -76,9 +75,9 @@ eval env (Expr.Let name rhs body) = eval ((name, newRef (eval env rhs)) :: env) 
 eval env (Expr.LetRec name param rhs body) =
   let
     cell = newRef (Value.Int 0)
-  in let
     inner = (name, cell) :: env
-  in let _ = setRef cell (Value.Closure param rhs inner) in eval inner body
+    _ = setRef cell (Value.Closure param rhs inner)
+  in eval inner body
 eval env (Expr.If c t f) = if asBool (eval env c) then eval env t else eval env f
 eval env (Expr.Bin op l r) = applyOp op (eval env l) (eval env r)
 

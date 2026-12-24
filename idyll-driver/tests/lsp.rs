@@ -408,6 +408,21 @@ fn it_sets_out_and_outlines_a_file() {
     s.stop();
 }
 
+/// A type alias is in the outline, as `idyll names` has it: a value, its
+/// signature and its equation one symbol.
+#[test]
+fn the_outline_has_a_type_alias() {
+    let mut s = Server::start("outline-alias");
+    let main = s.uri("Main");
+    s.edit("Main", "Player : Type\nPlayer = (String, Int)\n\nscore : Player -> Int\nscore p = 0\n");
+    let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Player", "score"]);
+    assert_eq!(symbols[0]["selectionRange"], range(0, 0, 6));
+    assert_eq!(symbols[0]["range"]["end"]["line"], 1);
+    s.stop();
+}
+
 /// A message that is not JSON, or too long to be one an editor sends, is
 /// passed over, and the next answered.
 #[test]

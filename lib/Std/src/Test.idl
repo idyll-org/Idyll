@@ -105,7 +105,8 @@ testCase name body =
     fail message k ->
       let
         u = putStrLn ("test " ++ name ++ " ... FAILED")
-      in let v = putStrLn ("    " ++ message) in 0
+        v = putStrLn ("    " ++ message)
+      in 0
 
 -- Which test a program of tests is asked to run, by its first argument.
 -- `idyll test` runs each in a process of its own, so that a test stopped by an
@@ -139,7 +140,11 @@ testAlone : (body : (u : ()) -> () ! Eff) -> Int ! Eff
 testAlone body =
   handle body () with
     return x -> 1
-    fail message k -> let u = putErr (message ++ "\n") in let v = exit 1 in 0
+    fail message k ->
+      let
+        u = putErr (message ++ "\n")
+        v = exit 1
+      in 0
 
 -- After the tests: how they went, if they all ran.
 @pub
@@ -152,7 +157,6 @@ testsDone : (passed : Int) -> (total : Int) -> () ! Eff
 testsDone passed total =
   let
     failed = total - passed
-  in let
     u =
       putStrLn ("\ntest result: " ++ (if failed == 0
         then "ok"
