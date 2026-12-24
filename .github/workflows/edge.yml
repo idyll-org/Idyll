@@ -25,12 +25,10 @@ concurrency:
   group: edge
   cancel-in-progress: true
 
-# `checks: read` is for release.yml, which a stable build needs: a workflow
-# that is called may have no permission its caller lacks, and one that asks
-# for more does not start.
+# Every job reads the repository and no more, but `build` and `publish`
+# below, which say what they may do besides.
 permissions:
-  contents: write
-  checks: read
+  contents: read
 
 jobs:
   which:
@@ -40,7 +38,9 @@ jobs:
       date: ${{ steps.look.outputs.date }}
       commit: ${{ steps.look.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - id: look
         run: |
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
@@ -49,6 +49,16 @@ jobs:
   build:
     needs: which
     uses: ./.github/workflows/release.yml
+    # What release.yml's jobs ask for, which a workflow that is called may
+    # not have more of than its caller grants (one that asks for more does not
+    # start): `checks: read` for its `checks`, and the rest for its `publish`,
+    # which only a version's tag runs. release.yml narrows each of its jobs
+    # again: none that builds holds more than `contents: read`.
+    permissions:
+      contents: write
+      checks: read
+      id-token: write
+      attestations: write
     with:
       channel: edge
       date: ${{ needs.which.outputs.date }}
@@ -65,12 +75,21 @@ jobs:
       ${{ !cancelled()
       && needs.which.result == 'success' }}
     runs-on: ubuntu-latest
+    # It moves the tag (with the checkout's credentials) and replaces the
+    # release, and attests what it publishes.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: assets
           path: artifacts
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: artifacts/idyll-*
       # The branch has the tag's name, so the tag is always named in full.
       - name: Publish
         env:
@@ -82,7 +101,7 @@ jobs:
           if [ ! -f artifacts/idyll-aarch64-apple-darwin.tar.gz ]; then
             notes="$notes
 
-          The build for Apple silicon (aarch64-apple-darwin) follows shortly: no macOS arm64 runner was free when this was built, and it is attached here once one is."
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a macOS arm64 runner has built it."
           fi
           git tag -f edge
           git push -f origin refs/tags/edge

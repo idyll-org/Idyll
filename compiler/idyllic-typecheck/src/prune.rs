@@ -125,7 +125,12 @@ fn references(c: &Core, at: usize, depth: usize, levels: &mut HashSet<usize>, op
             go(a, depth);
             go(b, depth);
         }
-        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => go(a, depth),
+        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) | Core::Proj(a, ..) => go(a, depth),
+        Core::Cocase(ms) => {
+            for m in ms.iter() {
+                go(&m.body, depth);
+            }
+        }
         Core::Case(s, alts) => {
             go(s, depth);
             for alt in alts.iter() {

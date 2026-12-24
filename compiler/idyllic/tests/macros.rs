@@ -316,3 +316,36 @@ fn made_up_code_and_passed_tokens_make_one_declaration() {
 fn a_string_a_macro_writes_keeps_its_dollar_signs() {
     assert_eq!(value("use Macros (dollar)\n\nStd.String.byteLength dollar!()\n"), "6");
 }
+
+/// What `idyllic` says of a program of its own, run by a process of its
+/// own, with the environment given: a call budget, say.
+fn said(who: &str, src: &str, env: &[(&str, &str)]) -> String {
+    let dir = std::env::temp_dir().join(format!("idyllic-macros-{who}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.idl");
+    std::fs::write(&file, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_idyllic")).arg("--no-color").arg(&file).envs(env.iter().copied()).output().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(out.status.code().is_some(), "killed: {:?}", out.status);
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+/// A macro whose answer calls it twice nests no deeper than the limit, and
+/// yet runs 2^64 calls: the package's macros may make so many calls, and
+/// past that are stopped, said at the call written in the program.
+#[test]
+fn a_package_may_make_so_many_macro_calls() {
+    let src = "macro dup where\n  ($x:tt) => (dup!($x) + dup!($x))\n\n(dup!(1) : Int)\n";
+    let out = said("calls", src, &[("IDYLL_MACRO_CALLS", "20")]);
+    assert!(out.contains("Error: expanding dup! made more than 20 macro calls"), "{out}");
+    assert!(out.contains("main.idl:4:2"), "{out}");
+}
+
+/// A macro whose answer doubles what it is given: the package's macros
+/// may be given and write so many tokens, and past that are stopped.
+#[test]
+fn a_package_may_take_and_write_so_many_tokens() {
+    let src = "macro grow where\n  ($($x:tt)*) => grow!($($x)* $($x)*)\n\ngrow!(1)\n";
+    let out = said("tokens", src, &[("IDYLL_MACRO_TOKENS", "200")]);
+    assert!(out.contains("Error: expanding grow! was given and wrote more than 200 tokens"), "{out}");
+}

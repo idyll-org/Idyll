@@ -86,6 +86,9 @@ pub struct Launched {
     /// where the program runs
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
+    /// the directory made for the Cut of a file that is no package's, to
+    /// be removed when the session ends
+    pub scratch: Option<PathBuf>,
 }
 
 impl Front {
@@ -266,11 +269,23 @@ pub fn launch(req: &Json) -> Result<Launched, Refused> {
     let Some(cut) = linked.cut.as_deref() else {
         return Err(format!("`{name}` has nothing to run: give it a `main`, or debug one of its functions (`entry`)").into());
     };
-    let file = match &out.package {
-        Some((dir, _)) => crate::artifacts::cut_path(dir, resolved.profile, &name),
-        None => std::env::temp_dir().join(format!("idyll-dap-{}", std::process::id())).join(format!("{name}.cut")),
+    // A package's Cut goes in its `target`; a lone file's in a directory
+    // made for it alone (and named by the file's stem, not its path, so
+    // nothing is written beside the source).
+    let (file, scratch) = match &out.package {
+        Some((dir, _)) => (crate::artifacts::cut_path(dir, resolved.profile, &name), None),
+        None => {
+            let dir = idyllic::runtime::private_dir("idyll-dap").map_err(|e| format!("could not make a directory for the Cut: {e}"))?;
+            let stem = one.file_stem().map_or_else(|| "program".to_string(), |s| s.to_string_lossy().into_owned());
+            (dir.join(format!("{stem}.cut")), Some(dir))
+        }
     };
-    crate::artifacts::write_text(&file, cut)?;
+    if let Err(e) = crate::artifacts::write_text(&file, cut) {
+        if let Some(dir) = &scratch {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        return Err(e.into());
+    }
     let file = file.canonicalize().unwrap_or(file);
 
     let mut launch = req.clone();
@@ -282,7 +297,7 @@ pub fn launch(req: &Json) -> Result<Launched, Refused> {
         .as_object()
         .map(|vars| vars.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
         .unwrap_or_default();
-    Ok(Launched { launch, cwd, env })
+    Ok(Launched { launch, cwd, env, scratch })
 }
 
 /// A function of the package being debugged, found by the name a launch
@@ -500,6 +515,15 @@ pub fn result_rep(root: &CompiledPackage, unique: usize, arity: usize) -> Option
 /// Start Glade's debugger, tell it what the editor has, and pass messages
 /// between them until either ends.
 fn hand_over(launched: Launched, front: Front, input: BufReader<std::io::Stdin>, out: std::io::Stdout) -> Result<(), String> {
+    let scratch = launched.scratch.clone();
+    let done = debug_on_glade(launched, front, input, out);
+    if let Some(dir) = scratch {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    done
+}
+
+fn debug_on_glade(launched: Launched, front: Front, input: BufReader<std::io::Stdin>, out: std::io::Stdout) -> Result<(), String> {
     let glade = idyllic::runtime::executable(idyllic::runtime::Runtime::Glade);
     let mut command = Command::new(&glade);
     command.arg("dap").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
@@ -588,28 +612,11 @@ fn hand_over(launched: Launched, front: Front, input: BufReader<std::io::Stdin>,
 /// Read one `Content-Length`-framed message: `None` at the end of the input.
 pub fn read_message(input: &mut impl BufRead) -> Option<Json> {
     loop {
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            if input.read_line(&mut line).ok()? == 0 {
-                return None;
+        // (a message too long, or not JSON, is passed over, not the end)
+        if let crate::framing::Frame::Body(body) = crate::framing::read_frame(input)? {
+            if let Ok(msg) = serde_json::from_slice(&body) {
+                return Some(msg);
             }
-            let line = line.trim_end();
-            if line.is_empty() {
-                if length.is_some() {
-                    break;
-                }
-                continue;
-            }
-            if let Some(v) = line.strip_prefix("Content-Length:") {
-                length = v.trim().parse::<usize>().ok();
-            }
-        }
-        let mut body = vec![0; length?];
-        input.read_exact(&mut body).ok()?;
-        // (a message that is not JSON is passed over, not the end)
-        if let Ok(msg) = serde_json::from_slice(&body) {
-            return Some(msg);
         }
     }
 }

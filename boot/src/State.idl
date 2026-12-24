@@ -59,7 +59,15 @@ use Info.*
 -- the slots before it), which matching evaluates again rather than read its
 -- value back (see `refine` in Elab.idl).
 @pub
-record Binder = { bInfo : Info, bName : String, bTy : Value, bKey : Maybe Int, bGrade : Maybe Value, bAuto : Bool, bDef : Maybe Core }
+record Binder = {
+  bInfo : Info,
+  bName : String,
+  bTy : Value,
+  bKey : Maybe Int,
+  bGrade : Maybe Value,
+  bAuto : Bool,
+  bDef : Maybe Core
+}
 
 -- How a name is referred to: a slot, by level; or a constant (a recursive
 -- definition, a data type, a constructor) with its type.
@@ -75,7 +83,15 @@ use Entry.*
 -- every slot of a package's), and each slot as a variable, innermost first
 -- (what a match's substitution is made from).
 @pub
-record Ctx = { lvl : Int, env : List Value, binders : Map Int Binder, names : Map Int Entry, splits : Map Int (Int, List Int), bound : List Int, idEnv : List Value }
+record Ctx = {
+  lvl : Int,
+  env : List Value,
+  binders : Map Int Binder,
+  names : Map Int Entry,
+  splits : Map Int (Int, List Int),
+  bound : List Int,
+  idEnv : List Value
+}
 
 -- The name and type of each slot of a context, by level, as a
 -- metavariable keeps them: how many, and the slots.
@@ -84,7 +100,13 @@ record Types = { tyCount : Int, tySlots : Map Int Binder }
 
 -- A use that had to fit a grade still being worked out.
 @pub
-record Waiting = { wCtx : Ctx, wName : String, wUsed : Poly, wAllowed : Value, wField : Maybe (Maybe String) }
+record Waiting = {
+  wCtx : Ctx,
+  wName : String,
+  wUsed : Poly,
+  wAllowed : Value,
+  wField : Maybe (Maybe String)
+}
 
 -- A term's type and the type it was to have, which did not unify yet.
 @pub
@@ -115,18 +137,41 @@ data Unfold = Unfold (List Value) Int Core Bool
 -- name, the context its group was defined in, the group, its type, and
 -- whether the group was judged already.
 @pub
-record Nested = { nUnique : Int, nNode : Int, nName : String, nCtx : Ctx, nGroup : List (Int, Core), nTy : Value, nJudged : Bool }
+record Nested = {
+  nUnique : Int,
+  nNode : Int,
+  nName : String,
+  nCtx : Ctx,
+  nGroup : List (Int, Core),
+  nTy : Value,
+  nJudged : Bool
+}
 
 -- What is known of a constructor: its name, data type, tag, how many
 -- (erased) parameters come before its fields, and how many fields.
 @pub
-record CtorInfo = { ciName : String, ciData : Int, ciTag : Int, ciParams : Int, ciFields : Int, ciOpens : List Bool }
+record CtorInfo = {
+  ciName : String,
+  ciData : Int,
+  ciTag : Int,
+  ciParams : Int,
+  ciFields : Int,
+  ciOpens : List Bool
+}
 
 -- An elaborated recursive definition (the Rust `RecDef`): its unique, name,
 -- the level it was defined at, its Core, whether local, where its
 -- definition's variables start.
 @pub
-record RecDef = { rdUnique : Int, rdName : String, rdLvl : Int, rdCore : Core, rdLocal : Bool, rdFrom : Int, rdTy : Maybe Core }
+record RecDef = {
+  rdUnique : Int,
+  rdName : String,
+  rdLvl : Int,
+  rdCore : Core,
+  rdLocal : Bool,
+  rdFrom : Int,
+  rdTy : Maybe Core
+}
 
 -- What is known of a declared effect: its name, the kinds of its
 -- parameters (each under the ones before), its operations in order.
@@ -139,7 +184,14 @@ record EffectInfo = { eiName : String, eiKinds : List Core, eiOps : List Int }
 -- many it takes after those, and whether a handler may resume it more than
 -- once (`@many`).
 @pub
-record OpInfo = { oiName : String, oiEffect : Int, oiIndex : Int, oiErased : Int, oiArity : Int, oiMany : Bool }
+record OpInfo = {
+  oiName : String,
+  oiEffect : Int,
+  oiIndex : Int,
+  oiErased : Int,
+  oiArity : Int,
+  oiMany : Bool
+}
 
 @pub
 record Tc = {
@@ -252,9 +304,28 @@ record Tc = {
 -- worked out to, by its number (the Rust `Checker::delayed`), which a
 -- trial's copy carries and puts back (`copyTc`, `restoreTc`), and the
 -- number of the next, which it does not put back, so that a number is
--- never another's.
+-- never another's. And what constants are to natural numbers, as far as
+-- that is known, and each type of natural numbers' addition, by its unique
+-- and name, as they are found (`Eval.natRole`, the Rust `nat_roles` and
+-- `nat_plus`), which a trial's copy carries and puts back.
 @pub
-record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads, aConsing : Maybe Consing, aTops : Map Int Int, aDelayed : Map Int Value, aNextDelayed : Int }
+record Aside = {
+  aLog : List String,
+  aGlobals : Map Int Value,
+  aAheads : Aheads,
+  aConsing : Maybe Consing,
+  aTops : Map Int Int,
+  aDelayed : Map Int Value,
+  aNextDelayed : Int,
+  aNatRoles : Map Int NatRole,
+  aNatPlus : Map Int (Int, String)
+}
+
+-- What a constant is to the natural numbers of a data type, by its unique
+-- (`nats.rs`'s `NatRole`): its zero, its successor, its addition, or none
+-- of those.
+@pub
+data NatRole = Zero Int | Succ Int | Plus Int | NoRole
 
 -- What `Eval.consing` keeps, Idyll having no addresses to key it by as the
 -- Rust one does: each value a number, the same for two made the same way
@@ -264,7 +335,15 @@ record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads,
 -- it is data of literals alone (`Termination`'s judging), and whether that
 -- is being judged.
 @pub
-record Consing = { cNext : Int, cShapes : Map String Int, cApplied : Map String Value, cForced : Map Int Value, cQuoted : Map String Core, cData : Map Int Bool, cJudging : Bool }
+record Consing = {
+  cNext : Int,
+  cShapes : Map String Int,
+  cApplied : Map String Value,
+  cForced : Map Int Value,
+  cQuoted : Map String Core,
+  cData : Map Int Bool,
+  cJudging : Bool
+}
 
 @pub
 consingOf : (t : Tc) -> Maybe Consing ! Checks
@@ -290,10 +369,29 @@ delayedOf t = (getRef t.aside).aDelayed
 setDelayed : (t : Tc) -> (m : Map Int Value) -> () ! Checks
 setDelayed t m = let a = getRef t.aside in setRef t.aside { a | aDelayed = m }
 
+@pub
+natRolesOf : (t : Tc) -> Map Int NatRole ! Checks
+natRolesOf t = (getRef t.aside).aNatRoles
+
+@pub
+setNatRoles : (t : Tc) -> (m : Map Int NatRole) -> () ! Checks
+setNatRoles t m = let a = getRef t.aside in setRef t.aside { a | aNatRoles = m }
+
+@pub
+natPlusOf : (t : Tc) -> Map Int (Int, String) ! Checks
+natPlusOf t = (getRef t.aside).aNatPlus
+
+@pub
+setNatPlus : (t : Tc) -> (m : Map Int (Int, String)) -> () ! Checks
+setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
+
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
 nextDelayed : (t : Tc) -> Int ! Checks
-nextDelayed t = let a = getRef t.aside in let _ = setRef t.aside { a | aNextDelayed = a.aNextDelayed + 1 } in a.aNextDelayed
+nextDelayed t =
+  let
+    a = getRef t.aside
+  in let _ = setRef t.aside { a | aNextDelayed = a.aNextDelayed + 1 } in a.aNextDelayed
 
 @pub
 logLine : (t : Tc) -> (line : String) -> () ! Checks
@@ -324,7 +422,13 @@ data Want = Unshared | Compactable
 -- as what one is given, the rest of the function's type, whose domains (or
 -- the `Compact` it answers) are looked at with the type given in place.
 @pub
-record LinearWant = { lwLvl : Int, lwGiven : Value, lwParam : String, lwWant : Want, lwWithin : Maybe Closure }
+record LinearWant = {
+  lwLvl : Int,
+  lwGiven : Value,
+  lwParam : String,
+  lwWant : Want,
+  lwWithin : Maybe Closure
+}
 
 -- A use of something whose type is not all known yet (the Rust
 -- `Undecided`): of a variable, as often as `udUsed` says, or boxed if that
@@ -367,7 +471,12 @@ setUndecided t us = let l = getRef t.linears in setRef t.linears { l | lUndecide
 -- the definitions `@match_pattern` lets a pattern name, this package's and
 -- those it depends on (`matchPatterns`).
 @pub
-record Overloads = { oForced : Map Int Int, oPatternChoice : Map Int Int, oDeferred : List Deferred, oMatchPatterns : Map Int Bool }
+record Overloads = {
+  oForced : Map Int Int,
+  oPatternChoice : Map Int Int,
+  oDeferred : List Deferred,
+  oMatchPatterns : Map Int Bool
+}
 
 -- The definitions `@match_pattern` lets a pattern name (docs/VIEWS.md).
 @pub
@@ -376,7 +485,8 @@ matchPatterns t = (getRef t.overloads).oMatchPatterns
 
 @pub
 setMatchPatterns : (t : Tc) -> (us : List Int) -> () ! Checks
-setMatchPatterns t us = let o = getRef t.overloads in setRef t.overloads { o | oMatchPatterns = trueKeys us M.empty }
+setMatchPatterns t us =
+  let o = getRef t.overloads in setRef t.overloads { o | oMatchPatterns = trueKeys us M.empty }
 
 trueKeys : (us : List Int) -> (acc : Map Int Bool) -> Map Int Bool
 trueKeys Nil acc = acc
@@ -417,7 +527,8 @@ aheadSigns t = (getRef t.aside).aAheads.aSigns
 
 @pub
 setAheadSigns : (t : Tc) -> (m : Map Int Bool) -> () ! Checks
-setAheadSigns t m = let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aSigns = m } }
+setAheadSigns t m =
+  let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aSigns = m } }
 
 @pub
 topGroup : (t : Tc) -> List Int ! Checks
@@ -425,7 +536,8 @@ topGroup t = (getRef t.aside).aAheads.aGroup
 
 @pub
 setTopGroup : (t : Tc) -> (g : List Int) -> () ! Checks
-setTopGroup t g = let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aGroup = g } }
+setTopGroup t g =
+  let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aGroup = g } }
 
 @pub
 aheadUses : (t : Tc) -> List (Int, Int) ! Checks
@@ -433,45 +545,164 @@ aheadUses t = (getRef t.aside).aAheads.aUses
 
 @pub
 setAheadUses : (t : Tc) -> (us : List (Int, Int)) -> () ! Checks
-setAheadUses t us = let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aUses = us } }
+setAheadUses t us =
+  let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aUses = us } }
 
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks
-newTc prelude firstUnique = Tc {
-  metas = newRef M.empty, metaCount = newRef 0, errors = newRef Nil, unsup = newRef Nothing,
-  holes = newRef Nil, goals = newRef Nil, localFrom = newRef 0, recDefs = newRef Nil,
-  nextUnique = newRef firstUnique, ctors = newRef M.empty, datas = newRef M.empty, terminating = newRef M.empty,
-  linear = newRef False, constants = newRef M.empty, nextKey = newRef 4611686018427387904,
-  mainUnique = newRef (0 - 1), prelude = prelude, lets = newRef 0, postponed = newRef Nil, closed = newRef 0,
-  opened = newRef Nil, prunes = newRef Nil, inferred = newRef M.empty, joins = newRef Nil, inferSpine = newRef 0,
-  hints = newRef M.empty, traits = newRef M.empty, methods = newRef M.empty, quantified = newRef Nil,
-  generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
-  placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
-  natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil }, aConsing = Nothing, aTops = M.empty, aDelayed = M.empty, aNextDelayed = 0 }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil, oMatchPatterns = M.empty }),
-  linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
+newTc prelude firstUnique =
+  Tc {
+    metas = newRef M.empty,
+    metaCount = newRef 0,
+    errors = newRef Nil,
+    unsup = newRef Nothing,
+    holes = newRef Nil,
+    goals = newRef Nil,
+    localFrom = newRef 0,
+    recDefs = newRef Nil,
+    nextUnique = newRef firstUnique,
+    ctors = newRef M.empty,
+    datas = newRef M.empty,
+    terminating = newRef M.empty,
+    linear = newRef False,
+    constants = newRef M.empty,
+    nextKey = newRef 4611686018427387904,
+    mainUnique = newRef (0 - 1),
+    prelude = prelude,
+    lets = newRef 0,
+    postponed = newRef Nil,
+    closed = newRef 0,
+    opened = newRef Nil,
+    prunes = newRef Nil,
+    inferred = newRef M.empty,
+    joins = newRef Nil,
+    inferSpine = newRef 0,
+    hints = newRef M.empty,
+    traits = newRef M.empty,
+    methods = newRef M.empty,
+    quantified = newRef Nil,
+    generalised = newRef M.empty,
+    naming = newRef False,
+    large = newRef M.empty,
+    deferredLits = newRef Nil,
+    placeholders = newRef M.empty,
+    recorded = newRef M.empty,
+    printLinear = newRef False,
+    natives = newRef M.empty,
+    seqs = newRef M.empty,
+    unsaidWhat = newRef M.empty,
+    inPrelude = newRef False,
+    methodNames = newRef M.empty,
+    positiveParams = newRef M.empty,
+    effectInfos = newRef M.empty,
+    opInfos = newRef M.empty,
+    transparent = newRef M.empty,
+    deferredAutos = newRef Nil,
+    chosen = newRef M.empty,
+    supers = newRef M.empty,
+    instanceFields = newRef M.empty,
+    hintNames = newRef M.empty,
+    autoGiven = newRef False,
+    opening = newRef Nil,
+    aside = newRef (Aside {
+      aLog = Nil,
+      aGlobals = M.empty,
+      aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil },
+      aConsing = Nothing,
+      aTops = M.empty,
+      aDelayed = M.empty,
+      aNextDelayed = 0,
+      aNatRoles = M.empty,
+      aNatPlus = M.empty
+    }),
+    nested = newRef Nil,
+    recClosed = newRef 0,
+    reportedEnd = newRef M.empty,
+    nodeOfCopy = newRef M.empty,
+    overloads = newRef (Overloads {
+      oForced = M.empty,
+      oPatternChoice = M.empty,
+      oDeferred = Nil,
+      oMatchPatterns = M.empty
+    }),
+    linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil })
+  }
 
 -- A checker that starts where `t` is, with cells of its own.
 @pub
 copyTc : (t : Tc) -> Tc ! Checks
-copyTc t = Tc {
-  metas = newRef (getRef t.metas), metaCount = newRef (getRef t.metaCount), errors = newRef (getRef t.errors),
-  unsup = newRef (getRef t.unsup), holes = newRef (getRef t.holes), goals = newRef (getRef t.goals),
-  localFrom = newRef (getRef t.localFrom), recDefs = newRef (getRef t.recDefs), nextUnique = newRef (getRef t.nextUnique),
-  ctors = newRef (getRef t.ctors), datas = newRef (getRef t.datas), terminating = newRef (getRef t.terminating),
-  linear = newRef (getRef t.linear), constants = newRef (getRef t.constants), nextKey = newRef (getRef t.nextKey),
-  mainUnique = newRef (getRef t.mainUnique), prelude = t.prelude, lets = newRef (getRef t.lets),
-  postponed = newRef (getRef t.postponed), closed = newRef (getRef t.closed), opened = newRef (getRef t.opened),
-  prunes = newRef (getRef t.prunes), inferred = newRef (getRef t.inferred), joins = newRef (getRef t.joins),
-  inferSpine = newRef (getRef t.inferSpine), hints = newRef (getRef t.hints), traits = newRef (getRef t.traits),
-  methods = newRef (getRef t.methods), quantified = newRef (getRef t.quantified), generalised = newRef (getRef t.generalised),
-  naming = newRef (getRef t.naming), large = newRef (getRef t.large), deferredLits = newRef (getRef t.deferredLits),
-  placeholders = newRef (getRef t.placeholders), recorded = newRef M.empty, printLinear = newRef (getRef t.printLinear),
-  natives = newRef (getRef t.natives), seqs = newRef (getRef t.seqs), unsaidWhat = newRef (getRef t.unsaidWhat),
-  inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
-  positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
-  deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t, aAheads = (getRef t.aside).aAheads, aConsing = consingOf t, aTops = topsOf t, aDelayed = delayedOf t, aNextDelayed = (getRef t.aside).aNextDelayed }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
+copyTc t =
+  Tc {
+    metas = newRef (getRef t.metas),
+    metaCount = newRef (getRef t.metaCount),
+    errors = newRef (getRef t.errors),
+    unsup = newRef (getRef t.unsup),
+    holes = newRef (getRef t.holes),
+    goals = newRef (getRef t.goals),
+    localFrom = newRef (getRef t.localFrom),
+    recDefs = newRef (getRef t.recDefs),
+    nextUnique = newRef (getRef t.nextUnique),
+    ctors = newRef (getRef t.ctors),
+    datas = newRef (getRef t.datas),
+    terminating = newRef (getRef t.terminating),
+    linear = newRef (getRef t.linear),
+    constants = newRef (getRef t.constants),
+    nextKey = newRef (getRef t.nextKey),
+    mainUnique = newRef (getRef t.mainUnique),
+    prelude = t.prelude,
+    lets = newRef (getRef t.lets),
+    postponed = newRef (getRef t.postponed),
+    closed = newRef (getRef t.closed),
+    opened = newRef (getRef t.opened),
+    prunes = newRef (getRef t.prunes),
+    inferred = newRef (getRef t.inferred),
+    joins = newRef (getRef t.joins),
+    inferSpine = newRef (getRef t.inferSpine),
+    hints = newRef (getRef t.hints),
+    traits = newRef (getRef t.traits),
+    methods = newRef (getRef t.methods),
+    quantified = newRef (getRef t.quantified),
+    generalised = newRef (getRef t.generalised),
+    naming = newRef (getRef t.naming),
+    large = newRef (getRef t.large),
+    deferredLits = newRef (getRef t.deferredLits),
+    placeholders = newRef (getRef t.placeholders),
+    recorded = newRef M.empty,
+    printLinear = newRef (getRef t.printLinear),
+    natives = newRef (getRef t.natives),
+    seqs = newRef (getRef t.seqs),
+    unsaidWhat = newRef (getRef t.unsaidWhat),
+    inPrelude = newRef (getRef t.inPrelude),
+    methodNames = newRef (getRef t.methodNames),
+    positiveParams = newRef (getRef t.positiveParams),
+    effectInfos = newRef (getRef t.effectInfos),
+    opInfos = newRef (getRef t.opInfos),
+    transparent = newRef (getRef t.transparent),
+    deferredAutos = newRef (getRef t.deferredAutos),
+    chosen = newRef (getRef t.chosen),
+    supers = newRef (getRef t.supers),
+    instanceFields = newRef (getRef t.instanceFields),
+    hintNames = newRef (getRef t.hintNames),
+    autoGiven = newRef (getRef t.autoGiven),
+    opening = newRef (getRef t.opening),
+    aside = newRef (Aside {
+      aLog = Nil,
+      aGlobals = globals t,
+      aAheads = (getRef t.aside).aAheads,
+      aConsing = consingOf t,
+      aTops = topsOf t,
+      aDelayed = delayedOf t,
+      aNextDelayed = (getRef t.aside).aNextDelayed,
+      aNatRoles = natRolesOf t,
+      aNatPlus = natPlusOf t
+    }),
+    nested = newRef (getRef t.nested),
+    recClosed = newRef (getRef t.recClosed),
+    reportedEnd = newRef (getRef t.reportedEnd),
+    nodeOfCopy = newRef (getRef t.nodeOfCopy),
+    overloads = newRef (getRef t.overloads),
+    linears = newRef (getRef t.linears)
+  }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -480,63 +711,130 @@ copyTc t = Tc {
 @pub
 restoreTc : (t : Tc) -> (s : Tc) -> () ! Checks
 restoreTc t s =
-  let _ = setRef t.metas (getRef s.metas) in
-  let _ = setRef t.metaCount (getRef s.metaCount) in
-  let _ = setRef t.errors (getRef s.errors) in
-  let _ = (case getRef t.unsup of { Nothing -> setRef t.unsup (getRef s.unsup); Just w -> () }) in
-  let _ = setRef t.holes (getRef s.holes) in
-  let _ = setRef t.goals (getRef s.goals) in
-  let _ = setRef t.localFrom (getRef s.localFrom) in
-  let _ = setRef t.recDefs (getRef s.recDefs) in
-  let _ = setRef t.nextUnique (getRef s.nextUnique) in
-  let _ = setRef t.ctors (getRef s.ctors) in
-  let _ = setRef t.datas (getRef s.datas) in
-  let _ = setRef t.terminating (getRef s.terminating) in
-  let _ = setRef t.linear (getRef s.linear) in
-  let _ = setRef t.constants (getRef s.constants) in
-  let _ = setRef t.nextKey (getRef s.nextKey) in
-  let _ = setRef t.mainUnique (getRef s.mainUnique) in
-  let _ = setRef t.lets (getRef s.lets) in
-  let _ = setRef t.postponed (getRef s.postponed) in
-  let _ = setRef t.closed (getRef s.closed) in
-  let _ = setRef t.opened (getRef s.opened) in
-  let _ = setRef t.prunes (getRef s.prunes) in
-  let _ = setRef t.inferred (getRef s.inferred) in
-  let _ = setRef t.joins (getRef s.joins) in
-  let _ = setRef t.inferSpine (getRef s.inferSpine) in
-  let _ = setRef t.hints (getRef s.hints) in
-  let _ = setRef t.traits (getRef s.traits) in
-  let _ = setRef t.methods (getRef s.methods) in
-  let _ = setRef t.quantified (getRef s.quantified) in
-  let _ = setRef t.generalised (getRef s.generalised) in
-  let _ = setRef t.naming (getRef s.naming) in
-  let _ = setRef t.large (getRef s.large) in
-  let _ = setRef t.deferredLits (getRef s.deferredLits) in
-  let _ = setRef t.placeholders (getRef s.placeholders) in
-  let _ = setRef t.printLinear (getRef s.printLinear) in
-  let _ = setRef t.natives (getRef s.natives) in
-  let _ = setRef t.seqs (getRef s.seqs) in
-  let _ = setRef t.unsaidWhat (getRef s.unsaidWhat) in
-  let _ = setRef t.inPrelude (getRef s.inPrelude) in
-  let _ = setRef t.methodNames (getRef s.methodNames) in
-  let _ = setRef t.positiveParams (getRef s.positiveParams) in
-  let _ = setRef t.effectInfos (getRef s.effectInfos) in
-  let _ = setRef t.opInfos (getRef s.opInfos) in
-  let _ = setRef t.transparent (getRef s.transparent) in
-  let _ = setRef t.deferredAutos (getRef s.deferredAutos) in
-  let _ = setRef t.chosen (getRef s.chosen) in
-  let _ = setRef t.supers (getRef s.supers) in
-  let _ = setRef t.instanceFields (getRef s.instanceFields) in
-  let _ = setRef t.hintNames (getRef s.hintNames) in
-  let _ = setRef t.opening (getRef s.opening) in
-  let _ = setRef t.nested (getRef s.nested) in
-  let _ = setRef t.recClosed (getRef s.recClosed) in
-  let _ = setRef t.reportedEnd (getRef s.reportedEnd) in
-  let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
-  let _ = setRef t.overloads (getRef s.overloads) in
-  let _ = setRef t.linears (getRef s.linears) in
-  let _ = setRef t.aside (Aside { aLog = logOf t, aGlobals = globals s, aAheads = (getRef s.aside).aAheads, aConsing = consingOf s, aTops = topsOf s, aDelayed = delayedOf s, aNextDelayed = (getRef t.aside).aNextDelayed }) in
-  setRef t.autoGiven (getRef s.autoGiven)
+  let
+    _ = setRef t.metas (getRef s.metas)
+  in let
+    _ = setRef t.metaCount (getRef s.metaCount)
+  in let
+    _ = setRef t.errors (getRef s.errors)
+  in let
+    _ = (case getRef t.unsup of { Nothing -> setRef t.unsup (getRef s.unsup); Just w -> () })
+  in let
+    _ = setRef t.holes (getRef s.holes)
+  in let
+    _ = setRef t.goals (getRef s.goals)
+  in let
+    _ = setRef t.localFrom (getRef s.localFrom)
+  in let
+    _ = setRef t.recDefs (getRef s.recDefs)
+  in let
+    _ = setRef t.nextUnique (getRef s.nextUnique)
+  in let
+    _ = setRef t.ctors (getRef s.ctors)
+  in let
+    _ = setRef t.datas (getRef s.datas)
+  in let
+    _ = setRef t.terminating (getRef s.terminating)
+  in let
+    _ = setRef t.linear (getRef s.linear)
+  in let
+    _ = setRef t.constants (getRef s.constants)
+  in let
+    _ = setRef t.nextKey (getRef s.nextKey)
+  in let
+    _ = setRef t.mainUnique (getRef s.mainUnique)
+  in let
+    _ = setRef t.lets (getRef s.lets)
+  in let
+    _ = setRef t.postponed (getRef s.postponed)
+  in let
+    _ = setRef t.closed (getRef s.closed)
+  in let
+    _ = setRef t.opened (getRef s.opened)
+  in let
+    _ = setRef t.prunes (getRef s.prunes)
+  in let
+    _ = setRef t.inferred (getRef s.inferred)
+  in let
+    _ = setRef t.joins (getRef s.joins)
+  in let
+    _ = setRef t.inferSpine (getRef s.inferSpine)
+  in let
+    _ = setRef t.hints (getRef s.hints)
+  in let
+    _ = setRef t.traits (getRef s.traits)
+  in let
+    _ = setRef t.methods (getRef s.methods)
+  in let
+    _ = setRef t.quantified (getRef s.quantified)
+  in let
+    _ = setRef t.generalised (getRef s.generalised)
+  in let
+    _ = setRef t.naming (getRef s.naming)
+  in let
+    _ = setRef t.large (getRef s.large)
+  in let
+    _ = setRef t.deferredLits (getRef s.deferredLits)
+  in let
+    _ = setRef t.placeholders (getRef s.placeholders)
+  in let
+    _ = setRef t.printLinear (getRef s.printLinear)
+  in let
+    _ = setRef t.natives (getRef s.natives)
+  in let
+    _ = setRef t.seqs (getRef s.seqs)
+  in let
+    _ = setRef t.unsaidWhat (getRef s.unsaidWhat)
+  in let
+    _ = setRef t.inPrelude (getRef s.inPrelude)
+  in let
+    _ = setRef t.methodNames (getRef s.methodNames)
+  in let
+    _ = setRef t.positiveParams (getRef s.positiveParams)
+  in let
+    _ = setRef t.effectInfos (getRef s.effectInfos)
+  in let
+    _ = setRef t.opInfos (getRef s.opInfos)
+  in let
+    _ = setRef t.transparent (getRef s.transparent)
+  in let
+    _ = setRef t.deferredAutos (getRef s.deferredAutos)
+  in let
+    _ = setRef t.chosen (getRef s.chosen)
+  in let
+    _ = setRef t.supers (getRef s.supers)
+  in let
+    _ = setRef t.instanceFields (getRef s.instanceFields)
+  in let
+    _ = setRef t.hintNames (getRef s.hintNames)
+  in let
+    _ = setRef t.opening (getRef s.opening)
+  in let
+    _ = setRef t.nested (getRef s.nested)
+  in let
+    _ = setRef t.recClosed (getRef s.recClosed)
+  in let
+    _ = setRef t.reportedEnd (getRef s.reportedEnd)
+  in let
+    _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy)
+  in let
+    _ = setRef t.overloads (getRef s.overloads)
+  in let
+    _ = setRef t.linears (getRef s.linears)
+  in let
+    _ =
+      setRef t.aside (Aside {
+        aLog = logOf t,
+        aGlobals = globals s,
+        aAheads = (getRef s.aside).aAheads,
+        aConsing = consingOf s,
+        aTops = topsOf s,
+        aDelayed = delayedOf s,
+        aNextDelayed = (getRef t.aside).aNextDelayed,
+        aNatRoles = natRolesOf s,
+        aNatPlus = natPlusOf s
+      })
+  in setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------
 -- Errors, and what this checker cannot do
@@ -549,9 +847,10 @@ report t kind = setRef t.errors (kind :: getRef t.errors)
 -- Say that this checker cannot check the program (the first reason is kept).
 @pub
 unsupported : (t : Tc) -> (why : String) -> () ! Checks
-unsupported t why = case getRef t.unsup of
-  Nothing -> setRef t.unsup (Just why)
-  Just w -> ()
+unsupported t why =
+  case getRef t.unsup of
+    Nothing -> setRef t.unsup (Just why)
+    Just w -> ()
 
 @pub
 isUnsupported : (t : Tc) -> Bool ! Checks
@@ -564,28 +863,32 @@ isUnsupported t = case getRef t.unsup of { Nothing -> False; Just w -> True }
 @pub
 newMeta : (t : Tc) -> (origin : Origin) -> (ty : Maybe MetaTy) -> (spine : List Int) -> Int ! Checks
 newMeta t origin ty spine =
-  let m = getRef t.metaCount in
-  let _ = setRef t.metaCount (m + 1) in
-  let _ = setRef t.metas (M.insert m (Unsolved (MetaInfo origin ty spine)) (getRef t.metas)) in
-  m
+  let
+    m = getRef t.metaCount
+  in let
+    _ = setRef t.metaCount (m + 1)
+  in let _ = setRef t.metas (M.insert m (Unsolved (MetaInfo origin ty spine)) (getRef t.metas)) in m
 
 @pub
 metaEntry : (t : Tc) -> (m : Int) -> MetaEntry ! Checks
-metaEntry t m = case M.lookup m (getRef t.metas) of
-  Just e -> e
-  Nothing -> Unsolved (MetaInfo (Inferred "?") Nothing Nil)
+metaEntry t m =
+  case M.lookup m (getRef t.metas) of
+    Just e -> e
+    Nothing -> Unsolved (MetaInfo (Inferred "?") Nothing Nil)
 
 @pub
 metaInfo : (t : Tc) -> (m : Int) -> MetaInfo ! Checks
-metaInfo t m = case metaEntry t m of
-  Unsolved info -> info
-  Solved v info -> info
+metaInfo t m =
+  case metaEntry t m of
+    Unsolved info -> info
+    Solved v info -> info
 
 @pub
 isUnsolved : (t : Tc) -> (m : Int) -> Bool ! Checks
-isUnsolved t m = case metaEntry t m of
-  Unsolved info -> True
-  Solved v info -> False
+isUnsolved t m =
+  case metaEntry t m of
+    Unsolved info -> True
+    Solved v info -> False
 
 @pub
 setSolved : (t : Tc) -> (m : Int) -> (v : Value) -> (info : MetaInfo) -> () ! Checks
@@ -593,10 +896,7 @@ setSolved t m v info = setRef t.metas (M.insert m (Solved v info) (getRef t.meta
 
 @pub
 freshKey : (t : Tc) -> Int ! Checks
-freshKey t =
-  let k = getRef t.nextKey - 1 in
-  let _ = setRef t.nextKey k in
-  k
+freshKey t = let k = getRef t.nextKey - 1 in let _ = setRef t.nextKey k in k
 
 -- ---------------------------------------------------------------------------
 -- Contexts
@@ -604,7 +904,16 @@ freshKey t =
 
 @pub
 emptyCtx : Ctx
-emptyCtx = Ctx { lvl = 0, env = Nil, binders = M.empty, names = M.empty, splits = M.empty, bound = Nil, idEnv = Nil }
+emptyCtx =
+  Ctx {
+    lvl = 0,
+    env = Nil,
+    binders = M.empty,
+    names = M.empty,
+    splits = M.empty,
+    bound = Nil,
+    idEnv = Nil
+  }
 
 @pub
 unknownInfo : (i : Info) -> Bool
@@ -614,56 +923,109 @@ unknownInfo Defined = False
 
 @pub
 binderAt : (ctx : Ctx) -> (l : Int) -> Binder ! Div
-binderAt ctx l = case M.lookup l ctx.binders of
-  Just b -> b
-  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = Error, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
+binderAt ctx l =
+  case M.lookup l ctx.binders of
+    Just b -> b
+    Nothing ->
+      Binder {
+        bInfo = Bound,
+        bName = "_",
+        bTy = Error,
+        bKey = Nothing,
+        bGrade = Nothing,
+        bAuto = False,
+        bDef = Nothing
+      }
 
 -- The same with one slot more, of no name.
 @pub
 grow : (ctx : Ctx) -> (hint : String) -> (ty : Value) -> (info : Info) -> (value : Value) -> Ctx
 grow ctx hint ty info value =
-  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }) ctx.binders, names = ctx.names, splits = ctx.splits,
-    bound = if unknownInfo info then ctx.lvl :: ctx.bound else ctx.bound, idEnv = V.vvar ctx.lvl hint :: ctx.idEnv }
+  Ctx {
+    lvl = ctx.lvl + 1,
+    env = value :: ctx.env,
+    binders = M.insert ctx.lvl (Binder {
+      bInfo = info,
+      bName = hint,
+      bTy = ty,
+      bKey = Nothing,
+      bGrade = Nothing,
+      bAuto = False,
+      bDef = Nothing
+    }) ctx.binders,
+    names = ctx.names,
+    splits = ctx.splits,
+    bound = if unknownInfo info then ctx.lvl :: ctx.bound else ctx.bound,
+    idEnv = V.vvar ctx.lvl hint :: ctx.idEnv
+  }
 
 @pub
-extend : (ctx : Ctx) -> (unique : Maybe Int) -> (hint : String) -> (ty : Value) -> (info : Info) -> (value : Value) -> Ctx ! Div
+extend
+   : (ctx : Ctx)
+  -> (unique : Maybe Int)
+  -> (hint : String)
+  -> (ty : Value)
+  -> (info : Info)
+  -> (value : Value)
+  -> Ctx ! Div
 extend ctx unique hint ty info value =
-  let next = grow ctx hint ty info value in
-  case unique of
+  let
+    next = grow ctx hint ty info value
+  in case unique of
     Nothing -> next
     Just u ->
-      let b = binderAt next ctx.lvl in
-      Ctx { lvl = next.lvl, env = next.env, binders = M.insert ctx.lvl { b | bKey = Just u } next.binders, names = M.insert u (Local ctx.lvl) next.names, splits = next.splits, bound = next.bound, idEnv = next.idEnv }
+      let
+        b = binderAt next ctx.lvl
+      in Ctx {
+        lvl = next.lvl,
+        env = next.env,
+        binders = M.insert ctx.lvl { b | bKey = Just u } next.binders,
+        names = M.insert u (Local ctx.lvl) next.names,
+        splits = next.splits,
+        bound = next.bound,
+        idEnv = next.idEnv
+      }
 
 -- An opaque binder, named by the unique `u` if it has one (`-1` for none).
 @pub
 bind : (ctx : Ctx) -> (u : Int) -> (hint : String) -> (ty : Value) -> Ctx ! Div
-bind ctx u hint ty = extend ctx (if u < 0 then Nothing else Just u) hint ty Bound (V.vvar ctx.lvl hint)
+bind ctx u hint ty =
+  extend ctx (if u < 0 then Nothing else Just u) hint ty Bound (V.vvar ctx.lvl hint)
 
 -- An opaque binder no name refers to, charged to `key`.
 @pub
-bindKeyed : (ctx : Ctx) -> (key : Int) -> (hint : String) -> (ty : Value) -> (grade : Maybe Value) -> Ctx ! Div
+bindKeyed
+   : (ctx : Ctx)
+  -> (key : Int)
+  -> (hint : String)
+  -> (ty : Value)
+  -> (grade : Maybe Value)
+  -> Ctx ! Div
 bindKeyed ctx key hint ty grade =
-  let next = extend ctx Nothing hint ty Bound (V.vvar ctx.lvl hint) in
-  let b = binderAt next ctx.lvl in
-  { next | binders = M.insert ctx.lvl { b | bKey = Just key, bGrade = grade } next.binders }
+  let
+    next = extend ctx Nothing hint ty Bound (V.vvar ctx.lvl hint)
+  in let
+    b = binderAt next ctx.lvl
+  in { next | binders = M.insert ctx.lvl { b | bKey = Just key, bGrade = grade } next.binders }
 
 -- The innermost slot's grade.
 @pub
 graded : (ctx : Ctx) -> (grade : Value) -> Ctx ! Div
 graded ctx grade =
-  if ctx.lvl == 0 then ctx
-  else
-    let b = binderAt ctx (ctx.lvl - 1) in
-    { ctx | binders = M.insert (ctx.lvl - 1) { b | bGrade = Just grade } ctx.binders }
+  if ctx.lvl == 0
+    then ctx
+    else let
+      b = binderAt ctx (ctx.lvl - 1)
+    in { ctx | binders = M.insert (ctx.lvl - 1) { b | bGrade = Just grade } ctx.binders }
 
 @pub
 autoBound : (ctx : Ctx) -> Ctx ! Div
 autoBound ctx =
-  if ctx.lvl == 0 then ctx
-  else
-    let b = binderAt ctx (ctx.lvl - 1) in
-    { ctx | binders = M.insert (ctx.lvl - 1) { b | bAuto = True } ctx.binders }
+  if ctx.lvl == 0
+    then ctx
+    else let
+      b = binderAt ctx (ctx.lvl - 1)
+    in { ctx | binders = M.insert (ctx.lvl - 1) { b | bAuto = True } ctx.binders }
 
 -- A transparent definition, which unfolds.
 @pub
@@ -672,27 +1034,39 @@ define ctx u text ty value = extend ctx (if u < 0 then Nothing else Just u) text
 
 -- The same, by the term `def` (here) that `value` is the value of.
 @pub
-defineBy : (ctx : Ctx) -> (u : Int) -> (text : String) -> (ty : Value) -> (value : Value) -> (def : Core) -> Ctx ! Div
+defineBy
+   : (ctx : Ctx)
+  -> (u : Int)
+  -> (text : String)
+  -> (ty : Value)
+  -> (value : Value)
+  -> (def : Core)
+  -> Ctx ! Div
 defineBy ctx u text ty value def =
-  let next = define ctx u text ty value in
-  let b = binderAt next ctx.lvl in
-  { next | binders = M.insert ctx.lvl { b | bDef = Just def } next.binders }
+  let
+    next = define ctx u text ty value
+  in let
+    b = binderAt next ctx.lvl
+  in { next | binders = M.insert ctx.lvl { b | bDef = Just def } next.binders }
 
 -- A definition whose value the types may not know.
 @pub
 defineOpaque : (ctx : Ctx) -> (u : Int) -> (text : String) -> (ty : Value) -> Ctx ! Div
-defineOpaque ctx u text ty = extend ctx (if u < 0 then Nothing else Just u) text ty Hidden (V.vvar ctx.lvl text)
+defineOpaque ctx u text ty =
+  extend ctx (if u < 0 then Nothing else Just u) text ty Hidden (V.vvar ctx.lvl text)
 
 -- A constant, nameable with no slot.
 @pub
 declareOpaque : (ctx : Ctx) -> (u : Int) -> (constant : Int) -> (ty : Value) -> Ctx
-declareOpaque ctx u constant ty = if u < 0 then ctx else { ctx | names = M.insert u (Const constant ty) ctx.names }
+declareOpaque ctx u constant ty =
+  if u < 0 then ctx else { ctx | names = M.insert u (Const constant ty) ctx.names }
 
 -- A name this checker cannot give the meaning of (the prelude's, beyond
 -- what it checks): using it makes the program unsupported.
 @pub
 declareUnavailable : (ctx : Ctx) -> (u : Int) -> (why : String) -> Ctx
-declareUnavailable ctx u why = if u < 0 then ctx else { ctx | names = M.insert u (Unavailable why) ctx.names }
+declareUnavailable ctx u why =
+  if u < 0 then ctx else { ctx | names = M.insert u (Unavailable why) ctx.names }
 
 -- Let `u` name the slot at `l`.
 @pub
@@ -719,9 +1093,10 @@ boundAmong ctx (l :: rest) = if (binderAt ctx l).bInfo == Bound then True else b
 @pub
 boundIn : (bs : Map Int Binder) -> (ls : List Int) -> List Int
 boundIn bs Nil = Nil
-boundIn bs (l :: rest) = case M.lookup l bs of
-  Just b -> if unknownInfo b.bInfo then l :: boundIn bs rest else boundIn bs rest
-  Nothing -> l :: boundIn bs rest
+boundIn bs (l :: rest) =
+  case M.lookup l bs of
+    Just b -> if unknownInfo b.bInfo then l :: boundIn bs rest else boundIn bs rest
+    Nothing -> l :: boundIn bs rest
 
 -- Every slot's name and type, by level.
 @pub
@@ -750,17 +1125,41 @@ pushAll ts ((x, ty) :: rest) = pushAll (typesPush ts x ty) rest
 -- One more slot, the innermost.
 @pub
 typesPush : (ts : Types) -> (x : String) -> (ty : Value) -> Types
-typesPush ts x ty = Types { tyCount = ts.tyCount + 1, tySlots = M.insert ts.tyCount (Binder { bInfo = Bound, bName = x, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }) ts.tySlots }
+typesPush ts x ty =
+  Types {
+    tyCount = ts.tyCount + 1,
+    tySlots = M.insert ts.tyCount (Binder {
+      bInfo = Bound,
+      bName = x,
+      bTy = ty,
+      bKey = Nothing,
+      bGrade = Nothing,
+      bAuto = False,
+      bDef = Nothing
+    }) ts.tySlots
+  }
 
 typesFrom : (ctx : Ctx) -> (l : Int) -> List (String, Value) ! Div
-typesFrom ctx l = if l >= ctx.lvl then Nil else (let b = binderAt ctx l in (b.bName, b.bTy) :: typesFrom ctx (l + 1))
+typesFrom ctx l =
+  if l >= ctx.lvl
+    then Nil
+    else (let b = binderAt ctx l in (b.bName, b.bTy) :: typesFrom ctx (l + 1))
 
 -- The context as it was with `l` slots.
 @pub
 prefix : (ctx : Ctx) -> (l : Int) -> Ctx ! Div
 prefix ctx l =
-  if l >= ctx.lvl then ctx
-  else Ctx { lvl = l, env = V.envOuter ctx.env (ctx.lvl - l), binders = keepBelow l (M.toList ctx.binders) M.empty, names = ctx.names, splits = keepSplits l (M.toList ctx.splits) M.empty, bound = belowL l ctx.bound, idEnv = V.envOuter ctx.idEnv (ctx.lvl - l) }
+  if l >= ctx.lvl
+    then ctx
+    else Ctx {
+      lvl = l,
+      env = V.envOuter ctx.env (ctx.lvl - l),
+      binders = keepBelow l (M.toList ctx.binders) M.empty,
+      names = ctx.names,
+      splits = keepSplits l (M.toList ctx.splits) M.empty,
+      bound = belowL l ctx.bound,
+      idEnv = V.envOuter ctx.idEnv (ctx.lvl - l)
+    }
 
 belowL : (l : Int) -> (ls : List Int) -> List Int
 belowL l Nil = Nil
@@ -770,7 +1169,11 @@ keepBelow : (l : Int) -> (bs : List (Int, Binder)) -> (acc : Map Int Binder) -> 
 keepBelow l Nil acc = acc
 keepBelow l ((k, b) :: rest) acc = keepBelow l rest (if k < l then M.insert k b acc else acc)
 
-keepSplits : (l : Int) -> (ss : List (Int, (Int, List Int))) -> (acc : Map Int (Int, List Int)) -> Map Int (Int, List Int)
+keepSplits
+   : (l : Int)
+  -> (ss : List (Int, (Int, List Int)))
+  -> (acc : Map Int (Int, List Int))
+  -> Map Int (Int, List Int)
 keepSplits l Nil acc = acc
 keepSplits l ((k, s) :: rest) acc = keepSplits l rest (if k < l then M.insert k s acc else acc)
 
@@ -778,10 +1181,11 @@ keepSplits l ((k, s) :: rest) acc = keepSplits l rest (if k < l then M.insert k 
 @pub
 typeAt : (types : Types) -> (k : Int) -> Maybe (String, Value) ! Div
 typeAt types k =
-  if k < 0 or k >= types.tyCount then Nothing
-  else (case M.lookup k types.tySlots of
-    Just b -> Just (b.bName, b.bTy)
-    Nothing -> Nothing)
+  if k < 0 or k >= types.tyCount
+    then Nothing
+    else (case M.lookup k types.tySlots of
+      Just b -> Just (b.bName, b.bTy)
+      Nothing -> Nothing)
 
 @pub
 member : (x : Int) -> (xs : List Int) -> Bool

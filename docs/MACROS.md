@@ -256,6 +256,14 @@ what is needed to take such marks off (`set` families).
 * No macro of that name in scope, or a function that is not one: at the call.
 * `fail`, `failAt`, a `Fail` token: at the call or the token given.
 * A macro that does not finish (out of steps, or stuck): at the call.
+* A package's expansion that spends more than it may: at the call written in
+  the package. Each run of a macro may take 2 · 10^8 steps (a derive's,
+  2 · 10^9) and 2 GiB more memory than there was when it started; a
+  package's macros may make 1,000 calls, those their answers make included,
+  and be given and write 200,000 tokens in all (`IDYLL_MACRO_CALLS` and
+  `IDYLL_MACRO_TOKENS` say otherwise). A macro whose answer calls it twice
+  nests no deeper than 64, and yet would run 2^64 calls; expansion runs in
+  every build and in the editor, so it is stopped.
 * What it wrote does not parse: in the expansion's file, and at the call.
 * Passed-through code that does not check: at the place the caller wrote it.
 

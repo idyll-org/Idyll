@@ -118,6 +118,19 @@ pub enum Term {
     Proj(Box<LTerm>, Ident),
     /// `{ e | x = v }`: the record `e`, with these fields replaced
     Update(Box<LTerm>, Vec<(Ident, LTerm)>),
+    /// `cocase { D x -> e; .. }`: a value of a codata type, by what each of
+    /// its destructors gives (docs/CODATA.md). Each alternative is a
+    /// destructor, patterns for what it takes after the value itself, and a
+    /// right-hand side.
+    Cocase(Vec<CoAlt>),
+}
+
+/// One alternative of a `cocase`: `D p q -> e`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoAlt {
+    pub dtor: Ident,
+    pub pats: Vec<LPat>,
+    pub rhs: Rhs,
 }
 
 /// One clause of a handler: `op x k -> e`, or `return x -> e`.
@@ -187,6 +200,11 @@ pub enum Pat {
     /// next auto one. Where an equation or a lambda has none, its implicit
     /// arguments are bound with no name, as they always were.
     Implicit(Icit, Box<LPat>),
+    /// `.D` in a copattern equation, `(f p).D q = e`: what is defined is
+    /// what the destructor `D` observes of `f p`, given `q` (docs/CODATA.md).
+    /// Only among an equation's own patterns, never nested: the parser puts
+    /// one between the patterns before it and those after it.
+    Proj(Ident),
 }
 
 /// What an equation or an alternative gives, if its patterns match.
@@ -435,6 +453,10 @@ pub struct Data {
     pub defaults: Vec<(Ident, String, bool)>,
     /// whether it is a trait's record, which instances are of
     pub is_trait: bool,
+    /// whether it is `codata`: then `ctors` are its destructors, each with
+    /// its whole type (`Ctor::Sig`), whose first explicit argument is the
+    /// value observed
+    pub codata: bool,
     /// the attributes on it the compiler does not read itself, `@skip("--")`,
     /// kept for its derives (docs/ELAB.md)
     pub attrs: Vec<LAttr>,

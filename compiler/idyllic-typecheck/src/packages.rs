@@ -66,7 +66,13 @@ pub struct CompiledPackage {
     pub constants: Vec<ImportedConstant>,
     pub ctors: Vec<(usize, CtorInfo)>,
     pub datas: Vec<(usize, Vec<usize>)>,
+    /// its codata types' destructors, and the types with them in order
+    #[serde(default)]
+    pub dtors: Vec<(usize, super::DtorInfo)>,
+    #[serde(default)]
+    pub codatas: Vec<(usize, Vec<usize>)>,
     pub positive_params: Vec<(usize, Vec<bool>)>,
+    pub covariant_params: Vec<(usize, Vec<bool>)>,
     pub seqs: Vec<(usize, (usize, usize))>,
     pub effects: Vec<(usize, EffectInfo)>,
     pub ops: Vec<(usize, OpInfo)>,
@@ -148,7 +154,10 @@ impl Checker {
             }
             self.ctors.extend(p.ctors.iter().cloned());
             self.datas.extend(p.datas.iter().cloned());
+            self.dtors.extend(p.dtors.iter().cloned());
+            self.codatas.extend(p.codatas.iter().cloned());
             self.positive_params.extend(p.positive_params.iter().cloned());
+            self.covariant_params.extend(p.covariant_params.iter().cloned());
             self.seqs.extend(p.seqs.iter().cloned());
             self.effects.extend(p.effects.iter().cloned());
             self.ops.extend(p.ops.iter().cloned());
@@ -269,7 +278,10 @@ impl Checker {
             constants,
             ctors: self.ctors.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, c)| (*u, c.clone())).collect(),
             datas: self.datas.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, c)| (*u, c.clone())).collect(),
+            dtors: self.dtors.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, d)| (*u, d.clone())).collect(),
+            codatas: self.codatas.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, d)| (*u, d.clone())).collect(),
             positive_params: self.positive_params.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, p)| (*u, p.clone())).collect(),
+            covariant_params: self.covariant_params.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, p)| (*u, p.clone())).collect(),
             seqs: self.seqs.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, s)| (*u, *s)).collect(),
             effects: self.effects.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, e)| (*u, e.clone())).collect(),
             ops: self.ops.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, o)| (*u, o.clone())).collect(),
@@ -322,6 +334,8 @@ pub fn uses(root: &TypeCheckResult, dep: &CompiledPackage) -> bool {
             Core::Runtime(Note::Erased, _) => false,
             Core::Pi { grade, in_type, dom, cod, .. } => go(grade) || go(in_type) || go(dom) || go(cod),
             Core::Lam(_, b) | Core::BoxIntro(b) | Core::Unbox(b) | Core::Runtime(_, b) => go(b),
+            Core::Proj(b, d, _) => range.contains(d) || go(b),
+            Core::Cocase(ms) => ms.iter().any(|m| range.contains(&m.dtor) || go(&m.body)),
             Core::Let(_, a, b)
             | Core::App(a, b)
             | Core::BoxTy(a, b)
@@ -413,8 +427,10 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
     // from its compiled package alone)
     for p in deps.iter().copied().chain(std::iter::once(&own)) {
         root.ctors.extend(p.ctors.iter().cloned());
+        root.dtors.extend(p.dtors.iter().cloned());
         root.ops.extend(p.ops.iter().cloned());
         root.type_constructors.extend(p.datas.iter().map(|(u, _)| *u));
+        root.type_constructors.extend(p.codatas.iter().map(|(u, _)| *u));
         root.natives.extend(p.natives.iter().cloned());
         root.type_constructors.extend(p.natives.iter().filter(|(_, n)| n.native.is_type()).map(|(u, _)| *u));
     }
@@ -503,7 +519,10 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             constants,
             ctors,
             datas,
+            dtors,
+            codatas: codata_types,
             positive_params,
+            covariant_params,
             seqs,
             effects,
             ops,
@@ -516,7 +535,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             exports,
             embedded,
         } = &p;
-        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns } = names;
+        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns, codatas } = names;
         out.names.modules.extend(modules.iter().cloned());
         out.names.exports.extend(name_exports.iter().cloned());
         out.exports.extend(exports.iter().cloned());
@@ -527,11 +546,15 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.names.supers.extend(supers.iter().cloned());
         out.names.methods.extend(methods.iter().cloned());
         out.names.match_patterns.extend(match_patterns.iter().copied());
+        out.names.codatas.extend(codatas.iter().copied());
         out.uniques = out.uniques.start.min(uniques.start)..out.uniques.end.max(uniques.end);
         out.constants.extend(constants.iter().cloned());
         out.ctors.extend(ctors.iter().cloned());
         out.datas.extend(datas.iter().cloned());
+        out.dtors.extend(dtors.iter().cloned());
+        out.codatas.extend(codata_types.iter().cloned());
         out.positive_params.extend(positive_params.iter().cloned());
+        out.covariant_params.extend(covariant_params.iter().cloned());
         out.seqs.extend(seqs.iter().cloned());
         out.effects.extend(effects.iter().cloned());
         out.ops.extend(ops.iter().cloned());

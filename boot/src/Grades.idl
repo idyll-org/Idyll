@@ -43,9 +43,7 @@ extAdd a b = Inf
 -- `0 · ∞ = 0`: an erased position erases everything in it.
 extMul : (a : Ext) -> (b : Ext) -> Ext
 extMul (Fin x) (Fin y) =
-  if x == 0 or y == 0 then Fin 0
-  else if x >= big / y then Inf
-  else Fin (x * y)
+  if x == 0 or y == 0 then Fin 0 else if x >= big / y then Inf else Fin (x * y)
 extMul (Fin x) Inf = if x == 0 then Fin 0 else Inf
 extMul Inf (Fin y) = if y == 0 then Fin 0 else Inf
 extMul Inf Inf = Inf
