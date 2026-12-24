@@ -2417,18 +2417,15 @@ where
     recursive(|decl| decl_with(term, decl)).boxed()
 }
 
-/// Guards whose last one always holds, as the `if` chain they are:
-/// `| g = a | h = b | otherwise = c` is
-/// `if g then a else if h then b else c`.
+/// Guards whose last one always holds, as one term: a `case` on `()` with
+/// the guards as its one alternative's (`| g = a | h = b | otherwise = c`),
+/// so that each guard, the last too, is still checked as a term, and the
+/// matcher ends the chain at the guard that holds.
 fn guard_chain(gs: Vec<(LTerm, LTerm)>) -> LTerm {
-    let mut gs = gs.into_iter().rev();
-    let (_, last) = gs.next().expect("guards");
-    gs.fold(last, |acc, (g, e)| {
-        let span = g.span.merge(acc.span);
-        let alt = |b: bool, body: LTerm| Alt { pat: Spanned::new(Pat::Lit(Lit::Bool(b)), g.span), rhs: Rhs::Plain(body) };
-        let alts = vec![alt(true, e), alt(false, acc)];
-        Spanned::new(Term::Case(Box::new(g), alts), span)
-    })
+    let span = gs.iter().map(|(g, e)| g.span.merge(e.span)).reduce(|a, b| a.merge(b)).expect("guards");
+    let at = |t: Term| Spanned::new(t, span);
+    let alt = Alt { pat: Spanned::new(Pat::Lit(Lit::Unit), span), rhs: Rhs::Guarded(gs) };
+    at(Term::Case(Box::new(at(Term::Lit(Lit::Unit))), vec![alt]))
 }
 
 /// An equation's right-hand side, with what its `where` clause defines in
