@@ -145,6 +145,10 @@ pub enum Token {
     Use,
     #[token("data")]
     Data,
+    /// `codata T where D : T -> a`: a type known by what can be observed of
+    /// it, its destructors (docs/CODATA.md)
+    #[token("codata")]
+    Codata,
     #[token("Type")]
     Type,
     #[token("let")]
@@ -161,6 +165,10 @@ pub enum Token {
     With,
     #[token("case")]
     Case,
+    /// `cocase` and a block of `D x -> e`: a value of a codata type, by
+    /// what each of its destructors gives
+    #[token("cocase")]
+    Cocase,
     /// `a and b`, `a or b`: short-circuiting, and so not operators a program
     /// can define
     #[token("and")]
@@ -222,6 +230,7 @@ impl fmt::Display for Token {
             Module => write!(f, "module"),
             Use => write!(f, "use"),
             Data => write!(f, "data"),
+            Codata => write!(f, "codata"),
             Type => write!(f, "Type"),
             Let => write!(f, "let"),
             In => write!(f, "in"),
@@ -230,6 +239,7 @@ impl fmt::Display for Token {
             Handle => write!(f, "handle"),
             With => write!(f, "with"),
             Case => write!(f, "case"),
+            Cocase => write!(f, "cocase"),
             Of => write!(f, "of"),
             If => write!(f, "if"),
             Then => write!(f, "then"),

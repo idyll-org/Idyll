@@ -111,7 +111,8 @@ bFloat32 = 16
 
 @pub
 builtinNames : List String
-builtinNames = "Unit" :: "Int" :: "Bool" :: "String" :: "Grade" :: "Effect" :: "Div" :: "Char" :: "Int8" :: "Int16" :: "Int32" :: "UInt8" :: "UInt16" :: "UInt32" :: "UInt64" :: "Float" :: "Float32" :: Nil
+builtinNames =
+  "Unit" :: "Int" :: "Bool" :: "String" :: "Grade" :: "Effect" :: "Div" :: "Char" :: "Int8" :: "Int16" :: "Int32" :: "UInt8" :: "UInt16" :: "UInt32" :: "UInt64" :: "Float" :: "Float32" :: Nil
 
 nth : (xs : List String) -> (i : Int) -> String ! Div
 nth Nil i = "?"
@@ -128,7 +129,8 @@ primName p = nth ("+" :: "*" :: "-" :: "/" :: "%" :: "<" :: "==" :: "++" :: Nil)
 
 @pub
 primAlias : (p : Int) -> String ! Div
-primAlias p = nth ("intAdd" :: "intMul" :: "intSub" :: "intDiv" :: "intMod" :: "intLt" :: "intEq" :: "stringAppend" :: Nil) p
+primAlias p =
+  nth ("intAdd" :: "intMul" :: "intSub" :: "intDiv" :: "intMod" :: "intLt" :: "intEq" :: "stringAppend" :: Nil) p
 
 @pub
 primUnique : (p : Int) -> Int
@@ -141,7 +143,8 @@ primOf u = if u >= 17 and u < 25 then u - 17 else 0 - 1
 
 -- Binding strength when printed infix.
 primPrec : (p : Int) -> Int
-primPrec p = if p == 0 or p == 2 then 6 else if p == 1 or p == 3 or p == 4 then 7 else if p == 7 then 5 else 4
+primPrec p =
+  if p == 0 or p == 2 then 6 else if p == 1 or p == 3 or p == 4 then 7 else if p == 7 then 5 else 4
 
 -- The primitives' argument types and result, by builtin.
 @pub
@@ -181,7 +184,10 @@ isWord : (b : Int) -> Bool
 isWord b = b >= 8 and b <= 14
 
 wordWidth : (b : Int) -> Int
-wordWidth b = if b == 8 or b == 11 then 8 else if b == 9 or b == 12 then 16 else if b == 10 or b == 13 then 32 else 64
+wordWidth b =
+  if b == 8 or b == 11
+    then 8
+    else if b == 9 or b == 12 then 16 else if b == 10 or b == 13 then 32 else 64
 
 wordSigned : (b : Int) -> Bool
 wordSigned b = b >= 8 and b <= 10
@@ -192,35 +198,36 @@ twoTo k = if k <= 0 then 1 else 2 * twoTo (k - 1)
 -- `n` wrapped to the width of `b`: its low bits.
 @pub
 wrapWord : (b : Int) -> (n : Int) -> Int
-wrapWord b n =
-  if wordWidth b == 64 then n
-  else
-    let m = twoTo (wordWidth b) in
-    ((n % m) + m) % m
+wrapWord b n = if wordWidth b == 64 then n else let m = twoTo (wordWidth b) in ((n % m) + m) % m
 
 -- Whether bits `bits` of `b` stand for `n`: sign-extended for a signed
 -- width.
 @pub
 wordIs : (b : Int) -> (bits : Int) -> (n : Int) -> Bool
 wordIs b bits n =
-  if wordWidth b == 64 then bits >= 0 and bits == n
-  else if wordSigned b then (let m = twoTo (wordWidth b) in (if bits >= m / 2 then bits - m else bits) == n)
-  else bits == n
+  if wordWidth b == 64
+    then bits >= 0 and bits == n
+    else if wordSigned b
+      then (let m = twoTo (wordWidth b) in (if bits >= m / 2 then bits - m else bits) == n)
+      else bits == n
 
 -- The number bits `bits` of `b` stand for, written out.
 @pub
 showWord : (b : Int) -> (bits : Int) -> String
 showWord b bits =
-  if wordWidth b == 64 then
-    (if bits >= 0 then showInt bits
-     else
-       -- `bits + 2^64`, which is `a + 2^63` for `a = bits - minInt`, and
-       -- `2^63` is `922337203685477580 * 10 + 8`
-       let a = bits + 9223372036854775807 + 1 in
-       let low = a % 10 + 8 in
-       showInt (a / 10 + 922337203685477580 + low / 10) ++ showInt (low % 10))
-  else if wordSigned b then (let m = twoTo (wordWidth b) in showInt (if bits >= m / 2 then bits - m else bits))
-  else showInt bits
+  if wordWidth b == 64
+    then (if bits >= 0
+      then showInt bits
+      else -- `bits + 2^64`, which is `a + 2^63` for `a = bits - minInt`, and
+      -- `2^63` is `922337203685477580 * 10 + 8`
+      let
+        a = bits + 9223372036854775807 + 1
+      in let
+        low = a % 10 + 8
+      in showInt (a / 10 + 922337203685477580 + low / 10) ++ showInt (low % 10))
+    else if wordSigned b
+      then (let m = twoTo (wordWidth b) in showInt (if bits >= m / 2 then bits - m else bits))
+      else showInt bits
 
 @pub
 grade : (g : Grade) -> Core
@@ -278,12 +285,14 @@ sames xs ys = False
 
 altsSame : (xs : List CaseAlt) -> (ys : List CaseAlt) -> Bool ! Div
 altsSame Nil Nil = True
-altsSame (CaseAlt h n vs b :: xs) (CaseAlt h2 n2 vs2 b2 :: ys) = headSame h h2 and same b b2 and altsSame xs ys
+altsSame (CaseAlt h n vs b :: xs) (CaseAlt h2 n2 vs2 b2 :: ys) =
+  headSame h h2 and same b b2 and altsSame xs ys
 altsSame xs ys = False
 
 opsSame : (xs : List OpClause) -> (ys : List OpClause) -> Bool ! Div
 opsSame Nil Nil = True
-opsSame (OpClause o n e b :: xs) (OpClause o2 n2 e2 b2 :: ys) = o == o2 and same b b2 and opsSame xs ys
+opsSame (OpClause o n e b :: xs) (OpClause o2 n2 e2 b2 :: ys) =
+  o == o2 and same b b2 and opsSame xs ys
 opsSame xs ys = False
 
 @pub
@@ -296,7 +305,8 @@ same (Prim a) (Prim b) = a == b
 same (Var i x) (Var j y) = i == j
 same (Opaque a x) (Opaque b y) = a == b
 same (Meta a) (Meta b) = a == b
-same (Pi x i g t d c) (Pi y j g2 t2 d2 c2) = i == j and same g g2 and same t t2 and same d d2 and same c c2
+same (Pi x i g t d c) (Pi y j g2 t2 d2 c2) =
+  i == j and same g g2 and same t t2 and same d d2 and same c c2
 same (Lam x b) (Lam y b2) = same b b2
 same (GradeLit a) (GradeLit b) = G.eq a b
 same (App f a) (App g b) = same f g and same a b
@@ -322,13 +332,23 @@ same a b = False
 -- place, and what it answers nothing for is gone into. `f` takes the node
 -- and how many binders are around it.
 @pub
-transform : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (c : Core) -> Core ! {Mut, Div}
-transform f d c = case f c d of
-  Just r -> r
-  Nothing -> inside f d c
+transform
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (c : Core)
+  -> Core ! {Mut, Div}
+transform f d c =
+  case f c d of
+    Just r -> r
+    Nothing -> inside f d c
 
-inside : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (c : Core) -> Core ! {Mut, Div}
-inside f d (Pi x i g t dom cod) = Pi x i (transform f d g) (transform f d t) (transform f d dom) (transform f (d + 1) cod)
+inside
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (c : Core)
+  -> Core ! {Mut, Div}
+inside f d (Pi x i g t dom cod) =
+  Pi x i (transform f d g) (transform f d t) (transform f d dom) (transform f (d + 1) cod)
 inside f d (Lam x b) = Lam x (transform f (d + 1) b)
 inside f d (App a b) = App (transform f d a) (transform f d b)
 inside f d (BoxTy a b) = BoxTy (transform f d a) (transform f d b)
@@ -345,19 +365,36 @@ inside f d (Row ls ts) = Row (allIn f d ls) (allIn f d ts)
 inside f d (Handle b r ops) = Handle (transform f d b) (transform f d r) (opsIn f d ops)
 inside f d c = c
 
-allIn : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (cs : List Core) -> List Core ! {Mut, Div}
+allIn
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (cs : List Core)
+  -> List Core ! {Mut, Div}
 allIn f d Nil = Nil
 allIn f d (c :: rest) = transform f d c :: allIn f d rest
 
-altsIn : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (alts : List CaseAlt) -> List CaseAlt ! {Mut, Div}
+altsIn
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (alts : List CaseAlt)
+  -> List CaseAlt ! {Mut, Div}
 altsIn f d Nil = Nil
-altsIn f d (CaseAlt h n vs b :: rest) = CaseAlt h n vs (transform f (d + lengthS vs) b) :: altsIn f d rest
+altsIn f d (CaseAlt h n vs b :: rest) =
+  CaseAlt h n vs (transform f (d + lengthS vs) b) :: altsIn f d rest
 
-opsIn : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (ops : List OpClause) -> List OpClause ! {Mut, Div}
+opsIn
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (ops : List OpClause)
+  -> List OpClause ! {Mut, Div}
 opsIn f d Nil = Nil
 opsIn f d (OpClause o n e b :: rest) = OpClause o n e (transform f d b) :: opsIn f d rest
 
-noteIn : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div}) -> (d : Int) -> (n : Note) -> Note ! {Mut, Div}
+noteIn
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (n : Note)
+  -> Note ! {Mut, Div}
 noteIn f d (Binds g (Just t)) = Binds g (Just (transform f d t))
 noteIn f d (Has t) = Has (transform f d t)
 noteIn f d n = n
@@ -371,7 +408,8 @@ lengthS (x :: rest) = 1 + lengthS rest
 @pub
 mentions : (c : Core) -> (i : Int) -> Bool ! Div
 mentions (Var j x) i = j == i
-mentions (Pi x ic g t dom cod) i = mentions g i or mentions t i or mentions dom i or mentions cod (i + 1)
+mentions (Pi x ic g t dom cod) i =
+  mentions g i or mentions t i or mentions dom i or mentions cod (i + 1)
 mentions (Lam x b) i = mentions b (i + 1)
 mentions (App a b) i = mentions a i or mentions b i
 mentions (BoxTy a b) i = mentions a i or mentions b i
@@ -425,21 +463,25 @@ debugString s = "\"" ++ escapedFrom s 0 "" ++ "\""
 
 escapedFrom : (s : String) -> (i : Int) -> (acc : String) -> String ! Div
 escapedFrom s i acc =
-  if i >= stringByteLength s then acc
-  else
-    let b = stringByteAt s i in
-    escapedFrom s (i + 1) (acc ++ escapedByte b)
+  if i >= stringByteLength s
+    then acc
+    else let b = stringByteAt s i in escapedFrom s (i + 1) (acc ++ escapedByte b)
 
 escapedByte : (b : Int) -> String
 escapedByte b =
-  if b == 34 then "\\\""
-  else if b == 92 then "\\\\"
-  else if b == 10 then "\\n"
-  else if b == 13 then "\\r"
-  else if b == 9 then "\\t"
-  else if b == 0 then "\\0"
-  else if b < 32 or b == 127 or b >= 128 then unsure
-  else charString (charFromCode b)
+  if b == 34
+    then "\\\""
+    else if b == 92
+      then "\\\\"
+      else if b == 10
+        then "\\n"
+        else if b == 13
+          then "\\r"
+          else if b == 9
+            then "\\t"
+            else if b == 0
+              then "\\0"
+              else if b < 32 or b == 127 or b >= 128 then unsure else charString (charFromCode b)
 
 @pub
 showLit : (l : Lit) -> String ! Div
@@ -448,9 +490,7 @@ showLit (Lit.Int n) = showInt n
 showLit (Lit.Bool b) = if b then "True" else "False"
 showLit (Str s) = debugString s
 showLit (Lit.Char c) =
-  if c == 39 then "'\\''"
-  else if c == 34 then "'\"'"
-  else "'" ++ escapedByte c ++ "'"
+  if c == 39 then "'\\''" else if c == 34 then "'\"'" else "'" ++ escapedByte c ++ "'"
 showLit (Lit.Float f) = f
 showLit (Lit.Float32 f) = f
 showLit (Word b bits) = showWord b bits
@@ -463,13 +503,34 @@ madeUp : (x : String) -> Bool
 madeUp x = S.startsWith "#section@" x or S.startsWith "#match@" x
 
 -- `x : a`, `x : [s] a` or `x : (s, r) a`.
-binder : (lin : Bool) -> (x : String) -> (g : Core) -> (t : Core) -> (deflt : Grade) -> (dom : Core) -> String ! Div
+binder
+   : (lin : Bool)
+  -> (x : String)
+  -> (g : Core)
+  -> (t : Core)
+  -> (deflt : Grade)
+  -> (dom : Core)
+  -> String ! Div
 binder lin x g t deflt dom =
-  let shown = if madeUp x then "_" else x in
-  let gr = (if isGrade t G.any then (if isGrade g deflt then "" else if isGrade g G.any then "[] " else "[" ++ go lin g 0 ++ "] ") else "(" ++ go lin g 0 ++ ", " ++ go lin t 0 ++ ") ") in
-  shown ++ " : " ++ gr ++ go lin dom 0
+  let
+    shown = if madeUp x then "_" else x
+  in let
+    gr =
+      (if isGrade t G.any
+        then (if isGrade g deflt
+          then ""
+          else if isGrade g G.any then "[] " else "[" ++ go lin g 0 ++ "] ")
+        else "(" ++ go lin g 0 ++ ", " ++ go lin t 0 ++ ") ")
+  in shown ++ " : " ++ gr ++ go lin dom 0
 
-infix : (lin : Bool) -> (a : Core) -> (op : String) -> (b : Core) -> (level : Int) -> (prec : Int) -> String ! Div
+infix
+   : (lin : Bool)
+  -> (a : Core)
+  -> (op : String)
+  -> (b : Core)
+  -> (level : Int)
+  -> (prec : Int)
+  -> String ! Div
 infix lin a op b level prec = paren (prec > level) (go lin a level ++ op ++ go lin b (level + 1))
 
 -- `a`, if `g` is `Pair a`: a pair's type waiting for its second.
@@ -480,11 +541,13 @@ pairOf g = Nothing
 -- (tuples are printed with the linear flag of where they are; it matters
 -- only for arrows inside them, which is rare: see `tupleIn`)
 tupleIn : (lin : Bool) -> (rest : Core) -> (acc : String) -> String ! Div
-tupleIn lin rest acc = case rest of
-  App g b -> (case pairOf g of
-    Just a -> tupleIn lin b (acc ++ go lin a 0 ++ ", ")
-    Nothing -> acc ++ go lin rest 0)
-  _ -> acc ++ go lin rest 0
+tupleIn lin rest acc =
+  case rest of
+    App g b ->
+      (case pairOf g of
+        Just a -> tupleIn lin b (acc ++ go lin a 0 ++ ", ")
+        Nothing -> acc ++ go lin rest 0)
+    _ -> acc ++ go lin rest 0
 
 hasSpace : (s : String) -> Bool ! Div
 hasSpace s = S.contains " " s
@@ -499,7 +562,9 @@ goAll lin (c :: rest) = go lin c 0 :: goAll lin rest
 rowTails : (lin : Bool) -> (ts : List Core) -> (i : Int) -> (labelled : Bool) -> String ! Div
 rowTails lin Nil i labelled = ""
 rowTails lin (t :: rest) i labelled =
-  (if i == 0 and labelled then " | " else if i > 0 then ", " else "| ") ++ go lin t 0 ++ rowTails lin rest (i + 1) labelled
+  (if i == 0 and labelled
+    then " | "
+    else if i > 0 then ", " else "| ") ++ go lin t 0 ++ rowTails lin rest (i + 1) labelled
 
 altsShown : (lin : Bool) -> (alts : List CaseAlt) -> List String ! Div
 altsShown lin Nil = Nil
@@ -512,7 +577,8 @@ spaced (x :: rest) = (" " ++ x) :: spaced rest
 
 opsShown : (lin : Bool) -> (ops : List OpClause) -> String ! Div
 opsShown lin Nil = ""
-opsShown lin (OpClause o name e body :: rest) = "; " ++ name ++ " " ++ go lin body 11 ++ opsShown lin rest
+opsShown lin (OpClause o name e body :: rest) =
+  "; " ++ name ++ " " ++ go lin body 11 ++ opsShown lin rest
 
 go : (lin : Bool) -> (c : Core) -> (prec : Int) -> String ! Div
 go lin (Universe n) prec = if n == 0 then "Type" else paren (prec > 10) ("Type " ++ showInt n)
@@ -526,11 +592,15 @@ go lin (Core.Runtime n inner) prec = go lin inner prec
 go lin (Comp t e) prec = paren (prec > 1) (go lin t 2 ++ " ! " ++ go lin e 10)
 go lin (Handle body ret ops) prec =
   paren (prec > 0) ("handle " ++ go lin body 0 ++ " with { return " ++ go lin ret 11 ++ opsShown lin ops ++ " }")
-go lin (Row ls ts) prec = case (ls, ts) of
-  (l :: Nil, Nil) -> go lin l prec
-  (Nil, t :: Nil) -> go lin t prec
-  _ -> "{" ++ S.join ", " (goAll lin ls) ++ rowTails lin ts 0 (case ls of { Nil -> False; _ -> True }) ++ "}"
-go lin (Case s alts) prec = paren (prec > 0) ("case " ++ go lin s 0 ++ " of { " ++ S.join "; " (altsShown lin alts) ++ " }")
+go lin (Row ls ts) prec =
+  case (ls, ts) of
+    (l :: Nil, Nil) -> go lin l prec
+    (Nil, t :: Nil) -> go lin t prec
+    _ ->
+      "{" ++ S.join ", " (goAll lin ls) ++ rowTails lin ts 0 (case ls of {
+        Nil -> False; _ -> True }) ++ "}"
+go lin (Case s alts) prec =
+  paren (prec > 0) ("case " ++ go lin s 0 ++ " of { " ++ S.join "; " (altsShown lin alts) ++ " }")
 go lin (BoxIntro e) prec = "[" ++ go lin e 0 ++ "]"
 go lin (BoxTy g a) prec =
   paren (prec > 10) (go lin a 10 ++ (if isGrade g G.any then " []" else " [" ++ go lin g 0 ++ "]"))
@@ -540,23 +610,28 @@ go lin (GradeAdd a b) prec = infix lin a " + " b 6 prec
 go lin (GradeMul a b) prec = infix lin a " * " b 7 prec
 go lin (GradeRange a b) prec = paren (prec > 5) (go lin a 6 ++ ".." ++ go lin b 6)
 go lin (Prim p) prec = "(" ++ primName p ++ ")"
-go lin (App g b) prec = case g of
-  App (Prim p) a -> infix lin a (" " ++ primName p ++ " ") b (primPrec p) prec
-  _ -> (case pairOf g of
-    Just a -> "(" ++ tupleIn lin b (go lin a 0 ++ ", ") ++ ")"
-    Nothing -> paren (prec > 10) (go lin g 10 ++ " " ++ go lin b 11))
+go lin (App g b) prec =
+  case g of
+    App (Prim p) a -> infix lin a (" " ++ primName p ++ " ") b (primPrec p) prec
+    _ ->
+      (case pairOf g of
+        Just a -> "(" ++ tupleIn lin b (go lin a 0 ++ ", ") ++ ")"
+        Nothing -> paren (prec > 10) (go lin g 10 ++ " " ++ go lin b 11))
 go lin (Lam x b) prec = paren (prec > 0) ("\\" ++ x ++ " -> " ++ go lin b 0)
-go lin (Let x e b) prec = paren (prec > 0) ("let " ++ x ++ " = " ++ go lin e 0 ++ " in " ++ go lin b 0)
+go lin (Let x e b) prec =
+  paren (prec > 0) ("let " ++ x ++ " = " ++ go lin e 0 ++ " in " ++ go lin b 0)
 go lin (Pi name Implicit g t dom cod) prec =
   paren (prec > 0) ("{" ++ binder lin name g t G.zero dom ++ "} -> " ++ go lin cod 0)
 go lin (Pi name Auto g t dom cod) prec =
-  if name == "_" and isGrade g G.any then paren (prec > 0) (go lin dom 1 ++ " => " ++ go lin cod 0)
-  else paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
+  if name == "_" and isGrade g G.any
+    then paren (prec > 0) (go lin dom 1 ++ " => " ++ go lin cod 0)
+    else paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
 go lin (Pi name Explicit g t dom cod) prec =
-  let deflt = (if lin then G.one else G.any) in
-  if (name == "_" or madeUp name) and isGrade g deflt and isGrade t G.any then
-    paren (prec > 0) (go lin dom 1 ++ " -> " ++ go lin cod 0)
-  else paren (prec > 0) ("(" ++ binder lin name g t deflt dom ++ ") -> " ++ go lin cod 0)
+  let
+    deflt = (if lin then G.one else G.any)
+  in if (name == "_" or madeUp name) and isGrade g deflt and isGrade t G.any
+    then paren (prec > 0) (go lin dom 1 ++ " -> " ++ go lin cod 0)
+    else paren (prec > 0) ("(" ++ binder lin name g t deflt dom ++ ") -> " ++ go lin cod 0)
 
 -- A term as the Rust checker prints it, in a linear module's way or not.
 @pub

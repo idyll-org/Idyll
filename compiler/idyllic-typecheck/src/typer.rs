@@ -577,6 +577,8 @@ impl Typer {
             Value::Opaque(ANY | HEAP, _, _) => Rep::Any,
             // a data type is on the heap; an effect is no value at all
             Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => Rep::Ptr,
+            // a codata value is an object, as a closure is
+            Value::Opaque(u, _, _) if self.chk.codatas.contains_key(u) => Rep::Ptr,
             // an array: a heap object
             Value::Opaque(u, _, _) if self.chk.natives.get(u).is_some_and(|n| n.native.is_type()) => Rep::Ptr,
             Value::Opaque(u, _, _) if self.chk.effects.contains_key(u) => Rep::Erased,
@@ -2094,6 +2096,8 @@ impl Typer {
                         _ => false,
                     })
             }
+            // (natural numbers: one is always more than the other can be)
+            (Value::Nat(n), _) | (_, Value::Nat(n)) => self.chk.nats_apart(n.data, a.clone(), b.clone()),
             (Value::Lit(a), Value::Lit(b)) => a != b,
             (Value::LitTy(a), Value::LitTy(b)) => a != b,
             (Value::Opaque(u, _, _), Value::LitTy(_) | Value::Pi { .. } | Value::BoxTy(..))
@@ -2209,7 +2213,14 @@ impl Typer {
     fn effects(&mut self, s: &Scope, c: &Rc<Core>, resumptions: &[Lvl]) -> Option<Row> {
         let mut row = Row::default();
         match &**c {
-            Core::Runtime(Note::Erased, _) | Core::Lam(..) => {}
+            Core::Runtime(Note::Erased, _) | Core::Lam(..) | Core::Cocase(_) => {}
+            // observing it does what its destructor's type says
+            Core::Proj(e, d, _) => {
+                union(&mut row, self.effects(s, e, resumptions)?);
+                let observed = self.observed(s, e, *d)?;
+                let (_, effects) = self.chk.split_comp(observed);
+                union(&mut row, self.chk.row_parts(&effects));
+            }
             Core::Runtime(Note::Binds { .. }, inner) if matches!(**inner, Core::Lam(..)) => {}
             Core::Runtime(_, inner) | Core::BoxIntro(inner) | Core::Unbox(inner) => return self.effects(s, inner, resumptions),
             Core::App(f, a) => {
@@ -2394,8 +2405,29 @@ impl Typer {
                 let Value::Pi { cod, .. } = &*self.known(s, &ret_ty) else { return None };
                 self.chk.split_comp(self.chk.apply(cod, vvar(s.ctx.lvl, "x"))).0
             }
+            // (what it is of is said where it is used, as a lambda's is)
+            Core::Cocase(_) => return None,
+            Core::Proj(e, d, _) => {
+                let observed = self.observed(s, e, *d)?;
+                self.chk.split_comp(observed).0
+            }
             Core::Error => return None,
         })
+    }
+
+    /// What the destructor `d` gives of `e`, with the effects of observing
+    /// it: its type at the parameters `e`'s type gives, and at `e`.
+    pub fn observed(&mut self, s: &Scope, e: &Rc<Core>, d: usize) -> Option<Rc<Value>> {
+        let e_ty = self.ty(s, e)?;
+        let Value::Opaque(_, _, sp) = &*self.known(s, &e_ty) else { return None };
+        let mut ty = self.chk.constants.get(&d)?.clone();
+        for elim in sp.iter() {
+            let Elim::App(a) = elim else { return None };
+            let Value::Pi { cod, .. } = &*self.chk.force(ty) else { return None };
+            ty = self.chk.apply(cod, a.clone());
+        }
+        let Value::Pi { cod, .. } = &*self.chk.force(ty) else { return None };
+        Some(self.given(s, cod, e))
     }
 }
 

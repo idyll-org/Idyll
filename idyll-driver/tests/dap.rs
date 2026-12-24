@@ -315,6 +315,41 @@ fn a_program_that_does_not_compile_is_a_launch_that_fails_with_what_the_compiler
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A file that is no package's is built into a directory made for it
+/// alone, under the temporary one: nothing is written beside it, and the
+/// directory is this user's and is not one another process could name.
+#[test]
+fn a_lone_file_is_built_into_a_directory_of_its_own() {
+    let dir = std::env::temp_dir().join(format!("idyll-dap-lone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let file = dir.join("One.idl");
+    std::fs::write(&file, PROGRAM).unwrap();
+    let launched = match idyll::dap::launch(&json!({ "command": "launch", "arguments": { "program": file.display().to_string() } })) {
+        Ok(l) => l,
+        Err(e) => panic!("{}", e.message),
+    };
+    let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["One.idl"], "nothing beside the source");
+    let scratch = launched.scratch.clone().expect("a directory of its own");
+    let program = PathBuf::from(launched.launch["arguments"]["program"].as_str().unwrap());
+    assert!(program.starts_with(scratch.canonicalize().unwrap()), "{}", program.display());
+    assert!(program.ends_with("One.cut"), "{}", program.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&scratch).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    let again = idyll::dap::launch(&json!({ "command": "launch", "arguments": { "program": file.display().to_string() } }))
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    assert_ne!(again.scratch, launched.scratch, "a new one each launch");
+    for d in [launched.scratch, again.scratch].into_iter().flatten() {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_release_build_is_refused_as_one_that_cannot_be_debugged() {
     let dir = package("release", PROGRAM);

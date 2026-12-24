@@ -452,6 +452,40 @@ fn counting_up_and_then_down_again_may_not_end() {
     );
 }
 
+// An `Int` wraps, so a step ends a recursion only where it can't take what
+// it counts past the end before the test stops it.
+#[test]
+fn a_step_that_may_go_past_the_end_of_int_may_not_end() {
+    let message = |f: &str| format!("{f} may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div");
+    for (f, def) in [
+        // by more than one, to a parameter that may be the largest
+        ("up", "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n"),
+        ("up", "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 2) n else i\n"),
+        // by one, where the test lets it reach the parameter
+        ("up", "up : (i : Int) -> (n : Int) -> Int\nup i n = if n < i then i else up (i + 1) n\n"),
+        // by more than there is between the number and the end
+        ("down", "down : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807 - 1) then 0 else down (n - 4611686018427387904)\n"),
+        ("down", "down : (n : Int) -> Int\ndown n = if n < (0 - 9223372036854775807 - 1) then 0 else down (n - 1)\n"),
+        ("upTo", "upTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775806 then i else upTo (i + 2)\n"),
+    ] {
+        let out = run(&format!("{def}\n1\n"));
+        assert_eq!(diags(&out), [message(f)], "{def}");
+        let help = out.diagnostics[0].help.join(" ");
+        assert!(help.contains("an Int wraps"), "{def}\n{help}");
+    }
+    // the same, with a number far enough from the end, ends
+    let src = "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 1) n else i\n\n\
+               down : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807) then 0 else down (n - 1)\n\n\
+               upTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775805 then i else upTo (i + 2)\n\n\
+               (up 0 5, down (0 - 9223372036854775805), upTo 9223372036854775804)\n";
+    assert_eq!(result(src), "(5, 0, 9223372036854775806) : (Int, Int, Int)");
+    // and in a type, the checker is not sent round for ever
+    let ieq = "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\n";
+    let up = "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n\n";
+    let out = run(&format!("{ieq}{up}t : IEq (up 0 9223372036854775807) 0\nt = IRefl\n"));
+    assert!(!diags(&out).is_empty());
+}
+
 // To see a recursive group's calls, its bodies are normalised, every
 // definition they call inlined. `f1 i = let a = f0 i in let b = f0 (a + i) in
 // a + b` uses its argument many times over, `f2` uses `f1`'s result as many,
