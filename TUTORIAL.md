@@ -138,7 +138,9 @@ entered again into the new package, and one that no longer checks is
 dropped, with what is wrong with it. If the package itself has errors, they
 are shown and the REPL carries on with the version that last checked.
 Nothing is fetched: run `idyll build` once to fetch the package's
-dependencies. `idyll` alone starts the REPL outside any package.
+dependencies. `idyll --plain` starts the REPL outside any package, and
+`idyll` alone, on a terminal, opens the notebooks' start screen, from which
+the REPL is one choice.
 
 ### Finding things, and proving them
 

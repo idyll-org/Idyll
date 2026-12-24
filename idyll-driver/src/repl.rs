@@ -1191,6 +1191,12 @@ fn banner(p: &Paint, package: Option<String>) -> String {
 /// The REPL; inside the package `package` is in (`idyll repl [path]`), if
 /// given.
 pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
+    run_starting(opts, cut, package, None)
+}
+
+/// The same, with `first` entered before the first prompt, as if typed
+/// (`:tour`, from the notebooks' start screen).
+pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Option<&str>) -> ExitCode {
     let package = match package {
         None => None,
         Some(path) => match live::load(path, opts) {
@@ -1248,6 +1254,11 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     print!("{}", banner(&repl.paint, repl.loaded_line()));
     for line in std::mem::take(&mut repl.notice) {
         println!("{line}");
+    }
+    if let Some(entry) = first
+        && let Flow::Quit = repl.handle(entry)
+    {
+        return ExitCode::SUCCESS;
     }
 
     loop {

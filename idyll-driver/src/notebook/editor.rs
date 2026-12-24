@@ -72,6 +72,24 @@ impl CellEditor {
         }
     }
 
+    /// Everything selected, as `%` does in Helix.
+    pub fn select_all(&mut self) {
+        let n = self.text.len_chars();
+        if n > 0 {
+            self.anchor = Some(0);
+            self.cursor = n - 1;
+        }
+    }
+
+    /// The characters from `lo` to `hi`, `hi` left out, selected.
+    pub fn select(&mut self, lo: usize, hi: usize) {
+        let n = self.text.len_chars();
+        if lo < hi && hi <= n {
+            self.anchor = Some(lo);
+            self.cursor = hi - 1;
+        }
+    }
+
     /// The cursor at the end of the text.
     pub fn at_end(mut self) -> Self {
         self.cursor = self.text.len_chars();
@@ -312,6 +330,7 @@ impl CellEditor {
             KeyCode::Esc => return Edit::Leave,
             KeyCode::Char('c') if ctrl => return Edit::Leave,
             KeyCode::Char('g') => self.pending_g = true,
+            KeyCode::Char('%') => self.select_all(),
             // a word moved over is selected, as Helix has it, so that `d`
             // and `c` act on it
             KeyCode::Char('w') => {
