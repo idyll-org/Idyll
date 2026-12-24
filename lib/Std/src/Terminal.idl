@@ -77,22 +77,22 @@ instance Debug Key where
 
 -- What was pressed.
 @pub
-keyCode : (k : Key) -> Code
+keyCode : Key -> Code
 keyCode k = k.code
 
 -- Whether Ctrl was held.
 @pub
-keyCtrl : (k : Key) -> Bool
+keyCtrl : Key -> Bool
 keyCtrl k = k.ctrl
 
 -- Whether Alt was held.
 @pub
-keyAlt : (k : Key) -> Bool
+keyAlt : Key -> Bool
 keyAlt k = k.alt
 
 -- Whether Shift was held.
 @pub
-keyShift : (k : Key) -> Bool
+keyShift : Key -> Bool
 keyShift k = k.shift
 
 -- What `nextEvent` answers. After `Resized`, `size` says what to.
@@ -102,17 +102,17 @@ data Event = Pressed Key | Pasted String | Resized | Closed
 
 -- `code` with nothing held.
 @pub
-key : (code : Code) -> Key
+key : Code -> Key
 key code = Key { code = code, ctrl = False, alt = False, shift = False }
 
 -- Ctrl with a letter: `ctrl "f"`.
 @pub
-ctrl : (letter : String) -> Key
+ctrl : String -> Key
 ctrl letter = Key { code = Code.Character letter, ctrl = True, alt = False, shift = False }
 
 -- Alt with a key.
 @pub
-alt : (code : Code) -> Key
+alt : Code -> Key
 alt code = Key { code = code, ctrl = False, alt = True, shift = False }
 
 -- Enter raw mode: whether the terminal took it. `False` when standard
@@ -128,9 +128,12 @@ leaveRaw u = let b = rawMode False in ()
 
 -- Run `body` in raw mode, and put the terminal back after.
 @pub
-withRawMode : {a : Type} -> (body : (u : ()) -> a ! {Terminal | e}) -> a ! {Terminal | e}
+withRawMode : {a : Type} -> (() -> a ! {Terminal | e}) -> a ! {Terminal | e}
 withRawMode body =
-  let on = rawMode True in let answer = body () in let off = rawMode False in answer
+  let on = rawMode True
+      answer = body ()
+      off = rawMode False
+  in answer
 
 -- Columns and rows, or `(0, 0)` where there is no terminal to ask.
 @pub
@@ -157,20 +160,12 @@ nextKey u =
 -- used up every `nextEvent` answers `Closed`. Raw mode is taken to succeed,
 -- and the terminal to be 80 by 24.
 @pub
-withEvents
-   : {a : Type}
-  -> (events : Vector Event)
-  -> (body : (u : ()) -> a ! {Terminal | e})
-  -> a ! e
+withEvents : {a : Type} -> Vector Event -> (() -> a ! {Terminal | e}) -> a ! e
 withEvents events body = fed events body 0
 
 -- (each clause a function of the next event's place, as `State`'s are of
 -- the state)
-fed
-   : {a : Type}
-  -> (events : Vector Event)
-  -> (body : (u : ()) -> a ! {Terminal | e})
-  -> ((next : Int) -> a ! e) ! e
+fed : {a : Type} -> Vector Event -> (() -> a ! {Terminal | e}) -> (Int -> a ! e) ! e
 fed events body =
   handle body () with
     return x -> \(next : Int) -> x
@@ -183,73 +178,56 @@ fed events body =
 -- An event is `(code, text, modifiers)` there, the prelude's
 -- `TerminalEvent`: the runtime's numbers.
 
-decode : (raw : TerminalEvent) -> Event
-decode (TerminalEvent.TerminalEvent n text held) =
-  if n == 0
-    then Event.Closed
-    else if n == 20
-      then Event.Resized
-      else if n == 21
-        then Event.Pasted text
-        else Event.Pressed (Key {
-          code = codeOf n text,
-          shift = testBit held 0,
-          alt = testBit held 1,
-          ctrl = testBit held 2
-        })
+decode : TerminalEvent -> Event
+decode (TerminalEvent.TerminalEvent n text held)
+  | n == 0 = Event.Closed
+  | n == 20 = Event.Resized
+  | n == 21 = Event.Pasted text
+  | otherwise =
+    Event.Pressed (Key {
+      code = codeOf n text,
+      shift = testBit held 0,
+      alt = testBit held 1,
+      ctrl = testBit held 2
+    })
 
-codeOf : (n : Int) -> (text : String) -> Code
-codeOf n text =
-  if n == 1
-    then Code.Character text
-    else if n == 2
-      then Code.Enter
-      else if n == 3
-        then Code.Tab
-        else if n == 4
-          then Code.Backspace
-          else if n == 5
-            then Code.Delete
-            else if n == 7
-              then Code.Up
-              else if n == 8
-                then Code.Down
-                else if n == 9
-                  then Code.Left
-                  else if n == 10
-                    then Code.Right
-                    else if n == 11
-                      then Code.Home
-                      else if n == 12
-                        then Code.End
-                        else if n == 13
-                          then Code.PageUp
-                          else if n == 14
-                            then Code.PageDown
-                            else if n == 15
-                              then Code.Insert
-                              else if n >= 100 then Code.Function (n - 100) else Code.Escape
+codeOf : Int -> String -> Code
+codeOf n text
+  | n == 1 = Code.Character text
+  | n == 2 = Code.Enter
+  | n == 3 = Code.Tab
+  | n == 4 = Code.Backspace
+  | n == 5 = Code.Delete
+  | n == 7 = Code.Up
+  | n == 8 = Code.Down
+  | n == 9 = Code.Left
+  | n == 10 = Code.Right
+  | n == 11 = Code.Home
+  | n == 12 = Code.End
+  | n == 13 = Code.PageUp
+  | n == 14 = Code.PageDown
+  | n == 15 = Code.Insert
+  | n >= 100 = Code.Function (n - 100)
+  | otherwise = Code.Escape
 
-encode : (event : Maybe Event) -> TerminalEvent
+encode : Maybe Event -> TerminalEvent
 encode Nothing = TerminalEvent.TerminalEvent 0 "" 0
 encode (Just Event.Closed) = TerminalEvent.TerminalEvent 0 "" 0
 encode (Just Event.Resized) = TerminalEvent.TerminalEvent 20 "" 0
 encode (Just (Event.Pasted text)) = TerminalEvent.TerminalEvent 21 text 0
 encode (Just (Event.Pressed k)) =
-  let
-    held =
-      (if keyShift k then 1 else 0) + (if keyAlt k then 2 else 0) + (if keyCtrl k then 4 else 0)
-  in let
-    pair = codeNumber (keyCode k)
+  let held =
+        (if keyShift k then 1 else 0) + (if keyAlt k then 2 else 0) + (if keyCtrl k then 4 else 0)
+      pair = codeNumber (keyCode k)
   in TerminalEvent.TerminalEvent (numberOf pair) (textOf pair) held
 
-numberOf : (p : (Int, String)) -> Int
+numberOf : (Int, String) -> Int
 numberOf (n, t) = n
 
-textOf : (p : (Int, String)) -> String
+textOf : (Int, String) -> String
 textOf (n, t) = t
 
-codeNumber : (c : Code) -> (Int, String)
+codeNumber : Code -> (Int, String)
 codeNumber (Code.Character text) = (1, text)
 codeNumber Code.Enter = (2, "")
 codeNumber Code.Tab = (3, "")

@@ -109,6 +109,8 @@ impl Checker {
     fn judge_closed(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
         self.check_solutions();
         self.check_linear_wants();
+        self.check_row_wants();
+        self.given_before.clear();
         self.check_undecided();
         self.closed = self.metas.len();
         if let Some(what) = self.still_open() {
@@ -291,7 +293,10 @@ impl Checker {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
-                if ended.counted == Counted::No { Counted::No } else { Counted::Apart }
+                match ended.counted {
+                    Counted::No | Counted::Observed => ended.counted,
+                    _ => Counted::Apart,
+                }
             };
             opaque.extend(&members);
             for u in members.iter().filter(|_| !silent) {

@@ -58,10 +58,8 @@ preByte b = P.isAlnum b or b == 46 or b == 45
 @pub
 parseVersion : (text0 : String) -> Maybe Version ! Div
 parseVersion text0 =
-  let
-    text1 = (case P.stripPrefix "v" text0 of { Just t -> t; Nothing -> text0 })
-  in let
-    text = (case P.splitOnce 43 text1 of { Just (a, b) -> a; Nothing -> text1 })
+  let text1 = (case P.stripPrefix "v" text0 of { Just t -> t; Nothing -> text0 })
+  in let text = (case P.splitOnce 43 text1 of { Just (a, b) -> a; Nothing -> text1 })
   in case P.splitOnce 45 text of
     Just (core, pre) -> if pre == "" then Nothing else versionOf core pre
     Nothing -> versionOf text ""
@@ -77,6 +75,35 @@ versionOf core pre =
             else Nothing
         _ -> Nothing)
     _ -> Nothing
+
+-- Whether `text` is a version as a manifest gives its package's: `1.2.0`,
+-- `0.1.0-alpha`, `1.0.0-rc.1+build.5` (`semver::is_package_version`):
+-- what `parseVersion` reads, written out (no `v`), with nothing in its
+-- pre-release or build parts but letters, digits and `-` between the dots.
+@pub
+isPackageVersion : (text : String) -> Bool ! Div
+isPackageVersion text =
+  if S.startsWith "v" text
+    then False
+    else (case parseVersion text of
+      Nothing -> False
+      Just v ->
+        (case P.splitOnce 43 text of
+          Just (rest, build) -> preTail rest and tailOk build
+          Nothing -> preTail text))
+
+-- The pre-release part of `rest`, if it has one, as a tail must be.
+preTail : (rest : String) -> Bool ! Div
+preTail rest =
+  case P.splitOnce 45 rest of
+    Just (core, pre) -> tailOk pre
+    Nothing -> True
+
+-- Dot-separated fields, none empty, each of letters, digits and `-`.
+tailOk : (part : String) -> Bool ! Div
+tailOk part =
+  L.all (\(f : String) ->
+    f != "" and P.allBytes (\(b : Int) -> P.isAlnum b or b == 45) f) (P.splitAt 46 part)
 
 -- How a version is written: `1.2.3`, `1.2.3-rc1`.
 @pub
@@ -101,21 +128,20 @@ sameBreaking a b = case (breaking a, breaking b) of ((x, y), (z, w)) -> x == z a
 @pub
 compareVersions : (a : Version) -> (b : Version) -> Int ! Div
 compareVersions a b =
-  let
-    c = compareNumbers a.vMajor b.vMajor
+  let c = compareNumbers a.vMajor b.vMajor
   in if c != 0
     then c
-    else let
-      c2 = compareNumbers a.vMinor b.vMinor
-    in if c2 != 0
-      then c2
-      else let
-        c3 = compareNumbers a.vPatch b.vPatch
-      in if c3 != 0
-        then c3
-        else if a.vPre == ""
-          then (if b.vPre == "" then 0 else 1)
-          else if b.vPre == "" then -1 else comparePre (P.splitAt 46 a.vPre) (P.splitAt 46 b.vPre)
+    else let c2 = compareNumbers a.vMinor b.vMinor
+         in if c2 != 0
+           then c2
+           else let c3 = compareNumbers a.vPatch b.vPatch
+                in if c3 != 0
+                  then c3
+                  else if a.vPre == ""
+                    then (if b.vPre == "" then 0 else 1)
+                    else if b.vPre == ""
+                      then -1
+                      else comparePre (P.splitAt 46 a.vPre) (P.splitAt 46 b.vPre)
 
 -- Pre-release tails, field by field: numbers as numbers, below anything
 -- spelled out; fewer fields, all equal so far, first.
@@ -124,15 +150,12 @@ comparePre Nil Nil = 0
 comparePre Nil ys = -1
 comparePre xs Nil = 1
 comparePre (x :: xs) (y :: ys) =
-  let
-    nx = P.allBytes P.isDigit x
-  in let
-    ny = P.allBytes P.isDigit y
-  in let
-    c =
-      (if nx and ny
-        then compareNumbers (preNumber x) (preNumber y)
-        else if nx then -1 else if ny then 1 else P.compareBytes x y)
+  let nx = P.allBytes P.isDigit x
+  in let ny = P.allBytes P.isDigit y
+  in let c =
+           (if nx and ny
+             then compareNumbers (preNumber x) (preNumber y)
+             else if nx then -1 else if ny then 1 else P.compareBytes x y)
   in if c != 0 then c else comparePre xs ys
 
 -- A field of digits as the number `parse::<u64>().unwrap_or(0)` reads:
@@ -149,10 +172,8 @@ leadingZeros d i =
 @pub
 parseReq : (text : String) -> Maybe Req ! Div
 parseReq text =
-  let
-    t = P.trim text
-  in let
-    u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t })
+  let t = P.trim text
+  in let u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t })
   in case parseVersion u of
     Just v -> Just (Req { rLeast = v })
     Nothing -> Nothing
@@ -167,8 +188,7 @@ showReq r = showVersion r.rLeast
 @pub
 allows : (r : Req) -> (v : Version) -> Bool ! Div
 allows r v =
-  let
-    least = r.rLeast
+  let least = r.rLeast
   in if isPrerelease v and (if isPrerelease least then False else True)
     then False
     else if isPrerelease v and (if v.vMajor == least.vMajor and v.vMinor == least.vMinor and v.vPatch == least.vPatch

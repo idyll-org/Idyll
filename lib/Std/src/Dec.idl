@@ -10,17 +10,17 @@ data Dec (p : Type) = Yes p | No (p -> Void)
 use Dec.*
 
 @pub
-isYes : {p : Type} -> (d : Dec p) -> Bool
+isYes : {p : Type} -> Dec p -> Bool
 isYes (Yes x) = True
 isYes (No f) = False
 
 @pub
-isNo : {p : Type} -> (d : Dec p) -> Bool
+isNo : {p : Type} -> Dec p -> Bool
 isNo (Yes x) = False
 isNo (No f) = True
 
 -- The proof, if there is one.
 @pub
-toMaybe : {p : Type} -> (d : Dec p) -> Maybe p
+toMaybe : {p : Type} -> Dec p -> Maybe p
 toMaybe (Yes x) = Just x
 toMaybe (No f) = Nothing

@@ -174,6 +174,89 @@ fn headline(d: &Diagnostic) -> String {
     }
 }
 
+/// What a terminal shows of `c`, if not `c` itself: a control character
+/// other than a tab or a line end (which a terminal can take as a command:
+/// move the cursor, clear the screen, retitle the window, write the
+/// clipboard) as its picture, `␛` for ESC; and a character that changes
+/// the direction text is shown in, or a line or paragraph separator, as
+/// `�`, as they would show what is around them in another order or on
+/// another line than the one it is on.
+fn shown_as(c: char, line_ends: bool) -> Option<char> {
+    match c {
+        '\t' | '\n' if line_ends => None,
+        // (a carriage return or a form feed alone ends a line for the lexer
+        // too: shown as the line end it is, so that the line numbers agree
+        // with what the compiler counts, and the cursor stays)
+        '\r' | '\x0c' if line_ends => Some('\n'),
+        '\t' | '\n' => None,
+        '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32),
+        '\u{7f}' => Some('\u{2421}'),
+        '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+            Some('\u{fffd}')
+        }
+        _ => None,
+    }
+}
+
+/// `text` as it is safe to print to a terminal: each character a terminal
+/// would act on rather than show, as [`shown_as`] shows it. For what is
+/// said (a message, a file's name), which has no line ends of its own but
+/// `\n`.
+pub fn printable(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(|c| shown_as(c, false).is_some()) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.chars().map(|c| shown_as(c, false).unwrap_or(c)).collect())
+}
+
+/// A source made [`printable`], line ends kept, with where each character
+/// replaced by a longer one moved what came after it, so that a span into
+/// the source is moved with it.
+struct Printable {
+    text: String,
+    /// at each byte of the source a character replaced ended at, how many
+    /// bytes longer the text is up to there
+    moved: Vec<(usize, usize)>,
+}
+
+impl Printable {
+    fn of(src: &str) -> Printable {
+        if !src.chars().any(|c| shown_as(c, true).is_some()) {
+            return Printable { text: src.to_string(), moved: Vec::new() };
+        }
+        let mut text = String::with_capacity(src.len());
+        let mut moved = Vec::new();
+        let mut longer = 0;
+        for (at, c) in src.char_indices() {
+            // (a carriage return before a line feed is one line end with it)
+            let crlf = c == '\r' && src.as_bytes().get(at + 1) == Some(&b'\n');
+            match shown_as(c, true).filter(|_| !crlf) {
+                Some(by) => {
+                    text.push(by);
+                    if by.len_utf8() != c.len_utf8() {
+                        longer += by.len_utf8() - c.len_utf8();
+                        moved.push((at + c.len_utf8(), longer));
+                    }
+                }
+                None => text.push(c),
+            }
+        }
+        Printable { text, moved }
+    }
+
+    /// Where byte `at` of the source is in the text.
+    fn at(&self, at: usize) -> usize {
+        match self.moved.partition_point(|&(from, _)| from <= at) {
+            0 => at,
+            i => at + self.moved[i - 1].1,
+        }
+    }
+
+    fn range(&self, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        self.at(r.start)..self.at(r.end)
+    }
+}
+
 /// Render diagnostics in order, quoting the offending source lines.
 pub fn render(diags: &[Diagnostic], file: &str, src: &str, style: OutputStyle) -> String {
     let mut buf: Vec<u8> = Vec::new();
@@ -183,29 +266,33 @@ pub fn render(diags: &[Diagnostic], file: &str, src: &str, style: OutputStyle) -
             .with_char_set(if style.unicode { CharSet::Unicode } else { CharSet::Ascii })
             .with_color(style.color)
     };
+    let file = printable(file).into_owned();
+    let shown = Printable::of(src);
+    // (each source read once, for every diagnostic, not once for each)
+    let mut cache = sources([(file.clone(), shown.text.as_str())]);
     for d in diags {
         let (kind, primary) = match d.severity {
             Severity::Error => (ReportKind::Error, Color::Red),
             Severity::Warning => (ReportKind::Warning, Color::Yellow),
             Severity::Hint => (ReportKind::Advice, Color::Cyan),
         };
-        let mut report = Report::build(kind, (file.to_string(), d.primary_span().range()))
+        let mut report = Report::build(kind, (file.clone(), shown.range(d.primary_span().range())))
             .with_config(config())
-            .with_message(headline(d));
+            .with_message(printable(&headline(d)).into_owned());
         for (i, l) in d.labels.iter().enumerate() {
             let color = if i == 0 { primary } else { Color::Blue };
             report = report.with_label(
-                ALabel::new((file.to_string(), l.span.range()))
-                    .with_message(&l.message)
+                ALabel::new((file.clone(), shown.range(l.span.range())))
+                    .with_message(printable(&l.message))
                     .with_color(color),
             );
         }
         for h in &d.help {
-            report = report.with_help(h);
+            report = report.with_help(printable(h));
         }
         report
             .finish()
-            .write(sources([(file.to_string(), src)]), &mut buf)
+            .write(&mut cache, &mut buf)
             .expect("writing to an in-memory buffer cannot fail");
     }
     String::from_utf8(buf).expect("ariadne emits UTF-8")
@@ -221,34 +308,44 @@ pub fn render_map(diags: &[Diagnostic], map: &SourceMap, style: OutputStyle) -> 
             .with_char_set(if style.unicode { CharSet::Unicode } else { CharSet::Ascii })
             .with_color(style.color)
     };
-    // (a span that is in no file is shown at the start of the first)
-    let place = |span: Span| -> (String, std::ops::Range<usize>) {
-        match (map.locate(span.start), map.files().first()) {
-            (Some((file, start)), _) => {
-                let f = map.file(file);
-                let end = (start + span.len()).min(f.text.len());
-                (f.name.clone(), start..end.max(start))
+    // each file made printable, and read, once, for every diagnostic: only
+    // those a diagnostic quotes, as the map holds the prelude and every
+    // package's sources too
+    let mut shown: std::collections::HashMap<usize, (String, Printable)> = std::collections::HashMap::new();
+    let mut place = |span: Span| -> (String, std::ops::Range<usize>) {
+        // (a span that is in no file is shown at the start of the first)
+        let (file, range) = match map.locate(span.start) {
+            Some((file, start)) => {
+                let end = (start + span.len()).min(map.file(file).text.len());
+                (file, start..end.max(start))
             }
-            (None, Some(f)) => (f.name.clone(), 0..0),
-            (None, None) => (String::new(), 0..0),
-        }
+            None if map.files().is_empty() => return (String::new(), 0..0),
+            None => (0, 0..0),
+        };
+        let f = map.file(file);
+        let (name, text) = shown.entry(file).or_insert_with(|| (printable(&f.name).into_owned(), Printable::of(&f.text)));
+        (name.clone(), text.range(range))
     };
+    let mut reports = Vec::new();
     for d in diags {
         let (kind, primary) = match d.severity {
             Severity::Error => (ReportKind::Error, Color::Red),
             Severity::Warning => (ReportKind::Warning, Color::Yellow),
             Severity::Hint => (ReportKind::Advice, Color::Cyan),
         };
-        let mut report = Report::build(kind, place(d.primary_span())).with_config(config()).with_message(headline(d));
+        let mut report = Report::build(kind, place(d.primary_span())).with_config(config()).with_message(printable(&headline(d)).into_owned());
         for (i, l) in d.labels.iter().enumerate() {
             let color = if i == 0 { primary } else { Color::Blue };
-            report = report.with_label(ALabel::new(place(l.span)).with_message(&l.message).with_color(color));
+            report = report.with_label(ALabel::new(place(l.span)).with_message(printable(&l.message)).with_color(color));
         }
         for h in &d.help {
-            report = report.with_help(h);
+            report = report.with_help(printable(h));
         }
-        let files = map.files().iter().map(|f| (f.name.clone(), f.text.as_str()));
-        report.finish().write(sources(files), &mut buf).expect("writing to an in-memory buffer cannot fail");
+        reports.push(report.finish());
+    }
+    let mut cache = sources(shown.into_values().map(|(name, text)| (name, text.text)));
+    for report in reports {
+        report.write(&mut cache, &mut buf).expect("writing to an in-memory buffer cannot fail");
     }
     String::from_utf8(buf).expect("ariadne emits UTF-8")
 }
@@ -264,5 +361,68 @@ impl Diagnostic {
             e.span = Span::new(e.span.start + by, e.span.end + by);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use idyllic_span::SourceMap;
+
+    /// A control character in a source line, a message or a file's name is
+    /// shown as its picture, never written to the terminal as it is; and a
+    /// label after one still points at what it labels.
+    #[test]
+    fn control_characters_are_shown_not_written() {
+        let src = "x = \"\x1b]0;title\x07\x1b[2J\" ++ 1\n";
+        let at = src.find("++").unwrap();
+        let d = Diagnostic::error("bad \x1b[31m").label(Span::new(at, at + 2), "here \u{9b}").help("\x07");
+        let mut map = SourceMap::default();
+        map.add("a\x1b]0;x\x07.idl", src);
+        for out in [render(std::slice::from_ref(&d), "a\x1b.idl", src, OutputStyle::PLAIN), render_map(&[d], &map, OutputStyle::PLAIN)] {
+            assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+            assert!(out.contains("x = \"␛]0;title␇␛[2J\" ++ 1"), "{out}");
+            // the label is under the `++`
+            let lines: Vec<&str> = out.lines().collect();
+            let quoted = lines.iter().position(|l| l.contains("++ 1")).unwrap();
+            let column = lines[quoted].chars().position(|c| c == '+').unwrap();
+            let under = lines[quoted + 1].chars().nth(column);
+            assert!(under.is_some_and(|c| c != ' '), "{out}");
+            assert_eq!(lines[quoted + 1].chars().nth(column - 1), Some(' '), "{out}");
+        }
+    }
+
+    /// A carriage return or a form feed alone ends a line, as the lexer
+    /// reads it: the line numbers said are the compiler's.
+    #[test]
+    fn a_line_ends_where_the_lexer_reads_a_newline() {
+        let src = "a\rb\x0cc = 1\n";
+        let at = src.find('c').unwrap();
+        let out = render(&[Diagnostic::error("e").label(Span::new(at, at + 1), "l")], "f.idl", src, OutputStyle::PLAIN);
+        assert!(out.contains("f.idl:3:1"), "{out}");
+        assert!(!out.contains('\r') && !out.contains('\x0c'), "{out:?}");
+        // and `\r\n` is one
+        let src = "a\r\nb\r\nc = 1\r\n";
+        let at = src.find('c').unwrap();
+        let out = render(&[Diagnostic::error("e").label(Span::new(at, at + 1), "l")], "f.idl", src, OutputStyle::PLAIN);
+        assert!(out.contains("f.idl:3:1"), "{out}");
+    }
+
+    /// Many diagnostics, beside a large file none of them is in, are
+    /// rendered in time linear in the source quoted, not in the sources
+    /// times the diagnostics: each file is read once.
+    #[test]
+    fn many_diagnostics_are_rendered_in_linear_time() {
+        let mut map = SourceMap::default();
+        map.add("big.idl", &"x = 1\n".repeat(200_000));
+        let src = "\"\n".repeat(5_000);
+        let base = map.files()[0].end();
+        map.add("bad.idl", &src);
+        let diags: Vec<Diagnostic> =
+            (0..5_000).map(|i| Diagnostic::error("unterminated string").label(Span::new(base + 2 * i, base + 2 * i + 1), "here")).collect();
+        let started = std::time::Instant::now();
+        let out = render_map(&diags, &map, OutputStyle::PLAIN);
+        assert_eq!(out.matches("unterminated string").count(), 5_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "took {:?}", started.elapsed());
     }
 }

@@ -1,0 +1,46 @@
++++
+title = "Impossible cases"
++++
+# Impossible cases
+
+`data Void` has no constructors, so nothing has type `Void`. A function
+that gives one back says its argument can't be had: a proof of "not".
+
+Where no value can match an equation's patterns, write `impossible` in
+place of `= ..`, and the checker holds you to it:
+
+```idyll skip
+absurd : Void -> a
+absurd v impossible
+```
+
+A case the types rule out can be left out, as `Nil` was in `head`;
+`impossible` says so out loud, and is how to write a function none of
+whose cases can happen. (`nope : Nat -> Int` with `nope n impossible` is
+refused: some values match.)
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+
+data Void
+```
+
+## Your turn
+
+Prove `zeroNotSucc : Eq Z (S n) -> Void`: zero is no successor. There is
+no `Void` to put in place of the goal `?never`: edit the cell below
+(`Enter`), then check it with `Space l k`.
+
+```idyll id=exercise
+zeroNotSucc : Eq Z (S n) -> Void
+zeroNotSucc p = ?never
+```

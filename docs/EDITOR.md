@@ -230,7 +230,9 @@ editor keeps what it shows of a declaration by it), made as Mira makes it:
 
 - a value's signature and its equations share `value:<name>`, with the roles
   `signature` and `definition` (an operator's name is in parentheses,
-  `value:(<+>)`; one defined by backticks, `` a `max` b ``, is `value:max`);
+  `value:(<+>)`; one defined by backticks, `` a `max` b ``, is `value:max`;
+  a type alias, `Player : Type` with `Player = (String, Int)`, is a value
+  too, `value:Player`, as `idyll names` has it);
   an equation goes with the signature of its name before it, or with the
   equation just before it, and is a declaration of its own otherwise;
 - a data type or a record is `type:<Name>`, each of its constructors
@@ -450,15 +452,37 @@ editors' clients add) is taken and changes nothing. Started with nothing to
 read, it exits at once, with status 0: that is how the VS Code extension
 asks an `idyll` whether it serves (`editors/vscode/src/resolve.js`).
 
-It answers from the same reading of a file the three commands above make,
-so that they never disagree: each file the editor opens is read as a module
-of its package as `idyll names` reads it (the package's other modules with
-it, its dependencies compiled, nothing fetched), the package renamed and
-checked whole. The editor's text counts, saved or not, for every module of
-the package it has open. A package is analysed again only once one of its
-modules has changed, and its problems published only once the editor has
-been quiet for 150 milliseconds. The compiler stopping on a file half
-written is answered as an error of that request, and the server goes on.
+Each file the editor opens is read as a module of its package as `idyll
+names` reads it (the package's other modules with it, its dependencies
+compiled, nothing fetched). The editor's text counts, saved or not, for
+every module of the package it has open.
+
+What is asked about a module (hover, highlighting, hints, lenses,
+completion, definitions) is answered from its part of the package alone:
+the modules that import each other in a circle with it (see
+`compiler/idyllic/src/parts.rs`), renamed and checked against the parts they
+import as they were compiled before, which the server keeps. After an edit,
+the edited module alone is parsed again and its part alone checked: in Std,
+a part is a module or two, and an answer takes a fraction of a second
+however big the package (`compiler/idyllic/src/editing.rs`). What is about
+every place a name is (references, renaming) is answered from the package
+renamed and checked whole, as the three commands above read it. A package
+that is one part, or whose modules clash, is read whole for everything.
+
+Its problems are those its parts have, each part checked again once what
+it is made from has changed (its modules, or a part it imports) and the
+rest read back: as a build checks them, and so what `idyll build` says.
+They are published once the editor has been quiet for 150 milliseconds,
+a part at a time, stopping for anything the editor asks in between.
+
+A request the editor has cancelled (`$/cancelRequest`) is answered with the
+protocol's RequestCancelled, and one about a file it has changed since
+(semantic tokens, hints, lenses, highlights, a hover) with ContentModified,
+without analysing the file for either: typed a key at a time, a file is
+analysed for the last key, not for each. Such a request about a file
+changed in the last 150 milliseconds waits that long for the next key. The
+compiler stopping on a file half written is answered as an error of that
+request, and the server goes on.
 
 Requests may come before the editor says it is `initialized`, and are
 answered as any other; one the server does not serve is answered with the
@@ -467,6 +491,19 @@ protocol's MethodNotFound.
 Positions are in UTF-16 code units along a line, as the protocol has them,
 or in bytes where the editor offers `utf-8` in
 `general.positionEncodings`.
+
+### A literate file
+
+A literate module (`.lidl`, [LITERATE.md](LITERATE.md)) is served as a
+`.idl` one is. Every request reads its code cells, with the rest of the
+file as space, so positions are the file's own and need no mapping: hover,
+definitions, references, rename, completion, hints, lenses and colours are
+about its code, and its prose is coloured, outlined and answered about by
+nothing. What is wrong with its Markdown (a cell of no kind, a cell
+indented into a list) is published with its other problems. Formatting
+sets out its code cells, each on its own, and leaves the rest alone.
+`idyll tree`, `idyll names` and `idyll rename` read it the same way, and
+`rename --write` edits only its code.
 
 ### A file that does not parse
 
@@ -600,7 +637,7 @@ over its standard streams, and `editors/vscode/test/e2e` (`npm run
 test:e2e`) asks the real VS Code, through the extension, for each feature.
 
 The server watches nothing itself: the editor tells it (as the VS Code
-extension does) when a `.idl` file, an `Idyll.toml` or a lock file changes
+extension does) when a `.idl` or `.lidl` file, an `Idyll.toml` or a lock file changes
 on disk. A module not open is read again; a manifest, a lock, or a module
 made or removed has every package read again.
 

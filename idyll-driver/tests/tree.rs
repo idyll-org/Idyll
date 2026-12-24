@@ -358,6 +358,9 @@ f n = n
 g = 1
 f = 2
 
+Player : Type
+Player = (String, Int)
+
 data Shape = Other
 
 @native
@@ -404,6 +407,8 @@ fn each_declaration_has_mira_s_id() {
             ("value:f", "definition", "value", "f"),
             ("value:g", "definition", "value", "g"),
             ("value:f#2", "definition", "value", "f"),
+            ("value:Player", "signature", "value", "Player"),
+            ("value:Player", "definition", "value", "Player"),
             ("type:Shape#2", "definition", "type", "Shape"),
             ("type:Shape#2/Other", "definition", "constructor", "Other"),
             ("value:prim", "signature", "value", "prim"),
@@ -417,6 +422,7 @@ fn each_declaration_has_mira_s_id() {
     assert_eq!(span("value:prim"), "@native\nprim : Int -> Int");
     assert_eq!(span("type:Point/y"), "y : Int");
     assert_eq!(span("value:Inner.f"), "f : Int -> Int");
+    assert_eq!(span("value:Player"), "Player : Type");
     // and Mira, reading the text, gives the same ids to the same items
     let mira = mira::SyntaxTree::from_tree_text("Declared.idl", &tree.text()).unwrap();
     let top: Vec<&Declaration> = tree.declarations.iter().filter(|d| !d.id.contains('/') || d.kind == "value").collect();
@@ -529,7 +535,8 @@ fn the_command_reads_a_file_alone() {
 
 /// Mira's reader of `idyll tree`'s text (mcdearman/mira, src/plugin/syntax.rs,
 /// `SyntaxTree::from_tree_text`), as it is there, with what it gives ids by:
-/// the client the text form is kept for.
+/// the client the text form is kept for. One change is ahead of Mira's: a
+/// type alias's name, `Player`, is upper case, and `defined_name` reads it.
 mod mira {
     use std::collections::HashMap;
 
@@ -829,7 +836,7 @@ mod mira {
         }
         let atom = first(chain, &["App"])?.children.iter().find(|child| !child.trivia)?;
         match atom.kind.as_str() {
-            "Name" => token(atom, "LowerIdent"),
+            "Name" => token(atom, "LowerIdent").or_else(|| token(atom, "UpperIdent")),
             "OpName" => atom.children.iter().find(|child| !child.trivia && child.kind != "LParen").and_then(operator),
             _ => None,
         }

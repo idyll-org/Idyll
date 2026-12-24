@@ -4,17 +4,25 @@
 
 @pub
 not : Bool -> Bool
-not b = if b then False else True
+not b
+  | b = False
+  | otherwise = True
 
 @pub
 xor : Bool -> Bool -> Bool
-xor a b = if a then not b else b
+xor a b
+  | a = not b
+  | otherwise = b
 
 @pub
 implies : Bool -> Bool -> Bool
 -- (A Bool not needed is still taken apart, which uses it.)
-implies a b = if a then b else (if b then True else True)
+implies a b
+  | a = b
+  | otherwise = if b then True else True
 
 @pub
 show : Bool -> String
-show b = if b then "True" else "False"
+show b
+  | b = "True"
+  | otherwise = "False"

@@ -1,0 +1,27 @@
++++
+title = "Types as arguments"
++++
+# Types as arguments
+
+Since types are values, a function can take one as an argument:
+
+```idyll skip
+id : (a : [0] Type) -> a -> a
+id a x = x
+```
+
+`id Int 3` is 3: giving `Int` first makes the rest `Int -> Int`. The type
+`a` is only used in types, never when the program runs, so its grade is
+`[0]`: it is erased, and costs nothing at run time.
+
+A type that ranges over types is bigger than they are. `Int -> Int` is in
+`Type`; a type that quantifies over all of `Type` can't be in `Type` itself
+(that way lies a paradox), so it is one universe up.
+
+## Your turn
+
+What is the type of `(a : [0] Type) -> a -> a`? Answer with a type, at the
+prompt: `:answer TYPE`.
+
+Once you have answered, `:t (a : [0] Type) -> a -> a` at the prompt shows
+what the checker says.

@@ -1,0 +1,42 @@
++++
+title = "Equality"
++++
+# Equality
+
+A proposition can be a type, and a proof a value of it. Equality:
+
+```idyll skip
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+```
+
+`Refl` is the only way to make an `Eq`, and it only makes `Eq x x`: both
+sides the same. But the same after computing: the checker runs `plus`
+while it compares types, so a proof can be a sum the checker does for you.
+(The checker shows `Eq Nat x y`: the implicit type of the two sides comes
+first.)
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+```
+
+## Your turn
+
+Is `(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))` accepted? Answer at the
+prompt: `:answer yes` or `:answer no`.
+
+Once you have answered, enter `(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))` at
+the prompt and see.
