@@ -154,4 +154,6 @@ generateFrom
   -> (f : [] ((i : [] Int) -> a))
   -> (i : [] Int)
   -> MArray a
-generateFrom m n f i = if i < n then generateFrom (marraySet m i (f i)) n f (i + 1) else m
+generateFrom m n f i
+  | i < n = generateFrom (marraySet m i (f i)) n f (i + 1)
+  | otherwise = m

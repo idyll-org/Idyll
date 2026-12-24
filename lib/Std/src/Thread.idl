@@ -105,7 +105,12 @@ both
   -> (f : [] ((u : ()) -> a ! Eff))
   -> (g : [] ((u : ()) -> b ! Eff))
   -> (a, b) ! Thread
-both f g = let x = spawn f in let y = spawn g in let first = await x in (first, await y)
+both f g =
+  let
+    x = spawn f
+    y = spawn g
+    first = await x
+  in (first, await y)
 
 -- Wait for every thread, in order.
 @pub
@@ -165,9 +170,10 @@ bracket
 bracket acquire release act =
   let
     it = acquire ()
-  in let
     key = threadDefer (\u -> release it)
-  in let out = act it in let done = releaseFrom key False in out
+    out = act it
+    done = releaseFrom key False
+  in out
 
 -- `act`, and `release` afterwards, however `act` ends.
 @pub
@@ -210,19 +216,14 @@ race f g =
   finally (\u -> ()) (\u ->
     let
       ended = newChannel ()
-    in let
       left = spawn (\v -> finally (\w -> send ended True) f)
-    in let
       d = defer (\v -> cancel left)
-    in let
       right = spawn (\v -> finally (\w -> send ended False) g)
-    in let
       e = defer (\v -> cancel right)
-    in let
       first = receive ended
-    in let
       c = if first then cancel right else cancel left
-    in let second = receive ended in if first then Left (await left) else Right (await right))
+      second = receive ended
+    in if first then Left (await left) else Right (await right))
 
 -- `Just` what `act` answers, or `Nothing` if it has not answered within
 -- `ms` milliseconds, when it is cancelled. As in `race`, `act` runs on a
@@ -335,7 +336,6 @@ spawnHosted
 spawnHosted (Host ch) body =
   let
     done = stmNewIO False
-  in let
     t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch))
   in Guest t done ch
 
@@ -352,9 +352,7 @@ hasEnded : (done : [] TVar Bool) -> Bool ! Thread
 hasEnded done =
   let
     b = stmBegin ()
-  in let
     seen = peek done
-  in let
     ok = stmCommit ()
   in case seen of
     Just x -> if ok then x else False
@@ -380,7 +378,8 @@ remote
 remote (Remote ch) op =
   let
     answer = channelNew ()
-  in let u = channelSend ch (Perform (\v -> channelSend answer (op ()))) in channelReceive answer
+    u = channelSend ch (Perform (\v -> channelSend answer (op ())))
+  in channelReceive answer
 
 -- Wait for a guest to end, and take a copy of what it answered, performing
 -- what any guest of its host asks for in the meantime, in the order the
@@ -391,10 +390,10 @@ remote (Remote ch) op =
 @pub
 @terminating
 awaitHosted : {a : Type} -> {e : Effect} -> (g : [] Guest e a) -> a ! {e | Thread}
-awaitHosted (Guest t done ch) =
-  if hasEnded done
-    then await t
-    else case channelReceive ch of
+awaitHosted (Guest t done ch)
+  | hasEnded done = await t
+  | otherwise =
+    case channelReceive ch of
       Perform f -> let u = f () in awaitHosted (Guest t done ch)
       Ended -> awaitHosted (Guest t done ch)
 

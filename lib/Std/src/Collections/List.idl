@@ -124,7 +124,9 @@ filterMap f (x :: xs) =
 @pub
 filter : {a : Type} -> (p : ((x : a) -> Bool ! e)) -> (xs : List a) -> List a ! e
 filter p Nil = Nil
-filter p (x :: xs) = if p x then x :: filter p xs else filter p xs
+filter p (x :: xs)
+  | p x = x :: filter p xs
+  | otherwise = filter p xs
 
 -- Those that pass, and those that do not.
 @pub
@@ -137,19 +139,25 @@ partition p (x :: xs) =
 @pub
 find : {a : Type} -> (p : ((x : a) -> Bool ! e)) -> (xs : List a) -> Maybe a ! e
 find p Nil = Nothing
-find p (x :: xs) = if p x then Just x else find p xs
+find p (x :: xs)
+  | p x = Just x
+  | otherwise = find p xs
 
 -- Whether every element passes; it stops at the first that fails.
 @pub
 all : {a : Type} -> (p : a -> Bool ! e) -> (xs : List a) -> Bool ! e
 all p Nil = True
-all p (x :: xs) = if p x then all p xs else False
+all p (x :: xs)
+  | p x = all p xs
+  | otherwise = False
 
 -- Whether some element passes; it stops at the first that does.
 @pub
 any : {a : Type} -> (p : a -> Bool ! e) -> (xs : List a) -> Bool ! e
 any p Nil = False
-any p (x :: xs) = if p x then True else any p xs
+any p (x :: xs)
+  | p x = True
+  | otherwise = any p xs
 
 @pub
 sum : List Int -> Int
@@ -244,7 +252,9 @@ lookup
   -> (pairs : List (k, v))
   -> Maybe v
 lookup eq key Nil = Nothing
-lookup eq key ((k, v) :: rest) = if eq key k then Just v else lookup eq key rest
+lookup eq key ((k, v) :: rest)
+  | eq key k = Just v
+  | otherwise = lookup eq key rest
 
 -- The list in order, as `cmp` compares: an insertion sort, stable, and seen
 -- to end, as it only ever takes lists apart.

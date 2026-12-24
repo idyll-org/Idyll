@@ -63,7 +63,9 @@ capacityFor n = capacityUp initialCapacity (n * 4 / 3 + 1)
 
 @terminating
 capacityUp : (c : [] Int) -> (want : [] Int) -> Int
-capacityUp c want = if c >= want then c else capacityUp (c * 2) want
+capacityUp c want
+  | c >= want = c
+  | otherwise = capacityUp (c * 2) want
 
 -- How many entries, and the table back.
 @pub
@@ -318,7 +320,9 @@ clear (HashTable.Table slots n tombs) =
 
 @terminating
 emptied : {k v : Type} -> MArray (Slot k v) -> (i : [] Int) -> (cap : [] Int) -> MArray (Slot k v)
-emptied slots i cap = if i >= cap then slots else emptied (M.write slots i Slot.Empty) (i + 1) cap
+emptied slots i cap
+  | i >= cap = slots
+  | otherwise = emptied (M.write slots i Slot.Empty) (i + 1) cap
 
 -- The table rebuilt once three quarters of its slots are entries or
 -- tombstones: twice the size if it is the entries that fill it, the same
@@ -345,10 +349,10 @@ moved
   -> (i : [] Int)
   -> (cap : [] Int)
   -> MArray (Slot k v)
-moved old fresh mask i cap =
-  if i >= cap
-    then (let ignored = M.freeze old in fresh)
-    else case M.readOr Slot.Empty old i of
+moved old fresh mask i cap
+  | i >= cap = let ignored = M.freeze old in fresh
+  | otherwise =
+    case M.readOr Slot.Empty old i of
       (b, o2) ->
         let
           [slot] = b
@@ -406,10 +410,10 @@ foldSlots
   -> (i : [] Int)
   -> (cap : [] Int)
   -> a []
-foldSlots f acc slots i cap =
-  if i >= cap
-    then (let ignored = M.freeze slots in [acc])
-    else case M.readOr Slot.Empty slots i of
+foldSlots f acc slots i cap
+  | i >= cap = let ignored = M.freeze slots in [acc]
+  | otherwise =
+    case M.readOr Slot.Empty slots i of
       (b, s2) ->
         let
           [slot] = b

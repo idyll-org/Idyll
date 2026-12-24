@@ -432,10 +432,18 @@ setGlobals t m = let a = getRef t.aside in setRef t.aside { a | aGlobals = m }
 data Want = Unshared | Compactable
 
 -- A type parameter given a type that is to be checked once it is known (the
--- Rust `LinearWant`): the level, the type given, the parameter, and what is
--- wanted of the type.
+-- Rust `LinearWant`): the level, the type given, the parameter, what is
+-- wanted of the type, and, where the parameter makes types or is held only
+-- as what one is given, the rest of the function's type, whose domains (or
+-- the `Compact` it answers) are looked at with the type given in place.
 @pub
-record LinearWant = { lwLvl : Int, lwGiven : Value, lwParam : String, lwWant : Want }
+record LinearWant = {
+  lwLvl : Int,
+  lwGiven : Value,
+  lwParam : String,
+  lwWant : Want,
+  lwWithin : Maybe Closure
+}
 
 -- A use of something whose type is not all known yet (the Rust
 -- `Undecided`): of a variable, as often as `udUsed` says, or boxed if that

@@ -96,7 +96,6 @@ decodeAt : (s : String) -> (i : Int) -> (Char, Int)
 decodeAt s i =
   let
     n = stringByteLength s
-  in let
     b = byteAt s i
   in if b < 128
     then (charFromCode b, i + 1)
@@ -116,23 +115,22 @@ decodeAt s i =
 
 @terminating
 stringWhile : (s : String) -> (f : Char -> Bool) -> (i : Int) -> Int
-stringWhile s f i =
-  if i >= stringByteLength s
-    then i
-    else case decodeAt s i of (c, j) -> if f c then stringWhile s f j else i
+stringWhile s f i
+  | i >= stringByteLength s = i
+  | otherwise = case decodeAt s i of (c, j) -> if f c then stringWhile s f j else i
 
 @terminating
 stringSkip : (s : String) -> (n : Int) -> (i : Int) -> Maybe Int
-stringSkip s n i =
-  if n <= 0
-    then Just i
-    else if i >= stringByteLength s
-      then Nothing
-      else case decodeAt s i of (c, j) -> stringSkip s (n - 1) j
+stringSkip s n i
+  | n <= 0 = Just i
+  | i >= stringByteLength s = Nothing
+  | otherwise = case decodeAt s i of (c, j) -> stringSkip s (n - 1) j
 
 instance Stream String where
   Token = Char
-  take1 s off = if off >= stringByteLength s then Nothing else Just (decodeAt s off)
+  take1 s off
+    | off >= stringByteLength s = Nothing
+    | otherwise = Just (decodeAt s off)
   takeN s n off =
     case stringSkip s n off of
       Nothing -> Nothing
@@ -144,8 +142,9 @@ instance Stream String where
   chunkLength s = S.charLength s
   chunkEmpty s = stringByteLength s == 0
   showToken input c = showChar c
-  showTokens input cs =
-    if V.len cs == 1 then showChar (V.getOr ' ' cs 0) else debug (charsToString (V.toArray cs))
+  showTokens input cs
+    | V.len cs == 1 = showChar (V.getOr ' ' cs 0)
+    | otherwise = debug (charsToString (V.toArray cs))
 
 -- As megaparsec shows a `Char` stream: a character hard to see by its
 -- name, one character in single quotes, several in double quotes; and a
@@ -177,7 +176,9 @@ instance Display t => Stream (Vector t) where
     case V.get v off of
       Just x -> Just (x, off + 1)
       Nothing -> Nothing
-  takeN v n off = if off + n > V.len v then Nothing else Just (V.slice v off (off + n), off + n)
+  takeN v n off
+    | off + n > V.len v = Nothing
+    | otherwise = Just (V.slice v off (off + n), off + n)
   takeWhile v f off = let stop = vectorWhile v f off in (V.slice v off stop, stop)
   tokenToChunk x = V.singleton x
   tokensToChunk xs = xs
@@ -226,7 +227,6 @@ mergeError : {s : Type} -> (a : ParseError s) -> (b : ParseError s) -> ParseErro
 mergeError a b =
   let
     oa = errorOffset a
-  in let
     ob = errorOffset b
   in if oa > ob
     then a
@@ -240,7 +240,9 @@ mergeError a b =
 
 -- What an error at `off` says it wanted: hints for whatever comes next.
 hintsOf : {s : Type} -> (off : Int) -> (e : ParseError s) -> Vector (ErrorItem s)
-hintsOf off (Trivial o u xs) = if o == off then xs else V.empty
+hintsOf off (Trivial o u xs)
+  | o == off = xs
+  | otherwise = V.empty
 hintsOf off (Fancy o ms) = V.empty
 
 -- An error at `off` that consumed nothing, told what the parser before it
@@ -251,10 +253,10 @@ withHints
   -> (hints : Vector (ErrorItem s))
   -> (e : ParseError s)
   -> ParseError s
-withHints off hints e =
-  if V.isEmpty hints
-    then e
-    else case e of
+withHints off hints e
+  | V.isEmpty hints = e
+  | otherwise =
+    case e of
       Trivial o u xs -> if o == off then Trivial o u (V.append xs hints) else e
       Fancy o ms -> e
 
@@ -751,8 +753,9 @@ skipSome p = void (some p)
 
 @terminating
 countLoop : {s a : Type} -> (n : Int) -> (p : Parser s a) -> (acc : Vector a) -> Parser s (Vector a)
-countLoop n p acc =
-  if n <= 0 then pure acc else bind p (\(x : a) -> countLoop (n - 1) p (V.pushBack acc x))
+countLoop n p acc
+  | n <= 0 = pure acc
+  | otherwise = bind p (\(x : a) -> countLoop (n - 1) p (V.pushBack acc x))
 
 -- `n` of `p`.
 @pub
@@ -878,11 +881,10 @@ parseErrorTextPretty (Fancy o messages) = S.join "\n" (V.toList (dedupe messages
 parseErrorTextPretty (Trivial o unexpected expected) =
   let
     u = unexpectedLine unexpected
-  in let
     wants = dedupe (V.map (\(i : ErrorItem s) -> showItem i) expected)
-  in let
     x = if V.isEmpty wants then "" else "expecting " ++ orList wants ++ "\n"
-  in let text = u ++ x in if S.isEmpty text then "unknown parse error\n" else text
+    text = u ++ x
+  in if S.isEmpty text then "unknown parse error\n" else text
 
 unexpectedLine : {s : Type} -> {auto st : Stream s} -> (item : Maybe (ErrorItem s)) -> String
 unexpectedLine (Just item) = "unexpected " ++ showItem item ++ "\n"

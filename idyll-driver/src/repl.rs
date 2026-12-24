@@ -61,7 +61,7 @@ const LOGO: &str = r"    ____    __      ____
 /___/\__,_/\__, /_/_/
           /____/";
 
-/// The commands, for the banner and `:help`.
+/// The commands, for `:help`.
 const COMMANDS: &[(&str, &str)] = &[
     (":t <expr>", "type-check without running (:type)"),
     (":module [<module>]", "list what is defined so far, or what a module of the package declares (:browse)"),
@@ -238,6 +238,31 @@ fn join_continuations(input: &str) -> String {
     input.split('\n').map(|l| l.trim_end().strip_suffix('\\').unwrap_or(l)).collect::<Vec<_>>().join("\n")
 }
 
+/// The entry with the lines after its first moved `prompt` columns left,
+/// if they were lined up under the first line as the screen shows it.
+/// Continuation lines have no prompt in front of them, so a line typed to
+/// sit under the first one starts with `prompt` spaces, and layout reads
+/// that as indentation: `id : a -> a` over `  id x = x` is one signature.
+/// `None` unless every later line has that much indentation to give and
+/// one has exactly that much, the one that would start a declaration of its
+/// own.  Which of the two readings was meant only checking can tell (the
+/// same text, pasted, may be a signature over its continuation), so
+/// [`Repl::read_as_shown`] keeps this one only if the entry as typed does
+/// not check and this does.
+fn lined_up_under(entry: &str, prompt: usize) -> Option<String> {
+    let mut lines = entry.split('\n');
+    let first = lines.next()?;
+    let rest: Vec<&str> = lines.collect();
+    let indent = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let written: Vec<&str> = rest.iter().copied().filter(|l| !l.trim().is_empty()).collect();
+    let lined_up = written.iter().all(|l| indent(l) >= prompt) && written.iter().any(|l| indent(l) == prompt);
+    if written.is_empty() || !lined_up {
+        return None;
+    }
+    let moved = rest.iter().map(|l| l.get(prompt..).filter(|_| indent(l) >= prompt).unwrap_or(l.trim_start()));
+    Some(std::iter::once(first).chain(moved).collect::<Vec<_>>().join("\n"))
+}
+
 /// The whitespace a continuation line opens with: the line above's own
 /// indentation, and two more after something that opens a block or a body
 /// (`where`, `of`, `=`, ...).  In the source's columns, which are what
@@ -359,6 +384,9 @@ impl Paint {
     }
     fn dim(&self, s: &str) -> String {
         self.wrap("2", s)
+    }
+    fn bold(&self, s: &str) -> String {
+        self.wrap("1", s)
     }
 }
 
@@ -543,10 +571,31 @@ impl Repl {
         if trimmed.starts_with(':') {
             return self.command(trimmed);
         }
-        self.last = Some((self.session.source().to_string(), trimmed.to_string()));
-        self.enter(trimmed, false, self.timing);
+        let code = self.read_as_shown(trimmed);
+        self.last = Some((self.session.source().to_string(), code.clone()));
+        self.enter(&code, false, self.timing);
         self.refresh();
         Flow::Continue
+    }
+
+    /// The entry as it is to be read: as typed, or, if it was lined up
+    /// under the first line ([`lined_up_under`]), as it shows, when that
+    /// reading checks and the typed one does not, or both have errors and it
+    /// has fewer (so that what is wrong is said of what was meant).  Saying
+    /// so when it is the one taken.
+    fn read_as_shown(&mut self, entry: &str) -> String {
+        let Some(shown) = lined_up_under(entry, PROMPT.len()) else { return entry.to_string() };
+        let mut errors = |code: &str| {
+            let checked = self.session.enter_in(code, &self.opts, Mode::Check);
+            checked.output.diagnostics.iter().filter(|d| d.is_error()).count()
+        };
+        let typed = errors(entry);
+        if typed == 0 || errors(&shown) >= typed {
+            return entry.to_string();
+        }
+        let width = PROMPT.len();
+        println!("{}", self.paint.dim(&format!("(read as lined up with the first line: the {width} spaces under the prompt are not indentation)")));
+        shown
     }
 
     fn command(&mut self, cmd: &str) -> Flow {
@@ -775,7 +824,12 @@ impl Repl {
                 (package, finder::Reach::Via(alias)) => format!("  ({package}, as {alias}.{})", d.short()),
                 (package, _) => format!("  ({package})"),
             };
-            println!("{} {}{}", self.paint.dim(&format!("{:<6}", d.kind.label())), d.headline(), self.paint.dim(&from));
+            println!(
+                "{} {}{}",
+                self.paint.dim(&format!("{:<6}", d.kind.label())),
+                idyllic_diagnostics::printable(&d.headline()),
+                self.paint.dim(&idyllic_diagnostics::printable(&from))
+            );
         }
     }
 
@@ -938,21 +992,39 @@ fn package_errors(live: &Live, mut checked: pipeline::Output, style: idyllic_dia
     idyllic_diagnostics::render_map(&checked.diagnostics, &checked.sources, style).trim_end().to_string()
 }
 
-fn print_banner(p: &Paint, package: Option<String>) {
-    println!("{}", p.heading(LOGO));
-    println!();
-    println!("  Welcome to the Idyll REPL!");
-    println!();
-    if let Some(line) = package {
-        println!("{line}");
-        println!();
+/// The banner the REPL starts with, as Meadow's was: the logo, the name and
+/// version, and the few commands and keys to start with. Short, so that the
+/// name is still on the screen at the first prompt; everything else there is
+/// to say is `:help`'s.
+fn banner(p: &Paint, package: Option<String>) -> String {
+    let mut out = String::new();
+    let mut line = |s: &str| {
+        out.push_str(s);
+        out.push('\n');
+    };
+    line("");
+    line(&p.heading(LOGO));
+    line("");
+    line(&format!("  {}  {}", p.bold("Welcome to the Idyll interactive environment!"), p.dim(crate::VERSION)));
+    line("");
+    if let Some(package) = package {
+        line(&package);
+        line("");
     }
-    for (cmd, what) in COMMANDS {
-        println!("  {}  {what}", p.command(&format!("{cmd:<28}")));
-    }
-    println!();
-    println!("  {} completes names; {} finds a declaration, by name or by type.", p.strong("Tab"), p.strong("Ctrl-F"));
-    println!();
+    line(&format!(
+        "  {} commands and keys   {} a tour   {} quit",
+        p.strong(":help"),
+        p.strong(":tour"),
+        p.strong(":q")
+    ));
+    line(&format!(
+        "  {} completes   {} finds a declaration   {} starts a new line",
+        p.strong("Tab"),
+        p.strong("Ctrl-F"),
+        p.strong("Ctrl-J")
+    ));
+    line("");
+    out
 }
 
 /// The REPL; inside the package `package` is in (`idyll repl [path]`), if
@@ -1007,7 +1079,7 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     if let Some(file) = &history {
         let _ = rl.load_history(file);
     }
-    print_banner(&repl.paint, repl.loaded_line());
+    print!("{}", banner(&repl.paint, repl.loaded_line()));
     for line in std::mem::take(&mut repl.notice) {
         println!("{line}");
     }
@@ -1059,6 +1131,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_banner_names_idyll_and_its_version_and_stays_short() {
+        let shown = banner(&Paint { on: false }, None);
+        assert!(shown.contains(LOGO), "{shown}");
+        assert!(shown.contains("Welcome to the Idyll interactive environment!"), "{shown}");
+        assert!(shown.contains(crate::VERSION), "{shown}");
+        for start in [":help", ":tour", ":q", "Tab", "Ctrl-F", "Ctrl-J"] {
+            assert!(shown.contains(start), "{start} is not in the banner:\n{shown}");
+        }
+        assert!(!shown.to_lowercase().contains("meadow"), "{shown}");
+        // the logo, the welcome and two lines of keys: the name is still on
+        // the screen at the first prompt
+        assert!(shown.lines().count() <= 14, "{shown}");
+        // nothing coloured when colour is off
+        assert!(!shown.contains('\x1b'), "{shown}");
+    }
+
+    #[test]
+    fn the_banner_says_which_package_the_repl_is_in() {
+        let shown = banner(&Paint { on: false }, Some("  Package App (src/Main.idl)".into()));
+        let welcome = shown.find("Welcome").expect("a welcome");
+        let package = shown.find("Package App").expect("the package");
+        let keys = shown.find(":help").expect("the keys");
+        assert!(welcome < package && package < keys, "{shown}");
+    }
+
+    #[test]
     fn a_whole_line_is_submitted_and_half_of_one_is_not() {
         assert!(!needs_continuation("1 + 2"));
         assert!(!needs_continuation("double n = n * 2"));
@@ -1083,6 +1181,43 @@ mod tests {
         // `:ir` with code under it is code
         assert!(needs_continuation(":ir\ndouble n = n * 2"));
         assert!(!needs_continuation(":ir\ndouble n = n * 2\n"));
+    }
+
+    #[test]
+    fn lines_lined_up_under_the_first_are_moved_past_the_prompt() {
+        assert_eq!(
+            lined_up_under("id : {a : Type} -> a -> a\n  id x = x", 2).as_deref(),
+            Some("id : {a : Type} -> a -> a\nid x = x")
+        );
+        assert_eq!(lined_up_under("f : Int -> Int\n  f x =\n    x + 1\n", 2).as_deref(), Some("f : Int -> Int\nf x =\n  x + 1\n"));
+        // typed at the left edge, or pasted: nothing to move
+        assert_eq!(lined_up_under("id : a -> a\nid x = x", 2), None);
+        assert_eq!(lined_up_under("f : Int -> Int\nf x =\n  x + 1", 2), None);
+        // deeper than the prompt only: no line would start a declaration
+        assert_eq!(lined_up_under("f x =\n    x + 1", 2), None);
+        assert_eq!(lined_up_under("1 + 2", 2), None);
+    }
+
+    #[test]
+    fn an_entry_is_read_as_it_shows_only_when_that_reads_better() {
+        let shown = std::thread::scope(|s| {
+            let worker = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || {
+                let opts = Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+                let mut repl = Repl::new(&opts, false, None);
+                [
+                    // Chris's: the equation lined up under the signature
+                    repl.read_as_shown("id : {a : Type} -> a -> a\n  id x = x"),
+                    // a signature over its continuation checks as typed
+                    repl.read_as_shown("f : Int\n  -> Int"),
+                    // both readings wrong: the one that says less is wrong
+                    repl.read_as_shown("h : Int -> Int\n  h x = x + \"s\""),
+                ]
+            });
+            worker.expect("a thread").join().unwrap()
+        });
+        assert_eq!(shown[0], "id : {a : Type} -> a -> a\nid x = x");
+        assert_eq!(shown[1], "f : Int\n  -> Int");
+        assert_eq!(shown[2], "h : Int -> Int\nh x = x + \"s\"");
     }
 
     #[test]

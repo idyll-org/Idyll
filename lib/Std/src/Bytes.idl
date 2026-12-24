@@ -86,7 +86,9 @@ at b i = toInt (arrayGetOr (toUInt8 0) b i)
 -- `n` bytes from `i`, the first the least significant.
 @terminating
 little : (b : Array UInt8) -> (i : Int) -> (n : Int) -> Int
-little b i n = if n <= 0 then 0 else bitOr (at b i) (shl (little b (i + 1) (n - 1)) 8)
+little b i n
+  | n <= 0 = 0
+  | otherwise = bitOr (at b i) (shl (little b (i + 1) (n - 1)) 8)
 
 -- `n` bytes from `i`, the first the most significant.
 big : (b : Array UInt8) -> (i : Int) -> (n : Int) -> Int
@@ -94,7 +96,9 @@ big b i n = bigFrom b i n 0
 
 @terminating
 bigFrom : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (acc : Int) -> Int
-bigFrom b i n acc = if n <= 0 then acc else bigFrom b (i + 1) (n - 1) (bitOr (shl acc 8) (at b i))
+bigFrom b i n acc
+  | n <= 0 = acc
+  | otherwise = bigFrom b (i + 1) (n - 1) (bitOr (shl acc 8) (at b i))
 
 @pub
 bytesGetU16LE : (b : Array UInt8) -> (i : Int) -> UInt16
@@ -125,14 +129,16 @@ bytesGetU64BE b i = toUInt64 (big b i 8)
 -- `b` with the low `n` bytes of `v` from `i`, the least significant first.
 @terminating
 putLittle : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (v : Int) -> Array UInt8
-putLittle b i n v =
-  if n <= 0 then b else putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
+putLittle b i n v
+  | n <= 0 = b
+  | otherwise = putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
 
 -- The same, the most significant first.
 @terminating
 putBig : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (v : Int) -> Array UInt8
-putBig b i n v =
-  if n <= 0 then b else putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
+putBig b i n v
+  | n <= 0 = b
+  | otherwise = putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
 
 @pub
 bytesSetU16LE

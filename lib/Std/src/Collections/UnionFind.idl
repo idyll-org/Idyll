@@ -56,7 +56,9 @@ empty = Forest V.empty V.empty V.empty 0
 -- The elements `0` to `n - 1`, each in a group of its own holding `x`.
 @pub
 make : {a : Type} -> (n : Int) -> (x : a) -> UnionFind a
-make n x = if n < 1 then empty else Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
+make n x
+  | n < 1 = empty
+  | otherwise = Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
 
 -- A new element, in a group of its own holding `x`: it is the number
 -- `size` was, given with the union-find that has it.
@@ -81,7 +83,9 @@ count (Forest parents sizes values parts) = parts
 -- Whether `i` is an element.
 @pub
 member : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Bool
-member i uf = if i < 0 then False else i < size uf
+member i uf
+  | i < 0 = False
+  | otherwise = i < size uf
 
 -- Finding.
 
@@ -140,10 +144,10 @@ unionWith
   -> (j : Int)
   -> (uf : UnionFind a)
   -> UnionFind a
-unionWith f i j uf =
-  if same i j uf
-    then uf
-    else if member i uf and member j uf then join f (find i uf) (find j uf) uf else uf
+unionWith f i j uf
+  | same i j uf = uf
+  | member i uf and member j uf = join f (find i uf) (find j uf) uf
+  | otherwise = uf
 
 -- Two representatives' groups, joined: the smaller tree goes under the
 -- larger, so no path grows unless the group it is in at least doubles.
@@ -158,13 +162,9 @@ join
 join f ri rj (Forest parents sizes values parts) =
   let
     si = V.getOr 1 sizes ri
-  in let
     sj = V.getOr 1 sizes rj
-  in let
     top = if si < sj then rj else ri
-  in let
     under = if si < sj then ri else rj
-  in let
     held = both f (V.get values ri) (V.get values rj)
   in Forest
     (V.set parents under top)
@@ -189,7 +189,6 @@ groups : {a : Type} -> (uf : UnionFind a) -> List (List Int)
 groups uf =
   let
     start = (V.replicate (size uf) (0 - 1), V.empty)
-  in let
     gathered =
       V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) ->
         place uf acc i) start (V.range 0 (size uf))
@@ -207,7 +206,6 @@ place
 place uf (slot, out) i =
   let
     r = find i uf
-  in let
     k = V.getOr (0 - 1) slot r
   in if k < 0
     then (V.set slot r (V.len out), V.pushBack out (V.pushBack V.empty i))

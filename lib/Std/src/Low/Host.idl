@@ -52,10 +52,9 @@ fromList width xs =
 -- are more of them than it holds.
 @pub
 write : {a : Type} -> Integer a => (b : CBuffer a) -> (xs : List a) -> Result String () ! Process
-write (CBuffer.CBuffer p len width) xs =
-  if L.length xs > toInt len
-    then Err "more elements than the buffer holds"
-    else Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
+write (CBuffer.CBuffer p len width) xs
+  | L.length xs > toInt len = Err "more elements than the buffer holds"
+  | otherwise = Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
 
 -- Its elements, first to last.
 @pub

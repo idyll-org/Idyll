@@ -13,20 +13,13 @@ mira_plugin_load api app =
   M.load api app (\p ->
     let
       transform = M.lookupComponent p "mira.Transform"
-    in let
       counter = M.registerComponent p "test.Counter" 4 4
-    in let
       loads = M.state p "test.loads" 4 4
-    in let
       u1 = M.writeInt32 loads (M.readInt32 loads + 1)
-    in let
       u2 = M.keep p (M.componentId transform :: M.componentId counter :: M.address loads :: Nil)
-    in let
       boot = M.addSystem p "boot" Stage.Startup "counter_boot" Nil
-    in let
       adopt =
         M.addSystem p "adopt" Stage.Update "counter_adopt" (Term.Having transform :: Term.Lacking counter :: Nil)
-    in let
       stepping =
         M.addSystem p "step" Stage.Update "counter_step" (Term.Writes transform :: Term.Writes counter :: Nil)
     in if M.componentId transform == 0
@@ -56,7 +49,6 @@ counter_step : (s : Int) -> (user : Int) -> () ! Process
 counter_step s user =
   let
     sys = M.system s user
-  in let
     loads = M.readInt32 (M.pointer (M.kept sys 2))
   in M.forEach2 sys (\e t c ->
     let

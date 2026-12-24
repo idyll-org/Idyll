@@ -9,11 +9,15 @@
 
 @pub
 assert : (cond : Bool) -> (msg : String) -> () ! Test
-assert cond msg = if cond then () else fail msg
+assert cond msg
+  | cond = ()
+  | otherwise = fail msg
 
 @pub
 refuteThat : (cond : Bool) -> (msg : String) -> () ! Test
-refuteThat cond msg = if cond then fail ("expected false: " ++ msg) else ()
+refuteThat cond msg
+  | cond = fail ("expected false: " ++ msg)
+  | otherwise = ()
 
 -- The assertion to reach for: the message says what was being checked, and
 -- the values speak for themselves.
@@ -26,10 +30,9 @@ assertEq
   -> (expected : [] a)
   -> (msg : String)
   -> () ! Test
-assertEq actual expected msg =
-  if actual == expected
-    then ()
-    else fail (msg ++ ": expected " ++ debug expected ++ ", got " ++ debug actual)
+assertEq actual expected msg
+  | actual == expected = ()
+  | otherwise = fail (msg ++ ": expected " ++ debug expected ++ ", got " ++ debug actual)
 
 @pub
 assertNeq
@@ -40,8 +43,9 @@ assertNeq
   -> (unexpected : [] a)
   -> (msg : String)
   -> () ! Test
-assertNeq actual unexpected msg =
-  if actual != unexpected then () else fail (msg ++ ": expected anything but " ++ debug unexpected)
+assertNeq actual unexpected msg
+  | actual != unexpected = ()
+  | otherwise = fail (msg ++ ": expected anything but " ++ debug unexpected)
 
 @pub
 assertTrue : (actual : Bool) -> (msg : String) -> () ! Test
@@ -105,7 +109,8 @@ testCase name body =
     fail message k ->
       let
         u = putStrLn ("test " ++ name ++ " ... FAILED")
-      in let v = putStrLn ("    " ++ message) in 0
+        v = putStrLn ("    " ++ message)
+      in 0
 
 -- Which test a program of tests is asked to run, by its first argument.
 -- `idyll test` runs each in a process of its own, so that a test stopped by an
@@ -122,16 +127,19 @@ testWanted u =
 -- Before the tests, how many there are, if they all run.
 @pub
 testsBegin : (k : Int) -> (total : Int) -> () ! Eff
-testsBegin k total = if k == 0 - 1 then testsStart total else ()
+testsBegin k total
+  | k == 0 - 1 = testsStart total
+  | otherwise = ()
 
 -- The test numbered `i`, `name`: run among the others (`testCase`), alone,
 -- or named, as `k` asks (see `testWanted`); `1` unless it failed.
 @pub
 testAt : (k : Int) -> (i : Int) -> (name : String) -> (body : (u : ()) -> () ! Eff) -> Int ! Eff
-testAt k i name body =
-  if k == 0 - 1
-    then testCase name body
-    else if k == 0 - 2 then let u = putStrLn name in 1 else if k == i then testAlone body else 1
+testAt k i name body
+  | k == 0 - 1 = testCase name body
+  | k == 0 - 2 = let u = putStrLn name in 1
+  | k == i = testAlone body
+  | otherwise = 1
 
 -- A test run alone: what it prints is its own, and a failure is said on
 -- standard error, the program failing.
@@ -139,12 +147,18 @@ testAlone : (body : (u : ()) -> () ! Eff) -> Int ! Eff
 testAlone body =
   handle body () with
     return x -> 1
-    fail message k -> let u = putErr (message ++ "\n") in let v = exit 1 in 0
+    fail message k ->
+      let
+        u = putErr (message ++ "\n")
+        v = exit 1
+      in 0
 
 -- After the tests: how they went, if they all ran.
 @pub
 testsEnd : (k : Int) -> (passed : Int) -> (total : Int) -> () ! Eff
-testsEnd k passed total = if k == 0 - 1 then testsDone passed total else ()
+testsEnd k passed total
+  | k == 0 - 1 = testsDone passed total
+  | otherwise = ()
 
 -- How they went; the program fails, exit status 1, if any did.
 @pub
@@ -152,7 +166,6 @@ testsDone : (passed : Int) -> (total : Int) -> () ! Eff
 testsDone passed total =
   let
     failed = total - passed
-  in let
     u =
       putStrLn ("\ntest result: " ++ (if failed == 0
         then "ok"

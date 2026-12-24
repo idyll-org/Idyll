@@ -59,7 +59,9 @@ stringCI text =
     if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
 
 isHorizontal : (c : Char) -> Bool
-isHorizontal c = if Ch.code c == 32 then True else Ch.code c == 9
+isHorizontal c
+  | Ch.code c == 32 = True
+  | otherwise = Ch.code c == 9
 
 -- Any white space, maybe none.
 @pub

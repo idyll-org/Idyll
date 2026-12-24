@@ -25,13 +25,9 @@ step tvs spare s n =
     then ()
     else let
       s2 = s * 48271 % 2147483647
-    in let
       a = s2 % accounts
-    in let
       b = s2 / accounts % accounts
-    in let
       amt = 1 + s2 % 10
-    in let
       u = if a == b then () else transfer (arrayGetOr spare tvs a) (arrayGetOr spare tvs b) amt
     in step tvs spare s2 (n - 1)
 
@@ -52,11 +48,8 @@ main : () -> () ! Eff
 main () =
   let
     list = fresh 0
-  in let
     tvs = arrayFromList list
-  in let
     spare = Stm.newTVarIO 0
-  in let
     done =
       Thread.parMap (\w ->
         step tvs spare (w + 1) moves) (0 :: 1 :: 2 :: 3 :: 4 :: 5 :: 6 :: 7 :: Nil)

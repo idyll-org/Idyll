@@ -42,13 +42,18 @@ depth (Node l x r) = 1 + max (depth l) (depth r)
 @pub
 insert : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Tree a
 insert x Leaf = Node Leaf x Leaf
-insert x (Node l y r) =
-  if x < y then Node (insert x l) y r else if y < x then Node l y (insert x r) else Node l y r
+insert x (Node l y r)
+  | x < y = Node (insert x l) y r
+  | y < x = Node l y (insert x r)
+  | otherwise = Node l y r
 
 @pub
 member : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Bool
 member x Leaf = False
-member x (Node l y r) = if x < y then member x l else if y < x then member x r else True
+member x (Node l y r)
+  | x < y = member x l
+  | y < x = member x r
+  | otherwise = True
 
 @pub
 minElem : {a : Type} -> (t : Tree a) -> Maybe a
@@ -82,8 +87,10 @@ removeRoot l r = spliceMin l r
 @pub
 delete : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Tree a
 delete x Leaf = Leaf
-delete x (Node l y r) =
-  if x < y then Node (delete x l) y r else if y < x then Node l y (delete x r) else removeRoot l r
+delete x (Node l y r)
+  | x < y = Node (delete x l) y r
+  | y < x = Node l y (delete x r)
+  | otherwise = removeRoot l r
 
 -- ---------------------------------------------------------------------------
 -- Converting
@@ -125,13 +132,21 @@ map f (Node l x r) = Node (map f l) (f x) (map f r)
 @pub
 forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (t : Tree a) -> () ! e
 forEach f Leaf = ()
-forEach f (Node l x r) = let u = forEach f l in let v = f x in forEach f r
+forEach f (Node l x r) =
+  let
+    u = forEach f l
+    v = f x
+  in forEach f r
 
 -- Yield every element in order, for `Std.Stream`.
 @pub
 toStream : {a : Type} -> (t : Tree a) -> () ! Yield a
 toStream Leaf = ()
-toStream (Node l x r) = let u = toStream l in let v = yield x in toStream r
+toStream (Node l x r) =
+  let
+    u = toStream l
+    v = yield x
+  in toStream r
 
 -- ---------------------------------------------------------------------------
 -- Comparing
@@ -154,4 +169,7 @@ lessList : {a : Type} -> {auto o : PartialOrd a} -> List a -> List a -> Bool
 lessList Nil Nil = False
 lessList Nil (y :: ys) = True
 lessList (x :: xs) Nil = False
-lessList (x :: xs) (y :: ys) = if x < y then True else if y < x then False else lessList xs ys
+lessList (x :: xs) (y :: ys)
+  | x < y = True
+  | y < x = False
+  | otherwise = lessList xs ys

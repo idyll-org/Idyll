@@ -30,14 +30,22 @@ not b = if b then False else True
 -- Columns
 -- ---------------------------------------------------------------------------
 
--- Where the line with byte `i` in it starts.
+-- Where the line with byte `i` in it starts: after a line end the lexer
+-- reads as one newline, `\n`, `\r\n`, a `\r` alone or \x0c. A byte order
+-- mark at the start is not on the first line: its first column is after
+-- it.
 lineStart : (src : String) -> (i : Int) -> Int ! Div
-lineStart src i = if i <= 0 then 0 else if byte src (i - 1) == 10 then i else lineStart src (i - 1)
+lineStart src i =
+  if i <= 0
+    then (if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0)
+    else let
+      b = byte src (i - 1)
+    in if b == 10 or b == 12 or (b == 13 and byte src i != 10) then i else lineStart src (i - 1)
 
 -- The column of byte `i`, from 1, in bytes from the start of its line.
 @pub
 column : (src : String) -> (i : Int) -> Int ! Div
-column src i = i - lineStart src i + 1
+column src i = let c = i - lineStart src i in if c < 0 then 1 else c + 1
 
 -- ---------------------------------------------------------------------------
 -- Marking

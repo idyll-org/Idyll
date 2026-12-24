@@ -84,8 +84,9 @@ charsOf s = V.fromList (S.chars s)
 
 @terminating
 changes : Vector String -> Vector String -> Vector Char -> Int -> Vector Char ! Gen
-changes corpus words cs left =
-  if left <= 0 then cs else changes corpus words (changed corpus words cs) (left - 1)
+changes corpus words cs left
+  | left <= 0 = cs
+  | otherwise = changes corpus words (changed corpus words cs) (left - 1)
 
 -- `cs` changed once: a run of it taken out; a run of it doubled; one of
 -- `words` put in; a run of another of `corpus` put in; a character put in;
@@ -100,9 +101,7 @@ changed
 changed corpus words cs =
   let
     kind = pick 6
-  in let
     at = pick (V.len cs + 1)
-  in let
     n = between 1 17
   in if kind == 0
     then V.append (V.take cs at) (V.drop cs (at + n))
@@ -113,7 +112,6 @@ changed corpus words cs =
         else if kind == 3
           then let
             other = charsOf (M.withDefault "" (element corpus))
-          in let
             from = pick (V.len other + 1)
           in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
           else if kind == 4

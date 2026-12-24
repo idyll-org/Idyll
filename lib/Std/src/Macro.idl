@@ -125,8 +125,9 @@ splitOn p ts = splitting p ts Nil
 @terminating
 splitting : String -> List TokenTree -> List TokenTree -> List (List TokenTree)
 splitting p Nil current = L.reverse current :: Nil
-splitting p (t :: rest) current =
-  if isPunct p t then L.reverse current :: splitting p rest Nil else splitting p rest (t :: current)
+splitting p (t :: rest) current
+  | isPunct p t = L.reverse current :: splitting p rest Nil
+  | otherwise = splitting p rest (t :: current)
 
 -- A token as it is written.
 @pub
@@ -408,7 +409,9 @@ reflectInstance t ps ctors =
     ++ "  fromDatum other = Err (\"expected a " ++ t ++ ", not \" ++ Std.Macro.describe other)\n"
 
 fieldNames : String -> Int -> Int -> List String
-fieldNames x i n = if i >= n then Nil else (x ++ showInt i) :: fieldNames x (i + 1) n
+fieldNames x i n
+  | i >= n = Nil
+  | otherwise = (x ++ showInt i) :: fieldNames x (i + 1) n
 
 toClause : String -> Ctor -> String
 toClause t c =
@@ -468,7 +471,9 @@ defineAs n x = define n (toDatum x)
 @pub
 field : String -> List (String, Datum) -> Result String Datum
 field n Nil = Err ("no field " ++ n)
-field n ((m, d) :: rest) = if n == m then Ok d else field n rest
+field n ((m, d) :: rest)
+  | n == m = Ok d
+  | otherwise = field n rest
 
 -- --- running a macro ---------------------------------------------------------
 --
@@ -558,7 +563,9 @@ failIn (t :: rest) = failIn rest
 
 find : String -> List (String, Datum) -> Maybe Datum
 find n Nil = Nothing
-find n ((m, d) :: rest) = if n == m then Just d else find n rest
+find n ((m, d) :: rest)
+  | n == m = Just d
+  | otherwise = find n rest
 
 -- A datum as the Idyll that builds it, which the compiler gives the next
 -- macros that ask for it.
@@ -583,7 +590,9 @@ listSource : List String -> String
 listSource xs = "(" ++ S.join " :: " (L.append xs ("Nil" :: Nil)) ++ ")"
 
 intSource : Int -> String
-intSource n = if n < 0 then "0 - " ++ showInt (0 - n) else showInt n
+intSource n
+  | n < 0 = "0 - " ++ showInt (0 - n)
+  | otherwise = showInt n
 
 -- A token as the Idyll that builds it.
 @pub
@@ -711,14 +720,16 @@ isOp op = (op == "*") or ((op == "+") or (op == "?"))
 @terminating
 matched : List Piece -> List TokenTree -> Maybe (List (String, Took), List TokenTree)
 matched Nil ts = Just (Nil, ts)
-matched (Exact p :: ps) (t :: ts) = if same p t then matched ps ts else Nothing
+matched (Exact p :: ps) (t :: ts)
+  | same p t = matched ps ts
+  | otherwise = Nothing
 matched (Exact p :: ps) Nil = Nothing
-matched (Within d inner :: ps) (Group e its at :: ts) =
-  if sameDelim d e
-    then (case matched inner its of
+matched (Within d inner :: ps) (Group e its at :: ts)
+  | sameDelim d e =
+    case matched inner its of
       Just (took, Nil) -> joined took (matched ps ts)
-      _ -> Nothing)
-    else Nothing
+      _ -> Nothing
+  | otherwise = Nothing
 matched (Within d inner :: ps) ts = Nothing
 matched (Var x kind at :: ps) ts =
   case taken kind (stopAt ps) ts of
@@ -767,18 +778,17 @@ joined took (Just (more, rest)) = Just (L.append took more, rest)
 @terminating
 taken : String -> Maybe TokenTree -> List TokenTree -> Maybe (List TokenTree, List TokenTree)
 taken kind stop Nil = Nothing
-taken kind stop (t :: rest) =
-  if kind == "tt"
-    then Just (t :: Nil, rest)
-    else if kind == "ident"
-      then (case t of
-        Word w at -> Just (t :: Nil, rest)
-        _ -> Nothing)
-      else if kind == "lit"
-        then (if isLit t then Just (t :: Nil, rest) else Nothing)
-        else (case upTo stop (t :: rest) Nil of
-          (Nil, more) -> Nothing
-          (these, more) -> Just (these, more))
+taken kind stop (t :: rest)
+  | kind == "tt" = Just (t :: Nil, rest)
+  | kind == "ident" =
+    case t of
+      Word w at -> Just (t :: Nil, rest)
+      _ -> Nothing
+  | kind == "lit" = if isLit t then Just (t :: Nil, rest) else Nothing
+  | otherwise =
+    case upTo stop (t :: rest) Nil of
+      (Nil, more) -> Nothing
+      (these, more) -> Just (these, more)
 
 isLit : TokenTree -> Bool
 isLit (Str s at) = True
@@ -790,8 +800,9 @@ isLit t = False
 @terminating
 upTo : Maybe TokenTree -> List TokenTree -> List TokenTree -> (List TokenTree, List TokenTree)
 upTo stop Nil acc = (L.reverse acc, Nil)
-upTo stop (t :: rest) acc =
-  if ends stop t then (L.reverse acc, t :: rest) else upTo stop rest (t :: acc)
+upTo stop (t :: rest) acc
+  | ends stop t = (L.reverse acc, t :: rest)
+  | otherwise = upTo stop rest (t :: acc)
 
 ends : Maybe TokenTree -> TokenTree -> Bool
 ends (Just s) t = same s t or (isPunct "," t or isPunct ";" t)
@@ -874,10 +885,10 @@ written
   -> Int
   -> Int
   -> List TokenTree ! Expand
-written took inner sep i n =
-  if i >= n
-    then Nil
-    else let
+written took inner sep i n
+  | i >= n = Nil
+  | otherwise =
+    let
       once = filled (L.append (nth took i) took) inner
       more = written took inner sep (i + 1) n
     in if i + 1 < n
@@ -916,9 +927,13 @@ nth (other :: rest) i = nth rest i
 @terminating
 findTook : String -> List (String, Took) -> Maybe Took
 findTook x Nil = Nothing
-findTook x ((y, t) :: rest) = if x == y then Just t else findTook x rest
+findTook x ((y, t) :: rest)
+  | x == y = Just t
+  | otherwise = findTook x rest
 
 @terminating
 itemAt : {a : Type} -> Int -> List a -> Maybe a
 itemAt i Nil = Nothing
-itemAt i (x :: rest) = if i == 0 then Just x else itemAt (i - 1) rest
+itemAt i (x :: rest)
+  | i == 0 = Just x
+  | otherwise = itemAt (i - 1) rest
