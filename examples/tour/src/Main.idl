@@ -47,7 +47,7 @@ primesBelow n =
   in V.filter (\(i : Int) -> if i >= 2 then V.getOr False found i else False) (V.range 0 n)
 
 -- Crossing out the multiples of `i`, if no smaller number crossed it out.
-sieveFrom : (n : [] Int) -> (i : [] Int) -> (marks : StArray Bool) -> StArray Bool
+sieveFrom : (n : [] Int) -> (i : [] Int) -> StArray Bool -> StArray Bool
 sieveFrom n i marks =
   case St.getOr False marks i of
     (b, m) ->
@@ -61,7 +61,7 @@ sieveFrom n i marks =
 -- --- sequences and maps ------------------------------------------------------
 
 -- How often each word appears.
-wordCounts : (text : String) -> HashMap String Int
+wordCounts : String -> HashMap String Int
 wordCounts text =
   V.foldl (\(counts : HashMap String Int) (w : String) ->
     H.insert w (H.getOr 0 w counts + 1) counts) H.empty (V.fromList (S.split " " text))

@@ -66,14 +66,14 @@ retry u = retrySignal ()
 
 -- Carry on only if `ok`; otherwise `retry`.
 @pub
-check : (ok : Bool) -> () ! Stm
+check : Bool -> () ! Stm
 check ok
   | ok = ()
   | otherwise = retry ()
 
 -- `body`, and how it ended. (Its `Stm` is handled here, its log's
 -- operations being the runtime's.)
-attempt : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> Attempt a
+attempt : {a : Type} -> (body : [] (() -> a ! Stm)) -> Attempt a
 attempt body =
   handle body () with
     return x -> Done x
@@ -83,11 +83,7 @@ attempt body =
 -- `first`, or `second` if `first` retries. What `first` wrote is dropped
 -- if it retries; what it read still counts.
 @pub
-orElse
-   : {a : Type}
-  -> (first : [] ((u : ()) -> a ! Stm))
-  -> (second : [] ((u : ()) -> a ! Stm))
-  -> a ! Stm
+orElse : {a : Type} -> (first : [] (() -> a ! Stm)) -> (second : [] (() -> a ! Stm)) -> a ! Stm
 orElse first second =
   let
     n = stmNest ()
@@ -98,7 +94,7 @@ orElse first second =
 
 -- Run `body` as one transaction, as many times as it takes.
 @pub
-atomically : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> a ! {Thread, Div}
+atomically : {a : Type} -> (body : [] (() -> a ! Stm)) -> a ! {Thread, Div}
 atomically body =
   let
     b = stmBegin ()

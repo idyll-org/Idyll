@@ -80,7 +80,7 @@ block = CType.Pointer :: CType.Pointer :: Nil
 -- The version of the plugin interface these bindings speak, which the engine
 -- asks a plugin for first. Exported from here, with every plugin.
 @export
-mira_plugin_abi_version : (u : ()) -> UInt32
+mira_plugin_abi_version : () -> UInt32
 mira_plugin_abi_version u = fromInt 1
 
 -- The last place in the engine's table of functions that these bindings call.
@@ -347,7 +347,7 @@ addQuery (Plugin.Plugin api app mine) name terms =
 -- the plugin's block as its `user`, and if that call failed tells the engine
 -- why, with `system_fail`. Exported from here, with every plugin.
 @export
-mira_idyll_run : (s : Int) -> (user : Int) -> () ! Process
+mira_idyll_run : Int -> Int -> () ! Process
 mira_idyll_run s user =
   let
     one = Ptr.Ptr user
@@ -403,7 +403,7 @@ addHook (Plugin.Plugin api app mine) component moment run =
 
 -- Runs one hook for the engine, as `mira_idyll_run` runs a system.
 @export
-mira_idyll_hook : (s : Int) -> (entity : Int) -> (user : Int) -> () ! Process
+mira_idyll_hook : Int -> Int -> Int -> () ! Process
 mira_idyll_hook s entity user =
   let
     one = Ptr.Ptr user

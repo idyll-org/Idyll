@@ -265,6 +265,24 @@ with its Emacs key bindings. You can move around a multi-line entry and fix earl
 before submitting it; pressing Enter on a non-empty line inserts a new
 line wherever the cursor is.
 
+Pressing Enter on an unfinished entry starts the next line already
+indented: two columns in, so that the entry lines up under the prompt as
+it would in a file, and then where layout wants the line. That is a level
+in after `where`, `of`, `let`, `=` or `->`; level with the first item of a
+block still open, such as a `case`'s first alternative; and at the left
+edge for the next declaration, as the equation under a signature is. An
+entry lined up under the prompt this way is read as it shows. One pasted
+with its own indentation is read as it was written.
+
+What you type is coloured as you type it, as an editor colours Idyll:
+keywords, types, constructors, functions, other names, literals and
+comments, each in Idyll Dark's colour (the VS Code theme's, which are
+Meadow's). A name is coloured by what it means where it is used. `id`
+is a function if the session defines it as one, and a parameter is
+coloured as one. The colours are 24-bit where the terminal says it has
+them (`COLORTERM=truecolor`), the nearest of 256 otherwise, and Idyll
+Light's where it says its background is light (`COLORFGBG`).
+
 Submitted entries are kept in `repl_history` in your own data directory
 (`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
 macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started in.
@@ -2832,19 +2850,35 @@ a -> a`, makes its codata type large: `Tree : Type 1`, as a type with such a
 constructor would be, so a `Tree` can't go in a `List`. Idyll infers this
 when the declaration gives no kind.
 
+Corecursion has to be *productive*: each observation of what a
+definition gives must be answered in finitely many steps. A call of the
+definition under a destructor that does not observe it is: `(nats n).Tail
+= nats (n + 1)` answers `Tail` before it calls `nats` again, and so does
+`Tail -> ones` in `ones`'s `cocase`. So these need nothing said, though
+no argument gets smaller. A call observed as often as it is under
+destructors, `bad.Head = bad.Head`, would go on for ever, and is refused
+as a recursion that may not terminate; so is one observed more often,
+`(skip n).Tail = (skip (n + 1)).Tail`. The checker counts the destructors
+a call is under where what it gives is what the definition gives, a
+method's answer, or a constructor's field; a call given to some other
+function, `Tail -> smap f nats`, may be observed there as often as that
+function likes, and counts for nothing. Rounds that observe and rounds that
+make an argument smaller mix, as they do for arguments alone. What is
+not productive can still say so: `@terminating`, or `Div` on the
+destructor its recursion goes round (`Tail : Lazy a -> Lazy a ! Div`, and
+then observing the tail may not end, but the head is still a value), or
+on its own type, as for any recursion the checker can't see the end of.
+
 Two values of a codata type are the same when every observation of them
 is: a `cocase` compares with anything destructor by destructor. A
-definition by copatterns unfolds only when it is projected, so `(nats
-n).Tail` and `nats (n + 1)` are the same, but `nats n` itself is not
-unfolded into an infinite object.
-
-What corecursion is accepted is, for now, what recursion is: a definition
-whose equations call it again on arguments that don't get smaller is
-refused, even when each call is under a destructor. Say `@terminating` before
-its signature, or give it `Div` (`Tail : Stream a -> Stream a ! Div`), as
-for any recursion the checker can't see the end of. At run time, a codata
-value is one Cut object with a method for each destructor, and a
-projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
+productive definition unfolds only when it is projected by a destructor it
+has an equation for, so `(nats n).Tail` and `nats (n + 1)` are the same,
+and `ones.Tail` is `ones`, but `nats n` itself is never unfolded into an
+infinite object, and two definitions of the same stream are not the same
+(that they agree on every observation is a proof to write, not something
+the checker sees). One the checker does not see is productive, taken at
+its word by `@terminating` or let off by a `Div`, does not unfold at all. At run time, a codata value is one Cut object
+with a method for each destructor, and a projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
 a larger example, a tree given by how it is walked.
 
 ## Effects

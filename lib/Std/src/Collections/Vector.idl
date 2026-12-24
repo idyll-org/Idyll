@@ -333,45 +333,45 @@ singleton x = Single #[x; ]
 -- which indexes by radix on the understanding that every leaf but the
 -- last is full; the rest waits in the back buffer.
 @pub
-fromArray : {a : Type} -> (xs : Array a) -> Vector a
+fromArray : {a : Type} -> Array a -> Vector a
 fromArray xs
   | arrayLen xs == 0 = Empty
-  | arrayLen xs < width + 1 = Single xs
+  | arrayLen xs <= width = Single xs
   | otherwise =
     case buildUp (leavesOf (wholeOf xs)) of
       Root h mid ->
         Full (arrayLen xs) h #[; ] #[; ] mid #[; ] (arraySlice xs (wholeCount xs) (arrayLen xs))
 
 -- How many elements of `xs` make whole chunks, and those.
-wholeCount : {a : Type} -> (xs : Array a) -> Int
+wholeCount : {a : Type} -> Array a -> Int
 wholeCount xs = arrayLen xs - arrayLen xs % width
 
-wholeOf : {a : Type} -> (xs : Array a) -> Array a
+wholeOf : {a : Type} -> Array a -> Array a
 wholeOf xs = arraySlice xs 0 (wholeCount xs)
 
 @pub
-fromList : {a : Type} -> (xs : List a) -> Vector a
+fromList : {a : Type} -> List a -> Vector a
 fromList xs = fromArray (arrayFromList xs)
 
 -- Looking at one.
 
 @pub
-len : {a : Type} -> (v : Vector a) -> Int
+len : {a : Type} -> Vector a -> Int
 len Empty = 0
 len (Single xs) = arrayLen xs
 len (Full n h oF iF mid iB oB) = n
 
 @pub
-length : {a : Type} -> (v : Vector a) -> Int
+length : {a : Type} -> Vector a -> Int
 length v = len v
 
 @pub
-isEmpty : {a : Type} -> (v : Vector a) -> Bool
+isEmpty : {a : Type} -> Vector a -> Bool
 isEmpty v = len v == 0
 
 -- The element at `i`, if there is one: found through the buffers and the
 -- tree, each read checked.
-getU : {a : Type} -> (v : Vector a) -> (i : Int) -> Maybe a
+getU : {a : Type} -> Vector a -> Int -> Maybe a
 getU Empty i = Nothing
 getU (Single xs) i = A.get xs i
 getU (Full n h oF iF mid iB oB) i = getOuterF oF iF mid iB oB i
@@ -408,53 +408,53 @@ getMid mid iB oB i
   | i < nodeLen mid = nodeIndex mid i
   | otherwise = getBack iB oB (i - nodeLen mid)
 
-getBack : {a : Type} -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> Maybe a
+getBack : {a : Type} -> Array a -> Array a -> Int -> Maybe a
 getBack iB oB i
   | i < arrayLen iB = A.get iB i
   | otherwise = A.get oB (i - arrayLen iB)
 
 -- Whether `i` is an index of `v`.
 @pub
-inRange : {a : Type} -> (v : Vector a) -> (i : Int) -> Bool
+inRange : {a : Type} -> Vector a -> Int -> Bool
 inRange v i
   | i < 0 = False
   | otherwise = i < len v
 
 -- The element at `i`, counting from zero, if there is one.
 @pub
-get : {a : Type} -> (v : Vector a) -> (i : Int) -> Maybe a
+get : {a : Type} -> Vector a -> Int -> Maybe a
 get v i
   | inRange v i = getU v i
   | otherwise = Nothing
 
 -- The element at `i`, or `fallback`.
 @pub
-getOr : {a : Type} -> (fallback : a) -> (v : Vector a) -> (i : Int) -> a
+getOr : {a : Type} -> a -> Vector a -> Int -> a
 getOr fallback v i =
   case get v i of
     Just x -> x
     Nothing -> fallback
 
 @pub
-head : {a : Type} -> (v : Vector a) -> Maybe a
+head : {a : Type} -> Vector a -> Maybe a
 head v = get v 0
 
 @pub
-last : {a : Type} -> (v : Vector a) -> Maybe a
+last : {a : Type} -> Vector a -> Maybe a
 last v = get v (len v - 1)
 
 @pub
-nth : {a : Type} -> (i : Int) -> (v : Vector a) -> Maybe a
+nth : {a : Type} -> Int -> Vector a -> Maybe a
 nth i v = get v i
 
 -- `v` with `x` at `i`, if `i` is an index of it; `v` as it was if not.
 @pub
-set : {a : Type} -> (v : Vector a) -> (i : Int) -> (x : a) -> Vector a
+set : {a : Type} -> Vector a -> Int -> a -> Vector a
 set v i x
   | inRange v i = setU v i x
   | otherwise = v
 
-setU : {a : Type} -> (v : Vector a) -> (i : Int) -> (x : a) -> Vector a
+setU : {a : Type} -> Vector a -> Int -> a -> Vector a
 setU Empty i x = Empty
 setU (Single xs) i x = Single (arraySet xs i x)
 setU (Full n h oF iF mid iB oB) i x
@@ -511,7 +511,7 @@ setBack n h oF iF mid iB oB i x
 
 -- `v` with what is at `i` replaced by `f` of it.
 @pub
-updateAt : {a : Type} -> (v : Vector a) -> (i : Int) -> (f : ((x : a) -> a ! e)) -> Vector a ! e
+updateAt : {a : Type} -> Vector a -> Int -> (a -> a ! e) -> Vector a ! e
 updateAt v i f =
   case get v i of
     Just x -> setU v i (f x)
@@ -520,7 +520,7 @@ updateAt v i f =
 -- Pushing and popping at the back.
 
 @pub
-pushBack : {a : Type} -> (v : Vector a) -> a -> Vector a
+pushBack : {a : Type} -> Vector a -> a -> Vector a
 pushBack Empty x = Single #[x; ]
 pushBack (Single xs) x
   | arrayLen xs < width = Single (arrayPush xs x)
@@ -535,13 +535,13 @@ pushBack (Full n h oF iF mid iB oB) x
 
 -- The one shape an empty vector has, `Empty`, and the small one for what
 -- fits in a chunk: every way of emptying a vector comes through here.
-normalize : {a : Type} -> (v : Vector a) -> Vector a
+normalize : {a : Type} -> Vector a -> Vector a
 normalize (Single xs)
   | arrayLen xs == 0 = Empty
 normalize (Full n h oF iF mid iB oB)
   | n == 0 = Empty
 normalize (Full n h oF iF mid iB oB)
-  | n < width + 1 =
+  | n <= width =
     if nodeLen mid == 0
       then Single (arrayConcat (arrayConcat (arrayConcat oF iF) iB) oB)
       else Full n h oF iF mid iB oB
@@ -549,7 +549,7 @@ normalize v = v
 
 -- All but the last; an empty vector stays empty.
 @pub
-popBack : {a : Type} -> (v : Vector a) -> Vector a
+popBack : {a : Type} -> Vector a -> Vector a
 popBack Empty = Empty
 popBack (Single xs) = normalize (Single (aInit xs))
 popBack (Full n h oF iF mid iB oB)
@@ -566,7 +566,7 @@ popBack (Full n h oF iF mid iB oB)
 -- Pushing and popping at the front.
 
 @pub
-pushFront : {a : Type} -> (v : Vector a) -> a -> Vector a
+pushFront : {a : Type} -> Vector a -> a -> Vector a
 pushFront Empty x = Single #[x; ]
 pushFront (Single xs) x
   | arrayLen xs < width = Single (arrayConcat #[x; ] xs)
@@ -579,7 +579,7 @@ pushFront (Full n h oF iF mid iB oB) x
 
 -- All but the first; an empty vector stays empty.
 @pub
-popFront : {a : Type} -> (v : Vector a) -> Vector a
+popFront : {a : Type} -> Vector a -> Vector a
 popFront Empty = Empty
 popFront (Single xs) = normalize (Single (aTail xs))
 popFront (Full n h oF iF mid iB oB)
@@ -594,61 +594,61 @@ popFront (Full n h oF iF mid iB oB)
 -- Converting.
 
 @pub
-toArray : {a : Type} -> (v : Vector a) -> Array a
+toArray : {a : Type} -> Vector a -> Array a
 toArray Empty = #[; ]
 toArray (Single xs) = xs
 toArray (Full n h oF iF mid iB oB) =
   arrayConcat (arrayConcat (arrayConcat (arrayConcat oF iF) (nodeToArray mid)) iB) oB
 
 @pub
-toList : {a : Type} -> (v : Vector a) -> List a
+toList : {a : Type} -> Vector a -> List a
 toList v = arrayToList (toArray v)
 
 -- Whole vectors at once: chunk by chunk, or rebuilt.
 
 -- One vector, then the other.
 @pub
-append : {a : Type} -> (l : Vector a) -> (r : Vector a) -> Vector a
+append : {a : Type} -> Vector a -> Vector a -> Vector a
 append l r
   | isEmpty l = r
   | otherwise = appendFrom l (toArray r) 0
 
 @terminating
-appendFrom : {a : Type} -> (v : Vector a) -> (xs : Array a) -> (i : Int) -> Vector a
+appendFrom : {a : Type} -> Vector a -> Array a -> Int -> Vector a
 appendFrom v xs i =
   case arrayIndex xs i of
     Just ok -> appendFrom (pushBack v (arrayAt xs i ok)) xs (i + 1)
     Nothing -> v
 
 -- `n` kept between `0` and the length of `xs`.
-clampTo : {a : Type} -> (xs : Array a) -> (n : Int) -> Int
+clampTo : {a : Type} -> Array a -> Int -> Int
 clampTo xs n
   | n < 0 = 0
   | otherwise = if n < arrayLen xs then n else arrayLen xs
 
 -- The first `n` elements, and the rest.
 @pub
-splitAt : {a : Type} -> (v : Vector a) -> (n : Int) -> (Vector a, Vector a)
+splitAt : {a : Type} -> Vector a -> Int -> (Vector a, Vector a)
 splitAt v n = (take v n, drop v n)
 
 @pub
-take : {a : Type} -> (v : Vector a) -> (n : Int) -> Vector a
+take : {a : Type} -> Vector a -> Int -> Vector a
 take v n = fromArray (arraySlice (toArray v) 0 (clampTo (toArray v) n))
 
 @pub
-drop : {a : Type} -> (v : Vector a) -> (n : Int) -> Vector a
+drop : {a : Type} -> Vector a -> Int -> Vector a
 drop v n = fromArray (arraySlice (toArray v) (clampTo (toArray v) n) (len v))
 
 -- The elements from `from` up to but not including `to`, as far as there
 -- are any.
 @pub
-slice : {a : Type} -> (v : Vector a) -> (from : Int) -> (to : Int) -> Vector a
+slice : {a : Type} -> Vector a -> Int -> Int -> Vector a
 slice v from to = fromArray (arraySlice (toArray v) from to)
 
 -- `f` of each element, in order, keeping the shape: the tree is mapped
 -- where it is.
 @pub
-map : {a b : Type} -> (f : ((x : a) -> b ! e)) -> (v : Vector a) -> Vector b ! e
+map : {a b : Type} -> (a -> b ! e) -> Vector a -> Vector b ! e
 map f Empty = Empty
 map f (Single xs) = Single (A.map f xs)
 map f (Full n h oF iF mid iB oB) =
@@ -660,123 +660,123 @@ mapNode {S g} {a} f (Branch sizes kids) =
   Branch sizes (A.map (\(kid : VNode a g) -> mapNode f kid) kids)
 
 @pub
-foldl : {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (v : Vector a) -> b ! e
+foldl : {a b : Type} -> (b -> a -> b ! e) -> b -> Vector a -> b ! e
 foldl f z v = A.foldl f z (toArray v)
 
 @pub
-foldr : {a b : Type} -> (f : ((x : a) -> (acc : b) -> b ! e)) -> (z : b) -> (v : Vector a) -> b ! e
+foldr : {a b : Type} -> (a -> b -> b ! e) -> b -> Vector a -> b ! e
 foldr f z v = A.foldr f z (toArray v)
 
 -- `f` of each element, for what it does.
 @pub
-forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (v : Vector a) -> () ! e
+forEach : {a : Type} -> (a -> () ! e) -> Vector a -> () ! e
 forEach f v = A.forEach f (toArray v)
 
 @pub
-filter : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Vector a ! e
+filter : {a : Type} -> (a -> Bool ! e) -> Vector a -> Vector a ! e
 filter keep v = fromArray (A.filter keep (toArray v))
 
 @pub
-reverse : {a : Type} -> (v : Vector a) -> Vector a
+reverse : {a : Type} -> Vector a -> Vector a
 reverse v = fromArray (A.reverse (toArray v))
 
 -- The integers from `lo` up to but not including `hi`.
 @pub
-range : (lo : Int) -> (hi : Int) -> Vector Int
+range : Int -> Int -> Vector Int
 range lo hi = fromArray (A.range lo hi)
 
 -- The integers from `lo` up to and including `hi`: none if `hi` is below
 -- `lo`.
 @pub
-rangeInclusive : (lo : Int) -> (hi : Int) -> Vector Int
+rangeInclusive : Int -> Int -> Vector Int
 rangeInclusive lo hi = fromArray (A.rangeInclusive lo hi)
 
 -- `n` copies of `x`.
 @pub
-replicate : {a : Type} -> (n : Int) -> (x : a) -> Vector a
+replicate : {a : Type} -> Int -> a -> Vector a
 replicate n x = fromArray (A.replicate n x)
 
 -- Asking about the elements.
 
 -- Whether `x` is an element, as `eq` says.
 @pub
-elemBy : {a : Type} -> (eq : ((x : a) -> (y : a) -> Bool)) -> (x : a) -> (v : Vector a) -> Bool
+elemBy : {a : Type} -> (a -> a -> Bool) -> a -> Vector a -> Bool
 elemBy eq x v = A.containsBy eq x (toArray v)
 
 @pub
-elem : (x : Int) -> (v : Vector Int) -> Bool
+elem : Int -> Vector Int -> Bool
 elem x v = elemBy (\(p : Int) (q : Int) -> p == q) x v
 
 @pub
-notElem : (x : Int) -> (v : Vector Int) -> Bool
+notElem : Int -> Vector Int -> Bool
 notElem x v
   | elem x v = False
   | otherwise = True
 
 @pub
-sum : (v : Vector Int) -> Int
+sum : Vector Int -> Int
 sum v = A.sum (toArray v)
 
 @pub
-product : (v : Vector Int) -> Int
+product : Vector Int -> Int
 product v = A.product (toArray v)
 
 @pub
-sumBy : {a : Type} -> (f : ((x : a) -> Int ! e)) -> (v : Vector a) -> Int ! e
+sumBy : {a : Type} -> (a -> Int ! e) -> Vector a -> Int ! e
 sumBy f v = foldl (\(acc : Int) (x : a) -> acc + f x) 0 v
 
 @pub
-all : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Bool ! e
+all : {a : Type} -> (a -> Bool ! e) -> Vector a -> Bool ! e
 all keep v = A.all keep (toArray v)
 
 @pub
-any : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Bool ! e
+any : {a : Type} -> (a -> Bool ! e) -> Vector a -> Bool ! e
 any keep v = A.any keep (toArray v)
 
 -- The first element that passes the test.
 @pub
-find : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Maybe a ! e
+find : {a : Type} -> (a -> Bool ! e) -> Vector a -> Maybe a ! e
 find keep v = A.find keep (toArray v)
 
 -- Where the first element that passes the test is.
 @pub
-findIndex : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Maybe Int ! e
+findIndex : {a : Type} -> (a -> Bool ! e) -> Vector a -> Maybe Int ! e
 findIndex keep v = A.findIndex keep (toArray v)
 
 -- The vectors, one after another.
 @pub
-concat : {a : Type} -> (vs : Vector (Vector a)) -> Vector a
+concat : {a : Type} -> Vector (Vector a) -> Vector a
 concat vs = concatFrom (toArray vs) 0 Empty
 
 @terminating
-concatFrom : {a : Type} -> (vs : Array (Vector a)) -> (i : Int) -> (acc : Vector a) -> Vector a
+concatFrom : {a : Type} -> Array (Vector a) -> Int -> Vector a -> Vector a
 concatFrom vs i acc =
   case arrayIndex vs i of
     Just ok -> concatFrom vs (i + 1) (append acc (arrayAt vs i ok))
     Nothing -> acc
 
 @pub
-concatMap : {a b : Type} -> (f : ((x : a) -> Vector b ! e)) -> (v : Vector a) -> Vector b ! e
+concatMap : {a b : Type} -> (a -> Vector b ! e) -> Vector a -> Vector b ! e
 concatMap f v = concat (map f v)
 
 -- The longest run of elements from the front that pass the test, and what
 -- follows it.
 @pub
-takeWhile : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Vector a ! e
+takeWhile : {a : Type} -> (a -> Bool ! e) -> Vector a -> Vector a ! e
 takeWhile keep v = takeArray (toArray v) (prefixLen keep (toArray v) 0)
 
 @pub
-dropWhile : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Vector a ! e
+dropWhile : {a : Type} -> (a -> Bool ! e) -> Vector a -> Vector a ! e
 dropWhile keep v = dropArray (toArray v) (prefixLen keep (toArray v) 0)
 
-takeArray : {a : Type} -> (xs : Array a) -> (n : Int) -> Vector a
+takeArray : {a : Type} -> Array a -> Int -> Vector a
 takeArray xs n = fromArray (arraySlice xs 0 n)
 
-dropArray : {a : Type} -> (xs : Array a) -> (n : Int) -> Vector a
+dropArray : {a : Type} -> Array a -> Int -> Vector a
 dropArray xs n = fromArray (arraySlice xs n (arrayLen xs))
 
 @terminating
-prefixLen : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> (i : Int) -> Int ! e
+prefixLen : {a : Type} -> (a -> Bool ! e) -> Array a -> Int -> Int ! e
 prefixLen keep xs i =
   case arrayIndex xs i of
     Just ok -> if keep (arrayAt xs i ok) then prefixLen keep xs (i + 1) else i
@@ -784,64 +784,49 @@ prefixLen keep xs i =
 
 -- Those that pass the test, and those that do not.
 @pub
-partition
-   : {a : Type}
-  -> (keep : ((x : a) -> Bool ! e))
-  -> (v : Vector a)
-  -> (Vector a, Vector a) ! e
+partition : {a : Type} -> (a -> Bool ! e) -> Vector a -> (Vector a, Vector a) ! e
 partition keep v = (filter keep v, filter (\(x : a) -> if keep x then False else True) v)
 
 -- `f` of the elements in the same places, as many as the shorter has.
 @pub
-zipWith
-   : {a b c : Type}
-  -> (f : ((x : a) -> (y : b) -> c ! e))
-  -> (l : Vector a)
-  -> (r : Vector b)
-  -> Vector c ! e
+zipWith : {a b c : Type} -> (a -> b -> c ! e) -> Vector a -> Vector b -> Vector c ! e
 zipWith f l r = fromArray (A.zipWith f (toArray l) (toArray r))
 
 @pub
-zip : {a b : Type} -> (l : Vector a) -> (r : Vector b) -> Vector (a, b)
+zip : {a b : Type} -> Vector a -> Vector b -> Vector (a, b)
 zip l r = zipWith (\(x : a) (y : b) -> (x, y)) l r
 
 @pub
-unzip : {a b : Type} -> (v : Vector (a, b)) -> (Vector a, Vector b)
+unzip : {a b : Type} -> Vector (a, b) -> (Vector a, Vector b)
 unzip v = (map (\(p : (a, b)) -> fst p) v, map (\(p : (a, b)) -> snd p) v)
 
 -- The largest, as `cmp` compares; the first of equals.
 @pub
-maximumBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (v : Vector a) -> Maybe a
+maximumBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Maybe a
 maximumBy cmp v = bestOf (\(x : a) (y : a) -> isLess (cmp x y)) (toArray v)
 
 -- The smallest, as `cmp` compares; the first of equals.
 @pub
-minimumBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (v : Vector a) -> Maybe a
+minimumBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Maybe a
 minimumBy cmp v = bestOf (\(x : a) (y : a) -> isGreater (cmp x y)) (toArray v)
 
 @pub
-maximum : (v : Vector Int) -> Maybe Int
+maximum : Vector Int -> Maybe Int
 maximum v = maximumBy I.compare v
 
 @pub
-minimum : (v : Vector Int) -> Maybe Int
+minimum : Vector Int -> Maybe Int
 minimum v = minimumBy I.compare v
 
 -- The element nothing after it is `better` than, if there is one.
-bestOf : {a : Type} -> (better : ((x : a) -> (y : a) -> Bool)) -> (xs : Array a) -> Maybe a
+bestOf : {a : Type} -> (a -> a -> Bool) -> Array a -> Maybe a
 bestOf better xs =
   case A.get xs 0 of
     Just x -> Just (bestFrom better xs 1 x)
     Nothing -> Nothing
 
 @terminating
-bestFrom
-   : {a : Type}
-  -> (better : ((x : a) -> (y : a) -> Bool))
-  -> (xs : Array a)
-  -> (i : Int)
-  -> (best : a)
-  -> a
+bestFrom : {a : Type} -> (a -> a -> Bool) -> Array a -> Int -> a -> a
 bestFrom better xs i best =
   case arrayIndex xs i of
     Just ok ->
@@ -850,37 +835,26 @@ bestFrom better xs i best =
 
 -- Each element, yielded in turn (see `Std.Yield`).
 @pub
-each : {a : Type} -> (v : Vector a) -> () ! Yield a
+each : {a : Type} -> Vector a -> () ! Yield a
 each v = forEach (\(x : a) -> yield x) v
 
 -- Writing and comparing.
 
 -- `#[1, 2, 3]`, each element as `show` writes it.
 @pub
-showWith : {a : Type} -> (show : ((x : a) -> String)) -> (v : Vector a) -> String
+showWith : {a : Type} -> (a -> String) -> Vector a -> String
 showWith show v = Std.String.fromList show (toList v)
 
 -- Whether two vectors have the same elements, as `eq` says, however they
 -- were built.
 @pub
-equalBy
-   : {a : Type}
-  -> (eq : ((x : a) -> (y : a) -> Bool))
-  -> (l : Vector a)
-  -> (r : Vector a)
-  -> Bool
+equalBy : {a : Type} -> (a -> a -> Bool) -> Vector a -> Vector a -> Bool
 equalBy eq l r
   | len l == len r = sameFrom eq (toArray l) (toArray r) 0
   | otherwise = False
 
 @terminating
-sameFrom
-   : {a : Type}
-  -> (eq : ((x : a) -> (y : a) -> Bool))
-  -> (xs : Array a)
-  -> (ys : Array a)
-  -> (i : Int)
-  -> Bool
+sameFrom : {a : Type} -> (a -> a -> Bool) -> Array a -> Array a -> Int -> Bool
 sameFrom eq xs ys i =
   case arrayIndex xs i of
     Just okx ->
@@ -893,12 +867,7 @@ sameFrom eq xs ys i =
 -- By their elements: the first that differs orders them, and a vector
 -- that runs out first is the smaller.
 @pub
-compareBy
-   : {a : Type}
-  -> (cmp : ((x : a) -> (y : a) -> Ordering))
-  -> (l : Vector a)
-  -> (r : Vector a)
-  -> Ordering
+compareBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a -> Ordering
 compareBy cmp l r = Std.Cmp.lexicographic cmp (toList l) (toList r)
 
 -- Two vectors are equal when their elements are, however they were built.
