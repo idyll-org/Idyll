@@ -34,6 +34,7 @@ pub mod lock;
 pub mod live;
 pub mod lsp;
 pub mod native;
+pub mod notebook;
 pub mod package;
 pub mod pipeline;
 pub mod profile;
