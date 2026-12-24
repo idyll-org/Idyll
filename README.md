@@ -236,6 +236,13 @@ stays.
 `IDYLL_HOME` overrides the install directory, and cargo builds into
 `CARGO_TARGET_DIR` when it is set.
 
+## Style
+
+Idyll code here and in the other idyll-org repositories is written as
+[docs/STYLE.md](docs/STYLE.md) says: what `idyll fmt` sets out, and the
+rules the formatter can't decide for you. CI fails on any `.idl` file
+`idyll fmt` would change.
+
 ## AI disclosure
 
 Idyll is written with AI coding agents: Anthropic's Claude, through Claude Code.

@@ -1022,14 +1022,22 @@ impl Checker {
     /// As [`Self::insert`], but only the implicit arguments: up to an auto
     /// one, or anything else.
     pub(super) fn insert_implicit(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
+        // (whether a row variable was given a row beside effects)
+        let mut beside = false;
         loop {
             ty = self.force(ty);
-            let Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. } = &*ty else { return (core, ty) };
+            let Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. } = &*ty else {
+                if beside {
+                    self.note_rows(ctx, node, &ty);
+                }
+                return (core, ty);
+            };
             let desc = MetaOrigin::Inferred(format!("the implicit argument {name}"));
             let arg = self.fresh_meta_with(ctx, node, desc, Some(dom.clone()));
             let arg_v = self.eval(&ctx.env, &arg);
             let (name, dom, cod) = (name.clone(), dom.clone(), cod.clone());
             self.note_linear_want(ctx, node, &name, &dom, &cod, arg_v.clone());
+            beside |= self.beside(ctx, &name, &dom, &cod).is_some();
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
             ty = self.given(&cod, arg_v, usage);
         }
@@ -1088,9 +1096,20 @@ impl Checker {
     /// meta for an implicit argument, what is found for an auto one. What
     /// doing so has the effects of is added to `usage`.
     pub(super) fn insert(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
+        // (whether a row variable was given a row beside effects: what it
+        // was given is to have none of them, which is seen in the rows of
+        // what the type comes to, once the arguments after it are given
+        // too, as `State s` of `{e : Effect} -> {s : Type} -> .. {State s
+        // | e}` is)
+        let mut beside = false;
         loop {
             ty = self.force(ty);
-            let Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. } = &*ty else { return (core, ty) };
+            let Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. } = &*ty else {
+                if beside {
+                    self.note_rows(ctx, node, &ty);
+                }
+                return (core, ty);
+            };
             // an auto argument is found by search; an implicit one, worked out
             let arg = if *icit == Icit::Auto {
                 let later = self.mentioned_after(ctx, cod, name);
@@ -1105,6 +1124,7 @@ impl Checker {
             if *icit == Icit::Implicit {
                 let (name, dom, cod) = (name.clone(), dom.clone(), cod.clone());
                 self.note_linear_want(ctx, node, &name, &dom, &cod, arg_v.clone());
+                beside |= self.beside(ctx, &name, &dom, &cod).is_some();
             }
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
             ty = self.given(cod, arg_v, usage);
@@ -1456,6 +1476,10 @@ impl Checker {
         // binder's grade (see [`linear`])
         let ty = key.and_then(|_| ctx.binders.iter().rposition(|b| b.key == key)).map(|l| ctx.slot_ty(l).clone());
         if let Some(ty) = &ty {
+            // (and is not held where an operation may be resumed again)
+            if !in_type && !usage.is_unknown() {
+                self.note_held(ctx, node, Some(name), ty, usage);
+            }
             if !in_type && !usage.is_unknown() && self.linear_usage(ctx, node, name, ty, &used) {
                 return;
             }
@@ -1499,7 +1523,8 @@ impl Checker {
         if let (true, Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. }) = (bound > 0, &*vsig) {
             if !names_implicit(rhs, Icit::Implicit) {
                 let key = self.fresh_key();
-                let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone()));
+                let beside = self.beside(ctx, name, dom, cod);
+                let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone())).beside(beside);
                 let applied = self.apply(cod, vvar(ctx.lvl, name.clone()));
                 let (ty, rest) = (self.quote(ctx.lvl, dom.clone()), self.quote(ctx2.lvl, applied.clone()));
                 self.generalised.insert(key, generalised_note(name, &ty, sig, &rest, bound - 1));
@@ -1517,7 +1542,8 @@ impl Checker {
         ) = (&sig.kind, &*vsig)
         {
             if !names_implicit(rhs, *sig_icit) {
-                let ctx2 = ctx.bind(Some(x), name, dom.clone()).graded(grade);
+                let beside = self.beside(ctx, name, dom, cod);
+                let ctx2 = ctx.bind(Some(x), name, dom.clone()).graded(grade).beside(beside);
                 // an auto binder is what a search inside may find
                 let ctx2 = if *sig_icit == Icit::Auto { ctx2.auto_bound() } else { ctx2 };
                 let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
@@ -1596,6 +1622,7 @@ impl Checker {
             // (and what a signature's checking leaves besides, which a
             // search's does not)
             let (holes, goals, wants) = (self.holes.len(), self.goals.len(), self.linear_wants.len());
+            let row_wants = self.row_wants.len();
             self.infer_spine = parameters(&b.rhs);
             let before = self.before_sig();
             let sig_c = self.check_type(&ctx, sig).0;
@@ -1607,6 +1634,7 @@ impl Checker {
                 self.holes.truncate(holes);
                 self.goals.truncate(goals);
                 self.linear_wants.truncate(wants);
+                self.row_wants.truncate(row_wants);
                 continue;
             }
             ctx = self.declare_constant(&ctx, &b.name, signature.value);
@@ -2241,6 +2269,10 @@ impl Checker {
                     }
                     _ => {
                         let (core, ty, mut usage) = self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a);
+                        // (what it was given, for an argument after it)
+                        if let Some(given) = self.last_given.take() {
+                            self.given_before.insert(nid, given);
+                        }
                         // an auto argument after the last one given is
                         // found now: what it is for is all there
                         let (core, ty) = if given { (core, ty) } else { self.insert_autos(ctx, nid, core, ty, &mut usage) };
@@ -2393,6 +2425,8 @@ impl Checker {
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
+                // (held while the body runs, whose effects are taken next)
+                self.note_held(&ctx2, nid, Some(&name), &dom, &usage);
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 if !usage.is_unknown() {
@@ -2571,6 +2605,17 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
+                // the arguments `f` was given are held while this one is
+                // computed, after them: of no linear type if that may
+                // resume an operation more than once (see `linear`)
+                let mut given = self.given_before.remove(&node).map(|g| (*g).clone()).unwrap_or_default();
+                if !a_usage.is_unknown() {
+                    for (at, ty) in &given {
+                        self.note_held(ctx, *at, None, ty, &a_usage);
+                    }
+                }
+                given.push((a.id, dom.clone()));
+                self.last_given = Some(Rc::new(given));
                 // (its value is worked out only where something looks at it:
                 // where it is a type, or the result's type depends on it. A
                 // long term, a list literal of thousands, is an application
@@ -2581,6 +2626,11 @@ impl Checker {
                     false => Rc::new(Value::Error),
                 };
                 self.note_linear_want(ctx, a.id, &param, &dom, &cod, a_v.clone());
+                // (a row variable given a row: see `insert`)
+                if self.beside(ctx, &param, &dom, &cod).is_some() {
+                    let rest = self.apply(&cod, a_v.clone());
+                    self.note_rows(ctx, a.id, &rest);
+                }
                 // A computation with effects never reaches a type: not
                 // as an argument the result type mentions, and not as
                 // an erased one, which is never run, so its effects
@@ -2711,7 +2761,8 @@ impl Checker {
             // (unless the term is equations that name it, `f {n} xs = ..`,
             // whose matching binds it: see `matching`)
             (_, Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. }) if !names_implicit(t, *icit) => {
-                let ctx2 = ctx.bind(None, name, dom.clone()).graded(grade);
+                let beside = self.beside(ctx, name, dom, cod);
+                let ctx2 = ctx.bind(None, name, dom.clone()).graded(grade).beside(beside);
                 // an auto binder is what a search inside may find
                 let ctx2 = if *icit == Icit::Auto { ctx2.auto_bound() } else { ctx2 };
                 let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
@@ -2726,9 +2777,12 @@ impl Checker {
                 }
                 let allowed = self.written_grades(ctx, nid, x, ann.as_ref(), pi_grade, pi_in_type);
                 let name = x.text.clone();
-                let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed);
+                let beside = self.beside(ctx, &name, dom, cod);
+                let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed).beside(beside);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
+                // (held while the body runs, whose effects are taken next)
+                self.note_held(&ctx2, nid, Some(&name), dom, &usage);
                 // (whether what it does may not end, which only running it
                 // with `Div` allowed does: see `without_div_parts`)
                 let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
