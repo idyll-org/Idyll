@@ -1,0 +1,46 @@
++++
+title = "Changing a type with a proof"
++++
+# Changing a type with a proof
+
+A proof that two things are equal lets you use one as the other. Matching
+on `Refl` makes them one, so whatever had the first in its type now has
+the second:
+
+```idyll skip
+subst : (p : [0] a -> Type) -> Eq x y -> p x -> p y
+subst p Refl px = px
+```
+
+`p` says which type to change, and is only used in types. So a vector
+whose length is `times n (S Z)` can be given the length `n`, once
+`timesOne` (the last lesson's) proves the two equal.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+```
+
+## Your turn
+
+Define `castVec : Eq n m -> Vec n a -> Vec m a`. Fill in the goal `?cast`:
+edit the cell below (`Enter`), then check it with `Space l k`.
+
+```idyll id=exercise
+castVec : Eq n m -> Vec n a -> Vec m a
+castVec p v = ?cast
+```
