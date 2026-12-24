@@ -146,8 +146,7 @@ anyOf c (a :: rest) acc =
 enabled : (c : Cfg) -> (attrs : List CfgAttr) -> Maybe Bool
 enabled c Nil = Just True
 enabled c (CfgAttr conds :: rest) =
-  let
-    one = (case conds of { cond :: Nil -> holds c cond; _ -> Nothing })
+  let one = (case conds of { cond :: Nil -> holds c cond; _ -> Nothing })
   in case (one, enabled c rest) of
     (Just a, Just b) -> Just (a and b)
     _ -> Nothing
@@ -165,10 +164,8 @@ fieldsOf (part :: rest) c =
   case S.indexOf "=" part of
     Nothing -> Nothing
     Just at ->
-      let
-        k = stringSlice part 0 at
-      in let
-        v = stringSlice part (at + 1) (stringByteLength part)
+      let k = stringSlice part 0 at
+      in let v = stringSlice part (at + 1) (stringByteLength part)
       in case setField c k v of
         Just c2 -> fieldsOf rest c2
         Nothing -> Nothing

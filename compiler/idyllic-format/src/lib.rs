@@ -270,8 +270,30 @@ mod tests {
     }
 
     #[test]
-    fn a_blocks_items_are_each_a_line_at_its_column() {
-        assert_eq!(once("x =\n  let a = 1\n      b = 2\n  in a + b\n"), "x =\n  let\n    a = 1\n    b = 2\n  in a + b\n");
+    fn a_lets_bindings_start_on_its_line_and_line_up() {
+        // the first binding on the `let`'s line, the rest under it, at its
+        // column, and the `in` under the `let`
+        let block = "x =\n  let a = 1\n      b = 2\n  in a + b\n";
+        assert_eq!(once(block), block);
+        assert_eq!(once("x =\n  let\n    a = 1\n    b = 2\n  in a + b\n"), block);
+        // one binding is one line
+        assert_eq!(once("x =\n  let\n    a = 1\n  in a + a + a\n"), "x = let a = 1 in a + a + a\n");
+        // wherever the `let` is
+        let inner = "f c =\n  if c\n    then let a = 1\n             b = 2\n         in a + b\n    else 0\n";
+        assert_eq!(once(inner), inner);
+        // a chain of them, which STYLE.md says to write as one: each `in`
+        // under the first
+        let chain = "j =\n  let a = someFunction 1 2 3\n  in let b = someFunction a a a\n  in someOtherFunction a b + someOtherFunction b a + more + evenMoreOfIt\n";
+        assert_eq!(once(chain), chain);
+    }
+
+    #[test]
+    fn a_case_s_alternatives_are_each_a_line_under_it() {
+        // only a `let` lines its block up after the keyword
+        assert_eq!(
+            once("f x = case x of\n  Just y -> y\n  Nothing -> 0\n"),
+            "f x =\n  case x of\n    Just y -> y\n    Nothing -> 0\n"
+        );
     }
 
     /// A byte order mark, as some editors begin a file with, is read past,
@@ -373,6 +395,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pipe_chain_inside_brackets_is_kept_as_written() {
+        // an argument, and an operand, on lines too long for one: a step a
+        // line would read as the steps of what is around it
+        let arg = "x = paint (prColors printer) (plain |> cyan |> dim |> bold) (padLeft 5 (showInt count)) (rest of the stuff)\n";
+        let operand = "y = quote ++ (text |> stringToChars |> concatMap escapeChar |> charsToString |> concatAll) ++ quote ++ more\n";
+        for long in [arg, operand] {
+            let out = once(long);
+            assert!(out.contains("|> cyan |> dim |> bold") || out.contains("|> stringToChars |> concatMap"), "{out}");
+            assert!(!out.contains("\n    |>"), "{out}");
+        }
+        // the same chain as a whole body is a step a line
+        assert!(once("z = plain |> cyan |> dim |> bold |> underline |> blink |> reverse |> hidden |> strike |> italic |> done\n").contains("\n    |> cyan"));
+    }
+
+    #[test]
     fn a_chain_of_other_operators_is_not_a_pipe() {
         assert_eq!(once("x = xs |> sum + 1\n"), "x = xs |> sum + 1\n");
         assert_eq!(once("y = a |> f <| b\n"), "y = a |> f <| b\n");
@@ -434,7 +471,7 @@ mod tests {
         assert_eq!(once(cond), "f : Maybe Bool -> Int\nf x =\n  if case x of Just y -> y\n    then 1\n    else 2\n");
         // a `let`'s `in` closes the `let`'s block, and not one inside it
         let bound = "f : Maybe Int -> Int\nf x = let y = case x of\n            Just z -> z\n  in y\n";
-        assert_eq!(once(bound), "f : Maybe Int -> Int\nf x =\n  let\n    y = case x of Just z -> z\n  in y\n");
+        assert_eq!(once(bound), "f : Maybe Int -> Int\nf x =\n  let y = case x of Just z -> z\n  in y\n");
         assert_eq!(once("f : Int -> Int\nf x = let y = x in y\n"), "f : Int -> Int\nf x = let y = x in y\n");
         // a bracket closing around it closes it, and a comma in one
         assert_eq!(once("f : Maybe Int -> Int\nf x = (case x of\n    Just y -> y) + 1\n"), "f : Maybe Int -> Int\nf x = (case x of Just y -> y) + 1\n");

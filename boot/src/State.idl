@@ -307,7 +307,15 @@ record Tc = {
 -- never another's. And what constants are to natural numbers, as far as
 -- that is known, and each type of natural numbers' addition, by its unique
 -- and name, as they are found (`Eval.natRole`, the Rust `nat_roles` and
--- `nat_plus`), which a trial's copy carries and puts back.
+-- `nat_plus`), which a trial's copy carries and puts back. And, while a
+-- data type is declared, the prelude's literal methods (`fromInt`,
+-- `fromFloat`) not declared yet where the Rust checker declares it, the
+-- prelude's groups being in its module (`Check.declareDatasAt`), which a
+-- trial's copy carries and puts back too. And how many
+-- terms put off have had their meaning chosen (the Rust
+-- `Checker::settled_overloads`), which a copy carries and puts back: a
+-- top-level definition in which one has is checked again
+-- (`Elab.checkedAgain`).
 @pub
 record Aside = {
   aLog : List String,
@@ -318,7 +326,9 @@ record Aside = {
   aDelayed : Map Int Value,
   aNextDelayed : Int,
   aNatRoles : Map Int NatRole,
-  aNatPlus : Map Int (Int, String)
+  aNatPlus : Map Int (Int, String),
+  aSettled : Int,
+  aNotYet : List String
 }
 
 -- What a constant is to the natural numbers of a data type, by its unique
@@ -385,13 +395,30 @@ natPlusOf t = (getRef t.aside).aNatPlus
 setNatPlus : (t : Tc) -> (m : Map Int (Int, String)) -> () ! Checks
 setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
 
+@pub
+notYetOf : (t : Tc) -> List String ! Checks
+notYetOf t = (getRef t.aside).aNotYet
+
+@pub
+setNotYet : (t : Tc) -> (xs : List String) -> () ! Checks
+setNotYet t xs = let a = getRef t.aside in setRef t.aside { a | aNotYet = xs }
+
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
 nextDelayed : (t : Tc) -> Int ! Checks
 nextDelayed t =
-  let
-    a = getRef t.aside
+  let a = getRef t.aside
   in let _ = setRef t.aside { a | aNextDelayed = a.aNextDelayed + 1 } in a.aNextDelayed
+
+-- How many terms put off have had their meaning chosen.
+@pub
+settledOf : (t : Tc) -> Int ! Checks
+settledOf t = (getRef t.aside).aSettled
+
+-- One more term put off has had its meaning chosen.
+@pub
+settledOne : (t : Tc) -> () ! Checks
+settledOne t = let a = getRef t.aside in setRef t.aside { a | aSettled = a.aSettled + 1 }
 
 @pub
 logLine : (t : Tc) -> (line : String) -> () ! Checks
@@ -613,7 +640,9 @@ newTc prelude firstUnique =
       aDelayed = M.empty,
       aNextDelayed = 0,
       aNatRoles = M.empty,
-      aNatPlus = M.empty
+      aNatPlus = M.empty,
+      aSettled = 0,
+      aNotYet = Nil
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -694,7 +723,9 @@ copyTc t =
       aDelayed = delayedOf t,
       aNextDelayed = (getRef t.aside).aNextDelayed,
       aNatRoles = natRolesOf t,
-      aNatPlus = natPlusOf t
+      aNatPlus = natPlusOf t,
+      aSettled = (getRef t.aside).aSettled,
+      aNotYet = notYetOf t
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -711,129 +742,75 @@ copyTc t =
 @pub
 restoreTc : (t : Tc) -> (s : Tc) -> () ! Checks
 restoreTc t s =
-  let
-    _ = setRef t.metas (getRef s.metas)
-  in let
-    _ = setRef t.metaCount (getRef s.metaCount)
-  in let
-    _ = setRef t.errors (getRef s.errors)
-  in let
-    _ = (case getRef t.unsup of { Nothing -> setRef t.unsup (getRef s.unsup); Just w -> () })
-  in let
-    _ = setRef t.holes (getRef s.holes)
-  in let
-    _ = setRef t.goals (getRef s.goals)
-  in let
-    _ = setRef t.localFrom (getRef s.localFrom)
-  in let
-    _ = setRef t.recDefs (getRef s.recDefs)
-  in let
-    _ = setRef t.nextUnique (getRef s.nextUnique)
-  in let
-    _ = setRef t.ctors (getRef s.ctors)
-  in let
-    _ = setRef t.datas (getRef s.datas)
-  in let
-    _ = setRef t.terminating (getRef s.terminating)
-  in let
-    _ = setRef t.linear (getRef s.linear)
-  in let
-    _ = setRef t.constants (getRef s.constants)
-  in let
-    _ = setRef t.nextKey (getRef s.nextKey)
-  in let
-    _ = setRef t.mainUnique (getRef s.mainUnique)
-  in let
-    _ = setRef t.lets (getRef s.lets)
-  in let
-    _ = setRef t.postponed (getRef s.postponed)
-  in let
-    _ = setRef t.closed (getRef s.closed)
-  in let
-    _ = setRef t.opened (getRef s.opened)
-  in let
-    _ = setRef t.prunes (getRef s.prunes)
-  in let
-    _ = setRef t.inferred (getRef s.inferred)
-  in let
-    _ = setRef t.joins (getRef s.joins)
-  in let
-    _ = setRef t.inferSpine (getRef s.inferSpine)
-  in let
-    _ = setRef t.hints (getRef s.hints)
-  in let
-    _ = setRef t.traits (getRef s.traits)
-  in let
-    _ = setRef t.methods (getRef s.methods)
-  in let
-    _ = setRef t.quantified (getRef s.quantified)
-  in let
-    _ = setRef t.generalised (getRef s.generalised)
-  in let
-    _ = setRef t.naming (getRef s.naming)
-  in let
-    _ = setRef t.large (getRef s.large)
-  in let
-    _ = setRef t.deferredLits (getRef s.deferredLits)
-  in let
-    _ = setRef t.placeholders (getRef s.placeholders)
-  in let
-    _ = setRef t.printLinear (getRef s.printLinear)
-  in let
-    _ = setRef t.natives (getRef s.natives)
-  in let
-    _ = setRef t.seqs (getRef s.seqs)
-  in let
-    _ = setRef t.unsaidWhat (getRef s.unsaidWhat)
-  in let
-    _ = setRef t.inPrelude (getRef s.inPrelude)
-  in let
-    _ = setRef t.methodNames (getRef s.methodNames)
-  in let
-    _ = setRef t.positiveParams (getRef s.positiveParams)
-  in let
-    _ = setRef t.effectInfos (getRef s.effectInfos)
-  in let
-    _ = setRef t.opInfos (getRef s.opInfos)
-  in let
-    _ = setRef t.transparent (getRef s.transparent)
-  in let
-    _ = setRef t.deferredAutos (getRef s.deferredAutos)
-  in let
-    _ = setRef t.chosen (getRef s.chosen)
-  in let
-    _ = setRef t.supers (getRef s.supers)
-  in let
-    _ = setRef t.instanceFields (getRef s.instanceFields)
-  in let
-    _ = setRef t.hintNames (getRef s.hintNames)
-  in let
-    _ = setRef t.opening (getRef s.opening)
-  in let
-    _ = setRef t.nested (getRef s.nested)
-  in let
-    _ = setRef t.recClosed (getRef s.recClosed)
-  in let
-    _ = setRef t.reportedEnd (getRef s.reportedEnd)
-  in let
-    _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy)
-  in let
-    _ = setRef t.overloads (getRef s.overloads)
-  in let
-    _ = setRef t.linears (getRef s.linears)
-  in let
-    _ =
-      setRef t.aside (Aside {
-        aLog = logOf t,
-        aGlobals = globals s,
-        aAheads = (getRef s.aside).aAheads,
-        aConsing = consingOf s,
-        aTops = topsOf s,
-        aDelayed = delayedOf s,
-        aNextDelayed = (getRef t.aside).aNextDelayed,
-        aNatRoles = natRolesOf s,
-        aNatPlus = natPlusOf s
-      })
+  let _ = setRef t.metas (getRef s.metas)
+  in let _ = setRef t.metaCount (getRef s.metaCount)
+  in let _ = setRef t.errors (getRef s.errors)
+  in let _ = (case getRef t.unsup of { Nothing -> setRef t.unsup (getRef s.unsup); Just w -> () })
+  in let _ = setRef t.holes (getRef s.holes)
+  in let _ = setRef t.goals (getRef s.goals)
+  in let _ = setRef t.localFrom (getRef s.localFrom)
+  in let _ = setRef t.recDefs (getRef s.recDefs)
+  in let _ = setRef t.nextUnique (getRef s.nextUnique)
+  in let _ = setRef t.ctors (getRef s.ctors)
+  in let _ = setRef t.datas (getRef s.datas)
+  in let _ = setRef t.terminating (getRef s.terminating)
+  in let _ = setRef t.linear (getRef s.linear)
+  in let _ = setRef t.constants (getRef s.constants)
+  in let _ = setRef t.nextKey (getRef s.nextKey)
+  in let _ = setRef t.mainUnique (getRef s.mainUnique)
+  in let _ = setRef t.lets (getRef s.lets)
+  in let _ = setRef t.postponed (getRef s.postponed)
+  in let _ = setRef t.closed (getRef s.closed)
+  in let _ = setRef t.opened (getRef s.opened)
+  in let _ = setRef t.prunes (getRef s.prunes)
+  in let _ = setRef t.inferred (getRef s.inferred)
+  in let _ = setRef t.joins (getRef s.joins)
+  in let _ = setRef t.inferSpine (getRef s.inferSpine)
+  in let _ = setRef t.hints (getRef s.hints)
+  in let _ = setRef t.traits (getRef s.traits)
+  in let _ = setRef t.methods (getRef s.methods)
+  in let _ = setRef t.quantified (getRef s.quantified)
+  in let _ = setRef t.generalised (getRef s.generalised)
+  in let _ = setRef t.naming (getRef s.naming)
+  in let _ = setRef t.large (getRef s.large)
+  in let _ = setRef t.deferredLits (getRef s.deferredLits)
+  in let _ = setRef t.placeholders (getRef s.placeholders)
+  in let _ = setRef t.printLinear (getRef s.printLinear)
+  in let _ = setRef t.natives (getRef s.natives)
+  in let _ = setRef t.seqs (getRef s.seqs)
+  in let _ = setRef t.unsaidWhat (getRef s.unsaidWhat)
+  in let _ = setRef t.inPrelude (getRef s.inPrelude)
+  in let _ = setRef t.methodNames (getRef s.methodNames)
+  in let _ = setRef t.positiveParams (getRef s.positiveParams)
+  in let _ = setRef t.effectInfos (getRef s.effectInfos)
+  in let _ = setRef t.opInfos (getRef s.opInfos)
+  in let _ = setRef t.transparent (getRef s.transparent)
+  in let _ = setRef t.deferredAutos (getRef s.deferredAutos)
+  in let _ = setRef t.chosen (getRef s.chosen)
+  in let _ = setRef t.supers (getRef s.supers)
+  in let _ = setRef t.instanceFields (getRef s.instanceFields)
+  in let _ = setRef t.hintNames (getRef s.hintNames)
+  in let _ = setRef t.opening (getRef s.opening)
+  in let _ = setRef t.nested (getRef s.nested)
+  in let _ = setRef t.recClosed (getRef s.recClosed)
+  in let _ = setRef t.reportedEnd (getRef s.reportedEnd)
+  in let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy)
+  in let _ = setRef t.overloads (getRef s.overloads)
+  in let _ = setRef t.linears (getRef s.linears)
+  in let _ =
+           setRef t.aside (Aside {
+             aLog = logOf t,
+             aGlobals = globals s,
+             aAheads = (getRef s.aside).aAheads,
+             aConsing = consingOf s,
+             aTops = topsOf s,
+             aDelayed = delayedOf s,
+             aNextDelayed = (getRef t.aside).aNextDelayed,
+             aNatRoles = natRolesOf s,
+             aNatPlus = natPlusOf s,
+             aSettled = (getRef s.aside).aSettled,
+             aNotYet = notYetOf s
+           })
   in setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------
@@ -863,10 +840,8 @@ isUnsupported t = case getRef t.unsup of { Nothing -> False; Just w -> True }
 @pub
 newMeta : (t : Tc) -> (origin : Origin) -> (ty : Maybe MetaTy) -> (spine : List Int) -> Int ! Checks
 newMeta t origin ty spine =
-  let
-    m = getRef t.metaCount
-  in let
-    _ = setRef t.metaCount (m + 1)
+  let m = getRef t.metaCount
+  in let _ = setRef t.metaCount (m + 1)
   in let _ = setRef t.metas (M.insert m (Unsolved (MetaInfo origin ty spine)) (getRef t.metas)) in m
 
 @pub
@@ -969,13 +944,11 @@ extend
   -> (value : Value)
   -> Ctx ! Div
 extend ctx unique hint ty info value =
-  let
-    next = grow ctx hint ty info value
+  let next = grow ctx hint ty info value
   in case unique of
     Nothing -> next
     Just u ->
-      let
-        b = binderAt next ctx.lvl
+      let b = binderAt next ctx.lvl
       in Ctx {
         lvl = next.lvl,
         env = next.env,
@@ -1002,10 +975,8 @@ bindKeyed
   -> (grade : Maybe Value)
   -> Ctx ! Div
 bindKeyed ctx key hint ty grade =
-  let
-    next = extend ctx Nothing hint ty Bound (V.vvar ctx.lvl hint)
-  in let
-    b = binderAt next ctx.lvl
+  let next = extend ctx Nothing hint ty Bound (V.vvar ctx.lvl hint)
+  in let b = binderAt next ctx.lvl
   in { next | binders = M.insert ctx.lvl { b | bKey = Just key, bGrade = grade } next.binders }
 
 -- The innermost slot's grade.
@@ -1014,18 +985,16 @@ graded : (ctx : Ctx) -> (grade : Value) -> Ctx ! Div
 graded ctx grade =
   if ctx.lvl == 0
     then ctx
-    else let
-      b = binderAt ctx (ctx.lvl - 1)
-    in { ctx | binders = M.insert (ctx.lvl - 1) { b | bGrade = Just grade } ctx.binders }
+    else let b = binderAt ctx (ctx.lvl - 1)
+         in { ctx | binders = M.insert (ctx.lvl - 1) { b | bGrade = Just grade } ctx.binders }
 
 @pub
 autoBound : (ctx : Ctx) -> Ctx ! Div
 autoBound ctx =
   if ctx.lvl == 0
     then ctx
-    else let
-      b = binderAt ctx (ctx.lvl - 1)
-    in { ctx | binders = M.insert (ctx.lvl - 1) { b | bAuto = True } ctx.binders }
+    else let b = binderAt ctx (ctx.lvl - 1)
+         in { ctx | binders = M.insert (ctx.lvl - 1) { b | bAuto = True } ctx.binders }
 
 -- A transparent definition, which unfolds.
 @pub
@@ -1043,10 +1012,8 @@ defineBy
   -> (def : Core)
   -> Ctx ! Div
 defineBy ctx u text ty value def =
-  let
-    next = define ctx u text ty value
-  in let
-    b = binderAt next ctx.lvl
+  let next = define ctx u text ty value
+  in let b = binderAt next ctx.lvl
   in { next | binders = M.insert ctx.lvl { b | bDef = Just def } next.binders }
 
 -- A definition whose value the types may not know.

@@ -173,18 +173,14 @@ escapeChars Nil = ""
 escapeChars (c :: rest) = escapeChar 34 c ++ escapeChars rest
 
 escapeChar : Int -> Char -> String
-escapeChar q c =
-  let
+escapeChar q c
+  | k == q or (k == 92 or (q == 34 and k == 36)) = "\\" ++ charString c
+  | k == 10 = "\\n"
+  | k == 9 = "\\t"
+  | k < 32 or k == 127 = "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
+  | otherwise = charString c
+  where
     k = charCode c
-  in if k == q or (k == 92 or (q == 34 and k == 36))
-    then "\\" ++ charString c
-    else if k == 10
-      then "\\n"
-      else if k == 9
-        then "\\t"
-        else if k < 32 or k == 127
-          then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
-          else charString c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
@@ -397,11 +393,10 @@ paramNames (Param x k :: rest) = x :: paramNames rest
 
 reflectInstance : String -> List String -> List Ctor -> String
 reflectInstance t ps ctors =
-  let
-    head =
-      case ps of
-        Nil -> t
-        _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
+  let head =
+        case ps of
+          Nil -> t
+          _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
   in "instance " ++ S.join "" (L.map (\(p : String) ->
     "Std.Macro.Reflect " ++ p ++ " => ") ps) ++ "Std.Macro.Reflect " ++ head ++ " where\n"
     ++ S.join "" (L.map (toClause t) ctors)
@@ -415,9 +410,8 @@ fieldNames x i n
 
 toClause : String -> Ctor -> String
 toClause t c =
-  let
-    n = L.length (E.ctorFields c)
-    xs = fieldNames "x" 0 n
+  let n = L.length (E.ctorFields c)
+      xs = fieldNames "x" 0 n
   in "  toDatum (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) ->
     " " ++ x) xs) ++ ") = Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(x
      : String) ->
@@ -425,10 +419,9 @@ toClause t c =
 
 fromClause : String -> Ctor -> String
 fromClause t c =
-  let
-    n = L.length (E.ctorFields c)
-    ds = fieldNames "d" 0 n
-    xs = fieldNames "x" 0 n
+  let n = L.length (E.ctorFields c)
+      ds = fieldNames "d" 0 n
+      xs = fieldNames "x" 0 n
   in "  fromDatum (Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(d
      : String) ->
     d ++ " :: ") ds) ++ "Nil)) = "
@@ -495,11 +488,11 @@ use Expansion.*
 -- `Nothing`.
 @pub
 expanding
-   : (settled : Bool)
-  -> (scope : List (String, Datum))
-  -> (first : Int)
-  -> (run : List TokenTree -> List TokenTree ! Expand)
-  -> (input : List TokenTree)
+   : Bool
+  -> List (String, Datum)
+  -> Int
+  -> (List TokenTree -> List TokenTree ! Expand)
+  -> List TokenTree
   -> Expansion
 expanding settled scope first run input =
   case ran settled scope (\(u : ()) -> run input) first of
@@ -524,13 +517,7 @@ use Ran (Ran)
 -- `body`, run under `Expand`, with `fresh` names numbered from `first`: what
 -- a macro's own tests can run it with, as the compiler does.
 @pub
-ran
-   : {a : Type}
-  -> (settled : Bool)
-  -> (scope : List (String, Datum))
-  -> (body : (u : ()) -> a ! Expand)
-  -> (first : Int)
-  -> Ran a
+ran : {a : Type} -> Bool -> List (String, Datum) -> (() -> a ! Expand) -> Int -> Ran a
 ran settled scope body first =
   (handle body () with
     return x -> \(n : Int) -> Ran x Nil Nil n
@@ -888,9 +875,8 @@ written
 written took inner sep i n
   | i >= n = Nil
   | otherwise =
-    let
-      once = filled (L.append (nth took i) took) inner
-      more = written took inner sep (i + 1) n
+    let once = filled (L.append (nth took i) took) inner
+        more = written took inner sep (i + 1) n
     in if i + 1 < n
       then (case sep of
         Just s -> L.append once (s :: more)
