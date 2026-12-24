@@ -1,7 +1,7 @@
 -- Vectors: lists whose length is in their type. `Vec n a` has exactly `n`
 -- elements, so `head` needs no `Maybe`, `zip` no leftovers, and `index`,
 -- given a `Fin n`, cannot be out of range. A literal knows its length:
--- `(#[1, 2, 3] : Vec (S (S (S Z))) Int)`.
+-- `(#[1, 2, 3] : Vec 3 Int)`.
 
 use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
@@ -14,19 +14,19 @@ use Std.Eq.Eq.*
 @seq(nil = Nil, cons = Cons)
 @pub
 data Vec : Nat -> Type -> Type where
-  Nil : Vec Z a
-  Cons : a -> Vec n a -> Vec (S n) a
+  Nil : Vec 0 a
+  Cons : a -> Vec n a -> Vec (n + 1) a
 
 use Vec.*
 
 -- The first element of a vector that has one, which the type says.
 @pub
-head : {n : Nat} -> {a : Type} -> (v : Vec (S n) a) -> a
+head : {n : Nat} -> {a : Type} -> (v : Vec (n + 1) a) -> a
 head (Cons x xs) = x
 
 -- All but the first.
 @pub
-tail : {n : Nat} -> {a : Type} -> (v : Vec (S n) a) -> Vec n a
+tail : {n : Nat} -> {a : Type} -> (v : Vec (n + 1) a) -> Vec n a
 tail (Cons x xs) = xs
 
 -- The element at an index below the length: always there.
@@ -88,7 +88,7 @@ append (Cons x xs) ys = Cons x (append xs ys)
 
 -- One more, at the end.
 @pub
-snoc : {n : Nat} -> {a : Type} -> Vec n a -> a -> Vec (S n) a
+snoc : {n : Nat} -> {a : Type} -> Vec n a -> a -> Vec (n + 1) a
 snoc Nil y = Cons y Nil
 snoc (Cons x xs) y = Cons x (snoc xs y)
 

@@ -147,7 +147,7 @@ fn streams_by_copatterns_taken_at_their_word() {
 
 #[test]
 fn a_stream_may_say_it_may_not_end() {
-    // what Phase C will see is productive, for now said in its type
+    // a definition that says it may not end makes no value
     let src = format!("{STREAM}from : Int -> Stream Int ! Div\nfrom n = cocase\n  Head -> n\n  Tail -> from (n + 1)\n\n1\n");
     // (a value whose making has an effect is no value of `Stream Int`)
     let _ = rejects(&src);
@@ -158,17 +158,153 @@ fn a_stream_may_say_it_may_not_end() {
     let lazy = "codata Lazy (a : Type) where\n  Head : Lazy a -> a\n  Tail : Lazy a -> Lazy a ! Div\n\n";
     let src = format!("{lazy}from : Int -> Lazy Int\nfrom n = cocase\n  Head -> n\n  Tail -> from (n + 1)\n\nones : Lazy Int\nones.Head = 1\nones.Tail = ones\n\n((from 5).Tail.Tail.Head + ones.Tail.Head)\n");
     assert_eq!(answer(&src), "8");
+    // which is the way out for what does not give its answer first: what
+    // `Tail` observes need not end
+    let src = format!("{lazy}spin : Int -> Lazy Int\n(spin n).Head = n\n(spin n).Tail = (spin (n + 1)).Tail\n\n(spin 3).Head\n");
+    assert_eq!(answer(&src), "3");
     // but only there
     let src = format!("{lazy}bad : Lazy Int\nbad.Head = bad.Head\nbad.Tail = bad\n\n1\n");
     assert!(rejects(&src).iter().any(|m| m.contains("bad may not terminate")), "{:?}", rejects(&src));
 }
 
 #[test]
-fn unproductive_corecursion_is_still_refused() {
-    let src = format!("{STREAM}ones : Stream Int\nones = cocase\n  Head -> 1\n  Tail -> ones\n\n1\n");
-    assert!(rejects(&src).iter().any(|m| m.contains("may not terminate")), "{:?}", rejects(&src));
-    let src = "codata Box where\n  Unbox : Box -> Int\n\nbox : Box\nbox.Unbox = box.Unbox\n\n1\n";
-    assert!(rejects(src).iter().any(|m| m.contains("may not terminate") || m.contains("expected")), "{:?}", rejects(src));
+fn productive_corecursion_needs_nothing_said() {
+    // a call under a destructor it is not observed by gives that
+    // destructor's answer first (Phase C of docs/CODATA.md): no
+    // `@terminating`, and no `! Div` anywhere
+    let src = format!(
+        "{STREAM}nats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\n\
+         ones : Stream Int\nones = cocase\n  Head -> 1\n  Tail -> ones\n\n\
+         evens : Int -> Stream Int\n(evens n).Head = n\n(evens n).Tail.Head = n + 2\n(evens n).Tail.Tail = evens (n + 4)\n\n\
+         data N = Z | S N\n\n\
+         takeS : N -> Stream a -> List a\ntakeS N.Z s = Nil\ntakeS (N.S k) s = s.Head :: takeS k s.Tail\n\n\
+         (takeS (N.S (N.S (N.S N.Z))) (nats 3), takeS (N.S (N.S N.Z)) ones, (evens 0).Tail.Tail.Tail.Head)\n"
+    );
+    assert_eq!(answer(&src), "(3 :: 4 :: 5 :: Nil, 1 :: 1 :: Nil, 6)");
+    // what observes what it is given and calls itself under a destructor
+    // (a map, a zip), and one of a constructor's fields
+    let src = format!(
+        "{STREAM}smap : (a -> b) -> Stream a -> Stream b\n(smap f s).Head = f s.Head\n(smap f s).Tail = smap f s.Tail\n\n\
+         zipS : Stream Int -> Stream Int -> Stream Int\n(zipS a b).Head = a.Head + b.Head\n(zipS a b).Tail = zipS a.Tail b.Tail\n\n\
+         from : Int -> Stream Int\nfrom n = cocase\n  Head -> n\n  Tail -> from (n + 1)\n\n\
+         codata Rose where\n  Label : Rose -> Int\n  Kids : Rose -> List Rose\n\n\
+         rose : Int -> Rose\n(rose n).Label = n\n(rose n).Kids = rose (n * 2) :: rose (n * 2 + 1) :: Nil\n\n\
+         second : List Rose -> Int\nsecond (_ :: r :: _) = r.Label\nsecond _ = 0\n\n\
+         ((zipS (smap (\\x -> x * 10) (from 1)) (from 1)).Tail.Head, second (rose 1).Kids)\n"
+    );
+    assert_eq!(answer(&src), "(22, 3)");
+}
+
+#[test]
+fn corecursion_mixes_with_recursion() {
+    // `zigzag (S n)` calls itself with a smaller argument under `Tail`, and
+    // `zigzag Z` with a larger one; each round is under a destructor
+    let src = format!(
+        "{STREAM}data N = Z | S N\n\nuse N.*\n\n\
+         count : N -> Int\ncount Z = 0\ncount (S n) = 1 + count n\n\n\
+         zigzag : N -> Stream Int\n(zigzag Z).Head = 0\n(zigzag (S n)).Head = count (S n)\n(zigzag Z).Tail = zigzag (S Z)\n(zigzag (S n)).Tail = zigzag n\n\n\
+         ((zigzag (S Z)).Head, (zigzag (S Z)).Tail.Head, (zigzag (S Z)).Tail.Tail.Head)\n"
+    );
+    assert_eq!(answer(&src), "(1, 0, 1)");
+    // and a round that observes what it calls as often as it is under
+    // destructors is fine where an argument gets smaller on it: `down`'s
+    // `Head` goes down to `Z`, its `Tail` is under a destructor
+    let src = format!(
+        "{STREAM}data N = Z | S N\n\nuse N.*\n\n\
+         down : N -> Stream Int\n(down Z).Head = 7\n(down (S n)).Head = (down n).Head\n(down n).Tail = down (S n)\n\n\
+         (down (S (S Z))).Tail.Head\n"
+    );
+    assert_eq!(answer(&src), "7");
+    // (what a call gives to a function, `1 + (down n).Head`, is not looked
+    // into: that is a round with nothing known of its observations)
+    let src = format!(
+        "{STREAM}data N = Z | S N\n\nuse N.*\n\n\
+         down : N -> Stream Int\n(down Z).Head = 0\n(down (S n)).Head = 1 + (down n).Head\n(down n).Tail = down (S n)\n\n1\n"
+    );
+    assert!(rejects(&src).iter().any(|m| m.starts_with("down may not terminate")), "{:?}", rejects(&src));
+    // a local one, too, and one whose round goes through the definition
+    // around it
+    let src = format!(
+        "{STREAM}local : Int -> Int\nlocal k = (go k).Tail.Tail.Head\n  where\n    go : Int -> Stream Int\n    (go j).Head = j\n    (go j).Tail = go (j + k)\n\n\
+         fine : Stream Int\nfine = go 3\n  where\n    go : Int -> Stream Int\n    (go k).Head = k\n    (go k).Tail = fine\n\n\
+         local 5 + fine.Tail.Tail.Head\n"
+    );
+    assert_eq!(answer(&src), "18");
+}
+
+#[test]
+fn unproductive_corecursion_is_refused() {
+    let message = "no argument gets smaller on every round of its recursion, and no round calls it under more destructors than observe what it gives, so it has the effect Div";
+    let refused = |src: &str, name: &str| {
+        let got = rejects(src);
+        assert!(got.iter().any(|m| m == &format!("{name} may not terminate: {message}")), "{src}\n{got:#?}");
+    };
+    // what observes itself as often as it is under destructors
+    refused(&format!("{STREAM}bad : Stream Int\nbad.Head = bad.Head\nbad.Tail = bad\n\n1\n"), "bad");
+    refused("codata Box where\n  Unbox : Box -> Int\n\nbox : Box\nbox.Unbox = box.Unbox\n\n1\n", "box");
+    refused(&format!("{STREAM}bad : Stream Int\nbad = cocase\n  Head -> bad.Head\n  Tail -> bad\n\n1\n"), "bad");
+    // or more often, or with a larger argument
+    refused(&format!("{STREAM}skip : Int -> Stream Int\n(skip n).Head = n\n(skip n).Tail = (skip (n + 1)).Tail\n\n1\n"), "skip");
+    refused(&format!("{STREAM}ahead : Stream Int\nahead.Head = ahead.Tail.Head\nahead.Tail = ahead\n\n1\n"), "ahead");
+    // round two definitions, or a local one and the one around it
+    refused(&format!("{STREAM}a : Stream Int\na.Head = b.Head\na.Tail = a\n\nb : Stream Int\nb.Head = a.Head\nb.Tail = b\n\n1\n"), "a");
+    refused(
+        &format!("{STREAM}top : Stream Int\ntop = go 0\n  where\n    go : Int -> Stream Int\n    (go k).Head = top.Head\n    (go k).Tail = go k\n\n1\n"),
+        "go",
+    );
+    // and a call given to a function, which may observe it as often as it
+    // likes, is no call under a destructor: `smap` here does not, but the
+    // check does not look inside it
+    let src = format!(
+        "{STREAM}smap : (a -> b) -> Stream a -> Stream b\n(smap f s).Head = f s.Head\n(smap f s).Tail = smap f s.Tail\n\n\
+         nats : Stream Int\nnats = cocase\n  Head -> 0\n  Tail -> smap (\\x -> x + 1) nats\n\n1\n"
+    );
+    refused(&src, "nats");
+    // nor is one a `case` looks at, though a constructor holds it
+    let src = "codata Box where\n  Unbox : Box -> Int\n\ndata Wrap = W Box\n\n\
+               w : Wrap\nw = Wrap.W (cocase { Unbox -> case w of { Wrap.W b -> b.Unbox } })\n\n1\n";
+    assert!(rejects(src).iter().any(|m| m.starts_with("w may not terminate")), "{:?}", rejects(src));
+}
+
+#[test]
+fn no_unproductive_object_proves_void() {
+    // `box.Unbox` would be a `Void`, if `box` were allowed to be pure
+    let void = "data Void\n\ncodata Box where\n  Unbox : Box -> Void\n\n";
+    for def in [
+        "box : Box\nbox.Unbox = box.Unbox\n",
+        "box : Box\nbox = cocase\n  Unbox -> box.Unbox\n",
+        "box : Box\nbox.Unbox = other.Unbox\n\nother : Box\nother.Unbox = box.Unbox\n",
+        "boxes : Int -> Box\n(boxes n).Unbox = (boxes (n + 1)).Unbox\n\nbox : Box\nbox = boxes 0\n",
+        "data Wrap = W Box\n\nunwrap : Wrap -> Box\nunwrap (Wrap.W b) = b\n\nw : Wrap\nw = Wrap.W (cocase { Unbox -> (unwrap w).Unbox })\n\nbox : Box\nbox = unwrap w\n",
+    ] {
+        let src = format!("{void}{def}\nproof : Void\nproof = box.Unbox\n\n1\n");
+        assert!(rejects(&src).iter().any(|m| m.contains("may not terminate")), "{src}\n{:#?}", rejects(&src));
+    }
+    // what may not end can still be had, where it says so: then observing
+    // it is no proof, as it has the effect `Div`
+    let src = "data Void\n\ncodata Box where\n  Unbox : Box -> Void ! Div\n\nbox : Box\nbox.Unbox = box.Unbox\n\nproof : Void\nproof = box.Unbox\n\n1\n";
+    assert!(rejects(src).iter().any(|m| m.starts_with("effects not allowed")), "{:#?}", rejects(src));
+}
+
+#[test]
+fn a_productive_definition_unfolds_under_its_projections_only() {
+    let defs = "nats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\n\
+                ones : Stream Int\nones = cocase\n  Head -> 1\n  Tail -> ones\n\n\
+                ones2 : Stream Int\nones2.Head = 1\nones2.Tail = ones2\n\n";
+    // under a projection it has a method for, it unfolds
+    let src = format!(
+        "{EQ}{STREAM}{defs}tl : Eq (Stream Int) (nats 0).Tail (nats 1)\ntl = Eq.Refl\n\n\
+         hd : Eq Int (nats 4).Tail.Tail.Head 6\nhd = Eq.Refl\n\n\
+         same : Eq (Stream Int) ones.Tail.Tail ones\nsame = Eq.Refl\n\n\
+         eta : Eq (Stream Int) (cocase {{ Head -> 1; Tail -> ones }}) ones\neta = Eq.Refl\n\n1\n"
+    );
+    assert_eq!(answer(&src), "1");
+    // and not otherwise: two streams of the same observations are not the
+    // same, nor are two different ones, and each is said so at once
+    for (a, b) in [("nats 0", "nats 1"), ("ones", "ones2"), ("ones", "nats 1")] {
+        let src = format!("{EQ}{STREAM}{defs}no : Eq (Stream Int) ({a}) ({b})\nno = Eq.Refl\n\n1\n");
+        assert!(rejects(&src).iter().any(|m| m.starts_with("type mismatch")), "{src}\n{:#?}", rejects(&src));
+    }
 }
 
 #[test]
