@@ -552,16 +552,24 @@ module parses again.
 - **Completion** (`.`, `>` and a space trigger it): each offer replaces
   the word being written, from its start to the cursor (a `textEdit`, and
   its label as `filterText`). Where the cursor is decides what is offered:
-  - after `x |>`: what `x` can be piped into, among the names in scope
-    (operators left out): a function whose first argument takes `x` as its
-    own type, then one whose last does (`xs |> foldl f z`), then one that
-    takes any type first, then last; `isIncomplete`, so that the editor asks
-    again as the name is typed. The file is read with the pipe and the name
-    after it taken out, so that `x` is a term with a type;
+  - after `x |>`: what `x` can be piped into, by the checker's types
+    (implicit and `auto` binders, grades and effects aside): a function that
+    takes `x`'s own type as its only argument or its last
+    (`xs |> foldl f z`), then one that takes it first of several, then the
+    same for one that takes any type (`show`); among each, what the module
+    that declares `x`'s type gives comes first (`V.map` after a `Vector`,
+    offered under the file's alias for that module, or its path, where it
+    is not in scope unqualified, and filtered by its last segment), then
+    the definition's locals, the file's own, what it imports and the
+    prelude's; operators are left out. After `x |> V.`, what `V` gives that
+    `x` can be piped into, ranked the same. Both are `isIncomplete`, so
+    that the editor asks again as the name is typed. The file is read with
+    the pipe and the name after it taken out, so that `x` is a term with a
+    type;
   - in a `use`'s path, the modules one segment under what is written (Std's,
     the package's, its dependencies'); in its `( )`, what that module gives;
   - after a module's path or its `use ... as` alias and a `.`, what that
-    module gives; after a type's name and a `.`, its constructors;
+    module gives (another package's: what it declares `@pub`); after a type's name and a `.`, its constructors;
   - anywhere else, the locals of the definition the cursor is in, then the
     file's own definitions, then the names it uses from elsewhere (what it
     imports), then the prelude's, and the keywords, each with its type as

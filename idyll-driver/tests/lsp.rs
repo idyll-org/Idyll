@@ -473,6 +473,82 @@ fn semantic_tokens_of_a_long_file_take_little_time() {
     s.stop();
 }
 
+/// After `x |>`, the offers are ranked by how they take `x`: what takes its
+/// own type alone or last first, then what takes it first of several, then
+/// what takes any type; the module of `x`'s type is offered under the
+/// file's alias for it (`V.map` after a `Vector`), filtered by its last
+/// segment; implicit and `auto` binders, grades and effects don't hide a
+/// function that fits; and after `x |> V.`, `V`'s functions are ranked the
+/// same way.
+#[test]
+fn it_completes_after_a_pipe_by_the_values_type() {
+    let mut s = Server::start("completion-pipe-types");
+    let items = |v: &Value| -> Vec<Value> {
+        let mut items = v["items"].as_array().unwrap().clone();
+        items.sort_by_key(|i| i["sortText"].as_str().unwrap_or("").to_string());
+        items
+    };
+    let labels = |v: &Value| -> Vec<String> { items(v).iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    let at = |l: &[String], x: &str| l.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} not in {l:?}"));
+    let head = "\
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Collections.List (map, foldl)
+
+vs : Vector Int
+vs = V.fromList #[1, 2]
+
+xs : List Int
+xs = #[1, 2]
+
+shown : {a : Type} -> {auto d : Display a} -> (x : a) -> String
+shown x = show x
+
+loud : (s : String) -> () ! Console
+loud s = putStrLn s
+
+firstOf : (xs : List Int) -> (n : Int) -> Int
+firstOf xs n = n
+
+";
+    let line = head.lines().count() as u32;
+    // a Vector: its module's functions, under the file's alias, before what
+    // takes any type
+    s.edit("Main", &format!("{head}demo = vs |> "));
+    let c = s.at("textDocument/completion", "Main", line, 13, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(at(&l, "V.length") < at(&l, "shown") && at(&l, "V.map") < at(&l, "shown"), "{l:?}");
+    // (a function of a List is not offered for a Vector, nor one that takes
+    // a Vector nowhere)
+    assert!(!l.contains(&"V.fromList".to_string()) && !l.contains(&"foldl".to_string()) && !l.contains(&"loud".to_string()), "{l:?}");
+    // (nor what the module keeps to itself, which is not `@pub`)
+    assert!(!l.contains(&"V.nodeUpdate".to_string()), "{l:?}");
+    let vmap = items(&c).into_iter().find(|i| i["label"] == "V.map").unwrap();
+    assert_eq!(vmap["filterText"], "map");
+    assert_eq!(vmap["textEdit"]["newText"], "V.map");
+    // a List: what takes it last (`map f`), or alone, before what takes it
+    // first of several (`firstOf`, still to be given `n`), before `shown`,
+    // which takes any type and asks for `Display` by an `auto` binder
+    s.edit("Main", &format!("{head}demo = xs |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", line, 13, json!({})));
+    assert!(at(&l, "map") < at(&l, "firstOf") && at(&l, "foldl") < at(&l, "firstOf") && at(&l, "firstOf") < at(&l, "shown"), "{l:?}");
+    // a String: an effectful step fits as a pure one does
+    s.edit("Main", &format!("{head}demo = \"hi\" |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", line, 15, json!({})));
+    assert!(at(&l, "loud") < at(&l, "shown"), "{l:?}");
+    // after `vs |> V.`: what of `V` takes a Vector, by its last segment
+    s.edit("Main", &format!("{head}demo = vs |> V."));
+    let c = s.at("textDocument/completion", "Main", line, 15, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(l.contains(&"map".to_string()) && l.contains(&"length".to_string()) && !l.contains(&"fromList".to_string()), "{l:?}");
+    assert!(!l.contains(&"nodeUpdate".to_string()), "{l:?}");
+    let map = items(&c).into_iter().find(|i| i["label"] == "map").unwrap();
+    assert_eq!(map["textEdit"]["range"], range(line, 15, 15));
+    s.stop();
+}
+
 #[test]
 fn it_completes_after_a_pipe_a_use_and_a_type() {
     let mut s = Server::start("completion-kinds");
