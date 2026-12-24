@@ -49,6 +49,7 @@ use Natives (NativeKind, nativeNamed)
 use Eval as E
 use Value.Value (Universe, LitTy, Flex, Rigid, Unsup, Shared, Delayed)
 use Link (prepared, spineOf, nthL)
+use Pipes (direct)
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
@@ -7689,16 +7690,18 @@ loweredMarked : (ck0 : Checked) -> (mark : Maybe String) -> Outcome ! Checks
 loweredMarked ck0 mark =
   case prepared ck0 of
     Nothing -> Text "(no expression)"
-    Just (ck, program, live) ->
-      let ty = newTyper ck.ckTc ck.ckCtx
-      in let learned =
-               Learned {
-                 lnWants = newRef M.empty,
-                 lnKnown = newRef M.empty,
-                 lnCopies = newRef M.empty,
-                 lnAgain = newRef False
-               }
-      in roundsFrom ck ty learned program live mark 0
+    Just (ck1, program1, live1) ->
+      (case direct ck1 program1 live1 of
+        (ck, program, live) ->
+          let ty = newTyper ck.ckTc ck.ckCtx
+          in let learned =
+                   Learned {
+                     lnWants = newRef M.empty,
+                     lnKnown = newRef M.empty,
+                     lnCopies = newRef M.empty,
+                     lnAgain = newRef False
+                   }
+          in roundsFrom ck ty learned program live mark 0)
 
 roundsFrom
    : (ck : Checked)
