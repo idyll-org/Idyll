@@ -416,26 +416,39 @@ fn applications_alone(s: &Syntax, out: &mut std::collections::HashSet<usize>) {
 ///   |> sum
 /// ```
 ///
-/// Any other chain of operators is broken where the text broke it.
+/// Only a chain that is not inside brackets is one: a chain in an argument or
+/// an operand, `f (xs |> g) y`, stays as it was written, as a long nested
+/// application does, since a step a line there would read as the steps of
+/// what is around it. Any other chain of operators is broken where the text
+/// broke it.
 fn pipes(src: &str, s: &Syntax, out: &mut std::collections::HashSet<usize>) {
-    let Syntax::Branch(b) = s else { return };
-    if b.kind == Kind::Chain {
-        let links: Vec<&Branch> = b
-            .kids
-            .iter()
-            .filter_map(|k| match k {
-                Syntax::Branch(l) if l.kind == Kind::Link => Some(l),
-                _ => None,
-            })
-            .collect();
-        let op = |l: &Branch| l.kids.iter().find(|k| !k.is_trivia()).map(|t| t.text(src));
-        let first = links.first().and_then(|l| op(l));
-        if matches!(first, Some("|>" | "<|")) && links.iter().all(|l| op(l) == first) {
-            out.insert(b.from);
-            out.extend(links.iter().map(|l| l.from));
+    fn walk(src: &str, s: &Syntax, inside: bool, out: &mut std::collections::HashSet<usize>) {
+        let Syntax::Branch(b) = s else { return };
+        if b.kind == Kind::Chain && !inside {
+            chain(src, b, out);
         }
+        let inside = inside || matches!(b.kind, Kind::Paren | Kind::SeqA | Kind::Braced | Kind::RecordLit | Kind::BoxA | Kind::InterpA);
+        b.kids.iter().for_each(|k| walk(src, k, inside, out));
     }
-    b.kids.iter().for_each(|k| pipes(src, k, out));
+    walk(src, s, false, out)
+}
+
+/// `b` and its steps, into `out`, if it is a chain of pipes.
+fn chain(src: &str, b: &Branch, out: &mut std::collections::HashSet<usize>) {
+    let links: Vec<&Branch> = b
+        .kids
+        .iter()
+        .filter_map(|k| match k {
+            Syntax::Branch(l) if l.kind == Kind::Link => Some(l),
+            _ => None,
+        })
+        .collect();
+    let op = |l: &Branch| l.kids.iter().find(|k| !k.is_trivia()).map(|t| t.text(src));
+    let first = links.first().and_then(|l| op(l));
+    if matches!(first, Some("|>" | "<|")) && links.iter().all(|l| op(l) == first) {
+        out.insert(b.from);
+        out.extend(links.iter().map(|l| l.from));
+    }
 }
 
 /// A pipe chain: the value, then its steps a level in (see [`pipes`]).
