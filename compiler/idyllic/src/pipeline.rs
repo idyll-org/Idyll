@@ -2371,6 +2371,39 @@ impl Session {
         (output, source, start, name)
     }
 
+    /// What an entry being typed means, for colouring it as it is typed:
+    /// renamed, and with `check` checked, after what came before it, as
+    /// [`Session::enter_in`] would, but nothing lowered, run or kept.  The
+    /// analysis's first file is the entry after the session's `use` lines;
+    /// where the entry starts in that file is given with it.
+    pub fn analyse(&self, entry: &str, check: bool) -> (Analysis, usize) {
+        let cfg = self.package.as_ref().map_or_else(parser::Cfg::default, |p| p.package.cfg.clone());
+        let program = parsed(entry, &cfg);
+        let defining = program.as_ref().map_or_else(Vec::new, defined_in);
+        let scope = self.scope(&defining);
+        let (source, start) = if scope.is_empty() { (entry.to_string(), 0) } else { (format!("{scope}\n{entry}"), scope.len() + 1) };
+        let mut package = PackageSource::single(ENTRIES, "<interactive>", &source);
+        package.version = Some((self.kept.len() + 1).to_string());
+        package.cfg = cfg;
+        package.linear = self.kept.iter().any(|k| k.linear);
+        (self.deps(|deps| analyse_package(&package, deps, check)), start)
+    }
+
+    /// `f`, given every package an entry is compiled against, directly or
+    /// not, each by the name the entry calls it where it names it, and by
+    /// its own where not.  Std is among them only inside a package that has
+    /// it: every package has Std, whether or not it is named.
+    pub fn compiled<R>(&self, f: impl FnOnce(&[(&str, &CompiledPackage)]) -> R) -> R {
+        self.deps(|deps| {
+            let named: Vec<(&str, &CompiledPackage)> = deps
+                .all
+                .iter()
+                .map(|p| (deps.direct.iter().find(|(_, d)| std::ptr::eq(*d, *p)).map_or(p.name.as_str(), |(n, _)| *n), *p))
+                .collect();
+            f(&named)
+        })
+    }
+
     /// Run one entry.  Only what is new is reported: the earlier entries'
     /// diagnostics and definitions have been shown already.  An entry made
     /// of declarations alone, with no errors, extends the session.

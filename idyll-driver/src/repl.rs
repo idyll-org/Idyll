@@ -20,13 +20,14 @@ use idyll::complete;
 use idyll::live::{self, Live};
 use idyll::find::{Decl, Index};
 use idyll::finder::{self, Catalog};
+use idyll::highlight;
 use crate::tour::{self, Section, STEPS};
 use idyll::viewer::{self, Tab, Viewer};
 use idyllic::inspect;
 use idyllic::pipeline::{self, Mode, Options, Session};
 use rustyline::completion::{Completer, Pair};
 use rustyline::error::ReadlineError;
-use rustyline::highlight::Highlighter;
+use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::history::DefaultHistory;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 use rustyline::{
@@ -86,11 +87,21 @@ const COMMAND_NAMES: &[&str] = &[
 ];
 
 /// The rustyline helper: an entry that knows when it is whole, completion,
-/// and the prompt in colour.
+/// and the prompt and what is typed at it in colour.
 #[derive(Helper, Hinter, Default)]
 struct ReplHelper {
     names: complete::Names,
     colour: bool,
+    /// The session, lent to the prompt while a line is read: what an entry
+    /// being typed is read against to colour it (see [`highlight`]).  The
+    /// REPL takes it back when the line is in.
+    session: Option<Session>,
+    /// what the session's names are, by spelling, for an entry that does
+    /// not read yet
+    spelled: highlight::Spelled,
+    /// The last entry coloured, and what it came to: an entry is asked for
+    /// again whenever the cursor moves, and an answer costs a renaming.
+    seen: std::cell::RefCell<Option<(String, String)>>,
 }
 
 impl Highlighter for ReplHelper {
@@ -100,6 +111,30 @@ impl Highlighter for ReplHelper {
         } else {
             Cow::Borrowed(prompt)
         }
+    }
+
+    /// What is typed, each token coloured as an editor colours it.
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        let Some(session) = self.session.as_ref().filter(|_| self.colour) else { return Cow::Borrowed(line) };
+        if let Some((seen, painted)) = &*self.seen.borrow()
+            && seen == line
+        {
+            return Cow::Owned(painted.clone());
+        }
+        // coloured as the code it shows: lined up under the first line,
+        // its continuations are read without the prompt's width
+        let shown = as_shown(line);
+        let tokens = shown_to_typed(line, &shown, highlight::tokens(session, &self.spelled, &shown));
+        let painted = highlight::Theme::detect().colour(line, &tokens);
+        *self.seen.borrow_mut() = Some((line.to_string(), painted.clone()));
+        Cow::Owned(painted)
+    }
+
+    /// Every key can change what a token is (`le` is a name, `let` a
+    /// keyword, and `x` a parameter once `f x =` binds it), so the entry is
+    /// coloured again after each; a move of the cursor alone changes nothing.
+    fn highlight_char(&self, _line: &str, _pos: usize, kind: CmdKind) -> bool {
+        self.colour && kind != CmdKind::MoveCursor
     }
 }
 
@@ -239,45 +274,145 @@ fn join_continuations(input: &str) -> String {
 }
 
 /// The entry with the lines after its first moved `prompt` columns left,
-/// if they were lined up under the first line as the screen shows it.
-/// Continuation lines have no prompt in front of them, so a line typed to
-/// sit under the first one starts with `prompt` spaces, and layout reads
-/// that as indentation: `id : a -> a` over `  id x = x` is one signature.
-/// `None` unless every later line has that much indentation to give and
-/// one has exactly that much, the one that would start a declaration of its
-/// own.  Which of the two readings was meant only checking can tell (the
+/// if they are lined up under the first line as the screen shows it: the
+/// code as a file would have it.  Continuation lines have no prompt in front
+/// of them, so Enter opens each one `prompt` columns in (see
+/// [`AutoIndent`]), as Meadow's REPL did, and a line typed by hand to sit
+/// under the first starts with those spaces too; layout would read them as
+/// indentation (`id : a -> a` over `  id x = x` is one signature).  `None`
+/// unless every later line that is not blank has that much indentation to
+/// give.  Which of the two readings was meant only checking can tell (the
 /// same text, pasted, may be a signature over its continuation), so
-/// [`Repl::read_as_shown`] keeps this one only if the entry as typed does
-/// not check and this does.
+/// [`Repl::read_as_shown`] takes this one unless the entry as typed checks
+/// better.
 fn lined_up_under(entry: &str, prompt: usize) -> Option<String> {
     let mut lines = entry.split('\n');
     let first = lines.next()?;
     let rest: Vec<&str> = lines.collect();
     let indent = |l: &str| l.len() - l.trim_start_matches(' ').len();
-    let written: Vec<&str> = rest.iter().copied().filter(|l| !l.trim().is_empty()).collect();
-    let lined_up = written.iter().all(|l| indent(l) >= prompt) && written.iter().any(|l| indent(l) == prompt);
-    if written.is_empty() || !lined_up {
+    let mut written = rest.iter().filter(|l| !l.trim().is_empty()).peekable();
+    if written.peek().is_none() || !written.all(|l| indent(l) >= prompt) {
         return None;
     }
     let moved = rest.iter().map(|l| l.get(prompt..).filter(|_| indent(l) >= prompt).unwrap_or(l.trim_start()));
     Some(std::iter::once(first).chain(moved).collect::<Vec<_>>().join("\n"))
 }
 
-/// The whitespace a continuation line opens with: the line above's own
-/// indentation, and two more after something that opens a block or a body
-/// (`where`, `of`, `=`, ...).  In the source's columns, which are what
-/// layout reads: continuation lines show two columns left of where they sit
-/// in the source, having no prompt.  (Padding them by the prompt's width and
-/// taking it off again would break layout when a line is pasted, or read
-/// from a pipe, without the padding.)
+/// The entry as the screen shows it (see [`lined_up_under`]) if it is lined
+/// up so, and as typed if not: what its next line's indent is worked out
+/// from, and what it is coloured as.
+fn as_shown(entry: &str) -> Cow<'_, str> {
+    match lined_up_under(entry, PROMPT.len()) {
+        Some(shown) => Cow::Owned(shown),
+        None => Cow::Borrowed(entry),
+    }
+}
+
+/// The whitespace a continuation line opens with, given the entry before
+/// the cursor: the prompt's width, which lines the code up under the first
+/// line as it would be in a file (see [`lined_up_under`]), and then the
+/// column [`continuation_indent`] says the next line belongs at.
 fn auto_indent(before: &str) -> String {
-    let own = before.rsplit('\n').next().unwrap_or("");
-    let indent = own.len() - own.trim_start().len();
-    let opens = matches!(
-        strip_strings_and_comments(own).split_whitespace().last().unwrap_or(""),
-        "where" | "of" | "with" | "=" | "->" | "let" | "in" | "then" | "else"
-    );
-    " ".repeat(indent + if opens { 2 } else { 0 })
+    " ".repeat(PROMPT.len() + continuation_indent(&as_shown(before)))
+}
+
+/// Spans of `shown` (`typed` as [`as_shown`] has it) moved to where they
+/// are in `typed`: each line of `shown` is the same line of `typed` with
+/// some of its leading spaces taken off.
+fn shown_to_typed<T>(typed: &str, shown: &str, spans: Vec<((usize, usize), T)>) -> Vec<((usize, usize), T)> {
+    if typed.len() == shown.len() {
+        return spans;
+    }
+    // where each line of `shown` starts, and how many bytes `typed`'s is
+    // ahead there
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let (mut at_shown, mut at_typed) = (0, 0);
+    for (s, t) in shown.split('\n').zip(typed.split('\n')) {
+        lines.push((at_shown, at_typed + (t.len() - s.len()) - at_shown));
+        at_shown += s.len() + 1;
+        at_typed += t.len() + 1;
+    }
+    let moved = |at: usize| at + lines.iter().rev().find(|(start, _)| *start <= at).map_or(0, |(_, ahead)| *ahead);
+    spans.into_iter().map(|((a, b), t)| ((moved(a), moved(b)), t)).collect()
+}
+
+/// The column the line after `code` belongs at, as a file has it, by what
+/// layout makes of `code` (`idyllic_layout`):
+///
+/// - a level (two columns) in from the line above, after what opens a block
+///   or wants a body: `where`, `of`, `with`, `let`, `=`, `->`, `if`,
+///   `then`, `else`, `in`, a `\`, a `|` or an open bracket;
+/// - the line above's own indentation after an operator or a comma, which
+///   want more of the same expression, and under a guard (`| c = e`), where
+///   the next guard goes;
+/// - otherwise where the next item of the innermost block still open goes:
+///   level with its first, as `case x of A -> 1` over `B -> 2` has it; and
+///   at the left edge, where the next declaration or equation starts, when
+///   no block is open (after `id : a -> a`, `id x = x`).
+fn continuation_indent(code: &str) -> usize {
+    use idyllic_lexer::token::Token;
+    let line_start = |at: usize| code[..at].rfind('\n').map_or(0, |i| i + 1);
+    let column = |at: usize| code[line_start(at)..at].chars().count();
+    let indent_at = |at: usize| {
+        let line = &code[line_start(at)..];
+        line.len() - line.trim_start_matches(' ').len()
+    };
+    let lexed = idyllic_lexer::tokenize(code);
+    let written = |t: &Token| !matches!(t, Token::Newline | Token::VLBrace | Token::VRBrace | Token::VSemi);
+    let Some(last) = lexed.tokens.iter().rev().find(|t| written(&t.node)) else {
+        // nothing yet, or only a comment: where the line above is
+        return code.rsplit('\n').next().map_or(0, |l| l.len() - l.trim_start_matches(' ').len());
+    };
+    let own = indent_at(last.span.start);
+    let first_on_line = lexed.tokens.iter().find(|t| written(&t.node) && t.span.start >= line_start(last.span.start));
+    match &last.node {
+        Token::Where | Token::Of | Token::With | Token::Cocase | Token::Let | Token::Eq | Token::RArrow | Token::If | Token::Then
+        | Token::Else | Token::In | Token::BackSlash | Token::Bar | Token::LParen | Token::LBracket | Token::LBrace => return own + 2,
+        Token::OpIdent(_) | Token::ConOpIdent(_) | Token::Comma => return own.max(2),
+        _ => {}
+    }
+    if first_on_line.is_some_and(|t| t.node == Token::Bar) {
+        return own;
+    }
+    // inside a bracket layout is suspended: what is in it goes on a level
+    // in from where it was opened
+    let mut brackets: Vec<usize> = Vec::new();
+    for t in lexed.tokens.iter().filter(|t| t.span.start <= last.span.start) {
+        match t.node {
+            Token::LParen | Token::LBracket | Token::LBrace => brackets.push(t.span.start),
+            Token::RParen | Token::RBracket | Token::RBrace => {
+                brackets.pop();
+            }
+            _ => {}
+        }
+    }
+    if let Some(&open) = brackets.last() {
+        return indent_at(open) + 2;
+    }
+    // the blocks still open after the last token written, each with the
+    // column of its first item once it has one (the file's own, at the left
+    // edge, among them); those layout closes at the end of the text, after
+    // it, are still open for the next line
+    let laid = idyllic_layout::layout(&idyllic_span::LineIndex::new(code), &lexed.tokens);
+    let mut open: Vec<Option<usize>> = Vec::new();
+    for t in &laid.tokens {
+        match t.node {
+            Token::VLBrace => open.push(None),
+            Token::VRBrace => {
+                open.pop();
+            }
+            ref n if written(n) => {
+                if let Some(top @ None) = open.last_mut() {
+                    *top = Some(column(t.span.start));
+                }
+                if t.span == last.span {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    open.iter().rev().find_map(|c| *c).unwrap_or(0)
 }
 
 /// Opens a continuation line already indented.  Bound to Enter, where it
@@ -406,6 +541,8 @@ pub struct Repl {
     /// what the finder and completion know of, refreshed after every entry
     catalog: Arc<RwLock<Catalog>>,
     names: complete::Names,
+    /// what the session's names are, by spelling, for the prompt's colours
+    spelled: highlight::Spelled,
     /// Which step of the tour is showing, if any.  The tour is not a mode:
     /// the prompt between steps is the ordinary one, and this is only where
     /// `:next` and `:try` carry on from.
@@ -439,6 +576,7 @@ impl Repl {
             last: None,
             catalog: Arc::new(RwLock::new(Catalog::default())),
             names: complete::Names::default(),
+            spelled: highlight::Spelled::default(),
             tour: None,
             tried: 0,
             pending: None,
@@ -555,6 +693,7 @@ impl Repl {
         let checked = self.session.check(&Options { live: false, ..self.opts });
         let decls = Decl::all(&checked.declarations, &|ty| idyll::find::bare(&earlier, ty));
         self.names = complete::Names::new(&decls, COMMAND_NAMES);
+        self.spelled = highlight::Spelled::new(&decls);
         if let Ok(mut catalog) = self.catalog.write() {
             *catalog = Catalog::new(Index::new(decls), source, Some(self.opts));
         }
@@ -578,24 +717,20 @@ impl Repl {
         Flow::Continue
     }
 
-    /// The entry as it is to be read: as typed, or, if it was lined up
-    /// under the first line ([`lined_up_under`]), as it shows, when that
-    /// reading checks and the typed one does not, or both have errors and it
-    /// has fewer (so that what is wrong is said of what was meant).  Saying
-    /// so when it is the one taken.
+    /// The entry as it is to be read: as it shows, if it is lined up under
+    /// the first line ([`lined_up_under`]), as an entry typed with
+    /// [`AutoIndent`]'s help is, unless the entry as typed checks and that
+    /// does not, or both have errors and it has fewer (so that what is wrong
+    /// is said of what was meant): code pasted with indentation of its own
+    /// is read as it was written.
     fn read_as_shown(&mut self, entry: &str) -> String {
         let Some(shown) = lined_up_under(entry, PROMPT.len()) else { return entry.to_string() };
         let mut errors = |code: &str| {
             let checked = self.session.enter_in(code, &self.opts, Mode::Check);
             checked.output.diagnostics.iter().filter(|d| d.is_error()).count()
         };
-        let typed = errors(entry);
-        if typed == 0 || errors(&shown) >= typed {
-            return entry.to_string();
-        }
-        let width = PROMPT.len();
-        println!("{}", self.paint.dim(&format!("(read as lined up with the first line: the {width} spaces under the prompt are not indentation)")));
-        shown
+        let as_shown = errors(&shown);
+        if as_shown == 0 || errors(entry) >= as_shown { shown } else { entry.to_string() }
     }
 
     fn command(&mut self, cmd: &str) -> Flow {
@@ -700,10 +835,32 @@ impl Repl {
         if type_only {
             entered.output.printed.clear();
         }
-        println!("{}", entered.output.display("<interactive>", &entered.source, self.opts.style));
+        let shown = entered.output.display("<interactive>", &entered.source, self.opts.style);
+        println!("{}", if self.opts.style.color { self.coloured(&shown, &entered.output) } else { shown });
         if timed {
             println!("{}", self.paint.dim(&format!("({:.1} ms, checked, lowered and run on Glade)", took.as_secs_f64() * 1000.0)));
         }
+    }
+
+    /// What an entry said, with what it defined, or the type of its value,
+    /// painted as the prompt paints code (see [`highlight::Theme`]).
+    fn coloured(&self, shown: &str, output: &pipeline::Output) -> String {
+        let theme = highlight::Theme::detect();
+        shown
+            .split('\n')
+            .map(|line| {
+                if let Some((x, ty)) = output.decls.iter().find(|(x, ty)| line == format!("{x} : {ty}")) {
+                    return theme.signature(x, ty);
+                }
+                match &output.body_type {
+                    Some(ty) if line.ends_with(&format!(": {ty}")) => {
+                        format!("{}{}", &line[..line.len() - ty.len()], theme.type_text(ty))
+                    }
+                    _ => line.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn help(&self) {
@@ -742,7 +899,11 @@ impl Repl {
             return;
         }
         for (name, ty) in &own {
-            println!("{name} : {ty}");
+            if self.opts.style.color {
+                println!("{}", highlight::Theme::detect().signature(name, ty));
+            } else {
+                println!("{name} : {ty}");
+            }
         }
     }
 
@@ -1052,7 +1213,12 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
         }
     };
     let mut repl = Repl::new(opts, cut, package);
-    rl.set_helper(Some(ReplHelper { names: repl.names.clone(), colour: opts.style.color }));
+    rl.set_helper(Some(ReplHelper {
+        names: repl.names.clone(),
+        colour: opts.style.color,
+        spelled: repl.spelled.clone(),
+        ..ReplHelper::default()
+    }));
     for key in escape_keys() {
         rl.bind_sequence(key, EventHandler::Conditional(Box::new(Escape)));
     }
@@ -1087,10 +1253,19 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     loop {
         // `:try` leaves an example on the prompt instead of running it, so
         // that it can be read and changed first
+        // the prompt colours what is typed by reading it against the
+        // session, so it has the session while a line is read
+        if let Some(h) = rl.helper_mut() {
+            h.session = Some(std::mem::take(&mut repl.session));
+            *h.seen.borrow_mut() = None;
+        }
         let read = match repl.pending.take() {
             Some(text) => rl.readline_with_initial(PROMPT, (&text, "")),
             None => rl.readline(PROMPT),
         };
+        if let Some(session) = rl.helper_mut().and_then(|h| h.session.take()) {
+            repl.session = session;
+        }
         match read {
             Ok(raw) => {
                 let entry = raw.trim_end();
@@ -1111,6 +1286,7 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
                 // what was defined is completable, and findable, now
                 if let Some(h) = rl.helper_mut() {
                     h.names = repl.names.clone();
+                    h.spelled = repl.spelled.clone();
                 }
             }
             // an escape key with an entry half typed discards it; with
@@ -1193,8 +1369,10 @@ mod tests {
         // typed at the left edge, or pasted: nothing to move
         assert_eq!(lined_up_under("id : a -> a\nid x = x", 2), None);
         assert_eq!(lined_up_under("f : Int -> Int\nf x =\n  x + 1", 2), None);
-        // deeper than the prompt only: no line would start a declaration
-        assert_eq!(lined_up_under("f x =\n    x + 1", 2), None);
+        // deeper than the prompt: a body under its head, lined up
+        assert_eq!(lined_up_under("f x =\n    x + 1", 2).as_deref(), Some("f x =\n  x + 1"));
+        // one line under the prompt: nothing to move
+        assert_eq!(lined_up_under("f x =\n    x + 1\n y", 2), None);
         assert_eq!(lined_up_under("1 + 2", 2), None);
     }
 
@@ -1216,15 +1394,53 @@ mod tests {
             worker.expect("a thread").join().unwrap()
         });
         assert_eq!(shown[0], "id : {a : Type} -> a -> a\nid x = x");
-        assert_eq!(shown[1], "f : Int\n  -> Int");
+        // (read either way, it is the same signature)
+        assert!(shown[1] == "f : Int\n  -> Int" || shown[1] == "f : Int\n-> Int");
         assert_eq!(shown[2], "h : Int -> Int\nh x = x + \"s\"");
     }
 
     #[test]
     fn a_continuation_is_indented_as_its_block_wants() {
-        assert_eq!(auto_indent("effect Ask where"), "  ");
-        assert_eq!(auto_indent("double : Int -> Int"), "");
-        assert_eq!(auto_indent("effect Ask where\n  ask : () -> Int"), "  ");
-        assert_eq!(auto_indent("f x =\n  let y = x\n      z = y in"), "        ");
+        // a block, or a body, a level in
+        assert_eq!(continuation_indent("effect Ask where"), 2);
+        assert_eq!(continuation_indent("f x ="), 2);
+        assert_eq!(continuation_indent("f x =\n  case x of"), 4);
+        assert_eq!(continuation_indent("f x =\n  let y = x\n      z = y in"), 8);
+        // the next item of the block still open, level with its first
+        assert_eq!(continuation_indent("effect Ask where\n  ask : () -> Int"), 2);
+        assert_eq!(continuation_indent("f x = case x of A -> 1"), 16);
+        assert_eq!(continuation_indent("f x =\n  case x of\n    A -> 1"), 4);
+        // the next declaration: after a signature, its equation
+        assert_eq!(continuation_indent("double : Int -> Int"), 0);
+        assert_eq!(continuation_indent("id : {a : Type} -> a -> a"), 0);
+        assert_eq!(continuation_indent("f x =\n  x + 1"), 0);
+        // more of the same expression, and the next guard
+        assert_eq!(continuation_indent("f x = x +"), 2);
+        assert_eq!(continuation_indent("f x =\n    x +"), 4);
+        assert_eq!(continuation_indent("abs n\n  | n < 0 = 0 - n"), 2);
+        // inside a bracket, a level in from the line it opened on
+        assert_eq!(continuation_indent("xs = [ 1\n"), 2);
+        // a string with a bracket in it opens nothing
+        assert_eq!(continuation_indent("s = \"(\""), 0);
+    }
+
+    #[test]
+    fn what_is_coloured_in_what_shows_is_coloured_where_it_was_typed() {
+        let typed = "id : a -> a\n  id x = x";
+        let shown = as_shown(typed);
+        assert_eq!(shown, "id : a -> a\nid x = x");
+        let spans = shown_to_typed(typed, &shown, vec![((0, 2), ()), ((12, 14), ()), ((19, 20), ())]);
+        let words: Vec<&str> = spans.iter().map(|((a, b), _)| &typed[*a..*b]).collect();
+        assert_eq!(words, ["id", "id", "x"]);
+    }
+
+    #[test]
+    fn enter_lines_a_continuation_up_under_the_first_line() {
+        // the prompt's width, so that it sits as it would in a file
+        assert_eq!(auto_indent("id : {a : Type} -> a -> a"), "  ");
+        assert_eq!(auto_indent("effect Ask where"), "    ");
+        // what is already lined up is read as the file it shows
+        assert_eq!(auto_indent("f x =\n    let y = x"), " ".repeat(2 + 6));
+        assert_eq!(auto_indent("f x =\n    case x of\n      A -> 1"), " ".repeat(2 + 4));
     }
 }

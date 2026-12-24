@@ -12,7 +12,7 @@
 //! (`idyll lsp`). Of its own, beside the protocol, it answers `idyll/ir`:
 //! the definition under the cursor in one of the compiler's IRs.
 
-mod features;
+pub mod features;
 mod state;
 pub mod text;
 
