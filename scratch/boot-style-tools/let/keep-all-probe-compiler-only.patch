@@ -1,0 +1,28 @@
+diff --git a/compiler/idyllic-cut/src/lower.rs b/compiler/idyllic-cut/src/lower.rs
+index 6a39db94..4e9cc9eb 100644
+--- a/compiler/idyllic-cut/src/lower.rs
++++ b/compiler/idyllic-cut/src/lower.rs
+@@ -420,6 +420,10 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
+     if !tc.ran_main {
+         tc.roots.extend(show_int);
+     }
++    if std::env::var_os("IDYLL_KEEP_ALL").is_some() {
++        let all: Vec<usize> = tc.toplevel.iter().copied().chain(tc.rec_defs.iter().map(|d| d.unique)).collect();
++        tc.roots.extend(all);
++    }
+     // a hole is lowered as what it was solved with: first, so that what
+     // only a solution uses is kept
+     let solutions = tc.meta_solutions.clone();
+diff --git a/compiler/idyllic-typecheck/src/lib.rs b/compiler/idyllic-typecheck/src/lib.rs
+index 2d0207f1..467e3839 100644
+--- a/compiler/idyllic-typecheck/src/lib.rs
++++ b/compiler/idyllic-typecheck/src/lib.rs
+@@ -2094,7 +2094,7 @@ pub fn check_module_placed(
+             (call, Rc::new(Core::LitTy(Builtin::Unit)))
+         }),
+         // a library of what C may call, and nothing of its own to run
+-        (None, _) if entry && (!exports.is_empty() || m.extracting) => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
++        (None, _) if entry && (!exports.is_empty() || m.extracting || std::env::var_os("IDYLL_KEEP_ALL").is_some()) => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
+         (None, _) => None,
+     };
+     let mut uses = match (uses, exports.is_empty()) {
