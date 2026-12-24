@@ -112,7 +112,7 @@ double : (_ : [1] Int [2]) -> Int
 | `:ir [stages] <code>` | the code at each stage of the compiler (see below) |
 | `:time` / `:time <expr>` | time every entry from now on, or just this one |
 | `:tour`              | a guided tour of the language (see below)        |
-| `:learn`             | a course on dependent types (see below)          |
+| `:learn`             | in the notebook: a course on dependent types (see below) |
 | `:help`              | list the commands                                |
 | `:quit` / `:q`       | exit (commands run as soon as you press Enter)   |
 | `:reset`             | forget the declarations made so far              |
@@ -255,10 +255,20 @@ language does: each feature gets a step when it lands.
 
 ### The course
 
-`:learn`, a course on dependent types in twenty lessons, was in the
-`idyll` built from `front/`, an earlier compiler, which has been
-removed; the Rust REPL in `idyll-driver/` hasn't got it. It comes back with
-the REPL of the compiler being written in Idyll (`boot/`).
+`:learn` is a course on dependent types, from types as values to a
+well-typed little language, nineteen lessons in four parts. Each lesson is
+a notebook: the explanation in its text, what it uses in its code cells,
+and one exercise in a cell of its own, which the checker marks. Run `idyll`
+on a terminal and choose **Learn**, or type `:learn` (or `:learn 4`) at a
+notebook's prompt. In a lesson `Space l k` checks the exercise, `Space l h`
+gives a hint, `Space l s` a solution, and `Space l n` goes on; a question
+about what the checker will do is answered at the prompt, `:answer Type 1`.
+Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
+and the lessons done are remembered (docs/NOTEBOOK.md).
+
+The course was first written for the REPL of `front/`, an earlier compiler,
+which has been removed; its lesson on tactic mode is left out, as the REPL
+has no tactic mode now.
 
 ### Editing and history
 

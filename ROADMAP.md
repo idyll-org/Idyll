@@ -1885,7 +1885,9 @@ native code. `boot/README.md` has it pass by pass.
     PR 77 was to do in front/);
   - [ ] the agent server, `idyll agent` (MCP);
   - [ ] the REPL's tactic mode (`:tactic`, `:by`, `:qed`);
-  - [ ] the course, `:learn`, with its check of what a proof rests on;
+  - [ ] the course, `:learn`, with its check of what a proof rests on
+    (the Rust driver has it now, as lesson notebooks: docs/NOTEBOOK.md;
+    its check of what a proof rests on is goals and `@terminating` only);
   - [ ] `:prove ?goal`, `:declarations`, `:theme`, the session checked as
     one program, entries run on the CEK machine where no runtime is;
   - [ ] `check` and `replay`.

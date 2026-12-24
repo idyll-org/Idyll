@@ -192,7 +192,13 @@ impl State {
                     if let Some(why) = first_error(&checked) {
                         return (false, vec![format!("the code does not check yet: {why}")]);
                     }
-                    let goals: Vec<String> = checked.diagnostics.iter().filter(|d| d.message.starts_with("goal ?")).map(|d| d.message.clone()).collect();
+                    // each with the type it wants, as its label says it
+                    let goals: Vec<String> = checked
+                        .diagnostics
+                        .iter()
+                        .filter(|d| d.message.starts_with("goal ?"))
+                        .map(|d| d.labels.first().map_or_else(|| d.message.clone(), |l| l.message.clone()))
+                        .collect();
                     if !goals.is_empty() {
                         let mut out = vec!["there are goals still to fill:".to_string()];
                         out.extend(goals.into_iter().map(|g| format!("  {g}")));

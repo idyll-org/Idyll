@@ -11,7 +11,7 @@ The code is in `idyll-driver/src/notebook/`.
 ## The start screen
 
 Bare `idyll`, when both its input and output are a terminal, opens a list
-to choose from: a new notebook, the notebooks opened lately, those in the
+to choose from: a new notebook, the course (**Learn**), the notebooks opened lately, those in the
 notebooks folder, the tour and the line REPL. The prompt at the bottom is
 ready at once, so an expression typed first runs as it did at the REPL;
 with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
@@ -107,6 +107,47 @@ another editor changes it, so it can sit beside VS Code or Helix; changes
 made in both at once keep the notebook's. `Space c o` hands the chosen
 cell to `$VISUAL` or `$EDITOR` in a file of its own, named as Idyll so the
 editor colours it, and takes it back when the editor ends.
+
+## The course
+
+`:learn`, a course on dependent types, is a collection of notebooks
+(`idyll-driver/src/notebook/course/`): nineteen lessons in four parts,
+each explaining one thing in its text, declaring what it uses in its code
+cells, and asking one thing in the cell called `exercise`. What checks the
+exercise, the hints, a model solution and why it works are kept apart, in
+`course.json`, so that the page gives nothing away. **Learn** on the start
+screen lists the lessons, the first not done chosen; `:learn` and
+`:learn N` at a prompt do the same. A lesson's notebook is written into
+`Learn` in the notebooks folder the first time it is opened, and is yours
+from then on; the lessons done are kept in the user data folder (`learn`).
+
+| Keys | What they do |
+|---|---|
+| `Space l k`, `:check` | Check the exercise. |
+| `Space l h`, `:hint` | A hint; again, the next one, each telling more. |
+| `Space l s`, `:solution` | A solution, and why it works. |
+| `Space l n`, `Space l p`, `:next`, `:back` | The next lesson, or the last one. |
+| `Space l c`, `:learn` | The lessons. |
+| `:answer TEXT` | Answer a lesson that asks what the checker will do. |
+
+A lesson asks for a declaration to write (`define`), one the checker
+refuses to put right (`fix`), or what the checker will do (`predict`). A
+declaration is checked by the checker itself, after the notebook's code: it
+has to have the type the lesson wants (a hidden `check' : T` with
+`check' = name`), no goal may be left in the code, the exercise may not be
+`@terminating`, and each of the lesson's tests, an expression, must say what
+the lesson wants, as the prompt says it. A typed answer is compared by the
+checker, each of it and the type wanted taken where the other is wanted; a
+worded one by its words. `tests/learn.rs` replays the course: every model
+solution passes, a plausible wrong one does not, and no exercise passes as
+it starts.
+
+The lessons came from front/'s REPL (`boot/port/front/src/Course.mw`). The
+one on tactic mode is left out, since the REPL has no tactic mode now, and
+three were changed because the checker now knows addition (`plus n m` and
+`plus m n` are one), so `times` stands in for `plus` where a proof by
+induction is the point. front/ also turned down a native that takes a type
+in a proof; the notebook does not check for that yet.
 
 ## Not built yet
 

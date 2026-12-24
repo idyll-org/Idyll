@@ -29,7 +29,27 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Each lesson's notebook, by its file's name.
-const FILES: &[(&str, &str)] = &[("01-types-are-values.lidl", include_str!("course/01-types-are-values.lidl"))];
+const FILES: &[(&str, &str)] = &[
+    ("01-types-are-values.lidl", include_str!("course/01-types-are-values.lidl")),
+    ("02-types-as-arguments.lidl", include_str!("course/02-types-as-arguments.lidl")),
+    ("03-implicit-arguments.lidl", include_str!("course/03-implicit-arguments.lidl")),
+    ("04-vectors.lidl", include_str!("course/04-vectors.lidl")),
+    ("05-matching.lidl", include_str!("course/05-matching.lidl")),
+    ("06-computing-in-types.lidl", include_str!("course/06-computing-in-types.lidl")),
+    ("07-replicate.lidl", include_str!("course/07-replicate.lidl")),
+    ("08-zip.lidl", include_str!("course/08-zip.lidl")),
+    ("09-fin.lidl", include_str!("course/09-fin.lidl")),
+    ("10-erasure.lidl", include_str!("course/10-erasure.lidl")),
+    ("11-equality.lidl", include_str!("course/11-equality.lidl")),
+    ("12-symmetry.lidl", include_str!("course/12-symmetry.lidl")),
+    ("13-induction.lidl", include_str!("course/13-induction.lidl")),
+    ("14-transport.lidl", include_str!("course/14-transport.lidl")),
+    ("15-impossible.lidl", include_str!("course/15-impossible.lidl")),
+    ("16-sigma.lidl", include_str!("course/16-sigma.lidl")),
+    ("17-decidable.lidl", include_str!("course/17-decidable.lidl")),
+    ("18-erased-proofs.lidl", include_str!("course/18-erased-proofs.lidl")),
+    ("19-typed-language.lidl", include_str!("course/19-typed-language.lidl")),
+];
 
 const COURSE: &str = include_str!("course/course.json");
 

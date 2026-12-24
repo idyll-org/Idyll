@@ -10,6 +10,7 @@
 
 use super::doc::{Notebook, Piece};
 use super::editor::{CellEditor, Edit, Mode};
+use super::learn::{self, Answer};
 use super::prompt::{Prompt, Said};
 use super::worker::{Reply, Request, RunCell, Token};
 use crate::highlight::Theme;
@@ -47,6 +48,10 @@ pub struct Step {
     pub move_to: Option<PathBuf>,
     /// a new notebook, in place of this one: `Space n`
     pub new_notebook: bool,
+    /// another notebook to open in place of this one (the next lesson)
+    pub open: Option<PathBuf>,
+    /// the course's contents, in place of this notebook
+    pub contents: bool,
 }
 
 pub struct View {
@@ -92,6 +97,13 @@ pub struct View {
     running: Option<usize>,
     /// a line for the status bar, until the next key
     message: String,
+    /// the lesson of the course this notebook is, if it is one
+    lesson: Option<usize>,
+    /// how many of its hints have been shown
+    hints_shown: usize,
+    /// what the course said last (a check's verdict, a hint), shown above
+    /// the prompt in place of the last entry's answer
+    note: Option<(String, String)>,
     plain: bool,
 }
 
@@ -99,6 +111,7 @@ impl View {
     pub fn new(notebook: Notebook, package: Option<PathBuf>) -> View {
         // the first cell is chosen to start with
         let first = notebook.pieces().iter().position(|p| matches!(p, Piece::Cell(_))).unwrap_or(0);
+        let notebook_path = notebook.path.clone();
         View {
             notebook,
             package,
@@ -122,6 +135,9 @@ impl View {
             queued: Vec::new(),
             running: None,
             message: String::new(),
+            lesson: learn::lesson_at(&notebook_path),
+            hints_shown: 0,
+            note: None,
             plain: std::env::var_os("NO_COLOR").is_some(),
         }
     }
@@ -246,7 +262,11 @@ impl View {
                 self.running = None;
                 self.queued.clear();
             }
-            Reply::Answered { entry, said, declares } => self.answer = Some((entry, said, declares)),
+            Reply::Answered { entry, said, declares } => {
+                self.note = None;
+                self.answer = Some((entry, said, declares));
+            }
+            Reply::Checked { generation, passed, said } if generation == self.generation => self.checked(passed, said),
             // about text since replaced
             _ => {}
         }
@@ -447,6 +467,107 @@ impl View {
         }
     }
 
+    fn the_lesson(&self) -> Option<&'static learn::Lesson> {
+        learn::course().lessons.get(self.lesson?)
+    }
+
+    /// Check the lesson's exercise.
+    fn check_lesson(&mut self, step: &mut Step) {
+        let Some(lesson) = self.the_lesson() else {
+            self.message = "this notebook is not a lesson: :learn opens the course".into();
+            return;
+        };
+        if lesson.kind == learn::Kind::Predict {
+            self.note = Some(("the lesson".into(), "this one is answered at the prompt: :answer, then what you think".into()));
+            return;
+        }
+        let exercise = self.notebook.cells().iter().position(|c| c.id.as_deref() == Some("exercise"));
+        if let Some(why) = exercise.and_then(|i| learn::trusted(self.notebook.cell_text(i))) {
+            self.checked(false, vec![why]);
+            return;
+        }
+        // what is checked is the file as it is
+        if let Some(load) = self.save_now() {
+            step.requests.push(load);
+        }
+        self.note = Some(("checking…".into(), String::new()));
+        step.requests.push(Request::Check { generation: self.generation, steps: learn::checks(lesson) });
+    }
+
+    /// `:answer` to a lesson that asks for a prediction.
+    fn answer_lesson(&mut self, said: &str, step: &mut Step) {
+        let Some(lesson) = self.the_lesson() else {
+            self.message = "this notebook is not a lesson: :learn opens the course".into();
+            return;
+        };
+        match &lesson.answer {
+            Some(Answer::Typed(want)) => {
+                self.note = Some(("checking…".into(), String::new()));
+                step.requests.push(Request::Check { generation: self.generation, steps: learn::typed_checks(said, want) });
+            }
+            Some(Answer::Said(yes, no)) => {
+                let right = learn::says(said, yes, no);
+                self.checked(right, if right { Vec::new() } else { vec![format!("not \"{said}\": think again, or Space l h for a hint")] });
+            }
+            None => self.note = Some(("the lesson".into(), "this one is checked with Space l k, not answered".into())),
+        }
+    }
+
+    fn checked(&mut self, passed: bool, said: Vec<String>) {
+        let Some(lesson) = self.the_lesson() else { return };
+        if passed {
+            let kept = learn::mark_done(&lesson.id).err().map(|e| format!("\n(it could not be kept as done: {e})")).unwrap_or_default();
+            let next = if self.lesson.is_some_and(|n| n + 1 < learn::course().lessons.len()) { "Space l n goes on to the next lesson." } else { "That was the last lesson." };
+            self.note = Some(("done ✓".into(), format!("{}\n{}\n{next}{kept}", said.join("\n"), lesson.why).trim_start().to_string()));
+        } else {
+            self.note = Some(("not yet".into(), format!("{}\nSpace l h gives a hint.", said.join("\n"))));
+        }
+    }
+
+    fn hint(&mut self) {
+        let Some(lesson) = self.the_lesson() else { return };
+        if lesson.hints.is_empty() {
+            return;
+        }
+        let n = self.hints_shown.min(lesson.hints.len() - 1);
+        self.hints_shown = n + 1;
+        let more = if self.hints_shown < lesson.hints.len() { "Space l h again for another." } else { "Space l s shows a solution." };
+        self.note = Some((format!("hint {} of {}", n + 1, lesson.hints.len()), format!("{}\n{more}", lesson.hints[n])));
+    }
+
+    fn solution(&mut self) {
+        let Some(lesson) = self.the_lesson() else { return };
+        let what = if lesson.kind == learn::Kind::Predict { format!(":answer {}", lesson.solution) } else { lesson.solution.trim_end().to_string() };
+        self.note = Some(("a solution".into(), format!("{what}\n\n{}", lesson.why)));
+    }
+
+    /// Lesson `n`'s notebook, to open in place of this one.
+    fn go_to_lesson(&mut self, n: usize, step: &mut Step) {
+        match learn::folder().ok_or_else(|| "there is no notebooks folder".to_string()).and_then(|f| learn::open_in(&f, n).map_err(|e| e.to_string())) {
+            Ok(path) => step.open = Some(path),
+            Err(e) => self.message = format!("the lesson could not be opened: {e}"),
+        }
+    }
+
+    fn lesson_key(&mut self, key: KeyEvent, step: &mut Step) {
+        match key.code {
+            KeyCode::Char('k') => self.check_lesson(step),
+            KeyCode::Char('h') => self.hint(),
+            KeyCode::Char('s') => self.solution(),
+            KeyCode::Char('c') => step.contents = true,
+            KeyCode::Char('n') => match self.lesson {
+                Some(n) if n + 1 < learn::course().lessons.len() => self.go_to_lesson(n + 1, step),
+                Some(_) => self.message = "that is the last lesson".into(),
+                None => step.contents = true,
+            },
+            KeyCode::Char('p') => match self.lesson {
+                Some(n) if n > 0 => self.go_to_lesson(n - 1, step),
+                _ => self.message = "that is the first lesson".into(),
+            },
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let mut step = Step::default();
         self.message.clear();
@@ -462,6 +583,10 @@ impl View {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let n = self.pieces().len();
         match self.space.take() {
+            Some('l') => {
+                self.lesson_key(key, step);
+                return;
+            }
             Some('c') => {
                 match key.code {
                     KeyCode::Char('c') => self.new_cell(Kind::Code, ""),
@@ -525,6 +650,10 @@ impl View {
                     return;
                 }
                 KeyCode::Char('n') => step.new_notebook = true,
+                KeyCode::Char('l') => {
+                    self.space = Some('l');
+                    return;
+                }
                 KeyCode::Char('r') => match self.selected_cell().map(|i| (i, self.notebook.cells()[i].kind)) {
                     Some((i, Kind::Run)) => step.requests.extend(self.run(&[i])),
                     Some(_) => self.message = "Space r runs an eval cell; Space R runs them all".into(),
@@ -557,9 +686,20 @@ impl View {
             Said::Leave => self.focus = Focus::Cells,
             Said::Entry(entry) => match entry.as_str() {
                 ":q" | ":quit" => step.quit = true,
+                ":check" => self.check_lesson(step),
+                ":hint" => self.hint(),
+                ":solution" => self.solution(),
+                ":next" => self.lesson_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), step),
+                ":back" => self.lesson_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE), step),
+                ":learn" | ":learn contents" => step.contents = true,
+                _ if entry.starts_with(":learn ") => match entry[7..].trim().parse::<usize>() {
+                    Ok(n) if n >= 1 && n <= learn::course().lessons.len() => self.go_to_lesson(n - 1, step),
+                    _ => self.message = format!(":learn N opens lesson N, from 1 to {}", learn::course().lessons.len()),
+                },
+                _ if entry.starts_with(":answer ") => self.answer_lesson(entry[8..].trim(), step),
                 _ if entry.starts_with(":w ") => step.move_to = Some(PathBuf::from(entry[3..].trim())),
                 _ if entry.starts_with(':') && !entry.starts_with(":t ") => {
-                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :w PATH and :q");
+                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :w PATH, :learn, :answer and :q");
                 }
                 _ => step.requests.push(Request::Prompt { entry }),
             },
@@ -598,10 +738,18 @@ impl View {
 
     fn draw_header(&self, frame: &mut Frame, area: Rect) {
         let name = self.notebook.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let left = Line::from(vec![
+        let mut left = vec![
             Span::styled(format!(" {} ", self.notebook.title()), self.style(Style::new().bold())),
             Span::styled(format!("· {name}"), self.dim()),
-        ]);
+        ];
+        if let (Some(n), Some(lesson)) = (self.lesson, self.the_lesson()) {
+            let done = learn::done().contains(&lesson.id);
+            left.push(Span::styled(format!(" · lesson {} of {}", n + 1, learn::course().lessons.len()), self.dim()));
+            if done {
+                left.push(Span::styled(" · done ✓", self.style(Style::new().fg(Color::Green))));
+            }
+        }
+        let left = Line::from(left);
         let state = if !self.loaded {
             Span::styled("checking… ", self.dim())
         } else if self.errors > 0 {
@@ -901,13 +1049,19 @@ impl View {
         let most = 8;
         let rule = |label: &str| Line::styled(format!("─ {label} {}", "─".repeat((width as usize).saturating_sub(label.len() + 3))), self.dim());
         let mut out = Vec::new();
-        let (label, text) = match &self.answer {
-            Some((entry, said, _)) => (format!("> {entry}"), said.as_str()),
-            None if self.errors > 0 => ("what is wrong with the code".to_string(), self.problems.as_str()),
-            None => return out,
+        let (label, text) = match (&self.note, &self.answer) {
+            (Some((label, text)), _) => (label.clone(), text.as_str()),
+            (None, Some((entry, said, _))) => (format!("> {entry}"), said.as_str()),
+            _ if self.errors > 0 => ("what is wrong with the code".to_string(), self.problems.as_str()),
+            _ => return out,
         };
         out.push(rule(&label));
-        let lines: Vec<&str> = text.trim_end().lines().collect();
+        // (the course's sentences are long: wrapped, where code is not)
+        let lines: Vec<String> = if self.note.is_some() {
+            text.trim_end().lines().flat_map(|l| wrap(l, (width as usize).saturating_sub(2).max(8))).collect()
+        } else {
+            text.trim_end().lines().map(str::to_string).collect()
+        };
         for l in lines.iter().take(most - 1) {
             out.push(Line::raw(format!(" {l}")));
         }
@@ -928,8 +1082,14 @@ impl View {
             self.message.clone()
         } else if self.space == Some('c') {
             "Space c…  c code · e eval · s sketch · t text · k keep the last prompt entry · o open in $EDITOR".into()
+        } else if self.space == Some('l') {
+            "Space l…  k check the exercise · h a hint · s a solution · n next lesson · p last one · c contents".into()
         } else if self.space.is_some() {
-            "Space…  r run this cell · R run every eval cell · c cells… · Esc nothing".into()
+            if self.lesson.is_some() {
+                "Space…  l the lesson… · r run this cell · R run every eval cell · c cells… · Esc nothing".into()
+            } else {
+                "Space…  r run this cell · R run every eval cell · c cells… · n new notebook · Esc nothing".into()
+            }
         } else if let Some(e) = self.editor.as_ref().filter(|_| self.focus == Focus::Edit) {
             match e.mode {
                 Mode::Insert => "INSERT  type · Enter a new line · Tab two spaces · Esc normal mode".into(),
@@ -938,7 +1098,11 @@ impl View {
         } else if self.focus == Focus::Prompt {
             "Enter run · ↑↓ earlier entries · :t E its type · Esc back to the cells".into()
         } else {
-            "j/k cell · Enter edit · o new cell · Space r run · Space R run all · Space c cells · Tab prompt · q quit".into()
+            if self.lesson.is_some() {
+                "j/k cell · Enter edit · Space l k check · Space l h hint · Space r run · Tab prompt · q quit".into()
+            } else {
+                "j/k cell · Enter edit · o new cell · Space r run · Space R run all · Space c cells · Tab prompt · q quit".into()
+            }
         };
         frame.render_widget(Paragraph::new(Line::styled(format!(" {hints}"), self.dim())), area);
         if let Some(cell) = self.running {
