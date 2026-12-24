@@ -45,6 +45,7 @@ pub fn run(opts: &Options) -> Result<(), String> {
             let m = Manifest::load(&at)
                 .map_err(|e| format!("could not read {}: {e}", crate::workspace::shown(&at)))?
                 .ok_or_else(|| format!("{} has no Idyll.toml", crate::workspace::shown(&at)))?;
+            refuse_problems(&m, &crate::workspace::shown(&at))?;
             (m.name, m.version, None)
         }
         DepSource::Git { url, reference } => {
@@ -55,10 +56,21 @@ pub fn run(opts: &Options) -> Result<(), String> {
                 .ok_or_else(|| {
                     format!("{url} has no Idyll.toml, so it is not an Idyll package")
                 })?;
+            refuse_problems(&m, url)?;
             (m.name, m.version, Some(got))
         }
     };
     let name = opts.rename.clone().unwrap_or(name);
+    // What goes before the `=`: a name a `use` can write, and nothing that
+    // could make the line say something else.
+    if !crate::package::is_dependency_name(&name) {
+        return Err(format!(
+            "`{}` cannot name a dependency: a dependency is named as a `use` names it, \
+             with letters, digits and `_`{}",
+            name.escape_debug(),
+            if opts.rename.is_some() { "" } else { "; give it a name with `--rename`" }
+        ));
+    }
 
     // Adding what is already there, differently, is a mistake worth stopping
     // for: which one was meant cannot be guessed.
@@ -87,7 +99,7 @@ pub fn run(opts: &Options) -> Result<(), String> {
         )
     })?;
     let written = insert(&text, &name, &source);
-    std::fs::write(&manifest_path, written).map_err(|e| {
+    lock::write_replacing(&manifest_path, &written).map_err(|e| {
         format!(
             "could not write {}: {e}",
             crate::workspace::shown(&manifest_path)
@@ -128,6 +140,20 @@ pub fn run(opts: &Options) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Stop at a dependency whose manifest is wrong: its name is what is about
+/// to be written into this one, and a name that is not a package's is not
+/// one to copy.
+fn refuse_problems(m: &Manifest, what: &str) -> Result<(), String> {
+    if m.problems.is_empty() && crate::package::is_package_name(&m.name) {
+        return Ok(());
+    }
+    let mut said = m.problems.clone();
+    if said.is_empty() {
+        said.push(format!("`{}` is not a package name", m.name.escape_debug()));
+    }
+    Err(format!("{what} is not a package that can be added: {}", said.join("; ")))
 }
 
 /// What `what` names: a directory, or a repository.
@@ -231,14 +257,16 @@ fn describe(source: &DepSource) -> String {
 
 /// How the dependency is written in a manifest.
 fn written(source: &DepSource) -> String {
+    // each value quoted and escaped, as the manifest's reader reads it back
+    let q = crate::toml_text::quote;
     match source {
-        DepSource::Path(p) => format!("{{ path = \"{}\" }}", p.display()),
+        DepSource::Path(p) => format!("{{ path = {} }}", q(&p.display().to_string())),
         DepSource::Git { url, reference } => match reference {
-            GitRef::Default => format!("{{ git = \"{url}\" }}"),
-            GitRef::Branch(b) => format!("{{ git = \"{url}\", branch = \"{b}\" }}"),
-            GitRef::Tag(t) => format!("{{ git = \"{url}\", tag = \"{t}\" }}"),
-            GitRef::Rev(r) => format!("{{ git = \"{url}\", rev = \"{r}\" }}"),
-            GitRef::Version(req) => format!("{{ git = \"{url}\", version = \"{req}\" }}"),
+            GitRef::Default => format!("{{ git = {} }}", q(url)),
+            GitRef::Branch(b) => format!("{{ git = {}, branch = {} }}", q(url), q(b)),
+            GitRef::Tag(t) => format!("{{ git = {}, tag = {} }}", q(url), q(t)),
+            GitRef::Rev(r) => format!("{{ git = {}, rev = {} }}", q(url), q(r)),
+            GitRef::Version(req) => format!("{{ git = {}, version = {} }}", q(url), q(&req.to_string())),
         },
     }
 }
@@ -354,6 +382,38 @@ mod tests {
         let got = insert(had, "json", &git("https://e.com/j", GitRef::Default));
         assert!(got.starts_with("# what this package is\n"), "{got}");
         assert!(got.contains("# the one we already had\n"), "{got}");
+    }
+
+    /// The name written into the manifest is a dependency's name and
+    /// nothing more: one that would say something else on that line is
+    /// refused, and the manifest is left as it was.
+    #[test]
+    fn a_name_that_is_not_a_packages_is_not_written() {
+        let dir = std::env::temp_dir().join(format!("idyll-add-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, dep) = (dir.join("App"), dir.join("Dep"));
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::create_dir_all(dep.join("src")).unwrap();
+        let manifest = "[package]\nname = \"App\"\nversion = \"0.1.0\"\n";
+        std::fs::write(app.join("Idyll.toml"), manifest).unwrap();
+        std::fs::write(
+            dep.join("Idyll.toml"),
+            "[package]\nname = Evil = { path = \"/abs/dir\", junk =\nversion = \"1.0.1\"\n",
+        )
+        .unwrap();
+        let add = |rename: Option<&str>| {
+            run(&Options { what: dep.display().to_string(), reference: GitRef::Default, rename: rename.map(str::to_string), dir: app.clone() })
+        };
+        assert!(add(None).is_err());
+        assert!(add(Some("A = { path = \"/x\" }")).is_err());
+        assert_eq!(std::fs::read_to_string(app.join("Idyll.toml")).unwrap(), manifest);
+        // a dependency with a name of its own is added under it
+        std::fs::write(dep.join("Idyll.toml"), "[package]\nname = \"Dep\"\nversion = \"1.0.1\"\n").unwrap();
+        add(None).expect("added");
+        let m = Manifest::load(&app).unwrap().unwrap();
+        assert!(m.problems.is_empty(), "{:?}", m.problems);
+        assert_eq!(m.deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Dep"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
