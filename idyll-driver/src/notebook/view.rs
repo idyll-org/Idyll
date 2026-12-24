@@ -4052,7 +4052,10 @@ mod tests {
     #[test]
     fn an_output_written_above_the_cursor_keeps_the_text_whole() {
         let book = "# R\n\n```idyll eval\n1 + 1\n```\n\nAfter.\n";
-        let mut v = View::new(Notebook::new(Path::new("R.lidl"), book.to_string()), None).plain();
+        // (an output written is saved, so the file is in a scratch folder)
+        let dir = std::env::temp_dir().join(format!("idyll-notebook-output-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let mut v = View::new(Notebook::new(&dir.join("R.lidl"), book.to_string()), None).plain();
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
         v.open_piece(1, Where::First(0));
         press(&mut v, " r");
@@ -4063,6 +4066,7 @@ mod tests {
         press(&mut v, "Now ⎋");
         assert_eq!(v.notebook.text, format!("# R\n\n```idyll eval\n1 + 1\n```\n\n```output {hash}\n2 : Int\n```\n\nNow After.\n"));
         assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Normal));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
