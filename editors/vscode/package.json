@@ -309,7 +309,7 @@
 		]
 	},
 	"dependencies": {
-		"vscode-languageclient": "^9.0.1"
+		"vscode-languageclient": "^12.0.0"
 	},
 	"scripts": {
 		"test": "node --test test/resolve.test.js test/arguments.test.js test/themes.test.js test/literate.test.js",
