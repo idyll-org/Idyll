@@ -22,7 +22,9 @@ prompt takes a tactic per line:
 Each step is written into the notebook in the goal's place, and taken only
 if the checker takes it. The pane above the prompt shows the goal worked
 on, under what is in scope there. `:qed` leaves tactic mode with the proof
-in the code, and `:abandon` puts the code back as it was.
+in the code, and `:abandon` puts the code back as it was. `Space g g` keeps
+every goal in a pane beside the notebook, and `Space g p` offers what proof
+search finds for one.
 
 `double` doubles a number one `S` at a time:
 
@@ -52,7 +54,7 @@ cong f Refl = Refl
 
 Prove `doublePlus : (n : Nat) -> Eq (double n) (plus n n)` in tactic mode.
 Choose the cell below, press `Space g t` to begin on `?p`, and take a step at
-a time at the prompt. Check it with `Space l k` once no goal is left.
+a time at the prompt. Check it with `Space L k` once no goal is left.
 
 ```idyll id=exercise
 doublePlus : (n : Nat) -> Eq (double n) (plus n n)

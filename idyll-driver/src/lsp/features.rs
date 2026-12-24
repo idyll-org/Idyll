@@ -375,6 +375,15 @@ fn uri_for(disk: &Path, docs: &HashMap<PathBuf, String>) -> String {
     docs.get(disk).cloned().unwrap_or_else(|| uri_of(disk))
 }
 
+/// Where the name at the cursor is defined: what [`definition`] answers, as
+/// a place rather than the protocol's location, for a caller in the same
+/// process (the notebook).
+pub fn definition_home(at: &At) -> Option<Home> {
+    let index = &at.facts.index;
+    let o = occ_at(index, at.module, at.offset)?;
+    home_of(at, meaning(index, &o))
+}
+
 pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
     let Some(o) = occ_at(index, at.module, at.offset) else { return Value::Null };

@@ -55,7 +55,7 @@ use Expr.*
 ## Your turn
 
 Define `eval : Expr t -> Val t`. Fill in the five goals: edit the cell
-below (`Enter`), then check it with `Space l k`.
+below (`Enter`), then check it with `Space L k`.
 
 ```idyll id=exercise
 eval : Expr t -> Val t

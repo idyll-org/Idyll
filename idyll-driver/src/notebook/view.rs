@@ -12,6 +12,13 @@
 //! is written into the file in the goal's place, and the goal worked on is
 //! shown above the prompt.
 //!
+//! What the checker says of the code is shown in the cells it is about:
+//! each place underlined, and each message under the cell's code, as a
+//! run's output is. Hover (`K`) and go to definition (`g d`) ask the
+//! language server's own functions ([`crate::lsp::features`]), on the
+//! worker, and the goals pane (`Space g g`) lists the goals in the side
+//! pane.
+//!
 //! The file tree ([`super::tree`]) is on the left when it is shown, and the
 //! file picker floats over the notebook while it is open, as the finder
 //! ([`crate::finder`], `Space F`) does. The side pane on the right holds
@@ -24,7 +31,7 @@ use super::learn::{self, Answer};
 use super::prompt::{Prompt, Said};
 use super::tactic;
 use super::tree::{Picked, Picker, Tree, TreeStep};
-use super::worker::{Goal, Reply, Request, RunCell, Token};
+use super::worker::{Goal, Level, Place, Problem, Reply, Request, RunCell, Token};
 use crate::finder::{self, Catalog, Choice, Held};
 use crate::highlight::Theme;
 use crate::viewer::Viewer;
@@ -159,7 +166,62 @@ pub struct View {
     side_from: Focus,
     /// how many times `:ir` has been asked for
     asked: u64,
+    /// what the checker said of each cell, as the last load said it, and
+    /// whether the cells are still as they were then (their places are
+    /// underlined only while they are)
+    diagnostics: Vec<Diag>,
+    fresh: bool,
+    /// how many cells there were then, and how many errors are in no cell
+    diag_cells: usize,
+    elsewhere: usize,
+    /// each cell's body, where it was in the file at the last load
+    bodies: Vec<std::ops::Range<usize>>,
+    /// the hover card, while it is up
+    card: Option<Card>,
+    /// how many times hover or go to definition has been asked for, and
+    /// the definition waited for
+    told: u64,
+    defining: Option<u64>,
+    /// where on the screen the card goes: the editor's cursor, or the
+    /// chosen cell's first line, as the last frame drew it
+    anchor: Option<(u16, u16)>,
+    /// the goal chosen in the goals pane
+    goal_chosen: usize,
+    /// proof search's picker, while it is open
+    found: Option<Found>,
+    /// a notebook to open in place of this one, found by go to definition
+    open: Option<PathBuf>,
     plain: bool,
+}
+
+/// What the checker said of a place in a cell.
+#[derive(Clone, Debug)]
+struct Diag {
+    cell: usize,
+    /// the bytes of the cell's text it is about
+    span: (usize, usize),
+    level: Level,
+    message: String,
+    detail: Vec<String>,
+    /// where it is in the file, one-based
+    line: usize,
+    col: usize,
+}
+
+/// The hover card.
+enum Card {
+    /// asked for, and not answered yet: which asking it is
+    Waiting(u64),
+    /// what it says
+    Shown(Vec<Line<'static>>),
+}
+
+/// Proof search's picker, floating over the notebook.
+enum Found {
+    /// searching for the goal named
+    Searching(String),
+    /// the terms the checker takes for the goal, and the one chosen
+    Terms { goal: String, terms: Vec<String>, chosen: usize },
 }
 
 /// The declaration finder, floating over the notebook.
@@ -178,6 +240,8 @@ enum Side {
     Waiting(u64, String),
     /// what the code is at each stage of the compiler
     Ir(Viewer),
+    /// the goals in the notebook, with their types and what is in scope
+    Goals,
 }
 
 /// A proof in tactic mode: the goals still to do, the first worked on.
@@ -242,6 +306,18 @@ impl View {
             side: None,
             side_from: Focus::Cells,
             asked: 0,
+            diagnostics: Vec::new(),
+            fresh: false,
+            diag_cells: 0,
+            elsewhere: 0,
+            bodies: Vec::new(),
+            card: None,
+            told: 0,
+            defining: None,
+            anchor: None,
+            goal_chosen: 0,
+            found: None,
+            open: None,
             plain: std::env::var_os("NO_COLOR").is_some(),
         }
     }
@@ -386,6 +462,8 @@ impl View {
             p.pending = None;
         }
         let cells = (0..self.notebook.cells().len()).map(|i| self.notebook.cell_text(i).to_string()).collect();
+        self.bodies = self.notebook.cells().iter().map(|c| c.body.clone()).collect();
+        self.fresh = false;
         let file = self.notebook.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         Request::Load { generation: self.generation, file, code: self.notebook.read.code.clone(), cells, package: self.package.clone() }
     }
@@ -423,8 +501,9 @@ impl View {
     pub fn reply(&mut self, reply: Reply) -> Vec<Request> {
         let mut requests = Vec::new();
         match reply {
-            Reply::Loaded { generation, problems, errors, tokens, goals } if generation == self.generation => {
+            Reply::Loaded { generation, problems, errors, tokens, goals, diagnostics } if generation == self.generation => {
                 self.tokens = tokens;
+                self.placed(diagnostics);
                 let now: Vec<String> = goals.iter().map(|g| g.name.clone()).collect();
                 if let Some(p) = self.proof.as_mut() {
                     match p.placed.take() {
@@ -487,6 +566,18 @@ impl View {
             Reply::Ir { ask, title, tabs, errors } => self.ir_shown(ask, title, tabs, errors),
             Reply::Checked { generation, passed, said } if generation == self.generation => self.checked(passed, said),
             Reply::Tried { generation, chosen, why } if generation == self.generation => self.tried(chosen, why),
+            Reply::Hover { ask, said } => self.hovered(ask, said),
+            Reply::Definition { ask, place, why } => self.defined(ask, place, why),
+            Reply::Found { generation, goal, terms, why } if generation == self.generation => {
+                if matches!(&self.found, Some(Found::Searching(g)) if *g == goal) {
+                    if terms.is_empty() {
+                        self.found = None;
+                        self.message = why;
+                    } else {
+                        self.found = Some(Found::Terms { goal, terms, chosen: 0 });
+                    }
+                }
+            }
             // about text since replaced
             _ => {}
         }
@@ -566,6 +657,7 @@ impl View {
     /// The notebook's text changed here: it is saved in a moment.
     fn changed(&mut self) {
         self.dirty = Some(Instant::now());
+        self.fresh = false;
         self.follow = true;
     }
 
@@ -630,13 +722,24 @@ impl View {
         }
     }
 
-    fn edit_key(&mut self, key: KeyEvent) {
+    fn edit_key(&mut self, key: KeyEvent, step: &mut Step) {
+        // Space, in normal mode, opens the language menu
+        if self.space.is_some() {
+            self.edit_space(key, step);
+            return;
+        }
         let Some(editor) = self.editor.as_mut() else {
             self.focus = Focus::Cells;
             return;
         };
+        if editor.mode == Mode::Normal && key.code == KeyCode::Char(' ') && key.modifiers.is_empty() {
+            self.space = Some(' ');
+            return;
+        }
         match editor.key(key) {
             Edit::Moved => {}
+            Edit::Hover => self.hover(step),
+            Edit::Definition => self.definition(step),
             Edit::Leave => {
                 self.editor = None;
                 self.focus = Focus::Cells;
@@ -688,14 +791,379 @@ impl View {
         }
     }
 
-    /// The goals in the code, shown above the prompt (`Space g g`).
-    fn list_goals(&mut self) {
-        let text = if self.goals.is_empty() {
-            "none: write ?name where a part of the code is still to be written".to_string()
-        } else {
-            self.goals.iter().map(|g| format!("?{} : {}", g.name, g.ty)).collect::<Vec<_>>().join("\n") + "\nSpace g t, or :tactic ?name, fills one a step at a time."
+    /// The key after Space (and `l`) in a cell's editor, in normal mode:
+    /// only the language menu is there.
+    fn edit_space(&mut self, key: KeyEvent, step: &mut Step) {
+        match (self.space.take(), key.code) {
+            (Some(' '), KeyCode::Char('l')) => self.space = Some('l'),
+            (Some('l'), _) => self.language_key(key, step),
+            _ => {}
+        }
+    }
+
+    /// The key after `Space l`: the language menu.
+    fn language_key(&mut self, key: KeyEvent, step: &mut Step) {
+        match key.code {
+            KeyCode::Char('h') => self.hover(step),
+            KeyCode::Char('d') => self.definition(step),
+            KeyCode::Char('f') => self.format_cell(),
+            _ => {}
+        }
+    }
+
+    /// Where the editor's cursor is in the file, as a byte, when a cell
+    /// (not prose) is being edited.
+    fn cursor_in_file(&self) -> Option<usize> {
+        let e = self.editor.as_ref().filter(|_| !self.prose_edit && self.focus == Focus::Edit)?;
+        let cell = self.notebook.cells().get(e.cell)?;
+        let text = self.notebook.cell_text(e.cell);
+        let byte = text.char_indices().nth(e.cursor()).map_or(text.len(), |(b, _)| b);
+        Some(cell.body.start + byte)
+    }
+
+    /// `K` and `Space l h`: what the name at the editor's cursor is, its type
+    /// and doc comment, in a card. With a cell chosen and not edited, the
+    /// cell's first goal, or else the first name it declares.
+    fn hover(&mut self, step: &mut Step) {
+        let at = match self.cursor_in_file() {
+            Some(at) => at,
+            None => {
+                if self.focus == Focus::Edit {
+                    self.message = "hover is for code: this is text".into();
+                    return;
+                }
+                let Some(cell) = self.selected_cell() else {
+                    self.message = "K says what a name is: choose a cell, or edit one and put the cursor on the name".into();
+                    return;
+                };
+                let body = self.notebook.cells()[cell].body.clone();
+                if let Some(goal) = self.goals.iter().find(|g| body.contains(&g.span.0)) {
+                    self.card = Some(Card::Shown(self.goal_card(goal)));
+                    return;
+                }
+                match first_declared(self.notebook.cell_text(cell)) {
+                    Some(at) => body.start + at,
+                    None => {
+                        self.message = "the cell declares nothing: edit it and put the cursor on a name, then K".into();
+                        return;
+                    }
+                }
+            }
         };
-        self.note = Some((format!("goals: {}", self.goals.len()), text));
+        self.told += 1;
+        self.card = Some(Card::Waiting(self.told));
+        step.requests.push(Request::Hover { ask: self.told, path: self.notebook.path.clone(), text: self.notebook.text.clone(), at });
+    }
+
+    /// What hover found, in its card, if the card still waits for it.
+    fn hovered(&mut self, ask: u64, said: Option<String>) {
+        if !matches!(self.card, Some(Card::Waiting(n)) if n == ask) {
+            return;
+        }
+        match said {
+            Some(md) if !md.trim().is_empty() => self.card = Some(Card::Shown(self.markdown(&md))),
+            _ => {
+                self.card = None;
+                self.message = "nothing is known of what is here: put the cursor on a name".into();
+            }
+        }
+    }
+
+    /// A goal's card: what is in scope there, and the type it wants.
+    fn goal_card(&self, goal: &Goal) -> Vec<Line<'static>> {
+        let mut out: Vec<Line<'static>> = goal.context.iter().map(|(x, t)| Line::raw(format!("{x} : {t}"))).collect();
+        if !out.is_empty() {
+            out.push(Line::styled("─".repeat(8), self.dim()));
+        }
+        out.push(Line::styled(format!("?{} : {}", goal.name, goal.ty), self.style(Style::new().fg(Color::Yellow).bold())));
+        out.push(Line::styled("a goal · Space g p searches for it · Space g t tactic mode", self.dim()));
+        out
+    }
+
+    /// The language server's markdown as lines: code blocks as code, a rule
+    /// for `---`, and `*kind*` dim.
+    fn markdown(&self, md: &str) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        let mut code = false;
+        // (blank lines are kept only in the doc comment, after the rule)
+        let mut doc = false;
+        for line in md.lines() {
+            if line.starts_with("```") {
+                code = !code;
+                continue;
+            }
+            if code {
+                out.push(Line::styled(line.to_string(), self.style(Style::new().fg(Color::Yellow).bold())));
+            } else if line.trim() == "---" {
+                doc = true;
+                out.push(Line::styled("─".repeat(8), self.dim()));
+            } else if line.starts_with('*') && !doc {
+                out.push(Line::from(self.backticked(&line.replace('*', ""))).style(self.dim()));
+            } else if line.trim().is_empty() {
+                if doc && out.last().is_some_and(|l: &Line| !l.spans.is_empty() && !l.spans.iter().all(|s| s.content.starts_with('─'))) {
+                    out.push(Line::default());
+                }
+            } else {
+                out.push(Line::from(self.backticked(line)));
+            }
+        }
+        while out.last().is_some_and(|l| l.spans.is_empty()) {
+            out.pop();
+        }
+        out
+    }
+
+    /// `g d` and `Space l d`: go to the definition of the name at the
+    /// editor's cursor.
+    fn definition(&mut self, step: &mut Step) {
+        let Some(at) = self.cursor_in_file() else {
+            self.message = "g d goes to the definition of the name at the cursor: edit the cell (Enter) and put the cursor on a name".into();
+            return;
+        };
+        self.told += 1;
+        self.defining = Some(self.told);
+        self.message = "a moment: looking for the definition".into();
+        step.requests.push(Request::Definition { ask: self.told, path: self.notebook.path.clone(), text: self.notebook.text.clone(), at });
+    }
+
+    /// Where go to definition found the name: in this notebook, its cell
+    /// chosen and the cursor put there; in a notebook elsewhere, that one
+    /// opened; anywhere else, said where.
+    fn defined(&mut self, ask: u64, place: Option<Place>, why: String) {
+        if self.defining != Some(ask) {
+            return;
+        }
+        self.defining = None;
+        let Some(place) = place else {
+            self.message = why;
+            return;
+        };
+        if place.here {
+            let Some(cell) = self.notebook.cells().iter().position(|c| c.body.start <= place.at && place.at <= c.body.end) else {
+                self.message = format!("it is defined at line {}, which is in no cell", place.line);
+                return;
+            };
+            let text = self.notebook.cell_text(cell);
+            let byte = place.at - self.notebook.cells()[cell].body.start;
+            let ch = text.get(..byte).map_or(0, |t| t.chars().count());
+            let same = self.editor.as_ref().is_some_and(|e| e.cell == cell && !self.prose_edit);
+            if !same {
+                self.choose_cell(cell);
+                self.edit(Mode::Normal, false);
+            }
+            if let Some(e) = self.editor.as_mut() {
+                e.put_cursor(ch);
+            }
+            self.follow = true;
+            self.message = format!("defined here, at line {}", place.line);
+            return;
+        }
+        let shown = place.path.display().to_string();
+        if idyllic::literate::is_literate(&place.path) && place.path.is_file() {
+            self.message = format!("defined in {shown}:{}, opened", place.line);
+            self.open = Some(place.path);
+        } else {
+            self.message = format!("defined in {shown}:{}", place.line);
+        }
+    }
+
+    /// A notebook go to definition asks to open in place of this one.
+    pub fn take_open(&mut self) -> Option<PathBuf> {
+        self.open.take()
+    }
+
+    /// `Space l f`: the chosen code cell set out with `idyll fmt`, as the
+    /// formatter sets out a literate module's cells, each as a file.
+    fn format_cell(&mut self) {
+        let Some(cell) = self.editor.as_ref().filter(|_| !self.prose_edit && self.focus == Focus::Edit).map(|e| e.cell).or(self.selected_cell()) else {
+            self.message = "Space l f sets out a code cell: choose one first".into();
+            return;
+        };
+        if self.notebook.cells()[cell].kind != Kind::Code {
+            self.message = "Space l f sets out code cells (idyll fmt leaves eval cells and sketches as they are)".into();
+            return;
+        }
+        let text = self.notebook.cell_text(cell).to_string();
+        match idyllic_format::format(&text) {
+            Ok(out) if out == text => self.message = "the cell is set out already".into(),
+            Ok(out) => {
+                let Some(i) = self.notebook.set_body(cell, &out) else { return };
+                self.choose_cell(i);
+                // the editor, if it is on the cell, has the text set out
+                if let Some(e) = self.editor.as_mut().filter(|e| e.cell == cell && !self.prose_edit) {
+                    let (at, mode) = (e.cursor(), e.mode);
+                    let mut fresh = CellEditor::new(i, &out, mode);
+                    fresh.put_cursor(at);
+                    *e = fresh;
+                }
+                self.tokens.clear();
+                self.changed();
+                self.message = "set out with idyll fmt".into();
+            }
+            Err(_) => self.message = "the cell does not parse as it is, so idyll fmt leaves it".into(),
+        }
+    }
+
+    /// What the last load's diagnostics say of each cell: each placed in
+    /// the cell its span starts in, as the cells were then.
+    fn placed(&mut self, problems: Vec<Problem>) {
+        self.diagnostics.clear();
+        self.elsewhere = 0;
+        let text = &self.notebook.text;
+        for p in problems {
+            let found = self.bodies.iter().position(|b| b.start <= p.span.0 && p.span.0 <= b.end && b.start < b.end);
+            let Some(cell) = found else {
+                if p.level == Level::Error {
+                    self.elsewhere += 1;
+                }
+                continue;
+            };
+            let body = &self.bodies[cell];
+            let span = (p.span.0 - body.start, p.span.1.min(body.end).max(p.span.0) - body.start);
+            let before = text.get(..p.span.0).unwrap_or("");
+            let line = before.matches('\n').count() + 1;
+            let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+            self.diagnostics.push(Diag { cell, span, level: p.level, message: p.message, detail: p.detail, line, col });
+        }
+        self.diag_cells = self.bodies.len();
+        self.fresh = true;
+        // the chosen cell, grown by what is said of it, kept on screen
+        if self.selected_cell().is_some_and(|c| self.diagnostics.iter().any(|d| d.cell == c)) {
+            self.follow = true;
+        }
+    }
+
+    /// The diagnostics of cell `cell`, as the last load placed them, while
+    /// the cells are those they were placed in.
+    fn diags_of(&self, cell: usize) -> impl Iterator<Item = &Diag> + '_ {
+        let same = self.diag_cells == self.notebook.cells().len();
+        self.diagnostics.iter().filter(move |d| same && d.cell == cell)
+    }
+
+    /// What is shown under a cell's code of what the checker said of it,
+    /// each line at most `width` wide: a rule naming how many, and each
+    /// message, its place first.
+    fn diag_lines(&self, cell: usize, width: usize) -> Vec<Line<'static>> {
+        let diags: Vec<&Diag> = self.diags_of(cell).collect();
+        if diags.is_empty() {
+            return Vec::new();
+        }
+        let width = width.max(8);
+        let mut out = Vec::new();
+        let count = |level: Level, one: &str, many: &str| {
+            let n = diags.iter().filter(|d| d.level == level).count();
+            (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }))
+        };
+        let label: Vec<String> = [count(Level::Error, "error", "errors"), count(Level::Warning, "warning", "warnings"), count(Level::Goal, "goal", "goals")].into_iter().flatten().collect();
+        let label = format!("{} ", label.join(" · "));
+        out.push(Line::styled(format!("{label}{}", "─".repeat(width.saturating_sub(label.chars().count() + 1))), self.dim()));
+        for d in diags {
+            let (mark, style) = match d.level {
+                Level::Error => ("error", self.style(Style::new().fg(Color::Red))),
+                Level::Warning => ("warning", self.style(Style::new().fg(Color::Yellow))),
+                Level::Goal => ("goal", self.dim()),
+            };
+            let head = format!("{}:{} {mark}: {}", d.line, d.col, d.message);
+            out.extend(wrap(&head, width).into_iter().map(|l| Line::styled(l, style)));
+            for more in d.detail.iter().take(3) {
+                out.extend(wrap(more.trim(), width.saturating_sub(2).max(8)).into_iter().map(|l| Line::styled(format!("  {l}"), self.dim())));
+            }
+        }
+        let most = 12;
+        if out.len() > most {
+            let n = out.len() - (most - 1);
+            out.truncate(most - 1);
+            out.push(Line::styled(format!("… {n} more lines"), self.dim()));
+        }
+        out
+    }
+
+    /// `Space g g`: the goals pane, in the side pane, with the keys.
+    fn open_goals(&mut self) {
+        if self.focus != Focus::Side {
+            self.side_from = self.focus;
+        }
+        if !matches!(self.side, Some(Side::Goals)) {
+            // the goal in the chosen cell, to start with
+            let cell = self.selected_cell().map(|i| self.notebook.cells()[i].fence.start..self.notebook.cell_end(i));
+            self.goal_chosen = cell.and_then(|r| self.goals.iter().position(|g| r.contains(&g.span.0))).unwrap_or(0);
+        }
+        self.side = Some(Side::Goals);
+        self.focus = Focus::Side;
+    }
+
+    /// The goal `Space g t` and `Space g p` work on: the one chosen in the
+    /// goals pane, while it has the keys, or else the first in the chosen
+    /// cell, or else the first in the notebook.
+    fn goal_at_hand(&self) -> Option<&Goal> {
+        if self.focus == Focus::Side && matches!(self.side, Some(Side::Goals)) {
+            return self.goals.get(self.goal_chosen.min(self.goals.len().saturating_sub(1)));
+        }
+        let in_cell = |g: &&Goal| self.selected_cell().is_some_and(|i| self.notebook.cells()[i].fence.start <= g.span.0 && g.span.0 < self.notebook.cell_end(i));
+        self.goals.iter().find(in_cell).or(self.goals.first())
+    }
+
+    /// `Space g p`: proof search on the goal at hand, its terms offered in a
+    /// picker once the worker has them.
+    fn search_goal(&mut self, step: &mut Step) {
+        if !self.loaded {
+            self.message = "a moment: the code is being checked".into();
+            return;
+        }
+        if self.errors > 0 {
+            self.message = "the code has errors: proof search fills a goal in code that checks, but for its goals".into();
+            return;
+        }
+        let Some(goal) = self.goal_at_hand().cloned() else {
+            self.message = "there are no goals in the code: write ?name where a proof is wanted".into();
+            return;
+        };
+        self.found = Some(Found::Searching(goal.name.clone()));
+        step.requests.push(Request::Search { generation: self.generation, code: self.notebook.read.code.clone(), goal });
+    }
+
+    /// A key while proof search's picker is open.
+    fn found_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(found) = self.found.as_mut() else { return };
+        let close = matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) || (ctrl && key.code == KeyCode::Char('c'));
+        match found {
+            Found::Searching(_) => {
+                if close {
+                    self.found = None;
+                }
+            }
+            Found::Terms { goal, terms, chosen } => match key.code {
+                _ if close => self.found = None,
+                KeyCode::Down | KeyCode::Char('j') => *chosen = (*chosen + 1).min(terms.len() - 1),
+                KeyCode::Char('n') if ctrl => *chosen = (*chosen + 1).min(terms.len() - 1),
+                KeyCode::Up | KeyCode::Char('k') => *chosen = chosen.saturating_sub(1),
+                KeyCode::Char('p') if ctrl => *chosen = chosen.saturating_sub(1),
+                KeyCode::Enter => {
+                    let (goal, term) = (goal.clone(), terms[*chosen].clone());
+                    self.found = None;
+                    self.fill(&goal, &term);
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// Put `term` in the place of the goal `?goal`, and check the code again.
+    fn fill(&mut self, goal: &str, term: &str) {
+        let Some(g) = self.goals.iter().find(|g| g.name == goal) else {
+            self.message = format!("?{goal} is not in the code any more");
+            return;
+        };
+        let (s, e) = g.span;
+        let mut text = self.notebook.text.clone();
+        if !(s <= e && e <= text.len() && text.is_char_boundary(s) && text.is_char_boundary(e)) {
+            return;
+        }
+        text.replace_range(s..e, term);
+        self.notebook.replace(text);
+        self.settled();
+        self.message = format!("?{goal} is filled with {term}");
     }
 
     /// What each key does after `Space`, or after `Space` and `prefix`: the
@@ -703,12 +1171,15 @@ impl View {
     fn menu(&self, prefix: char) -> (&'static str, Vec<(&'static str, &'static str)>) {
         match prefix {
             'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
-            'l' => ("Space l · the lesson", vec![("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")]),
-            'g' => ("Space g · goals", vec![("t", "tactic mode on a goal"), ("g", "list the goals")]),
+            'L' => ("Space L · the lesson", vec![("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")]),
+            'l' => ("Space l · language", vec![("h", "what the name is (hover)"), ("d", "go to its definition"), ("f", "set out the cell (idyll fmt)")]),
+            'g' => ("Space g · goals", vec![("g", "the goals pane"), ("p", "proof search on a goal"), ("t", "tactic mode on a goal")]),
+            // in a cell's editor, only the language menu
+            _ if self.focus == Focus::Edit => ("Space", vec![("l", "language…"), ("Esc", "nothing")]),
             _ => {
-                let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("i", "this cell at each stage"), ("c", "cells…"), ("g", "goals…")];
+                let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("i", "this cell at each stage"), ("c", "cells…"), ("g", "goals…"), ("l", "language…")];
                 if self.lesson.is_some() {
-                    entries.push(("l", "the lesson…"));
+                    entries.push(("L", "the lesson…"));
                 }
                 entries.push(("f", "open a file…"));
                 entries.push(("F", "find a declaration…"));
@@ -732,10 +1203,9 @@ impl View {
             return;
         }
         let name = name.map(|n| n.trim_start_matches('?'));
-        let in_cell = |g: &&Goal| self.selected_cell().is_some_and(|i| self.notebook.cells()[i].fence.contains(&g.span.0));
         let goal = match name {
             Some(n) => self.goals.iter().find(|g| g.name == n),
-            None => self.goals.iter().find(in_cell).or(self.goals.first()),
+            None => self.goal_at_hand(),
         };
         let Some(goal) = goal else {
             self.message = match name {
@@ -846,6 +1316,7 @@ impl View {
     fn settled(&mut self) {
         let now = Instant::now();
         self.dirty = Some(now.checked_sub(SETTLE).unwrap_or(now));
+        self.fresh = false;
         self.tokens.clear();
         self.follow = true;
     }
@@ -890,9 +1361,9 @@ impl View {
             }
             Some(Answer::Said(yes, no)) => {
                 let right = learn::says(said, yes, no);
-                self.checked(right, if right { Vec::new() } else { vec![format!("not \"{said}\": think again, or Space l h for a hint")] });
+                self.checked(right, if right { Vec::new() } else { vec![format!("not \"{said}\": think again, or Space L h for a hint")] });
             }
-            None => self.note = Some(("the lesson".into(), "this one is checked with Space l k, not answered".into())),
+            None => self.note = Some(("the lesson".into(), "this one is checked with Space L k, not answered".into())),
         }
     }
 
@@ -900,10 +1371,10 @@ impl View {
         let Some(lesson) = self.the_lesson() else { return };
         if passed {
             let kept = learn::mark_done(&lesson.id).err().map(|e| format!("\n(it could not be kept as done: {e})")).unwrap_or_default();
-            let next = if self.lesson.is_some_and(|n| n + 1 < learn::course().lessons.len()) { "Space l n goes on to the next lesson." } else { "That was the last lesson." };
+            let next = if self.lesson.is_some_and(|n| n + 1 < learn::course().lessons.len()) { "Space L n goes on to the next lesson." } else { "That was the last lesson." };
             self.note = Some(("done ✓".into(), format!("{}\n{}\n{next}{kept}", said.join("\n"), lesson.why).trim_start().to_string()));
         } else {
-            self.note = Some(("not yet".into(), format!("{}\nSpace l h gives a hint.", said.join("\n"))));
+            self.note = Some(("not yet".into(), format!("{}\nSpace L h gives a hint.", said.join("\n"))));
         }
     }
 
@@ -914,7 +1385,7 @@ impl View {
         }
         let n = self.hints_shown.min(lesson.hints.len() - 1);
         self.hints_shown = n + 1;
-        let more = if self.hints_shown < lesson.hints.len() { "Space l h again for another." } else { "Space l s shows a solution." };
+        let more = if self.hints_shown < lesson.hints.len() { "Space L h again for another." } else { "Space L s shows a solution." };
         self.note = Some((format!("hint {} of {}", n + 1, lesson.hints.len()), format!("{}\n{more}", lesson.hints[n])));
     }
 
@@ -1089,15 +1560,20 @@ impl View {
     }
 
     /// A key in the side pane: the viewer's, but `:`, which is the
-    /// prompt's.
-    fn side_key(&mut self, key: KeyEvent) {
+    /// prompt's; or the goals pane's.
+    fn side_key(&mut self, key: KeyEvent, step: &mut Step) {
         if key.code == KeyCode::Char(':') {
             self.focus = Focus::Prompt;
             self.prompt.set(":");
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if matches!(self.side, Some(Side::Goals)) {
+            self.goals_key(key, step);
+            return;
+        }
         let close = match self.side.as_mut() {
+            Some(Side::Goals) => false,
             Some(Side::Ir(viewer)) => viewer.key(key),
             Some(Side::Waiting(..)) => matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) || (ctrl && key.code == KeyCode::Char('c')),
             None => {
@@ -1110,9 +1586,55 @@ impl View {
         }
     }
 
+    /// A key in the goals pane: `j` `k` choose a goal, `Enter` goes to its
+    /// cell, `t` begins tactic mode on it, `p` searches for it, and the
+    /// Space menu works as from the cells.
+    fn goals_key(&mut self, key: KeyEvent, step: &mut Step) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.space.is_some() || key.code == KeyCode::Char(' ') {
+            self.cells_key(key, step);
+            return;
+        }
+        let n = self.goals.len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.close_side(),
+            KeyCode::Char('c') if ctrl => self.close_side(),
+            KeyCode::Tab => self.focus = Focus::Prompt,
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => self.goal_chosen = (self.goal_chosen + 1).min(n - 1),
+            KeyCode::Up | KeyCode::Char('k') => self.goal_chosen = self.goal_chosen.saturating_sub(1),
+            KeyCode::Home | KeyCode::Char('g') => self.goal_chosen = 0,
+            KeyCode::End | KeyCode::Char('G') => self.goal_chosen = n.saturating_sub(1),
+            KeyCode::Enter => match self.goals.get(self.goal_chosen).map(|g| g.span.0) {
+                Some(at) => match self.notebook.cells().iter().position(|c| c.body.start <= at && at <= c.body.end) {
+                    Some(cell) => {
+                        self.choose_cell(cell);
+                        self.focus = Focus::Cells;
+                    }
+                    None => self.message = "that goal is in no cell".into(),
+                },
+                None => self.message = "there are no goals: write ?name where a part of the code is still to be written".into(),
+            },
+            KeyCode::Char('t') => match self.goals.get(self.goal_chosen).map(|g| g.name.clone()) {
+                Some(name) => self.begin_proof(Some(&name)),
+                None => self.message = "there are no goals to prove".into(),
+            },
+            KeyCode::Char('p') => self.search_goal(step),
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let mut step = Step::default();
         self.message.clear();
+        // the hover card goes at the next key, which does what it does
+        // (but Esc, which only closes it)
+        if self.card.take().is_some() && key.code == KeyCode::Esc {
+            return step;
+        }
+        if self.found.is_some() {
+            self.found_key(key);
+            return step;
+        }
         if self.finder.is_some() {
             self.finder_key(key);
             return step;
@@ -1139,10 +1661,10 @@ impl View {
         }
         match self.focus {
             Focus::Cells => self.cells_key(key, &mut step),
-            Focus::Edit => self.edit_key(key),
+            Focus::Edit => self.edit_key(key, &mut step),
             Focus::Prompt => self.prompt_key(key, &mut step),
             Focus::Tree => self.tree_key(key, &mut step),
-            Focus::Side => self.side_key(key),
+            Focus::Side => self.side_key(key, &mut step),
         }
         step
     }
@@ -1208,14 +1730,19 @@ impl View {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let n = self.pieces().len();
         match self.space.take() {
-            Some('l') => {
+            Some('L') => {
                 self.lesson_key(key, step);
+                return;
+            }
+            Some('l') => {
+                self.language_key(key, step);
                 return;
             }
             Some('g') => {
                 match key.code {
                     KeyCode::Char('t') => self.begin_proof(None),
-                    KeyCode::Char('g') => self.list_goals(),
+                    KeyCode::Char('g') => self.open_goals(),
+                    KeyCode::Char('p') => self.search_goal(step),
                     _ => {}
                 }
                 return;
@@ -1258,6 +1785,7 @@ impl View {
             KeyCode::Char('i') if n > 0 => self.edit(Mode::Insert, false),
             KeyCode::Char('a') if n > 0 => self.edit(Mode::Insert, true),
             KeyCode::Char('o') => self.new_cell(Kind::Code, ""),
+            KeyCode::Char('K') => self.hover(step),
             KeyCode::Char('d') if ctrl => self.scroll_by(page as isize),
             KeyCode::Char('u') if ctrl => self.scroll_by(-(page as isize)),
             KeyCode::PageDown => self.scroll_by(page as isize),
@@ -1292,8 +1820,8 @@ impl View {
                     self.space = Some('g');
                     return;
                 }
-                KeyCode::Char('l') => {
-                    self.space = Some('l');
+                KeyCode::Char(c @ ('l' | 'L')) => {
+                    self.space = Some(c);
                     return;
                 }
                 KeyCode::Char('r') => match self.selected_cell().map(|i| (i, self.notebook.cells()[i].kind)) {
@@ -1422,6 +1950,8 @@ impl View {
         if let Some(prefix) = self.space {
             self.draw_menu(frame, prefix, body);
         }
+        self.draw_card(frame, body);
+        self.draw_found(frame, over);
         if let Some(picker) = self.picker.as_mut() {
             picker.draw(frame, over, self.plain);
         }
@@ -1447,11 +1977,148 @@ impl View {
         let on = self.focus == Focus::Side;
         match self.side.as_mut() {
             Some(Side::Ir(viewer)) => viewer.draw_in(frame, area, on),
+            Some(Side::Goals) => self.draw_goals(frame, area, on),
             Some(Side::Waiting(_, title)) => {
                 let title = format!(" :ir {} ", finder::truncate(title, (area.width as usize).saturating_sub(10).max(8)));
                 self.draw_waiting(frame, area, &title, "a moment: the compiler is at work");
             }
             None => {}
+        }
+    }
+
+    /// The hover card, floating under its anchor (or over it, when there is
+    /// no room under), within `over`.
+    fn draw_card(&self, frame: &mut Frame, over: Rect) {
+        let lines = match &self.card {
+            Some(Card::Shown(lines)) => lines.clone(),
+            Some(Card::Waiting(_)) => vec![Line::styled("a moment…", self.dim())],
+            None => return,
+        };
+        let most_w = (over.width as usize).saturating_sub(2).min(80);
+        // long lines wrapped, at spaces
+        let mut shown: Vec<Line<'static>> = Vec::new();
+        for l in lines {
+            let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
+            if text.chars().count() + 4 <= most_w {
+                shown.push(l);
+            } else {
+                let style = l.spans.first().map_or(l.style, |s| s.style.patch(l.style));
+                shown.extend(wrap(&text, most_w.saturating_sub(4).max(8)).into_iter().map(|t| Line::styled(t, style)));
+            }
+        }
+        let most_h = (over.height as usize).saturating_sub(2).min(14);
+        if shown.len() > most_h.saturating_sub(2) {
+            let n = shown.len() - most_h.saturating_sub(3);
+            shown.truncate(most_h.saturating_sub(3));
+            shown.push(Line::styled(format!("… {n} more lines"), self.dim()));
+        }
+        let width = (shown.iter().map(Line::width).max().unwrap_or(0) + 4).clamp(16, most_w.max(16)) as u16;
+        let height = shown.len() as u16 + 2;
+        if width > over.width || height > over.height {
+            return;
+        }
+        let (ax, ay) = self.anchor.unwrap_or((over.x + 2, over.y));
+        let x = ax.min(over.x + over.width - width).max(over.x);
+        let y = if ay + 1 + height <= over.y + over.height { ay + 1 } else { ay.saturating_sub(height).max(over.y) };
+        let rect = Rect { x, y, width, height };
+        frame.render_widget(ratatui::widgets::Clear, rect);
+        let block = Block::bordered().border_type(BorderType::Rounded).border_style(self.accent());
+        let inner = block.inner(rect);
+        frame.render_widget(block, rect);
+        frame.render_widget(Paragraph::new(shown), Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner });
+    }
+
+    /// Proof search's picker, floating over the notebook.
+    fn draw_found(&self, frame: &mut Frame, over: Rect) {
+        let Some(found) = &self.found else { return };
+        let area = finder::popup(over);
+        let wanted = match found {
+            Found::Searching(_) => 3,
+            Found::Terms { terms, .. } => terms.len() as u16 + 3,
+        };
+        let area = Rect { height: area.height.min(16).min(wanted), ..area };
+        match found {
+            Found::Searching(goal) => self.draw_waiting(frame, area, &format!(" Proof search · ?{goal} "), "a moment: searching, and checking each term found"),
+            Found::Terms { goal, terms, chosen } => {
+                frame.render_widget(ratatui::widgets::Clear, area);
+                let s = if terms.len() == 1 { "" } else { "s" };
+                let title = format!(" Proof search · ?{goal} · {} term{s} the checker takes ", terms.len());
+                let block = Block::bordered().border_type(BorderType::Rounded).border_style(self.accent()).title(Line::styled(title, self.style(Style::new().bold())));
+                let inner = block.inner(area);
+                frame.render_widget(block, area);
+                let room = (inner.height as usize).saturating_sub(1).max(1);
+                let first = chosen.saturating_sub(room - 1);
+                let mut lines: Vec<Line<'static>> = terms
+                    .iter()
+                    .enumerate()
+                    .skip(first)
+                    .take(room)
+                    .map(|(i, t)| {
+                        let t = finder::truncate(t, (inner.width as usize).saturating_sub(4).max(8));
+                        if i == *chosen { Line::styled(format!("▸ {t}"), self.accent().bold().add_modifier(Modifier::REVERSED)) } else { Line::raw(format!("  {t}")) }
+                    })
+                    .collect();
+                lines.push(Line::styled(" ↑↓ choose · Enter fill the goal · Esc close", self.dim()));
+                frame.render_widget(Paragraph::new(lines), inner);
+            }
+        }
+    }
+
+    /// The goals pane in `area`: each goal, its type and what is in scope
+    /// there, the chosen one marked.
+    fn draw_goals(&self, frame: &mut Frame, area: Rect, on: bool) {
+        frame.render_widget(ratatui::widgets::Clear, area);
+        let border = if on { self.accent() } else { self.dim() };
+        let n = self.goals.len();
+        let title = format!(" goals · {n} ");
+        let block = Block::bordered().border_type(BorderType::Rounded).border_style(border).title(Line::styled(title, self.style(Style::new().bold())));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let inner = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner };
+        let w = (inner.width as usize).max(8);
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut top_of_chosen = 0;
+        if self.goals.is_empty() {
+            for l in wrap("No goals. A goal, ?name, is a part of the code not written yet: the checker says what type is wanted there and what is in scope.", w) {
+                lines.push(Line::styled(l, self.dim()));
+            }
+        }
+        let chosen = self.goal_chosen.min(n.saturating_sub(1));
+        for (i, g) in self.goals.iter().enumerate() {
+            if i == chosen {
+                top_of_chosen = lines.len();
+            }
+            let here = i == chosen;
+            let head = self.style(Style::new().fg(Color::Yellow).bold());
+            let head = if here && on { head.add_modifier(Modifier::REVERSED) } else { head };
+            let mark = if here { "▸ " } else { "  " };
+            for (k, l) in wrap(&format!("?{} : {}", g.name, g.ty), w.saturating_sub(2)).into_iter().enumerate() {
+                lines.push(Line::from(vec![Span::styled(if k == 0 { mark } else { "  " }, self.accent()), Span::styled(l, head)]));
+            }
+            let line = self.notebook.text.get(..g.span.0).map_or(0, |t| t.matches('\n').count() + 1);
+            let cell = self.notebook.cells().iter().position(|c| c.body.start <= g.span.0 && g.span.0 <= c.body.end);
+            let whose = match cell.and_then(|c| self.notebook.cells()[c].id.clone()) {
+                Some(id) => format!("    line {line} · cell {id}"),
+                None => format!("    line {line}"),
+            };
+            lines.push(Line::styled(whose, self.dim()));
+            for (x, t) in &g.context {
+                for l in wrap(&format!("{x} : {t}"), w.saturating_sub(4)) {
+                    lines.push(Line::raw(format!("    {l}")));
+                }
+            }
+            lines.push(Line::default());
+        }
+        // the chosen goal kept on screen
+        let h = inner.height as usize;
+        let skip = if top_of_chosen + 3 > h { top_of_chosen + 3 - h } else { 0 };
+        let lines: Vec<Line<'static>> = lines.into_iter().skip(skip).collect();
+        let footer = Line::styled("Enter go · t tactic mode · p search", self.dim());
+        if h > 2 {
+            frame.render_widget(Paragraph::new(lines), Rect { height: inner.height - 1, ..inner });
+            frame.render_widget(Paragraph::new(footer), Rect { y: inner.y + inner.height - 1, height: 1, ..inner });
+        } else {
+            frame.render_widget(Paragraph::new(lines), inner);
         }
     }
 
@@ -1570,6 +2237,12 @@ impl View {
         if let Some(at) = cursor {
             frame.set_cursor_position(at);
         }
+        // where a card goes: under the cursor, or the chosen piece's first line
+        self.anchor = cursor.or_else(|| {
+            let (top, _) = chosen?;
+            let y = (top + 1).checked_sub(self.scroll)?;
+            (y < self.height).then(|| (area.x + 2, area.y + y as u16))
+        });
         let buf = frame.buffer_mut();
         for row in 0..area.height {
             let from = self.scroll + row as usize;
@@ -1605,7 +2278,7 @@ impl View {
                 }
                 Piece::Cell(i) => {
                     let lines = self.code(i, width.saturating_sub(4) as usize);
-                    let mut h = 2 + lines.len().max(1);
+                    let mut h = 2 + lines.len().max(1) + self.diag_lines(i, width.saturating_sub(4) as usize).len();
                     if self.notebook.cells()[i].kind == Kind::Run {
                         h += 1 + self.output_lines(i).len();
                     }
@@ -1770,6 +2443,47 @@ impl View {
         let inner = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner };
         let code_h = code.len().max(1) as u16;
         Paragraph::new(code).render(Rect { height: code_h.min(inner.height), ..inner }, buf);
+        // what the checker said: each place underlined, while the cell is
+        // as it was checked, and each message under the code
+        if self.fresh {
+            let text = self.notebook.cell_text(cell);
+            for d in self.diags_of(cell) {
+                let colour = match d.level {
+                    Level::Error => Color::Red,
+                    Level::Warning => Color::Yellow,
+                    Level::Goal => Color::Magenta,
+                };
+                let mark = self.style(Style::new().fg(colour)).add_modifier(Modifier::UNDERLINED);
+                let (s, e) = d.span;
+                let e = if e > s { e } else { text[s.min(text.len())..].chars().next().map_or(s, |c| s + c.len_utf8()) };
+                let Some(part) = text.get(s..e.min(text.len())) else { continue };
+                let line = text[..s].matches('\n').count();
+                let mut col = text[..s].rsplit('\n').next().map_or(0, |l| l.chars().count());
+                let mut row = line;
+                for ch in part.chars() {
+                    if ch == '\n' {
+                        row += 1;
+                        col = 0;
+                        continue;
+                    }
+                    if (row as u16) < code_h.min(inner.height)
+                        && (col as u16) < inner.width
+                        && let Some(c) = buf.cell_mut((inner.x + col as u16, inner.y + row as u16))
+                    {
+                        c.set_style(mark);
+                    }
+                    col += 1;
+                }
+            }
+        }
+        let diags = self.diag_lines(cell, inner.width.saturating_sub(1) as usize);
+        let code_h = if diags.is_empty() || inner.height <= code_h {
+            code_h
+        } else {
+            let h = (diags.len() as u16).min(inner.height - code_h);
+            Paragraph::new(diags).render(Rect { y: inner.y + code_h, height: h, ..inner }, buf);
+            code_h + h
+        };
         // what is selected, shown reversed
         if let Some((lo, hi)) = editing.and_then(CellEditor::selection) {
             let e = editing.expect("a selection is an editor's");
@@ -1806,6 +2520,19 @@ impl View {
         let (label, text) = match (&self.note, &self.answer) {
             (Some((label, text)), _) => (label.clone(), text.as_str()),
             (None, Some((entry, said, _))) => (format!("> {entry}"), said.as_str()),
+            // each error placed in its cell is said there: here, only where
+            _ if self.errors > 0 && self.elsewhere == 0 && self.fresh && self.diagnostics.iter().any(|d| d.level == Level::Error) => {
+                out.push(rule("what is wrong with the code, under each cell"));
+                let errors: Vec<&Diag> = self.diagnostics.iter().filter(|d| d.level == Level::Error).collect();
+                for d in errors.iter().take(most - 1) {
+                    let line = format!(" line {}: {}", d.line, d.message);
+                    out.push(Line::raw(finder::truncate(&line, (width as usize).saturating_sub(1).max(8))));
+                }
+                if errors.len() > most - 1 {
+                    out.push(Line::styled(format!(" … {} more", errors.len() - (most - 1)), self.dim()));
+                }
+                return out;
+            }
             _ if self.errors > 0 => ("what is wrong with the code".to_string(), self.problems.as_str()),
             _ => return out,
         };
@@ -1891,6 +2618,10 @@ impl View {
             "Ctrl-w  h the pane to the left · l the pane to the right · w the next".into()
         } else if self.window {
             "Ctrl-w  h the file tree · l the notebook · w the other".into()
+        } else if self.found.is_some() {
+            "PROOF SEARCH  ↑↓ choose · Enter fill the goal · Esc close".into()
+        } else if self.focus == Focus::Side && matches!(self.side, Some(Side::Goals)) {
+            "GOALS  j/k choose · Enter its cell · t tactic mode · p proof search · Ctrl-w h the notebook · Esc close".into()
         } else if self.focus == Focus::Side {
             "IR  ←→ stage · ↑↓ scroll · Ctrl-w h the notebook · : the prompt · Esc close".into()
         } else if let Some(prefix) = self.space {
@@ -1899,7 +2630,7 @@ impl View {
         } else if let Some(e) = self.editor.as_ref().filter(|_| self.focus == Focus::Edit) {
             match e.mode {
                 Mode::Insert => "INSERT  type · Enter a new line · Tab two spaces · Esc normal mode".into(),
-                Mode::Normal => "NORMAL  hjkl w b e move · x line · d c change · y p · u undo · i a o insert · Esc leave".into(),
+                Mode::Normal => "NORMAL  hjkl w b e move · x line · d c change · y p · u undo · i a o insert · K what is it · gd definition · Esc leave".into(),
             }
         } else if self.focus == Focus::Tree {
             "TREE  j/k move · Enter/l open · h close · o $EDITOR · Ctrl-w l the notebook · Space e hide · Esc back".into()
@@ -1909,9 +2640,9 @@ impl View {
             "Enter run · ↑↓ earlier entries · Ctrl-f find · :t E its type · :ir E its stages · :tactic ?goal · Esc back".into()
         } else {
             if self.lesson.is_some() {
-                "j/k cell · Enter edit · Space l k check · Space l h hint · Space r run · Tab prompt · q quit".into()
+                "j/k cell · Enter edit · Space L k check · Space L h hint · Space r run · Tab prompt · q quit".into()
             } else {
-                "j/k cell · Enter edit · o new cell · Space r run · Space f files · Space F find · Space i IR · Tab prompt · q quit".into()
+                "j/k cell · Enter edit · o new cell · K what is it · Space r run · Space f files · Space F find · Space g goals · Tab prompt · q quit".into()
             }
         };
         frame.render_widget(Paragraph::new(Line::styled(format!(" {hints}"), self.dim())), area);
@@ -1920,6 +2651,42 @@ impl View {
             frame.render_widget(Paragraph::new(Line::styled(format!("running eval cell {at} "), self.accent())).right_aligned(), area);
         }
     }
+}
+
+/// Where the first name `text` (a cell's code) declares is, as a byte: the
+/// name a line at the margin starts with, after the word that declares it
+/// (`data`, `trait` and the like) if there is one, or `None` when no line
+/// declares anything.
+fn first_declared(text: &str) -> Option<usize> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        if !line.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '@') {
+            continue;
+        }
+        let mut rest = line;
+        let mut offset = start;
+        loop {
+            let first: String = rest.chars().take_while(|&c| word(c) || c == '@').collect();
+            let skip = matches!(first.as_str(), "@pub" | "data" | "codata" | "type" | "effect" | "trait" | "record" | "instance" | "module" | "@terminating" | "@total" | "@inline");
+            if first.is_empty() || first == "use" || first == "fixity" || first.starts_with("infix") {
+                break;
+            }
+            if !skip {
+                return Some(offset);
+            }
+            let after = &rest[first.len()..];
+            let spaces = after.len() - after.trim_start_matches(' ').len();
+            if spaces == 0 {
+                break;
+            }
+            offset += first.len() + spaces;
+            rest = &after[spaces..];
+        }
+    }
+    None
 }
 
 /// `text` cut into lines of at most `width` characters, at spaces where it
@@ -2063,7 +2830,7 @@ mod tests {
         std::fs::write(&path, BOOK).expect("written");
         let mut v = View::new(Notebook::open(&path).expect("read"), None).plain();
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
-        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new() });
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
         v.key(key('j'));
         v.key(key('j'));
         v.key(key(' '));
@@ -2087,7 +2854,7 @@ mod tests {
         let mut v = view();
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
         let _ = v.reloaded();
-        v.reply(Reply::Loaded { generation, problems: "old".into(), errors: 3, tokens: Vec::new(), goals: Vec::new() });
+        v.reply(Reply::Loaded { generation, problems: "old".into(), errors: 3, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
         assert!(v.busy(), "still waiting for the newer load");
     }
 
@@ -2204,7 +2971,7 @@ mod tests {
             _ => panic!("a load"),
         };
         let goal = Goal { name: "p".into(), ty: "Eq Nat (S n) (S n)".into(), context: vec![("n".into(), "Nat".into())], span: (0, 0) };
-        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![goal] });
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![goal], diagnostics: Vec::new() });
         v.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         for c in ":tactic ?p".chars() {
             v.key(key(c));
@@ -2250,7 +3017,8 @@ mod tests {
         v.key(key('g'));
         let s = screen(&mut v, 60, 30);
         assert!(!s.iter().any(|l| l.contains("╭ Space")), "the menu goes once a key is chosen: {}", s.join("\n"));
-        assert!(s.iter().any(|l| l.starts_with("─ goals: 0 ")), "{}", s.join("\n"));
+        // (Space g g is the goals pane now, which floats over a narrow screen)
+        assert!(s.iter().any(|l| l.contains(" goals · 0 ")), "{}", s.join("\n"));
     }
 
     /// A folder of notebooks and a file that is not one, and the view of
@@ -2605,5 +3373,295 @@ mod tests {
         v.reply(Reply::Ir { ask: v.asked, title: "steps 6".into(), tabs: tabs(), errors: None });
         let s = screen(&mut v, 120, 30);
         assert!(s.iter().any(|l| l.contains(":ir steps 6")), "{}", s.join("\n"));
+    }
+
+    /// A buffer drawn: the screen, with its styles.
+    fn drawn(v: &mut View, w: u16, h: u16) -> Buffer {
+        let mut t = Terminal::new(TestBackend::new(w, h)).expect("a test terminal");
+        t.draw(|f| v.draw(f)).expect("drawn");
+        t.backend().buffer().clone()
+    }
+
+    /// Where `needle` is on the screen `s`: its row and column.
+    fn find(s: &[String], needle: &str) -> (usize, u16) {
+        for (y, l) in s.iter().enumerate() {
+            if let Some(i) = l.find(needle) {
+                return (y, l[..i].chars().count() as u16);
+            }
+        }
+        panic!("no {needle:?} in\n{}", s.join("\n"));
+    }
+
+    const BROKEN: &str = "# Broken\n\nProse.\n\n```idyll\nx : Int\nx = \"no\"\n\ny : Int\ny = ?later\n```\n";
+
+    /// A view of [`BROKEN`], loaded with what the checker says of it.
+    fn broken() -> (View, u64) {
+        let mut v = View::new(Notebook::new(Path::new("Broken.lidl"), BROKEN.to_string()), None).plain();
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let no = BROKEN.find("\"no\"").expect("there");
+        let later = BROKEN.find("?later").expect("there");
+        let diagnostics = vec![
+            Problem { level: Level::Error, message: "type mismatch".into(), detail: vec!["expected Int, found String".into()], span: (no, no + 4) },
+            Problem { level: Level::Goal, message: "?later : Int".into(), detail: Vec::new(), span: (later, later + 6) },
+        ];
+        let goal = Goal { name: "later".into(), ty: "Int".into(), context: vec![("x".into(), "Int".into())], span: (later, later + 6) };
+        v.reply(Reply::Loaded { generation, problems: "Broken.lidl:7:5: error: type mismatch".into(), errors: 1, tokens: Vec::new(), goals: vec![goal], diagnostics });
+        (v, generation)
+    }
+
+    #[test]
+    fn what_the_checker_says_is_underlined_in_the_cell_and_said_under_its_code() {
+        let (mut v, _) = broken();
+        let buf = drawn(&mut v, 70, 30);
+        let s: Vec<String> = (0..30).map(|y| (0..70).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect::<String>().trim_end().to_string()).collect();
+        // the place is underlined, and what is not wrong is not
+        let (y, x) = find(&s, "\"no\"");
+        for dx in 0..4 {
+            assert!(buf.cell((x + dx, y as u16)).is_some_and(|c| c.modifier.contains(Modifier::UNDERLINED)), "{}", s.join("\n"));
+        }
+        assert!(!buf.cell((x - 2, y as u16)).is_some_and(|c| c.modifier.contains(Modifier::UNDERLINED)));
+        let (gy, gx) = find(&s, "?later");
+        assert!(buf.cell((gx, gy as u16)).is_some_and(|c| c.modifier.contains(Modifier::UNDERLINED)), "a goal is marked too");
+        // the messages are in the cell's box, under its code, under a rule
+        let (ry, _) = find(&s, "1 error · 1 goal ─");
+        assert!(s[ry].starts_with("│ 1 error · 1 goal ─"), "{}", s.join("\n"));
+        assert!(s[ry + 1].starts_with("│ 7:5 error: type mismatch"), "{}", s.join("\n"));
+        assert!(s[ry + 2].contains("expected Int, found String"), "{}", s.join("\n"));
+        assert!(s[ry + 3].starts_with("│ 10:5 goal: ?later : Int"), "{}", s.join("\n"));
+        assert!(s[ry + 4].starts_with("╰"), "{}", s.join("\n"));
+        // and above the prompt, where each is
+        assert!(s.iter().any(|l| l.starts_with("─ what is wrong with the code, under each cell")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l == " line 7: type mismatch"), "{}", s.join("\n"));
+        // once the cell changes, its places are no longer underlined
+        press(&mut v, "⏎i");
+        v.key(key('z'));
+        press(&mut v, "⎋⎋");
+        let buf = drawn(&mut v, 70, 30);
+        let s: Vec<String> = (0..30).map(|y| (0..70).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect::<String>().trim_end().to_string()).collect();
+        let (y, x) = find(&s, "\"no\"");
+        assert!(!buf.cell((x, y as u16)).is_some_and(|c| c.modifier.contains(Modifier::UNDERLINED)), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn an_error_in_no_cell_is_said_in_full_above_the_prompt() {
+        let mut v = View::new(Notebook::new(Path::new("Broken.lidl"), BROKEN.to_string()), None).plain();
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let diagnostics = vec![Problem { level: Level::Error, message: "elsewhere".into(), detail: Vec::new(), span: (0, 1) }];
+        v.reply(Reply::Loaded { generation, problems: "Pkg.idl:1:1: error: elsewhere".into(), errors: 1, tokens: Vec::new(), goals: Vec::new(), diagnostics });
+        let s = screen(&mut v, 70, 30);
+        assert!(s.iter().any(|l| l.starts_with("─ what is wrong with the code ─")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l == " Pkg.idl:1:1: error: elsewhere"), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn k_asks_what_a_name_is_and_shows_it_in_a_card() {
+        let mut v = view();
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        // on a chosen cell, the first name it declares
+        let step = v.key(key('K'));
+        let steps = BOOK.find("steps : Int").expect("there");
+        let ask = match step.requests.as_slice() {
+            [Request::Hover { ask, at, path, text }] => {
+                assert_eq!(*at, steps);
+                assert_eq!(path, Path::new("Collatz.lidl"));
+                assert_eq!(text, BOOK);
+                *ask
+            }
+            _ => panic!("a hover"),
+        };
+        v.reply(Reply::Hover { ask, said: Some("```idyll\nsteps : Int -> Int\n```\n\n*function*\n\n---\n\nHow many steps `n` takes.".into()) });
+        let s = screen(&mut v, 60, 30);
+        // a card under the cell's first line, over what is below it
+        let (y, _) = find(&s, "│ ╭");
+        assert!(s[y + 1].contains("│ steps : Int -> Int"), "{}", s.join("\n"));
+        assert!(s[y + 2].contains("│ function"), "{}", s.join("\n"));
+        assert!(s[y + 3].contains("│ ────────"), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("How many steps n takes.")), "{}", s.join("\n"));
+        // the next key puts it away (and Esc does only that)
+        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let s = screen(&mut v, 60, 30);
+        assert!(!s.iter().any(|l| l.contains("How many steps n")), "{}", s.join("\n"));
+        assert_eq!(v.focus, Focus::Cells);
+        // in the editor, at the cursor: eight to the right is `Int`
+        press(&mut v, "⏎llllllll");
+        let step = v.key(key('K'));
+        match step.requests.as_slice() {
+            [Request::Hover { at, .. }] => assert_eq!(*at, steps + "steps : ".len()),
+            _ => panic!("a hover at the cursor"),
+        }
+        // Space l h is the same
+        let step = { v.key(key(' ')); v.key(key('l')); v.key(key('h')) };
+        assert!(matches!(step.requests.as_slice(), [Request::Hover { .. }]));
+        // an answer to an earlier asking is dropped
+        v.reply(Reply::Hover { ask, said: Some("stale".into()) });
+        let s = screen(&mut v, 60, 30);
+        assert!(!s.iter().any(|l| l.contains("stale")), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn g_d_goes_to_a_definition_in_the_notebook_and_says_where_one_elsewhere_is() {
+        let mut v = view();
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        // in the eval cell, on `steps`
+        press(&mut v, "jj⏎");
+        let step = { v.key(key('g')); v.key(key('d')) };
+        let at = BOOK.find("steps 27").expect("there");
+        let ask = match step.requests.as_slice() {
+            [Request::Definition { ask, at: a, .. }] => {
+                assert_eq!(*a, at);
+                *ask
+            }
+            _ => panic!("a definition"),
+        };
+        let def = BOOK.find("steps n = n").expect("there");
+        v.reply(Reply::Definition { ask, place: Some(Place { path: PathBuf::from("Collatz.lidl"), at: def, line: 7, here: true }), why: String::new() });
+        assert_eq!(v.selected_cell(), Some(0));
+        let e = v.editing().expect("editing the cell defined in");
+        assert_eq!(e.cell, 0);
+        assert_eq!(e.position(), (1, 0), "on `steps n = n`");
+        // elsewhere: said where
+        let step = { v.key(key('g')); v.key(key('d')) };
+        let [Request::Definition { ask, .. }] = step.requests.as_slice() else { panic!("a definition") };
+        v.reply(Reply::Definition { ask: *ask, place: Some(Place { path: PathBuf::from("/cache/std/Prelude.idl"), at: 10, line: 3, here: false }), why: String::new() });
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("defined in /cache/std/Prelude.idl:3")), "{}", s.join("\n"));
+        assert!(v.take_open().is_none());
+        // with no cell edited, it says how
+        press(&mut v, "⎋");
+        v.key(key(' '));
+        v.key(key('l'));
+        let step = v.key(key('d'));
+        assert!(step.requests.is_empty());
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("g d goes to the definition")), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn a_definition_in_another_notebook_opens_it() {
+        let dir = std::env::temp_dir().join(format!("idyll-notebook-definition-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let other = dir.join("Other.lidl");
+        std::fs::write(&other, "# Other\n").expect("written");
+        let mut v = view();
+        press(&mut v, "⏎");
+        let step = { v.key(key('g')); v.key(key('d')) };
+        let [Request::Definition { ask, .. }] = step.requests.as_slice() else { panic!("a definition") };
+        v.reply(Reply::Definition { ask: *ask, place: Some(Place { path: other.clone(), at: 0, line: 1, here: false }), why: String::new() });
+        assert_eq!(v.take_open(), Some(other));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// [`BROKEN`] as if it checked, but for its goal.
+    fn checks_but_for_its_goal(v: &mut View, generation: u64) {
+        let later = BROKEN.find("?later").expect("there");
+        let goal = Goal { name: "later".into(), ty: "Int".into(), context: vec![("x".into(), "Int".into())], span: (later, later + 6) };
+        let diagnostics = vec![Problem { level: Level::Goal, message: "?later : Int".into(), detail: Vec::new(), span: (later, later + 6) }];
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![goal], diagnostics });
+    }
+
+    #[test]
+    fn the_goals_pane_lists_each_goal_and_jumps_to_it_searches_it_and_fills_it() {
+        let (mut v, generation) = broken();
+        checks_but_for_its_goal(&mut v, generation);
+        // from the prose, so that the pane starts at the first goal
+        v.key(key('k'));
+        v.key(key(' '));
+        v.key(key('g'));
+        v.key(key('g'));
+        assert_eq!(v.focus, Focus::Side);
+        let s = screen(&mut v, 120, 30);
+        let (y, x) = find(&s, "goals · 1");
+        assert!(x > 50, "beside the notebook: {}", s.join("\n"));
+        assert!(s[y + 1].contains("▸ ?later : Int"), "{}", s.join("\n"));
+        assert!(s[y + 2].contains("line 10"), "{}", s.join("\n"));
+        assert!(s[y + 3].contains("x : Int"), "{}", s.join("\n"));
+        // Enter chooses its cell, and the pane stays
+        press(&mut v, "k");
+        v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(v.focus, Focus::Cells);
+        assert_eq!(v.selected_cell(), Some(0));
+        assert!(screen(&mut v, 120, 30).iter().any(|l| l.contains("goals · 1")));
+        // proof search, on the goal at hand, its terms in a picker
+        v.key(key(' '));
+        v.key(key('g'));
+        v.key(key('g'));
+        v.key(key(' '));
+        v.key(key('g'));
+        let step = v.key(key('p'));
+        match step.requests.as_slice() {
+            [Request::Search { goal, .. }] => assert_eq!(goal.name, "later"),
+            _ => panic!("a search"),
+        }
+        let s = screen(&mut v, 120, 30);
+        assert!(s.iter().any(|l| l.contains("Proof search · ?later")), "{}", s.join("\n"));
+        v.reply(Reply::Found { generation, goal: "later".into(), terms: vec!["x".into(), "((\\x -> x) x)".into()], why: String::new() });
+        let s = screen(&mut v, 120, 30);
+        assert!(s.iter().any(|l| l.contains("▸ x")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("((\\x -> x) x)")), "{}", s.join("\n"));
+        v.key(key('j'));
+        v.key(key('k'));
+        v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(v.notebook.text.contains("y = x\n"), "{}", v.notebook.text);
+        assert!(v.unsaved());
+        // `t` in the pane begins tactic mode on the chosen goal
+        let (mut v, generation) = broken();
+        checks_but_for_its_goal(&mut v, generation);
+        v.key(key(' '));
+        v.key(key('g'));
+        v.key(key('g'));
+        v.key(key('t'));
+        assert_eq!(v.focus, Focus::Prompt);
+        let s = screen(&mut v, 120, 30);
+        assert!(s.iter().any(|l| l.starts_with("─ tactic mode · ?later")), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn proof_search_that_finds_nothing_says_so() {
+        let (mut v, generation) = broken();
+        // (the code has an error: nothing is sent)
+        v.key(key(' '));
+        v.key(key('g'));
+        assert!(v.key(key('p')).requests.is_empty());
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![Goal { name: "g".into(), ty: "Int".into(), context: Vec::new(), span: (0, 2) }], diagnostics: Vec::new() });
+        v.key(key(' '));
+        v.key(key('g'));
+        assert_eq!(v.key(key('p')).requests.len(), 1);
+        v.reply(Reply::Found { generation, goal: "g".into(), terms: Vec::new(), why: "proof search found nothing the checker takes for ?g".into() });
+        let s = screen(&mut v, 80, 30);
+        assert!(!s.iter().any(|l| l.contains("Proof search ·")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("found nothing")), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn space_l_is_the_language_menu_and_space_capital_l_the_lessons() {
+        let book = "# F\n\n```idyll\nx   =   1\n```\n\n```idyll eval\n1 +   1\n```\n";
+        let mut v = View::new(Notebook::new(Path::new("F.lidl"), book.to_string()), None).plain();
+        v.key(key(' '));
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("l    language…")), "{}", s.join("\n"));
+        assert!(!s.iter().any(|l| l.contains("the lesson…")), "only in a lesson: {}", s.join("\n"));
+        v.key(key('l'));
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("╭ Space l · language ")), "{}", s.join("\n"));
+        // f sets out the cell, as idyll fmt does
+        v.key(key('f'));
+        assert_eq!(v.notebook.cell_text(0), "x = 1\n");
+        assert!(v.unsaved());
+        // an eval cell is left as it is
+        press(&mut v, "jj l");
+        v.key(key('f'));
+        assert_eq!(v.notebook.cell_text(1), "1 +   1\n");
+        // and from the editor's normal mode, Space opens the language menu
+        press(&mut v, "k⏎");
+        v.key(key(' '));
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("l    language…")), "{}", s.join("\n"));
+        assert!(!s.iter().any(|l| l.contains("run this cell")), "{}", s.join("\n"));
+        v.key(key('l'));
+        let step = v.key(key('h'));
+        assert!(matches!(step.requests.as_slice(), [Request::Hover { .. }]));
+        assert!(v.editing().is_some(), "still editing");
     }
 }

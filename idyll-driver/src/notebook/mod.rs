@@ -228,6 +228,16 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                     }
                 }
             }
+            // a notebook go to definition found, in place of this one
+            if let Screen::Notebook(view) = &mut screen
+                && let Some(path) = view.take_open()
+            {
+                let _ = view.save_now();
+                match open(opts, &path) {
+                    Ok(next) => seen = replace_with(&mut screen, next, &project, &to_worker),
+                    Err(e) => view.say(e),
+                }
+            }
             if let Screen::Notebook(view) = &mut screen {
                 if let Some(load) = view.tick(Instant::now()) {
                     let _ = to_worker.send(load);
@@ -355,21 +365,7 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                 }
             }
             match next {
-                Some(Ok(view)) => {
-                    // the tree goes on from one notebook to the next as it was
-                    let tree = match &mut screen {
-                        Screen::Notebook(old) => old.take_tree(),
-                        Screen::Start(_) => None,
-                    };
-                    let mut view = match (tree, &project) {
-                        (Some((tree, shown)), _) => view.with_tree(tree, shown),
-                        (None, Some(root)) => view.with_tree(Tree::new(root), true),
-                        (None, None) => view,
-                    };
-                    let _ = to_worker.send(view.load());
-                    seen = stamp(&view.notebook.path);
-                    screen = Screen::Notebook(view);
-                }
+                Some(Ok(view)) => seen = replace_with(&mut screen, view, &project, &to_worker),
                 Some(Err(e)) => match &mut screen {
                     Screen::Start(s) => s.say(e),
                     Screen::Notebook(v) => v.say(e),
@@ -381,6 +377,25 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
     execute!(out, cursor::Show, terminal::LeaveAlternateScreen)?;
     terminal::disable_raw_mode()?;
     result
+}
+
+/// `view` in place of what is on the screen, the file tree going on from
+/// one notebook to the next as it was, and sent to the worker: when its
+/// file last changed.
+fn replace_with(screen: &mut Screen, view: View, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>) -> Option<(SystemTime, u64)> {
+    let tree = match screen {
+        Screen::Notebook(old) => old.take_tree(),
+        Screen::Start(_) => None,
+    };
+    let mut view = match (tree, project) {
+        (Some((tree, shown)), _) => view.with_tree(tree, shown),
+        (None, Some(root)) => view.with_tree(Tree::new(root), true),
+        (None, None) => view,
+    };
+    let _ = to_worker.send(view.load());
+    let seen = stamp(&view.notebook.path);
+    *screen = Screen::Notebook(view);
+    seen
 }
 
 /// The editor to hand text to: `$VISUAL`, `$EDITOR`, or `vi` without

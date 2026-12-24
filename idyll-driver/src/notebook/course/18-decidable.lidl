@@ -56,7 +56,7 @@ isYes (No f) = False
 ## Your turn
 
 Define `decEq : (n m : Nat) -> Dec (Eq n m)`. Fill in the four goals: edit
-the cell below (`Enter`), then check it with `Space l k`.
+the cell below (`Enter`), then check it with `Space L k`.
 
 ```idyll id=exercise
 decEq : (n m : Nat) -> Dec (Eq n m)
