@@ -1687,12 +1687,15 @@ impl Lower<'_> {
     }
 
     /// A method's parameter (a closure's, or a handler clause's), and the
-    /// same for one that is erased, as whoever calls it has a place for one:
-    /// a method binds no representation variable of its own (`docs/CUT.md`:
-    /// only a `def`'s signature does), so how the value is held is what is
-    /// told of its type outside it, which has to be, as whoever calls a
-    /// closure gives it what it has. One an operation's clause is given as
-    /// `any` (`as_any`) may be held so where it is not.
+    /// same for one that is erased, as whoever calls it has a place for one,
+    /// and gives it `()`: a `unit`, whatever its type is held as. (Where
+    /// such a function is given for one that uses what it takes, the checker
+    /// makes it one that takes a value, `Checker::fitted`.) A method binds
+    /// no representation variable of its own (`docs/CUT.md`: only a `def`'s
+    /// signature does), so how a value is held is what is told of its type
+    /// outside it, which has to be, as whoever calls a closure gives it what
+    /// it has. One an operation's clause is given as `any` (`as_any`) may be
+    /// held so where it is not.
     fn bind_method_param(&mut self, env: &mut Env, x: &str, grade: Option<Grade>, ty: Option<&Rc<Core>>, as_any: bool) -> Binder {
         env.scope = match ty {
             Some(t) => self.typer.bind(&env.scope, x, t),
@@ -1704,8 +1707,7 @@ impl Lower<'_> {
         if grade.is_some_and(|g| g.is_zero()) {
             env.erased.push(env.slots.len());
             env.slots.push_back(Slot::Erased);
-            let rep = if as_any { Rep::Unit } else { erased_as(self.rep_told(env, r, &ty)) };
-            return Binder { name: self.name(x), rep };
+            return Binder { name: self.name(x), rep: Rep::Unit };
         }
         let told = match self.settled(env, r) {
             None if !as_any => Some(self.rep_told(env, r, &ty)),
@@ -2195,8 +2197,9 @@ impl Lower<'_> {
     /// there is nothing to pass, but the body is not to run before it is
     /// applied.  It may do something, or fail where what is erased is a
     /// proof that it will not (`\(ok : [0] So (y != 0)) -> x / y`).  Its
-    /// variable is held as a value of it is, as whoever calls it may take it
-    /// for a function that uses one, and give it one.
+    /// variable is a `unit`, as what applies it gives it `()`: what would
+    /// take it for a function that uses one, and give it one, is given a
+    /// function that takes that, and gives this `()` (`Checker::fitted`).
     fn closure(&mut self, env: &Env, c: &Rc<Core>) -> Producer {
         let Some((x, grade, ty, body)) = lambda(c) else { unreachable!("a closure is a lambda") };
         // (the last of several binders, `\x y -> body`: a closure that a
@@ -2867,19 +2870,24 @@ impl Lower<'_> {
         let mut taken: Vec<Option<(String, Rc<Value>, Rc<Value>)>> = Vec::new();
         let (mut inner, mut binders) = (Vec::new(), Vec::new());
         let mut out = env.clone();
-        while let (Some((name, erased, dom, cod)), Some((_, _, dom2, cod2))) = (self.typer.arrow(&out.scope, &from), self.typer.arrow(&out.scope, &to)) {
+        while let (Some((name, erased, dom, cod)), Some((_, erased2, dom2, cod2))) = (self.typer.arrow(&out.scope, &from), self.typer.arrow(&out.scope, &to)) {
             let x = self.name(&name);
             let r = self.typer.rep(&out.scope, &dom2);
-            let Some(given) = self.settled(&out, r) else {
-                let text = self.typer.value_text(&out.scope, &dom2);
-                self.refuse(&out, &text, r);
-                return None;
+            let given = match self.settled(&out, r) {
+                // (what is erased as this is taken is `()`, whatever it is of)
+                _ if erased2 => Rep::Unit,
+                Some(given) => given,
+                None => {
+                    let text = self.typer.value_text(&out.scope, &dom2);
+                    self.refuse(&out, &text, r);
+                    return None;
+                }
             };
             let slot = if erased {
-                // (`()`, or one given by what takes this for a function
-                // that uses it: `()` is passed on)
+                // (`()`, or one given by what takes this for a function that
+                // uses it, which `p` is not given: `()` is passed on)
                 taken.push(None);
-                binders.push(Binder { name: x, rep: erased_as(given) });
+                binders.push(Binder { name: x, rep: given });
                 inside.env.erased.push(inside.env.slots.len());
                 Slot::Erased
             } else {
@@ -3718,12 +3726,14 @@ impl Lower<'_> {
             match former {
                 Some(0) => steps.push(vec![(Rep::Desc, self.name("a"))]),
                 Some(_) => steps.push(vec![(Rep::Desc, self.name("a")), (Rep::I64, self.name("a"))]),
+                // (what is erased is `()`, as whoever applies it gives it)
+                None if *erased => steps.push(vec![(Rep::Unit, self.name("a"))]),
                 None => {
                     let rep = self.settled(env, *r).unwrap_or_else(|| {
                         self.not_lowered("what is given only some of its arguments waits for one of a type that computes");
                         Rep::Any
                     });
-                    steps.push(vec![(if *erased { erased_as(rep) } else { rep }, self.name("a"))]);
+                    steps.push(vec![(rep, self.name("a"))]);
                 }
             }
         }
@@ -4690,16 +4700,6 @@ fn shifted_under(c: &Rc<Core>, by: usize, own: usize) -> Rc<Core> {
         Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + by, x.clone()))),
         _ => None,
     })
-}
-
-/// How an erased argument whose type is held as `rep` is bound by a function
-/// that is a value: so too, for what gives it one, but as a pointer where
-/// that is `any`, which Cut does not let `()` be.
-fn erased_as(rep: Rep) -> Rep {
-    match rep {
-        Rep::Any => Rep::Ptr,
-        rep => rep,
-    }
 }
 
 /// Whether `env`'s variable at `lvl` is there when the program runs: one not

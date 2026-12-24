@@ -1641,13 +1641,17 @@ impl Typer {
         let mut ty = ty;
         let mut params = Vec::new();
         let mut i = 0;
-        while let Value::Pi { name, dom, cod, .. } = &*self.chk.force(ty.clone()) {
+        while let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(ty.clone()) {
             if i >= info.erased + info.arity {
                 break;
             }
             let lvl = s.ctx.lvl;
+            // (one it erases is `()`, as what performs it gives it, whatever
+            // it is of)
+            let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
             if i >= info.erased {
                 params.push(match self.rep(&s, dom) {
+                    _ if zero => Rep::Unit,
                     Rep::Var(_) | Rep::Field(..) | Rep::Of(_) | Rep::Computed | Rep::Stuck(_) => Rep::Any,
                     other => other,
                 });
