@@ -19,6 +19,7 @@
 //! - [`library`]: where notebooks are kept, and what a new one is called;
 //! - [`prompt`]: the REPL's line, at the bottom;
 //! - [`start`]: the start screen;
+//! - [`tactic`]: tactic mode's steps, as text put in a goal's place;
 //! - [`worker`]: the compiler and the runs, on a thread of their own;
 //! - [`view`]: what is on the screen and what keys do, with no terminal.
 
@@ -28,6 +29,7 @@ pub mod learn;
 pub mod library;
 pub mod prompt;
 pub mod start;
+pub mod tactic;
 pub mod view;
 pub mod worker;
 

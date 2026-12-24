@@ -1,0 +1,60 @@
++++
+title = "Goals and tactics"
++++
+# Goals and tactics
+
+A goal, `?name`, is a part of a program not written yet. The checker says
+the type wanted there and what is in scope, and the rest of the program
+still checks.
+
+Tactic mode fills a goal a step at a time. `Space g` on a cell with a goal
+in it (or `:tactic ?name` at the prompt) begins it, and from then on the
+prompt takes a tactic per line:
+
+- `intro x`: a lambda, for a goal that is a function (`intros`: all of them)
+- `cases x`: a `case` on `x`, with a goal for each constructor
+- `induction x`: the same; a recursive call on a field is the hypothesis
+- `exact e`: `e`, which may have goals of its own
+- `apply f`: `f` applied to as many new goals as it takes
+- `search`: what is in scope, or what proof search finds, if it fits
+- `undo`: the step before, back
+
+Each step is written into the notebook in the goal's place, and taken only
+if the checker takes it. The pane above the prompt shows the goal worked
+on, under what is in scope there. `:qed` leaves tactic mode with the proof
+in the code, and `:abandon` puts the code back as it was.
+
+`double` doubles a number one `S` at a time:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+
+double : Nat -> Nat
+double Z = Z
+double (S n) = S (S (double n))
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Refl = Refl
+```
+
+## Your turn
+
+Prove `doublePlus : (n : Nat) -> Eq (double n) (plus n n)` in tactic mode.
+Choose the cell below, press `Space g` to begin on `?p`, and take a step at
+a time at the prompt. Check it with `Space l k` once no goal is left.
+
+```idyll id=exercise
+doublePlus : (n : Nat) -> Eq (double n) (plus n n)
+doublePlus n = ?p
+```

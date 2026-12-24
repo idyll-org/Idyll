@@ -62,12 +62,13 @@ time it is saved. `:w PATH` at the notebook's prompt moves it, and
 | `Space n` | A new notebook, in the notebooks folder. |
 | `Space r` | Run the chosen `eval` cell. |
 | `Space R` | Run every `eval` cell, in order. |
+| `Space g` | Tactic mode, on the first goal in the chosen cell. |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the cells. |
 | `q`, `Ctrl-c` | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
-`:t E` gives the type of `E`, `:w PATH` moves the notebook, and `:q`
-leaves.
+`:t E` gives the type of `E`, `:tactic ?name` begins tactic mode on a goal,
+`:w PATH` moves the notebook, and `:q` leaves.
 
 ## Running
 
@@ -108,10 +109,38 @@ made in both at once keep the notebook's. `Space c o` hands the chosen
 cell to `$VISUAL` or `$EDITOR` in a file of its own, named as Idyll so the
 editor colours it, and takes it back when the editor ends.
 
+## Tactic mode
+
+A goal, `?name`, is a part of the code not written yet: the checker says
+what type is wanted there and what is in scope, and the rest still checks.
+Tactic mode fills one a step at a time (`idyll-driver/src/notebook/tactic.rs`,
+after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g` on
+a cell, begins it on code that checks but for its goals. The pane above the
+prompt then shows the goal worked on, under what is in scope there, and the
+prompt takes a tactic per line:
+
+| Tactic | What it puts in the goal's place |
+|---|---|
+| `intro x y`, `intros` | `(\x -> \y -> ?g1)`, for a goal that is a function; `intros` takes all its arguments, named as its type names them. |
+| `exact e`, `refine e` | `(e)`, which may have goals of its own. |
+| `apply f` | `(f ?g1 .. ?gn)`, the fewest arguments, up to six, that check. |
+| `cases x`, `induction x` | A `case` on `x`, a goal for each constructor of its type. A recursive call on a field is the inductive hypothesis, which the checker sees is structural. |
+| `search` | A variable in scope, `Refl`, a variable applied to another, then what proof search finds, the first that checks. |
+| `undo` | The step before, back. |
+| `:qed`, `:abandon` | Leave tactic mode with the proof in the code, or with the code as it was before it. |
+
+There is no second checker in it: each step's text is put in the goal's
+place in the notebook's code and checked, kept only if the checker takes
+it, and then written into the file. So the new goals, their types and what
+is in scope at each, are what the checker says of them. The goals a step
+makes are worked on before the others left. `:t E` still answers at the
+prompt. front/'s `rewrite` is not here yet. `tests/tactic.rs` builds a
+proof by induction and the course's lesson on tactics a step at a time.
+
 ## The course
 
 `:learn`, a course on dependent types, is a collection of notebooks
-(`idyll-driver/src/notebook/course/`): nineteen lessons in four parts,
+(`idyll-driver/src/notebook/course/`): twenty lessons in four parts,
 each explaining one thing in its text, declaring what it uses in its code
 cells, and asking one thing in the cell called `exercise`. What checks the
 exercise, the hints, a model solution and why it works are kept apart, in
@@ -143,8 +172,8 @@ solution passes, a plausible wrong one does not, and no exercise passes as
 it starts.
 
 The lessons came from front/'s REPL (`boot/port/front/src/Course.mw`). The
-one on tactic mode is left out, since the REPL has no tactic mode now, and
-three were changed because the checker now knows addition (`plus n m` and
+one on tactic mode (15) now proves `doublePlus` rather than `plusOne`, which
+the checker proves with `Refl` alone, and three others were changed because the checker now knows addition (`plus n m` and
 `plus m n` are one), so `times` stands in for `plus` where a proof by
 induction is the point. front/ also turned down a native that takes a type
 in a proof; the notebook does not check for that yet.
@@ -152,7 +181,7 @@ in a proof; the notebook does not check for that yet.
 ## Not built yet
 
 In the design's order: the file tree, the Space menu and the finder and `:ir` as
-panes; language features, the goals pane and goal mode; then MCP, the
+panes; language features and the goals pane; then MCP, the
 debugger, packaging and the GUI. A run's `timeout=` is not used yet (every
 run has the REPL's 20 seconds), a run cannot be stopped from the notebook,
 and the prompt takes one line at a time.

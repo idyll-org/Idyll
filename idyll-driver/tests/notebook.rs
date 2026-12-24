@@ -28,7 +28,7 @@ fn eval_cells_run_against_the_code_and_each_other_and_the_prompt_sees_the_code()
     let (to, from) = worker::start(OPTS);
     to.send(load(&nb, 1)).expect("sent");
     match next(&from) {
-        Reply::Loaded { generation: 1, errors, tokens, problems } => {
+        Reply::Loaded { generation: 1, errors, tokens, problems, .. } => {
             assert_eq!(errors, 0, "{problems}");
             assert_eq!(tokens.len(), 4);
             // `steps` is coloured as the function it is

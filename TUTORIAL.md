@@ -256,7 +256,7 @@ language does: each feature gets a step when it lands.
 ### The course
 
 `:learn` is a course on dependent types, from types as values to a
-well-typed little language, nineteen lessons in four parts. Each lesson is
+well-typed little language, twenty lessons in four parts. Each lesson is
 a notebook: the explanation in its text, what it uses in its code cells,
 and one exercise in a cell of its own, which the checker marks. Run `idyll`
 on a terminal and choose **Learn**, or type `:learn` (or `:learn 4`) at a
@@ -267,8 +267,11 @@ Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
 The course was first written for the REPL of `front/`, an earlier compiler,
-which has been removed; its lesson on tactic mode is left out, as the REPL
-has no tactic mode now.
+which has been removed. Its lesson on tactic mode is lesson 15: at a
+notebook's prompt `:tactic ?name` (or `Space g` on a cell) fills a goal a
+step at a time, with `intro`, `exact`, `apply`, `cases`, `induction`,
+`search` and `undo`, each step written into the notebook in the goal's
+place (docs/NOTEBOOK.md).
 
 ### Editing and history
 
