@@ -1,9 +1,3 @@
 join : Int -> Int -> Int
 join ri rj =
-  let
-    si = ri + 1
-  in let
-    sj = rj + 1
-  in let
-    top = if si < sj then rj else ri
-  in top + si + sj
+  let si = ri + 1 in let sj = rj + 1 in let top = if si < sj then rj else ri in top + si + sj
