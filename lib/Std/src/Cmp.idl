@@ -12,7 +12,10 @@ use Std.Ordering.Ordering.*
 @pub
 trait PartialOrd a => Ord (a : Type) where
   compare : (x : [] a) -> (y : [] a) -> Ordering
-  compare x y = if x < y then Less else if y < x then Greater else Equal
+  compare x y
+    | x < y = Less
+    | y < x = Greater
+    | otherwise = Equal
 
 instance Ord Int where
 
@@ -39,12 +42,16 @@ instance Ord UInt64 where
 -- The smaller of two; the first, if they are equal.
 @pub
 min : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
-min x y = if y < x then y else x
+min x y
+  | y < x = y
+  | otherwise = x
 
 -- The larger of two; the second, if they are equal.
 @pub
 max : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
-max x y = if y < x then x else y
+max x y
+  | y < x = x
+  | otherwise = y
 
 -- `x`, kept between `lo` and `hi`.
 @pub
@@ -142,4 +149,6 @@ lexicographic cmp (x :: xs) (y :: ys) =
 
 @pub
 compareBool : (x : Bool) -> (y : Bool) -> Ordering
-compareBool x y = if x then (if y then Equal else Greater) else (if y then Less else Equal)
+compareBool x y
+  | x = if y then Equal else Greater
+  | otherwise = if y then Less else Equal

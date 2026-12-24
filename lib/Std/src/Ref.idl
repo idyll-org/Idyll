@@ -59,4 +59,6 @@ bump r n = modifyAndGet r (\(x : a) -> x + n)
 @pub
 @terminating
 repeatN : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> () ! e
-repeatN n act = if n <= 0 then () else let ignored = act () in repeatN (n - 1) act
+repeatN n act
+  | n <= 0 = ()
+  | otherwise = let ignored = act () in repeatN (n - 1) act

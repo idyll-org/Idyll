@@ -210,13 +210,17 @@ ofVec v = V.forEach (\(x : a) -> yield x) v
 @pub
 @terminating
 range : (lo : Int) -> (hi : Int) -> () ! Yield Int
-range lo hi = if lo >= hi then () else let u = yield lo in range (lo + 1) hi
+range lo hi
+  | lo >= hi = ()
+  | otherwise = let u = yield lo in range (lo + 1) hi
 
 -- `x`, `n` times.
 @pub
 @terminating
 repeat : {a : Type} -> (n : Int) -> (x : a) -> () ! Yield a
-repeat n x = if n <= 0 then () else let u = yield x in repeat (n - 1) x
+repeat n x
+  | n <= 0 = ()
+  | otherwise = let u = yield x in repeat (n - 1) x
 
 -- `start`, `f start`, `f (f start)`, ..., `n` of them.
 @pub
@@ -227,4 +231,6 @@ iterate
   -> (f : ((x : a) -> a ! {Yield a | e}))
   -> (start : a)
   -> () ! {Yield a | e}
-iterate n f start = if n <= 0 then () else let u = yield start in iterate (n - 1) f (f start)
+iterate n f start
+  | n <= 0 = ()
+  | otherwise = let u = yield start in iterate (n - 1) f (f start)

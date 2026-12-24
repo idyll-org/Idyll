@@ -115,8 +115,9 @@ fromInt n = bits sixtyFour n
 
 bits : (fuel : Nat) -> (n : Int) -> Nat
 bits Z n = Z
-bits (S fuel) n =
-  if n < 1 then Z else plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
+bits (S fuel) n
+  | n < 1 = Z
+  | otherwise = plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
 
 sixtyFour : Nat
 sixtyFour = double (double (double (double (double (double (S Z))))))

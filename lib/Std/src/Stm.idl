@@ -67,7 +67,9 @@ retry u = retrySignal ()
 -- Carry on only if `ok`; otherwise `retry`.
 @pub
 check : (ok : Bool) -> () ! Stm
-check ok = if ok then () else retry ()
+check ok
+  | ok = ()
+  | otherwise = retry ()
 
 -- `body`, and how it ended. (Its `Stm` is handled here, its log's
 -- operations being the runtime's.)

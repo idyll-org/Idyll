@@ -41,7 +41,9 @@ isEmpty xs = arrayLen xs == 0
 -- Whether `i` is an index of `xs`.
 @pub
 inRange : {a : Type} -> (xs : Array a) -> (i : Int) -> Bool
-inRange xs i = if i < 0 then False else i < arrayLen xs
+inRange xs i
+  | i < 0 = False
+  | otherwise = i < arrayLen xs
 
 -- The element at `i`, counting from zero, if there is one.
 @pub
@@ -67,7 +69,9 @@ last xs = get xs (arrayLen xs - 1)
 -- `xs` with `x` at `i`, if `i` is an index of it; `xs` as it was if not.
 @pub
 set : {a : Type} -> (xs : Array a) -> (i : Int) -> (x : a) -> Array a
-set xs i x = if inRange xs i then arraySet xs i x else xs
+set xs i x
+  | inRange xs i = arraySet xs i x
+  | otherwise = xs
 
 -- `xs` with what is at `i` replaced by `f` of it.
 @pub
@@ -85,7 +89,9 @@ push xs x = arrayPush xs x
 -- All but the last; an empty array stays empty.
 @pub
 pop : {a : Type} -> (xs : Array a) -> Array a
-pop xs = if arrayLen xs == 0 then xs else arrayPop xs
+pop xs
+  | arrayLen xs == 0 = xs
+  | otherwise = arrayPop xs
 
 -- The elements from `from` up to but not including `to`, as far as there
 -- are any.
@@ -250,11 +256,15 @@ range lo hi = rangeFrom lo hi #[; ]
 -- `lo`. (`hi` may be the largest `Int`: nothing past it is counted to.)
 @pub
 rangeInclusive : (lo : Int) -> (hi : Int) -> Array Int
-rangeInclusive lo hi = if hi < lo then #[; ] else arrayPush (range lo hi) hi
+rangeInclusive lo hi
+  | hi < lo = #[; ]
+  | otherwise = arrayPush (range lo hi) hi
 
 @terminating
 rangeFrom : (i : Int) -> (hi : Int) -> Array Int -> Array Int
-rangeFrom i hi acc = if i < hi then rangeFrom (i + 1) hi (arrayPush acc i) else acc
+rangeFrom i hi acc
+  | i < hi = rangeFrom (i + 1) hi (arrayPush acc i)
+  | otherwise = acc
 
 -- `n` copies of `x`.
 @pub
@@ -263,7 +273,9 @@ replicate n x = replicateOnto n x #[; ]
 
 @terminating
 replicateOnto : {a : Type} -> (n : Int) -> (x : a) -> Array a -> Array a
-replicateOnto n x acc = if n < 1 then acc else replicateOnto (n - 1) x (arrayPush acc x)
+replicateOnto n x acc
+  | n < 1 = acc
+  | otherwise = replicateOnto (n - 1) x (arrayPush acc x)
 
 -- `f` of the elements in the same places, as many as the shorter has.
 @pub
