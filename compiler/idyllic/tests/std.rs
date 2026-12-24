@@ -1486,6 +1486,61 @@ fn a_linear_value_is_never_shared() {
     assert_eq!(value(&format!("{m}case (Just (new 1 3), new 2 4 :: Nil) of\n  (Just a, b :: rest) -> (freeze a, freeze b)\n  other -> (#[0;], #[0;])")), "(#[3;], #[4; 4])");
 }
 
+/// What makes types, given for a parameter, keeps a linear value to a use
+/// as a type parameter does; and so does a type a constructor's result
+/// does not show.
+#[test]
+fn a_linear_value_is_never_shared_through_what_makes_its_type() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n";
+    let linear = |src: &str| rejected(src).iter().filter(|e| e.contains("linear")).count();
+    let twice = "(Array Int, Array Int)";
+    // a parameter that makes types, applied in the type of one shared
+    let dup_f = "dupF : (f : [0] () -> Type) -> (x : [] f ()) -> (f (), f ())\ndupF f x = (x, x)\n\n";
+    assert_eq!(
+        linear(&format!("{m}{dup_f}go : () -> {twice}\ngo u = case dupF (\\v -> MArray Int) (new 2 0) of\n  (a, b) -> (freeze (write a 0 1), freeze (write b 1 2))\n\n1\n")),
+        1
+    );
+    // a type parameter that a type made by another is given
+    let dup_g = "dupG : {a : Type} -> {f : Type -> Type} -> (x : [] f a) -> (f a, f a)\ndupG x = (x, x)\n\n";
+    assert_eq!(
+        linear(&format!("{m}{dup_g}go : () -> {twice}\ngo u = case dupG {{MArray Int}} {{Maybe}} (Just (new 2 0)) of\n  (Just a, Just b) -> (freeze (write a 0 1), freeze (write b 1 2))\n  _ -> (#[;], #[;])\n\n1\n")),
+        1
+    );
+    // but what such a parameter makes of a type that is no linear one is
+    // fine, and so is what is shared only once
+    assert_eq!(value(&format!("{dup_f}case dupF (\\v -> Int) 3 of\n  (a, b) -> a + b")), "6");
+    assert_eq!(value(&format!("{dup_g}case dupG {{Int}} {{Maybe}} (Just 3) of\n  (Just a, Just b) -> a + b\n  _ -> 0")), "6");
+    assert_eq!(value(&format!("{m}one : (f : [0] () -> Type) -> (x : [1] f ()) -> f ()\none f x = x\n\nfreeze (one (\\v -> MArray Int) (new 1 5))")), "#[5;]");
+    // a constructor that hides the type of what it holds, given a linear
+    // value, or one of a type that could be
+    let ex = "data Ex : Type 1 where\n  MkEx : {a : Type} -> a -> (a -> Array Int) -> Ex\n\nuse Ex.*\n\n";
+    let open = "run : Ex -> Array Int\nrun (MkEx x f) = f x\n\n";
+    assert_eq!(linear(&format!("{m}{ex}{open}let e = MkEx (new 2 0) (\\x -> freeze (write x 0 1)) in (run e, run e)\n")), 1);
+    let pack = "pack : {a : Type} -> (x : [1] a) -> (f : a -> Array Int) -> Ex\npack x f = MkEx x f\n\n";
+    assert!(!rejected(&format!("{m}{ex}{pack}1\n")).is_empty());
+    // one that says it keeps it to a use is linear itself
+    let once = "data Once : Type 1 where\n  MkOnce : {a : Type} -> (x : [1] a) -> (a -> Array Int) -> Once\n\nuse Once.*\n\n\
+                runOnce : Once -> Array Int\nrunOnce (MkOnce x f) = f x\n\n";
+    assert_eq!(linear(&format!("{m}{once}let e = MkOnce (new 2 0) (\\x -> freeze (write x 0 1)) in (runOnce e, runOnce e)\n")), 1);
+    assert_eq!(value(&format!("{m}{once}runOnce (MkOnce (new 2 0) (\\x -> freeze (write x 0 1)))")), "#[1; 0]");
+    // and one of a type that is no linear one is shared as before
+    assert_eq!(value(&format!("{ex}{open}let e = MkEx 3 (\\x -> #[x; x]) in (run e, run e)")), "(#[3; 3], #[3; 3])");
+}
+
+/// A parameter that makes types, of a function that answers a `Compact`
+/// of what it makes, is to make what a region may hold.
+#[test]
+fn compact_regions_refuse_what_changes_or_runs_through_what_makes_its_type() {
+    let src = "use Std.Compact (Compact, make, get)\n\n\
+               mk : (f : [0] () -> Type) -> (x : [] f ()) -> Compact (f ())\nmk f x = make x\n\n\
+               go : (n : Int) -> Int\ngo n = (get (mk (\\v -> Int -> Int) (\\x -> x + n))) 1\n\ngo 41\n";
+    let messages = rejected(src);
+    assert!(messages.iter().any(|m| m == "a compact cannot hold a function"), "{src}\n{messages:#?}");
+    let src = "use Std.Compact (Compact, make, get)\n\n\
+               mk : (f : [0] () -> Type) -> (x : [] f ()) -> Compact (f ())\nmk f x = make x\n\nget (mk (\\v -> Int) 41)\n";
+    assert_eq!(value(src), "41");
+}
+
 // A handler that resumes an operation twice runs the rest of the
 // computation twice: what was made before it and is used after, once each
 // time, is used twice, so a linear value is not held across one.

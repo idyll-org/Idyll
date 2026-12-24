@@ -3478,6 +3478,26 @@ impl Checker {
             }
             shape.fields.push(Field { node, ctor: c.name.text.clone(), part: Part::Field, lvl, ty: dom });
         }
+        // a field that holds a type of the constructor's own that its result
+        // does not show may be shared, where it says no grade (see
+        // [`linear`](super::linear))
+        let hidden = self.hidden_in(&binders.iter().map(|b| (b.0, b.3.clone())).collect::<Vec<_>>(), &ty);
+        let shared: Vec<bool> = binders
+            .iter()
+            .map(|(_, icit, _, dom, _)| *icit == Icit::Explicit && hidden.iter().any(|&h| self.holds(dom, h, true)))
+            .collect();
+        let sig_c = if shared.contains(&true) {
+            let mut written = vec![false; extra];
+            let mut t = sig;
+            while let TermKind::Pi(_, _, ann, _, cod) = &t.kind {
+                written.push(ann.is_some());
+                t = cod;
+            }
+            let shared: Vec<bool> = shared.iter().zip(written.iter().chain(std::iter::repeat(&true))).map(|(s, w)| *s && !w).collect();
+            shared_fields(&sig_c, &shared)
+        } else {
+            sig_c
+        };
         if let Some(sp) = match &*ty {
             Value::Opaque(u, _, sp) if Some(*u) == d.name.unique => Some(sp),
             _ => None,
@@ -3564,6 +3584,18 @@ fn linear_fields(sig: &hir::Term, core: &Rc<Core>) -> Rc<Core> {
         (TermKind::Pi(_, icit, ann, _, cod), Core::Pi { name, icit: i, grade, in_type, dom, cod: c }) => {
             let grade = if ann.is_none() && *icit == Icit::Explicit { Core::grade(Grade::ONE) } else { grade.clone() };
             Rc::new(Core::Pi { name: name.clone(), icit: *i, grade, in_type: in_type.clone(), dom: dom.clone(), cod: linear_fields(cod, c) })
+        }
+        _ => core.clone(),
+    }
+}
+
+/// A constructor's signature with the fields `shared` says at the default
+/// grade, `[]`, in place of `1`.
+fn shared_fields(core: &Rc<Core>, shared: &[bool]) -> Rc<Core> {
+    match (&**core, shared) {
+        (Core::Pi { name, icit, grade, in_type, dom, cod }, [here, rest @ ..]) => {
+            let grade = if *here { Core::grade(Grade::DEFAULT) } else { grade.clone() };
+            Rc::new(Core::Pi { name: name.clone(), icit: *icit, grade, in_type: in_type.clone(), dom: dom.clone(), cod: shared_fields(cod, rest) })
         }
         _ => core.clone(),
     }

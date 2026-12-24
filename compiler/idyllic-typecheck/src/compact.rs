@@ -39,6 +39,44 @@ impl Checker {
         }
     }
 
+    /// Of a function type whose parameter at `lvl` (its body `cod`) makes
+    /// types, and is given `given`: what it answers a `Compact` of, with
+    /// `given` in place, that a region may not hold, if anything. The level
+    /// it is at, it, and what it could hold.
+    pub(super) fn compacted_instance(&mut self, lvl: Lvl, cod: &Closure, given: &VTy) -> Option<(Lvl, VTy, &'static str)> {
+        let mut ty = self.apply(cod, given.clone());
+        let mut l = lvl + 1;
+        loop {
+            let forced = self.split_comp(self.force(ty.clone())).0;
+            let Value::Pi { name, cod, .. } = &*forced else {
+                let mut held = Vec::new();
+                self.compacts_held(&forced, &mut held);
+                return held.into_iter().find_map(|x| self.uncompactable(&x).map(|what| (l, x, what)));
+            };
+            ty = self.apply(cod, vvar(l, name.clone()));
+            l += 1;
+        }
+    }
+
+    /// What each `Compact` that `ty` is, or holds, is of.
+    fn compacts_held(&self, ty: &VTy, out: &mut Vec<VTy>) {
+        match &*self.force(ty.clone()) {
+            Value::Opaque(u, _, spine) => {
+                let compact = self.natives.get(u).is_some_and(|n| n.native == Native::Compact);
+                for e in spine {
+                    if let Elim::App(x) = e {
+                        match compact {
+                            true => out.push(x.clone()),
+                            false => self.compacts_held(x, out),
+                        }
+                    }
+                }
+            }
+            Value::BoxTy(_, inner) | Value::Comp(inner, _) => self.compacts_held(inner, out),
+            _ => {}
+        }
+    }
+
     /// Whether `ty` is, or holds, a `Compact` of something that mentions
     /// the type variable at `a`.
     fn compact_of(&self, ty: &VTy, a: Lvl) -> bool {
