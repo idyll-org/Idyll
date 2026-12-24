@@ -35,11 +35,10 @@ at i =
 
 main : () -> () ! Eff
 main () =
-  let
-    u1 = printLines #["a times b:"]
-    u2 = printLines (rows (multiply (fromInt 2) a b))
-    u3 = printLines #["b transposed:"]
-    u4 = printLines (rows (transpose (fromInt 2) b))
+  let u1 = printLines #["a times b:"]
+      u2 = printLines (rows (multiply (fromInt 2) a b))
+      u3 = printLines #["b transposed:"]
+      u4 = printLines (rows (transpose (fromInt 2) b))
   in printLines #[
     "primes at 3: " ++ at 3,
     "primes at 9: " ++ at 9,

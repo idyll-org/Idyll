@@ -49,9 +49,8 @@ step env (Add a b) = Number (number (eval env a) + number (eval env b))
 step env (Sub a b) = Number (number (eval env a) - number (eval env b))
 step env (Mul a b) = Number (number (eval env a) * number (eval env b))
 step env (Div a b) =
-  let
-    x = number (eval env a)
-    y = number (eval env b)
+  let x = number (eval env a)
+      y = number (eval env b)
   in if y == 0 then throw "division by zero" else Number (x / y)
 step env (Lam body) = Closure env body
 step env (Rec body) = RecClosure env body

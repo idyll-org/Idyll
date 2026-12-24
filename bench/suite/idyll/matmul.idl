@@ -30,8 +30,7 @@ row i k aik bc =
       (b, c) ->
         case St.getOr 0.0 c (i * n + j) of
           (cb, c2) ->
-            let
-              [cij] = cb
+            let [cij] = cb
             in case St.getOr 0.0 b (k * n + j) of
               (bb, b2) -> let [bkj] = bb in (b2, St.set c2 (i * n + j) (cij + aik * bkj))) bc
 
@@ -59,9 +58,8 @@ product u =
     (a, b) ->
       case St.forRange 0 n multiply (a, b, St.newArray (n * n) 0.0) of
         (a2, b2, c) ->
-          let
-            ga = St.freeze a2
-            gb = St.freeze b2
+          let ga = St.freeze a2
+              gb = St.freeze b2
           in diag 0 0.0 c
 
 main : () -> () ! Eff

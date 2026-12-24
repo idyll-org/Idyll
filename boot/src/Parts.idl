@@ -37,57 +37,44 @@ parts
   -> (texts : List String)
   -> List Part ! {Mut, Div}
 parts package paths texts =
-  let
-    n = L.length paths
-  in let
-    joined = L.map (S.join ".") paths
-  in let
-    modules =
-      L.map (S.join ".") (L.filter (\(p : List String) ->
-        if L.isEmpty p then False else True) paths)
-  in let
-    edgeList =
-      L.map (\(i : Int) ->
-        let
-          text = nthOr "" texts i
-        in L.filter (\(j : Int) ->
-          if j == i
-            then False
-            else if L.isEmpty (nthOr Nil paths j)
-              then namesRoot text package modules
-              else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n)
-  in let
-    edges = M.fromList (L.zip (countFrom 0 n) edgeList)
-  in let
-    comps = tarjan edges n
+  let n = L.length paths
+  in let joined = L.map (S.join ".") paths
+  in let modules =
+           L.map (S.join ".") (L.filter (\(p : List String) ->
+             if L.isEmpty p then False else True) paths)
+  in let edgeList =
+           L.map (\(i : Int) ->
+             let text = nthOr "" texts i
+             in L.filter (\(j : Int) ->
+               if j == i
+                 then False
+                 else if L.isEmpty (nthOr Nil paths j)
+                   then namesRoot text package modules
+                   else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n)
+  in let edges = M.fromList (L.zip (countFrom 0 n) edgeList)
+  in let comps = tarjan edges n
   in -- each module's place in an order where it comes after those it imports
-  let
-    rank =
-      L.foldl (\(m : Map Int Int) (ic : (Int, List Int)) ->
-        (case ic of {
-          (i, c) ->
-            L.foldl (\(m2 : Map Int Int) (x : Int) ->
-              M.insert x i m2) m c })) M.empty (L.zip (countFrom 0 (L.length comps)) comps)
+  let rank =
+        L.foldl (\(m : Map Int Int) (ic : (Int, List Int)) ->
+          (case ic of {
+            (i, c) ->
+              L.foldl (\(m2 : Map Int Int) (x : Int) ->
+                M.insert x i m2) m c })) M.empty (L.zip (countFrom 0 (L.length comps)) comps)
   in -- the root's part takes in every part that reaches it
-  let
-    reaches = reaching edges n (M.insert 0 True M.empty)
-  in let
-    kept =
-      L.filter (\(c : List Int) ->
-        if L.any (\(m : Int) -> M.member m reaches) c then False else True) comps
-  in let
-    merged =
-      intSet (L.concat (L.filter (\(c : List Int) ->
-        L.any (\(m : Int) -> M.member m reaches) c) comps))
-  in let
-    all = L.append kept (merged :: Nil)
-  in let
-    partOf =
-      L.foldl (\(m : Map Int Int) (kc : (Int, List Int)) ->
-        (case kc of {
-          (k, c) ->
-            L.foldl (\(m2 : Map Int Int) (x : Int) ->
-              M.insert x k m2) m c })) M.empty (L.zip (countFrom 0 (L.length all)) all)
+  let reaches = reaching edges n (M.insert 0 True M.empty)
+  in let kept =
+           L.filter (\(c : List Int) ->
+             if L.any (\(m : Int) -> M.member m reaches) c then False else True) comps
+  in let merged =
+           intSet (L.concat (L.filter (\(c : List Int) ->
+             L.any (\(m : Int) -> M.member m reaches) c) comps))
+  in let all = L.append kept (merged :: Nil)
+  in let partOf =
+           L.foldl (\(m : Map Int Int) (kc : (Int, List Int)) ->
+             (case kc of {
+               (k, c) ->
+                 L.foldl (\(m2 : Map Int Int) (x : Int) ->
+                   M.insert x k m2) m c })) M.empty (L.zip (countFrom 0 (L.length all)) all)
   in partsOut paths edges rank partOf all 0 (L.length all) Nil
 
 partsOut
@@ -102,26 +89,22 @@ partsOut
   -> List Part ! {Mut, Div}
 partsOut paths edges rank partOf Nil k count out = out
 partsOut paths edges rank partOf (c :: rest) k count out =
-  let
-    direct =
-      intSet (L.filter (\(p : Int) -> p != k) (L.map (\(j : Int) ->
-        M.getOr 0 j partOf) (L.concatMap (\(m : Int) -> M.getOr Nil m edges) c)))
-  in let
-    all =
-      intSet (L.append direct (L.concatMap (\(d : Int) ->
-        (nthOr (Part {
-          ptModules = Nil,
-          ptImports = Nil,
-          ptRoot = False
-        }) out d).ptImports) direct))
-  in let
-    keyed =
-      L.map (\(m : Int) ->
-        ((if L.isEmpty (nthOr Nil paths m) then 0 else 1), M.getOr 0 m rank, m)) c
-  in let
-    modules =
-      L.map (\(e : (Int, Int, Int)) ->
-        (case e of { (a, b, m) -> m })) (P.sortWith compareKeys keyed)
+  let direct =
+        intSet (L.filter (\(p : Int) -> p != k) (L.map (\(j : Int) ->
+          M.getOr 0 j partOf) (L.concatMap (\(m : Int) -> M.getOr Nil m edges) c)))
+  in let all =
+           intSet (L.append direct (L.concatMap (\(d : Int) ->
+             (nthOr (Part {
+               ptModules = Nil,
+               ptImports = Nil,
+               ptRoot = False
+             }) out d).ptImports) direct))
+  in let keyed =
+           L.map (\(m : Int) ->
+             ((if L.isEmpty (nthOr Nil paths m) then 0 else 1), M.getOr 0 m rank, m)) c
+  in let modules =
+           L.map (\(e : (Int, Int, Int)) ->
+             (case e of { (a, b, m) -> m })) (P.sortWith compareKeys keyed)
   in partsOut paths edges rank partOf rest (k + 1) count (L.append out (Part {
     ptModules = modules,
     ptImports = all,
@@ -147,43 +130,36 @@ record Tj = {
 
 tarjan : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! {Mut, Div}
 tarjan edges n =
-  let
-    t =
-      Tj {
-        tjIndex = newRef M.empty,
-        tjLow = newRef M.empty,
-        tjOn = newRef M.empty,
-        tjStack = newRef Nil,
-        tjNext = newRef 0,
-        tjOut = newRef Nil
-      }
-  in let
-    _ =
-      L.forEach (\(v : Int) ->
-        if M.member v (getRef t.tjIndex) then () else visit t edges v) (countFrom 0 n)
+  let t =
+        Tj {
+          tjIndex = newRef M.empty,
+          tjLow = newRef M.empty,
+          tjOn = newRef M.empty,
+          tjStack = newRef Nil,
+          tjNext = newRef 0,
+          tjOut = newRef Nil
+        }
+  in let _ =
+           L.forEach (\(v : Int) ->
+             if M.member v (getRef t.tjIndex) then () else visit t edges v) (countFrom 0 n)
   in L.reverse (getRef t.tjOut)
 
 visit : (t : Tj) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
 visit t edges v =
-  let
-    i = getRef t.tjNext
-  in let
-    _ = setRef t.tjIndex (M.insert v i (getRef t.tjIndex))
-  in let
-    _ = setRef t.tjLow (M.insert v i (getRef t.tjLow))
-  in let
-    _ = setRef t.tjNext (i + 1)
-  in let
-    _ = setRef t.tjStack (v :: getRef t.tjStack)
-  in let
-    _ = setRef t.tjOn (M.insert v True (getRef t.tjOn))
-  in let
-    _ =
-      L.forEach (\(w : Int) ->
-        (case M.lookup w (getRef t.tjIndex) of
-          Nothing -> let _ = visit t edges w in lower t v (M.getOr 0 w (getRef t.tjLow))
-          Just iw ->
-            if M.getOr False w (getRef t.tjOn) then lower t v iw else ())) (M.getOr Nil v edges)
+  let i = getRef t.tjNext
+  in let _ = setRef t.tjIndex (M.insert v i (getRef t.tjIndex))
+  in let _ = setRef t.tjLow (M.insert v i (getRef t.tjLow))
+  in let _ = setRef t.tjNext (i + 1)
+  in let _ = setRef t.tjStack (v :: getRef t.tjStack)
+  in let _ = setRef t.tjOn (M.insert v True (getRef t.tjOn))
+  in let _ =
+           L.forEach (\(w : Int) ->
+             (case M.lookup w (getRef t.tjIndex) of
+               Nothing -> let _ = visit t edges w in lower t v (M.getOr 0 w (getRef t.tjLow))
+               Just iw ->
+                 if M.getOr False w (getRef t.tjOn)
+                   then lower t v iw
+                   else ())) (M.getOr Nil v edges)
   in if M.getOr 0 v (getRef t.tjLow) == M.getOr 0 v (getRef t.tjIndex)
     then setRef t.tjOut (popComp t v Nil :: getRef t.tjOut)
     else ()
@@ -197,21 +173,18 @@ popComp t v acc =
   case getRef t.tjStack of
     Nil -> L.reverse acc
     w :: rest ->
-      let
-        _ = setRef t.tjStack rest
-      in let
-        _ = setRef t.tjOn (M.insert w False (getRef t.tjOn))
+      let _ = setRef t.tjStack rest
+      in let _ = setRef t.tjOn (M.insert w False (getRef t.tjOn))
       in if w == v then L.reverse (w :: acc) else popComp t v (w :: acc)
 
 -- The nodes from which one of `seen` can be reached.
 reaching : (edges : Map Int (List Int)) -> (n : Int) -> (seen : Map Int Bool) -> Map Int Bool ! Div
 reaching edges n seen =
-  let
-    more =
-      L.filter (\(v : Int) ->
-        if M.member v seen
-          then False
-          else L.any (\(w : Int) -> M.member w seen) (M.getOr Nil v edges)) (countFrom 0 n)
+  let more =
+        L.filter (\(v : Int) ->
+          if M.member v seen
+            then False
+            else L.any (\(w : Int) -> M.member w seen) (M.getOr Nil v edges)) (countFrom 0 n)
   in if L.isEmpty more
     then seen
     else reaching edges n (L.foldl (\(m : Map Int Bool) (v : Int) -> M.insert v True m) seen more)
@@ -249,11 +222,9 @@ importsFrom text path from =
     else case S.indexOfFrom path text from of
       Nothing -> False
       Just start ->
-        let
-          end = start + stringByteLength path
-        in let
-          before =
-            start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True)
+        let end = start + stringByteLength path
+        in let before =
+                 start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True)
         in if before and followsName text end and namedAt text start end
           then True
           else importsFrom text path end
@@ -275,20 +246,16 @@ rootFrom text package modules from =
     else case S.indexOfFrom package text from of
       Nothing -> False
       Just start ->
-        let
-          end = start + stringByteLength package
-        in let
-          before =
-            start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True)
+        let end = start + stringByteLength package
+        in let before =
+                 start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True)
         in if followsName text end and namedAt text start end and before
-          then let
-            another =
-              (if end < stringByteLength text and stringByteAt text end == 46
-                then let
-                  u = nameRun text (end + 1) (end + 1)
-                in L.any (\(m : String) -> u == m or S.startsWith (m ++ ".") u) modules
-                else False)
-          in if another then rootFrom text package modules end else True
+          then let another =
+                     (if end < stringByteLength text and stringByteAt text end == 46
+                       then let u = nameRun text (end + 1) (end + 1)
+                            in L.any (\(m : String) -> u == m or S.startsWith (m ++ ".") u) modules
+                       else False)
+               in if another then rootFrom text package modules end else True
           else rootFrom text package modules end
 
 -- The name from `start`: letters, digits, `_` and `.` (any byte past
@@ -297,11 +264,10 @@ nameRun : (s : String) -> (start : Int) -> (i : Int) -> String ! Div
 nameRun s start i =
   if i >= stringByteLength s
     then stringSlice s start i
-    else let
-      b = stringByteAt s i
-    in if P.isAlnum b or b == 95 or b == 46 or b >= 128
-      then nameRun s start (i + 1)
-      else stringSlice s start i
+    else let b = stringByteAt s i
+         in if P.isAlnum b or b == 95 or b == 46 or b >= 128
+           then nameRun s start (i + 1)
+           else stringSlice s start i
 
 -- ---------------------------------------------------------------------------
 -- Clashes
@@ -313,12 +279,10 @@ nameRun s start i =
 @pub
 clash : (paths : List (List String)) -> (programs : List Program) -> Bool ! Div
 clash paths programs =
-  let
-    all =
-      L.append paths (L.concatMap (\(pp : (List String, Program)) ->
-        (case pp of { (path, p) -> innerPaths path p })) (L.zip paths programs))
-  in let
-    joined = L.map (\(p : List String) -> S.join "." p) all
+  let all =
+        L.append paths (L.concatMap (\(pp : (List String, Program)) ->
+          (case pp of { (path, p) -> innerPaths path p })) (L.zip paths programs))
+  in let joined = L.map (\(p : List String) -> S.join "." p) all
   in L.length (M.keys (L.foldl (\(m : Map String Bool) (x : String) ->
     M.insert x True m) M.empty joined)) != L.length all
 

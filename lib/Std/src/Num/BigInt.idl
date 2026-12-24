@@ -59,8 +59,7 @@ fromInt n
   -- (the magnitude of `Int`'s smallest wraps to itself, which read as
   -- unsigned, as the logical shifts read it, is 2^63)
   | otherwise =
-    let
-      m = if n < 0 then 0 - n else n
+    let m = if n < 0 then 0 - n else n
     in Big
       (if n < 0 then 0 - 1 else 1)
       (trim #[bitAnd m 2147483647; bitAnd (ushr m 31) 2147483647; ushr m 62])
@@ -128,8 +127,7 @@ toIntWrapping (Big s mag) = wrapped s mag
 
 wrapped : Int -> Array Int -> Int
 wrapped s mag =
-  let
-    v = arrayGetOr 0 mag 0 + shl (arrayGetOr 0 mag 1) 31 + shl (arrayGetOr 0 mag 2) 62
+  let v = arrayGetOr 0 mag 0 + shl (arrayGetOr 0 mag 1) 31 + shl (arrayGetOr 0 mag 2) 62
   in if s < 0 then 0 - v else v
 
 -- The nearest `Float`, or one next to it (each limb is added in turn, so
@@ -163,8 +161,7 @@ add (Big sa a) (Big sb b)
   | sb == 0 = Big sa a
   | sa == sb = Big sa (magAdd a b)
   | otherwise =
-    let
-      c = magCompare a b
+    let c = magCompare a b
     in if c == 0 then zero else if 0 < c then Big sa (magSub a b) else Big sb (magSub b a)
 
 @pub
@@ -235,8 +232,7 @@ powFrom : BigInt -> Int -> BigInt -> BigInt
 powFrom b e acc
   | e == 0 = acc
   | otherwise =
-    let
-      acc2 = if bitAnd e 1 == 1 then mul acc b else acc
+    let acc2 = if bitAnd e 1 == 1 then mul acc b else acc
     in if e == 1 then acc2 else powFrom (mul b b) (ushr e 1) acc2
 
 -- The greatest common divisor, never negative: zero only for two zeros.
@@ -331,10 +327,9 @@ toStringRadix : Int -> BigInt -> String
 toStringRadix radix (Big s mag)
   | s == 0 = "0"
   | otherwise =
-    let
-      r = if radix < 2 or 36 < radix then 10 else radix
-      k = chunkDigits r
-      digits = chunksOf r k (power r k) mag Nil
+    let r = if radix < 2 or 36 < radix then 10 else radix
+        k = chunkDigits r
+        digits = chunksOf r k (power r k) mag Nil
     in charsToString (arrayFromList (if s < 0 then '-' :: digits else digits))
 
 -- How many digits of base `r` a chunk is: the most whose largest value is
@@ -395,17 +390,15 @@ fromHex s = fromStringRadix 16 s
 @pub
 fromStringRadix : Int -> String -> Maybe BigInt
 fromStringRadix radix s =
-  let
-    n = stringByteLength s
-    negative = if 0 < n then stringByteAt s 0 == 45 else False
-    from = if negative then 1 else 0
+  let n = stringByteLength s
+      negative = if 0 < n then stringByteAt s 0 == 45 else False
+      from = if negative then 1 else 0
   in if radix < 2 or 36 < radix or n <= from
     then Nothing
-    else let
-      k = chunkDigits radix
-    in case readFrom radix k (power radix k) s from n 0 0 #[; ] of
-      Nothing -> Nothing
-      Just mag -> Just (signed (if negative then 0 - 1 else 1) mag)
+    else let k = chunkDigits radix
+         in case readFrom radix k (power radix k) s from n 0 0 #[; ] of
+           Nothing -> Nothing
+           Just mag -> Just (signed (if negative then 0 - 1 else 1) mag)
 
 -- The digits from byte `i` on, onto `mag`: `chunk` is the value of the
 -- last `count` digits, not yet in `mag`, which they join `k` at a time
@@ -415,8 +408,7 @@ readFrom : Int -> Int -> Int -> String -> Int -> Int -> Int -> Int -> Array Int 
 readFrom r k big s i n chunk count mag
   | n <= i = Just (magMulSmall mag (power r count) chunk)
   | otherwise =
-    let
-      d = digitValue (stringByteAt s i)
+    let d = digitValue (stringByteAt s i)
     in if d < 0 or r <= d
       then Nothing
       else if count + 1 == k
@@ -496,8 +488,7 @@ popFrom mag i acc
 -- either magnitude has, so that the top one holds only sign bits.
 bitwise : Int -> BigInt -> BigInt -> BigInt
 bitwise op (Big sa a) (Big sb b) =
-  let
-    n = I.max (arrayLen a) (arrayLen b) + 1
+  let n = I.max (arrayLen a) (arrayLen b) + 1
   in fromTwos (bitwiseFrom op (twos sa a n) (twos sb b n) 0 n #[; ])
 
 @terminating
@@ -505,10 +496,9 @@ bitwiseFrom : Int -> Array Int -> Array Int -> Int -> Int -> Array Int -> Array 
 bitwiseFrom op a b i n acc
   | n <= i = acc
   | otherwise =
-    let
-      x = arrayGetOr 0 a i
-      y = arrayGetOr 0 b i
-      z = if op == 0 then bitAnd x y else if op == 1 then bitOr x y else bitXor x y
+    let x = arrayGetOr 0 a i
+        y = arrayGetOr 0 b i
+        z = if op == 0 then bitAnd x y else if op == 1 then bitOr x y else bitXor x y
     in bitwiseFrom op a b (i + 1) n (arrayPush acc z)
 
 -- `n` limbs of two's complement: the magnitude, or for a negative number
@@ -535,8 +525,7 @@ padFrom mag i n
 -- top bit is set.
 fromTwos : Array Int -> BigInt
 fromTwos limbs =
-  let
-    n = arrayLen limbs
+  let n = arrayLen limbs
   in if bitAnd (arrayGetOr 0 limbs (n - 1)) 1073741824 == 0
     then signed 1 (trim limbs)
     else signed (0 - 1) (magAdd (trim (flipFrom limbs 0 n #[; ])) #[1; ])
@@ -661,9 +650,8 @@ compareFrom : Array Int -> Array Int -> Int -> Int
 compareFrom a b i
   | i < 0 = 0
   | otherwise =
-    let
-      x = arrayGetOr 0 a i
-      y = arrayGetOr 0 b i
+    let x = arrayGetOr 0 a i
+        y = arrayGetOr 0 b i
     in if x < y then 0 - 1 else if y < x then 1 else compareFrom a b (i - 1)
 
 magAdd : Array Int -> Array Int -> Array Int
@@ -674,8 +662,7 @@ addFrom : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array Int
 addFrom a b i n carry acc
   | n <= i = if carry == 0 then acc else arrayPush acc carry
   | otherwise =
-    let
-      t = arrayGetOr 0 a i + arrayGetOr 0 b i + carry
+    let t = arrayGetOr 0 a i + arrayGetOr 0 b i + carry
     in addFrom a b (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
 
 -- `a - b`, for `a` at least `b`.
@@ -687,8 +674,7 @@ subFrom : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array Int
 subFrom a b i n borrow acc
   | n <= i = acc
   | otherwise =
-    let
-      t = arrayGetOr 0 a i - arrayGetOr 0 b i - borrow
+    let t = arrayGetOr 0 a i - arrayGetOr 0 b i - borrow
     in if t < 0
       then subFrom a b (i + 1) n 1 (arrayPush acc (t + 2147483648))
       else subFrom a b (i + 1) n 0 (arrayPush acc t)
@@ -702,8 +688,7 @@ mulSmallFrom : Array Int -> Int -> Int -> Int -> Int -> Array Int -> Array Int
 mulSmallFrom a m i n carry acc
   | n <= i = pushCarry carry acc
   | otherwise =
-    let
-      t = arrayGetOr 0 a i * m + carry
+    let t = arrayGetOr 0 a i * m + carry
     in mulSmallFrom a m (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
 
 -- `acc` with the limbs of `carry` on top.
@@ -751,8 +736,7 @@ column
 column a b n m k i last lo hi acc
   | last < i = nextColumn a b n m (k + 1) (ushr lo 31 + hi) (arrayPush acc (bitAnd lo 2147483647))
   | otherwise =
-    let
-      p = arrayGetOr 0 a i * arrayGetOr 0 b (k - i)
+    let p = arrayGetOr 0 a i * arrayGetOr 0 b (k - i)
     in column a b n m k (i + 1) last (lo + bitAnd p 2147483647) (hi + ushr p 31) acc
 
 -- `a` divided by a limb `d`, not zero: the quotient and the remainder.
@@ -790,13 +774,12 @@ magDivMod a b
 -- two limbs of what is left is at most two too large.
 knuth : Array Int -> Array Int -> (Array Int, Array Int)
 knuth a b =
-  let
-    shift = 31 - limbBits (arrayGetOr 0 b (arrayLen b - 1)) 0
-    v = shiftBits b shift
-    n = arrayLen v
-    -- (one limb more than `a` has, which may be zero)
-    u = padFrom (shiftBits a shift) (arrayLen (shiftBits a shift)) (arrayLen a + 1)
-    m = arrayLen u - n
+  let shift = 31 - limbBits (arrayGetOr 0 b (arrayLen b - 1)) 0
+      v = shiftBits b shift
+      n = arrayLen v
+      -- (one limb more than `a` has, which may be zero)
+      u = padFrom (shiftBits a shift) (arrayLen (shiftBits a shift)) (arrayLen a + 1)
+      m = arrayLen u - n
   in knuthFrom u v n shift (m - 1) (arraySlice u m (m + n)) #[; ]
 
 -- Quotient limb `j` on down: `r` is what is left, `n` limbs and less than
@@ -815,10 +798,9 @@ knuthFrom
 knuthFrom u v n shift j r qs
   | j < 0 = (trim (reversed qs), unshiftBits (trim r) shift)
   | otherwise =
-    let
-      w = arrayConcat #[arrayGetOr 0 u j; ] r
-      q = guess w v n
-      d = subMulFrom w v q 0 n 0 0 #[; ]
+    let w = arrayConcat #[arrayGetOr 0 u j; ] r
+        q = guess w v n
+        d = subMulFrom w v q 0 n 0 0 #[; ]
     in if arrayGetOr 0 d (n + 1) == 0
       then knuthFrom u v n shift (j - 1) (arraySlice d 0 n) (arrayPush qs q)
       else knuthFrom u v n shift (j - 1) (arraySlice (addBackFrom d v 0 n 0 #[
@@ -830,9 +812,8 @@ knuthFrom u v n shift j r qs
 -- large.
 guess : Array Int -> Array Int -> Int -> Int
 guess w v n =
-  let
-    top = shl (arrayGetOr 0 w n) 31 + arrayGetOr 0 w (n - 1)
-    v1 = arrayGetOr 0 v (n - 1)
+  let top = shl (arrayGetOr 0 w n) 31 + arrayGetOr 0 w (n - 1)
+      v1 = arrayGetOr 0 v (n - 1)
   in lowered (top / v1) (top % v1) v1 (arrayGetOr 0 v (n - 2)) (arrayGetOr 0 w (n - 2))
 
 @terminating
@@ -848,15 +829,13 @@ lowered q r v1 v2 w2
 subMulFrom : Array Int -> Array Int -> Int -> Int -> Int -> Int -> Int -> Array Int -> Array Int
 subMulFrom w v q i n carry borrow acc
   | i == n =
-    let
-      t = arrayGetOr 0 w n - carry - borrow
+    let t = arrayGetOr 0 w n - carry - borrow
     in if t < 0
       then arrayPush (arrayPush acc (bitAnd t 2147483647)) 1
       else arrayPush (arrayPush acc t) 0
   | otherwise =
-    let
-      p = q * arrayGetOr 0 v i + carry
-      t = arrayGetOr 0 w i - bitAnd p 2147483647 - borrow
+    let p = q * arrayGetOr 0 v i + carry
+        t = arrayGetOr 0 w i - bitAnd p 2147483647 - borrow
     in if t < 0
       then subMulFrom w v q (i + 1) n (ushr p 31) 1 (arrayPush acc (t + 2147483648))
       else subMulFrom w v q (i + 1) n (ushr p 31) 0 (arrayPush acc t)
@@ -868,8 +847,7 @@ addBackFrom : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array 
 addBackFrom d v i n carry acc
   | n < i = acc
   | otherwise =
-    let
-      t = arrayGetOr 0 d i + arrayGetOr 0 v i + carry
+    let t = arrayGetOr 0 d i + arrayGetOr 0 v i + carry
     in addBackFrom d v (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
 
 -- Shifted left `k` bits, fewer than 31: one limb more, if the top one
@@ -884,8 +862,7 @@ shiftBitsFrom : Array Int -> Int -> Int -> Int -> Int -> Array Int -> Array Int
 shiftBitsFrom a k i n carry acc
   | n <= i = if carry == 0 then acc else arrayPush acc carry
   | otherwise =
-    let
-      t = shl (arrayGetOr 0 a i) k + carry
+    let t = shl (arrayGetOr 0 a i) k + carry
     in shiftBitsFrom a k (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
 
 -- Shifted right `k` bits, fewer than 31.

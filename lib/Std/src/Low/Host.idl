@@ -28,8 +28,7 @@ data CBuffer (a : Type) = CBuffer Ptr UInt32 Int
 @pub
 new : {a : Type} -> Int -> UInt32 -> Result String (CBuffer a) ! Process
 new width len =
-  let
-    p = Ffi.alloc (if toInt len == 0 then width else width * toInt len)
+  let p = Ffi.alloc (if toInt len == 0 then width else width * toInt len)
   in if Ffi.isNull p then Err "no memory for the buffer" else Ok (CBuffer.CBuffer p len width)
 
 -- `xs`, in a buffer of their own, each `width` bytes.

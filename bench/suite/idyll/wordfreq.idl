@@ -31,11 +31,8 @@ rank a b =
 
 main : () -> () ! Eff
 main () =
-  let
-    text = Fs.readToStringOr "" "work/corpus.txt"
-  in let
-    [counts] = HT.entries (countLines (Str.lines text) (HT.new ()))
-  in let
-    top = V.take (Sort.sortVectorBy rank counts) 10
+  let text = Fs.readToStringOr "" "work/corpus.txt"
+  in let [counts] = HT.entries (countLines (Str.lines text) (HT.new ()))
+  in let top = V.take (Sort.sortVectorBy rank counts) 10
   in println (Str.join " " (V.toList (V.map (\(p : (String, Int)) ->
     case p of (w, c) -> "${w}:${c}") top)))

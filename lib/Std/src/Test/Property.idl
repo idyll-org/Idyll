@@ -85,8 +85,7 @@ element xs
 @pub
 oneOf : {a : Type} -> (() -> a ! {Gen | e}) -> Vector (() -> a ! {Gen | e}) -> a ! {Gen | e}
 oneOf first rest =
-  let
-    k = pick (V.len rest + 1)
+  let k = pick (V.len rest + 1)
   in if k == 0
     then first ()
     else case V.get rest (k - 1) of
@@ -192,8 +191,7 @@ forAllWith
   -> () ! {Test | e}
 forAllWith c gen prop =
   checkWith c (\(u : ()) ->
-    let
-      x = gen ()
+    let x = gen ()
     in case failure (\(v : ()) -> prop x) of
       (True, why) -> failWith "${why}\n  for ${x:?}"
       (False, why) -> ())

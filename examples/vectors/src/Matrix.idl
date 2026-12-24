@@ -36,8 +36,7 @@ dot xs ys = sum (zipWith (\(x : Int) (y : Int) -> x * y) xs ys)
 @pub
 multiply : {n m : Nat} -> (p : [] Nat) -> Matrix n m -> Matrix m p -> Matrix n p
 multiply p a b =
-  let
-    cols = transpose p b
+  let cols = transpose p b
   in map (\(row : Vec m Int) -> map (\(col : Vec m Int) -> dot row col) cols) a
 
 -- Each row on a line of its own.

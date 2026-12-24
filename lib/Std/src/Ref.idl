@@ -27,27 +27,24 @@ modify r f = setRef r (f (getRef r))
 @pub
 swap : {a : Type} -> Ref a -> (x : [] a) -> a ! Mut
 swap r x =
-  let
-    old = getRef r
-    ignored = setRef r x
+  let old = getRef r
+      ignored = setRef r x
   in old
 
 -- `f` of what the cell holds, put in it, and what it held given back.
 @pub
 getAndModify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 getAndModify r f =
-  let
-    old = getRef r
-    ignored = setRef r (f old)
+  let old = getRef r
+      ignored = setRef r (f old)
   in old
 
 -- `f` of what the cell holds, put in it, and given back.
 @pub
 modifyAndGet : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 modifyAndGet r f =
-  let
-    next = f (getRef r)
-    ignored = setRef r next
+  let next = f (getRef r)
+      ignored = setRef r next
   in next
 
 -- `n` added to a counter, and the new total given back.

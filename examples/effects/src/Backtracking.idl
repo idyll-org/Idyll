@@ -14,11 +14,10 @@ guard ok = if ok then () else fail ()
 -- A right triangle with whole sides, none longer than `n`.
 triangle : (n : [] Int) -> (Int, Int, Int) ! Search
 triangle n =
-  let
-    a = choose 1 n
-    b = choose a n
-    c = choose b n
-    u = guard (a * a + b * b == c * c)
+  let a = choose 1 n
+      b = choose a n
+      c = choose b n
+      u = guard (a * a + b * b == c * c)
   in (a, b, c)
 
 -- `k` resumed with each of `lo` to `hi`, and every answer they found:

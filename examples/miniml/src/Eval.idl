@@ -62,9 +62,8 @@ eval env (Expr.Bool b) = Value.Bool b
 eval env (Expr.Var name) = getRef (lookupCell env name)
 eval env (Expr.Lam param body) = Value.Closure param body env
 eval env (Expr.App f a) =
-  let
-    fv = eval env f
-    av = eval env a
+  let fv = eval env f
+      av = eval env a
   in case fv of
     Value.Closure param body closed -> eval ((param, newRef av) :: closed) body
     other -> throw ("not a function: " ++ showValue other)
@@ -73,10 +72,9 @@ eval env (Expr.Let name rhs body) = eval ((name, newRef (eval env rhs)) :: env) 
 -- the cell is in, then the cell filled with the closure. What it held first
 -- is never read: making a `fun` does not run its body.
 eval env (Expr.LetRec name param rhs body) =
-  let
-    cell = newRef (Value.Int 0)
-    inner = (name, cell) :: env
-    _ = setRef cell (Value.Closure param rhs inner)
+  let cell = newRef (Value.Int 0)
+      inner = (name, cell) :: env
+      _ = setRef cell (Value.Closure param rhs inner)
   in eval inner body
 eval env (Expr.If c t f) = if asBool (eval env c) then eval env t else eval env f
 eval env (Expr.Bin op l r) = applyOp op (eval env l) (eval env r)
