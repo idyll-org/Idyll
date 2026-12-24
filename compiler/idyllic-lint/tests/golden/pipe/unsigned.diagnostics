@@ -1,0 +1,3 @@
+9:26 warning [pipe] 3 calls, one inside the next, on one value: pipe it through them (no fix)
+10:14 warning [pipe] 3 calls, one inside the next, on one value: pipe it through them (no fix)
+18:17 warning [pipe] 3 calls, one inside the next, on one value: pipe it through them (fix: safe)

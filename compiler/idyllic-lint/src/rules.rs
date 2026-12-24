@@ -12,6 +12,7 @@ mod compare_plus_one;
 mod ctor_prefix;
 mod guards;
 mod let_chain;
+mod pipe;
 mod repeated_path;
 
 /// Where the style guide is, for a link from a rule to the rule it checks.
@@ -82,6 +83,13 @@ pub const RULES: &[Rule] = &[
         style: "\"`x < y + 1` is `x <= y`\"",
         anchor: "x--y--1-is-x--y",
         check: Some(compare_plus_one::check),
+    },
+    Rule {
+        name: "pipe",
+        summary: "a chain of calls on one value is written with `|>`",
+        style: "\"Pipes\"",
+        anchor: "pipes",
+        check: Some(pipe::check),
     },
 ];
 

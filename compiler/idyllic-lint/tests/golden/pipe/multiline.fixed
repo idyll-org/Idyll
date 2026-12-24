@@ -1,0 +1,22 @@
+step : Int -> Int -> Int
+step k n = n * k + 1
+
+-- written over lines, but it fits on one piped
+long : Int -> Int
+long n =
+  n |> step 5000000005 |> step 4000000004 |> step 3000000003 |> step 2000000002 |> step 1000000001
+
+-- written on one line, but too wide for one piped
+wide : Int -> Int
+wide n =
+  n
+    |> step 5000000005
+    |> step 4000000004
+    |> step 3000000003
+    |> step 2000000002
+    |> step 1000000001
+
+-- inside a line: piped on it, and the line left to `idyll fmt`
+inside : Int -> (Int, Int)
+inside n =
+  (n |> step 4000000004 |> step 3000000003 |> step 2000000002 |> step 1000000001, step 5000000005 n)
