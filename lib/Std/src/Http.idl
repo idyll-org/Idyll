@@ -107,16 +107,16 @@ record Response = { status : Int, headers : Vector (String, String), body : Arra
 
 -- The headers of a request, and of a response, from any module.
 @pub
-requestHeaders : (r : Request) -> Vector (String, String)
+requestHeaders : Request -> Vector (String, String)
 requestHeaders r = Request.headers r
 
 @pub
-responseHeaders : (r : Response) -> Vector (String, String)
+responseHeaders : Response -> Vector (String, String)
 responseHeaders r = Response.headers r
 
 -- A response of `body`, said to be `contentType`.
 @pub
-response : (status : Int) -> (contentType : String) -> (body : String) -> Response
+response : Int -> String -> String -> Response
 response status contentType body =
   Response {
     status = status,
@@ -125,21 +125,21 @@ response status contentType body =
   }
 
 @pub
-text : (status : Int) -> (body : String) -> Response
+text : Int -> String -> Response
 text status body = response status "text/plain; charset=utf-8" body
 
 @pub
-html : (status : Int) -> (body : String) -> Response
+html : Int -> String -> Response
 html status body = response status "text/html; charset=utf-8" body
 
 -- A body of JSON, as `Std.Json` writes it.
 @pub
-json : (status : Int) -> (body : String) -> Response
+json : Int -> String -> Response
 json status body = response status "application/json" body
 
 -- `r` with one more header.
 @pub
-withHeader : (name : String) -> (value : String) -> (r : Response) -> Response
+withHeader : String -> String -> Response -> Response
 withHeader name value r =
   Response {
     status = r.status,
@@ -149,20 +149,20 @@ withHeader name value r =
 
 -- The first header of that name, whatever its case.
 @pub
-header : (name : String) -> (headers : Vector (String, String)) -> Maybe String
+header : String -> Vector (String, String) -> Maybe String
 header name headers = M.map snd (V.find (named (S.toLower name)) headers)
 
-named : (want : String) -> (h : (String, String)) -> Bool
+named : String -> (String, String) -> Bool
 named want h = S.toLower (fst h) == want
 
 -- A request's body as text.
 @pub
-requestText : (r : Request) -> String
+requestText : Request -> String
 requestText r = bytesToString (Request.body r)
 
 -- A response's body as text.
 @pub
-bodyText : (r : Response) -> String
+bodyText : Response -> String
 bodyText r = bytesToString (Response.body r)
 
 -- The phrase a status is said with: the one IANA's registry gives it, for
@@ -170,13 +170,13 @@ bodyText r = bytesToString (Response.body r)
 -- One it has not assigned is said with its class's name, `Client Error`
 -- for a 499, and one outside 100 to 599, which is no status, with nothing.
 @pub
-reason : (status : Int) -> String
+reason : Int -> String
 reason status
   | status < 300 = reason1 status
   | status < 500 = reason3 status
   | otherwise = reason5 status
 
-reason1 : (status : Int) -> String
+reason1 : Int -> String
 reason1 status =
   case status of
     100 -> "Continue"
@@ -195,7 +195,7 @@ reason1 status =
     226 -> "IM Used"
     other -> classOf status
 
-reason3 : (status : Int) -> String
+reason3 : Int -> String
 reason3 status =
   case status of
     300 -> "Multiple Choices"
@@ -236,7 +236,7 @@ reason3 status =
     451 -> "Unavailable For Legal Reasons"
     other -> classOf status
 
-reason5 : (status : Int) -> String
+reason5 : Int -> String
 reason5 status =
   case status of
     500 -> "Internal Server Error"
@@ -252,7 +252,7 @@ reason5 status =
     511 -> "Network Authentication Required"
     other -> classOf status
 
-classOf : (status : Int) -> String
+classOf : Int -> String
 classOf status
   | status < 100 or status > 599 = ""
   | status < 200 = "Informational"
@@ -296,11 +296,11 @@ defaultClientLimits =
 -- `parts`, one after another. Joined a half at a time by `bytesConcat`,
 -- each byte is copied once for each halving, where joining them one by one
 -- would copy all that came before again for each.
-joinBytes : (parts : Vector (Array UInt8)) -> Array UInt8
+joinBytes : Vector (Array UInt8) -> Array UInt8
 joinBytes parts = joinRange parts 0 (V.len parts)
 
 @terminating
-joinRange : (parts : Vector (Array UInt8)) -> (lo : Int) -> (hi : Int) -> Array UInt8
+joinRange : Vector (Array UInt8) -> Int -> Int -> Array UInt8
 joinRange parts lo hi
   | hi - lo <= 0 = bytesEmpty
   | hi - lo == 1 = V.getOr bytesEmpty parts lo
@@ -308,15 +308,15 @@ joinRange parts lo hi
     let mid = lo + (hi - lo) / 2 in bytesConcat (joinRange parts lo mid) (joinRange parts mid hi)
 
 -- The byte at `i` of `b`, as an `Int`.
-byteOf : (b : Array UInt8) -> (i : Int) -> Int
+byteOf : Array UInt8 -> Int -> Int
 byteOf b i = toInt (arrayGetOr (toUInt8 0) b i)
 
 -- Does `keep` hold of every byte of `t`?
-allBytes : (keep : (n : Int) -> Bool) -> (t : String) -> Bool
+allBytes : (Int -> Bool) -> String -> Bool
 allBytes keep t = allBytesFrom keep t 0
 
 @terminating
-allBytesFrom : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Bool
+allBytesFrom : (Int -> Bool) -> String -> Int -> Bool
 allBytesFrom keep t i
   | i >= S.byteLength t = True
   | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
@@ -324,13 +324,13 @@ allBytesFrom keep t i
 
 -- How many of `t`'s bytes from `i` on `keep` holds of, one after another.
 @terminating
-runOf : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Int
+runOf : (Int -> Bool) -> String -> Int -> Int
 runOf keep t i
   | i < S.byteLength t and keep (stringByteAt t i) = runOf keep t (i + 1)
   | otherwise = i
 
 -- A byte a token -- a method, a header's name -- may hold.
-tokenByte : (n : Int) -> Bool
+tokenByte : Int -> Bool
 tokenByte n =
   (n >= 48 and n <= 57)
     or (n >= 65 and n <= 90)
@@ -345,20 +345,20 @@ tokenByte n =
     or n == 124
     or n == 126
 
-isToken : (t : String) -> Bool
+isToken : String -> Bool
 isToken t = not (S.isEmpty t) and allBytes tokenByte t
 
 -- A byte a header's value may hold: no control character but a tab.
-valueByte : (n : Int) -> Bool
+valueByte : Int -> Bool
 valueByte n = n == 9 or (n >= 32 and n != 127)
 
 -- A byte a request's target may hold: nothing blank, nothing that controls.
-targetByte : (n : Int) -> Bool
+targetByte : Int -> Bool
 targetByte n = n > 32 and n != 127
 
 -- A byte a `Host` may hold: a name, an address (an IPv6 one in brackets,
 -- `[::1]`), a port.
-hostByte : (n : Int) -> Bool
+hostByte : Int -> Bool
 hostByte n =
   (n >= 48 and n <= 58)
     or n == 91
@@ -378,14 +378,14 @@ hostByte n =
     or n == 59
     or n == 61
 
-hexByte : (n : Int) -> Bool
+hexByte : Int -> Bool
 hexByte n = (n >= 48 and n <= 57) or (n >= 65 and n <= 70) or (n >= 97 and n <= 102)
 
-digitByte : (n : Int) -> Bool
+digitByte : Int -> Bool
 digitByte n = n >= 48 and n <= 57
 
 -- Why `headers` cannot be sent, if they cannot.
-unsendable : (headers : Vector (String, String)) -> Maybe String
+unsendable : Vector (String, String) -> Maybe String
 unsendable headers =
   case V.find badHeader headers of
     Nothing -> Nothing
@@ -394,28 +394,26 @@ unsendable headers =
         then Just ("the header `" ++ fst h ++ "` has a control character in its value")
         else Just "a header's name is not a token"
 
-badHeader : (h : (String, String)) -> Bool
+badHeader : (String, String) -> Bool
 badHeader h = not (isToken (fst h)) or not (allBytes valueByte (snd h))
 
 -- `t` as an error may quote what the other side sent: at most 64
 -- characters, a control character or one that turns the direction of text
 -- as `?`.
-quoted : (t : String) -> String
+quoted : String -> String
 quoted t =
-  let
-    cs = V.fromList (S.chars t)
-    shown = S.fromChars (V.toList (V.map shownOr (V.take cs 64)))
+  let cs = V.fromList (S.chars t)
+      shown = S.fromChars (V.toList (V.map shownOr (V.take cs 64)))
   in if V.len cs > 64 then "`" ++ shown ++ "`..." else "`" ++ shown ++ "`"
 
-shownOr : (ch : Char) -> Char
+shownOr : Char -> Char
 shownOr ch
   | shownAs ch = ch
   | otherwise = charFromCode 63
 
-shownAs : (ch : Char) -> Bool
+shownAs : Char -> Bool
 shownAs ch =
-  let
-    n = charCode ch
+  let n = charCode ch
   in not (n < 32 or (n >= 127 and n <= 159) or (n >= 8234 and n <= 8238) or (n >= 8294 and n <= 8297))
 
 -- --- reading from a stream ---------------------------------------------------
@@ -433,22 +431,22 @@ shownAs ch =
 -- refused, with the status a server answers and why.
 data Failure = Ended String | Refused Int String
 
-failureText : (f : Failure) -> String
+failureText : Failure -> String
 failureText (Failure.Ended why) = why
 failureText (Failure.Refused status why) = why
 
 -- A read that failed part way through a message: `408` where it timed out.
-readFailed : (why : String) -> Failure
+readFailed : String -> Failure
 readFailed why
   | why == "timed out" = Failure.Refused 408 "timed out"
   | otherwise = Failure.Refused 400 why
 
-refused : {a : Type} -> (status : Int) -> (why : String) -> Result Failure a
+refused : {a : Type} -> Int -> String -> Result Failure a
 refused status why = Err (Failure.Refused status why)
 
 -- Where the first `\r\n\r\n` at or after `i` starts.
 @terminating
-blankAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
+blankAt : Array UInt8 -> Int -> Maybe Int
 blankAt b i
   | i + 3 >= bytesLength b = Nothing
   | byteOf b i == 13 and byteOf b (i + 1) == 10 and byteOf b (i + 2) == 13 and byteOf b (i + 3) == 10 =
@@ -457,7 +455,7 @@ blankAt b i
 
 -- Where the first `\r\n` at or after `i` starts.
 @terminating
-lineEndAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
+lineEndAt : Array UInt8 -> Int -> Maybe Int
 lineEndAt b i
   | i + 1 >= bytesLength b = Nothing
   | byteOf b i == 13 and byteOf b (i + 1) == 10 = Just i
@@ -468,10 +466,10 @@ lineEndAt b i
 -- long as `alive` holds: a server's deadline for the whole head, where each
 -- read has only its own timeout.
 readHead
-   : (s : Stream)
-  -> (most : Int)
-  -> (alive : (u : ()) -> Bool ! {Net | e})
-  -> (have : Array UInt8)
+   : Stream
+  -> Int
+  -> (() -> Bool ! {Net | e})
+  -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 readHead s most alive have
   | bytesLength have == 0 = headFrom s most alive V.empty 0 bytesEmpty
@@ -480,86 +478,75 @@ readHead s most alive have
 -- `parts` are the `total` bytes so far, `tail` the last three of them.
 @terminating
 headFrom
-   : (s : Stream)
-  -> (most : Int)
-  -> (alive : (u : ()) -> Bool ! {Net | e})
-  -> (parts : Vector (Array UInt8))
-  -> (total : Int)
-  -> (tail : Array UInt8)
+   : Stream
+  -> Int
+  -> (() -> Bool ! {Net | e})
+  -> Vector (Array UInt8)
+  -> Int
+  -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 headFrom s most alive parts total tail
   | total > 0 and not (alive ()) = refused 408 "the head took too long"
   | otherwise =
     case Net.read s 16384 of
       Err why -> if total == 0 then Err (Failure.Ended why) else Err (readFailed why)
-      Ok more ->
-        if bytesLength more > 0
-          then headWith s most alive parts total tail more
-          else if total == 0
-            then Err (Failure.Ended "closed")
-            else refused 400 "the connection closed mid-head"
+      Ok more
+        | bytesLength more > 0 -> headWith s most alive parts total tail more
+        | total == 0 -> Err (Failure.Ended "closed")
+        | otherwise -> refused 400 "the connection closed mid-head"
 
 -- The same, with `more` just read: only it, and the three bytes before it,
 -- are looked through for the blank line.
 @terminating
 headWith
-   : (s : Stream)
-  -> (most : Int)
-  -> (alive : (u : ()) -> Bool ! {Net | e})
-  -> (parts : Vector (Array UInt8))
-  -> (total : Int)
-  -> (tail : Array UInt8)
-  -> (more : Array UInt8)
+   : Stream
+  -> Int
+  -> (() -> Bool ! {Net | e})
+  -> Vector (Array UInt8)
+  -> Int
+  -> Array UInt8
+  -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 headWith s most alive parts total tail more =
-  let
-    window = bytesConcat tail more
-    all = V.pushBack parts more
+  let window = bytesConcat tail more
+      all = V.pushBack parts more
   in case blankAt window 0 of
     Just k ->
-      let
-        i = total - bytesLength tail + k
+      let i = total - bytesLength tail + k
       in if i > most
         then refused 431 "the head is too large"
         else let b = joinBytes all in Ok (bytesSlice b 0 i, bytesSlice b (i + 4) (bytesLength b))
     Nothing ->
-      let
-        now = total + bytesLength more
-        last = bytesSlice window (max 0 (bytesLength window - 3)) (bytesLength window)
+      let now = total + bytesLength more
+          last = bytesSlice window (max 0 (bytesLength window - 3)) (bytesLength window)
       in if now > most
         then refused 431 "the head is too large"
         else headFrom s most alive all now last
 
 -- What one read asks for: no more than 64 KiB, since the runtime makes
 -- room for all that is asked before the read waits.
-readSize : (wanted : Int) -> Int
+readSize : Int -> Int
 readSize wanted = min 65536 (max 16384 wanted)
 
 -- Exactly `n` bytes from `buf` at `at`, reading what is missing, and where
 -- the reader is then.
 takeAt
-   : (s : Stream)
-  -> (buf : Array UInt8)
-  -> (at : Int)
-  -> (n : Int)
+   : Stream
+  -> Array UInt8
+  -> Int
+  -> Int
   -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
 takeAt s buf at n
   | bytesLength buf - at >= n = Ok (bytesSlice buf at (at + n), buf, at + n)
   | otherwise =
-    let
-      first = bytesSlice buf at (bytesLength buf)
+    let first = bytesSlice buf at (bytesLength buf)
     in case gather s (V.fromList (first :: Nil)) (bytesLength first) n of
       Err f -> Err f
       Ok b -> Ok (bytesSlice b 0 n, b, n)
 
 -- Pieces read until there are at least `n` bytes, joined.
 @terminating
-gather
-   : (s : Stream)
-  -> (parts : Vector (Array UInt8))
-  -> (got : Int)
-  -> (n : Int)
-  -> Result Failure (Array UInt8) ! {Net | e}
+gather : Stream -> Vector (Array UInt8) -> Int -> Int -> Result Failure (Array UInt8) ! {Net | e}
 gather s parts got n
   | got >= n = Ok (joinBytes parts)
   | otherwise =
@@ -573,12 +560,7 @@ gather s parts got n
 -- Everything to the end of the stream, if that is no more than `most`
 -- bytes: `got` of them so far.
 @terminating
-readToEnd
-   : (s : Stream)
-  -> (most : Int)
-  -> (parts : Vector (Array UInt8))
-  -> (got : Int)
-  -> Result Failure (Array UInt8) ! {Net | e}
+readToEnd : Stream -> Int -> Vector (Array UInt8) -> Int -> Result Failure (Array UInt8) ! {Net | e}
 readToEnd s most parts got
   | got > most = refused 413 "the body is too large"
   | otherwise =
@@ -594,11 +576,11 @@ readToEnd s most parts got
 -- was looked through before was not it.
 @terminating
 lineFrom
-   : (s : Stream)
-  -> (buf : Array UInt8)
-  -> (at : Int)
-  -> (from : Int)
-  -> (most : Int)
+   : Stream
+  -> Array UInt8
+  -> Int
+  -> Int
+  -> Int
   -> Result Failure (String, Array UInt8, Int) ! {Net | e}
 lineFrom s buf at from most =
   case lineEndAt buf from of
@@ -614,21 +596,20 @@ lineFrom s buf at from most =
           Ok more ->
             if bytesLength more == 0
               then refused 400 "the connection closed mid-body"
-              else let
-                pending = bytesSlice buf at (bytesLength buf)
-              in lineFrom s (bytesConcat pending more) 0 (max 0 (bytesLength pending - 1)) most
+              else let pending = bytesSlice buf at (bytesLength buf)
+                   in lineFrom s (bytesConcat pending more) 0 (max 0 (bytesLength pending - 1)) most
 
 -- A body sent `Transfer-Encoding: chunked` from `buf` at `at`, joined, and
 -- what came after it. `parts` are the chunks so far; `total` is their bytes
 -- and their size lines', which may come to `lim.maxBody`.
 @terminating
 chunks
-   : (s : Stream)
-  -> (lim : Limits)
-  -> (buf : Array UInt8)
-  -> (at : Int)
-  -> (parts : Vector (Array UInt8))
-  -> (total : Int)
+   : Stream
+  -> Limits
+  -> Array UInt8
+  -> Int
+  -> Vector (Array UInt8)
+  -> Int
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 chunks s lim buf at parts total =
   case lineFrom s buf at at 1024 of
@@ -640,13 +621,13 @@ chunks s lim buf at parts total =
 
 @terminating
 chunkOf
-   : (s : Stream)
-  -> (lim : Limits)
-  -> (buf1 : Array UInt8)
-  -> (at1 : Int)
-  -> (parts : Vector (Array UInt8))
-  -> (sofar : Int)
-  -> (size : Int)
+   : Stream
+  -> Limits
+  -> Array UInt8
+  -> Int
+  -> Vector (Array UInt8)
+  -> Int
+  -> Int
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 chunkOf s lim buf1 at1 parts sofar size
   | size > lim.maxBody - sofar = refused 413 "the body is too large"
@@ -666,59 +647,59 @@ chunkOf s lim buf1 at1 parts sofar size
 -- digits so that it cannot overflow. An extension may follow the digits
 -- after spaces or tabs, starts with `;`, and holds no control character
 -- but a tab. Anything else is no size.
-chunkSize : (line : String) -> Maybe Int
-chunkSize line =
-  let
+chunkSize : String -> Maybe Int
+chunkSize line
+  | n == 0 or n > 15 = Nothing
+  | not (S.isEmpty ext) and (not (allBytes valueByte ext) or not (S.startsWith ";" (S.trimStart ext))) =
+    Nothing
+  | otherwise = hexOf (S.take line n)
+  where
     n = runOf hexByte line 0
     ext = S.drop line n
-  in if n == 0 or n > 15
-    then Nothing
-    else if not (S.isEmpty ext) and (not (allBytes valueByte ext) or not (S.startsWith ";" (S.trimStart ext)))
-      then Nothing
-      else hexOf (S.take line n)
 
 -- The trailer, if any, to the blank line that ends it, and where the
 -- reader is then: each line a header's, and `seen` bytes of at most `most`
 -- so far.
 @terminating
 trailer
-   : (s : Stream)
-  -> (most : Int)
-  -> (buf : Array UInt8)
-  -> (at : Int)
-  -> (seen : Int)
+   : Stream
+  -> Int
+  -> Array UInt8
+  -> Int
+  -> Int
   -> Result Failure (Array UInt8, Int) ! {Net | e}
 trailer s most buf at seen =
   case lineFrom s buf at at 8192 of
     Err f -> Err f
-    Ok (l, buf1, at1) ->
-      if l == ""
-        then Ok (buf1, at1)
-        else if seen + S.byteLength l > most
-          then refused 431 "the trailer is too large"
-          else case headerLine l of
-            Err f -> Err f
-            Ok h -> trailer s most buf1 at1 (seen + S.byteLength l)
+    Ok (l, buf1, at1)
+      | l == "" -> Ok (buf1, at1)
+      | seen + S.byteLength l > most -> refused 431 "the trailer is too large"
+      | otherwise ->
+        case headerLine l of
+          Err f -> Err f
+          Ok h -> trailer s most buf1 at1 (seen + S.byteLength l)
 
 -- A hexadecimal number.
-hexOf : (t : String) -> Maybe Int
+hexOf : String -> Maybe Int
 hexOf t
   | t == "" = Nothing
   | otherwise = L.foldl hexStep (Just 0) (S.chars (S.toLower t))
 
-hexStep : (acc : Maybe Int) -> (ch : Char) -> Maybe Int
+hexStep : Maybe Int -> Char -> Maybe Int
 hexStep Nothing ch = Nothing
 hexStep (Just n) ch = let d = hexDigit ch in if d < 0 then Nothing else Just (n * 16 + d)
 
-hexDigit : (ch : Char) -> Int
-hexDigit ch =
-  let
+hexDigit : Char -> Int
+hexDigit ch
+  | c >= 48 and c <= 57 = c - 48
+  | c >= 97 and c <= 102 = c - 87
+  | otherwise = 0 - 1
+  where
     c = charCode ch
-  in if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else 0 - 1
 
 -- A length: one to eighteen digits, so that it cannot overflow, and no
 -- sign.
-lengthOf : (t : String) -> Maybe Int
+lengthOf : String -> Maybe Int
 lengthOf t
   | S.isEmpty t or S.byteLength t > 18 or not (allBytes digitByte t) = Nothing
   | otherwise = S.toInt t
@@ -726,12 +707,12 @@ lengthOf t
 -- A message's headers: a line without a colon, a name that is not a token
 -- -- a space before the colon, a line folded onto the one before -- or a
 -- value with a control character in it is refused.
-headersOf : (lines : List String) -> Result Failure (Vector (String, String))
+headersOf : List String -> Result Failure (Vector (String, String))
 headersOf lines = L.foldl headerStep (Ok V.empty) lines
 
 headerStep
-   : (acc : Result Failure (Vector (String, String)))
-  -> (l : String)
+   : Result Failure (Vector (String, String))
+  -> String
   -> Result Failure (Vector (String, String))
 headerStep (Err f) l = Err f
 headerStep (Ok hs) l =
@@ -739,14 +720,13 @@ headerStep (Ok hs) l =
     Err f -> Err f
     Ok h -> Ok (V.pushBack hs h)
 
-headerLine : (l : String) -> Result Failure (String, String)
+headerLine : String -> Result Failure (String, String)
 headerLine l =
   case S.indexOf ":" l of
     Nothing -> refused 400 "a header line has no colon"
     Just i ->
-      let
-        name = S.take l i
-        raw = S.drop l (i + 1)
+      let name = S.take l i
+          raw = S.drop l (i + 1)
       in if not (isToken name)
         then refused 400 "a header's name is not a token"
         else if not (allBytes valueByte raw)
@@ -754,72 +734,70 @@ headerLine l =
           else Ok (name, S.trim raw)
 
 -- All but the first.
-afterFirst : {a : Type} -> (xs : List a) -> List a
+afterFirst : {a : Type} -> List a -> List a
 afterFirst Nil = Nil
 afterFirst (x :: rest) = rest
 
 -- A request line's method, target and version.
-requestLine : (start : String) -> Result Failure (String, String, String)
+requestLine : String -> Result Failure (String, String, String)
 requestLine start =
   case S.split " " start of
-    method :: target :: version :: Nil ->
-      if not (isToken method)
-        then refused 400 "the method is not a token"
-        else if S.isEmpty target or not (allBytes targetByte target)
-          then refused 400 "the target has a space or a control character in it"
-          else if version != "HTTP/1.1" and version != "HTTP/1.0"
-            then refused 505 "only HTTP/1.1 and HTTP/1.0 are spoken here"
-            else Ok (method, target, version)
+    method :: target :: version :: Nil
+      | not (isToken method) -> refused 400 "the method is not a token"
+      | S.isEmpty target or not (allBytes targetByte target) ->
+        refused 400 "the target has a space or a control character in it"
+      | version != "HTTP/1.1" and version != "HTTP/1.0" ->
+        refused 505 "only HTTP/1.1 and HTTP/1.0 are spoken here"
+      | otherwise -> Ok (method, target, version)
     other -> refused 400 "not a request line"
 
 -- A status line's status: `HTTP/1.` and a digit, a space, three digits
 -- from 100 to 599, and a reason, if any, with no control character but a
 -- tab.
-statusLine : (start : String) -> Maybe Int
+statusLine : String -> Maybe Int
 statusLine start =
-  let
-    words = V.fromList (S.split " " start)
-    version = V.getOr "" words 0
-    code = V.getOr "" words 1
+  let words = V.fromList (S.split " " start)
+      version = V.getOr "" words 0
+      code = V.getOr "" words 1
   in if S.byteLength version == 8 and S.startsWith "HTTP/1." version and allBytes digitByte (S.drop version 7) and S.byteLength code == 3 and allBytes digitByte code and allBytes valueByte start
     then M.andThen inStatusRange (S.toInt code)
     else Nothing
 
-inStatusRange : (n : Int) -> Maybe Int
+inStatusRange : Int -> Maybe Int
 inStatusRange n
   | n >= 100 and n <= 599 = Just n
   | otherwise = Nothing
 
 -- Every value of the headers called `name`, whatever its case.
-allOf : (name : String) -> (headers : Vector (String, String)) -> Vector String
+allOf : String -> Vector (String, String) -> Vector String
 allOf name headers = V.map snd (V.filter (named (S.toLower name)) headers)
 
 -- The options of every `Connection` header, in lower case: a list, so that
 -- `keep-alive, close` says `close`.
-connectionOptions : (headers : Vector (String, String)) -> Vector String
+connectionOptions : Vector (String, String) -> Vector String
 connectionOptions headers = V.filter nonEmpty (V.concatMap optionsOf (allOf "Connection" headers))
 
-nonEmpty : (t : String) -> Bool
+nonEmpty : String -> Bool
 nonEmpty t = not (S.isEmpty t)
 
-optionsOf : (v : String) -> Vector String
+optionsOf : String -> Vector String
 optionsOf v = V.fromList (L.map lowerTrimmed (S.split "," v))
 
-lowerTrimmed : (t : String) -> String
+lowerTrimmed : String -> String
 lowerTrimmed t = S.toLower (S.trim t)
 
-has : (x : String) -> (v : Vector String) -> Bool
+has : String -> Vector String -> Bool
 has x v = V.any (\(y : String) -> y == x) v
 
 -- Is the connection to be kept after a message of `version` with
 -- `headers`?
-keptBy : (version : String) -> (headers : Vector (String, String)) -> Bool
-keptBy version headers =
-  let
+keptBy : String -> Vector (String, String) -> Bool
+keptBy version headers
+  | has "close" options = False
+  | version == "HTTP/1.0" = has "keep-alive" options
+  | otherwise = True
+  where
     options = connectionOptions headers
-  in if has "close" options
-    then False
-    else if version == "HTTP/1.0" then has "keep-alive" options else True
 
 -- How a message's body is told apart from what follows it.
 data Framing = NoBody | Length Int | Chunks | ToEnd
@@ -827,11 +805,10 @@ data Framing = NoBody | Length Int | Chunks | ToEnd
 -- A message's framing, by what its headers say: chunked, of a length, or
 -- -- where neither is said -- none, or where `toEnd`, whatever is left of
 -- the stream. Headers that could be read two ways are refused.
-framingOf : (headers : Vector (String, String)) -> (toEnd : Bool) -> Result Failure Framing
+framingOf : Vector (String, String) -> Bool -> Result Failure Framing
 framingOf headers toEnd =
-  let
-    encodings = allOf "Transfer-Encoding" headers
-    lengths = allOf "Content-Length" headers
+  let encodings = allOf "Transfer-Encoding" headers
+      lengths = allOf "Content-Length" headers
   in if not (V.isEmpty encodings)
     then if not (V.isEmpty lengths)
       then refused 400 "both Content-Length and Transfer-Encoding"
@@ -849,10 +826,10 @@ framingOf headers toEnd =
 
 -- A body within `lim`, framed so, and what came after it.
 readBody
-   : (s : Stream)
-  -> (lim : Limits)
-  -> (framing : Framing)
-  -> (rest : Array UInt8)
+   : Stream
+  -> Limits
+  -> Framing
+  -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 readBody s lim Framing.NoBody rest = Ok (bytesEmpty, rest)
 readBody s lim (Framing.Length n) rest
@@ -869,10 +846,9 @@ readBody s lim Framing.ToEnd rest =
 
 -- Is `headers`' `Host` as a request of `version` must have it: one, and a
 -- name or an address, for HTTP/1.1; at most one for HTTP/1.0.
-hostOk : (version : String) -> (headers : Vector (String, String)) -> Bool
+hostOk : String -> Vector (String, String) -> Bool
 hostOk version headers =
-  let
-    hosts = allOf "Host" headers
+  let hosts = allOf "Host" headers
   in if V.isEmpty hosts
     then version == "HTTP/1.0"
     else V.len hosts == 1 and allBytes hostByte (V.getOr "" hosts 0)
@@ -881,17 +857,16 @@ hostOk version headers =
 -- `alive` holds, what came after it, and whether the connection is to be
 -- kept for another.
 readRequestWithin
-   : (lim : Limits)
-  -> (alive : (u : ()) -> Bool ! {Net | e})
-  -> (s : Stream)
-  -> (have : Array UInt8)
+   : Limits
+  -> (() -> Bool ! {Net | e})
+  -> Stream
+  -> Array UInt8
   -> Result Failure (Request, Array UInt8, Bool) ! {Net | e}
 readRequestWithin lim alive s have =
   case readHead s lim.maxHead alive have of
     Err f -> Err f
     Ok (head, rest) ->
-      let
-        lines = S.split "\r\n" (bytesToString head)
+      let lines = S.split "\r\n" (bytesToString head)
       in case requestLine (M.withDefault "" (L.head lines)) of
         Err f -> Err f
         Ok (method, target, version) ->
@@ -900,13 +875,13 @@ readRequestWithin lim alive s have =
             Ok headers -> requestBody lim s rest method target version headers
 
 requestBody
-   : (lim : Limits)
-  -> (s : Stream)
-  -> (rest : Array UInt8)
-  -> (method : String)
-  -> (target : String)
-  -> (version : String)
-  -> (headers : Vector (String, String))
+   : Limits
+  -> Stream
+  -> Array UInt8
+  -> String
+  -> String
+  -> String
+  -> Vector (String, String)
   -> Result Failure (Request, Array UInt8, Bool) ! {Net | e}
 requestBody lim s rest method target version headers
   | not (hostOk version headers) = refused 400 "an HTTP/1.1 request has one Host, and it is a host"
@@ -921,16 +896,15 @@ requestBody lim s rest method target version headers
           Ok (body, after) -> Ok (requestOf method target version headers body after)
 
 requestOf
-   : (method : String)
-  -> (target : String)
-  -> (version : String)
-  -> (headers : Vector (String, String))
-  -> (body : Array UInt8)
-  -> (after : Array UInt8)
+   : String
+  -> String
+  -> String
+  -> Vector (String, String)
+  -> Array UInt8
+  -> Array UInt8
   -> (Request, Array UInt8, Bool)
 requestOf method target version headers body after =
-  let
-    parts = splitTarget target
+  let parts = splitTarget target
   in (Request {
     method = method,
     path = fst parts,
@@ -940,7 +914,7 @@ requestOf method target version headers body after =
   }, after, keptBy version headers)
 
 -- A target's path and its query.
-splitTarget : (target : String) -> (String, String)
+splitTarget : String -> (String, String)
 splitTarget target =
   case S.indexOf "?" target of
     Just i -> (S.take target i, S.drop target (i + 1))
@@ -949,10 +923,7 @@ splitTarget target =
 -- A request from `s`, what came after it, and whether the connection is
 -- to be kept for another; within `defaultLimits`.
 @pub
-readRequest
-   : (s : Stream)
-  -> (have : Array UInt8)
-  -> Result String (Request, Array UInt8, Bool) ! {Net | e}
+readRequest : Stream -> Array UInt8 -> Result String (Request, Array UInt8, Bool) ! {Net | e}
 readRequest s have =
   case readRequestWithin defaultLimits (\(u : ()) -> True) s have of
     Err f -> Err (failureText f)
@@ -961,7 +932,7 @@ readRequest s have =
 -- A response from `s` to a `GET`, read to its end, within
 -- `defaultClientLimits`.
 @pub
-readResponse : (s : Stream) -> Result String Response ! {Net | e}
+readResponse : Stream -> Result String Response ! {Net | e}
 readResponse s =
   case responseFrom defaultClientLimits "GET" s bytesEmpty 0 of
     Err f -> Err (failureText f)
@@ -971,67 +942,65 @@ readResponse s =
 -- `1xx` responses have been passed over before it.
 @terminating
 responseFrom
-   : (lim : Limits)
-  -> (method : String)
-  -> (s : Stream)
-  -> (have : Array UInt8)
-  -> (interim : Int)
+   : Limits
+  -> String
+  -> Stream
+  -> Array UInt8
+  -> Int
   -> Result Failure Response ! {Net | e}
 responseFrom lim method s have interim =
   case readHead s lim.maxHead (\(u : ()) -> True) have of
     Err f -> Err f
     Ok (head, rest) ->
-      let
-        lines = S.split "\r\n" (bytesToString head)
-        start = M.withDefault "" (L.head lines)
+      let lines = S.split "\r\n" (bytesToString head)
+          start = M.withDefault "" (L.head lines)
       in case statusLine start of
         Nothing -> refused 400 ("not a status line: " ++ quoted start)
         Just status ->
           case headersOf (afterFirst lines) of
             Err f -> Err f
-            Ok headers ->
-              if status >= 100 and status < 200 and status != 101
-                then if interim >= 16
+            Ok headers
+              | status >= 100 and status < 200 and status != 101 ->
+                if interim >= 16
                   then refused 400 "too many interim responses"
                   else responseFrom lim method s rest (interim + 1)
-                else if S.startsWith "HTTP/1.0 " start and not (V.isEmpty (allOf "Transfer-Encoding" headers))
-                  then refused 400 "an HTTP/1.0 response is not chunked"
-                  else responseBody lim method s rest status headers
+              | S.startsWith "HTTP/1.0 " start and not (V.isEmpty (allOf "Transfer-Encoding" headers)) ->
+                refused 400 "an HTTP/1.0 response is not chunked"
+              | otherwise -> responseBody lim method s rest status headers
 
 responseBody
-   : (lim : Limits)
-  -> (method : String)
-  -> (s : Stream)
-  -> (rest : Array UInt8)
-  -> (status : Int)
-  -> (headers : Vector (String, String))
+   : Limits
+  -> String
+  -> Stream
+  -> Array UInt8
+  -> Int
+  -> Vector (String, String)
   -> Result Failure Response ! {Net | e}
 responseBody lim method s rest status headers =
   case framingOf headers True of
     Err f -> Err f
     Ok framing ->
-      let
-        framed = if bodiless method status then Framing.NoBody else framing
+      let framed = if bodiless method status then Framing.NoBody else framing
       in case readBody s lim framed rest of
         Err f -> Err f
         Ok (body, after) -> Ok (Response { status = status, headers = headers, body = body })
 
 -- A response to a `HEAD`, a `1xx`, a `204` and a `304` have no body,
 -- whatever their headers say.
-bodiless : (method : String) -> (status : Int) -> Bool
+bodiless : String -> Int -> Bool
 bodiless method status = method == "HEAD" or status < 200 or status == 204 or status == 304
 
 -- --- writing -----------------------------------------------------------------
 
-headLines : (headers : Vector (String, String)) -> String
+headLines : Vector (String, String) -> String
 headLines headers = S.concatAll (V.toList (V.map headLine headers))
 
-headLine : (h : (String, String)) -> String
+headLine : (String, String) -> String
 headLine (n, v) = n ++ ": " ++ v ++ "\r\n"
 
 -- Is a header of this name, in lower case, about the connection or the
 -- framing, and so not one to pass on?
-hopByHop : (name : String) -> Bool
+hopByHop : String -> Bool
 hopByHop name =
   name == "content-length"
     or name == "transfer-encoding"
@@ -1044,32 +1013,31 @@ hopByHop name =
 
 -- `headers` without those about the connection or the framing, and
 -- without those `Connection` names.
-endToEnd : (headers : Vector (String, String)) -> Vector (String, String)
+endToEnd : Vector (String, String) -> Vector (String, String)
 endToEnd headers = V.filter (passedOn (connectionOptions headers)) headers
 
-passedOn : (namedHere : Vector String) -> (h : (String, String)) -> Bool
+passedOn : Vector String -> (String, String) -> Bool
 passedOn namedHere h = let n = S.toLower (fst h) in not (hopByHop n) and not (has n namedHere)
 
 -- Why `r` cannot be sent, if it cannot. A `1xx` is no answer: it says
 -- another is coming.
-unsendableResponse : (r : Response) -> Maybe String
+unsendableResponse : Response -> Maybe String
 unsendableResponse r
   | r.status < 200 or r.status > 599 =
     Just ("the status " ++ showInt r.status ++ " is not one a response is sent with")
   | otherwise = unsendable (Response.headers r)
 
 -- Is the connection to be kept after `r`, where it would have been?
-keepsAfter : (keep : Bool) -> (r : Response) -> Bool
+keepsAfter : Bool -> Response -> Bool
 keepsAfter keep r = keep and not (has "close" (connectionOptions (Response.headers r)))
 
 -- The length `r` is said with, answering `method`.
-lengthFor : (method : String) -> (r : Response) -> Vector (String, String)
+lengthFor : String -> Response -> Vector (String, String)
 lengthFor method r
   | r.status < 200 or r.status == 204 or r.status == 304 = V.empty
   | method == "HEAD" and bytesLength (Response.body r) == 0 =
-    let
-      given = allOf "Content-Length" (Response.headers r)
-      n = V.getOr "" given 0
+    let given = allOf "Content-Length" (Response.headers r)
+        n = V.getOr "" given 0
     in if V.len given == 1 and M.isJust (lengthOf n)
       then V.fromList (("Content-Length", n) :: Nil)
       else V.fromList (("Content-Length", "0") :: Nil)
@@ -1077,7 +1045,7 @@ lengthFor method r
 
 -- `r` to `s`, as an answer to a `GET`: see `writeResponseTo`.
 @pub
-writeResponse : (s : Stream) -> (r : Response) -> (keep : Bool) -> Result String () ! {Net | e}
+writeResponse : Stream -> Response -> Bool -> Result String () ! {Net | e}
 writeResponse s r keep = writeResponseTo s "GET" r keep
 
 -- `r` to `s`, answering `method`: its own headers but those about the
@@ -1086,22 +1054,16 @@ writeResponse s r keep = writeResponseTo s "GET" r keep
 -- written, and the answer is an `Err`, where a header's name is not a
 -- token, its value has a control character in it, or the status is not
 -- from 200 to 599.
-writeResponseTo
-   : (s : Stream)
-  -> (method : String)
-  -> (r : Response)
-  -> (keep : Bool)
-  -> Result String () ! {Net | e}
+writeResponseTo : Stream -> String -> Response -> Bool -> Result String () ! {Net | e}
 writeResponseTo s method r keep =
   case unsendableResponse r of
     Just why -> Err why
     Nothing ->
-      let
-        connection = if keepsAfter keep r then "keep-alive" else "close"
-        all =
-          V.concat (V.fromList (endToEnd (Response.headers r) :: lengthFor method r :: V.fromList (("Connection", connection) :: Nil) :: Nil))
-        head =
-          "HTTP/1.1 " ++ showInt r.status ++ " " ++ reason r.status ++ "\r\n" ++ headLines all ++ "\r\n"
+      let connection = if keepsAfter keep r then "keep-alive" else "close"
+          all =
+            V.concat (V.fromList (endToEnd (Response.headers r) :: lengthFor method r :: V.fromList (("Connection", connection) :: Nil) :: Nil))
+          head =
+            "HTTP/1.1 " ++ showInt r.status ++ " " ++ reason r.status ++ "\r\n" ++ headLines all ++ "\r\n"
       in case Net.writeText s head of
         Err why -> Err why
         Ok v ->
@@ -1113,39 +1075,28 @@ writeResponseTo s method r keep =
 
 -- The requests of `s`, each answered, until it is closed; a read or a
 -- write waiting no longer than `lim` says.
-serveStream
-   : (lim : Limits)
-  -> (s : Stream)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> () ! Eff
+serveStream : Limits -> Stream -> (Request -> Response ! Eff) -> () ! Eff
 serveStream lim s handler =
-  let
-    t = if lim.timeout > 0 then Net.setTimeout s lim.timeout else Ok ()
+  let t = if lim.timeout > 0 then Net.setTimeout s lim.timeout else Ok ()
   in connection lim s handler bytesEmpty
 
 -- The requests of one connection, each answered, until it is closed.
 @terminating
-connection
-   : (lim : Limits)
-  -> (s : Stream)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> (have : Array UInt8)
-  -> () ! Eff
+connection : Limits -> Stream -> (Request -> Response ! Eff) -> Array UInt8 -> () ! Eff
 connection lim s handler have =
   case readRequestWithin lim (deadline lim) s have of
     Err (Failure.Ended why) -> Net.close s
     Err (Failure.Refused status why) ->
-      let
-        u = Log.debug ("a request refused, " ++ showInt status ++ ": " ++ why)
-        w = writeResponse s (text status (why ++ "\n")) False
-        d = linger s
+      let u = Log.debug ("a request refused, " ++ showInt status ++ ": " ++ why)
+          w = writeResponse s (text status (why ++ "\n")) False
+          d = linger s
       in Net.close s
     Ok (req, rest, keep) -> answer lim s handler req.method (handler req) rest keep
 
 -- Whether there is time left for a head begun now: as long as `lim`'s
 -- timeout, from now. A read already under way may still take its own
 -- timeout, so a head takes at most twice that.
-deadline : (lim : Limits) -> ((u : ()) -> Bool ! Eff) ! Eff
+deadline : Limits -> (() -> Bool ! Eff) ! Eff
 deadline lim
   | lim.timeout <= 0 = \(u : ()) -> True
   | otherwise =
@@ -1155,24 +1106,22 @@ deadline lim
 -- the next request.
 @terminating
 answer
-   : (lim : Limits)
-  -> (s : Stream)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> (method : String)
-  -> (resp : Response)
-  -> (rest : Array UInt8)
-  -> (keep : Bool)
+   : Limits
+  -> Stream
+  -> (Request -> Response ! Eff)
+  -> String
+  -> Response
+  -> Array UInt8
+  -> Bool
   -> () ! Eff
 answer lim s handler method resp rest keep =
   case unsendableResponse resp of
     Just why ->
-      let
-        u = Log.error ("a response was not sent: " ++ why)
-        w = writeResponseTo s method (text 500 "the response could not be sent\n") False
+      let u = Log.error ("a response was not sent: " ++ why)
+          w = writeResponseTo s method (text 500 "the response could not be sent\n") False
       in Net.close s
     Nothing ->
-      let
-        stays = keepsAfter keep resp
+      let stays = keepsAfter keep resp
       in case writeResponseTo s method resp stays of
         Err why -> let u = Log.debug ("a response not sent: " ++ why) in Net.close s
         Ok v -> if stays then connection lim s handler rest else Net.close s
@@ -1182,14 +1131,14 @@ answer lim s handler method resp rest keep =
 -- reset the connection before the client has read why. At most 1 MiB, and
 -- at most 64 reads, each waiting at most 200 ms: a client sending a byte
 -- at a time holds the connection no longer than that.
-linger : (s : Stream) -> () ! {Net | e}
+linger : Stream -> () ! {Net | e}
 linger s =
   case Net.setTimeout s 200 of
     Err why -> ()
     Ok v -> lingerFor s 1048576
 
 @terminating
-lingerFor : (s : Stream) -> (left : Int) -> () ! {Net | e}
+lingerFor : Stream -> Int -> () ! {Net | e}
 lingerFor s left
   | left <= 0 = ()
   | otherwise =
@@ -1200,7 +1149,7 @@ lingerFor s left
 
 -- Has `l` been closed? Then an `accept` that failed will not succeed
 -- again, where one that failed for want of a file handle, say, may.
-closed : (l : Listener) -> Bool ! {Net | e}
+closed : Listener -> Bool ! {Net | e}
 closed l =
   case Net.port l of
     Ok p -> False
@@ -1212,30 +1161,25 @@ closed l =
 -- itself can be: `Thread.spawn (\u -> Http.onItsOwn (\v -> Http.serveOn l
 -- handler))`.
 @pub
-onItsOwn : (body : (u : ()) -> () ! Eff) -> () ! Runtime
+onItsOwn : (() -> () ! Eff) -> () ! Runtime
 onItsOwn body =
   handle body () with
     return x -> x
     abort m k ->
-      let
-        a = putErr "a connection was given up: "
-        b = putErr m
+      let a = putErr "a connection was given up: "
+          b = putErr m
       in putErr "\n"
 
 -- Each connection `l` takes, answered on a thread of its own, until `l` is
 -- closed.
 @pub
-serveOn : (l : Listener) -> (handler : (r : Request) -> Response ! Eff) -> () ! Eff
+serveOn : Listener -> (Request -> Response ! Eff) -> () ! Eff
 serveOn l handler = serveOnWith defaultLimits l handler
 
 -- The same, taking no more of a request, and no more connections at once,
 -- than `lim` allows.
 @pub
-serveOnWith
-   : (lim : Limits)
-  -> (l : Listener)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> () ! Eff
+serveOnWith : Limits -> Listener -> (Request -> Response ! Eff) -> () ! Eff
 serveOnWith lim l handler = acceptEach lim l (\(s : Stream) -> serveStream lim s handler)
 
 -- Each connection `l` takes, `serve`d on a thread of its own, until `l` is
@@ -1245,60 +1189,46 @@ serveOnWith lim l handler = acceptEach lim l (\(s : Stream) -> serveStream lim s
 -- which only a connection's end gives back) is tried again after a pause,
 -- 10 ms the first time and twice as long each time after, up to a second,
 -- rather than at once and over and over.
-acceptEach : (lim : Limits) -> (l : Listener) -> (serve : (s : Stream) -> () ! Eff) -> () ! Eff
+acceptEach : Limits -> Listener -> (Stream -> () ! Eff) -> () ! Eff
 acceptEach lim l serve = acceptFrom lim l serve (Stm.newTVarIO 0) 0
 
 -- The same, with `live` the connections being served, and `pause` how long
 -- the last pause was, after an `accept` that failed, or 0.
 @terminating
-acceptFrom
-   : (lim : Limits)
-  -> (l : Listener)
-  -> (serve : (s : Stream) -> () ! Eff)
-  -> (live : TVar Int)
-  -> (pause : Int)
-  -> () ! Eff
+acceptFrom : Limits -> Listener -> (Stream -> () ! Eff) -> TVar Int -> Int -> () ! Eff
 acceptFrom lim l serve live pause =
-  let
-    room =
-      if lim.maxConnections > 0
-        then Stm.atomically (\(u : ()) -> Stm.check (Stm.readTVar live < lim.maxConnections))
-        else ()
+  let room =
+        if lim.maxConnections > 0
+          then Stm.atomically (\(u : ()) -> Stm.check (Stm.readTVar live < lim.maxConnections))
+          else ()
   in case Net.accept l of
     Err why ->
       if closed l
         then ()
-        else let
-          next = if pause <= 0 then 10 else min 1000 (pause * 2)
-          u = Log.warn ("accept: " ++ why ++ "; trying again in " ++ showInt next ++ " ms")
-          w = sleep next
-        in acceptFrom lim l serve live next
+        else let next = if pause <= 0 then 10 else min 1000 (pause * 2)
+                 u = Log.warn ("accept: " ++ why ++ "; trying again in " ++ showInt next ++ " ms")
+                 w = sleep next
+             in acceptFrom lim l serve live next
     Ok (s, peer) ->
-      let
-        more = Stm.atomically (\(u : ()) -> Stm.modifyTVar live (\(n : Int) -> n + 1))
-        t = Thread.spawn (\(u : ()) -> servedOf serve s live)
+      let more = Stm.atomically (\(u : ()) -> Stm.modifyTVar live (\(n : Int) -> n + 1))
+          t = Thread.spawn (\(u : ()) -> servedOf serve s live)
       in acceptFrom lim l serve live 0
 
 -- `serve s`, as `onItsOwn` runs it, and then one connection fewer `live`.
-servedOf : (serve : (s : Stream) -> () ! Eff) -> (s : Stream) -> (live : TVar Int) -> () ! Eff
+servedOf : (Stream -> () ! Eff) -> Stream -> TVar Int -> () ! Eff
 servedOf serve s live =
-  let
-    v = onItsOwn (\(w : ()) -> serve s)
+  let v = onItsOwn (\(w : ()) -> serve s)
   in Stm.atomically (\(x : ()) -> Stm.modifyTVar live (\(n : Int) -> n - 1))
 
 -- The next connection `l` takes, answered here, on this thread: what a
 -- test or a server of one client at a time wants.
 @pub
-serveOne : (l : Listener) -> (handler : (r : Request) -> Response ! Eff) -> () ! Eff
+serveOne : Listener -> (Request -> Response ! Eff) -> () ! Eff
 serveOne l handler = serveOneWith defaultLimits l handler
 
 -- The same, taking no more of a request than `lim` allows.
 @pub
-serveOneWith
-   : (lim : Limits)
-  -> (l : Listener)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> () ! Eff
+serveOneWith : Limits -> Listener -> (Request -> Response ! Eff) -> () ! Eff
 serveOneWith lim l handler =
   case Net.accept l of
     Err why -> Log.warn ("accept: " ++ why)
@@ -1306,39 +1236,29 @@ serveOneWith lim l handler =
 
 -- `handler` serving HTTP on `host`'s `port`, until the program ends.
 @pub
-serve
-   : (host : String)
-  -> (port : Int)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> Result String () ! Eff
+serve : String -> Int -> (Request -> Response ! Eff) -> Result String () ! Eff
 serve host port handler = serveWith defaultLimits host port handler
 
 -- The same, taking no more of a request than `lim` allows.
 @pub
-serveWith
-   : (lim : Limits)
-  -> (host : String)
-  -> (port : Int)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> Result String () ! Eff
+serveWith : Limits -> String -> Int -> (Request -> Response ! Eff) -> Result String () ! Eff
 serveWith lim host port handler =
   case Net.listen host port of
     Err why -> Err why
     Ok l ->
-      let
-        u = Log.info ("serving http on " ++ host ++ ":" ++ showInt port)
-        v = serveOnWith lim l handler
+      let u = Log.info ("serving http on " ++ host ++ ":" ++ showInt port)
+          v = serveOnWith lim l handler
       in Ok ()
 
 -- The same, over TLS, as the certificate chain in the PEM file
 -- `certificate` and its key in `key` say this server is.
 @pub
 serveTls
-   : (host : String)
-  -> (port : Int)
-  -> (certificate : String)
-  -> (key : String)
-  -> (handler : (r : Request) -> Response ! Eff)
+   : String
+  -> Int
+  -> String
+  -> String
+  -> (Request -> Response ! Eff)
   -> Result String () ! Eff
 serveTls host port certificate key handler =
   serveTlsWith defaultLimits host port certificate key handler
@@ -1346,48 +1266,34 @@ serveTls host port certificate key handler =
 -- The same, taking no more of a request than `lim` allows.
 @pub
 serveTlsWith
-   : (lim : Limits)
-  -> (host : String)
-  -> (port : Int)
-  -> (certificate : String)
-  -> (key : String)
-  -> (handler : (r : Request) -> Response ! Eff)
+   : Limits
+  -> String
+  -> Int
+  -> String
+  -> String
+  -> (Request -> Response ! Eff)
   -> Result String () ! Eff
 serveTlsWith lim host port certificate key handler =
   case Net.listen host port of
     Err why -> Err why
     Ok l ->
-      let
-        u = Log.info ("serving https on " ++ host ++ ":" ++ showInt port)
-        v = tlsOn lim l certificate key handler
+      let u = Log.info ("serving https on " ++ host ++ ":" ++ showInt port)
+          v = tlsOn lim l certificate key handler
       in Ok ()
 
 -- Each connection `l` takes, its handshake and then its requests answered
 -- on a thread of its own, until `l` is closed; no more at once than `lim`
 -- allows, as `serveOnWith` serves them.
 @pub
-tlsOn
-   : (lim : Limits)
-  -> (l : Listener)
-  -> (certificate : String)
-  -> (key : String)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> () ! Eff
+tlsOn : Limits -> Listener -> String -> String -> (Request -> Response ! Eff) -> () ! Eff
 tlsOn lim l certificate key handler =
   acceptEach lim l (\(plain : Stream) -> tlsStream lim plain certificate key handler)
 
 -- The handshake, and then the requests, each waiting no longer than `lim`
 -- says.
-tlsStream
-   : (lim : Limits)
-  -> (plain : Stream)
-  -> (certificate : String)
-  -> (key : String)
-  -> (handler : (r : Request) -> Response ! Eff)
-  -> () ! Eff
+tlsStream : Limits -> Stream -> String -> String -> (Request -> Response ! Eff) -> () ! Eff
 tlsStream lim plain certificate key handler =
-  let
-    t = if lim.timeout > 0 then Net.setTimeout plain lim.timeout else Ok ()
+  let t = if lim.timeout > 0 then Net.setTimeout plain lim.timeout else Ok ()
   in case Tls.accept plain certificate key of
     Err why -> let u = Log.debug ("a TLS handshake failed: " ++ why) in Net.close plain
     Ok s -> serveStream lim s handler
@@ -1405,59 +1311,43 @@ tlsStream lim plain certificate key handler =
 record Url = { scheme : String, host : String, port : Int, target : String }
 
 @pub
-parseUrl : (written : String) -> Result String Url
+parseUrl : String -> Result String Url
 parseUrl written =
-  let
-    url = withoutFragment written
+  let url = withoutFragment written
   in case S.indexOf "://" url of
     Nothing -> Err ("`" ++ url ++ "` has no scheme: write `http://` or `https://`")
     Just i -> urlFrom url (S.toLower (S.take url i)) (S.drop url (i + 3))
 
-urlFrom : (url : String) -> (scheme : String) -> (rest : String) -> Result String Url
-urlFrom url scheme rest =
-  let
+urlFrom : String -> String -> String -> Result String Url
+urlFrom url scheme rest
+  | scheme != "http" and scheme != "https" = Err ("`" ++ scheme ++ "` is not http or https")
+  | authority == "" = Err ("`" ++ url ++ "` has no host")
+  | S.contains "@" authority =
+    Err ("`" ++ authority ++ "` has a user name or a password in it, which this client does not send")
+  | S.startsWith "[" authority = bracketed scheme authority target defaultPort
+  | otherwise =
+    case S.indexOf ":" authority of
+      Just j ->
+        case portOf (S.drop authority (j + 1)) of
+          Just port ->
+            Ok (Url { scheme = scheme, host = S.take authority j, port = port, target = target })
+          Nothing -> Err ("`" ++ authority ++ "` has a port that is not a number from 1 to 65535")
+      Nothing -> Ok (Url { scheme = scheme, host = authority, port = defaultPort, target = target })
+  where
     parts = authorityAndTarget rest
     authority = fst parts
     target = snd parts
     defaultPort = if scheme == "https" then 443 else 80
-  in if scheme != "http" and scheme != "https"
-    then Err ("`" ++ scheme ++ "` is not http or https")
-    else if authority == ""
-      then Err ("`" ++ url ++ "` has no host")
-      else if S.contains "@" authority
-        then Err ("`" ++ authority ++ "` has a user name or a password in it, which this client does not send")
-        else if S.startsWith "[" authority
-          then bracketed scheme authority target defaultPort
-          else case S.indexOf ":" authority of
-            Just j ->
-              case portOf (S.drop authority (j + 1)) of
-                Just port ->
-                  Ok (Url {
-                    scheme = scheme,
-                    host = S.take authority j,
-                    port = port,
-                    target = target
-                  })
-                Nothing ->
-                  Err ("`" ++ authority ++ "` has a port that is not a number from 1 to 65535")
-            Nothing ->
-              Ok (Url { scheme = scheme, host = authority, port = defaultPort, target = target })
 
 -- An authority that is an IPv6 address, `[::1]` or `[::1]:8080`: its host
 -- is the address, without the brackets.
-bracketed
-   : (scheme : String)
-  -> (authority : String)
-  -> (target : String)
-  -> (defaultPort : Int)
-  -> Result String Url
+bracketed : String -> String -> String -> Int -> Result String Url
 bracketed scheme authority target defaultPort =
   case S.indexOf "]" authority of
     Nothing -> Err ("`" ++ authority ++ "` has no `]` to end its address")
     Just j ->
-      let
-        address = S.slice authority 1 j
-        after = S.drop authority (j + 1)
+      let address = S.slice authority 1 j
+          after = S.drop authority (j + 1)
       in if address == "" or not (allBytes addressByte address)
         then Err ("`[" ++ address ++ "]` is not an IPv6 address")
         else if after == ""
@@ -1472,10 +1362,10 @@ bracketed scheme authority target defaultPort =
 
 -- A byte of an IPv6 address: a hexadecimal digit, a colon, or a dot (of an
 -- IPv4 address at its end).
-addressByte : (n : Int) -> Bool
+addressByte : Int -> Bool
 addressByte n = (n >= 48 and n <= 58) or (n >= 65 and n <= 70) or (n >= 97 and n <= 102) or n == 46
 
-authorityAndTarget : (rest : String) -> (String, String)
+authorityAndTarget : String -> (String, String)
 authorityAndTarget rest =
   case S.indexOf "/" rest of
     Just j -> (S.take rest j, S.drop rest j)
@@ -1486,31 +1376,31 @@ authorityAndTarget rest =
 
 -- A URL's parts, from any module.
 @pub
-urlScheme : (u : Url) -> String
+urlScheme : Url -> String
 urlScheme u = u.scheme
 
 @pub
-urlHost : (u : Url) -> String
+urlHost : Url -> String
 urlHost u = u.host
 
 @pub
-urlPort : (u : Url) -> Int
+urlPort : Url -> Int
 urlPort u = u.port
 
 @pub
-urlTarget : (u : Url) -> String
+urlTarget : Url -> String
 urlTarget u = u.target
 
 -- A port: digits, from 1 to 65535.
-portOf : (t : String) -> Maybe Int
+portOf : String -> Maybe Int
 portOf t = M.andThen inPortRange (lengthOf t)
 
-inPortRange : (n : Int) -> Maybe Int
+inPortRange : Int -> Maybe Int
 inPortRange n
   | n >= 1 and n <= 65535 = Just n
   | otherwise = Nothing
 
-withoutFragment : (url : String) -> String
+withoutFragment : String -> String
 withoutFragment url =
   case S.indexOf "#" url of
     Just f -> S.take url f
@@ -1520,10 +1410,10 @@ withoutFragment url =
 -- `defaultClientLimits`.
 @pub
 request
-   : (method : String)
-  -> (url : String)
-  -> (headers : Vector (String, String))
-  -> (body : Array UInt8)
+   : String
+  -> String
+  -> Vector (String, String)
+  -> Array UInt8
   -> Result String Response ! {Net | e}
 request method url headers body = requestWith defaultClientLimits method url headers body
 
@@ -1543,11 +1433,11 @@ request method url headers body = requestWith defaultClientLimits method url hea
 -- server sending a byte at a time keeps the client reading.
 @pub
 requestWith
-   : (lim : Limits)
-  -> (method : String)
-  -> (url : String)
-  -> (headers : Vector (String, String))
-  -> (body : Array UInt8)
+   : Limits
+  -> String
+  -> String
+  -> Vector (String, String)
+  -> Array UInt8
   -> Result String Response ! {Net | e}
 requestWith lim method url headers body =
   case parseUrl url of
@@ -1558,17 +1448,23 @@ requestWith lim method url headers body =
         Ok head -> sendRequest lim method u head body
 
 -- The head of `method` of `u`, with `headers` and the client's own.
-requestHead
-   : (method : String)
-  -> (u : Url)
-  -> (headers : Vector (String, String))
-  -> (body : Array UInt8)
-  -> Result String String
-requestHead method u headers body =
-  let
+requestHead : String -> Url -> Vector (String, String) -> Array UInt8 -> Result String String
+requestHead method u headers body
+  | not (isToken method) = Err ("the method `" ++ method ++ "` is not a token")
+  | not (allBytes targetByte u.target) = Err "the target has a space or a control character in it"
+  | V.len (allOf "Host" headers) > 1 = Err "two Host headers"
+  | not (V.all (\(h : String) -> allBytes hostByte h) (allOf "Host" headers)) =
+    Err "a Host header that is not a host"
+  | otherwise =
+    case V.find clients headers of
+      Just h -> Err ("`" ++ fst h ++ "` is the client's to say, not a header to give it")
+      Nothing ->
+        case unsendable all of
+          Just why -> Err why
+          Nothing -> Ok (method ++ " " ++ u.target ++ " HTTP/1.1\r\n" ++ headLines all ++ "\r\n")
+  where
     defaultPort = if u.scheme == "https" then 443 else 80
     name = if S.contains ":" u.host then "[" ++ u.host ++ "]" else u.host
-  in let
     host = if u.port == defaultPort then name else name ++ ":" ++ showInt u.port
     theirs = \(name : String) -> not (V.isEmpty (allOf name headers))
     own =
@@ -1581,55 +1477,26 @@ requestHead method u headers body =
             else Nil)
           :: Nil))
     all = V.append own headers
-  in if not (isToken method)
-    then Err ("the method `" ++ method ++ "` is not a token")
-    else if not (allBytes targetByte u.target)
-      then Err "the target has a space or a control character in it"
-      else if V.len (allOf "Host" headers) > 1
-        then Err "two Host headers"
-        else if not (V.all (\(h : String) -> allBytes hostByte h) (allOf "Host" headers))
-          then Err "a Host header that is not a host"
-          else case V.find clients headers of
-            Just h -> Err ("`" ++ fst h ++ "` is the client's to say, not a header to give it")
-            Nothing ->
-              case unsendable all of
-                Just why -> Err why
-                Nothing ->
-                  Ok (method ++ " " ++ u.target ++ " HTTP/1.1\r\n" ++ headLines all ++ "\r\n")
 
-clients : (h : (String, String)) -> Bool
+clients : (String, String) -> Bool
 clients h = hopByHop (S.toLower (fst h))
 
-sendRequest
-   : (lim : Limits)
-  -> (method : String)
-  -> (u : Url)
-  -> (head : String)
-  -> (body : Array UInt8)
-  -> Result String Response ! {Net | e}
+sendRequest : Limits -> String -> Url -> String -> Array UInt8 -> Result String Response ! {Net | e}
 sendRequest lim method u head body =
   case Net.connect u.host u.port of
     Err why -> Err why
     Ok plain ->
-      let
-        t = if lim.timeout > 0 then Net.setTimeout plain lim.timeout else Ok ()
+      let t = if lim.timeout > 0 then Net.setTimeout plain lim.timeout else Ok ()
       in case secured u plain of
         Err why -> let c = Net.close plain in Err why
         Ok s ->
-          let
-            v = if lim.timeout > 0 then Net.setTimeout s lim.timeout else Ok ()
-            got = exchange lim method s head body
-            c = Net.close s
+          let v = if lim.timeout > 0 then Net.setTimeout s lim.timeout else Ok ()
+              got = exchange lim method s head body
+              c = Net.close s
           in got
 
 -- `head` and `body` sent on `s`, and the response read.
-exchange
-   : (lim : Limits)
-  -> (method : String)
-  -> (s : Stream)
-  -> (head : String)
-  -> (body : Array UInt8)
-  -> Result String Response ! {Net | e}
+exchange : Limits -> String -> Stream -> String -> Array UInt8 -> Result String Response ! {Net | e}
 exchange lim method s head body =
   case Net.writeText s head of
     Err why -> Err why
@@ -1641,21 +1508,17 @@ exchange lim method s head body =
             Err f -> Err (failureText f)
             Ok r -> Ok r
 
-secured : (u : Url) -> (plain : Stream) -> Result String Stream ! {Net | e}
+secured : Url -> Stream -> Result String Stream ! {Net | e}
 secured u plain
   | u.scheme == "https" = Tls.connect plain u.host
   | otherwise = Ok plain
 
 @pub
-get : (url : String) -> Result String Response ! {Net | e}
+get : String -> Result String Response ! {Net | e}
 get url = request "GET" url V.empty bytesEmpty
 
 -- `body` to `url`, said to be `contentType`.
 @pub
-post
-   : (url : String)
-  -> (contentType : String)
-  -> (body : String)
-  -> Result String Response ! {Net | e}
+post : String -> String -> String -> Result String Response ! {Net | e}
 post url contentType body =
   request "POST" url (V.fromList (("Content-Type", contentType) :: Nil)) (stringToBytes body)

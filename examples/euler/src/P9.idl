@@ -3,10 +3,9 @@
 
 -- The product for the first `a` and `b` from these on that make one, `c`
 -- being what is left of the thousand.
-search : (a : Int) -> (b : Int) -> Int ! Div
+search : Int -> Int -> Int ! Div
 search a b =
-  let
-    c = 1000 - a - b
+  let c = 1000 - a - b
   in if c < b + 1
     then search (a + 1) (a + 2)
     else if a * a + b * b == c * c then a * b * c else search a (b + 1)

@@ -16,8 +16,8 @@ come here (*front/'s features, to port*, below).
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 137 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 153 corners (36 of them views and match patterns, 19 natural numbers in types), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 49 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 138 corners |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 155 corners (36 of them views and match patterns, 21 natural numbers in types), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 49 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses and a nested type indexed by a sum, shown (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
 | The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 386 directories' manifests (the driver's tests' packages, 35 corners of the reader, manifests by other names, and the repository's 15), 12 cases of versions and requirements, 12 lockfiles, 384 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 220 builds' package graphs and features, words of every message included; 6 builds that reach a git dependency are `(unsupported ..)` |
@@ -29,7 +29,7 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (boot/'s sources grow
 with it), 153 corners of lexing and parsing, 110 of renaming, those 110
-with 27 more of dependency order, and 153 of checking; 29 of checking as
+with 28 more of dependency order, and 155 of checking; 29 of checking as
 Std, with Std's 64 modules; Std, as a package; 49 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
 views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
@@ -218,7 +218,11 @@ checker found that nothing names (a definition and the hint a search in it
 took before that hint was checked), each an edge as a name would be. Data
 types are put after those their kinds mention, and, when one mentions a
 definition (`Span = (Int, Int)`, `data T = T Span`), among the groups:
-each after what it mentions, the order `interleave` takes.
+each after what it mentions, the order `interleave` takes. A name with
+several meanings mentions each of them where groups are split, but only
+the one it was renamed to in `interleave` (the Rust pass's `MEANINGS` are
+cleared by then): Std's `Attr (List Lit)` does not wait for `Term`, though
+`Lit` is one of `Term`'s constructors too.
 
 The Rust pass orders the whole module, the prelude's group with the
 program's; boot/'s renamer gives the program's part alone. All the
@@ -287,6 +291,17 @@ is checked is noted (`aheadUses`), and the program is then put in order
 again with those as dependencies and checked again (`Main.checkOrdered`,
 as `idyllic::pipeline::ordered_and_checked` does), so that what is
 checked never relies on a hint not yet checked.
+
+The prelude is checked on its own, before the program, where the Rust
+checker has the prelude's groups in the program's module; so a data type
+is declared where it would be there. One that mentions a definition of the
+prelude only (Std's `Vec`, written with `+`) has no group of the program
+before it, but is declared after the hints all the same (`Scc.interleave`
+counts the prelude's groups before each data type, `Ordered.oPreludeBefore`),
+with the data types that have as many before them; and while it is, the
+prelude's `fromInt` and `fromFloat` whose groups come later are not
+declared yet (`State.Aside`'s `aNotYet`), so that a literal in it is its
+constructors (`Elab.literalThrough`, `literal_through`'s `nat_literal`).
 
 What a value is that the Rust checker keeps by address (an atom of a grade
 under a binder, a stuck `case` in a key) is written with a `\u{1}` here,
@@ -473,7 +488,12 @@ answers no, is a mismatch too); one meaning that fits is elaborated for real, no
 `NoMeaning`, several put the term off behind a placeholder till the
 definition is done, when `settleDeferred` tries it again, round after round
 with the searches and the literals, and reports what is left
-`AmbiguousName`. A constructor in a pattern is the one of the type matched
+`AmbiguousName`. The placeholder uses nothing and does nothing, which the
+term need not: so a top-level definition (and the program's expression) a
+term was put off in is checked again from a copy of the checker taken
+before it, every name meaning what was chosen for it, and that check is the
+one kept (`checkedAgain`, counting the terms given a meaning in
+`Aside.aSettled`). A constructor in a pattern is the one of the type matched
 against. The Rust checker keeps what it chose by node, and boot/'s HIR has
 no nodes: the renamer numbers each use of a name with several meanings
 instead, put in front of them, negative (`Hir.HTerm`), and the checker
@@ -509,7 +529,9 @@ hold (`compactedInstance`). A constructor's field that holds a type of the
 constructor's own that its result does not show (`hiddenIn`: `MkEx : {a :
 Type} -> a -> (a -> Array Int) -> Ex`) is `[]`, not `[1]`, where it says no
 grade (`Datas.idl`'s `sharedFields`); written with a grade that keeps it to
-a use, it makes the data type linear (`fieldLinear`). The state is
+a use, it makes the data type linear (`fieldLinear`). A `let`'s binder of a linear type is held to its uses in the body and
+in the later bindings of the same `let`, each charged once per use of it,
+as `leaveGroups` charges it (`linearLets`). The state is
 one more cell of `Tc`, a record of its own (`State.Linears`), and a trial
 in a search rolls back what it left undecided.
 

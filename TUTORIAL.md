@@ -265,6 +265,24 @@ with its Emacs key bindings. You can move around a multi-line entry and fix earl
 before submitting it; pressing Enter on a non-empty line inserts a new
 line wherever the cursor is.
 
+Pressing Enter on an unfinished entry starts the next line already
+indented: two columns in, so that the entry lines up under the prompt as
+it would in a file, and then where layout wants the line. That is a level
+in after `where`, `of`, `let`, `=` or `->`; level with the first item of a
+block still open, such as a `case`'s first alternative; and at the left
+edge for the next declaration, as the equation under a signature is. An
+entry lined up under the prompt this way is read as it shows. One pasted
+with its own indentation is read as it was written.
+
+What you type is coloured as you type it, as an editor colours Idyll:
+keywords, types, constructors, functions, other names, literals and
+comments, each in Idyll Dark's colour (the VS Code theme's, which are
+Meadow's). A name is coloured by what it means where it is used. `id`
+is a function if the session defines it as one, and a parameter is
+coloured as one. The colours are 24-bit where the terminal says it has
+them (`COLORTERM=truecolor`), the nearest of 256 otherwise, and Idyll
+Light's where it says its background is light (`COLORFGBG`).
+
 Submitted entries are kept in `repl_history` in your own data directory
 (`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
 macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started in.
