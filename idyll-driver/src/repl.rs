@@ -61,7 +61,7 @@ const LOGO: &str = r"    ____    __      ____
 /___/\__,_/\__, /_/_/
           /____/";
 
-/// The commands, for the banner and `:help`.
+/// The commands, for `:help`.
 const COMMANDS: &[(&str, &str)] = &[
     (":t <expr>", "type-check without running (:type)"),
     (":module [<module>]", "list what is defined so far, or what a module of the package declares (:browse)"),
@@ -384,6 +384,9 @@ impl Paint {
     }
     fn dim(&self, s: &str) -> String {
         self.wrap("2", s)
+    }
+    fn bold(&self, s: &str) -> String {
+        self.wrap("1", s)
     }
 }
 
@@ -989,21 +992,39 @@ fn package_errors(live: &Live, mut checked: pipeline::Output, style: idyllic_dia
     idyllic_diagnostics::render_map(&checked.diagnostics, &checked.sources, style).trim_end().to_string()
 }
 
-fn print_banner(p: &Paint, package: Option<String>) {
-    println!("{}", p.heading(LOGO));
-    println!();
-    println!("  Welcome to the Idyll REPL!");
-    println!();
-    if let Some(line) = package {
-        println!("{line}");
-        println!();
+/// The banner the REPL starts with, as Meadow's was: the logo, the name and
+/// version, and the few commands and keys to start with. Short, so that the
+/// name is still on the screen at the first prompt; everything else there is
+/// to say is `:help`'s.
+fn banner(p: &Paint, package: Option<String>) -> String {
+    let mut out = String::new();
+    let mut line = |s: &str| {
+        out.push_str(s);
+        out.push('\n');
+    };
+    line("");
+    line(&p.heading(LOGO));
+    line("");
+    line(&format!("  {}  {}", p.bold("Welcome to the Idyll interactive environment!"), p.dim(crate::VERSION)));
+    line("");
+    if let Some(package) = package {
+        line(&package);
+        line("");
     }
-    for (cmd, what) in COMMANDS {
-        println!("  {}  {what}", p.command(&format!("{cmd:<28}")));
-    }
-    println!();
-    println!("  {} completes names; {} finds a declaration, by name or by type.", p.strong("Tab"), p.strong("Ctrl-F"));
-    println!();
+    line(&format!(
+        "  {} commands and keys   {} a tour   {} quit",
+        p.strong(":help"),
+        p.strong(":tour"),
+        p.strong(":q")
+    ));
+    line(&format!(
+        "  {} completes   {} finds a declaration   {} starts a new line",
+        p.strong("Tab"),
+        p.strong("Ctrl-F"),
+        p.strong("Ctrl-J")
+    ));
+    line("");
+    out
 }
 
 /// The REPL; inside the package `package` is in (`idyll repl [path]`), if
@@ -1058,7 +1079,7 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     if let Some(file) = &history {
         let _ = rl.load_history(file);
     }
-    print_banner(&repl.paint, repl.loaded_line());
+    print!("{}", banner(&repl.paint, repl.loaded_line()));
     for line in std::mem::take(&mut repl.notice) {
         println!("{line}");
     }
@@ -1108,6 +1129,32 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_banner_names_idyll_and_its_version_and_stays_short() {
+        let shown = banner(&Paint { on: false }, None);
+        assert!(shown.contains(LOGO), "{shown}");
+        assert!(shown.contains("Welcome to the Idyll interactive environment!"), "{shown}");
+        assert!(shown.contains(crate::VERSION), "{shown}");
+        for start in [":help", ":tour", ":q", "Tab", "Ctrl-F", "Ctrl-J"] {
+            assert!(shown.contains(start), "{start} is not in the banner:\n{shown}");
+        }
+        assert!(!shown.to_lowercase().contains("meadow"), "{shown}");
+        // the logo, the welcome and two lines of keys: the name is still on
+        // the screen at the first prompt
+        assert!(shown.lines().count() <= 14, "{shown}");
+        // nothing coloured when colour is off
+        assert!(!shown.contains('\x1b'), "{shown}");
+    }
+
+    #[test]
+    fn the_banner_says_which_package_the_repl_is_in() {
+        let shown = banner(&Paint { on: false }, Some("  Package App (src/Main.idl)".into()));
+        let welcome = shown.find("Welcome").expect("a welcome");
+        let package = shown.find("Package App").expect("the package");
+        let keys = shown.find(":help").expect("the keys");
+        assert!(welcome < package && package < keys, "{shown}");
+    }
 
     #[test]
     fn a_whole_line_is_submitted_and_half_of_one_is_not() {
