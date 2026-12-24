@@ -21,8 +21,7 @@ sink m j =
       (before, m2) ->
         case readOr 0 m2 j of
           (here, m3) ->
-            let
-              [x] = before
+            let [x] = before
             in let [y] = here in if y < x then sink (swap m3 (j - 1) j) (j - 1) else m3
 
 -- The elements from `i` up to `n` sunk into place, one after another.

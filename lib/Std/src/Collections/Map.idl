@@ -263,9 +263,8 @@ foldrAvl f z (Node b l key val r) = foldrAvl f (f key val (foldrAvl f z r)) l
 forEachAvl : {h : Nat} -> {k v : Type} -> (k -> v -> () ! e) -> Avl k v h -> () ! e
 forEachAvl f Tip = ()
 forEachAvl f (Node b l key val r) =
-  let
-    u = forEachAvl f l
-    w = f key val
+  let u = forEachAvl f l
+      w = f key val
   in forEachAvl f r
 
 -- An insert's tree, as a map.

@@ -36,12 +36,9 @@ use Std.String as S
 @pub
 uses : (ck : Checked) -> (dep : Package) -> Bool ! Checks
 uses ck dep =
-  let
-    first = dep.pkFirst
-  in let
-    next = dep.pkNext
-  in let
-    sols = ck.ckSolutions
+  let first = dep.pkFirst
+  in let next = dep.pkNext
+  in let sols = ck.ckSolutions
   in (case ck.ckProgram of { Just p -> refers first next sols p; Nothing -> False })
     or anyRecRefers first next sols ck.ckRecDefs
     or anyRecRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdRecDefs
@@ -171,26 +168,17 @@ spineOf c args = (c, args)
 @pub
 prune : (ck : Checked) -> (program : Core) -> (Core, Map Int Bool) ! Checks
 prune ck program =
-  let
-    ctors = getRef ck.ckTc.ctors
-  in let
-    base = 25
+  let ctors = getRef ck.ckTc.ctors
+  in let base = 25
   in case letsOf program (V.lengthL ck.ckToplevel) Nil of
     (lets, body) ->
-      let
-        n = V.lengthL lets
-      in let
-        recs = recsBy ck.ckRecDefs M.empty
-      in let
-        liveLets = newRef M.empty
-      in let
-        liveRecs = newRef M.empty
-      in let
-        start = (base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
-      in let
-        rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs
-      in let
-        _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs)
+      let n = V.lengthL lets
+      in let recs = recsBy ck.ckRecDefs M.empty
+      in let liveLets = newRef M.empty
+      in let liveRecs = newRef M.empty
+      in let start = (base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
+      in let rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs
+      in let _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs)
       in (rebuilt lets (getRef liveLets) 0 body, getRef liveRecs)
 
 letsOf : (c : Core) -> (n : Int) -> (acc : List (String, Core)) -> (List (String, Core), Core)
@@ -217,13 +205,11 @@ impureLets
   -> (live : Ref (Map Int Bool))
   -> List (Int, Core) ! Checks
 impureLets ctors ck ((x, rhs) :: lets) (u :: us) base i live =
-  let
-    computes =
-      (if isPureValue ctors rhs then False else (if M.member u ck.ckPure then False else True))
+  let computes =
+        (if isPureValue ctors rhs then False else (if M.member u ck.ckPure then False else True))
   in if computes or M.member u ck.ckRoots
-    then let
-      _ = setRef live (M.insert i True (getRef live))
-    in (base + i, rhs) :: impureLets ctors ck lets us base (i + 1) live
+    then let _ = setRef live (M.insert i True (getRef live))
+         in (base + i, rhs) :: impureLets ctors ck lets us base (i + 1) live
     else impureLets ctors ck lets us base (i + 1) live
 impureLets ctors ck lets us base i live = Nil
 
@@ -235,9 +221,8 @@ rootRecDefs
 rootRecDefs Nil roots live = Nil
 rootRecDefs (d :: rest) roots live =
   if M.member d.rdUnique roots and (if M.member d.rdUnique (getRef live) then False else True)
-    then let
-      _ = setRef live (M.insert d.rdUnique True (getRef live))
-    in (d.rdLvl, d.rdCore) :: rootRecDefs rest roots live
+    then let _ = setRef live (M.insert d.rdUnique True (getRef live))
+         in (d.rdLvl, d.rdCore) :: rootRecDefs rest roots live
     else rootRecDefs rest roots live
 
 work
@@ -250,15 +235,11 @@ work
   -> () ! Checks
 work lets recs liveLets liveRecs base Nil = ()
 work lets recs liveLets liveRecs base ((at, c) :: rest) =
-  let
-    levels = newRef M.empty
-  in let
-    opaques = newRef M.empty
-  in let
-    _ = references c at 0 levels opaques
-  in let
-    more =
-      V.appendL (levelWork lets liveLets base (M.keys (getRef levels))) (recWork recs liveRecs (M.keys (getRef opaques)))
+  let levels = newRef M.empty
+  in let opaques = newRef M.empty
+  in let _ = references c at 0 levels opaques
+  in let more =
+           V.appendL (levelWork lets liveLets base (M.keys (getRef levels))) (recWork recs liveRecs (M.keys (getRef opaques)))
   in work lets recs liveLets liveRecs base (V.appendL more rest)
 
 levelWork
@@ -269,14 +250,12 @@ levelWork
   -> List (Int, Core) ! Checks
 levelWork lets live base Nil = Nil
 levelWork lets live base (l :: rest) =
-  let
-    i = l - base
+  let i = l - base
   in if i >= 0 and i < V.lengthL lets and (if M.member i (getRef live) then False else True)
-    then let
-      _ = setRef live (M.insert i True (getRef live))
-    in (case nthL lets i of
-      Just (x, rhs) -> (base + i, rhs) :: levelWork lets live base rest
-      Nothing -> levelWork lets live base rest)
+    then let _ = setRef live (M.insert i True (getRef live))
+         in (case nthL lets i of
+           Just (x, rhs) -> (base + i, rhs) :: levelWork lets live base rest
+           Nothing -> levelWork lets live base rest)
     else levelWork lets live base rest
 
 recWork
@@ -290,9 +269,8 @@ recWork recs live (u :: rest) =
     Just d ->
       if M.member u (getRef live)
         then recWork recs live rest
-        else (let
-          _ = setRef live (M.insert u True (getRef live))
-        in (d.rdLvl, d.rdCore) :: recWork recs live rest)
+        else (let _ = setRef live (M.insert u True (getRef live))
+              in (d.rdLvl, d.rdCore) :: recWork recs live rest)
     Nothing -> recWork recs live rest
 
 @pub
@@ -313,9 +291,8 @@ references c at depth levels opaques =
   case c of
     Var i x ->
       if i >= depth
-        then (let
-          l = at - (i - depth + 1)
-        in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ())
+        then (let l = at - (i - depth + 1)
+              in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ())
         else ()
     Opaque u x -> setRef opaques (M.insert u True (getRef opaques))
     Core.Runtime Erased a -> ()
@@ -329,8 +306,7 @@ references c at depth levels opaques =
     Case s alts ->
       let _ = references s at depth levels opaques in altReferences alts at depth levels opaques
     Handle b r ops ->
-      let
-        _ = references b at depth levels opaques
+      let _ = references b at depth levels opaques
       in let _ = references r at depth levels opaques in opReferences ops at depth levels opaques
     _ -> ()
 
@@ -343,8 +319,7 @@ altReferences
   -> () ! Checks
 altReferences Nil at depth levels opaques = ()
 altReferences (CaseAlt h n vs b :: rest) at depth levels opaques =
-  let
-    _ = references b at (depth + V.lengthL vs) levels opaques
+  let _ = references b at (depth + V.lengthL vs) levels opaques
   in altReferences rest at depth levels opaques
 
 opReferences
@@ -388,19 +363,16 @@ findSymbol ((u, (p, path)) :: rest) =
 @pub
 prepared : (ck : Checked) -> Maybe (Checked, Core, Map Int Bool) ! Checks
 prepared ck0 =
-  let
-    roots =
-      (if ck0.ckRanMain
-        then ck0.ckRoots
-        else (case showIntOf ck0 of {
-          Just u -> M.insert u True ck0.ckRoots; Nothing -> ck0.ckRoots }))
-  in let
-    sols = ck0.ckSolutions
-  in let
-    ck =
-      { ck0 | ckRoots = roots, ckProgram = (case ck0.ckProgram of {
-        Just p -> Just (zonked sols p); Nothing ->
-          Nothing }), ckRecDefs = zonkRecs sols ck0.ckRecDefs }
+  let roots =
+        (if ck0.ckRanMain
+          then ck0.ckRoots
+          else (case showIntOf ck0 of {
+            Just u -> M.insert u True ck0.ckRoots; Nothing -> ck0.ckRoots }))
+  in let sols = ck0.ckSolutions
+  in let ck =
+           { ck0 | ckRoots = roots, ckProgram = (case ck0.ckProgram of {
+             Just p -> Just (zonked sols p); Nothing ->
+               Nothing }), ckRecDefs = zonkRecs sols ck0.ckRecDefs }
   in case ck.ckProgram of
     Nothing -> Nothing
     Just p -> (case prune ck p of (program, live) -> Just (ck, program, live))
@@ -424,16 +396,13 @@ linkedDump ck =
     Just (ck2, program, live) ->
       (case letsOf program (V.lengthL ck2.ckToplevel) Nil of
         (lets, body) ->
-          let
-            letLines = letDumps lets ck2.ckToplevel
-          in let
-            recs = sortRecs (keptRecs ck2.ckRecDefs live)
+          let letLines = letDumps lets ck2.ckToplevel
+          in let recs = sortRecs (keptRecs ck2.ckRecDefs live)
           in S.join "\n" (V.appendL letLines (("body " ++ core body) :: recDumps recs)))
 
 letDumps : (lets : List (String, Core)) -> (us : List Int) -> List String ! Div
 letDumps ((x, rhs) :: lets) (u :: us) =
-  let
-    shown = (case rhs of { Universe 0 -> "-"; _ -> core rhs })
+  let shown = (case rhs of { Universe 0 -> "-"; _ -> core rhs })
   in ("let #" ++ showInt u ++ " " ++ D.quoted x ++ " " ++ shown) :: letDumps lets us
 letDumps lets us = Nil
 
@@ -508,8 +477,8 @@ lit l = D.literal l
 alts1 : (alts : List CaseAlt) -> String ! Div
 alts1 Nil = ""
 alts1 (CaseAlt h n vs b :: rest) =
-  let
-    head = (case h of { Con u -> "#" ++ showInt u; Head.Bool bo -> if bo then "true" else "false" })
+  let head =
+        (case h of { Con u -> "#" ++ showInt u; Head.Bool bo -> if bo then "true" else "false" })
   in " (alt " ++ head ++ " " ++ D.quoted n ++ " (" ++ S.join " " (quotedAll vs) ++ ") " ++ core b ++ ")" ++ alts1 rest
 
 quotedAll : (xs : List String) -> List String ! Div

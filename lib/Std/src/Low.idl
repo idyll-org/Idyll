@@ -205,10 +205,9 @@ toListBelow b i acc
 @pub
 withFrame : {a : Type} -> (() -> a ! {Mem | e}) -> a ! {Mem | e}
 withFrame body =
-  let
-    u = pushFrame ()
-    x = body ()
-    v = popFrame ()
+  let u = pushFrame ()
+      x = body ()
+      v = popFrame ()
   in x
 
 -- --- the model ---------------------------------------------------------------
@@ -244,8 +243,7 @@ emptyHeap = Heap.Heap V.empty Nil
 @pub
 live : {a : Type} -> {len : UInt32} -> Heap -> Buffer a len -> Bool
 live h (Buffer.Buffer (Address.Address bp)) =
-  let
-    [p] = bp
+  let [p] = bp
   in case liveBlock p h of
     Ok found -> True
     Err f -> False
@@ -255,8 +253,7 @@ live h (Buffer.Buffer (Address.Address bp)) =
 @pub
 contents : {a : Type} -> {len : UInt32} -> Integer a => Heap -> Buffer a len -> List a
 contents h (Buffer.Buffer (Address.Address bp)) =
-  let
-    [p] = bp
+  let [p] = bp
   in case blockAt p h of
     Nothing -> Nil
     Just (Block.Block origin status words) -> V.toList (V.map (\(w : Int) -> fromInt w) words)

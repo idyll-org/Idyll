@@ -207,9 +207,8 @@ consInOrder acc (Node b l x r) = consInOrder (x :: consInOrder acc r) l
 forEachAvl : {h : Nat} -> {a : Type} -> (a -> () ! e) -> Avl a h -> () ! e
 forEachAvl f Leaf = ()
 forEachAvl f (Node b l x r) =
-  let
-    u = forEachAvl f l
-    w = f x
+  let u = forEachAvl f l
+      w = f x
   in forEachAvl f r
 
 -- An insert's tree, as a set.

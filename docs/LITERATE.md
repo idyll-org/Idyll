@@ -96,5 +96,9 @@ written. What is wrong with the Markdown is said there too:
   (docs/EDITOR.md), and the VS Code extension highlights it as Markdown
   with Idyll in each cell.
 
-Not built yet: running `idyll eval` cells (as doc tests in `idyll test`,
-with `--bless` to rewrite their outputs), and the notebooks themselves.
+- **The notebook**, `idyll notebook File.lidl`, shows the file with each
+  cell in a box of its own, runs its `idyll eval` cells and writes their
+  `output` blocks (docs/NOTEBOOK.md).
+
+Not built yet: running `idyll eval` cells as doc tests in `idyll test`, with
+`--bless` to rewrite their outputs.

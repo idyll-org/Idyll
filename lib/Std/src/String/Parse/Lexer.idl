@@ -62,9 +62,8 @@ skipBlockComment start stop =
 @terminating
 skipBlockCommentNested : String -> String -> Parser String ()
 skipBlockCommentNested start stop =
-  let
-    nested = P.void (P.defer (\(u : ()) -> skipBlockCommentNested start stop))
-    inside = P.alt nested (P.void P.anySingle)
+  let nested = P.void (P.defer (\(u : ()) -> skipBlockCommentNested start stop))
+      inside = P.alt nested (P.void P.anySingle)
   in P.skipThen (C.string start) (P.void (P.manyTill inside (C.string stop)))
 
 -- --- numbers -------------------------------------------------------------------
@@ -113,8 +112,7 @@ exponentLimit = 1000000000000
 
 exponentDigits : Parser String Int
 exponentDigits =
-  let
-    grow = \(acc : Int) (c : Char) -> if acc > exponentLimit then acc else acc * 10 + digitOf c
+  let grow = \(acc : Int) (c : Char) -> if acc > exponentLimit then acc else acc * 10 + digitOf c
   in P.label "an integer" (P.map (\(ds : String) ->
     V.foldl grow 0 (V.fromArray (stringToChars ds))) digits)
 
@@ -144,9 +142,8 @@ exponentAfter Nothing = exponent
 @pub
 float : Parser String Float
 float =
-  let
-    fraction = P.optional (P.skipThen (C.char '.') digits)
-    parts = P.lift2 (\(w : String) (f : Maybe String) -> (w, f)) digits fraction
+  let fraction = P.optional (P.skipThen (C.char '.') digits)
+      parts = P.lift2 (\(w : String) (f : Maybe String) -> (w, f)) digits fraction
   in P.label "a floating-point number" (P.try (P.bind parts floatAfter))
 
 floatAfter : (String, Maybe String) -> Parser String Float
@@ -156,17 +153,16 @@ floatAfter (w, f) = P.map (floatOf w f) (exponentAfter f)
 @pub
 signed : {a : Type} -> Parser String a -> Parser String Int -> Parser String Int
 signed sc p =
-  let
-    s = P.alt (P.mapTo (\(x : Int) -> x) (C.char '+')) (P.mapTo (\(x : Int) -> 0 - x) (C.char '-'))
+  let s =
+        P.alt (P.mapTo (\(x : Int) -> x) (C.char '+')) (P.mapTo (\(x : Int) -> 0 - x) (C.char '-'))
   in P.apply (P.option (\(x : Int) -> x) (lexeme sc s)) p
 
 @pub
 signedFloat : {a : Type} -> Parser String a -> Parser String Float -> Parser String Float
 signedFloat sc p =
-  let
-    s =
-      P.alt (P.mapTo (\(x : Float) -> x) (C.char '+')) (P.mapTo (\(x : Float) ->
-        x * (0.0 - 1.0)) (C.char '-'))
+  let s =
+        P.alt (P.mapTo (\(x : Float) -> x) (C.char '+')) (P.mapTo (\(x : Float) ->
+          x * (0.0 - 1.0)) (C.char '-'))
   in P.apply (P.option (\(x : Float) -> x) (lexeme sc s)) p
 
 -- --- characters ----------------------------------------------------------------
@@ -184,8 +180,7 @@ hexEscape =
 
 unicodeEscape : Parser String Char
 unicodeEscape =
-  let
-    code = P.thenSkip (P.takeWhile1P "a hexadecimal digit" Ch.isHexDigit) (C.char '}')
+  let code = P.thenSkip (P.takeWhile1P "a hexadecimal digit" Ch.isHexDigit) (C.char '}')
   in P.skipThen (C.string "u{") (P.bind code (\(ds : String) -> byCode (digitsIn 16 ds)))
 
 -- `n` as the escape for code `k`.
@@ -327,8 +322,7 @@ manyBlock
   -> Parser String c
   -> Parser String b
 manyBlock sc ref indent f p =
-  let
-    next = P.optional (P.try (P.skipThen C.eol (indentGuard sc Greater ref)))
+  let next = P.optional (P.try (P.skipThen C.eol (indentGuard sc Greater ref)))
   in P.bind next (\(lvl : Maybe Int) ->
     P.bind (P.optional P.eof) (\(done : Maybe ()) ->
       case (lvl, done) of
@@ -345,12 +339,11 @@ someBlock
   -> Parser String b
 someBlock sc ref indent f p =
   P.bind (P.skipThen C.eol (indentGuard sc Greater ref)) (\(pos : Int) ->
-    let
-      lvl = orAt indent pos
-      first =
-        if pos <= ref
-          then incorrectIndent Greater ref pos
-          else if pos == lvl then p else incorrectIndent Equal lvl pos
+    let lvl = orAt indent pos
+        first =
+          if pos <= ref
+            then incorrectIndent Greater ref pos
+            else if pos == lvl then p else incorrectIndent Equal lvl pos
     in P.bind first (\(x : c) ->
       P.bind (indentedItems ref lvl sc p) (\(xs : Vector c) -> f (V.pushFront xs x))))
 

@@ -27,6 +27,8 @@ enum Elem {
     Tok(&'static str),
     Child(&'static [Kind], bool),
     IndentBy(i64, &'static [Elem]),
+    /// These, their lines after the first at the column they start at.
+    Align(&'static [Elem]),
     Group(&'static [Elem]),
     Mark(i64),
     /// A rule's first element, for a rule that is not a group of its own.
@@ -48,7 +50,7 @@ enum Separated {
     Bars,
 }
 
-use Elem::{Child, Group, IndentBy, Mark, NoGroup, Sep, Tok};
+use Elem::{Align, Child, Group, IndentBy, Mark, NoGroup, Sep, Tok};
 
 // How two things are parted, weakest first: by nothing; by nothing, or a
 // break where the group breaks; by a space, or a break where it breaks; by a
@@ -136,17 +138,10 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
             IndentBy(UNIT, &[LINE, Tok("else"), GROUPED]),
         ],
         // a block's items after what opens it, or under it a level in, each a
-        // line of its own; a `let`'s `in` under the `let`. A block of
-        // declarations always under it.
-        Kind::LetE => &[
-            Tok("let"),
-            OPENS,
-            IndentBy(UNIT, &[LINE, Child(&[Kind::Line, Kind::WrittenSemi, Kind::LaidSemi], true)]),
-            CLOSES,
-            LINE,
-            Tok("in"),
-            GROUPED,
-        ],
+        // line of its own. A `let`'s first binding is on the `let`'s line and
+        // the rest under it, at its column (*Chris*, 2026-12-24); its `in`
+        // under the `let`, wherever the `let` is. A block of declarations always under it.
+        Kind::LetE => &[Align(LET)],
         Kind::CaseE => &[
             Tok("case"),
             GROUPED,
@@ -272,6 +267,21 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
     })
 }
 
+/// A `let`: its first binding on its line, the rest at that binding's column,
+/// its `in` a line of its own if it does not fit. The `in` goes under the
+/// `let`, wherever that is, but for a `let` that is another's `in`'s body,
+/// a chain (which STYLE.md says to write as one block), whose `in` goes under
+/// the first `in` rather than stepping further in at each.
+const LET: &[Elem] = &[
+    Tok("let"),
+    OPENS,
+    Align(&[Child(&[Kind::Line, Kind::WrittenSemi, Kind::LaidSemi], true)]),
+    CLOSES,
+    LINE,
+    Tok("in"),
+    GROUPED,
+];
+
 const DECLARATIONS: Elem = IndentBy(UNIT, &[NEWLINE, Child(&[Kind::Line, Kind::WrittenSemi, Kind::LaidSemi], true)]);
 
 /// A record's fields given values, `P { x = 1, y = 2 }`, as a record's are
@@ -326,7 +336,9 @@ pub fn layout(src: &str, tree: &Syntax, kept: &std::collections::HashSet<usize>)
     applications_alone(tree, &mut alone);
     let mut piped = std::collections::HashSet::new();
     pipes(src, tree, &mut piped);
-    let st = Style { src, breaks, alone, kept, piped };
+    let mut chained = std::collections::HashSet::new();
+    chained_lets(tree, &mut chained);
+    let st = Style { src, breaks, alone, kept, piped, chained };
     let out = doc::render(WIDTH, st.doc_of(tree, true));
     // A line of nothing but its indent is an empty one; and the text ends
     // with a line's end if it did.
@@ -374,6 +386,8 @@ struct Style<'s> {
     kept: &'s std::collections::HashSet<usize>,
     /// Where the pipe chains start, and the steps of each (see [`pipes`]).
     piped: std::collections::HashSet<usize>,
+    /// Where each `let` that is another `let`'s body starts.
+    chained: std::collections::HashSet<usize>,
 }
 
 /// Where each application that is the whole of a term a rule sets out -- a
@@ -451,6 +465,21 @@ fn chain(src: &str, b: &Branch, out: &mut std::collections::HashSet<usize>) {
     }
 }
 
+/// Where each `let` that is the body of another's `in` starts, into `out`.
+fn chained_lets(s: &Syntax, out: &mut std::collections::HashSet<usize>) {
+    let Syntax::Branch(b) = s else { return };
+    if b.kind == Kind::LetE {
+        for k in &b.kids {
+            if let Syntax::Branch(body) = k {
+                if body.kind == Kind::LetE {
+                    out.insert(body.from);
+                }
+            }
+        }
+    }
+    b.kids.iter().for_each(|k| chained_lets(k, out));
+}
+
 /// A pipe chain: the value, then its steps a level in (see [`pipes`]).
 const PIPED: &[Elem] = &[Child(&[Kind::App], false), IndentBy(UNIT, &[Child(&[Kind::Link], true)])];
 /// A step of a pipe chain: a space before it, or a break where the chain
@@ -507,6 +536,7 @@ impl<'s> Style<'s> {
     fn rule_for(&self, b: &Branch) -> Option<&'static [Elem]> {
         let kids = || b.kids.iter().filter(|k| !k.is_trivia());
         match b.kind {
+            Kind::LetE if self.chained.contains(&b.from) => Some(LET),
             Kind::Chain if self.piped.contains(&b.from) => Some(PIPED),
             Kind::Link if self.piped.contains(&b.from) => match kids().next().map(|t| t.text(self.src)) {
                 Some("|>") => Some(PIPED_FORWARD),
@@ -882,6 +912,19 @@ impl<'s> Style<'s> {
                     }
                     (at, done) = (at2, done2);
                 }
+                Align(inner) => {
+                    let (items, at2, done2) = self.items_of(ctx, inner, 0, at, done);
+                    (at, done) = (at2, done2);
+                    let tail = items.iter().rev().take_while(|i| matches!(i, Parting(..))).count();
+                    let (body, after) = items.split_at(items.len() - tail);
+                    if !body.is_empty() {
+                        out.push(Written(level, doc::align(assemble(body)), opening_of(body), NONE));
+                    }
+                    out.extend(after.iter().map(|i| match i {
+                        Parting(n, _) => Parting(*n, level),
+                        other => other.clone(),
+                    }));
+                }
                 Group(inner) => {
                     let (items, at2, done2) = self.items_of(ctx, inner, 0, at, done);
                     (at, done) = (at2, done2);
@@ -1066,7 +1109,7 @@ struct Holding<'t> {
 fn leaves(es: &[Elem]) -> Vec<Elem> {
     es.iter()
         .flat_map(|e| match e {
-            IndentBy(_, inner) | Group(inner) => leaves(inner),
+            IndentBy(_, inner) | Align(inner) | Group(inner) => leaves(inner),
             Sep(kinds, _) => vec![Child(kinds, true)],
             Mark(_) | NoGroup => Vec::new(),
             other => vec![*other],

@@ -1,0 +1,35 @@
++++
+title = "Matching on a proof"
++++
+# Matching on a proof
+
+Matching on `Refl` teaches the checker that the two sides are equal, as
+matching on `Cons` taught it a length. After the match, `x` and `y` are one
+and the same, in every type that mentions them:
+
+```idyll skip
+cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Refl = Refl
+```
+
+Once the proof is matched as `Refl`, `f x` and `f y` are the same, and
+`Refl` proves it. (`f` is only used in the type, so its grade is `[0]`.)
+
+What this lesson uses:
+
+```idyll
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+```
+
+## Your turn
+
+Define `sym : Eq x y -> Eq y x`. Fill in the goal `?flip`: edit the cell
+below (`Enter`), then check it with `Space l k`.
+
+```idyll id=exercise
+sym : Eq x y -> Eq y x
+sym p = ?flip
+```

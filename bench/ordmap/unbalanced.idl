@@ -62,10 +62,9 @@ n = 2999
 
 work : Vector Int -> Int
 work ks =
-  let
-    m = V.foldl (\acc k -> insert k k acc) Tip ks
-    found = V.foldl (\acc k -> acc + getOr 0 k m) 0 ks
-    left = size (V.foldl (\acc k -> delete k acc) m ks)
+  let m = V.foldl (\acc k -> insert k k acc) Tip ks
+      found = V.foldl (\acc k -> acc + getOr 0 k m) 0 ks
+      left = size (V.foldl (\acc k -> delete k acc) m ks)
   in found + left
 
 work (V.range 0 n) + work (V.map (\i -> (7919 * i) % n) (V.range 0 n))

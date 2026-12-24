@@ -43,9 +43,8 @@ gets f = f (get ())
 @pub
 swap : {s : Type} -> s -> s ! State s
 swap new =
-  let
-    old = get ()
-    u = put new
+  let old = get ()
+      u = put new
   in old
 
 -- `body`, as a function of the state it starts in: each clause is one,
