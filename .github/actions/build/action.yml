@@ -31,9 +31,6 @@ inputs:
   silo:
     description: The Silo a stable build pins (info.sh's `silo`)
     default: ""
-  token:
-    description: A token for GitHub's API, so the runtimes' installer is not held to the unauthenticated limit
-    required: true
 runs:
   using: composite
   steps:
@@ -58,11 +55,13 @@ runs:
 
     # Programs run on Idyll's runtimes, Glade and Silo, which the smoke
     # test runs one on: their nightly builds, for an edge build their edge
-    # builds, and for a stable one the versions it pins.
+    # builds, and for a stable one the versions it pins. Downloaded, never
+    # built from their `main` instead: a release is tested on released
+    # runtimes or not at all.
     - name: Install the runtimes
       shell: bash
       env:
-        GITHUB_TOKEN: ${{ inputs.token }}
+        IDYLL_NO_BUILD_FALLBACK: "1"
         CHANNEL: ${{ inputs.channel }}
         GLADE: ${{ inputs.glade }}
         SILO: ${{ inputs.silo }}
@@ -77,10 +76,25 @@ runs:
         [ "$RUNNER_OS" = Windows ] && bin="$(cygpath -w "$bin")"
         echo "$bin" >> "$GITHUB_PATH"
 
+    # The toolchain rust-toolchain.toml names, with rustup, which every
+    # runner image has; cargo, run in the checkout, then uses it. A release's
+    # commit from before there was one (apple.yml builds those too) gets the
+    # runner's stable.
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        targets: ${{ inputs.cross == 'true' && inputs.target || '' }}
+      shell: bash
+      env:
+        CROSS: ${{ inputs.cross }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        if [ -f rust-toolchain.toml ]; then
+          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')
+          [ -n "$channel" ] || { echo "rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal
+        fi
+        if [ "$CROSS" = true ]; then
+          rustup target add "$TARGET"
+        fi
+        rustc --version
 
     # What `idyll --version` says (`VERSION` in idyll-driver/src/main.rs).
     - name: Say which build it is
@@ -126,7 +140,7 @@ runs:
     - name: Build
       if: inputs.cross != 'true'
       shell: bash
-      run: cargo build --release --manifest-path idyll-driver/Cargo.toml
+      run: cargo build --release --locked --manifest-path idyll-driver/Cargo.toml
 
     # For another system: what it is built into, checked to be that, with
     # its version in it, but not run.
@@ -136,7 +150,7 @@ runs:
       env:
         TARGET: ${{ inputs.target }}
       run: |
-        cargo build --release --manifest-path idyll-driver/Cargo.toml --target "$TARGET"
+        cargo build --release --locked --manifest-path idyll-driver/Cargo.toml --target "$TARGET"
         built="target/$TARGET/release/idyll"
         file "$built" | tee /dev/stderr | grep -q 'ARM aarch64'
         grep -aqF "$VERSION" "$built"

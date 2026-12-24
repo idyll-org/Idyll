@@ -21,6 +21,11 @@
 # release when there is no nightly yet), or built with cargo where there is no
 # release for this system. Silo links with clang, which it looks for on PATH.
 # `--runtimes-only` installs just these two; `--no-runtimes` leaves them out.
+# A download is checked against the release's SHA256SUMS where it has one
+# (IDYLL_REQUIRE_CHECKSUMS=1: and refused where it has none). Only a release
+# that has no build for this system -- not a download that failed -- is built
+# with cargo instead, from the runtime's repository (IDYLL_NO_BUILD_FALLBACK=1:
+# never, as CI's release builds ask).
 #
 # Installs before this one also had `idyll-rust` and `idyll-front`, from when
 # the shipped `idyll` was front/, an earlier compiler; they are
@@ -138,6 +143,9 @@ Beside them go Idyll's runtimes, `glade` and `silo`, downloaded from their
 nightly releases (IDYLL_RUNTIME_RELEASE names another: edge, or a tag;
 IDYLL_GLADE_RELEASE and IDYLL_SILO_RELEASE name one for each), or built with
 cargo where none is built for this system. Silo links with clang.
+A download is checked against its release's SHA256SUMS, where there is one;
+IDYLL_REQUIRE_CHECKSUMS=1 refuses one without. IDYLL_NO_BUILD_FALLBACK=1
+fails rather than build a runtime with cargo.
 
 Building needs a Rust toolchain and takes a few minutes. CARGO_TARGET_DIR,
 if set, is where cargo builds.
@@ -201,8 +209,15 @@ build_everything() {
 
 # Install `glade` and `silo` in the bin directory, where `idyll` looks for
 # them first (beside itself).
+#
+# What is downloaded is unpacked in a directory of its own, made by mktemp,
+# and removed however this ends.
 install_runtimes() {
     triple="$(host_triple)"
+    WORK="$(mktemp -d 2>/dev/null)" && [ -n "$WORK" ] && [ -d "$WORK" ] \
+        || err "could not make a temporary directory (mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
+    trap 'exit 1' HUP INT TERM
     for runtime in glade silo; do
         install_runtime "$runtime" "$triple"
     done
@@ -222,17 +237,20 @@ install_runtime() {
         glade) repo=idyll-org/Glade ;;
         silo) repo=idyll-org/Silo ;;
     esac
-    tmp="$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/idyll-$name-$$")"
-    mkdir -p "$tmp"
+    tmp="$WORK/$name"
+    mkdir "$tmp" || err "could not make $tmp"
     if [ -n "$triple" ] && fetch_runtime "$name" "$repo" "$triple" "$tmp"; then
         install_bin "$(built "$tmp/$name")" "$name"
         rm -rf "$tmp"
         return 0
     fi
     rm -rf "$tmp"
+    mkdir "$tmp" || err "could not make $tmp"
+    [ "${IDYLL_NO_BUILD_FALLBACK:-0}" = 1 ] \
+        && err "no $name released for ${triple:-this system} ($(runtime_release "$name")), and IDYLL_NO_BUILD_FALLBACK is set"
     command -v cargo >/dev/null 2>&1 \
         || err "no $name built for ${triple:-this system}, and no cargo to build it with"
-    say "building $name with cargo (there is no release of it for ${triple:-this system})"
+    say "warning: no $name released for ${triple:-this system} ($(runtime_release "$name")): building it with cargo from https://github.com/$repo instead"
     # A version's tag is built from that tag, not from what `main` has since.
     case "$(runtime_release "$name")" in
         v*) set -- --tag "$(runtime_release "$name")" ;;
@@ -258,7 +276,9 @@ runtime_release() {
 # Download and unpack the runtime `$1`'s archive for the triple `$3`, from
 # the repository `$2`, into the directory `$4`: from the release
 # runtime_release names, or, for `nightly`, from `edge` if there is no
-# nightly yet. Fails if there is none to be had.
+# nightly yet. Fails if there is none to be had; stops the install if a
+# download fails for any other reason, or is not what the release's
+# SHA256SUMS says it is.
 fetch_runtime() {
     name="$1"
     repo="$2"
@@ -273,24 +293,89 @@ fetch_runtime() {
     [ "$wanted" = nightly ] && releases="nightly edge"
     for release in $releases; do
         url="https://github.com/$repo/releases/download/$release/$archive"
-        if download "$url" "$into/$archive"; then
-            say "fetched $name ($release) for $triple"
-            case "$archive" in
-                *.zip) (cd "$into" && unzip -q -o "$archive") || return 1 ;;
-                *) tar -xzf "$into/$archive" -C "$into" || return 1 ;;
-            esac
-            return 0
-        fi
+        got=0
+        download "$url" "$into/$archive" || got=$?
+        case "$got" in
+            0) ;;
+            2) continue ;;
+            *) err "could not download $url" ;;
+        esac
+        verify "$repo" "$release" "$into" "$archive"
+        say "fetched $name ($release) for $triple"
+        case "$archive" in
+            *.zip) (cd "$into" && unzip -q -o "$archive") || err "could not unpack $archive" ;;
+            *) tar -xzf "$into/$archive" -C "$into" || err "could not unpack $archive" ;;
+        esac
+        return 0
     done
     return 1
 }
 
-# Download `$1` to `$2`, with curl or wget. Fails quietly if it is not there.
+# Check the file `$3/$4`, downloaded from the release `$2` of the repository
+# `$1`, against that release's SHA256SUMS: stop if it is not what that says.
+# A release with no SHA256SUMS is let through with a warning, or refused
+# with IDYLL_REQUIRE_CHECKSUMS=1.
+verify() {
+    sums="$3/SHA256SUMS"
+    got=0
+    download "https://github.com/$1/releases/download/$2/SHA256SUMS" "$sums" || got=$?
+    case "$got" in
+        0) ;;
+        2)
+            [ "${IDYLL_REQUIRE_CHECKSUMS:-0}" = 1 ] \
+                && err "$1's $2 release lists no SHA256SUMS, and IDYLL_REQUIRE_CHECKSUMS is set"
+            say "warning: $1's $2 release lists no SHA256SUMS: $4 is not checked"
+            return 0
+            ;;
+        *) err "could not download $1's $2 SHA256SUMS" ;;
+    esac
+    want="$(awk -v f="$4" '{ n = $2; sub(/^\*/, "", n) } n == f { print $1; exit }' "$sums")"
+    [ -n "$want" ] || err "$1's $2 SHA256SUMS does not list $4"
+    have="$(sha256_of "$3/$4")" || err "no sha256sum or shasum, to check $4 with"
+    [ "$have" = "$want" ] \
+        || err "$4 from $1's $2 release is not what its SHA256SUMS says (sha256 $have, not $want)"
+}
+
+# The SHA-256 of the file `$1`, in hex.
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum < "$1" | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 < "$1" | cut -d' ' -f1
+    else
+        return 1
+    fi
+}
+
+# Download `$1` to `$2`, with curl or wget, over HTTPS only. Answers 0 when
+# it was downloaded, 2 when the server says there is no such file (404), and
+# 1, having said why, when it failed any other way.
 download() {
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 -o "$2" "$1" 2>/dev/null
+        code="$(curl --proto '=https' --tlsv1.2 -sSL --retry 3 -o "$2" -w '%{http_code}' "$1")" || {
+            rm -f "$2"
+            return 1
+        }
+        case "$code" in
+            200) return 0 ;;
+            404) rm -f "$2"; return 2 ;;
+            *) rm -f "$2"; printf 'downloading %s: HTTP %s\n' "$1" "$code" >&2; return 1 ;;
+        esac
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$2" "$1"
+        log="$2.log"
+        if wget -q -S -O "$2" "$1" 2>"$log"; then
+            rm -f "$log"
+            return 0
+        fi
+        rm -f "$2"
+        # the last status line, after any redirect
+        if grep 'HTTP/' "$log" | tail -n 1 | grep -q ' 404'; then
+            rm -f "$log"
+            return 2
+        fi
+        cat "$log" >&2
+        rm -f "$log"
+        return 1
     else
         err "neither curl nor wget is installed, to download the runtimes"
     fi
@@ -519,6 +604,11 @@ source_line() {
 add_to_path() {
     write_env
     line="$(source_line)"
+    # zsh, the login shell of a new macOS account, reads none of the others:
+    # its user gets a ~/.zshrc if there is none.
+    case "${SHELL:-}" in
+        */zsh) [ -f "$HOME/.zshrc" ] || : > "$HOME/.zshrc" || err "could not write $HOME/.zshrc" ;;
+    esac
     any=0
     for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.bash_profile"; do
         [ -f "$profile" ] || continue
