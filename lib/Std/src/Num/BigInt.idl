@@ -111,15 +111,14 @@ bitLength (Big s mag) = magBits mag
 -- The `Int` it is, if it is one: `Nothing` outside `Int`'s range.
 @pub
 toIntExact : (n : BigInt) -> Maybe Int
-toIntExact (Big s mag) =
-  let
+toIntExact (Big s mag)
+  | bits < 64 = Just (wrapped s mag)
+  -- (`Int`'s smallest, -2^63, is the one 64-bit magnitude that fits)
+  | bits == 64 and s < 0 and arrayGetOr 0 mag 0 == 0 and arrayGetOr 0 mag 1 == 0 and arrayLen mag == 3 =
+    Just (wrapped s mag)
+  | otherwise = Nothing
+  where
     bits = magBits mag
-  in if bits < 64
-    then Just (wrapped s mag)
-    -- (`Int`'s smallest, -2^63, is the one 64-bit magnitude that fits)
-    else if bits == 64 and s < 0 and arrayGetOr 0 mag 0 == 0 and arrayGetOr 0 mag 1 == 0 and arrayLen mag == 3
-      then Just (wrapped s mag)
-      else Nothing
 
 -- Its low 64 bits, as an `Int`: what `toInt` is, as a conversion to a sized
 -- integer keeps the low bits.
@@ -272,7 +271,12 @@ newton n x = let y = quot (add x (quot n x)) (fromInt 2) in if lessThan y x then
 
 @pub
 compare : (x : BigInt) -> (y : BigInt) -> Ordering
-compare x y = let c = compareInt x y in if c < 0 then Less else if c == 0 then Equal else Greater
+compare x y
+  | c < 0 = Less
+  | c == 0 = Equal
+  | otherwise = Greater
+  where
+    c = compareInt x y
 
 -- `-1`, `0` or `1`, as `x` is below, at or above `y`.
 compareInt : (x : BigInt) -> (y : BigInt) -> Int
@@ -667,11 +671,13 @@ limbBits x k
 
 -- `-1`, `0` or `1`, as `a` is below, at or above `b`.
 magCompare : (a : Array Int) -> (b : Array Int) -> Int
-magCompare a b =
-  let
+magCompare a b
+  | n < m = 0 - 1
+  | m < n = 1
+  | otherwise = compareFrom a b (n - 1)
+  where
     n = arrayLen a
     m = arrayLen b
-  in if n < m then 0 - 1 else if m < n then 1 else compareFrom a b (n - 1)
 
 @terminating
 compareFrom : (a : Array Int) -> (b : Array Int) -> (i : Int) -> Int
@@ -755,17 +761,14 @@ pushCarry carry acc
 -- `a[i] * b[k - i]`, whose low and high halves are summed apart, so that
 -- neither sum wraps for fewer than 2^31 terms.
 magMul : (a : Array Int) -> (b : Array Int) -> Array Int
-magMul a b =
-  let
+magMul a b
+  | n == 0 or m == 0 = #[; ]
+  | m == 1 = magMulSmall a (arrayGetOr 0 b 0) 0
+  | n == 1 = magMulSmall b (arrayGetOr 0 a 0) 0
+  | otherwise = trim (nextColumn a b n m 0 0 #[; ])
+  where
     n = arrayLen a
     m = arrayLen b
-  in if n == 0 or m == 0
-    then #[; ]
-    else if m == 1
-      then magMulSmall a (arrayGetOr 0 b 0) 0
-      else if n == 1
-        then magMulSmall b (arrayGetOr 0 a 0) 0
-        else trim (nextColumn a b n m 0 0 #[; ])
 
 -- Column `k` on, with `carry` from the columns before it.
 @terminating

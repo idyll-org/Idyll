@@ -190,7 +190,12 @@ equal a b = stringCompare a b == 0
 -- the characters' code points, and a prefix before what it prefixes.
 @pub
 compare : String -> String -> Ordering
-compare a b = let n = stringCompare a b in if n < 0 then Less else if n == 0 then Equal else Greater
+compare a b
+  | n < 0 = Less
+  | n == 0 = Equal
+  | otherwise = Greater
+  where
+    n = stringCompare a b
 
 @pub
 lessThan : String -> String -> Bool
