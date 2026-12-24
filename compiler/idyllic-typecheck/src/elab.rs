@@ -35,6 +35,7 @@ use std::rc::Rc;
 /// What a binding group still owes once its scope has been checked: the
 /// usage of each right-hand side, to be charged as often as the binding was
 /// actually used.
+#[derive(Clone)]
 pub(super) enum Pending {
     NonRec { unique: Option<usize>, rhs: Usage },
     Rec { uniques: Vec<Option<usize>>, rhs: Usage },
@@ -1587,7 +1588,11 @@ impl Checker {
         };
         let outer = std::mem::replace(&mut self.linear, linear);
         let printing = crate::core::print_linear(linear);
-        let result = self.check_group_in(ctx, group);
+        // (a top-level one checked again if a term was put off in it)
+        let result = match self.lets {
+            0 => self.checked_again(|c| c.check_group_in(ctx, group)),
+            _ => self.check_group_in(ctx, group),
+        };
         crate::core::print_linear(printing);
         self.linear = outer;
         result
@@ -2099,7 +2104,7 @@ impl Checker {
     /// of it: `let y = e in body` uses what `e` uses once per use of `y`.  A
     /// recursive group can call itself any number of times, so if it is used
     /// at all, whatever it captures is used without restriction.
-    fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
+    pub(super) fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);

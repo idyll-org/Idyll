@@ -1563,12 +1563,45 @@ settleEachDeferred t (Deferred m node e ctx ty :: rest) progress =
   case fitting t ctx e node (headMeanings e) (Just ty) of
     u :: Nil ->
       (case elaborateAs t ctx e node u (Just ty) of
-        (core, ty2, usage) -> let _ = chooseDeferred t m ctx core in settleEachDeferred t rest True)
+        (core, ty2, usage) ->
+          let
+            _ = chooseDeferred t m ctx core
+          in -- (counted: the definition it is in is checked again, `checkedAgain`)
+          let _ = T.settledOne t in settleEachDeferred t rest True)
     Nil -> let _ = err t "NoMeaning" in let _ = giveUp t m ctx ty in settleEachDeferred t rest True
     _ ->
       let
         _ = T.setDeferred t (V.snoc (T.deferred t) (Deferred m node e ctx ty))
       in settleEachDeferred t rest progress
+
+-- `check` a top-level definition, or the program's expression, and settle
+-- what it put off (`overloads.rs`'s `checked_again`); and if a term put off
+-- was given a meaning then, check it again from the start, as it was
+-- before, but with each overloaded name meaning what was chosen for it: the
+-- placeholder that stood for the term used nothing and did nothing, and the
+-- term need not, which only a check with the term in its place finds. Each
+-- round chooses for more names than the one before, so it ends.
+@pub
+checkedAgain : {a : Type} -> (t : Tc) -> (check : (u : ()) -> a ! Checks) -> a ! Checks
+checkedAgain t check =
+  let saved = T.copyTc t in let before = T.settledOf t in againWhile t saved before (check ()) check
+
+againWhile
+   : {a : Type}
+  -> (t : Tc)
+  -> (saved : Tc)
+  -> (before : Int)
+  -> (result : a)
+  -> (check : (u : ()) -> a ! Checks)
+  -> a ! Checks
+againWhile t saved before result check =
+  if T.settledOf t > before
+    then let
+      chosen = T.forced t
+    in let
+      _ = T.restoreTc t saved
+    in let _ = T.setForced t chosen in againWhile t saved before (check ()) check
+    else result
 
 ambiguousEach : (t : Tc) -> (ds : List Deferred) -> () ! Checks
 ambiguousEach t Nil = ()
@@ -3013,7 +3046,12 @@ checkGroup t ctx g =
     outer = getRef t.linear
   in let
     _ = setRef t.linear linear
-  in let r = checkGroupIn t ctx g in let _ = setRef t.linear outer in r
+  in let -- (a top-level one checked again if a term was put off in it)
+    r =
+      (if getRef t.lets == 0
+        then checkedAgain t (\(u : ()) -> checkGroupIn t ctx g)
+        else checkGroupIn t ctx g)
+  in let _ = setRef t.linear outer in r
 
 -- The program's `main`, by its unique, if it has one.
 @pub
@@ -8765,7 +8803,10 @@ wantsEach t (w :: rest) =
   in wantsEach t rest
 
 -- The variables a `let` bound, from level `from` of `ctx` on, used in its
--- body as `usage` says: those of a linear type at most once.
+-- body as `usage` says, and by the right-hand sides of the groups after
+-- their own (`let m = new 2 0; a = Wrap m in ..` uses `m` in `a`, once for
+-- each use of `a`): those of a linear type at most once. From the last
+-- group, each charged as `leaveGroups` charges it.
 @pub
 linearLets
    : (t : Tc)
@@ -8775,36 +8816,39 @@ linearLets
   -> (pending : List Pending)
   -> () ! Checks
 linearLets t ctx from usage pending =
-  if usage.unknown then () else linearLetsFrom t ctx from usage pending
+  if usage.unknown then () else linearLetsBack t ctx from usage (V.reverseL pending)
 
-linearLetsFrom
+linearLetsBack
    : (t : Tc)
   -> (ctx : Ctx)
-  -> (l : Int)
+  -> (from : Int)
   -> (usage : Usage)
-  -> (pending : List Pending)
+  -> (ps : List Pending)
   -> () ! Checks
-linearLetsFrom t ctx l usage pending =
-  if l >= ctx.lvl
-    then ()
-    else let
-      b = T.binderAt ctx l
-    in let
-      _ =
-        (case b.bKey of
-          Just key ->
-            if pendingNonRec key pending
-              then (case uTake usage (Just key) of
-                (rest, used) -> let r = linearUsage t ctx b.bName b.bTy used in ())
-              else ()
-          Nothing -> ())
-    in linearLetsFrom t ctx (l + 1) usage pending
+linearLetsBack t ctx from usage Nil = ()
+linearLetsBack t ctx from usage (p :: rest) =
+  let
+    _ =
+      (case p of
+        Pending.NonRec (Just key) rhs ->
+          (case levelOfKey ctx from key of
+            Just l ->
+              (let
+                b = T.binderAt ctx l
+              in (case uTake usage (Just key) of
+                (others, used) -> let r = linearUsage t ctx b.bName b.bTy used in ()))
+            Nothing -> ())
+        _ -> ())
+  in let
+    usage2 = leaveEach usage (p :: Nil)
+  in if usage2.unknown then () else linearLetsBack t ctx from usage2 rest
 
-pendingNonRec : (key : Int) -> (ps : List Pending) -> Bool
-pendingNonRec key Nil = False
-pendingNonRec key (Pending.NonRec (Just u) rhs :: rest) =
-  if u == key then True else pendingNonRec key rest
-pendingNonRec key (p :: rest) = pendingNonRec key rest
+-- The first level from `l` on whose binder has the key `key`.
+levelOfKey : (ctx : Ctx) -> (l : Int) -> (key : Int) -> Maybe Int ! Div
+levelOfKey ctx l key =
+  if l >= ctx.lvl
+    then Nothing
+    else if (T.binderAt ctx l).bKey == Just key then Just l else levelOfKey ctx (l + 1) key
 
 -- A module's top-level definitions of a linear type. In a program (a
 -- module with an expression, or a `main`, which `uses` is the uses of),
