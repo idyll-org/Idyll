@@ -73,6 +73,35 @@ impl<T> Spanned<T> {
     }
 }
 
+/// Where each line of `src` after its first starts: after each line end
+/// the lexer reads as one (`idyllic_lexer::Token::Newline`), `\n`, `\r\n`,
+/// a `\r` alone or a form feed, so that a column is counted from where the
+/// lexer and the layout take its line to start.
+fn line_ends(src: &str) -> impl Iterator<Item = usize> + '_ {
+    let bytes = src.as_bytes();
+    bytes.iter().enumerate().filter_map(move |(i, &b)| match b {
+        b'\n' | b'\x0c' => Some(i + 1),
+        b'\r' if bytes.get(i + 1) != Some(&b'\n') => Some(i + 1),
+        _ => None,
+    })
+}
+
+/// The lines of `src`, without their ends, split where [`LineIndex`] splits
+/// them (`str::lines` splits at `\n` alone).
+pub fn lines(src: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for end in line_ends(src) {
+        let line = &src[start..end - 1];
+        out.push(line.strip_suffix('\r').unwrap_or(line));
+        start = end;
+    }
+    if start < src.len() {
+        out.push(&src[start..]);
+    }
+    out
+}
+
 /// Byte offset → (line, column) conversion, both 1-based.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineIndex {
@@ -82,13 +111,10 @@ pub struct LineIndex {
 
 impl LineIndex {
     pub fn new(src: &str) -> Self {
-        let mut line_starts = vec![0];
-        line_starts.extend(
-            src.bytes()
-                .enumerate()
-                .filter(|&(_, b)| b == b'\n')
-                .map(|(i, _)| i + 1),
-        );
+        // (a byte order mark is not on the first line: its first column is
+        // after it)
+        let mut line_starts = vec![if src.starts_with('\u{feff}') { 3 } else { 0 }];
+        line_starts.extend(line_ends(src));
         LineIndex { line_starts }
     }
 
@@ -100,7 +126,7 @@ impl LineIndex {
             .line_starts
             .partition_point(|&s| s <= offset)
             .saturating_sub(1);
-        let col = offset - self.line_starts[line] + 1;
+        let col = offset.saturating_sub(self.line_starts[line]) + 1;
         (line + 1, col)
     }
 
@@ -146,6 +172,15 @@ impl SourceMap {
         self.files.len() - 1
     }
 
+    /// Add a file at `base`, or after the others if they reach it: for a
+    /// map whose files keep their places while one of them changes, as an
+    /// editor's does (see `idyllic::editing`).
+    pub fn add_at(&mut self, name: impl Into<String>, text: impl Into<String>, base: usize) -> FileId {
+        let after = self.files.last().map_or(0, |f| f.end() + 1);
+        self.files.push(SourceFile { name: name.into(), text: text.into(), base: base.max(after) });
+        self.files.len() - 1
+    }
+
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id]
     }
@@ -166,5 +201,33 @@ impl SourceMap {
     /// Call a file something else, for showing it.
     pub fn set_name(&mut self, id: FileId, name: impl Into<String>) {
         self.files[id].name = name.into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line ends where the lexer's `Newline` does: at `\n`, `\r\n`, a `\r`
+    /// alone and a form feed; so a column is counted alike in a file of any
+    /// of them.
+    #[test]
+    fn a_line_ends_where_the_lexer_reads_a_newline() {
+        for src in ["ab\n  cd", "ab\r\n  cd", "ab\r  cd", "ab\x0c  cd"] {
+            let at = src.find('c').unwrap();
+            assert_eq!(LineIndex::new(src).line_col(at), (2, 3), "{src:?}");
+            assert_eq!(lines(src), ["ab", "  cd"], "{src:?}");
+        }
+        assert_eq!(lines("a\r\n\r\nb\r"), ["a", "", "b"]);
+    }
+
+    /// A byte order mark is not on the first line: its first column is the
+    /// first byte after it.
+    #[test]
+    fn a_byte_order_mark_takes_no_column() {
+        let src = "\u{feff}x = 1\n";
+        let index = LineIndex::new(src);
+        assert_eq!(index.line_col(3), (1, 1));
+        assert_eq!(index.line_col(0), (1, 1));
     }
 }

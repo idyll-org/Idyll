@@ -17,32 +17,31 @@ Matrix r c = Vec r (Vec c Int)
 -- each of them empty, and `c` is needed to make them: so it is an
 -- argument, where the number of rows, never needed, stays implicit.
 @pub
-transpose : {r : Nat} -> (c : [] Nat) -> (m : Matrix r c) -> Matrix c r
+transpose : {r : Nat} -> (c : [] Nat) -> Matrix r c -> Matrix c r
 transpose c Nil = replicate c Nil
 transpose c (Cons row rows) = zipWith prepend row (transpose c rows)
 
 -- `x` in front of `xs`: `Cons` as a function of both. (A lambda here
 -- would have to name the length of `xs`, which is one less than the
 -- matrix's `r`, and has no name.)
-prepend : {n : Nat} -> (x : Int) -> (xs : Vec n Int) -> Vec (S n) Int
+prepend : {n : Nat} -> Int -> Vec n Int -> Vec (S n) Int
 prepend x xs = Cons x xs
 
 -- The sum of the products of two rows as long as each other.
-dot : {n : Nat} -> (xs : Vec n Int) -> (ys : Vec n Int) -> Int
+dot : {n : Nat} -> Vec n Int -> Vec n Int -> Int
 dot xs ys = sum (zipWith (\(x : Int) (y : Int) -> x * y) xs ys)
 
 -- The product of an `n` by `m` matrix and an `m` by `p` one: `n` by `p`,
 -- each row of `a` times each column of `b`.
 @pub
-multiply : {n m : Nat} -> (p : [] Nat) -> (a : Matrix n m) -> (b : Matrix m p) -> Matrix n p
+multiply : {n m : Nat} -> (p : [] Nat) -> Matrix n m -> Matrix m p -> Matrix n p
 multiply p a b =
-  let
-    cols = transpose p b
+  let cols = transpose p b
   in map (\(row : Vec m Int) -> map (\(col : Vec m Int) -> dot row col) cols) a
 
 -- Each row on a line of its own.
 @pub
-rows : {r c : Nat} -> (m : Matrix r c) -> List String
+rows : {r c : Nat} -> Matrix r c -> List String
 rows m =
   toList (map (\(row : Vec c Int) ->
     Std.String.unwords (Std.Collections.List.map showInt (toList row))) m)

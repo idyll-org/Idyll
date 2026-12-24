@@ -205,10 +205,9 @@ free p = ffiFree (address p)
 @pub
 withBuffer : {a : Type} -> Int -> (Ptr -> a ! {Process | e}) -> a ! {Process | e}
 withBuffer bytes body =
-  let
-    p = alloc bytes
-    answer = body p
-    u = free p
+  let p = alloc bytes
+      answer = body p
+      u = free p
   in answer
 
 -- Write `xs` from `p` on, each as an integer of `width` bytes: 1, 2, 4 or 8.
@@ -253,9 +252,8 @@ readText p bytes = ffiReadText (address p) bytes
 @pub
 withText : {a : Type} -> String -> (Ptr -> Int -> a ! {Process | e}) -> a ! {Process | e}
 withText text body =
-  let
-    bytes = L.map toInt (arrayToList (stringToBytes text))
-    n = L.length bytes
+  let bytes = L.map toInt (arrayToList (stringToBytes text))
+      n = L.length bytes
   in withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
 
 -- --- C's types, and where a struct's fields are -------------------------------
@@ -311,7 +309,9 @@ scalarSize CType.F32 = 4
 scalarSize t = 8
 
 larger : Int -> Int -> Int
-larger a b = if a > b then a else b
+larger a b
+  | a > b = a
+  | otherwise = b
 
 widest : List CType -> Int -> Int
 widest Nil a = a
@@ -324,11 +324,15 @@ offsetOf fields i = fieldsEnd (before i fields) 0 (alignOf (fieldAt i fields))
 
 before : Int -> List CType -> List CType
 before i Nil = Nil
-before i (f :: rest) = if i <= 0 then Nil else f :: before (i - 1) rest
+before i (f :: rest)
+  | i <= 0 = Nil
+  | otherwise = f :: before (i - 1) rest
 
 fieldAt : Int -> List CType -> CType
 fieldAt i Nil = CType.U8
-fieldAt i (f :: rest) = if i <= 0 then f else fieldAt (i - 1) rest
+fieldAt i (f :: rest)
+  | i <= 0 = f
+  | otherwise = fieldAt (i - 1) rest
 
 -- Where the fields end, laid out from `at`, and then where one aligned to
 -- `next` would start.
@@ -337,7 +341,9 @@ fieldsEnd Nil at next = roundUp at next
 fieldsEnd (f :: rest) at next = fieldsEnd rest (roundUp at (alignOf f) + sizeOf f) next
 
 roundUp : Int -> Int -> Int
-roundUp n to = if to <= 1 then n else ((n + to - 1) / to) * to
+roundUp n to
+  | to <= 1 = n
+  | otherwise = ((n + to - 1) / to) * to
 
 -- Field `i` of the struct of `fields` at `p`.
 @pub

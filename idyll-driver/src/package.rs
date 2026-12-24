@@ -578,7 +578,22 @@ impl Resolver {
             let DepSource::Path(rel) = &dep.source else {
                 unreachable!("a dependency is a path or a git repository")
             };
-            return Ok(from.join(rel));
+            let at = from.join(rel);
+            // A git dependency's path dependencies are part of its repository,
+            // and so of the commit the lockfile pins. One anywhere else would
+            // be whatever that directory on this machine holds today.
+            if let Some(checkout) = crate::git::checkout_root(from)
+                && at.exists()
+                && !canonical(&at).starts_with(&checkout)
+            {
+                let repo = self.origins.get(&checkout).map_or_else(|| "its repository".to_string(), |o| o.to_string());
+                return Err(format!(
+                    "it is the directory {}, outside the git dependency it is written in ({repo}); \
+                     a git dependency's path dependencies must be inside its own repository",
+                    rel.display()
+                ));
+            }
+            return Ok(at);
         };
         // A requirement is not a reference until it is decided which release
         // meets it -- here, and once for everything in the build that can
@@ -600,10 +615,10 @@ impl Resolver {
         // rest keep the commits they had, which is the point of updating one
         // thing rather than everything.
         let refresh = self.update && (self.only.is_empty() || self.only.contains(&dep.name));
-        let pinned = if refresh {
-            None
+        let (pinned, pinned_tree) = if refresh {
+            (None, None)
         } else {
-            self.lock.find(&dep.name, &source).map(|l| l.rev.clone())
+            self.lock.find(&dep.name, &source).map(|l| (l.rev.clone(), l.tree.clone())).unzip()
         };
         if self.locked && pinned.is_none() {
             return Err(crate::lock::changed(&format!(
@@ -613,6 +628,22 @@ impl Resolver {
             )));
         }
         let got = crate::git::ensure(&self.cache, url, reference, pinned.as_deref(), self.net)?;
+        // The tree is what the lockfile checks the source against: a commit
+        // whose source is not the tree recorded for it is not what was built
+        // before, whatever its name.
+        if let Some(want) = pinned_tree.filter(|t| !t.is_empty())
+            && !got.tree.is_empty()
+            && got.tree != want
+        {
+            return Err(format!(
+                "the source of commit {} is tree {}, but Idyll.lock says {}.\n\
+                 Run `idyll update {}` to take it deliberately.",
+                crate::git::short(&got.rev),
+                crate::git::short(&got.tree),
+                crate::git::short(&want),
+                dep.name
+            ));
+        }
         self.origins.insert(
             canonical(&got.path),
             format!("{url}#{}", &got.rev[..8.min(got.rev.len())]),
@@ -867,7 +898,7 @@ impl Manifest {
         let Some(file) = found.exact.clone().or_else(|| found.misspelled.clone()) else {
             return Ok(None);
         };
-        let text = std::fs::read_to_string(&file)?;
+        let text = read_text(&file)?;
         let (mut manifest, inherits) = parse_manifest(&text, dir);
         if found.exact.is_none()
             && let Some(name) = file.file_name().and_then(|n| n.to_str())
@@ -888,15 +919,30 @@ impl Manifest {
         if inherits.version || !inherits.deps.is_empty() {
             manifest.inherit(dir, inherits);
         }
+        // The version names the package's cache files and its symbols, so it
+        // is a release, `1.2.0` or `1.2.0-rc.1`, and nothing else.
+        if manifest.is_package && !crate::semver::is_package_version(&manifest.version) {
+            manifest.problems.push(format!(
+                "`{}` is not a version: a package's version is a release, like `0.1.0`",
+                manifest.version.escape_debug()
+            ));
+        }
         Ok(Some(manifest))
     }
 
     /// Fill in what `inherits` says comes from the workspace `dir` is in.
     fn inherit(&mut self, dir: &Path, inherits: Inherits) {
-        let found = canonical(dir).ancestors().find_map(|a| {
+        // A git dependency's workspace is in its own repository: whatever is
+        // above the checkout is this machine's, not the dependency's.
+        let dir = canonical(dir);
+        let within = crate::git::checkout_root(&dir)
+            .and_then(|top| dir.ancestors().position(|a| a == top))
+            .map_or(usize::MAX, |i| i + 1);
+        let found = dir.ancestors().take(within).find_map(|a| {
             let (m, _) = parse_manifest(&read_manifest(a)?, a);
             m.workspace.map(|w| (a.to_path_buf(), w))
         });
+        let dir = dir.as_path();
         let Some((root, ws)) = found else {
             self.problems.push(format!(
                 "`{}` inherits from a workspace, but is not in one: no `Idyll.toml` \
@@ -992,7 +1038,7 @@ fn read_manifest(dir: &Path) -> Option<String> {
         .iter()
         .map(|n| dir.join(n))
         .find(|p| p.is_file())
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| read_text(&p).ok())
 }
 
 /// What a manifest takes from its workspace, still to be looked up.
@@ -1021,6 +1067,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut inherits = Inherits::default();
     let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     let mut build = crate::jobs::BuildSection::default();
+    let mut problems: Vec<String> = Vec::new();
 
     for line in logical_lines(text) {
         let line = line.as_str();
@@ -1051,13 +1098,33 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
 
         match section.as_str() {
             "dependencies" => {
-                if let Some(dep) = from_workspace(key) {
-                    inherits.deps.push((dep, Vec::new()));
+                let (key, workspace_dep) = match from_workspace(key) {
+                    Some(dep) => (dep, true),
+                    None => (key.to_string(), false),
+                };
+                let name = match dep_key(&key) {
+                    Ok(name) => name,
+                    Err(why) => {
+                        problems.push(why);
+                        continue;
+                    }
+                };
+                if workspace_dep {
+                    inherits.deps.push((name, Vec::new()));
                 } else if inline_flag(value, "workspace") {
-                    inherits.deps.push((key.to_string(), dep_features(value).0));
-                } else if let Some(source) = dep_source(value, key, &mut |w| warnings.push(w)) {
-                    let (features, default_features) = dep_features(value);
-                    deps.push(Dependency { name: key.to_string(), source, features, default_features });
+                    match checked_fields(value, &name) {
+                        Ok(_) => inherits.deps.push((name, dep_features(value).0)),
+                        Err(why) => problems.push(why),
+                    }
+                } else {
+                    match dep_source(value, &name, &mut |w| warnings.push(w)) {
+                        Ok(Some(source)) => {
+                            let (features, default_features) = dep_features(value);
+                            deps.push(Dependency { name, source, features, default_features });
+                        }
+                        Ok(None) => {}
+                        Err(why) => problems.push(why),
+                    }
                 }
             }
             "features" => {
@@ -1068,9 +1135,9 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     says_package = true;
                 }
                 match key {
-                    "name" => name = unquote(value).to_string(),
+                    "name" => name = text_value(value),
                     "version" if inline_flag(value, "workspace") => inherits.version = true,
-                    "version" => version = unquote(value).to_string(),
+                    "version" => version = text_value(value),
                     _ if from_workspace(key).as_deref() == Some("version") => {
                         inherits.version = true
                     }
@@ -1089,13 +1156,18 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
             }
             "workspace.package" => {
                 if key == "version" {
-                    workspace.get_or_insert_default().version = Some(unquote(value).to_string());
+                    workspace.get_or_insert_default().version = Some(text_value(value));
                 }
             }
             "workspace.dependencies" => {
-                if let Some(source) = dep_source(value, key, &mut |w| warnings.push(w)) {
-                    let (features, default_features) = dep_features(value);
-                    workspace.get_or_insert_default().deps.push(Dependency { name: key.to_string(), source, features, default_features });
+                let parsed = dep_key(key).and_then(|name| Ok((dep_source(value, &name, &mut |w| warnings.push(w))?, name)));
+                match parsed {
+                    Ok((Some(source), name)) => {
+                        let (features, default_features) = dep_features(value);
+                        workspace.get_or_insert_default().deps.push(Dependency { name, source, features, default_features });
+                    }
+                    Ok((None, _)) => {}
+                    Err(why) => problems.push(why),
                 }
             }
             // how much of a build runs at once
@@ -1151,7 +1223,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         // as it always was: the name comes from the directory otherwise.
         is_package: says_package || workspace.is_none(),
         workspace,
-        problems: Vec::new(),
+        problems,
         build,
     };
     (manifest, inherits)
@@ -1174,14 +1246,19 @@ fn logical_lines(text: &str) -> Vec<String> {
         } else {
             line.split_once('=').map_or("", |(_, v)| v)
         };
-        let mut in_str = false;
-        for c in counted.chars() {
-            match c {
-                '"' => in_str = !in_str,
-                '[' if !in_str => open += 1,
-                ']' if !in_str => open -= 1,
+        let bytes = counted.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' | b'\'' => {
+                    i = crate::toml_text::string_end(counted, i);
+                    continue;
+                }
+                b'[' => open += 1,
+                b']' => open -= 1,
                 _ => {}
             }
+            i += 1;
         }
         match out.last_mut() {
             Some(last) if continuing => {
@@ -1203,11 +1280,10 @@ fn string_array(value: &str) -> Vec<String> {
     else {
         return Vec::new();
     };
-    inner
-        .split(',')
-        .map(unquote)
+    top_level_commas(inner)
+        .into_iter()
+        .map(text_value)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
         .collect()
 }
 
@@ -1218,8 +1294,8 @@ fn inline_flag(value: &str, key: &str) -> bool {
         .strip_prefix('{')
         .and_then(|s| s.strip_suffix('}'))
         .is_some_and(|inner| {
-            inner
-                .split(',')
+            top_level_commas(inner)
+                .into_iter()
                 .filter_map(|kv| kv.split_once('='))
                 .any(|(k, v)| k.trim() == key && unquote(v) == "true")
         })
@@ -1227,19 +1303,55 @@ fn inline_flag(value: &str, key: &str) -> bool {
 
 fn strip_comment(line: &str) -> &str {
     // `#` outside of a quoted string starts a comment.
-    let mut in_str = false;
-    for (i, c) in line.char_indices() {
-        match c {
-            '"' => in_str = !in_str,
-            '#' if !in_str => return &line[..i],
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                i = crate::toml_text::string_end(line, i);
+                continue;
+            }
+            b'#' => return &line[..i],
             _ => {}
         }
+        i += 1;
     }
     line
 }
 
+/// A plain value -- `true`, `glade`, `4` -- with any quotes around it gone:
+/// for values that are words, never ones that may hold an escape.
 fn unquote(v: &str) -> &str {
     v.trim().trim_matches('"')
+}
+
+/// A value that is text -- a name, a version, a path -- as TOML reads a
+/// quoted string (see [`crate::toml_text`]); anything not quoted as it is
+/// written, as it always was.
+fn text_value(v: &str) -> String {
+    crate::toml_text::string(v).unwrap_or_else(|| unquote(v).to_string())
+}
+
+/// Whether `key` can name a dependency: an identifier, as the language
+/// writes one, since it is the name a `use` reaches the dependency by.
+pub fn is_dependency_name(key: &str) -> bool {
+    let mut cs = key.chars();
+    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A `[dependencies]` key as the name it gives: quoted or not, and refused
+/// when it is not an identifier.
+fn dep_key(key: &str) -> Result<String, String> {
+    let name = crate::toml_text::string(key).unwrap_or_else(|| key.trim().to_string());
+    if is_dependency_name(&name) {
+        Ok(name)
+    } else {
+        Err(format!(
+            "`{}` cannot name a dependency: a dependency is named as a `use` names it, \
+             with letters, digits and `_`",
+            name.escape_debug()
+        ))
+    }
 }
 
 /// A dependency value is either `"path"` or `{ path = "path" }`.
@@ -1254,28 +1366,78 @@ fn inline_fields(value: &str) -> Option<Vec<(&str, &str)>> {
     Some(
         top_level_commas(inner)
             .into_iter()
-            .filter_map(|kv| kv.split_once('='))
-            .map(|(k, v)| (k.trim(), unquote(v)))
+            .filter(|kv| !kv.trim().is_empty())
+            .map(|kv| match kv.split_once('=') {
+                Some((k, v)) => (k.trim(), v.trim()),
+                // a field with no value, which `checked_fields` refuses
+                None => (kv.trim(), ""),
+            })
             .collect(),
     )
+}
+
+/// The keys a dependency's inline table may have.
+const DEP_KEYS: &[&str] = &[
+    "path", "git", "branch", "tag", "rev", "version", "features", "default-features", "default_features", "workspace",
+];
+
+/// A dependency's inline table, every field known and every text a quoted
+/// string: a key nothing reads -- `tga` for `tag` -- would otherwise leave a
+/// dependency meaning something other than what was written.
+fn checked_fields<'v>(value: &'v str, key: &str) -> Result<Option<Vec<(&'v str, &'v str)>>, String> {
+    let Some(fields) = inline_fields(value) else {
+        return Ok(None);
+    };
+    for (k, v) in &fields {
+        if !DEP_KEYS.contains(k) {
+            return Err(format!(
+                "dependency `{key}` has `{}`, which a dependency does not: it takes {}",
+                k.escape_debug(),
+                DEP_KEYS.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        let ok = match *k {
+            "features" => v.starts_with('[') && v.ends_with(']'),
+            "default-features" | "default_features" | "workspace" => matches!(*v, "true" | "false"),
+            _ => crate::toml_text::string(v).is_some(),
+        };
+        if !ok {
+            return Err(format!(
+                "dependency `{key}` gives `{k}` as `{}`, which is not {}",
+                v.escape_debug(),
+                match *k {
+                    "features" => "a list of features",
+                    "default-features" | "default_features" | "workspace" => "`true` or `false`",
+                    _ => "a quoted string",
+                }
+            ));
+        }
+    }
+    Ok(Some(fields))
 }
 
 /// `text` cut at each comma that is neither in a string nor in brackets:
 /// the fields of an inline table, one of which may be an array.
 fn top_level_commas(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let (mut depth, mut in_str, mut start) = (0i32, false, 0);
-    for (i, c) in text.char_indices() {
-        match c {
-            '"' => in_str = !in_str,
-            '[' if !in_str => depth += 1,
-            ']' if !in_str => depth -= 1,
-            ',' if !in_str && depth == 0 => {
+    let (mut depth, mut start) = (0i32, 0);
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                i = crate::toml_text::string_end(text, i);
+                continue;
+            }
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => {
                 out.push(&text[start..i]);
                 start = i + 1;
             }
             _ => {}
         }
+        i += 1;
     }
     out.push(&text[start..]);
     out
@@ -1287,7 +1449,7 @@ fn top_level_commas(text: &str) -> Vec<&str> {
 fn dep_features(value: &str) -> (Vec<String>, bool) {
     let fields = inline_fields(value).unwrap_or_default();
     let features = fields.iter().find(|(k, _)| *k == "features").map(|(_, v)| string_array(v)).unwrap_or_default();
-    let defaults = !fields.iter().any(|(k, v)| matches!(*k, "default-features" | "default_features") && *v == "false");
+    let defaults = !fields.iter().any(|(k, v)| matches!(*k, "default-features" | "default_features") && unquote(v) == "false");
     (features, defaults)
 }
 
@@ -1301,25 +1463,32 @@ fn unescape(value: &str) -> String {
 /// Read one `[dependencies]` value.
 ///
 /// `warn` is told about a spelling that still works but should not be used, so
-/// that the manifest can be corrected before it means something else.
-fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Option<DepSource> {
-    let Some(fields) = inline_fields(value) else {
+/// that the manifest can be corrected before it means something else. What
+/// cannot be read as a dependency at all is the error.
+fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Result<Option<DepSource>, String> {
+    let Some(fields) = checked_fields(value, key)? else {
         // A bare string is a path today. Cargo reads one as a *version*, and
         // Idyll will too once packages can be named rather than located -- so
         // say now, while the two cannot be confused, rather than changing what
         // this manifest means later.
-        let path = unquote(value.trim());
+        let Some(path) = crate::toml_text::string(value) else {
+            return Err(format!(
+                "dependency `{key}` is `{}`, which is neither a quoted path nor a table like \
+                 `{{ path = \"…\" }}`",
+                value.escape_debug()
+            ));
+        };
         warn(format!(
             "`{key} = \"{path}\"` will mean a version once packages can be \
              named; write `{key} = {{ path = \"{path}\" }}` for a directory"
         ));
-        return Some(DepSource::Path(PathBuf::from(path)));
+        return Ok(Some(DepSource::Path(PathBuf::from(path))));
     };
     let field = |want: &str| {
         fields
             .iter()
             .find(|(k, _)| *k == want)
-            .map(|(_, v)| (*v).to_string())
+            .and_then(|(_, v)| crate::toml_text::string(v))
     };
     if let Some(url) = field("git") {
         // At most one of these; naming two is a contradiction rather than a
@@ -1342,7 +1511,7 @@ fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Option<D
                         "dependency `{key}` wants version `{v}`, which is not a release \
                          like `1.2.0`, so it was ignored"
                     ));
-                    return None;
+                    return Ok(None);
                 }
             },
             [("branch", b)] => GitRef::Branch(b.clone()),
@@ -1355,12 +1524,12 @@ fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Option<D
                      `tag` and `rev` can be meant, so it was ignored",
                     which.join("` and `")
                 ));
-                return None;
+                return Ok(None);
             }
         };
-        return Some(DepSource::Git { url, reference });
+        return Ok(Some(DepSource::Git { url, reference }));
     }
-    field("path").map(|p| DepSource::Path(PathBuf::from(p)))
+    Ok(field("path").map(|p| DepSource::Path(PathBuf::from(p))))
 }
 
 fn discover_modules(
@@ -1400,7 +1569,7 @@ fn discover_modules_io(
         if s.is_dir() { s } else { root.to_path_buf() }
     };
     let mut files = Vec::new();
-    collect_idl(&src_root, &mut files)?;
+    collect_idl(&src_root, root, &mut files)?;
     files.sort();
     check_module_names(&src_root, &files).map_err(Discovery::Misnamed)?;
 
@@ -1435,6 +1604,8 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
+            // (boot/'s Graph.idl says the same, word for word, which
+            // tests/boot.rs holds it to: to say `.lidl` here, say it there)
             format!("no .idl modules under {}", src_root.display()),
         )));
     }
@@ -1464,7 +1635,7 @@ fn one_module_twice(src_root: &Path, pkg_name: &str, path: &[String], first: &Pa
 }
 
 fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result<ModuleSource> {
-    let text = std::fs::read_to_string(file)?;
+    let text = read_text(file)?;
     Ok(ModuleSource {
         path: segs.to_vec(),
         name: name.to_string(),
@@ -1473,20 +1644,89 @@ fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result
     })
 }
 
-fn collect_idl(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// Every module file (`.idl`, `.lidl`) under `dir`.
+///
+/// A link is followed only to somewhere inside the package (`root`): a
+/// module is the package's own source, not a file elsewhere on the machine
+/// that a link in a cloned repository happens to name. A directory already
+/// walked -- a link back up the tree -- is not walked again.
+fn collect_idl(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if !dir.is_dir() {
         return Ok(());
     }
+    let mut seen = std::collections::HashSet::from([canonical(dir)]);
+    collect_idl_in(dir, &canonical(root), &mut seen, out)
+}
+
+fn collect_idl_in(
+    dir: &Path,
+    root: &Path,
+    seen: &mut std::collections::HashSet<PathBuf>,
+    out: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
-            collect_idl(&path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("idl") {
+        let linked = entry.file_type()?.is_symlink();
+        let is_idl = idyllic::literate::is_module_file(&path);
+        if linked {
+            let to = canonical(&path);
+            if !to.starts_with(root) {
+                // (a link that leads nowhere, or out of the package)
+                if is_idl || to.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("{} is a link to {}, outside the package's sources", path.display(), to.display()),
+                    ));
+                }
+                continue;
+            }
+            if to.is_dir() {
+                if seen.insert(to) {
+                    collect_idl_in(&path, root, seen, out)?;
+                }
+                continue;
+            }
+        } else if path.is_dir() {
+            if seen.insert(canonical(&path)) {
+                collect_idl_in(&path, root, seen, out)?;
+            }
+            continue;
+        }
+        if is_idl {
             out.push(path);
         }
     }
     Ok(())
+}
+
+/// The most a module, a manifest or a lockfile may hold. Far more than any
+/// is; a limit, so that a file is never read without one.
+pub const MOST_TEXT: u64 = 64 * 1024 * 1024;
+
+/// The text of the file at `path` -- a file, not a device, a pipe or a
+/// directory, which can be read for ever or not at all -- of at most
+/// [`MOST_TEXT`] bytes.
+pub fn read_text(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path)?;
+    let refuse = |why: String| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, why));
+    // (a directory says so as the system says it, as it always has)
+    if meta.is_dir() {
+        return std::fs::read_to_string(path);
+    }
+    if !meta.is_file() {
+        return refuse(format!("{} is not a file", path.display()));
+    }
+    if meta.len() > MOST_TEXT {
+        return refuse(format!("{} is larger than {} MiB", path.display(), MOST_TEXT >> 20));
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)?.take(MOST_TEXT + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MOST_TEXT {
+        return refuse(format!("{} is larger than {} MiB", path.display(), MOST_TEXT >> 20));
+    }
+    Ok(text)
 }
 
 /// A path as the filesystem itself would name it — symlinks and `..` resolved —
@@ -1560,10 +1800,9 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
             .collect();
         for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
-            let name = if last {
-                part.strip_suffix(".idl").unwrap_or(part)
-            } else {
-                part
+            let (name, extension) = match part.rsplit_once('.') {
+                Some((stem, ext)) if last => (stem, ext),
+                _ => (*part, ""),
             };
             let good = if is_module_name(name) {
                 name.to_string()
@@ -1571,7 +1810,7 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
                 bad = true;
                 pascal_case(name)
             };
-            fixed.push(if last { format!("{good}.idl") } else { good });
+            fixed.push(if last { format!("{good}.{extension}") } else { good });
         }
         if bad {
             renames.push((rel.to_path_buf(), fixed));
@@ -1623,5 +1862,116 @@ mod naming_tests {
         assert_eq!(pascal_case("my-mod"), "MyMod");
         assert_eq!(pascal_case("my_mod"), "MyMod");
         assert_eq!(pascal_case("httpServer"), "HttpServer");
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    fn parsed(text: &str) -> Manifest {
+        parse_manifest(text, Path::new("/nowhere/App")).0
+    }
+
+    #[test]
+    fn a_dependency_is_named_as_a_use_names_it() {
+        let m = parsed("[package]\nname = \"App\"\n\n[dependencies]\nGood_1 = { path = \"../g\" }\n\"Quoted\" = { path = \"../q\" }\n");
+        assert!(m.problems.is_empty(), "{:?}", m.problems);
+        assert_eq!(m.deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Good_1", "Quoted"]);
+        for key in ["X$(touch${IFS}x)", "\"A\\\"B\"", "has space", "a-b", "\"\"", "1st"] {
+            let m = parsed(&format!("[dependencies]\n{key} = {{ path = \"../x\" }}\n"));
+            assert!(m.deps.is_empty(), "{key}: {:?}", m.deps);
+            assert_eq!(m.problems.len(), 1, "{key}: {:?}", m.problems);
+        }
+    }
+
+    #[test]
+    fn a_dependency_table_with_a_key_nothing_reads_is_refused() {
+        for value in [
+            "{ git = \"https://e.com/x\", tga = \"v1\" }",
+            "{ path = \"/abs/dir\", junk = = { git = \"https://e.com/x\", version = \"1.0.1\" }",
+            "{ path }",
+            "{ path = ../x }",
+            "{ git = \"https://e.com/x\", tag = v1 }",
+            "{ path = \"../x\", features = \"a\" }",
+            "{ path = \"../x\", default-features = no }",
+            "../bare",
+        ] {
+            let m = parsed(&format!("[dependencies]\nDep = {value}\n"));
+            assert!(m.deps.is_empty(), "{value}: {:?}", m.deps);
+            assert_eq!(m.problems.len(), 1, "{value}: {:?}", m.problems);
+        }
+        let m = parsed("[dependencies]\nDep = { git = \"https://e.com/x\", tag = \"v1\", features = [\"a\", \"b\"], default-features = false }\n");
+        assert!(m.problems.is_empty(), "{:?}", m.problems);
+        assert_eq!(m.deps[0].features, ["a", "b"]);
+        assert!(!m.deps[0].default_features);
+    }
+
+    #[test]
+    fn a_quoted_value_is_read_with_its_escapes() {
+        let m = parsed("[dependencies]\nDep = { path = \"a \\\"b\\\" # c, d\" } # a comment\n");
+        assert!(m.problems.is_empty(), "{:?}", m.problems);
+        assert_eq!(m.deps[0].source, DepSource::Path(PathBuf::from("a \"b\" # c, d")));
+        let m = parsed("[dependencies]\nDep = { path = '..\\util' }\nWin = { path = \"..\\tools\" }\n");
+        assert_eq!(m.deps[0].source, DepSource::Path(PathBuf::from("..\\util")));
+        assert_eq!(m.deps[1].source, DepSource::Path(PathBuf::from("..\\tools")));
+    }
+
+    fn loaded(version: &str) -> Manifest {
+        let dir = std::env::temp_dir().join(format!("idyll-manifest-{}-{}", std::process::id(), version.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Idyll.toml"), format!("[package]\nname = \"App\"\nversion = {}\n", crate::toml_text::quote(version))).unwrap();
+        let m = Manifest::load(&dir).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        m
+    }
+
+    #[test]
+    fn a_version_is_a_release() {
+        for good in ["0.1.0", "1.2.3-rc.1", "0.1.0-alpha", "1.0.0+build.5"] {
+            assert!(loaded(good).problems.is_empty(), "{good}");
+        }
+        for bad in ["0.1.0/../../../escaped", "1.0.0+/../x", "v1.0.0", "1.0", "", "1.0.0-a..b", "1.0.0 x"] {
+            assert_eq!(loaded(bad).problems.len(), 1, "{bad}");
+        }
+    }
+
+    /// A module is the package's own source: a link out of the package is
+    /// refused, and a link back up the tree is not walked round for ever.
+    #[cfg(unix)]
+    #[test]
+    fn sources_are_the_packages_own() {
+        let dir = std::env::temp_dir().join(format!("idyll-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pkg = dir.join("Pkg");
+        std::fs::create_dir_all(pkg.join("src/Inner")).unwrap();
+        std::fs::write(pkg.join("Idyll.toml"), "[package]\nname = \"Pkg\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(pkg.join("src/Main.idl"), "1\n").unwrap();
+        std::fs::write(pkg.join("src/Inner/Deep.idl"), "@pub x : Int\nx = 1\n").unwrap();
+        for (link, to) in [("src/A", "."), ("src/B", "."), ("src/Inner/Up", "..")] {
+            std::os::unix::fs::symlink(to, pkg.join(link)).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let modules = discover_modules(&pkg, "Pkg").expect("the package's modules");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let mut paths: Vec<String> = modules.iter().map(|m| m.path.join(".")).collect();
+        paths.sort();
+        assert_eq!(paths, ["", "Inner.Deep"]);
+
+        std::fs::write(dir.join("Outside.idl"), "secret\n").unwrap();
+        std::os::unix::fs::symlink(dir.join("Outside.idl"), pkg.join("src/Leak.idl")).unwrap();
+        let refused = discover_modules(&pkg, "Pkg").expect_err("a link out of the package");
+        assert!(refused.msg.contains("outside the package"), "{}", refused.msg);
+        std::fs::remove_file(pkg.join("src/Leak.idl")).unwrap();
+
+        // nor is anything that is not a file read as one
+        std::os::unix::fs::symlink("/dev/zero", pkg.join("src/Zero.idl")).unwrap();
+        assert!(discover_modules(&pkg, "Pkg").is_err());
+        std::fs::remove_file(pkg.join("src/Zero.idl")).unwrap();
+        std::fs::rename(pkg.join("Idyll.toml"), pkg.join("Old.toml")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", pkg.join("Idyll.toml")).unwrap();
+        assert!(Manifest::load(&pkg).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

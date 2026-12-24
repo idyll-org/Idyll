@@ -48,24 +48,19 @@ thorough = Config { runs = 1000, seed = 20261013, shrinks = 4000 }
 -- `prop` holds of a thousand inputs made from `corpus` and `words`, or the
 -- test fails with the smallest found that it does not hold of.
 @pub
-fuzz
-   : (corpus : Vector String)
-  -> (words : Vector String)
-  -> (prop : (s : String) -> () ! {Gen, Test | e})
-  -> () ! {Test | e}
+fuzz : Vector String -> Vector String -> (String -> () ! {Gen, Test | e}) -> () ! {Test | e}
 fuzz corpus words prop = fuzzWith thorough corpus words prop
 
 @pub
 fuzzWith
-   : (c : Config)
-  -> (corpus : Vector String)
-  -> (words : Vector String)
-  -> (prop : (s : String) -> () ! {Gen, Test | e})
+   : Config
+  -> Vector String
+  -> Vector String
+  -> (String -> () ! {Gen, Test | e})
   -> () ! {Test | e}
 fuzzWith c corpus words prop =
   checkWith c (\(u : ()) ->
-    let
-      input = mutated corpus words
+    let input = mutated corpus words
     in case failure (\(v : ()) -> prop input) of
       (True, why) -> failWith "${why}\n  for ${input:?}"
       (False, why) -> ())
@@ -73,10 +68,9 @@ fuzzWith c corpus words prop =
 -- One of `corpus` (the first when it shrinks, nothing where there are
 -- none) changed up to eight times: see `changed`.
 @pub
-mutated : (corpus : Vector String) -> (words : Vector String) -> String ! Gen
+mutated : Vector String -> Vector String -> String ! Gen
 mutated corpus words =
-  let
-    start = charsOf (M.withDefault "" (element corpus))
+  let start = charsOf (M.withDefault "" (element corpus))
   in S.fromChars (V.toList (changes corpus words start (pick 9)))
 
 charsOf : String -> Vector Char
@@ -84,41 +78,37 @@ charsOf s = V.fromList (S.chars s)
 
 @terminating
 changes : Vector String -> Vector String -> Vector Char -> Int -> Vector Char ! Gen
-changes corpus words cs left =
-  if left <= 0 then cs else changes corpus words (changed corpus words cs) (left - 1)
+changes corpus words cs left
+  | left <= 0 = cs
+  | otherwise = changes corpus words (changed corpus words cs) (left - 1)
 
 -- `cs` changed once: a run of it taken out; a run of it doubled; one of
 -- `words` put in; a run of another of `corpus` put in; a character put in;
 -- or a character made another. Where is drawn, and how long a run: at most
 -- sixteen characters.
 @pub
-changed
-   : (corpus : Vector String)
-  -> (words : Vector String)
-  -> (cs : Vector Char)
-  -> Vector Char ! Gen
-changed corpus words cs =
-  let
+changed : Vector String -> Vector String -> Vector Char -> Vector Char ! Gen
+changed corpus words cs
+  | kind == 0 = V.append (V.take cs at) (V.drop cs (at + n))
+  | kind == 1 =
+    V.concat (V.fromList (V.take cs (at + n) :: V.slice cs at (at + n) :: V.drop cs (at + n) :: Nil))
+  | kind == 2 =
+    V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
+  | kind == 3 =
+    let other = charsOf (M.withDefault "" (element corpus))
+        from = pick (V.len other + 1)
+    in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
+  | kind == 4 =
+    V.concat (V.fromList (V.take cs at :: V.fromList (anyChar () :: Nil) :: V.drop cs at :: Nil))
+  | at < V.len cs = V.set cs at (anyChar ())
+  | otherwise = V.pushBack cs (anyChar ())
+  where
     kind = pick 6
     at = pick (V.len cs + 1)
     n = between 1 17
-  in if kind == 0
-    then V.append (V.take cs at) (V.drop cs (at + n))
-    else if kind == 1
-      then V.concat (V.fromList (V.take cs (at + n) :: V.slice cs at (at + n) :: V.drop cs (at + n) :: Nil))
-      else if kind == 2
-        then V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
-        else if kind == 3
-          then let
-            other = charsOf (M.withDefault "" (element corpus))
-            from = pick (V.len other + 1)
-          in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
-          else if kind == 4
-            then V.concat (V.fromList (V.take cs at :: V.fromList (anyChar () :: Nil) :: V.drop cs at :: Nil))
-            else if at < V.len cs then V.set cs at (anyChar ()) else V.pushBack cs (anyChar ())
 
 -- Any text at all, of at most `most` characters: for what reads bytes off
 -- a wire, where there is no example to start from.
 @pub
-noise : (most : Int) -> String ! Gen
+noise : Int -> String ! Gen
 noise most = S.fromChars (V.toList (vector most (\(u : ()) -> anyChar ())))

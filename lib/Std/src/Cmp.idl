@@ -12,7 +12,10 @@ use Std.Ordering.Ordering.*
 @pub
 trait PartialOrd a => Ord (a : Type) where
   compare : (x : [] a) -> (y : [] a) -> Ordering
-  compare x y = if x < y then Less else if y < x then Greater else Equal
+  compare x y
+    | x < y = Less
+    | y < x = Greater
+    | otherwise = Equal
 
 instance Ord Int where
 
@@ -39,12 +42,16 @@ instance Ord UInt64 where
 -- The smaller of two; the first, if they are equal.
 @pub
 min : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
-min x y = if y < x then y else x
+min x y
+  | y < x = y
+  | otherwise = x
 
 -- The larger of two; the second, if they are equal.
 @pub
 max : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
-max x y = if y < x then x else y
+max x y
+  | y < x = x
+  | otherwise = y
 
 -- `x`, kept between `lo` and `hi`.
 @pub
@@ -53,7 +60,7 @@ clamp lo hi x = min hi (max lo x)
 
 -- The smaller of two, by `cmp`; the first, if they are equal.
 @pub
-minBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> a
+minBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> a
 minBy cmp x y =
   case cmp y x of
     Less -> y
@@ -62,7 +69,7 @@ minBy cmp x y =
 
 -- The larger of two, by `cmp`; the second, if they are equal.
 @pub
-maxBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> a
+maxBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> a
 maxBy cmp x y =
   case cmp y x of
     Less -> x
@@ -71,41 +78,23 @@ maxBy cmp x y =
 
 -- `x`, kept between `lo` and `hi`.
 @pub
-clampBy
-   : {a : Type}
-  -> (cmp : ((x : a) -> (y : a) -> Ordering))
-  -> (lo : a)
-  -> (hi : a)
-  -> (x : a)
-  -> a
+clampBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> a -> a
 clampBy cmp lo hi x = minBy cmp hi (maxBy cmp lo x)
 
 -- Comparing by a key: `comparing length Std.Num.Int.compare` compares
 -- lists by how long they are.
 @pub
-comparing
-   : {a b : Type}
-  -> (key : ((x : a) -> b))
-  -> (cmp : ((x : b) -> (y : b) -> Ordering))
-  -> (x : a)
-  -> (y : a)
-  -> Ordering
+comparing : {a b : Type} -> (a -> b) -> (b -> b -> Ordering) -> a -> a -> Ordering
 comparing key cmp x y = cmp (key x) (key y)
 
 -- The other way round: largest first.
 @pub
-reversed : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> Ordering
+reversed : {a : Type} -> (a -> a -> Ordering) -> a -> a -> Ordering
 reversed cmp x y = cmp y x
 
 -- By `first`, and where that finds them equal, by `second`.
 @pub
-thenBy
-   : {a : Type}
-  -> (first : ((x : a) -> (y : a) -> Ordering))
-  -> (second : ((x : a) -> (y : a) -> Ordering))
-  -> (x : a)
-  -> (y : a)
-  -> Ordering
+thenBy : {a : Type} -> (a -> a -> Ordering) -> (a -> a -> Ordering) -> a -> a -> Ordering
 thenBy first second x y =
   case first x y of
     Less -> Less
@@ -114,23 +103,18 @@ thenBy first second x y =
 
 -- Whether `cmp` finds them equal.
 @pub
-equalBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> Bool
+equalBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> Bool
 equalBy cmp x y = isEqual (cmp x y)
 
 -- Whether `x` comes before `y`.
 @pub
-lessBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> Bool
+lessBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> Bool
 lessBy cmp x y = isLess (cmp x y)
 
 -- Two lists, element by element: the first that differs decides, and a
 -- list that runs out first is the smaller.
 @pub
-lexicographic
-   : {a : Type}
-  -> (cmp : ((x : a) -> (y : a) -> Ordering))
-  -> (xs : List a)
-  -> (ys : List a)
-  -> Ordering
+lexicographic : {a : Type} -> (a -> a -> Ordering) -> List a -> List a -> Ordering
 lexicographic cmp Nil Nil = Equal
 lexicographic cmp Nil (y :: ys) = Less
 lexicographic cmp (x :: xs) Nil = Greater
@@ -141,5 +125,7 @@ lexicographic cmp (x :: xs) (y :: ys) =
     Greater -> Greater
 
 @pub
-compareBool : (x : Bool) -> (y : Bool) -> Ordering
-compareBool x y = if x then (if y then Equal else Greater) else (if y then Less else Equal)
+compareBool : Bool -> Bool -> Ordering
+compareBool x y
+  | x = if y then Equal else Greater
+  | otherwise = if y then Less else Equal

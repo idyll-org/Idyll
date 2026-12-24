@@ -20,43 +20,42 @@
 
 -- `f` of what the cell holds, put in it.
 @pub
-modify : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> () ! {Mut | e}
+modify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> () ! {Mut | e}
 modify r f = setRef r (f (getRef r))
 
 -- `x` put in the cell, and what it held given back.
 @pub
-swap : {a : Type} -> (r : Ref a) -> (x : [] a) -> a ! Mut
+swap : {a : Type} -> Ref a -> (x : [] a) -> a ! Mut
 swap r x =
-  let
-    old = getRef r
-    ignored = setRef r x
+  let old = getRef r
+      ignored = setRef r x
   in old
 
 -- `f` of what the cell holds, put in it, and what it held given back.
 @pub
-getAndModify : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> a ! {Mut | e}
+getAndModify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 getAndModify r f =
-  let
-    old = getRef r
-    ignored = setRef r (f old)
+  let old = getRef r
+      ignored = setRef r (f old)
   in old
 
 -- `f` of what the cell holds, put in it, and given back.
 @pub
-modifyAndGet : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> a ! {Mut | e}
+modifyAndGet : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 modifyAndGet r f =
-  let
-    next = f (getRef r)
-    ignored = setRef r next
+  let next = f (getRef r)
+      ignored = setRef r next
   in next
 
 -- `n` added to a counter, and the new total given back.
 @pub
-bump : {a : Type} -> Add a => (r : Ref a) -> (n : a) -> a ! Mut
+bump : {a : Type} -> Add a => Ref a -> a -> a ! Mut
 bump r n = modifyAndGet r (\(x : a) -> x + n)
 
 -- `act` done `n` times, for what it does: the loop a cell usually wants.
 @pub
 @terminating
-repeatN : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> () ! e
-repeatN n act = if n <= 0 then () else let ignored = act () in repeatN (n - 1) act
+repeatN : {a : Type} -> Int -> (() -> a ! e) -> () ! e
+repeatN n act
+  | n <= 0 = ()
+  | otherwise = let ignored = act () in repeatN (n - 1) act

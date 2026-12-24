@@ -1034,10 +1034,16 @@ impl TypeError {
             TypeErrorKind::MayNotTerminate(name, counted) => {
                 let d = Diagnostic::error(format!("{name} may not terminate")).label(
                     here,
-                    "no argument gets smaller on every round of its recursion, so it has the effect Div",
+                    match counted {
+                        termination::Counted::Observed => "no argument gets smaller on every round of its recursion, and no round calls it under more destructors than observe what it gives, so it has the effect Div",
+                        _ => "no argument gets smaller on every round of its recursion, so it has the effect Div",
+                    },
                 );
                 let div = format!("say so in its type, as in {name} : .. -> .. ! Div");
                 d.help(match counted {
+                    termination::Counted::Observed => format!(
+                        "a call under a destructor that does not observe it gives that destructor's answer first, as `(nats n).Tail = nats (n + 1)` does; `bad.Head = bad.Head` observes what it is defining, and goes on for ever. Or say so in the destructor's type, as in Tail : Stream a -> Stream a ! Div, or {div}"
+                    ),
                     termination::Counted::Down => format!(
                         "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
                     ),
@@ -1662,6 +1668,10 @@ pub struct Checker {
     /// level it was elaborated at.
     deferred: Vec<overloads::Deferred>,
     chosen: persistent::Shared<HashMap<MetaVar, (Rc<Core>, Lvl)>>,
+    /// How many terms put off have had their meaning chosen: a top-level
+    /// definition in which one has is checked again (see
+    /// [`overloads`]).
+    settled_overloads: usize,
     /// the placeholders, whose solutions are no closed terms
     placeholders: HashSet<MetaVar>,
     /// For messages about an overloaded name: how it is written, by node;
@@ -2053,6 +2063,7 @@ pub fn check_module_placed(
         update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
+        settled_overloads: 0,
         chosen: HashMap::new().into(),
         placeholders: HashSet::new(),
         overload_names: HashMap::new(),
@@ -2204,9 +2215,12 @@ pub fn check_module_placed(
             // in the root module's mode
             tc.linear = m.linear_body;
             let mark = tc.rec_defs.len();
-            let (core, ty, usage) = tc.infer(&ctx, body);
+            let (core, ty, usage) = tc.checked_again(|tc| {
+                let checked = tc.infer(&ctx, body);
+                tc.settle_deferred();
+                checked
+            });
             uses = Some(usage.clone());
-            tc.settle_deferred();
             let core = tc.resolve(&core, ctx.lvl);
             tc.resolve_rec_defs(mark);
             let core = tc.specialize(&ctx, &core, ctx.lvl);

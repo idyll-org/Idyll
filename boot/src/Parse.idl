@@ -353,12 +353,9 @@ tuplePattern Nil = Wild
 -- named from where it is written.
 section : (op : String) -> (lhs : Maybe Term) -> (rhs : Maybe Term) -> (at : Int) -> Term
 section op lhs rhs at =
-  let
-    x = "#section@" ++ showInt at
-  in let
-    l = case lhs of { Just t -> t; Nothing -> var x }
-  in let
-    r = case rhs of { Just t -> t; Nothing -> var x }
+  let x = "#section@" ++ showInt at
+  in let l = case lhs of { Just t -> t; Nothing -> var x }
+  in let r = case rhs of { Just t -> t; Nothing -> var x }
   in Lam (Param x False Nothing Nothing) (binary l op r)
 
 -- ---------------------------------------------------------------------------
@@ -430,13 +427,11 @@ declaredFrom src toks i table =
   case V.get toks i of
     Nothing -> table
     Just t ->
-      let
-        w = stringSlice src t.start t.stop
-      in let
-        starts =
-          i == 0 or (case V.get toks (i - 1) of {
-            Just p -> elemKind p.kind (VLBrace :: VSemi :: LBrace :: Semi :: Nil); Nothing ->
-              False })
+      let w = stringSlice src t.start t.stop
+      in let starts =
+               i == 0 or (case V.get toks (i - 1) of {
+                 Just p -> elemKind p.kind (VLBrace :: VSemi :: LBrace :: Semi :: Nil); Nothing ->
+                   False })
       in case (if t.kind == Lower and starts then fixityKeyword w else Nothing) of
         Nothing -> declaredFrom src toks (i + 1) table
         Just assoc ->
@@ -468,30 +463,27 @@ declaredOps
   -> (table : List (String, Fixity))
   -> List (String, Fixity) ! Div
 declaredOps src toks j f table =
-  let
-    kindAt = \(k : Int) -> case V.get toks k of { Just t -> t.kind; Nothing -> Newline }
-  in let
-    opText =
-      \(t : Tok) ->
-        if t.kind == Backtick
-          then stringSlice src (t.start + 1) (t.stop - 1)
-          else stringSlice src t.start t.stop
-  in let
-    found =
-      if isOperatorKind (kindAt j)
-        then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
-        else if kindAt j == LParen and isOperatorKind (kindAt (j + 1)) and kindAt (j + 2) == RParen
-          then (case V.get toks (j + 1) of { Just t -> Just (opText t, j + 3); Nothing -> Nothing })
-          else Nothing
+  let kindAt = \(k : Int) -> case V.get toks k of { Just t -> t.kind; Nothing -> Newline }
+  in let opText =
+           \(t : Tok) ->
+             if t.kind == Backtick
+               then stringSlice src (t.start + 1) (t.stop - 1)
+               else stringSlice src t.start t.stop
+  in let found =
+           if isOperatorKind (kindAt j)
+             then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
+             else if kindAt j == LParen and isOperatorKind (kindAt (j + 1)) and kindAt (j + 2) == RParen
+               then (case V.get toks (j + 1) of {
+                 Just t -> Just (opText t, j + 3); Nothing -> Nothing })
+               else Nothing
   in case found of
     Nothing -> table
     Just (op, next) ->
-      let
-        table2 =
-          (case builtin op of {
-            Just own -> table; Nothing ->
-              (case lookupFixity op table of {
-                Just before -> table; Nothing -> appendFix table (op, f) }) })
+      let table2 =
+            (case builtin op of {
+              Just own -> table; Nothing ->
+                (case lookupFixity op table of {
+                  Just before -> table; Nothing -> appendFix table (op, f) }) })
       in if kindAt next == Comma then declaredOps src toks (next + 1) f table2 else table2
 
 -- Every fixity a file's tokens (laid out) declare, in order, the language's
@@ -511,13 +503,11 @@ eachFrom src toks i acc =
   case V.get toks i of
     Nothing -> reverseFix acc Nil
     Just t ->
-      let
-        w = stringSlice src t.start t.stop
-      in let
-        starts =
-          i == 0 or (case V.get toks (i - 1) of {
-            Just p -> elemKind p.kind (VLBrace :: VSemi :: LBrace :: Semi :: Nil); Nothing ->
-              False })
+      let w = stringSlice src t.start t.stop
+      in let starts =
+               i == 0 or (case V.get toks (i - 1) of {
+                 Just p -> elemKind p.kind (VLBrace :: VSemi :: LBrace :: Semi :: Nil); Nothing ->
+                   False })
       in case (if t.kind == Lower and starts then fixityKeyword w else Nothing) of
         Nothing -> eachFrom src toks (i + 1) acc
         Just assoc ->
@@ -534,21 +524,19 @@ eachOps
   -> (acc : List (String, Fixity))
   -> List (String, Fixity) ! Div
 eachOps src toks j f acc =
-  let
-    kindAt = \(k : Int) -> case V.get toks k of { Just t -> t.kind; Nothing -> Newline }
-  in let
-    opText =
-      \(t : Tok) ->
-        if t.kind == Backtick
-          then stringSlice src (t.start + 1) (t.stop - 1)
-          else stringSlice src t.start t.stop
-  in let
-    found =
-      if isOperatorKind (kindAt j)
-        then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
-        else if kindAt j == LParen and isOperatorKind (kindAt (j + 1)) and kindAt (j + 2) == RParen
-          then (case V.get toks (j + 1) of { Just t -> Just (opText t, j + 3); Nothing -> Nothing })
-          else Nothing
+  let kindAt = \(k : Int) -> case V.get toks k of { Just t -> t.kind; Nothing -> Newline }
+  in let opText =
+           \(t : Tok) ->
+             if t.kind == Backtick
+               then stringSlice src (t.start + 1) (t.stop - 1)
+               else stringSlice src t.start t.stop
+  in let found =
+           if isOperatorKind (kindAt j)
+             then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
+             else if kindAt j == LParen and isOperatorKind (kindAt (j + 1)) and kindAt (j + 2) == RParen
+               then (case V.get toks (j + 1) of {
+                 Just t -> Just (opText t, j + 3); Nothing -> Nothing })
+               else Nothing
   in case found of
     Nothing -> acc
     Just (op, next) ->
@@ -621,8 +609,7 @@ climb
   -> Maybe (Term, List (String, Term)) ! Div
 climb lhs min Nil table = Just (lhs, Nil)
 climb lhs min ((op, rhs) :: more) table =
-  let
-    here = fixityOf op table
+  let here = fixityOf op table
   in if levelOf here < min
     then Just (lhs, (op, rhs) :: more)
     else case climbRight here rhs more table of
@@ -638,8 +625,7 @@ climbRight
   -> Maybe (Term, List (String, Term)) ! Div
 climbRight here rhs Nil table = Just (rhs, Nil)
 climbRight here rhs ((next, t) :: more) table =
-  let
-    after = fixityOf next table
+  let after = fixityOf next table
   in if levelOf after > levelOf here
     then (case climb rhs (levelOf here + 1) ((next, t) :: more) table of
       Just (r, left) -> climbRight here r left table
@@ -682,8 +668,7 @@ litToken =
     case V.get e.toks i of
       Nothing -> No
       Just t ->
-        let
-          text = textOf e t
+        let text = textOf e t
         in if t.kind == Kind.Float
           then Yes (Lit.Float (floatText text)) (i + 1) n
           else if t.kind == Kind.Str
@@ -703,10 +688,8 @@ litToken =
 -- `-` and its digits'.
 floatText : (text : String) -> String ! Div
 floatText text =
-  let
-    negative = stringByteAt text 0 == 45
-  in let
-    digits = if negative then stringSlice text 1 (stringByteLength text) else text
+  let negative = stringByteAt text 0 == 45
+  in let digits = if negative then stringSlice text 1 (stringByteLength text) else text
   in let shown = L.float digits in if negative then "-" ++ shown else shown
 
 -- ---------------------------------------------------------------------------
@@ -724,14 +707,11 @@ cfgAttr =
 @terminating
 cond : P Cond
 cond e i n =
-  let
-    name = namedAny (Lower :: Upper :: Nil)
-  in let
-    value =
-      bind (named Kind.Str) (\text ->
-        \e2 i2 n2 -> case L.string text of { Just s -> Yes s i2 n2; Nothing -> No })
-  in let
-    args = parens (sepBy False False cond (just Comma))
+  let name = namedAny (Lower :: Upper :: Nil)
+  in let value =
+           bind (named Kind.Str) (\text ->
+             \e2 i2 n2 -> case L.string text of { Just s -> Yes s i2 n2; Nothing -> No })
+  in let args = parens (sepBy False False cond (just Comma))
   in (bind name (\x ->
     orElse (via (right (just Eq) value) (\v -> Value x v)) (orElse (via args (\ys ->
       Call x ys)) (pure (Word x))))) e i n
@@ -747,8 +727,7 @@ cfgAttrs = many (left cfgAttr (optional semi))
 @pub
 otherAttr : P ()
 otherAttr =
-  let
-    name = satisfy (\e t -> t.kind == Lower and textOf e t != "cfg")
+  let name = satisfy (\e t -> t.kind == Lower and textOf e t != "cfg")
   in via (right (just At) (right name (optional (parens (sepBy False False literal (just Comma)))))) (\x ->
     ())
 
@@ -807,26 +786,23 @@ negativesFrom src toks i out before last =
     Just t ->
       if isLaidOut t.kind
         then negativesFrom src toks (i + 1) (V.pushBack out t) before last
-        else let
-          minus =
-            case last of {
-              Just m ->
-                (if m.kind == Op and stringSlice src m.start m.stop == "-" and m.stop == t.start
-                  then Just m
-                  else Nothing); Nothing -> Nothing }
-        in let
-          operandBefore =
-            \(m : Tok) ->
-              case before of {
-                Just b -> b.stop == m.start and endsOperand b.kind; Nothing -> False }
-        in case (if t.kind == Kind.Int or t.kind == Kind.Float then minus else Nothing) of
-          Just m ->
-            if operandBefore m
-              then negativesFrom src toks (i + 1) (V.pushBack out t) last (Just t)
-              else let
-                number = Tok { kind = t.kind, start = m.start, stop = t.stop }
-              in negativesFrom src toks (i + 1) (V.pushBack (V.popBack out) number) before (Just number)
-          Nothing -> negativesFrom src toks (i + 1) (V.pushBack out t) last (Just t)
+        else let minus =
+                   case last of {
+                     Just m ->
+                       (if m.kind == Op and stringSlice src m.start m.stop == "-" and m.stop == t.start
+                         then Just m
+                         else Nothing); Nothing -> Nothing }
+             in let operandBefore =
+                      \(m : Tok) ->
+                        case before of {
+                          Just b -> b.stop == m.start and endsOperand b.kind; Nothing -> False }
+             in case (if t.kind == Kind.Int or t.kind == Kind.Float then minus else Nothing) of
+               Just m ->
+                 if operandBefore m
+                   then negativesFrom src toks (i + 1) (V.pushBack out t) last (Just t)
+                   else let number = Tok { kind = t.kind, start = m.start, stop = t.stop }
+                        in negativesFrom src toks (i + 1) (V.pushBack (V.popBack out) number) before (Just number)
+               Nothing -> negativesFrom src toks (i + 1) (V.pushBack out t) last (Just t)
 
 -- ---------------------------------------------------------------------------
 -- Names
@@ -855,8 +831,7 @@ chainOperator =
     case V.get e.toks i of
       Nothing -> No
       Just t ->
-        let
-          text = textOf e t
+        let text = textOf e t
         in if t.kind == Op and text != ".."
           then Yes text (i + 1) n
           else if t.kind == ConOp and text != ":?"
@@ -931,8 +906,8 @@ lambdaBinder e i n =
 -- one in parentheses, `(a, b)`, or a record's, `Point { x, y }`.
 boundPattern : P Pat
 boundPattern e i n =
-  let
-    starts = orElse (via (just LParen) (\t -> ())) (via (both upperOrQual (just LBrace)) (\p -> ()))
+  let starts =
+        orElse (via (just LParen) (\t -> ())) (via (both upperOrQual (just LBrace)) (\p -> ()))
   in (right (ahead starts) apattern) e i n
 
 @pub
@@ -973,28 +948,23 @@ seqSep = orElse (via (just Comma) (\t -> False)) (via (just Semi) (\t -> True))
 
 checkedSeq : {a : Type} -> (first : Maybe a) -> (rest : List (Bool, Maybe a)) -> P (List a, Bool)
 checkedSeq first rest =
-  let
-    array = anyList (\(s : (Bool, Maybe a)) -> case s of { (semi, x) -> semi }) rest
-  in let
-    items = appendList (case first of { Just x -> x :: Nil; Nothing -> Nil }) (present rest)
-  in let
-    n = lengthList rest
-  in let
-    ok =
-      if array
-        then (let
-          empty = isNothing first and n == 1 and allMissing rest
-        in let
-          filled = isJust first and filledUpTo rest 0 n
-        in if anyList (\(s : (Bool, Maybe a)) ->
-          case s of { (semi, x) -> if semi then False else True }) rest
-          then False
-          else if empty then True else filled)
-        else (if isNothing first and n > 0
-          then False
-          else if anyList (\(s : (Bool, Maybe a)) -> case s of { (semi, x) -> isNothing x }) rest
-            then False
-            else True)
+  let array = anyList (\(s : (Bool, Maybe a)) -> case s of { (semi, x) -> semi }) rest
+  in let items = appendList (case first of { Just x -> x :: Nil; Nothing -> Nil }) (present rest)
+  in let n = lengthList rest
+  in let ok =
+           if array
+             then (let empty = isNothing first and n == 1 and allMissing rest
+                   in let filled = isJust first and filledUpTo rest 0 n
+                   in if anyList (\(s : (Bool, Maybe a)) ->
+                     case s of { (semi, x) -> if semi then False else True }) rest
+                     then False
+                     else if empty then True else filled)
+             else (if isNothing first and n > 0
+               then False
+               else if anyList (\(s : (Bool, Maybe a)) ->
+                 case s of { (semi, x) -> isNothing x }) rest
+                 then False
+                 else True)
   in if ok then pure (items, array) else complain (items, array)
 
 present : {a : Type} -> (rest : List (Bool, Maybe a)) -> List a
@@ -1118,13 +1088,11 @@ comp e i n =
 @pub
 row : P Term
 row e i n =
-  let
-    unit = via (both (just LParen) (just RParen)) (\x -> Term.Lit Lit.Unit)
-  in let
-    rowAtom =
-      choice (mapP var (namedAny (Upper :: QualUpper :: QualLower :: Lower :: Nil)) :: unit :: mapP tupleTerm (parens (sepBy True False term (just Comma))) :: Nil)
-  in let
-    single = via (both rowAtom (many rowAtom)) (\p -> case p of { (f, args) -> foldApps f args })
+  let unit = via (both (just LParen) (just RParen)) (\x -> Term.Lit Lit.Unit)
+  in let rowAtom =
+           choice (mapP var (namedAny (Upper :: QualUpper :: QualLower :: Lower :: Nil)) :: unit :: mapP tupleTerm (parens (sepBy True False term (just Comma))) :: Nil)
+  in let single =
+           via (both rowAtom (many rowAtom)) (\p -> case p of { (f, args) -> foldApps f args })
   in (orElse bracedRow single) e i n
 
 -- A row in braces, `{Log, Div | e}`, `{Div}` or `{}`.
@@ -1145,12 +1113,18 @@ foldApps f (a :: rest) = foldApps (app f a) rest
 withWhere : (r : Rhs) -> (local : Maybe (List Line)) -> Rhs
 withWhere r Nothing = r
 withWhere (Plain e) (Just ls) = Plain (letLines Nil ls e)
+-- When the last guard always holds, the next equation is never tried, so
+-- the guards are an `if` chain, and the `where` is put around it once:
+-- what it binds is computed once, before the first guard, not again in
+-- each guard.
 withWhere (Guarded gs) (Just ls) =
-  let
-    binds = anyList isBindLine ls
-  in Guarded (mapList (\(g : (Term, Term)) ->
-    case g of {
-      (c, b) -> (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
+  if lastGuardHolds gs
+    then Plain (letLines Nil ls (guardChain gs))
+    else let binds = anyList isBindLine ls
+         in Guarded (mapList (\(g : (Term, Term)) ->
+           case g of {
+             (c, b) ->
+               (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
 withWhere Impossible (Just ls) = Impossible
 -- (a `with`'s equations have `where`s of their own)
 withWhere (With s cs) (Just ls) = With s cs
@@ -1158,6 +1132,23 @@ withWhere (With s cs) (Just ls) = With s cs
 isBindLine : (l : Line) -> Bool
 isBindLine (Line.Bind q v) = True
 isBindLine _ = False
+
+-- Whether the last of some guards always holds.
+lastGuardHolds : (gs : List (Term, Term)) -> Bool
+lastGuardHolds Nil = False
+lastGuardHolds ((c, b) :: Nil) = alwaysHolds c
+lastGuardHolds (g :: rest) = lastGuardHolds rest
+
+-- Guards whose last one always holds, as the `if` chain they are:
+-- `| g = a | h = b | otherwise = c` is
+-- `if g then a else if h then b else c`.
+guardChain : (gs : List (Term, Term)) -> Term
+guardChain Nil = Hole
+guardChain ((c, b) :: Nil) = b
+guardChain ((c, b) :: rest) =
+  Case
+    c
+    (Alt (Pat.Lit (Lit.Bool True)) (Plain b) :: Alt (Pat.Lit (Lit.Bool False)) (Plain (guardChain rest)) :: Nil)
 
 -- A guard that always holds, `True` or `otherwise`: left as it is where a
 -- pattern is bound, so that it is still seen to hold.
@@ -1169,12 +1160,9 @@ alwaysHolds _ = False
 -- `= e`, or guards, then perhaps `where` and a block.
 plainRhs : P Rhs
 plainRhs e i n =
-  let
-    guard = both (right (just Bar) (left term (just Eq))) term
-  in let
-    local = sepBy True True letLine semi
-  in let
-    whereClause = right (just Where) (orElse (laidOut local) (braces local))
+  let guard = both (right (just Bar) (left term (just Eq))) term
+  in let local = sepBy True True letLine semi
+  in let whereClause = right (just Where) (orElse (laidOut local) (braces local))
   in (via (both (orElse (mapP Plain (right (just Eq) term)) (mapP Guarded (many1 guard))) (optional whereClause)) (\p ->
     case p of { (r, w) -> withWhere r w })) e i n
 
@@ -1186,10 +1174,9 @@ defName = orElse lower (parens operatorName)
 -- each name the annotation.
 equationParams : P (List Pat)
 equationParams e i n =
-  let
-    group =
-      via (parens (both (many1 binderName) annotation)) (\p ->
-        case p of { (names, (g, ty)) -> mapList Bind (params names g (Just ty)) })
+  let group =
+        via (parens (both (many1 binderName) annotation)) (\p ->
+          case p of { (names, (g, ty)) -> mapList Bind (params names g (Just ty)) })
   in (mapP concatList (many (orElse group (via apattern (\p -> p :: Nil))))) e i n
 
 -- How deep `with`s may nest: past it, an equation has no `with` of its own
@@ -1206,13 +1193,11 @@ withRhs : (depth : Int) -> P Rhs
 withRhs depth e i n =
   if depth > withDepth
     then plainRhs e i n
-    else let
-      clauses = sepBy True True (withClause depth) semi
-    in let
-      withP =
-        via (both (right (just Kind.With) term) (orElse (laidOut clauses) (braces clauses))) (\p ->
-          case p of { (s, cs) -> With s cs })
-    in (orElse withP plainRhs) e i n
+    else let clauses = sepBy True True (withClause depth) semi
+         in let withP =
+                  via (both (right (just Kind.With) term) (orElse (laidOut clauses) (braces clauses))) (\p ->
+                    case p of { (s, cs) -> With s cs })
+         in (orElse withP plainRhs) e i n
 
 -- An equation under a `with` at `depth`: `... | q`, or the equation's name,
 -- its patterns, and then a `| q` for each `with` it is under, as many as
@@ -1221,23 +1206,18 @@ withRhs depth e i n =
 -- right-hand side, or `impossible` after the last pattern.
 withClause : (depth : Int) -> P WithClause
 withClause depth e i n =
-  let
-    barPat = right (just Bar) pattern
-  in let
-    ellipsis = satisfy (\e t -> t.kind == Op and textOf e t == "...")
-  in let
-    spelt =
-      bind (both defName equationParams) (\p ->
-        case p of
-          (f, ps) ->
-            via (exactly depth barPat) (\qs ->
-              case lastAndInit Wild qs of (q, rest) -> (Just (f, appendList ps rest), q)))
-  in let
-    head = orElse (via (right ellipsis barPat) (\q -> (Nothing, q))) spelt
-  in let
-    noRhs =
-      via (orElse (mapP (\t -> ()) (ahead (noneOf (Eq :: Bar :: Kind.With :: Nil)))) end) (\x ->
-        Nothing)
+  let barPat = right (just Bar) pattern
+  in let ellipsis = satisfy (\e t -> t.kind == Op and textOf e t == "...")
+  in let spelt =
+           bind (both defName equationParams) (\p ->
+             case p of
+               (f, ps) ->
+                 via (exactly depth barPat) (\qs ->
+                   case lastAndInit Wild qs of (q, rest) -> (Just (f, appendList ps rest), q)))
+  in let head = orElse (via (right ellipsis barPat) (\q -> (Nothing, q))) spelt
+  in let noRhs =
+           via (orElse (mapP (\t ->
+             ()) (ahead (noneOf (Eq :: Bar :: Kind.With :: Nil)))) end) (\x -> Nothing)
   in (bind (both head (orElse (mapP Just (withRhs (depth + 1))) noRhs)) (\p ->
     case p of
       ((lhs, q), r) ->
@@ -1289,8 +1269,7 @@ namesAgree f _ = True
 clausesAgree : (f : String) -> (cs : List WithClause) -> Bool
 clausesAgree f Nil = True
 clausesAgree f (WithClause lhs q r :: rest) =
-  let
-    named = (case lhs of { Just (g, ps) -> g == f; Nothing -> True })
+  let named = (case lhs of { Just (g, ps) -> g == f; Nothing -> True })
   in if named then (if namesAgree f r then clausesAgree f rest else False) else False
 
 -- A signature or an equation.
@@ -1298,35 +1277,30 @@ clausesAgree f (WithClause lhs q r :: rest) =
 decl : P Decl
 decl e i n =
   -- no right-hand side only where no `=`, `|` or `with` comes next
-  let
-    noRhs =
-      via (orElse (mapP (\t -> ()) (ahead (noneOf (Eq :: Bar :: Kind.With :: Nil)))) end) (\x ->
-        Nothing)
-  in let
-    prefix =
-      bind (both (both (both (orElse defName upper) equationParams) (optional (right (just Colon) comp))) (orElse (mapP Just rhsP) noRhs)) (\p ->
-        case p of
-          (((f, ps), ty), r) ->
-            case r of -- an equation under a `with` naming another function is an error
-              Just rhs ->
-                if namesAgree f rhs then pure (Def f ps ty rhs) else complain (Def f ps ty rhs)
-              Nothing ->
-                case impossible ps of
-                  Just (q :: qs) ->
-                    (case ty of {
-                      Nothing -> pure (Def f (q :: qs) Nothing Impossible); Just t -> refuse })
-                  _ -> refuse)
-  in let
-    infix =
-      via (both (both (both operand (orElse operatorName (bind backticked (\s ->
-        if S.contains "." s then refuse else pure s)))) operand) rhsP) (\p ->
-        case p of { (((l, op), r), rhs) -> Def op (l :: r :: Nil) Nothing rhs })
-  in let
-    wild =
-      via (both (left (both (left here (just Underscore)) (optional (right (just Colon) comp))) (just Eq)) term) (\p ->
-        case p of { ((at, ty), body) -> Def ("#_@" ++ showInt at) Nil ty (Plain body) })
-  in let
-    sig = via (both (left defName (just Colon)) comp) (\p -> case p of { (f, ty) -> Sig f ty })
+  let noRhs =
+        via (orElse (mapP (\t -> ()) (ahead (noneOf (Eq :: Bar :: Kind.With :: Nil)))) end) (\x ->
+          Nothing)
+  in let prefix =
+           bind (both (both (both (orElse defName upper) equationParams) (optional (right (just Colon) comp))) (orElse (mapP Just rhsP) noRhs)) (\p ->
+             case p of
+               (((f, ps), ty), r) ->
+                 case r of -- an equation under a `with` naming another function is an error
+                   Just rhs ->
+                     if namesAgree f rhs then pure (Def f ps ty rhs) else complain (Def f ps ty rhs)
+                   Nothing ->
+                     case impossible ps of
+                       Just (q :: qs) ->
+                         (case ty of {
+                           Nothing -> pure (Def f (q :: qs) Nothing Impossible); Just t -> refuse })
+                       _ -> refuse)
+  in let infix =
+           via (both (both (both operand (orElse operatorName (bind backticked (\s ->
+             if S.contains "." s then refuse else pure s)))) operand) rhsP) (\p ->
+             case p of { (((l, op), r), rhs) -> Def op (l :: r :: Nil) Nothing rhs })
+  in let wild =
+           via (both (left (both (left here (just Underscore)) (optional (right (just Colon) comp))) (just Eq)) term) (\p ->
+             case p of { ((at, ty), body) -> Def ("#_@" ++ showInt at) Nil ty (Plain body) })
+  in let sig = via (both (left defName (just Colon)) comp) (\p -> case p of { (f, ty) -> Sig f ty })
   in (choice (wild :: prefix :: infix :: sig :: Nil)) e i n
 
 -- ---------------------------------------------------------------------------
@@ -1355,13 +1329,11 @@ hole e i n =
 -- A string piece's text, unquoted and unescaped.
 pieceText : (e : Env) -> (t : Tok) -> String ! Div
 pieceText e t =
-  let
-    text = textOf e t
-  in let
-    body =
-      if t.kind == InterpEnd
-        then stringSlice text 1 (stringByteLength text - 1)
-        else stringSlice text 1 (stringByteLength text - 2)
+  let text = textOf e t
+  in let body =
+           if t.kind == InterpEnd
+             then stringSlice text 1 (stringByteLength text - 1)
+             else stringSlice text 1 (stringByteLength text - 2)
   in case L.unescape body of { Just s -> s; Nothing -> "" }
 
 piece : (k : Kind) -> P String
@@ -1384,12 +1356,10 @@ interpolation
   -> (last : String)
   -> Term
 interpolation first h rest last =
-  let
-    middle =
-      concatList (mapList (\(r : (String, (Term, Bool))) ->
-        case r of { (text, hh) -> appendList (textPart text) (rendered hh :: Nil) }) rest)
-  in let
-    parts = appendList (textPart first) (rendered h :: appendList middle (textPart last))
+  let middle =
+        concatList (mapList (\(r : (String, (Term, Bool))) ->
+          case r of { (text, hh) -> appendList (textPart text) (rendered hh :: Nil) }) rest)
+  in let parts = appendList (textPart first) (rendered h :: appendList middle (textPart last))
   in appendAll parts
 
 textPart : (s : String) -> List Term
@@ -1513,10 +1483,9 @@ namesAndType e i n = (both (many1 lower) annotation) e i n
 -- A dependent function's domain: `(x y : a)`, `{a : Type}`, `{auto d : C a}`.
 domain : P (List Param, Icit)
 domain e i n =
-  let
-    mk =
-      \(icit : Icit) (d : (List String, (Maybe Grade, Term))) ->
-        case d of { (names, (g, ty)) -> (params names g (Just ty), icit) }
+  let mk =
+        \(icit : Icit) (d : (List String, (Maybe Grade, Term))) ->
+          case d of { (names, (g, ty)) -> (params names g (Just ty), icit) }
   in (choice (
     mapP (mk Explicit) (parens namesAndType)
       :: mapP (mk Auto) (braces (right (word Lower "auto") namesAndType))
@@ -1540,8 +1509,7 @@ foldGroup (Param x u g ty :: rest) icit body =
 -- `a -> b`, and `C a => b`, an auto binder with no name.
 arrow : P Term
 arrow e i n =
-  let
-    arrowKind = orElse (via (just RArrow) (\t -> Explicit)) (via (just RFatArrow) (\t -> Auto))
+  let arrowKind = orElse (via (just RArrow) (\t -> Explicit)) (via (just RFatArrow) (\t -> Auto))
   in (via (both ann (optional (both arrowKind comp))) (\p ->
     case p of {
       (lhs, r) ->
@@ -1571,8 +1539,7 @@ lams : (pats : List (Int, Pat)) -> (body : Term) -> Term
 lams Nil body = body
 lams ((at, Bind p) :: rest) body = Lam p (lams rest body)
 lams ((at, other) :: rest) body =
-  let
-    x = "#match@" ++ showInt at
+  let x = "#match@" ++ showInt at
   in Lam (Param x False Nothing Nothing) (Case (var x) (Alt other (Plain (lams rest body)) :: Nil))
 
 -- A line of a `let` block or a `where` clause: a declaration, or a pattern
@@ -1603,31 +1570,26 @@ letOf ds body = Term.Let ds body
 -- `let` and its lines, written out, laid out, or neither.
 letExpr : P Term
 letExpr e i n =
-  let
-    semiSep = sepBy True True letLine semi
-  in let
-    lines = choice (braces semiSep :: laidOut semiSep :: semiSep :: Nil)
+  let semiSep = sepBy True True letLine semi
+  in let lines = choice (braces semiSep :: laidOut semiSep :: semiSep :: Nil)
   in (via (both (right (just Let) (left lines (just In))) term) (\p ->
     case p of { (ls, body) -> letLines Nil ls body })) e i n
 
 -- `let [x] = e in body`.
 letBox : P Term
 letBox e i n =
-  let
-    unboxBind = left (both (left (brackets lower) (just Eq)) term) (optional semi)
+  let unboxBind = left (both (left (brackets lower) (just Eq)) term) (optional semi)
   in (via (both (right (just Let) (left (choice (braces unboxBind :: laidOut unboxBind :: unboxBind :: Nil)) (just In))) term) (\p ->
     case p of { ((x, boxed), body) -> LetBox x boxed body })) e i n
 
 -- A `case`'s alternative: a pattern and `-> e`, guards, or `impossible`.
 alt : P Alt
 alt e i n =
-  let
-    guard = both (right (just Bar) range) (right (just RArrow) term)
-  in let
-    altRhs = orElse (mapP Plain (right (just RArrow) term)) (mapP Guarded (many1 guard))
-  in let
-    noRhs =
-      via (orElse (mapP (\t -> ()) (ahead (noneOf (RArrow :: Bar :: Nil)))) end) (\x -> Nothing)
+  let guard = both (right (just Bar) range) (right (just RArrow) term)
+  in let altRhs = orElse (mapP Plain (right (just RArrow) term)) (mapP Guarded (many1 guard))
+  in let noRhs =
+           via (orElse (mapP (\t -> ()) (ahead (noneOf (RArrow :: Bar :: Nil)))) end) (\x ->
+             Nothing)
   in (bind (both pattern (orElse (mapP Just altRhs) noRhs)) (\p ->
     case p of
       (q, r) ->
@@ -1642,8 +1604,7 @@ alt e i n =
 
 caseExpr : P Term
 caseExpr e i n =
-  let
-    alts = sepBy True True alt semi
+  let alts = sepBy True True alt semi
   in (via (both (right (just Kind.Case) (left term (just Of))) (orElse (braces alts) (laidOut alts))) (\p ->
     case p of { (s, as) -> Case s as })) e i n
 
@@ -1668,12 +1629,10 @@ clauseParam e i n =
 
 handler : P Term
 handler e i n =
-  let
-    clause =
-      via (both (both lower (mapP concatList (many clauseParam))) (right (just RArrow) term)) (\p ->
-        case p of { ((op, ps), body) -> Clause op ps body })
-  in let
-    clauses = sepBy True True clause semi
+  let clause =
+        via (both (both lower (mapP concatList (many clauseParam))) (right (just RArrow) term)) (\p ->
+          case p of { ((op, ps), body) -> Clause op ps body })
+  in let clauses = sepBy True True clause semi
   in (via (both (right (just Kind.Handle) (left term (just Kind.With))) (orElse (braces clauses) (laidOut clauses))) (\p ->
     case p of { (body, cs) -> Handle body cs })) e i n
 

@@ -2417,6 +2417,20 @@ where
     recursive(|decl| decl_with(term, decl)).boxed()
 }
 
+/// Guards whose last one always holds, as the `if` chain they are:
+/// `| g = a | h = b | otherwise = c` is
+/// `if g then a else if h then b else c`.
+fn guard_chain(gs: Vec<(LTerm, LTerm)>) -> LTerm {
+    let mut gs = gs.into_iter().rev();
+    let (_, last) = gs.next().expect("guards");
+    gs.fold(last, |acc, (g, e)| {
+        let span = g.span.merge(acc.span);
+        let alt = |b: bool, body: LTerm| Alt { pat: Spanned::new(Pat::Lit(Lit::Bool(b)), g.span), rhs: Rhs::Plain(body) };
+        let alts = vec![alt(true, e), alt(false, acc)];
+        Spanned::new(Term::Case(Box::new(g), alts), span)
+    })
+}
+
 /// An equation's right-hand side, with what its `where` clause defines in
 /// scope: in its body, or in each guard and what the guard chooses.
 fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
@@ -2437,6 +2451,15 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
     };
     match rhs {
         Rhs::Plain(e) => Rhs::Plain(within(e)),
+        // When the last guard always holds, the next equation is never
+        // tried, so the guards are an `if` chain, and the `where` is put
+        // around it once: what it binds is computed once, before the
+        // first guard, not again in each guard.
+        Rhs::Guarded(gs) if gs.last().is_some_and(|(g, _)| always(g)) => {
+            let chain = guard_chain(gs);
+            let span = chain.span;
+            Rhs::Plain(let_lines(local, chain, span))
+        }
         Rhs::Guarded(gs) => {
             Rhs::Guarded(gs.into_iter().map(|(g, e)| (if binds && always(&g) { g } else { within(g) }, within(e))).collect())
         }

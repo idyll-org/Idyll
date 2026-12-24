@@ -50,18 +50,18 @@ concatAll (s :: rest) = s ++ concatAll rest
 -- The strings, with `sep` between each two: `join ", " #["a", "b"]` is
 -- `"a, b"`.
 @pub
-join : (sep : String) -> List String -> String
+join : String -> List String -> String
 join sep Nil = ""
 join sep (s :: rest) = s ++ joined sep rest
 
 -- `sep` in front of each.
-joined : (sep : String) -> List String -> String
+joined : String -> List String -> String
 joined sep Nil = ""
 joined sep (s :: rest) = sep ++ s ++ joined sep rest
 
 -- The same, by the name a list's has.
 @pub
-intercalate : (sep : String) -> List String -> String
+intercalate : String -> List String -> String
 intercalate sep xs = join sep xs
 
 -- Each followed by a newline.
@@ -79,11 +79,13 @@ unwords ss = join " " ss
 @pub
 @terminating
 repeat : String -> Int -> String
-repeat s n = if n < 1 then "" else s ++ repeat s (n - 1)
+repeat s n
+  | n < 1 = ""
+  | otherwise = s ++ repeat s (n - 1)
 
 -- `n` copies of `s`, for a count that is a `Nat`.
 @pub
-replicate : Nat -> (s : String) -> String
+replicate : Nat -> String -> String
 replicate Z s = ""
 replicate (S n) s = s ++ replicate n s
 
@@ -119,8 +121,10 @@ drop s n = slice s n (byteLength s)
 -- The byte at `i`, if there is one.
 @pub
 byteAt : String -> Int -> Maybe Int
-byteAt s i =
-  if i < 0 then Nothing else if i < byteLength s then Just (stringByteAt s i) else Nothing
+byteAt s i
+  | i < 0 = Nothing
+  | i < byteLength s = Just (stringByteAt s i)
+  | otherwise = Nothing
 
 -- ---------------------------------------------------------------------------
 -- Searching
@@ -129,38 +133,36 @@ byteAt s i =
 -- The byte offset of the first `needle` in `s` at or after byte `from`, if
 -- it is there.
 @pub
-indexOfFrom : (needle : String) -> String -> Int -> Maybe Int
+indexOfFrom : String -> String -> Int -> Maybe Int
 indexOfFrom needle s from = let i = stringIndexOf s needle from in if i < 0 then Nothing else Just i
 
 -- The byte offset of the first `needle` in `s`, if it is there. An empty
 -- needle is found at 0.
 @pub
-indexOf : (needle : String) -> String -> Maybe Int
+indexOf : String -> String -> Maybe Int
 indexOf needle s = indexOfFrom needle s 0
 
 @pub
-contains : (needle : String) -> String -> Bool
+contains : String -> String -> Bool
 contains needle s = 0 - 1 < stringIndexOf s needle 0
 
 @pub
-startsWith : (prefix : String) -> String -> Bool
+startsWith : String -> String -> Bool
 startsWith prefix s =
   let n = byteLength prefix in if byteLength s < n then False else equal (slice s 0 n) prefix
 
 @pub
-endsWith : (suffix : String) -> String -> Bool
+endsWith : String -> String -> Bool
 endsWith suffix s =
-  let
-    n = byteLength suffix
-    m = byteLength s
+  let n = byteLength suffix
+      m = byteLength s
   in if m < n then False else equal (slice s (m - n) m) suffix
 
 -- The pieces of `s` from byte `i` on, cut at each `sep`.
 @terminating
-cutFrom : String -> (sep : String) -> Int -> List String
+cutFrom : String -> String -> Int -> List String
 cutFrom s sep i =
-  let
-    k = stringIndexOf s sep i
+  let k = stringIndexOf s sep i
   in if k < 0
     then slice s i (byteLength s) :: Nil
     else slice s i k :: cutFrom s sep (k + byteLength sep)
@@ -168,8 +170,10 @@ cutFrom s sep i =
 -- `s` cut at every `sep`. An empty `sep` gives `s` whole, since splitting on
 -- nothing has no useful answer.
 @pub
-split : (sep : String) -> String -> List String
-split sep s = if isEmpty sep then s :: Nil else cutFrom s sep 0
+split : String -> String -> List String
+split sep s
+  | isEmpty sep = s :: Nil
+  | otherwise = cutFrom s sep 0
 
 -- ---------------------------------------------------------------------------
 -- Comparing
@@ -184,7 +188,12 @@ equal a b = stringCompare a b == 0
 -- the characters' code points, and a prefix before what it prefixes.
 @pub
 compare : String -> String -> Ordering
-compare a b = let n = stringCompare a b in if n < 0 then Less else if n == 0 then Equal else Greater
+compare a b
+  | n < 0 = Less
+  | n == 0 = Equal
+  | otherwise = Greater
+  where
+    n = stringCompare a b
 
 @pub
 lessThan : String -> String -> Bool
@@ -205,11 +214,15 @@ greaterOrEqual a b = 0 - 1 < stringCompare a b
 -- The one that sorts first, and the one that sorts last.
 @pub
 minOf : String -> String -> String
-minOf a b = if stringCompare b a < 0 then b else a
+minOf a b
+  | stringCompare b a < 0 = b
+  | otherwise = a
 
 @pub
 maxOf : String -> String -> String
-maxOf a b = if 0 < stringCompare b a then b else a
+maxOf a b
+  | 0 < stringCompare b a = b
+  | otherwise = a
 
 -- ---------------------------------------------------------------------------
 -- Whitespace
@@ -218,19 +231,25 @@ maxOf a b = if 0 < stringCompare b a then b else a
 -- Space, tab, newline, carriage return.
 @pub
 isSpaceByte : Int -> Bool
-isSpaceByte c = if c == 32 then True else if c == 9 then True else if c == 10 then True else c == 13
+isSpaceByte c
+  | c == 32 = True
+  | c == 9 = True
+  | c == 10 = True
+  | otherwise = c == 13
 
 @terminating
 startOfText : String -> Int -> Int
-startOfText s i =
-  if byteLength s < i + 1
-    then i
-    else if isSpaceByte (stringByteAt s i) then startOfText s (i + 1) else i
+startOfText s i
+  | byteLength s <= i = i
+  | isSpaceByte (stringByteAt s i) = startOfText s (i + 1)
+  | otherwise = i
 
 @terminating
 endOfText : String -> Int -> Int
-endOfText s i =
-  if i < 1 then 0 else if isSpaceByte (stringByteAt s (i - 1)) then endOfText s (i - 1) else i
+endOfText s i
+  | i < 1 = 0
+  | isSpaceByte (stringByteAt s (i - 1)) = endOfText s (i - 1)
+  | otherwise = i
 
 @pub
 trimStart : String -> String
@@ -247,8 +266,9 @@ trim s = trimEnd (trimStart s)
 -- `s` cut into lines. A newline at the end makes no last, empty line.
 @pub
 lines : String -> List String
-lines s =
-  if isEmpty s then Nil else split "\n" (if endsWith "\n" s then take s (byteLength s - 1) else s)
+lines s
+  | isEmpty s = Nil
+  | otherwise = split "\n" (if endsWith "\n" s then take s (byteLength s - 1) else s)
 
 -- `s` cut at its runs of whitespace, none of which is a word.
 @pub
@@ -261,7 +281,9 @@ spaced s = fromChars (L.map (\(c : Char) -> if isSpaceByte (charCode c) then ' '
 
 nonEmpty : List String -> List String
 nonEmpty Nil = Nil
-nonEmpty (w :: rest) = if isEmpty w then nonEmpty rest else w :: nonEmpty rest
+nonEmpty (w :: rest)
+  | isEmpty w = nonEmpty rest
+  | otherwise = w :: nonEmpty rest
 
 -- ---------------------------------------------------------------------------
 -- ASCII case
@@ -282,12 +304,14 @@ toLower s = fromChars (L.map C.toLower (chars s))
 
 -- `n` in base ten.
 @pub
-fromInt : (n : Int) -> String
+fromInt : Int -> String
 fromInt n = showInt n
 
 @pub
 fromBool : Bool -> String
-fromBool b = if b then "True" else "False"
+fromBool b
+  | b = "True"
+  | otherwise = "False"
 
 -- The least `Int`, -2^63, which has no `Int` of the opposite sign.
 leastInt : Int
@@ -300,11 +324,10 @@ leastInt = 0 - 9223372036854775807 - 1
 -- the least `acc` that `acc * 10 - d` leaves an `Int`.)
 @terminating
 digitsFrom : String -> Int -> Int -> Maybe Int
-digitsFrom s i acc =
-  if byteLength s < i + 1
-    then Just acc
-    else let
-      c = stringByteAt s i
+digitsFrom s i acc
+  | byteLength s <= i = Just acc
+  | otherwise =
+    let c = stringByteAt s i
     in if (if 47 < c then c < 58 else False)
       then (if acc < (leastInt + (c - 48)) / 10
         then Nothing
@@ -317,18 +340,18 @@ digitsFrom s i acc =
 -- does.
 @pub
 toInt : String -> Maybe Int
-toInt s =
-  if isEmpty s
-    then Nothing
-    else if stringByteAt s 0 == 45
-      then (if byteLength s == 1 then Nothing else digitsFrom s 1 0)
-      else negated (digitsFrom s 0 0)
+toInt s
+  | isEmpty s = Nothing
+  | stringByteAt s 0 == 45 = if byteLength s == 1 then Nothing else digitsFrom s 1 0
+  | otherwise = negated (digitsFrom s 0 0)
 
 -- The opposite of a number read as `digitsFrom` reads it: `Nothing` for
 -- the least `Int`, whose opposite is no `Int`.
 negated : Maybe Int -> Maybe Int
 negated Nothing = Nothing
-negated (Just n) = if n == leastInt then Nothing else Just (0 - n)
+negated (Just n)
+  | n == leastInt = Nothing
+  | otherwise = Just (0 - n)
 
 -- ---------------------------------------------------------------------------
 -- Characters
@@ -353,8 +376,7 @@ charLength s = arrayLen (stringToChars s)
 @pub
 charAt : String -> Int -> Maybe Char
 charAt s i =
-  let
-    cs = stringToChars s
+  let cs = stringToChars s
   in case arrayIndex cs i of
     Just ok -> Just (arrayAt cs i ok)
     Nothing -> Nothing
@@ -366,9 +388,9 @@ charAt s i =
 -- A list, written the way Idyll writes one, `#[1, 2, 3]`, each element as
 -- `show` writes it.
 @pub
-fromList : {a : Type} -> (show : ((x : a) -> String ! e)) -> (xs : List a) -> String ! e
+fromList : {a : Type} -> (a -> String ! e) -> List a -> String ! e
 fromList show xs = "#[" ++ join ", " (shown show xs) ++ "]"
 
-shown : {a : Type} -> (show : ((x : a) -> String ! e)) -> (xs : List a) -> List String ! e
+shown : {a : Type} -> (a -> String ! e) -> List a -> List String ! e
 shown show Nil = Nil
 shown show (x :: rest) = show x :: shown show rest

@@ -1,7 +1,7 @@
 # Porting codata and copatterns to boot/
 
-*Written 2026-12-23, with Phase B of [CODATA.md](CODATA.md) built in the
-Rust compiler (`compiler/`). This is the list of what boot/ needs to match
+*Written 2026-12-23, with Phases B and C of [CODATA.md](CODATA.md) built in
+the Rust compiler (`compiler/`). This is the list of what boot/ needs to match
 it, file by file. Nothing here is built in boot/ yet.*
 
 The Rust change is one feature cut across every stage, so the port goes in
@@ -246,15 +246,61 @@ ignored in a spine.
 **`Termination.idl`.**
 
 - `term`/`termApp`: `Proj` walks its value; `Cocase` walks each method
-  body as an ordinary call site. This is still Phase B: a call under a
-  destructor gets no credit for being guarded (Phase C's
-  observation-depth slot goes here).
+  body. Phase C counts what they are under, below.
 - Unfolding (`unfoldDef`, `evalTree` in `Eval.idl`): a transparent
   definition whose case tree is a result split unfolds only under a spine
   with enough arguments **and** a `Proj` of a destructor it has a method
   for, so `(nats n).Tail` unfolds and `nats n` alone stays a call
   (`eval_tree_on`, `method_on`, `tree_has_cocase` in `termination.rs`).
   A tree with no `cocase` unfolds as before.
+
+**Phase C, productivity (`Termination.idl`).** What
+`compiler/idyllic-typecheck/src/termination.rs` does since Phase C:
+
+- **One more slot.** Each definition's slots are its parameters' and
+  their measures' (`measured n`, today's `slots n`), then one more, last:
+  `Obs`, how many more times what it gives is observed. `slots n` becomes
+  `measured n + 1`, and `slot`/`place` map index `measured n` to `Obs`.
+  A definition of no arguments, `ones`, has that one slot.
+- **A credit in the walk** (`Walk.credit : Maybe Int`, part of what a term
+  is walked again for, as origins, splits and facts are). It starts at
+  `Just 0` under the definition's lambdas. It is kept through a lambda's
+  body, a `let`'s body, each of a `case`'s alternatives (and the one a
+  closed scrutinee chooses), `Runtime`, and the head of an application
+  that is not a call of the group; it goes into a constructor's fields
+  (an application whose head is a constructor); it is one more in each
+  method of a `Cocase`, and one less in the value of a `Proj`. It is
+  `Nothing` in a `let`'s bound term, a `case`'s scrutinee, the arguments
+  of a call or of any other application but a constructor's, `Pi`, rows,
+  handlers, boxes, and the parts of a `Comp` or a grade.
+- **A call's summary** gives `Obs` from the caller's `Obs`: `Smaller` at a
+  credit above 0, `Same` at 0, nothing otherwise (`summary`'s `Slot::Obs`
+  arm).
+- **`Counted.Observed`**: a group not seen to end whose walk met a
+  `Cocase` at a credit (`Walk.corecursive`), and that counted `No` or
+  `Up`, is reported with it. The message: label "no argument gets smaller
+  on every round of its recursion, and no round calls it under more
+  destructors than observe what it gives, so it has the effect Div"; help
+  "a call under a destructor that does not observe it gives that
+  destructor's answer first, as `(nats n).Tail = nats (n + 1)` does;
+  `bad.Head = bad.Head` observes what it is defining, and goes on for ever.
+  Or say so in the destructor's type, as in Tail : Stream a -> Stream a !
+  Div, or say so in its type, as in NAME : .. -> .. ! Div" (`lib.rs`,
+  `MayNotTerminate`). A round through a local definition and the one
+  around it keeps `Observed` where it would otherwise be `Apart`
+  (`closing.rs`).
+- Nothing else changes: a group seen to end this way is made transparent
+  as any is, and unfolds only under a projection (`unfoldDef`, above), so
+  `(nats 0).Tail` is `nats 1` in a type and `nats 0` stays a call. A
+  program with no `cocase` has the same calls, slots and messages as
+  before but for the one slot more, which never makes a round of it
+  smaller.
+
+The tests are `compiler/idyllic/tests/codata.rs`'s
+`productive_corecursion_needs_nothing_said`,
+`corecursion_mixes_with_recursion`, `unproductive_corecursion_is_refused`,
+`no_unproductive_object_proves_void` and
+`a_productive_definition_unfolds_under_its_projections_only`.
 
 **`Typer.idl`.**
 
