@@ -199,6 +199,11 @@ Keep a separate `let` only where one block can't say it:
 
 - **Shadowing.** `x = ..` and then `x = f x` in one block would be one
   name declared twice. Pick a new name if you can; if not, nest the `let`.
+- **Capture.** A block's declarations are one recursive group, so every
+  line sees every name the block binds. If an earlier line uses an outer
+  name (a parameter, or a type variable in its signature) and a later line
+  binds that same name, joining them makes the earlier line see the inner
+  one. Rename the inner binding if you can; if not, nest the `let`.
 - **Unboxing**, `let [x] = e in ...`, which takes a single binding.
 
 ### Guards over `if` and `case`
