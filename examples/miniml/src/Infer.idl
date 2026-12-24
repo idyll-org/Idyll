@@ -39,7 +39,10 @@ effect Infers = {Mut, Exn String, Div}
 
 newTv : (counter : Ref Int) -> (level : Int) -> Ty ! Mut
 newTv counter level =
-  let n = getRef counter in let _ = setRef counter (n + 1) in Ty.Var (newRef (Tv.Unbound n level))
+  let
+    n = getRef counter
+    _ = setRef counter (n + 1)
+  in Ty.Var (newRef (Tv.Unbound n level))
 
 -- Links followed to what a type is now. Not path compression, which a toy
 -- can do without, but the same idea.
@@ -185,55 +188,53 @@ infer counter env level (Expr.Var name) = instantiate counter level (lookupVar e
 infer counter env level (Expr.Lam param body) =
   let
     argT = newTv counter level
-  in let
     bodyT = infer counter ((param, Scheme.Forall V.empty argT) :: env) level body
   in Ty.Fun argT bodyT
 infer counter env level (Expr.App f a) =
   let
     fT = infer counter env level f
-  in let
     aT = infer counter env level a
-  in let resT = newTv counter level in let _ = unify fT (Ty.Fun aT resT) in resT
+    resT = newTv counter level
+    _ = unify fT (Ty.Fun aT resT)
+  in resT
 -- The right-hand side is checked a level deeper, so the variables it
 -- invents are marked as its own. Whatever escaped into the environment was
 -- pulled back down by `occursAdjust`, and is not generalized here.
 infer counter env level (Expr.Let name rhs body) =
   let
     rhsT = infer counter env (level + 1) rhs
-  in let scheme = generalize level rhsT in infer counter ((name, scheme) :: env) level body
+    scheme = generalize level rhsT
+  in infer counter ((name, scheme) :: env) level body
 -- The name is in scope while its own definition is checked, and
 -- monomorphically: a recursive call cannot be at another type. Only then is
 -- it generalized, for the body.
 infer counter env level (Expr.LetRec name param rhs body) =
   let
     fT = newTv counter (level + 1)
-  in let
     argT = newTv counter (level + 1)
-  in let
     resT = newTv counter (level + 1)
-  in let
     inner = (param, Scheme.Forall V.empty argT) :: (name, Scheme.Forall V.empty fT) :: env
-  in let
     _ = unify fT (Ty.Fun argT resT)
-  in let
     bodyT = infer counter inner (level + 1) rhs
-  in let _ = unify resT bodyT in infer counter ((name, generalize level fT) :: env) level body
+    _ = unify resT bodyT
+  in infer counter ((name, generalize level fT) :: env) level body
 infer counter env level (Expr.If c t f) =
   let
     cT = infer counter env level c
-  in let
     _ = unify cT Ty.Bool
-  in let
     tT = infer counter env level t
-  in let fT = infer counter env level f in let _ = unify tT fT in tT
+    fT = infer counter env level f
+    _ = unify tT fT
+  in tT
 infer counter env level (Expr.Bin op l r) =
   case binOpType op of
     (lWant, rWant, out) ->
       let
         lT = infer counter env level l
-      in let
         _ = unify lT lWant
-      in let rT = infer counter env level r in let _ = unify rT rWant in out
+        rT = infer counter env level r
+        _ = unify rT rWant
+      in out
 
 -- The type of a whole expression. `Err` is what a failed unification or an
 -- unbound name threw.

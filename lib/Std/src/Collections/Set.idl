@@ -117,7 +117,11 @@ consInOrder acc (Node l x r) = consInOrder (x :: consInOrder acc r) l
 @pub
 forEach : {a : Type} -> {auto o : Ord a} -> (f : ((x : a) -> () ! e)) -> (s : Set a) -> () ! e
 forEach f Leaf = ()
-forEach f (Node l x r) = let u = forEach f l in let w = f x in forEach f r
+forEach f (Node l x r) =
+  let
+    u = forEach f l
+    w = f x
+  in forEach f r
 
 @pub
 fromList : {a : Type} -> {auto o : Ord a} -> (xs : List a) -> Set a

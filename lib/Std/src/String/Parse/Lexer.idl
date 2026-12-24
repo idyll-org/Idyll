@@ -69,7 +69,6 @@ skipBlockCommentNested : (start : String) -> (stop : String) -> Parser String ()
 skipBlockCommentNested start stop =
   let
     nested = P.void (P.defer (\(u : ()) -> skipBlockCommentNested start stop))
-  in let
     inside = P.alt nested (P.void P.anySingle)
   in P.skipThen (C.string start) (P.void (P.manyTill inside (C.string stop)))
 
@@ -152,7 +151,6 @@ float : Parser String Float
 float =
   let
     fraction = P.optional (P.skipThen (C.char '.') digits)
-  in let
     parts = P.lift2 (\(w : String) (f : Maybe String) -> (w, f)) digits fraction
   in P.label "a floating-point number" (P.try (P.bind parts floatAfter))
 
@@ -366,7 +364,6 @@ someBlock sc ref indent f p =
   P.bind (P.skipThen C.eol (indentGuard sc Greater ref)) (\(pos : Int) ->
     let
       lvl = orAt indent pos
-    in let
       first =
         if pos <= ref
           then incorrectIndent Greater ref pos

@@ -138,7 +138,6 @@ letE u =
       P.pure (\(isRec : Maybe String) (name : String) (args : Vector String) (rhs : Expr) (body
          : Expr) ->
         LetParts isRec name args rhs body)
-  in let
     parts =
       P.keep (P.defer exprE) (P.skip (keyword "in") (P.keep (P.defer exprE) (P.skip (symbol "=") (P.keep (P.many ident) (P.keep ident (P.keep (P.optional (keyword "rec")) (P.skip (keyword "let") whole)))))))
   in P.bind parts built

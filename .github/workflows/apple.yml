@@ -4,9 +4,10 @@
 # Every release is meant to have an `aarch64-apple-darwin` build. GitHub's
 # macOS arm64 runners are at times too few, and a job that no runner takes is
 # cancelled after waiting a quarter of an hour; release.yml then publishes
-# the release without that build, rather than not at all, and its notes say
-# it follows. This workflow is what follows: for each release (`edge`,
-# `nightly` and every `v*` version) that lacks
+# a stable release without that build, rather than not at all, and its notes
+# say it follows. A nightly or edge build is always published without it, and
+# built here as soon as it is. This workflow is what follows: for each release
+# (`edge`, `nightly` and every `v*` version) that lacks
 #
 #   idyll-aarch64-apple-darwin.tar.gz
 #   idyll-fmt-aarch64-apple-darwin.tar.gz
@@ -14,21 +15,27 @@
 # it builds them on a macOS arm64 runner from the commit the release's tag
 # points at, with release.yml's own build steps (.github/actions/build, taken
 # from this workflow's commit, since an older release's commit may not have
-# them), as the channel, day and commit its name gives; attaches them with
-# `gh release upload --clobber`; and takes the sentence that says they
-# follow out of its notes. There is no list of checksums or of assets to
-# update: a release's assets are all there is. A release is only given what
-# its other targets have: one published before `idyll-fmt` was
-# (v0.1.0-alpha) is not given an `idyll-fmt` archive.
+# them), as the channel, day and commit its name gives; attaches them; adds
+# their lines to the release's `SHA256SUMS`, where it has one, and attests
+# them; and takes the sentence that says they follow out of its notes. A
+# release is only given what its other targets have: one published before
+# `idyll-fmt` was (v0.1.0-alpha) is not given an `idyll-fmt` archive.
+#
+# The build runs with a token that can only read: `attach`, a job of its own
+# that builds nothing, is the one that writes, and it writes to the release
+# it found (by its id), never to whatever release the tag names by then.
 #
 # `edge` and `nightly` move. A build is attached only if the tag still points
 # at the commit it was built from when the build is done; one that has moved
 # is left to the next run, which builds the new commit if its release lacks
-# the archives too.
+# the archives too. A version's tag is built only if its commit is on
+# `master`.
 #
 # It runs every half hour, when edge, nightly or release finishes, and by
 # hand (for one release's tag, or every release). With no runner free, the
-# Mac job is cancelled, and the next run tries again.
+# Mac job is cancelled, and the next run tries again. A build that failed
+# three times for the same release and commit is not tried again on its own:
+# that needs someone to look at it, and a run by hand for its tag.
 
 name: apple
 
@@ -45,8 +52,9 @@ on:
         type: string
         default: ""
 
+# Every job reads, and no more, but `attach`.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Which releases lack the archives, each with the commit its tag points at
@@ -56,6 +64,10 @@ jobs:
     name: which releases lack it
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # this workflow's failed runs, to give up on a build that keeps failing
+      actions: read
     outputs:
       releases: ${{ steps.look.outputs.releases }}
     steps:
@@ -69,6 +81,17 @@ jobs:
             --jq '.[] | select(.draft | not)
                   | select(.tag_name == "edge" or .tag_name == "nightly" or (.tag_name | startswith("v")))
                   | {tag: .tag_name, name: .name, assets: [.assets[].name]} | @json' > releases.jsonl
+          # The builds that failed lately, by job name (`<tag> <commit>`, as
+          # `build` names its jobs). Not counted in a run by hand for one tag.
+          : > failed.txt
+          if [ -z "$ONLY" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apple.yml/runs?status=failure&per_page=30" \
+              --jq '.workflow_runs[].id' > failed-runs.txt
+            while IFS= read -r run; do
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+                --jq '.jobs[] | select(.conclusion == "failure") | .name' >> failed.txt
+            done < failed-runs.txt
+          fi
           : > found.jsonl
           while IFS= read -r release; do
             tag=$(jq -r .tag <<< "$release")
@@ -111,18 +134,34 @@ jobs:
               "$commit"*) ;;
               *) echo "::notice::$tag is at ${sha:0:7}, and its release names $commit: being republished, so left"; continue ;;
             esac
+            # A version is cut from `master`, as release.yml checks.
+            if [ "$channel" = stable ]; then
+              on=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...master" --jq .status)
+              case "$on" in
+                ahead|identical) ;;
+                *) echo "::warning::$tag is at ${sha:0:7}, which is not on master ($on): left"; continue ;;
+              esac
+            fi
+            short=${commit:0:7}
+            fails=$(grep -cxF "$tag $short" failed.txt || true)
+            if [ "$fails" -ge 3 ]; then
+              echo "::warning::the Apple-silicon build of $tag ($short) failed $fails times lately: left, for someone to look at (run this workflow by hand for $tag to try again)"
+              continue
+            fi
             echo "$tag ($channel $day $commit, ${sha:0:7}) lacks$lacks"
             jq -nc --arg tag "$tag" --arg sha "$sha" --arg channel "$channel" \
-              --arg date "$day" --arg commit "$commit" --arg lacks "${lacks# }" \
-              '{tag: $tag, sha: $sha, channel: $channel, date: $date, commit: $commit, lacks: $lacks}' >> found.jsonl
+              --arg date "$day" --arg commit "$commit" --arg short "$short" --arg lacks "${lacks# }" \
+              '{tag: $tag, sha: $sha, channel: $channel, date: $date, commit: $commit, short: $short, lacks: $lacks}' >> found.jsonl
           done < releases.jsonl
           echo "releases=$(jq -sc . found.jsonl)" >> "$GITHUB_OUTPUT"
 
   # One release each, on a macOS arm64 runner, as release.yml's `apple` job
-  # builds it. One at a time per tag, and never cancelled for a newer one: an
-  # upload is not cut off halfway.
+  # builds it, with a token that can only read. What it built is the
+  # artifact `apple-<tag>`, for `attach`. One at a time per tag, and never
+  # cancelled for a newer one.
   build:
-    name: ${{ matrix.tag }}
+    # `missing` counts the failures of a release's build by this name.
+    name: ${{ matrix.tag }} ${{ matrix.short }}
     needs: missing
     if: needs.missing.outputs.releases != '[]'
     runs-on: macos-latest
@@ -135,10 +174,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.missing.outputs.releases) }}
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: ${{ matrix.tag }}
       SHA: ${{ matrix.sha }}
-      COMMIT: ${{ matrix.commit }}
     steps:
       # It may have waited, for a runner or behind another run for the same
       # tag: the release may have its archives by now, or have moved on.
@@ -146,6 +183,7 @@ jobs:
         name: The release still lacks them, at the same commit
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           WANTED: ${{ matrix.lacks }}
         run: |
           set -euo pipefail
@@ -168,21 +206,22 @@ jobs:
             echo "$TAG has its Apple-silicon archives already"
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
-            echo "lacks=${lacks# }" >> "$GITHUB_OUTPUT"
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
       # The release's commit, and beside it, in .ci, this workflow's own
       # commit for the build steps.
       - if: steps.still.outputs.build == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ matrix.sha }}
+          persist-credentials: false
       - if: steps.still.outputs.build == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: .ci
           sparse-checkout: .github
+          persist-credentials: false
 
       - id: read
         if: steps.still.outputs.build == 'true'
@@ -199,20 +238,65 @@ jobs:
           version: ${{ steps.read.outputs.version }}
           glade: ${{ steps.read.outputs.glade }}
           silo: ${{ steps.read.outputs.silo }}
-          token: ${{ github.token }}
 
-      # Attached only while the tag still points at the commit built, and its
-      # release still names it. A tag that moved during the upload (edge
-      # publishes a new release as soon as master moves) may have taken the
-      # new release's own archives' place: they are taken off again, and the
-      # next run builds the new commit's if it lacks them.
-      - name: Attach
-        if: steps.still.outputs.build == 'true'
+      - if: steps.still.outputs.build == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apple-${{ matrix.tag }}
+          path: idyll-*aarch64-apple-darwin.tar.gz
+          if-no-files-found: error
+
+  # What `build` made, attached to the release it was built for: the release
+  # by its id, so that an upload lands on that release or, once it is deleted
+  # (edge and nightly replace theirs each time they move), fails, and never
+  # on the one that replaced it. Only while the tag still points at the
+  # commit built and the release still names it, and only what it still
+  # lacks.
+  attach:
+    name: attach ${{ matrix.tag }}
+    needs: [missing, build]
+    if: ${{ !cancelled() && needs.missing.outputs.releases != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: apple-attach-${{ matrix.tag }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.missing.outputs.releases) }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ matrix.tag }}
+      SHA: ${{ matrix.sha }}
+      COMMIT: ${{ matrix.commit }}
+    steps:
+      # Nothing, when `build` built nothing for this tag (no runner took it,
+      # it failed, or the release no longer lacked them).
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: apple-${{ matrix.tag }}
+          path: built
+
+      - id: attach
+        name: Attach
         shell: bash
         env:
-          LACKS: ${{ steps.still.outputs.lacks }}
+          LACKS: ${{ matrix.lacks }}
         run: |
           set -euo pipefail
+          echo "attached=" >> "$GITHUB_OUTPUT"
+          dir="built/apple-$TAG"
+          if [ ! -d "$dir" ]; then
+            echo "nothing was built for $TAG in this run"
+            exit 0
+          fi
+          cd "$dir"
+          ls -l
           at() {
             local ref sha
             ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
@@ -220,40 +304,76 @@ jobs:
             [ "${ref%% *}" = tag ] && sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)
             echo "$sha"
           }
-          ls -l $LACKS
+          release="$RUNNER_TEMP/release.json"
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$release"; then
+            echo "$TAG has no release now (being replaced?): not attached"
+            exit 0
+          fi
+          id=$(jq -r .id "$release")
+          name=$(jq -r .name "$release")
           now=$(at)
-          name=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name)
           if [ "$now" != "$SHA" ] || [ "${name##* }" != "$COMMIT" ]; then
             echo "$TAG has moved from ${SHA:0:7} to ${now:0:7} ($name) during the build: not attached"
             exit 0
           fi
-          gh release upload "$TAG" $LACKS --repo "$GITHUB_REPOSITORY" --clobber
-          now=$(at)
-          if [ "$now" != "$SHA" ]; then
-            for f in $LACKS; do
-              gh release delete-asset "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --yes || true
-            done
-            echo "::warning::$TAG moved to ${now:0:7} while ${SHA:0:7}'s archives were attached: taken off again, for the next run"
-            exit 0
+          # The file `$1`, of the type `$2`, uploaded to that release and no
+          # other.
+          upload() {
+            local code
+            code=$(curl -sS -o "$RUNNER_TEMP/upload.json" -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: $2" --data-binary "@$1" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$1")
+            case "$code" in
+              201) echo "attached $1 to $TAG ($name)" ;;
+              404) echo "$TAG's release $id is gone (replaced?): $1 not attached"; exit 0 ;;
+              *) echo "attaching $1 to $TAG's release $id failed ($code):" >&2; cat "$RUNNER_TEMP/upload.json" >&2; exit 1 ;;
+            esac
+          }
+          attached=""
+          for f in $LACKS; do
+            [ -f "$f" ] || { echo "$f was not built" >&2; exit 1; }
+            if jq -e --arg f "$f" 'any(.assets[]; .name == $f)' "$release" >/dev/null; then
+              echo "$TAG has $f already: left"
+              continue
+            fi
+            upload "$f" application/gzip
+            attached="$attached $f"
+          done
+          [ -n "$attached" ] || exit 0
+          echo "attached=${attached# }" >> "$GITHUB_OUTPUT"
+          # Their lines in the release's SHA256SUMS, where it has one (a
+          # release from before there were has none).
+          sums=$(jq -r '.assets[] | select(.name == "SHA256SUMS") | .id' "$release")
+          if [ -n "$sums" ]; then
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$sums" > "$RUNNER_TEMP/SHA256SUMS.old"
+            mkdir -p "$RUNNER_TEMP/sums"
+            {
+              for f in $attached; do sha256sum "$f"; done
+              awk -v drop="$attached" 'BEGIN { n = split(drop, d, " "); for (i = 1; i <= n; i++) skip[d[i]] = 1 } !($2 in skip)' "$RUNNER_TEMP/SHA256SUMS.old"
+            } | sort -k 2 > "$RUNNER_TEMP/sums/SHA256SUMS"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$sums"
+            cd "$RUNNER_TEMP/sums"
+            upload SHA256SUMS text/plain
           fi
-          echo "attached $LACKS to $TAG ($name)"
+
+      - if: steps.attach.outputs.attached != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: built/apple-${{ matrix.tag }}/idyll-*aarch64-apple-darwin.tar.gz
 
       # The notes of a release published without these say that they follow
       # (release.yml, edge.yml, nightly.yml); once they are there, that
-      # sentence goes.
+      # sentence goes. The release is the one they were attached to.
       - name: Say so in the notes
-        if: steps.still.outputs.build == 'true'
+        if: steps.attach.outputs.attached != ''
         shell: bash
         run: |
           set -euo pipefail
           follows="(aarch64-apple-darwin) follows shortly"
-          have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | join(" ")')
-          case " $have " in
-            *" idyll-aarch64-apple-darwin.tar.gz "*) ;;
-            *) exit 0 ;;
-          esac
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          id=$(jq -r .id "$RUNNER_TEMP/release.json")
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .body > notes.md
           if grep -qF "$follows" notes.md; then
             grep -vF "$follows" notes.md > notes.new || true
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.new
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F "body=@notes.new" >/dev/null
           fi

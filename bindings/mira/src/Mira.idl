@@ -100,9 +100,7 @@ load apiAt appAt body =
     then fromInt (0 - 1)
     else let
       mine = Ffi.alloc (Ffi.sizeOf (CType.StructOf block))
-    in let
       u1 = Ffi.writePtr (Ffi.field mine block 0) api
-    in let
       u2 = Ffi.writePtr (Ffi.field mine block 1) Ffi.null
     in fromInt (body (Plugin.Plugin api appAt mine))
 
@@ -119,9 +117,9 @@ keep : Plugin -> List Int -> () ! Process
 keep (Plugin.Plugin api app mine) numbers =
   let
     room = Ffi.alloc (8 * I.max 1 (L.length numbers))
-  in let
     u1 = Ffi.writeInts room 8 numbers
-  in let u2 = Ffi.writePtr (Ffi.field mine block 1) room in ()
+    u2 = Ffi.writePtr (Ffi.field mine block 1) room
+  in ()
 
 -- The number kept at a place.
 @pub
@@ -173,7 +171,8 @@ lasting text =
   Ffi.withText text (\p n ->
     let
       q = Ffi.alloc (n + 1)
-    in let u = Ffi.writeInts q 1 (unsigned (Ffi.readUnsigned p 1 n)) in (q, n))
+      u = Ffi.writeInts q 1 (unsigned (Ffi.readUnsigned p 1 n))
+    in (q, n))
 
 unsigned : Result String (List Int) -> List Int
 unsigned (Ok xs) = xs
@@ -300,32 +299,20 @@ describedSystem : Ptr -> Int -> Ptr -> Ptr -> Int -> Stage -> String -> List Ter
 describedSystem api app mine text n stage run terms =
   let
     count = L.length terms
-  in let
     listed = Ffi.alloc (8 * I.max 1 count)
-  in let
     u0 = Ffi.writeInts listed 4 (termsWritten terms)
   in Ffi.withBuffer (Ffi.sizeOf (CType.StructOf systemDesc)) (\d ->
     let
       u1 = Ffi.writePtr (Ffi.field d systemDesc 0) text
-    in let
       u2 = Ffi.writeInt (Ffi.field d systemDesc 1) CType.Usize n
-    in let
       u3 = Ffi.writeInt (Ffi.field d systemDesc 2) CType.U32 (stageNumber stage)
-    in let
       u4 = Ffi.writeInt (Ffi.field d systemDesc 3) CType.U32 0
-    in let
       one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running))
-    in let
       v1 = Ffi.writePtr (Ffi.field one running 0) mine
-    in let
       v2 = Ffi.writePtr (Ffi.field one running 1) (ownFunction run)
-    in let
       u5 = Ffi.writePtr (Ffi.field d systemDesc 4) (ownFunction "mira_idyll_run")
-    in let
       u6 = Ffi.writePtr (Ffi.field d systemDesc 5) one
-    in let
       u7 = Ffi.writePtr (Ffi.field d systemDesc 6) (if count == 0 then Ffi.null else listed)
-    in let
       u8 = Ffi.writeInt (Ffi.field d systemDesc 7) CType.Usize count
     in ok (Ffi.callInt (slot api 4) (Arg.Int app :: Arg.Ptr d :: Nil)))
 
@@ -349,11 +336,8 @@ addQuery : Plugin -> String -> List Term -> Int ! Process
 addQuery (Plugin.Plugin api app mine) name terms =
   let
     count = L.length terms
-  in let
     listed = Ffi.alloc (8 * I.max 1 count)
-  in let
     u = Ffi.writeInts listed 4 (termsWritten terms)
-  in let
     q =
       Ffi.withText name (\t n ->
         ok (Ffi.callInt (slot api 13) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr listed :: Arg.Int count :: Nil)) % 4294967296)
@@ -367,11 +351,10 @@ mira_idyll_run : (s : Int) -> (user : Int) -> () ! Process
 mira_idyll_run s user =
   let
     one = Ptr.Ptr user
-  in let
     mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
-  in let
     body = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.field one running 1)))
-  in let r = Ffi.callUnit body (Arg.Int s :: Arg.Int (Ffi.address mine) :: Nil) in told s mine
+    r = Ffi.callUnit body (Arg.Int s :: Arg.Int (Ffi.address mine) :: Nil)
+  in told s mine
 
 -- Tells the engine, with `system_fail`, why the call just made failed, if it
 -- did.
@@ -414,9 +397,7 @@ addHook (Plugin.Plugin api app mine) component moment run =
     then 0 - 1
     else let
       one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running))
-    in let
       v1 = Ffi.writePtr (Ffi.field one running 0) mine
-    in let
       v2 = Ffi.writePtr (Ffi.field one running 1) body
     in signed32 (ok (Ffi.callInt (slot api 84) (Arg.Int app :: Arg.Int (componentId component) :: Arg.Int moment :: Arg.Ptr (ownFunction "mira_idyll_hook") :: Arg.Ptr one :: Nil)))
 
@@ -426,11 +407,8 @@ mira_idyll_hook : (s : Int) -> (entity : Int) -> (user : Int) -> () ! Process
 mira_idyll_hook s entity user =
   let
     one = Ptr.Ptr user
-  in let
     mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
-  in let
     body = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.field one running 1)))
-  in let
     r = Ffi.callUnit body (Arg.Int s :: Arg.Int entity :: Arg.Int (Ffi.address mine) :: Nil)
   in told s mine
 
@@ -637,7 +615,10 @@ translation t = Vec3.Vec3 (readFloat32 t 0) (readFloat32 t 1) (readFloat32 t 2)
 @pub
 setTranslation : Ptr -> Vec3 -> () ! Process
 setTranslation t (Vec3.Vec3 x y z) =
-  let u1 = writeFloat32 t 0 x in let u2 = writeFloat32 t 1 y in writeFloat32 t 2 z
+  let
+    u1 = writeFloat32 t 0 x
+    u2 = writeFloat32 t 1 y
+  in writeFloat32 t 2 z
 
 @pub
 rotation : Ptr -> Quat ! Process
@@ -648,7 +629,9 @@ setRotation : Ptr -> Quat -> () ! Process
 setRotation t (Quat.Quat x y z w) =
   let
     u1 = writeFloat32 t 4 x
-  in let u2 = writeFloat32 t 5 y in let u3 = writeFloat32 t 6 z in writeFloat32 t 7 w
+    u2 = writeFloat32 t 5 y
+    u3 = writeFloat32 t 6 z
+  in writeFloat32 t 7 w
 
 @pub
 scale : Ptr -> Vec3 ! Process
@@ -657,7 +640,10 @@ scale t = Vec3.Vec3 (readFloat32 t 8) (readFloat32 t 9) (readFloat32 t 10)
 @pub
 setScale : Ptr -> Vec3 -> () ! Process
 setScale t (Vec3.Vec3 x y z) =
-  let u1 = writeFloat32 t 8 x in let u2 = writeFloat32 t 9 y in writeFloat32 t 10 z
+  let
+    u1 = writeFloat32 t 8 x
+    u2 = writeFloat32 t 9 y
+  in writeFloat32 t 10 z
 
 -- No rotation.
 @pub
@@ -671,7 +657,9 @@ insertTransform sys entity transform at turned scaled =
   Ffi.withBuffer transformSize (\t ->
     let
       u1 = setTranslation t at
-    in let u2 = setRotation t turned in let u3 = setScale t scaled in insert sys entity transform t)
+      u2 = setRotation t turned
+      u3 = setScale t scaled
+    in insert sys entity transform t)
 
 -- Puts a transform on an entity at a point, unturned and of its own size.
 @pub
@@ -739,7 +727,8 @@ rotating : Quat -> Vec3 -> Vec3
 rotating (Quat.Quat x y z w) v =
   let
     u = Vec3.Vec3 x y z
-  in let t = scaled 2.0 (cross u v) in plus (plus v (scaled w t)) (cross u t)
+    t = scaled 2.0 (cross u v)
+  in plus (plus v (scaled w t)) (cross u t)
 
 -- --- logging and the window -----------------------------------------------------
 

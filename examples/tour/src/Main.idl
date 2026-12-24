@@ -76,40 +76,26 @@ main : () -> () ! Eff
 main () =
   let
     u1 = putStrLn "== shapes: data types, records, matching"
-  in let
     u2 =
       V.forEach (\(s : Shape) -> putStrLn (describe s ++ " with area " ++ display (area s))) shapes
-  in let
     u3 =
       putStrLn ("degenerate: " ++ debug (V.filter (\(d : Maybe String) ->
         d != Nothing) (V.map degenerate shapes)))
-  in let
     u4 =
       putStrLn ("distance from (0, 0) to (3, 4): " ++ display (distance (Point {
         x = 0.0,
         y = 0.0
       }) (Point { x = 3.0, y = 4.0 })))
-  in let
     u5 = putStrLn "== numbers"
-  in let
     u6 = putStrLn ("factorial 20 as an Int: " ++ display (factorial 20))
-  in let
     u7 = putStrLn ("factorial 30 as an Int, wrapping: " ++ display (factorial 30))
-  in let
     u7b = putStrLn ("factorial 30 as a BigInt, exact: " ++ display (factorial (Big.fromInt 30)))
-  in let
     u8 = putStrLn ("factorial 5 as a UInt8: " ++ display (factorial (toUInt8 5)))
-  in let
     u9 = putStrLn ("200 + 100 as a UInt8: " ++ display (toUInt8 200 + 100))
-  in let
     u10 = putStrLn ("a third as a Float32 and a Float: " ++ debug (toFloat32 1.0 / 3.0, 1.0 / 3.0))
-  in let
     u11 = putStrLn "== mutation in place"
-  in let
     u12 = putStrLn ("primes below 50: " ++ debug (primesBelow 50))
-  in let
     u13 = putStrLn "== sequences and maps"
-  in let
     counts = wordCounts "the cat and the hat and the bat"
   in putStrLn ("\"the\" appears " ++ display (H.getOr 0 "the" counts) ++ " times, \"cat\" " ++ display (H.getOr 0 "cat" counts))
 
@@ -127,7 +113,6 @@ factorialIsGenericOverItsNumberType : () -> () ! Test
 factorialIsGenericOverItsNumberType u =
   let
     a = assertEq (factorial 20) 2432902008176640000 "an Int"
-  in let
     b =
       assertEq (Big.show (factorial (Big.fromInt 25))) "15511210043330985984000000" "exact as a BigInt"
   in assertEq (factorial (toUInt8 5)) (toUInt8 120) "and a UInt8 while it fits"
