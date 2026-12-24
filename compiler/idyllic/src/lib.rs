@@ -11,6 +11,7 @@
 //! here: it is the `idyll` command, in idyll-driver/.
 
 mod derive;
+pub mod editing;
 mod macros;
 pub mod extract;
 pub mod inspect;

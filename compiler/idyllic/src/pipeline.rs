@@ -357,11 +357,17 @@ pub(crate) struct Lexed {
 
 /// How a macro's program is checked: quietly, its errors read by the macro
 /// pass rather than printed.
-const MACRO_OPTIONS: Options = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
+pub(crate) const MACRO_OPTIONS: Options = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
 
 pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
     let file = map.add(name, text);
+    lexed(map, file, diagnostics)
+}
+
+/// [`lex`], of a file already added to `map`.
+pub(crate) fn lexed(map: &SourceMap, file: usize, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
     let base = map.file(file).base;
+    let text = map.file(file).text.as_str();
     let lexed = lexer::tokenize(text);
     diagnostics.extend(lexed.diagnostics.into_iter().map(|d| d.shifted(base)));
     let laid_out = layout::layout(&LineIndex::new(text), &lexed.tokens);
@@ -395,13 +401,13 @@ pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cf
 /// read whole, with what all its modules do. Its own, once each, go with it
 /// to the packages that depend on it. Two that disagree are an error, where
 /// the later is declared.
-struct PackageFixities {
-    whole: parser::Fixities,
-    parts: Vec<parser::Fixities>,
-    own: Vec<(String, idyllic_ast::Fixity)>,
+pub(crate) struct PackageFixities {
+    pub(crate) whole: parser::Fixities,
+    pub(crate) parts: Vec<parser::Fixities>,
+    pub(crate) own: Vec<(String, idyllic_ast::Fixity)>,
 }
 
-fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: &[crate::parts::Part], diagnostics: &mut Vec<Diagnostic>) -> PackageFixities {
+pub(crate) fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: &[crate::parts::Part], diagnostics: &mut Vec<Diagnostic>) -> PackageFixities {
     let nowhere = Span::new(0, 0);
     let mut elsewhere: Vec<(idyllic_ast::Ident, idyllic_ast::Fixity)> =
         deps.iter().flat_map(|p| p.fixities.iter().map(|(op, f)| (Spanned::new(op.clone(), nowhere), *f))).collect();
@@ -443,7 +449,7 @@ fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: 
 }
 
 /// A fingerprint of a fixity table, for what a part is compiled from.
-fn fixity_salt(table: &parser::Fixities) -> u64 {
+pub(crate) fn fixity_salt(table: &parser::Fixities) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut entries: Vec<_> = table.iter().collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -1080,6 +1086,11 @@ pub struct Analysis {
     pub occurrences: Vec<rename::Occurrence>,
     /// The package checked, if that was asked for.
     pub checked: Option<typecheck::TypeCheckResult>,
+    /// What it was checked against besides its dependencies: for a part
+    /// of a package read a part at a time (see [`crate::editing`]), the
+    /// parts of its own package it imports, compiled. None for a package
+    /// read whole.
+    pub imported: Vec<std::rc::Rc<CompiledPackage>>,
 }
 
 /// Read and rename a package whole, against `deps` and Std, and with
@@ -1167,7 +1178,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     if let Some(checked) = &checked {
         occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
     }
-    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked }
+    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked, imported: Vec::new() }
 }
 
 /// Where a package built to be debugged was written (see
@@ -1206,7 +1217,7 @@ fn places(package: &PackageSource, debug_info: Option<&std::path::Path>, sources
 /// is compiled from (see [`PartStore`]): `imported` are the keys of the
 /// parts before it, of which it imports those its [`crate::parts::Part`]
 /// says.
-fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, visibility: bool, imported: &[u64], salt: u64) -> (String, u64) {
+pub(crate) fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, visibility: bool, imported: &[u64], salt: u64) -> (String, u64) {
     use std::hash::Hasher;
     let mut h = std::hash::DefaultHasher::new();
     let text = |h: &mut std::hash::DefaultHasher, s: &str| {
@@ -1237,7 +1248,7 @@ fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, vi
 /// `includeStr` and their digests: what the parts that import it are keyed
 /// by, so that a file edited is a change to them too. The same `key` for a
 /// part that embeds nothing.
-fn embedded_key(key: u64, embedded: &[(String, u64)]) -> u64 {
+pub(crate) fn embedded_key(key: u64, embedded: &[(String, u64)]) -> u64 {
     use std::hash::Hasher;
     if embedded.is_empty() {
         return key;
@@ -1359,36 +1370,38 @@ fn parted(
 
 /// What a part of a package is checked from, besides the packages and the
 /// parts it is checked against.
-struct PartInputs<'a> {
-    package: &'a PackageSource,
-    asts: &'a [idyllic_ast::Program],
-    prelude: &'a idyllic_ast::Program,
-    sources: &'a SourceMap,
-    visibility_mentioned: bool,
-    entry: bool,
-    debug_info: Option<&'a std::path::Path>,
+pub(crate) struct PartInputs<'a> {
+    pub(crate) package: &'a PackageSource,
+    pub(crate) asts: &'a [idyllic_ast::Program],
+    pub(crate) prelude: &'a idyllic_ast::Program,
+    pub(crate) sources: &'a SourceMap,
+    pub(crate) visibility_mentioned: bool,
+    pub(crate) entry: bool,
+    pub(crate) debug_info: Option<&'a std::path::Path>,
 }
 
 /// A part of a package, checked.
-struct PartChecked {
-    module: idyllic_hir::Module,
-    spans: idyllic_hir::SpanTable,
-    checked: typecheck::TypeCheckResult,
+pub(crate) struct PartChecked {
+    pub(crate) module: idyllic_hir::Module,
+    pub(crate) spans: idyllic_hir::SpanTable,
+    pub(crate) checked: typecheck::TypeCheckResult,
     /// what renaming and checking it said
-    said: Vec<Diagnostic>,
+    pub(crate) said: Vec<Diagnostic>,
     /// the files it embedded with `includeStr`, and their digests
-    embedded: Vec<(String, u64)>,
+    pub(crate) embedded: Vec<(String, u64)>,
     declared: Vec<Declaration>,
     /// its definitions' types, each by where in the sources it is
     decls: Vec<(usize, String, String)>,
     /// the unique after the last it named anything with
-    end: usize,
+    pub(crate) end: usize,
+    /// every name written in it, bound or used (see [`Analysis::occurrences`])
+    pub(crate) occurrences: Vec<rename::Occurrence>,
 }
 
 /// A part of a package renamed and checked, its own things named from
 /// `first` on, against `all`, every package the package depends on, and
 /// `imported`, the compiled parts it imports.
-fn check_part(
+pub(crate) fn check_part(
     inputs: &PartInputs<'_>,
     part: &crate::parts::Part,
     all: &[&CompiledPackage],
@@ -1422,7 +1435,9 @@ fn check_part(
     let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);
     let declared = declarations(&checked, &renamed.spans, sources);
     let decls = checked.decl_types.iter().map(|(id, x, ty)| (renamed.spans.get(*id).map_or(usize::MAX, |s| s.start), x.clone(), ty.to_string())).collect();
-    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end }
+    let mut occurrences = renamed.occurrences;
+    occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
+    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end, occurrences }
 }
 
 /// What a part built to be debugged is keyed by besides (see

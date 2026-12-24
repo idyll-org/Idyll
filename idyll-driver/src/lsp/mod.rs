@@ -21,7 +21,7 @@ use features::At;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use serde_json::{json, Value};
 use state::{guarded, Facts, State};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -54,7 +54,7 @@ pub fn serve() -> Result<(), String> {
     // `initialized` -- a request, `$/setTrace` -- is answered as anything
     // after it is, rather than taken for a broken handshake)
     let _ = connection.sender.send(Message::Response(Response::new_ok(id, result)));
-    let mut server = Server { state: State::default(), encoding, connection: &connection };
+    let mut server = Server { state: State::default(), encoding, connection: &connection, backlog: VecDeque::new(), changed: HashMap::new() };
     let outcome = server.run();
     drop(server);
     drop(connection);
@@ -147,31 +147,54 @@ struct Server<'c> {
     state: State,
     encoding: Encoding,
     connection: &'c Connection,
+    /// what the editor sent that has been read, not yet handled
+    backlog: VecDeque<Message>,
+    /// when each file the editor has open was last changed
+    changed: HashMap<String, std::time::Instant>,
 }
 
 impl Server<'_> {
     fn run(&mut self) -> Result<(), String> {
         let receiver = self.connection.receiver.clone();
         loop {
-            let message = if self.state.stale.is_empty() && self.state.cleared.is_empty() {
-                match receiver.recv() {
+            let message = match self.backlog.pop_front() {
+                Some(m) => m,
+                None if self.state.stale.is_empty() && self.state.cleared.is_empty() => match receiver.recv() {
                     Ok(m) => m,
                     Err(_) => return Ok(()),
-                }
-            } else {
-                match receiver.recv_timeout(QUIET) {
+                },
+                None => match receiver.recv_timeout(QUIET) {
                     Ok(m) => m,
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                         self.publish();
                         continue;
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return Ok(()),
-                }
+                },
             };
             match message {
                 Message::Request(req) => {
                     if self.connection.handle_shutdown(&req).map_err(|e| e.to_string())? {
                         return Ok(());
+                    }
+                    // what the editor has sent since: a request it has
+                    // since cancelled, or about a file it has since
+                    // changed, is not worth analysing for (it asks again)
+                    self.backlog.extend(receiver.try_iter());
+                    // and one about a file changed a moment ago waits a
+                    // moment for the next keystroke, which would overtake it
+                    if let Some(at) = self.settling(&req) {
+                        while self.overtaken(&req).is_none() {
+                            let Some(left) = (at + QUIET).checked_duration_since(std::time::Instant::now()) else { break };
+                            match receiver.recv_timeout(left) {
+                                Ok(m) => self.backlog.push_back(m),
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    if let Some(gone) = self.overtaken(&req) {
+                        self.send(Message::Response(gone));
+                        continue;
                     }
                     let response = self.request(req);
                     self.send(Message::Response(response));
@@ -185,6 +208,36 @@ impl Server<'_> {
                 Message::Response(_) => {}
             }
         }
+    }
+
+    /// When the file `req` is about was last changed, if it was less than
+    /// [`QUIET`] ago and `req` is one a change overtakes.
+    fn settling(&self, req: &Request) -> Option<std::time::Instant> {
+        let uri = req.params.pointer("/textDocument/uri").and_then(Value::as_str)?;
+        let at = *self.changed.get(uri)?;
+        (OVERTAKEN.contains(&req.method.as_str()) && at.elapsed() < QUIET).then_some(at)
+    }
+
+    /// What `req` is answered with if it is not worth answering, as what
+    /// the editor sent after it says: it was cancelled
+    /// (`$/cancelRequest`), or the file it is about was changed since
+    /// (and a request for semantic tokens or the like is sent again for
+    /// the new text). A request about anything else is answered.
+    fn overtaken(&self, req: &Request) -> Option<Response> {
+        let cancelled = self.backlog.iter().any(|m| {
+            matches!(m, Message::Notification(n) if n.method == "$/cancelRequest" && n.params.get("id").is_some_and(|id| request_id(id) == Some(req.id.clone())))
+        });
+        if cancelled {
+            return Some(Response::new_err(req.id.clone(), REQUEST_CANCELLED, "cancelled".into()));
+        }
+        let uri = req.params.pointer("/textDocument/uri").and_then(Value::as_str)?;
+        if !OVERTAKEN.contains(&req.method.as_str()) {
+            return None;
+        }
+        let changed = self.backlog.iter().any(|m| {
+            matches!(m, Message::Notification(n) if n.method == "textDocument/didChange" && n.params.pointer("/textDocument/uri").and_then(Value::as_str) == Some(uri))
+        });
+        changed.then(|| Response::new_err(req.id.clone(), CONTENT_MODIFIED, "the file has changed since".into()))
     }
 
     fn send(&self, message: Message) {
@@ -203,12 +256,16 @@ impl Server<'_> {
                 self.state.package_of(&path);
             }
             "textDocument/didChange" => {
+                self.changed.insert(uri.clone(), std::time::Instant::now());
                 // (the whole text, as the server asked for it)
                 if let Some(text) = p.get("contentChanges").and_then(Value::as_array).and_then(|c| c.last()).and_then(|c| c.get("text")).and_then(Value::as_str) {
                     self.state.edit(&uri, text.to_string());
                 }
             }
-            "textDocument/didClose" => self.state.close(&uri),
+            "textDocument/didClose" => {
+                self.changed.remove(&uri);
+                self.state.close(&uri);
+            }
             "workspace/didChangeWatchedFiles" => {
                 let changes = p.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
                 for c in changes {
@@ -225,13 +282,25 @@ impl Server<'_> {
     /// modules, and clear what was published for a file that no longer has
     /// anything wrong (or that no package holds).
     fn publish(&mut self) {
-        let stale: Vec<usize> = self.state.stale.drain().collect();
+        let mut stale: Vec<usize> = self.state.stale.drain().collect();
+        stale.sort_unstable();
         let mut cleared: HashSet<PathBuf> = self.state.cleared.drain().collect();
         let open: HashMap<PathBuf, String> = self.open_uris();
-        for p in stale {
+        let receiver = self.connection.receiver.clone();
+        while let Some(p) = stale.pop() {
             let encoding = self.encoding;
-            let Some((pkg, facts)) = self.state.analysed(p) else { continue };
-            let mut found = diagnostics(pkg, &facts, encoding);
+            // a part at a time, and not while the editor waits for an
+            // answer: what is left is published once it is quiet again
+            let mut stop = || !receiver.is_empty();
+            let Some((pkg, mut found)) = self.found(p, encoding, &mut stop) else {
+                if self.state.packages.get(p).is_some_and(Option::is_some) && stop() {
+                    self.state.stale.insert(p);
+                    self.state.stale.extend(stale);
+                    self.state.cleared.extend(cleared);
+                    return;
+                }
+                continue;
+            };
             // (each open file is told, if only that nothing is wrong)
             for m in &pkg.read.modules {
                 if open.contains_key(&m.disk) && !found.iter().any(|(p, _)| *p == m.disk) {
@@ -263,6 +332,39 @@ impl Server<'_> {
             let uri = open.get(&path).cloned().unwrap_or_else(|| uri_of(&path));
             self.send(publish_message(&uri, Vec::new()));
         }
+    }
+
+    /// What is wrong with package `p`, by file: its parts checked where
+    /// they changed (see [`idyllic::editing::diagnose`]), or, if it is not
+    /// read in parts, the package analysed whole. `None` if it could not be
+    /// read, or `stop` stopped it.
+    fn found(&mut self, p: usize, encoding: Encoding, stop: &mut dyn FnMut() -> bool) -> Option<(&state::Package, Vec<(PathBuf, Vec<Value>)>)> {
+        let pkg = self.state.packages.get_mut(p)?.as_mut()?;
+        if pkg.parted {
+            let (read, memory) = (&pkg.read, &pkg.memory);
+            match guarded(|| read.diagnose(&mut memory.borrow_mut(), stop)) {
+                Ok(Some(Some(d))) => {
+                    let pkg = self.state.packages[p].as_ref()?;
+                    let mut found = placed(pkg, &d.diagnostics, &d.sources, None, encoding);
+                    for (at, ty) in &d.tests {
+                        let Some((m, start)) = d.sources.locate(at.start).filter(|(m, _)| *m < pkg.read.modules.len()) else { continue };
+                        let file = d.sources.file(m);
+                        let end = at.end.saturating_sub(file.base).min(file.text.len());
+                        let Some((a, b)) = names::name_part(&file.text[start..end]) else { continue };
+                        test_of_type(&file.text, (start + a, start + b), ty, encoding, &mut found[m]);
+                    }
+                    return Some((pkg, by_file(pkg, found)));
+                }
+                Ok(Some(None)) => return None,
+                Ok(None) => pkg.parted = false,
+                Err(_) => {
+                    pkg.memory.borrow_mut().clear();
+                    pkg.parted = false;
+                }
+            }
+        }
+        let (pkg, facts) = self.state.analysed(p)?;
+        Some((pkg, diagnostics(pkg, &facts, encoding)))
     }
 
     /// The URI each open file is known by in the editor, by its path.
@@ -313,7 +415,9 @@ impl Server<'_> {
         let Some(path) = self.state.docs.get(&uri).map(|d| d.path.clone()) else { return Ok(empty(&req.method)) };
         let Some((p_ix, module)) = self.state.package_of(&path) else { return Ok(empty(&req.method)) };
         let open: HashMap<PathBuf, String> = self.open_uris();
-        let Some((pkg, facts)) = self.state.analysed(p_ix) else { return Ok(empty(&req.method)) };
+        let whole = WHOLE.contains(&req.method.as_str());
+        let answered = if whole { self.state.analysed(p_ix) } else { self.state.focused(p_ix, module) };
+        let Some((pkg, facts)) = answered else { return Ok(empty(&req.method)) };
         let new_lines = Lines::new(&text, encoding);
         let offset = p.get("position").map_or(0, |pos| new_lines.offset_of(pos));
         // A file that does not parse is known as it was when it last did:
@@ -434,6 +538,34 @@ fn remap(v: &mut Value, uri: &str, old: &Lines, new: &Lines, shift: &Shift) {
     }
 }
 
+/// The protocol's `RequestCancelled` and `ContentModified`.
+const REQUEST_CANCELLED: i32 = -32800;
+const CONTENT_MODIFIED: i32 = -32801;
+
+/// The requests about a file that are not answered once the file has
+/// changed after them: what the editor asks again of the new text, or
+/// asked of where the cursor was.
+const OVERTAKEN: &[&str] = &[
+    "textDocument/semanticTokens/full",
+    "textDocument/inlayHint",
+    "textDocument/codeLens",
+    "textDocument/documentHighlight",
+    "textDocument/hover",
+];
+
+/// A request's id, as a `$/cancelRequest` names it.
+fn request_id(id: &Value) -> Option<RequestId> {
+    match id {
+        Value::Number(n) => n.as_i64().and_then(|n| i32::try_from(n).ok()).map(RequestId::from),
+        Value::String(s) => Some(RequestId::from(s.clone())),
+        _ => None,
+    }
+}
+
+/// The requests answered from the package analysed whole, rather than from
+/// the part of it the file is in: those about every place a name is.
+const WHOLE: &[&str] = &["textDocument/references", "textDocument/prepareRename", "textDocument/rename"];
+
 /// Every request the server answers.
 const SERVED: &[&str] = &[
     "textDocument/hover",
@@ -495,10 +627,19 @@ fn named_in_message(facts: &Facts, message: &str) -> Option<(usize, (usize, usiz
 /// one about a place outside the package (the prelude's) is not said.
 fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(PathBuf, Vec<Value>)> {
     let analysis = &facts.analysis;
+    let mut by = placed(pkg, &analysis.diagnostics, &analysis.sources, Some(facts), encoding);
+    wrong_tests(pkg, facts, encoding, &mut by);
+    by_file(pkg, by)
+}
+
+/// Each of `found`, a diagnostic pointing into `sources`, in the module of
+/// the package it is about (see [`diagnostics`]); one about no place, on
+/// the name it is about where `facts` can say where that is.
+fn placed(pkg: &state::Package, found: &[idyllic_diagnostics::Diagnostic], sources: &idyllic_span::SourceMap, facts: Option<&Facts>, encoding: Encoding) -> Vec<Vec<Value>> {
     let modules = pkg.read.modules.len();
     let mut by: Vec<Vec<Value>> = vec![Vec::new(); modules];
-    let place = |offset: usize| analysis.sources.locate(offset).filter(|(m, _)| *m < modules);
-    for d in &analysis.diagnostics {
+    let place = |offset: usize| sources.locate(offset).filter(|(m, _)| *m < modules);
+    for d in found {
         let severity = match d.severity {
             idyllic_diagnostics::Severity::Error => 1,
             idyllic_diagnostics::Severity::Warning => 2,
@@ -508,16 +649,16 @@ fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(
         let (module, range) = match primary {
             Some(l) => {
                 let (m, s) = place(l.span.start).expect("found");
-                let file = analysis.sources.file(m);
+                let file = sources.file(m);
                 let e = l.span.end.saturating_sub(file.base).clamp(s, file.text.len());
                 if !matches!(l.message.as_str(), "" | "used here") {
                     message = format!("{message}: {}", l.message);
                 }
                 (m, Lines::new(&file.text, encoding).range((s, e)))
             }
-            None if d.labels.is_empty() => match named_in_message(facts, &d.message) {
-                Some((m, span)) => (m, Lines::new(&analysis.sources.file(m).text, encoding).range(span)),
-                None => (0, Lines::new(&analysis.sources.file(0).text, encoding).range((0, 0))),
+            None if d.labels.is_empty() => match facts.and_then(|f| named_in_message(f, &d.message)) {
+                Some((m, span)) => (m, Lines::new(&sources.file(m).text, encoding).range(span)),
+                None => (0, Lines::new(&sources.file(0).text, encoding).range((0, 0))),
             },
             None => continue,
         };
@@ -531,7 +672,7 @@ fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(
             .filter(|l| !std::ptr::eq(*l, primary.expect("a primary label")) && !l.message.is_empty())
             .filter_map(|l| {
                 let (m, s) = place(l.span.start)?;
-                let file = analysis.sources.file(m);
+                let file = sources.file(m);
                 let e = l.span.end.saturating_sub(file.base).clamp(s, file.text.len());
                 Some(json!({
                     "location": { "uri": uri_of(&pkg.read.modules[m].disk), "range": Lines::new(&file.text, encoding).range((s, e)) },
@@ -545,28 +686,9 @@ fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(
         }
         by[module].push(diag);
     }
-    // a test that is not `() -> ()`, which `idyll test` refuses, though
-    // checking a package as a library does not look
-    for &u in &analysis.module.tests {
-        let Some(&(m, span)) = facts.index.binder.get(&u) else { continue };
-        let Some(ty) = names::core_type_of(&pkg.read, analysis, &facts.index, u) else { continue };
-        let sig = crate::find::shape::Sig::of_core(&ty);
-        let unit = crate::find::shape::Ty::Con("()".into(), Vec::new());
-        if sig.args == [unit.clone()] && sig.result == unit {
-            continue;
-        }
-        let file = analysis.sources.file(m);
-        let name = &file.text[span.0..span.1];
-        by[m].push(json!({
-            "range": Lines::new(&file.text, encoding).range(span),
-            "severity": 1,
-            "source": "idyll",
-            "message": format!("a test has the wrong type: {name} is {ty}\na test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff"),
-        }));
-    }
     // what kept the package from being read whole, in the file opened
     for problem in &pkg.read.problems {
-        let this = &analysis.sources.file(pkg.read.this).text;
+        let this = &sources.file(pkg.read.this).text;
         by[pkg.read.this].push(json!({
             "range": Lines::new(this, encoding).range((0, 0)),
             "severity": 2,
@@ -574,5 +696,35 @@ fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(
             "message": problem,
         }));
     }
+    by
+}
+
+/// A test that is not `() -> ()`, which `idyll test` refuses, though
+/// checking a package as a library does not look: of the tests `facts`
+/// checked, added to `by`, by module.
+fn wrong_tests(pkg: &state::Package, facts: &Facts, encoding: Encoding, by: &mut [Vec<Value>]) {
+    let analysis = &facts.analysis;
+    for &u in &analysis.module.tests {
+        let Some(&(m, span)) = facts.index.binder.get(&u) else { continue };
+        let Some(ty) = names::core_type_of(&pkg.read, analysis, &facts.index, u) else { continue };
+        test_of_type(&analysis.sources.file(m).text, span, &ty, encoding, &mut by[m]);
+    }
+}
+
+/// What is said of the test whose name is at `span` of `text`, of type
+/// `ty`, if that is not `() -> ()`, added to `out`.
+fn test_of_type(text: &str, span: (usize, usize), ty: &idyllic_typecheck::core::Core, encoding: Encoding, out: &mut Vec<Value>) {
+    let sig = crate::find::shape::Sig::of_core(ty);
+    let unit = crate::find::shape::Ty::Con("()".into(), Vec::new());
+    if sig.args == [unit.clone()] && sig.result == unit {
+        return;
+    }
+    let name = &text[span.0..span.1];
+    let message = format!("a test has the wrong type: {name} is {ty}\na test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff");
+    out.push(json!({ "range": Lines::new(text, encoding).range(span), "severity": 1, "source": "idyll", "message": message }));
+}
+
+/// `by`, a list for each module, as the files that have anything in theirs.
+fn by_file(pkg: &state::Package, by: Vec<Vec<Value>>) -> Vec<(PathBuf, Vec<Value>)> {
     by.into_iter().enumerate().filter(|(_, l)| !l.is_empty()).map(|(m, l)| (pkg.read.modules[m].disk.clone(), l)).collect()
 }

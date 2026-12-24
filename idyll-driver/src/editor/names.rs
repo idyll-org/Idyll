@@ -151,6 +151,31 @@ impl Read {
     }
 
     fn analysed(&self, texts: Option<&[String]>, check: bool, program: bool) -> Analysis {
+        self.with_source(texts, |source, deps| if program { compiler::analyse_program(source, deps) } else { compiler::analyse_package(source, deps, check) })
+    }
+
+    /// Module `module` checked with the rest of its part, the parts it
+    /// imports taken from `memory` where they have not changed (see
+    /// [`idyllic::editing::focus`]): what an editor asks about the module
+    /// is answered from it.
+    /// With `texts`, the modules' texts are those rather than as read.
+    pub fn focus(&self, memory: &mut idyllic::editing::Memory, module: usize, texts: Option<&[String]>) -> idyllic::editing::Focused {
+        self.with_source(texts, |source, deps| idyllic::editing::focus(source, deps, memory, module))
+    }
+
+    /// What is wrong with the package, a part at a time (see
+    /// [`idyllic::editing::diagnose`]).
+    pub fn diagnose(
+        &self,
+        memory: &mut idyllic::editing::Memory,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Option<idyllic::editing::Diagnosed>> {
+        self.with_source(None, |source, deps| idyllic::editing::diagnose(source, deps, memory, stop))
+    }
+
+    /// `f` given the package to compile, its modules' texts as read or
+    /// `texts` in their place, and what it depends on.
+    fn with_source<R>(&self, texts: Option<&[String]>, f: impl FnOnce(&PackageSource, Deps<'_>) -> R) -> R {
         let source = PackageSource {
             name: self.package.clone(),
             version: self.version.clone(),
@@ -168,15 +193,24 @@ impl Read {
             cfg: self.cfg.clone(),
             root: None,
         };
-        let run = |deps: Deps<'_>| if program { compiler::analyse_program(&source, deps) } else { compiler::analyse_package(&source, deps, check) };
         match &self.deps {
-            None => run(Deps::default()),
+            None => f(&source, Deps::default()),
             Some(d) => {
                 let all: Vec<&CompiledPackage> = d.all.iter().collect();
                 let direct: Vec<(&str, &CompiledPackage)> = d.direct.iter().map(|(n, i)| (n.as_str(), &d.all[*i])).collect();
-                run(Deps { all: &all, direct: &direct, first_unique: d.first_unique, ..Deps::default() })
+                f(&source, Deps { all: &all, direct: &direct, first_unique: d.first_unique, ..Deps::default() })
             }
         }
+    }
+
+    /// What `analysis` was checked against, by the names they are called:
+    /// the packages the package depends on (see [`Read::compiled`]), and
+    /// the parts of its own it imports, for a part read alone (by the
+    /// package's name).
+    pub fn compiled_in<'a>(&'a self, analysis: &'a Analysis) -> Vec<(&'a str, &'a CompiledPackage)> {
+        let mut all = self.compiled();
+        all.extend(analysis.imported.iter().map(|p| (self.package.as_str(), &**p)));
+        all
     }
 
     /// The packages it depends on, compiled, Std among them, each by the
@@ -294,7 +328,7 @@ impl Index {
     pub fn new(read: &Read, analysis: &Analysis) -> Index {
         let module = &analysis.module;
         let own = module.uniques.0..module.uniques.1;
-        let compiled = read.compiled();
+        let compiled = read.compiled_in(analysis);
         let info = infos(module, &compiled);
         let external = externals(&compiled);
         let expected = |u: usize| info.get(&u).map(|i| i.text.as_str()).or_else(|| external.get(&u).map(|e| e.1.as_str()));
@@ -737,7 +771,7 @@ pub fn names(read: &Read) -> Names {
 pub fn type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -> Option<String> {
     match index.info.get(&u) {
         Some(i) => analysis.checked.as_ref().and_then(|c| shown(c, i.at)),
-        None => imported_type(&read.compiled(), u),
+        None => imported_type(&read.compiled_in(analysis), u),
     }
 }
 
@@ -758,14 +792,14 @@ pub fn core_type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -
             let ty = ty.zonked(&checked.meta_solutions);
             (!ty.mentions_error()).then_some(ty)
         }
-        None => read.compiled().iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.clone()),
+        None => read.compiled_in(analysis).iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.clone()),
     }
 }
 
 /// Every name module `this` of `read`'s package binds and uses, from the
 /// package as `analysis` read it.
 pub fn names_in(read: &Read, analysis: &Analysis, index: &Index, this: usize) -> Names {
-    let compiled = read.compiled();
+    let compiled = read.compiled_in(analysis);
     let module = &analysis.module;
     let text = &analysis.sources.file(this).text;
     let base = analysis.sources.file(this).base;
