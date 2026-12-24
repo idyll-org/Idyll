@@ -88,6 +88,24 @@ abs n
 An `if` that does not fit on one line puts `then` and `else` a line each, a
 level in.
 
+### Pipe chains
+
+A chain of `|>` steps (or of `<|` steps) that fits on one line stays on
+one. One that does not puts the value alone on its first line and each
+step on a line of its own, a level in, its operator first. A chain that
+mixes other operators with the pipes is left as it was written.
+(*Chris*, 2026-12-24.)
+
+```idris
+long xs =
+  xs
+    |> filter (\x -> x % 2 == 0)
+    |> map (\x -> x * x * x * x + 1)
+    |> map (\x -> x + 1000000)
+    |> map (\x -> x + 1)
+    |> sum
+```
+
 ### Signatures
 
 A signature that fits on one line stays on one. One that does not is set

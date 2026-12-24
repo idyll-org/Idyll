@@ -64,7 +64,7 @@ impl Lock {
     /// Read the lockfile beside `dir`, or an empty one when there is none --
     /// which is what a first build sees.
     pub fn load(dir: &Path) -> Lock {
-        let text = std::fs::read_to_string(dir.join(FILE)).or_else(|_| std::fs::read_to_string(dir.join(OLD_FILE)));
+        let text = crate::package::read_text(&dir.join(FILE)).or_else(|_| crate::package::read_text(&dir.join(OLD_FILE)));
         let Ok(text) = text else {
             return Lock::default();
         };
@@ -158,19 +158,30 @@ impl Lock {
              # another machine the build you tested. Change it with `idyll update`.\n\n",
         );
         out.push_str(&format!("version = {VERSION}\n"));
+        // Every value quoted and escaped, so that none can end its line early
+        // and start another.
+        let q = crate::toml_text::quote;
         for p in &sorted {
             out.push_str("\n[[package]]\n");
-            out.push_str(&format!("name = \"{}\"\n", p.name));
-            out.push_str(&format!("source = \"{}\"\n", p.source));
+            out.push_str(&format!("name = {}\n", q(&p.name)));
+            out.push_str(&format!("source = {}\n", q(&p.source)));
             if let Some(v) = &p.version {
-                out.push_str(&format!("version = \"{v}\"\n"));
+                out.push_str(&format!("version = {}\n", q(v)));
             }
-            out.push_str(&format!("rev = \"{}\"\n", p.rev));
+            out.push_str(&format!("rev = {}\n", q(&p.rev)));
             if !p.tree.is_empty() {
-                out.push_str(&format!("tree = \"{}\"\n", p.tree));
+                out.push_str(&format!("tree = {}\n", q(&p.tree)));
             }
         }
         out
+    }
+
+    /// Whether writing this lockfile beside `dir` would change what is there:
+    /// what `--locked` refuses.
+    pub fn would_change(&self, dir: &Path) -> bool {
+        let text = self.render();
+        let had = crate::package::read_text(&dir.join(FILE)).or_else(|_| crate::package::read_text(&dir.join(OLD_FILE)));
+        had.map_or(true, |had| had != text)
     }
 
     /// Write the lockfile beside `dir`, but only when it would change: an
@@ -184,15 +195,47 @@ impl Lock {
             .map(|entries| entries.flatten().any(|e| e.file_name() == OLD_FILE))
             .unwrap_or(false);
         if old_there {
+            // (a rename moves a link, never what it points at)
             std::fs::rename(dir.join(OLD_FILE), &path)?;
         }
         let text = self.render();
-        if std::fs::read_to_string(&path).is_ok_and(|had| had == text) {
+        let is_file = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+        if is_file && std::fs::read_to_string(&path).is_ok_and(|had| had == text) {
             return Ok(());
         }
-        std::fs::write(path, text)
+        write_replacing(&path, &text)
     }
 }
+
+/// Put `text` at `path` whole or not at all: written to a new file beside it
+/// and renamed over it. An interrupted write leaves the old file, not half a
+/// new one; and whatever was at `path` -- a link included -- is replaced,
+/// never written through.
+pub fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut n = 0u32;
+    let (tmp, mut file) = loop {
+        let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
+        // `create_new`: never a file, or a link, that is already there
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    drop(file);
+    match written.and_then(|()| std::fs::rename(&tmp, path)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 
 /// Where the lockfile for a build rooted at `entry` belongs.
 ///
@@ -240,10 +283,7 @@ pub fn describes(source: &str) -> String {
 }
 
 fn unquote(s: &str) -> String {
-    s.trim()
-        .trim_start_matches('"')
-        .trim_end_matches('"')
-        .to_string()
+    crate::toml_text::string(s).unwrap_or_else(|| s.trim().trim_matches('"').to_string())
 }
 
 /// A dependency that the lockfile pinned but the manifest no longer matches.
@@ -332,6 +372,52 @@ mod tests {
         lock.retain(&keep);
         assert_eq!(lock.packages.len(), 1);
         assert_eq!(lock.packages[0].name, "json");
+    }
+
+    /// Whatever a name or a source holds, it is one value on one line, and
+    /// read back as it was.
+    #[test]
+    fn every_value_is_written_so_it_reads_back_as_itself() {
+        let mut lock = Lock::default();
+        lock.insert(Locked {
+            name: "X$(touch${IFS}/tmp/x)".to_string(),
+            source: "git+https://e.com/a\"b\\c\n[[package]]\nname = \"Evil\"?tag=v1".to_string(),
+            rev: "aaa".to_string(),
+            tree: "t\"t".to_string(),
+            version: Some("1.0.0\"".to_string()),
+        });
+        let text = lock.render();
+        assert_eq!(text.lines().filter(|l| l.trim() == "[[package]]").count(), 1, "{text}");
+        assert_eq!(Lock::parse(&text), lock);
+    }
+
+    /// The lockfile is replaced, never written through: a link in its place
+    /// is replaced by the file, and what it pointed at is left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn saving_replaces_a_link_rather_than_writing_through_it() {
+        let dir = std::env::temp_dir().join(format!("idyll-lock-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("pkg")).unwrap();
+        std::fs::write(dir.join("precious"), "precious\n").unwrap();
+        std::os::unix::fs::symlink("../precious", dir.join("pkg").join(FILE)).unwrap();
+        let mut lock = Lock::default();
+        lock.insert(entry("json", "aaa"));
+        lock.save(&dir.join("pkg")).expect("saved");
+        assert_eq!(std::fs::read_to_string(dir.join("precious")).unwrap(), "precious\n");
+        let meta = std::fs::symlink_metadata(dir.join("pkg").join(FILE)).unwrap();
+        assert!(meta.file_type().is_file(), "the link was replaced by the lockfile");
+        assert_eq!(Lock::load(&dir.join("pkg")), lock);
+        // and by its old name too
+        std::fs::remove_file(dir.join("pkg").join(FILE)).unwrap();
+        std::os::unix::fs::symlink("../precious", dir.join("pkg").join(OLD_FILE)).unwrap();
+        lock.save(&dir.join("pkg")).expect("saved");
+        assert_eq!(std::fs::read_to_string(dir.join("precious")).unwrap(), "precious\n");
+        assert!(std::fs::symlink_metadata(dir.join("pkg").join(FILE)).unwrap().file_type().is_file());
+        // nothing left behind beside it
+        let names: Vec<_> = std::fs::read_dir(dir.join("pkg")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, [FILE]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

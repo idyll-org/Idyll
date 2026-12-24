@@ -324,7 +324,9 @@ pub fn layout(src: &str, tree: &Syntax, kept: &std::collections::HashSet<usize>)
     closed_by_a_break(src, tree, &mut breaks);
     let mut alone = std::collections::HashSet::new();
     applications_alone(tree, &mut alone);
-    let st = Style { src, breaks, alone, kept };
+    let mut piped = std::collections::HashSet::new();
+    pipes(src, tree, &mut piped);
+    let st = Style { src, breaks, alone, kept, piped };
     let out = doc::render(WIDTH, st.doc_of(tree, true));
     // A line of nothing but its indent is an empty one; and the text ends
     // with a line's end if it did.
@@ -370,6 +372,8 @@ struct Style<'s> {
     alone: std::collections::HashSet<usize>,
     /// Where the items to keep as they were written start.
     kept: &'s std::collections::HashSet<usize>,
+    /// Where the pipe chains start, and the steps of each (see [`pipes`]).
+    piped: std::collections::HashSet<usize>,
 }
 
 /// Where each application that is the whole of a term a rule sets out -- a
@@ -399,6 +403,47 @@ fn applications_alone(s: &Syntax, out: &mut std::collections::HashSet<usize>) {
     }
     walk(s, s.kind(), out)
 }
+
+/// Where each pipe chain starts, and each of its steps, into `out`: a chain
+/// of applications whose every operator is `|>`, or every one `<|`. A pipe
+/// chain is on one line if it fits, and if not the value (or, for `<|`, the
+/// function) is alone on the first line and each step is on a line of its
+/// own, a level in, its operator first (*Chris*, 2026-12-24):
+///
+/// ```text
+/// xs
+///   |> filter (\x -> x % 2 == 0)
+///   |> sum
+/// ```
+///
+/// Any other chain of operators is broken where the text broke it.
+fn pipes(src: &str, s: &Syntax, out: &mut std::collections::HashSet<usize>) {
+    let Syntax::Branch(b) = s else { return };
+    if b.kind == Kind::Chain {
+        let links: Vec<&Branch> = b
+            .kids
+            .iter()
+            .filter_map(|k| match k {
+                Syntax::Branch(l) if l.kind == Kind::Link => Some(l),
+                _ => None,
+            })
+            .collect();
+        let op = |l: &Branch| l.kids.iter().find(|k| !k.is_trivia()).map(|t| t.text(src));
+        let first = links.first().and_then(|l| op(l));
+        if matches!(first, Some("|>" | "<|")) && links.iter().all(|l| op(l) == first) {
+            out.insert(b.from);
+            out.extend(links.iter().map(|l| l.from));
+        }
+    }
+    b.kids.iter().for_each(|k| pipes(src, k, out));
+}
+
+/// A pipe chain: the value, then its steps a level in (see [`pipes`]).
+const PIPED: &[Elem] = &[Child(&[Kind::App], false), IndentBy(UNIT, &[Child(&[Kind::Link], true)])];
+/// A step of a pipe chain: a space before it, or a break where the chain
+/// breaks.
+const PIPED_FORWARD: &[Elem] = &[NoGroup, LINE, Tok("|>"), Child(&[Kind::App], false)];
+const PIPED_BACKWARD: &[Elem] = &[NoGroup, LINE, Tok("<|"), Child(&[Kind::App], false)];
 
 /// The ends of the blocks laid out by their lines -- a `case`'s alternatives,
 /// a `where`'s declarations, a handler's clauses -- after which what follows
@@ -449,6 +494,11 @@ impl<'s> Style<'s> {
     fn rule_for(&self, b: &Branch) -> Option<&'static [Elem]> {
         let kids = || b.kids.iter().filter(|k| !k.is_trivia());
         match b.kind {
+            Kind::Chain if self.piped.contains(&b.from) => Some(PIPED),
+            Kind::Link if self.piped.contains(&b.from) => match kids().next().map(|t| t.text(self.src)) {
+                Some("|>") => Some(PIPED_FORWARD),
+                _ => Some(PIPED_BACKWARD),
+            },
             Kind::Braced => {
                 let valued = |k: &Syntax| match k {
                     Syntax::Branch(item) => item.kids.iter().any(|f| f.kind() == Kind::FieldValue),
