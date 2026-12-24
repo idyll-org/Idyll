@@ -25,13 +25,10 @@ use Std.Collections.Vector as V
 
 -- Every value yielded, in order, as a `Vector`.
 @pub
-toVec : {a : Type} -> (producer : (u : ()) -> () ! {Yield a | e}) -> Vector a ! e
+toVec : {a : Type} -> (() -> () ! {Yield a | e}) -> Vector a ! e
 toVec producer = collecting producer V.empty
 
-collecting
-   : {a : Type}
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> ((acc : Vector a) -> Vector a ! e) ! e
+collecting : {a : Type} -> (() -> () ! {Yield a | e}) -> (Vector a -> Vector a ! e) ! e
 collecting producer =
   handle producer () with
     return u -> \(acc : Vector a) -> acc
@@ -39,7 +36,7 @@ collecting producer =
 
 -- Every value yielded, in order, as a `List`.
 @pub
-toList : {a : Type} -> (producer : (u : ()) -> () ! {Yield a | e}) -> List a ! e
+toList : {a : Type} -> (() -> () ! {Yield a | e}) -> List a ! e
 toList producer =
   handle producer () with
     return u -> Nil
@@ -47,11 +44,7 @@ toList producer =
 
 -- `f` given each value as it comes, and nothing kept: a stream's point.
 @pub
-forEach
-   : {a : Type}
-  -> (f : ((x : a) -> () ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> () ! e
+forEach : {a : Type} -> (a -> () ! e) -> (() -> () ! {Yield a | e}) -> () ! e
 forEach f producer =
   handle producer () with
     return u -> ()
@@ -59,19 +52,10 @@ forEach f producer =
 
 -- The values folded from the left into `z`.
 @pub
-fold
-   : {a b : Type}
-  -> (f : ((acc : b) -> (x : a) -> b ! e))
-  -> (z : b)
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> b ! e
+fold : {a b : Type} -> (b -> a -> b ! e) -> b -> (() -> () ! {Yield a | e}) -> b ! e
 fold f z producer = folding f producer z
 
-folding
-   : {a b : Type}
-  -> (f : ((acc : b) -> (x : a) -> b ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> ((acc : b) -> b ! e) ! e
+folding : {a b : Type} -> (b -> a -> b ! e) -> (() -> () ! {Yield a | e}) -> (b -> b ! e) ! e
 folding f producer =
   handle producer () with
     return u -> \(acc : b) -> acc
@@ -79,24 +63,21 @@ folding f producer =
 
 -- How many values it yields.
 @pub
-count : {a : Type} -> (producer : (u : ()) -> () ! {Yield a | e}) -> Int ! e
+count : {a : Type} -> (() -> () ! {Yield a | e}) -> Int ! e
 count producer = fold (\(n : Int) (x : a) -> n + 1) 0 producer
 
 @pub
-sum : (producer : (u : ()) -> () ! {Yield Int | e}) -> Int ! e
+sum : (() -> () ! {Yield Int | e}) -> Int ! e
 sum producer = fold (\(n : Int) (x : Int) -> n + x) 0 producer
 
 -- --- limiting ----------------------------------------------------------------
 
 -- The first `n` values, as a `Vector`.
 @pub
-take : {a : Type} -> (n : Int) -> (producer : (u : ()) -> () ! {Yield a | e}) -> Vector a ! e
+take : {a : Type} -> Int -> (() -> () ! {Yield a | e}) -> Vector a ! e
 take n producer = taking producer n V.empty
 
-taking
-   : {a : Type}
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> ((i : Int) -> (acc : Vector a) -> Vector a ! e) ! e
+taking : {a : Type} -> (() -> () ! {Yield a | e}) -> (Int -> Vector a -> Vector a ! e) ! e
 taking producer =
   handle producer () with
     return u -> \(i : Int) (acc : Vector a) -> acc
@@ -105,18 +86,14 @@ taking producer =
 
 -- The values up to the first `keep` turns down, as a `Vector`.
 @pub
-takeWhile
-   : {a : Type}
-  -> (keep : ((x : a) -> Bool ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> Vector a ! e
+takeWhile : {a : Type} -> (a -> Bool ! e) -> (() -> () ! {Yield a | e}) -> Vector a ! e
 takeWhile keep producer = keeping keep producer V.empty
 
 keeping
    : {a : Type}
-  -> (keep : ((x : a) -> Bool ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> ((acc : Vector a) -> Vector a ! e) ! e
+  -> (a -> Bool ! e)
+  -> (() -> () ! {Yield a | e})
+  -> (Vector a -> Vector a ! e) ! e
 keeping keep producer =
   handle producer () with
     return u -> \(acc : Vector a) -> acc
@@ -124,7 +101,7 @@ keeping keep producer =
 
 -- The first value, if there is one.
 @pub
-first : {a : Type} -> (producer : (u : ()) -> () ! {Yield a | e}) -> Maybe a ! e
+first : {a : Type} -> (() -> () ! {Yield a | e}) -> Maybe a ! e
 first producer =
   handle producer () with
     return u -> Nothing
@@ -132,11 +109,7 @@ first producer =
 
 -- Whether some value passes `pred`; it stops at the first that does.
 @pub
-any
-   : {a : Type}
-  -> (pred : ((x : a) -> Bool ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> Bool ! e
+any : {a : Type} -> (a -> Bool ! e) -> (() -> () ! {Yield a | e}) -> Bool ! e
 any pred producer =
   handle producer () with
     return u -> False
@@ -144,11 +117,7 @@ any pred producer =
 
 -- Whether every value passes `pred`; it stops at the first that does not.
 @pub
-all
-   : {a : Type}
-  -> (pred : ((x : a) -> Bool ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> Bool ! e
+all : {a : Type} -> (a -> Bool ! e) -> (() -> () ! {Yield a | e}) -> Bool ! e
 all pred producer =
   handle producer () with
     return u -> True
@@ -156,11 +125,7 @@ all pred producer =
 
 -- The first value that passes `pred`, if one does.
 @pub
-find
-   : {a : Type}
-  -> (pred : ((x : a) -> Bool ! e))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> Maybe a ! e
+find : {a : Type} -> (a -> Bool ! e) -> (() -> () ! {Yield a | e}) -> Maybe a ! e
 find pred producer =
   handle producer () with
     return u -> Nothing
@@ -172,11 +137,7 @@ find pred producer =
 -- p` is something `toVec`, `take` or another `map` consumes.
 
 @pub
-map
-   : {a b : Type}
-  -> (f : ((x : a) -> b ! {Yield b | e}))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
-  -> () ! {Yield b | e}
+map : {a b : Type} -> (a -> b ! {Yield b | e}) -> (() -> () ! {Yield a | e}) -> () ! {Yield b | e}
 map f producer =
   handle producer () with
     return u -> ()
@@ -185,8 +146,8 @@ map f producer =
 @pub
 filter
    : {a : Type}
-  -> (keep : ((x : a) -> Bool ! {Yield a | e}))
-  -> (producer : (u : ()) -> () ! {Yield a | e})
+  -> (a -> Bool ! {Yield a | e})
+  -> (() -> () ! {Yield a | e})
   -> () ! {Yield a | e}
 filter keep producer =
   handle producer () with
@@ -197,34 +158,35 @@ filter keep producer =
 
 -- Each element of a list, in turn.
 @pub
-ofList : {a : Type} -> (xs : List a) -> () ! Yield a
+ofList : {a : Type} -> List a -> () ! Yield a
 ofList Nil = ()
 ofList (x :: rest) = let u = yield x in ofList rest
 
 -- Each element of a vector, in turn.
 @pub
-ofVec : {a : Type} -> (v : Vector a) -> () ! Yield a
+ofVec : {a : Type} -> Vector a -> () ! Yield a
 ofVec v = V.forEach (\(x : a) -> yield x) v
 
 -- From `lo` up to but not including `hi`.
 @pub
 @terminating
-range : (lo : Int) -> (hi : Int) -> () ! Yield Int
-range lo hi = if lo >= hi then () else let u = yield lo in range (lo + 1) hi
+range : Int -> Int -> () ! Yield Int
+range lo hi
+  | lo >= hi = ()
+  | otherwise = let u = yield lo in range (lo + 1) hi
 
 -- `x`, `n` times.
 @pub
 @terminating
-repeat : {a : Type} -> (n : Int) -> (x : a) -> () ! Yield a
-repeat n x = if n <= 0 then () else let u = yield x in repeat (n - 1) x
+repeat : {a : Type} -> Int -> a -> () ! Yield a
+repeat n x
+  | n <= 0 = ()
+  | otherwise = let u = yield x in repeat (n - 1) x
 
 -- `start`, `f start`, `f (f start)`, ..., `n` of them.
 @pub
 @terminating
-iterate
-   : {a : Type}
-  -> (n : Int)
-  -> (f : ((x : a) -> a ! {Yield a | e}))
-  -> (start : a)
-  -> () ! {Yield a | e}
-iterate n f start = if n <= 0 then () else let u = yield start in iterate (n - 1) f (f start)
+iterate : {a : Type} -> Int -> (a -> a ! {Yield a | e}) -> a -> () ! {Yield a | e}
+iterate n f start
+  | n <= 0 = ()
+  | otherwise = let u = yield start in iterate (n - 1) f (f start)

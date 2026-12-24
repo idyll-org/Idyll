@@ -199,8 +199,9 @@ attrArgs (Attr name args) = args
 @pub
 attrsNamed : String -> List Attr -> List (List Lit)
 attrsNamed name Nil = Nil
-attrsNamed name (Attr n args :: rest) =
-  if n == name then args :: attrsNamed name rest else attrsNamed name rest
+attrsNamed name (Attr n args :: rest)
+  | n == name = args :: attrsNamed name rest
+  | otherwise = attrsNamed name rest
 
 -- Whether an attribute called `name` is among `attrs`.
 @pub
@@ -249,7 +250,7 @@ int n = Lit (Lit.Int n)
 
 -- A function with its signature: `name : ty`, then an equation per clause.
 @pub
-fun : (attrs : List Attr) -> (name : String) -> (ty : Term) -> (clauses : List Clause) -> List Decl
+fun : List Attr -> String -> Term -> List Clause -> List Decl
 fun attrs name ty clauses = Sig attrs name ty :: Def name clauses :: Nil
 
 -- `@pub`, for a declaration as visible as the data type it is derived for.
@@ -285,11 +286,7 @@ use Failure.*
 -- `first`. Its warnings, the declarations rendered as source, and the number
 -- the next derive's `fresh` names start at; or how it gave up.
 @pub
-runDerive
-   : (derive : Data -> List Decl ! Elab)
-  -> (d : Data)
-  -> (first : Int)
-  -> Result Failure (List String, String, Int)
+runDerive : (Data -> List Decl ! Elab) -> Data -> Int -> Result Failure (List String, String, Int)
 runDerive derive d first =
   case elab (\(u : ()) -> derive d) first of
     (Err why, warnings, next) -> Err why
@@ -298,11 +295,7 @@ runDerive derive d first =
 -- `body`, run with `fresh` names numbered from `first`: what it answered or
 -- how it gave up, its warnings, and the next number.
 @pub
-elab
-   : {a : Type}
-  -> (body : (u : ()) -> a ! Elab)
-  -> (first : Int)
-  -> (Result Failure a, List String, Int)
+elab : {a : Type} -> (() -> a ! Elab) -> Int -> (Result Failure a, List String, Int)
 elab body first =
   (handle body () with
     return x -> \(n : Int) -> (Ok x, Nil, n)
@@ -367,10 +360,9 @@ renderParams (Param p (Just k) :: rest) =
 @terminating
 renderCtors : List Ctor -> String
 renderCtors Nil = ""
-renderCtors cs =
-  if allFields cs
-    then " = " ++ S.join " | " (renderFieldCtors cs)
-    else " where\n" ++ S.join "\n" (renderSigCtors cs)
+renderCtors cs
+  | allFields cs = " = " ++ S.join " | " (renderFieldCtors cs)
+  | otherwise = " where\n" ++ S.join "\n" (renderSigCtors cs)
 
 allFields : List Ctor -> Bool
 allFields Nil = True
@@ -424,7 +416,9 @@ renderLits (l :: rest) = renderLit l :: renderLits rest
 @pub
 renderLit : Lit -> String
 renderLit Lit.Unit = "()"
-renderLit (Lit.Int n) = if n < 0 then "(0 - " ++ showInt (0 - n) ++ ")" else showInt n
+renderLit (Lit.Int n)
+  | n < 0 = "(0 - " ++ showInt (0 - n) ++ ")"
+  | otherwise = showInt n
 renderLit (Lit.Bool True) = "True"
 renderLit (Lit.Bool False) = "False"
 renderLit (Lit.Str s) = "\"" ++ escapeChars (S.chars s) ++ "\""
@@ -438,18 +432,14 @@ escapeChars (c :: rest) = escapeChar 34 c ++ escapeChars rest
 -- A character as it is written between quotes (`q`, the quote's code):
 -- the quote, a backslash and anything below a space as escapes.
 escapeChar : Int -> Char -> String
-escapeChar q c =
-  let
+escapeChar q c
+  | k == q or (k == 92 or (q == 34 and k == 36)) = "\\" ++ charString c
+  | k == 10 = "\\n"
+  | k == 9 = "\\t"
+  | k < 32 or k == 127 = "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
+  | otherwise = charString c
+  where
     k = charCode c
-  in if k == q or (k == 92 or (q == 34 and k == 36))
-    then "\\" ++ charString c
-    else if k == 10
-      then "\\n"
-      else if k == 9
-        then "\\t"
-        else if k < 32 or k == 127
-          then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
-          else charString c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
@@ -457,7 +447,9 @@ hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
 -- A name as a binder or a reference: an operator in parentheses.
 @pub
 binderName : String -> String
-binderName name = if isOperator name then "(" ++ name ++ ")" else name
+binderName name
+  | isOperator name = "(" ++ name ++ ")"
+  | otherwise = name
 
 isOperator : String -> Bool
 isOperator name =

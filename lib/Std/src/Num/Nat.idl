@@ -30,13 +30,13 @@ instance Add Nat where
   (+) = plus
 
 @pub
-times : Nat -> (m : Nat) -> Nat
+times : Nat -> Nat -> Nat
 times Z m = Z
 times (S n) m = plus m (times n m)
 
 -- Subtraction that stops at zero: `minus 2 5` is `Z`.
 @pub
-minus : Nat -> (m : Nat) -> Nat
+minus : Nat -> Nat -> Nat
 minus n Z = n
 minus Z (S m) = Z
 minus (S n) (S m) = minus n m
@@ -52,26 +52,26 @@ double Z = Z
 double (S n) = S (S (double n))
 
 @pub
-isZero : (n : Nat) -> Bool
+isZero : Nat -> Bool
 isZero Z = True
 isZero (S n) = False
 
 @pub
-equal : (n : Nat) -> (m : Nat) -> Bool
+equal : Nat -> Nat -> Bool
 equal Z Z = True
 equal Z (S m) = False
 equal (S n) Z = False
 equal (S n) (S m) = equal n m
 
 @pub
-compare : (n : Nat) -> (m : Nat) -> Ordering
+compare : Nat -> Nat -> Ordering
 compare Z Z = Equal
 compare Z (S m) = Less
 compare (S n) Z = Greater
 compare (S n) (S m) = compare n m
 
 @pub
-lessThan : (n : Nat) -> (m : Nat) -> Bool
+lessThan : Nat -> Nat -> Bool
 lessThan n Z = False
 lessThan Z (S m) = True
 lessThan (S n) (S m) = lessThan n m
@@ -96,7 +96,7 @@ max (S n) Z = S n
 max (S n) (S m) = S (max n m)
 
 @pub
-min : (n : Nat) -> (m : Nat) -> Nat
+min : Nat -> Nat -> Nat
 min Z m = Z
 min (S n) Z = Z
 min (S n) (S m) = S (min n m)
@@ -110,13 +110,14 @@ toInt (S n) = 1 + toInt n
 -- time, the bits of a 64-bit `Int` being few enough to count: a recursion
 -- on an `Int` itself would not be seen to end.
 @pub
-fromInt : (n : Int) -> Nat
+fromInt : Int -> Nat
 fromInt n = bits sixtyFour n
 
-bits : (fuel : Nat) -> (n : Int) -> Nat
+bits : Nat -> Int -> Nat
 bits Z n = Z
-bits (S fuel) n =
-  if n < 1 then Z else plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
+bits (S fuel) n
+  | n < 1 = Z
+  | otherwise = plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
 
 sixtyFour : Nat
 sixtyFour = double (double (double (double (double (double (S Z))))))
@@ -131,7 +132,7 @@ instance Integer Nat where
   fromInt = fromInt
 
 @pub
-show : (n : Nat) -> String
+show : Nat -> String
 show n = showInt (toInt n)
 
 -- Proofs. Each is a function from naturals to an equality, by induction:

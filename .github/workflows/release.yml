@@ -29,6 +29,14 @@
 #
 #     git tag v0.1.0 && git push origin v0.1.0
 #
+# Pushing the tag needs someone who may push tags. `cut-release.yml` does the
+# same for anyone who may start a workflow -- Claude's sessions among them --
+# once `ci` has passed on the commit: it makes the tag and starts this
+# workflow on it with `channel: stable`, since a tag a workflow's token makes
+# starts no workflow by itself:
+#
+#     gh workflow run cut-release.yml -f version=0.1.0
+#
 # Nothing is built until `checks` passes. For every channel, stable, nightly
 # and edge, the commit passed `ci`. For a stable build, also: the tag is the
 # crate's version, its commit is on `master`, no release of that version is
@@ -39,7 +47,9 @@
 #
 # **Nightly** is `nightly.yml`, and **edge** (`master` each time it moves) is
 # `edge.yml`; each calls this workflow for the builds and publishes them
-# itself. A manual run builds everything and publishes nothing.
+# itself. A manual run builds everything and publishes nothing, but one on a
+# version's tag with `channel: stable`, which publishes it as a push of the
+# tag does: what `cut-release.yml` starts.
 #
 # **Apple silicon** (`aarch64-apple-darwin`) does not hold a release up when
 # no runner takes it: GitHub's macOS arm64 runners are at times too few, and
@@ -69,6 +79,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "`stable`, on a version's tag, publishes it; leave it empty to build and publish nothing"
+        type: string
+        default: ""
   workflow_call:
     inputs:
       channel:
@@ -91,7 +106,8 @@ permissions:
   contents: read
 
 env:
-  CHANNEL: ${{ inputs.channel || (github.ref_type == 'tag' && 'stable') || 'dev' }}
+  # A manual run's `channel` says only whether to publish (see `publish`).
+  CHANNEL: ${{ (github.event_name != 'workflow_dispatch' && inputs.channel) || (github.ref_type == 'tag' && 'stable') || 'dev' }}
 
 jobs:
   # What a build is, read once: the crate's version, and the Glade and Silo a
@@ -471,7 +487,9 @@ jobs:
     if: >-
       ${{ !cancelled()
       && needs.assets.result == 'success'
-      && github.event_name == 'push' && github.ref_type == 'tag' }}
+      && github.ref_type == 'tag'
+      && (github.event_name == 'push'
+          || (github.event_name == 'workflow_dispatch' && inputs.channel == 'stable')) }}
     # The one job here that writes: the release, and the attestation of what
     # it holds.
     permissions:

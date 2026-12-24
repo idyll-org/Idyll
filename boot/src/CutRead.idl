@@ -81,50 +81,45 @@ tokensFrom
 tokensFrom text i n acc =
   if i >= n
     then Just (V.reverseL (End :: acc))
-    else let
-      c = byteAt text i
-    in if isSpace c
-      then tokensFrom text (i + 1) n acc
-      else if c == 45 and byteAt text (i + 1) == 45
-        then (case S.indexOfFrom "\n" text i of
-          Just j -> tokensFrom text (j + 1) n acc
-          Nothing -> tokensFrom text n n acc)
-        else if c == 34
-          then (case quoted text (i + 1) "" of
-            Just (s, j) -> tokensFrom text j n (Str s :: acc)
-            Nothing -> Nothing)
-          else if c == 39
-            then -- `'\u{61}'`, or a representation variable
-            (if S.startsWith "'\\u{" (S.slice text i n)
-              then (case S.indexOfFrom "}'" text i of
-                Just j ->
-                  (case hexOf (S.slice text (i + 4) j) of
-                    Just code -> tokensFrom text (j + 2) n (CTok.Char code :: acc)
-                    Nothing -> Nothing)
-                Nothing -> Nothing)
-              else let
-                e = wordEnd text (i + 1)
-              in tokensFrom text e n (RepVar (S.slice text (i + 1) e) :: acc))
-            else if isDigit c or (c == 45 and (isDigit (byteAt text (i + 1)) or byteAt text (i + 1) == 105))
-              then let
-                e = numberEnd text i (numberRun text (i + 1)) (i + 1)
-              in (case number (S.slice text i e) of
-                Just t -> tokensFrom text e n (t :: acc)
-                Nothing -> Nothing)
-              else if isAlpha c or c == 95
-                then let
-                  e = wordEnd text i
-                in let
-                  name = S.slice text i e
-                in -- a symbol: `idyll:Json@1.2.0/parse."x'"`
-                if name == "idyll" and byteAt text e == 58
-                  then (case symbolAt text i of
-                    Just (s, j) -> tokensFrom text j n (Sym s :: acc)
-                    Nothing -> Nothing)
-                  else tokensFrom text e n (Ident name :: acc)
-                else (case punctAt text i punctuation of
-                  Just p -> tokensFrom text (i + S.byteLength p) n (Punct p :: acc)
-                  Nothing -> Nothing)
+    else let c = byteAt text i
+         in if isSpace c
+           then tokensFrom text (i + 1) n acc
+           else if c == 45 and byteAt text (i + 1) == 45
+             then (case S.indexOfFrom "\n" text i of
+               Just j -> tokensFrom text (j + 1) n acc
+               Nothing -> tokensFrom text n n acc)
+             else if c == 34
+               then (case quoted text (i + 1) "" of
+                 Just (s, j) -> tokensFrom text j n (Str s :: acc)
+                 Nothing -> Nothing)
+               else if c == 39
+                 then -- `'\u{61}'`, or a representation variable
+                 (if S.startsWith "'\\u{" (S.slice text i n)
+                   then (case S.indexOfFrom "}'" text i of
+                     Just j ->
+                       (case hexOf (S.slice text (i + 4) j) of
+                         Just code -> tokensFrom text (j + 2) n (CTok.Char code :: acc)
+                         Nothing -> Nothing)
+                     Nothing -> Nothing)
+                   else let e = wordEnd text (i + 1)
+                        in tokensFrom text e n (RepVar (S.slice text (i + 1) e) :: acc))
+                 else if isDigit c or (c == 45 and (isDigit (byteAt text (i + 1)) or byteAt text (i + 1) == 105))
+                   then let e = numberEnd text i (numberRun text (i + 1)) (i + 1)
+                        in (case number (S.slice text i e) of
+                          Just t -> tokensFrom text e n (t :: acc)
+                          Nothing -> Nothing)
+                   else if isAlpha c or c == 95
+                     then let e = wordEnd text i
+                          in let name = S.slice text i e
+                          in -- a symbol: `idyll:Json@1.2.0/parse."x'"`
+                          if name == "idyll" and byteAt text e == 58
+                            then (case symbolAt text i of
+                              Just (s, j) -> tokensFrom text j n (Sym s :: acc)
+                              Nothing -> Nothing)
+                            else tokensFrom text e n (Ident name :: acc)
+                     else (case punctAt text i punctuation of
+                       Just p -> tokensFrom text (i + S.byteLength p) n (Punct p :: acc)
+                       Nothing -> Nothing)
 
 punctAt : (text : String) -> (i : Int) -> (ps : List String) -> Maybe String ! Div
 punctAt text i Nil = Nothing
@@ -134,8 +129,7 @@ punctAt text i (p :: rest) =
 -- Where a number's run of bytes ends: alphanumerics, `.`, `-` and `+`.
 numberRun : (s : String) -> (i : Int) -> Int ! Div
 numberRun s i =
-  let
-    c = byteAt s i
+  let c = byteAt s i
   in if (isWord c and c != 95) or c == 46 or c == 45 or c == 43 then numberRun s (i + 1) else i
 
 -- (an exponent's sign is the number's, and no other is)
@@ -143,21 +137,17 @@ numberEnd : (s : String) -> (start : Int) -> (end : Int) -> (i : Int) -> Int ! D
 numberEnd s start end i =
   if i >= end
     then end
-    else let
-      b = byteAt s i
-    in if (b == 45 or b == 43) and (let
-      p = byteAt s (i - 1)
-    in if p == 101 or p == 69 then False else True)
-      then i
-      else numberEnd s start end (i + 1)
+    else let b = byteAt s i
+         in if (b == 45 or b == 43) and (let p = byteAt s (i - 1)
+                                         in if p == 101 or p == 69 then False else True)
+           then i
+           else numberEnd s start end (i + 1)
 
 -- A number's text as `i64`'s `parse`, or failing that `f64`'s, reads it.
 number : (t : String) -> Maybe CTok ! Div
 number t =
-  let
-    neg = byteAt t 0 == 45
-  in let
-    digits = (if neg then S.drop t 1 else t)
+  let neg = byteAt t 0 == 45
+  in let digits = (if neg then S.drop t 1 else t)
   in if allDigits digits 0 (S.byteLength digits) and fitsI64 neg digits
     then (case S.toInt t of
       Just n -> Just (CTok.Int n)
@@ -173,10 +163,8 @@ allDigits s i n =
 -- Whether the digits, after a sign or none, are an `i64`.
 fitsI64 : (neg : Bool) -> (digits : String) -> Bool ! Div
 fitsI64 neg digits =
-  let
-    d = stripZeros digits
-  in let
-    n = S.byteLength d
+  let d = stripZeros digits
+  in let n = S.byteLength d
   in if n < 19
     then True
     else if n > 19
@@ -190,27 +178,24 @@ stripZeros s = if S.byteLength s > 1 and byteAt s 0 == 48 then stripZeros (S.dro
 -- in any case, or digits with a point or an exponent.
 isFloat : (t : String) -> Bool ! Div
 isFloat t =
-  let
-    l = S.toLower t
+  let l = S.toLower t
   in if l == "inf" or l == "infinity" or l == "nan"
     then True
-    else let
-      n = S.byteLength t
-    in let
-      a = digitsEnd t 0 n
-    in let
-      b = (if byteAt t a == 46 then digitsEnd t (a + 1) n else a)
-    in let
-      mantissa = (if byteAt t a == 46 then b - 1 else b)
-    in if mantissa <= 0
-      then False
-      else if b == n
-        then True
-        else if byteAt t b == 101 or byteAt t b == 69
-          then let
-            c = (if byteAt t (b + 1) == 43 or byteAt t (b + 1) == 45 then b + 2 else b + 1)
-          in let d = digitsEnd t c n in d == n and d > c
-          else False
+    else let n = S.byteLength t
+         in let a = digitsEnd t 0 n
+         in let b = (if byteAt t a == 46 then digitsEnd t (a + 1) n else a)
+         in let mantissa = (if byteAt t a == 46 then b - 1 else b)
+         in if mantissa <= 0
+           then False
+           else if b == n
+             then True
+             else if byteAt t b == 101 or byteAt t b == 69
+               then let c =
+                          (if byteAt t (b + 1) == 43 or byteAt t (b + 1) == 45
+                            then b + 2
+                            else b + 1)
+                    in let d = digitsEnd t c n in d == n and d > c
+               else False
 
 digitsEnd : (s : String) -> (i : Int) -> (n : Int) -> Int ! Div
 digitsEnd s i n = if i < n and isDigit (byteAt s i) then digitsEnd s (i + 1) n else i
@@ -224,44 +209,38 @@ hexFrom s i n acc =
     then Nothing
     else if i >= n
       then (if acc >= 55296 and acc <= 57343 then Nothing else Just acc)
-      else let
-        c = byteAt s i
-      in let
-        d =
-          (if isDigit c
-            then c - 48
-            else if c >= 97 and c <= 102
-              then c - 87
-              else if c >= 65 and c <= 70 then c - 55 else 0 - 1)
-      in if d < 0 then Nothing else hexFrom s (i + 1) n (acc * 16 + d)
+      else let c = byteAt s i
+           in let d =
+                    (if isDigit c
+                      then c - 48
+                      else if c >= 97 and c <= 102
+                        then c - 87
+                        else if c >= 65 and c <= 70 then c - 55 else 0 - 1)
+           in if d < 0 then Nothing else hexFrom s (i + 1) n (acc * 16 + d)
 
 -- The string from byte `i`, after its opening quote, to its closing one:
 -- its text, and where after it.
 quoted : (s : String) -> (i : Int) -> (acc : String) -> Maybe (String, Int) ! Div
 quoted s i acc =
-  let
-    n = S.byteLength s
+  let n = S.byteLength s
   in if i >= n
     then Nothing
-    else let
-      c = byteAt s i
-    in if c == 34
-      then Just (acc, i + 1)
-      else if c == 92
-        then (if i + 1 >= n
-          then Nothing
-          else let
-            e = byteAt s (i + 1)
-          in if e == 110
-            then quoted s (i + 2) (acc ++ "\n")
-            else if e == 116
-              then quoted s (i + 2) (acc ++ "\t")
-              else if e == 114
-                then quoted s (i + 2) (acc ++ "\r")
-                else let
-                  w = charWidth e
-                in quoted s (i + 1 + w) (acc ++ S.slice s (i + 1) (i + 1 + w)))
-        else let j = plainEnd s i n in quoted s j (acc ++ S.slice s i j)
+    else let c = byteAt s i
+         in if c == 34
+           then Just (acc, i + 1)
+           else if c == 92
+             then (if i + 1 >= n
+               then Nothing
+               else let e = byteAt s (i + 1)
+                    in if e == 110
+                      then quoted s (i + 2) (acc ++ "\n")
+                      else if e == 116
+                        then quoted s (i + 2) (acc ++ "\t")
+                        else if e == 114
+                          then quoted s (i + 2) (acc ++ "\r")
+                          else let w = charWidth e
+                               in quoted s (i + 1 + w) (acc ++ S.slice s (i + 1) (i + 1 + w)))
+             else let j = plainEnd s i n in quoted s j (acc ++ S.slice s i j)
 
 -- Where the bytes that are neither a quote nor a backslash end.
 plainEnd : (s : String) -> (i : Int) -> (n : Int) -> Int ! Div
@@ -281,8 +260,7 @@ symbolAt s i =
   case S.indexOfFrom "/" s i of
     Nothing -> Nothing
     Just slash ->
-      let
-        head = S.slice s i slash
+      let head = S.slice s i slash
       in (case S.indexOf ":" head of
         Nothing -> Nothing
         Just colon ->
@@ -293,11 +271,10 @@ symbolAt s i =
 
 segmentsAt : (s : String) -> (i : Int) -> (acc : List String) -> Maybe (List String, Int) ! Div
 segmentsAt s i acc =
-  let
-    one =
-      (if byteAt s i == 34
-        then quoted s (i + 1) ""
-        else let e = wordEnd s i in Just (S.slice s i e, e))
+  let one =
+        (if byteAt s i == 34
+          then quoted s (i + 1) ""
+          else let e = wordEnd s i in Just (S.slice s i e, e))
   in case one of
     Nothing -> Nothing
     Just (seg, j) ->
@@ -324,10 +301,8 @@ readProgram text =
   case tokens text of
     Nothing -> Nothing
     Just toks ->
-      let
-        r = Rd { rdToks = newRef toks, rdBad = newRef False, rdSources = newRef M.empty }
-      in let
-        p = program r
+      let r = Rd { rdToks = newRef toks, rdBad = newRef False, rdSources = newRef M.empty }
+      in let p = program r
       in if getRef r.rdBad
         then Nothing
         else if anyUndeclared (M.values (getRef r.rdSources)) then Nothing else Just p
@@ -355,14 +330,12 @@ peek2 r =
 -- The next token, taken (the end is never passed).
 next : (r : Rd) -> CTok ! Checks
 next r =
-  let
-    t = peek r
-  in let
-    _ =
-      (case getRef r.rdToks of
-        End :: rest -> ()
-        t1 :: rest -> setRef r.rdToks rest
-        Nil -> ())
+  let t = peek r
+  in let _ =
+           (case getRef r.rdToks of
+             End :: rest -> ()
+             t1 :: rest -> setRef r.rdToks rest
+             Nil -> ())
   in t
 
 bad : (r : Rd) -> () ! Checks
@@ -492,9 +465,8 @@ repVars : (r : Rd) -> (ends : List String) -> List String ! Checks
 repVars r ends =
   if atEnd r ends
     then Nil
-    else (let
-      x = (case next r of { RepVar a -> a; _ -> let _ = bad r in "" })
-    in if took r "," then x :: repVars r ends else x :: Nil)
+    else (let x = (case next r of { RepVar a -> a; _ -> let _ = bad r in "" })
+          in if took r "," then x :: repVars r ends else x :: Nil)
 
 producers : (r : Rd) -> (ends : List String) -> List Producer ! Checks
 producers r ends =
@@ -511,22 +483,17 @@ consumers r ends =
 -- `x: rep`, and what the source calls it, `@"count" "Int"`, left out.
 binder : (r : Rd) -> Bnd ! Checks
 binder r =
-  let
-    name = ident r
-  in let
-    _ = punct r ":"
-  in let
-    q = rep r
-  in let
-    _ =
-      (if isP r "@"
-        then (case peek2 r of
-          Str shown ->
-            let
-              _ = next r
-            in let _ = next r in (case peek r of { Str ty -> let _ = next r in (); _ -> () })
-          _ -> ())
-        else ())
+  let name = ident r
+  in let _ = punct r ":"
+  in let q = rep r
+  in let _ =
+           (if isP r "@"
+             then (case peek2 r of
+               Str shown ->
+                 let _ = next r
+                 in let _ = next r in (case peek r of { Str ty -> let _ = next r in (); _ -> () })
+               _ -> ())
+             else ())
   in Bnd { bnName = name, bnRep = q }
 
 -- `@"name"` after a declaration's symbol or a method's name, left out.
@@ -541,29 +508,23 @@ title r =
 -- `@S:a-b`, left out; the file it names is to be declared.
 position : (r : Rd) -> () ! Checks
 position r =
-  let
-    _ = punct r "@"
-  in let
-    s = symbol r
-  in let
-    _ = punct r ":"
-  in let
-    _ = offset r
-  in let
-    _ =
-      (case peek r of
-        CTok.Int n ->
-          if n < 0 and 0 - n <= 4294967295
-            then let _ = next r in ()
-            else (let _ = punct r "-" in offset r)
-        _ -> let _ = punct r "-" in offset r)
+  let _ = punct r "@"
+  in let s = symbol r
+  in let _ = punct r ":"
+  in let _ = offset r
+  in let _ =
+           (case peek r of
+             CTok.Int n ->
+               if n < 0 and 0 - n <= 4294967295
+                 then let _ = next r in ()
+                 else (let _ = punct r "-" in offset r)
+             _ -> let _ = punct r "-" in offset r)
   in if isBad r
     then ()
-    else let
-      key = symbolText s
-    in if M.member key (getRef r.rdSources)
-      then ()
-      else setRef r.rdSources (M.insert key Nothing (getRef r.rdSources))
+    else let key = symbolText s
+         in if M.member key (getRef r.rdSources)
+           then ()
+           else setRef r.rdSources (M.insert key Nothing (getRef r.rdSources))
 
 offset : (r : Rd) -> () ! Checks
 offset r =
@@ -574,12 +535,9 @@ offset r =
 -- `(x: rep, ..; k: ptr, ..)`
 params : (r : Rd) -> (List Bnd, List String) ! Checks
 params r =
-  let
-    _ = punct r "("
-  in let
-    values = binders r (";" :: ")" :: Nil)
-  in let
-    conts = (if took r ";" then binders r (")" :: Nil) else Nil)
+  let _ = punct r "("
+  in let values = binders r (";" :: ")" :: Nil)
+  in let conts = (if took r ";" then binders r (")" :: Nil) else Nil)
   in let _ = punct r ")" in (values, namesOf conts)
 
 namesOf : (bs : List Bnd) -> List String
@@ -590,13 +548,10 @@ namesOf (b :: rest) = b.bnName :: namesOf rest
 row : (r : Rd) -> Maybe EffectRow ! Checks
 row r =
   if took r "!"
-    then let
-      _ = punct r "{"
-    in let
-      effects = symbols r ("|" :: "}" :: Nil)
-    in let
-      vars = (if took r "|" then idents r ("}" :: Nil) else Nil)
-    in let _ = punct r "}" in Just (EffectRow { erEffects = effects, erVars = vars })
+    then let _ = punct r "{"
+         in let effects = symbols r ("|" :: "}" :: Nil)
+         in let vars = (if took r "|" then idents r ("}" :: Nil) else Nil)
+         in let _ = punct r "}" in Just (EffectRow { erEffects = effects, erVars = vars })
     else Nothing
 
 emptyProgram : Program
@@ -615,12 +570,9 @@ emptyProgram =
 
 program : (r : Rd) -> Program ! Checks
 program r =
-  let
-    _ = word r "cut"
-  in let
-    _ = next r
-  in let
-    p = declarations r emptyProgram
+  let _ = word r "cut"
+  in let _ = next r
+  in let p = declarations r emptyProgram
   in { p | pgDatas = V.reverseL p.pgDatas, pgRoles = V.reverseL p.pgRoles, pgNatives = V.reverseL p.pgNatives, pgEffects = V.reverseL p.pgEffects, pgVals = V.reverseL p.pgVals, pgDefs = V.reverseL p.pgDefs, pgExports = V.reverseL p.pgExports }
 
 -- The declarations, each list gathered last first.
@@ -629,8 +581,7 @@ declarations r p =
   case peek r of
     End -> p
     Ident w ->
-      let
-        _ = next r
+      let _ = next r
       in if w == "entry"
         then declarations r { p | pgEntry = Just (symbol r) }
         else if w == "answer"
@@ -639,16 +590,11 @@ declarations r p =
           else if w == "export"
             then (case peek r of
               Str name ->
-                let
-                  _ = next r
-                in let
-                  _ = punct r "="
-                in let
-                  s = symbol r
-                in let
-                  _ = punct r "->"
-                in let
-                  result = rep r
+                let _ = next r
+                in let _ = punct r "="
+                in let s = symbol r
+                in let _ = punct r "->"
+                in let result = rep r
                 in declarations r { p | pgExports = Export {
                   exName = name,
                   exSymbol = s,
@@ -660,52 +606,42 @@ declarations r p =
               else if w == "roles"
                 then let _ = punct r "{" in declarations r { p | pgRoles = roles r p.pgRoles }
                 else if w == "native"
-                  then let
-                    _ = punct r "{"
-                  in declarations r { p | pgNatives = natives r p.pgNatives }
+                  then let _ = punct r "{"
+                       in declarations r { p | pgNatives = natives r p.pgNatives }
                   else if w == "effect"
-                    then (let
-                      e = effectDecl r
-                    in declarations r { p | pgEffects = e :: p.pgEffects })
+                    then (let e = effectDecl r
+                          in declarations r { p | pgEffects = e :: p.pgEffects })
                     else if w == "val"
-                      then let
-                        s = symbol r
-                      in let
-                        _ = title r
-                      in let
-                        _ = punct r ":"
-                      in let
-                        q = rep r
-                      in let
-                        _ = punct r "="
-                      in let
-                        body = statement r
-                      in declarations r { p | pgVals = Val {
-                        vlSymbol = s,
-                        vlRep = q,
-                        vlBody = body
-                      } :: p.pgVals }
+                      then let s = symbol r
+                           in let _ = title r
+                           in let _ = punct r ":"
+                           in let q = rep r
+                           in let _ = punct r "="
+                           in let body = statement r
+                           in declarations r { p | pgVals = Val {
+                             vlSymbol = s,
+                             vlRep = q,
+                             vlBody = body
+                           } :: p.pgVals }
                       else if w == "def"
                         then (let d = def r in declarations r { p | pgDefs = d :: p.pgDefs })
                         -- `source S = "path"`
                         else if w == "source"
-                          then let
-                            s = symbol r
-                          in let
-                            _ = punct r "="
-                          in (case next r of
-                            Str path ->
-                              let
-                                key = symbolText s
-                              in (case M.lookup key (getRef r.rdSources) of
-                                Just (Just other) ->
-                                  if other == path then declarations r p else let _ = bad r in p
-                                _ ->
-                                  let
-                                    _ =
-                                      setRef r.rdSources (M.insert key (Just path) (getRef r.rdSources))
-                                  in declarations r p)
-                            _ -> let _ = bad r in p)
+                          then let s = symbol r
+                               in let _ = punct r "="
+                               in (case next r of
+                                 Str path ->
+                                   let key = symbolText s
+                                   in (case M.lookup key (getRef r.rdSources) of
+                                     Just (Just other) ->
+                                       if other == path
+                                         then declarations r p
+                                         else let _ = bad r in p
+                                     _ ->
+                                       let _ =
+                                             setRef r.rdSources (M.insert key (Just path) (getRef r.rdSources))
+                                       in declarations r p)
+                                 _ -> let _ = bad r in p)
                           else let _ = bad r in p
     _ -> let _ = bad r in p
 
@@ -714,9 +650,8 @@ roles : (r : Rd) -> (acc : List (String, Symbol)) -> List (String, Symbol) ! Che
 roles r acc =
   if took r "}" or isBad r
     then acc
-    else let
-      role = hyphened r (ident r)
-    in let _ = punct r "=" in let s = symbol r in roles r ((role, s) :: acc)
+    else let role = hyphened r (ident r)
+         in let _ = punct r "=" in let s = symbol r in roles r ((role, s) :: acc)
 
 hyphened : (r : Rd) -> (role : String) -> String ! Checks
 hyphened r role = if took r "-" then hyphened r (role ++ "-" ++ ident r) else role
@@ -725,33 +660,30 @@ natives : (r : Rd) -> (acc : List (Symbol, String)) -> List (Symbol, String) ! C
 natives r acc =
   if took r "}" or isBad r
     then acc
-    else let
-      op = symbol r
-    in let
-      _ = punct r "="
-    in let
-      e = ident r
-    in let _ = punct r "." in let o = ident r in natives r ((op, e ++ "." ++ o) :: acc)
+    else let op = symbol r
+         in let _ = punct r "="
+         in let e = ident r
+         in let _ = punct r "." in let o = ident r in natives r ((op, e ++ "." ++ o) :: acc)
 
 dataDecl : (r : Rd) -> DataDecl ! Checks
 dataDecl r =
-  let
-    s = symbol r
-  in let
-    vars =
-      (if took r "<" then (let vs = repVars r (">" :: Nil) in let _ = punct r ">" in vs) else Nil)
+  let s = symbol r
+  in let vars =
+           (if took r "<"
+             then (let vs = repVars r (">" :: Nil) in let _ = punct r ">" in vs)
+             else Nil)
   in let _ = punct r "{" in DataDecl { ddSymbol = s, ddRepVars = vars, ddCtors = ctors r }
 
 ctors : (r : Rd) -> List (String, List Rep) ! Checks
 ctors r =
   if took r "}" or isBad r
     then Nil
-    else let
-      name = segment r
-    in let
-      fields =
-        (if took r "(" then (let fs = reps r (")" :: Nil) in let _ = punct r ")" in fs) else Nil)
-    in let _ = took r ";" in (name, fields) :: ctors r
+    else let name = segment r
+         in let fields =
+                  (if took r "("
+                    then (let fs = reps r (")" :: Nil) in let _ = punct r ")" in fs)
+                    else Nil)
+         in let _ = took r ";" in (name, fields) :: ctors r
 
 effectDecl : (r : Rd) -> EffectDecl ! Checks
 effectDecl r = let s = symbol r in let _ = punct r "{" in EffectDecl { edSymbol = s, edOps = ops r }
@@ -760,42 +692,28 @@ ops : (r : Rd) -> List OpDecl ! Checks
 ops r =
   if took r "}" or isBad r
     then Nil
-    else let
-      many = took r "@many"
-    in let
-      name = segment r
-    in let
-      _ = punct r "("
-    in let
-      ps = reps r (")" :: Nil)
-    in let
-      _ = punct r ")"
-    in let
-      _ = punct r "->"
-    in let
-      result = rep r
-    in let
-      _ = took r ";"
-    in OpDecl { odName = name, odMany = many, odParams = ps, odResult = result } :: ops r
+    else let many = took r "@many"
+         in let name = segment r
+         in let _ = punct r "("
+         in let ps = reps r (")" :: Nil)
+         in let _ = punct r ")"
+         in let _ = punct r "->"
+         in let result = rep r
+         in let _ = took r ";"
+         in OpDecl { odName = name, odMany = many, odParams = ps, odResult = result } :: ops r
 
 def : (r : Rd) -> Def ! Checks
 def r =
-  let
-    s = symbol r
-  in let
-    _ = title r
-  in let
-    generics = (if took r "<" then generic r Nil Nil else (Nil, Nil))
+  let s = symbol r
+  in let _ = title r
+  in let generics = (if took r "<" then generic r Nil Nil else (Nil, Nil))
   in (case generics of
     (rvs, evs) ->
       (case params r of
         (ps, ks) ->
-          let
-            effects = row r
-          in let
-            _ = punct r "="
-          in let
-            body = statement r
+          let effects = row r
+          in let _ = punct r "="
+          in let body = statement r
           in Def {
             dfSymbol = s,
             dfRepVars = rvs,
@@ -817,28 +735,21 @@ generic r rvs evs =
     then (V.reverseL rvs, V.reverseL evs)
     else (case next r of
       RepVar a ->
-        let
-          _ = punct r "="
-        in let
-          d = ident r
+        let _ = punct r "="
+        in let d = ident r
         in let _ = (if took r "," then True else took r ";") in generic r ((a, d) :: rvs) evs
       Ident e ->
-        let
-          _ = punct r ":"
-        in let
-          k = (if ident r == "Effect" then Kind.Effect else ManyEffect)
+        let _ = punct r ":"
+        in let k = (if ident r == "Effect" then Kind.Effect else ManyEffect)
         in let _ = (if took r "," then True else took r ";") in generic r rvs ((e, k) :: evs)
       _ -> let _ = bad r in (rvs, evs))
 
 -- `(p, ..; c, ..)`
 call : (r : Rd) -> (List Producer, List Consumer) ! Checks
 call r =
-  let
-    _ = punct r "("
-  in let
-    args = producers r (";" :: ")" :: Nil)
-  in let
-    conts = (if took r ";" then consumers r (")" :: Nil) else Nil)
+  let _ = punct r "("
+  in let args = producers r (";" :: ")" :: Nil)
+  in let conts = (if took r ";" then consumers r (")" :: Nil) else Nil)
   in let _ = punct r ")" in (args, conts)
 
 lastOf : {a : Type} -> (xs : List a) -> Maybe a
@@ -853,68 +764,50 @@ statement r =
     else if isP r "@"
       then let _ = position r in statement r
       else if took r "<"
-        then let
-          p = producer r
-        in let _ = punct r "|" in let c = consumer r in let _ = punct r ">" in Statement.Cut p c
+        then let p = producer r
+             in let _ = punct r "|"
+             in let c = consumer r in let _ = punct r ">" in Statement.Cut p c
         else (case peek r of
           Sym f -> let _ = next r in (case call r of (args, conts) -> Call f args conts)
           _ ->
-            let
-              w = ident r
+            let w = ident r
             in if w == "prim"
               then (let op = ident r in case call r of (args, conts) -> Prim op args conts)
               else if w == "perform"
-                then let
-                  op = symbol r
-                in (case call r of
-                  (args, conts) ->
-                    (case lastOf conts of
-                      Just k -> Perform op args k
-                      Nothing -> let _ = bad r in Error ""))
+                then let op = symbol r
+                     in (case call r of
+                       (args, conts) ->
+                         (case lastOf conts of
+                           Just k -> Perform op args k
+                           Nothing -> let _ = bad r in Error ""))
                 else if w == "error"
                   then (case next r of
                     Str s -> Error s
                     _ -> let _ = bad r in Error "")
                   else if w == "let"
-                    then let
-                      x = binder r
-                    in let
-                      _ = punct r "="
-                    in let p = producer r in let _ = word r "in" in Let x p (statement r)
+                    then let x = binder r
+                         in let _ = punct r "="
+                         in let p = producer r in let _ = word r "in" in Let x p (statement r)
                     else if w == "handle" then handleS r else let _ = bad r in Error "")
 
 handleS : (r : Rd) -> Statement ! Checks
 handleS r =
-  let
-    _ = punct r "{"
-  in let
-    clauses = clausesOf r
-  in let
-    _ = word r "return"
+  let _ = punct r "{"
+  in let clauses = clausesOf r
+  in let _ = word r "return"
   in (case params r of
     (values, conts) ->
-      let
-        _ = punct r "=>"
-      in let
-        ret = statement r
-      in let
-        _ = took r ";"
-      in let
-        _ = punct r "}"
-      in let
-        _ = word r "in"
-      in let
-        _ = punct r "μ"
-      in let
-        bodyCont = ident r
-      in let
-        _ = punct r "."
-      in let
-        body = statement r
-      in let
-        _ = punct r ";"
-      in let
-        cont = consumer r
+      let _ = punct r "=>"
+      in let ret = statement r
+      in let _ = took r ";"
+      in let _ = punct r "}"
+      in let _ = word r "in"
+      in let _ = punct r "μ"
+      in let bodyCont = ident r
+      in let _ = punct r "."
+      in let body = statement r
+      in let _ = punct r ";"
+      in let cont = consumer r
       in (case (lastOf values, lastOf conts) of
         (Just x, Just k) ->
           Handle (Handler {
@@ -930,26 +823,22 @@ clausesOf : (r : Rd) -> List Clause ! Checks
 clausesOf r =
   if isWordTok r "return" or isBad r
     then Nil
-    else let
-      op = symbol r
-    in (case params r of
-      (ps, ks) ->
-        let
-          _ = punct r "=>"
-        in let
-          body = statement r
-        in let
-          _ = took r ";"
-        in (case ks of
-          resumption :: cont :: Nil ->
-            Clause {
-              clOp = op,
-              clParams = ps,
-              clResumption = resumption,
-              clCont = cont,
-              clBody = body
-            } :: clausesOf r
-          _ -> let _ = bad r in Nil))
+    else let op = symbol r
+         in (case params r of
+           (ps, ks) ->
+             let _ = punct r "=>"
+             in let body = statement r
+             in let _ = took r ";"
+             in (case ks of
+               resumption :: cont :: Nil ->
+                 Clause {
+                   clOp = op,
+                   clParams = ps,
+                   clResumption = resumption,
+                   clCont = cont,
+                   clBody = body
+                 } :: clausesOf r
+               _ -> let _ = bad r in Nil))
 
 producer : (r : Rd) -> Producer ! Checks
 producer r =
@@ -977,9 +866,8 @@ producer r =
                   else if x == "inf" or x == "NaN"
                     then Producer.Float x
                     else if x == "desc" and isP r "("
-                      then let
-                        _ = punct r "("
-                      in let q = rep r in let _ = punct r ")" in Producer.Desc q
+                      then let _ = punct r "("
+                           in let q = rep r in let _ = punct r ")" in Producer.Desc q
                       else if x == "cocase"
                         then let _ = punct r "{" in Cocase (methods r)
                         else Producer.Var x
@@ -989,53 +877,45 @@ methods : (r : Rd) -> List Method ! Checks
 methods r =
   if took r "}" or isBad r
     then Nil
-    else let
-      name = ident r
-    in let
-      _ = title r
-    in (case params r of
-      (ps, ks) ->
-        let
-          effects = row r
-        in let
-          _ = punct r "=>"
-        in let
-          body = statement r
-        in let
-          _ = took r ";"
-        in Method {
-          mtName = name,
-          mtParams = ps,
-          mtConts = ks,
-          mtRow = effects,
-          mtBody = body
-        } :: methods r)
+    else let name = ident r
+         in let _ = title r
+         in (case params r of
+           (ps, ks) ->
+             let effects = row r
+             in let _ = punct r "=>"
+             in let body = statement r
+             in let _ = took r ";"
+             in Method {
+               mtName = name,
+               mtParams = ps,
+               mtConts = ks,
+               mtRow = effects,
+               mtBody = body
+             } :: methods r)
 
 consumer : (r : Rd) -> Consumer ! Checks
 consumer r =
   if took r "μ̃"
     then let x = binder r in let _ = punct r "." in MuTilde x (statement r)
-    else let
-      x = ident r
-    in if x == "halt"
-      then Halt
-      else if x == "case" and took r "{"
-        then Case (arms r)
-        else if isP r "("
-          then (case call r of (args, conts) -> Consumer.Method x args conts)
-          else Consumer.Var x
+    else let x = ident r
+         in if x == "halt"
+           then Halt
+           else if x == "case" and took r "{"
+             then Case (arms r)
+             else if isP r "("
+               then (case call r of (args, conts) -> Consumer.Method x args conts)
+               else Consumer.Var x
 
 arms : (r : Rd) -> List Arm ! Checks
 arms r =
   if took r "}" or isBad r
     then Nil
-    else let
-      ctor = (if took r "#tuple" then Nothing else Just (symbol r))
-    in let
-      fields =
-        (if took r "(" then (let fs = binders r (")" :: Nil) in let _ = punct r ")" in fs) else Nil)
-    in let
-      _ = punct r "=>"
-    in let
-      body = statement r
-    in let _ = took r ";" in Arm { armCtor = ctor, armFields = fields, armBody = body } :: arms r
+    else let ctor = (if took r "#tuple" then Nothing else Just (symbol r))
+         in let fields =
+                  (if took r "("
+                    then (let fs = binders r (")" :: Nil) in let _ = punct r ")" in fs)
+                    else Nil)
+         in let _ = punct r "=>"
+         in let body = statement r
+         in let _ = took r ";"
+         in Arm { armCtor = ctor, armFields = fields, armBody = body } :: arms r

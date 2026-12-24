@@ -82,25 +82,24 @@ record Fw = {
 @pub
 flowCheck : (p : Program) -> List String ! Checks
 flowCheck p =
-  let
-    f =
-      Fw {
-        fwDefs = defsBy p.pgDefs M.empty,
-        fwOps = opsBy p.pgEffects M.empty,
-        fwIds = newRef M.empty,
-        fwCount = newRef 0,
-        fwHas = newRef M.empty,
-        fwTo = newRef M.empty,
-        fwWork = newRef Nil,
-        fwHeld = newRef M.empty,
-        fwObjects = newRef M.empty,
-        fwSites = newRef M.empty,
-        fwCalls = newRef M.empty,
-        fwHandles = newRef M.empty,
-        fwDescs = descsBy p.pgDefs M.empty,
-        fwAt = newRef "",
-        fwHalt = newRef Nothing
-      }
+  let f =
+        Fw {
+          fwDefs = defsBy p.pgDefs M.empty,
+          fwOps = opsBy p.pgEffects M.empty,
+          fwIds = newRef M.empty,
+          fwCount = newRef 0,
+          fwHas = newRef M.empty,
+          fwTo = newRef M.empty,
+          fwWork = newRef Nil,
+          fwHeld = newRef M.empty,
+          fwObjects = newRef M.empty,
+          fwSites = newRef M.empty,
+          fwCalls = newRef M.empty,
+          fwHandles = newRef M.empty,
+          fwDescs = descsBy p.pgDefs M.empty,
+          fwAt = newRef "",
+          fwHalt = newRef Nothing
+        }
   in let _ = eachDef f p.pgDefs in let _ = eachVal f p.pgVals in let _ = settle f in wrongs f
 
 defsBy : (ds : List Def) -> (acc : Map String Def) -> Map String Def ! Div
@@ -126,17 +125,14 @@ descsOf ((a, d) :: rest) acc = descsOf rest (M.insert a d acc)
 eachDef : (f : Fw) -> (ds : List Def) -> () ! Checks
 eachDef f Nil = ()
 eachDef f (d :: rest) =
-  let
-    _ = setRef f.fwAt (symbolText d.dfSymbol)
+  let _ = setRef f.fwAt (symbolText d.dfSymbol)
   in let _ = binds f d.dfParams in let _ = statement f d.dfBody in eachDef f rest
 
 eachVal : (f : Fw) -> (vs : List Val) -> () ! Checks
 eachVal f Nil = ()
 eachVal f (v :: rest) =
-  let
-    _ = setRef f.fwAt (symbolText v.vlSymbol)
-  in let
-    _ = setRef f.fwHalt (Just (place f ("l " ++ symbolText v.vlSymbol)))
+  let _ = setRef f.fwAt (symbolText v.vlSymbol)
+  in let _ = setRef f.fwHalt (Just (place f ("l " ++ symbolText v.vlSymbol)))
   in let _ = statement f v.vlBody in eachVal f rest
 
 -- The places' keys.
@@ -183,33 +179,26 @@ hold f x r = setRef f.fwHeld (M.insert x r (getRef f.fwHeld))
 
 put : (f : Fw) -> (at : Int) -> (t : Thing) -> () ! Checks
 put f at t =
-  let
-    key = thingKey t
-  in let
-    here = has f at
+  let key = thingKey t
+  in let here = has f at
   in if M.member key here
     then ()
-    else let
-      _ = setRef f.fwHas (M.insert at (M.insert key t here) (getRef f.fwHas))
-    in setRef f.fwWork ((at, t) :: getRef f.fwWork)
+    else let _ = setRef f.fwHas (M.insert at (M.insert key t here) (getRef f.fwHas))
+         in setRef f.fwWork ((at, t) :: getRef f.fwWork)
 
 goesTo : (f : Fw) -> (from : Int) -> (to : Int) -> (held : Bool) -> () ! Checks
 goesTo f from to held =
-  let
-    key = showInt to ++ (if held then "+" else "-")
-  in let
-    out = M.getOr M.empty from (getRef f.fwTo)
+  let key = showInt to ++ (if held then "+" else "-")
+  in let out = M.getOr M.empty from (getRef f.fwTo)
   in if M.member key out
     then ()
-    else let
-      _ = setRef f.fwTo (M.insert from (M.insert key (to, held) out) (getRef f.fwTo))
-    in putAll f to held (M.values (has f from))
+    else let _ = setRef f.fwTo (M.insert from (M.insert key (to, held) out) (getRef f.fwTo))
+         in putAll f to held (M.values (has f from))
 
 putAll : (f : Fw) -> (to : Int) -> (held : Bool) -> (ts : List Thing) -> () ! Checks
 putAll f to held Nil = ()
 putAll f to held (t :: rest) =
-  let
-    _ = (if held or (if isHeld t then False else True) then put f to t else ())
+  let _ = (if held or (if isHeld t then False else True) then put f to t else ())
   in putAll f to held rest
 
 -- Where the value `p` makes is, and how it is held.
@@ -219,8 +208,7 @@ producer f p =
     Producer.Var x -> (place f (pVar x), M.lookup x (getRef f.fwHeld))
     Producer.Val s -> (place f ("l " ++ symbolText s), Nothing)
     _ ->
-      let
-        at = fresh f
+      let at = fresh f
       in (case p of
         Producer.Int n -> (at, Just I64)
         Producer.Float x -> (at, Just F64)
@@ -233,10 +221,8 @@ producer f p =
         Tuple args -> let _ = eachTuple f args 0 in (at, Just Ptr)
         Producer.Array args -> let _ = eachStored f args in (at, Just Ptr)
         Cocase ms ->
-          let
-            o = M.size (getRef f.fwObjects)
-          in let
-            _ = setRef f.fwObjects (M.insert o ms (getRef f.fwObjects))
+          let o = M.size (getRef f.fwObjects)
+          in let _ = setRef f.fwObjects (M.insert o ms (getRef f.fwObjects))
           in let _ = put f at (Object o) in let _ = eachMethod f ms in (at, Just Ptr)
         _ -> (at, Nothing))
 
@@ -248,8 +234,7 @@ eachMethod f (m :: rest) =
 -- Each of `args` goes to the place `to` of its position.
 eachTo : (f : Fw) -> (args : List Producer) -> (keys : List String) -> () ! Checks
 eachTo f (a :: as) (k :: ks) =
-  let
-    from = fst (producer f a)
+  let from = fst (producer f a)
   in let to = place f k in let _ = goesTo f from to False in eachTo f as ks
 eachTo f args keys = ()
 
@@ -262,29 +247,25 @@ snd (x, y) = y
 eachField : (f : Fw) -> (c : Symbol) -> (args : List Producer) -> (i : Int) -> () ! Checks
 eachField f c Nil i = ()
 eachField f c (a :: rest) i =
-  let
-    from = fst (producer f a)
+  let from = fst (producer f a)
   in let to = place f (pField c i) in let _ = goesTo f from to False in eachField f c rest (i + 1)
 
 eachTuple : (f : Fw) -> (args : List Producer) -> (i : Int) -> () ! Checks
 eachTuple f Nil i = ()
 eachTuple f (a :: rest) i =
-  let
-    from = fst (producer f a)
+  let from = fst (producer f a)
   in let to = place f (pTuple i) in let _ = goesTo f from to False in eachTuple f rest (i + 1)
 
 eachStored : (f : Fw) -> (args : List Producer) -> () ! Checks
 eachStored f Nil = ()
 eachStored f (a :: rest) =
-  let
-    from = fst (producer f a)
+  let from = fst (producer f a)
   in let to = place f pStored in let _ = goesTo f from to False in eachStored f rest
 
 eachOpArg : (f : Fw) -> (op : Symbol) -> (args : List Producer) -> (i : Int) -> () ! Checks
 eachOpArg f op Nil i = ()
 eachOpArg f op (a :: rest) i =
-  let
-    from = fst (producer f a)
+  let from = fst (producer f a)
   in let to = place f (pOp op i) in let _ = goesTo f from to False in eachOpArg f op rest (i + 1)
 
 -- What is at `from`, held as `held` (or, if `gives`, as what is there
@@ -299,47 +280,37 @@ give
 give f from held gives k =
   case k of
     Consumer.Var j ->
-      let
-        to = place f (pCont j)
-      in let
-        _ = goesTo f from to gives
+      let to = place f (pCont j)
+      in let _ = goesTo f from to gives
       in let _ = (if gives then () else put f to (Held held)) in Nothing
     Halt ->
       (case getRef f.fwHalt of
         Just to -> let _ = goesTo f from to False in Nothing
         Nothing -> Nothing)
     MuTilde x s ->
-      let
-        _ = hold f x.bnName x.bnRep
-      in let
-        to = place f (pVar x.bnName)
+      let _ = hold f x.bnName x.bnRep
+      in let to = place f (pVar x.bnName)
       in let _ = goesTo f from to False in let _ = statement f s in Just x
     Case arms -> let _ = eachArm f arms in Nothing
     Consumer.Method name args conts ->
-      let
-        given = producersOf f args
-      in let
-        gives2 = fresh f
-      in let
-        wants =
-          (case conts of
-            k1 :: rest -> give f gives2 Nothing True k1
-            Nil -> Nothing)
-      in let
-        site = M.size (getRef f.fwSites)
-      in let
-        _ =
-          setRef f.fwSites (M.insert site (Site {
-            siAt = getRef f.fwAt,
-            siName = name,
-            siRecv = from,
-            siArgs = given,
-            siGives = gives2,
-            siWants = wants
-          }) (getRef f.fwSites))
-      in let
-        _ =
-          setRef f.fwCalls (M.insert from (V.snoc (M.getOr Nil from (getRef f.fwCalls)) site) (getRef f.fwCalls))
+      let given = producersOf f args
+      in let gives2 = fresh f
+      in let wants =
+               (case conts of
+                 k1 :: rest -> give f gives2 Nothing True k1
+                 Nil -> Nothing)
+      in let site = M.size (getRef f.fwSites)
+      in let _ =
+               setRef f.fwSites (M.insert site (Site {
+                 siAt = getRef f.fwAt,
+                 siName = name,
+                 siRecv = from,
+                 siArgs = given,
+                 siGives = gives2,
+                 siWants = wants
+               }) (getRef f.fwSites))
+      in let _ =
+               setRef f.fwCalls (M.insert from (V.snoc (M.getOr Nil from (getRef f.fwCalls)) site) (getRef f.fwCalls))
       in let _ = calledAll f site (M.values (has f from)) in Nothing
 
 producersOf : (f : Fw) -> (ps : List Producer) -> List (Int, Maybe Rep) ! Checks
@@ -353,82 +324,58 @@ calledAll f site (t :: rest) = let _ = called f site t in calledAll f site rest
 eachArm : (f : Fw) -> (arms : List Arm) -> () ! Checks
 eachArm f Nil = ()
 eachArm f (arm :: rest) =
-  let
-    _ = binds f arm.armFields
-  in let
-    _ = armFields f arm.armCtor arm.armFields 0
+  let _ = binds f arm.armFields
+  in let _ = armFields f arm.armCtor arm.armFields 0
   in let _ = statement f arm.armBody in eachArm f rest
 
 armFields : (f : Fw) -> (ctor : Maybe Symbol) -> (bs : List Bnd) -> (i : Int) -> () ! Checks
 armFields f ctor Nil i = ()
 armFields f ctor (b :: rest) i =
-  let
-    field = place f (case ctor of { Just c -> pField c i; Nothing -> pTuple i })
-  in let
-    to = place f (pVar b.bnName)
+  let field = place f (case ctor of { Just c -> pField c i; Nothing -> pTuple i })
+  in let to = place f (pVar b.bnName)
   in let _ = goesTo f field to False in armFields f ctor rest (i + 1)
 
 statement : (f : Fw) -> (s : Statement) -> () ! Checks
 statement f s =
   case s of
     Statement.Cut (Mu k body) c ->
-      let
-        _ = statement f body
+      let _ = statement f body
       in let from = place f (pCont k) in let _ = give f from Nothing True c in ()
     Statement.Cut p c ->
       (case producer f p of (from, held) -> let _ = give f from held False c in ())
     Let x p body ->
-      let
-        from = fst (producer f p)
-      in let
-        _ = hold f x.bnName x.bnRep
+      let from = fst (producer f p)
+      in let _ = hold f x.bnName x.bnRep
       in let to = place f (pVar x.bnName) in let _ = goesTo f from to False in statement f body
     Call g args conts ->
-      let
-        froms = firstsOf (producersOf f args)
+      let froms = firstsOf (producersOf f args)
       in (case M.lookup (symbolText g) f.fwDefs of
         Nothing -> ()
         Just d -> let _ = paramsTo f froms d.dfParams in contsTo f d.dfConts conts)
     Prim op args conts ->
-      let
-        reads =
-          op == "arrayGet" or op == "arrayGetOr" or op == "getRef" or op == "stGetArray" or op == "arrayPop" or op == "getCompact"
-      in let
-        stored = place f pStored
-      in let
-        _ = eachStored f args
+      let reads =
+            op == "arrayGet" or op == "arrayGetOr" or op == "getRef" or op == "stGetArray" or op == "arrayPop" or op == "getCompact"
+      in let stored = place f pStored
+      in let _ = eachStored f args
       in let from = (if reads then stored else fresh f) in giveAll f from conts
     Perform op args k ->
-      let
-        _ = eachOpArg f op args 0
-      in let
-        from = place f (pGives op)
+      let _ = eachOpArg f op args 0
+      in let from = place f (pGives op)
       in let held = M.lookup (symbolText op) f.fwOps in let _ = give f from held False k in ()
     Handle h ->
-      let
-        gives = fresh f
-      in let
-        handle = M.size (getRef f.fwHandles)
-      in let
-        _ = setRef f.fwHandles (M.insert handle gives (getRef f.fwHandles))
-      in let
-        _ = eachClause f h.hdClauses gives handle
+      let gives = fresh f
+      in let handle = M.size (getRef f.fwHandles)
+      in let _ = setRef f.fwHandles (M.insert handle gives (getRef f.fwHandles))
+      in let _ = eachClause f h.hdClauses gives handle
       in (case h.hdRet of
         (x, k, body) ->
-          let
-            _ = hold f x.bnName x.bnRep
-          in let
-            from = place f (pCont h.hdBodyCont)
-          in let
-            to = place f (pVar x.bnName)
-          in let
-            _ = goesTo f from to False
-          in let
-            kp = place f (pCont k)
-          in let
-            _ = goesTo f kp gives True
-          in let
-            _ = statement f body
+          let _ = hold f x.bnName x.bnRep
+          in let from = place f (pCont h.hdBodyCont)
+          in let to = place f (pVar x.bnName)
+          in let _ = goesTo f from to False
+          in let kp = place f (pCont k)
+          in let _ = goesTo f kp gives True
+          in let _ = statement f body
           in let _ = statement f h.hdBody in let _ = give f gives Nothing True h.hdCont in ())
     Error e -> ()
 
@@ -453,27 +400,19 @@ giveAll f from (k :: rest) = let _ = give f from Nothing False k in giveAll f fr
 eachClause : (f : Fw) -> (cs : List Clause) -> (gives : Int) -> (handle : Int) -> () ! Checks
 eachClause f Nil gives handle = ()
 eachClause f (c :: rest) gives handle =
-  let
-    _ = binds f c.clParams
-  in let
-    _ = clauseParams f c.clOp c.clParams 0
-  in let
-    r = place f (pVar c.clResumption)
-  in let
-    _ = hold f c.clResumption Ptr
-  in let
-    _ = put f r (Resume c.clOp handle)
-  in let
-    k = place f (pCont c.clCont)
+  let _ = binds f c.clParams
+  in let _ = clauseParams f c.clOp c.clParams 0
+  in let r = place f (pVar c.clResumption)
+  in let _ = hold f c.clResumption Ptr
+  in let _ = put f r (Resume c.clOp handle)
+  in let k = place f (pCont c.clCont)
   in let _ = goesTo f k gives True in let _ = statement f c.clBody in eachClause f rest gives handle
 
 clauseParams : (f : Fw) -> (op : Symbol) -> (bs : List Bnd) -> (i : Int) -> () ! Checks
 clauseParams f op Nil i = ()
 clauseParams f op (b :: rest) i =
-  let
-    from = place f (pOp op i)
-  in let
-    to = place f (pVar b.bnName)
+  let from = place f (pOp op i)
+  in let to = place f (pVar b.bnName)
   in let _ = goesTo f from to False in clauseParams f op rest (i + 1)
 
 siteAt : (f : Fw) -> (site : Int) -> Maybe Site ! Checks
@@ -485,23 +424,19 @@ called f site t =
   case siteAt f site of
     Nothing -> ()
     Just s ->
-      let
-        args = firstsOf s.siArgs
+      let args = firstsOf s.siArgs
       in (case t of
         Object o ->
           (case methodNamed s.siName (M.getOr Nil o (getRef f.fwObjects)) of
             Nothing -> ()
             Just m ->
-              let
-                _ = paramsTo f args m.mtParams
+              let _ = paramsTo f args m.mtParams
               in (case m.mtConts of
                 k :: rest -> goesTo f (place f (pCont k)) s.siGives True
                 Nil -> ()))
         Resume op handle ->
-          let
-            to = place f (pGives op)
-          in let
-            _ = allTo f args to
+          let to = place f (pGives op)
+          in let _ = allTo f args to
           in (case M.lookup handle (getRef f.fwHandles) of
             Just h -> goesTo f h s.siGives True
             Nothing -> ())
@@ -520,10 +455,8 @@ settle f =
   case getRef f.fwWork of
     Nil -> ()
     (at, t) :: rest ->
-      let
-        _ = setRef f.fwWork rest
-      in let
-        _ = onTo f t (M.values (M.getOr M.empty at (getRef f.fwTo)))
+      let _ = setRef f.fwWork rest
+      in let _ = onTo f t (M.values (M.getOr M.empty at (getRef f.fwTo)))
       in let _ = calledEach f (M.getOr Nil at (getRef f.fwCalls)) t in settle f
 
 onTo : (f : Fw) -> (t : Thing) -> (tos : List (Int, Bool)) -> () ! Checks
@@ -560,8 +493,7 @@ waysOf
   -> Maybe (List Rep) ! Checks
 waysOf f Nil deep acc = Just acc
 waysOf f (Desc r :: rest) deep acc =
-  let
-    more = (if deep > 8 then Nothing else ways f r (deep + 1))
+  let more = (if deep > 8 then Nothing else ways f r (deep + 1))
   in (case more of
     Nothing -> Nothing
     Just rs -> waysOf f rest deep (V.appendL acc rs))
@@ -591,8 +523,7 @@ alike a b = (repEq a Any and isPointer b) or (repEq b Any and isPointer a)
 -- which the other way round must go to it.
 unfit : (wayz : List Rep) -> (theirs : List Rep) -> (flip : Bool) -> Bool
 unfit wayz theirs flip =
-  let
-    ofAny = allAny theirs
+  let ofAny = allAny theirs
   in (if anyFits wayz theirs flip then False else True) or (ofAny and (if allFit wayz theirs flip
     then False
     else True))
@@ -644,12 +575,9 @@ siteWrongs f (s :: rest) = V.appendL (siteWrong f s) (siteWrongs f rest)
 -- what each resumption there takes (what its operation gives).
 siteWrong : (f : Fw) -> (s : Site) -> List String ! Checks
 siteWrong f s =
-  let
-    things = M.values (has f s.siRecv)
-  in let
-    objects = objectsCalled f s.siName things
-  in let
-    resumed = resumedTakes f things
+  let things = M.values (has f s.siRecv)
+  in let objects = objectsCalled f s.siName things
+  in let resumed = resumedTakes f things
   in case (objects, resumed) of
     (Nil, Nil) -> Nil
     _ -> let given = argWrongs f s objects resumed s.siArgs 0 in V.appendL given (wantWrong f s)
@@ -680,23 +608,21 @@ argWrongs
   -> List String ! Checks
 argWrongs f s objects resumed Nil i = Nil
 argWrongs f s objects resumed ((a, held) :: rest) i =
-  let
-    one =
-      (case (case held of { Just r -> ways f r 0; Nothing -> Nothing }) of
-        Nothing -> Nil
-        Just given ->
-          -- (one that takes a box is nowhere but where its clause resumes,
-          -- or a part of that: so it is held to by itself)
-          if i == 0 and containsRep Any resumed and unfit given (Any :: Nil) False
-            then ("in " ++ s.siAt ++ ": a resumption is given " ++ listed given ++ ", and takes `any`") :: Nil
-            else let
-              takes = V.appendL (paramReps objects i) (if i == 0 then resumed else Nil)
-            in (case allWays f takes Nil of
-              Nothing -> Nil
-              Just theirs ->
-                if unfit given theirs False
-                  then ("in " ++ s.siAt ++ ": a function is given " ++ listed given ++ ", and takes " ++ listed theirs) :: Nil
-                  else Nil))
+  let one =
+        (case (case held of { Just r -> ways f r 0; Nothing -> Nothing }) of
+          Nothing -> Nil
+          Just given ->
+            -- (one that takes a box is nowhere but where its clause resumes,
+            -- or a part of that: so it is held to by itself)
+            if i == 0 and containsRep Any resumed and unfit given (Any :: Nil) False
+              then ("in " ++ s.siAt ++ ": a resumption is given " ++ listed given ++ ", and takes `any`") :: Nil
+              else let takes = V.appendL (paramReps objects i) (if i == 0 then resumed else Nil)
+                   in (case allWays f takes Nil of
+                     Nothing -> Nil
+                     Just theirs ->
+                       if unfit given theirs False
+                         then ("in " ++ s.siAt ++ ": a function is given " ++ listed given ++ ", and takes " ++ listed theirs) :: Nil
+                         else Nil))
   in V.appendL one (argWrongs f s objects resumed rest (i + 1))
 
 paramReps : (ms : List Method) -> (i : Int) -> List Rep

@@ -1,10 +1,11 @@
 # Codata and copatterns in Idyll: a feasibility report
 
-*Written 2026-12-16 as a proposal. **Phase B is now built in the Rust
-compiler** (2026-12-23; see [What is built](#what-is-built) just below):
-codata is a Core form, copatterns are a result split, and a codata value
-lowers to one Cut `cocase`. Phase A was skipped, and Phase C
-(productivity) is not built. boot/ has none of it yet:
+*Written 2026-12-16 as a proposal. **Phases B and C are now built in the
+Rust compiler** (2026-12-23; see [What is built](#what-is-built) just
+below): codata is a Core form, copatterns are a result split, a codata
+value lowers to one Cut `cocase`, and productive corecursion is seen to be
+so by an observation slot in the size-change termination check. Phase A
+was skipped. boot/ has none of it yet:
 [CODATA-PORT.md](CODATA-PORT.md) lists what it needs, file by file. The
 rest of this report is the proposal as written, before the decisions
 below; where they differ, the decisions win.*
@@ -82,15 +83,33 @@ How it works:
   has one value, the empty `cocase`.
 - **Positivity**: a codata type must occur strictly positively in its
   destructors' types after the value.
-- **Termination**: as before Phase C, a call under a destructor gets no
-  credit for it, so corecursion needs `@terminating`, or a destructor
-  whose type says `! Div` (`Tail : Stream a -> Stream a ! Div`). A method
-  whose destructor's type says so where the method's own lambdas get to
-  runs only where `Div` is allowed, as a lambda whose own type says so
-  does (phase 0, #170): the group is seen to end with what such methods
-  and lambdas do left out, and is accepted, opaque, if it does; the head
-  is still a value. The walk of a `cocase` is where Phase C's
-  observation-depth slot will go.
+- **Productivity** (Phase C): each definition has one more slot in the
+  size-change test, `Obs`, how many more times what it gives is observed.
+  The walk of a body keeps a *credit* where what a term gives is what the
+  definition gives: 0 at the top, one more inside a `cocase`'s method,
+  one less under a projection, kept through a `case`'s alternatives, a
+  `let`'s body, a lambda and a constructor's fields, and none in an
+  argument to anything else or a `case`'s scrutinee. A call made at a
+  credit above 0 has `Obs` smaller, at 0 the same, else unknown. So
+  `(nats n).Tail = nats (n + 1)` and `ones = cocase { Head -> 1; Tail ->
+  ones }` are accepted with nothing said; `bad.Head = bad.Head`, `box.Unbox
+  = box.Unbox` and `(skip n).Tail = (skip (n + 1)).Tail` are refused, "no
+  round calls it under more destructors than observe what it gives"; and
+  `Tail -> smap f nats` is unknown, as `smap` may observe it as often as it
+  likes. Rounds that observe mix with rounds that make an argument
+  smaller (`zigzag`). A group seen to end this way is transparent, and,
+  its case tree being a result split, unfolds only under a projection it
+  has a method for (Agda's rule): `(nats 0).Tail` is `nats 1` in a type,
+  `ones.Tail` is `ones`, and `nats 0` is never unfolded, so conversion
+  stays decidable; two definitions of one stream are not convertible.
+- **`Div` and `@terminating`** stay the way out for what is not
+  productive. A method whose destructor's type says `! Div` where the
+  method's own lambdas get to runs only where `Div` is allowed, as a
+  lambda whose own type says so does (phase 0, #170): a group not seen to
+  end is seen again with what such methods and lambdas do left out, and is
+  accepted, opaque, if it ends then (`(spin n).Tail = (spin (n + 1)).Tail`
+  at `Tail : Lazy a -> Lazy a ! Div`); the head is still a value. A
+  definition vouched for by `@terminating` is opaque too.
 - **Lowering**: a codata value is one Cut `cocase` with a method per
   destructor in declaration order; a projection is a method call. A
   method takes no parameters and one continuation; a destructor that takes
@@ -102,8 +121,10 @@ How it works:
 
 Not built, or not yet:
 
-- **Phase C, productivity.** `nats n = cocase Head -> n; Tail -> nats (n
-  + 1)` is refused without `@terminating` or `! Div`.
+- **Productivity through a function**: a call given to a function that
+  is not a constructor, `Tail -> smap f nats` or `1 + (down n).Head`, is a
+  round with nothing known of its observations. Sized types would see
+  more; they are not planned.
 - **A copattern definition with `with`**, and one that mixes plain and
   copattern equations (an error, "an argument where a destructor is
   observed").

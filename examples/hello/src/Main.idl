@@ -11,7 +11,7 @@ countdown : (n : [] Int) -> () ! Eff
 countdown n = if n == 0 then putStrLn "liftoff!" else let u = printInt n in countdown (n - 1)
 
 -- Whom to greet: everyone named on the command line, or the world.
-listed : (names : List String) -> String
+listed : List String -> String
 listed Nil = "world"
 listed (name :: Nil) = name
 listed (name :: last :: Nil) = name ++ " and " ++ last

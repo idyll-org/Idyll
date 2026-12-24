@@ -186,3 +186,28 @@ fn a_character_with_a_hex_escape_sits_in_a_hole() {
         [InterpStart("a".into()), lower("f"), Char('}'), InterpEnd("b".into())]
     );
 }
+
+/// A byte order mark at the start is no token, and nothing is said of it.
+#[test]
+fn a_byte_order_mark_is_read_past() {
+    let out = tokenize("\u{feff}x = 1");
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(out.tokens[0].node, lower("x"));
+    assert_eq!(out.tokens[0].span, Span::new(3, 4));
+}
+
+/// A character that changes the direction text is shown in is refused in
+/// a comment and in a string; elsewhere it is an unexpected character,
+/// said once.
+#[test]
+fn a_direction_control_is_refused() {
+    for src in ["x = 1 -- \u{202e} y", "x = \"a\u{2066}b\"", "x = \"a ${1} \u{202a}\"", "x = '\u{202e}'"] {
+        let out = tokenize(src);
+        let said: Vec<&str> = out.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(said.len(), 1, "{src:?}: {said:?}");
+        assert!(said[0].starts_with("a character that changes the direction text is shown in"), "{src:?}: {said:?}");
+    }
+    let out = tokenize("x = \u{202e}1");
+    let said: Vec<&str> = out.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(said, ["unexpected character '\u{202e}'"]);
+}

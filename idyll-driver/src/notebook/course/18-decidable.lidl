@@ -1,0 +1,67 @@
++++
+title = "Deciding equality"
++++
+# Deciding equality
+
+A `Bool` says whether, but not why. `Dec p` says which, with a proof:
+
+```idyll skip
+data Dec (p : Type) = Yes p | No (p -> Void)
+```
+
+`Yes` holds a proof of `p`; `No` a proof that there is none, a function
+that would turn one into a `Void`. Whether two `Nat`s are equal: both `Z`,
+yes; `Z` and `S m`, no; `S n` and `S m`, whatever `n` and `m` are, carried
+up a level.
+
+Here to use: `zNotS : Eq Z (S n) -> Void` and `sNotZ : Eq (S n) Z -> Void`
+(each proved by `impossible`), `succInj : Eq (S n) (S m) -> Eq n m` and
+`cong`. They are all in the code below.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Refl = Refl
+
+data Void
+
+zNotS : {n : Nat} -> Eq Z (S n) -> Void
+zNotS p impossible
+
+sNotZ : {n : Nat} -> Eq (S n) Z -> Void
+sNotZ p impossible
+
+succInj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m
+succInj Refl = Refl
+
+data Dec (p : Type) = Yes p | No (p -> Void)
+
+use Dec.*
+
+isYes : {p : Type} -> Dec p -> Bool
+isYes (Yes x) = True
+isYes (No f) = False
+```
+
+## Your turn
+
+Define `decEq : (n m : Nat) -> Dec (Eq n m)`. Fill in the four goals: edit
+the cell below (`Enter`), then check it with `Space l k`.
+
+```idyll id=exercise
+decEq : (n m : Nat) -> Dec (Eq n m)
+decEq Z Z = ?same
+decEq Z (S m) = ?zs
+decEq (S n) Z = ?sz
+decEq (S n) (S m) = ?ss
+```
