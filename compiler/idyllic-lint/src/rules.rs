@@ -8,6 +8,9 @@
 use crate::Context;
 use idyllic_diagnostics::Diagnostic;
 
+mod guards;
+mod let_chain;
+
 /// Where the style guide is, for a link from a rule to the rule it checks.
 pub const STYLE_URL: &str = "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md";
 
@@ -38,14 +41,14 @@ pub const RULES: &[Rule] = &[
         summary: "one `let` block, not a chain of `let ... in let`",
         style: "\"One `let` block, not a chain of `let ... in let`\"",
         anchor: "one-let-block-not-a-chain-of-let--in-let",
-        check: None,
+        check: Some(let_chain::check),
     },
     Rule {
         name: "guards",
         summary: "a definition whose whole body is an `if` chain takes guards",
         style: "\"Guards over `if` and `case`\"",
         anchor: "guards-over-if-and-case",
-        check: None,
+        check: Some(guards::check),
     },
     Rule {
         name: "repeated-path",

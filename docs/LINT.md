@@ -21,8 +21,10 @@ The default is `.`.
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links
-back to it. None finds anything yet: each is built in its own step, with a
-sweep of Std and the ports so that turning it on breaks nothing.
+back to it. `guards` and `let-chain` are built; the others are known by
+name (so `@allow` of one is no mistake) and find nothing yet. Each is built
+in its own step, with a sweep of Std and the ports so that turning it on
+breaks nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|
@@ -34,6 +36,41 @@ sweep of Std and the ports so that turning it on breaks nothing.
 | `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
 
 A hint is advice: an editor draws it faintly, and it never fails a run.
+
+### `guards`
+
+Fires on an equation with a parameter, or a `where` equation, whose whole
+right-hand side is an `if` (or a `case` on `True` and `False`), after
+looking through parentheses; and on a `case` alternative whose whole body
+is an `if`, which takes alternative guards (`Just n | n < 0 -> 0`). Each
+`else if` becomes a guard and the last `else` becomes `otherwise`.
+
+It stays quiet where the style guide keeps the `if`:
+
+- the `if` is inside a larger expression;
+- the equation has guards or a `with` already, or no parameter;
+- the equation has a `where` that binds a value: the parser puts a `where`
+  around each guard (`with_where`), so the value would be worked out again
+  for each one;
+- the body is `let ... in if ...`, which guards can't see;
+- a condition is a parameter the signature binds by name, as `b` in
+  `choose : (b : Bool) -> Of b`: an `if` on it refines the type, and a guard
+  does not.
+
+There is no fix where a comment sits between the parts. A `where`
+equation of a definition whose signature binds a name gets an unsafe fix:
+there, the guarded local function can be lifted where the `if` was a
+closure, which runs the same but lowers to different Cut.
+
+### `let-chain`
+
+Fires where the body after a `let` block's `in` is a `let`, and makes one
+block of as many of the chain's blocks as can be one. It stays quiet where
+joining would change what the program means: a later block binds a name an
+earlier one binds (shadowing), or any name written in the earlier blocks
+(capture: the rule asks no renamer, so it is quiet a little more often than
+it has to be), or a block unboxes, `let [x] = e`. There is no fix where a
+comment sits between the blocks, or a block is written in braces.
 
 ## Turning lints off
 
@@ -90,6 +127,15 @@ waits for the next run. Then:
 3. Its package is checked. If the fixes would add an error, none are kept.
 
 The file is linted again, and what is left is said.
+
+A rule's fix is labelled safe only once the corpus check has shown it
+gives the same program: `compiler/idyllic-lint/tests/corpus.rs` makes
+every safe fix the rules find in the compiler's corpora (about 1,400
+programs), lowers each program changed before and after, and compares the
+Cut definition by definition, local and generated names numbered afresh.
+Any difference demotes the fix until the rule is narrowed. The rules
+themselves are held to golden files, `tests/golden/<rule>/`: each case's
+diagnostics and, fixed, its text.
 
 ## Output and exit status
 

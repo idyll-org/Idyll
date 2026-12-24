@@ -103,3 +103,23 @@ fn json_says_where_by_line_and_column() {
     assert_eq!(json["counts"]["warnings"], 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fix_makes_the_safe_fixes_and_says_what_is_left() {
+    let dir = scratch("fix");
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Demo\"\n").unwrap();
+    let file = dir.join("src/Main.idl");
+    let src = "clamp : Int -> Int\nclamp n = if n < 0 then 0 else if n > 9 then 9 else n\n\ntotal : Int -> Int\ntotal n =\n  let\n    a = n\n  in let\n    b = a\n  in a + b\n\nmain : () -> ()\nmain u = ()\n";
+    std::fs::write(&file, src).unwrap();
+    let before = lint(&[&dir], &["warnings"]);
+    assert_eq!(before.counts(), (0, 2, 0));
+    assert!(!before.ok());
+    let out = run(&Options { paths: vec![dir.clone()], fix: true, unsafe_fixes: false, deny: vec!["warnings".into()], style: OutputStyle::PLAIN });
+    assert_eq!(out.fixed, vec![(file.clone(), 2)], "{out:?}");
+    assert!(out.ok(), "{out:?}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "clamp : Int -> Int\nclamp n\n  | n < 0 = 0\n  | n > 9 = 9\n  | otherwise = n\n\ntotal : Int -> Int\ntotal n =\n  let\n    a = n\n    b = a\n  in a + b\n\nmain : () -> ()\nmain u = ()\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -10,3 +10,8 @@ authors.workspace = true
 idyllic-diagnostics.workspace = true
 idyllic-format.workspace = true
 idyllic-span.workspace = true
+
+[dev-dependencies]
+# the corpus check: a safe fix lowers to the same Cut
+idyllic = { path = "../idyllic" }
+idyllic-cut.workspace = true

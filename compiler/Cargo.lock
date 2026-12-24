@@ -634,6 +634,8 @@ dependencies = [
 name = "idyllic-lint"
 version = "0.1.0-alpha"
 dependencies = [
+ "idyllic",
+ "idyllic-cut",
  "idyllic-diagnostics",
  "idyllic-format",
  "idyllic-span",
