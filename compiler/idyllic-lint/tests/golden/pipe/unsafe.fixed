@@ -3,12 +3,9 @@ use Std.Collections.List as L
 inc : Int -> Int
 inc n = n + 1
 
-add : Int -> Int -> Int
-add a b = a + b
-
 -- a step given a call: it would be made after the value, not before
-counted : Int -> Int -> Int
-counted k n = n |> add 3 |> add 2 |> add (add k 1)
+appended : List Int -> List Int -> List Int
+appended ys xs = xs |> L.append ys |> L.append ys |> L.append (L.reverse ys)
 
 -- a literal of a type other than `Int` or `Float` is `fromInt` called
 firstThree : List Int -> List Int

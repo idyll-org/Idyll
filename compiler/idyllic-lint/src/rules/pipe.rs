@@ -15,12 +15,24 @@
 //! and a call given a type, an implicit or an `auto` argument. Nothing is
 //! looked for in a type, a pattern, a macro's call or a string's hole. A
 //! chain that gives its value to a step again (`stringSlice s i
-//! (stringByteLength s)`) is none, and nor is one whose value is a number,
-//! a character or an empty list, which the calls start from rather than
-//! work on (`take 3 (reverse (go 0 #[]))`). The value is a name, a call,
-//! a field or a string: `f x` checks `x` against what `f` takes, but `x
-//! |> f` works out `x`'s type from `x` alone, which a lambda, a sequence or
-//! an operator such as `::` may not give.
+//! (stringByteLength s)`) is none.
+//!
+//! What is piped is the data the calls work on (Chris, 2026-12-24: chains
+//! that pipe an index or a literal key are skipped): where the innermost
+//! call is given a literal (`getHeader h "Connection"`), an empty start
+//! (`V.empty`, `Nil`), a `Bool`, or an `Int` or `Nat` beside other
+//! arguments (`S.take s i`), that call is the value ([`is_data`]). The
+//! value is a name, a call or a field: `f x` checks `x` against what `f`
+//! takes, but `x |> f` works out `x`'s type from `x` alone, which a lambda,
+//! a sequence or an operator such as `::` may not give.
+//!
+//! Two places the checker would not take a chain the types allow: a call
+//! of the function the chain is in is no step (given to `|>`, it is a
+//! value whose unwritten grades the checker has not settled inside its
+//! own definition); and a local value with no signature that a condition
+//! splits on is not looked in ([`split_value`]). A chain inside
+//! parentheses, an argument, an operand or a field is reported only where
+//! it fits on its line piped: `idyll fmt` would break it inside them.
 //!
 //! `|>`'s type does not depend on what it is given, `(x : [r] a) -> (f : (y
 //! : [r] a) -> b ! e) -> b ! e`, so a step is only one where the checker's
@@ -52,6 +64,7 @@ use idyllic_diagnostics::{Applicability, Diagnostic, Edit, Fix};
 use idyllic_format::tree::{Branch, Kind, Syntax};
 use idyllic_span::Span;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 /// `idyll fmt`'s width.
 const WIDTH: usize = 100;
@@ -84,7 +97,27 @@ pub fn check(cx: &Context<'_>, out: &mut Vec<Diagnostic>) {
     let mut names = HashSet::new();
     signed(cx.text, cx.tree, &mut names);
     let cx = Rule { cx, big: &big, signed: &names };
-    walk(&cx, cx.cx.tree, None, false, out);
+    walk(&cx, cx.cx.tree, None, &Scope::default(), out);
+}
+
+/// Where the walk is: what the chains under it may become.
+#[derive(Clone, Default)]
+struct Scope<'s> {
+    /// in a function with no signature, whose type, its effects among it,
+    /// is worked out from its body
+    inferred: bool,
+    /// the definitions it is inside, by name: a step that calls one of
+    /// them is a recursive call
+    defs: Vec<&'s str>,
+    /// the names the definition at the top splits on: an `if`'s condition,
+    /// a `case`'s scrutinee or a guard writes them
+    split: Rc<HashSet<&'s str>>,
+    /// in the right-hand side of a local value with no signature that one
+    /// of those splits on
+    split_value: bool,
+    /// inside parentheses, an argument, an operand or a field: a chain
+    /// there that `idyll fmt` would break over lines breaks inside them
+    nested: bool,
 }
 
 /// What the rule reads: the file, and the types no value of which `|>`
@@ -167,25 +200,46 @@ fn large_types(src: &str) -> HashSet<String> {
 
 /// `parent` is the node `s` is a child of, to see what the rewritten chain
 /// sits in.
-/// `inferred`: `s` is in a function with no signature, whose type, its
-/// effects among it, is worked out from its body.
-fn walk(cx: &Rule<'_>, s: &Syntax, parent: Option<&Branch>, inferred: bool, out: &mut Vec<Diagnostic>) {
+fn walk<'t>(cx: &Rule<'_>, s: &'t Syntax, parent: Option<&'t Branch>, scope: &Scope<'t>, out: &mut Vec<Diagnostic>) {
     let Syntax::Branch(b) = s else { return };
     if SKIPPED.contains(&b.kind) {
         return;
     }
-    let inferred = inferred || b.kind == Kind::Line && unsigned_function(cx, b);
-    if b.kind == Kind::App {
-        if let Some(chain) = chain(cx, b) {
-            report(cx, b, parent, &chain, inferred, out);
+    let src = cx.cx.text;
+    let mut scope = scope.clone();
+    match b.kind {
+        Kind::Item => scope.split = Rc::new(split_on(src, b)),
+        Kind::Line => {
+            scope.inferred |= unsigned_function(cx, b);
+            if let Some(name) = defined(src, b) {
+                scope.defs.push(name);
+                scope.split_value |= parent.is_some_and(|p| split_value(src, p, b, name, &scope.split));
+            }
+        }
+        _ => {}
+    }
+    // (a line of its own again, or not)
+    match b.kind {
+        Kind::Item | Kind::Line | Kind::Plain | Kind::Guards | Kind::Guard | Kind::AltPlain | Kind::AltGuards | Kind::AltGuard | Kind::LetE | Kind::WhereClause => {
+            scope.nested = false
+        }
+        Kind::Paren | Kind::Link | Kind::SeqA | Kind::Braced | Kind::BracedItem | Kind::RecordLit | Kind::FieldValue | Kind::FieldVal | Kind::EqField => {
+            scope.nested = true
+        }
+        _ => {}
+    }
+    if b.kind == Kind::App && !scope.split_value {
+        if let Some(chain) = chain(cx, b, &scope.defs) {
+            report(cx, b, parent, &chain, &scope, out);
             // (what is inside the steps' other arguments, and the value,
             // may hold chains of their own)
+            let inner = Scope { nested: true, ..scope.clone() };
             for step in &chain.steps {
                 for a in &step.args {
-                    walk(cx, a, None, inferred, out);
+                    walk(cx, a, None, &inner, out);
                 }
             }
-            walk(cx, chain.value, None, inferred, out);
+            walk(cx, chain.value, None, &inner, out);
             return;
         }
     }
@@ -195,8 +249,61 @@ fn walk(cx: &Rule<'_>, s: &Syntax, parent: Option<&Branch>, inferred: bool, out:
         if i == 0 && matches!(b.kind, Kind::Line | Kind::Alt | Kind::WithClause) {
             continue;
         }
-        walk(cx, k, Some(b), inferred, out);
+        // (an argument)
+        if i > 0 && b.kind == Kind::App {
+            let arg = Scope { nested: true, ..scope.clone() };
+            walk(cx, k, Some(b), &arg, out);
+            continue;
+        }
+        walk(cx, k, Some(b), &scope, out);
     }
+}
+
+/// The name an equation defines, `f` of `f x = ..` or `x = ..`: its
+/// left-hand side's first token, a lower-case name.
+fn defined<'s>(src: &'s str, line: &Branch) -> Option<&'s str> {
+    if signature_name(src, line).is_some() {
+        return None;
+    }
+    let lhs = kids(line).first().copied()?;
+    let mut toks = Vec::new();
+    syntax::tokens(lhs, &mut toks);
+    toks.first().filter(|t| t.0 == Kind::Lower).map(|t| &src[t.1..t.2])
+}
+
+/// The names an `if`'s condition, a `case`'s scrutinee or a guard writes,
+/// anywhere in `item`.
+fn split_on<'s>(src: &'s str, item: &Branch) -> HashSet<&'s str> {
+    fn find<'s>(src: &'s str, s: &Syntax, out: &mut HashSet<&'s str>) {
+        let Syntax::Branch(b) = s else { return };
+        if matches!(b.kind, Kind::IfE | Kind::CaseE | Kind::Guard | Kind::AltGuard) {
+            if let Some(cond) = kids(b).get(1) {
+                let mut toks = Vec::new();
+                syntax::tokens(cond, &mut toks);
+                out.extend(toks.iter().filter(|t| t.0 == Kind::Lower).map(|t| &src[t.1..t.2]));
+            }
+        }
+        b.kids.iter().for_each(|k| find(src, k, out));
+    }
+    let mut out = HashSet::new();
+    find(src, &Syntax::Branch(item.clone()), &mut out);
+    out
+}
+
+/// Whether `line`, in the block `parent`, binds the local value `name`
+/// with no signature, which a condition splits on. Its right-hand side's
+/// type is worked out from it, and a call there of a function whose effects
+/// are a variable, as `|>`'s are, leaves them unknown while the `let` is
+/// checked: the checker then takes the value for one with effects, which
+/// has none for the types to see (`define_opaque`), and an `if` on it
+/// refines it to `True` and `False` in each branch, where what is still to
+/// be solved in the branches' types (`V.empty`'s element) can't be.
+fn split_value(src: &str, parent: &Branch, line: &Branch, name: &str, split: &HashSet<&str>) -> bool {
+    if !matches!(parent.kind, Kind::LetE | Kind::WhereClause) || syntax::is_function_line(line) || !split.contains(name) {
+        return false;
+    }
+    let signed = kids(parent).iter().any(|k| matches!(k, Syntax::Branch(l) if l.kind == Kind::Line && signature_name(src, l) == Some(name)));
+    !signed
 }
 
 /// Whether `line` defines a function, by its parameters or a lambda, that
@@ -254,15 +361,20 @@ struct Chain<'t> {
 
 /// The chain `app` starts, if it is one of [`LEAST`] calls or more: as far
 /// as its calls are steps by how they are written, and then as far as the
-/// checker's types make them steps.
-fn chain<'t>(cx: &Rule<'_>, app: &'t Branch) -> Option<Chain<'t>> {
+/// checker's types make them steps. `defs` are the definitions it is in:
+/// a call of one of them is no step (see [`recursive`]).
+fn chain<'t>(cx: &Rule<'_>, app: &'t Branch, defs: &[&str]) -> Option<Chain<'t>> {
     let src = cx.cx.text;
+    let recursive = |a: &Branch| kids(a).first().is_some_and(|h| defs.contains(&text(h, src)));
+    if recursive(app) {
+        return None;
+    }
     let mut written = Vec::new();
     let mut at = app;
     loop {
         let (step, last) = step(src, at)?;
         written.push((step, last));
-        match inner_app(src, last).filter(|next| self::step(src, next).is_some()) {
+        match inner_app(src, last).filter(|next| self::step(src, next).is_some() && !recursive(next)) {
             Some(next) => at = next,
             None => break,
         }
@@ -275,6 +387,14 @@ fn chain<'t>(cx: &Rule<'_>, app: &'t Branch) -> Option<Chain<'t>> {
         return None;
     }
     written.truncate(typed);
+    // (what the innermost call is given is no data the calls work on, so it
+    // is not piped: that call is the value, `S.take n i |> S.toInt |> ..`)
+    while written.len() >= LEAST && !is_data(cx, written.last()?.1, &written.last()?.0) {
+        written.pop();
+    }
+    if written.len() < LEAST {
+        return None;
+    }
     let value = written.last()?.1;
     // (the value is piped once: a chain that gives it to a step again, as
     // `stringSlice s i (stringByteLength s)` does, is no chain on it)
@@ -283,19 +403,13 @@ fn chain<'t>(cx: &Rule<'_>, app: &'t Branch) -> Option<Chain<'t>> {
             return None;
         }
     }
-    // (nor is a number, a character or an empty list, which a call is
-    // given to start from, `take n (reverse (go 0 #[]))`: no data goes
-    // through the calls)
-    let bare = unwrap(syntax::unparen(value, src));
-    if matches!(bare.kind(), Kind::Number | Kind::CharLit) || ["#[]", "[]", "Nil", "()"].contains(&text(bare, src)) {
-        return None;
-    }
     // (and the value has to be one whose type is worked out from it alone:
     // `f x` checks `x` against what `f` takes, where `x |> f` works out
     // `x`'s type first, which a lambda, a sequence, an operator such as
     // `::` or a literal can't be without it)
+    let bare = unwrap(syntax::unparen(value, src));
     let named_call = || syntax::branch(bare).and_then(|b| kids(b).first().copied()).is_some_and(|h| matches!(h.kind(), Kind::Name | Kind::DotA));
-    if !(matches!(bare.kind(), Kind::Name | Kind::DotA | Kind::StrLit) || bare.kind() == Kind::App && named_call()) {
+    if !(matches!(bare.kind(), Kind::Name | Kind::DotA) || bare.kind() == Kind::App && named_call()) {
         return None;
     }
     let mut steps: Vec<Step<'t>> = written.into_iter().map(|(s, _)| s).collect();
@@ -303,6 +417,36 @@ fn chain<'t>(cx: &Rule<'_>, app: &'t Branch) -> Option<Chain<'t>> {
         s.values = s.args.iter().all(|a| is_value(cx, a)) && !given_instances(cx, s.head);
     }
     Some(Chain { steps, value })
+}
+
+/// Whether `value`, which the innermost call `first` is given, is data the
+/// calls work on, as an object language's `.` chain starts from one
+/// (Chris, 2026-12-24: chains that pipe an index or a literal key are
+/// skipped). Not data: a literal of any kind (`"Connection"`, `3`, `'c'`,
+/// `#[..]`, `()`), an empty start (`V.empty`, `Nil`, a constructor given
+/// nothing), a flag (a `Bool`), and an `Int` or `Nat` that `first` is
+/// given beside other arguments: an index, a count or an offset into
+/// them, `S.take n i`. An `Int` that is the data, `abs n`, is data.
+fn is_data(cx: &Rule<'_>, value: &Syntax, first: &Step<'_>) -> bool {
+    let src = cx.cx.text;
+    let bare = unwrap(syntax::unparen(value, src));
+    if matches!(bare.kind(), Kind::Number | Kind::CharLit | Kind::StrLit | Kind::SeqA) || matches!(text(bare, src), "()" | "[]") {
+        return false;
+    }
+    if bare.kind() == Kind::Name {
+        let name = text(bare, src);
+        let last = name.rsplit('.').next().unwrap_or(name);
+        if last.starts_with(char::is_uppercase) || matches!(last, "empty" | "mempty" | "none" | "nil") {
+            return false;
+        }
+    }
+    let ty = cx.cx.facts.type_at(Span::new(syntax::start(bare), syntax::end(bare)));
+    let ty = ty.as_deref().map(|t| t.rsplit('.').next().unwrap_or(t));
+    match ty {
+        Some("Bool") => false,
+        Some("Int" | "Nat") => first.args.is_empty(),
+        _ => true,
+    }
 }
 
 /// What a parenthesised argument holds, if it is nothing but an
@@ -619,10 +763,17 @@ fn needs_parens(src: &str, app: &Branch, parent: Option<&Branch>) -> bool {
     true
 }
 
-fn report(cx: &Rule<'_>, app: &Branch, parent: Option<&Branch>, chain: &Chain<'_>, inferred: bool, out: &mut Vec<Diagnostic>) {
+fn report(cx: &Rule<'_>, app: &Branch, parent: Option<&Branch>, chain: &Chain<'_>, scope: &Scope<'_>, out: &mut Vec<Diagnostic>) {
     let src = cx.cx.text;
     let whole = Syntax::Branch(app.clone());
     let (from, to) = (app.from, syntax::end(&whole));
+    let parens = needs_parens(src, app, parent);
+    // (a chain inside parentheses, an argument, an operand or a field that
+    // would not fit on its line: `idyll fmt` would break it before each
+    // `|>` inside them, which reads worse than the calls)
+    if (scope.nested || parens) && !fits(src, app, chain, parens) {
+        return;
+    }
     let names: Vec<&str> = chain.steps.iter().map(|s| text(s.head, src)).collect();
     let mut d = Diagnostic::warning(format!("{} calls, one inside the next, on one value: pipe it through them", chain.steps.len()))
         .label(Span::new(from, to), format!("this is `{}`", piped_names(src, chain, &names)));
@@ -632,12 +783,11 @@ fn report(cx: &Rule<'_>, app: &Branch, parent: Option<&Branch>, chain: &Chain<'_
         out.push(d);
         return;
     }
-    if inferred {
+    if scope.inferred {
         d = d.help("it is in a function with no signature, whose effects `|>` would leave unknown: give it one, and the fix can be made");
         out.push(d);
         return;
     }
-    let parens = needs_parens(src, app, parent);
     let Some(new) = piped(src, app, chain, parens) else {
         out.push(d);
         return;
@@ -653,6 +803,34 @@ fn report(cx: &Rule<'_>, app: &Branch, parent: Option<&Branch>, chain: &Chain<'_
         edits: vec![Edit { span: Span::new(from, to), text: new }],
     });
     out.push(d);
+}
+
+/// Whether the chain, piped, fits on its line: one line wide no more than
+/// `idyll fmt`'s.
+fn fits(src: &str, app: &Branch, chain: &Chain<'_>, parens: bool) -> bool {
+    let flat = flat(src, chain);
+    let whole = Syntax::Branch(app.clone());
+    let to = syntax::end(&whole);
+    let after = src[to..].split('\n').next().unwrap_or("").chars().count();
+    !flat.contains('\n') && column(src, app.from) + flat.chars().count() + after + if parens { 2 } else { 0 } <= WIDTH
+}
+
+/// The chain piped on one line, `x |> h |> g b |> f`.
+fn flat(src: &str, chain: &Chain<'_>) -> String {
+    let mut out = value_text(src, chain.value).to_string();
+    for s in chain.steps.iter().rev() {
+        out.push_str(" |> ");
+        out.push_str(step_text(src, s));
+    }
+    out
+}
+
+/// A step as it is written: its function and what it is given before the
+/// value.
+fn step_text<'s>(src: &'s str, s: &Step<'_>) -> &'s str {
+    let from = syntax::start(s.head);
+    let to = s.args.last().map_or_else(|| syntax::end(s.head), |a| syntax::end(a));
+    &src[from..to]
 }
 
 /// `x |> h |> g |> f`, by the steps' names alone, for the label.
@@ -673,17 +851,8 @@ fn piped_names(src: &str, chain: &Chain<'_>, names: &[&str]) -> String {
 fn piped(src: &str, app: &Branch, chain: &Chain<'_>, parens: bool) -> Option<String> {
     let whole = Syntax::Branch(app.clone());
     let (from, to) = (app.from, syntax::end(&whole));
-    let step_text = |s: &Step<'_>| -> String {
-        let from = syntax::start(s.head);
-        let to = s.args.last().map_or_else(|| syntax::end(s.head), |a| syntax::end(a));
-        src[from..to].to_string()
-    };
     let value = value_text(src, chain.value);
-    let mut flat = value.to_string();
-    for s in chain.steps.iter().rev() {
-        flat.push_str(" |> ");
-        flat.push_str(&step_text(s));
-    }
+    let flat = flat(src, chain);
     let before = column(src, from);
     let after = src[to..].split('\n').next().unwrap_or("").chars().count();
     let wide = before + flat.chars().count() + after + if parens { 2 } else { 0 };
@@ -699,7 +868,7 @@ fn piped(src: &str, app: &Branch, chain: &Chain<'_>, parens: bool) -> Option<Str
     let value_at = syntax::start(syntax::unparen(chain.value, src));
     let mut out = reindent(value, column(src, value_at), column(src, app.from))?;
     for s in chain.steps.iter().rev() {
-        let t = reindent(&step_text(s), column(src, syntax::start(s.head)), ind + 3)?;
+        let t = reindent(step_text(src, s), column(src, syntax::start(s.head)), ind + 3)?;
         out.push_str(&format!("\n{}|> {t}", " ".repeat(ind)));
     }
     Some(out)

@@ -93,12 +93,40 @@ constructor (`Just (Left (f x))`), an operator or a section, a lambda, a
 argument (`f {Int} x`). Nothing in a type, a pattern, a macro's call or a
 string's hole is looked at, and a chain whose value is not every step's
 last argument is not one. Nor is one that gives its value to a step again,
-`stringToChars (stringSlice s i (stringByteLength s))`, or whose value is
-a number, a character or an empty list that the calls start from rather
-than work on, `take 3 (reverse (go 0 #[]))`. The value has to be a name, a
-call, a field or a string: `f x` checks `x` against what `f` takes, where
-`x |> f` works out `x`'s type from `x` alone, which a lambda, a sequence or
-an operator such as `::` may not give.
+`stringToChars (stringSlice s i (stringByteLength s))`.
+
+What is piped is the data the calls work on, as an object language's `.`
+chain starts from it; chains that pipe an index or a literal key are
+skipped (Chris, 2026-12-24). So what the innermost call is given is not
+piped, and that call is the chain's value, when it is:
+
+- a literal of any kind (`"Connection"`, `3`, `'c'`, `#[..]`, `()`) or an
+  empty start (`V.empty`, `Nil`, a constructor given nothing):
+  `getHeader h "Connection"` starts the chain, not `"Connection"`;
+- a `Bool`, a flag;
+- an `Int` or a `Nat` that the call is given beside other arguments: an
+  index, a count or an offset into them, as `i` in `S.take s i`. An `Int`
+  that is the data, `n |> abs |> showInt`, is piped.
+
+What is left has to be three calls still. The value has to be a name, a
+call or a field: `f x` checks `x` against what `f` takes, where `x |> f`
+works out `x`'s type from `x` alone, which a lambda, a sequence or an
+operator such as `::` may not give.
+
+A call of the function the chain is in (or of one it is inside, a `where`
+function's) is no step: the chain stops before it, and the call is its
+value. Given to `|>`, the function is a value, and inside its own
+definition the checker has not yet settled the grades its signature leaves
+unwritten: `|>`'s grade variable takes them, and a field the clause
+matches is "used (0..1) * ?0 times" against its grade `?0`. Nor does the
+rule look in the right-hand side of a local value (`let` or `where`) with
+no signature that an `if`, a `case` or a guard of the definition splits
+on: there a call of a function whose effects are a variable, as `|>`'s
+are, leaves them unknown while the value is checked, the checker takes it
+for one with effects, which types can't see, and the `if` on it refines
+it to `True` and `False` in each branch, where what is still to be solved
+(`V.empty`'s element) can't be. A signature on the value, `b : Bool`, lets
+the chain be piped.
 
 `|>`'s type, `(x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e`, does
 not depend on `x`, and takes `a` and `b` in `Type`. So a call is a step only
@@ -119,6 +147,11 @@ The chain is put in parentheses wherever it is an operand, but where it
 comes first before nothing but `|>`. Written on one line, it
 stays on one; written over lines, the value is on the first and each step
 on a line of its own, a level in, as `idyll fmt` sets out a long chain.
+A chain that is a whole right-hand side, `let` line, body or guard's
+result may be long, as `idyll fmt` stacks it a step a line. One inside
+parentheses, an argument, an operand or a field is reported only where it
+fits on its line, piped: `idyll fmt` would break it before each `|>`
+inside them, which reads worse than the calls.
 
 With pipes lowered as the calls they are (idyll-org/idyll#219), `x |> f`
 computes `x` and then `f`, where `f a x` computes `a` first. So the fix is
@@ -128,8 +161,8 @@ lambdas, sections, constructors given values; a literal of another type,
 a `Nat`, is a call of `fromInt`, and a polymorphic name or a method,
 `V.empty` or `show`, a call on its implicit arguments): there the Cut is
 the same, which the corpus check holds it to once #219 is in. Where a step
-is given a call (`add (k + 1) (add 2 (add 3 n))`), that call would be made
-after the value, and the fix is unsafe. There is no fix where a comment
+is given a call (`append (reverse ys) (append ys (append ys xs))`), that
+call would be made after the value, and the fix is unsafe. There is no fix where a comment
 sits inside the chain, nor in a function no signature gives a type (a
 lambda bound by `let` or `where`, an equation with no signature): the
 checker works its effects out from its body, and `|>`'s effect, a variable
