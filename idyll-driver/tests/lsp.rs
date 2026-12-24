@@ -653,3 +653,48 @@ both p q = p and q
     }
     s.stop();
 }
+
+#[test]
+fn it_colours_otherwise_as_the_prelude_value_it_is() {
+    // `| otherwise` names `Prelude.otherwise`, so it is coloured as any value
+    // from the prelude is, also after a comment between guards; one defined
+    // here is coloured as this module's own
+    let mut s = Server::start("otherwise");
+    let text = "\
+sign : (n : Int) -> Int
+sign n
+  | n == 0 = 0
+  -- a comment between the guards
+  | otherwise = 1
+";
+    let defined = "\
+otherwise : Bool
+otherwise = False
+
+pick : Int -> Int
+pick n
+  | otherwise = 0
+  | True = n
+";
+    let seen = |s: &mut Server, text: &str| {
+        s.edit("Main", text);
+        let main = s.uri("Main");
+        let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+        let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut line, mut col) = (0usize, 0usize);
+        let mut seen = Vec::new();
+        for t in data.chunks(5) {
+            line += t[0] as usize;
+            col = if t[0] == 0 { col + t[1] as usize } else { t[1] as usize };
+            seen.push((line, lines[line][col..col + t[2] as usize].to_string(), t[3], t[4]));
+        }
+        seen
+    };
+    let (variable, default_library) = (5, 2);
+    let prelude = seen(&mut s, text);
+    assert!(prelude.contains(&(4, "otherwise".to_string(), variable, default_library)), "{prelude:?}");
+    let own = seen(&mut s, defined);
+    assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
+    s.stop();
+}
