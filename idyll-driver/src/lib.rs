@@ -26,6 +26,7 @@ pub mod finder;
 pub mod fmt;
 pub mod framing;
 pub mod git;
+pub mod highlight;
 pub mod incremental;
 pub mod init;
 pub mod jobs;

@@ -20,13 +20,14 @@ use idyll::complete;
 use idyll::live::{self, Live};
 use idyll::find::{Decl, Index};
 use idyll::finder::{self, Catalog};
+use idyll::highlight;
 use crate::tour::{self, Section, STEPS};
 use idyll::viewer::{self, Tab, Viewer};
 use idyllic::inspect;
 use idyllic::pipeline::{self, Mode, Options, Session};
 use rustyline::completion::{Completer, Pair};
 use rustyline::error::ReadlineError;
-use rustyline::highlight::Highlighter;
+use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::history::DefaultHistory;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 use rustyline::{
@@ -86,11 +87,21 @@ const COMMAND_NAMES: &[&str] = &[
 ];
 
 /// The rustyline helper: an entry that knows when it is whole, completion,
-/// and the prompt in colour.
+/// and the prompt and what is typed at it in colour.
 #[derive(Helper, Hinter, Default)]
 struct ReplHelper {
     names: complete::Names,
     colour: bool,
+    /// The session, lent to the prompt while a line is read: what an entry
+    /// being typed is read against to colour it (see [`highlight`]).  The
+    /// REPL takes it back when the line is in.
+    session: Option<Session>,
+    /// what the session's names are, by spelling, for an entry that does
+    /// not read yet
+    spelled: highlight::Spelled,
+    /// The last entry coloured, and what it came to: an entry is asked for
+    /// again whenever the cursor moves, and an answer costs a renaming.
+    seen: std::cell::RefCell<Option<(String, String)>>,
 }
 
 impl Highlighter for ReplHelper {
@@ -100,6 +111,27 @@ impl Highlighter for ReplHelper {
         } else {
             Cow::Borrowed(prompt)
         }
+    }
+
+    /// What is typed, each token coloured as an editor colours it.
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        let Some(session) = self.session.as_ref().filter(|_| self.colour) else { return Cow::Borrowed(line) };
+        if let Some((seen, painted)) = &*self.seen.borrow()
+            && seen == line
+        {
+            return Cow::Owned(painted.clone());
+        }
+        let tokens = highlight::tokens(session, &self.spelled, line);
+        let painted = highlight::Theme::detect().colour(line, &tokens);
+        *self.seen.borrow_mut() = Some((line.to_string(), painted.clone()));
+        Cow::Owned(painted)
+    }
+
+    /// Every key can change what a token is (`le` is a name, `let` a
+    /// keyword, and `x` a parameter once `f x =` binds it), so the entry is
+    /// coloured again after each; a move of the cursor alone changes nothing.
+    fn highlight_char(&self, _line: &str, _pos: usize, kind: CmdKind) -> bool {
+        self.colour && kind != CmdKind::MoveCursor
     }
 }
 
@@ -403,6 +435,8 @@ pub struct Repl {
     /// what the finder and completion know of, refreshed after every entry
     catalog: Arc<RwLock<Catalog>>,
     names: complete::Names,
+    /// what the session's names are, by spelling, for the prompt's colours
+    spelled: highlight::Spelled,
     /// Which step of the tour is showing, if any.  The tour is not a mode:
     /// the prompt between steps is the ordinary one, and this is only where
     /// `:next` and `:try` carry on from.
@@ -436,6 +470,7 @@ impl Repl {
             last: None,
             catalog: Arc::new(RwLock::new(Catalog::default())),
             names: complete::Names::default(),
+            spelled: highlight::Spelled::default(),
             tour: None,
             tried: 0,
             pending: None,
@@ -552,6 +587,7 @@ impl Repl {
         let checked = self.session.check(&Options { live: false, ..self.opts });
         let decls = Decl::all(&checked.declarations, &|ty| idyll::find::bare(&earlier, ty));
         self.names = complete::Names::new(&decls, COMMAND_NAMES);
+        self.spelled = highlight::Spelled::new(&decls);
         if let Ok(mut catalog) = self.catalog.write() {
             *catalog = Catalog::new(Index::new(decls), source, Some(self.opts));
         }
@@ -1026,7 +1062,12 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
         }
     };
     let mut repl = Repl::new(opts, cut, package);
-    rl.set_helper(Some(ReplHelper { names: repl.names.clone(), colour: opts.style.color }));
+    rl.set_helper(Some(ReplHelper {
+        names: repl.names.clone(),
+        colour: opts.style.color,
+        spelled: repl.spelled.clone(),
+        ..ReplHelper::default()
+    }));
     for key in escape_keys() {
         rl.bind_sequence(key, EventHandler::Conditional(Box::new(Escape)));
     }
@@ -1061,10 +1102,19 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     loop {
         // `:try` leaves an example on the prompt instead of running it, so
         // that it can be read and changed first
+        // the prompt colours what is typed by reading it against the
+        // session, so it has the session while a line is read
+        if let Some(h) = rl.helper_mut() {
+            h.session = Some(std::mem::take(&mut repl.session));
+            *h.seen.borrow_mut() = None;
+        }
         let read = match repl.pending.take() {
             Some(text) => rl.readline_with_initial(PROMPT, (&text, "")),
             None => rl.readline(PROMPT),
         };
+        if let Some(session) = rl.helper_mut().and_then(|h| h.session.take()) {
+            repl.session = session;
+        }
         match read {
             Ok(raw) => {
                 let entry = raw.trim_end();
@@ -1085,6 +1135,7 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
                 // what was defined is completable, and findable, now
                 if let Some(h) = rl.helper_mut() {
                     h.names = repl.names.clone();
+                    h.spelled = repl.spelled.clone();
                 }
             }
             // an escape key with an entry half typed discards it; with
