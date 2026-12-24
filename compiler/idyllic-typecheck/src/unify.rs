@@ -79,14 +79,16 @@ impl Checker {
             // parameter its own fits: `Maybe ((x : [1] Int) -> Int)` where
             // `Maybe (Int -> Int)` is, as the function inside would fit on
             // its own. So does an array, which is never changed in place;
-            // not a native type that may be (a `Ref`), and not an index.
+            // not a native type that may be (a `Ref`), not a data type with
+            // one in it (`data Cell a = Cell (Ref a)`), and not an index:
+            // see `covariant_params`.
             (Value::Opaque(u, _, sa), Value::Opaque(v, _, sb))
                 if u == v
                     && sa.len() == sb.len()
                     && self.holds_its_params(*u)
                     && sa.iter().chain(sb).all(|e| matches!(e, Elim::App(_))) =>
             {
-                let positive = self.positive_params.get(u).cloned().unwrap_or_default();
+                let positive = self.covariant_params.get(u).cloned().unwrap_or_default();
                 for (i, pair) in sa.iter().zip(sb).enumerate() {
                     let (Elim::App(x), Elim::App(y)) = pair else { unreachable!("all applications") };
                     let fits = if positive.get(i) == Some(&true) && self.widens(x) && self.widens(y) {

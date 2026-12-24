@@ -73,6 +73,10 @@ pub enum RenameError {
     /// `includeStr "path"` where that file cannot be read: the path it
     /// looked for, and why
     IncludeStrUnreadable { path: String, why: String, missing: bool, span: Span },
+    /// `includeStr "path"` where that file is outside the repository (or
+    /// package) the module is in (see [`include_root`]): the file, and
+    /// where it had to be
+    IncludeStrOutside { path: String, root: String, span: Span },
 }
 
 impl RenameError {
@@ -111,6 +115,11 @@ impl RenameError {
             RenameError::IncludeStrUnreadable { path, why, missing, span } => {
                 Diagnostic::error(format!("cannot embed {path}: {why}"))
                     .label(*span, if *missing { "no such file" } else { "this file cannot be read as text" })
+            }
+            RenameError::IncludeStrOutside { path, root, span } => {
+                Diagnostic::error(format!("cannot embed {path}: it is outside {root}"))
+                    .label(*span, "a file outside the repository this module is in")
+                    .help("includeStr reads the files of the repository the module is in (or, outside one, of its package)")
             }
             RenameError::DuplicateModule { path, span } => Diagnostic::error(format!("the package has a module {path} already"))
                 .label(*span, "a second module of this name")
@@ -165,6 +174,68 @@ pub fn embedded_digest(text: &str) -> u64 {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     h
+}
+
+/// The most `includeStr` embeds of one file. A program's text is not that
+/// big; a file that is -- or a device, which never ends -- is refused, not
+/// read until memory runs out.
+pub const MOST_EMBEDDED: u64 = 16 * 1024 * 1024;
+
+/// Where `includeStr` in a module whose file is in `dir` may read: the
+/// repository the file is in (the nearest directory above it with a
+/// `.git`); outside one, its package (the nearest with an `Idyll.toml` or
+/// `Idyll.pkg`, or the one holding the `src` it is under); and failing both,
+/// `dir` itself. A dependency's files, which are a repository of their own,
+/// so read only what that repository holds, and nothing else on the machine.
+pub fn include_root(dir: &std::path::Path) -> std::path::PathBuf {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let found = dir
+        .ancestors()
+        .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
+        .or_else(|| dir.ancestors().find(|a| a.join("Idyll.toml").is_file() || a.join("Idyll.pkg").is_file()))
+        .or_else(|| dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "src")).and_then(std::path::Path::parent));
+    found.map_or(dir.clone(), std::path::Path::to_path_buf)
+}
+
+/// Why a file could not be embedded.
+#[derive(Debug)]
+pub enum Unembeddable {
+    /// it could not be read: why, and whether it is not there at all
+    Unreadable(String, bool),
+    /// it is outside the directory it had to be in
+    Outside(std::path::PathBuf),
+}
+
+/// The text of the file at `at`, for `includeStr`, with where it is,
+/// symlinks resolved. It has to be a file -- not a directory, a device or a
+/// pipe -- of at most [`MOST_EMBEDDED`] bytes, and, when `within` is given,
+/// under that directory once every link and `..` is resolved.
+pub fn read_embedded(at: &std::path::Path, within: Option<&std::path::Path>) -> Result<(std::path::PathBuf, String), Unembeddable> {
+    use std::io::Read;
+    let io = |e: std::io::Error| Unembeddable::Unreadable(e.to_string(), e.kind() == std::io::ErrorKind::NotFound);
+    let real = std::fs::canonicalize(at).map_err(io)?;
+    if let Some(root) = within {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        if !real.starts_with(&root) {
+            return Err(Unembeddable::Outside(root));
+        }
+    }
+    let meta = std::fs::metadata(&real).map_err(io)?;
+    if !meta.is_file() {
+        let what = if meta.is_dir() { "it is a directory" } else { "it is not a file" };
+        return Err(Unembeddable::Unreadable(what.to_string(), false));
+    }
+    let too_big = || Unembeddable::Unreadable(format!("it is larger than the {} MiB includeStr embeds", MOST_EMBEDDED >> 20), false);
+    if meta.len() > MOST_EMBEDDED {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&real).and_then(|f| f.take(MOST_EMBEDDED + 1).read_to_end(&mut bytes)).map_err(io)?;
+    if bytes.len() as u64 > MOST_EMBEDDED {
+        return Err(too_big());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| Unembeddable::Unreadable("stream did not contain valid UTF-8".to_string(), false))?;
+    Ok((real, text))
 }
 
 /// A name as it is written, and what it was resolved to: its binding, where
@@ -1802,7 +1873,10 @@ impl Renamer {
     /// `includeStr "path"` as the text of that file, read now: what the
     /// program has is a string literal, with no trace at run time that it
     /// came from anywhere. The path is taken beside the file that wrote it
-    /// (see [`ModuleSource::dir`]), and an absolute one as it is.
+    /// (see [`ModuleSource::dir`]), and an absolute one as it is; either way
+    /// it is a file of the repository that file is in (see [`include_root`]
+    /// and [`read_embedded`]). A module with no file, as the REPL's entries
+    /// are, is what someone typed, and reads where they are.
     fn include_str(&mut self, sp: Span, arg: &LTerm) -> hir::Term {
         let empty = |r: &mut Self| r.node(sp, hir::TermKind::Lit(ast::Lit::Str(String::new())));
         let ast::Term::Lit(ast::Lit::Str(path)) = &arg.node else {
@@ -1811,22 +1885,29 @@ impl Renamer {
         };
         let given = std::path::Path::new(path);
         let dir = self.current.and_then(|c| self.modules[c].dir.clone());
+        let within = dir.as_deref().filter(|d| !d.as_os_str().is_empty()).map(include_root);
         let at = match dir {
             Some(dir) if !given.is_absolute() && !dir.as_os_str().is_empty() => dir.join(given),
             _ => given.to_path_buf(),
         };
-        match std::fs::read_to_string(&at) {
-            Ok(text) => {
-                let recorded = std::fs::canonicalize(&at).unwrap_or_else(|_| at.clone());
+        match read_embedded(&at, within.as_deref()) {
+            Ok((recorded, text)) => {
                 self.embedded.push((recorded.to_string_lossy().into_owned(), embedded_digest(&text)));
                 self.node(sp, hir::TermKind::Lit(ast::Lit::Str(text)))
             }
-            Err(e) => {
-                let missing = e.kind() == std::io::ErrorKind::NotFound;
+            Err(Unembeddable::Unreadable(why, missing)) => {
                 self.errors.push(RenameError::IncludeStrUnreadable {
                     path: at.display().to_string(),
-                    why: e.to_string(),
+                    why,
                     missing,
+                    span: arg.span,
+                });
+                empty(self)
+            }
+            Err(Unembeddable::Outside(root)) => {
+                self.errors.push(RenameError::IncludeStrOutside {
+                    path: at.display().to_string(),
+                    root: root.display().to_string(),
                     span: arg.span,
                 });
                 empty(self)

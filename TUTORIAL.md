@@ -265,7 +265,9 @@ with its Emacs key bindings. You can move around a multi-line entry and fix earl
 before submitting it; pressing Enter on a non-empty line inserts a new
 line wherever the cursor is.
 
-Submitted entries are kept in `.repl_history` in the current directory.
+Submitted entries are kept in `repl_history` in your own data directory
+(`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
+macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started in.
 **Up** recalls the previous entry *as a whole*, with the cursor at its end.
 Pressing **Up** again moves the cursor up through that entry's lines, and
 once it reaches the first line the next **Up** recalls the entry before it.
@@ -901,7 +903,8 @@ are allowed. It fits inside a data type too, where the type holds what
 it is made of (uses its parameter only to the right of every arrow of a
 field): `Just inc` is a `Maybe (Int -> Int)`, and a list or an array of
 functions may hold some whose grades are tighter or rows smaller than
-its type says. Not inside a `Ref`, which may be written to. Recursion is worked out too: a
+its type says. Not inside a `Ref`, which may be written to, nor a
+mutable array, nor a data type with one in it (`data Cell a = Cell (Ref a)`). Recursion is worked out too: a
 parameter used in one equation and handed on unchanged to the recursion
 in another is used once, so `plus` below takes both its arguments
 linearly. A function of functions, like `twice f x = f (f x)`, uses `x`
@@ -2899,7 +2902,12 @@ seen to end where a test bounds what it counts. Counting down, a call on
 `n - 1` (or `n` less any number) ends where a test says `n` is above a
 number, as `n <= 0` does for the branch after it; counting up, a call on
 `i + 1` ends where a test says `i` is below a number, or below another
-parameter passed on as it is:
+parameter passed on as it is. An `Int` wraps, one past the largest being
+the smallest, so the step may not take it past the end before the test
+stops it: a number in the test must be at least the step from the end,
+and up to a parameter, which may be the largest `Int`, the step is `1`
+and the test is `i < n` (`i <= n` lets `i` reach the largest, and the
+next is the smallest):
 
 ```idris
 > countdown : Int -> Int
@@ -5317,8 +5325,9 @@ These aren't implemented yet. This section shrinks as they land.
   not as the literal that built it. Natively, an array or a vector as a
   program's answer is shown as `<value>`, as any structure is.
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only
-  where a test bounds what it counts by a number or, counting up, by a
-  parameter passed on as it is; any other bound (`n / 2`, a length worked
+  where a test bounds what it counts by a number or, counting up by 1, by a
+  parameter passed on as it is, and the step can't take it past the end of
+  `Int`; any other bound (`n / 2`, a length worked
   out) needs `! Div`, or `@terminating` to vouch for it. Only top-level definitions compute in
   types: one defined in a `let` inside a function stays put.
 - **More of effects.** Natively, a program with a handler keeps every

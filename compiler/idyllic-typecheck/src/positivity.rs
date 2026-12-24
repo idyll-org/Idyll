@@ -77,6 +77,21 @@
 //! parameter as what is being looked for.  Within a group the answer is the
 //! greatest fixed point: every parameter starts positive and is demoted until
 //! nothing changes.
+//!
+//! # Variance
+//!
+//! Subtyping widens a data type's argument where the type uses its parameter
+//! strictly positively: `Maybe (Int -> Int)` is wanted, a `Maybe ((x : [1]
+//! Int) -> Int)` fits.  That holds of what is only ever read; not of what
+//! may be written as well.  A `Ref` uses its parameter strictly positively,
+//! and is no less a well-founded tree for it, but `data Cell a = Cell (Ref
+//! a)` seen as a wider `Cell` could be set to a value of the wider type and
+//! read back as one of the narrower.  So which parameters a type may be
+//! widened in, its *covariant* ones, are decided apart, by the same test with
+//! one change: inside another type `D`, a parameter may appear only in
+//! arguments for `D`'s covariant parameters, and of the native types only an
+//! array's is one.  They are a subset of the positive ones, and start as
+//! those.
 
 use super::core::{Core, Lvl};
 use super::value::{vvar, Elim, Spine, Value};
@@ -125,8 +140,17 @@ pub(super) struct DataShape {
 enum Target<'a> {
     /// These data types and effects: one group being checked.
     Types(&'a HashSet<usize>),
-    /// A parameter, by its level, when deciding the parameter's polarity.
-    Param(Lvl),
+    /// A parameter, by its level, when deciding the parameter's polarity,
+    /// or its variance.
+    Param(Lvl, Table),
+}
+
+/// Which of a type's parameters are being decided: those it uses strictly
+/// positively, or those it may be widened in (see the module docs).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Table {
+    Positive,
+    Covariant,
 }
 
 impl Target<'_> {
@@ -135,7 +159,7 @@ impl Target<'_> {
     }
 
     fn is_param(&self, k: Lvl) -> bool {
-        matches!(self, Target::Param(p) if *p == k)
+        matches!(self, Target::Param(p, _) if *p == k)
     }
 }
 
@@ -206,7 +230,12 @@ impl Checker {
             })
             .collect();
         for group in strongly_connected(&edges) {
-            self.decide_polarities(shapes, &group);
+            self.decide_polarities(shapes, &group, Table::Positive);
+            for &i in &group {
+                let positive = self.positive_params[&shapes[i].unique].clone();
+                self.covariant_params.insert(shapes[i].unique, positive);
+            }
+            self.decide_polarities(shapes, &group, Table::Covariant);
             let members: HashSet<usize> = group.iter().map(|&i| shapes[i].unique).collect();
             let target = Target::Types(&members);
             for &i in &group {
@@ -228,19 +257,24 @@ impl Checker {
     }
 
     /// The parameters of a group of types that each type uses strictly
-    /// positively: start with all of them, and demote until stable.
-    fn decide_polarities(&mut self, shapes: &[DataShape], group: &[usize]) {
+    /// positively, or (`table`) may be widened in: start with all of them
+    /// (of the second, the first), and demote until stable.
+    fn decide_polarities(&mut self, shapes: &[DataShape], group: &[usize], table: Table) {
         loop {
             let mut changed = false;
             for &i in group {
                 let d = &shapes[i];
                 for p in 0..d.params {
-                    if !self.positive_params[&d.unique][p] {
+                    if !self.polarities(table)[&d.unique][p] {
                         continue;
                     }
-                    let target = Target::Param(d.params_at + p);
+                    let target = Target::Param(d.params_at + p, table);
                     if d.fields.iter().any(|f| self.part_holds(f, &target).is_err()) {
-                        self.positive_params.get_mut(&d.unique).expect("inserted above")[p] = false;
+                        let polarities = match table {
+                            Table::Positive => &mut *self.positive_params,
+                            Table::Covariant => &mut *self.covariant_params,
+                        };
+                        polarities.get_mut(&d.unique).expect("inserted above")[p] = false;
                         changed = true;
                     }
                 }
@@ -248,6 +282,14 @@ impl Checker {
             if !changed {
                 return;
             }
+        }
+    }
+
+    /// What is known of each type's parameters, of the kind `table` says.
+    fn polarities(&self, table: Table) -> &HashMap<usize, Vec<bool>> {
+        match table {
+            Table::Positive => &self.positive_params,
+            Table::Covariant => &self.covariant_params,
         }
     }
 
@@ -291,7 +333,13 @@ impl Checker {
             Value::Opaque(u, outer, sp)
                 if self.datas.contains_key(u) || self.natives.contains_key(u) || self.effects.contains_key(u) =>
             {
-                let polarity = self.positive_params.get(u);
+                // (deciding which parameters a type may be widened in, the
+                // other type's own that it may be: see the module docs)
+                let table = match target {
+                    Target::Param(_, table) => *table,
+                    Target::Types(_) => Table::Positive,
+                };
+                let polarity = self.polarities(table).get(u);
                 for (i, elim) in sp.iter().enumerate() {
                     let Elim::App(arg) = elim else { return Err((found, Positivity::Unknown)) };
                     if let Some(found) = self.mentions(l, arg, target) {

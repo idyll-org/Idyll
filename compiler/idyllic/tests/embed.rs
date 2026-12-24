@@ -47,10 +47,73 @@ fn a_file_beside_the_one_that_says_it_is_its_text() {
 #[test]
 fn an_absolute_path_is_taken_as_it_is() {
     let dir = scratch("absolute");
-    let far = scratch("absolute-far").join("far.txt");
-    write(&far, "from afar");
-    let src = format!("stringByteLength (includeStr {:?})\n", far.display().to_string());
+    let near = dir.join("notes/near.txt");
+    write(&near, "from near");
+    let src = format!("stringByteLength (includeStr {:?})\n", near.display().to_string());
     assert_eq!(file_value(&dir, &src), Ok("9".into()));
+}
+
+/// What a module embeds is a file of its own repository, or, outside one,
+/// of its own package: not any file on the machine, wherever the path, or a
+/// link, leads.
+#[test]
+fn only_a_file_of_the_modules_own_package_is_embedded() {
+    let dir = scratch("confined");
+    let far = scratch("confined-far").join("far.txt");
+    write(&far, "from afar");
+    write(&dir.join("src/inside.txt"), "inside");
+    let outside = |src: &str| {
+        let said = file_value(&dir, src).unwrap_err();
+        assert!(said.iter().any(|d| d.contains("is outside")), "{src}\n{said:?}");
+    };
+    outside(&format!("includeStr {:?}\n", far.display().to_string()));
+    let ups = "../".repeat(dir.components().count());
+    outside(&format!("includeStr {:?}\n", format!("{ups}{}", far.display())));
+    let sibling = far.parent().and_then(|d| d.file_name()).unwrap().to_string_lossy().into_owned();
+    outside(&format!("includeStr \"../../{sibling}/far.txt\"\n"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&far, dir.join("src/link.txt")).unwrap();
+        outside("includeStr \"link.txt\"\n");
+        std::os::unix::fs::symlink("/etc/hostname", dir.join("src/host.txt")).unwrap();
+        outside("includeStr \"host.txt\"\n");
+        // a link that stays inside is the file it names
+        std::os::unix::fs::symlink(dir.join("src/inside.txt"), dir.join("src/same.txt")).unwrap();
+        assert_eq!(file_value(&dir, "includeStr \"same.txt\"\n"), Ok("\"inside\"".into()));
+    }
+    // and in a repository, its whole tree is the module's
+    std::fs::create_dir_all(dir.join("Repo/.git")).unwrap();
+    write(&dir.join("Repo/shared/top.txt"), "top");
+    let deep = dir.join("Repo/libs/Deep");
+    write(&deep.join("Idyll.toml"), "[package]\nname = \"Deep\"\n");
+    assert_eq!(file_value(&deep, "includeStr \"../../../shared/top.txt\"\n"), Ok("\"top\"".into()));
+}
+
+/// Only a file is read, and only so much of one: a device or a pipe would
+/// never end, or never start.
+#[cfg(unix)]
+#[test]
+fn what_is_not_a_file_is_not_read() {
+    let dir = scratch("devices");
+    for (name, to) in [("zero.txt", "/dev/zero"), ("stdin.txt", "/dev/stdin")] {
+        // (inside the package, as far as the link goes)
+        let _ = std::fs::create_dir_all(dir.join("src"));
+        std::os::unix::fs::symlink(to, dir.join("src").join(name)).unwrap();
+    }
+    let started = std::time::Instant::now();
+    for src in ["includeStr \"zero.txt\"\n", "includeStr \"stdin.txt\"\n", "includeStr \"/dev/zero\"\n", "includeStr \".\"\n"] {
+        assert!(file_value(&dir, src).is_err(), "{src}");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    let fifo = dir.join("src/fifo.txt");
+    if std::process::Command::new("mkfifo").arg(&fifo).status().is_ok_and(|s| s.success()) {
+        let said = file_value(&dir, "includeStr \"fifo.txt\"\n").unwrap_err();
+        assert!(said.iter().any(|d| d.contains("not a file")), "{said:?}");
+    }
+    let big = dir.join("src/big.txt");
+    std::fs::File::create(&big).unwrap().set_len(idyllic_rename::MOST_EMBEDDED + 1).unwrap();
+    let said = file_value(&dir, "includeStr \"big.txt\"\n").unwrap_err();
+    assert!(said.iter().any(|d| d.contains("larger than")), "{said:?}");
 }
 
 #[test]

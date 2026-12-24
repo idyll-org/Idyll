@@ -142,10 +142,40 @@ fn missing(runtime: Runtime, e: std::io::Error) -> String {
 /// not run in it, so it is named whole. A runtime keeps what it builds of the
 /// Cut (Glade's image, Silo's objects) beside the file it was given, in
 /// here, and never in the directory it runs in.
-fn scratch() -> PathBuf {
+fn scratch() -> std::io::Result<PathBuf> {
+    private_dir("idyll-cut")
+}
+
+/// A directory under the temporary one, made now for this process alone:
+/// `<prefix>-<random>`, never one that was there already (whoever made it),
+/// and on Unix open to this user only. The temporary directory is shared by
+/// everyone on the machine, so a name anyone could work out, or a directory
+/// someone else made first, would let them read or change what is put in it.
+pub fn private_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, RandomState};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    absolute(std::env::temp_dir().join(format!("idyll-cut-{}-{n}", std::process::id())))
+    let base = absolute(std::env::temp_dir());
+    for _ in 0..64 {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        // (`RandomState` is keyed from the system's random source)
+        let suffix = RandomState::new().hash_one((std::process::id(), n, now));
+        let dir = base.join(format!("{prefix}-{suffix:016x}"));
+        let mut make = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+        match make.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no new temporary directory could be made"))
+}
+
+/// Write `text` to `file`, a file that is not there yet.
+fn write_new(file: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(file)?.write_all(text.as_bytes())
 }
 
 /// `path` from the root, as the directory `idyll` runs in sees it.
@@ -193,9 +223,13 @@ fn failed(why: String) -> Ran {
 
 /// Run a program of Cut, in the directory `idyll` runs in.
 pub fn run(cut: &str, how: &Running) -> Ran {
-    let dir = scratch();
+    let dir = match scratch() {
+        Ok(dir) => dir,
+        Err(e) => return failed(format!("could not make a directory for the program's Cut: {e}")),
+    };
     let file = dir.join("program.cut");
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)) {
+    if let Err(e) = write_new(&file, cut) {
+        let _ = std::fs::remove_dir_all(&dir);
         return failed(format!("could not write the program's Cut: {e}"));
     }
     let ran = run_file(&file, how);
@@ -525,9 +559,12 @@ pub fn is_library(cut: &str) -> bool {
 /// (`docs/CUT.md`: the printed form is not a contract).
 fn emitted(cut: &str, what: &str) -> Result<String, String> {
     let runtime = if what == "llvm" { Runtime::Silo } else { Runtime::Glade };
-    let dir = scratch();
+    let dir = scratch().map_err(|e| e.to_string())?;
     let file = dir.join("program.cut");
-    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)).map_err(|e| e.to_string())?;
+    if let Err(e) = write_new(&file, cut) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e.to_string());
+    }
     let out = Command::new(executable(runtime))
         .args(["emit", what])
         .arg(&file)
@@ -545,7 +582,29 @@ fn emitted(cut: &str, what: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Runtime, TARGETS, build_line, built_name, host_target, profile_line, refused, unknown_target};
+    use super::{Runtime, TARGETS, build_line, built_name, host_target, private_dir, profile_line, refused, unknown_target};
+
+    /// A program's directory is made for it: a new one each time, never
+    /// one that was there, and on Unix this user's alone.
+    #[test]
+    fn a_programs_directory_is_new_and_its_own() {
+        let one = private_dir("idyll-test").unwrap();
+        let two = private_dir("idyll-test").unwrap();
+        assert_ne!(one, two);
+        assert!(one.starts_with(super::absolute(std::env::temp_dir())));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&one).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        // named by sixteen random hex digits, not by anything another user
+        // could work out beforehand
+        let name = one.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.len() == "idyll-test-".len() + 16, "{name}");
+        for dir in [one, two] {
+            std::fs::remove_dir(dir).unwrap();
+        }
+    }
 
     /// What Glade says of a profile it sampled is told from the program's
     /// own errors, whose last line says why a run failed.
