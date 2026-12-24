@@ -329,9 +329,7 @@ toStringRadix radix (Big s mag)
   | otherwise =
     let
       r = if radix < 2 or 36 < radix then 10 else radix
-    in let
       k = chunkDigits r
-    in let
       digits = chunksOf r k (power r k) mag Nil
     in charsToString (arrayFromList (if s < 0 then '-' :: digits else digits))
 
@@ -401,9 +399,7 @@ fromStringRadix : (radix : Int) -> (s : String) -> Maybe BigInt
 fromStringRadix radix s =
   let
     n = stringByteLength s
-  in let
     negative = if 0 < n then stringByteAt s 0 == 45 else False
-  in let
     from = if negative then 1 else 0
   in if radix < 2 or 36 < radix or n < from + 1
     then Nothing
@@ -530,9 +526,7 @@ bitwiseFrom op a b i n acc
   | otherwise =
     let
       x = arrayGetOr 0 a i
-    in let
       y = arrayGetOr 0 b i
-    in let
       z = if op == 0 then bitAnd x y else if op == 1 then bitOr x y else bitXor x y
     in bitwiseFrom op a b (i + 1) n (arrayPush acc z)
 
@@ -676,7 +670,8 @@ magCompare : (a : Array Int) -> (b : Array Int) -> Int
 magCompare a b =
   let
     n = arrayLen a
-  in let m = arrayLen b in if n < m then 0 - 1 else if m < n then 1 else compareFrom a b (n - 1)
+    m = arrayLen b
+  in if n < m then 0 - 1 else if m < n then 1 else compareFrom a b (n - 1)
 
 @terminating
 compareFrom : (a : Array Int) -> (b : Array Int) -> (i : Int) -> Int
@@ -685,7 +680,6 @@ compareFrom a b i
   | otherwise =
     let
       x = arrayGetOr 0 a i
-    in let
       y = arrayGetOr 0 b i
     in if x < y then 0 - 1 else if y < x then 1 else compareFrom a b (i - 1)
 
@@ -764,7 +758,6 @@ magMul : (a : Array Int) -> (b : Array Int) -> Array Int
 magMul a b =
   let
     n = arrayLen a
-  in let
     m = arrayLen b
   in if n == 0 or m == 0
     then #[; ]
@@ -854,14 +847,12 @@ knuth : (a : Array Int) -> (b : Array Int) -> (Array Int, Array Int)
 knuth a b =
   let
     shift = 31 - limbBits (arrayGetOr 0 b (arrayLen b - 1)) 0
-  in let
     v = shiftBits b shift
-  in let
     n = arrayLen v
-  in -- (one limb more than `a` has, which may be zero)
-  let
+    -- (one limb more than `a` has, which may be zero)
     u = padFrom (shiftBits a shift) (arrayLen (shiftBits a shift)) (arrayLen a + 1)
-  in let m = arrayLen u - n in knuthFrom u v n shift (m - 1) (arraySlice u m (m + n)) #[; ]
+    m = arrayLen u - n
+  in knuthFrom u v n shift (m - 1) (arraySlice u m (m + n)) #[; ]
 
 -- Quotient limb `j` on down: `r` is what is left, `n` limbs and less than
 -- `v`; brought down beside limb `j` of `u`, it is divided by `v` for one
@@ -881,9 +872,7 @@ knuthFrom u v n shift j r qs
   | otherwise =
     let
       w = arrayConcat #[arrayGetOr 0 u j; ] r
-    in let
       q = guess w v n
-    in let
       d = subMulFrom w v q 0 n 0 0 #[; ]
     in if arrayGetOr 0 d (n + 1) == 0
       then knuthFrom u v n shift (j - 1) (arraySlice d 0 n) (arrayPush qs q)
@@ -898,7 +887,6 @@ guess : (w : Array Int) -> (v : Array Int) -> (n : Int) -> Int
 guess w v n =
   let
     top = shl (arrayGetOr 0 w n) 31 + arrayGetOr 0 w (n - 1)
-  in let
     v1 = arrayGetOr 0 v (n - 1)
   in lowered (top / v1) (top % v1) v1 (arrayGetOr 0 v (n - 2)) (arrayGetOr 0 w (n - 2))
 
@@ -932,7 +920,6 @@ subMulFrom w v q i n carry borrow acc
   | otherwise =
     let
       p = q * arrayGetOr 0 v i + carry
-    in let
       t = arrayGetOr 0 w i - bitAnd p 2147483647 - borrow
     in if t < 0
       then subMulFrom w v q (i + 1) n (ushr p 31) 1 (arrayPush acc (t + 2147483648))

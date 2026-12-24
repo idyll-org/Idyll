@@ -135,9 +135,7 @@ infersSimpleTypes : () -> () ! {Test, Mut, Div}
 infersSimpleTypes u =
   let
     _ = assertEq (typeOfSource "1 + 1") (Ok "Int") "a sum"
-  in let
     _ = assertEq (typeOfSource "1 < 2") (Ok "Bool") "a comparison"
-  in let
     _ = assertEq (typeOfSource "fun x -> x + 1") (Ok "(Int -> Int)") "a function"
   in assertEq (typeOfSource "if true then 1 else 2") (Ok "Int") "an if"
 
@@ -182,9 +180,7 @@ evaluatesArithmetic : () -> () ! {Test, Mut, Div}
 evaluatesArithmetic u =
   let
     _ = assertEq (runSource "1 + 2 * 3") (Ok "7") "precedence"
-  in let
     _ = assertEq (runSource "(1 + 2) * 3") (Ok "9") "parentheses"
-  in let
     _ = assertEq (runSource "7 / 2") (Ok "3") "division"
   in assertEq (runSource "1 < 2") (Ok "true") "a comparison"
 
@@ -218,7 +214,6 @@ replReportsEachKindOfFailure : () -> () ! {Test, Mut, Div}
 replReportsEachKindOfFailure u =
   let
     _ = assertTrue (S.contains ":" (replLine "1 +")) "a parse error"
-  in let
     _ = assertTrue (S.contains ":" (replLine "1 + true")) "a type error"
   in assertTrue (S.contains ":" (replLine "1 / 0")) "a run-time error"
 

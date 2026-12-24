@@ -58,7 +58,11 @@ product u =
   case St.forRange 0 n fill (St.newArray (n * n) 0.0, St.newArray (n * n) 0.0) of
     (a, b) ->
       case St.forRange 0 n multiply (a, b, St.newArray (n * n) 0.0) of
-        (a2, b2, c) -> let ga = St.freeze a2 in let gb = St.freeze b2 in diag 0 0.0 c
+        (a2, b2, c) ->
+          let
+            ga = St.freeze a2
+            gb = St.freeze b2
+          in diag 0 0.0 c
 
 main : () -> () ! Eff
 main () = println (floor (product ()))

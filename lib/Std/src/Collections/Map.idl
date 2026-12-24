@@ -216,7 +216,11 @@ forEach
   -> (m : Map k v)
   -> () ! e
 forEach f Tip = ()
-forEach f (Node l key val r) = let u = forEach f l in let w = f key val in forEach f r
+forEach f (Node l key val r) =
+  let
+    u = forEach f l
+    w = f key val
+  in forEach f r
 
 -- ---------------------------------------------------------------------------
 -- Comparing, showing and hashing

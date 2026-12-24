@@ -156,7 +156,8 @@ endsWith : (suffix : String) -> String -> Bool
 endsWith suffix s =
   let
     n = byteLength suffix
-  in let m = byteLength s in if m < n then False else equal (slice s (m - n) m) suffix
+    m = byteLength s
+  in if m < n then False else equal (slice s (m - n) m) suffix
 
 -- The pieces of `s` from byte `i` on, cut at each `sep`.
 @terminating

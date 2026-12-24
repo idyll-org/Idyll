@@ -49,6 +49,19 @@
 # say that the Apple-silicon build follows shortly. apple.yml builds it from
 # the release's commit when a runner is free and attaches it. An Apple build
 # that ran and failed holds the release up, as any required target's does.
+# A nightly or edge build leaves Apple silicon to apple.yml altogether, which
+# runs as soon as it is published: a Mac job that no runner took would
+# otherwise mark every such run failed.
+#
+# Every release carries `SHA256SUMS`, the SHA-256 of each of its archives and
+# of the extension (`sha256sum -c --ignore-missing SHA256SUMS` checks those
+# downloaded), and a build provenance attestation for each of them
+# (`gh attestation verify FILE --repo idyll-org/idyll`).
+#
+# Permissions: every job reads the repository and no more, but the one that
+# publishes, which may write to it (and attest what it publishes). Nothing
+# that builds, and so runs crates' build scripts, npm packages or the
+# runtimes, holds a token that can write.
 
 name: release
 
@@ -71,9 +84,11 @@ on:
         type: string
         default: ""
 
+# A job asks for more below where it needs it. A workflow that calls this one
+# grants what its jobs ask for (edge.yml, nightly.yml), and each is narrowed
+# again here.
 permissions:
-  contents: write
-  checks: read
+  contents: read
 
 env:
   CHANNEL: ${{ inputs.channel || (github.ref_type == 'tag' && 'stable') || 'dev' }}
@@ -86,14 +101,18 @@ jobs:
     name: checks
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    permissions:
+      contents: read
+      checks: read
     outputs:
       version: ${{ steps.read.outputs.version }}
       glade: ${{ steps.read.outputs.glade }}
       silo: ${{ steps.read.outputs.silo }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: read
         name: Read the version and the runtimes
         run: sh .github/actions/build/info.sh >> "$GITHUB_OUTPUT"
@@ -157,7 +176,7 @@ jobs:
         run: |
           for i in $(seq 1 140); do
             state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=check&per_page=100" \
-              --jq '[.check_runs[] | .status + ":" + (.conclusion // "")] | if any(. == "completed:success") then "passed" elif any(startswith("completed:") | not) then "running" elif length == 0 then "none" else "failed" end')
+              --jq '[.check_runs[] | select(.app.slug == "github-actions") | .status + ":" + (.conclusion // "")] | if length == 0 then "none" elif any(startswith("completed:") | not) then "running" elif all(. == "completed:success") then "passed" else "failed" end')
             echo "ci's check on $GITHUB_SHA: $state"
             case "$state" in
               passed) exit 0 ;;
@@ -173,6 +192,14 @@ jobs:
     needs: checks
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    # One output per target, each set by that target's job alone: what it
+    # built, as `<sha256>  <file>;` (see `sums`).
+    outputs:
+      x86_64-unknown-linux-gnu: ${{ steps.sums.outputs['x86_64-unknown-linux-gnu'] }}
+      x86_64-pc-windows-msvc: ${{ steps.sums.outputs['x86_64-pc-windows-msvc'] }}
+      x86_64-apple-darwin: ${{ steps.sums.outputs['x86_64-apple-darwin'] }}
+      aarch64-unknown-linux-gnu: ${{ steps.sums.outputs['aarch64-unknown-linux-gnu'] }}
+      aarch64-linux-android: ${{ steps.sums.outputs['aarch64-linux-android'] }}
     # A target marked experimental that fails does not hold up the others.
     continue-on-error: ${{ matrix.experimental == true }}
     strategy:
@@ -199,7 +226,9 @@ jobs:
             experimental: true
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/build
         with:
           target: ${{ matrix.target }}
@@ -210,8 +239,25 @@ jobs:
           version: ${{ needs.checks.outputs.version }}
           glade: ${{ needs.checks.outputs.glade }}
           silo: ${{ needs.checks.outputs.silo }}
-          token: ${{ github.token }}
-      - uses: actions/upload-artifact@v4
+      # The SHA-256 of what this job built, as an output of its own: `assets`
+      # publishes an archive only if it is what the job of its target made.
+      - id: sums
+        name: Checksums
+        shell: bash
+        env:
+          KEY: ${{ matrix.target }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+          sums=""
+          for f in "idyll-$TARGET.tar.gz" "idyll-fmt-$TARGET.tar.gz" "idyll-$TARGET.zip" "idyll-fmt-$TARGET.zip"; do
+            [ -f "$f" ] || continue
+            sums="$sums$(sha256 < "$f" | cut -d' ' -f1)  $f;"
+          done
+          [ -n "$sums" ] || { echo "nothing was built to sum" >&2; exit 1; }
+          echo "$KEY=$sums" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: idyll-${{ matrix.target }}
           path: |
@@ -226,13 +272,21 @@ jobs:
   # apple.yml builds them from the release's commit and attaches them when a
   # runner is free. A build that ran and failed holds the release up as any
   # other required target's does.
+  #
+  # Not for a nightly or edge build, whose Apple-silicon archives apple.yml
+  # always builds and attaches, once it is published.
   apple:
     name: aarch64-apple-darwin
     needs: checks
+    if: ${{ inputs.channel != 'nightly' && inputs.channel != 'edge' }}
     runs-on: macos-latest
     timeout-minutes: 90
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/build
         with:
           target: aarch64-apple-darwin
@@ -242,8 +296,25 @@ jobs:
           version: ${{ needs.checks.outputs.version }}
           glade: ${{ needs.checks.outputs.glade }}
           silo: ${{ needs.checks.outputs.silo }}
-          token: ${{ github.token }}
-      - uses: actions/upload-artifact@v4
+      # The SHA-256 of what this job built, as an output of its own: `assets`
+      # publishes an archive only if it is what the job of its target made.
+      - id: sums
+        name: Checksums
+        shell: bash
+        env:
+          KEY: sums
+          TARGET: aarch64-apple-darwin
+        run: |
+          set -euo pipefail
+          sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+          sums=""
+          for f in "idyll-$TARGET.tar.gz" "idyll-fmt-$TARGET.tar.gz" "idyll-$TARGET.zip" "idyll-fmt-$TARGET.zip"; do
+            [ -f "$f" ] || continue
+            sums="$sums$(sha256 < "$f" | cut -d' ' -f1)  $f;"
+          done
+          [ -n "$sums" ] || { echo "nothing was built to sum" >&2; exit 1; }
+          echo "$KEY=$sums" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: idyll-aarch64-apple-darwin
           path: idyll-*.tar.gz
@@ -255,30 +326,49 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "20"
       - name: Build
         run: editors/vscode/build.sh
-      - uses: actions/upload-artifact@v4
+      - id: sums
+        name: Checksums
+        working-directory: editors/vscode
+        run: |
+          set -eu
+          sums=""
+          for f in *.vsix; do
+            sums="$sums$(sha256sum < "$f" | cut -d' ' -f1)  $f;"
+          done
+          echo "sums=$sums" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: idyll-vsix
           path: editors/vscode/*.vsix
           if-no-files-found: error
 
   # What is published, in one artifact: every target's archives and the
-  # extension, or every one but Apple silicon's when `apple` could not run.
-  # Each job after `build` says when it runs, since a job that is skipped or
-  # cancelled would otherwise skip every job after it. Not in a run that was
-  # cancelled (`edge`'s, when a newer push replaces it).
+  # extension, or every one but Apple silicon's when `apple` could not run
+  # (or, for a nightly or edge build, did not), and `SHA256SUMS`, which lists
+  # them all. Each job after `build` says when it runs, since a job that is
+  # skipped or cancelled would otherwise skip every job after it. Not in a run
+  # that was cancelled (`edge`'s, when a newer push replaces it).
   #
   # Published when `checks`, `extension` and every required target of
   # `build` passed (an experimental one may fail, as before), and `apple`
   # either passed or did not finish: cancelled, which is how a job that no
-  # runner took ends. An `apple` that ran and failed fails this, as a
-  # required target does.
+  # runner took ends, or skipped. An `apple` that ran and failed fails this,
+  # as a required target does.
+  #
+  # Any job of the run can upload an artifact under any name, so a file is
+  # taken only from its own target's artifact, and only if its SHA-256 is the
+  # one that target's job gave as an output, which no other job can set.
   assets:
     needs: [checks, build, apple, extension]
     if: >-
@@ -291,20 +381,60 @@ jobs:
     outputs:
       apple: ${{ steps.check.outputs.apple }}
     steps:
-      - uses: actions/download-artifact@v4
+      # One directory each, named for the artifact.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: idyll-*
-          path: assets
-          merge-multiple: true
-      - run: ls -l assets
+          path: built
+      - run: ls -lR built
       # A required target's archives are there, or nothing is published;
       # Apple silicon's are there when `apple` passed. `apple=false` is what
       # the publishing jobs read to say in the notes that they follow.
       - id: check
-        name: Every required archive is there
+        name: Every required archive is there, as its build made it
+        shell: bash
         env:
           APPLE: ${{ needs.apple.result }}
+          BUILT: ${{ toJSON(needs.build.outputs) }}
+          APPLE_SUMS: ${{ needs.apple.outputs.sums }}
+          VSIX_SUMS: ${{ needs.extension.outputs.sums }}
         run: |
+          set -euo pipefail
+          mkdir assets
+          # The artifact `$1`: each file in it must be one of `$2` (`<sha256>
+          # <file>;` as its job gave them), with that SHA-256, and is copied
+          # into assets/.
+          take() {
+            local artifact=$1 sums=$2 f want got
+            for f in $(ls -A "built/$artifact"); do
+              want=$(tr ';' '\n' <<< "$sums" | awk -v f="$f" '$2 == f { print $1 }')
+              if [ -z "$want" ]; then
+                echo "$artifact holds $f, which its job did not build" >&2
+                exit 1
+              fi
+              got=$(sha256sum < "built/$artifact/$f" | cut -d' ' -f1)
+              if [ "$got" != "$want" ]; then
+                echo "$artifact/$f is not what its job built: $got, not $want" >&2
+                exit 1
+              fi
+              cp "built/$artifact/$f" "assets/$f"
+            done
+          }
+          for dir in built/*; do
+            artifact=${dir#built/}
+            case "$artifact" in
+              idyll-aarch64-apple-darwin) take "$artifact" "$APPLE_SUMS" ;;
+              idyll-vsix)
+                take "$artifact" "$VSIX_SUMS"
+                [ "$(ls built/idyll-vsix | grep -c '^idyll-.*\.vsix$')" = 1 ] \
+                  || { echo "idyll-vsix holds no one idyll-<version>.vsix" >&2; exit 1; }
+                ;;
+              idyll-*)
+                sums=$(jq -r --arg t "${artifact#idyll-}" '.[$t] // ""' <<< "$BUILT")
+                take "$artifact" "$sums"
+                ;;
+            esac
+          done
           required="idyll-x86_64-unknown-linux-gnu.tar.gz idyll-fmt-x86_64-unknown-linux-gnu.tar.gz
             idyll-x86_64-pc-windows-msvc.zip idyll-fmt-x86_64-pc-windows-msvc.zip"
           apple="idyll-aarch64-apple-darwin.tar.gz idyll-fmt-aarch64-apple-darwin.tar.gz"
@@ -318,13 +448,15 @@ jobs:
             echo "missing from the assets:$missing" >&2
             exit 1
           fi
+          # What users and idyllup check a download against.
+          (cd assets && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           if [ "$APPLE" = success ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
           else
             echo "apple=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::aarch64-apple-darwin was not built ($APPLE): published without it, and apple.yml attaches it when a macOS arm64 runner is free"
+            echo "::notice::aarch64-apple-darwin was not built here ($APPLE): published without it, and apple.yml attaches it once built"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: assets
           path: assets/*
@@ -340,12 +472,23 @@ jobs:
       ${{ !cancelled()
       && needs.assets.result == 'success'
       && github.event_name == 'push' && github.ref_type == 'tag' }}
+    # The one job here that writes: the release, and the attestation of what
+    # it holds.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: assets
           path: artifacts
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: artifacts/idyll-*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -365,6 +508,8 @@ jobs:
           Idyll $VERSION, on Glade $GLADE and Silo $SILO.
 
           Install it, with the runtimes it runs on, with [idyllup](https://github.com/idyll-org/Idyllup): \`idyllup install\`, or \`idyllup update\` where Idyll is installed already.
+
+          \`SHA256SUMS\` lists the SHA-256 of every file here, and \`gh attestation verify FILE --repo $GITHUB_REPOSITORY\` checks that one was built by this repository's release workflow.
           NOTES
           if [ "$APPLE" != true ]; then
             cat >> notes.md <<NOTES

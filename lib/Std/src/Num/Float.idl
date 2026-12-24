@@ -129,9 +129,9 @@ quadrant : Float -> (Int, Float)
 quadrant x =
   let
     k = round (x * twoOverPi)
-  in let
     kf = toFloat k
-  in let r = ((x - kf * halfPi1) - kf * halfPi2) - kf * halfPi3 in (((k % 4) + 4) % 4, r)
+    r = ((x - kf * halfPi1) - kf * halfPi2) - kf * halfPi3
+  in (((k % 4) + 4) % 4, r)
 
 -- Sine and cosine on [-π/4, π/4], by their series to the nineteenth power
 -- and the eighteenth, where the next term is under a part in 10^19.
@@ -220,7 +220,6 @@ atanFrom x2 n acc
   | otherwise =
     let
       term = 1.0 / toFloat (2 * n + 1)
-    in let
       signed = if n % 2 == 0 then term else 0.0 - term
     in atanFrom x2 (n - 1) (signed + x2 * acc)
 
@@ -284,9 +283,9 @@ exp x
   | otherwise =
     let
       k = round (x / ln2)
-    in let
       kf = toFloat k
-    in let r = (x - kf * ln2Hi) - kf * ln2Lo in timesTwoTo (expFrom r 20 1.0) k
+      r = (x - kf * ln2Hi) - kf * ln2Lo
+    in timesTwoTo (expFrom r 20 1.0) k
 
 -- 1 + r (1 + r/2 (1 + r/3 (...))), from the term of `n` in.
 @terminating
@@ -323,7 +322,8 @@ lnFrom m k
   | otherwise =
     let
       s = (m - 1.0) / (m + 1.0)
-    in let kf = toFloat k in kf * ln2Hi + (kf * ln2Lo + 2.0 * s * atanhFrom (s * s) 12 0.0)
+      kf = toFloat k
+    in kf * ln2Hi + (kf * ln2Lo + 2.0 * s * atanhFrom (s * s) 12 0.0)
 
 -- 1 + s²/3 + s⁴/5 + ..., to the term of `n`, by Horner's rule from the last.
 @terminating
@@ -366,16 +366,13 @@ fromDecimal : (digits : String) -> (e : Int) -> Float
 fromDecimal digits e =
   let
     n = stringByteLength digits
-  in let
     start = pastZeros digits 0 n
-  in let
     count = n - start
   in if count == 0
     then 0.0
     else if count > mostDigits
       then let
         rest = pastZeros digits (start + mostDigits) n == n
-      in let
         tail = if rest then "" else "1"
       in nearestOf (stringSlice digits start (start + mostDigits) ++ tail) (e + count - mostDigits - stringByteLength tail) (count + e)
       else let
@@ -447,13 +444,9 @@ rounded : (m : List Int) -> (e : Int) -> Float
 rounded m e =
   let
     top = if e > 0 then bigTimesTenTo m e else m
-  in let
     over = if e < 0 then bigTimesTenTo (1 :: Nil) (0 - e) else 1 :: Nil
-  in let
     shift = 55 - bigBits top + bigBits over
-  in let
     num = if shift > 0 then bigShl top shift else top
-  in let
     den = if shift < 0 then bigShl over (0 - shift) else over
   in case quotientOf num den 57 0 of (q, inexact) -> ofQuotient q inexact (0 - shift)
 
@@ -463,21 +456,15 @@ ofQuotient : (q : Int) -> (inexact : Bool) -> (at : Int) -> Float
 ofQuotient q inexact at =
   let
     whole = bitsOf q 0 - 53 + at
-  in let
     last = if whole < 0 - 1074 then 0 - 1074 else whole
-  in let
     drop = last - at
   in if drop > 61
     then 0.0
     else let
       unit = twoTo drop
-    in let
       kept = q / unit
-    in let
       rest = q - kept * unit
-    in let
       half = unit / 2
-    in let
       up = rest > half or (rest == half and (inexact or kept % 2 == 1))
     in scaledBy (toFloat (if up then kept + 1 else kept)) last
 

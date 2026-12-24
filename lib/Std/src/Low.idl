@@ -211,7 +211,12 @@ toListBelow b i acc
 -- never popped: C has no such exit, and the model does not make one up.
 @pub
 withFrame : {a : Type} -> (body : (u : ()) -> a ! {Mem | e}) -> a ! {Mem | e}
-withFrame body = let u = pushFrame () in let x = body () in let v = popFrame () in x
+withFrame body =
+  let
+    u = pushFrame ()
+    x = body ()
+    v = popFrame ()
+  in x
 
 -- --- the model ---------------------------------------------------------------
 

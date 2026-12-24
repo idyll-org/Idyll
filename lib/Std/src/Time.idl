@@ -90,7 +90,9 @@ timed : {a : Type} -> (act : (u : ()) -> a ! {Time | e}) -> (a, Int) ! {Time | e
 timed act =
   let
     start = monotonic ()
-  in let result = act () in let stop = monotonic () in (result, stop - start)
+    result = act ()
+    stop = monotonic ()
+  in (result, stop - start)
 
 -- How long `act` took, alone.
 @pub
@@ -125,7 +127,8 @@ timeRuns label n act =
       let
         line =
           label ++ ": " ++ formatNanos ns ++ " for " ++ groupDigits runs ++ " runs, " ++ formatNanos (ns / runs) ++ " each"
-      in let u = putStrLn line in result
+        u = putStrLn line
+      in result
 
 @terminating
 repeatRuns : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> a ! e
@@ -238,7 +241,6 @@ formatDuration : (ms : Int) -> String
 formatDuration ms =
   let
     n = abs ms
-  in let
     body =
       pad2 (n / millisPerHour) ++ ":" ++ pad2 (n % millisPerHour / millisPerMinute) ++ ":" ++ pad2 (n % millisPerMinute / millisPerSecond) ++ "." ++ pad3 (n % millisPerSecond)
   in if ms < 0 then "-" ++ body else body
@@ -271,23 +273,15 @@ utc : (ms : Int) -> DateTime
 utc ms =
   let
     d = floorDiv ms millisPerDay
-  in let
     inDay = ms - d * millisPerDay
-  in -- Howard Hinnant's `civil_from_days`: counting in 400-year eras from
-  -- 1 March, so that the leap day is at the end of a year
-  let
+    -- Howard Hinnant's `civil_from_days`: counting in 400-year eras from
+    -- 1 March, so that the leap day is at the end of a year
     z = d + 719468
-  in let
     era = floorDiv z 146097
-  in let
     doe = z - era * 146097
-  in let
     yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-  in let
     doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-  in let
     mp = (5 * doy + 2) / 153
-  in let
     mo = if mp < 10 then mp + 3 else mp - 9
   in DateTime {
     year = yoe + era * 400 + (if mo <= 2 then 1 else 0),
@@ -418,7 +412,8 @@ padTo : (width : Int) -> (n : Int) -> String
 padTo width n =
   let
     s = S.fromInt n
-  in let short = width - S.byteLength s in if short > 0 then S.repeat "0" short ++ s else s
+    short = width - S.byteLength s
+  in if short > 0 then S.repeat "0" short ++ s else s
 
 -- `1_234_567`, so that a big count reads at a glance.
 @terminating

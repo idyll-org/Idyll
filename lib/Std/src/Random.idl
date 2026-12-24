@@ -45,7 +45,8 @@ mix : (z0 : [] Int) -> Int
 mix z0 =
   let
     z1 = bitXor z0 (ushr z0 30) * mixA
-  in let z2 = bitXor z1 (ushr z1 27) * mixB in bitXor z2 (ushr z2 31)
+    z2 = bitXor z1 (ushr z1 27) * mixB
+  in bitXor z2 (ushr z2 31)
 
 -- One step: the next value and the state to continue from.
 @pub
@@ -250,7 +251,8 @@ secureBetween lo hi
   | otherwise =
     let
       span = toUInt64 hi - toUInt64 lo
-    in let least = (toUInt64 0 - span) % span in lo + toInt (drawFrom 64 least span)
+      least = (toUInt64 0 - span) % span
+    in lo + toInt (drawFrom 64 least span)
 
 -- A draw of 64 bits at or above `least`, as a remainder of `span`: each
 -- draw is below `least` less than half the time, so `tries` of them all

@@ -385,9 +385,7 @@ scanNumber : (s : String) -> (n : Int) -> (i : Int) -> Scan
 scanNumber s n i =
   let
     negative = stringByteAt s i == 45
-  in let
     start = if negative then i + 1 else i
-  in let
     stop = digitsEnd s n start
   in if stop == start
     then Lost
@@ -583,7 +581,6 @@ whole : (negative : Bool) -> (digits : String) -> Json
 whole negative digits =
   let
     n = S.byteLength digits
-  in let
     start = pastZeros digits 0 n
   in if fitsInt negative (stringSlice digits start n)
     then let k = digitsValue digits start n 0 in Json.Int (if negative then 0 - k else k)
@@ -689,7 +686,6 @@ emitFrom : (text : String) -> (n : Int) -> (from : Int) -> (out : List String) -
 emitFrom text n from out =
   let
     j = unsafeFrom text from n
-  in let
     out2 =
       if from == 0
         then (if j >= n then text :: out else stringSlice text from j :: out)

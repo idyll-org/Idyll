@@ -101,9 +101,7 @@ changed
 changed corpus words cs =
   let
     kind = pick 6
-  in let
     at = pick (V.len cs + 1)
-  in let
     n = between 1 17
   in if kind == 0
     then V.append (V.take cs at) (V.drop cs (at + n))
@@ -114,7 +112,6 @@ changed corpus words cs =
         else if kind == 3
           then let
             other = charsOf (M.withDefault "" (element corpus))
-          in let
             from = pick (V.len other + 1)
           in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
           else if kind == 4

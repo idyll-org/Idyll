@@ -37,4 +37,7 @@ fnvBench : (n : [] UInt32) -> (r : UInt32) -> UInt32 ! Mem
 fnvBench n r =
   let
     b = malloc (0 : UInt8) n
-  in let u = pattern b 0 in let h = rounds b r 2166136261 in let v = free b in h
+    u = pattern b 0
+    h = rounds b r 2166136261
+    v = free b
+  in h

@@ -79,7 +79,6 @@ fileName : (p : String) -> String
 fileName p =
   let
     n = lastSeparator p
-  in let
     name = if n < 0 then p else S.drop p (n + 1)
   in if name == "." or name == ".." then "" else name
 
@@ -87,14 +86,20 @@ fileName p =
 @pub
 fileStem : (p : String) -> String
 fileStem p =
-  let name = fileName p in let d = lastDot name in if d <= 0 then name else S.slice name 0 d
+  let
+    name = fileName p
+    d = lastDot name
+  in if d <= 0 then name else S.slice name 0 d
 
 -- The extension, without its dot, or `""` if there is none. A leading dot
 -- does not count: `.gitignore` has no extension, it is a name.
 @pub
 extension : (p : String) -> String
 extension p =
-  let name = fileName p in let d = lastDot name in if d <= 0 then "" else S.drop name (d + 1)
+  let
+    name = fileName p
+    d = lastDot name
+  in if d <= 0 then "" else S.drop name (d + 1)
 
 @pub
 hasExtension : (p : String) -> Bool
@@ -163,11 +168,9 @@ normalize : (p : String) -> String
 normalize p =
   let
     abs = isAbsolute p
-  in let
     parts =
       L.reverse (L.foldl (\(acc : List String) (c : String) ->
         pushPart abs acc c) Nil (components p))
-  in let
     body = S.join separator parts
   in if hasDrive p
     then body

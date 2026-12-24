@@ -16,7 +16,10 @@ triangle : (n : [] Int) -> (Int, Int, Int) ! Search
 triangle n =
   let
     a = choose 1 n
-  in let b = choose a n in let c = choose b n in let u = guard (a * a + b * b == c * c) in (a, b, c)
+    b = choose a n
+    c = choose b n
+    u = guard (a * a + b * b == c * c)
+  in (a, b, c)
 
 -- `k` resumed with each of `lo` to `hi`, and every answer they found:
 -- whatever else `k` does, `each` does too (`r`).
