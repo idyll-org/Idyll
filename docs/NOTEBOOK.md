@@ -269,11 +269,11 @@ closes it.
 
 A goal, `?name`, is a part of the code not written yet: the checker says
 what type is wanted there and what is in scope, and the rest still checks.
-Tactic mode fills one a step at a time (`idyll-driver/src/notebook/tactic.rs`,
-after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g t` on
-a cell, begins it on code that checks but for its goals. The pane above the
-prompt then shows the goal worked on, under what is in scope there, and the
-prompt takes a tactic per line:
+Tactic mode fills one a step at a time
+(`idyll-driver/src/notebook/tactic.rs`). `:tactic ?name` at the prompt, or
+`Space g t` on a cell, begins it on code that checks but for its goals. The
+pane above the prompt then shows the goal worked on, under what is in scope
+there, and the prompt takes a tactic per line:
 
 | Tactic | What it puts in the goal's place |
 |---|---|
@@ -290,7 +290,7 @@ place in the notebook's code and checked, kept only if the checker takes
 it, and then written into the file. So the new goals, their types and what
 is in scope at each, are what the checker says of them. The goals a step
 makes are worked on before the others left. `:t E` still answers at the
-prompt. front/'s `rewrite` is not here yet. `tests/tactic.rs` builds a
+prompt. There is no `rewrite` yet. `tests/tactic.rs` builds a
 proof by induction and the course's lesson on tactics a step at a time.
 
 ## The course
