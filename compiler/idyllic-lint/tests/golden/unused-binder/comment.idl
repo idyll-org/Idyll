@@ -1,3 +1,5 @@
-inc : (n -- the number
-  : Int) -> Int
+inc
+   : (n -- the number
+   : Int)
+  -> Int
 inc n = n + 1
