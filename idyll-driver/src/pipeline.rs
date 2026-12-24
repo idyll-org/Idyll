@@ -387,7 +387,17 @@ pub fn discover_with(
         if whole {
             resolver.lock.retain(&resolver.seen);
         }
-        if let Err(e) = resolver.lock.save(&lock_dir) {
+        // `--locked` is a promise that the lockfile is left as it is: a build
+        // that would rewrite it stops instead.
+        if resolver.locked {
+            if resolver.lock.would_change(&lock_dir) {
+                return Err(Diagnostic {
+                    msg: crate::lock::changed("what this build resolved"),
+                    filename: lock_dir.join(crate::lock::FILE).display().to_string(),
+                    label: String::new(),
+                });
+            }
+        } else if let Err(e) = resolver.lock.save(&lock_dir) {
             status::warning(format!("could not write {}: {e}", crate::lock::FILE));
         }
     }
