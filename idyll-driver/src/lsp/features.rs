@@ -5,7 +5,7 @@
 //! `idyll rename` work from (crate::editor), so that the editor and those
 //! commands never disagree.
 
-use super::state::{Facts, Package};
+use super::state::{guarded, Facts, Package};
 use super::text::{uri_of, Encoding, Lines, Shift};
 use crate::editor::names::{self, Index, Kind, Names, Occ, Target};
 use crate::editor::tree;
@@ -28,9 +28,16 @@ impl At<'_> {
         Lines::new(self.text, self.encoding)
     }
 
-    fn names(&self) -> Names {
-        names::names_in(&self.pkg.read, &self.facts.analysis, &self.facts.index, self.module)
+    fn names(&self) -> std::rc::Rc<Names> {
+        self.facts.names(&self.pkg.read, self.module)
     }
+}
+
+/// Module `m`'s text as the analysis read it, as Idyll: a literate
+/// module's code cells, blanked around, at the same offsets.
+fn analysed_code(facts: &Facts, m: usize) -> std::borrow::Cow<'_, str> {
+    let file = facts.analysis.sources.file(m);
+    idyllic::literate::code(&file.name, &file.text)
 }
 
 /// Whether module `m` of the package is analysed as it is now.
@@ -81,9 +88,26 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
         return Some(Home::Module(m, span));
     }
     let (module, name, kind) = external(at, u)?;
+    // (a name another part of the package gives, where the part asked
+    // about was read alone: where it is declared in that module)
+    if let Some(m) = own_module(at, &module) {
+        let text = &at.facts.analysis.sources.file(m).text;
+        let span = declared(text, &name, kind)?;
+        // (where it is bound, as the package read whole has it: a
+        // definition's first equation, rather than its signature)
+        return Some(Home::Module(m, equation(text, span, &name).unwrap_or(span)));
+    }
     let (file, text) = source_of(&module)?;
     let span = declared(&text, &name, kind)?;
     Some(Home::File(file, text, span))
+}
+
+/// The module of the package that `module`, as [`external`] names one,
+/// is: one of another part, where the part asked about was read alone.
+fn own_module(at: &At, module: &str) -> Option<usize> {
+    let read = &at.pkg.read;
+    let path = if module == read.package { "" } else { module.strip_prefix(&format!("{}.", read.package))? };
+    read.modules.iter().position(|m| m.path.join(".") == path)
 }
 
 /// The source of a module of Std, or of the prelude, as a file on disk (in
@@ -156,6 +180,29 @@ fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
         (d.name == wanted || last == wanted) && is_member == member && !matches!(d.kind, "use" | "fixity")
     })?;
     name_in(text, d.span, name).or(Some(d.span))
+}
+
+/// Where the first equation of the definition whose name is at `span` of
+/// `text` names it, if a signature comes first: the line after it that
+/// starts with the name, not followed by a `:`.
+fn equation(text: &str, span: (usize, usize), name: &str) -> Option<(usize, usize)> {
+    let signature = text.get(span.0..)?.strip_prefix(name)?;
+    if !signature.trim_start().starts_with(':') {
+        return None;
+    }
+    let mut lines = text[span.0..].split_inclusive('\n');
+    let mut at = span.0 + lines.next()?.len();
+    for line in lines {
+        let starts = line.strip_prefix(name).is_some_and(|after| after.chars().next().is_some_and(|c| c == ' ' || c == '\n' || c == '='));
+        if starts && !line[name.len()..].trim_start().starts_with(':') {
+            return Some((at, at + name.len()));
+        }
+        if !line.starts_with([' ', '\t', '\n']) && !line.starts_with(name) {
+            return None;
+        }
+        at += line.len();
+    }
+    None
 }
 
 /// Where `name` is first written, as a whole name, in the bytes `span` of
@@ -232,7 +279,13 @@ pub fn hover(at: &At) -> Value {
                 let path = &at.pkg.read.modules[m].path;
                 Some(if path.is_empty() { at.pkg.read.package.clone() } else { path.join(".") })
             }
-            None => external(at, u).map(|e| e.0),
+            None => external(at, u).map(|e| match own_module(at, &e.0) {
+                Some(m) => {
+                    let path = &at.pkg.read.modules[m].path;
+                    if path.is_empty() { at.pkg.read.package.clone() } else { path.join(".") }
+                }
+                None => e.0,
+            }),
         };
         if let Some(k) = kind {
             out.push_str(&format!("\n\n*{}*", k.as_str()));
@@ -241,8 +294,8 @@ pub fn hover(at: &At) -> Value {
             }
         }
         let doc = match home_of(at, u).filter(|_| !kind.is_some_and(Kind::local)) {
-            Some(Home::Module(m, span)) => doc_comment(&at.facts.analysis.sources.file(m).text, span.0),
-            Some(Home::File(_, text, span)) => doc_comment(&text, span.0),
+            Some(Home::Module(m, span)) => doc_comment(&analysed_code(at.facts, m), span.0),
+            Some(Home::File(file, text, span)) => doc_comment(&idyllic::literate::code(&file.to_string_lossy(), &text), span.0),
             None => None,
         };
         if let Some(doc) = doc {
@@ -516,7 +569,7 @@ fn in_scope(at: &At) -> Vec<Offer> {
     };
     let unique_at = |span: (usize, usize)| index.defined_at(at.module, span);
     // the locals of the definition the cursor is in
-    let analysed_text = &at.facts.analysis.sources.file(at.module).text;
+    let analysed_text = &*analysed_code(at.facts, at.module);
     let now = tree::read("", text);
     let enclosing = now.declarations.iter().filter(|d| !d.id.contains('/') && d.span.0 <= at.offset).max_by_key(|d| d.span.0);
     let then = tree::read("", analysed_text);
@@ -583,7 +636,13 @@ fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
     let read = &at.pkg.read;
     let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
     texts[at.module] = repaired;
-    let analysis = read.analyse(Some(&texts), true);
+    // (read as the answer it completes was: its part alone, if the
+    // package is read in parts)
+    let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();
+    let analysis = match parted {
+        Some(idyllic::editing::Focused::Part(a)) => a,
+        _ => read.analyse(Some(&texts), true),
+    };
     let checked = analysis.checked.as_ref()?;
     let base = analysis.sources.file(at.module).base;
     let bound = base + term_start(text, lhs_end);
@@ -996,36 +1055,48 @@ const KEYWORD_TOKENS: &[&str] = &[
     "Of", "If", "Then", "Else", "Inf", "Infinity",
 ];
 
-/// The file coloured: each token by what it is, each name by what it was
-/// resolved to (where the package was analysed as the file is now).
-pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, shift: Option<&Shift>, encoding: Encoding) -> Value {
-    let t = tree::read("", text);
-    // what each name resolved to, by where it is now: in order, so that
-    // the names inside a token are found without looking at every other
+/// What each name `names` has was resolved to, as a token type and its
+/// modifiers, by where it is now (`now` takes a span of the text analysed
+/// to where it is in the text coloured, if it is still there): what
+/// [`classified`] colours names by.
+pub fn resolved(names: &Names, now: impl Fn((usize, usize)) -> Option<(usize, usize)>) -> BTreeMap<(usize, usize), (&'static str, u32)> {
+    // in order, so that the names inside a token are found without looking
+    // at every other
     let mut resolved: BTreeMap<(usize, usize), (&'static str, u32)> = BTreeMap::new();
-    let now = |span: (usize, usize)| match shift {
-        Some(s) => s.span_to_new(span),
-        None => Some(span),
-    };
-    {
-        let names = names::names_in(&pkg.read, &facts.analysis, &facts.index, module);
-        for d in &names.definitions {
-            if let Some(span) = now(d.span) {
-                resolved.insert(span, (kind_token(d.kind, d.ty.as_deref()), 1));
-            }
-        }
-        for r in &names.references {
-            let Some(span) = now(r.span) else { continue };
-            let (k, ty, std) = match &r.target {
-                Target::Here(d) => (names.definitions[*d].kind, names.definitions[*d].ty.as_deref(), false),
-                Target::External { module, kind, ty, .. } => {
-                    (*kind, ty.as_deref(), module == "Prelude" || module == "Std" || module.starts_with("Std."))
-                }
-            };
-            resolved.entry(span).or_insert((kind_token(k, ty), if std { 2 } else { 0 }));
+    for d in &names.definitions {
+        if let Some(span) = now(d.span) {
+            resolved.insert(span, (kind_token(d.kind, d.ty.as_deref()), 1));
         }
     }
-    let mut spans: Vec<((usize, usize), u32, u32)> = Vec::new();
+    for r in &names.references {
+        let Some(span) = now(r.span) else { continue };
+        let (k, ty, std) = match &r.target {
+            Target::Here(d) => (names.definitions[*d].kind, names.definitions[*d].ty.as_deref(), false),
+            Target::External { module, kind, ty, .. } => {
+                (*kind, ty.as_deref(), module == "Prelude" || module == "Std" || module.starts_with("Std."))
+            }
+        };
+        resolved.entry(span).or_insert((kind_token(k, ty), if std { 2 } else { 0 }));
+    }
+    resolved
+}
+
+/// `text` cut into the stretches an editor colours, each with its token
+/// type (one of [`TOKEN_TYPES`]) and modifiers, in order and none inside
+/// another: each token by what the lexer made of it, and each name by
+/// what `resolved` says it is (see [`resolved`]).  A name `resolved` does
+/// not have is what `spelled` says of its spelling, if anything (the
+/// REPL's guess, for an entry that does not read yet), and is left out if
+/// not, but for an operator.  What is not in any
+/// stretch is not coloured.  The language server's semantic tokens and the
+/// REPL's prompt are both made from this, so that they agree.
+pub fn classified(
+    text: &str,
+    resolved: &BTreeMap<(usize, usize), (&'static str, u32)>,
+    spelled: &dyn Fn(&str) -> Option<&'static str>,
+) -> Vec<((usize, usize), &'static str, u32)> {
+    let t = tree::read("", text);
+    let mut spans: Vec<((usize, usize), &'static str, u32)> = Vec::new();
     fn walk<'n>(node: &'n tree::Node, in_attr: bool, out: &mut Vec<(&'n tree::Node, bool)>) {
         let in_attr = in_attr || node.kind == "AttrLine";
         if node.leaf {
@@ -1043,7 +1114,7 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
             continue;
         }
         let k = leaf.kind.as_str();
-        let plain = |name: &str| Some((token_type(name), 0));
+        let plain = |name: &'static str| Some((name, 0));
         let what = match k {
             _ if in_attr => plain("decorator"),
             "Comment" => plain("comment"),
@@ -1057,12 +1128,14 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
                 let hit = resolved.range((s, s)..=(e, e)).filter(|((_, b), _)| *b <= e).last().map(|(span, v)| (*span, *v));
                 if let Some(((a, b), (ty, modifiers))) = hit {
                     if a > s && text[s..a].ends_with('.') {
-                        spans.push(((s, a - 1), token_type("namespace"), 0));
+                        spans.push(((s, a - 1), "namespace", 0));
                     }
-                    spans.push(((a, b), token_type(ty), modifiers));
+                    spans.push(((a, b), ty, modifiers));
                     continue;
                 }
-                if matches!(k, "OpIdent" | "ConOpIdent") {
+                if let Some(ty) = spelled(&text[s..e]) {
+                    plain(ty)
+                } else if matches!(k, "OpIdent" | "ConOpIdent") {
                     plain("operator")
                 } else if k == "LowerIdent"
                     && matches!(&text[s..e], "record" | "trait" | "instance" | "infixl" | "infixr" | "infix" | "auto" | "as")
@@ -1081,16 +1154,32 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
         }
     }
     spans.sort_by_key(|(s, _, _)| *s);
+    let mut end_seen = 0;
+    spans.retain(|((s, e), _, _)| {
+        let keep = *s >= end_seen;
+        if keep {
+            end_seen = *e;
+        }
+        keep
+    });
+    spans
+}
+
+/// The file coloured: each token by what it is, each name by what it was
+/// resolved to (where the package was analysed as the file is now).
+pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, shift: Option<&Shift>, encoding: Encoding) -> Value {
+    let names = facts.names(&pkg.read, module);
+    let resolved = resolved(&names, |span| match shift {
+        Some(s) => s.span_to_new(span),
+        None => Some(span),
+    });
+    let spans: Vec<((usize, usize), u32, u32)> =
+        classified(text, &resolved, &|_| None).into_iter().map(|(span, ty, m)| (span, token_type(ty), m)).collect();
     // relative to the one before, a line each (no token spans lines)
     let lines = Lines::new(text, encoding);
     let mut data: Vec<u32> = Vec::new();
     let (mut last_line, mut last_col) = (0usize, 0usize);
-    let mut end_seen = 0;
     for ((s, e), ty, m) in spans {
-        if s < end_seen {
-            continue;
-        }
-        end_seen = e;
         let mut from = s;
         while from < e {
             let to = text[from..e].find('\n').map_or(e, |i| from + i);
@@ -1309,8 +1398,10 @@ pub fn code_lenses(uri: &str, path: &[String], text: &str, at: Option<&At>, enco
 /// change, from the first to the last of them, so that what is the same
 /// (and the cursor in it, and what the editor marks there) is left alone;
 /// or none, if it is set out already or does not parse.
-pub fn formatting(text: &str, encoding: Encoding) -> Value {
-    match idyllic_format::format(text) {
+pub fn formatting(text: &str, literate: bool, encoding: Encoding) -> Value {
+    // a literate file's code cells are set out, and its prose left alone
+    let formatted = if literate { idyllic::literate::map_code(text, idyllic_format::format) } else { idyllic_format::format(text) };
+    match formatted {
         Ok(out) if out != text => {
             let (from, to, new) = changed_lines(text, &out);
             let lines = Lines::new(text, encoding);

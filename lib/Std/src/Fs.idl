@@ -6,12 +6,12 @@ use Std.Result (withDefault)
 
 -- The file's text, or `fallback` if it cannot be read.
 @pub
-readToStringOr : (fallback : String) -> (path : String) -> String ! Fs
+readToStringOr : String -> String -> String ! Fs
 readToStringOr fallback path = withDefault fallback (readToString path)
 
 -- The names in a directory, or none if it cannot be read.
 @pub
-tryReadDir : (path : String) -> List String ! Fs
+tryReadDir : String -> List String ! Fs
 tryReadDir path = withDefault Nil (readDir path)
 
 -- The lines, each followed by a newline, as the file's text.
@@ -21,12 +21,16 @@ writeLines path lines = writeString path (Std.String.unlines lines)
 
 -- Whether every path exists; it stops at the first that does not.
 @pub
-existsAll : (paths : List String) -> Bool ! Fs
+existsAll : List String -> Bool ! Fs
 existsAll Nil = True
-existsAll (p :: rest) = if exists p then existsAll rest else False
+existsAll (p :: rest)
+  | exists p = existsAll rest
+  | otherwise = False
 
 -- Whether some path exists; it stops at the first that does.
 @pub
-existsAny : (paths : List String) -> Bool ! Fs
+existsAny : List String -> Bool ! Fs
 existsAny Nil = False
-existsAny (p :: rest) = if exists p then True else existsAny rest
+existsAny (p :: rest)
+  | exists p = True
+  | otherwise = existsAny rest

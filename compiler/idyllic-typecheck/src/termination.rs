@@ -32,6 +32,16 @@
 //! `i + 2` from the largest less one, or `i + 1` from the largest where
 //! `i <= n`, goes round.
 //!
+//! A definition by copatterns, or one that builds a `cocase`, need not end
+//! at all: it must be *productive*, each observation of what it gives
+//! answered in finitely many steps (docs/CODATA.md, Phase C). So each
+//! definition has one more slot, how many more times what it gives is
+//! observed, which a call made under a destructor that does not observe it,
+//! `(nats n).Tail = nats (n + 1)`, makes smaller, and one observed as often
+//! as it is under destructors, `bad.Head = bad.Head`, leaves the same (see
+//! [`Walk::credit`]). A loop each of whose ways round makes that smaller is
+//! productive, and one that mixes it with arguments getting smaller is too.
+//!
 //! The composed calls could be as many as there are summaries, so few are
 //! kept ([`terminates`]). What an argument is says which of the caller's
 //! parameters it came from, and there is one at most, so a summary is a
@@ -187,21 +197,29 @@ type Call = (usize, usize, Summary);
 /// What the size-change test compares, of a definition of `n` parameters:
 /// the parameters themselves, and with measures (see the module docs) each
 /// one counted down, each counted up to a number, and each counted up to
-/// another, `Gap(q, p)` being `q - p`.
+/// another, `Gap(q, p)` being `q - p`; and how many more times what it gives
+/// is observed, `Obs` (see [`Walk::credit`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Param(usize),
     Down(usize),
     Up(usize),
     Gap(usize, usize),
+    Obs,
 }
 
 /// The most parameters a definition may have for its gaps to be measured:
 /// there are as many as pairs of them.
 const MOST_GAPS: usize = 12;
 
-/// How many slots a definition of `n` parameters has.
+/// How many slots a definition of `n` parameters has: those of its
+/// parameters, and the one of its observations, last.
 fn slots(n: usize) -> usize {
+    measured(n) + 1
+}
+
+/// How many of them are its parameters' and their measures'.
+fn measured(n: usize) -> usize {
     if n <= MOST_GAPS { 3 * n + n * n } else { 3 * n }
 }
 
@@ -210,7 +228,8 @@ fn slot(i: usize, n: usize) -> Slot {
         _ if i < n => Slot::Param(i),
         _ if i < 2 * n => Slot::Down(i - n),
         _ if i < 3 * n => Slot::Up(i - 2 * n),
-        _ => Slot::Gap((i - 3 * n) / n, (i - 3 * n) % n),
+        _ if i < measured(n) => Slot::Gap((i - 3 * n) / n, (i - 3 * n) % n),
+        _ => Slot::Obs,
     }
 }
 
@@ -221,6 +240,7 @@ fn place(s: Slot, n: usize) -> Option<usize> {
         Slot::Down(p) => Some(n + p),
         Slot::Up(p) => Some(2 * n + p),
         Slot::Gap(q, p) => (n <= MOST_GAPS).then_some(3 * n + q * n + p),
+        Slot::Obs => Some(measured(n)),
     }
 }
 
@@ -265,6 +285,10 @@ pub enum Counted {
     /// either, where the call is in a definition local to another of the
     /// loop, so that a test in that is not known where the call is
     Apart,
+    /// none, but it is a definition by copatterns, or builds a `cocase`, and
+    /// a call of it is observed as many times as it is under destructors,
+    /// or more: `bad.Head = bad.Head`
+    Observed,
 }
 
 /// One call and then another.
@@ -349,6 +373,7 @@ impl Checker {
         let arities: Vec<usize> = group.iter().map(|(.., n)| *n).collect();
         let mut calls: HashSet<Call> = HashSet::new();
         let mut counted = Counted::No;
+        let mut corecursive = false;
         let mut mentions = HashMap::new();
         let closed = std::cell::RefCell::new(HashMap::new());
         for (f, (_, body, _)) in group.iter().enumerate() {
@@ -367,13 +392,21 @@ impl Checker {
                 walked: HashSet::new(),
                 chk: self,
                 closed: &closed,
+                credit: Some(0),
+                corecursive,
             };
             walk.term(inner, base + n);
             counted = walk.counted;
+            corecursive = walk.corecursive;
         }
         let sizes: Vec<usize> = arities.iter().map(|&n| slots(n)).collect();
         let ends = terminates(&calls.into_iter().collect::<Vec<_>>(), &sizes);
-        Ends { ends, counted: if ends { Counted::No } else { counted }, unknown: false }
+        let counted = match counted {
+            _ if ends => Counted::No,
+            Counted::No | Counted::Up if corecursive => Counted::Observed,
+            counted => counted,
+        };
+        Ends { ends, counted, unknown: false }
     }
 
     /// The instances of a recursive group checked at the top level that do
@@ -654,11 +687,26 @@ struct Walk<'a> {
     chk: &'a Checker,
     /// which terms have nothing in them from outside (see [`closed`])
     closed: &'a std::cell::RefCell<HashMap<(*const Core, usize), bool>>,
+    /// Where what a term gives is what the definition gives, or a part of
+    /// it a destructor's method gives, or a constructor's field (docs/CODATA.md,
+    /// productivity): how many destructors more it is under than observe
+    /// it. A call there is observed that many times fewer than what the
+    /// definition gives is, and so is made only that many observations
+    /// later: a call under a destructor it is not observed by, `(nats
+    /// n).Tail = nats (n + 1)`, is a round that makes the observations still
+    /// to be made of it fewer, the `Obs` slot smaller, and a definition each
+    /// of whose rounds does that gives each observation of it in finitely
+    /// many steps. `None` where it is not what the definition gives: in an
+    /// argument to a function, which may observe it as often as it likes,
+    /// or a `case`'s scrutinee.
+    credit: Option<i64>,
+    /// whether it builds a `cocase` where what it gives is the definition's
+    corecursive: bool,
 }
 
 /// What a walk knows at a term, besides the term: its `origin`, `splits` and
-/// `facts`.
-type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>);
+/// `facts`, and its `credit`.
+type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>, Option<i64>);
 
 impl Walk<'_> {
     fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
@@ -890,6 +938,11 @@ impl Walk<'_> {
                     (q, _, Some((p, k))) if p != q && self.under_param_by(p, Some(q), k) => from(Slot::Gap(q, p), Rel::Smaller),
                     _ => None,
                 },
+                Slot::Obs => match self.credit {
+                    Some(0) => from(Slot::Obs, Rel::Same),
+                    Some(k) if k > 0 => from(Slot::Obs, Rel::Smaller),
+                    _ => None,
+                },
             })
             .map(|s| s.filter(|(_, rel)| *rel != Rel::Unknown))
             .collect()
@@ -932,25 +985,41 @@ impl Walk<'_> {
     /// inside another, would otherwise be walked again for each way down,
     /// exponentially many times.
     fn term(&mut self, c: &Core, lvl: Lvl) {
+        let credit = self.credit;
+        self.term_here(c, lvl);
+        self.credit = credit;
+    }
+
+    /// [`Walk::term`], at `credit`.
+    fn term_at(&mut self, credit: Option<i64>, c: &Core, lvl: Lvl) {
+        let around = std::mem::replace(&mut self.credit, credit);
+        self.term_here(c, lvl);
+        self.credit = around;
+    }
+
+    fn term_here(&mut self, c: &Core, lvl: Lvl) {
         if !self.mentions_member(c) {
             return;
         }
         let mut facts = self.facts.clone();
         facts.sort_unstable();
-        let known = (self.origin.clone(), self.splits.clone(), facts);
+        let known = (self.origin.clone(), self.splits.clone(), facts, self.credit);
         if !self.walked.insert((c, lvl, known)) {
             return;
         }
+        let credit = self.credit;
         match c {
+            // (what a function gives, given its argument, is what it gives)
             Core::Lam(_, body) => self.under(1, None, body, lvl),
             Core::Pi { grade, in_type, dom, cod, .. } => {
+                self.credit = None;
                 self.term(grade, lvl);
                 self.term(in_type, lvl);
                 self.term(dom, lvl);
                 self.under(1, None, cod, lvl);
             }
             Core::Let(_, e, body) => {
-                self.term(e, lvl);
+                self.term_at(None, e, lvl);
                 let o = self.origin_of(e, lvl);
                 self.under(1, o, body, lvl);
             }
@@ -964,7 +1033,7 @@ impl Walk<'_> {
                         return self.under(alt.vars.len(), None, &alt.body, lvl);
                     }
                 }
-                self.term(scrutinee, lvl);
+                self.term_at(None, scrutinee, lvl);
                 let whole = self.origin_of(scrutinee, lvl);
                 let o = whole.map(|(p, _)| (p, Rel::Smaller));
                 let test = self.condition(scrutinee, lvl);
@@ -996,33 +1065,50 @@ impl Walk<'_> {
                     head = f;
                 }
                 args.reverse();
+                // (a constructor's fields are what it gives; what a function
+                // applied gives is what its body does, but what it is given
+                // it may observe as often as it likes)
+                let mut given = None;
                 if let Core::Opaque(u, _) = head {
                     if let Some(&to) = self.index.get(u) {
                         let summary = self.summary(self.arities[to], &args, lvl);
                         self.calls.insert((self.from, to, summary));
+                    } else if self.chk.ctors.contains_key(u) {
+                        given = credit;
                     }
                 } else {
                     self.term(head, lvl);
                 }
                 for a in args {
-                    self.term(a, lvl);
+                    self.term_at(given, a, lvl);
                 }
             }
-            Core::Row(labels, tails) => labels.iter().chain(tails).for_each(|c| self.term(c, lvl)),
+            Core::Row(labels, tails) => {
+                self.credit = None;
+                labels.iter().chain(tails).for_each(|c| self.term(c, lvl));
+            }
             Core::Handle(body, ret, ops) => {
+                self.credit = None;
                 self.term(body, lvl);
                 self.term(ret, lvl);
                 ops.iter().for_each(|op| self.term(&op.body, lvl));
             }
             Core::BoxTy(a, b) | Core::Comp(a, b) | Core::GradeAdd(a, b) | Core::GradeMul(a, b) | Core::GradeRange(a, b) => {
+                self.credit = None;
                 self.term(a, lvl);
                 self.term(b, lvl);
             }
-            Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) | Core::Proj(a, ..) => self.term(a, lvl),
-            // a call in a method is made when the method is observed, and is
-            // a call like any other here (Phase C of docs/CODATA.md would
-            // count the observations it is under)
-            Core::Cocase(ms) => ms.iter().for_each(|m| self.term(&m.body, lvl)),
+            Core::BoxIntro(a) | Core::Unbox(a) => self.term_at(None, a, lvl),
+            Core::Runtime(_, a) => self.term(a, lvl),
+            // what is observed is observed once more than what that gives
+            Core::Proj(a, ..) => self.term_at(credit.map(|k| k - 1), a, lvl),
+            // a call in a method is made when the method is observed: once
+            // more than what the `cocase` gives is
+            Core::Cocase(ms) => {
+                self.corecursive |= credit.is_some();
+                let inside = credit.map(|k| k + 1);
+                ms.iter().for_each(|m| self.term_at(inside, &m.body, lvl));
+            }
             Core::Type(_)
             | Core::LitTy(_)
             | Core::Lit(_)

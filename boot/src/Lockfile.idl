@@ -6,6 +6,7 @@
 -- this one's read as nothing; written sorted by name and source.
 
 use Paths as P
+use TomlText (tomlString, quote)
 use Std.String as S
 use Std.Collections.List as L
 
@@ -32,9 +33,14 @@ oldLockFile = "idyll.lock"
 emptyLocked : Locked
 emptyLocked = Locked { lkName = "", lkSource = "", lkRev = "", lkTree = "", lkVersion = Nothing }
 
--- `s` without every `"` at its front and its back, trimmed first.
+-- A value as a quoted string reads (`TomlText.tomlString`, escapes
+-- undone); one that is not, without every `"` at its front and its back,
+-- trimmed first.
 unquoteLock : (s : String) -> String ! Div
-unquoteLock s = P.trimQuotes (P.trim s)
+unquoteLock s =
+  case tomlString s of
+    Just t -> t
+    Nothing -> P.trimQuotes (P.trim s)
 
 -- What a lockfile says: `Lock::parse`.
 @pub
@@ -53,8 +59,7 @@ parseLines
   -> List Locked ! Div
 parseLines Nil ok cur acc = if ok then L.reverse (finishLocked cur acc) else Nil
 parseLines (raw :: rest) ok cur acc =
-  let
-    line = P.trim raw
+  let line = P.trim raw
   in if line == "" or S.startsWith "#" line
     then parseLines rest ok cur acc
     else if line == "[[package]]"
@@ -62,10 +67,8 @@ parseLines (raw :: rest) ok cur acc =
       else case P.splitOnce 61 line of
         Nothing -> parseLines rest ok cur acc
         Just (k, v) ->
-          let
-            key = P.trim k
-          in let
-            value = unquoteLock (P.trim v)
+          let key = P.trim k
+          in let value = unquoteLock (P.trim v)
           in (case cur of
             Nothing ->
               if key == "version"
@@ -103,8 +106,7 @@ retainLocked keep ps =
 
 compareLocked : (a : Locked) -> (b : Locked) -> Int ! Div
 compareLocked a b =
-  let
-    c = P.compareBytes a.lkName b.lkName
+  let c = P.compareBytes a.lkName b.lkName
   in if c != 0 then c else P.compareBytes a.lkSource b.lkSource
 
 -- The lockfile's text: `Lock::render`.
@@ -114,12 +116,14 @@ renderLock ps =
   "# Written by idyll. Commit this file: it is what makes a build on\n# another machine the build you tested. Change it with `idyll update`.\n\nversion = 1\n"
     ++ S.concatAll (L.map renderLocked (P.sortWith compareLocked ps))
 
-renderLocked : (p : Locked) -> String
+-- Every value quoted and escaped, so that none can end its line early and
+-- start another.
+renderLocked : (p : Locked) -> String ! Div
 renderLocked p =
-  "\n[[package]]\nname = \"" ++ p.lkName ++ "\"\nsource = \"" ++ p.lkSource ++ "\"\n"
-    ++ (case p.lkVersion of { Just v -> "version = \"" ++ v ++ "\"\n"; Nothing -> "" })
-    ++ "rev = \"" ++ p.lkRev ++ "\"\n"
-    ++ (if p.lkTree == "" then "" else "tree = \"" ++ p.lkTree ++ "\"\n")
+  "\n[[package]]\nname = " ++ quote p.lkName ++ "\nsource = " ++ quote p.lkSource ++ "\n"
+    ++ (case p.lkVersion of { Just v -> "version = " ++ quote v ++ "\n"; Nothing -> "" })
+    ++ "rev = " ++ quote p.lkRev ++ "\n"
+    ++ (if p.lkTree == "" then "" else "tree = " ++ quote p.lkTree ++ "\n")
 
 -- The lockfile beside `dir`: `Idyll.lock`, or by its old name, or none.
 @pub

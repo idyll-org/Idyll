@@ -15,7 +15,7 @@ collatz n
 
 -- `m` in front of the messages of a run. It uses the run once, so takes it
 -- with `[1]`, as its type says once the grade is worked out.
-logged : (m : String) -> (run : (a, List String)) -> (a, List String)
+logged : String -> (a, List String) -> (a, List String)
 logged m (x, ms) = (x, m :: ms)
 
 -- Run `body`, keeping what it logs: its result, and the messages in order.
@@ -24,16 +24,16 @@ logged m (x, ms) = (x, m :: ms)
 -- `logged` takes the run once, so `k` is resumed once, as a `log` may be.
 -- (A `case` here would bind the run's parts as a lambda's binder is,
 -- unrestricted, and so use `k` without limit.)
-kept : (body : () -> a ! {Log | e}) -> (a, List String) ! e
+kept : (() -> a ! {Log | e}) -> (a, List String) ! e
 kept body =
   handle body () with
     return x -> (x, Nil)
     log m k -> logged m (k ())
 
 -- Run `body`, throwing away what it logs.
-quiet : (body : () -> a ! {Log | e}) -> a ! e
+quiet : (() -> a ! {Log | e}) -> a ! e
 quiet body = handle body () with log m k -> k ()
 
 -- Run `body`, writing what it logs to the console as it goes.
-printed : (body : () -> a ! {Log, Console | e}) -> a ! {Console | e}
+printed : (() -> a ! {Log, Console | e}) -> a ! {Console | e}
 printed body = handle body () with log m k -> let u = putStrLn ("  log: " ++ m) in k ()

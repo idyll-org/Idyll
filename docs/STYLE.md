@@ -1,0 +1,389 @@
+# Idyll style
+
+How Idyll code in idyll-org is written. It has two parts:
+
+1. **What `idyll fmt` does.** Run it, and the layout is settled. In this
+   repository, CI fails on any `.idl` file it would change.
+2. **What `idyll fmt` can't decide.** The formatter only moves the space
+   between tokens. It never adds, removes or reorders a token, so it can't
+   turn one way of writing something into another. Those choices are the
+   writer's, and the rules for them are here.
+
+Each rule says where it came from. A rule marked *Chris* is a decision of
+the project's author, with its date.
+
+Agents working in any idyll-org repository read this file before writing
+Idyll code, and run `idyll fmt` before every push (see
+[For agents](#for-agents)).
+
+## 1. What `idyll fmt` does
+
+`idyll fmt [--check] [--stdout] [paths]` sets files out in place. A
+directory means every `.idl` and `.lidl` under it, and `--check` changes
+nothing and fails if a file would change. `idyll-fmt FILES... [--check]` is the same
+program. The rules are `compiler/idyllic-format/src/style.rs`, and its
+tests in `compiler/idyllic-format/src/lib.rs` show each one.
+
+A literate module (`.lidl`, [LITERATE.md](LITERATE.md)) is set out a code
+cell at a time, each cell as if it were a file of its own; its prose, run
+cells and sketches are left as they are, and so a declaration is kept in
+one cell rather than split across two.
+
+Formatting never changes what a program means. The formatted text is read
+again, and if its tokens differ from the source's in any way, that item is
+kept exactly as it was written. A program with errors is left alone.
+
+### Lines and levels
+
+A line is at most 100 columns, and a level is two spaces.
+
+### Blocks
+
+A block's items each start a line of their own: after what opens the block
+if the whole block fits there, and under it a level in if not. This holds
+for `case ... of`, `handle ... with`, `where`, and a `with`'s equations.
+
+A `let` that fits on one line, `in` and all, stays on one. One that does
+not keeps its first binding on the `let`'s line and puts each binding after
+it on a line of its own, under the first, at its column. Its `in` goes
+under the `let`. (*Chris*, 2026-12-24.)
+
+```idris
+x = let a = 1 in a
+
+y =
+  let a = 1
+      b = 2
+  in a + b
+```
+
+A block of declarations (`where`, a `data` type's constructors in `where`
+form, `effect`, `trait`, `instance`, `module`) is always under what opens
+it, a level in.
+
+```idris
+effect Ask where
+  ask : Int
+```
+
+A `case` or `where` block that something else follows on its line ends
+that line, since anything after it would be read as part of its last item.
+So `if c then case x of Just y -> y else 1` becomes:
+
+```idris
+f c x =
+  if c
+    then case x of Just y -> y
+    else 1
+```
+
+### Bodies and guards
+
+A body goes after its `=` or `->` if it fits, and under it a level in if
+not. Guards go a line each, a level in.
+
+```idris
+abs n
+  | n < 0 = 0 - n
+  | otherwise = n
+```
+
+An `if` that does not fit on one line puts `then` and `else` a line each, a
+level in.
+
+### Pipe chains
+
+A chain of `|>` steps (or of `<|` steps) that fits on one line stays on
+one. One that does not puts the value alone on its first line and each
+step on a line of its own, a level in, its operator first. A chain inside
+brackets (an argument, an operand, a list's item) and one that mixes other
+operators with the pipes are left as they were written.
+(*Chris*, 2026-12-24.)
+
+```idris
+long xs =
+  xs
+    |> filter (\x -> x % 2 == 0)
+    |> map (\x -> x * x * x * x + 1)
+    |> map (\x -> x + 1000000)
+    |> map (\x -> x + 1)
+    |> sum
+```
+
+### Signatures
+
+A signature that fits on one line stays on one. One that does not is set
+out an entry a line: the name alone, the colon three spaces in, each arrow
+two spaces in, so every type starts in the same column. The result is last,
+with its effects. (*Chris*, 2026-10-16, ROADMAP's principles.)
+
+```idris
+compose
+   : {a b c : Type}
+  -> {r s : Grade}
+  -> ((y : [s] b) -> c ! e)
+  -> (g : [s] ((x : [r] a) -> b ! e))
+  -> (x : [s * r] a)
+  -> c ! e
+compose f g x = f (g x)
+```
+
+A constructor's type in a `where` block breaks the same way, a level in, so
+no line of it sits in the next constructor's column.
+
+### Data types, records and values
+
+A data type's constructors go on the line of the type if they fit, and a
+line each if not, with `=` before the first and `|` before the rest. A
+constructor's fields go on its line if they fit, and a line each, a level
+in, if not. A field such as `(Int -> Int)` is never broken while the
+constructor can be broken between fields.
+
+```idris
+data H
+  = Keys (Int -> Int)
+  | Other (String -> Bool) (Int -> Int -> Int) (List (Int -> String))
+```
+
+A record's fields, and the fields given to a record's value
+(`P { x = 1, y = 2 }`) or a constructor's value, follow the same rule: on
+one line if they fit, a line each if not.
+
+```idris
+record H = {
+  onKey : Int -> Int,
+  onMouse : String -> Bool,
+  onSomethingElse : (Int -> Int -> Int) -> List (Int -> String)
+}
+```
+
+A sequence literal, `#[a, b, c]`, fits on its line or is an item a line.
+
+### Attributes
+
+An attribute goes on a line of its own, above what it is on (*Chris*,
+ROADMAP's principles). The exception is an attribute on a constructor that
+a derive reads, like `@token("+") Plus`, which stays in front of it.
+
+```idris
+@pub
+@terminating
+x : Int
+x = 1
+```
+
+### Comments and blank lines
+
+Comments stay where they are. Several blank lines in a row become one.
+
+### Kept as written
+
+A string with holes (`"${x}"`), a macro's call (`name!(..)`) and a pattern
+macro's declaration (`macro name where`) are kept exactly as written, since
+their insides are not ordinary terms. Lay them out by hand.
+
+## 2. What `idyll fmt` can't decide
+
+`idyll fmt` keeps every token you wrote. If the code is shaped wrong, it
+lays out the wrong shape neatly. These rules cover that.
+
+### One `let` block, not a chain of `let ... in let`
+
+*Chris*, 2026-12-24.
+
+`let` opens a layout block, so several bindings go in one block with one
+`in`. Don't write a `let ... in` for each binding.
+
+Before:
+
+```idris
+join f ri rj (Forest parents sizes values parts) =
+  let si = V.getOr 1 sizes ri
+  in let sj = V.getOr 1 sizes rj
+  in let top = if si < sj then rj else ri
+  in Forest (V.set parents top top) (V.set sizes top (si + sj)) values (parts - 1)
+```
+
+After:
+
+```idris
+join f ri rj (Forest parents sizes values parts) =
+  let si = V.getOr 1 sizes ri
+      sj = V.getOr 1 sizes rj
+      top = if si < sj then rj else ri
+  in Forest (V.set parents top top) (V.set sizes top (si + sj)) values (parts - 1)
+```
+
+A later line of a block can use an earlier one: a block's declarations are
+one group, and a line that binds a pattern, `(a, b) = e`, is in scope for
+the lines after it (`let_lines` in `compiler/idyllic-parser/src/lib.rs`).
+
+Keep a separate `let` only where one block can't say it:
+
+- **Shadowing.** `x = ..` and then `x = f x` in one block would be one
+  name declared twice. Pick a new name if you can; if not, nest the `let`.
+- **Capture.** A block's declarations are one recursive group, so every
+  line sees every name the block binds. If an earlier line uses an outer
+  name (a parameter, or a type variable in its signature) and a later line
+  binds that same name, joining them makes the earlier line see the inner
+  one. Rename the inner binding if you can; if not, nest the `let`.
+- **Unboxing**, `let [x] = e in ...`, which takes a single binding.
+
+### Guards over `if` and `case`
+
+*Chris*, 2026-12-23: "In general I think guards should be preferred if
+you can make something a clean top-level definition".
+
+When a definition with parameters has a whole body that is an
+`if ... then ... else` (or a chain of them, or a `case` on `True` and
+`False`), write it with guards, `otherwise` last.
+
+Before:
+
+```idris
+make n x = if n < 1 then empty else Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
+```
+
+After:
+
+```idris
+make n x
+  | n < 1 = empty
+  | otherwise = Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
+```
+
+A `case` alternative whose whole body is such a chain takes guards of its
+own the same way:
+
+```idris
+f m =
+  case m of
+    Just n
+      | n < 0 -> 0
+      | otherwise -> n
+    Nothing -> 0
+```
+
+An `if` or `case` inside a larger expression stays. One caveat: a `where`
+that binds a value is copied into each guard, so the value is worked out
+again for each one. If that value is costly, keep the `if`.
+
+### `use` a path you need more than once
+
+*Chris*, 2026-12-21.
+
+When a file names something by its full path more than once, `use` the
+module instead: bring the names into scope, or give the module a short
+alias.
+
+Before:
+
+```idris
+allPositive xs = Std.Collections.Array.all (\x -> x > 0) xs
+anyNegative xs = Std.Collections.Array.any (\x -> x < 0) xs
+```
+
+After:
+
+```idris
+use Std.Collections.Array (all, any)
+
+allPositive xs = all (\x -> x > 0) xs
+anyNegative xs = any (\x -> x < 0) xs
+```
+
+or `use Std.Collections.Array as A`, then `A.all` and `A.any`. Both forms
+are used in Std:
+
+```idris
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+```
+
+A path written once may stay a full path.
+
+### Constructors are not prefixed
+
+*Chris*, 2026-10-02 and 2026-10-16 (ROADMAP's principles), and again
+2026-12-23.
+
+Constructors are namespaced under their type, so they don't repeat it.
+Write `Term.Var`, or `Var` after `use Term.*`, never `TermVar`, `TVar` or
+`MkTerm`. A constructor may share its type's name (`Pair`, made by `Pair`).
+This is about constructors only: a type's own name may keep a prefix.
+
+Before:
+
+```idris
+data Vis = VPub | VPriv
+```
+
+After:
+
+```idris
+data Vis = Pub | Priv
+
+use Vis.*
+```
+
+### Codata destructors are upper case
+
+*Chris*, 2026-12-23.
+
+A `codata` type's destructors are written in upper case, and so are their
+uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`.
+(docs/CODATA.md still shows the earlier lower-case proposal; this decision
+replaces it.)
+
+### A type names an argument only when it uses the name
+
+*Chris*, 2026-12-24.
+
+In a function type, write `(x : a) -> b` only when a later part of the type
+mentions `x`, as `(n : Nat) -> Vec n a` does. Otherwise write `a -> b`. A
+name nothing refers to tells the reader nothing, and two arguments that
+happen to share a name, like the `x` of `f`'s type and the `x` after it
+below, read as if they were linked.
+
+Before:
+
+```idris
+both : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
+```
+
+After:
+
+```idris
+both : {a : Type} -> (a -> a -> a) -> Maybe a -> Maybe a -> Maybe a
+```
+
+This is about explicit arguments, in parentheses. It doesn't touch:
+
+- an implicit or `auto` binder, `{a : Type}` or `{auto d : Show a}`: its
+  name is in scope in the equations too, so it may be used there;
+- a binder with a grade, `(x : [0] a)`: the grade needs the parentheses,
+  and Idyll has no way to write one without a name.
+
+`idyll lint`'s `unused-binder` rule finds these and drops the names.
+
+### Attributes on their own line
+
+As in section 1: `@pub` above the declaration, not in front of it on its
+line. The formatter moves it, but write it that way to begin with.
+
+## For agents
+
+Before you write or change Idyll code in any idyll-org repository:
+
+1. Read this file.
+2. Write to section 2's rules. The formatter won't catch a chained `let`,
+   an `if` that should be guards, a repeated full path, a prefixed
+   constructor or a name a type never uses.
+3. Run `idyll fmt` on every `.idl` file you changed, and
+   `idyll fmt --check` on the repository, before every push.
+4. When Chris decides a new style rule, add it to section 2 with the date,
+   in the same PR as the code that follows it.
+
+`boot/` follows this guide too. Its changes belong to the bootstrap's own
+work, so tell that work about a rule rather than rewriting `boot/` from
+somewhere else.

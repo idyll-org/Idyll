@@ -2,9 +2,16 @@
 //! them, and the packages they are modules of, each read once (its
 //! dependencies compiled, as `idyll names` reads one) and analysed again
 //! only when one of its files has changed since.
+//!
+//! A module is answered for from its part of the package alone, checked
+//! against the parts it imports as they were last compiled (see
+//! [`idyllic::editing`]): after an edit, only the edited module's part is
+//! checked again. What spans the package (references, renaming, its
+//! symbols) is answered from the package analysed whole, when asked.
 
 use crate::editor::names::{self, Index, Read};
 use idyllic::pipeline::Analysis;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,17 +24,48 @@ pub struct Doc {
     pub text: String,
 }
 
-/// A package's modules analysed, as they were when it was done.
+/// A package's modules analysed, as they were when it was done: whole, or
+/// one part of it (see [`State::focused`]).
 pub struct Facts {
     pub analysis: Analysis,
     pub index: Index,
+    /// what each module binds and uses, once something has asked: what
+    /// highlighting, hover and completion are all made from
+    names: RefCell<HashMap<usize, Rc<names::Names>>>,
+}
+
+impl Facts {
+    fn of(read: &Read, analysis: Analysis) -> Facts {
+        let index = Index::new(read, &analysis);
+        Facts { analysis, index, names: Default::default() }
+    }
+
+    /// Every name module `m` binds and uses (see [`names::names_in`]).
+    pub fn names(&self, read: &Read, m: usize) -> Rc<names::Names> {
+        if let Some(n) = self.names.borrow().get(&m) {
+            return n.clone();
+        }
+        let n = Rc::new(names::names_in(read, &self.analysis, &self.index, m));
+        self.names.borrow_mut().insert(m, n.clone());
+        n
+    }
 }
 
 /// A package (or a file read alone), with what is known of it.
 pub struct Package {
     pub read: Read,
-    /// the analysis of its modules as they are now; none once one changed
+    /// the analysis of its modules as they are now, whole; none once one
+    /// changed
     pub facts: Option<Rc<Facts>>,
+    /// each module's part analysed as it is now (see [`State::focused`]);
+    /// emptied once a module changes
+    pub focused: HashMap<usize, Rc<Facts>>,
+    /// what analysing its parts leaves the next analysis (in a cell, for
+    /// what an answer analyses of its own: a completion after a pipe)
+    pub memory: RefCell<idyllic::editing::Memory>,
+    /// whether it is read in parts: false once [`idyllic::editing`] said it
+    /// is not, until it is read again
+    pub parted: bool,
     /// for each module, the last analysis in which it parsed: what a file
     /// half written is completed from
     pub parsed: HashMap<usize, Rc<Facts>>,
@@ -103,6 +141,8 @@ impl State {
             if pkg.read.modules[m].text != text {
                 pkg.read.modules[m].text = text;
                 pkg.facts = None;
+                pkg.focused.clear();
+                pkg.parted = true;
             }
             self.stale.insert(p);
         }
@@ -163,7 +203,15 @@ impl State {
             self.of.entry(module.disk.clone()).or_insert(p);
         }
         self.of.insert(path.to_path_buf(), p);
-        self.packages.push(Some(Package { read, facts: None, parsed: HashMap::new(), published: HashSet::new() }));
+        self.packages.push(Some(Package {
+            read,
+            facts: None,
+            focused: HashMap::new(),
+            memory: Default::default(),
+            parted: true,
+            parsed: HashMap::new(),
+            published: HashSet::new(),
+        }));
         self.stale.insert(p);
         Some((p, m))
     }
@@ -175,14 +223,7 @@ impl State {
             Some(f) => f.clone(),
             None => {
                 let read = &pkg.read;
-                let facts = Rc::new(
-                    guarded(|| {
-                        let analysis = read.analyse(None, true);
-                        let index = Index::new(read, &analysis);
-                        Facts { analysis, index }
-                    })
-                    .ok()?,
-                );
+                let facts = Rc::new(guarded(|| Facts::of(read, read.analyse(None, true))).ok()?);
                 for m in parsing(pkg) {
                     pkg.parsed.insert(m, facts.clone());
                 }
@@ -191,6 +232,51 @@ impl State {
             }
         };
         Some((pkg, facts))
+    }
+
+    /// The facts module `m` of package `p` is answered from: its part
+    /// alone, checked against the parts it imports as they were last
+    /// compiled; or, if the package is not read in parts, the package
+    /// whole. A module that does not parse as it is gets the facts it last
+    /// parsed in, if it ever did, rather than any analysis now.
+    pub fn focused(&mut self, p: usize, m: usize) -> Option<(&Package, Rc<Facts>)> {
+        let pkg = self.packages.get_mut(p)?.as_mut()?;
+        if let Some(f) = pkg.focused.get(&m).or(pkg.facts.as_ref()) {
+            let f = f.clone();
+            return Some((self.packages[p].as_ref()?, f));
+        }
+        if pkg.parsed.contains_key(&m) && !parses(&pkg.read.modules[m].text) {
+            let f = pkg.parsed[&m].clone();
+            return Some((self.packages[p].as_ref()?, f));
+        }
+        if pkg.parted {
+            use idyllic::editing::Focused;
+            let (read, memory) = (&pkg.read, &pkg.memory);
+            match guarded(|| read.focus(&mut memory.borrow_mut(), m, None)) {
+                Ok(Focused::Part(analysis)) => {
+                    let facts = Rc::new(guarded(|| Facts::of(read, analysis)).ok()?);
+                    // (every module of the part parses: it was checked)
+                    pkg.parsed.insert(m, facts.clone());
+                    pkg.focused.insert(m, facts.clone());
+                    return Some((self.packages[p].as_ref()?, facts));
+                }
+                // (a module of its part half written: what it last was,
+                // if it ever parsed)
+                Ok(Focused::Unread) => {
+                    if let Some(f) = pkg.parsed.get(&m).cloned() {
+                        return Some((self.packages[p].as_ref()?, f));
+                    }
+                }
+                Ok(Focused::Whole) => pkg.parted = false,
+                // (what the compiler stopped in is kept from again: the
+                // package is analysed whole until it changes)
+                Err(_) => {
+                    pkg.memory.borrow_mut().clear();
+                    pkg.parted = false;
+                }
+            }
+        }
+        self.analysed(p)
     }
 }
 
@@ -209,7 +295,7 @@ fn parsing(pkg: &Package) -> Vec<usize> {
     std::thread::scope(|scope| {
         let reading: Vec<_> = chunks
             .iter()
-            .map(|chunk| scope.spawn(move || chunk.iter().copied().filter(|&m| parses(&modules[m].text)).collect::<Vec<usize>>()))
+            .map(|chunk| scope.spawn(move || chunk.iter().copied().filter(|&m| parses(&modules[m].code())).collect::<Vec<usize>>()))
             .collect();
         for r in reading {
             // (a module the parser panics on is one that does not parse)
@@ -219,9 +305,28 @@ fn parsing(pkg: &Package) -> Vec<usize> {
     known
 }
 
-/// Whether `text` parses: a file half written does not.
+/// Whether `text` parses: a file half written does not. (Asked of the
+/// file a request is about, for every request: the last few texts asked
+/// about are remembered, as reading a long file takes a moment.)
 pub fn parses(text: &str) -> bool {
-    crate::editor::tree::read("", text).errors.is_empty()
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static SEEN: RefCell<Vec<(u64, usize, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+    let mut h = std::hash::DefaultHasher::new();
+    text.hash(&mut h);
+    let key = (h.finish(), text.len());
+    if let Some(known) = SEEN.with_borrow(|seen| seen.iter().find(|(h, n, _)| (*h, *n) == key).map(|s| s.2)) {
+        return known;
+    }
+    let parses = crate::editor::tree::read("", text).errors.is_empty();
+    SEEN.with_borrow_mut(|seen| {
+        if seen.len() >= 8 {
+            seen.remove(0);
+        }
+        seen.push((key.0, key.1, parses));
+    });
+    parses
 }
 
 /// `f`'s answer, or the panic it ended in, which the server outlives: a
