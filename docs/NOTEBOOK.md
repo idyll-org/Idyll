@@ -1,11 +1,32 @@
 # The notebook
 
 `idyll notebook File.lidl` opens a literate module (docs/LITERATE.md) as a
-notebook, full-screen in the terminal. It is the first stage of the
+notebook, full-screen in the terminal, and `idyll` alone, on a terminal,
+opens the start screen. It is the first stage of the
 notebook IDE's design ("Idyll REPL as a notebook IDE"); this file says what
 is built.
 
 The code is in `idyll-driver/src/notebook/`.
+
+## The start screen
+
+Bare `idyll`, when both its input and output are a terminal, opens a list
+to choose from: a new notebook, the notebooks opened lately, those in the
+notebooks folder, the tour and the line REPL. The prompt at the bottom is
+ready at once, so an expression typed first runs as it did at the REPL;
+with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
+`:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
+`idyll --plain`, or `idyll` with no terminal (a script, a pipe), is the
+line REPL as before.
+
+New notebooks go to `~/Documents/Idyll` (on Linux, `Idyll` in the XDG
+documents folder), or the folder `notebooks = "..."` names in `config.toml`
+in the user config folder (`~/.config/idyll`, `~/Library/Application
+Support/idyll` on macOS, `%APPDATA%\idyll` on Windows). A new one is
+`Untitled1.lidl` until it has a `#` heading, and then takes the heading's
+name in module form (`# Collatz steps` is `CollatzSteps.lidl`) the next
+time it is saved. `:w PATH` at the notebook's prompt moves it, and
+`Space n` starts another.
 
 ## What is on the screen
 
@@ -28,22 +49,25 @@ The code is in `idyll-driver/src/notebook/`.
 
 | Keys | What they do |
 |---|---|
-| `j` `k`, `↓` `↑` | The next or the last cell. |
-| `g` `G`, `Home` `End` | The first or the last cell. |
+| `j` `k`, `↓` `↑` | The next or the last cell, or stretch of text between cells. |
+| `g` `G`, `Home` `End` | The first or the last of them. |
 | `Ctrl-d` `Ctrl-u`, `PgDn` `PgUp` | Scroll half a screen. |
-| `Enter` | Edit the chosen cell, in normal mode. |
+| `Enter` | Edit the chosen cell or text, in normal mode. |
 | `i`, `a` | Edit it, typing at its start or its end. |
 | `o` | A new code cell after the chosen one. |
 | `Space c c`, `Space c e`, `Space c s` | A new code cell, `eval` cell or sketch after the chosen one. |
+| `Space c t` | New text after the chosen cell, its placeholder selected for `c` to change. |
 | `Space c k` | Keep the last entry at the prompt as a cell: code if it declared something, `eval` if not. |
 | `Space c o` | Edit the chosen cell in `$VISUAL` or `$EDITOR`. |
+| `Space n` | A new notebook, in the notebooks folder. |
 | `Space r` | Run the chosen `eval` cell. |
 | `Space R` | Run every `eval` cell, in order. |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the cells. |
 | `q`, `Ctrl-c` | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
-`:t E` gives the type of `E`, and `:q` leaves.
+`:t E` gives the type of `E`, `:w PATH` moves the notebook, and `:q`
+leaves.
 
 ## Running
 
@@ -65,7 +89,9 @@ waits on them. A notebook in a package's directory sees the package, as
 ## Editing
 
 A cell is edited in place, with Helix's keys, in its own box (titled
-`insert` or `normal` while it is). In normal mode `h` `j` `k` `l` and the
+`insert` or `normal` while it is). So is the text between cells: the
+chosen stretch has a bar beside it, and while it is edited it is shown as
+written, in a box titled `text`. In normal mode `h` `j` `k` `l` and the
 arrows move, `w` `b` `e` move by words and select the word moved over,
 `gh` `gl` go to the line's ends and `gg` `ge` to the cell's; `x` selects
 the line (again, the next too), `d` deletes what is selected, `c` does that
@@ -84,8 +110,7 @@ editor colours it, and takes it back when the editor ends.
 
 ## Not built yet
 
-In the design's order: the start screen of bare `idyll` and the
-default folder; the file tree, the Space menu and the finder and `:ir` as
+In the design's order: the file tree, the Space menu and the finder and `:ir` as
 panes; language features, the goals pane and goal mode; then MCP, the
 debugger, packaging and the GUI. A run's `timeout=` is not used yet (every
 run has the REPL's 20 seconds), a run cannot be stopped from the notebook,

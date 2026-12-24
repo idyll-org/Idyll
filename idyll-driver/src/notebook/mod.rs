@@ -10,19 +10,30 @@
 //! `$EDITOR`, and the notebook is saved a moment after each change; it is
 //! read again when another editor changes the file.
 //!
+//! Bare `idyll` on a terminal opens the start screen ([`start`]): a new
+//! notebook, the ones opened lately and those in the notebooks folder, the
+//! tour and the line REPL.
+//!
 //! - [`doc`]: the file, cut into prose and cells, and outputs written back;
 //! - [`editor`]: a cell's text, edited in place;
+//! - [`library`]: where notebooks are kept, and what a new one is called;
+//! - [`prompt`]: the REPL's line, at the bottom;
+//! - [`start`]: the start screen;
 //! - [`worker`]: the compiler and the runs, on a thread of their own;
 //! - [`view`]: what is on the screen and what keys do, with no terminal.
 
 pub mod doc;
 pub mod editor;
+pub mod library;
+pub mod prompt;
+pub mod start;
 pub mod view;
 pub mod worker;
 
 use doc::Notebook;
 use idyllic::pipeline::Options;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use start::{Item, Start};
 use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
@@ -33,35 +44,83 @@ use view::View;
 const WATCH: Duration = Duration::from_millis(300);
 
 /// Open the notebook at `path` (made, if there is none) until it is left.
+/// Whether the full-screen notebook can be drawn here: both standard
+/// streams are a terminal.
+pub fn has_terminal() -> bool {
+    std::io::stdout().is_terminal() && std::io::stdin().is_terminal()
+}
+
+/// What leaving the notebook asks for.
+pub enum Left {
+    Done(ExitCode),
+    /// the line REPL, and whether to start its tour
+    LineRepl { tour: bool },
+}
+
+/// Open the notebook at `path` (made, if there is none) until it is left.
 pub fn run(opts: &Options, path: &Path) -> ExitCode {
     if !idyllic::literate::is_literate(path) {
         eprintln!("error: {} is not a notebook: a notebook is a literate module, a `.lidl` file", path.display());
         return ExitCode::FAILURE;
     }
-    if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+    if !has_terminal() {
         eprintln!("error: the notebook is a full-screen program, and needs a terminal");
         return ExitCode::FAILURE;
     }
-    let notebook = match Notebook::open(path) {
-        Ok(nb) => nb,
+    let view = match open(opts, path) {
+        Ok(v) => v,
         Err(e) => {
-            eprintln!("error: cannot open {}: {e}", path.display());
+            eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    // a notebook under a package's directory sees the package
-    let package = path.parent().and_then(|dir| crate::live::find_root(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }));
-    let mut view = View::new(notebook, package);
-    if !opts.style.color {
-        view = view.plain();
-    }
-    match screen(opts, view) {
-        Ok(()) => ExitCode::SUCCESS,
+    match screen(opts, Screen::Notebook(view)) {
+        Ok(Left::Done(code)) => code,
+        // (not asked for from a notebook)
+        Ok(Left::LineRepl { .. }) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// The start screen, what bare `idyll` opens on a terminal, until it or
+/// the notebook opened from it is left.
+pub fn start(opts: &Options) -> Left {
+    let mut start = Start::new(crate::user_dirs::notebooks_dir(), library::recent());
+    if !opts.style.color {
+        start = start.plain();
+    }
+    match screen(opts, Screen::Start(start)) {
+        Ok(left) => left,
+        Err(e) => {
+            eprintln!("error: {e}");
+            Left::Done(ExitCode::FAILURE)
+        }
+    }
+}
+
+/// The notebook at `path`, read (or made), and remembered as opened.
+fn open(opts: &Options, path: &Path) -> Result<View, String> {
+    let notebook = Notebook::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    library::remember(path, None);
+    // a notebook under a package's directory sees the package
+    let package = path.parent().and_then(|dir| crate::live::find_root(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }));
+    let view = View::new(notebook, package);
+    Ok(if opts.style.color { view } else { view.plain() })
+}
+
+/// A new notebook, in the notebooks folder.
+fn new_notebook(opts: &Options) -> Result<View, String> {
+    let folder = crate::user_dirs::notebooks_dir().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
+    let path = library::untitled(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    open(opts, &path)
+}
+
+enum Screen {
+    Start(Start),
+    Notebook(View),
 }
 
 /// When the file last changed, and how long it is.
@@ -70,51 +129,95 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn screen(opts: &Options, mut view: View) -> std::io::Result<()> {
+fn screen(opts: &Options, first: Screen) -> std::io::Result<Left> {
     use ratatui::crossterm::{cursor, execute, terminal};
     let (to_worker, from_worker) = worker::start(*opts);
-    let _ = to_worker.send(view.load());
+    let mut screen = first;
+    let _ = to_worker.send(match &mut screen {
+        Screen::Start(s) => s.load(),
+        Screen::Notebook(v) => v.load(),
+    });
     terminal::enable_raw_mode()?;
     let mut out = std::io::stdout();
     execute!(out, terminal::EnterAlternateScreen)?;
     let result = (|| {
         let mut terminal = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
         terminal.clear()?;
-        let mut seen = stamp(&view.notebook.path);
+        let path_of = |s: &Screen| if let Screen::Notebook(v) = s { Some(v.notebook.path.clone()) } else { None };
+        let mut seen = path_of(&screen).and_then(|p| stamp(&p));
         let mut looked = Instant::now();
         loop {
             while let Ok(reply) = from_worker.try_recv() {
-                view.reply(reply);
-                // (what the notebook wrote itself is not a change to read)
-                seen = stamp(&view.notebook.path);
-            }
-            if let Some(load) = view.tick(Instant::now()) {
-                let _ = to_worker.send(load);
-                seen = stamp(&view.notebook.path);
-            }
-            if looked.elapsed() >= WATCH {
-                looked = Instant::now();
-                let now = stamp(&view.notebook.path);
-                if now != seen {
-                    seen = now;
-                    if view.unsaved() {
-                        // the notebook's changes are saved over it in a moment
-                        view.say("the file changed elsewhere too; the notebook's changes are kept");
-                    } else if view.notebook.reload() {
-                        let _ = to_worker.send(view.reloaded());
+                match &mut screen {
+                    Screen::Start(s) => s.reply(reply),
+                    Screen::Notebook(v) => {
+                        v.reply(reply);
+                        // (what the notebook wrote itself is not a change to read)
+                        seen = stamp(&v.notebook.path);
                     }
                 }
             }
-            terminal.draw(|f| view.draw(f))?;
+            if let Screen::Notebook(view) = &mut screen {
+                if let Some(load) = view.tick(Instant::now()) {
+                    let _ = to_worker.send(load);
+                    seen = stamp(&view.notebook.path);
+                }
+                if looked.elapsed() >= WATCH {
+                    looked = Instant::now();
+                    let now = stamp(&view.notebook.path);
+                    if now != seen {
+                        seen = now;
+                        if view.unsaved() {
+                            // the notebook's changes are saved over it in a moment
+                            view.say("the file changed elsewhere too; the notebook's changes are kept");
+                        } else if view.notebook.reload() {
+                            let _ = to_worker.send(view.reloaded());
+                        }
+                    }
+                }
+            }
+            terminal.draw(|f| match &mut screen {
+                Screen::Start(s) => s.draw(f),
+                Screen::Notebook(v) => v.draw(f),
+            })?;
             // short, while the worker has something to say
-            let wait = if view.busy() { Duration::from_millis(50) } else { Duration::from_millis(150) };
+            let busy = matches!(&screen, Screen::Notebook(v) if v.busy());
+            let wait = if busy { Duration::from_millis(50) } else { Duration::from_millis(150) };
             if !event::poll(wait)? {
                 continue;
             }
-            match event::read()? {
-                // a key is reported pressed and released on some platforms;
-                // only the press is a keystroke
-                Event::Key(k) if k.kind != KeyEventKind::Release => {
+            // a key is reported pressed and released on some platforms;
+            // only the press is a keystroke
+            let Event::Key(k) = event::read()? else { continue };
+            if k.kind == KeyEventKind::Release {
+                continue;
+            }
+            // what to open next, if anything
+            let mut next: Option<Result<View, String>> = None;
+            match &mut screen {
+                Screen::Start(start) => {
+                    let step = start.key(k);
+                    for request in step.requests {
+                        let _ = to_worker.send(request);
+                    }
+                    if step.quit {
+                        return Ok(Left::Done(ExitCode::SUCCESS));
+                    }
+                    match step.chosen {
+                        Some(Item::LineRepl) => return Ok(Left::LineRepl { tour: false }),
+                        Some(Item::Tour) => return Ok(Left::LineRepl { tour: true }),
+                        Some(Item::New) => next = Some(new_notebook(opts)),
+                        Some(Item::Open(path)) => {
+                            next = Some(if idyllic::literate::is_literate(&path) {
+                                open(opts, &path)
+                            } else {
+                                Err(format!("{} is not a notebook: a notebook is a `.lidl` file", path.display()))
+                            })
+                        }
+                        None => {}
+                    }
+                }
+                Screen::Notebook(view) => {
                     let step = view.key(k);
                     for request in step.requests {
                         let _ = to_worker.send(request);
@@ -132,13 +235,33 @@ fn screen(opts: &Options, mut view: View) -> std::io::Result<()> {
                             Err(e) => view.say(e),
                         }
                     }
+                    if let Some(to) = step.move_to
+                        && let Err(e) = view.move_to(to)
+                    {
+                        view.say(e);
+                    }
+                    if step.new_notebook {
+                        let _ = view.save_now();
+                        next = Some(new_notebook(opts));
+                    }
                     if step.quit {
                         // (nothing to check any more: only saved)
                         let _ = view.save_now();
-                        return Ok(());
+                        return Ok(Left::Done(ExitCode::SUCCESS));
                     }
                 }
-                _ => {}
+            }
+            match next {
+                Some(Ok(mut view)) => {
+                    let _ = to_worker.send(view.load());
+                    seen = stamp(&view.notebook.path);
+                    screen = Screen::Notebook(view);
+                }
+                Some(Err(e)) => match &mut screen {
+                    Screen::Start(s) => s.say(e),
+                    Screen::Notebook(v) => v.say(e),
+                },
+                None => {}
             }
         }
     })();

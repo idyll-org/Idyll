@@ -30,8 +30,8 @@ const VERSION: &str = match option_env!("IDYLL_VERSION") {
     None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
-/// The Idyll tool: builds and runs packages. With no command, starts the
-/// REPL.
+/// The Idyll tool: builds and runs packages. With no command, on a
+/// terminal, opens the notebooks' start screen (`--plain`: the REPL).
 #[derive(Parser)]
 #[command(name = "idyll", version = VERSION, about)]
 struct Cli {
@@ -60,6 +60,10 @@ struct Cli {
     /// entry.
     #[arg(long)]
     debug: bool,
+    /// `idyll` alone: the line REPL, rather than the notebooks' start
+    /// screen. Without a terminal it is the line REPL anyway.
+    #[arg(long)]
+    plain: bool,
 }
 
 #[derive(Subcommand)]
@@ -147,7 +151,7 @@ enum Cmd {
     /// The REPL, inside a package: its root module's definitions, its
     /// modules and what it depends on are in scope, and it is read again
     /// when one of its files changes (or on `:reload`), keeping what was
-    /// defined at the prompt. `idyll` alone is the REPL outside any package.
+    /// defined at the prompt. `idyll --plain` is the REPL outside any package.
     Repl {
         /// The package, or a directory or file inside it.
         #[arg(default_value = ".")]
@@ -547,8 +551,14 @@ fn command() -> ExitCode {
         status::enable();
     }
     match cli.cmd {
-        // No subcommand → interactive REPL.
-        None => repl::run(&opts, cli.cut, None),
+        // No subcommand → the start screen, or the REPL.
+        None if cli.plain || !idyll::notebook::has_terminal() => repl::run(&opts, cli.cut, None),
+        // on a terminal, the notebooks' start screen, from which the line
+        // REPL is one choice
+        None => match idyll::notebook::start(&opts) {
+            idyll::notebook::Left::Done(code) => code,
+            idyll::notebook::Left::LineRepl { tour } => repl::run_starting(&opts, cli.cut, None, tour.then_some(":tour")),
+        },
         Some(Cmd::Repl { path }) => repl::run(&opts, cli.cut, Some(&path)),
         Some(Cmd::Notebook { path }) => idyll::notebook::run(&opts, &path),
         Some(Cmd::Build { path, emit, packages, profile, cfg, target, debug_info }) => {

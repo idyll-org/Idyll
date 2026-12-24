@@ -97,6 +97,15 @@ impl Notebook {
         self.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
     }
 
+    /// The first `#` heading, if it has one.
+    pub fn heading(&self) -> String {
+        self.pieces()
+            .iter()
+            .filter_map(|p| if let Piece::Prose(r) = p { Some(r.clone()) } else { None })
+            .find_map(|r| self.text[r].lines().find_map(|l| l.strip_prefix("# ")).map(|h| h.trim().to_string()))
+            .unwrap_or_default()
+    }
+
     pub fn cells(&self) -> &[Cell] {
         &self.read.cells
     }
@@ -113,7 +122,7 @@ impl Notebook {
 
     /// Where a cell ends: after its closing fence's line, or its output
     /// block, if it has one.
-    fn cell_end(&self, cell: usize) -> usize {
+    pub fn cell_end(&self, cell: usize) -> usize {
         let c = &self.read.cells[cell];
         match &c.output {
             Some(o) => o.block.end,
@@ -194,6 +203,11 @@ impl Notebook {
             Some(i) if i < self.read.cells.len() => self.cell_end(i),
             _ => self.text.len(),
         };
+        self.insert_cell_at(at, kind, body)
+    }
+
+    /// A new cell of `kind` at `at`, the end of a line: its index.
+    pub fn insert_cell_at(&mut self, at: usize, kind: Kind, body: &str) -> usize {
         let info = match kind {
             Kind::Code => "idyll",
             Kind::Run => "idyll eval",
@@ -213,6 +227,23 @@ impl Notebook {
         text.insert_str(at, &cell);
         self.replace(text);
         self.read.cells.iter().position(|c| c.fence.start == fence_at).unwrap_or(0)
+    }
+
+    /// New prose, `with`, at `at` (the end of a line, or of the file), set
+    /// apart by blank lines: where it starts.
+    pub fn insert_prose_at(&mut self, at: usize, with: &str) -> usize {
+        let lead = if at == 0 || self.text[..at].ends_with("\n\n") {
+            ""
+        } else if self.text[..at].ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        let trail = if self.text[at..].starts_with('\n') || at == self.text.len() { "\n" } else { "\n\n" };
+        let mut text = self.text.clone();
+        text.insert_str(at, &format!("{lead}{with}{trail}"));
+        self.replace(text);
+        at + lead.len()
     }
 
     /// Write `results` (a run cell, the hash it was run at, and what it

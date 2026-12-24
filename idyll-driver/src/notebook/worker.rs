@@ -167,7 +167,10 @@ impl State {
             Some(Ok((live, checked))) if !checked.has_errors() => Session::in_package(live.loaded),
             _ => Session::default(),
         };
-        let checked = session.enter_in(&self.code, &self.opts, Mode::Lower).output;
+        // (a notebook of no code, or the start screen's prompt, has nothing
+        // to enter)
+        let code = if self.code.trim().is_empty() { "" } else { self.code.as_str() };
+        let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
 }
