@@ -1644,7 +1644,7 @@ fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result
     })
 }
 
-/// Every `.idl` file under `dir`.
+/// Every module file (`.idl`, `.lidl`) under `dir`.
 ///
 /// A link is followed only to somewhere inside the package (`root`): a
 /// module is the package's own source, not a file elsewhere on the machine
