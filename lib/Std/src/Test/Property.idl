@@ -122,12 +122,12 @@ char u = C.fromCode (32 + (pick 95 + 65) % 95)
 -- ASCII, since that is where most code looks.
 @pub
 anyChar : () -> Char ! Gen
-anyChar u =
-  let
+anyChar u
+  | kind < 6 = char ()
+  | kind == 6 = C.fromCode (pick 55296)
+  | otherwise = C.fromCode (57344 + pick 1056768)
+  where
     kind = pick 8
-  in if kind < 6
-    then char ()
-    else if kind == 6 then C.fromCode (pick 55296) else C.fromCode (57344 + pick 1056768)
 
 -- At most `most` characters that print.
 @pub

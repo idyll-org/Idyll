@@ -306,12 +306,12 @@ formatReadable ms =
 -- for a moment still to come.
 @pub
 formatAgo : Int -> Int -> String
-formatAgo at past =
-  let
+formatAgo at past
+  | abs d < millisPerSecond = "just now"
+  | d > 0 = coarse d ++ " ago"
+  | otherwise = "in " ++ coarse (0 - d)
+  where
     d = at - past
-  in if abs d < millisPerSecond
-    then "just now"
-    else if d > 0 then coarse d ++ " ago" else "in " ++ coarse (0 - d)
 
 -- The largest whole unit of a positive duration in milliseconds.
 coarse : Int -> String

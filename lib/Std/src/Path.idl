@@ -62,14 +62,12 @@ joinAll parts = L.foldl (\(acc : String) (p : String) -> join acc p) "" parts
 -- `Nothing` when there is nothing above: a bare name, or the root itself.
 @pub
 parent : String -> Maybe String
-parent p =
-  let
+parent p
+  | n < 0 = Nothing
+  | n == 0 = if S.byteLength p == 1 then Nothing else Just separator
+  | otherwise = Just (S.slice p 0 n)
+  where
     n = lastSeparator p
-  in if n < 0
-    then Nothing
-    else if n == 0
-      then (if S.byteLength p == 1 then Nothing else Just separator)
-      else Just (S.slice p 0 n)
 
 -- The last component: `fileName "a/b/c.txt"` is `"c.txt"`. `""` when that
 -- is `.` or `..`, which name no file but a directory already in the path:
@@ -165,16 +163,17 @@ isLetter b = (64 < b and b < 91) or (96 < b and b < 123)
 -- it first: `C:\a\..\b` is `C:/b`.
 @pub
 normalize : String -> String
-normalize p =
-  let
+normalize p
+  | hasDrive p = body
+  | abs = separator ++ body
+  | S.isEmpty body = "."
+  | otherwise = body
+  where
     abs = isAbsolute p
     parts =
       L.reverse (L.foldl (\(acc : List String) (c : String) ->
         pushPart abs acc c) Nil (components p))
     body = S.join separator parts
-  in if hasDrive p
-    then body
-    else if abs then separator ++ body else if S.isEmpty body then "." else body
 
 -- A component onto what came before it, innermost first.
 pushPart : Bool -> List String -> String -> List String
@@ -184,10 +183,10 @@ pushPart abs acc c
   | otherwise =
     case acc of -- nothing is above a drive, or the root
       Nil -> if abs then Nil else c :: Nil
-      prev :: rest ->
-        if prev == ".."
-          then c :: acc
-          else if hasDrive prev then (if L.isEmpty rest then acc else rest) else rest
+      prev :: rest
+        | prev == ".." -> c :: acc
+        | hasDrive prev -> if L.isEmpty rest then acc else rest
+        | otherwise -> rest
 
 -- ---------------------------------------------------------------------------
 -- Bytes

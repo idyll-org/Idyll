@@ -173,18 +173,14 @@ escapeChars Nil = ""
 escapeChars (c :: rest) = escapeChar 34 c ++ escapeChars rest
 
 escapeChar : Int -> Char -> String
-escapeChar q c =
-  let
+escapeChar q c
+  | k == q or (k == 92 or (q == 34 and k == 36)) = "\\" ++ charString c
+  | k == 10 = "\\n"
+  | k == 9 = "\\t"
+  | k < 32 or k == 127 = "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
+  | otherwise = charString c
+  where
     k = charCode c
-  in if k == q or (k == 92 or (q == 34 and k == 36))
-    then "\\" ++ charString c
-    else if k == 10
-      then "\\n"
-      else if k == 9
-        then "\\t"
-        else if k < 32 or k == 127
-          then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
-          else charString c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
