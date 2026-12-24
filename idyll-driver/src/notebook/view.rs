@@ -1165,7 +1165,7 @@ impl View {
     /// formatter sets out a literate module's cells, each as a file.
     fn format_cell(&mut self) {
         let Some(cell) = self.editor.as_ref().filter(|_| !self.prose_edit && self.focus == Focus::Edit).map(|e| e.cell).or(self.selected_cell()) else {
-            self.message = "Space l f sets out a code cell: choose one first".into();
+            self.message = "Space l f sets out a code cell: put the cursor in one first".into();
             return;
         };
         if self.notebook.cells()[cell].kind != Kind::Code {
@@ -1949,7 +1949,7 @@ impl View {
                 },
                 KeyCode::Char('o') => match self.selected_cell() {
                     Some(i) => step.external = Some(i),
-                    None => self.message = "Space c o opens a cell in $EDITOR; choose one first".into(),
+                    None => self.message = "Space c o opens a cell in $EDITOR: put the cursor in one first".into(),
                 },
                 _ => {}
             },
