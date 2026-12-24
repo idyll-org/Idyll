@@ -74,6 +74,13 @@ fn label(word: &str, code: &str) -> String {
 }
 
 /// Write `line` to stderr above whatever bar is showing.
+/// What is said of a package (its name, its path, a manifest's problem)
+/// as it is safe to print: a name or a path can hold a character a terminal
+/// acts on, as a command, rather than shows.
+fn printable(text: &str) -> std::borrow::Cow<'_, str> {
+    idyllic_diagnostics::printable(text)
+}
+
 fn above_bar(line: &str) {
     let bar = BAR.lock().unwrap_or_else(|e| e.into_inner());
     let mut err = std::io::stderr().lock();
@@ -115,7 +122,7 @@ fn timing_lines(took: &[(String, Duration)], build: Duration, jobs: usize, colou
 /// `   Compiling app v0.1.0 (/home/me/app)`, in bold green.
 pub fn status(word: &str, msg: impl AsRef<str>) {
     if enabled() {
-        above_bar(&format!("{} {}", verb(word, "32"), msg.as_ref()));
+        above_bar(&format!("{} {}", verb(word, "32"), printable(msg.as_ref())));
     }
 }
 
@@ -123,19 +130,19 @@ pub fn status(word: &str, msg: impl AsRef<str>) {
 /// `Unchanged`.
 pub fn note(word: &str, msg: impl AsRef<str>) {
     if enabled() {
-        above_bar(&format!("{} {}", verb(word, "36"), msg.as_ref()));
+        above_bar(&format!("{} {}", verb(word, "36"), printable(msg.as_ref())));
     }
 }
 
 /// `warning: …`, in bold yellow.
 pub fn warning(msg: impl AsRef<str>) {
-    above_bar(&format!("{} {}", label("warning:", "33"), msg.as_ref()));
+    above_bar(&format!("{} {}", label("warning:", "33"), printable(msg.as_ref())));
 }
 
 /// `error: …`, in bold red. Said whether or not narration is on: an error is
 /// never narration.
 pub fn error(msg: impl AsRef<str>) {
-    above_bar(&format!("{} {}", label("error:", "31"), msg.as_ref()));
+    above_bar(&format!("{} {}", label("error:", "31"), printable(msg.as_ref())));
 }
 
 /// What stopped a build before it compiled anything: a manifest, say.
@@ -219,7 +226,7 @@ pub fn building_line(done: usize, total: usize, current: &str, colour: bool) -> 
     let tail = if current.is_empty() {
         String::new()
     } else {
-        format!(": {current}")
+        format!(": {}", printable(current))
     };
     format!("{word} {} {done}/{total}{tail}", bar(fraction, colour))
 }

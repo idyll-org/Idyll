@@ -1,0 +1,44 @@
++++
+title = "Erased indices"
++++
+# Erased indices
+
+An implicit argument is erased, grade `[0]`, there only for the checker.
+The length a `Vec` carries is one, so it is gone when the program runs. To
+count a vector you walk it:
+
+```idyll skip
+length : Vec n a -> Nat
+length Nil = Z
+length (Cons x xs) = S (length xs)
+```
+
+Or you keep the length at run time by giving its binder a grade:
+`{n : [] Nat}`, `[]` saying it may be used any number of times. Then `{n}`,
+a pattern in braces, names it. The price: every call passes the length
+along.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+```
+
+## Your turn
+
+This `len` would give the length without walking the vector, but the
+checker refuses it. Fix its type: edit the cell below (`Enter`), then check
+it with `Space l k`.
+
+```idyll id=exercise
+len : {n : Nat} -> {a : Type} -> Vec n a -> Nat
+len {n} v = n
+```

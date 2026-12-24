@@ -8,15 +8,17 @@ effect Search where
   fail : () -> ()
 
 -- Nothing, if `ok`; otherwise this branch of the search is given up.
-guard : (ok : Bool) -> () ! Search
+guard : Bool -> () ! Search
 guard ok = if ok then () else fail ()
 
 -- A right triangle with whole sides, none longer than `n`.
 triangle : (n : [] Int) -> (Int, Int, Int) ! Search
 triangle n =
-  let
-    a = choose 1 n
-  in let b = choose a n in let c = choose b n in let u = guard (a * a + b * b == c * c) in (a, b, c)
+  let a = choose 1 n
+      b = choose a n
+      c = choose b n
+      u = guard (a * a + b * b == c * c)
+  in (a, b, c)
 
 -- `k` resumed with each of `lo` to `hi`, and every answer they found:
 -- whatever else `k` does, `each` does too (`r`).
@@ -25,7 +27,7 @@ each lo hi k = if hi < lo then Nil else Std.Collections.List.append (k lo) (each
 
 -- Every answer the search can find; what else the search does is left to
 -- a handler outside this one.
-all : (body : () -> a ! {Search, Div | e}) -> List a ! {Div | e}
+all : (() -> a ! {Search, Div | e}) -> List a ! {Div | e}
 all body =
   handle body () with
     return x -> x :: Nil

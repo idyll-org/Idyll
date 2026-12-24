@@ -26,7 +26,7 @@ use State (Tc, Checks, Ctx, CtorInfo)
 use State as T
 use Eval (force, eval, quote, apply, constantOf)
 use Unify (sortOf)
-use Elab (Signature, checkType, closeType, knownCore, generalise, beforeSig, inferType, telescopeEnd, declareConstant, err, record, idUnique, idText)
+use Elab (Signature, hiddenIn, holdsAny, checkType, closeType, knownCore, generalise, beforeSig, inferType, telescopeEnd, declareConstant, err, record, idUnique, idText)
 use Elab.Signature.*
 use Positivity (Field, DataShape)
 use OrdMap as M
@@ -37,8 +37,7 @@ use Std.String as S
 @pub
 declareDatas : (t : Tc) -> (ctx : Ctx) -> (datas : List HData) -> (Ctx, List DataShape) ! Checks
 declareDatas t ctx datas =
-  let
-    inherited = inheritedLevels t datas
+  let inherited = inheritedLevels t datas
   in case kindsOf t ctx datas inherited Nil of (ctx2, kinds) -> ctorsOf t ctx2 datas kinds Nil
 
 -- Each type's kind declared: the kinds of its parameters, and how many
@@ -54,49 +53,40 @@ kindsOf t ctx Nil inherited acc = (ctx, V.reverseL acc)
 kindsOf t ctx (d :: rest) inherited acc =
   case paramKinds t ctx d.hparams Nil of
     (under, ks) ->
-      let
-        u = idUnique d.hname
-      in let
-        ki =
-          (case d.hkind of
-            Nothing ->
-              (case M.lookup u inherited of
-                Just n -> let _ = setRef t.large (M.insert u n (getRef t.large)) in (Universe n, 0)
-                Nothing -> (Universe 0, 0))
-            Just k ->
-              (case checkType t under k of
-                (kc0, kv) ->
-                  let
-                    _ = closeType t under False
-                  in let
-                    kc = knownCore t under.lvl kc0 kv
-                  in (case telescopeEnd t under.lvl kv of
-                    (indices, end) ->
-                      (case end of
-                        Value.Universe n ->
-                          let
-                            _ =
-                              (if n > 0 and u >= 0
-                                then setRef t.large (M.insert u n (getRef t.large))
-                                else ())
-                          in (kc, indices)
-                        Error -> (kc, indices)
-                        _ -> let _ = err t "DataKindNotType" in (Universe 0, 0)))))
+      let u = idUnique d.hname
+      in let ki =
+               (case d.hkind of
+                 Nothing ->
+                   (case M.lookup u inherited of
+                     Just n ->
+                       let _ = setRef t.large (M.insert u n (getRef t.large)) in (Universe n, 0)
+                     Nothing -> (Universe 0, 0))
+                 Just k ->
+                   (case checkType t under k of
+                     (kc0, kv) ->
+                       let _ = closeType t under False
+                       in let kc = knownCore t under.lvl kc0 kv
+                       in (case telescopeEnd t under.lvl kv of
+                         (indices, end) ->
+                           (case end of
+                             Value.Universe n ->
+                               let _ =
+                                     (if n > 0 and u >= 0
+                                       then setRef t.large (M.insert u n (getRef t.large))
+                                       else ())
+                               in (kc, indices)
+                             Error -> (kc, indices)
+                             _ -> let _ = err t "DataKindNotType" in (Universe 0, 0)))))
       in (case ki of
         (kind, indices) ->
-          let
-            ty = kindPis (V.reverseL (zipParams d.hparams ks)) kind
-          in let
-            _ = record t u ty
-          in let
-            tyv = eval t ctx.env ty
-          in let
-            ctx2 = declareConstant t ctx u tyv
-          in let
-            _ =
-              (if u >= 0
-                then setRef t.datas (M.insert u (ctorUniques d.hctors) (getRef t.datas))
-                else ())
+          let ty = kindPis (V.reverseL (zipParams d.hparams ks)) kind
+          in let _ = record t u ty
+          in let tyv = eval t ctx.env ty
+          in let ctx2 = declareConstant t ctx u tyv
+          in let _ =
+                   (if u >= 0
+                     then setRef t.datas (M.insert u (ctorUniques d.hctors) (getRef t.datas))
+                     else ())
           in kindsOf t ctx2 rest inherited ((ks, indices) :: acc))
 
 paramKinds
@@ -107,17 +97,14 @@ paramKinds
   -> (Ctx, List Core) ! Checks
 paramKinds t under Nil ks = (under, V.reverseL ks)
 paramKinds t under ((x, kind) :: rest) ks =
-  let
-    kk =
-      (case kind of
-        Just k -> checkType t under k
-        Nothing -> (Universe 0, Value.Universe 0))
+  let kk =
+        (case kind of
+          Just k -> checkType t under k
+          Nothing -> (Universe 0, Value.Universe 0))
   in case kk of
     (kc, kv) ->
-      let
-        _ = closeType t under False
-      in let
-        known = knownCore t under.lvl kc kv
+      let _ = closeType t under False
+      in let known = knownCore t under.lvl kc kv
       in paramKinds t (T.bind under (idUnique x) (idText x) kv) rest (known :: ks)
 
 zipParams : (ps : List (Id, Maybe HTerm)) -> (ks : List Core) -> List (String, Core)
@@ -149,17 +136,15 @@ ctorsOf
   -> (shapes : List DataShape)
   -> (Ctx, List DataShape) ! Checks
 ctorsOf t ctx (d :: rest) ((ks, indices) :: kinds) shapes =
-  let
-    params = bindParams t ctx d.hparams ks
-  in let
-    shape0 =
-      DataShape {
-        sUnique = idUnique d.hname,
-        sName = idText d.hname,
-        sParamsAt = ctx.lvl,
-        sParams = V.lengthL d.hparams,
-        sFields = Nil
-      }
+  let params = bindParams t ctx d.hparams ks
+  in let shape0 =
+           DataShape {
+             sUnique = idUnique d.hname,
+             sName = idText d.hname,
+             sParamsAt = ctx.lvl,
+             sParams = V.lengthL d.hparams,
+             sFields = Nil
+           }
   in case ctorsOfData t ctx params d ks indices d.hctors 0 shape0 of
     (ctx2, shape) -> let _ = declareSeq t d in ctorsOf t ctx2 rest kinds (V.snoc shapes shape)
 ctorsOf t ctx datas kinds shapes = (ctx, shapes)
@@ -187,38 +172,32 @@ ctorsOfData
   -> (Ctx, DataShape) ! Checks
 ctorsOfData t ctx params d ks indices Nil tag shape = (ctx, shape)
 ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
-  let
-    declared =
-      (case cshape of
-        Fields fs ->
-          if indices == 0
-            then Just (ctorFields t d params c fs shape)
-            else (let _ = err t "IndexedNeedsSignatures" in Nothing)
-        Sig sig -> Just (ctorSig t d params c sig indices shape))
+  let declared =
+        (case cshape of
+          Fields fs ->
+            if indices == 0
+              then Just (ctorFields t d params c fs shape)
+              else (let _ = err t "IndexedNeedsSignatures" in Nothing)
+          Sig sig -> Just (ctorSig t d params c sig indices shape))
   in case declared of
     Nothing ->
       ctorsOfData t (declareConstant t ctx (idUnique c) Error) params d ks indices rest (tag + 1) shape
     Just (ty0, implicit, fields, shape2) ->
-      let
-        ty = implicitParams (V.reverseL (zipParams d.hparams ks)) ty0
-      in let
-        tyv = eval t ctx.env ty
-      in let
-        _ = record t (idUnique c) (quote t ctx.lvl tyv)
-      in let
-        ctx2 = declareConstant t ctx (idUnique c) tyv
-      in let
-        _ =
-          (if idUnique c >= 0 and idUnique d.hname >= 0
-            then setRef t.ctors (M.insert (idUnique c) (CtorInfo {
-              ciName = idText c,
-              ciData = idUnique d.hname,
-              ciTag = tag,
-              ciParams = V.lengthL d.hparams + implicit,
-              ciFields = fields,
-              ciOpens = fieldOpens t shape2 c cshape fields
-            }) (getRef t.ctors))
-            else ())
+      let ty = implicitParams (V.reverseL (zipParams d.hparams ks)) ty0
+      in let tyv = eval t ctx.env ty
+      in let _ = record t (idUnique c) (quote t ctx.lvl tyv)
+      in let ctx2 = declareConstant t ctx (idUnique c) tyv
+      in let _ =
+               (if idUnique c >= 0 and idUnique d.hname >= 0
+                 then setRef t.ctors (M.insert (idUnique c) (CtorInfo {
+                   ciName = idText c,
+                   ciData = idUnique d.hname,
+                   ciTag = tag,
+                   ciParams = V.lengthL d.hparams + implicit,
+                   ciFields = fields,
+                   ciOpens = fieldOpens t shape2 c cshape fields
+                 }) (getRef t.ctors))
+                 else ())
       in ctorsOfData t ctx2 params d ks indices rest (tag + 1) shape2
 
 -- How large a type the data type lives in.
@@ -238,12 +217,10 @@ ctorFields
 ctorFields t d params c fs shape =
   case fieldsOf t d params c fs Nil shape of
     (elaborated, shape2) ->
-      let
-        n = V.lengthL d.hparams
-      in let
-        m = V.lengthL elaborated
-      in let
-        result = paramsApplied (Core.Opaque (idUnique d.hname) (idText d.hname)) d.hparams n m 0
+      let n = V.lengthL d.hparams
+      in let m = V.lengthL elaborated
+      in let result =
+               paramsApplied (Core.Opaque (idUnique d.hname) (idText d.hname)) d.hparams n m 0
       in (fieldPis (V.reverseL elaborated) result, 0, m, shape2)
 
 fieldsOf
@@ -259,20 +236,16 @@ fieldsOf t d under c Nil acc shape = (V.reverseL acc, shape)
 fieldsOf t d under c (f :: rest) acc shape =
   case inferType t under f of
     (fc, fv, level, u) ->
-      let
-        _ = (if level > dataLevel t d then err t "LargeField" else ())
-      in let
-        shape2 =
-          { shape | sFields = V.snoc shape.sFields (Field {
-            fCtor = idText c,
-            fPart = 0,
-            fLvl = under.lvl,
-            fTy = fv
-          }) }
-      in let
-        _ = closeType t under False
-      in let
-        known = knownCore t under.lvl fc fv
+      let _ = (if level > dataLevel t d then err t "LargeField" else ())
+      in let shape2 =
+               { shape | sFields = V.snoc shape.sFields (Field {
+                 fCtor = idText c,
+                 fPart = 0,
+                 fLvl = under.lvl,
+                 fTy = fv
+               }) }
+      in let _ = closeType t under False
+      in let known = knownCore t under.lvl fc fv
       in fieldsOf t d (T.bind under (0 - 1) "_" fv) c rest (known :: acc) shape2
 
 paramsApplied
@@ -294,12 +267,54 @@ fieldPis (f :: rest) body = fieldPis rest (Pi "_" Explicit (GradeLit G.one) (Gra
 -- The fields of a constructor's signature that say no grade, linear.
 linearFields : (sig : HTerm) -> (core : Core) -> Core
 linearFields (HTerm.Pi x icit ann dom cod) (Pi name i grade it d c) =
-  let
-    g =
-      (case ann of {
-        Nothing -> if icit == Explicit then GradeLit G.one else grade; Just a -> grade })
+  let g =
+        (case ann of {
+          Nothing -> if icit == Explicit then GradeLit G.one else grade; Just a -> grade })
   in Pi name i g it d (linearFields cod c)
 linearFields sig core = core
+
+-- A constructor's signature with the fields `shared` says at the default
+-- grade, `[]`, in place of `1`.
+sharedFields : (core : Core) -> (shared : List Bool) -> Core
+sharedFields (Pi name i grade it d c) (here :: rest) =
+  Pi name i (if here then GradeLit G.any else grade) it d (sharedFields c rest)
+sharedFields core shared = core
+
+-- Whether each binder of a signature says its grade, the `extra` it was
+-- generalised over first (which do not).
+writtenGrades : (sig : HTerm) -> List Bool
+writtenGrades (HTerm.Pi x icit ann dom cod) =
+  (case ann of { Nothing -> False; Just a -> True }) :: writtenGrades cod
+writtenGrades sig = Nil
+
+anyTrue : (bs : List Bool) -> Bool
+anyTrue Nil = False
+anyTrue (b :: rest) = if b then True else anyTrue rest
+
+falses : (n : Int) -> List Bool ! Div
+falses n = if n <= 0 then Nil else False :: falses (n - 1)
+
+-- Of each binder, whether it is a field that holds a type of the
+-- constructor's own that its result does not show (`hidden`), and says no
+-- grade: one that may be shared.
+sharedSlots
+   : (t : Tc)
+  -> (bs : List Slot)
+  -> (hidden : List Int)
+  -> (written : List Bool)
+  -> List Bool ! Checks
+sharedSlots t Nil hidden written = Nil
+sharedSlots t (Slot l icit g dom ts :: rest) hidden written =
+  case written of
+    w :: more ->
+      (icit == Explicit and (if w
+        then False
+        else True) and holdsAny t dom hidden) :: sharedSlots t rest hidden more
+    Nil -> False :: sharedSlots t rest hidden Nil
+
+slotLevels : (bs : List Slot) -> List (Int, Value)
+slotLevels Nil = Nil
+slotLevels (Slot l icit g dom ts :: rest) = (l, dom) :: slotLevels rest
 
 -- One slot of a constructor's signature: its level, icit, grade, type and
 -- the types of the slots before it.
@@ -316,49 +331,44 @@ ctorSig
   -> (shape : DataShape)
   -> (Core, Int, Int, DataShape) ! Checks
 ctorSig t d params c sig indices shape =
-  let
-    before = beforeSig t
+  let before = beforeSig t
   in case checkType t params sig of
     (sigC0, sv) ->
-      let
-        sigC1 = linearFields sig sigC0
+      let sigC1 = linearFields sig sigC0
       in (case generalise t params sig sigC1 before of
         Signature sigC sigV extra ->
-          let
-            _ = closeType t params True
+          let _ = closeType t params True
           in (case slotsOf t sigV (T.typesList params) Nil of
             (binders, ty, types) ->
-              let
-                n = V.lengthL d.hparams
-              in let
-                u = idUnique d.hname
-              in let
-                forced =
-                  (case ty of
-                    Opaque v name sp ->
-                      if v == u and V.lengthL sp == n + indices and atParams sp shape.sParamsAt 0 n
-                        then rigidLevels (dropS n sp)
-                        else (let _ = err t "CtorResult" in Nil)
-                    Error -> Nil
-                    _ -> let _ = err t "CtorResult" in Nil)
-              in let
-                implicit = leadingImplicit binders
-              in let
-                _ =
-                  (if allErased t (takeS implicit binders) and noImplicit (dropS implicit binders)
-                    then ()
-                    else err t "CtorImplicit")
-              in let
-                fields = slotFields t d c binders forced shape.sFields
-              in let
-                fields2 =
-                  (case ty of
-                    Opaque v name sp ->
-                      if v == u
-                        then V.appendL fields (indexFields c (dropS n sp) (V.lengthL types))
-                        else fields
-                    _ -> fields)
-              in (sigC, implicit, V.lengthL binders - implicit, { shape | sFields = fields2 })))
+              let n = V.lengthL d.hparams
+              in let u = idUnique d.hname
+              in let forced =
+                       (case ty of
+                         Opaque v name sp ->
+                           if v == u and V.lengthL sp == n + indices and atParams sp shape.sParamsAt 0 n
+                             then rigidLevels (dropS n sp)
+                             else (let _ = err t "CtorResult" in Nil)
+                         Error -> Nil
+                         _ -> let _ = err t "CtorResult" in Nil)
+              in let implicit = leadingImplicit binders
+              in let _ =
+                       (if allErased t (takeS implicit binders) and noImplicit (dropS implicit binders)
+                         then ()
+                         else err t "CtorImplicit")
+              in let fields = slotFields t d c binders forced shape.sFields
+              in let fields2 =
+                       (case ty of
+                         Opaque v name sp ->
+                           if v == u
+                             then V.appendL fields (indexFields c (dropS n sp) (V.lengthL types))
+                             else fields
+                         _ -> fields)
+              in -- a field that holds a type of the constructor's own that its
+              -- result does not show may be shared, where it says no grade
+              let shared =
+                    sharedSlots t binders (hiddenIn t (slotLevels binders) ty) (V.appendL (falses extra) (writtenGrades sig))
+              in let sigC2 = (if anyTrue shared then sharedFields sigC shared else sigC)
+              in (sigC2, implicit, V.lengthL binders - implicit, { shape | sFields = fields2 })))
 
 slotsOf
    : (t : Tc)
@@ -369,8 +379,7 @@ slotsOf
 slotsOf t ty0 types acc =
   case force t ty0 of
     Value.Pi name icit grade it dom cod ->
-      let
-        lvl = V.lengthL types
+      let lvl = V.lengthL types
       in slotsOf t (apply t cod (V.vvar lvl name)) (V.snoc types (name, dom)) (Slot lvl icit grade dom types :: acc)
     ty -> (V.reverseL acc, ty, types)
 
@@ -417,16 +426,15 @@ slotFields
   -> List Field ! Checks
 slotFields t d c Nil forced acc = acc
 slotFields t d c (Slot lvl icit g dom types :: rest) forced acc =
-  let
-    _ =
-      (case sortOf t (T.typesFromList types) dom of
-        Just level ->
-          if level > dataLevel t d and (icit == Explicit or (if T.member lvl forced
-            then False
-            else True))
-            then err t "LargeField"
-            else ()
-        Nothing -> ())
+  let _ =
+        (case sortOf t (T.typesFromList types) dom of
+          Just level ->
+            if level > dataLevel t d and (icit == Explicit or (if T.member lvl forced
+              then False
+              else True))
+              then err t "LargeField"
+              else ()
+          Nothing -> ())
   in slotFields t d c rest forced (V.snoc acc (Field {
     fCtor = idText c,
     fPart = 0,
@@ -471,17 +479,15 @@ inheritRound
   -> (Map Int Int, Map Int Int, Bool) ! Div
 inheritRound Nil levels out changed = (levels, out, changed)
 inheritRound (d :: rest) levels out changed =
-  let
-    u = idUnique d.hname
+  let u = idUnique d.hname
   in case d.hkind of
     Nothing ->
       (if u < 0
         then inheritRound rest levels out changed
-        else let
-          n = maxField (allFields d.hctors) levels 0
-        in if n > 0 and M.getOr 0 u levels < n
-          then inheritRound rest (M.insert u n levels) (M.insert u n out) True
-          else inheritRound rest levels out changed)
+        else let n = maxField (allFields d.hctors) levels 0
+             in if n > 0 and M.getOr 0 u levels < n
+               then inheritRound rest (M.insert u n levels) (M.insert u n out) True
+               else inheritRound rest levels out changed)
     Just k -> inheritRound rest levels out changed
 
 allFields : (cs : List (Id, HCtor)) -> List HTerm
@@ -513,8 +519,7 @@ declareSeq : (t : Tc) -> (d : HData) -> () ! Checks
 declareSeq t d =
   case d.hseq of
     Just (nil, cons) ->
-      let
-        u = idUnique d.hname
+      let u = idUnique d.hname
       in if u < 0 or idUnique nil < 0 or idUnique cons < 0
         then ()
         else if fitsSeq t u (idUnique nil) 0 and fitsSeq t u (idUnique cons) 2
@@ -538,12 +543,9 @@ fieldOpens
   -> (count : Int)
   -> List Bool ! Checks
 fieldOpens t shape c cshape count =
-  let
-    fs = ownFields shape.sFields (idText c)
-  in let
-    fields = dropS (V.lengthL fs - count) fs
-  in let
-    names0 = (case cshape of { Sig sig -> explicitNames sig; Fields xs -> Nil })
+  let fs = ownFields shape.sFields (idText c)
+  in let fields = dropS (V.lengthL fs - count) fs
+  in let names0 = (case cshape of { Sig sig -> explicitNames sig; Fields xs -> Nil })
   in let names = dropS (V.lengthL names0 - count) names0 in opensOf t fields names
 
 ownFields : (fs : List Field) -> (name : String) -> List Field
@@ -560,8 +562,6 @@ explicitNames sig = Nil
 opensOf : (t : Tc) -> (fs : List Field) -> (names : List String) -> List Bool ! Checks
 opensOf t Nil names = Nil
 opensOf t (f :: rest) names =
-  let
-    isType = (case telescopeEnd t f.fLvl f.fTy of { (n, Value.Universe k) -> True; _ -> False })
-  in let
-    isSuper = (case names of { n :: more -> S.startsWith "#super" n; Nil -> False })
+  let isType = (case telescopeEnd t f.fLvl f.fTy of { (n, Value.Universe k) -> True; _ -> False })
+  in let isSuper = (case names of { n :: more -> S.startsWith "#super" n; Nil -> False })
   in (isType or isSuper) :: opensOf t rest (case names of { n :: more -> more; Nil -> Nil })

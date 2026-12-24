@@ -2,16 +2,16 @@
 -- numbers.
 
 -- The digits of `n` the other way round, after those of `acc`.
-reversed : (n : Int) -> (acc : Int) -> Int ! Div
+reversed : Int -> Int -> Int ! Div
 reversed n acc = if n == 0 then acc else reversed (n / 10) (acc * 10 + n % 10)
 
-isPalindrome : (n : Int) -> Bool ! Div
+isPalindrome : Int -> Bool ! Div
 isPalindrome n = reversed n 0 == n
 
 -- The largest palindrome `a * b` with `b` no more than `a`, counting both
 -- down: once a product is no more than the best so far, no smaller `b`
 -- can beat it.
-search : (a : Int) -> (b : Int) -> (best : Int) -> Int ! Div
+search : Int -> Int -> Int -> Int ! Div
 search a b best
   | a < 100 = best
   | b < 100 = search (a - 1) (a - 1) best

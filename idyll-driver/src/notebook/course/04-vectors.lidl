@@ -1,0 +1,46 @@
++++
+title = "Vectors"
++++
+# Vectors
+
+`Nat` counts: `Z` is zero and `S` one more, so `S (S Z)` is two. A vector
+carries its length in its type:
+
+```idyll skip
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+```
+
+Each constructor says which `Vec` it builds. The length is an index: it
+differs from constructor to constructor. The element type is the same
+throughout, as a parameter is. `use Vec.*` brings `Nil` and `Cons` into
+scope, and hides the list's `Nil`, which is still `List.Nil`.
+
+A vector of one:
+
+```idyll eval
+Cons 1 Nil
+```
+
+What this lesson uses, with every binder written out:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+```
+
+## Your turn
+
+What is the type of `Cons True (Cons False Nil)`? Answer with a type, at
+the prompt: `:answer TYPE`.
+
+Once you have answered, `:t Cons True (Cons False Nil)` at the prompt shows
+what the checker says.

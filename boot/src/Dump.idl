@@ -63,13 +63,11 @@ quotedFrom : (s : String) -> (run : Int) -> (i : Int) -> List String ! Div
 quotedFrom s run i =
   if i >= stringByteLength s
     then stringSlice s run i :: Nil
-    else let
-      b = stringByteAt s i
-    in let
-      esc = escapeByte b
-    in if S.isEmpty esc
-      then quotedFrom s run (i + 1)
-      else stringSlice s run i :: esc :: quotedFrom s (i + 1) (i + 1)
+    else let b = stringByteAt s i
+         in let esc = escapeByte b
+         in if S.isEmpty esc
+           then quotedFrom s run (i + 1)
+           else stringSlice s run i :: esc :: quotedFrom s (i + 1) (i + 1)
 
 escapeByte : (b : Int) -> String
 escapeByte b =
@@ -218,8 +216,7 @@ rhs (With e cs) = sx ("with" :: term e :: wclauses cs)
 wclauses : (cs : List WithClause) -> List String ! Div
 wclauses Nil = Nil
 wclauses (WithClause lhs q r :: rest) =
-  let
-    head = (case lhs of { Nothing -> "..."; Just (f, ps) -> sx (f :: sx (pats ps) :: Nil) })
+  let head = (case lhs of { Nothing -> "..."; Just (f, ps) -> sx (f :: sx (pats ps) :: Nil) })
   in sx ("wclause" :: head :: pat q :: rhs r :: Nil) :: wclauses rest
 
 altsOf : (alts : List Alt) -> List String ! Div

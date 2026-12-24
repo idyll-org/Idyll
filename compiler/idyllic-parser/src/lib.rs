@@ -103,6 +103,7 @@ pub mod fixity;
 pub use fixity::{Assoc, Fixities, Fixity};
 pub mod cfg;
 pub use cfg::Cfg;
+pub mod depth;
 
 /// chumsky's span as ours.
 fn span_of(s: SimpleSpan) -> Span {
@@ -720,6 +721,12 @@ fn parse_tokens(src_len: usize, tokens: &[Spanned<Token>]) -> Result<Program, Ve
         };
         toks.push((t.node.clone(), SimpleSpan::from(span.range())));
     }
+    // what would nest the parser deeper than the passes after it can go is
+    // said, and not parsed
+    let right = |op: &str| FIXITIES.with(|f| fixity::of(op, &f.borrow()).assoc == Assoc::Right);
+    if let Some(at) = depth::guard(toks.iter().map(|(t, s)| (t, span_of(*s))), &right) {
+        return Err(vec![too_deep(at)]);
+    }
     let eoi = SimpleSpan::from(src_len..src_len);
     let input = toks.as_slice().map(eoi, |(t, s)| (t, s));
     // The errors borrow from `toks`, so turn them into owned diagnostics (and
@@ -737,7 +744,26 @@ fn parse_tokens(src_len: usize, tokens: &[Spanned<Token>]) -> Result<Program, Ve
                 })
                 .collect()
         });
-    build(items?, false)
+    let program = build(items?, false)?;
+    match depth::deepest(&program) {
+        None => Ok(program),
+        Some(at) => {
+            depth::dismantle(program);
+            Err(vec![too_deep(at)])
+        }
+    }
+}
+
+/// That the program nests deeper than [`depth::LIMIT`], at `at`.
+fn too_deep(at: Span) -> Diagnostic {
+    Diagnostic::error(format!("this nests more than {} deep", depth::LIMIT))
+        .label(at, "nested too deeply here")
+        .help(
+            "every pass of the compiler walks a program's structure, so it refuses one nested deeper than this \
+             (the operands of an operator chain, the arguments of an application and the elements of a sequence \
+             literal each nest in the one before): name some of the parts in definitions of their own, or join \
+             shorter literals, `#[..] ++ #[..]`",
+        )
 }
 
 /// A program of its items; `nested` for a module inside a file, which has no
@@ -2398,6 +2424,20 @@ where
     recursive(|decl| decl_with(term, decl)).boxed()
 }
 
+/// Guards whose last one always holds, as the `if` chain they are:
+/// `| g = a | h = b | otherwise = c` is
+/// `if g then a else if h then b else c`.
+fn guard_chain(gs: Vec<(LTerm, LTerm)>) -> LTerm {
+    let mut gs = gs.into_iter().rev();
+    let (_, last) = gs.next().expect("guards");
+    gs.fold(last, |acc, (g, e)| {
+        let span = g.span.merge(acc.span);
+        let alt = |b: bool, body: LTerm| Alt { pat: Spanned::new(Pat::Lit(Lit::Bool(b)), g.span), rhs: Rhs::Plain(body) };
+        let alts = vec![alt(true, e), alt(false, acc)];
+        Spanned::new(Term::Case(Box::new(g), alts), span)
+    })
+}
+
 /// An equation's right-hand side, with what its `where` clause defines in
 /// scope: in its body, or in each guard and what the guard chooses.
 fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
@@ -2418,6 +2458,15 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
     };
     match rhs {
         Rhs::Plain(e) => Rhs::Plain(within(e)),
+        // When the last guard always holds, the next equation is never
+        // tried, so the guards are an `if` chain, and the `where` is put
+        // around it once: what it binds is computed once, before the
+        // first guard, not again in each guard.
+        Rhs::Guarded(gs) if gs.last().is_some_and(|(g, _)| always(g)) => {
+            let chain = guard_chain(gs);
+            let span = chain.span;
+            Rhs::Plain(let_lines(local, chain, span))
+        }
         Rhs::Guarded(gs) => {
             Rhs::Guarded(gs.into_iter().map(|(g, e)| (if binds && always(&g) { g } else { within(g) }, within(e))).collect())
         }
@@ -2856,14 +2905,12 @@ where
             .clone()
             .then(chain_operator().then(app).repeated().collect::<Vec<(Ident, LTerm)>>())
             .validate(|(first, rest): (LTerm, Vec<(Ident, LTerm)>), _, emitter| {
-                match FIXITIES.with(|f| fixity::group(first.clone(), rest.clone(), &f.borrow())) {
-                    Ok(t) => t,
-                    // said, and read on as if they grouped to the left
-                    Err((op, why)) => {
-                        emitter.emit(Rich::custom(SimpleSpan::from(op.span.range()), why));
-                        rest.into_iter().fold(first, |l, (op, r)| fixity::binary(l, op, r))
-                    }
+                let (grouped, failed) = FIXITIES.with(|f| fixity::group(first, rest, &f.borrow()));
+                // said, and read on as if they grouped to the left
+                if let Some((op, why)) = failed {
+                    emitter.emit(Rich::custom(SimpleSpan::from(op.span.range()), why));
                 }
+                grouped
             })
             .boxed();
 

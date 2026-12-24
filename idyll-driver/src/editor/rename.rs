@@ -186,10 +186,11 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
     // what a fixity declaration of the package says of it, which is said
     // of its spelling
     for m in 0..read.modules.len() {
-        let text = &analysis.sources.file(m).text;
-        if !text.contains(old) {
+        let file = analysis.sources.file(m);
+        if !file.text.contains(old) {
             continue;
         }
+        let text = &*idyllic::literate::code(&file.name, &file.text);
         let lexed = idyllic_lexer::tokenize(text);
         let laid_out = idyllic_layout::layout(&idyllic_span::LineIndex::new(text), &lexed.tokens);
         for (op, _) in idyllic_parser::fixity::declared(&laid_out.tokens) {
