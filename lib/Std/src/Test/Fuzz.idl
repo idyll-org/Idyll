@@ -48,19 +48,15 @@ thorough = Config { runs = 1000, seed = 20261013, shrinks = 4000 }
 -- `prop` holds of a thousand inputs made from `corpus` and `words`, or the
 -- test fails with the smallest found that it does not hold of.
 @pub
-fuzz
-   : (corpus : Vector String)
-  -> (words : Vector String)
-  -> (prop : (s : String) -> () ! {Gen, Test | e})
-  -> () ! {Test | e}
+fuzz : Vector String -> Vector String -> (String -> () ! {Gen, Test | e}) -> () ! {Test | e}
 fuzz corpus words prop = fuzzWith thorough corpus words prop
 
 @pub
 fuzzWith
-   : (c : Config)
-  -> (corpus : Vector String)
-  -> (words : Vector String)
-  -> (prop : (s : String) -> () ! {Gen, Test | e})
+   : Config
+  -> Vector String
+  -> Vector String
+  -> (String -> () ! {Gen, Test | e})
   -> () ! {Test | e}
 fuzzWith c corpus words prop =
   checkWith c (\(u : ()) ->
@@ -73,7 +69,7 @@ fuzzWith c corpus words prop =
 -- One of `corpus` (the first when it shrinks, nothing where there are
 -- none) changed up to eight times: see `changed`.
 @pub
-mutated : (corpus : Vector String) -> (words : Vector String) -> String ! Gen
+mutated : Vector String -> Vector String -> String ! Gen
 mutated corpus words =
   let
     start = charsOf (M.withDefault "" (element corpus))
@@ -93,11 +89,7 @@ changes corpus words cs left
 -- or a character made another. Where is drawn, and how long a run: at most
 -- sixteen characters.
 @pub
-changed
-   : (corpus : Vector String)
-  -> (words : Vector String)
-  -> (cs : Vector Char)
-  -> Vector Char ! Gen
+changed : Vector String -> Vector String -> Vector Char -> Vector Char ! Gen
 changed corpus words cs
   | kind == 0 = V.append (V.take cs at) (V.drop cs (at + n))
   | kind == 1 =
@@ -121,5 +113,5 @@ changed corpus words cs
 -- Any text at all, of at most `most` characters: for what reads bytes off
 -- a wire, where there is no example to start from.
 @pub
-noise : (most : Int) -> String ! Gen
+noise : Int -> String ! Gen
 noise most = S.fromChars (V.toList (vector most (\(u : ()) -> anyChar ())))

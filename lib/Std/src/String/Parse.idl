@@ -55,44 +55,44 @@ use Std.Num.Bits (Bits, bitAnd, shl)
 trait Stream (s : Type) where -- what one token is
   Token : Type
   -- the token at `off`, and the offset after it; `Nothing` at the end
-  take1 : (input : s) -> (off : Int) -> Maybe (Token, Int)
+  take1 : s -> Int -> Maybe (Token, Int)
   -- the next `n` tokens from `off` as a chunk, and the offset after them;
   -- `Nothing` if fewer are left
-  takeN : (input : s) -> (n : Int) -> (off : Int) -> Maybe (s, Int)
+  takeN : s -> Int -> Int -> Maybe (s, Int)
   -- the longest run of tokens from `off` that pass the test, maybe empty,
   -- and the offset after it
-  takeWhile : (input : s) -> (f : Token -> Bool) -> (off : Int) -> (s, Int)
+  takeWhile : s -> (Token -> Bool) -> Int -> (s, Int)
   -- a chunk of one token, or of several
-  tokenToChunk : (t : Token) -> s
-  tokensToChunk : (ts : Vector Token) -> s
+  tokenToChunk : Token -> s
+  tokensToChunk : Vector Token -> s
   -- a chunk's tokens, and how many there are
-  chunkToTokens : (c : s) -> Vector Token
-  chunkLength : (c : s) -> Int
-  chunkEmpty : (c : s) -> Bool
+  chunkToTokens : s -> Vector Token
+  chunkLength : s -> Int
+  chunkEmpty : s -> Bool
   chunkEmpty c = chunkLength c == 0
   -- one token, as a message names it: `'x'`, `newline`, `an identifier`
-  showToken : (input : s) -> (t : Token) -> String
+  showToken : s -> Token -> String
   -- several, as a message names them: by default each as `showToken` says,
   -- with spaces between
-  showTokens : (input : s) -> (ts : Vector Token) -> String
+  showTokens : s -> Vector Token -> String
   showTokens input ts = S.join " " (V.toList (V.map (\(t : Token s) -> showToken input t) ts))
   -- the span of the source the tokens from offset `from` up to `to` were
   -- read out of (from an offset up to, not including, another): what an
   -- error needs to point at its cause; by default the offsets themselves
-  sourceSpan : (input : s) -> (from : Int) -> (to : Int) -> (Int, Int)
+  sourceSpan : s -> Int -> Int -> (Int, Int)
   sourceSpan input from to = (from, to)
 
 -- --- a String is a stream of Chars ----------------------------------------
 
-byteAt : (s : String) -> (i : Int) -> Int
+byteAt : String -> Int -> Int
 byteAt s i = stringByteAt s i
 
-contAt : (s : String) -> (i : Int) -> Int
+contAt : String -> Int -> Int
 contAt s i = bitAnd (byteAt s i) 63
 
 -- The character whose UTF-8 starts at byte `i`, and the byte after it; a
 -- byte that starts no whole character reads as U+FFFD.
-decodeAt : (s : String) -> (i : Int) -> (Char, Int)
+decodeAt : String -> Int -> (Char, Int)
 decodeAt s i
   | b < 128 = (charFromCode b, i + 1)
   | b >= 192 =
@@ -113,13 +113,13 @@ decodeAt s i
     b = byteAt s i
 
 @terminating
-stringWhile : (s : String) -> (f : Char -> Bool) -> (i : Int) -> Int
+stringWhile : String -> (Char -> Bool) -> Int -> Int
 stringWhile s f i
   | i >= stringByteLength s = i
   | otherwise = case decodeAt s i of (c, j) -> if f c then stringWhile s f j else i
 
 @terminating
-stringSkip : (s : String) -> (n : Int) -> (i : Int) -> Maybe Int
+stringSkip : String -> Int -> Int -> Maybe Int
 stringSkip s n i
   | n <= 0 = Just i
   | i >= stringByteLength s = Nothing
@@ -148,7 +148,7 @@ instance Stream String where
 -- As megaparsec shows a `Char` stream: a character hard to see by its
 -- name, one character in single quotes, several in double quotes; and a
 -- `String`'s offsets are its source's.
-showChar : (c : Char) -> String
+showChar : Char -> String
 showChar c
   | n == 10 = "newline"
   | n == 13 = "carriage return"
@@ -162,7 +162,7 @@ showChar c
 -- --- a Vector is a stream of whatever it holds ------------------------------
 
 @terminating
-vectorWhile : {t : Type} -> (v : Vector t) -> (f : t -> Bool) -> (i : Int) -> Int
+vectorWhile : {t : Type} -> Vector t -> (t -> Bool) -> Int -> Int
 vectorWhile v f i =
   case V.get v i of
     Just x -> if f x then vectorWhile v f (i + 1) else i
@@ -211,11 +211,11 @@ data ParseError (s : Type)
 use ParseError.*
 
 @pub
-errorOffset : {s : Type} -> (e : ParseError s) -> Int
+errorOffset : {s : Type} -> ParseError s -> Int
 errorOffset (Trivial o u xs) = o
 errorOffset (Fancy o ms) = o
 
-orElse : {a : Type} -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
+orElse : {a : Type} -> Maybe a -> Maybe a -> Maybe a
 orElse (Just v) y = Just v
 orElse Nothing y = y
 
@@ -223,7 +223,7 @@ orElse Nothing y = y
 -- offset the two are put together, and a message of the program's own wins
 -- over a list of wishes.
 @pub
-mergeError : {s : Type} -> (a : ParseError s) -> (b : ParseError s) -> ParseError s
+mergeError : {s : Type} -> ParseError s -> ParseError s -> ParseError s
 mergeError a b
   | oa > ob = a
   | ob > oa = b
@@ -238,7 +238,7 @@ mergeError a b
     ob = errorOffset b
 
 -- What an error at `off` says it wanted: hints for whatever comes next.
-hintsOf : {s : Type} -> (off : Int) -> (e : ParseError s) -> Vector (ErrorItem s)
+hintsOf : {s : Type} -> Int -> ParseError s -> Vector (ErrorItem s)
 hintsOf off (Trivial o u xs)
   | o == off = xs
   | otherwise = V.empty
@@ -246,12 +246,7 @@ hintsOf off (Fancy o ms) = V.empty
 
 -- An error at `off` that consumed nothing, told what the parser before it
 -- would also have taken there.
-withHints
-   : {s : Type}
-  -> (off : Int)
-  -> (hints : Vector (ErrorItem s))
-  -> (e : ParseError s)
-  -> ParseError s
+withHints : {s : Type} -> Int -> Vector (ErrorItem s) -> ParseError s -> ParseError s
 withHints off hints e
   | V.isEmpty hints = e
   | otherwise =
@@ -275,23 +270,23 @@ use Reply.*
 
 -- A parser: from the input and an offset, to a `Reply`.
 @pub
-data Parser (s : Type) (a : Type) = Parser ((input : s) -> (off : Int) -> Reply s a)
+data Parser (s : Type) (a : Type) = Parser (s -> Int -> Reply s a)
 
 use Parser.*
 
 -- Run a parser: the one place it is taken apart.
 @pub
-runP : {s a : Type} -> (p : Parser s a) -> (input : s) -> (off : Int) -> Reply s a
+runP : {s a : Type} -> Parser s a -> s -> Int -> Reply s a
 runP (Parser f) input off = f input off
 
 -- `x`, consuming nothing.
 @pub
-pure : {s a : Type} -> (x : a) -> Parser s a
+pure : {s a : Type} -> a -> Parser s a
 pure x = Parser (\input off -> Done False x off V.empty)
 
 -- A failure with a message of the program's own, consuming nothing.
 @pub
-fail : {s a : Type} -> (message : String) -> Parser s a
+fail : {s a : Type} -> String -> Parser s a
 fail message = Parser (\input off -> Failed False (Fancy off (V.singleton message)))
 
 -- A failure with no opinion about what was wanted: what `choice` of none is.
@@ -301,7 +296,7 @@ empty = Parser (\input off -> Failed False (Trivial off Nothing V.empty))
 
 -- `f` of whatever `p` gives.
 @pub
-map : {s a b : Type} -> (f : a -> b) -> (p : Parser s a) -> Parser s b
+map : {s a b : Type} -> (a -> b) -> Parser s a -> Parser s b
 map f p =
   Parser (\input off ->
     case runP p input off of
@@ -309,13 +304,7 @@ map f p =
       Failed c e -> Failed c e)
 
 -- What the second half of a `bind` comes to, given the first half's.
-andThen
-   : {s b : Type}
-  -> (c : Bool)
-  -> (off2 : Int)
-  -> (hs : Vector (ErrorItem s))
-  -> (reply : Reply s b)
-  -> Reply s b
+andThen : {s b : Type} -> Bool -> Int -> Vector (ErrorItem s) -> Reply s b -> Reply s b
 andThen c off2 hs (Done c2 y off3 hs2) =
   let hints = if c2 then hs2 else V.append hs hs2 in Done (if c then True else c2) y off3 hints
 andThen c off2 hs (Failed c2 e) =
@@ -326,7 +315,7 @@ andThen c off2 hs (Failed c2 e) =
 -- first half hinted joins what the second wanted, if it fails where the
 -- first stopped.
 @pub
-bind : {s a b : Type} -> (p : Parser s a) -> (f : a -> Parser s b) -> Parser s b
+bind : {s a b : Type} -> Parser s a -> (a -> Parser s b) -> Parser s b
 bind p f =
   Parser (\input off ->
     case runP p input off of
@@ -335,17 +324,17 @@ bind p f =
 
 -- `p` then `q`, keeping `q`'s value.
 @pub
-skipThen : {s a b : Type} -> (p : Parser s a) -> (q : Parser s b) -> Parser s b
+skipThen : {s a b : Type} -> Parser s a -> Parser s b -> Parser s b
 skipThen p q = bind p (\(x : a) -> q)
 
 -- `p` then `q`, keeping `p`'s value.
 @pub
-thenSkip : {s a b : Type} -> (p : Parser s a) -> (q : Parser s b) -> Parser s a
+thenSkip : {s a b : Type} -> Parser s a -> Parser s b -> Parser s a
 thenSkip p q = bind p (\(x : a) -> map (\(y : b) -> x) q)
 
 -- The function `pf` gives, of what `pa` gives.
 @pub
-apply : {s a b : Type} -> (pf : Parser s (a -> b)) -> (pa : Parser s a) -> Parser s b
+apply : {s a b : Type} -> Parser s (a -> b) -> Parser s a -> Parser s b
 apply pf pa = bind pf (\(f : a -> b) -> map f pa)
 
 -- Several things in a row, as the function of what they are and then each
@@ -354,44 +343,44 @@ apply pf pa = bind pf (\(f : a -> b) -> map f pa)
 --
 --   P.skip (C.char ')') (P.keep expr (P.skip (C.char '(') (P.pure (\e -> e))))
 @pub
-keep : {s a b : Type} -> (p : Parser s a) -> (pf : Parser s (a -> b)) -> Parser s b
+keep : {s a b : Type} -> Parser s a -> Parser s (a -> b) -> Parser s b
 keep p pf = apply pf p
 
 @pub
-skip : {s a b : Type} -> (p : Parser s a) -> (pf : Parser s b) -> Parser s b
+skip : {s a b : Type} -> Parser s a -> Parser s b -> Parser s b
 skip p pf = thenSkip pf p
 
 -- Both, their results put together by `f`.
 @pub
-lift2 : {s a b c : Type} -> (f : a -> b -> c) -> (p : Parser s a) -> (q : Parser s b) -> Parser s c
+lift2 : {s a b c : Type} -> (a -> b -> c) -> Parser s a -> Parser s b -> Parser s c
 lift2 f p q = bind p (\(x : a) -> map (\(y : b) -> f x y) q)
 
 -- All three, their results put together by `f`.
 @pub
 lift3
    : {s a b c d : Type}
-  -> (f : a -> b -> c -> d)
-  -> (p : Parser s a)
-  -> (q : Parser s b)
-  -> (r : Parser s c)
+  -> (a -> b -> c -> d)
+  -> Parser s a
+  -> Parser s b
+  -> Parser s c
   -> Parser s d
 lift3 f p q r = bind p (\(x : a) -> bind q (\(y : b) -> map (\(z : c) -> f x y z) r))
 
 -- `p`, its value replaced by `x`.
 @pub
-mapTo : {s a b : Type} -> (x : a) -> (p : Parser s b) -> Parser s a
+mapTo : {s a b : Type} -> a -> Parser s b -> Parser s a
 mapTo x p = map (\(y : b) -> x) p
 
 -- `p`, for its consuming alone.
 @pub
-void : {s a : Type} -> (p : Parser s a) -> Parser s ()
+void : {s a : Type} -> Parser s a -> Parser s ()
 void p = map (\(y : a) -> ()) p
 
 -- The parser `f` makes, made only when it is run: how a grammar that
 -- refers to itself is written, `P.defer (\u -> expr)`, as definitions are
 -- computed at once.
 @pub
-defer : {s a : Type} -> (f : () -> Parser s a) -> Parser s a
+defer : {s a : Type} -> (() -> Parser s a) -> Parser s a
 defer f = Parser (\input off -> runP (f ()) input off)
 
 -- ---------------------------------------------------------------------------
@@ -401,7 +390,7 @@ defer f = Parser (\input off -> runP (f ()) input off)
 -- `p` over `input`: `Ok` its value or `Err` its error. Nothing says it took
 -- all of it; end `p` with `eof` where what is left is an error.
 @pub
-runParser : {s a : Type} -> (p : Parser s a) -> (input : s) -> Result (ParseError s) a
+runParser : {s a : Type} -> Parser s a -> s -> Result (ParseError s) a
 runParser p input =
   case runP p input 0 of
     Done c x off hs -> Ok x
@@ -409,7 +398,7 @@ runParser p input =
 
 -- As `runParser`, with the offset where it stopped.
 @pub
-runParserPartial : {s a : Type} -> (p : Parser s a) -> (input : s) -> Result (ParseError s) (a, Int)
+runParserPartial : {s a : Type} -> Parser s a -> s -> Result (ParseError s) (a, Int)
 runParserPartial p input =
   case runP p input 0 of
     Done c x off hs -> Ok (x, off)
@@ -418,12 +407,7 @@ runParserPartial p input =
 -- `p` over `input`: `Ok` its value, or the span of the source the error is
 -- about and what went wrong there, as lines of text.
 @pub
-parse
-   : {s a : Type}
-  -> {auto st : Stream s}
-  -> (p : Parser s a)
-  -> (input : s)
-  -> Result ((Int, Int), String) a
+parse : {s a : Type} -> {auto st : Stream s} -> Parser s a -> s -> Result ((Int, Int), String) a
 parse p input =
   case runParser p input of
     Ok x -> Ok x
@@ -437,7 +421,7 @@ parse p input =
 -- commits: its failure is the answer. `try` is for two alternatives that
 -- share a beginning.
 @pub
-alt : {s a : Type} -> (p : Parser s a) -> (q : Parser s a) -> Parser s a
+alt : {s a : Type} -> Parser s a -> Parser s a -> Parser s a
 alt p q =
   Parser (\input off ->
     case runP p input off of
@@ -451,13 +435,13 @@ alt p q =
 
 -- The first of `ps` that succeeds.
 @pub
-choice : {s a : Type} -> (ps : Vector (Parser s a)) -> Parser s a
+choice : {s a : Type} -> Vector (Parser s a) -> Parser s a
 choice ps = V.foldl (\(acc : Parser s a) (p : Parser s a) -> alt acc p) empty ps
 
 -- `p`, but saying it consumed nothing if it fails, so that `alt` still
 -- tries what comes next: looking as far ahead as it likes.
 @pub
-try : {s a : Type} -> (p : Parser s a) -> Parser s a
+try : {s a : Type} -> Parser s a -> Parser s a
 try p =
   Parser (\input off ->
     case runP p input off of
@@ -466,14 +450,14 @@ try p =
 
 -- What `p` gives, but where it started either way.
 @pub
-lookAhead : {s a : Type} -> (p : Parser s a) -> Parser s a
+lookAhead : {s a : Type} -> Parser s a -> Parser s a
 lookAhead p =
   Parser (\input off ->
     case runP p input off of
       Done c x off2 hs -> Done False x off V.empty
       failed -> failed)
 
-found : {s : Type} -> {auto st : Stream s} -> (input : s) -> (off : Int) -> ErrorItem s
+found : {s : Type} -> {auto st : Stream s} -> s -> Int -> ErrorItem s
 found input off =
   case take1 input off of
     Just (t, next) -> Tokens (tokenToChunk t)
@@ -481,7 +465,7 @@ found input off =
 
 -- Only if `p` does not match here; it consumes nothing.
 @pub
-notFollowedBy : {s a : Type} -> {auto st : Stream s} -> (p : Parser s a) -> Parser s ()
+notFollowedBy : {s a : Type} -> {auto st : Stream s} -> Parser s a -> Parser s ()
 notFollowedBy p =
   Parser (\input off ->
     case runP p input off of
@@ -491,7 +475,7 @@ notFollowedBy p =
 -- `p`, saying it wanted `what` when it fails before consuming, and hinting
 -- `what`: how "'x' or 'y' or ..." becomes "an identifier".
 @pub
-label : {s a : Type} -> (what : String) -> (p : Parser s a) -> Parser s a
+label : {s a : Type} -> String -> Parser s a -> Parser s a
 label what p =
   Parser (\input off ->
     case runP p input off of
@@ -506,7 +490,7 @@ label what p =
 -- `p`, saying nothing of what it wanted or would have taken: for white
 -- space, and whatever else a message is better without.
 @pub
-hidden : {s a : Type} -> (p : Parser s a) -> Parser s a
+hidden : {s a : Type} -> Parser s a -> Parser s a
 hidden p =
   Parser (\input off ->
     case runP p input off of
@@ -517,18 +501,18 @@ hidden p =
 
 -- `Just` what `p` gives, or `Nothing` if it fails without consuming.
 @pub
-optional : {s a : Type} -> (p : Parser s a) -> Parser s (Maybe a)
+optional : {s a : Type} -> Parser s a -> Parser s (Maybe a)
 optional p = alt (map (\(x : a) -> Just x) p) (pure Nothing)
 
 -- What `p` gives, or `x` if it fails without consuming.
 @pub
-option : {s a : Type} -> (x : a) -> (p : Parser s a) -> Parser s a
+option : {s a : Type} -> a -> Parser s a -> Parser s a
 option x p = alt p (pure x)
 
 -- `p`'s error as a value, when it fails without consuming; one that
 -- consumed is still a failure.
 @pub
-observing : {s a : Type} -> (p : Parser s a) -> Parser s (Result (ParseError s) a)
+observing : {s a : Type} -> Parser s a -> Parser s (Result (ParseError s) a)
 observing p =
   Parser (\input off ->
     case runP p input off of
@@ -546,8 +530,8 @@ observing p =
 token
    : {s a : Type}
   -> {auto st : Stream s}
-  -> (f : Token s -> Maybe a)
-  -> (expected : Vector (ErrorItem s))
+  -> (Token s -> Maybe a)
+  -> Vector (ErrorItem s)
   -> Parser s a
 token f expected =
   Parser (\input off ->
@@ -565,7 +549,7 @@ anySingle = token (\(t : Token s) -> Just t) V.empty
 
 -- A token `f` takes.
 @pub
-satisfy : {s : Type} -> {auto st : Stream s} -> (f : Token s -> Bool) -> Parser s (Token s)
+satisfy : {s : Type} -> {auto st : Stream s} -> (Token s -> Bool) -> Parser s (Token s)
 satisfy f = token (\(t : Token s) -> if f t then Just t else Nothing) V.empty
 
 -- This token.
@@ -574,7 +558,7 @@ single
    : {s : Type}
   -> {auto st : Stream s}
   -> {auto e : PartialEq (Token s)}
-  -> (x : Token s)
+  -> Token s
   -> Parser s (Token s)
 single x =
   token (\(t : Token s) ->
@@ -586,11 +570,11 @@ anySingleBut
    : {s : Type}
   -> {auto st : Stream s}
   -> {auto e : PartialEq (Token s)}
-  -> (x : Token s)
+  -> Token s
   -> Parser s (Token s)
 anySingleBut x = satisfy (\(t : Token s) -> not (t == x))
 
-elemOf : {a : Type} -> {auto e : PartialEq a} -> (x : a) -> (xs : Vector a) -> Bool
+elemOf : {a : Type} -> {auto e : PartialEq a} -> a -> Vector a -> Bool
 elemOf x xs = V.any (\(y : a) -> y == x) xs
 
 -- Any one of `xs`.
@@ -599,7 +583,7 @@ oneOf
    : {s : Type}
   -> {auto st : Stream s}
   -> {auto e : PartialEq (Token s)}
-  -> (xs : Vector (Token s))
+  -> Vector (Token s)
   -> Parser s (Token s)
 oneOf xs = satisfy (\(t : Token s) -> elemOf t xs)
 
@@ -609,16 +593,16 @@ noneOf
    : {s : Type}
   -> {auto st : Stream s}
   -> {auto e : PartialEq (Token s)}
-  -> (xs : Vector (Token s))
+  -> Vector (Token s)
   -> Parser s (Token s)
 noneOf xs = satisfy (\(t : Token s) -> not (elemOf t xs))
 
-rest : {s : Type} -> {auto st : Stream s} -> (input : s) -> (off : Int) -> s
+rest : {s : Type} -> {auto st : Stream s} -> s -> Int -> s
 rest input off = case takeWhile input (\(t : Token s) -> True) off of (got, next) -> got
 
 -- This run of tokens, or nothing consumed.
 @pub
-chunk : {s : Type} -> {auto st : Stream s} -> {auto e : PartialEq s} -> (want : s) -> Parser s s
+chunk : {s : Type} -> {auto st : Stream s} -> {auto e : PartialEq s} -> s -> Parser s s
 chunk want =
   Parser (\input off ->
     case takeN input (chunkLength want) off of
@@ -648,7 +632,7 @@ eof =
 -- The longest run of tokens `f` takes, maybe empty; it never fails. Better
 -- than `many (satisfy f)`: the run is one chunk, not a token at a time.
 @pub
-takeWhileP : {s : Type} -> {auto st : Stream s} -> (f : Token s -> Bool) -> Parser s s
+takeWhileP : {s : Type} -> {auto st : Stream s} -> (Token s -> Bool) -> Parser s s
 takeWhileP f =
   Parser (\input off ->
     case takeWhile input f off of (got, next) -> Done (next > off) got next V.empty)
@@ -656,12 +640,7 @@ takeWhileP f =
 -- As `takeWhileP`, but at least one token, described as `what`; what
 -- follows the run is hinted to have been `what` as well.
 @pub
-takeWhile1P
-   : {s : Type}
-  -> {auto st : Stream s}
-  -> (what : String)
-  -> (f : Token s -> Bool)
-  -> Parser s s
+takeWhile1P : {s : Type} -> {auto st : Stream s} -> String -> (Token s -> Bool) -> Parser s s
 takeWhile1P what f =
   Parser (\input off ->
     case takeWhile input f off of
@@ -672,7 +651,7 @@ takeWhile1P what f =
 
 -- `n` tokens, described as `what`.
 @pub
-takeP : {s : Type} -> {auto st : Stream s} -> (what : String) -> (n : Int) -> Parser s s
+takeP : {s : Type} -> {auto st : Stream s} -> String -> Int -> Parser s s
 takeP what n =
   Parser (\input off ->
     case takeN input n off of
@@ -695,7 +674,7 @@ getInput = Parser (\input off -> Done False input off V.empty)
 
 -- What `p` gives, with the offsets either side of it.
 @pub
-withOffsets : {s a : Type} -> (p : Parser s a) -> Parser s (a, Int, Int)
+withOffsets : {s a : Type} -> Parser s a -> Parser s (a, Int, Int)
 withOffsets p =
   bind getOffset (\(from : Int) ->
     bind p (\(x : a) -> map (\(to : Int) -> (x, from, to)) getOffset))
@@ -703,7 +682,7 @@ withOffsets p =
 -- What `p` gives, with the span of the source it read: what a syntax
 -- tree's nodes want to carry.
 @pub
-withSpan : {s a : Type} -> {auto st : Stream s} -> (p : Parser s a) -> Parser s (a, (Int, Int))
+withSpan : {s a : Type} -> {auto st : Stream s} -> Parser s a -> Parser s (a, (Int, Int))
 withSpan p =
   bind getInput (\(input : s) ->
     map (\(r : (a, Int, Int)) ->
@@ -714,14 +693,7 @@ withSpan p =
 -- ---------------------------------------------------------------------------
 
 @terminating
-manyLoop
-   : {s a : Type}
-  -> (p : Parser s a)
-  -> (input : s)
-  -> (acc : Vector a)
-  -> (off : Int)
-  -> (consumed : Bool)
-  -> Reply s (Vector a)
+manyLoop : {s a : Type} -> Parser s a -> s -> Vector a -> Int -> Bool -> Reply s (Vector a)
 manyLoop p input acc off consumed =
   case runP p input off of
     Failed True e -> Failed True e
@@ -734,77 +706,72 @@ manyLoop p input acc off consumed =
 -- whose wishes it hints. A `p` that may succeed without consuming would
 -- go round for ever, so that is an error instead.
 @pub
-many : {s a : Type} -> (p : Parser s a) -> Parser s (Vector a)
+many : {s a : Type} -> Parser s a -> Parser s (Vector a)
 many p = Parser (\input off -> manyLoop p input V.empty off False)
 
 -- At least one `p`.
 @pub
-some : {s a : Type} -> (p : Parser s a) -> Parser s (Vector a)
+some : {s a : Type} -> Parser s a -> Parser s (Vector a)
 some p = lift2 (\(x : a) (xs : Vector a) -> V.pushFront xs x) p (many p)
 
 @pub
-skipMany : {s a : Type} -> (p : Parser s a) -> Parser s ()
+skipMany : {s a : Type} -> Parser s a -> Parser s ()
 skipMany p = void (many p)
 
 @pub
-skipSome : {s a : Type} -> (p : Parser s a) -> Parser s ()
+skipSome : {s a : Type} -> Parser s a -> Parser s ()
 skipSome p = void (some p)
 
 @terminating
-countLoop : {s a : Type} -> (n : Int) -> (p : Parser s a) -> (acc : Vector a) -> Parser s (Vector a)
+countLoop : {s a : Type} -> Int -> Parser s a -> Vector a -> Parser s (Vector a)
 countLoop n p acc
   | n <= 0 = pure acc
   | otherwise = bind p (\(x : a) -> countLoop (n - 1) p (V.pushBack acc x))
 
 -- `n` of `p`.
 @pub
-count : {s a : Type} -> (n : Int) -> (p : Parser s a) -> Parser s (Vector a)
+count : {s a : Type} -> Int -> Parser s a -> Parser s (Vector a)
 count n p = countLoop n p V.empty
 
 -- At least one `p`, with `sep` between.
 @pub
-sepBy1 : {s a b : Type} -> (p : Parser s a) -> (sep : Parser s b) -> Parser s (Vector a)
+sepBy1 : {s a b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 sepBy1 p sep = lift2 (\(x : a) (xs : Vector a) -> V.pushFront xs x) p (many (skipThen sep p))
 
 -- Any number of `p`, with `sep` between.
 @pub
-sepBy : {s a b : Type} -> (p : Parser s a) -> (sep : Parser s b) -> Parser s (Vector a)
+sepBy : {s a b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 sepBy p sep = alt (sepBy1 p sep) (pure V.empty)
 
 -- Any number of `p`, each followed by `sep`.
 @pub
-endBy : {s a b : Type} -> (p : Parser s a) -> (sep : Parser s b) -> Parser s (Vector a)
+endBy : {s a b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 endBy p sep = many (thenSkip p sep)
 
 -- At least one `p`, each followed by `sep`.
 @pub
-endBy1 : {s a b : Type} -> (p : Parser s a) -> (sep : Parser s b) -> Parser s (Vector a)
+endBy1 : {s a b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 endBy1 p sep = some (thenSkip p sep)
 
 -- Any number of `p` with `sep` between, and maybe one after.
 @pub
-sepEndBy : {s a b : Type} -> (p : Parser s a) -> (sep : Parser s b) -> Parser s (Vector a)
+sepEndBy : {s a b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 sepEndBy p sep = thenSkip (sepBy p sep) (optional sep)
 
 -- `p` between `open` and `close`, keeping only what `p` gave.
 @pub
-between
-   : {s a b c : Type}
-  -> (open : Parser s a)
-  -> (close : Parser s b)
-  -> (p : Parser s c)
-  -> Parser s c
+between : {s a b c : Type} -> Parser s a -> Parser s b -> Parser s c -> Parser s c
 between open close p = skipThen open (thenSkip p close)
 
 @terminating
 tillLoop
    : {s a b : Type}
-  -> (p : Parser s a)
-  -> (stop : Parser s b)
-  -> (input : s)
-  -> (acc : Vector a)
-  -> (off : Int)
-  -> (consumed : Bool)
+  -> Parser s a
+  -> Parser s b
+  -> s
+  -> Vector a
+  -> Int
+  -> Bool
   -> Reply s (Vector a)
 tillLoop p stop input acc off consumed =
   case runP stop input off of
@@ -819,11 +786,11 @@ tillLoop p stop input acc off consumed =
 
 -- `p` again and again until `stop` matches, whose value is dropped.
 @pub
-manyTill : {s a b : Type} -> (p : Parser s a) -> (stop : Parser s b) -> Parser s (Vector a)
+manyTill : {s a b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 manyTill p stop = Parser (\input off -> tillLoop p stop input V.empty off False)
 
 @terminating
-restL : {s a : Type} -> (p : Parser s a) -> (op : Parser s (a -> a -> a)) -> (acc : a) -> Parser s a
+restL : {s a : Type} -> Parser s a -> Parser s (a -> a -> a) -> a -> Parser s a
 restL p op acc =
   alt (bind op (\(f : a -> a -> a) -> bind p (\(y : a) -> restL p op (f acc y)))) (pure acc)
 
@@ -831,13 +798,13 @@ restL p op acc =
 -- `chainl1 term (P.mapTo (\a b -> a - b) (C.char '-'))` reads `1-2-3` as
 -- `(1-2)-3`.
 @pub
-chainl1 : {s a : Type} -> (p : Parser s a) -> (op : Parser s (a -> a -> a)) -> Parser s a
+chainl1 : {s a : Type} -> Parser s a -> Parser s (a -> a -> a) -> Parser s a
 chainl1 p op = bind p (\(x : a) -> restL p op x)
 
 -- `x`, then as many `op y` as follow, put together from the right.
 @pub
 @terminating
-chainr1 : {s a : Type} -> (p : Parser s a) -> (op : Parser s (a -> a -> a)) -> Parser s a
+chainr1 : {s a : Type} -> Parser s a -> Parser s (a -> a -> a) -> Parser s a
 chainr1 p op =
   bind p (\(x : a) ->
     alt (bind op (\(f : a -> a -> a) -> map (\(y : a) -> f x y) (chainr1 p op))) (pure x))
@@ -849,18 +816,18 @@ chainr1 p op =
 -- An item as a message names it; a chunk of tokens stands for its own
 -- stream.
 @pub
-showItem : {s : Type} -> {auto st : Stream s} -> (item : ErrorItem s) -> String
+showItem : {s : Type} -> {auto st : Stream s} -> ErrorItem s -> String
 showItem (Tokens c) = showTokens c (chunkToTokens c)
 showItem (Label l) = l
 showItem EndOfInput = "end of input"
 
-dedupe : (xs : Vector String) -> Vector String
+dedupe : Vector String -> Vector String
 dedupe xs =
   V.foldl (\(acc : Vector String) (x : String) ->
     if elemOf x acc then acc else V.pushBack acc x) V.empty xs
 
 -- `a`, `a or b`, `a, b, or c`.
-orList : (xs : Vector String) -> String
+orList : Vector String -> String
 orList xs
   | n == 0 = ""
   | n == 1 = V.getOr "" xs 0
@@ -872,7 +839,7 @@ orList xs
 -- What went wrong, as lines of text: `unexpected 'x'` and `expecting ...`,
 -- or the program's own messages.
 @pub
-parseErrorTextPretty : {s : Type} -> {auto st : Stream s} -> (e : ParseError s) -> String
+parseErrorTextPretty : {s : Type} -> {auto st : Stream s} -> ParseError s -> String
 parseErrorTextPretty (Fancy o messages) = S.join "\n" (V.toList (dedupe messages)) ++ "\n"
 parseErrorTextPretty (Trivial o unexpected expected) =
   let
@@ -882,28 +849,28 @@ parseErrorTextPretty (Trivial o unexpected expected) =
     text = u ++ x
   in if S.isEmpty text then "unknown parse error\n" else text
 
-unexpectedLine : {s : Type} -> {auto st : Stream s} -> (item : Maybe (ErrorItem s)) -> String
+unexpectedLine : {s : Type} -> {auto st : Stream s} -> Maybe (ErrorItem s) -> String
 unexpectedLine (Just item) = "unexpected " ++ showItem item ++ "\n"
 unexpectedLine Nothing = ""
 
 -- A line: the offset, and what went wrong there.
 @pub
-showError : {s : Type} -> {auto st : Stream s} -> (e : ParseError s) -> String
+showError : {s : Type} -> {auto st : Stream s} -> ParseError s -> String
 showError e =
   "at offset " ++ S.fromInt (errorOffset e) ++ ": " ++ S.join "; " (S.lines (S.trimEnd (parseErrorTextPretty e)))
 
 -- The span of the source an error is about: the tokens it found there, or
 -- where it stopped if it found none.
 @pub
-errorSpan : {s : Type} -> {auto st : Stream s} -> (input : s) -> (e : ParseError s) -> (Int, Int)
+errorSpan : {s : Type} -> {auto st : Stream s} -> s -> ParseError s -> (Int, Int)
 errorSpan input e =
   let off = errorOffset e in sourceSpan input off (stopAfter input (foundWidth e) off)
 
-foundWidth : {s : Type} -> {auto st : Stream s} -> (e : ParseError s) -> Int
+foundWidth : {s : Type} -> {auto st : Stream s} -> ParseError s -> Int
 foundWidth (Trivial o (Just (Tokens c)) xs) = chunkLength c
 foundWidth other = 0
 
-stopAfter : {s : Type} -> {auto st : Stream s} -> (input : s) -> (width : Int) -> (off : Int) -> Int
+stopAfter : {s : Type} -> {auto st : Stream s} -> s -> Int -> Int -> Int
 stopAfter input width off =
   case takeN input width off of
     Just (got, next) -> next

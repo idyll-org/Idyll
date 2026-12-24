@@ -33,7 +33,7 @@ use Syntax (Expr)
 -- What the REPL says of one line: the value and its type, or the first
 -- thing that went wrong. Apart, so it can be checked with no terminal.
 @pub
-replLine : (src : String) -> String ! {Mut, Div}
+replLine : String -> String ! {Mut, Div}
 replLine src =
   case parse src of
     Err e -> "parse error: " ++ e
@@ -51,7 +51,7 @@ loop u =
     Nothing -> ()
     Just line -> answer (S.trim line)
 
-answer : (line : String) -> () ! {Console, Mut, Div}
+answer : String -> () ! {Console, Mut, Div}
 answer line =
   if line == ""
     then loop ()
@@ -80,7 +80,7 @@ main () =
     _ = println "mini-ml. An expression a line, `:q` or Ctrl-D to stop."
   in if demoAsked (args ()) then withInput demo loop else loop ()
 
-demoAsked : (given : List String) -> Bool
+demoAsked : List String -> Bool
 demoAsked (first :: rest) = first == "--demo"
 demoAsked Nil = False
 
@@ -90,13 +90,13 @@ demoAsked Nil = False
 -- REPL one that drives the whole thing through `Console`, with no
 -- terminal: the same `loop` that `main` calls.
 
-typeOfSource : (src : String) -> Result String String ! {Mut, Div}
+typeOfSource : String -> Result String String ! {Mut, Div}
 typeOfSource src =
   case parse src of
     Err e -> Err e
     Ok ast -> typeOf ast
 
-runSource : (src : String) -> Result String String ! {Mut, Div}
+runSource : String -> Result String String ! {Mut, Div}
 runSource src =
   case parse src of
     Err e -> Err e

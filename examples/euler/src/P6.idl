@@ -2,7 +2,7 @@
 -- the squares of the first hundred natural numbers.
 
 -- The sum of `f n` for each `n` from `from` to 100.
-total : (f : Int -> Int) -> (from : Int) -> Int ! Div
+total : (Int -> Int) -> Int -> Int ! Div
 total f from = if 100 < from then 0 else f from + total f (from + 1)
 
 answer : Int ! Div
