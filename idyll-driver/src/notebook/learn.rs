@@ -1,0 +1,287 @@
+//! **The course**: `:learn`, a course on dependent types, as a collection
+//! of notebooks. Each lesson is a literate notebook (`course/*.lidl`): the
+//! explanation in its prose, what it uses in its code cells, and the
+//! exercise in the cell called `exercise`. What checks the exercise, and
+//! the hints and the model solution, are kept apart from the notebook
+//! (`course/course.json`), so that the page gives nothing away.
+//!
+//! The lessons came from front/'s REPL (`boot/port/front/src/Course.mw`),
+//! where `:learn` was before front/ was removed. A lesson asks one thing:
+//!
+//! - **define**: write a declaration, `name : want`. It is checked by the
+//!   checker itself, as a hidden `check' : want` with `check' = name` after
+//!   the notebook's code, and then each test, an expression, must say what
+//!   the lesson wants, as the prompt says it; and nothing it rests on may be
+//!   a goal still to fill, or a definition marked `@terminating`;
+//! - **fix**: the same, from a definition the checker refuses;
+//! - **predict**: say what the checker will do, with `:answer`, by a type
+//!   (compared by the checker: each must be accepted where the other is
+//!   wanted) or by a word.
+//!
+//! A lesson's notebook is written into `Learn` in the notebooks folder the
+//! first time it is opened, and is the learner's from then on; the lessons
+//! done are kept in the user data folder (`learn`), an id a line.
+
+use super::worker::CheckStep;
+use crate::user_dirs;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Each lesson's notebook, by its file's name.
+const FILES: &[(&str, &str)] = &[
+    ("01-types-are-values.lidl", include_str!("course/01-types-are-values.lidl")),
+    ("02-types-as-arguments.lidl", include_str!("course/02-types-as-arguments.lidl")),
+    ("03-implicit-arguments.lidl", include_str!("course/03-implicit-arguments.lidl")),
+    ("04-vectors.lidl", include_str!("course/04-vectors.lidl")),
+    ("05-matching.lidl", include_str!("course/05-matching.lidl")),
+    ("06-computing-in-types.lidl", include_str!("course/06-computing-in-types.lidl")),
+    ("07-replicate.lidl", include_str!("course/07-replicate.lidl")),
+    ("08-zip.lidl", include_str!("course/08-zip.lidl")),
+    ("09-fin.lidl", include_str!("course/09-fin.lidl")),
+    ("10-erasure.lidl", include_str!("course/10-erasure.lidl")),
+    ("11-equality.lidl", include_str!("course/11-equality.lidl")),
+    ("12-symmetry.lidl", include_str!("course/12-symmetry.lidl")),
+    ("13-induction.lidl", include_str!("course/13-induction.lidl")),
+    ("14-transport.lidl", include_str!("course/14-transport.lidl")),
+    ("15-impossible.lidl", include_str!("course/15-impossible.lidl")),
+    ("16-sigma.lidl", include_str!("course/16-sigma.lidl")),
+    ("17-decidable.lidl", include_str!("course/17-decidable.lidl")),
+    ("18-erased-proofs.lidl", include_str!("course/18-erased-proofs.lidl")),
+    ("19-typed-language.lidl", include_str!("course/19-typed-language.lidl")),
+];
+
+const COURSE: &str = include_str!("course/course.json");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Define,
+    Fix,
+    Predict,
+}
+
+/// How a prediction is answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// by a type, the same as this one
+    Typed(String),
+    /// by one of the first words, whatever is around it, and none of the
+    /// second
+    Said(Vec<String>, Vec<String>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Lesson {
+    pub id: String,
+    pub file: String,
+    pub title: String,
+    pub part: usize,
+    pub kind: Kind,
+    /// the declaration asked for, and its type
+    pub name: String,
+    pub want: String,
+    /// each an expression, and what the prompt says of it
+    pub tests: Vec<(String, String)>,
+    pub answer: Option<Answer>,
+    pub hints: Vec<String>,
+    /// the exercise cell's body that passes, or the answer that does
+    pub solution: String,
+    /// a plausible wrong one, which the check turns down
+    pub wrong: String,
+    pub why: String,
+}
+
+pub struct Course {
+    pub parts: Vec<String>,
+    pub lessons: Vec<Lesson>,
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+fn string(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// The course, read once.
+pub fn course() -> &'static Course {
+    static COURSE_READ: OnceLock<Course> = OnceLock::new();
+    COURSE_READ.get_or_init(|| {
+        let v: Value = serde_json::from_str(COURSE).expect("course.json is JSON");
+        let lessons = v["lessons"]
+            .as_array()
+            .map(|ls| {
+                ls.iter()
+                    .map(|l| {
+                        let file = string(l, "file");
+                        let text = text_of(&file).unwrap_or("");
+                        let title = idyllic::literate::read(text)
+                            .front
+                            .and_then(|f| text[f.body].lines().find_map(|line| line.trim().strip_prefix("title").map(|r| r.trim_start().trim_start_matches('=').trim().trim_matches('"').to_string())))
+                            .unwrap_or_else(|| string(l, "id"));
+                        let answer = match l.get("answer") {
+                            Some(a) if a.get("typed").is_some() => Some(Answer::Typed(string(a, "typed"))),
+                            Some(a) => Some(Answer::Said(strings(&a["said"]), strings(&a["not"]))),
+                            None => None,
+                        };
+                        Lesson {
+                            id: string(l, "id"),
+                            file,
+                            title,
+                            part: l["part"].as_u64().unwrap_or(0) as usize,
+                            kind: match l["kind"].as_str() {
+                                Some("fix") => Kind::Fix,
+                                Some("predict") => Kind::Predict,
+                                _ => Kind::Define,
+                            },
+                            name: string(l, "name"),
+                            want: string(l, "want"),
+                            tests: l["tests"]
+                                .as_array()
+                                .map(|ts| ts.iter().filter_map(|t| Some((t.get(0)?.as_str()?.to_string(), t.get(1)?.as_str()?.to_string()))).collect())
+                                .unwrap_or_default(),
+                            answer,
+                            hints: strings(&l["hints"]),
+                            solution: string(l, "solution"),
+                            wrong: string(l, "wrong"),
+                            why: string(l, "why"),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Course { parts: strings(&v["parts"]), lessons }
+    })
+}
+
+/// A lesson's notebook, as the course has it.
+pub fn text_of(file: &str) -> Option<&'static str> {
+    FILES.iter().find(|(f, _)| *f == file).map(|(_, t)| *t)
+}
+
+/// Where the lessons' notebooks are written: `Learn` in the notebooks
+/// folder.
+pub fn folder() -> Option<PathBuf> {
+    user_dirs::notebooks_dir().map(|d| d.join("Learn"))
+}
+
+/// Lesson `n`'s notebook, written into `folder` the first time.
+pub fn open_in(folder: &Path, n: usize) -> std::io::Result<PathBuf> {
+    let lesson = course().lessons.get(n).ok_or_else(|| std::io::Error::other("the course has no such lesson"))?;
+    let path = folder.join(&lesson.file);
+    if !path.exists() {
+        std::fs::create_dir_all(folder)?;
+        std::fs::write(&path, text_of(&lesson.file).unwrap_or(""))?;
+    }
+    Ok(path)
+}
+
+/// Which lesson the notebook at `path` is, if it is one: a lesson's file,
+/// in a folder called `Learn`.
+pub fn lesson_at(path: &Path) -> Option<usize> {
+    let name = path.file_name()?.to_str()?;
+    let in_learn = path.parent().and_then(Path::file_name).is_some_and(|d| d == "Learn");
+    if !in_learn {
+        return None;
+    }
+    course().lessons.iter().position(|l| l.file == name)
+}
+
+fn progress_file() -> Option<PathBuf> {
+    user_dirs::data_dir().map(|d| d.join("learn"))
+}
+
+/// The ids of the lessons done.
+pub fn done() -> Vec<String> {
+    progress_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// Keep lesson `id` as done. The file is read again first, so that two
+/// notebooks open at once keep each other's lessons.
+pub fn mark_done(id: &str) -> std::io::Result<()> {
+    let Some(file) = progress_file() else { return Ok(()) };
+    let mut ids = done();
+    if !ids.iter().any(|i| i == id) {
+        ids.push(id.to_string());
+    }
+    if let Some(dir) = file.parent() {
+        user_dirs::ensure(dir)?;
+    }
+    std::fs::write(file, ids.iter().map(|i| format!("{i}\n")).collect::<String>())
+}
+
+/// What checks a define or fix lesson's exercise, after the notebook's
+/// code: the declaration against its type, the goals left, and the tests.
+pub fn checks(lesson: &Lesson) -> Vec<CheckStep> {
+    let mut steps = vec![CheckStep::NoGoals];
+    if !lesson.name.is_empty() {
+        steps.push(CheckStep::Declares {
+            code: format!("check' : {}\ncheck' = {}", lesson.want, lesson.name),
+            fails: format!("`{}` is not a `{}` yet", lesson.name, lesson.want),
+        });
+    }
+    for (expr, said) in &lesson.tests {
+        steps.push(CheckStep::Says { expr: expr.clone(), want: said.clone() });
+    }
+    steps
+}
+
+/// What checks a typed answer: that it and the type wanted are each taken
+/// where the other is wanted.
+pub fn typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
+    vec![CheckStep::Declares {
+        code: format!("check1 : ({want}) -> ({answer})\ncheck1 x = x\n\ncheck2 : ({answer}) -> ({want})\ncheck2 x = x"),
+        fails: format!("`{answer}` is not the type wanted"),
+    }]
+}
+
+/// Whether `said` answers a prediction made of words: one of `yes` is in
+/// it, as a word, and none of `no`.
+pub fn says(said: &str, yes: &[String], no: &[String]) -> bool {
+    let words: Vec<String> = said.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-').filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let has = |phrase: &String| {
+        let want: Vec<String> = phrase.split_whitespace().map(str::to_lowercase).collect();
+        !want.is_empty() && words.windows(want.len()).any(|w| w == want.as_slice())
+    };
+    yes.iter().any(has) && !no.iter().any(has)
+}
+
+/// Whether the exercise, as written, leans on what a proof may not:
+/// `@terminating`, which takes a definition's end on trust.
+pub fn trusted(exercise: &str) -> Option<String> {
+    exercise.contains("@terminating").then(|| "the exercise is marked `@terminating`, which takes its end on trust: a proof has to end for the checker".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_lesson_has_its_notebook_and_an_exercise_cell() {
+        let c = course();
+        assert!(!c.lessons.is_empty());
+        for l in &c.lessons {
+            let text = text_of(&l.file).unwrap_or_else(|| panic!("{} has no notebook", l.id));
+            let read = idyllic::literate::read(text);
+            assert!(read.problems.is_empty(), "{}: {:?}", l.id, read.problems);
+            if l.kind != Kind::Predict {
+                assert!(read.cells.iter().any(|c| c.id.as_deref() == Some("exercise")), "{} has no exercise cell", l.id);
+            } else {
+                assert!(l.answer.is_some(), "{} has no answer", l.id);
+            }
+            assert!(!l.hints.is_empty() && !l.solution.is_empty() && !l.wrong.is_empty(), "{}", l.id);
+            assert!(l.part < c.parts.len(), "{}", l.id);
+        }
+    }
+
+    #[test]
+    fn a_word_answer_is_found_whatever_is_around_it() {
+        let yes = vec!["two equations".to_string(), "2".to_string()];
+        let no = vec!["three".to_string()];
+        assert!(says("It needs 2!", &yes, &no));
+        assert!(says("two equations, I think", &yes, &no));
+        assert!(!says("2 or three", &yes, &no));
+        assert!(!says("twenty", &yes, &no));
+    }
+}

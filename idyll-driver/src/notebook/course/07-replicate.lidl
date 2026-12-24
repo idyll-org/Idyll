@@ -1,0 +1,42 @@
++++
+title = "A length chosen at run time"
++++
+# A length chosen at run time
+
+An argument can be used at run time and in the type at once. In
+
+```idyll skip
+replicate : (n : Nat) -> a -> Vec n a
+```
+
+`n` is how many copies to make, and the result type says the vector has
+exactly that length: `replicate (S (S Z)) True` is a `Vec (S (S Z)) Bool`.
+
+Matching on `n` teaches the result type too: in the equation for `Z` it is
+`Vec Z a`, and in the one for `S k`, `Vec (S k) a`.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+```
+
+## Your turn
+
+Define `replicate : (n : Nat) -> a -> Vec n a`, `n` copies of a value. Fill
+in the goals `?none` and `?more`: edit the cell below (`Enter`), then check
+it with `Space l k`.
+
+```idyll id=exercise
+replicate : (n : Nat) -> a -> Vec n a
+replicate Z x = ?none
+replicate (S k) x = ?more
+```

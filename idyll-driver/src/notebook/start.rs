@@ -20,6 +20,12 @@ pub const GENERATION: u64 = u64::MAX;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     New,
+    /// the course's contents
+    Learn,
+    /// a lesson of the course, by its index
+    Lesson(usize),
+    /// back from the course's contents to the start screen
+    Back,
     Open(PathBuf),
     /// the REPL's tour, in the line REPL
     Tour,
@@ -45,12 +51,16 @@ pub struct Start {
     answer: Option<(String, String)>,
     message: String,
     plain: bool,
+    /// whether this is the course's contents, not the start screen
+    contents: bool,
+    /// the ids of the lessons done, for the contents
+    done: Vec<String>,
 }
 
 impl Start {
     /// The start screen, with `recent` notebooks and what is in `folder`.
     pub fn new(folder: Option<PathBuf>, recent: Vec<PathBuf>) -> Start {
-        let mut items = vec![Item::New];
+        let mut items = vec![Item::New, Item::Learn];
         let mut seen: Vec<PathBuf> = Vec::new();
         let in_folder = folder.as_deref().map(super::library::in_folder).unwrap_or_default();
         for p in recent.into_iter().chain(in_folder) {
@@ -62,7 +72,30 @@ impl Start {
         }
         items.push(Item::Tour);
         items.push(Item::LineRepl);
-        Start { folder, items, selected: 0, prompt: Prompt::default(), answer: None, message: String::new(), plain: std::env::var_os("NO_COLOR").is_some() }
+        Start {
+            folder,
+            items,
+            selected: 0,
+            prompt: Prompt::default(),
+            answer: None,
+            message: String::new(),
+            plain: std::env::var_os("NO_COLOR").is_some(),
+            contents: false,
+            done: Vec::new(),
+        }
+    }
+
+    /// The course's contents: each lesson, by part, the first not done
+    /// chosen.
+    pub fn contents(done: Vec<String>) -> Start {
+        let lessons = &super::learn::course().lessons;
+        let mut start = Start::new(None, Vec::new());
+        start.items = (0..lessons.len()).map(Item::Lesson).collect();
+        start.items.push(Item::Back);
+        start.selected = lessons.iter().position(|l| !done.contains(&l.id)).unwrap_or(0);
+        start.contents = true;
+        start.done = done;
+        start
     }
 
     pub fn plain(mut self) -> Self {
@@ -96,6 +129,7 @@ impl Start {
         let empty = self.prompt.text().is_empty();
         let n = self.items.len();
         match key.code {
+            KeyCode::Esc if self.contents && empty => step.chosen = Some(Item::Back),
             // with nothing typed, the arrows and Enter are the list's
             KeyCode::Down | KeyCode::Tab if empty => self.selected = (self.selected + 1) % n,
             KeyCode::Up | KeyCode::BackTab if empty => self.selected = (self.selected + n - 1) % n,
@@ -108,6 +142,11 @@ impl Start {
                     ":tour" => step.chosen = Some(Item::Tour),
                     ":repl" => step.chosen = Some(Item::LineRepl),
                     ":new" => step.chosen = Some(Item::New),
+                    ":learn" | ":learn contents" => step.chosen = Some(Item::Learn),
+                    _ if entry.starts_with(":learn ") => match entry[7..].trim().parse::<usize>() {
+                        Ok(n) if n >= 1 && n <= super::learn::course().lessons.len() => step.chosen = Some(Item::Lesson(n - 1)),
+                        _ => self.message = format!(":learn N opens lesson N, from 1 to {}", super::learn::course().lessons.len()),
+                    },
                     _ if entry.starts_with(":o ") || entry.starts_with(":open ") => {
                         let path = entry.split_once(' ').map_or("", |(_, p)| p).trim();
                         step.chosen = Some(Item::Open(PathBuf::from(path)));
@@ -160,7 +199,7 @@ impl Start {
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled(" Idyll ", self.style(Style::new().bold().fg(Color::Cyan))),
-                Span::styled("· notebooks", self.dim()),
+                Span::styled(if self.contents { "· learn: dependent types, a lesson at a time" } else { "· notebooks" }, self.dim()),
             ])),
             header,
         );
@@ -168,7 +207,11 @@ impl Start {
         frame.render_widget(Paragraph::new(below), answer);
         self.prompt.draw(frame, prompt, true, "", self.style(Style::new().fg(Color::Cyan).bold()), self.dim());
         let hint = if self.message.is_empty() {
-            "↑↓ choose · Enter open · or type an entry at the prompt · :tour the tour · Ctrl-c leave".to_string()
+            if self.contents {
+                "↑↓ choose · Enter open the lesson · Esc back · Ctrl-c leave".to_string()
+            } else {
+                "↑↓ choose · Enter open · or type an entry at the prompt · :tour the tour · Ctrl-c leave".to_string()
+            }
         } else {
             self.message.clone()
         };
@@ -176,7 +219,9 @@ impl Start {
     }
 
     fn draw_list(&self, frame: &mut Frame, area: Rect) {
-        let block = Block::bordered().border_type(BorderType::Rounded).border_style(self.dim()).title(Line::styled(" Notebooks ", self.style(Style::new().bold())));
+        let title = if self.contents { " Lessons " } else { " Notebooks " };
+        let block = Block::bordered().border_type(BorderType::Rounded).border_style(self.dim()).title(Line::styled(title, self.style(Style::new().bold())));
+        let course = super::learn::course();
         let inner = block.inner(area);
         frame.render_widget(block, area);
         let rows = inner.height as usize;
@@ -195,10 +240,21 @@ impl Start {
                     p.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
                     p.parent().map_or_else(String::new, Self::shown),
                 ),
+                Item::Learn => (
+                    "Learn".to_string(),
+                    format!("dependent types, {} lessons, each a notebook", course.lessons.len()),
+                ),
+                Item::Lesson(n) => {
+                    let l = &course.lessons[*n];
+                    let done = if self.done.contains(&l.id) { "done ✓ · " } else { "" };
+                    (format!("{:>2}. {}", n + 1, l.title), format!("{done}{}", course.parts.get(l.part).map_or("", String::as_str)))
+                }
+                Item::Back => ("Back".to_string(), "to the start screen".to_string()),
                 Item::Tour => ("The tour".to_string(), "Idyll a step at a time, in the line REPL".to_string()),
                 Item::LineRepl => ("The line REPL".to_string(), "the prompt alone, as `idyll --plain` opens it".to_string()),
             };
-            lines.push(Line::from(vec![mark, Span::styled(format!("{name:<28}"), name_style), Span::styled(about, self.dim())]));
+            let width = if self.contents { 44 } else { 28 };
+            lines.push(Line::from(vec![mark, Span::styled(format!("{name:<width$}"), name_style), Span::styled(about, self.dim())]));
         }
         frame.render_widget(Paragraph::new(lines), Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner });
     }
@@ -217,7 +273,8 @@ mod tests {
     #[test]
     fn the_list_is_new_then_recent_then_the_line_repl_and_typing_goes_to_the_prompt() {
         let mut s = Start::new(None, vec![PathBuf::from("/nowhere/Collatz.lidl")]).plain();
-        assert_eq!(s.items(), [Item::New, Item::Open(PathBuf::from("/nowhere/Collatz.lidl")), Item::Tour, Item::LineRepl]);
+        assert_eq!(s.items(), [Item::New, Item::Learn, Item::Open(PathBuf::from("/nowhere/Collatz.lidl")), Item::Tour, Item::LineRepl]);
+        s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Down));
         assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(Item::Open(PathBuf::from("/nowhere/Collatz.lidl"))));
         for c in "1 + 1".chars() {
@@ -234,6 +291,14 @@ mod tests {
         assert!(rows.iter().any(|r| r.contains("New notebook")), "{}", rows.join("\n"));
         assert!(rows.iter().any(|r| r.contains("Collatz") && r.contains("/nowhere")));
         assert!(rows.iter().any(|r| r.starts_with(" 2 : Int")));
+    }
+
+    #[test]
+    fn the_contents_list_every_lesson_and_choose_the_first_not_done() {
+        let lessons = &crate::notebook::learn::course().lessons;
+        let s = Start::contents(vec![lessons[0].id.clone()]);
+        assert_eq!(s.items().len(), lessons.len() + 1);
+        assert_eq!(s.items()[s.selected], Item::Lesson(1));
     }
 
     #[test]

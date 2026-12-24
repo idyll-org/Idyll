@@ -24,6 +24,7 @@
 
 pub mod doc;
 pub mod editor;
+pub mod learn;
 pub mod library;
 pub mod prompt;
 pub mod start;
@@ -109,6 +110,19 @@ fn open(opts: &Options, path: &Path) -> Result<View, String> {
     let package = path.parent().and_then(|dir| crate::live::find_root(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }));
     let view = View::new(notebook, package);
     Ok(if opts.style.color { view } else { view.plain() })
+}
+
+/// The start screen, without colour if the command has none.
+fn plain_if(opts: &Options, start: Start) -> Start {
+    if opts.style.color { start } else { start.plain() }
+}
+
+/// Lesson `n` of the course, its notebook written into the course's
+/// folder the first time.
+fn lesson(opts: &Options, n: usize) -> Result<View, String> {
+    let folder = learn::folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
+    let path = learn::open_in(&folder, n).map_err(|e| format!("cannot write the lesson into {}: {e}", folder.display()))?;
+    open(opts, &path)
 }
 
 /// A new notebook, in the notebooks folder.
@@ -207,6 +221,12 @@ fn screen(opts: &Options, first: Screen) -> std::io::Result<Left> {
                         Some(Item::LineRepl) => return Ok(Left::LineRepl { tour: false }),
                         Some(Item::Tour) => return Ok(Left::LineRepl { tour: true }),
                         Some(Item::New) => next = Some(new_notebook(opts)),
+                        Some(Item::Learn) => {
+                            let _ = to_worker.send(start.load());
+                            *start = plain_if(opts, Start::contents(learn::done()));
+                        }
+                        Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())),
+                        Some(Item::Lesson(n)) => next = Some(lesson(opts, n)),
                         Some(Item::Open(path)) => {
                             next = Some(if idyllic::literate::is_literate(&path) {
                                 open(opts, &path)
@@ -243,6 +263,17 @@ fn screen(opts: &Options, first: Screen) -> std::io::Result<Left> {
                     if step.new_notebook {
                         let _ = view.save_now();
                         next = Some(new_notebook(opts));
+                    }
+                    if let Some(path) = step.open {
+                        let _ = view.save_now();
+                        next = Some(open(opts, &path));
+                    }
+                    if step.contents {
+                        let _ = view.save_now();
+                        let start = plain_if(opts, Start::contents(learn::done()));
+                        let _ = to_worker.send(start.load());
+                        screen = Screen::Start(start);
+                        continue;
                     }
                     if step.quit {
                         // (nothing to check any more: only saved)
