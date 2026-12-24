@@ -233,6 +233,28 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// A type as the REPL prints it, painted: every capitalised word of a
+    /// type is a type's name, whatever else is spelled that way.
+    pub fn type_text(&self, ty: &str) -> String {
+        let types = |name: &str| name.starts_with(char::is_uppercase).then_some("type");
+        let tokens: Vec<((usize, usize), &'static str)> =
+            features::classified(ty, &Resolved::new(), &types).into_iter().map(|(span, t, _)| (span, t)).collect();
+        self.colour(ty, &tokens)
+    }
+
+    /// `name : ty`, as the REPL says what an entry defined: the name as a
+    /// name of what it is, and the type as [`Theme::type_text`] paints it.
+    pub fn signature(&self, name: &str, ty: &str) -> String {
+        let what = if ty.contains("->") { "function" } else { "variable" };
+        let shown = match self.paint(what) {
+            Some(p) if name.starts_with(|c: char| c.is_alphanumeric() || c == '_') => format!("{}{name}\x1b[0m", self.escape(p)),
+            _ => name.to_string(),
+        };
+        format!("{shown} : {}", self.type_text(ty))
+    }
+}
+
 /// Whether the terminal says its background is light: `COLORFGBG`, which
 /// rxvt, Konsole and iTerm2 set, is `fg;bg`, and a background of 7 or 15
 /// is white.
@@ -298,6 +320,14 @@ mod tests {
         let theme = Theme::new(DARK, true);
         let out = theme.colour("\"a\nb\" x", &[((0, 5), "string")]);
         assert_eq!(out, "\x1b[38;2;169;220;118m\"a\x1b[0m\n\x1b[38;2;169;220;118mb\"\x1b[0m x");
+    }
+
+    #[test]
+    fn a_signature_is_painted_as_its_parts_are() {
+        let theme = Theme::new(DARK, true);
+        let shown = theme.signature("id", "{a : Type} -> a -> a");
+        assert!(shown.starts_with("\x1b[38;2;255;224;138mid\x1b[0m : "), "{shown:?}");
+        assert!(theme.type_text("Maybe Int").contains("\x1b[38;2;255;176;122mMaybe\x1b[0m"));
     }
 
     fn of(session: &Session, entry: &str) -> Vec<(String, &'static str)> {
