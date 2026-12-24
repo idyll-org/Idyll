@@ -34,7 +34,8 @@ pub enum Edit {
     Moved,
     /// the text changed
     Changed,
-    /// the cell is left
+    /// `Esc` with nothing selected, or `Ctrl-c`: the cell would be left
+    /// (the notebook's cursor stays in it)
     Leave,
     /// `K`: what the name at the cursor is (hover)
     Hover,
@@ -149,6 +150,12 @@ impl CellEditor {
     /// The cursor's line.
     pub fn line(&self) -> usize {
         self.position().0
+    }
+
+    /// Whether the last key began a pair (`g` and the key after it), so
+    /// that the next key is the editor's whatever it is.
+    pub fn waiting(&self) -> bool {
+        self.pending_g
     }
 
     /// What is selected, as a range of characters, end excluded.
