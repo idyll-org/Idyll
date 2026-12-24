@@ -1,8 +1,9 @@
 # The notebook
 
 `idyll notebook File.lidl` opens a literate module (docs/LITERATE.md) as a
-notebook, full-screen in the terminal, and `idyll` alone, on a terminal,
-opens the start screen. It is the first stage of the
+notebook, full-screen in the terminal, `idyll` alone, on a terminal,
+opens the start screen, and `idyll repl`, on a terminal, opens a package as
+a project, with the file tree beside the notebook. It is the first stage of the
 notebook IDE's design ("Idyll REPL as a notebook IDE"); this file says what
 is built.
 
@@ -28,8 +29,57 @@ name in module form (`# Collatz steps` is `CollatzSteps.lidl`) the next
 time it is saved. `:w PATH` at the notebook's prompt moves it, and
 `Space n` starts another.
 
+## A package as a project
+
+`idyll repl [path]`, when both its input and output are a terminal, opens
+the package `path` is in (the current directory's, without one) as a
+project: the file tree on the left, rooted at the package's root, and
+beside it the notebook `path` names, or else the first in the package's
+`notebooks/` folder, by name. A package with neither opens the start
+screen, and the notebook chosen there has the tree too; its **The line
+REPL** is the REPL inside the package. The notebook sees the package as
+any notebook in its directory does (below, under Running).
+
+`idyll repl --plain`, `idyll repl` with no terminal, and `idyll repl` in no
+package or in a workspace are the line REPL inside the package, as before.
+
+## The file tree
+
+`Space e` shows the file tree on the left of the notebook, and goes to it;
+`Space e` again hides it. It is rooted at the package the notebook is in,
+or the notebook's own folder when it is in none, and lists folders first,
+then files, each sorted by name, leaving out `target/` and anything whose
+name starts with a dot (`.git/` among them). The notebook open is chosen in
+it, its folders opened.
+
+| Keys, in the tree | What they do |
+|---|---|
+| `j` `k`, `↓` `↑` | The next or the last row. |
+| `g` `G`, `Home` `End`; `Ctrl-d` `Ctrl-u` | The first or the last row; half a screen. |
+| `Enter`, `l` | Open a folder, or the file; `Enter` on an open folder closes it, `l` goes into it. |
+| `h` | Close the folder, or go up to the one the row is in. |
+| `o` | Edit the file, as it is, in `$VISUAL` or `$EDITOR`. |
+| `Esc`, `Ctrl-w l` | Back to the notebook. |
+| `Space`, `Tab`, `:`, `q` | As in the notebook. |
+
+`Ctrl-w h` goes to the tree (showing it, if it is hidden), `Ctrl-w l` to
+the notebook, and `Ctrl-w w` (or `Ctrl-w Ctrl-w`) to the other of the two,
+as Helix's window keys do.
+
+`Space f` floats a picker over the notebook, as Helix's does, of every file
+the tree would show: typing narrows it (a word found in a file's name
+first, then in its path, then its letters in order), `↑` `↓` (or `Ctrl-n`
+`Ctrl-p`) choose, `Enter` opens, and `Esc` closes it. Notebooks come first
+when nothing is typed.
+
+A notebook opened from the tree or the picker opens in place of the one
+open, which is saved first, and the tree stays as it was. Only notebooks
+open here for now: anything else is said so on the status line, and `o` in
+the tree hands it to `$EDITOR`.
+
 ## What is on the screen
 
+- The file tree on the left, when it is shown.
 - The notebook's title and file at the top, and whether its code checks.
 - Its prose, as text, wrapped to the window: a heading in bold, code
   between backticks coloured.
@@ -47,6 +97,10 @@ time it is saved. `:w PATH` at the notebook's prompt moves it, and
 
 ## Keys
 
+`Space` opens a menu that floats over the notebook, as Helix's does, with
+what each next key does; `Space c`, `Space g` and `Space l` open the cells',
+goals' and lesson's menus the same way.
+
 | Keys | What they do |
 |---|---|
 | `j` `k`, `↓` `↑` | The next or the last cell, or stretch of text between cells. |
@@ -60,9 +114,12 @@ time it is saved. `:w PATH` at the notebook's prompt moves it, and
 | `Space c k` | Keep the last entry at the prompt as a cell: code if it declared something, `eval` if not. |
 | `Space c o` | Edit the chosen cell in `$VISUAL` or `$EDITOR`. |
 | `Space n` | A new notebook, in the notebooks folder. |
+| `Space e` | Show the file tree, and go to it, or hide it. |
+| `Space f` | Open a file by name, from a picker that floats over the notebook. |
+| `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The file tree, the notebook, or the other of the two. |
 | `Space r` | Run the chosen `eval` cell. |
 | `Space R` | Run every `eval` cell, in order. |
-| `Space g` | Tactic mode, on the first goal in the chosen cell. |
+| `Space g t`, `Space g g` | Tactic mode, on the first goal in the chosen cell; the goals in the code. |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the cells. |
 | `q`, `Ctrl-c` | Leave. |
 
@@ -114,7 +171,7 @@ editor colours it, and takes it back when the editor ends.
 A goal, `?name`, is a part of the code not written yet: the checker says
 what type is wanted there and what is in scope, and the rest still checks.
 Tactic mode fills one a step at a time (`idyll-driver/src/notebook/tactic.rs`,
-after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g` on
+after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g t` on
 a cell, begins it on code that checks but for its goals. The pane above the
 prompt then shows the goal worked on, under what is in scope there, and the
 prompt takes a tactic per line:
@@ -180,8 +237,9 @@ in a proof; the notebook does not check for that yet.
 
 ## Not built yet
 
-In the design's order: the file tree, the Space menu and the finder and `:ir` as
-panes; language features and the goals pane; then MCP, the
+In the design's order: the finder and `:ir` as panes, the side pane on the
+right, and opening a file that is not a notebook (an `.idl` module is
+handed to `$EDITOR` for now); language features and the goals pane; then MCP, the
 debugger, packaging and the GUI. A run's `timeout=` is not used yet (every
 run has the REPL's 20 seconds), a run cannot be stopped from the notebook,
 and the prompt takes one line at a time.

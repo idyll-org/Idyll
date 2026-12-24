@@ -7,7 +7,7 @@ A goal, `?name`, is a part of a program not written yet. The checker says
 the type wanted there and what is in scope, and the rest of the program
 still checks.
 
-Tactic mode fills a goal a step at a time. `Space g` on a cell with a goal
+Tactic mode fills a goal a step at a time. `Space g t` on a cell with a goal
 in it (or `:tactic ?name` at the prompt) begins it, and from then on the
 prompt takes a tactic per line:
 
@@ -51,7 +51,7 @@ cong f Refl = Refl
 ## Your turn
 
 Prove `doublePlus : (n : Nat) -> Eq (double n) (plus n n)` in tactic mode.
-Choose the cell below, press `Space g` to begin on `?p`, and take a step at
+Choose the cell below, press `Space g t` to begin on `?p`, and take a step at
 a time at the prompt. Check it with `Space l k` once no goal is left.
 
 ```idyll id=exercise
