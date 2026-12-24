@@ -44,17 +44,24 @@ const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live
 #[allow(dead_code)]
 mod tutorial_examples;
 
-/// The programs the AxCut machine is known to disagree on, each with why. A
-/// program listed here that agrees fails the test, as one that is no longer
-/// compiled does, so that the list is only ever what is wrong today.
+/// The programs the AxCut machine is known to disagree on, each named by a
+/// line of its source (a name by its place in a corpus or the tutorial moves
+/// when another program is added before it) and with why. An entry no
+/// failing program has fails the test, as one no program has at all does, so
+/// that the list is only ever what is wrong today.
 const MACHINE_KNOWN_FAILURES: &[(&str, &str)] = &[
-    ("handwritten-0216", ERASED_AS_TYPED),
-    ("handwritten-0230", ERASED_AS_TYPED),
-    ("handwritten-0231", ERASED_AS_TYPED),
-    ("handwritten-0243", ERASED_AS_TYPED),
-    ("handwritten-0269", ERASED_AS_TYPED),
-    ("tutorial-md-5131", ERASED_AS_TYPED),
+    ("-- a local signature still waiting for what its number is, and one that is not", ERASED_AS_TYPED),
+    ("-- what waits for a proof does nothing until it has one: a native, a function and a lambda, each with only erased arguments to come", ERASED_AS_TYPED),
+    ("-- a function of an erased argument is one wherever it goes: between others, where the result may be a function, a constructor with an erased field, a function whose result is made after its first argument", ERASED_AS_TYPED),
+    ("-- what is called with something to free where its parameter is erased frees it", ERASED_AS_TYPED),
+    ("-- a number in a local signature, a constructor's or an operation's is read there, and the rest of it is as it would be without", ERASED_AS_TYPED),
+    ("(\\(n : [0] Int) -> 5) (6 * 7)", ERASED_AS_TYPED),
 ];
+
+/// Whether `src` has `line` as one of its lines.
+fn has_line(src: &str, line: &str) -> bool {
+    src.lines().any(|l| l.trim() == line)
+}
 
 const ERASED_AS_TYPED: &str = "an erased parameter of a function that is a value is bound at its \
      type's representation, and its callers give it `()`";
@@ -105,7 +112,7 @@ struct Tally {
     on_the_machine: usize,
     unhandled: usize,
     failures: Vec<String>,
-    machine_failures: Vec<(String, String)>,
+    machine_failures: Vec<(String, String, String)>,
 }
 
 /// `p` lowered to AxCut and run: its answer as text, or why it has none. On
@@ -162,14 +169,14 @@ fn check(name: &str, src: &str, out: &Output, tally: &mut Tally) {
     for (how, p) in [("as written", program), ("optimized", optimized)] {
         match on_the_machine(p) {
             Ok(got) if got == answer => {}
-            Ok(got) => tally.machine_failures.push((name.into(), format!("{how}, answers {got:?}, the specification {answer:?}"))),
+            Ok(got) => tally.machine_failures.push((name.into(), src.into(), format!("{how}, answers {got:?}, the specification {answer:?}"))),
             // the machine performs what is printed and nothing else of the
             // world: a program that asks more of it is one for a runtime
             Err(e) if e.starts_with("unhandled effect") => {
                 tally.unhandled += 1;
                 return;
             }
-            Err(e) => tally.machine_failures.push((name.into(), format!("{how}, stops: {e}"))),
+            Err(e) => tally.machine_failures.push((name.into(), src.into(), format!("{how}, stops: {e}"))),
         }
     }
 }
@@ -182,13 +189,13 @@ fn read(path: &str) -> String {
 #[test]
 fn every_program_runs_on_the_papers_machines_as_the_specification_says() {
     let mut tally = Tally::default();
-    let mut names = Vec::new();
+    let mut sources = Vec::new();
     for corpus in ["handwritten", "exhaustive", "tutorial"] {
         let text = read(&format!("../compiler/idyllic/tests/corpus/{corpus}.txt"));
         for (i, src) in text.split("\n%%%\n").enumerate() {
             let name = format!("{corpus}-{i:04}");
             check(&name, src, &pipeline::compile(src, &OPTIONS), &mut tally);
-            names.push(name);
+            sources.push(src.to_string());
         }
     }
     let mut session = pipeline::Session::default();
@@ -201,25 +208,23 @@ fn every_program_runs_on_the_papers_machines_as_the_specification_says() {
         let entered = session.enter_in(&ex.source, &OPTIONS, Mode::Lower);
         let name = format!("tutorial-md-{:04}", ex.line);
         check(&name, &entered.source, &entered.output, &mut tally);
-        names.push(name);
+        sources.push(entered.source.clone());
     }
 
     // the machine's known failures, held to being what fails today
     let mut known = 0;
     let mut failures = tally.failures;
-    let mut failing: Vec<&str> = tally.machine_failures.iter().map(|(n, _)| n.as_str()).collect();
-    failing.dedup();
-    for (name, why) in &tally.machine_failures {
-        match MACHINE_KNOWN_FAILURES.iter().find(|(n, _)| n == name) {
+    for (name, src, why) in &tally.machine_failures {
+        match MACHINE_KNOWN_FAILURES.iter().find(|(line, _)| has_line(src, line)) {
             Some(_) => known += 1,
-            None => failures.push(format!("{name}: the AxCut machine, {why}")),
+            None => failures.push(format!("{name}: the AxCut machine, {why}\n{src}")),
         }
     }
-    for (name, why) in MACHINE_KNOWN_FAILURES {
-        if !names.iter().any(|n| n == name) {
-            failures.push(format!("{name}: listed as known to fail ({why}), and no longer compiled: take it off the list"));
-        } else if !failing.contains(name) {
-            failures.push(format!("{name}: agrees on the AxCut machine, and is listed as known to fail: take it off the list"));
+    for (line, why) in MACHINE_KNOWN_FAILURES {
+        if !sources.iter().any(|src| has_line(src, line)) {
+            failures.push(format!("{line}\n  listed as known to fail ({why}), and no longer compiled: take it off the list"));
+        } else if !tally.machine_failures.iter().any(|(_, src, _)| has_line(src, line)) {
+            failures.push(format!("{line}\n  agrees on the AxCut machine, and is listed as known to fail: take it off the list"));
         }
     }
     eprintln!(
