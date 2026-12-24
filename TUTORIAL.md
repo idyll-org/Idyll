@@ -122,10 +122,11 @@ double : (_ : [1] Int [2]) -> Int
 | **Ctrl-\\**, and **Ctrl-Z** on Windows | the same as Ctrl-C              |
 | **Ctrl-D**           | exit (on an empty entry)                         |
 
-**Inside a package.** `idyll repl`, run in a package (or `idyll repl
-<path>`, a directory or file inside one), starts the REPL with the package
-loaded: entries are compiled against it, with what it depends on, and see
-what its root module sees. Its root's definitions are in scope, every one of
+**Inside a package.** `idyll repl --plain`, run in a package (or `idyll
+repl --plain <path>`, a directory or file inside one), starts the REPL with
+the package loaded (without `--plain`, on a terminal, it opens the package
+as a project, below): entries are compiled against it, with what it depends
+on, and see what its root module sees. Its root's definitions are in scope, every one of
 them and not only what it makes `@pub`, and so are its modules, by name
 (`Syntax.Expr`), and whatever the root `use`s. `:module Syntax` lists what a
 module declares. An entry may define a name the package defines again, to
@@ -140,7 +141,10 @@ are shown and the REPL carries on with the version that last checked.
 Nothing is fetched: run `idyll build` once to fetch the package's
 dependencies. `idyll --plain` starts the REPL outside any package, and
 `idyll` alone, on a terminal, opens the notebooks' start screen, from which
-the REPL is one choice.
+the REPL is one choice. On a terminal `idyll repl` opens the package as a
+project, a notebook with the package's file tree beside it (`Space e` hides
+and shows it, `Space f` finds a file by name; docs/NOTEBOOK.md), and
+`idyll repl --plain` is the line REPL this section describes.
 
 ### Finding things, and proving them
 
