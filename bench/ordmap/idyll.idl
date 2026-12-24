@@ -1,0 +1,128 @@
+-- Std's map, the balanced AVL tree, beside the unbalanced search tree it
+-- replaced (copied here as `Plain`), on the same work: keys inserted in
+-- order and scattered, every key looked up, and every key deleted.
+--
+-- Run it with `idyllic bench/ordmap/idyll.idl` (on Glade), or build it with
+-- `idyllic -o` for Silo. bench/README.md has the numbers.
+--
+-- "sorted" is keys 0 to n - 1 in order, which made the unbalanced tree a
+-- list n long, so its every step took time linear in the size. "scattered"
+-- is the same keys in the order `7919 * i % n` has them (n prime), which
+-- keeps the unbalanced tree about as low as a balanced one.
+
+use Std.Bench as B
+use Std.Cmp (Ord, compare)
+use Std.Collections.Map (Map)
+use Std.Collections.Map as M
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Ordering.Ordering.*
+
+-- The map Std had before: a search tree that is never rebalanced.
+data Plain (k : Type) (v : Type) = Tip | Node (Plain k v) k v (Plain k v)
+
+use Plain.*
+
+plainInsert : {k v : Type} -> {auto o : Ord k} -> k -> v -> Plain k v -> Plain k v
+plainInsert key val Tip = Node Tip key val Tip
+plainInsert key val (Node l at x r) =
+  case compare key at of
+    Less -> Node (plainInsert key val l) at x r
+    Greater -> Node l at x (plainInsert key val r)
+    Equal -> Node l key val r
+
+plainLookup : {k v : Type} -> {auto o : Ord k} -> k -> Plain k v -> Maybe v
+plainLookup key Tip = Nothing
+plainLookup key (Node l at x r) =
+  case compare key at of
+    Less -> plainLookup key l
+    Greater -> plainLookup key r
+    Equal -> Just x
+
+plainDeleteMin : {k v : Type} -> Plain k v -> Plain k v
+plainDeleteMin Tip = Tip
+plainDeleteMin (Node Tip key val r) = r
+plainDeleteMin (Node l@(Node ll lk lv lr) key val r) = Node (plainDeleteMin l) key val r
+
+plainMin : {k v : Type} -> Plain k v -> Maybe (k, v)
+plainMin Tip = Nothing
+plainMin (Node Tip key val r) = Just (key, val)
+plainMin (Node l@(Node ll lk lv lr) key val r) = plainMin l
+
+plainJoined : {k v : Type} -> Plain k v -> Plain k v -> Plain k v
+plainJoined Tip r = r
+plainJoined l Tip = l
+plainJoined l r =
+  case plainMin r of
+    Nothing -> l
+    Just (mk, mv) -> Node l mk mv (plainDeleteMin r)
+
+plainDelete : {k v : Type} -> {auto o : Ord k} -> k -> Plain k v -> Plain k v
+plainDelete key Tip = Tip
+plainDelete key (Node l at x r) =
+  case compare key at of
+    Less -> Node (plainDelete key l) at x r
+    Greater -> Node l at x (plainDelete key r)
+    Equal -> plainJoined l r
+
+-- How many keys: a prime, so that `7919 * i % n` scatters them all.
+n : Int
+n = 4999
+
+sorted : Vector Int
+sorted = V.range 0 n
+
+scattered : Vector Int
+scattered = V.map (\i -> (7919 * i) % n) (V.range 0 n)
+
+stdFill : Vector Int -> Map Int Int
+stdFill ks = V.foldl (\m k -> M.insert k k m) M.empty ks
+
+plainFill : Vector Int -> Plain Int Int
+plainFill ks = V.foldl (\m k -> plainInsert k k m) Tip ks
+
+stdFound : Map Int Int -> Vector Int -> Int
+stdFound m ks = V.foldl (\acc k -> acc + M.getOr 0 k m) 0 ks
+
+plainFound : Plain Int Int -> Vector Int -> Int
+plainFound m ks =
+  V.foldl
+    (\acc k ->
+      case plainLookup k m of
+        Just x -> acc + x
+        Nothing -> acc)
+    0
+    ks
+
+stdEmptied : Map Int Int -> Vector Int -> Int
+stdEmptied m ks = M.size (V.foldl (\acc k -> M.delete k acc) m ks)
+
+plainSize : {k v : Type} -> Plain k v -> Int
+plainSize Tip = 0
+plainSize (Node l key val r) = 1 + plainSize l + plainSize r
+
+plainEmptied : Plain Int Int -> Vector Int -> Int
+plainEmptied m ks = plainSize (V.foldl (\acc k -> plainDelete k acc) m ks)
+
+main : () -> () ! Eff
+main u =
+  let
+    stdSorted = stdFill sorted
+    plainSorted = plainFill sorted
+    stdScattered = stdFill scattered
+    plainScattered = plainFill scattered
+  in B.runAll
+    #[
+      B.benchUnits "insert sorted std" n (\v -> M.size (stdFill sorted)),
+      B.benchUnits "insert sorted plain" n (\v -> plainSize (plainFill sorted)),
+      B.benchUnits "insert scatter std" n (\v -> M.size (stdFill scattered)),
+      B.benchUnits "insert scatter plain" n (\v -> plainSize (plainFill scattered)),
+      B.benchUnits "lookup sorted std" n (\v -> stdFound stdSorted sorted),
+      B.benchUnits "lookup sorted plain" n (\v -> plainFound plainSorted sorted),
+      B.benchUnits "lookup scatter std" n (\v -> stdFound stdScattered scattered),
+      B.benchUnits "lookup scatter plain" n (\v -> plainFound plainScattered scattered),
+      B.benchUnits "delete sorted std" n (\v -> stdEmptied stdSorted sorted),
+      B.benchUnits "delete sorted plain" n (\v -> plainEmptied plainSorted sorted),
+      B.benchUnits "delete scatter std" n (\v -> stdEmptied stdScattered scattered),
+      B.benchUnits "delete scatter plain" n (\v -> plainEmptied plainScattered scattered)
+    ]

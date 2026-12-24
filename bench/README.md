@@ -150,3 +150,30 @@ now until a copy changes them (`persistent::PVec`, `persistent::Shared`).
 Checking Std whole went from 20 s to 2 s; compiling it, part by part, from 10
 s to 7.
 
+
+## Ordered maps
+
+`ordmap/idyll.idl` times Std's `Map`, an AVL tree whose height is in its
+type, beside the unbalanced search tree it replaced (copied into the file),
+on 4,999 keys: inserted in order and scattered (`7919 * i % 4999`), every
+key looked up, and every key deleted in the order it went in.
+
+    idyllic bench/ordmap/idyll.idl
+
+The cloud's Linux machine (4 cores), 2026-12-24, on Glade. Median time for
+all 4,999 keys.
+
+| | AVL (Std) | unbalanced (before) |
+| --- | ---: | ---: |
+| insert, sorted | 14.1 ms | 1.80 s |
+| insert, scattered | 15.7 ms | 18.2 ms |
+| look up, sorted | 11.6 ms | 1.51 s |
+| look up, scattered | 7.3 ms | 9.5 ms |
+| delete, sorted | 5.8 ms | 1.2 ms |
+| delete, scattered | 9.1 ms | 10.1 ms |
+
+Keys in order made the old tree a list as long as the map, so inserting and
+looking up were 100 to 130 times slower than they are now. Scattered keys
+keep even the old tree fairly low, and there the AVL tree is still 10 to 25%
+faster, being lower. Deleting sorted keys in the order they went in is the
+one case the old tree won: its smallest key was always at the root.

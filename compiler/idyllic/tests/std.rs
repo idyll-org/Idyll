@@ -717,6 +717,69 @@ fn sets_hold_each_value_once_in_order() {
     assert_eq!(value(&format!("{ORDERED}Set.toList (Set.fromList @{{down}} (1 :: 3 :: 2 :: Nil))\n")), "3 :: 2 :: 1 :: Nil");
 }
 
+/// Keys inserted in order, which made the unbalanced tree a list as long
+/// as the map: the balanced one keeps every key, in order, either way.
+#[test]
+fn a_map_built_from_sorted_keys_keeps_them_all() {
+    let built = "up : Map Int Int\nup = V.foldl (\\m i -> Map.insert i (i * i) m) Map.empty (V.range 0 5000)\n\n\
+                 below : Map Int Int\nbelow = V.foldl (\\m i -> Map.insert (4999 - i) ((4999 - i) * (4999 - i)) m) Map.empty (V.range 0 5000)\n\n";
+    assert_eq!(
+        value(&format!(
+            "{ORDERED}{built}(Map.size up, Map.size below, Map.toList up == Map.toList below, up == below, \
+             V.all (\\i -> Map.lookup i up == Just (i * i)) (V.range 0 5000), Map.lookup 5000 up, Map.lookup (0 - 1) below, \
+             Map.minEntry up, Map.maxEntry below, V.toList (Map.keys up) == V.toList (V.range 0 5000))\n"
+        )),
+        "(5000, 5000, True, True, True, Nothing, Nothing, Just (0, 0), Just (4999, 24990001), True)"
+    );
+}
+
+/// Deleting: what is not there, the smallest and the largest, every other
+/// key, keys in order and in reverse, and so to empty.
+#[test]
+fn a_map_deletes_whatever_it_is_asked_to() {
+    let built = "full : Map Int Int\nfull = V.foldl (\\m i -> Map.insert i i m) Map.empty (V.range 0 2000)\n\n\
+                 odd : Map Int Int\nodd = V.foldl (\\m i -> Map.delete (i * 2) m) full (V.range 0 1000)\n\n\
+                 gone : Map Int Int\ngone = V.foldl (\\m i -> Map.delete (1999 - i) m) full (V.range 0 2000)\n\n\
+                 ends : Map Int Int\nends = Map.delete 0 (Map.delete 1999 (Map.delete 5000 full))\n\n";
+    assert_eq!(
+        value(&format!(
+            "{ORDERED}{built}(Map.size odd, V.all (\\i -> Map.member i odd == (i % 2 == 1)) (V.range 0 2000), \
+             Map.null gone, Map.size gone, Map.size ends, Map.minEntry ends, Map.maxEntry ends, \
+             Map.toList (Map.delete 3 (Map.fromList ((3, 0) :: Nil))), Map.size (Map.delete 1 (Map.empty : Map Int Int)))\n"
+        )),
+        "(1000, True, True, 0, 1998, Just (1, 1), Just (1998, 1998), Nil, 0)"
+    );
+    // a scattered order: keys 0 to 996 inserted as 7 * i % 997 has them,
+    // then 333 of them deleted as 33 * j % 997 has them (the keys whose
+    // 423 * k % 997, 33's inverse, is below 333)
+    let scattered = "order : V.Vector Int\norder = V.map (\\i -> (7 * i) % 997) (V.range 0 997)\n\n\
+                     m : Map Int Int\nm = V.foldl (\\acc i -> Map.delete ((11 * i) % 997) acc) \
+                     (V.foldl (\\acc k -> Map.insert k (k + 1) acc) Map.empty order) (V.map (\\i -> i * 3) (V.range 0 333))\n\n";
+    assert_eq!(
+        value(&format!(
+            "{ORDERED}{scattered}(Map.size m, V.all (\\k -> Map.member k m == ((k * 423) % 997 >= 333)) (V.range 0 997), \
+             V.all (\\k -> Map.lookup k m == (if Map.member k m then Just (k + 1) else Nothing)) (V.range 0 997))\n"
+        )),
+        "(664, True, True)"
+    );
+}
+
+/// A set built and emptied in order, and deleted from at both ends.
+#[test]
+fn a_set_built_from_sorted_values_keeps_and_deletes_them() {
+    let built = "up : Set Int\nup = Set.fromVec (V.range 0 3000)\n\n\
+                 below : Set Int\nbelow = V.foldl (\\s i -> Set.insert (2999 - i) s) Set.empty (V.range 0 3000)\n\n\
+                 odd : Set Int\nodd = V.foldl (\\s i -> Set.delete (i * 2) s) up (V.range 0 1500)\n\n";
+    assert_eq!(
+        value(&format!(
+            "{ORDERED}{built}(Set.size up, up == below, V.toList (Set.toVec up) == V.toList (V.range 0 3000), \
+             Set.size odd, V.all (\\i -> Set.member i odd == (i % 2 == 1)) (V.range 0 3000), Set.minElem odd, Set.maxElem odd, \
+             Set.null (V.foldl (\\s i -> Set.delete i s) below (V.range 0 3000)), Set.size (Set.union odd up), Set.size (Set.diff up odd))\n"
+        )),
+        "(3000, True, True, 1500, True, Just 1, Just 2999, True, 3000, 1500)"
+    );
+}
+
 const HASHED: &str = "use Std.Collections.HashMap (HashMap, HashMapBy)\nuse Std.Collections.HashMap as HashMap\n\
                       use Std.Collections.List as L\nuse Std.Collections.Vector as V\nuse Std.Sort (sort)\n\
                       use Std.Hash (Hash, hash)\n\n\
