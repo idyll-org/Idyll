@@ -11,12 +11,16 @@
 //! Tactic mode ([`super::tactic`]) works on the notebook itself: each step
 //! is written into the file in the goal's place, and the goal worked on is
 //! shown above the prompt.
+//!
+//! The file tree ([`super::tree`]) is on the left when it is shown, and the
+//! file picker floats over the notebook while it is open.
 
 use super::doc::{Notebook, Piece};
 use super::editor::{CellEditor, Edit, Mode};
 use super::learn::{self, Answer};
 use super::prompt::{Prompt, Said};
 use super::tactic;
+use super::tree::{Picked, Picker, Tree, TreeStep};
 use super::worker::{Goal, Reply, Request, RunCell, Token};
 use crate::highlight::Theme;
 use idyllic::literate::Kind;
@@ -27,7 +31,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
 use ratatui::Frame;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long after a change the notebook is saved, and read again.
@@ -40,6 +44,8 @@ pub enum Focus {
     /// in a cell, editing it
     Edit,
     Prompt,
+    /// in the file tree
+    Tree,
 }
 
 /// What a key asks of whoever runs the screen.
@@ -57,6 +63,8 @@ pub struct Step {
     pub open: Option<PathBuf>,
     /// the course's contents, in place of this notebook
     pub contents: bool,
+    /// a file to hand to `$EDITOR` as it is (`o` in the file tree)
+    pub edit_file: Option<PathBuf>,
 }
 
 pub struct View {
@@ -113,6 +121,13 @@ pub struct View {
     goals: Vec<Goal>,
     /// the proof tactic mode is on, if it is on
     proof: Option<Proof>,
+    /// the file tree, once it has been shown, and whether it is now
+    tree: Option<Tree>,
+    tree_shown: bool,
+    /// the file picker, while it is open
+    picker: Option<Picker>,
+    /// `Ctrl-w` was pressed, and the next key says which pane to go to
+    window: bool,
     plain: bool,
 }
 
@@ -166,7 +181,84 @@ impl View {
             note: None,
             goals: Vec::new(),
             proof: None,
+            tree: None,
+            tree_shown: false,
+            picker: None,
+            window: false,
             plain: std::env::var_os("NO_COLOR").is_some(),
+        }
+    }
+
+    /// With `tree` as its file tree, shown or not, the notebook chosen in
+    /// it: a notebook opened from another one keeps the tree as it was.
+    pub fn with_tree(mut self, mut tree: Tree, shown: bool) -> Self {
+        tree.reveal(&self.notebook.path);
+        self.tree = Some(tree);
+        self.tree_shown = shown;
+        self
+    }
+
+    /// The file tree, to hand on to the next notebook, and whether it is
+    /// shown.
+    pub fn take_tree(&mut self) -> Option<(Tree, bool)> {
+        let shown = self.tree_shown;
+        self.tree_shown = false;
+        if self.focus == Focus::Tree {
+            self.focus = Focus::Cells;
+        }
+        self.tree.take().map(|t| (t, shown))
+    }
+
+    /// Whether the file tree is on the screen.
+    pub fn tree_shown(&self) -> bool {
+        self.tree_shown && self.tree.is_some()
+    }
+
+    /// The project's folder, where the tree and the picker start: the
+    /// package's, or else the notebook's own.
+    fn project(&self) -> PathBuf {
+        if let Some(t) = &self.tree {
+            return t.root.clone();
+        }
+        if let Some(p) = &self.package {
+            return p.clone();
+        }
+        match self.notebook.path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ => PathBuf::from("."),
+        }
+    }
+
+    /// `Space e`: show the file tree, and go to it, or hide it.
+    fn toggle_tree(&mut self) {
+        if self.tree_shown() {
+            self.tree_shown = false;
+            if self.focus == Focus::Tree {
+                self.focus = Focus::Cells;
+            }
+            return;
+        }
+        let root = self.project();
+        let tree = self.tree.get_or_insert_with(|| Tree::new(&root));
+        // (files may have come and gone since it was last shown)
+        tree.refresh();
+        tree.reveal(&self.notebook.path);
+        self.tree_shown = true;
+        self.focus = Focus::Tree;
+    }
+
+    /// A file chosen in the tree or the picker: a notebook opens in place
+    /// of this one, and anything else is said not to, for now.
+    fn open_file(&mut self, path: PathBuf, step: &mut Step) {
+        let same = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        if !idyllic::literate::is_literate(&path) {
+            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            self.message = format!("{name}: only notebooks (.lidl) open here for now; o in the file tree opens a file in $EDITOR");
+        } else if same(&path) == same(&self.notebook.path) {
+            self.focus = Focus::Cells;
+            self.message = "that is the notebook open".into();
+        } else {
+            step.open = Some(path);
         }
     }
 
@@ -530,6 +622,8 @@ impl View {
                 if self.lesson.is_some() {
                     entries.push(("l", "the lesson…"));
                 }
+                entries.push(("f", "open a file…"));
+                entries.push(("e", if self.tree_shown() { "hide the file tree" } else { "the file tree" }));
                 entries.push(("n", "a new notebook"));
                 entries.push(("Esc", "nothing"));
                 ("Space", entries)
@@ -771,12 +865,83 @@ impl View {
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let mut step = Step::default();
         self.message.clear();
+        if let Some(picker) = self.picker.as_mut() {
+            match picker.key(key) {
+                Picked::Nothing => {}
+                Picked::Close => self.picker = None,
+                Picked::Open(path) => {
+                    self.picker = None;
+                    self.open_file(path, &mut step);
+                }
+            }
+            return step;
+        }
+        let ctrl_w = key.code == KeyCode::Char('w') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if std::mem::take(&mut self.window) {
+            self.window_key(key);
+            return step;
+        }
+        if ctrl_w && self.space.is_none() && matches!(self.focus, Focus::Cells | Focus::Tree) {
+            self.window = true;
+            return step;
+        }
         match self.focus {
             Focus::Cells => self.cells_key(key, &mut step),
             Focus::Edit => self.edit_key(key),
             Focus::Prompt => self.prompt_key(key, &mut step),
+            Focus::Tree => self.tree_key(key, &mut step),
         }
         step
+    }
+
+    /// The key after `Ctrl-w`: `h` the file tree (shown, if it is not), `l`
+    /// the notebook, `w` (or `Ctrl-w` again) the other of the two.
+    fn window_key(&mut self, key: KeyEvent) {
+        let to_tree = match key.code {
+            KeyCode::Char('h') | KeyCode::Left => true,
+            KeyCode::Char('l') | KeyCode::Right => false,
+            KeyCode::Char('w') => self.focus != Focus::Tree,
+            _ => return,
+        };
+        if to_tree && !self.tree_shown() {
+            self.toggle_tree();
+        } else if to_tree {
+            self.focus = Focus::Tree;
+        } else {
+            self.focus = Focus::Cells;
+        }
+    }
+
+    fn tree_key(&mut self, key: KeyEvent, step: &mut Step) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // the Space menu works from the tree as from the cells
+        if self.space.is_some() || key.code == KeyCode::Char(' ') {
+            self.cells_key(key, step);
+            return;
+        }
+        let Some(tree) = self.tree.as_mut() else {
+            self.focus = Focus::Cells;
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.focus = Focus::Cells,
+            KeyCode::Char('q') => step.quit = true,
+            KeyCode::Char('c') if ctrl => step.quit = true,
+            KeyCode::Char(':') | KeyCode::Tab => {
+                self.focus = Focus::Prompt;
+                if key.code == KeyCode::Char(':') {
+                    self.prompt.set(":");
+                }
+            }
+            KeyCode::Char('o') => match tree.selected() {
+                Some(r) if !r.folder => step.edit_file = Some(r.path.clone()),
+                _ => self.message = "o opens a file in $EDITOR; choose a file first".into(),
+            },
+            _ => match tree.key(key) {
+                Some(TreeStep::File(path)) => self.open_file(path, step),
+                Some(TreeStep::Moved) | None => {}
+            },
+        }
     }
 
     fn cells_key(&mut self, key: KeyEvent, step: &mut Step) {
@@ -858,6 +1023,8 @@ impl View {
                     return;
                 }
                 KeyCode::Char('n') => step.new_notebook = true,
+                KeyCode::Char('e') => self.toggle_tree(),
+                KeyCode::Char('f') => self.picker = Some(Picker::new(&self.project())),
                 KeyCode::Char('g') => {
                     self.space = Some('g');
                     return;
@@ -945,12 +1112,26 @@ impl View {
         ])
         .areas(area);
         self.draw_header(frame, header);
+        // the tree on the left, when it is shown and there is room for it
+        let body = match self.tree.as_mut().filter(|_| self.tree_shown && body.width >= 48) {
+            Some(tree) => {
+                let w = (body.width / 4).clamp(20, 36);
+                let [left, right] = Layout::horizontal([Constraint::Length(w), Constraint::Min(8)]).areas(body);
+                tree.draw(frame, left, self.focus == Focus::Tree, &self.notebook.path, self.plain);
+                right
+            }
+            None => body,
+        };
         self.draw_body(frame, body);
         frame.render_widget(Paragraph::new(below), answer);
         self.draw_prompt(frame, prompt);
         self.draw_hints(frame, hints);
         if let Some(prefix) = self.space {
             self.draw_menu(frame, prefix, body);
+        }
+        if let Some(picker) = self.picker.as_mut() {
+            let over = Rect { height: area.height.saturating_sub(2), ..area };
+            picker.draw(frame, over, self.plain);
         }
     }
 
@@ -1375,6 +1556,10 @@ impl View {
     fn draw_hints(&self, frame: &mut Frame, area: Rect) {
         let hints = if !self.message.is_empty() {
             self.message.clone()
+        } else if self.picker.is_some() {
+            "FILES  type to narrow · ↑↓ choose · Enter open · Esc close".into()
+        } else if self.window {
+            "Ctrl-w  h the file tree · l the notebook · w the other".into()
         } else if let Some(prefix) = self.space {
             let (title, _) = self.menu(prefix);
             format!("{title}: the next key says what to do · Esc nothing")
@@ -1383,6 +1568,8 @@ impl View {
                 Mode::Insert => "INSERT  type · Enter a new line · Tab two spaces · Esc normal mode".into(),
                 Mode::Normal => "NORMAL  hjkl w b e move · x line · d c change · y p · u undo · i a o insert · Esc leave".into(),
             }
+        } else if self.focus == Focus::Tree {
+            "TREE  j/k move · Enter/l open · h close · o $EDITOR · Ctrl-w l the notebook · Space e hide · Esc back".into()
         } else if self.focus == Focus::Prompt && self.proof.is_some() {
             "TACTIC  intro x · intros · exact e · apply f · cases x · induction x · search · undo · :qed keep · :abandon".into()
         } else if self.focus == Focus::Prompt {
@@ -1391,7 +1578,7 @@ impl View {
             if self.lesson.is_some() {
                 "j/k cell · Enter edit · Space l k check · Space l h hint · Space r run · Tab prompt · q quit".into()
             } else {
-                "j/k cell · Enter edit · o new cell · Space r run · Space R run all · Space c cells · Tab prompt · q quit".into()
+                "j/k cell · Enter edit · o new cell · Space r run · Space f files · Space e tree · Tab prompt · q quit".into()
             }
         };
         frame.render_widget(Paragraph::new(Line::styled(format!(" {hints}"), self.dim())), area);
@@ -1731,5 +1918,128 @@ mod tests {
         let s = screen(&mut v, 60, 30);
         assert!(!s.iter().any(|l| l.contains("╭ Space")), "the menu goes once a key is chosen: {}", s.join("\n"));
         assert!(s.iter().any(|l| l.starts_with("─ goals: 0 ")), "{}", s.join("\n"));
+    }
+
+    /// A folder of notebooks and a file that is not one, and the view of
+    /// the first notebook in it.
+    fn project_view(tag: &str) -> (PathBuf, View) {
+        let dir = std::env::temp_dir().join(format!("idyll-notebook-project-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("more")).expect("a scratch directory");
+        std::fs::write(dir.join("Collatz.lidl"), BOOK).expect("written");
+        std::fs::write(dir.join("Primes.lidl"), "# Primes\n").expect("written");
+        std::fs::write(dir.join("Notes.txt"), "notes\n").expect("written");
+        std::fs::write(dir.join("more/Deep.lidl"), "# Deep\n").expect("written");
+        let v = View::new(Notebook::open(&dir.join("Collatz.lidl")).expect("read"), None).plain();
+        (dir, v)
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn space_e_shows_the_file_tree_beside_the_notebook_and_ctrl_w_moves_between_them() {
+        let (dir, mut v) = project_view("tree");
+        let s = screen(&mut v, 80, 30);
+        assert!(!s.iter().any(|l| l.contains("Primes.lidl")), "no tree yet: {}", s.join("\n"));
+        press(&mut v, " e");
+        assert!(v.tree_shown());
+        assert_eq!(v.focus, Focus::Tree);
+        let s = screen(&mut v, 80, 30);
+        let all = s.join("\n");
+        // folders first, the notebook open chosen, and the notebook beside
+        let row = |name: &str| s.iter().position(|l| l.contains(name)).unwrap_or_else(|| panic!("no {name:?} in\n{all}"));
+        assert!(row("▸ more/") < row("│›  Collatz.lidl"), "{all}");
+        assert!(row("│›  Collatz.lidl") < row("│   Notes.txt"), "{all}");
+        assert!(s.iter().any(|l| l.contains("Notes.txt")), "{all}");
+        assert!(s.iter().any(|l| l.contains("│ steps n = n")), "the notebook beside the tree: {all}");
+        assert!(s.last().is_some_and(|l| l.contains("TREE")), "{all}");
+        // Ctrl-w l, the notebook, and its keys again; Ctrl-w h, the tree
+        v.key(ctrl('w'));
+        v.key(key('l'));
+        assert_eq!(v.focus, Focus::Cells);
+        v.key(key('j'));
+        assert_eq!(v.selected_cell(), None, "j moves in the notebook");
+        v.key(ctrl('w'));
+        v.key(key('h'));
+        assert_eq!(v.focus, Focus::Tree);
+        v.key(ctrl('w'));
+        v.key(ctrl('w'));
+        assert_eq!(v.focus, Focus::Cells, "Ctrl-w twice, the other one");
+        // Space e again hides it
+        press(&mut v, " e");
+        assert!(!v.tree_shown());
+        assert!(!screen(&mut v, 80, 30).iter().any(|l| l.contains("Primes.lidl")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_notebook_chosen_in_the_tree_opens_and_another_file_is_said_not_to() {
+        let (dir, mut v) = project_view("open");
+        press(&mut v, " e");
+        // more/, then into it: Deep.lidl
+        press(&mut v, "gll");
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(step.open.map(|p| p.canonicalize().expect("there")), Some(dir.join("more/Deep.lidl").canonicalize().expect("there")));
+        // Notes.txt is last but one
+        press(&mut v, "Gk");
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(step.open.is_none());
+        let s = screen(&mut v, 100, 30);
+        assert!(s.last().is_some_and(|l| l.contains("Notes.txt: only notebooks (.lidl) open here for now")), "{}", s.join("\n"));
+        let step = v.key(key('o'));
+        assert_eq!(step.edit_file.map(|p| p.canonicalize().expect("there")), Some(dir.join("Notes.txt").canonicalize().expect("there")));
+        // the notebook open is not opened again
+        press(&mut v, "k");
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(step.open.is_none(), "{:?}", v.tree.as_ref().and_then(|t| t.selected()));
+        assert_eq!(v.focus, Focus::Cells);
+        // Esc, from the tree, is back to the notebook too
+        v.key(ctrl('w'));
+        v.key(key('h'));
+        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(v.focus, Focus::Cells);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn space_f_floats_a_picker_over_the_notebook_that_opens_what_is_typed() {
+        let (dir, mut v) = project_view("picker");
+        press(&mut v, " ");
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("│ f    open a file…")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("│ e    the file tree")), "{}", s.join("\n"));
+        press(&mut v, "f");
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("Open a file · 4 of 4")), "{}", s.join("\n"));
+        assert!(s.last().is_some_and(|l| l.contains("FILES")), "{}", s.join("\n"));
+        // keys go to the picker while it is open: q is typed, not quit
+        press(&mut v, "deep");
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("Open a file · 1 of 4")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("› more/Deep.lidl")), "{}", s.join("\n"));
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(step.open.map(|p| p.canonicalize().expect("there")), Some(dir.join("more/Deep.lidl").canonicalize().expect("there")));
+        assert!(!screen(&mut v, 60, 30).iter().any(|l| l.contains("Open a file")), "closed once chosen");
+        // Esc closes it, and q is the picker's while it is open
+        press(&mut v, " fq");
+        assert!(!v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)).quit);
+        assert!(!screen(&mut v, 60, 30).iter().any(|l| l.contains("Open a file")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tree_goes_on_to_the_next_notebook_as_it_was() {
+        let (dir, mut v) = project_view("hand-on");
+        press(&mut v, " e");
+        let (tree, shown) = v.take_tree().expect("a tree");
+        assert!(shown);
+        assert_eq!(v.focus, Focus::Cells);
+        let next = View::new(Notebook::open(&dir.join("Primes.lidl")).expect("read"), None).plain().with_tree(tree, shown);
+        assert!(next.tree_shown());
+        let chosen = next.tree.as_ref().and_then(|t| t.selected()).map(|r| r.path.clone());
+        assert_eq!(chosen, Some(dir.join("Primes.lidl").canonicalize().expect("there")), "the notebook open is chosen in it");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

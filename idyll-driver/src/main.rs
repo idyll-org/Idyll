@@ -60,9 +60,10 @@ struct Cli {
     /// entry.
     #[arg(long)]
     debug: bool,
-    /// `idyll` alone: the line REPL, rather than the notebooks' start
-    /// screen. Without a terminal it is the line REPL anyway.
-    #[arg(long)]
+    /// `idyll` alone and `idyll repl`: the line REPL, rather than the
+    /// notebooks' start screen or the project's notebook. Without a
+    /// terminal it is the line REPL anyway.
+    #[arg(long, global = true)]
     plain: bool,
 }
 
@@ -152,6 +153,11 @@ enum Cmd {
     /// modules and what it depends on are in scope, and it is read again
     /// when one of its files changes (or on `:reload`), keeping what was
     /// defined at the prompt. `idyll --plain` is the REPL outside any package.
+    ///
+    /// On a terminal, without `--plain`, the package opens as a project: a
+    /// notebook (the one named, or the first in `notebooks/`) with the file
+    /// tree at the package's root beside it, or the start screen if it has
+    /// none.
     Repl {
         /// The package, or a directory or file inside it.
         #[arg(default_value = ".")]
@@ -558,6 +564,13 @@ fn command() -> ExitCode {
         None => match idyll::notebook::start(&opts) {
             idyll::notebook::Left::Done(code) => code,
             idyll::notebook::Left::LineRepl { tour } => repl::run_starting(&opts, cli.cut, None, tour.then_some(":tour")),
+        },
+        // on a terminal, the package as a project in the notebook
+        Some(Cmd::Repl { path }) if !cli.plain && idyll::notebook::has_terminal() => match idyll::notebook::project(&opts, &path) {
+            Some(idyll::notebook::Left::Done(code)) => code,
+            Some(idyll::notebook::Left::LineRepl { tour }) => repl::run_starting(&opts, cli.cut, Some(&path), tour.then_some(":tour")),
+            // in no package: the line REPL says so, as it always has
+            None => repl::run(&opts, cli.cut, Some(&path)),
         },
         Some(Cmd::Repl { path }) => repl::run(&opts, cli.cut, Some(&path)),
         Some(Cmd::Notebook { path }) => idyll::notebook::run(&opts, &path),
