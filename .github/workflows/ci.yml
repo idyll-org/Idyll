@@ -1,6 +1,6 @@
 # What `master` has to pass: the Rust compiler's tests (compiler/, the
-# driver's and the reference interpreter's), boot/'s comparisons with the
-# Rust compiler (boot/, the compiler written in Idyll, built by the Rust
+# driver's and the reference interpreter's), IdyllBoot/'s comparisons with the
+# Rust compiler (IdyllBoot/, the compiler written in Idyll, built by the Rust
 # compiler), and every program of the Cut corpus, on each of Idyll's
 # runtimes.
 #
@@ -12,7 +12,7 @@
 #
 # The jobs run side by side, each on a runner of its own. The runtimes are
 # their nightly builds (scripts/install.sh --runtimes-only), and the
-# compiler's tests, the reference interpreter's and boot/'s run programs on
+# compiler's tests, the reference interpreter's and IdyllBoot/'s run programs on
 # them.
 
 name: ci

@@ -22,8 +22,8 @@ the repository root do the same.)
 When Chris decides a new style rule, add it to docs/STYLE.md with the date,
 in the same PR as the code that follows it.
 
-`boot/` follows the guide too, but changes there belong to the bootstrap
-work: tell that work about a rule rather than rewriting `boot/` from
+`IdyllBoot/` follows the guide too, but changes there belong to the bootstrap
+work: tell that work about a rule rather than rewriting `IdyllBoot/` from
 another task.
 
 ## Releasing
