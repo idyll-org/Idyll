@@ -1789,7 +1789,7 @@ impl Checker {
                 self.record(b.id, quoted);
                 // and nothing after it sees it with anything unknown in it
                 if self.lets == 0 {
-                    self.close_definition(ctx, &[]);
+                    self.close_definition(ctx, &[], &[]);
                 }
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
@@ -1886,7 +1886,11 @@ impl Checker {
                     members = members.into_iter().map(|(u, core)| (u, self.resolve(&core, ctx_rec.lvl))).collect();
                     members = members.into_iter().map(|(u, core)| (u, self.specialize(&ctx_rec, &core, ctx_rec.lvl))).collect();
                     views = views.into_iter().map(|v| v.map(|v| self.specialize(&ctx_rec, &self.resolve(&v, ctx_rec.lvl), ctx_rec.lvl))).collect();
-                    sound = self.close_definition(&ctx_rec, &named);
+                    let traits = named.iter().filter(|(_, _, _, ty)| self.instance_said(ctx_rec.lvl, ty).is_some()).map(|(u, ..)| *u);
+                    let traits: HashSet<usize> = traits.collect();
+                    let seen: Vec<(usize, Rc<Core>)> =
+                        members.iter().zip(&views).filter(|((u, _), _)| traits.contains(u)).filter_map(|((u, _), v)| Some((*u, v.clone()?))).collect();
+                    sound = self.close_definition(&ctx_rec, &named, &seen);
                     // an instance with no parameters: what of it a method
                     // call can be made into
                     for (u, core) in &members {
@@ -1902,7 +1906,8 @@ impl Checker {
                 //    opaque. (Checking it normalises each body, which for
                 //    `Std.Json`'s parsers, combinators unfolded into
                 //    combinators, took most of the time Std took to check.)
-                //    An instance is vouched for too, and is checked as ever.
+                //    An instance one is vouched for, or derived, is checked as
+                //    ever, and nothing is said of it.
                 let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)

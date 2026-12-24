@@ -20,7 +20,7 @@
 //! wrote to every rule that what is written by hand is held to.
 
 use crate::pipeline::{self, Deps, Options, PackageSource, Stage};
-use idyllic_ast::{Ctor, Data, Ident, Icit, LAttr, LData, LTerm, Lit, Program, Term, Use, Visibility};
+use idyllic_ast::{Ctor, Data, Decl, Ident, Icit, LAttr, LData, LDecl, LTerm, Lit, Program, Rhs, Term, Use, Visibility};
 use idyllic_diagnostics::Diagnostic;
 use idyllic_parser::Fixities;
 use idyllic_span::{SourceMap, Span};
@@ -198,8 +198,20 @@ fn mentions(d: &Diagnostic, name: &str) -> bool {
     d.message.contains(name) || d.labels.iter().any(|l| l.message.contains(name))
 }
 
+/// Take the instances a derive wrote to end, as those the compiler writes
+/// for `@derive` itself are.
+fn vouch(written: &mut Program) {
+    let instance = |d: &LDecl| match &d.node {
+        Decl::Def(name, _, _, Rhs::Plain(body)) if matches!(body.node, Term::RecordOf(..)) => Some(name.clone()),
+        _ => None,
+    };
+    written.terminating.extend(written.decls.iter().filter_map(instance));
+    written.modules.iter_mut().for_each(|(_, m)| vouch(m));
+}
+
 /// Add what a derive wrote to the module.
-fn add(program: &mut Program, written: Program, at: Span, diagnostics: &mut Vec<Diagnostic>) {
+fn add(program: &mut Program, mut written: Program, at: Span, diagnostics: &mut Vec<Diagnostic>) {
+    vouch(&mut written);
     let Program { datas, effects, decls, uses, visibility, terminating, tests, exports, extracts, hints, match_patterns, linear: _, body, modules } = written;
     if body.is_some() {
         diagnostics.push(Diagnostic::error("a derive wrote an expression; it may only write declarations").label(at, "this derive"));

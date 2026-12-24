@@ -73,10 +73,12 @@ impl Checker {
     /// before anything after it has it in scope. `top` is its recursive
     /// group, if it is in one, in `ctx`: whether that is seen to end, as far
     /// as what is inside it is concerned.
-    pub(super) fn close_definition(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
+    /// `views` are those of its instances that have a part left out (see
+    /// [`Checker::without_div_parts`]), without it.
+    pub(super) fn close_definition(&mut self, ctx: &Ctx, top: &[Member], views: &[(usize, Rc<Core>)]) -> bool {
         self.settle_definition();
         self.report_unsolved_metas();
-        self.judge_closed(ctx, top)
+        self.judge_closed(ctx, top, views)
     }
 
     /// The end of a type in `ctx` that nothing follows, a signature's (which
@@ -94,7 +96,7 @@ impl Checker {
         self.report_unsaid(open, binds);
         // (a `_` something in it filled in)
         self.report_holes();
-        self.judge_closed(ctx, &[]);
+        self.judge_closed(ctx, &[], &[]);
     }
 
     /// A type just closed, `core`, with what was found of it in its place:
@@ -106,7 +108,7 @@ impl Checker {
     /// What every declaration comes to, once what it left open is settled:
     /// what was decided of something not known then, decided again; and then
     /// nothing is unknown, and what is defined inside it is judged.
-    fn judge_closed(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
+    fn judge_closed(&mut self, ctx: &Ctx, top: &[Member], views: &[(usize, Rc<Core>)]) -> bool {
         self.check_solutions();
         self.check_linear_wants();
         self.check_row_wants();
@@ -117,7 +119,7 @@ impl Checker {
             debug_assert!(false, "{what} outlived its declaration");
             self.error(NodeId(0), TypeErrorKind::Outlived(what));
         }
-        self.judge_nested(ctx, top)
+        self.judge_nested(ctx, top, views)
     }
 
     /// Something left open in what has been closed, if anything is: nothing
@@ -189,7 +191,7 @@ impl Checker {
     ///
     /// A type has terms in it, and so may have any of this, as a definition
     /// does: a constructor's, an operation's, a native's.
-    fn judge_nested(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
+    fn judge_nested(&mut self, ctx: &Ctx, top: &[Member], views: &[(usize, Rc<Core>)]) -> bool {
         let nested = std::mem::take(&mut self.nested);
         let mark = std::mem::replace(&mut self.rec_closed, self.rec_defs.len());
         if nested.is_empty() {
@@ -223,7 +225,8 @@ impl Checker {
         // for what is at the top level, and so every call of it given that
         let base = ctx.lvl;
         let at: HashMap<usize, Lvl> = nested.iter().map(|n| (n.unique, n.ctx.lvl)).collect();
-        let defs: Vec<(usize, Lvl, Rc<Core>)> = self.rec_defs[mark..].iter().map(|d| (d.unique, d.lvl, d.core.clone())).collect();
+        let seen = |d: &super::RecDef| views.iter().find(|(u, _)| *u == d.unique).map_or(&d.core, |(_, v)| v).clone();
+        let defs: Vec<(usize, Lvl, Rc<Core>)> = self.rec_defs[mark..].iter().map(|d| (d.unique, d.lvl, seen(d))).collect();
         let lifted: Vec<(usize, Rc<Core>)> = defs
             .iter()
             .map(|(u, lvl, core)| {
@@ -292,6 +295,10 @@ impl Checker {
                 if ended.ends {
                     continue;
                 }
+                let within: HashMap<usize, &Ctx> = nested.iter().map(|n| (n.unique, &n.ctx)).collect();
+                if self.end_by_method(ctx, &group, &within).is_some_and(|e| e.ends) {
+                    continue;
+                }
                 // (what counts may be under a test in another of them)
                 match ended.counted {
                     Counted::No | Counted::Observed => ended.counted,
@@ -322,7 +329,9 @@ impl Checker {
             return;
         }
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
-        if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
+        if let Some(of) = self.instance_said(lvl, ty) {
+            self.error(node, TypeErrorKind::InstanceMayNotTerminate(of));
+        } else if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
             self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted));
         }
     }

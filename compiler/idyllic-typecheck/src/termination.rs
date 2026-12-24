@@ -79,6 +79,7 @@
 //! identified by its binding site, so its instances could not be told apart.
 
 use super::core::{CaseAlt, Core, Head, Lvl};
+use super::instances::{Around, Made, Methods};
 use super::value::{Elim, Env, Spine, Value};
 use super::{BinderInfo, Checker, Ctx};
 use std::collections::{HashMap, HashSet};
@@ -169,7 +170,7 @@ impl Judging {
 
 /// How a call's argument relates to one of the caller's parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Rel {
+pub(super) enum Rel {
     Unknown,
     Same,
     Smaller,
@@ -189,10 +190,20 @@ impl Rel {
 /// A call's summary: for each of the callee's parameters, the caller's
 /// parameter its argument came from, and how it relates to it. Each
 /// "parameter" is a [`Slot`].
-type Summary = Vec<Option<(usize, Rel)>>;
+pub(super) type Summary = Vec<Option<(usize, Rel)>>;
 
 /// A call: from which member of the group, to which, and its summary.
-type Call = (usize, usize, Summary);
+pub(super) type Call = (usize, usize, Summary);
+
+/// What a member of a group is to a walk.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Place {
+    /// the definition of that number
+    Definition(usize),
+    /// an instance, each of its methods a definition (see
+    /// [`super::instances`])
+    Instance,
+}
 
 /// What the size-change test compares, of a definition of `n` parameters:
 /// the parameters themselves, and with measures (see the module docs) each
@@ -268,6 +279,10 @@ pub(super) struct Ends {
     /// whether there is something in it still to be found, which may yet
     /// be a call
     pub(super) unknown: bool,
+    /// whether it is only seen to with each method of its instances a
+    /// definition of its own (see [`super::instances`]), which says nothing
+    /// of whether to unfold them
+    pub(super) by_method: bool,
 }
 
 /// Whether a call of a group that is not seen to end counts an `Int` with no
@@ -312,7 +327,7 @@ impl Checker {
         // definition with effects is not one, since it is not a parameter.
         // And only what is all there: what is still to be found in it might
         // be a call of it
-        if ended.ends && !ended.unknown && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
+        if ended.ends && !ended.unknown && !ended.by_method && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
             for (u, core) in members {
                 let (arity, body) = lambdas_of(core);
                 self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
@@ -335,7 +350,12 @@ impl Checker {
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =
             members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
-        Ends { unknown, ..self.all_end(ctx.lvl, &group) }
+        let ended = self.all_end(ctx.lvl, &group);
+        let ended = match ended.ends {
+            true => ended,
+            false => self.end_by_method(ctx, &group, &HashMap::new()).unwrap_or(ended),
+        };
+        Ends { unknown, ..ended }
     }
 
     /// While `go` runs, bodies being made normal to look for the calls in
@@ -369,22 +389,39 @@ impl Checker {
     /// many arguments it takes. They may share their parts (see
     /// [`Checker::quote_shared`]).
     pub(super) fn all_end(&self, base: Lvl, group: &[(usize, &Rc<Core>, usize)]) -> Ends {
-        let index: HashMap<usize, usize> = group.iter().enumerate().map(|(i, (u, ..))| (*u, i)).collect();
-        let arities: Vec<usize> = group.iter().map(|(.., n)| *n).collect();
+        let index = group.iter().enumerate().map(|(i, (u, ..))| (*u, Place::Definition(i))).collect();
+        let parts: Vec<(usize, Rc<Core>, bool)> = group
+            .iter()
+            .map(|(_, body, arity)| {
+                let (n, inner) = lambdas(body, *arity);
+                (n, inner.clone(), false)
+            })
+            .collect();
+        self.judge(base, &parts, &index, None)
+    }
+
+    /// The test, of definitions each of so many parameters, with what is
+    /// under them and whether what it calls is not looked at; `index` says
+    /// what each member of the group is.
+    pub(super) fn judge(&self, base: Lvl, parts: &[(usize, Rc<Core>, bool)], index: &HashMap<usize, Place>, by: Option<&Methods>) -> Ends {
+        let arities: Vec<usize> = parts.iter().map(|(n, ..)| *n).collect();
         let mut calls: HashSet<Call> = HashSet::new();
         let mut counted = Counted::No;
         let mut corecursive = false;
         let mut mentions = HashMap::new();
         let closed = std::cell::RefCell::new(HashMap::new());
-        for (f, (_, body, _)) in group.iter().enumerate() {
-            let (n, inner) = lambdas(body, arities[f]);
+        for (f, (n, inner, vouched)) in parts.iter().enumerate() {
+            let n = *n;
+            if *vouched {
+                continue;
+            }
             let mut walk = Walk {
                 base,
                 origin: (0..n).map(|p| Some((p, Rel::Same))).collect(),
                 splits: Vec::new(),
                 facts: Vec::new(),
                 counted,
-                index: &index,
+                index,
                 arities: &arities,
                 from: f,
                 calls: &mut calls,
@@ -394,19 +431,23 @@ impl Checker {
                 closed: &closed,
                 credit: Some(0),
                 corecursive,
+                by,
+                made: by.map_or_else(Vec::new, |_| Walk::parameters_made(n)),
+                around: Around::Unknown,
             };
             walk.term(inner, base + n);
             counted = walk.counted;
             corecursive = walk.corecursive;
         }
         let sizes: Vec<usize> = arities.iter().map(|&n| slots(n)).collect();
+        if by.is_some() && std::env::var("IEDBG").is_ok() { for c in &calls { eprintln!("  call {c:?}"); } } // DBG
         let ends = terminates(&calls.into_iter().collect::<Vec<_>>(), &sizes);
         let counted = match counted {
             _ if ends => Counted::No,
             Counted::No | Counted::Up if corecursive => Counted::Observed,
             counted => counted,
         };
-        Ends { ends, counted, unknown: false }
+        Ends { ends, counted, unknown: false, by_method: by.is_some() }
     }
 
     /// The instances of a recursive group checked at the top level that do
@@ -624,7 +665,7 @@ fn closed(c: &Core, depth: usize, known: &mut HashMap<(*const Core, usize), bool
 
 /// Up to `most` of the lambdas a term starts with: how many, and what is
 /// under them.
-fn lambdas(mut c: &Rc<Core>, most: usize) -> (usize, &Rc<Core>) {
+pub(super) fn lambdas(mut c: &Rc<Core>, most: usize) -> (usize, &Rc<Core>) {
     let mut n = 0;
     while let (true, Core::Lam(_, body)) = (n < most, &**c) {
         n += 1;
@@ -656,12 +697,12 @@ fn lambdas_of(mut c: &Rc<Core>) -> (usize, &Rc<Core>) {
 
 /// Where a variable came from: which of the definition's parameters, and
 /// how it relates to it.
-type Origin = Option<(usize, Rel)>;
+pub(super) type Origin = Option<(usize, Rel)>;
 
 /// Collecting a definition's calls to its group.
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     /// the level of the definition's first parameter
-    base: Lvl,
+    pub(super) base: Lvl,
     /// for each variable from `base` on: which parameter it came out of,
     /// and whether it is smaller than it
     origin: Vec<Origin>,
@@ -674,17 +715,17 @@ struct Walk<'a> {
     facts: Vec<Fact>,
     /// whether a call counts with no test to stop it
     counted: Counted,
-    index: &'a HashMap<usize, usize>,
-    arities: &'a [usize],
-    from: usize,
-    calls: &'a mut HashSet<Call>,
+    pub(super) index: &'a HashMap<usize, Place>,
+    pub(super) arities: &'a [usize],
+    pub(super) from: usize,
+    pub(super) calls: &'a mut HashSet<Call>,
     /// whether a term mentions a member of the group, by its address: one
     /// that does not has no call in it to walk to
     mentions: &'a mut HashMap<*const Core, bool>,
     /// the terms walked already, each with what was known there: a term
     /// walked again where the same is known finds the same calls
     walked: HashSet<(*const Core, Lvl, Known)>,
-    chk: &'a Checker,
+    pub(super) chk: &'a Checker,
     /// which terms have nothing in them from outside (see [`closed`])
     closed: &'a std::cell::RefCell<HashMap<(*const Core, usize), bool>>,
     /// Where what a term gives is what the definition gives, or a part of
@@ -702,14 +743,21 @@ struct Walk<'a> {
     credit: Option<i64>,
     /// whether it builds a `cocase` where what it gives is the definition's
     corecursive: bool,
+    /// the instances of the group, where each of their methods is a
+    /// definition of its own (see [`super::instances`]); and then, of each
+    /// variable from `base` on, what it is made of, and what the term walked
+    /// is called with, if it is a function given to something
+    pub(super) by: Option<&'a Methods<'a>>,
+    pub(super) made: Vec<Made>,
+    pub(super) around: Around,
 }
 
 /// What a walk knows at a term, besides the term: its `origin`, `splits` and
-/// `facts`, and its `credit`.
-type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>, Option<i64>);
+/// `facts`, its `credit`, and its `made` and `around`.
+type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>, Option<i64>, Vec<Made>, Around);
 
 impl Walk<'_> {
-    fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
+    pub(super) fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
         if let Core::Var(i, _) = c {
             let at = (lvl - i - 1).checked_sub(self.base)?;
             return self.origin.get(at).copied().flatten();
@@ -897,12 +945,14 @@ impl Walk<'_> {
             })
     }
 
-    /// The summary of a call of a definition of `m` parameters with `args`.
-    fn summary(&mut self, m: usize, args: &[&Core], lvl: Lvl) -> Summary {
+    /// The summary of a call of a definition of `m` parameters with `args`
+    /// (one of them `None` is not known).
+    pub(super) fn summary(&mut self, m: usize, args: &[Option<&Core>], lvl: Lvl) -> Summary {
         let n = self.arities[self.from];
-        let origins: Vec<Origin> = (0..m).map(|j| args.get(j).and_then(|a| self.origin_of(a, lvl))).collect();
-        let params: Vec<Option<usize>> = (0..m).map(|j| args.get(j).and_then(|a| self.param(a, lvl))).collect();
-        let steps: Vec<Option<(usize, i64)>> = (0..m).map(|j| args.get(j).and_then(|a| self.stepped(a, lvl))).collect();
+        let args: Vec<Option<&Core>> = (0..m).map(|j| args.get(j).copied().flatten()).collect();
+        let origins: Vec<Origin> = (0..m).map(|j| args[j].and_then(|a| self.origin_of(a, lvl))).collect();
+        let params: Vec<Option<usize>> = (0..m).map(|j| args[j].and_then(|a| self.param(a, lvl))).collect();
+        let steps: Vec<Option<(usize, i64)>> = (0..m).map(|j| args[j].and_then(|a| self.stepped(a, lvl))).collect();
         for &(p, k) in steps.iter().flatten() {
             if k < 0 && !self.below(p) {
                 self.counted = Counted::Down;
@@ -948,10 +998,14 @@ impl Walk<'_> {
             .collect()
     }
 
-    fn under(&mut self, n: usize, origin: Origin, body: &Core, lvl: Lvl) {
+    fn under(&mut self, n: usize, origin: Origin, made: Made, body: &Core, lvl: Lvl) {
         self.origin.extend(std::iter::repeat_n(origin, n));
+        if self.by.is_some() {
+            self.made.extend(std::iter::repeat_n(made, n));
+        }
         self.term(body, lvl + n);
         self.origin.truncate(self.origin.len() - n);
+        self.made.truncate(self.origin.len());
     }
 
     /// Whether a term mentions a member of the group, as only such a term
@@ -991,10 +1045,17 @@ impl Walk<'_> {
     }
 
     /// [`Walk::term`], at `credit`.
-    fn term_at(&mut self, credit: Option<i64>, c: &Core, lvl: Lvl) {
+    pub(super) fn term_at(&mut self, credit: Option<i64>, c: &Core, lvl: Lvl) {
         let around = std::mem::replace(&mut self.credit, credit);
         self.term_here(c, lvl);
         self.credit = around;
+    }
+
+    /// [`Walk::term`], of what is no function the one walked is called with.
+    fn term_apart(&mut self, c: &Core, lvl: Lvl) {
+        let around = std::mem::take(&mut self.around);
+        self.term_at(None, c, lvl);
+        self.around = around;
     }
 
     fn term_here(&mut self, c: &Core, lvl: Lvl) {
@@ -1003,25 +1064,34 @@ impl Walk<'_> {
         }
         let mut facts = self.facts.clone();
         facts.sort_unstable();
-        let known = (self.origin.clone(), self.splits.clone(), facts, self.credit);
+        let known = (self.origin.clone(), self.splits.clone(), facts, self.credit, self.made.clone(), self.around.clone());
         if !self.walked.insert((c, lvl, known)) {
             return;
         }
         let credit = self.credit;
+        if self.instance_term(c, lvl) {
+            return;
+        }
         match c {
             // (what a function gives, given its argument, is what it gives)
-            Core::Lam(_, body) => self.under(1, None, body, lvl),
+            Core::Lam(_, body) => {
+                let (made, rest) = self.around.applied();
+                let around = std::mem::replace(&mut self.around, rest);
+                self.under(1, None, made, body, lvl);
+                self.around = around;
+            }
             Core::Pi { grade, in_type, dom, cod, .. } => {
                 self.credit = None;
                 self.term(grade, lvl);
                 self.term(in_type, lvl);
                 self.term(dom, lvl);
-                self.under(1, None, cod, lvl);
+                self.under(1, None, None, cod, lvl);
             }
             Core::Let(_, e, body) => {
-                self.term_at(None, e, lvl);
+                self.term_apart(e, lvl);
                 let o = self.origin_of(e, lvl);
-                self.under(1, o, body, lvl);
+                let made = self.let_made(e, lvl);
+                self.under(1, o, made, body, lvl);
             }
             // what comes out of a split is smaller than what went in; and a
             // branch of a test knows what the test said
@@ -1030,10 +1100,11 @@ impl Walk<'_> {
                 // the one way it goes: see `Checker::judging`)
                 if !self.mentions_member(scrutinee) {
                     if let Some((alt, _)) = self.chosen(scrutinee, alts) {
-                        return self.under(alt.vars.len(), None, &alt.body, lvl);
+                        return self.under(alt.vars.len(), None, None, &alt.body, lvl);
                     }
                 }
-                self.term_at(None, scrutinee, lvl);
+                self.term_apart(scrutinee, lvl);
+                let fields = self.fields_made(scrutinee, lvl);
                 let whole = self.origin_of(scrutinee, lvl);
                 let o = whole.map(|(p, _)| (p, Rel::Smaller));
                 let test = self.condition(scrutinee, lvl);
@@ -1048,7 +1119,7 @@ impl Walk<'_> {
                     }
                     .filter(|f| !self.facts.contains(f));
                     self.facts.extend(fact);
-                    self.under(alt.vars.len(), o, &alt.body, lvl);
+                    self.under(alt.vars.len(), o, fields.clone(), &alt.body, lvl);
                     if fact.is_some() {
                         self.facts.pop();
                     }
@@ -1070,8 +1141,9 @@ impl Walk<'_> {
                 // it may observe as often as it likes)
                 let mut given = None;
                 if let Core::Opaque(u, _) = head {
-                    if let Some(&to) = self.index.get(u) {
-                        let summary = self.summary(self.arities[to], &args, lvl);
+                    if let Some(&Place::Definition(to)) = self.index.get(u) {
+                        let mut summary = self.summary(self.arities[to], &args.iter().map(|a| Some(*a)).collect::<Vec<_>>(), lvl);
+                        self.claim_arguments(to, &args, lvl, &mut summary);
                         self.calls.insert((self.from, to, summary));
                     } else if self.chk.ctors.contains_key(u) {
                         given = credit;
@@ -1079,8 +1151,11 @@ impl Walk<'_> {
                 } else {
                     self.term(head, lvl);
                 }
-                for a in args {
+                let called = self.given_to(head, &args, lvl);
+                for (a, called) in args.into_iter().zip(called) {
+                    let around = std::mem::replace(&mut self.around, called);
                     self.term_at(given, a, lvl);
+                    self.around = around;
                 }
             }
             Core::Row(labels, tails) => {

@@ -110,6 +110,7 @@ mod elab;
 mod eval;
 mod exports;
 pub mod handlers;
+mod instances;
 mod linear;
 mod literals;
 mod nats;
@@ -554,6 +555,8 @@ pub enum TypeErrorKind {
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
     MayNotTerminate(String, termination::Counted),
+    /// an instance, of this, a method of which is not seen to end
+    InstanceMayNotTerminate(Rc<Core>),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -1056,6 +1059,9 @@ impl TypeError {
                     termination::Counted::Up | termination::Counted::No => div,
                 })
             }
+            TypeErrorKind::InstanceMayNotTerminate(of) => Diagnostic::error(format!("instance {of} may not terminate"))
+                .label(here, "a method of it calls itself, or may, and no argument gets smaller on every round")
+                .help("a method that may not end says so in the trait, with ! Div on its type; @terminating before the instance says that this one does end, though it cannot be seen to"),
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))
@@ -2232,7 +2238,7 @@ pub fn check_module_placed(
             // (its type shown with what is not known of it as unknown)
             tc.settle_definition();
             let ty = tc.quote(ctx.lvl, ty);
-            tc.close_definition(&ctx, &[]);
+            tc.close_definition(&ctx, &[], &[]);
             Some((core, ty))
         }
         // `main ()`
@@ -2261,7 +2267,7 @@ pub fn check_module_placed(
     // instances of traits: where they live, and that no two overlap
     tc.check_instances(&ctx, m);
     tc.linear_top_level(&ctx, &m.groups, &owed, uses);
-    tc.close_definition(&ctx, &[]);
+    tc.close_definition(&ctx, &[], &[]);
     // the prelude's own definitions, which come first
     let prelude_lets: Vec<(String, Rc<Core>)> = m
         .groups
