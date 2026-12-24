@@ -22,12 +22,9 @@ The default is `.`.
 
 Each rule is one rule of section 2 of the style guide, and its help links
 back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path` and
-`ctor-prefix` are built.
-`codata-case` needs no check: the parser already refuses a lower-case
-destructor. The others are known by name (so `@allow` of one is no
-mistake) and find nothing yet. Each is built
-in its own step, with a sweep of Std and the ports so that turning it on
-breaks nothing.
+`ctor-prefix` are built. `codata-case` needs no check: the parser already
+refuses a lower-case destructor, so its name is known (an `@allow` of it is
+no mistake) and it finds nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|
