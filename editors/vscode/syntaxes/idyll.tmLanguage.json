@@ -55,8 +55,8 @@
     },
     "keyword": {
       "patterns": [
-        { "name": "keyword.control.idyll", "match": "\\b(case|of|if|then|else|let|in|where|handle|with|do)\\b" },
-        { "name": "keyword.other.declaration.idyll", "match": "\\b(data|record|trait|instance|effect|type|module|mod|use|as)\\b" },
+        { "name": "keyword.control.idyll", "match": "\\b(case|cocase|of|if|then|else|let|in|where|handle|with|do)\\b" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(data|codata|record|trait|instance|effect|type|module|mod|use|as)\\b" },
         { "name": "constant.language.idyll", "match": "\\b(Type|inf|infinity|True|False)\\b" },
         { "name": "keyword.operator.logical.idyll", "match": "\\b(and|or)\\b" },
         { "comment": "`auto` is a keyword only first in braces: `{auto o : Ord a}`", "match": "(?<=\\{)\\s*(auto)\\b", "captures": { "1": { "name": "keyword.other.idyll" } } },

@@ -13,7 +13,7 @@ pub struct Names {
 }
 
 const KEYWORDS: &[&str] = &[
-    "data", "effect", "where", "case", "of", "if", "then", "else", "let", "in", "handle", "with", "use", "pub", "Type",
+    "data", "codata", "effect", "where", "case", "cocase", "of", "if", "then", "else", "let", "in", "handle", "with", "use", "pub", "Type",
     "True", "False",
 ];
 

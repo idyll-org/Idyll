@@ -265,7 +265,9 @@ with its Emacs key bindings. You can move around a multi-line entry and fix earl
 before submitting it; pressing Enter on a non-empty line inserts a new
 line wherever the cursor is.
 
-Submitted entries are kept in `.repl_history` in the current directory.
+Submitted entries are kept in `repl_history` in your own data directory
+(`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
+macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started in.
 **Up** recalls the previous entry *as a whole*, with the cursor at its end.
 Pressing **Up** again moves the cursor up through that entry's lines, and
 once it reaches the first line the next **Up** recalls the entry before it.
@@ -901,7 +903,8 @@ are allowed. It fits inside a data type too, where the type holds what
 it is made of (uses its parameter only to the right of every arrow of a
 field): `Just inc` is a `Maybe (Int -> Int)`, and a list or an array of
 functions may hold some whose grades are tighter or rows smaller than
-its type says. Not inside a `Ref`, which may be written to. Recursion is worked out too: a
+its type says. Not inside a `Ref`, which may be written to, nor a
+mutable array, nor a data type with one in it (`data Cell a = Cell (Ref a)`). Recursion is worked out too: a
 parameter used in one equation and handed on unchanged to the recursion
 in another is used once, so `plus` below takes both its arguments
 linearly. A function of functions, like `twice f x = f (f x)`, uses `x`
@@ -1429,7 +1432,8 @@ firstOr 0 (insert 5 (empty : List Int))     -- 5
 In the methods, `Elem` is the instance's own; outside, `Elem c` is the
 one the instance for `c` gives, which takes `c` by hand, since nothing
 else would say which instance it is. A trait with a field that is a type
-lives in `Type 1`, as any record with one does.
+lives in `Type 1`, as any record with one does, or with one that binds a
+type, `walk : {a : Type} -> Visitor a -> a`.
 
 The result type can depend on an argument in more interesting ways. Here
 `b` is a *function* from values to types, so the type of `f y` depends on
@@ -2615,15 +2619,32 @@ Eq.Refl : {x : Nat} -> Eq x x
 cong Refl = Refl
 
 cong : {x : Nat} -> {y : Nat} -> (_ : [1] Eq x y) -> Eq (S x) (S y)
-> plusZero : (n : Nat) -> Eq (plus n Z) n
-plusZero Z = Refl
-plusZero (S k) = cong (plusZero k)
+> double : Nat -> Nat
+double Z = Z
+double (S n) = S (S (double n))
 
-plusZero : (n : [1] Nat) -> Eq (plus n Z) n
+double : (_ : [1] Nat) -> Nat
+> doubled : (n : Nat) -> Eq (double n) (plus n n)
+doubled Z = Refl
+doubled (S k) = cong (cong (doubled k))
+
+doubled : (n : [1] Nat) -> Eq (double n) (plus n n)
 ```
 
-`plusZero` needs both halves of this section: `plus (S k) Z` computes to
-`S (plus k Z)`, which is what `cong` gives.
+`doubled` needs both halves of this section: `double (S k)` computes to
+`S (S (double k))`, which is what `cong` twice gives, and `plus (S k)
+(S k)` is two more than `plus k k`.
+
+That last step is arithmetic, not computing. A type made like `Nat`, a
+constructor with no fields and one whose only field is the type itself,
+is a type of natural numbers, and a function that is seen to add them,
+as `plus` is, adds in a type: each side is a number and a sum of what is
+unknown in it, so `plus n Z` is `n`, `plus n (S Z)` is `S n`, and `plus n
+m` is `plus m n`, with nothing to prove. A number is one too, so `Vec
+1000 Int` is no thousand `S`s. Matching still sees `Z` and `S`: a
+constructor whose type ends in `plus n (S Z)` matches `S k`, with `k`
+being `n`. Only addition is: `times n m` and `times m n` still need a
+proof.
 
 ### Impossible cases and dot patterns
 
@@ -2760,6 +2781,63 @@ arguments, each argument once at most. A lower-case name in a pattern is
 such a definition where that is what the name means, and a new variable
 otherwise: a variable of the same name in scope hides it.
 
+### Codata and copatterns
+
+A `data` type says how its values are built, and a `case` takes one apart.
+A `codata` type turns that around: it says how its values are *observed*,
+by its destructors, and a value is defined by what each observation gives.
+The declaration lists the destructors with their types, and each one's
+first explicit argument is the value observed: `codata Stream (a : Type)
+where Head : Stream a -> a; Tail : Stream a -> Stream a`, with one
+destructor to a line under the `where` as constructors are. Destructors
+are upper case, like constructors, and live under their type in the same
+way: `Stream.Head` names one, and `use Stream.*` brings them all in.
+
+A destructor is applied with a dot, as a field is: `s.Head`, `s.Tail.Head`,
+`(f x).Tail`. It is a function too, `Stream.Head s`, and can be passed on
+by name. The observed value is used at most once by default, `[0..1]`; a
+destructor whose type is `(s : [g] Stream a) -> ..` says otherwise, and a
+later destructor's type may mention an earlier one, `Snd : (p : Sigma a b)
+-> b p.Fst`.
+
+A value of a codata type is written with `cocase`, an alternative for each
+destructor, laid out as a `case`'s are: `cocase` then, in a column, `Head
+-> n` and `Tail -> nats (n + 1)`. A destructor that takes more arguments
+binds them in its alternative, `Walk v -> ..`. A definition can say the
+same by *copatterns*: an equation whose left-hand side is projected,
+`(nats n).Head = n` and `(nats n).Tail = nats (n + 1)`, one equation for
+each destructor, which may still match on the arguments, `(f (S n)).Tail =
+..`. A destructor that takes arguments takes them after its name,
+`(leaf x).Walk v = v.VisitLeaf x`, and projections nest, `(f p).Tail.Head =
+..`. A value with no arguments is projected by name alone: `ones.Head = 1`.
+
+Coverage is checked as it is for `case`: every destructor needs an
+alternative or an equation, and a missing one is named. A codata type with
+no destructors has one value, the empty `cocase`. Because only one
+destructor is ever observed at a time, a linear variable may be used once
+in *each* alternative, as it may in each branch of a `case`, where a
+record of functions would count every use against it.
+
+A destructor that binds a type, `Walk : Tree -> {a : Type} -> TreeVisitor
+a -> a`, makes its codata type large: `Tree : Type 1`, as a type with such a
+constructor would be, so a `Tree` can't go in a `List`. Idyll infers this
+when the declaration gives no kind.
+
+Two values of a codata type are the same when every observation of them
+is: a `cocase` compares with anything destructor by destructor. A
+definition by copatterns unfolds only when it is projected, so `(nats
+n).Tail` and `nats (n + 1)` are the same, but `nats n` itself is not
+unfolded into an infinite object.
+
+What corecursion is accepted is, for now, what recursion is: a definition
+whose equations call it again on arguments that don't get smaller is
+refused, even when each call is under a destructor. Say `@terminating` before
+its signature, or give it `Div` (`Tail : Stream a -> Stream a ! Div`), as
+for any recursion the checker can't see the end of. At run time, a codata
+value is one Cut object with a method for each destructor, and a
+projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
+a larger example, a tree given by how it is walked.
+
 ## Effects
 
 ### Rows
@@ -2808,7 +2886,12 @@ seen to end where a test bounds what it counts. Counting down, a call on
 `n - 1` (or `n` less any number) ends where a test says `n` is above a
 number, as `n <= 0` does for the branch after it; counting up, a call on
 `i + 1` ends where a test says `i` is below a number, or below another
-parameter passed on as it is:
+parameter passed on as it is. An `Int` wraps, one past the largest being
+the smallest, so the step may not take it past the end before the test
+stops it: a number in the test must be at least the step from the end,
+and up to a parameter, which may be the largest `Int`, the step is `1`
+and the test is `i < n` (`i <= n` lets `i` reach the largest, and the
+next is the smallest):
 
 ```idris
 > countdown : Int -> Int
@@ -2826,6 +2909,13 @@ up : Int -> Int -> Int
 Calling a function with `Div` has `Div` too, so it spreads to whatever
 uses one, and a program may have it at the top: that is what running it
 might do.
+
+So a recursion that goes round only inside a lambda whose own type says
+`! Div` needs no `Div` of its own: `nats n = Stream { head = n, tail = \u
+-> nats (n + 1) }`, with a `tail : () -> Stream ! Div`, gives its stream
+at once, and the call runs only where something applies a tail, which has
+`Div`. Such a definition is not unfolded in a type, though, as one seen to
+end otherwise is.
 
 A definition that isn't a function says it with its type,
 `total : Int ! Div`. It is worked out once, before whatever uses it, and
@@ -5089,6 +5179,9 @@ input can still be checked.
 | `data T a = C a | D` | a data type and its constructors |
 | `data T a : k where C : t` | a data type whose constructors give their types, and so can choose its indices |
 | `data Void` | a data type with no constructors |
+| `codata S a where D : S a -> t` | a codata type, given by its destructors; the first explicit argument is the value observed, `[0..1]` unless graded |
+| `s.D`, `S.D s`, `cocase D -> e; E x -> f` | a destructor applied, as a field or a function; a codata value, an alternative for each destructor |
+| `(f x).D = e`, `(f x).D.E y = e`, `v.D = e` | a definition by copatterns: an equation for each destructor, projections nesting |
 | `a -> b ! e`, `a -> b ! {Log, Div}`, `{Log \| e}` | a function with the effects in a row; a row with a variable for more |
 | `Effect`, `Div` | the type of rows, and the effect of maybe not terminating |
 | `x : Int ! Div` | a definition whose computation has effects |
@@ -5162,7 +5255,7 @@ input can still be checked.
 letters, digits, `_` or `'` (so `x'` and `go_2` are fine). Names you bind
 must be lower-case.
 
-**Reserved words.** `let`, `in`, `data`, `where`, `case`, `if`,
+**Reserved words.** `let`, `in`, `data`, `codata`, `where`, `case`, `cocase`, `if`,
 `then`, `else`, `effect`, `with`, `use`, `module`, `and`, `or`,
 `inf` and `Type` are used today. `mod` is reserved and can't be used as a name.
 `of` and `handle` are keywords only where they do a keyword's work, and
@@ -5216,8 +5309,9 @@ These aren't implemented yet. This section shrinks as they land.
   not as the literal that built it. Natively, an array or a vector as a
   program's answer is shown as `<value>`, as any structure is.
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only
-  where a test bounds what it counts by a number or, counting up, by a
-  parameter passed on as it is; any other bound (`n / 2`, a length worked
+  where a test bounds what it counts by a number or, counting up by 1, by a
+  parameter passed on as it is, and the step can't take it past the end of
+  `Int`; any other bound (`n / 2`, a length worked
   out) needs `! Div`, or `@terminating` to vouch for it. Only top-level definitions compute in
   types: one defined in a `let` inside a function stays put.
 - **More of effects.** Natively, a program with a handler keeps every

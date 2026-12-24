@@ -114,7 +114,15 @@ data HCtor = Fields (List HTerm) | Sig HTerm
 -- A data type: its name, parameters, kind, constructors, `@seq`'s two,
 -- whether linear, whether a trait's record.
 @pub
-record HData = { hname : Id, hparams : List (Id, Maybe HTerm), hkind : Maybe HTerm, hctors : List (Id, HCtor), hseq : Maybe (Id, Id), hlinear : Bool, htrait : Bool }
+record HData = {
+  hname : Id,
+  hparams : List (Id, Maybe HTerm),
+  hkind : Maybe HTerm,
+  hctors : List (Id, HCtor),
+  hseq : Maybe (Id, Id),
+  hlinear : Bool,
+  htrait : Bool
+}
 
 -- An operation: its name, whether `@many`, its type.
 @pub
@@ -133,7 +141,25 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- with the name C calls it by; and the files `includeStr` embedded, each
 -- path as read, with its text.
 @pub
-record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mversion : Maybe String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String), mmatchPatterns : List Int }
+record HModule = {
+  mdatas : List HData,
+  mtraits : List (Id, List Int, List (Int, Int, Int)),
+  meffects : List HEffect,
+  mnatives : List (Id, HTerm),
+  mbinds : List (HBind, Bool, Bool),
+  mbody : Maybe HTerm,
+  mmain : Maybe Int,
+  mlinear : Bool,
+  mqualifiers : Map Int String,
+  mpackage : String,
+  mversion : Maybe String,
+  mfirst : Int,
+  mnext : Int,
+  mnames : PackageNames,
+  mexports : List (Int, String),
+  membedded : List (String, String),
+  mmatchPatterns : List Int
+}
 
 -- What a package gives the packages that depend on it, for their `use`s
 -- (`hir::PackageNames`): its modules' paths, the root's empty; each
@@ -190,7 +216,8 @@ identAt (Id text u) us = sx ("overload" :: meaningsOf text us)
 
 meaningsOf : (text : String) -> (us : List Int) -> List String
 meaningsOf text Nil = Nil
-meaningsOf text (u :: rest) = if u < 0 then meaningsOf text rest else (text ++ "@" ++ showInt u) :: meaningsOf text rest
+meaningsOf text (u :: rest) =
+  if u < 0 then meaningsOf text rest else (text ++ "@" ++ showInt u) :: meaningsOf text rest
 
 optIdent : (x : Maybe Id) -> String
 optIdent Nothing = "-"
@@ -222,7 +249,8 @@ term : (t : HTerm) -> String ! Div
 term Universe = "Type"
 term (Var x us) = identAt x us
 term (HTerm.Lit l) = literal l
-term (Pi x i g dom cod) = sx ("pi" :: optIdent x :: icitOf i :: optGrade g :: term dom :: term cod :: Nil)
+term (Pi x i g dom cod) =
+  sx ("pi" :: optIdent x :: icitOf i :: optGrade g :: term dom :: term cod :: Nil)
 term (Lam x g ty body) = sx ("lam" :: ident x :: optGrade g :: optTerm ty :: term body :: Nil)
 term (App f a) = sx ("app" :: term f :: term a :: Nil)
 term (IApp f a) = sx ("iapp" :: term f :: term a :: Nil)
@@ -254,7 +282,8 @@ updates ((r, u) :: rest) = sx (ident r :: term u :: Nil) :: updates rest
 
 handlers : (hs : List HHandler) -> List String ! Div
 handlers Nil = Nil
-handlers (HHandler op ps body :: rest) = sx ("clause" :: optIdent op :: sx (hparams ps) :: term body :: Nil) :: handlers rest
+handlers (HHandler op ps body :: rest) =
+  sx ("clause" :: optIdent op :: sx (hparams ps) :: term body :: Nil) :: handlers rest
 
 hparams : (ps : List HParam) -> List String ! Div
 hparams Nil = Nil
@@ -323,7 +352,8 @@ dataLine d =
   sx ("data" :: ident d.hname :: sx (typeParams d.hparams) :: optTerm d.hkind :: sx (ctors d.hctors) :: seqOf d.hseq :: flag "linear" d.hlinear :: flag "trait" d.htrait :: Nil)
 
 traitLine : (t : (Id, List Int, List (Int, Int, Int))) -> String
-traitLine (name, supers, methods) = sx ("trait" :: ident name :: sx (superNames supers) :: sx (methodLines methods) :: Nil)
+traitLine (name, supers, methods) =
+  sx ("trait" :: ident name :: sx (superNames supers) :: sx (methodLines methods) :: Nil)
 
 superNames : (ps : List Int) -> List String
 superNames Nil = Nil
@@ -331,7 +361,8 @@ superNames (p :: rest) = ("super@" ++ showInt p) :: superNames rest
 
 methodLines : (ms : List (Int, Int, Int)) -> List String
 methodLines Nil = Nil
-methodLines ((m, i, n) :: rest) = sx (("method@" ++ showInt m) :: showInt i :: showInt n :: Nil) :: methodLines rest
+methodLines ((m, i, n) :: rest) =
+  sx (("method@" ++ showInt m) :: showInt i :: showInt n :: Nil) :: methodLines rest
 
 ops : (os : List HOp) -> List String ! Div
 ops Nil = Nil
@@ -363,26 +394,45 @@ concatL (xs :: rest) = appendL xs (concatL rest)
 @pub
 moduleDump : (m : HModule) -> String ! Div
 moduleDump m =
-  let body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil }) in
-  let mainLine = (case m.mmain of { Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil }) in
-  let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil in
-  S.join "\n" (concatL (linesOf dataLine m.mdatas :: linesOf (\(t : (Id, List Int, List (Int, Int, Int))) -> traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf bindLine m.mbinds :: body :: mainLine :: linear :: Nil))
+  let
+    body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil })
+  in let
+    mainLine =
+      (case m.mmain of {
+        Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil })
+  in let
+    linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil
+  in S.join "\n" (concatL (linesOf dataLine m.mdatas :: linesOf (\(t
+     : (Id, List Int, List (Int, Int, Int))) ->
+    traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf bindLine m.mbinds :: body :: mainLine :: linear :: Nil))
 
 -- The same, after dependency order: each data type with how many of the
 -- program's groups come before it, and a line for each group of bindings,
 -- in their order, as `h::ordered` writes them.
 @pub
-orderedDump : (m : HModule) -> (after : List Int) -> (groups : List (HGroup (HBind, Bool, Bool))) -> String ! Div
+orderedDump
+   : (m : HModule)
+  -> (after : List Int)
+  -> (groups : List (HGroup (HBind, Bool, Bool)))
+  -> String ! Div
 orderedDump m after groups =
-  let body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil }) in
-  let mainLine = (case m.mmain of { Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil }) in
-  let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil in
-  S.join "\n" (concatL (dataAfterLines m.mdatas after :: linesOf (\(t : (Id, List Int, List (Int, Int, Int))) -> traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf groupLine groups :: body :: mainLine :: linear :: Nil))
+  let
+    body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil })
+  in let
+    mainLine =
+      (case m.mmain of {
+        Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil })
+  in let
+    linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil
+  in S.join "\n" (concatL (dataAfterLines m.mdatas after :: linesOf (\(t
+     : (Id, List Int, List (Int, Int, Int))) ->
+    traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf groupLine groups :: body :: mainLine :: linear :: Nil))
 
 dataAfterLines : (ds : List HData) -> (after : List Int) -> List String ! Div
 dataAfterLines (d :: ds) (n :: ns) =
-  let line = dataLine d in
-  (stringSlice line 0 (stringByteLength line - 1) ++ " (after " ++ showInt n ++ "))") :: dataAfterLines ds ns
+  let
+    line = dataLine d
+  in (stringSlice line 0 (stringByteLength line - 1) ++ " (after " ++ showInt n ++ "))") :: dataAfterLines ds ns
 dataAfterLines ds ns = Nil
 
 groupLine : (g : HGroup (HBind, Bool, Bool)) -> String ! Div

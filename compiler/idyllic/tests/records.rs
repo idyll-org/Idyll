@@ -318,3 +318,31 @@ fn records_with_parameters_may_share_a_field_name() {
     );
     assert_eq!(result(&src), "(\"seven\", 3, Box 2) : (String, Int, Box Int)");
 }
+
+/// A visitor, and a tree as what it does to one (the final, Böhm–Berarducci
+/// encoding): `walk` is a function of every type `a`.
+const WALK: &str = "record Visitor (a : Type) = { leaf : Int -> a, branch : a -> a -> a }\n\n\
+                    record Tree = { walk : {a : Type} -> Visitor a -> a }\n\n\
+                    leaf : Int -> Tree\nleaf x = Tree { walk = \\v -> v.leaf x }\n\n\
+                    branch : Tree -> Tree -> Tree\nbranch l r = Tree { walk = \\v -> v.branch (l.walk v) (r.walk v) }\n\n\
+                    sum : Visitor Int\nsum = Visitor { leaf = \\x -> x, branch = \\a b -> a + b }\n\n\
+                    has2 : Visitor Bool\nhas2 = Visitor { leaf = \\x -> x == 2, branch = \\a b -> if a then True else b }\n\n\
+                    t : Tree\nt = branch (leaf 1) (branch (leaf 2) (leaf 3))\n\n";
+
+#[test]
+fn a_record_with_a_field_that_binds_a_type_lives_in_type_1() {
+    // as a data type of the same field does, `data Tree : Type 1 = ..`
+    assert!(decls(WALK).contains(&"Tree : Type 1".to_string()), "{:?}", decls(WALK));
+    assert_eq!(result(&format!("{WALK}(t.walk sum, t.walk has2)")), "(6, True) : (Int, Bool)");
+    // bound explicitly, or deeper, in an argument of the field's function
+    let explicit = "record Poly = { apply : (a : Type) -> a -> a }\n\n(Poly { apply = \\a x -> x }).apply Int 3";
+    assert_eq!(result(explicit), "3 : Int");
+    let deeper = "record Both = { both : (f : {a : Type} -> a -> a) -> (Int, Bool) }\n\n\
+                  (Both { both = \\f -> (f 1, f True) }).both (\\x -> x)";
+    assert_eq!(result(deeper), "(1, True) : (Int, Bool)");
+    // so it is no element of what holds types in `Type`
+    let listed = rejects(&format!("{WALK}xs : List Tree\nxs = #[t]\n\n1"));
+    assert!(listed.iter().any(|e| e.contains("Type 1")), "{listed:#?}");
+    // and a record that binds nothing is as small as ever
+    assert!(decls("record Fn = { run : Int -> Int }\n").contains(&"Fn : Type".to_string()));
+}

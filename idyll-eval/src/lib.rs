@@ -67,7 +67,7 @@
 use idyllic_ast::Lit;
 use idyllic_builtins::num::{self, Number};
 use idyllic_builtins::{strings, Builtin, IntResult, Native, Prim};
-use idyllic_typecheck::core::{CaseAlt, Core, Head, Note, OpClause};
+use idyllic_typecheck::core::{CaseAlt, CoMethod, Core, Head, Note, OpClause};
 use idyllic_typecheck::handlers::OpInfo;
 use idyllic_typecheck::natives::NativeInfo;
 use idyllic_typecheck::{CtorInfo, RecDef, TypeCheckResult};
@@ -97,6 +97,13 @@ pub enum Value {
     Box(Rc<Value>),
     /// A lambda and the environment it was made in.
     Closure { env: Env, body: Rc<Core> },
+    /// A codata value (docs/CODATA.md): what each destructor gives, each
+    /// worked out when it observes the value, in the environment it was
+    /// made in.
+    Object { env: Env, methods: Rc<Vec<CoMethod>> },
+    /// A destructor given `seen` of its type's `params`, waiting for them
+    /// and then for the value it observes.
+    Dtor { dtor: usize, params: usize, seen: usize },
     /// A primitive operation, waiting for the rest of its arguments.
     Prim { prim: Prim, args: Vec<Rc<Value>> },
     /// A constructor still waiting for arguments: `seen` of them have come,
@@ -186,6 +193,7 @@ fn compact_into(region: &std::cell::RefCell<Region>, v: &Rc<Value>) -> Result<()
             Value::Closure { .. } | Value::Prim { .. } | Value::Ctor { .. } | Value::Op { .. } | Value::Native { .. } | Value::Resumption(_) => {
                 return Err(refused("a function"))
             }
+            Value::Object { .. } | Value::Dtor { .. } => return Err(refused("a codata value")),
             Value::Int(_) | Value::Num(_) | Value::Str(_) | Value::Char(_) | Value::Bool(_) | Value::Unit | Value::Erased => {}
         }
     }
@@ -299,7 +307,7 @@ impl Value {
                 out.extend(fields.drain(..).map(Garbage::Value));
             }
             Value::Box(inner) => out.push(Garbage::Value(std::mem::replace(inner, hollow()))),
-            Value::Closure { env, .. } => out.extend(env.0.take().map(Garbage::Cell)),
+            Value::Closure { env, .. } | Value::Object { env, .. } => out.extend(env.0.take().map(Garbage::Cell)),
             // (a resumption's frames are few, and dropped the ordinary way;
             // and a cell, which may be shared, when its last holder is: one
             // that holds itself, a knot tied through it, is never dropped)
@@ -310,6 +318,7 @@ impl Value {
             | Value::Bool(_)
             | Value::Unit
             | Value::Erased
+            | Value::Dtor { .. }
             | Value::Resumption(_)
             | Value::Ref(_) => {}
             // (a region holds what was put in it, and is dropped with the
@@ -365,6 +374,8 @@ pub enum Frame {
     BoxIntro,
     /// What `unbox` is to take apart.
     Unbox,
+    /// What a destructor observes, by the unique of its name.
+    Proj(usize),
 }
 
 /// The control: a term to evaluate, or a value to return.
@@ -433,6 +444,9 @@ struct Program<'c> {
     natives: HashMap<usize, NativeInfo>,
     type_constructors: Vec<usize>,
     meta_solutions: &'c [Option<Rc<Core>>],
+    /// each destructor, by unique: how many type parameters it is given
+    /// before what it observes
+    dtors: HashMap<usize, usize>,
 }
 
 /// Evaluate a checked program's trailing expression, taking at most `fuel`
@@ -456,6 +470,7 @@ pub fn evaluate_in(checked: &TypeCheckResult, fuel: u64, world: &mut World) -> O
         natives: checked.natives.clone(),
         type_constructors: checked.type_constructors.clone(),
         meta_solutions: &checked.meta_solutions,
+        dtors: checked.dtors.iter().map(|(u, info)| (*u, info.params)).collect(),
     };
     Some(program.run(term, initial_env(), fuel, world))
 }
@@ -550,6 +565,11 @@ impl Program<'_> {
                 if let Some(info) = self.natives.get(unique) {
                     return value(Value::Native { info: *info, seen: 0, args: Vec::new() });
                 }
+                // a destructor, as a function: given its type's parameters,
+                // and then what it observes
+                if let Some(&params) = self.dtors.get(unique) {
+                    return value(Value::Dtor { dtor: *unique, params, seen: 0 });
+                }
                 // a recursive definition: its body, where it was defined
                 let Some(def) = self.rec_defs.get(unique) else { return stuck(format!("no definition of {name}")) };
                 match env.at_level(def.lvl) {
@@ -595,6 +615,11 @@ impl Program<'_> {
             }
             Core::Unbox(e) => {
                 kont.push(Frame::Unbox);
+                Ok(Control::Eval(e.clone(), env))
+            }
+            Core::Cocase(methods) => value(Value::Object { env, methods: methods.clone() }),
+            Core::Proj(e, d, _) => {
+                kont.push(Frame::Proj(*d));
                 Ok(Control::Eval(e.clone(), env))
             }
             Core::Error => stuck("the program contains an error"),
@@ -680,6 +705,7 @@ impl Program<'_> {
                 Value::Box(inner) => Ok(Control::Return(inner.clone())),
                 _ => stuck("unboxing something that is not a box"),
             },
+            Frame::Proj(d) => observe(&v, d),
         }
     }
 }
@@ -738,10 +764,24 @@ fn saturate(info: Rc<CtorInfo>, seen: usize, fields: Vec<Rc<Value>>) -> Value {
     }
 }
 
+/// What the destructor `d` observes of `v`: its method, run where the value
+/// was made.
+fn observe(v: &Value, d: usize) -> Result<Control, EvalError> {
+    match v {
+        Value::Object { env, methods } => match methods.iter().find(|m| m.dtor == d) {
+            Some(m) => Ok(Control::Eval(m.body.clone(), env.clone())),
+            None => stuck("a codata value has no method for this destructor"),
+        },
+        _ => stuck("observing something that is not a codata value"),
+    }
+}
+
 fn apply(fun: &Value, arg: Rc<Value>) -> Result<Control, EvalError> {
     let value = |v: Value| Ok(Control::Return(Rc::new(v)));
     match fun {
         Value::Closure { env, body } => Ok(Control::Eval(body.clone(), env.push(arg))),
+        Value::Dtor { dtor, params, seen } if seen < params => value(Value::Dtor { dtor: *dtor, params: *params, seen: seen + 1 }),
+        Value::Dtor { dtor, .. } => observe(&arg, *dtor),
         Value::Prim { prim, args } => {
             let mut args = args.clone();
             args.push(arg);
@@ -996,9 +1036,17 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() },
             |tail, head| Value::Con { name: "::".into(), tag: 1, fields: vec![head, Rc::new(tail)] },
         ),
+        // as many as asked for, if there is room for them: a count no
+        // memory holds stops the program, as an error of its own, rather
+        // than the interpreter
         Native::MArrayNew => {
-            let count = int(&args[0])?.max(0) as usize;
-            Value::Array(vec![args[1].clone(); count])
+            let count = int(&args[0])?.max(0);
+            let mut items = Vec::new();
+            if usize::try_from(count).map_or(true, |n| items.try_reserve_exact(n).is_err()) {
+                return Err(EvalError::Stopped(format!("marrayNew: no room for {count} elements")));
+            }
+            items.resize(count as usize, args[1].clone());
+            Value::Array(items)
         }
         Native::MArrayLen => pair(Rc::new(Value::Int(array(&args[0])?.len() as i64)), args[0].clone()),
         Native::MArrayGet => {
@@ -1117,9 +1165,24 @@ pub fn show(v: &Value) -> Option<String> {
             items.push(show(&rest)?);
             Some(format!("({})", items.join(", ")))
         }
-        // `x :: xs` is written the way it is read
+        // `x :: xs` is written the way it is read; along the list rather
+        // than down it, so that a long one needs no deeper a stack than a
+        // short one
         Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
-            Some(format!("{} :: {}", atom(&fields[0])?, show(&fields[1])?))
+            let mut items = vec![atom(&fields[0])?];
+            let mut rest = fields[1].clone();
+            loop {
+                let next = match &*rest {
+                    Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
+                        items.push(atom(&fields[0])?);
+                        fields[1].clone()
+                    }
+                    _ => break,
+                };
+                rest = next;
+            }
+            items.push(show(&rest)?);
+            Some(items.join(" :: "))
         }
         Value::Con { name, fields, .. } => {
             let mut out = name.to_string();
@@ -1144,6 +1207,8 @@ pub fn show(v: &Value) -> Option<String> {
             })
         }
         Value::Closure { .. }
+        | Value::Object { .. }
+        | Value::Dtor { .. }
         | Value::Prim { .. }
         | Value::Ctor { .. }
         | Value::Op { .. }
@@ -1174,6 +1239,58 @@ mod tests {
         let closure = Value::Closure { env, body: Rc::new(Core::Type(0)) };
         drop(list);
         drop(closure);
+    }
+
+    /// A long list is shown on a small stack, as a short one is: along the
+    /// list, not down it.
+    #[test]
+    fn a_long_list_is_shown_without_recursing() {
+        // (made on the small stack too: a value is no thread's to send)
+        let shown = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(|| {
+                let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() });
+                for n in (0..1_000_000).rev() {
+                    let head = Rc::new(Value::Int(n));
+                    list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list] });
+                }
+                show(&list)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+        assert!(shown.starts_with("0 :: 1 :: 2 :: "), "{}", &shown[..20]);
+        assert!(shown.ends_with(":: 999999 :: Nil"));
+        let nested = Value::Con {
+            name: "::".into(),
+            tag: 1,
+            fields: vec![
+                Rc::new(Value::Con {
+                    name: "::".into(),
+                    tag: 1,
+                    fields: vec![Rc::new(Value::Int(1)), Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() })],
+                }),
+                Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() }),
+            ],
+        };
+        assert_eq!(show(&nested).as_deref(), Some("(1 :: Nil) :: Nil"));
+    }
+
+    /// An array too large for any memory stops the program; it does not
+    /// bring the interpreter down.
+    #[test]
+    fn an_array_no_memory_holds_stops_the_program() {
+        for count in [i64::MAX, 1 << 62, 1 << 50] {
+            match native(Native::MArrayNew, &[Rc::new(Value::Int(count)), Rc::new(Value::Int(0))]) {
+                Err(EvalError::Stopped(why)) => assert!(why.contains("no room"), "{why}"),
+                other => panic!("marrayNew {count}: {:?}", other.map(|v| show(&v))),
+            }
+        }
+        match native(Native::MArrayNew, &[Rc::new(Value::Int(3)), Rc::new(Value::Int(7))]) {
+            Ok(v) => assert_eq!(show(&v).as_deref(), Some("#[7; 7; 7]")),
+            Err(e) => panic!("{e}"),
+        }
     }
 
     #[test]

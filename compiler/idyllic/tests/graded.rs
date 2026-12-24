@@ -630,3 +630,28 @@ fn a_parameter_used_left_of_an_arrow_is_not_widened() {
                t : Sink (Int -> Int)\nt = s\n";
     assert_eq!(plain(src).len(), 1, "{src}");
 }
+
+#[test]
+fn a_data_type_that_may_be_written_to_is_not_widened() {
+    // a `Cell` holds a reference: one of pure functions, seen as one of
+    // functions that may abort, could be set to one that does and read
+    // back as one of the first. So it is not widened, nor what holds one,
+    // nor what has an effect that takes one
+    let defs = "use Std.Collections.MArray (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\n\
+                data Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\n\
+                data Job a = Job (() -> Int ! Put a)\n\n";
+    for t in ["Cell", "Twice", "Many", "Job"] {
+        let src = format!("{defs}loosen : {t} (Maybe (() -> Int)) -> {t} (Maybe (() -> Int ! Abort))\nloosen c = c\n");
+        assert_eq!(plain(&src).len(), 1, "{src}");
+        let src = format!("{defs}loosen : {t} (Maybe ((n : [1] Int) -> Int)) -> {t} (Maybe (Int -> Int))\nloosen c = c\n");
+        assert_eq!(plain(&src).len(), 1, "{src}");
+    }
+    // one that holds an array, which is never written to, still is; and
+    // so is one whose effect takes what it is given
+    let defs = "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\n\
+                data Talk a = Talk (() -> Int ! Say a)\n\n";
+    for t in ["Row", "Talk"] {
+        let src = format!("{defs}loosen : {t} (Maybe ((n : [1] Int) -> Int)) -> {t} (Maybe (Int -> Int))\nloosen c = c\n");
+        assert_eq!(plain(&src), Vec::<String>::new(), "{src}");
+    }
+}

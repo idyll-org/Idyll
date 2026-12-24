@@ -34,19 +34,21 @@ fitsU64 d = S.byteLength d < 20 or (S.byteLength d == 20 and P.compareBytes d u6
 -- -1, 0 or 1: two numbers, as digits with no zero in front.
 compareNumbers : (a : String) -> (b : String) -> Int ! Div
 compareNumbers a b =
-  if S.byteLength a < S.byteLength b then -1
-  else if S.byteLength a > S.byteLength b then 1
-  else P.compareBytes a b
+  if S.byteLength a < S.byteLength b
+    then -1
+    else if S.byteLength a > S.byteLength b then 1 else P.compareBytes a b
 
 -- One of the three numbers: digits, no zero in front of another, and a
 -- `u64`.
 number : (p : String) -> Maybe String ! Div
 number p =
-  if p == "" then Nothing
-  else if P.allBytes P.isDigit p then
-    (if S.byteLength p > 1 and S.startsWith "0" p then Nothing
-     else if fitsU64 p then Just p else Nothing)
-  else Nothing
+  if p == ""
+    then Nothing
+    else if P.allBytes P.isDigit p
+      then (if S.byteLength p > 1 and S.startsWith "0" p
+        then Nothing
+        else if fitsU64 p then Just p else Nothing)
+      else Nothing
 
 preByte : (b : Int) -> Bool
 preByte b = P.isAlnum b or b == 46 or b == 45
@@ -56,23 +58,31 @@ preByte b = P.isAlnum b or b == 46 or b == 45
 @pub
 parseVersion : (text0 : String) -> Maybe Version ! Div
 parseVersion text0 =
-  let text1 = (case P.stripPrefix "v" text0 of { Just t -> t; Nothing -> text0 }) in
-  let text = (case P.splitOnce 43 text1 of { Just (a, b) -> a; Nothing -> text1 }) in
-  case P.splitOnce 45 text of
+  let
+    text1 = (case P.stripPrefix "v" text0 of { Just t -> t; Nothing -> text0 })
+  in let
+    text = (case P.splitOnce 43 text1 of { Just (a, b) -> a; Nothing -> text1 })
+  in case P.splitOnce 45 text of
     Just (core, pre) -> if pre == "" then Nothing else versionOf core pre
     Nothing -> versionOf text ""
 
 versionOf : (core : String) -> (pre : String) -> Maybe Version ! Div
-versionOf core pre = case P.splitAt 46 core of
-  a :: b :: c :: Nil -> (case (number a, number b, number c) of
-    (Just x, Just y, Just z) -> if P.allBytes preByte pre then Just (Version { vMajor = x, vMinor = y, vPatch = z, vPre = pre }) else Nothing
-    _ -> Nothing)
-  _ -> Nothing
+versionOf core pre =
+  case P.splitAt 46 core of
+    a :: b :: c :: Nil ->
+      (case (number a, number b, number c) of
+        (Just x, Just y, Just z) ->
+          if P.allBytes preByte pre
+            then Just (Version { vMajor = x, vMinor = y, vPatch = z, vPre = pre })
+            else Nothing
+        _ -> Nothing)
+    _ -> Nothing
 
 -- How a version is written: `1.2.3`, `1.2.3-rc1`.
 @pub
 showVersion : (v : Version) -> String
-showVersion v = v.vMajor ++ "." ++ v.vMinor ++ "." ++ v.vPatch ++ (if v.vPre == "" then "" else "-" ++ v.vPre)
+showVersion v =
+  v.vMajor ++ "." ++ v.vMinor ++ "." ++ v.vPatch ++ (if v.vPre == "" then "" else "-" ++ v.vPre)
 
 @pub
 isPrerelease : (v : Version) -> Bool
@@ -85,22 +95,27 @@ breaking : (v : Version) -> (String, String)
 breaking v = if v.vMajor != "0" then (v.vMajor, "0") else ("0", v.vMinor)
 
 sameBreaking : (a : Version) -> (b : Version) -> Bool
-sameBreaking a b = case (breaking a, breaking b) of
-  ((x, y), (z, w)) -> x == z and y == w
+sameBreaking a b = case (breaking a, breaking b) of ((x, y), (z, w)) -> x == z and y == w
 
 -- -1, 0 or 1: `Ord for Version`. A release outranks its pre-releases.
 @pub
 compareVersions : (a : Version) -> (b : Version) -> Int ! Div
 compareVersions a b =
-  let c = compareNumbers a.vMajor b.vMajor in
-  if c != 0 then c else
-  let c2 = compareNumbers a.vMinor b.vMinor in
-  if c2 != 0 then c2 else
-  let c3 = compareNumbers a.vPatch b.vPatch in
-  if c3 != 0 then c3
-  else if a.vPre == "" then (if b.vPre == "" then 0 else 1)
-  else if b.vPre == "" then -1
-  else comparePre (P.splitAt 46 a.vPre) (P.splitAt 46 b.vPre)
+  let
+    c = compareNumbers a.vMajor b.vMajor
+  in if c != 0
+    then c
+    else let
+      c2 = compareNumbers a.vMinor b.vMinor
+    in if c2 != 0
+      then c2
+      else let
+        c3 = compareNumbers a.vPatch b.vPatch
+      in if c3 != 0
+        then c3
+        else if a.vPre == ""
+          then (if b.vPre == "" then 0 else 1)
+          else if b.vPre == "" then -1 else comparePre (P.splitAt 46 a.vPre) (P.splitAt 46 b.vPre)
 
 -- Pre-release tails, field by field: numbers as numbers, below anything
 -- spelled out; fewer fields, all equal so far, first.
@@ -109,31 +124,36 @@ comparePre Nil Nil = 0
 comparePre Nil ys = -1
 comparePre xs Nil = 1
 comparePre (x :: xs) (y :: ys) =
-  let nx = P.allBytes P.isDigit x in
-  let ny = P.allBytes P.isDigit y in
-  let c = (if nx and ny then compareNumbers (preNumber x) (preNumber y)
-    else if nx then -1
-    else if ny then 1
-    else P.compareBytes x y) in
-  if c != 0 then c else comparePre xs ys
+  let
+    nx = P.allBytes P.isDigit x
+  in let
+    ny = P.allBytes P.isDigit y
+  in let
+    c =
+      (if nx and ny
+        then compareNumbers (preNumber x) (preNumber y)
+        else if nx then -1 else if ny then 1 else P.compareBytes x y)
+  in if c != 0 then c else comparePre xs ys
 
 -- A field of digits as the number `parse::<u64>().unwrap_or(0)` reads:
 -- its digits with no zero in front, or 0 if it is empty or past a `u64`.
 preNumber : (d : String) -> String ! Div
 preNumber d =
-  let n = S.drop d (leadingZeros d 0) in
-  if n == "" then "0" else if fitsU64 n then n else "0"
+  let n = S.drop d (leadingZeros d 0) in if n == "" then "0" else if fitsU64 n then n else "0"
 
 leadingZeros : (d : String) -> (i : Int) -> Int ! Div
-leadingZeros d i = if i < S.byteLength d and stringByteAt d i == 48 then leadingZeros d (i + 1) else i
+leadingZeros d i =
+  if i < S.byteLength d and stringByteAt d i == 48 then leadingZeros d (i + 1) else i
 
 -- `version = "1.2.0"` as a requirement; `^1.2.0` is the same.
 @pub
 parseReq : (text : String) -> Maybe Req ! Div
 parseReq text =
-  let t = P.trim text in
-  let u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t }) in
-  case parseVersion u of
+  let
+    t = P.trim text
+  in let
+    u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t })
+  in case parseVersion u of
     Just v -> Just (Req { rLeast = v })
     Nothing -> Nothing
 
@@ -147,15 +167,25 @@ showReq r = showVersion r.rLeast
 @pub
 allows : (r : Req) -> (v : Version) -> Bool ! Div
 allows r v =
-  let least = r.rLeast in
-  if isPrerelease v and (if isPrerelease least then False else True) then False
-  else if isPrerelease v and (if v.vMajor == least.vMajor and v.vMinor == least.vMinor and v.vPatch == least.vPatch then False else True) then False
-  else compareVersions v least >= 0 and sameBreaking v least
+  let
+    least = r.rLeast
+  in if isPrerelease v and (if isPrerelease least then False else True)
+    then False
+    else if isPrerelease v and (if v.vMajor == least.vMajor and v.vMinor == least.vMinor and v.vPatch == least.vPatch
+      then False
+      else True)
+      then False
+      else compareVersions v least >= 0 and sameBreaking v least
 
 -- The newest of `vs` the requirement takes (of several as new, the last).
 @pub
 best : (r : Req) -> (vs : List Version) -> Maybe Version ! Div
-best r vs = L.foldl (\(acc : Maybe Version) (v : Version) -> if allows r v then (case acc of { Nothing -> Just v; Just b -> if compareVersions v b >= 0 then Just v else Just b }) else acc) Nothing vs
+best r vs =
+  L.foldl (\(acc : Maybe Version) (v : Version) ->
+    if allows r v
+      then (case acc of {
+        Nothing -> Just v; Just b -> if compareVersions v b >= 0 then Just v else Just b })
+      else acc) Nothing vs
 
 -- Whether one release could meet both.
 @pub

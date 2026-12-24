@@ -133,7 +133,13 @@ impl Checker {
             Rc::new(Core::Error)
         };
         let x = hir::Ident { unique: self.prelude.get(method).copied(), text: method.into() };
-        let Some((f, f_ty, _)) = ctx.lookup(&x) else { return mismatch(self, ty) };
+        let Some((f, f_ty, _)) = ctx.lookup(&x) else {
+            // (not declared yet: a data type's declaration, `Nil : Vec 0 a`,
+            // is checked before the prelude's definitions are, and a type
+            // is what it is wanted for there. A natural number is its
+            // constructors, as `fromInt` makes it)
+            return self.nat_literal(lit, &ty).unwrap_or_else(|| mismatch(self, ty));
+        };
         // (a method of a trait, and so pure)
         let (f, f_ty) = self.insert(ctx, node, f, f_ty, &mut Usage::none());
         let Value::Pi { cod, .. } = &*self.force(f_ty) else { return mismatch(self, ty) };
