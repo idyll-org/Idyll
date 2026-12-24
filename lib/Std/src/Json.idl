@@ -290,19 +290,18 @@ scanPair
   -> (pieces : List String)
   -> (hi : Int)
   -> Text
-scanPair s n from i pieces hi =
-  let
+scanPair s n from i pieces hi
+  | lo < 56320 = Unread
+  | lo > 57343 = Unread
+  | otherwise =
+    scanText s n (i + 12) (i + 12) (codeString (65536 + (hi - 55296) * 1024 + (lo - 56320)) :: stringSlice s from i :: pieces)
+  where
     lo =
       if i + 7 < n
         then (if stringByteAt s (i + 6) == 92
           then (if stringByteAt s (i + 7) == 117 then hex4 s n (i + 8) else 0 - 1)
           else 0 - 1)
         else 0 - 1
-  in if lo < 56320
-    then Unread
-    else if lo > 57343
-      then Unread
-      else scanText s n (i + 12) (i + 12) (codeString (65536 + (hi - 55296) * 1024 + (lo - 56320)) :: stringSlice s from i :: pieces)
 
 codeString : (k : Int) -> String
 codeString k = charsToString (arrayFromList (charFromCode k :: Nil))
@@ -382,22 +381,17 @@ numberEnd s n i
 -- starts as a number goes to the grammar's `number`, by itself (where one an
 -- `Int` cannot hold is a `Float`), and so does a leading zero, to be refused.
 scanNumber : (s : String) -> (n : Int) -> (i : Int) -> Scan
-scanNumber s n i =
-  let
+scanNumber s n i
+  | stop == start = Lost
+  | if stop - start > 1 then stringByteAt s start == 48 else False = Lost
+  | if stop < n then numberMore (stringByteAt s stop) else False = byGrammar s n i
+  | stop - start > 18 = byGrammar s n i
+  | otherwise =
+    let v = digitsValue s start stop 0 in Got (Json.Int (if negative then 0 - v else v)) stop
+  where
     negative = stringByteAt s i == 45
     start = if negative then i + 1 else i
     stop = digitsEnd s n start
-  in if stop == start
-    then Lost
-    else if (if stop - start > 1 then stringByteAt s start == 48 else False)
-      then Lost
-      else if (if stop < n then numberMore (stringByteAt s stop) else False)
-        then byGrammar s n i
-        else if stop - start > 18
-          then byGrammar s n i
-          else let
-            v = digitsValue s start stop 0
-          in Got (Json.Int (if negative then 0 - v else v)) stop
 
 byGrammar : (s : String) -> (n : Int) -> (i : Int) -> Scan
 byGrammar s n i =
@@ -705,24 +699,17 @@ unsafeFrom s i n
     in if b == 34 then i else if b == 92 then i else if b < 32 then i else unsafeFrom s (i + 1) n
 
 escapeOf : (c : Int) -> String
-escapeOf c =
-  let
+escapeOf c
+  | c == 34 = bs ++ codeString 34
+  | c == 92 = bs ++ bs
+  | c == 10 = bs ++ "n"
+  | c == 13 = bs ++ "r"
+  | c == 9 = bs ++ "t"
+  | c == 8 = bs ++ "b"
+  | c == 12 = bs ++ "f"
+  | otherwise = bs ++ "u00" ++ hexDigit (c / 16) ++ hexDigit (c % 16)
+  where
     bs = codeString 92
-  in if c == 34
-    then bs ++ codeString 34
-    else if c == 92
-      then bs ++ bs
-      else if c == 10
-        then bs ++ "n"
-        else if c == 13
-          then bs ++ "r"
-          else if c == 9
-            then bs ++ "t"
-            else if c == 8
-              then bs ++ "b"
-              else if c == 12
-                then bs ++ "f"
-                else bs ++ "u00" ++ hexDigit (c / 16) ++ hexDigit (c % 16)
 
 hexDigit : (d : Int) -> String
 hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
