@@ -307,7 +307,11 @@ record Tc = {
 -- never another's. And what constants are to natural numbers, as far as
 -- that is known, and each type of natural numbers' addition, by its unique
 -- and name, as they are found (`Eval.natRole`, the Rust `nat_roles` and
--- `nat_plus`), which a trial's copy carries and puts back. And how many
+-- `nat_plus`), which a trial's copy carries and puts back. And, while a
+-- data type is declared, the prelude's literal methods (`fromInt`,
+-- `fromFloat`) not declared yet where the Rust checker declares it, the
+-- prelude's groups being in its module (`Check.declareDatasAt`), which a
+-- trial's copy carries and puts back too. And how many
 -- terms put off have had their meaning chosen (the Rust
 -- `Checker::settled_overloads`), which a copy carries and puts back: a
 -- top-level definition in which one has is checked again
@@ -323,7 +327,8 @@ record Aside = {
   aNextDelayed : Int,
   aNatRoles : Map Int NatRole,
   aNatPlus : Map Int (Int, String),
-  aSettled : Int
+  aSettled : Int,
+  aNotYet : List String
 }
 
 -- What a constant is to the natural numbers of a data type, by its unique
@@ -389,6 +394,14 @@ natPlusOf t = (getRef t.aside).aNatPlus
 @pub
 setNatPlus : (t : Tc) -> (m : Map Int (Int, String)) -> () ! Checks
 setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
+
+@pub
+notYetOf : (t : Tc) -> List String ! Checks
+notYetOf t = (getRef t.aside).aNotYet
+
+@pub
+setNotYet : (t : Tc) -> (xs : List String) -> () ! Checks
+setNotYet t xs = let a = getRef t.aside in setRef t.aside { a | aNotYet = xs }
 
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
@@ -629,7 +642,8 @@ newTc prelude firstUnique =
       aNextDelayed = 0,
       aNatRoles = M.empty,
       aNatPlus = M.empty,
-      aSettled = 0
+      aSettled = 0,
+      aNotYet = Nil
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -711,7 +725,8 @@ copyTc t =
       aNextDelayed = (getRef t.aside).aNextDelayed,
       aNatRoles = natRolesOf t,
       aNatPlus = natPlusOf t,
-      aSettled = (getRef t.aside).aSettled
+      aSettled = (getRef t.aside).aSettled,
+      aNotYet = notYetOf t
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -850,7 +865,8 @@ restoreTc t s =
         aNextDelayed = (getRef t.aside).aNextDelayed,
         aNatRoles = natRolesOf s,
         aNatPlus = natPlusOf s,
-        aSettled = (getRef s.aside).aSettled
+        aSettled = (getRef s.aside).aSettled,
+        aNotYet = notYetOf s
       })
   in setRef t.autoGiven (getRef s.autoGiven)
 

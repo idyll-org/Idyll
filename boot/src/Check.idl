@@ -312,28 +312,73 @@ foreignNatives t ctx ((x, ty) :: rest) =
   in foreignNatives t (declareConstant t ctx (idUnique x) Error) rest
 
 -- Data types, and their strict positivity.
-datasIn : (t : Tc) -> (ctx : Ctx) -> (ds : List HData) -> Ctx ! Checks
-datasIn t ctx Nil = ctx
-datasIn t ctx ds =
-  case declareDatas t ctx ds of (ctx2, shapes) -> let _ = checkPositivity t shapes in ctx2
+datasIn
+   : (t : Tc)
+  -> (lits : List (String, Int))
+  -> (ctx : Ctx)
+  -> (ds : List (HData, Int, Int))
+  -> Ctx ! Checks
+datasIn t lits ctx Nil = ctx
+datasIn t lits ctx ds =
+  case declareDatasAt t lits ctx ds of (ctx2, shapes) -> let _ = checkPositivity t shapes in ctx2
+
+-- A batch of data types declared, where the Rust checker declares them:
+-- with the prelude's groups in its module, after as many of them as come
+-- before the first (all of the batch's alike), and so with the prelude's
+-- literal methods whose groups come later not declared yet. A literal in a
+-- data type's declaration is then its constructors (`Elab.literalThrough`).
+declareDatasAt
+   : (t : Tc)
+  -> (lits : List (String, Int))
+  -> (ctx : Ctx)
+  -> (ds : List (HData, Int, Int))
+  -> (Ctx, List DataShape) ! Checks
+declareDatasAt t lits ctx ds =
+  let
+    saved = T.notYetOf t
+  in let
+    _ = T.setNotYet t (notYetAt lits (preludeAt ds))
+  in let r = declareDatas t ctx (firstsD ds) in let _ = T.setNotYet t saved in r
+
+preludeAt : (ds : List (HData, Int, Int)) -> Int
+preludeAt Nil = 0
+preludeAt ((d, a, p) :: rest) = p
+
+notYetAt : (lits : List (String, Int)) -> (p : Int) -> List String
+notYetAt Nil p = Nil
+notYetAt ((x, g) :: rest) p = if g >= p then x :: notYetAt rest p else notYetAt rest p
+
+-- The prelude's literal methods, each with its group in the prelude's
+-- order (of a program; the prelude's own has none).
+literalGroups : (t : Tc) -> (groupOf : Map Int Int) -> (names : List String) -> List (String, Int)
+literalGroups t groupOf Nil = Nil
+literalGroups t groupOf (x :: rest) =
+  case M.lookup x t.prelude of
+    Just u ->
+      (case M.lookup u groupOf of
+        Just g -> (x, g) :: literalGroups t groupOf rest
+        Nothing -> literalGroups t groupOf rest)
+    Nothing -> literalGroups t groupOf rest
 
 -- The groups of a module, each data type that comes after some of them
--- declared where it does (`after`: how many groups come before it).
+-- declared where it does (`after`: how many groups come before it; and
+-- how many of the prelude's, a batch's alike, as the Rust checker's are).
 groupsAndDatas
    : (t : Tc)
+  -> (lits : List (String, Int))
   -> (ctx : Ctx)
   -> (prelude : Bool)
   -> (gs : List (HGroup (HBind, Bool, Bool)))
-  -> (ds : List (HData, Int))
+  -> (ds : List (HData, Int, Int))
   -> (g : Int)
   -> (pending : (List Pending, List Wrap))
   -> (Ctx, (List Pending, List Wrap)) ! Checks
-groupsAndDatas t ctx prelude gs ds g pending =
+groupsAndDatas t lits ctx prelude gs ds g pending =
   case (gs, ds) of
     (Nil, Nil) -> (ctx, pending)
     _ ->
       let
-        upto = (case ds of { (d, a) :: more -> a; Nil -> g + V.lengthL gs })
+        upto = (case ds of { (d, a, p) :: more -> a; Nil -> g + V.lengthL gs })
       in let
         k = (if upto > g then upto - g else 0)
       in let
@@ -345,23 +390,24 @@ groupsAndDatas t ctx prelude gs ds g pending =
           in let
             gs2 = dropG k gs
           in let
-            ready = readyDatas ds g2
+            ready = readyDatas ds g2 (preludeAt ds)
           in let
             rest = dropG (V.lengthL ready) ds
           in (case ready of
             Nil ->
               (case gs2 of
-                Nil -> (datasIn t ctx2 (firstsD ds), pending2)
-                _ -> groupsAndDatas t ctx2 prelude gs2 rest g2 pending2)
-            _ -> groupsAndDatas t (datasIn t ctx2 (firstsD ready)) prelude gs2 rest g2 pending2))
+                Nil -> (datasIn t lits ctx2 ds, pending2)
+                _ -> groupsAndDatas t lits ctx2 prelude gs2 rest g2 pending2)
+            _ -> groupsAndDatas t lits (datasIn t lits ctx2 ready) prelude gs2 rest g2 pending2))
 
-readyDatas : (ds : List (HData, Int)) -> (g : Int) -> List (HData, Int)
-readyDatas Nil g = Nil
-readyDatas ((d, a) :: rest) g = if a <= g then (d, a) :: readyDatas rest g else Nil
+readyDatas : (ds : List (HData, Int, Int)) -> (g : Int) -> (p : Int) -> List (HData, Int, Int)
+readyDatas Nil g p = Nil
+readyDatas ((d, a, q) :: rest) g p =
+  if a <= g and q == p then (d, a, q) :: readyDatas rest g p else Nil
 
-firstsD : (ds : List (HData, Int)) -> List HData
+firstsD : (ds : List (HData, Int, Int)) -> List HData
 firstsD Nil = Nil
-firstsD ((d, a) :: rest) = d :: firstsD rest
+firstsD ((d, a, p) :: rest) = d :: firstsD rest
 
 takeG : {a : Type} -> (k : Int) -> (xs : List a) -> List a ! Div
 takeG k xs =
@@ -428,18 +474,29 @@ unavailableAll ctx Nil why = ctx
 unavailableAll ctx ((b, v, h) :: rest) why =
   unavailableAll (T.declareUnavailable ctx (bindUnique b) ("the prelude's " ++ bindText b ++ ", " ++ why)) rest why
 
-zipAfter : (ds : List HData) -> (after : List Int) -> List (HData, Int)
-zipAfter (d :: ds) (a :: as) = (d, a) :: zipAfter ds as
-zipAfter (d :: ds) Nil = (d, 0) :: zipAfter ds Nil
-zipAfter Nil as = Nil
+-- Each data type with how many of the program's groups and of the
+-- prelude's come before it.
+zipAfter : (ds : List HData) -> (after : List Int) -> (pre : List Int) -> List (HData, Int, Int)
+zipAfter (d :: ds) as ps = (d, headOr as, headOr ps) :: zipAfter ds (tailOf as) (tailOf ps)
+zipAfter Nil as ps = Nil
 
--- The datas that come before every group, and the rest.
-splitFirst : (ds : List (HData, Int)) -> (List HData, List (HData, Int))
+headOr : (xs : List Int) -> Int
+headOr Nil = 0
+headOr (x :: rest) = x
+
+tailOf : (xs : List Int) -> List Int
+tailOf Nil = Nil
+tailOf (x :: rest) = rest
+
+-- The datas that come before every group, the prelude's too (the Rust
+-- checker's `data_after` 0, of a module the prelude's groups are in), and
+-- the rest.
+splitFirst : (ds : List (HData, Int, Int)) -> (List (HData, Int, Int), List (HData, Int, Int))
 splitFirst Nil = (Nil, Nil)
-splitFirst ((d, a) :: rest) =
-  if a == 0
-    then (case splitFirst rest of { (fs, more) -> (d :: fs, more) })
-    else (Nil, (d, a) :: rest)
+splitFirst ((d, a, p) :: rest) =
+  if a == 0 and p == 0
+    then (case splitFirst rest of { (fs, more) -> ((d, a, p) :: fs, more) })
+    else (Nil, (d, a, p) :: rest)
 
 -- The declarations of a module: as `check_module` has them, up to the
 -- groups. What is left of the program's to check is `finish`'s.
@@ -470,13 +527,15 @@ declarations t ctx0 o prelude trusted =
       (if trusted then declareNatives t ctx0 m.mnatives True else foreignNatives t ctx0 m.mnatives)
   in let
     ctx2 = declareEffects t ctx1 m.meffects
-  in case splitFirst (zipAfter m.mdatas o.oAfter) of
+  in let
+    lits = literalGroups t o.oPreludeGroupOf ("fromInt" :: "fromFloat" :: Nil)
+  in case splitFirst (zipAfter m.mdatas o.oAfter o.oPreludeBefore) of
     (first, rest) ->
       -- the data types that mention no definition, then the operations,
       -- which may mention them (and a data type may mention an effect,
       -- whose operations mention it)
       let
-        declared = (case first of { Nil -> (ctx2, Nil); _ -> declareDatas t ctx2 first })
+        declared = (case first of { Nil -> (ctx2, Nil); _ -> declareDatasAt t lits ctx2 first })
       in (case declared of
         (ctx3, shapes) ->
           let
@@ -489,7 +548,7 @@ declarations t ctx0 o prelude trusted =
           -- order they are checked in
           let
             ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups))
-          in groupsAndDatas t ctx6 prelude o.oGroups rest 0 (Nil, Nil))
+          in groupsAndDatas t lits ctx6 prelude o.oGroups rest 0 (Nil, Nil))
 
 hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
 hintMarks Nil = Nil

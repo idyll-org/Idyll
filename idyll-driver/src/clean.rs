@@ -31,9 +31,27 @@ pub fn run(path: &Path, profile: Option<&str>, dry_run: bool) -> Result<Cleaned,
         .map(|ws| ws.root.clone())
         .or_else(|| crate::package::enclosing_root(&path.join("x")))
         .unwrap_or_else(|| path.to_path_buf());
+    // A profile is a directory of `target`, named as a profile is: anything
+    // else -- `..`, a path, an absolute one -- would name something that is
+    // not build output at all.
+    if let Some(name) = profile
+        && !is_profile_name(name)
+    {
+        return Err(format!(
+            "`{}` is not a profile: a profile is named with letters, digits, `-` and `_`, like `debug`",
+            name.escape_debug()
+        ));
+    }
     let target = root.join("target");
     if !target.is_dir() {
         return Ok(Cleaned::default());
+    }
+    // nor is a `target` that is a link to somewhere else
+    if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!(
+            "{} is a link, not a directory of build output; remove it yourself if that is what you mean",
+            target.display()
+        ));
     }
 
     let mut out = Cleaned::default();
@@ -54,6 +72,11 @@ pub fn run(path: &Path, profile: Option<&str>, dry_run: bool) -> Result<Cleaned,
         None => remove(target, &mut out)?,
     }
     Ok(out)
+}
+
+/// Whether `name` can be a profile's directory under `target`.
+fn is_profile_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Every byte under `dir`. Best effort: a file that cannot be read is a file
@@ -157,6 +180,29 @@ mod tests {
         std::fs::write(root.join("Idyll.toml"), "[package]\nname = \"Fresh\"\n").unwrap();
         let out = run(&root, None, false).expect("clean");
         assert_eq!(out, Cleaned::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `--profile` names a profile's directory under `target`, and nothing
+    /// else: not the package around it, not a path.
+    #[test]
+    fn a_profile_is_only_ever_a_directory_of_target() {
+        let dir = scratch("names");
+        let root = package(&dir);
+        let elsewhere = dir.join("Elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        for name in ["..", "../..", ".", "", "debug/..", "../Pkg", &elsewhere.display().to_string()] {
+            for dry in [true, false] {
+                assert!(run(&root, Some(name), dry).is_err(), "{name:?} was taken as a profile");
+            }
+        }
+        assert!(root.join("Idyll.toml").is_file(), "the manifest stays");
+        assert!(root.join("src/Main.idl").is_file(), "the sources stay");
+        assert!(root.join("target/debug").is_dir() && elsewhere.is_dir());
+        // a profile of a name of its own is still one
+        std::fs::create_dir_all(root.join("target/bench-2")).unwrap();
+        run(&root, Some("bench-2"), false).expect("clean");
+        assert!(!root.join("target/bench-2").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
