@@ -203,10 +203,12 @@ Keep a separate `let` only where one block can't say it:
 
 ### Guards over `if` and `case`
 
-*Chris*, 2026-12-23.
+*Chris*, 2026-12-23: "In general I think guards should be preferred if
+you can make something a clean top-level definition".
 
-When a definition's whole body is a choice, and it can be written as a
-clean top-level (or `where`) definition, write it with guards.
+When a definition with parameters has a whole body that is an
+`if ... then ... else` (or a chain of them, or a `case` on `True` and
+`False`), write it with guards, `otherwise` last.
 
 Before:
 
@@ -220,6 +222,18 @@ After:
 make n x
   | n < 1 = empty
   | otherwise = Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
+```
+
+A `case` alternative whose whole body is such a chain takes guards of its
+own the same way:
+
+```idris
+f m =
+  case m of
+    Just n
+      | n < 0 -> 0
+      | otherwise -> n
+    Nothing -> 0
 ```
 
 An `if` or `case` inside a larger expression stays. One caveat: a `where`
