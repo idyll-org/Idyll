@@ -1889,35 +1889,7 @@ impl Typer {
                 }
             }
             Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => {
-                // a metavariable in it is what a field before this one
-                // holds, which only the value says: `Vec ?n Int`, the second
-                // field of a `Sigma Nat (\k -> Vec k Int)`, is written
-                // `Vec _ Int`, and may be any of them. One of several is
-                // numbered: `D _1 _1` is not all that a `D _1 _2` may be
-                let met = std::cell::RefCell::new(Vec::new());
-                let quoted = self.chk.quote(s.ctx.lvl, ty.clone());
-                let name = |c: &Rc<Core>| {
-                    let m = meta_head(c)?;
-                    let mut met = met.borrow_mut();
-                    Some(met.iter().position(|n| *n == m).unwrap_or_else(|| {
-                        met.push(m);
-                        met.len() - 1
-                    }))
-                };
-                let times = std::cell::Cell::new(0);
-                quoted.transform(0, &|c, _| {
-                    name(c).map(|_| {
-                        times.set(times.get() + 1);
-                        c.clone()
-                    })
-                });
-                let alone = times.get() == 1;
-                let key = quoted
-                    .transform(0, &|c, _| {
-                        let i = name(c)?;
-                        Some(Rc::new(Core::Opaque(usize::MAX, if alone { "_".into() } else { format!("_{}", i + 1) })))
-                    })
-                    .to_string();
+                let key = self.shown_key(s, &ty);
                 let mut ctors: Vec<usize> = self.chk.datas[u].clone();
                 ctors.sort_by_key(|c| self.chk.ctors.get(c).map_or(0, |i| i.tag));
                 let mut out = Vec::new();
@@ -2009,6 +1981,39 @@ impl Typer {
 
     /// The written form of a type, as `Shown::Data`'s key is: `None` if
     /// it has an unsolved metavariable in it.
+    /// `ty` written out as what shows a value of it is known by. A
+    /// metavariable in it is what a field before this one holds, which only
+    /// the value says: `Vec ?n Int`, the second field of a
+    /// `Sigma Nat (\k -> Vec k Int)`, is written `Vec _ Int`, and may be any
+    /// of them. One of several is numbered: `D _1 _1` is not all that a
+    /// `D _1 _2` may be
+    pub fn shown_key(&mut self, s: &Scope, ty: &Rc<Value>) -> String {
+        let met = std::cell::RefCell::new(Vec::new());
+        let quoted = self.chk.quote(s.ctx.lvl, ty.clone());
+        let name = |c: &Rc<Core>| {
+            let m = meta_head(c)?;
+            let mut met = met.borrow_mut();
+            Some(met.iter().position(|n| *n == m).unwrap_or_else(|| {
+                met.push(m);
+                met.len() - 1
+            }))
+        };
+        let times = std::cell::Cell::new(0);
+        quoted.transform(0, &|c, _| {
+            name(c).map(|_| {
+                times.set(times.get() + 1);
+                c.clone()
+            })
+        });
+        let alone = times.get() == 1;
+        quoted
+            .transform(0, &|c, _| {
+                let i = name(c)?;
+                Some(Rc::new(Core::Opaque(usize::MAX, if alone { "_".into() } else { format!("_{}", i + 1) })))
+            })
+            .to_string()
+    }
+
     pub fn type_key(&mut self, s: &Scope, ty: &Rc<Value>) -> Option<String> {
         let key = self.chk.quote(s.ctx.lvl, ty.clone()).to_string();
         (!key.contains('?')).then_some(key)

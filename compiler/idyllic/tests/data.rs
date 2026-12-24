@@ -298,6 +298,11 @@ fn a_field_whose_type_depends_on_another_is_made_matched_and_shown() {
         result(&format!("{decls}(Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int))\n")),
         "Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int)"
     );
+    // and an array of such values, whose element's type the field says
+    assert_eq!(
+        result(&format!("{decls}(Sigma (S Z) #[Cons 5 Nil; Cons 6 Nil; ] : Sigma Nat (\\k -> Array (Vec k Int)))\n")),
+        "Sigma (S Z) #[Cons 5 Nil; Cons 6 Nil] : Sigma Nat (\\k -> Array (Vec k Int))"
+    );
     let second = "second : Sigma Nat (\\k -> Int) -> Int\nsecond (Sigma k n) = n + 1\n\n";
     assert_eq!(result(&format!("{decls}{second}second (Sigma (S Z) 41)\n")), "42 : Int");
 }

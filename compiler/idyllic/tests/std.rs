@@ -591,6 +591,29 @@ fn a_vector_is_drained_from_either_end() {
 }
 
 #[test]
+fn a_vector_four_levels_deep() {
+    // past 32 * 32 * 32 elements the tree is four levels high: pushed onto
+    // at either end, read, written, mapped, built at once and drained, a
+    // level lost each time the root is left one child
+    let v = "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\nuse Std.Collections.Array as A\n\n\
+             @terminating\nback : (i : Int) -> (n : Int) -> (v : Vector Int) -> Vector Int\n\
+             back i n v\n  | i < n = back (i + 1) n (V.pushBack v i)\n  | otherwise = v\n\n\
+             @terminating\nfront : (i : Int) -> (n : Int) -> (v : Vector Int) -> Vector Int\n\
+             front i n v\n  | i < n = front (i + 1) n (V.pushFront v (0 - 1 - i))\n  | otherwise = v\n\n\
+             @terminating\nreads : (v : Vector Int) -> (i : Int) -> (acc : Bool) -> Bool\n\
+             reads v i acc\n  | i < V.len v = reads v (i + 1) (acc and V.get v i == Just (i - 20000))\n  | otherwise = acc\n\n\
+             @terminating\ndrain : (v : Vector Int) -> (n : Int) -> (acc : Int) -> Int\n\
+             drain v n acc\n  | n == 0 = acc\n  | otherwise = drain (V.popFront (V.popBack v)) (n - 1) (acc + V.getOr 0 v 0 + V.getOr 0 v (V.len v - 1))\n\n\
+             both : Vector Int\nboth = front 0 20000 (back 0 40000 V.empty)\n\n";
+    assert_eq!(value_on_both(&format!("{v}(V.len both, reads both 0 True)")), "(60000, True)");
+    assert_eq!(value_on_both(&format!("{v}(V.get (V.set both 59999 7) 59999, V.get (V.set both 3 7) 3, V.get (V.set both 30000 7) 30000)")), "(Just 7, Just 7, Just 7)");
+    assert_eq!(value_on_both(&format!("{v}V.toArray (V.map (\\(x : Int) -> x * 2) both) == V.toArray (V.fromArray (A.map (\\(x : Int) -> x * 2) (V.toArray both)))")), "True");
+    assert_eq!(value_on_both(&format!("{v}V.equalBy (\\(x : Int) (y : Int) -> x == y) (V.range (0 - 20000) 40000) both")), "True");
+    // drained from both ends to a single chunk, each element seen once
+    assert_eq!(value_on_both(&format!("{v}(drain both 29990 0, V.toList (V.popFront (V.popBack (V.range 0 3))))")), "(599770010, 1 :: Nil)");
+}
+
+#[test]
 fn either_sorting_and_comparing() {
     let e = "use Std.Either (Either, either, partitionEithers, lefts)\nuse Std.Either.Either.*\n\n";
     assert_eq!(value(&format!("{e}either (\\(n : Int) -> n + 1) (\\(m : Int) -> m * 2) (Left 41 : Either Int Int)")), "42");
