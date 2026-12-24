@@ -38,9 +38,10 @@ lineStart : (src : String) -> (i : Int) -> Int ! Div
 lineStart src i =
   if i <= 0
     then (if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0)
-    else let
-      b = byte src (i - 1)
-    in if b == 10 or b == 12 or (b == 13 and byte src i != 10) then i else lineStart src (i - 1)
+    else let b = byte src (i - 1)
+         in if b == 10 or b == 12 or (b == 13 and byte src i != 10)
+           then i
+           else lineStart src (i - 1)
 
 -- The column of byte `i`, from 1, in bytes from the start of its line.
 @pub
@@ -83,10 +84,8 @@ markBlocks src toks i handles out =
   case V.get toks i of
     Nothing -> out
     Just t ->
-      let
-        atMargin = if column src t.start == 1 then (i == 0 or afterNewline toks i) else False
-      in let
-        h = if atMargin then 0 else handles
+      let atMargin = if column src t.start == 1 then (i == 0 or afterNewline toks i) else False
+      in let h = if atMargin then 0 else handles
       in if t.kind == Handle
         then markBlocks src toks (i + 1) (h + 1) (V.pushBack out (Marked.Tok t))
         else if t.kind == With and h > 0
@@ -112,28 +111,23 @@ markHerald
   -> (out : Vector Marked)
   -> Vector Marked ! Div
 markHerald src toks i t handles out =
-  let
-    out1 = V.pushBack out (Marked.Tok t)
+  let out1 = V.pushBack out (Marked.Tok t)
   in if not (isHerald t.kind)
     then markBlocks src toks (i + 1) handles out1
-    else let
-      isLet = t.kind == Let
-    in let
-      opens = case V.get toks (i + 1) of { Nothing -> isLet; Just n -> n.kind != LBrace }
-    in if not opens
-      then markBlocks src toks (i + 1) handles out1
-      else let
-        j = skipNewlines toks (i + 1)
-      in case V.get toks j of
-        Nothing -> markBlocks src toks j handles (V.pushBack out1 (Open 0 isLet t))
-        Just first ->
-          let
-            out2 = V.pushBack out1 (Open (column src first.start) isLet t)
-          in -- a `let` looks at its first token again, which may open a
-          -- block itself; `where` and `of` take it as read
-          if isLet
-            then markBlocks src toks j handles out2
-            else markBlocks src toks (j + 1) handles (V.pushBack out2 (Marked.Tok first))
+    else let isLet = t.kind == Let
+         in let opens = case V.get toks (i + 1) of { Nothing -> isLet; Just n -> n.kind != LBrace }
+         in if not opens
+           then markBlocks src toks (i + 1) handles out1
+           else let j = skipNewlines toks (i + 1)
+                in case V.get toks j of
+                  Nothing -> markBlocks src toks j handles (V.pushBack out1 (Open 0 isLet t))
+                  Just first ->
+                    let out2 = V.pushBack out1 (Open (column src first.start) isLet t)
+                    in -- a `let` looks at its first token again, which may open a
+                    -- block itself; `where` and `of` take it as read
+                    if isLet
+                      then markBlocks src toks j handles out2
+                      else markBlocks src toks (j + 1) handles (V.pushBack out2 (Marked.Tok first))
 
 -- Whether the `with` after `j` is an equation's, `half n with parity n`,
 -- rather than a handler's: it is not the first thing on its line, and
@@ -145,8 +139,7 @@ equationWith toks j depth seen =
   case V.get toks j of
     Nothing -> seen and depth == 0
     Just t ->
-      let
-        k = t.kind
+      let k = t.kind
       in if k == Newline
         then seen and depth == 0
         else if k == Eq or k == RArrow or k == LArrow or k == Handle
@@ -172,8 +165,7 @@ markEquationWith
 markEquationWith src toks i t handles out =
   case scrutineeLine toks (i + 1) 0 (V.pushBack out (Marked.Tok t)) of
     (j, out1) ->
-      let
-        k = skipNewlines toks j
+      let k = skipNewlines toks j
       in case V.get toks k of
         Just first ->
           if first.kind == LBrace
@@ -194,18 +186,16 @@ scrutineeLine toks j depth out =
   case V.get toks j of
     Nothing -> (j, out)
     Just t ->
-      let
-        k = t.kind
+      let k = t.kind
       in if k == Newline and depth == 0
         then (j, out)
-        else let
-          d =
-            if k == LParen or k == LBracket or k == LBrace
-              then depth + 1
-              else if k == RParen or k == RBracket or k == RBrace
-                then (if depth > 0 then depth - 1 else 0)
-                else depth
-        in scrutineeLine toks (j + 1) d (V.pushBack out (Marked.Tok t))
+        else let d =
+                   if k == LParen or k == LBracket or k == LBrace
+                     then depth + 1
+                     else if k == RParen or k == RBracket or k == RBrace
+                       then (if depth > 0 then depth - 1 else 0)
+                       else depth
+             in scrutineeLine toks (j + 1) d (V.pushBack out (Marked.Tok t))
 
 isNewline : (m : Marked) -> Bool
 isNewline (Marked.Tok t) = t.kind == Newline
@@ -298,19 +288,15 @@ layout src toks = (laidOut src toks).out
 laidOut : (src : String) -> (lexed : Vector Tok) -> St ! Div
 laidOut src lexed =
   -- only an `of` that ends a scrutinee opens a block
-  let
-    toks = namesOf lexed
-  in let
-    ms = markIndents src (markBlocks src toks 0 0 V.empty) 0 V.empty
-  in let
-    end = case V.last toks of { Just t -> t; Nothing -> tokAt Newline 0 }
-  in let
-    st =
-      St {
-        stack = Ctx { col = 1, byIn = False, opened = Layout } :: Nil,
-        out = V.singleton (tokAt VLBrace 0),
-        errs = 0
-      }
+  let toks = namesOf lexed
+  in let ms = markIndents src (markBlocks src toks 0 0 V.empty) 0 V.empty
+  in let end = case V.last toks of { Just t -> t; Nothing -> tokAt Newline 0 }
+  in let st =
+           St {
+             stack = Ctx { col = 1, byIn = False, opened = Layout } :: Nil,
+             out = V.singleton (tokAt VLBrace 0),
+             errs = 0
+           }
   in let done = run ms end 0 st in { done | out = namesHandle done.out }
 
 run : (ms : Vector Marked) -> (end : Tok) -> (i : Int) -> (st : St) -> St ! Div
@@ -343,11 +329,10 @@ indent c nl ms i st =
         then (i + 1, virtual st VSemi nl)
         else if c > ctx.col
           then (i + 1, st)
-          else let
-            st1 = pop (virtual st VRBrace nl)
-          in case closedByIn ctx ms (i + 1) of
-            Just t -> (i + 2, emit st1 t)
-            Nothing -> indent c nl ms i st1
+          else let st1 = pop (virtual st VRBrace nl)
+               in case closedByIn ctx ms (i + 1) of
+                 Just t -> (i + 2, emit st1 t)
+                 Nothing -> indent c nl ms i st1
 
 -- The `in` at `j`, if `ctx` is a block it closes.
 closedByIn : (ctx : Ctx) -> (ms : Vector Marked) -> (j : Int) -> Maybe Tok
@@ -482,15 +467,16 @@ closeExplicit t ms i st =
       if ctx.opened == Brace
         then if not ctx.byIn
           then (i + 1, pop (emit st t))
-          else let
-            next = pastIndents ms (i + 1)
-          in case V.get ms next of
-            Just m ->
-              (case m of
-                Marked.Tok kw ->
-                  if kw.kind == In then (next + 1, pop (emit (emit st t) kw)) else (i + 1, wrong st)
-                _ -> (i + 1, wrong st))
-            Nothing -> (i + 1, wrong st)
+          else let next = pastIndents ms (i + 1)
+               in case V.get ms next of
+                 Just m ->
+                   (case m of
+                     Marked.Tok kw ->
+                       if kw.kind == In
+                         then (next + 1, pop (emit (emit st t) kw))
+                         else (i + 1, wrong st)
+                     _ -> (i + 1, wrong st))
+                 Nothing -> (i + 1, wrong st)
         else if isExplicit ctx then (i + 1, emit st t) else (i + 1, wrong st)
     Nil -> (i + 1, wrong st)
 
@@ -552,8 +538,7 @@ namesOfFrom toks i depth waiting prev =
   case V.get toks i of
     Nothing -> toks
     Just t ->
-      let
-        k = t.kind
+      let k = t.kind
       in if k == Newline
         then namesOfFrom toks (i + 1) depth waiting prev
         else if k == Case
@@ -565,10 +550,9 @@ namesOfFrom toks i depth waiting prev =
             else if opensGroup k
               then namesOfFrom toks (i + 1) (depth + 1) waiting k
               else if closesGroup k
-                then let
-                  out = if depth > 0 then depth - 1 else 0
-                in -- a `case` in brackets just closed waits no more
-                namesOfFrom toks (i + 1) out (deeperGone waiting out) k
+                then let out = if depth > 0 then depth - 1 else 0
+                     in -- a `case` in brackets just closed waits no more
+                     namesOfFrom toks (i + 1) out (deeperGone waiting out) k
                 else namesOfFrom toks (i + 1) depth waiting k
 
 isTop : (waiting : List Int) -> (depth : Int) -> Bool
@@ -619,19 +603,17 @@ handlesFrom toks i depth maybe =
   case V.get toks i of
     Nothing -> namedAll toks maybe
     Just t ->
-      let
-        k = t.kind
+      let k = t.kind
       in if k == Handle
-        then let
-          argument =
-            (case V.get toks (i - 1) of {
-              Just p -> not (termStartsAfter p.kind); Nothing -> False })
-        in let
-          empty =
-            (case V.get toks (i + 1) of { Just n -> startsNoExpression n.kind; Nothing -> True })
-        in if argument or empty
-          then handlesFrom (V.set toks i (asName t)) (i + 1) depth maybe
-          else handlesFrom toks (i + 1) depth ((i, depth) :: maybe)
+        then let argument =
+                   (case V.get toks (i - 1) of {
+                     Just p -> not (termStartsAfter p.kind); Nothing -> False })
+             in let empty =
+                      (case V.get toks (i + 1) of {
+                        Just n -> startsNoExpression n.kind; Nothing -> True })
+             in if argument or empty
+               then handlesFrom (V.set toks i (asName t)) (i + 1) depth maybe
+               else handlesFrom toks (i + 1) depth ((i, depth) :: maybe)
         else if k == With
           then handlesFrom toks (i + 1) depth (withFound maybe depth)
           -- the end of an item: a handler in it has had its `with`
@@ -641,10 +623,9 @@ handlesFrom toks i depth maybe =
             else if opensGroup k
               then handlesFrom toks (i + 1) (depth + 1) maybe
               else if closesGroup k
-                then let
-                  out = if depth > 0 then depth - 1 else 0
-                in (case named toks maybe out of
-                  (toks2, maybe2) -> handlesFrom toks2 (i + 1) out maybe2)
+                then let out = if depth > 0 then depth - 1 else 0
+                     in (case named toks maybe out of
+                       (toks2, maybe2) -> handlesFrom toks2 (i + 1) out maybe2)
                 else handlesFrom toks (i + 1) depth maybe
 
 -- A `with` at `depth`: the innermost `handle` waiting at that depth is a

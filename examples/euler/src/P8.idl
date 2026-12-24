@@ -110,22 +110,22 @@ chunks =
   ]
 
 -- The ten digits of a chunk, first to last, before `rest`.
-digits : (chunk : Int) -> (count : Int) -> (rest : List Int) -> List Int ! Div
+digits : Int -> Int -> List Int -> List Int ! Div
 digits chunk count rest =
   if count == 0 then rest else digits (chunk / 10) (count - 1) (chunk % 10 :: rest)
 
-allDigits : (cs : List Int) -> List Int ! Div
+allDigits : List Int -> List Int ! Div
 allDigits Nil = Nil
 allDigits (c :: rest) = digits c 10 (allDigits rest)
 
 -- The product of the first `n` digits, or 0 if there are fewer.
-productOf : (n : Int) -> (ds : List Int) -> Int ! Div
+productOf : Int -> List Int -> Int ! Div
 productOf 0 ds = 1
 productOf n Nil = 0
 productOf n (d :: rest) = d * productOf (n - 1) rest
 
 -- The greatest product of thirteen, starting from each place in turn.
-greatest : (ds : List Int) -> (most : Int) -> Int ! Div
+greatest : List Int -> Int -> Int ! Div
 greatest Nil most = most
 greatest (d :: rest) most = greatest rest (max most (productOf 13 (d :: rest)))
 

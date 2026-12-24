@@ -33,22 +33,19 @@ minInt = 0 - maxInt - 1
 integer : (text : String) -> Maybe Int ! Div
 integer text =
   if byte text 0 == 45
-    then (let
-      digits = stringSlice text 1 (stringByteLength text)
-    in let
-      second = byte digits 1
-    in if second == 120
-      then negativeFrom digits 16 2 0
-      else if second == 111
-        then negativeFrom digits 8 2 0
-        else if second == 98 then negativeFrom digits 2 2 0 else negativeFrom digits 10 0 0)
-    else let
-      second = byte text 1
-    in if second == 120
-      then digitsFrom text 16 2 0
-      else if second == 111
-        then digitsFrom text 8 2 0
-        else if second == 98 then digitsFrom text 2 2 0 else digitsFrom text 10 0 0
+    then (let digits = stringSlice text 1 (stringByteLength text)
+          in let second = byte digits 1
+          in if second == 120
+            then negativeFrom digits 16 2 0
+            else if second == 111
+              then negativeFrom digits 8 2 0
+              else if second == 98 then negativeFrom digits 2 2 0 else negativeFrom digits 10 0 0)
+    else let second = byte text 1
+         in if second == 120
+           then digitsFrom text 16 2 0
+           else if second == 111
+             then digitsFrom text 8 2 0
+             else if second == 98 then digitsFrom text 2 2 0 else digitsFrom text 10 0 0
 
 -- The same, counted down from zero, so that the smallest `Int`, which has
 -- no positive of its own, is read.
@@ -56,21 +53,19 @@ negativeFrom : (text : String) -> (radix : Int) -> (i : Int) -> (acc : Int) -> M
 negativeFrom text radix i acc =
   if i >= stringByteLength text
     then Just acc
-    else let
-      d = digitValue (stringByteAt text i)
-    in if acc < (minInt + d) / radix
-      then Nothing
-      else negativeFrom text radix (i + 1) (acc * radix - d)
+    else let d = digitValue (stringByteAt text i)
+         in if acc < (minInt + d) / radix
+           then Nothing
+           else negativeFrom text radix (i + 1) (acc * radix - d)
 
 digitsFrom : (text : String) -> (radix : Int) -> (i : Int) -> (acc : Int) -> Maybe Int ! Div
 digitsFrom text radix i acc =
   if i >= stringByteLength text
     then Just acc
-    else let
-      d = digitValue (stringByteAt text i)
-    in if acc > (maxInt - d) / radix
-      then Nothing
-      else digitsFrom text radix (i + 1) (acc * radix + d)
+    else let d = digitValue (stringByteAt text i)
+         in if acc > (maxInt - d) / radix
+           then Nothing
+           else digitsFrom text radix (i + 1) (acc * radix + d)
 
 -- A float's text, `1.50`, as Rust prints the double it reads as: `1.5`,
 -- and `3.0` for a whole number: read to the nearest double by Std's
@@ -90,11 +85,9 @@ floatValue text =
     then 1.0 / 0.0
     else if stringByteAt text 0 == 45
       then (0.0 - 1.0) * floatValue (stringSlice text 1 (stringByteLength text))
-      else let
-        point = case S.indexOf "." text of { Just p -> p; Nothing -> stringByteLength text }
-      in let
-        frac = stringSlice text (point + 1) (stringByteLength text)
-      in F.fromDecimal (stringSlice text 0 point ++ frac) (0 - stringByteLength frac)
+      else let point = case S.indexOf "." text of { Just p -> p; Nothing -> stringByteLength text }
+           in let frac = stringSlice text (point + 1) (stringByteLength text)
+           in F.fromDecimal (stringSlice text 0 point ++ frac) (0 - stringByteLength frac)
 
 -- The text of the `Float32` nearest the double a float's text stands for,
 -- as Rust prints it (`as f32`, then its own shortest form).
@@ -119,10 +112,8 @@ widthOf b = if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else
 @pub
 codeAt : (s : String) -> (i : Int) -> Int
 codeAt s i =
-  let
-    b = byte s i
-  in let
-    more = \(k : Int) -> byte s (i + k) - 128
+  let b = byte s i
+  in let more = \(k : Int) -> byte s (i + k) - 128
   in if b < 128
     then b
     else if b < 224
@@ -153,21 +144,18 @@ unescapeFrom s run i =
     then Just (stringSlice s run i :: Nil)
     else if stringByteAt s i != 92
       then unescapeFrom s run (i + 1)
-      else let
-        before = stringSlice s run i
-      in let
-        e = byte s (i + 1)
-      in if e < 0
-        then Nothing
-        else if e == 117 and byte s (i + 2) == 123
-          then bracedEscape s before (i + 3) 0 0
-          else if e == 120 or e == 117 or e == 85
-            then let
-              wanted = if e == 120 then 2 else if e == 117 then 4 else 8
-            in hexEscape s before (i + 2) wanted 0 0
-            else case simpleEscape e of
-              Just c -> rest s before (encode c) (i + 2)
-              Nothing -> Nothing
+      else let before = stringSlice s run i
+           in let e = byte s (i + 1)
+           in if e < 0
+             then Nothing
+             else if e == 117 and byte s (i + 2) == 123
+               then bracedEscape s before (i + 3) 0 0
+               else if e == 120 or e == 117 or e == 85
+                 then let wanted = if e == 120 then 2 else if e == 117 then 4 else 8
+                      in hexEscape s before (i + 2) wanted 0 0
+                 else case simpleEscape e of
+                   Just c -> rest s before (encode c) (i + 2)
+                   Nothing -> Nothing
 
 rest
    : (s : String)
@@ -192,11 +180,10 @@ hexEscape
 hexEscape s before j wanted n value =
   if n == wanted
     then (if isScalarValue value then rest s before (encode value) j else Nothing)
-    else let
-      d = byte s j
-    in if isHex d
-      then hexEscape s before (j + 1) wanted (n + 1) (value * 16 + digitValue d)
-      else Nothing
+    else let d = byte s j
+         in if isHex d
+           then hexEscape s before (j + 1) wanted (n + 1) (value * 16 + digitValue d)
+           else Nothing
 
 -- One to six hexadecimal digits from `j`, then `}`, `n` of them read so
 -- far.
@@ -208,8 +195,7 @@ bracedEscape
   -> (value : Int)
   -> Maybe (List String) ! Div
 bracedEscape s before j n value =
-  let
-    d = byte s j
+  let d = byte s j
   in if isHex d
     then (if n == 6
       then Nothing

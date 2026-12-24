@@ -72,12 +72,10 @@ matchStar rest (c :: n) = if matchChars rest (c :: n) then True else matchStar r
 @pub
 expand : (root : String) -> (pattern : String) -> List String ! {Fs, Div}
 expand root pattern =
-  let
-    segments =
-      L.filter (\(s : String) ->
-        if s == "" then False else s != ".") (L.concatMap (P.splitAt 92) (P.splitAt 47 pattern))
-  in let
-    dirs = L.foldl expandSegment (root :: Nil) segments
+  let segments =
+        L.filter (\(s : String) ->
+          if s == "" then False else s != ".") (L.concatMap (P.splitAt 92) (P.splitAt 47 pattern))
+  in let dirs = L.foldl expandSegment (root :: Nil) segments
   in L.map P.canonical (L.filter (\(d : String) -> isDir d) dirs)
 
 expandSegment : (dirs : List String) -> (segment : String) -> List String ! {Fs, Div}
@@ -102,8 +100,7 @@ contains xs x = L.any (\(y : String) -> y == x) xs
 @pub
 loadWorkspace : (root0 : String) -> Result String Workspace ! {Fs, Div}
 loadWorkspace root0 =
-  let
-    root = P.canonical root0
+  let root = P.canonical root0
   in case loadManifest root of
     Err e -> Err ("could not read " ++ P.join root "Idyll.toml" ++ ": " ++ e)
     Ok Nothing -> Err (root ++ " has no Idyll.toml")
@@ -111,17 +108,15 @@ loadWorkspace root0 =
       (case manifest.mWorkspace of
         Nothing -> Err (P.join root "Idyll.toml" ++ " has no `[workspace]` section")
         Just ws ->
-          let
-            excluded = L.concatMap (expand root) ws.wmExclude
+          let excluded = L.concatMap (expand root) ws.wmExclude
           in (case memberDirs root ws.wmMembers (if manifest.mIsPackage
             then root :: Nil
             else Nil) of
             Err e -> Err e
             Ok dirs0 ->
-              let
-                dirs =
-                  L.filter (\(d : String) ->
-                    d == root or (if contains excluded d then False else True)) dirs0
+              let dirs =
+                    L.filter (\(d : String) ->
+                      d == root or (if contains excluded d then False else True)) dirs0
               in (case gatherMembers root manifest excluded dirs 0 Nil of
                 Err e -> Err e
                 Ok members ->
@@ -146,8 +141,7 @@ memberDirs
   -> Result String (List String) ! {Fs, Div}
 memberDirs root Nil dirs = Ok dirs
 memberDirs root (pattern :: rest) dirs =
-  let
-    found = expand root pattern
+  let found = expand root pattern
   in if (if isPattern pattern then False else True) and L.isEmpty found
     then Err ("workspace member `" ++ pattern ++ "` of " ++ root ++ " does not exist")
     else (case foundDirs pattern found dirs of
@@ -181,19 +175,17 @@ gatherMembers root manifest excluded dirs i acc =
   case nth dirs i of
     Nothing -> Ok (L.reverse acc)
     Just dir ->
-      let
-        got =
-          (if dir == root
-            then Ok manifest
-            else (case loadManifest dir of
-              Err e -> Err ("could not read " ++ dir ++ ": " ++ e)
-              Ok Nothing -> Err (dir ++ " has no Idyll.toml")
-              Ok (Just m) -> Ok m))
+      let got =
+            (if dir == root
+              then Ok manifest
+              else (case loadManifest dir of
+                Err e -> Err ("could not read " ++ dir ++ ": " ++ e)
+                Ok Nothing -> Err (dir ++ " has no Idyll.toml")
+                Ok (Just m) -> Ok m))
       in (case got of
         Err e -> Err e
         Ok m ->
-          let
-            dirs2 = L.foldl (joinDep root excluded dir) dirs m.mDeps
+          let dirs2 = L.foldl (joinDep root excluded dir) dirs m.mDeps
           in gatherMembers root manifest excluded dirs2 (i + 1) (Member {
             mbName = m.mName,
             mbDir = dir,
@@ -210,8 +202,7 @@ joinDep
 joinDep root excluded dir dirs d =
   case d.depSource of
     Path rel ->
-      let
-        dep = P.canonical (P.join dir rel)
+      let dep = P.canonical (P.join dir rel)
       in if P.startsWith dep root and (if contains excluded dep
         then False
         else True) and hasManifest dep
@@ -278,19 +269,15 @@ whole path = P.canonical path
 @pub
 findWorkspace : (path : String) -> Result String (Maybe Workspace) ! {Fs, Div}
 findWorkspace path =
-  let
-    start = whole path
-  in let
-    startDir = (if isFile start then P.parent start else Just start)
+  let start = whole path
+  in let startDir = (if isFile start then P.parent start else Just start)
   in case startDir of
     Nothing -> Ok Nothing
     Just dir ->
-      let
-        ancestors = P.ancestors dir
-      in let
-        package =
-          (case L.find hasManifest ancestors of {
-            Just d -> Just (P.canonical d); Nothing -> Nothing })
+      let ancestors = P.ancestors dir
+      in let package =
+               (case L.find hasManifest ancestors of {
+                 Just d -> Just (P.canonical d); Nothing -> Nothing })
       in findAmong package ancestors
 
 findAmong
@@ -367,35 +354,33 @@ select sel path =
     Ok Nothing ->
       if sel.selWorkspace
         then Err (path ++ " is not in a workspace")
-        else (let
-          own = (case findManifest path of { Just m -> Just m.mName; Nothing -> Nothing })
-        in case L.find (\(p : String) ->
-          (case own of { Just o -> p != o; Nothing -> True })) sel.selPackages of
-          Just bad -> Err ("no package `" ++ bad ++ "` here: " ++ path ++ " is not in a workspace")
-          Nothing -> Ok (Selected { sdWorkspace = Nothing, sdPaths = path :: Nil }))
+        else (let own = (case findManifest path of { Just m -> Just m.mName; Nothing -> Nothing })
+              in case L.find (\(p : String) ->
+                (case own of { Just o -> p != o; Nothing -> True })) sel.selPackages of
+                Just bad ->
+                  Err ("no package `" ++ bad ++ "` here: " ++ path ++ " is not in a workspace")
+                Nothing -> Ok (Selected { sdWorkspace = Nothing, sdPaths = path :: Nil }))
     Ok (Just ws) ->
-      let
-        chosen =
-          (if sel.selWorkspace
-            then (case L.find (\(n : String) ->
-              (case memberNamed ws n of { Nothing -> True; Just m -> False })) sel.selExclude of
-              Just n -> Err (unknownMember ws n)
-              Nothing ->
-                Ok (L.map (\(m : Member) -> m.mbDir) (L.filter (\(m : Member) ->
-                  if contains sel.selExclude m.mbName then False else True) ws.wsMembers)))
-            else if L.isEmpty sel.selPackages
-              then (let
-                here = whole path
-              in if here != ws.wsRoot
-                then Ok (path :: Nil)
-                else if (if L.isEmpty ws.wsDefaults then False else True)
-                  then Ok (L.filterMap (\(i : Int) ->
-                    (case nth ws.wsMembers i of {
-                      Just m -> Just m.mbDir; Nothing -> Nothing })) ws.wsDefaults)
-                  else if ws.wsManifest.mIsPackage
-                    then Ok (ws.wsRoot :: Nil)
-                    else Ok (L.map (\(m : Member) -> m.mbDir) ws.wsMembers))
-              else byName ws sel.selPackages Nil)
+      let chosen =
+            (if sel.selWorkspace
+              then (case L.find (\(n : String) ->
+                (case memberNamed ws n of { Nothing -> True; Just m -> False })) sel.selExclude of
+                Just n -> Err (unknownMember ws n)
+                Nothing ->
+                  Ok (L.map (\(m : Member) -> m.mbDir) (L.filter (\(m : Member) ->
+                    if contains sel.selExclude m.mbName then False else True) ws.wsMembers)))
+              else if L.isEmpty sel.selPackages
+                then (let here = whole path
+                      in if here != ws.wsRoot
+                        then Ok (path :: Nil)
+                        else if (if L.isEmpty ws.wsDefaults then False else True)
+                          then Ok (L.filterMap (\(i : Int) ->
+                            (case nth ws.wsMembers i of {
+                              Just m -> Just m.mbDir; Nothing -> Nothing })) ws.wsDefaults)
+                          else if ws.wsManifest.mIsPackage
+                            then Ok (ws.wsRoot :: Nil)
+                            else Ok (L.map (\(m : Member) -> m.mbDir) ws.wsMembers))
+                else byName ws sel.selPackages Nil)
       in (case chosen of
         Err e -> Err e
         Ok paths ->
@@ -435,36 +420,29 @@ selectedOne sd command =
 @pub
 addMember : (text : String) -> (member : String) -> String ! Div
 addMember text member =
-  let
-    quoted = "\"" ++ member ++ "\""
-  in let
-    lines = P.lines text
-  in let
-    newline = (if S.contains "\r\n" text then "\r\n" else "\n")
+  let quoted = "\"" ++ member ++ "\""
+  in let lines = P.lines text
+  in let newline = (if S.contains "\r\n" text then "\r\n" else "\n")
   in case L.find (\(i : Int) ->
     P.trim (lineAt lines i) == "[workspace]") (upTo 0 (L.length lines)) of
     Nothing ->
-      let
-        sep = (if text == "" or S.endsWith "\n" text then "" else newline)
+      let sep = (if text == "" or S.endsWith "\n" text then "" else newline)
       in text ++ sep ++ newline ++ "[workspace]" ++ newline ++ "members = [" ++ quoted ++ "]" ++ newline
     Just hdr ->
-      let
-        n = L.length lines
-      in let
-        sectionEnd =
-          (case L.find (\(i : Int) ->
-            S.startsWith "[" (P.trimStart (lineAt lines i))) (upTo (hdr + 1) n) of {
-            Just i -> i; Nothing -> n })
-      in let
-        membersAt =
-          L.find (\(i : Int) ->
-            (case P.splitOnce 61 (lineAt lines i) of {
-              Just (k, v) -> P.trim k == "members"; Nothing -> False })) (upTo (hdr + 1) sectionEnd)
-      in let
-        out =
-          (case membersAt of
-            Nothing -> insertAt lines (hdr + 1) ("members = [" ++ quoted ++ "]")
-            Just start -> intoList lines start sectionEnd quoted)
+      let n = L.length lines
+      in let sectionEnd =
+               (case L.find (\(i : Int) ->
+                 S.startsWith "[" (P.trimStart (lineAt lines i))) (upTo (hdr + 1) n) of {
+                 Just i -> i; Nothing -> n })
+      in let membersAt =
+               L.find (\(i : Int) ->
+                 (case P.splitOnce 61 (lineAt lines i) of {
+                   Just (k, v) -> P.trim k == "members"; Nothing ->
+                     False })) (upTo (hdr + 1) sectionEnd)
+      in let out =
+               (case membersAt of
+                 Nothing -> insertAt lines (hdr + 1) ("members = [" ++ quoted ++ "]")
+                 Just start -> intoList lines start sectionEnd quoted)
       in S.join newline out ++ (if S.endsWith "\n" text then newline else "")
 
 lineAt : (lines : List String) -> (i : Int) -> String
@@ -508,39 +486,28 @@ intoList
   -> (quoted : String)
   -> List String ! Div
 intoList lines start sectionEnd quoted =
-  let
-    close =
-      (case L.find (\(i : Int) ->
-        S.contains "]" (stripComment (lineAt lines i))) (upTo start sectionEnd) of {
-        Just i -> i; Nothing -> start })
-  in let
-    line = stripComment (lineAt lines close)
-  in let
-    at = lastClose line (S.byteLength line - 1)
-  in let
-    before = P.trimEnd (S.take line at)
-  in let
-    after = S.drop (lineAt lines close) at
+  let close =
+        (case L.find (\(i : Int) ->
+          S.contains "]" (stripComment (lineAt lines i))) (upTo start sectionEnd) of {
+          Just i -> i; Nothing -> start })
+  in let line = stripComment (lineAt lines close)
+  in let at = lastClose line (S.byteLength line - 1)
+  in let before = P.trimEnd (S.take line at)
+  in let after = S.drop (lineAt lines close) at
   in if close == start
-    then (let
-      sep = (if S.endsWith "[" before or S.endsWith "," before then "" else ", ")
-    in setAt lines close (before ++ sep ++ quoted ++ after))
+    then (let sep = (if S.endsWith "[" before or S.endsWith "," before then "" else ", ")
+          in setAt lines close (before ++ sep ++ quoted ++ after))
     else if before == ""
-      then (let
-        above = close - 1
-      in let
-        prev = P.trimEnd (stripComment (lineAt lines above))
-      in let
-        lines2 =
-          (if S.endsWith "," prev or S.endsWith "[" prev
-            then lines
-            else setAt lines above (prev ++ ","))
-      in let
-        indent = (if above == start then "    " else indentOf (lineAt lines above))
-      in insertAt lines2 close (indent ++ quoted ++ ","))
-      else (let
-        sep = (if S.endsWith "," before then " " else ", ")
-      in setAt lines close (before ++ sep ++ quoted ++ after))
+      then (let above = close - 1
+            in let prev = P.trimEnd (stripComment (lineAt lines above))
+            in let lines2 =
+                     (if S.endsWith "," prev or S.endsWith "[" prev
+                       then lines
+                       else setAt lines above (prev ++ ","))
+            in let indent = (if above == start then "    " else indentOf (lineAt lines above))
+            in insertAt lines2 close (indent ++ quoted ++ ","))
+      else (let sep = (if S.endsWith "," before then " " else ", ")
+            in setAt lines close (before ++ sep ++ quoted ++ after))
 
 -- ---------------------------------------------------------------------------
 -- Written out

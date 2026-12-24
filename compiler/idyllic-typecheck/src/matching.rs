@@ -1389,7 +1389,7 @@ impl Checker {
                                 continue;
                             };
                             let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
-                            differs |= self.refined(ctx.lvl, &goal, &goal2);
+                            differs = differs || self.refined(ctx.lvl, &goal, &goal2);
                             let ps = self.resubst_problems(ctx.lvl, &sigma, problems.clone());
                             let (body, u) = self.tree(m, &ctx2, ps, goal2);
                             if !std::mem::take(&mut m.absurd) {
@@ -1428,7 +1428,7 @@ impl Checker {
                                 Unified::Refined(mut ctx2, sigma) => {
                                     ctx2.splits.insert(k, (c, delta.iter().map(|(l, ..)| *l).collect()));
                                     let goal2 = self.refine_goal(inner.lvl, &sigma, &goal);
-                                    differs |= self.refined(inner.lvl, &goal, &goal2) || self.tells(ctx.lvl, inner.lvl, k, &sigma);
+                                    differs = differs || self.refined(inner.lvl, &goal, &goal2) || self.tells(ctx.lvl, inner.lvl, k, &sigma);
                                     let ps = self.resubst_problems(inner.lvl, &sigma, problems.clone());
                                     let (body, mut u) = self.tree(m, &ctx2, ps, goal2);
                                     let absurd = std::mem::take(&mut m.absurd);
@@ -1492,8 +1492,17 @@ impl Checker {
     /// be an `a` itself.
     fn tells(&self, outer: Lvl, lvl: Lvl, k: Lvl, sigma: &Option<Env>) -> bool {
         let Some(env) = sigma else { return false };
-        let itself = |j: Lvl| matches!(env.get(lvl - j - 1, self).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
-        (0..outer).any(|j| j != k && !itself(j))
+        debug_assert!(outer <= lvl, "the variables outside are among those inside");
+        // `j` is `lvl - j - 1` out: from `outer - 1` down, walked once
+        let mut j = outer;
+        for v in env.outer(lvl - outer).iter(self).take(outer) {
+            j -= 1;
+            if j != k && !matches!(&*v, Value::Rigid(x, _, sp) if *x == j && sp.is_empty()) {
+                return true;
+            }
+        }
+        // (and those it has nothing for)
+        (0..j).any(|j| j != k)
     }
 
     /// `case`, noted to be of type `goal` if its alternatives are of others,

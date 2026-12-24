@@ -55,13 +55,13 @@ Compact : Type -> Type
 compact : {a : Type} -> (x : [] a) -> Compact a
 
 @native
-getCompact : {a : Type} -> (c : Compact a) -> a
+getCompact : {a : Type} -> Compact a -> a
 
 @native
-compactAdd : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b
+compactAdd : {a : Type} -> {b : Type} -> Compact a -> (x : [] b) -> Compact b
 
 @native
-compactSize : {a : Type} -> (c : Compact a) -> Int
+compactSize : {a : Type} -> Compact a -> Int
 
 -- `x`, copied into a new compact region.
 @pub
@@ -70,20 +70,20 @@ make x = compact x
 
 -- The value in the region. Nothing is copied back.
 @pub
-get : {a : Type} -> (c : Compact a) -> a
+get : {a : Type} -> Compact a -> a
 get c = getCompact c
 
 -- `x`, copied into `c`'s region, sharing what of it is there already. `c`
 -- is as it was.
 @pub
-add : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b
+add : {a : Type} -> {b : Type} -> Compact a -> (x : [] b) -> Compact b
 add c x = compactAdd c x
 
 -- The bytes the region holds: all of it, so every `Compact` of one region
 -- gives the same. Glade's figure: Silo's is its own, and the reference
 -- interpreter counts what Glade's region would hold.
 @pub
-size : {a : Type} -> (c : Compact a) -> Int
+size : {a : Type} -> Compact a -> Int
 size c = compactSize c
 
 -- Two compacts are equal when what they hold is.

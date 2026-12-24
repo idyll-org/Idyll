@@ -1,0 +1,37 @@
++++
+title = "Cases the types rule out"
++++
+# Cases the types rule out
+
+`zip` pairs up two vectors. Its type says they are the same length:
+
+```idyll skip
+zip : Vec n a -> Vec n b -> Vec n (a, b)
+```
+
+Two vectors, each a `Nil` or a `Cons`, make four combinations of
+constructors. A combination can be left out only if the types rule it out:
+once the first vector is matched as `Nil`, `n` is `Z`, and the second, a
+`Vec Z b`, can't be a `Cons`.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+```
+
+## Your turn
+
+How many equations must `zip` have? Answer with a number, at the prompt:
+`:answer N`.
+
+Once you have answered, write `zip` in a cell of its own with the equations
+you think it needs, and see whether the checker agrees.
