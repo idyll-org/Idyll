@@ -1005,6 +1005,64 @@ impl Checker {
         }
     }
 
+    /// `core`, of type `actual` (in `lvl`), as a value of `expected`, which it
+    /// fits ([`Self::subtype`]): itself, unless it is a function that erases
+    /// something a function of `expected` takes, as `never : (x : [0] Int)
+    /// -> Int` is given where an `Int -> Int` is wanted. What calls the one
+    /// gives it nothing for that, and what calls the other a value, and a
+    /// back end holds the two apart (`docs/CUT.md`: an erased argument is
+    /// `unit`). So it is made a function that takes what `expected` says,
+    /// and gives `core` what `actual` does: `let f = core in \x -> f x`, the
+    /// `x` it is given erased. The `let` keeps it computed once, and where
+    /// it was. Only the arrows before a result with effects are looked
+    /// through, as an effect would not wait for what comes after it, and
+    /// only as far as the last one that erases more.
+    pub(super) fn fitted(&mut self, lvl: Lvl, core: Rc<Core>, actual: &VTy, expected: &VTy) -> Rc<Core> {
+        // each arrow: its name, the grade `expected` gives it, its type
+        // (where `f` and the arrows before it are bound), and whether
+        // `actual` erases it
+        let mut arrows: Vec<(String, Rc<Value>, VTy, bool)> = Vec::new();
+        let mut last = None;
+        let (mut have, mut want) = (actual.clone(), expected.clone());
+        loop {
+            let (have_f, want_f) = (self.force(have.clone()), self.force(want.clone()));
+            let (
+                Value::Pi { name, icit, grade, cod, .. },
+                Value::Pi { icit: icit2, grade: grade2, dom: dom2, cod: cod2, .. },
+            ) = (&*have_f, &*want_f)
+            else {
+                break;
+            };
+            if icit != icit2 {
+                break;
+            }
+            let zero = self.erased(grade);
+            if zero && !self.erased(grade2) {
+                last = Some(arrows.len());
+            }
+            let x = vvar(lvl + 1 + arrows.len(), name.clone());
+            arrows.push((name.clone(), grade2.clone(), dom2.clone(), zero));
+            let (next, e) = (self.apply(cod, x.clone()), self.apply(cod2, x));
+            if matches!(*self.force(next.clone()), Value::Comp(..)) || matches!(*self.force(e.clone()), Value::Comp(..)) {
+                break;
+            }
+            (have, want) = (next, e);
+        }
+        let Some(last) = last else { return core };
+        arrows.truncate(last + 1);
+        let n = arrows.len();
+        let mut body = Rc::new(Core::Var(n, "f".into()));
+        for (i, (name, _, _, zero)) in arrows.iter().enumerate() {
+            let x = Rc::new(Core::Var(n - 1 - i, name.clone()));
+            body = Rc::new(Core::App(body, if *zero { Rc::new(Core::Runtime(Note::Erased, x)) } else { x }));
+        }
+        for (i, (name, grade, dom, _)) in arrows.into_iter().enumerate().rev() {
+            let ty = Some(self.quote(lvl + 1 + i, dom));
+            body = Rc::new(Core::Runtime(Note::Binds { grade: self.constant(&grade), ty }, Rc::new(Core::Lam(name, body))));
+        }
+        Rc::new(Core::Let("f".into(), core, body))
+    }
+
     /// Whether an argument for a parameter of grade `grade` is erased.
     pub(super) fn erased(&self, grade: &Rc<Value>) -> bool {
         self.constant(grade).is_some_and(|g| g.is_zero())
@@ -2988,7 +3046,7 @@ impl Checker {
                 if self.subtype(ctx.lvl, actual.clone(), expected.clone())
                     || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
                 {
-                    (core, usage)
+                    (self.fitted(ctx.lvl, core, &actual, &expected), usage)
                 } else if self.postpone(ctx, &actual, &expected, nid) {
                     (core, usage)
                 } else {

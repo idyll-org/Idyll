@@ -843,3 +843,70 @@ fn a_closure_generic_in_a_type_is_a_def_of_its_own() {
     let text = lowered("((\\a x -> x) : (a : Type) -> a -> a) Int 3\n");
     has(&text, "apply(desc(i64);");
 }
+
+/// What the Cut `src` is lowered to answers, run by the reference
+/// interpreter of Cut that holds every binder to what it is said to be
+/// (`idyllic_cut::run`).
+fn ran(src: &str) -> String {
+    let text = cut(src).unwrap_or_else(|e| panic!("{src}\n{e:#?}"));
+    let p = idyllic_cut::parse::program(&text).expect("the Cut reads back");
+    match idyllic_cut::run::run(&p, 3_000_000) {
+        (_, idyllic_cut::run::Outcome::Done(Some(answer))) => answer.trim_start_matches(|c: char| !c.is_ascii_graphic() || c == '\u{1}').to_string(),
+        (_, other) => panic!("{src}\n{other:?}\n{text}"),
+    }
+}
+
+#[test]
+fn an_erased_parameter_of_a_function_that_is_a_value_is_unit() {
+    // whoever applies it gives it `()`, whatever its type is held as: it
+    // was once bound as an `i64`, given `()`, which the AxCut machine refuses
+    // and native code would read as a number
+    let src = "(\\(n : [0] Int) -> 5) (6 * 7)\n";
+    has(&lowered(src), "apply(n_N: unit; k_N: ptr) ! {} =>\n      <5 | k_N>\n  } | apply(unit; ");
+    assert_eq!(ran(src), "5");
+    // and so where it would be a pointer, a string or of a type variable:
+    // a proof, what a `def` erases as a value, and a local signature's number
+    let proof = "app : (b : Bool) -> (h : ((p : [0] So b) -> Int)) -> Int\napp b h = case holds b of\n  Just p -> h p\n  Nothing -> 0 - 1\n\n";
+    let gen = "gen : {a : Type} -> (h : (x : [0] a) -> Int) -> (x : [0] a) -> Int\ngen h x = h x\n\nzs : (x : [0] String) -> Int\nzs x = 1\n\n";
+    let local = "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\n\
+                 u : Int\nu = f (P.MkP {Int} {2})\n  where\n    f : P x -> Int\n    f p = 1\n\n";
+    let src = format!("{proof}{gen}{local}(app True (\\(p : [0] So True) -> 4), gen zs \"c\", gen (\\(x : [0] Float) -> 2) 1.5, u)\n");
+    let text = lowered(&src);
+    has(&text, "apply(p_N: unit; k_N: ptr) ! {} =>\n");
+    has(&text, "apply(x_N: unit; k_N: ptr) ! {} =>\n");
+    assert!(!text.contains("apply(a_N: str;") && !text.contains("apply(x_N: 'a_N;"), "{text}");
+    assert_eq!(ran(&src), "(4, 1, 2, 1)");
+}
+
+#[test]
+fn a_function_that_erases_where_one_that_does_not_is_wanted_takes_a_value() {
+    // `never` may be given where an `Int -> Int` is wanted, as it uses its
+    // argument less than that allows; but what calls an `Int -> Int` gives
+    // it a value, and what calls `never` gives it `()`. So it is made one that
+    // takes the value, and gives `never` nothing, wherever that is: given,
+    // given back, bound, and chosen among others
+    let never = "never : (x : [0] Int) -> Int\nnever x = 5\n\nonce : (h : Int -> Int) -> Int\nonce h = h 1\n\n";
+    let rest = "f : Int -> Int\nf = never\n\npick : Bool -> Int -> Int\npick b\n  | b = never\n  | otherwise = intAdd 1\n\n\
+                g : Int -> Int\ng n =\n  let\n    h : Int -> Int\n    h = never\n  in h n\n\n";
+    let src = format!("{never}{rest}(once never, f 4, pick True 3, pick False 3, once (pick False), g 2)\n");
+    let text = lowered(&src);
+    has(&text, "apply(x_N: i64; k_N: ptr) ! {} =>\n        <f_N | apply(unit; k_N)>");
+    assert_eq!(ran(&src), "(5, 5, 5, 4, 2, 5)");
+    // and as far as the last argument that is erased: `mid 3` is given its
+    // `r` as it is
+    let mid = "mid : (p : Int) -> (q : [0] Int) -> (r : Int) -> Int\nmid p q r = p + r\n\ntwice : (h : Int -> Int -> Int) -> Int\ntwice h = h 1 2\n\n";
+    assert_eq!(ran(&format!("{mid}twice (mid 3)\n")), "5");
+}
+
+#[test]
+fn an_operations_erased_argument_is_unit() {
+    // what performs it gives `()`, and its clause and its declaration say so
+    let src = "effect Ask where\n  ask : (p : [0] Int) -> (n : Int) -> Int\n\n\
+               run : (b : () -> Int ! {Ask}) -> Int\nrun b = handle b () with\n  return x -> x\n  ask p n k -> k (n + 1)\n\n\
+               run (\\(u : ()) -> ask 1 20)\n";
+    let text = lowered(src);
+    has(&text, "effect idyll:Main/Ask { ask(unit, i64) -> i64 }");
+    has(&text, "idyll:Main/Ask.ask(p_N: unit, n_N: i64; r_N: ptr, k_N: ptr) =>");
+    has(&text, "perform idyll:Main/Ask.ask(unit, 20;");
+    assert_eq!(ran(src), "21");
+}

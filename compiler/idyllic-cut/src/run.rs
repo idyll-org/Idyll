@@ -243,12 +243,14 @@ impl V<'_> {
     }
 
     /// Whether a value may be where `r` is said to be: the same, or a
-    /// pointer or a string for `any`, or `()` for what is erased, or whatever
-    /// `any` is for `()`, which nothing looks at.
+    /// pointer or a string for `any`; or, where what is of a type may be a
+    /// pointer elsewhere (`Vect n a`, `()` or a pair), `()` for `any`, and
+    /// whatever `any` is for `()`, which nothing looks at. What is erased is
+    /// `()`, and is said to be: an `i64` or a `ptr` given `()` is held
+    /// otherwise by a runtime that takes each at its word (`docs/CUT.md`).
     fn fits(&self, r: &Rep) -> bool {
         match (self.held(), r) {
-            (Rep::Unit, _) | (Rep::Ptr | Rep::Str | Rep::Desc, Rep::Unit) => true,
-            (Rep::Ptr | Rep::Str, Rep::Any) => true,
+            (Rep::Ptr | Rep::Str | Rep::Unit, Rep::Any) | (Rep::Ptr | Rep::Str | Rep::Desc, Rep::Unit) => true,
             (h, r) => h == *r,
         }
     }
