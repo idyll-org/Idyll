@@ -21,8 +21,8 @@ The default is `.`.
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links
-back to it. `guards`, `let-chain`, `compare-plus-one` and `repeated-path`
-are built.
+back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path` and
+`ctor-prefix` are built.
 `codata-case` needs no check: the parser already refuses a lower-case
 destructor. The others are known by name (so `@allow` of one is no
 mistake) and find nothing yet. Each is built
@@ -91,6 +91,22 @@ and none is written elsewhere in the file; otherwise it gives the module an
 alias, its last segment or that segment's first letter or its segments'
 initials, the first that is free. Choosing a name is taste, so the fix is
 unsafe.
+
+### `ctor-prefix`
+
+Fires when two or more of a data type's constructors share a prefix and
+taking it off leaves a name that starts upper case: the type's name
+(`TermVar`), its initials or first letter (`VPub` and `VPriv` on `Vis`), or
+`Mk`. A constructor may share its type's name, as `Pair` does. Quiet where
+only one has the prefix, where what is left would start lower case
+(`Square` on `Shape`), and where it would be another constructor's name.
+For a `@pub` type there is no fix: renaming breaks every package that uses
+it (decision 7). For any other, the fix renames each constructor
+everywhere it is written, if the package writes them in this file alone
+and the new names are written nowhere in it; it is unsafe, since a `use`
+of another module's names could bring one of the new names in, and
+`--fix` checks the package after it. Elsewhere, an editor's rename (or
+`idyll rename`) changes every module.
 
 ### `let-chain`
 

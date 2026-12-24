@@ -32,6 +32,15 @@ impl Facts for Checked<'_> {
     fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
         module_of(self.read, self.index, self.module, span)
     }
+
+    fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {
+        let occ = self.index.occs.iter().find(|o| o.module == self.module && o.binds && o.span == (binder.start, binder.end))?;
+        let all: Vec<&names::Occ> = self.index.occs.iter().filter(|o| o.unique == occ.unique).collect();
+        if all.iter().any(|o| o.module != self.module) {
+            return None;
+        }
+        Some(all.iter().map(|o| idyllic_span::Span::new(o.span.0, o.span.1)).collect())
+    }
 }
 
 /// The module the name written at `span` of module `module` is from, as a
@@ -125,6 +134,10 @@ impl Facts for Lazily<'_> {
 
     fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
         self.with(|c| c.module_of(span))
+    }
+
+    fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {
+        self.with(|c| c.uses_in_file(binder))
     }
 }
 
