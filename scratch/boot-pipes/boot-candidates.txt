@@ -1,0 +1,517 @@
+# boot/ candidates for the `pipe` lint rule (idyll-org/Idyll#221, branch lint/pipe, with the updated rule:
+# a literal, empty start, Bool, or Int/Nat index beside the real data is not piped; Chris 2026-12-24 "Skip them")
+# For the bootstrap session: boot/ is not edited by the pipe sweep (#222).
+# Made with `idyll lint` (rule pipe only) on idyll-org/Idyll master f09da14, boot/ alone,
+# by the probe compiler (lint/pipe 552eedd + #219, pipes lowered as the calls they are).
+# safe: same Cut once #219 is in (boot/ needs #219's lowering, see boot-pipe-lowering.md);
+# unsafe: a step is given a call, made after the value rather than before (not to be applied blindly).
+# Counts: {'unsafe': 37, 'safe': 63}, 100 in all (was 227 with the old rule, on master 095195a).
+# Multi-line `after:` texts are as the fix writes them; run idyll fmt after (master's fmt, with #216/#233).
+# As in #222, read each before applying: the sweep also left out chains that pipe a bounds proof
+# (`ok |> arrayAt xs i |> ...`) or a continuation (`k |> P.bind p |> ...`) rather than the data.
+
+boot/src/Build.idl:883  (unsafe)
+  before: L.foldl caseLine (Nil, Config {
+    cfProfile = "debug",
+    cfCfg = Nil,
+    cfFeatures = Nil,
+    cfNoDefaults = False,
+    cfAll = False
+  }) (L.filter (\(l : String) -> l != "") (L.map P.trim (P.lines text)))
+  after:  text
+    |> P.lines
+    |> L.map P.trim
+    |> L.filter (\(l : String) -> l != "")
+    |> L.foldl caseLine (Nil, Config {
+         cfProfile = "debug",
+         cfCfg = Nil,
+         cfFeatures = Nil,
+         cfNoDefaults = False,
+         cfAll = False
+       })
+
+boot/src/Certain.idl:655  (safe)
+  before: S.join "," (isPairs (M.toList is))
+  after:  is |> M.toList |> isPairs |> S.join ","
+
+boot/src/Check.idl:340  (safe)
+  before: T.setNotYet t (notYetAt lits (preludeAt ds))
+  after:  ds |> preludeAt |> notYetAt lits |> T.setNotYet t
+
+boot/src/Check.idl:859  (unsafe)
+  before: V.appendL (dataSymbols package q m.mdatas) (V.appendL (effectSymbols package q m.meffects) (bindSymbols package q bs))
+  after:  bs
+    |> bindSymbols package q
+    |> V.appendL (effectSymbols package q m.meffects)
+    |> V.appendL (dataSymbols package q m.mdatas)
+
+boot/src/Check.idl:978  (safe)
+  before: splitComp t (apply t cod (V.vvar lvl name))
+  after:  name |> V.vvar lvl |> apply t cod |> splitComp t
+
+boot/src/Check.idl:1045  (safe)
+  before: noMore t ctx (openTails t (V.rowTails parts0))
+  after:  parts0 |> V.rowTails |> openTails t |> noMore t ctx
+
+boot/src/Check.idl:1136  (safe)
+  before: sortLines (V.appendL datas (V.appendL binds (V.appendL body errors)))
+  after:  errors |> V.appendL body |> V.appendL binds |> V.appendL datas |> sortLines
+
+boot/src/Datas.idl:401  (unsafe)
+  before: V.appendL fields (indexFields c (dropS n sp) (V.lengthL types))
+  after:  types |> V.lengthL |> indexFields c (dropS n sp) |> V.appendL fields
+
+boot/src/Datas.idl:408  (unsafe)
+  before: sharedSlots t binders (hiddenIn t (slotLevels binders) ty) (V.appendL (falses extra) (writtenGrades sig))
+  after:  sig
+                    |> writtenGrades
+                    |> V.appendL (falses extra)
+                    |> sharedSlots t binders (hiddenIn t (slotLevels binders) ty)
+
+boot/src/Driver.idl:34  (safe)
+  before: L.filter (\(l : String) -> l != "") (L.map P.trim (P.lines text))
+  after:  text |> P.lines |> L.map P.trim |> L.filter (\(l : String) -> l != "")
+
+boot/src/Driver.idl:162  (safe)
+  before: S.join "\n" (L.map workspaceLine (saying text))
+  after:  text |> saying |> L.map workspaceLine |> S.join "\n"
+
+boot/src/Elab.idl:808  (unsafe)
+  before: V.appendL (applications g lvl) (V.appendL (applications it lvl) (V.appendL (applications dom lvl) (applications cod (lvl + 1))))
+  after:  applications cod (lvl + 1)
+            |> V.appendL (applications dom lvl)
+            |> V.appendL (applications it lvl)
+            |> V.appendL (applications g lvl)
+
+boot/src/Elab.idl:1152  (unsafe)
+  before: V.appendL (atomsOf (V.polyTerms used)) (atomsOf (V.polyTerms allowed))
+  after:  allowed |> V.polyTerms |> atomsOf |> V.appendL (atomsOf (V.polyTerms used))
+
+boot/src/Elab.idl:1195  (unsafe)
+  before: M.toList (M.fromList (V.appendL (keyPairs (M.toList a.counts)) (keyPairs (M.toList b.counts))))
+  after:  M.toList b.counts
+        |> keyPairs
+        |> V.appendL (keyPairs (M.toList a.counts))
+        |> M.fromList
+        |> M.toList
+
+boot/src/Elab.idl:1244  (safe)
+  before: waitsAtoms t (atomsOf (V.polyTerms p))
+  after:  p |> V.polyTerms |> atomsOf |> waitsAtoms t
+
+boot/src/Elab.idl:1437  (safe)
+  before: settleEach t (filterL (\(m : Int) ->
+    if M.member m keep then False else True) (mapKeys (M.toList (getRef t.inferred))))
+  after:  getRef t.inferred
+    |> M.toList
+    |> mapKeys
+    |> filterL (\(m : Int) ->
+       if M.member m keep then False else True)
+    |> settleEach t
+
+boot/src/Elab.idl:3365  (safe)
+  before: maybeU (idUnique (bindName b))
+  after:  (b |> bindName |> idUnique |> maybeU)
+
+boot/src/Elab.idl:3503  (unsafe)
+  before: splitComp t (apply t cod (V.vvar (lvl + i) name))
+  after:  name |> V.vvar (lvl + i) |> apply t cod |> splitComp t
+
+boot/src/Elab.idl:3505  (safe)
+  before: hasDiv (V.rowLabels (rowParts t r2))
+  after:  (r2 |> rowParts t |> V.rowLabels |> hasDiv)
+
+boot/src/Elab.idl:4283  (safe)
+  before: splitComp t (apply t cod (V.vvar lvl hint))
+  after:  hint |> V.vvar lvl |> apply t cod |> splitComp t
+
+boot/src/Elab.idl:5705  (safe)
+  before: V.polyValue (V.polyConstant (defaultGrade t))
+  after:  t |> defaultGrade |> V.polyConstant |> V.polyValue
+
+boot/src/Elab.idl:5708  (unsafe)
+  before: V.polyValue (V.polyMul (toPoly t grade) (toPoly t whole1))
+  after:  whole1 |> toPoly t |> V.polyMul (toPoly t grade) |> V.polyValue
+
+boot/src/Elab.idl:6786  (safe)
+  before: anyInstanceAt t ctx tr head (hintKeys (M.toList (getRef t.hints)))
+  after:  getRef t.hints |> M.toList |> hintKeys |> anyInstanceAt t ctx tr head
+
+boot/src/Elab.idl:7038  (safe)
+  before: instancesOf t ctx firstOwn (hintKeys (M.toList (getRef t.hints)))
+  after:  getRef t.hints |> M.toList |> hintKeys |> instancesOf t ctx firstOwn
+
+boot/src/Elab.idl:8692  (safe)
+  before: splitComp t (apply t cod (V.vvar l name))
+  after:  name |> V.vvar l |> apply t cod |> splitComp t
+
+boot/src/Eval.idl:226  (unsafe)
+  before: V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
+  after:  eval t env b |> toPoly t |> V.polyAdd (toPoly t (eval t env a)) |> V.polyValue
+
+boot/src/Eval.idl:227  (unsafe)
+  before: V.polyValue (V.polyMul (toPoly t (eval t env a)) (toPoly t (eval t env b)))
+  after:  eval t env b |> toPoly t |> V.polyMul (toPoly t (eval t env a)) |> V.polyValue
+
+boot/src/Eval.idl:233  (safe)
+  before: row t (evalAll t env (V.appendL ls ts))
+  after:  ts |> V.appendL ls |> evalAll t env |> row t
+
+boot/src/Eval.idl:328  (unsafe)
+  before: quote t (l + 1) (apply t cod (V.vvar l name))
+  after:  name |> V.vvar l |> apply t cod |> quote t (l + 1)
+
+boot/src/Eval.idl:329  (unsafe)
+  before: quote t (l + 1) (apply t b (V.vvar l x))
+  after:  x |> V.vvar l |> apply t b |> quote t (l + 1)
+
+boot/src/Eval.idl:534  (safe)
+  before: force t (applySpine t r (dropL arity sp))
+  after:  sp |> dropL arity |> applySpine t r |> force t
+
+boot/src/Eval.idl:690  (safe)
+  before: V.polyAdd sum (monomial t atoms (V.polyConstant g))
+  after:  g |> V.polyConstant |> monomial t atoms |> V.polyAdd sum
+
+boot/src/Flow.idl:526  (unsafe)
+  before: onTo f t (M.values (M.getOr M.empty at (getRef f.fwTo)))
+  after:  getRef f.fwTo |> M.getOr M.empty at |> M.values |> onTo f t
+
+boot/src/Flow.idl:617  (safe)
+  before: S.join " or " (sortStrings (quotedReps rs))
+  after:  rs |> quotedReps |> sortStrings |> S.join " or "
+
+boot/src/Flow.idl:637  (safe)
+  before: sortStrings (siteWrongs f (M.values (getRef f.fwSites)))
+  after:  getRef f.fwSites |> M.values |> siteWrongs f |> sortStrings
+
+boot/src/Graph.idl:263  (safe)
+  before: S.concatAll (L.map capitalised (L.filter (\(w : String) -> w != "") (wordsOf s 0 0 Nil)))
+  after:  wordsOf s 0 0 Nil |> L.filter (\(w : String) -> w != "") |> L.map capitalised |> S.concatAll
+
+boot/src/Graph.idl:561  (safe)
+  before: L.map (\(f : String) -> "`" ++ f ++ "`") (L.filter (\(f : String) ->
+        f != "default") (setOf (L.map (\(kv : (String, List String)) ->
+        (case kv of { (k, v) -> k })) pkg.gpFeatures)))
+  after:  L.map (\(kv : (String, List String)) ->
+      (case kv of { (k, v) -> k })) pkg.gpFeatures
+        |> setOf
+        |> L.filter (\(f : String) ->
+           f != "default")
+        |> L.map (\(f : String) -> "`" ++ f ++ "`")
+
+boot/src/Items.idl:680  (safe)
+  before: appendList decls (appendList methods (concatList withDefaults))
+  after:  withDefaults |> concatList |> appendList methods |> appendList decls
+
+boot/src/Items.idl:887  (safe)
+  before: mapP tupleTerm (parens (sepBy True False term (just Comma)))
+  after:  just Comma |> sepBy True False term |> parens |> mapP tupleTerm
+
+boot/src/Items.idl:898  (safe)
+  before: both ctorAttrs (both name (many field))
+  after:  field |> many |> both name |> both ctorAttrs
+
+boot/src/Items.idl:1080  (unsafe)
+  before: both (right (just Kind.Module) (left upper (just Where))) (block (items item))
+  after:  item |> items |> block |> both (right (just Kind.Module) (left upper (just Where)))
+
+boot/src/Items.idl:1132  (unsafe)
+  before: right (just Kind.At) (right (word Lower "pub") (optional narrowed))
+  after:  narrowed |> optional |> right (word Lower "pub") |> right (just Kind.At)
+
+boot/src/Items.idl:1142  (unsafe)
+  before: right (just Kind.At) (right (word Lower w) (optional (parens lower)))
+  after:  lower |> parens |> optional |> right (word Lower w) |> right (just Kind.At)
+
+boot/src/Link.idl:261  (unsafe)
+  before: V.appendL (levelWork lets liveLets base (M.keys (getRef levels))) (recWork recs liveRecs (M.keys (getRef opaques)))
+  after:  opaques
+        |> getRef
+        |> M.keys
+        |> recWork recs liveRecs
+        |> V.appendL (levelWork lets liveLets base (M.keys (getRef levels)))
+
+boot/src/Literal.idl:103  (safe)
+  before: float32Show (floatToFloat32 (floatValue text))
+  after:  text |> floatValue |> floatToFloat32 |> float32Show
+
+boot/src/Lockfile.idl:121  (safe)
+  before: S.concatAll (L.map renderLocked (P.sortWith compareLocked ps))
+  after:  (ps |> P.sortWith compareLocked |> L.map renderLocked |> S.concatAll)
+
+boot/src/Lower.idl:420  (safe)
+  before: S.fromChars (cleanChars (S.chars h))
+  after:  h |> S.chars |> cleanChars |> S.fromChars
+
+boot/src/Lower.idl:2998  (safe)
+  before: floatShow (float32ToFloat (floatToFloat32 (L.floatValue x)))
+  after:  x |> L.floatValue |> floatToFloat32 |> float32ToFloat |> floatShow
+
+boot/src/Lower.idl:3054  (safe)
+  before: appArgs (Core.Var 0 "given") (movedAll l env (dropN i args))
+  after:  args |> dropN i |> movedAll l env |> appArgs (Core.Var 0 "given")
+
+boot/src/Lower.idl:4779  (safe)
+  before: V.appendL ds (V.appendL vs (V.appendL fs (orderedArgs l (i + 1) n descs byPosition paired after)))
+  after:  orderedArgs l (i + 1) n descs byPosition paired after
+      |> V.appendL fs
+      |> V.appendL vs
+      |> V.appendL ds
+
+boot/src/Lower.idl:6118  (unsafe)
+  before: V.appendL (skips infoParams) (V.appendL (valueParams reps) (skips (nativeProofs nn)))
+  after:  nn
+                  |> nativeProofs
+                  |> skips
+                  |> V.appendL (valueParams reps)
+                  |> V.appendL (skips infoParams)
+
+boot/src/Lower.idl:6441  (unsafe)
+  before: V.appendL (opErasedParams toldT 0 info.oiErased) (opValueParams shape (Y.fst boxes))
+  after:  boxes
+      |> Y.fst
+      |> opValueParams shape
+      |> V.appendL (opErasedParams toldT 0 info.oiErased)
+
+boot/src/Lower.idl:8048  (unsafe)
+  before: primThen "stringSlice" (var st2 :: var start :: var i :: Nil) run Str
+                      (concat (var acc :: var run :: var e :: Nil) (strBinder acc2 (Call go (var st2 :: var j :: var j :: var n2 :: var acc2 :: Nil) (kv :: Nil))))
+  after:  Call go (var st2 :: var j :: var j :: var n2 :: var acc2 :: Nil) (kv :: Nil)
+        |> strBinder acc2
+        |> concat (var acc :: var run :: var e :: Nil)
+        |> primThen "stringSlice" (var st2 :: var start :: var i :: Nil) run Str
+
+boot/src/Lower.idl:8100  (unsafe)
+  before: primThen "div" (var b3 :: int 16 :: Nil) hi I64
+                      (primThen "mod" (var b3 :: int 16 :: Nil) lo I64
+                        (primThen "add" (var hi :: int 1 :: Nil) h1 I64
+                          (primThen "add" (var lo :: int 1 :: Nil) l1 I64
+                            (primThen "stringSlice" (digits :: var hi :: var h1 :: Nil) dh Str
+                              (primThen "stringSlice" (digits :: var lo :: var l1 :: Nil) dl Str written)))))
+  after:  written
+        |> primThen "stringSlice" (digits :: var lo :: var l1 :: Nil) dl Str
+        |> primThen "stringSlice" (digits :: var hi :: var h1 :: Nil) dh Str
+        |> primThen "add" (var lo :: int 1 :: Nil) l1 I64
+        |> primThen "add" (var hi :: int 1 :: Nil) h1 I64
+        |> primThen "mod" (var b3 :: int 16 :: Nil) lo I64
+        |> primThen "div" (var b3 :: int 16 :: Nil) hi I64
+
+boot/src/Lower.idl:8253  (safe)
+  before: ctorsOf d (M.toList (ctors l))
+  after:  l |> ctors |> M.toList |> ctorsOf d
+
+boot/src/Lower.idl:8352  (safe)
+  before: opsOf e (M.toList (ops l))
+  after:  l |> ops |> M.toList |> opsOf e
+
+boot/src/Lower.idl:8371  (safe)
+  before: V.appendL toldT (declaredReps (Y.fst shape))
+  after:  shape |> Y.fst |> declaredReps |> V.appendL toldT
+
+boot/src/Lower.idl:8432  (safe)
+  before: V.appendL start (topRecs (M.values recs))
+  after:  recs |> M.values |> topRecs |> V.appendL start
+
+boot/src/Main.idl:605  (safe)
+  before: putStrLn (S.join "\n" (preludeLog checked))
+  after:  checked |> preludeLog |> S.join "\n" |> putStrLn
+
+boot/src/Manifests.idl:220  (safe)
+  before: L.filter (\(x : String) -> x != "") (L.map textValue (topLevelCommas inner))
+  after:  inner
+          |> topLevelCommas
+          |> L.map textValue
+          |> L.filter (\(x : String) -> x != "")
+
+boot/src/Manifests.idl:381  (safe)
+  before: L.map cfgFlag (L.filter (\(f : String) -> f != "") (L.map P.trim (P.splitAt 44 list)))
+  after:  list |> P.splitAt 44 |> L.map P.trim |> L.filter (\(f : String) -> f != "") |> L.map cfgFlag
+
+boot/src/Manifests.idl:706  (safe)
+  before: cfgFlags (unescape (P.trim value))
+  after:  value |> P.trim |> unescape |> cfgFlags
+
+boot/src/Manifests.idl:846  (safe)
+  before: workspaceAbove (P.ancestors (P.canonical dir))
+  after:  dir |> P.canonical |> P.ancestors |> workspaceAbove
+
+boot/src/Packages.idl:524  (safe)
+  before: V.appendL datas (V.appendL effects (V.appendL natives defs))
+  after:  defs |> V.appendL natives |> V.appendL effects |> V.appendL datas
+
+boot/src/Parse.idl:743  (safe)
+  before: many (left cfgAttr (optional semi))
+  after:  semi |> optional |> left cfgAttr |> many
+
+boot/src/Parse.idl:910  (unsafe)
+  before: parens (both (many1 binderName) (optional annotation))
+  after:  annotation |> optional |> both (many1 binderName) |> parens
+
+boot/src/Parse.idl:1039  (unsafe)
+  before: left lower (both (just At) (ahead (notP (just LBrace))))
+  after:  just LBrace |> notP |> ahead |> both (just At) |> left lower
+
+boot/src/Parse.idl:1047  (safe)
+  before: both upperOrQual (braces (sepBy False True fieldPattern (just Comma)))
+  after:  just Comma |> sepBy False True fieldPattern |> braces |> both upperOrQual
+
+boot/src/Parse.idl:1062  (unsafe)
+  before: both lower (optional (right (just Eq) pattern))
+  after:  pattern |> right (just Eq) |> optional |> both lower
+
+boot/src/Parse.idl:1113  (unsafe)
+  before: both term (optional (right (just Bang) row))
+  after:  row |> right (just Bang) |> optional |> both term
+
+boot/src/Parse.idl:1363  (unsafe)
+  before: both lower (optional (right (just Eq) term))
+  after:  term |> right (just Eq) |> optional |> both lower
+
+boot/src/Parse.idl:1455  (safe)
+  before: both here (parens (both chainOperator term))
+  after:  term |> both chainOperator |> parens |> both here
+
+boot/src/Parse.idl:1479  (unsafe)
+  before: both atom0 (many (right (just Period) lower))
+  after:  lower |> right (just Period) |> many |> both atom0
+
+boot/src/Parse.idl:1531  (unsafe)
+  before: both range (optional (right (just Colon) term))
+  after:  term |> right (just Colon) |> optional |> both range
+
+boot/src/Parse.idl:1546  (unsafe)
+  before: mapP (mk Auto) (braces (right (word Lower "auto") namesAndType))
+  after:  (namesAndType |> right (word Lower "auto") |> braces |> mapP (mk Auto))
+
+boot/src/Parse.idl:1569  (safe)
+  before: both ann (optional (both arrowKind comp))
+  after:  comp |> both arrowKind |> optional |> both ann
+
+boot/src/Parse.idl:1651  (unsafe)
+  before: orElse (mapP Plain (right (just RArrow) term)) (mapP Guarded (many1 guard))
+  after:  guard |> many1 |> mapP Guarded |> orElse (mapP Plain (right (just RArrow) term))
+
+boot/src/Parts.idl:80  (safe)
+  before: intSet (L.concat (L.filter (\(c : List Int) ->
+        L.any (\(m : Int) -> M.member m reaches) c) comps))
+  after:  comps
+        |> L.filter (\(c : List Int) ->
+           L.any (\(m : Int) -> M.member m reaches) c)
+        |> L.concat
+        |> intSet
+
+boot/src/Parts.idl:107  (safe)
+  before: intSet (L.filter (\(p : Int) -> p != k) (L.map (\(j : Int) ->
+        M.getOr 0 j partOf) (L.concatMap (\(m : Int) -> M.getOr Nil m edges) c)))
+  after:  c
+        |> L.concatMap (\(m : Int) -> M.getOr Nil m edges)
+        |> L.map (\(j : Int) ->
+           M.getOr 0 j partOf)
+        |> L.filter (\(p : Int) -> p != k)
+        |> intSet
+
+boot/src/Parts.idl:318  (safe)
+  before: L.append paths (L.concatMap (\(pp : (List String, Program)) ->
+        (case pp of { (path, p) -> innerPaths path p })) (L.zip paths programs))
+  after:  programs
+        |> L.zip paths
+        |> L.concatMap (\(pp : (List String, Program)) ->
+           (case pp of { (path, p) -> innerPaths path p }))
+        |> L.append paths
+
+boot/src/Paths.idl:264  (safe)
+  before: L.append root (L.append cur (L.filter (\(c : String) ->
+    if c == "" then False else c != ".") parts))
+  after:  parts
+    |> L.filter (\(c : String) ->
+       if c == "" then False else c != ".")
+    |> L.append cur
+    |> L.append root
+
+boot/src/Paths.idl:346  (unsafe)
+  before: fromComponents (L.reverse (L.foldl normalStep Nil (components p)))
+  after:  p |> components |> L.foldl normalStep Nil |> L.reverse |> fromComponents
+
+boot/src/Rename.idl:2388  (safe)
+  before: appendL w (appendL x (appendL y z))
+  after:  z |> appendL y |> appendL x |> appendL w
+
+boot/src/Rename.idl:2614  (safe)
+  before: sortMethods (methodsOf u (M.toList (getRef r.rMethods)))
+  after:  getRef r.rMethods |> M.toList |> methodsOf u |> sortMethods
+
+boot/src/Run.idl:340  (safe)
+  before: L.reverse (dropBlank (L.reverse ls))
+  after:  ls |> L.reverse |> dropBlank |> L.reverse
+
+boot/src/Scc.idl:196  (safe)
+  before: free ms body (freeParams ms ps (addMaybeId op out))
+  after:  out |> addMaybeId op |> freeParams ms ps |> free ms body
+
+boot/src/Scc.idl:555  (safe)
+  before: emitEach byComp edges compOf done order (upTo (lengthL comps))
+  after:  comps |> lengthL |> upTo |> emitEach byComp edges compOf done order
+
+boot/src/Scc.idl:556  (safe)
+  before: compsAt byComp (reverseL (getRef order))
+  after:  order |> getRef |> reverseL |> compsAt byComp
+
+boot/src/Scc.idl:678  (safe)
+  before: visitDatas needs seen order (upTo (lengthL ds))
+  after:  ds |> lengthL |> upTo |> visitDatas needs seen order
+
+boot/src/Scc.idl:679  (safe)
+  before: datasAt byPlace (reverseL (getRef order))
+  after:  order |> getRef |> reverseL |> datasAt byPlace
+
+boot/src/Scc.idl:695  (safe)
+  before: filterPlaces (\(j : Int) -> j != i) (placesIn index (kindUniques True d))
+  after:  d |> kindUniques True |> placesIn index |> filterPlaces (\(j : Int) -> j != i)
+
+boot/src/Scc.idl:834  (safe)
+  before: indexed (appendL dataNeedsL (appendL chainNeeds groupNeedsL))
+  after:  groupNeedsL |> appendL chainNeeds |> appendL dataNeedsL |> indexed
+
+boot/src/Typer.idl:2641  (safe)
+  before: declaredAny (rep ty s (fst (splitComp ty.tyTc t)))
+  after:  splitComp ty.tyTc t |> fst |> rep ty s |> declaredAny
+
+boot/src/Unify.idl:240  (safe)
+  before: eachOnce t l (secondsOf (V.rowLabels (rowParts t r)))
+  after:  r |> rowParts t |> V.rowLabels |> secondsOf |> eachOnce t l
+
+boot/src/Unify.idl:318  (unsafe)
+  before: unify t l (headOr tA) (row t (V.appendL lb tB))
+  after:  tB |> V.appendL lb |> row t |> unify t l (headOr tA)
+
+boot/src/Value.idl:290  (unsafe)
+  before: sortPairs (appendL (zipKeys (splitKey k1) a1) (zipKeys (splitKey k2) a2))
+  after:  a2 |> zipKeys (splitKey k2) |> appendL (zipKeys (splitKey k1) a1) |> sortPairs
+
+boot/src/Value.idl:432  (safe)
+  before: S.join "+" (gradeTermKeys (polyTerms p))
+  after:  (p |> polyTerms |> gradeTermKeys |> S.join "+")
+
+boot/src/Workspaces.idl:56  (unsafe)
+  before: matchChars (L.map charCode (S.chars pattern)) (L.map charCode (S.chars name))
+  after:  name |> S.chars |> L.map charCode |> matchChars (L.map charCode (S.chars pattern))
+
+boot/src/Workspaces.idl:77  (unsafe)
+  before: L.filter (\(s : String) ->
+        if s == "" then False else s != ".") (L.concatMap (P.splitAt 92) (P.splitAt 47 pattern))
+  after:  pattern
+        |> P.splitAt 47
+        |> L.concatMap (P.splitAt 92)
+        |> L.filter (\(s : String) ->
+             if s == "" then False else s != ".")
+
+boot/src/Workspaces.idl:90  (unsafe)
+  before: P.sortWith P.comparePaths (L.filter (\(d : String) ->
+            isDir d) (L.map (P.join dir) (L.filter (\(n : String) -> wildcard segment n) names)))
+  after:  names
+            |> L.filter (\(n : String) -> wildcard segment n)
+            |> L.map (P.join dir)
+            |> L.filter (\(d : String) ->
+               isDir d)
+            |> P.sortWith P.comparePaths
