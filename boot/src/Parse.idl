@@ -1145,12 +1145,19 @@ foldApps f (a :: rest) = foldApps (app f a) rest
 withWhere : (r : Rhs) -> (local : Maybe (List Line)) -> Rhs
 withWhere r Nothing = r
 withWhere (Plain e) (Just ls) = Plain (letLines Nil ls e)
+-- When the last guard always holds, the next equation is never tried, so
+-- the guards are an `if` chain, and the `where` is put around it once:
+-- what it binds is computed once, before the first guard, not again in
+-- each guard.
 withWhere (Guarded gs) (Just ls) =
-  let
-    binds = anyList isBindLine ls
-  in Guarded (mapList (\(g : (Term, Term)) ->
-    case g of {
-      (c, b) -> (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
+  if lastGuardHolds gs
+    then Plain (letLines Nil ls (guardChain gs))
+    else let
+      binds = anyList isBindLine ls
+    in Guarded (mapList (\(g : (Term, Term)) ->
+      case g of {
+        (c, b) ->
+          (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
 withWhere Impossible (Just ls) = Impossible
 -- (a `with`'s equations have `where`s of their own)
 withWhere (With s cs) (Just ls) = With s cs
@@ -1158,6 +1165,23 @@ withWhere (With s cs) (Just ls) = With s cs
 isBindLine : (l : Line) -> Bool
 isBindLine (Line.Bind q v) = True
 isBindLine _ = False
+
+-- Whether the last of some guards always holds.
+lastGuardHolds : (gs : List (Term, Term)) -> Bool
+lastGuardHolds Nil = False
+lastGuardHolds ((c, b) :: Nil) = alwaysHolds c
+lastGuardHolds (g :: rest) = lastGuardHolds rest
+
+-- Guards whose last one always holds, as the `if` chain they are:
+-- `| g = a | h = b | otherwise = c` is
+-- `if g then a else if h then b else c`.
+guardChain : (gs : List (Term, Term)) -> Term
+guardChain Nil = Hole
+guardChain ((c, b) :: Nil) = b
+guardChain ((c, b) :: rest) =
+  Case
+    c
+    (Alt (Pat.Lit (Lit.Bool True)) (Plain b) :: Alt (Pat.Lit (Lit.Bool False)) (Plain (guardChain rest)) :: Nil)
 
 -- A guard that always holds, `True` or `otherwise`: left as it is where a
 -- pattern is bound, so that it is still seen to hold.
