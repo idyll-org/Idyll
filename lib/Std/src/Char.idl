@@ -33,16 +33,22 @@ fromCode n = charFromCode n
 
 -- Whether `lo <= n <= hi`.
 between : Int -> Int -> Int -> Bool
-between lo hi n = if lo < n + 1 then n < hi + 1 else False
+between lo hi n
+  | lo < n + 1 = n < hi + 1
+  | otherwise = False
 
 @pub
 isScalar : Int -> Bool
-isScalar n = if between 0 1114111 n then not (between 55296 57343 n) else False
+isScalar n
+  | between 0 1114111 n = not (between 55296 57343 n)
+  | otherwise = False
 
 -- The character of a code point, if it is one.
 @pub
 fromCodeSafe : Int -> Maybe Char
-fromCodeSafe n = if isScalar n then Just (charFromCode n) else Nothing
+fromCodeSafe n
+  | isScalar n = Just (charFromCode n)
+  | otherwise = Nothing
 
 -- A string of just `c`.
 @pub
@@ -63,8 +69,10 @@ isDigit c = between 48 57 (code c)
 
 @pub
 isHexDigit : Char -> Bool
-isHexDigit c =
-  if isDigit c then True else if between 97 102 (code c) then True else between 65 70 (code c)
+isHexDigit c
+  | isDigit c = True
+  | between 97 102 (code c) = True
+  | otherwise = between 65 70 (code c)
 
 @pub
 isLower : Char -> Bool
@@ -76,11 +84,15 @@ isUpper c = between 65 90 (code c)
 
 @pub
 isAlpha : Char -> Bool
-isAlpha c = if isLower c then True else isUpper c
+isAlpha c
+  | isLower c = True
+  | otherwise = isUpper c
 
 @pub
 isAlphaNum : Char -> Bool
-isAlphaNum c = if isAlpha c then True else isDigit c
+isAlphaNum c
+  | isAlpha c = True
+  | otherwise = isDigit c
 
 -- Space, tab, newline, carriage return, form feed, vertical tab.
 @pub
@@ -93,11 +105,15 @@ isSpace c = let n = code c in if n == 32 then True else between 9 13 n
 
 @pub
 toUpper : Char -> Char
-toUpper c = if isLower c then charFromCode (code c - 32) else c
+toUpper c
+  | isLower c = charFromCode (code c - 32)
+  | otherwise = c
 
 @pub
 toLower : Char -> Char
-toLower c = if isUpper c then charFromCode (code c + 32) else c
+toLower c
+  | isUpper c = charFromCode (code c + 32)
+  | otherwise = c
 
 -- ---------------------------------------------------------------------------
 -- Digits
@@ -106,15 +122,17 @@ toLower c = if isUpper c then charFromCode (code c + 32) else c
 -- `'7'` to `7`; `Nothing` for anything that is not a decimal digit.
 @pub
 digitToInt : Char -> Maybe Int
-digitToInt c = if isDigit c then Just (code c - 48) else Nothing
+digitToInt c
+  | isDigit c = Just (code c - 48)
+  | otherwise = Nothing
 
 -- `0` to `15` as `'0'` to `'f'`; `Nothing` outside that.
 @pub
 fromHexDigit : Int -> Maybe Char
-fromHexDigit n =
-  if between 0 9 n
-    then Just (charFromCode (48 + n))
-    else if between 10 15 n then Just (charFromCode (87 + n)) else Nothing
+fromHexDigit n
+  | between 0 9 n = Just (charFromCode (48 + n))
+  | between 10 15 n = Just (charFromCode (87 + n))
+  | otherwise = Nothing
 
 @pub
 hexDigitToInt : Char -> Maybe Int
@@ -139,7 +157,10 @@ equal a b = code a == code b
 -- By code point.
 @pub
 compare : Char -> Char -> Ordering
-compare a b = if code a < code b then Less else if code a == code b then Equal else Greater
+compare a b
+  | code a < code b = Less
+  | code a == code b = Equal
+  | otherwise = Greater
 
 @pub
 isBetween : (lo : Char) -> (hi : Char) -> Char -> Bool
@@ -148,4 +169,6 @@ isBetween lo hi c = between (code lo) (code hi) (code c)
 -- In single quotes: `show 'a'` is `"'a'"`. (Only `'` is escaped.)
 @pub
 show : Char -> String
-show c = if code c == 39 then "'\\''" else "'" ++ toString c ++ "'"
+show c
+  | code c == 39 = "'\\''"
+  | otherwise = "'" ++ toString c ++ "'"

@@ -199,8 +199,9 @@ attrArgs (Attr name args) = args
 @pub
 attrsNamed : String -> List Attr -> List (List Lit)
 attrsNamed name Nil = Nil
-attrsNamed name (Attr n args :: rest) =
-  if n == name then args :: attrsNamed name rest else attrsNamed name rest
+attrsNamed name (Attr n args :: rest)
+  | n == name = args :: attrsNamed name rest
+  | otherwise = attrsNamed name rest
 
 -- Whether an attribute called `name` is among `attrs`.
 @pub
@@ -367,10 +368,9 @@ renderParams (Param p (Just k) :: rest) =
 @terminating
 renderCtors : List Ctor -> String
 renderCtors Nil = ""
-renderCtors cs =
-  if allFields cs
-    then " = " ++ S.join " | " (renderFieldCtors cs)
-    else " where\n" ++ S.join "\n" (renderSigCtors cs)
+renderCtors cs
+  | allFields cs = " = " ++ S.join " | " (renderFieldCtors cs)
+  | otherwise = " where\n" ++ S.join "\n" (renderSigCtors cs)
 
 allFields : List Ctor -> Bool
 allFields Nil = True
@@ -424,7 +424,9 @@ renderLits (l :: rest) = renderLit l :: renderLits rest
 @pub
 renderLit : Lit -> String
 renderLit Lit.Unit = "()"
-renderLit (Lit.Int n) = if n < 0 then "(0 - " ++ showInt (0 - n) ++ ")" else showInt n
+renderLit (Lit.Int n)
+  | n < 0 = "(0 - " ++ showInt (0 - n) ++ ")"
+  | otherwise = showInt n
 renderLit (Lit.Bool True) = "True"
 renderLit (Lit.Bool False) = "False"
 renderLit (Lit.Str s) = "\"" ++ escapeChars (S.chars s) ++ "\""
@@ -457,7 +459,9 @@ hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
 -- A name as a binder or a reference: an operator in parentheses.
 @pub
 binderName : String -> String
-binderName name = if isOperator name then "(" ++ name ++ ")" else name
+binderName name
+  | isOperator name = "(" ++ name ++ ")"
+  | otherwise = name
 
 isOperator : String -> Bool
 isOperator name =

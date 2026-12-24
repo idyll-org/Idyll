@@ -64,7 +64,9 @@ effect Gen where -- A number from 0 up to, and not including, the one given; 0 w
 -- between them. Smaller draws are nearer `lo`.
 @pub
 between : (lo : [] Int) -> (hi : [] Int) -> Int ! Gen
-between lo hi = if hi <= lo then lo else lo + pick (hi - lo)
+between lo hi
+  | hi <= lo = lo
+  | otherwise = lo + pick (hi - lo)
 
 -- `False` when it shrinks.
 @pub
@@ -74,7 +76,9 @@ bool u = pick 2 == 1
 -- One of `xs`, the first when it shrinks; `Nothing` of none.
 @pub
 element : {a : Type} -> (xs : Vector a) -> Maybe a ! Gen
-element xs = if V.isEmpty xs then Nothing else V.get xs (pick (V.len xs))
+element xs
+  | V.isEmpty xs = Nothing
+  | otherwise = V.get xs (pick (V.len xs))
 
 -- What one of the generators `first` and `rest` makes: `first`'s when it
 -- shrinks, so put the simplest first.
@@ -96,7 +100,9 @@ oneOf first rest =
 -- `Nothing`, or what `item` makes: `Nothing` when it shrinks.
 @pub
 maybe : {a : Type} -> (item : (u : ()) -> a ! {Gen | e}) -> Maybe a ! {Gen | e}
-maybe item = if pick 4 == 0 then Nothing else Just (item ())
+maybe item
+  | pick 4 == 0 = Nothing
+  | otherwise = Just (item ())
 
 -- At most `most` of what `item` makes, about five on average. One draw
 -- before each says whether there is another, so a vector shrinks by ending.
@@ -111,10 +117,10 @@ vectorFrom
   -> (item : (u : ()) -> a ! {Gen | e})
   -> Vector a
   -> Vector a ! {Gen | e}
-vectorFrom most item acc =
-  if V.len acc >= most
-    then acc
-    else if pick 6 == 0 then acc else vectorFrom most item (V.pushBack acc (item ()))
+vectorFrom most item acc
+  | V.len acc >= most = acc
+  | pick 6 == 0 = acc
+  | otherwise = vectorFrom most item (V.pushBack acc (item ()))
 
 -- A character that prints, of ASCII's: `a` when it shrinks.
 @pub
@@ -293,10 +299,10 @@ firstFailing
   -> (prop : (u : ()) -> () ! {Gen, Test | e})
   -> (n : Int)
   -> Maybe (Int, Vector Int, String) ! e
-firstFailing c prop n =
-  if n >= c.runs
-    then Nothing
-    else case attempt prop V.empty True (seed (c.seed + n * 7919)) of
+firstFailing c prop n
+  | n >= c.runs = Nothing
+  | otherwise =
+    case attempt prop V.empty True (seed (c.seed + n * 7919)) of
       ((True, why), used) -> Just (n, used, why)
       ((False, why), used) -> firstFailing c prop (n + 1)
 
@@ -324,7 +330,9 @@ shrunk prop draws why left =
 -- place they differ. A case is only ever replaced by one before it, which
 -- is why shrinking ends.
 before : (a : Vector Int) -> (b : Vector Int) -> Bool
-before a b = if V.len a != V.len b then V.len a < V.len b else beforeAt a b 0
+before a b
+  | V.len a != V.len b = V.len a < V.len b
+  | otherwise = beforeAt a b 0
 
 @terminating
 beforeAt : (a : Vector Int) -> (b : Vector Int) -> (i : Int) -> Bool
@@ -344,17 +352,16 @@ withoutRuns
   -> (at : Int)
   -> (left : Int)
   -> (Vector Int, String, Int) ! e
-withoutRuns prop draws why size at left =
-  if size <= 0 or left <= 0
-    then (draws, why, left)
-    else if at >= V.len draws
-      then withoutRuns prop draws why (size / 2) 0 left
-      else case attempt prop (V.append (V.take draws at) (V.drop draws (at + size))) False 0 of
-        ((True, said), used) ->
-          if before used draws
-            then withoutRuns prop used said size at (left - 1)
-            else withoutRuns prop draws why size (at + size) (left - 1)
-        ((False, said), used) -> withoutRuns prop draws why size (at + size) (left - 1)
+withoutRuns prop draws why size at left
+  | size <= 0 or left <= 0 = (draws, why, left)
+  | at >= V.len draws = withoutRuns prop draws why (size / 2) 0 left
+  | otherwise =
+    case attempt prop (V.append (V.take draws at) (V.drop draws (at + size))) False 0 of
+      ((True, said), used) ->
+        if before used draws
+          then withoutRuns prop used said size at (left - 1)
+          else withoutRuns prop draws why size (at + size) (left - 1)
+      ((False, said), used) -> withoutRuns prop draws why size (at + size) (left - 1)
 
 -- `draws` with each made as small as the case still fails with.
 @terminating
@@ -365,10 +372,10 @@ lowered
   -> (i : Int)
   -> (left : Int)
   -> (Vector Int, String, Int) ! e
-lowered prop draws why i left =
-  if left <= 0
-    then (draws, why, left)
-    else case V.get draws i of
+lowered prop draws why i left
+  | left <= 0 = (draws, why, left)
+  | otherwise =
+    case V.get draws i of
       Nothing -> (draws, why, left)
       Just v ->
         if v <= 0
@@ -386,10 +393,10 @@ firstBefore
   -> (values : List Int)
   -> (left : Int)
   -> (Maybe (Vector Int, String), Int) ! e
-firstBefore prop draws i values left =
-  if left <= 0
-    then (Nothing, left)
-    else case values of
+firstBefore prop draws i values left
+  | left <= 0 = (Nothing, left)
+  | otherwise =
+    case values of
       Nil -> (Nothing, left)
       v :: rest ->
         case attempt prop (V.set draws i v) False 0 of

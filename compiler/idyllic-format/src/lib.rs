@@ -274,6 +274,13 @@ mod tests {
         assert_eq!(once("x =\n  let a = 1\n      b = 2\n  in a + b\n"), "x =\n  let\n    a = 1\n    b = 2\n  in a + b\n");
     }
 
+    /// A byte order mark, as some editors begin a file with, is read past,
+    /// and kept.
+    #[test]
+    fn a_byte_order_mark_is_read_past() {
+        assert_eq!(once("\u{feff}x  =  1\n"), "\u{feff}x = 1\n");
+    }
+
     #[test]
     fn a_block_that_fits_stays_on_a_line() {
         assert_eq!(once("x = let a = 1 in a\n"), "x = let a = 1 in a\n");
@@ -343,6 +350,32 @@ mod tests {
             "compose\n   : {a b c : Type}\n  -> {r s : Grade}\n  -> (f : (y : [s] b) -> c ! e)\n  -> (g : [s] ((x : [r] a) -> b ! e))\n  -> (x : [s * r] a)\n  -> c ! e\ncompose f g x = f (g x)\n"
         );
         assert_eq!(once("id : a -> a\nid x = x\n"), "id : a -> a\nid x = x\n");
+    }
+
+    #[test]
+    fn a_long_pipe_chain_is_a_step_a_line() {
+        let long = "long xs = xs |> filter (\\x -> x % 2 == 0) |> map (\\x -> x * x * x * x + 1) |> map (\\x -> x + 1000000) |> map (\\x -> x + 1) |> sum\n";
+        assert_eq!(
+            once(long),
+            "long xs =\n  xs\n    |> filter (\\x -> x % 2 == 0)\n    |> map (\\x -> x * x * x * x + 1)\n    |> map (\\x -> x + 1000000)\n    |> map (\\x -> x + 1)\n    |> sum\n"
+        );
+        // one that fits is one line, however it was written
+        assert_eq!(once("short xs =\n  xs |> map f\n     |> sum\n"), "short xs = xs |> map f |> sum\n");
+    }
+
+    #[test]
+    fn a_long_backward_pipe_chain_is_a_step_a_line() {
+        let long = "back = sum <| map (\\x -> x * x * x * x + 1) <| filter (\\x -> x % 2 == 0) <| range 0 1000000000 <| fromIntegerLiteral 7\n";
+        assert_eq!(
+            once(long),
+            "back =\n  sum\n    <| map (\\x -> x * x * x * x + 1)\n    <| filter (\\x -> x % 2 == 0)\n    <| range 0 1000000000\n    <| fromIntegerLiteral 7\n"
+        );
+    }
+
+    #[test]
+    fn a_chain_of_other_operators_is_not_a_pipe() {
+        assert_eq!(once("x = xs |> sum + 1\n"), "x = xs |> sum + 1\n");
+        assert_eq!(once("y = a |> f <| b\n"), "y = a |> f <| b\n");
     }
 
     #[test]

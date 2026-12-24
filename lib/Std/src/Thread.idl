@@ -390,10 +390,10 @@ remote (Remote ch) op =
 @pub
 @terminating
 awaitHosted : {a : Type} -> {e : Effect} -> (g : [] Guest e a) -> a ! {e | Thread}
-awaitHosted (Guest t done ch) =
-  if hasEnded done
-    then await t
-    else case channelReceive ch of
+awaitHosted (Guest t done ch)
+  | hasEnded done = await t
+  | otherwise =
+    case channelReceive ch of
       Perform f -> let u = f () in awaitHosted (Guest t done ch)
       Ended -> awaitHosted (Guest t done ch)
 
