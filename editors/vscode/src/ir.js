@@ -8,6 +8,7 @@
 // the answer says to.
 
 const vscode = require("vscode");
+const { isIdyll } = require("./languages");
 
 const SCHEME = "idyll-ir";
 const IRS = [
@@ -93,7 +94,7 @@ function registerIr(context, running) {
   context.subscriptions.push(
     vscode.commands.registerCommand("idyll.showIr", async (which) => {
       const editor = vscode.window.activeTextEditor;
-      if (!editor || editor.document.languageId !== "idyll") {
+      if (!editor || !isIdyll(editor.document)) {
         return vscode.window.showInformationMessage(
           "Put the cursor in an Idyll definition to see it in an IR."
         );
@@ -119,13 +120,13 @@ function registerIr(context, running) {
       mark(uri.toString());
     }),
     vscode.window.onDidChangeTextEditorSelection((e) => {
-      if (e.textEditor.document.languageId === "idyll") {
+      if (isIdyll(e.textEditor.document)) {
         follow(e.textEditor.document.uri, e.selections[0].active);
       }
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       const editor = vscode.window.activeTextEditor;
-      if (editor && editor.document === e.document && e.document.languageId === "idyll") {
+      if (editor && editor.document === e.document && isIdyll(e.document)) {
         follow(e.document.uri, editor.selection.active);
       }
     }),

@@ -85,13 +85,13 @@ record Report = {
 -- a measurement and not nothing, since the call happens whether or not
 -- anyone looks at what it gives.
 @terminating
-spin : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
+spin : {b : Type} -> Int -> (() -> b ! {Time | e}) -> () ! {Time | e}
 spin n act
   | n <= 0 = ()
   | otherwise = let x = act () in spin (n - 1) act
 
 -- Nanoseconds for `n` calls, the loop around them included.
-timeLoop : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int ! {Time | e}
+timeLoop : {b : Type} -> Int -> (() -> b ! {Time | e}) -> Int ! {Time | e}
 timeLoop n act =
   let start = monotonic ()
       u = spin n act
@@ -106,14 +106,14 @@ loopOverhead n = timeLoop n (\(u : ()) -> ())
 
 -- The count doubled until one sample lasts `target` nanoseconds.
 @terminating
-calibrate : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int -> Int ! {Time | e}
+calibrate : {b : Type} -> Int -> (() -> b ! {Time | e}) -> Int -> Int ! {Time | e}
 calibrate n act target
   | n >= 100000000 = n
   | timeLoop n act >= target = n
   | otherwise = calibrate (n * 2) act target
 
 @terminating
-warmUp : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
+warmUp : {b : Type} -> Int -> (() -> b ! {Time | e}) -> () ! {Time | e}
 warmUp deadline act
   | monotonic () >= deadline = ()
   | otherwise = let u = spin 64 act in warmUp deadline act
@@ -123,7 +123,7 @@ collect
    : {b : Type}
   -> Int
   -> Int
-  -> (act : (u : ()) -> b ! {Time | e})
+  -> (() -> b ! {Time | e})
   -> Vector Int
   -> Vector Int ! {Time | e}
 collect k n act acc
@@ -134,10 +134,10 @@ collect k n act acc
 @pub
 benchUnitsWith
    : {b : Type}
-  -> (config : BenchConfig)
-  -> (name : String)
-  -> (units : Int)
-  -> (act : (u : ()) -> b ! {Time | e})
+  -> BenchConfig
+  -> String
+  -> Int
+  -> (() -> b ! {Time | e})
   -> Report ! {Time | e}
 benchUnitsWith config name units act =
   let w = warmUp (monotonic () + config.warmupNanos) act
@@ -160,28 +160,18 @@ benchUnitsWith config name units act =
 
 -- `act` measured under `config`.
 @pub
-benchWith
-   : {b : Type}
-  -> (config : BenchConfig)
-  -> (name : String)
-  -> (act : (u : ()) -> b ! {Time | e})
-  -> Report ! {Time | e}
+benchWith : {b : Type} -> BenchConfig -> String -> (() -> b ! {Time | e}) -> Report ! {Time | e}
 benchWith config name act = benchUnitsWith config name 1 act
 
 -- `act` measured under `defaultConfig`.
 @pub
-bench : {b : Type} -> (name : String) -> (act : (u : ()) -> b ! {Time | e}) -> Report ! {Time | e}
+bench : {b : Type} -> String -> (() -> b ! {Time | e}) -> Report ! {Time | e}
 bench name act = benchUnitsWith defaultConfig name 1 act
 
 -- `act` measured under `defaultConfig`, counting `units` of work a call:
 -- the throughput column then says units, not calls.
 @pub
-benchUnits
-   : {b : Type}
-  -> (name : String)
-  -> (units : Int)
-  -> (act : (u : ()) -> b ! {Time | e})
-  -> Report ! {Time | e}
+benchUnits : {b : Type} -> String -> Int -> (() -> b ! {Time | e}) -> Report ! {Time | e}
 benchUnits name units act = benchUnitsWith defaultConfig name units act
 
 -- ---------------------------------------------------------------------------
@@ -192,7 +182,7 @@ benchUnits name units act = benchUnitsWith defaultConfig name units act
 -- count, the higher of the two middles, not their mean, so that the result
 -- is a measurement that was made.
 @pub
-middle : (sorted : Vector Int) -> Int
+middle : Vector Int -> Int
 middle sorted
   | V.isEmpty sorted = 0
   | otherwise = V.getOr 0 sorted (V.len sorted / 2)
@@ -203,13 +193,13 @@ middle sorted
 
 -- A duration, in whichever unit reads best: `Std.Time.formatNanos`.
 @pub
-formatNanos : (ns : Int) -> String
+formatNanos : Int -> String
 formatNanos ns = T.formatNanos ns
 
 -- A count, its thousands set apart by `_` so that its size reads.
 @pub
 @terminating
-formatCount : (n : Int) -> String
+formatCount : Int -> String
 formatCount n
   | n < 1000 = S.fromInt n
   | otherwise = formatCount (n / 1000) ++ "_" ++ pad3 (n % 1000)
@@ -221,7 +211,7 @@ pad3 n
   | otherwise = S.fromInt n
 
 @pub
-formatReport : (r : Report) -> String
+formatReport : Report -> String
 formatReport r =
   padTo 22 r.name ++ padTo 12 (formatNanos r.median) ++ padTo 12 (formatNanos r.best)
     ++ padTo 12 ("+-" ++ formatNanos r.spread) ++ padTo 16 (formatCount (throughput r) ++ "/s")
@@ -229,7 +219,7 @@ formatReport r =
 
 -- Units a second where the benchmark counts them, calls a second otherwise.
 @pub
-throughput : (r : Report) -> Int
+throughput : Report -> Int
 throughput r
   | r.unitsPerCall > 1 = r.unitsPerSecond
   | otherwise = r.perSecond
@@ -246,7 +236,7 @@ header =
 
 -- A table of reports already measured.
 @pub
-report : (reports : Vector Report) -> () ! Console
+report : Vector Report -> () ! Console
 report reports =
   let a = println header
       b = println (S.repeat "-" 78)
@@ -255,5 +245,5 @@ report reports =
 -- Nothing measured (the reports are made already): there so that the usual
 -- shape reads as one expression, `main u = runAll (...)`.
 @pub
-runAll : (reports : Vector Report) -> () ! Console
+runAll : Vector Report -> () ! Console
 runAll reports = report reports

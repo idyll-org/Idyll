@@ -37,7 +37,7 @@ effect Infers = {Mut, Exn String, Div}
 -- One counter for the whole run, in a `Ref`. A fresh variable starts
 -- `Unbound` at the level it is made at.
 
-newTv : (counter : Ref Int) -> (level : Int) -> Ty ! Mut
+newTv : Ref Int -> Int -> Ty ! Mut
 newTv counter level =
   let n = getRef counter
       _ = setRef counter (n + 1)
@@ -45,7 +45,7 @@ newTv counter level =
 
 -- Links followed to what a type is now. Not path compression, which a toy
 -- can do without, but the same idea.
-force : (t : Ty) -> Ty ! {Mut, Div}
+force : Ty -> Ty ! {Mut, Div}
 force (Ty.Var r) =
   case getRef r of
     Tv.Link inner -> force inner
@@ -55,7 +55,7 @@ force other = other
 -- --- unification ---------------------------------------------------------------
 
 @pub
-typeName : (t : Ty) -> String ! {Mut, Div}
+typeName : Ty -> String ! {Mut, Div}
 typeName t =
   case force t of
     Ty.Int -> "Int"
@@ -71,7 +71,7 @@ typeName t =
 -- Two jobs in one walk, as is usual: refuse `t = t -> t`, which would make
 -- an infinite type, and pull every variable inside `t` down to `level`, so
 -- that one escaping into an outer scope stops being generalizable.
-occursAdjust : (id : Int) -> (level : Int) -> (t : Ty) -> () ! Infers
+occursAdjust : Int -> Int -> Ty -> () ! Infers
 occursAdjust id level t =
   case force t of
     Ty.Var r ->
@@ -86,7 +86,7 @@ occursAdjust id level t =
 
 -- Two variables are the same cell when, unbound, they have the same id:
 -- every cell `newTv` makes has an id of its own.
-unify : (a : Ty) -> (b : Ty) -> () ! Infers
+unify : Ty -> Ty -> () ! Infers
 unify a b =
   case (force a, force b) of
     (Ty.Int, Ty.Int) -> ()
@@ -105,7 +105,7 @@ unify a b =
 
 -- The variable in `r`, if unbound, made `t`; otherwise what it is unified
 -- with `t`.
-bind : (r : Ref Tv) -> (t : Ty) -> () ! Infers
+bind : Ref Tv -> Ty -> () ! Infers
 bind r t =
   case getRef r of
     Tv.Unbound n l -> let _ = occursAdjust n l t in setRef r (Tv.Link t)
@@ -115,7 +115,7 @@ bind r t =
 
 -- Every `Unbound` id in `t` whose level is deeper than `level`: the
 -- variables this `let` owns, and so may quantify.
-freeAbove : (level : Int) -> (t : Ty) -> (acc : Vector Int) -> Vector Int ! {Mut, Div}
+freeAbove : Int -> Ty -> Vector Int -> Vector Int ! {Mut, Div}
 freeAbove level t acc =
   case force t of
     Ty.Var r ->
@@ -126,12 +126,12 @@ freeAbove level t acc =
     Ty.Fun a b -> freeAbove level b (freeAbove level a acc)
     other -> acc
 
-generalize : (level : Int) -> (t : Ty) -> Scheme ! {Mut, Div}
+generalize : Int -> Ty -> Scheme ! {Mut, Div}
 generalize level t = Scheme.Forall (freeAbove level t V.empty) t
 
 -- Each quantified id swapped for a fresh variable. Everything else is
 -- shared, which is what makes instantiating cheap.
-substitute : (pairs : Vector (Int, Ty)) -> (t : Ty) -> Ty ! {Mut, Div}
+substitute : Vector (Int, Ty) -> Ty -> Ty ! {Mut, Div}
 substitute pairs t =
   case force t of
     Ty.Var r ->
@@ -144,13 +144,13 @@ substitute pairs t =
     Ty.Fun a b -> Ty.Fun (substitute pairs a) (substitute pairs b)
     other -> other
 
-fstOf : (p : (Int, Ty)) -> Int
+fstOf : (Int, Ty) -> Int
 fstOf (n, t) = n
 
-sndOf : (p : (Int, Ty)) -> Ty
+sndOf : (Int, Ty) -> Ty
 sndOf (n, t) = t
 
-instantiate : (counter : Ref Int) -> (level : Int) -> (scheme : Scheme) -> Ty ! {Mut, Div}
+instantiate : Ref Int -> Int -> Scheme -> Ty ! {Mut, Div}
 instantiate counter level (Scheme.Forall ids body) =
   substitute (V.map (\(n : Int) -> (n, newTv counter level)) ids) body
 
@@ -161,11 +161,11 @@ instantiate counter level (Scheme.Forall ids body) =
 -- latest binding of a name first, and a closure keeps the environment it
 -- was made in while the rest goes on consing.
 
-lookupVar : (env : List (String, Scheme)) -> (name : String) -> Scheme ! Exn String
+lookupVar : List (String, Scheme) -> String -> Scheme ! Exn String
 lookupVar Nil name = throw ("unbound variable: " ++ name)
 lookupVar ((x, scheme) :: rest) name = if x == name then scheme else lookupVar rest name
 
-binOpType : (op : String) -> (Ty, Ty, Ty)
+binOpType : String -> (Ty, Ty, Ty)
 binOpType op =
   if op == "+"
     then (Ty.Int, Ty.Int, Ty.Int)
@@ -175,12 +175,7 @@ binOpType op =
         then (Ty.Int, Ty.Int, Ty.Int)
         else if op == "/" then (Ty.Int, Ty.Int, Ty.Int) else (Ty.Int, Ty.Int, Ty.Bool)
 
-infer
-   : (counter : Ref Int)
-  -> (env : List (String, Scheme))
-  -> (level : Int)
-  -> (e : Expr)
-  -> Ty ! Infers
+infer : Ref Int -> List (String, Scheme) -> Int -> Expr -> Ty ! Infers
 infer counter env level (Expr.Int n) = Ty.Int
 infer counter env level (Expr.Bool b) = Ty.Bool
 infer counter env level (Expr.Var name) = instantiate counter level (lookupVar env name)
@@ -232,5 +227,5 @@ infer counter env level (Expr.Bin op l r) =
 -- The type of a whole expression. `Err` is what a failed unification or an
 -- unbound name threw.
 @pub
-typeOf : (e : Expr) -> Result String String ! {Mut, Div}
+typeOf : Expr -> Result String String ! {Mut, Div}
 typeOf e = toResult (\(u : ()) -> let counter = newRef 0 in typeName (infer counter Nil 0 e))

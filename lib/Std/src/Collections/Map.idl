@@ -23,7 +23,7 @@ use MapBy.*
 
 -- A map ordered by the `Ord k` found where it is written.
 @pub
-Map : (k : Type) -> {auto o : Ord k} -> (v : Type) -> Type
+Map : (k : Type) -> {auto o : Ord k} -> Type -> Type
 Map k @{o} v = MapBy k o v
 
 @pub
@@ -31,18 +31,18 @@ empty : {k v : Type} -> {auto o : Ord k} -> Map k v
 empty = Tip
 
 @pub
-null : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Bool
+null : {k v : Type} -> {auto o : Ord k} -> Map k v -> Bool
 null Tip = True
 null (Node l key val r) = False
 
 @pub
-size : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Int
+size : {k v : Type} -> {auto o : Ord k} -> Map k v -> Int
 size Tip = 0
 size (Node l key val r) = 1 + size l + size r
 
 -- `m` with `key` holding `val`, in place of what it held.
 @pub
-insert : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (val : v) -> (m : Map k v) -> Map k v
+insert : {k v : Type} -> {auto o : Ord k} -> k -> v -> Map k v -> Map k v
 insert key val Tip = Node Tip key val Tip
 insert key val (Node l at x r) =
   case compare key at of
@@ -51,7 +51,7 @@ insert key val (Node l at x r) =
     Equal -> Node l key val r
 
 @pub
-lookup : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Maybe v
+lookup : {k v : Type} -> {auto o : Ord k} -> k -> Map k v -> Maybe v
 lookup key Tip = Nothing
 lookup key (Node l at x r) =
   case compare key at of
@@ -60,14 +60,14 @@ lookup key (Node l at x r) =
     Equal -> Just x
 
 @pub
-member : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Bool
+member : {k v : Type} -> {auto o : Ord k} -> k -> Map k v -> Bool
 member key m =
   case lookup key m of
     Nothing -> False
     Just x -> True
 
 @pub
-getOr : {k v : Type} -> {auto o : Ord k} -> (default : v) -> (key : k) -> (m : Map k v) -> v
+getOr : {k v : Type} -> {auto o : Ord k} -> v -> k -> Map k v -> v
 getOr default key m =
   case lookup key m of
     Nothing -> default
@@ -75,76 +75,66 @@ getOr default key m =
 
 -- Every `(key, value)` pair, in key order.
 @pub
-toVec : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Vector (k, v)
+toVec : {k v : Type} -> {auto o : Ord k} -> Map k v -> Vector (k, v)
 toVec m = pushInOrder V.empty m
 
-pushInOrder
-   : {k v : Type}
-  -> {auto o : Ord k}
-  -> (acc : Vector (k, v))
-  -> (m : Map k v)
-  -> Vector (k, v)
+pushInOrder : {k v : Type} -> {auto o : Ord k} -> Vector (k, v) -> Map k v -> Vector (k, v)
 pushInOrder acc Tip = acc
 pushInOrder acc (Node l key val r) = pushInOrder (V.pushBack (pushInOrder acc l) (key, val)) r
 
 @pub
-keys : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Vector k
+keys : {k v : Type} -> {auto o : Ord k} -> Map k v -> Vector k
 keys m = V.map (\(p : (k, v)) -> fst p) (toVec m)
 
 @pub
-values : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Vector v
+values : {k v : Type} -> {auto o : Ord k} -> Map k v -> Vector v
 values m = V.map (\(p : (k, v)) -> snd p) (toVec m)
 
 @pub
-fromVec : {k v : Type} -> {auto o : Ord k} -> (ps : Vector (k, v)) -> Map k v
+fromVec : {k v : Type} -> {auto o : Ord k} -> Vector (k, v) -> Map k v
 fromVec ps = V.foldl (\(acc : Map k v) (p : (k, v)) -> insert (fst p) (snd p) acc) empty ps
 
 -- Every `(key, value)` pair, in key order, as a `List`.
 @pub
-toList : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> List (k, v)
+toList : {k v : Type} -> {auto o : Ord k} -> Map k v -> List (k, v)
 toList m = consInOrder Nil m
 
-consInOrder
-   : {k v : Type}
-  -> {auto o : Ord k}
-  -> (acc : List (k, v))
-  -> (m : Map k v)
-  -> List (k, v)
+consInOrder : {k v : Type} -> {auto o : Ord k} -> List (k, v) -> Map k v -> List (k, v)
 consInOrder acc Tip = acc
 consInOrder acc (Node l key val r) = consInOrder ((key, val) :: consInOrder acc r) l
 
 @pub
-fromList : {k v : Type} -> {auto o : Ord k} -> (ps : List (k, v)) -> Map k v
+fromList : {k v : Type} -> {auto o : Ord k} -> List (k, v) -> Map k v
 fromList Nil = empty
 fromList ((key, val) :: rest) = insert key val (fromList rest)
 
 -- `f` given each value, the keys and the order as they were.
 @pub
-map : {k a b : Type} -> {auto o : Ord k} -> (f : ((x : a) -> b ! e)) -> (m : Map k a) -> Map k b ! e
+map : {k a b : Type} -> {auto o : Ord k} -> (a -> b ! e) -> Map k a -> Map k b ! e
 map f Tip = Tip
 map f (Node l key val r) = Node (map f l) key (f val) (map f r)
 
 -- The entry with the smallest key, if there is one.
 @pub
-minEntry : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Maybe (k, v)
+minEntry : {k v : Type} -> {auto o : Ord k} -> Map k v -> Maybe (k, v)
 minEntry Tip = Nothing
 minEntry (Node Tip key val r) = Just (key, val)
 minEntry (Node l@(Node ll lk lv lr) key val r) = minEntry l
 
 -- The entry with the largest key, if there is one.
 @pub
-maxEntry : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Maybe (k, v)
+maxEntry : {k v : Type} -> {auto o : Ord k} -> Map k v -> Maybe (k, v)
 maxEntry Tip = Nothing
 maxEntry (Node l key val Tip) = Just (key, val)
 maxEntry (Node l key val r@(Node rl rk rv rr)) = maxEntry r
 
-deleteMin : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Map k v
+deleteMin : {k v : Type} -> {auto o : Ord k} -> Map k v -> Map k v
 deleteMin Tip = Tip
 deleteMin (Node Tip key val r) = r
 deleteMin (Node l@(Node ll lk lv lr) key val r) = Node (deleteMin l) key val r
 
 -- Two subtrees, every key of the first below every key of the second, as one.
-joined : {k v : Type} -> {auto o : Ord k} -> (l : Map k v) -> (r : Map k v) -> Map k v
+joined : {k v : Type} -> {auto o : Ord k} -> Map k v -> Map k v -> Map k v
 joined Tip r = r
 joined l Tip = l
 joined l r =
@@ -154,7 +144,7 @@ joined l r =
 
 -- `m` without `key`.
 @pub
-delete : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Map k v
+delete : {k v : Type} -> {auto o : Ord k} -> k -> Map k v -> Map k v
 delete key Tip = Tip
 delete key (Node l at x r) =
   case compare key at of
@@ -164,13 +154,7 @@ delete key (Node l at x r) =
 
 -- What `key` holds, given to `f`, if it holds anything.
 @pub
-adjust
-   : {k v : Type}
-  -> {auto o : Ord k}
-  -> (key : k)
-  -> (f : ((x : v) -> v ! e))
-  -> (m : Map k v)
-  -> Map k v ! e
+adjust : {k v : Type} -> {auto o : Ord k} -> k -> (v -> v ! e) -> Map k v -> Map k v ! e
 adjust key f Tip = Tip
 adjust key f (Node l at x r) =
   case compare key at of
@@ -183,10 +167,10 @@ adjust key f (Node l at x r) =
 insertWith
    : {k v : Type}
   -> {auto o : Ord k}
-  -> (f : ((new : v) -> (old : v) -> v ! e))
-  -> (key : k)
-  -> (val : v)
-  -> (m : Map k v)
+  -> (v -> v -> v ! e)
+  -> k
+  -> v
+  -> Map k v
   -> Map k v ! e
 insertWith f key val Tip = Node Tip key val Tip
 insertWith f key val (Node l at x r) =
@@ -197,24 +181,13 @@ insertWith f key val (Node l at x r) =
 
 -- The values, last key first, folded into `z`.
 @pub
-foldr
-   : {k v b : Type}
-  -> {auto o : Ord k}
-  -> (f : ((key : k) -> (val : v) -> (acc : b) -> b ! e))
-  -> (z : b)
-  -> (m : Map k v)
-  -> b ! e
+foldr : {k v b : Type} -> {auto o : Ord k} -> (k -> v -> b -> b ! e) -> b -> Map k v -> b ! e
 foldr f z Tip = z
 foldr f z (Node l key val r) = foldr f (f key val (foldr f z r)) l
 
 -- `f key val` of each entry, in key order, for what it does.
 @pub
-forEach
-   : {k v : Type}
-  -> {auto o : Ord k}
-  -> (f : ((key : k) -> (val : v) -> () ! e))
-  -> (m : Map k v)
-  -> () ! e
+forEach : {k v : Type} -> {auto o : Ord k} -> (k -> v -> () ! e) -> Map k v -> () ! e
 forEach f Tip = ()
 forEach f (Node l key val r) =
   let u = forEach f l
@@ -227,10 +200,10 @@ forEach f (Node l key val r) =
 
 -- Every `(key, value)` pair in key order, by the order the map's type
 -- names, which needs no `Ord` found where it is asked for.
-entries : {k v : Type} -> {o : Ord k} -> (m : MapBy k o v) -> List (k, v)
+entries : {k v : Type} -> {o : Ord k} -> MapBy k o v -> List (k, v)
 entries m = entriesOnto Nil m
 
-entriesOnto : {k v : Type} -> {o : Ord k} -> (acc : List (k, v)) -> (m : MapBy k o v) -> List (k, v)
+entriesOnto : {k v : Type} -> {o : Ord k} -> List (k, v) -> MapBy k o v -> List (k, v)
 entriesOnto acc Tip = acc
 entriesOnto acc (Node l key val r) = entriesOnto ((key, val) :: entriesOnto acc r) l
 

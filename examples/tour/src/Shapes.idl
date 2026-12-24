@@ -13,10 +13,10 @@ use Shape.*
 record Point = { x : Float, y : Float }
 
 @pub
-area : (s : Shape) -> Float
+area : Shape -> Float
 area s = area' s
 
-area' : (s : Shape) -> Float
+area' : Shape -> Float
 area' (Circle r) = 3.14159 * r * r
 area' (Rect w h) = w * h
 -- Heron's formula.
@@ -24,26 +24,26 @@ area' (Triangle a b c) = let p = (a + b + c) / 2.0 in sqrt (p * (p - a) * (p - b
 
 -- Newton's method, since there is no `sqrt` primitive to reach for: thirty
 -- steps, which `@terminating` vouches end.
-sqrt : (x : Float) -> Float
+sqrt : Float -> Float
 sqrt x = if x <= 0.0 then 0.0 else newton x x 30
 
 @terminating
-newton : (x : Float) -> (guess : Float) -> (n : Int) -> Float
+newton : Float -> Float -> Int -> Float
 newton x guess n = if n == 0 then guess else newton x ((guess + x / guess) / 2.0) (n - 1)
 
 -- `Just` the name of a shape with no area, if it is one.
 @pub
-degenerate : (s : Shape) -> Maybe String
+degenerate : Shape -> Maybe String
 degenerate s = if area s <= 0.0 then Just (describe s) else Nothing
 
 @pub
-describe : (s : Shape) -> String
+describe : Shape -> String
 describe (Circle r) = "a circle"
 describe (Rect w h) = if w == h then "a square" else "a rectangle"
 describe (Triangle a b c) = "a triangle"
 
 @pub
-distance : (p : Point) -> (q : Point) -> Float
+distance : Point -> Point -> Float
 distance p q =
   let dx = p.x - q.x
       dy = p.y - q.y

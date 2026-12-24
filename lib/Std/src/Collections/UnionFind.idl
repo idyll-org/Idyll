@@ -55,7 +55,7 @@ empty = Forest V.empty V.empty V.empty 0
 
 -- The elements `0` to `n - 1`, each in a group of its own holding `x`.
 @pub
-make : {a : Type} -> (n : Int) -> (x : a) -> UnionFind a
+make : {a : Type} -> Int -> a -> UnionFind a
 make n x
   | n < 1 = empty
   | otherwise = Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
@@ -63,25 +63,25 @@ make n x
 -- A new element, in a group of its own holding `x`: it is the number
 -- `size` was, given with the union-find that has it.
 @pub
-add : {a : Type} -> (x : a) -> (uf : UnionFind a) -> (Int, UnionFind a)
+add : {a : Type} -> a -> UnionFind a -> (Int, UnionFind a)
 add x (Forest parents sizes values parts) =
   let i = V.len parents
   in (i, Forest (V.pushBack parents i) (V.pushBack sizes 1) (V.pushBack values x) (parts + 1))
 
 -- How many elements there are.
 @pub
-size : {a : Type} -> (uf : UnionFind a) -> Int
+size : {a : Type} -> UnionFind a -> Int
 size (Forest parents sizes values parts) = V.len parents
 
 -- How many groups there are: `size` to begin with, one fewer for each
 -- `union` that joined two.
 @pub
-count : {a : Type} -> (uf : UnionFind a) -> Int
+count : {a : Type} -> UnionFind a -> Int
 count (Forest parents sizes values parts) = parts
 
 -- Whether `i` is an element.
 @pub
-member : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Bool
+member : {a : Type} -> Int -> UnionFind a -> Bool
 member i uf
   | i < 0 = False
   | otherwise = i < size uf
@@ -90,7 +90,7 @@ member i uf
 
 -- The representative of `i`'s group.
 @pub
-find : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Int
+find : {a : Type} -> Int -> UnionFind a -> Int
 find i (Forest parents sizes values parts) = root parents i
 
 -- Up the parents to the one that is its own. Union by size keeps every
@@ -98,29 +98,29 @@ find i (Forest parents sizes values parts) = root parents i
 -- checker doesn't see: `@terminating` says so. (A number that is no
 -- element is read as its own parent.)
 @terminating
-root : (parents : Vector Int) -> (i : Int) -> Int
+root : Vector Int -> Int -> Int
 root parents i = let p = V.getOr i parents i in if p == i then i else root parents p
 
 -- Whether `i` and `j` are in one group. Something that is not an element
 -- is in a group with nothing, itself included.
 @pub
-same : {a : Type} -> (i : Int) -> (j : Int) -> (uf : UnionFind a) -> Bool
+same : {a : Type} -> Int -> Int -> UnionFind a -> Bool
 same i j uf = member i uf and member j uf and find i uf == find j uf
 
 -- How many elements are in `i`'s group, `i` among them; 0 if `i` is not
 -- an element.
 @pub
-sizeOf : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Int
+sizeOf : {a : Type} -> Int -> UnionFind a -> Int
 sizeOf i (Forest parents sizes values parts) = V.getOr 0 sizes (root parents i)
 
 -- What `i`'s group holds, if `i` is an element.
 @pub
-value : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Maybe a
+value : {a : Type} -> Int -> UnionFind a -> Maybe a
 value i (Forest parents sizes values parts) = V.get values (root parents i)
 
 -- `i`'s group, holding `x` instead.
 @pub
-setValue : {a : Type} -> (i : Int) -> (x : a) -> (uf : UnionFind a) -> UnionFind a
+setValue : {a : Type} -> Int -> a -> UnionFind a -> UnionFind a
 setValue i x (Forest parents sizes values parts) =
   Forest parents sizes (V.set values (root parents i) x) parts
 
@@ -130,19 +130,13 @@ setValue i x (Forest parents sizes values parts) =
 -- they were one already, or either is not an element, nothing changes
 -- (`same` says which it will be).
 @pub
-union : {a : Type} -> (i : Int) -> (j : Int) -> (uf : UnionFind a) -> UnionFind a
+union : {a : Type} -> Int -> Int -> UnionFind a -> UnionFind a
 union i j uf = unionWith (\(x : a) (y : a) -> x) i j uf
 
 -- `union`, where the joined group holds `f` of what `i`'s group held and
 -- what `j`'s did. `f` is not called if nothing is joined.
 @pub
-unionWith
-   : {a : Type}
-  -> (f : ((x : a) -> (y : a) -> a))
-  -> (i : Int)
-  -> (j : Int)
-  -> (uf : UnionFind a)
-  -> UnionFind a
+unionWith : {a : Type} -> (a -> a -> a) -> Int -> Int -> UnionFind a -> UnionFind a
 unionWith f i j uf
   | same i j uf = uf
   | member i uf and member j uf = join f (find i uf) (find j uf) uf
@@ -151,13 +145,7 @@ unionWith f i j uf
 -- Two representatives' groups, joined: the smaller tree goes under the
 -- larger, so no path grows unless the group it is in at least doubles.
 -- On a tie, `ri`'s stays on top.
-join
-   : {a : Type}
-  -> (f : ((x : a) -> (y : a) -> a))
-  -> (ri : Int)
-  -> (rj : Int)
-  -> (uf : UnionFind a)
-  -> UnionFind a
+join : {a : Type} -> (a -> a -> a) -> Int -> Int -> UnionFind a -> UnionFind a
 join f ri rj (Forest parents sizes values parts) =
   let si = V.getOr 1 sizes ri
       sj = V.getOr 1 sizes rj
@@ -170,11 +158,11 @@ join f ri rj (Forest parents sizes values parts) =
     (setTo values top held)
     (parts - 1)
 
-both : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
+both : {a : Type} -> (a -> a -> a) -> Maybe a -> Maybe a -> Maybe a
 both f (Just x) (Just y) = Just (f x y)
 both f x y = Nothing
 
-setTo : {a : Type} -> (v : Vector a) -> (i : Int) -> (x : Maybe a) -> Vector a
+setTo : {a : Type} -> Vector a -> Int -> Maybe a -> Vector a
 setTo v i (Just x) = V.set v i x
 setTo v i Nothing = v
 
@@ -183,7 +171,7 @@ setTo v i Nothing = v
 -- Every group, as its elements in increasing order, and the groups in
 -- order of their smallest elements.
 @pub
-groups : {a : Type} -> (uf : UnionFind a) -> List (List Int)
+groups : {a : Type} -> UnionFind a -> List (List Int)
 groups uf =
   let start = (V.replicate (size uf) (0 - 1), V.empty)
       gathered =
@@ -196,9 +184,9 @@ groups uf =
 -- is, or -1).
 place
    : {a : Type}
-  -> (uf : UnionFind a)
-  -> (acc : (Vector Int, Vector (Vector Int)))
-  -> (i : Int)
+  -> UnionFind a
+  -> (Vector Int, Vector (Vector Int))
+  -> Int
   -> (Vector Int, Vector (Vector Int))
 place uf (slot, out) i =
   let r = find i uf

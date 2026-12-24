@@ -52,7 +52,7 @@ use HashMapBy.*
 
 -- A map hashed by the `Hash k` found where it is written.
 @pub
-HashMap : (k : Type) -> {auto h : Hash k} -> (v : Type) -> Type
+HashMap : (k : Type) -> {auto h : Hash k} -> Type -> Type
 HashMap k @{h} v = HashMapBy k h v
 
 -- A 64-bit hash, five bits a level: levels 0 to 12 use it up.
@@ -70,42 +70,31 @@ empty : {k v : Type} -> {auto h : Hash k} -> HashMap k v
 empty = HashMapBy 0 (Bitmap 0 noSlots)
 
 @pub
-singleton : {k v : Type} -> {auto h : Hash k} -> (key : k) -> (val : v) -> HashMap k v
+singleton : {k v : Type} -> {auto h : Hash k} -> k -> v -> HashMap k v
 singleton key val = insert key val empty
 
 @pub
-size : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Int
+size : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> Int
 size (HashMapBy n root) = n
 
 @pub
-isEmpty : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Bool
+isEmpty : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> Bool
 isEmpty m = size m == 0
 
 -- --- arrays ------------------------------------------------------------------
 
-arrayInsert : {a : Type} -> (xs : Array a) -> (i : Int) -> (x : a) -> Array a
+arrayInsert : {a : Type} -> Array a -> Int -> a -> Array a
 arrayInsert xs i x = arrayConcat (arrayPush (arraySlice xs 0 i) x) (arraySlice xs i (arrayLen xs))
 
-arrayRemove : {a : Type} -> (xs : Array a) -> (i : Int) -> Array a
+arrayRemove : {a : Type} -> Array a -> Int -> Array a
 arrayRemove xs i = arrayConcat (arraySlice xs 0 i) (arraySlice xs (i + 1) (arrayLen xs))
 
 -- The place of the pair whose key is `key`, if there is one.
-pairIndex
-   : {k v : Type}
-  -> {auto e : PartialEq k}
-  -> (key : k)
-  -> (pairs : Array (k, v))
-  -> Maybe Int
+pairIndex : {k v : Type} -> {auto e : PartialEq k} -> k -> Array (k, v) -> Maybe Int
 pairIndex key pairs = pairFrom key pairs 0
 
 @terminating
-pairFrom
-   : {k v : Type}
-  -> {auto e : PartialEq k}
-  -> (key : k)
-  -> (pairs : Array (k, v))
-  -> (i : Int)
-  -> Maybe Int
+pairFrom : {k v : Type} -> {auto e : PartialEq k} -> k -> Array (k, v) -> Int -> Maybe Int
 pairFrom key pairs i =
   case arrayIndex pairs i of
     Nothing -> Nothing
@@ -114,22 +103,15 @@ pairFrom key pairs i =
 -- --- slots -------------------------------------------------------------------
 
 -- The bit for hash `hk` at `shift`, and where that slot is among those in use.
-bitAt : (hk : Int) -> (shift : Int) -> Int
+bitAt : Int -> Int -> Int
 bitAt hk shift = shl 1 (bitAnd (ushr hk shift) 31)
 
-slotIndex : (bitmap : Int) -> (bit : Int) -> Int
+slotIndex : Int -> Int -> Int
 slotIndex bitmap bit = popCount (bitAnd bitmap (bit - 1))
 
 -- Whether an entry's key, with its hash, is `key`, with its: the hashes
 -- first, which are cheap to compare.
-sameKey
-   : {k : Type}
-  -> {auto e : PartialEq k}
-  -> (eh : Int)
-  -> (ek : k)
-  -> (hk : Int)
-  -> (key : k)
-  -> Bool
+sameKey : {k : Type} -> {auto e : PartialEq k} -> Int -> k -> Int -> k -> Bool
 sameKey eh ek hk key
   | eh == hk = ek == key
   | otherwise = False
@@ -138,27 +120,14 @@ sameKey eh ek hk key
 
 -- What `key` holds, if anything.
 @pub
-lookup : {k v : Type} -> {auto h : Hash k} -> (key : k) -> (m : HashMap k v) -> Maybe v
+lookup : {k v : Type} -> {auto h : Hash k} -> k -> HashMap k v -> Maybe v
 lookup key m = lookupHashed (hash key) key m
 
-lookupHashed
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (hk : Int)
-  -> (key : k)
-  -> (m : HashMap k v)
-  -> Maybe v
+lookupHashed : {k v : Type} -> {auto h : Hash k} -> Int -> k -> HashMap k v -> Maybe v
 lookupHashed hk key (HashMapBy n root) = lookupIn hk 0 key root
 
 @terminating
-lookupIn
-   : {k v : Type}
-  -> {auto e : PartialEq k}
-  -> (hk : Int)
-  -> (shift : Int)
-  -> (key : k)
-  -> (node : HNode k v)
-  -> Maybe v
+lookupIn : {k v : Type} -> {auto e : PartialEq k} -> Int -> Int -> k -> HNode k v -> Maybe v
 lookupIn hk shift key (Bitmap bitmap slots) =
   let bit = bitAt hk shift
   in if bitAnd bitmap bit == 0
@@ -175,14 +144,14 @@ lookupIn hk shift key (Collision ch pairs)
       Nothing -> Nothing
 
 @pub
-member : {k v : Type} -> {auto h : Hash k} -> (key : k) -> (m : HashMap k v) -> Bool
+member : {k v : Type} -> {auto h : Hash k} -> k -> HashMap k v -> Bool
 member key m =
   case lookup key m of
     Just x -> True
     Nothing -> False
 
 @pub
-getOr : {k v : Type} -> {auto h : Hash k} -> (default : v) -> (key : k) -> (m : HashMap k v) -> v
+getOr : {k v : Type} -> {auto h : Hash k} -> v -> k -> HashMap k v -> v
 getOr default key m =
   case lookup key m of
     Just x -> x
@@ -192,23 +161,10 @@ getOr default key m =
 
 -- `m` with `key` holding `val`, in place of what it held.
 @pub
-insert
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (key : k)
-  -> (val : v)
-  -> (m : HashMap k v)
-  -> HashMap k v
+insert : {k v : Type} -> {auto h : Hash k} -> k -> v -> HashMap k v -> HashMap k v
 insert key val m = insertHashed (hash key) key val m
 
-insertHashed
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (hk : Int)
-  -> (key : k)
-  -> (val : v)
-  -> (m : HashMap k v)
-  -> HashMap k v
+insertHashed : {k v : Type} -> {auto h : Hash k} -> Int -> k -> v -> HashMap k v -> HashMap k v
 insertHashed hk key val (HashMapBy n root) =
   case insertIn hk 0 key val root of (root2, added) -> HashMapBy (if added then n + 1 else n) root2
 
@@ -217,11 +173,11 @@ insertHashed hk key val (HashMapBy n root) =
 insertIn
    : {k v : Type}
   -> {auto e : PartialEq k}
-  -> (hk : Int)
-  -> (shift : Int)
-  -> (key : k)
-  -> (val : v)
-  -> (node : HNode k v)
+  -> Int
+  -> Int
+  -> k
+  -> v
+  -> HNode k v
   -> (HNode k v, Bool)
 insertIn hk shift key val (Collision ch pairs) =
   -- (reached only by a key whose whole hash is `ch`)
@@ -248,16 +204,7 @@ insertIn hk shift key val (Bitmap bitmap slots) =
 -- `shift`: a level for each five bits they share, then a collision node once
 -- the hashes are used up.
 @terminating
-split
-   : {k v : Type}
-  -> (shift : Int)
-  -> (h1 : Int)
-  -> (k1 : k)
-  -> (v1 : v)
-  -> (h2 : Int)
-  -> (k2 : k)
-  -> (v2 : v)
-  -> HNode k v
+split : {k v : Type} -> Int -> Int -> k -> v -> Int -> k -> v -> HNode k v
 split shift h1 k1 v1 h2 k2 v2
   | shift > lastShift = Collision h1 #[(k1, v1); (k2, v2)]
   | otherwise =
@@ -277,16 +224,10 @@ split shift h1 k1 v1 h2 k2 v2
 
 -- `m` without `key`.
 @pub
-delete : {k v : Type} -> {auto h : Hash k} -> (key : k) -> (m : HashMap k v) -> HashMap k v
+delete : {k v : Type} -> {auto h : Hash k} -> k -> HashMap k v -> HashMap k v
 delete key m = deleteHashed (hash key) key m
 
-deleteHashed
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (hk : Int)
-  -> (key : k)
-  -> (m : HashMap k v)
-  -> HashMap k v
+deleteHashed : {k v : Type} -> {auto h : Hash k} -> Int -> k -> HashMap k v -> HashMap k v
 deleteHashed hk key (HashMapBy n root) =
   case deleteIn hk 0 key root of
     (root2, removed) -> if removed then HashMapBy (n - 1) root2 else HashMapBy n root
@@ -296,10 +237,10 @@ deleteHashed hk key (HashMapBy n root) =
 deleteIn
    : {k v : Type}
   -> {auto e : PartialEq k}
-  -> (hk : Int)
-  -> (shift : Int)
-  -> (key : k)
-  -> (node : HNode k v)
+  -> Int
+  -> Int
+  -> k
+  -> HNode k v
   -> (HNode k v, Bool)
 deleteIn hk shift key (Collision ch pairs) =
   case pairIndex key pairs of
@@ -328,7 +269,7 @@ deleteIn hk shift key (Bitmap bitmap slots) =
 -- down to one entry is that entry, the shape the same contents would have
 -- had if that key had been inserted alone, which keeps a map's shape a
 -- function of what is in it.
-collapse : {k v : Type} -> (node : HNode k v) -> HSlot k v
+collapse : {k v : Type} -> HNode k v -> HSlot k v
 collapse (Collision ch pairs)
   | arrayLen pairs == 1 =
     case A.get pairs 0 of
@@ -345,13 +286,7 @@ collapse (Bitmap bitmap slots)
 
 -- What `key` holds, given to `f`, if it holds anything.
 @pub
-adjust
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (key : k)
-  -> (f : ((x : v) -> v ! e))
-  -> (m : HashMap k v)
-  -> HashMap k v ! e
+adjust : {k v : Type} -> {auto h : Hash k} -> k -> (v -> v ! e) -> HashMap k v -> HashMap k v ! e
 adjust key f m =
   case lookup key m of
     Just x -> insert key (f x) m
@@ -362,10 +297,10 @@ adjust key f m =
 insertWith
    : {k v : Type}
   -> {auto h : Hash k}
-  -> (f : ((new : v) -> (old : v) -> v ! e))
-  -> (key : k)
-  -> (val : v)
-  -> (m : HashMap k v)
+  -> (v -> v -> v ! e)
+  -> k
+  -> v
+  -> HashMap k v
   -> HashMap k v ! e
 insertWith f key val m =
   case lookup key m of
@@ -379,9 +314,9 @@ insertWith f key val m =
 alter
    : {k v : Type}
   -> {auto h : Hash k}
-  -> (f : ((x : Maybe v) -> Maybe v ! e))
-  -> (key : k)
-  -> (m : HashMap k v)
+  -> (Maybe v -> Maybe v ! e)
+  -> k
+  -> HashMap k v
   -> HashMap k v ! e
 alter f key m =
   case f (lookup key m) of
@@ -393,100 +328,69 @@ alter f key m =
 -- Every entry folded in as `f acc key val`, in the hashes' order: no order
 -- that means anything, but the same for the same entries.
 @pub
-foldl
-   : {k v b : Type}
-  -> {auto h : Hash k}
-  -> (f : ((acc : b) -> (key : k) -> (val : v) -> b ! e))
-  -> (z : b)
-  -> (m : HashMap k v)
-  -> b ! e
+foldl : {k v b : Type} -> {auto h : Hash k} -> (b -> k -> v -> b ! e) -> b -> HashMap k v -> b ! e
 foldl f z (HashMapBy n root) = foldNode f z root
 
 @terminating
-foldNode
-   : {k v b : Type}
-  -> (f : ((acc : b) -> (key : k) -> (val : v) -> b ! e))
-  -> (z : b)
-  -> (node : HNode k v)
-  -> b ! e
+foldNode : {k v b : Type} -> (b -> k -> v -> b ! e) -> b -> HNode k v -> b ! e
 foldNode f z (Collision ch pairs) =
   A.foldl (\(acc : b) (p : (k, v)) -> f acc (fst p) (snd p)) z pairs
 foldNode f z (Bitmap bitmap slots) =
   A.foldl (\(acc : b) (s : HSlot k v) -> foldSlot f acc s) z slots
 
 @terminating
-foldSlot
-   : {k v b : Type}
-  -> (f : ((acc : b) -> (key : k) -> (val : v) -> b ! e))
-  -> (z : b)
-  -> (s : HSlot k v)
-  -> b ! e
+foldSlot : {k v b : Type} -> (b -> k -> v -> b ! e) -> b -> HSlot k v -> b ! e
 foldSlot f z (Entry eh ek ev) = f z ek ev
 foldSlot f z (Child sub) = foldNode f z sub
 
 -- Every `(key, value)` pair, in the fold's order.
 @pub
-toVec : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Vector (k, v)
+toVec : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> Vector (k, v)
 toVec m = foldl (\(acc : Vector (k, v)) (key : k) (val : v) -> V.pushBack acc (key, val)) V.empty m
 
 -- `f key val` of each entry, in the fold's order, for what it does.
 @pub
-forEach
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (f : ((key : k) -> (val : v) -> () ! e))
-  -> (m : HashMap k v)
-  -> () ! e
+forEach : {k v : Type} -> {auto h : Hash k} -> (k -> v -> () ! e) -> HashMap k v -> () ! e
 forEach f m = foldl (\(u : ()) (key : k) (val : v) -> f key val) () m
 
 @pub
-keys : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Vector k
+keys : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> Vector k
 keys m = foldl (\(acc : Vector k) (key : k) (val : v) -> V.pushBack acc key) V.empty m
 
 @pub
-values : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Vector v
+values : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> Vector v
 values m = foldl (\(acc : Vector v) (key : k) (val : v) -> V.pushBack acc val) V.empty m
 
 -- A later pair wins where a key comes again.
 @pub
-fromVec : {k v : Type} -> {auto h : Hash k} -> (ps : Vector (k, v)) -> HashMap k v
+fromVec : {k v : Type} -> {auto h : Hash k} -> Vector (k, v) -> HashMap k v
 fromVec ps = V.foldl (\(acc : HashMap k v) (p : (k, v)) -> insert (fst p) (snd p) acc) empty ps
 
 -- The same, as a `List`.
 @pub
-toList : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> List (k, v)
+toList : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> List (k, v)
 toList m =
   reverseOnto Nil (foldl (\(acc : List (k, v)) (key : k) (val : v) -> (key, val) :: acc) Nil m)
 
-reverseOnto : {a : Type} -> (acc : List a) -> (xs : List a) -> List a
+reverseOnto : {a : Type} -> List a -> List a -> List a
 reverseOnto acc Nil = acc
 reverseOnto acc (x :: rest) = reverseOnto (x :: acc) rest
 
 @pub
-fromList : {k v : Type} -> {auto h : Hash k} -> (ps : List (k, v)) -> HashMap k v
+fromList : {k v : Type} -> {auto h : Hash k} -> List (k, v) -> HashMap k v
 fromList ps = fromListOnto empty ps
 
-fromListOnto
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (m : HashMap k v)
-  -> (ps : List (k, v))
-  -> HashMap k v
+fromListOnto : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> List (k, v) -> HashMap k v
 fromListOnto m Nil = m
 fromListOnto m ((key, val) :: rest) = fromListOnto (insert key val m) rest
 
 -- `f` given each value, the keys and the shape as they were.
 @pub
-map
-   : {k a b : Type}
-  -> {auto h : Hash k}
-  -> (f : ((x : a) -> b ! e))
-  -> (m : HashMap k a)
-  -> HashMap k b ! e
+map : {k a b : Type} -> {auto h : Hash k} -> (a -> b ! e) -> HashMap k a -> HashMap k b ! e
 map f (HashMapBy n root) = HashMapBy n (mapNode f root)
 
 @terminating
-mapNode : {k a b : Type} -> (f : ((x : a) -> b ! e)) -> (node : HNode k a) -> HNode k b ! e
+mapNode : {k a b : Type} -> (a -> b ! e) -> HNode k a -> HNode k b ! e
 mapNode f (Collision ch pairs) =
   Collision
     ch
@@ -498,48 +402,43 @@ mapNode f (Bitmap bitmap slots) =
       arrayPush acc (mapSlot f s)) noSlots slots)
 
 @terminating
-mapSlot : {k a b : Type} -> (f : ((x : a) -> b ! e)) -> (s : HSlot k a) -> HSlot k b ! e
+mapSlot : {k a b : Type} -> (a -> b ! e) -> HSlot k a -> HSlot k b ! e
 mapSlot f (Entry eh ek ev) = Entry eh ek (f ev)
 mapSlot f (Child sub) = Child (mapNode f sub)
 
 -- The entries `keep key val` takes.
 @pub
-filter
-   : {k v : Type}
-  -> {auto h : Hash k}
-  -> (keep : ((key : k) -> (val : v) -> Bool ! e))
-  -> (m : HashMap k v)
-  -> HashMap k v ! e
+filter : {k v : Type} -> {auto h : Hash k} -> (k -> v -> Bool ! e) -> HashMap k v -> HashMap k v ! e
 filter keep m =
   foldl (\(acc : HashMap k v) (key : k) (val : v) ->
     if keep key val then acc else delete key acc) m m
 
 -- Every entry of both; where a key is in both, `b`'s value wins.
 @pub
-union : {k v : Type} -> {auto h : Hash k} -> (a : HashMap k v) -> (b : HashMap k v) -> HashMap k v
+union : {k v : Type} -> {auto h : Hash k} -> HashMap k v -> HashMap k v -> HashMap k v
 union a b = foldl (\(acc : HashMap k v) (key : k) (val : v) -> insert key val acc) a b
 
 -- --- comparing, showing and hashing -----------------------------------------
 
 -- Every entry with its key's hash, as the map keeps it: by the `Hash` the
 -- map's type names, which needs none found where it is asked for.
-hashedEntries : {k v : Type} -> {h : Hash k} -> (m : HashMapBy k h v) -> List (Int, k, v)
+hashedEntries : {k v : Type} -> {h : Hash k} -> HashMapBy k h v -> List (Int, k, v)
 hashedEntries (HashMapBy n root) = hashedIn Nil root
 
 @terminating
-hashedIn : {k v : Type} -> (acc : List (Int, k, v)) -> (node : HNode k v) -> List (Int, k, v)
+hashedIn : {k v : Type} -> List (Int, k, v) -> HNode k v -> List (Int, k, v)
 hashedIn acc (Collision ch pairs) =
   A.foldl (\(got : List (Int, k, v)) (p : (k, v)) -> (ch, fst p, snd p) :: got) acc pairs
 hashedIn acc (Bitmap bitmap slots) =
   A.foldl (\(got : List (Int, k, v)) (s : HSlot k v) -> hashedSlot got s) acc slots
 
 @terminating
-hashedSlot : {k v : Type} -> (acc : List (Int, k, v)) -> (s : HSlot k v) -> List (Int, k, v)
+hashedSlot : {k v : Type} -> List (Int, k, v) -> HSlot k v -> List (Int, k, v)
 hashedSlot acc (Entry eh ek ev) = (eh, ek, ev) :: acc
 hashedSlot acc (Child sub) = hashedIn acc sub
 
 -- How many entries, by the count the map keeps.
-entryCount : {k v : Type} -> {h : Hash k} -> (m : HashMapBy k h v) -> Int
+entryCount : {k v : Type} -> {h : Hash k} -> HashMapBy k h v -> Int
 entryCount (HashMapBy n root) = n
 
 -- Whether every entry is in `root`, with an equal value: each looked up by
@@ -548,8 +447,8 @@ allIn
    : {k v : Type}
   -> {auto ek : PartialEq k}
   -> {auto ev : PartialEq v}
-  -> (es : List (Int, k, v))
-  -> (root : HNode k v)
+  -> List (Int, k, v)
+  -> HNode k v
   -> Bool
 allIn Nil root = True
 allIn ((hk, key, val) :: rest) root =
@@ -557,16 +456,16 @@ allIn ((hk, key, val) :: rest) root =
     Just there -> if there == val then allIn rest root else False
     Nothing -> False
 
-rootOf : {k v : Type} -> {h : Hash k} -> (m : HashMapBy k h v) -> HNode k v
+rootOf : {k v : Type} -> {h : Hash k} -> HashMapBy k h v -> HNode k v
 rootOf (HashMapBy n root) = root
 
 -- The entries without their hashes.
-unhashed : {k v : Type} -> (es : List (Int, k, v)) -> List (k, v)
+unhashed : {k v : Type} -> List (Int, k, v) -> List (k, v)
 unhashed Nil = Nil
 unhashed ((hk, key, val) :: rest) = (key, val) :: unhashed rest
 
 -- Each entry's key hash combined with its value's, and the lot summed.
-hashSum : {k v : Type} -> {auto hv : Hash v} -> (acc : Int) -> (es : List (Int, k, v)) -> Int
+hashSum : {k v : Type} -> {auto hv : Hash v} -> Int -> List (Int, k, v) -> Int
 hashSum acc Nil = acc
 hashSum acc ((hk, key, val) :: rest) = hashSum (acc + combine hk (hash val)) rest
 

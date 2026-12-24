@@ -19,10 +19,15 @@ Idyll code, and run `idyll fmt` before every push (see
 ## 1. What `idyll fmt` does
 
 `idyll fmt [--check] [--stdout] [paths]` sets files out in place. A
-directory means every `.idl` under it, and `--check` changes nothing and
-fails if a file would change. `idyll-fmt FILES... [--check]` is the same
+directory means every `.idl` and `.lidl` under it, and `--check` changes
+nothing and fails if a file would change. `idyll-fmt FILES... [--check]` is the same
 program. The rules are `compiler/idyllic-format/src/style.rs`, and its
 tests in `compiler/idyllic-format/src/lib.rs` show each one.
+
+A literate module (`.lidl`, [LITERATE.md](LITERATE.md)) is set out a code
+cell at a time, each cell as if it were a file of its own; its prose, run
+cells and sketches are left as they are, and so a declaration is kept in
+one cell rather than split across two.
 
 Formatting never changes what a program means. The formatted text is read
 again, and if its tokens differ from the source's in any way, that item is
@@ -116,7 +121,7 @@ with its effects. (*Chris*, 2026-10-16, ROADMAP's principles.)
 compose
    : {a b c : Type}
   -> {r s : Grade}
-  -> (f : (y : [s] b) -> c ! e)
+  -> ((y : [s] b) -> c ! e)
   -> (g : [s] ((x : [r] a) -> b ! e))
   -> (x : [s * r] a)
   -> c ! e
@@ -330,6 +335,37 @@ uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`.
 (docs/CODATA.md still shows the earlier lower-case proposal; this decision
 replaces it.)
 
+### A type names an argument only when it uses the name
+
+*Chris*, 2026-12-24.
+
+In a function type, write `(x : a) -> b` only when a later part of the type
+mentions `x`, as `(n : Nat) -> Vec n a` does. Otherwise write `a -> b`. A
+name nothing refers to tells the reader nothing, and two arguments that
+happen to share a name, like the `x` of `f`'s type and the `x` after it
+below, read as if they were linked.
+
+Before:
+
+```idris
+both : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
+```
+
+After:
+
+```idris
+both : {a : Type} -> (a -> a -> a) -> Maybe a -> Maybe a -> Maybe a
+```
+
+This is about explicit arguments, in parentheses. It doesn't touch:
+
+- an implicit or `auto` binder, `{a : Type}` or `{auto d : Show a}`: its
+  name is in scope in the equations too, so it may be used there;
+- a binder with a grade, `(x : [0] a)`: the grade needs the parentheses,
+  and Idyll has no way to write one without a name.
+
+`idyll lint`'s `unused-binder` rule finds these and drops the names.
+
 ### Attributes on their own line
 
 As in section 1: `@pub` above the declaration, not in front of it on its
@@ -341,8 +377,8 @@ Before you write or change Idyll code in any idyll-org repository:
 
 1. Read this file.
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
-   an `if` that should be guards, a repeated full path or a prefixed
-   constructor.
+   an `if` that should be guards, a repeated full path, a prefixed
+   constructor or a name a type never uses.
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,

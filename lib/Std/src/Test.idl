@@ -8,13 +8,13 @@
 -- --- assertions --------------------------------------------------------------
 
 @pub
-assert : (cond : Bool) -> (msg : String) -> () ! Test
+assert : Bool -> String -> () ! Test
 assert cond msg
   | cond = ()
   | otherwise = fail msg
 
 @pub
-refuteThat : (cond : Bool) -> (msg : String) -> () ! Test
+refuteThat : Bool -> String -> () ! Test
 refuteThat cond msg
   | cond = fail ("expected false: " ++ msg)
   | otherwise = ()
@@ -28,7 +28,7 @@ assertEq
   -> {auto d : Debug a}
   -> (actual : [] a)
   -> (expected : [] a)
-  -> (msg : String)
+  -> String
   -> () ! Test
 assertEq actual expected msg
   | actual == expected = ()
@@ -41,30 +41,30 @@ assertNeq
   -> {auto d : Debug a}
   -> (actual : [] a)
   -> (unexpected : [] a)
-  -> (msg : String)
+  -> String
   -> () ! Test
 assertNeq actual unexpected msg
   | actual != unexpected = ()
   | otherwise = fail (msg ++ ": expected anything but " ++ debug unexpected)
 
 @pub
-assertTrue : (actual : Bool) -> (msg : String) -> () ! Test
+assertTrue : Bool -> String -> () ! Test
 assertTrue actual msg = assertEq actual True msg
 
 @pub
-assertFalse : (actual : Bool) -> (msg : String) -> () ! Test
+assertFalse : Bool -> String -> () ! Test
 assertFalse actual msg = assertEq actual False msg
 
 -- Fail whatever happens: for an alternative that should never be reached.
 @pub
-failWith : (msg : String) -> () ! Test
+failWith : String -> () ! Test
 failWith msg = fail msg
 
 -- --- checking that something fails -------------------------------------------
 
 -- What `act` gave, or the message of the assertion it failed: the one
 -- place the `Test` effect is handled rather than left to the runtime.
-outcome : {a : Type} -> (act : (u : ()) -> a ! {Test | e}) -> Result String a ! e
+outcome : {a : Type} -> (() -> a ! {Test | e}) -> Result String a ! e
 outcome act =
   handle act () with
     return x -> Ok x
@@ -72,12 +72,12 @@ outcome act =
 
 -- Run `act` and say whether it failed an assertion.
 @pub
-didFail : {a : Type} -> (act : (u : ()) -> a ! {Test | e}) -> Bool ! e
+didFail : {a : Type} -> (() -> a ! {Test | e}) -> Bool ! e
 didFail act = Std.Result.isErr (outcome act)
 
 -- Run `act` and say whether it failed an assertion, and with what message.
 @pub
-failure : {a : Type} -> (act : (u : ()) -> a ! {Test | e}) -> (Bool, String) ! e
+failure : {a : Type} -> (() -> a ! {Test | e}) -> (Bool, String) ! e
 failure act =
   case outcome act of
     Ok x -> (False, "")
@@ -85,7 +85,7 @@ failure act =
 
 -- `act` must fail; if it does not, that is the failure.
 @pub
-assertFails : {a : Type} -> (act : (u : ()) -> a ! {Test | e}) -> (msg : String) -> () ! {Test | e}
+assertFails : {a : Type} -> (() -> a ! {Test | e}) -> String -> () ! {Test | e}
 assertFails act msg = let failed = didFail act in assert failed ("expected a failure: " ++ msg)
 
 -- --- running tests ------------------------------------------------------------
@@ -95,14 +95,14 @@ assertFails act msg = let failed = didFail act in assert failed ("expected a fai
 -- message under its line, rather than at the end).
 
 @pub
-testsStart : (total : Int) -> () ! Console
+testsStart : Int -> () ! Console
 testsStart total =
   putStrLn ("running " ++ showInt total ++ (if total == 1 then " test" else " tests"))
 
 -- One test: `body`, its failure caught, and a line saying how it went; `1`
 -- if it passed, `0` if it failed.
 @pub
-testCase : (name : String) -> (body : (u : ()) -> () ! Eff) -> Int ! Eff
+testCase : String -> (() -> () ! Eff) -> Int ! Eff
 testCase name body =
   handle body () with
     return x -> let u = putStrLn ("test " ++ name ++ " ... ok") in 1
@@ -117,7 +117,7 @@ testCase name body =
 -- `names`, `-2`, asks for their names, one a line; none, `-1`, runs them all
 -- in turn.
 @pub
-testWanted : (u : ()) -> Int ! Eff
+testWanted : () -> Int ! Eff
 testWanted u =
   case Std.Process.arg 0 of
     Nothing -> 0 - 1
@@ -125,7 +125,7 @@ testWanted u =
 
 -- Before the tests, how many there are, if they all run.
 @pub
-testsBegin : (k : Int) -> (total : Int) -> () ! Eff
+testsBegin : Int -> Int -> () ! Eff
 testsBegin k total
   | k == 0 - 1 = testsStart total
   | otherwise = ()
@@ -133,7 +133,7 @@ testsBegin k total
 -- The test numbered `i`, `name`: run among the others (`testCase`), alone,
 -- or named, as `k` asks (see `testWanted`); `1` unless it failed.
 @pub
-testAt : (k : Int) -> (i : Int) -> (name : String) -> (body : (u : ()) -> () ! Eff) -> Int ! Eff
+testAt : Int -> Int -> String -> (() -> () ! Eff) -> Int ! Eff
 testAt k i name body
   | k == 0 - 1 = testCase name body
   | k == 0 - 2 = let u = putStrLn name in 1
@@ -142,7 +142,7 @@ testAt k i name body
 
 -- A test run alone: what it prints is its own, and a failure is said on
 -- standard error, the program failing.
-testAlone : (body : (u : ()) -> () ! Eff) -> Int ! Eff
+testAlone : (() -> () ! Eff) -> Int ! Eff
 testAlone body =
   handle body () with
     return x -> 1
@@ -153,14 +153,14 @@ testAlone body =
 
 -- After the tests: how they went, if they all ran.
 @pub
-testsEnd : (k : Int) -> (passed : Int) -> (total : Int) -> () ! Eff
+testsEnd : Int -> Int -> Int -> () ! Eff
 testsEnd k passed total
   | k == 0 - 1 = testsDone passed total
   | otherwise = ()
 
 -- How they went; the program fails, exit status 1, if any did.
 @pub
-testsDone : (passed : Int) -> (total : Int) -> () ! Eff
+testsDone : Int -> Int -> () ! Eff
 testsDone passed total =
   let failed = total - passed
       u =

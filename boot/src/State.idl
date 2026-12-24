@@ -311,7 +311,11 @@ record Tc = {
 -- data type is declared, the prelude's literal methods (`fromInt`,
 -- `fromFloat`) not declared yet where the Rust checker declares it, the
 -- prelude's groups being in its module (`Check.declareDatasAt`), which a
--- trial's copy carries and puts back too.
+-- trial's copy carries and puts back too. And how many
+-- terms put off have had their meaning chosen (the Rust
+-- `Checker::settled_overloads`), which a copy carries and puts back: a
+-- top-level definition in which one has is checked again
+-- (`Elab.checkedAgain`).
 @pub
 record Aside = {
   aLog : List String,
@@ -323,6 +327,7 @@ record Aside = {
   aNextDelayed : Int,
   aNatRoles : Map Int NatRole,
   aNatPlus : Map Int (Int, String),
+  aSettled : Int,
   aNotYet : List String
 }
 
@@ -404,6 +409,16 @@ nextDelayed : (t : Tc) -> Int ! Checks
 nextDelayed t =
   let a = getRef t.aside
   in let _ = setRef t.aside { a | aNextDelayed = a.aNextDelayed + 1 } in a.aNextDelayed
+
+-- How many terms put off have had their meaning chosen.
+@pub
+settledOf : (t : Tc) -> Int ! Checks
+settledOf t = (getRef t.aside).aSettled
+
+-- One more term put off has had its meaning chosen.
+@pub
+settledOne : (t : Tc) -> () ! Checks
+settledOne t = let a = getRef t.aside in setRef t.aside { a | aSettled = a.aSettled + 1 }
 
 @pub
 logLine : (t : Tc) -> (line : String) -> () ! Checks
@@ -626,6 +641,7 @@ newTc prelude firstUnique =
       aNextDelayed = 0,
       aNatRoles = M.empty,
       aNatPlus = M.empty,
+      aSettled = 0,
       aNotYet = Nil
     }),
     nested = newRef Nil,
@@ -708,6 +724,7 @@ copyTc t =
       aNextDelayed = (getRef t.aside).aNextDelayed,
       aNatRoles = natRolesOf t,
       aNatPlus = natPlusOf t,
+      aSettled = (getRef t.aside).aSettled,
       aNotYet = notYetOf t
     }),
     nested = newRef (getRef t.nested),
@@ -791,6 +808,7 @@ restoreTc t s =
              aNextDelayed = (getRef t.aside).aNextDelayed,
              aNatRoles = natRolesOf s,
              aNatPlus = natPlusOf s,
+             aSettled = (getRef s.aside).aSettled,
              aNotYet = notYetOf s
            })
   in setRef t.autoGiven (getRef s.autoGiven)

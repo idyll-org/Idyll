@@ -26,19 +26,14 @@ data CBuffer (a : Type) = CBuffer Ptr UInt32 Int
 -- `len` elements of `width` bytes, zeroed: `Err` if there is no memory to
 -- be had.
 @pub
-new : {a : Type} -> (width : Int) -> (len : UInt32) -> Result String (CBuffer a) ! Process
+new : {a : Type} -> Int -> UInt32 -> Result String (CBuffer a) ! Process
 new width len =
   let p = Ffi.alloc (if toInt len == 0 then width else width * toInt len)
   in if Ffi.isNull p then Err "no memory for the buffer" else Ok (CBuffer.CBuffer p len width)
 
 -- `xs`, in a buffer of their own, each `width` bytes.
 @pub
-fromList
-   : {a : Type}
-  -> Integer a
-  => (width : Int)
-  -> (xs : List a)
-  -> Result String (CBuffer a) ! Process
+fromList : {a : Type} -> Integer a => Int -> List a -> Result String (CBuffer a) ! Process
 fromList width xs =
   case new width (toUInt32 (L.length xs)) of
     Err why -> Err why
@@ -50,14 +45,14 @@ fromList width xs =
 -- `xs` written over the buffer's elements, from the first: `Err` if there
 -- are more of them than it holds.
 @pub
-write : {a : Type} -> Integer a => (b : CBuffer a) -> (xs : List a) -> Result String () ! Process
+write : {a : Type} -> Integer a => CBuffer a -> List a -> Result String () ! Process
 write (CBuffer.CBuffer p len width) xs
   | L.length xs > toInt len = Err "more elements than the buffer holds"
   | otherwise = Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
 
 -- Its elements, first to last.
 @pub
-toList : {a : Type} -> Integer a => (b : CBuffer a) -> Result String (List a) ! Process
+toList : {a : Type} -> Integer a => CBuffer a -> Result String (List a) ! Process
 toList (CBuffer.CBuffer p len width) =
   case Ffi.readUnsigned p width (toInt len) of
     Err why -> Err why
@@ -65,15 +60,15 @@ toList (CBuffer.CBuffer p len width) =
 
 -- How many elements it has.
 @pub
-length : {a : Type} -> (b : CBuffer a) -> UInt32
+length : {a : Type} -> CBuffer a -> UInt32
 length (CBuffer.CBuffer p len width) = len
 
 -- Where it is, for C.
 @pub
-pointer : {a : Type} -> (b : CBuffer a) -> Ptr
+pointer : {a : Type} -> CBuffer a -> Ptr
 pointer (CBuffer.CBuffer p len width) = p
 
 -- Its memory, given back. It is not to be used after.
 @pub
-release : {a : Type} -> (b : CBuffer a) -> () ! Process
+release : {a : Type} -> CBuffer a -> () ! Process
 release (CBuffer.CBuffer p len width) = Ffi.free p

@@ -65,10 +65,19 @@ impl Server {
 
     /// The same, with `env` set for the server.
     fn start_with(who: &str, env: &[(&str, &Path)]) -> Server {
+        Server::start_files(who, env, &[])
+    }
+
+    /// The same, with more files in `src/`, each opened too: a name and
+    /// what it says.
+    fn start_files(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)]) -> Server {
         let dir = scratch(who);
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
         std::fs::write(dir.join("src/Geometry.idl"), GEOMETRY).unwrap();
+        for (name, text) in more {
+            std::fs::write(dir.join("src").join(name), text).unwrap();
+        }
         let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
             .args(["lsp", "--stdio"])
             .current_dir(&dir)
@@ -108,15 +117,18 @@ impl Server {
         let mut s = Server { child, stdin, from, kept: Vec::new(), next: 1, dir };
         s.ask("initialize", json!({ "capabilities": {} }));
         s.tell("initialized", json!({}));
-        for (name, text) in [("Main", MAIN), ("Geometry", GEOMETRY)] {
+        for (name, text) in [("Main", MAIN), ("Geometry", GEOMETRY)].iter().chain(more) {
             let uri = s.uri(name);
             s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri, "languageId": "idyll", "version": 1, "text": text } }));
         }
         s
     }
 
+    /// A module's file: `Main`'s is `src/Main.idl`; one given with its
+    /// extension, `Notes.lidl`, is `src/Notes.lidl`.
     fn uri(&self, module: &str) -> String {
-        uri(&self.dir.join(format!("src/{module}.idl")))
+        let file = if module.contains('.') { module.to_string() } else { format!("{module}.idl") };
+        uri(&self.dir.join("src").join(file))
     }
 
     fn send(&mut self, message: Value) {
@@ -652,4 +664,79 @@ both p q = p and q
         assert!(seen.contains(&(word.to_string(), keyword)), "`{word}` is a keyword: {seen:?}");
     }
     s.stop();
+}
+
+const NOTES: &str = "\
+# Notes
+
+Prose that names `area`, and a use Geometry line, which are not code.
+
+```idyll
+use Geometry (area)
+
+-- The area, twice.
+twiceArea : Int -> Int
+twiceArea s = area s * 2
+```
+
+A sketch:
+
+```idyll skip
+nope =
+```
+";
+
+/// A literate module is answered about as a `.idl` one is, at its own lines
+/// and columns, and its prose is no Idyll: not coloured, not outlined, not
+/// set out.
+#[test]
+fn it_answers_about_a_literate_module_where_its_code_is() {
+    let mut s = Server::start_files("literate", &[], &[("Notes.lidl", NOTES)]);
+    let notes = s.uri("Notes.lidl");
+    assert_eq!(s.diagnostics("Notes.lidl", |_| true), Vec::<Value>::new());
+
+    // hover, in a cell
+    let h = s.at("textDocument/hover", "Notes.lidl", 9, 15, json!({}));
+    let shown = h["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("area : Int -> Int"), "{shown}");
+    assert_eq!(h["range"], range(9, 14, 18));
+    // and nothing in the prose that names it
+    let h = s.at("textDocument/hover", "Notes.lidl", 2, 20, json!({}));
+    assert_eq!(h, Value::Null, "{h}");
+
+    // the outline is of the code
+    let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": notes } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["twiceArea"]);
+
+    // every coloured token is in the code cell, lines 5 to 9
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": notes } }));
+    let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert!(!data.is_empty());
+    let mut line = 0;
+    for t in data.chunks(5) {
+        line += t[0];
+        assert!((5..=9).contains(&line), "a token on line {line}: {data:?}");
+    }
+
+    // a mistake, where it is
+    s.edit("Notes.lidl", &NOTES.replace("area s * 2", "area s * nope"));
+    let d = s.diagnostics("Notes.lidl", |d| !d.is_empty());
+    assert_eq!(d[0]["message"], "name not in scope: nope");
+    assert_eq!(d[0]["range"], range(9, 23, 27));
+    // and what is wrong with the Markdown
+    s.edit("Notes.lidl", &NOTES.replace("```idyll skip", "```idyll run"));
+    let d = s.diagnostics("Notes.lidl", |d| !d.is_empty());
+    assert!(d[0]["message"].as_str().unwrap().contains("`run` is not a kind of cell"), "{d:?}");
+    assert_eq!(d[0]["range"], range(14, 9, 12));
+
+    // set out: the code, and the prose left as it is
+    s.edit("Notes.lidl", &NOTES.replace("twiceArea s = area s * 2", "twiceArea s   =   area s * 2").replace("Prose that", "Prose   that"));
+    let edits = s.ask("textDocument/formatting", json!({ "textDocument": { "uri": notes }, "options": { "tabSize": 2, "insertSpaces": true } }));
+    assert_eq!(edits, json!([{ "range": range_lines(9, 10), "newText": "twiceArea s = area s * 2\n" }]));
+    s.stop();
+}
+
+fn range_lines(from: u32, to: u32) -> Value {
+    json!({ "start": { "line": from, "character": 0 }, "end": { "line": to, "character": 0 } })
 }
