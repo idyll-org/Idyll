@@ -33,6 +33,13 @@ impl At<'_> {
     }
 }
 
+/// Module `m`'s text as the analysis read it, as Idyll: a literate
+/// module's code cells, blanked around, at the same offsets.
+fn analysed_code(facts: &Facts, m: usize) -> std::borrow::Cow<'_, str> {
+    let file = facts.analysis.sources.file(m);
+    idyllic::literate::code(&file.name, &file.text)
+}
+
 /// Whether module `m` of the package is analysed as it is now.
 pub fn current(pkg: &Package, facts: &Facts, m: usize) -> bool {
     facts.analysis.sources.files().get(m).is_some_and(|f| f.text == pkg.read.modules[m].text)
@@ -241,8 +248,8 @@ pub fn hover(at: &At) -> Value {
             }
         }
         let doc = match home_of(at, u).filter(|_| !kind.is_some_and(Kind::local)) {
-            Some(Home::Module(m, span)) => doc_comment(&at.facts.analysis.sources.file(m).text, span.0),
-            Some(Home::File(_, text, span)) => doc_comment(&text, span.0),
+            Some(Home::Module(m, span)) => doc_comment(&analysed_code(at.facts, m), span.0),
+            Some(Home::File(file, text, span)) => doc_comment(&idyllic::literate::code(&file.to_string_lossy(), &text), span.0),
             None => None,
         };
         if let Some(doc) = doc {
@@ -516,7 +523,7 @@ fn in_scope(at: &At) -> Vec<Offer> {
     };
     let unique_at = |span: (usize, usize)| index.defined_at(at.module, span);
     // the locals of the definition the cursor is in
-    let analysed_text = &at.facts.analysis.sources.file(at.module).text;
+    let analysed_text = &*analysed_code(at.facts, at.module);
     let now = tree::read("", text);
     let enclosing = now.declarations.iter().filter(|d| !d.id.contains('/') && d.span.0 <= at.offset).max_by_key(|d| d.span.0);
     let then = tree::read("", analysed_text);
@@ -1339,8 +1346,10 @@ pub fn code_lenses(uri: &str, path: &[String], text: &str, at: Option<&At>, enco
 /// change, from the first to the last of them, so that what is the same
 /// (and the cursor in it, and what the editor marks there) is left alone;
 /// or none, if it is set out already or does not parse.
-pub fn formatting(text: &str, encoding: Encoding) -> Value {
-    match idyllic_format::format(text) {
+pub fn formatting(text: &str, literate: bool, encoding: Encoding) -> Value {
+    // a literate file's code cells are set out, and its prose left alone
+    let formatted = if literate { idyllic::literate::map_code(text, idyllic_format::format) } else { idyllic_format::format(text) };
+    match formatted {
         Ok(out) if out != text => {
             let (from, to, new) = changed_lines(text, &out);
             let lines = Lines::new(text, encoding);

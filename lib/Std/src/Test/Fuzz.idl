@@ -98,25 +98,25 @@ changed
   -> (words : Vector String)
   -> (cs : Vector Char)
   -> Vector Char ! Gen
-changed corpus words cs =
-  let
+changed corpus words cs
+  | kind == 0 = V.append (V.take cs at) (V.drop cs (at + n))
+  | kind == 1 =
+    V.concat (V.fromList (V.take cs (at + n) :: V.slice cs at (at + n) :: V.drop cs (at + n) :: Nil))
+  | kind == 2 =
+    V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
+  | kind == 3 =
+    let
+      other = charsOf (M.withDefault "" (element corpus))
+      from = pick (V.len other + 1)
+    in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
+  | kind == 4 =
+    V.concat (V.fromList (V.take cs at :: V.fromList (anyChar () :: Nil) :: V.drop cs at :: Nil))
+  | at < V.len cs = V.set cs at (anyChar ())
+  | otherwise = V.pushBack cs (anyChar ())
+  where
     kind = pick 6
     at = pick (V.len cs + 1)
     n = between 1 17
-  in if kind == 0
-    then V.append (V.take cs at) (V.drop cs (at + n))
-    else if kind == 1
-      then V.concat (V.fromList (V.take cs (at + n) :: V.slice cs at (at + n) :: V.drop cs (at + n) :: Nil))
-      else if kind == 2
-        then V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
-        else if kind == 3
-          then let
-            other = charsOf (M.withDefault "" (element corpus))
-            from = pick (V.len other + 1)
-          in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
-          else if kind == 4
-            then V.concat (V.fromList (V.take cs at :: V.fromList (anyChar () :: Nil) :: V.drop cs at :: Nil))
-            else if at < V.len cs then V.set cs at (anyChar ()) else V.pushBack cs (anyChar ())
 
 -- Any text at all, of at most `most` characters: for what reads bytes off
 -- a wire, where there is no example to start from.

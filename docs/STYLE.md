@@ -19,10 +19,15 @@ Idyll code, and run `idyll fmt` before every push (see
 ## 1. What `idyll fmt` does
 
 `idyll fmt [--check] [--stdout] [paths]` sets files out in place. A
-directory means every `.idl` under it, and `--check` changes nothing and
-fails if a file would change. `idyll-fmt FILES... [--check]` is the same
+directory means every `.idl` and `.lidl` under it, and `--check` changes
+nothing and fails if a file would change. `idyll-fmt FILES... [--check]` is the same
 program. The rules are `compiler/idyllic-format/src/style.rs`, and its
 tests in `compiler/idyllic-format/src/lib.rs` show each one.
+
+A literate module (`.lidl`, [LITERATE.md](LITERATE.md)) is set out a code
+cell at a time, each cell as if it were a file of its own; its prose, run
+cells and sketches are left as they are, and so a declaration is kept in
+one cell rather than split across two.
 
 Formatting never changes what a program means. The formatted text is read
 again, and if its tokens differ from the source's in any way, that item is
@@ -87,8 +92,9 @@ level in.
 
 A chain of `|>` steps (or of `<|` steps) that fits on one line stays on
 one. One that does not puts the value alone on its first line and each
-step on a line of its own, a level in, its operator first. A chain that
-mixes other operators with the pipes is left as it was written.
+step on a line of its own, a level in, its operator first. A chain inside
+brackets (an argument, an operand, a list's item) and one that mixes other
+operators with the pipes are left as they were written.
 (*Chris*, 2026-12-24.)
 
 ```idris
