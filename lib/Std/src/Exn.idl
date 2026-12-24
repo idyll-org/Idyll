@@ -20,7 +20,7 @@ effect Exn (e : Type) where
 
 -- Run `body`: `Ok` what it gives, or `Err` what it threw.
 @pub
-toResult : {a b : Type} -> (body : (u : ()) -> b ! {Exn a | e}) -> Result a b ! e
+toResult : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
 toResult body =
   handle body () with
     return x -> Ok x
@@ -28,7 +28,7 @@ toResult body =
 
 -- What `body` gives, or `recover` of what it threw.
 @pub
-catch : {a b : Type} -> (recover : a -> b ! e) -> (body : (u : ()) -> b ! {Exn a | e}) -> b ! e
+catch : {a b : Type} -> (a -> b ! e) -> (() -> b ! {Exn a | e}) -> b ! e
 catch recover body =
   handle body () with
     return x -> x
@@ -36,17 +36,17 @@ catch recover body =
 
 -- What `body` gives, or `fallback` if it threw.
 @pub
-withDefault : {a b : Type} -> (fallback : b) -> (body : ((u : ()) -> b ! {Exn a | e})) -> b ! e
+withDefault : {a b : Type} -> b -> (() -> b ! {Exn a | e}) -> b ! e
 withDefault fallback body = R.withDefault fallback (toResult body)
 
 -- `Just` what `body` gives, or `Nothing` if it threw.
 @pub
-toMaybe : {a b : Type} -> (body : ((u : ()) -> b ! {Exn a | e})) -> Maybe b ! e
+toMaybe : {a b : Type} -> (() -> b ! {Exn a | e}) -> Maybe b ! e
 toMaybe body = R.toMaybe (toResult body)
 
 -- Whether `body` threw.
 @pub
-threw : {a b : Type} -> (body : ((u : ()) -> b ! {Exn a | e})) -> Bool ! e
+threw : {a b : Type} -> (() -> b ! {Exn a | e}) -> Bool ! e
 threw body = R.isErr (toResult body)
 
 -- The value of a `Result`, or its error, thrown.
@@ -57,20 +57,20 @@ ofResult (Ok x) = x
 
 -- The value of a `Maybe`, or `err`, thrown.
 @pub
-ofMaybe : {a b : Type} -> (err : a) -> Maybe b -> b ! Exn a
+ofMaybe : {a b : Type} -> a -> Maybe b -> b ! Exn a
 ofMaybe err Nothing = throw err
 ofMaybe err (Just x) = x
 
 -- Nothing, if `cond` holds; otherwise `err`, thrown.
 @pub
-ensure : {a : Type} -> Bool -> (err : a) -> () ! Exn a
+ensure : {a : Type} -> Bool -> a -> () ! Exn a
 ensure cond err
   | cond = ()
   | otherwise = throw err
 
 -- Nothing, unless `cond` holds; then `err`, thrown.
 @pub
-refute : {a : Type} -> Bool -> (err : a) -> () ! Exn a
+refute : {a : Type} -> Bool -> a -> () ! Exn a
 refute cond err
   | cond = throw err
   | otherwise = ()

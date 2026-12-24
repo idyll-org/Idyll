@@ -27,24 +27,24 @@ data Value = Int Int | Bool Bool | Closure String Expr (List (String, Ref Value)
 effect Runs = {Mut, Exn String, Div}
 
 @pub
-showValue : (v : Value) -> String
+showValue : Value -> String
 showValue (Value.Int n) = S.fromInt n
 showValue (Value.Bool b) = if b then "true" else "false"
 showValue (Value.Closure p b env) = "<function>"
 
-lookupCell : (env : List (String, Ref Value)) -> (name : String) -> Ref Value ! Exn String
+lookupCell : List (String, Ref Value) -> String -> Ref Value ! Exn String
 lookupCell Nil name = throw ("unbound at run time: " ++ name)
 lookupCell ((x, cell) :: rest) name = if x == name then cell else lookupCell rest name
 
-asInt : (v : Value) -> Int ! Exn String
+asInt : Value -> Int ! Exn String
 asInt (Value.Int n) = n
 asInt other = throw ("expected a number, got " ++ showValue other)
 
-asBool : (v : Value) -> Bool ! Exn String
+asBool : Value -> Bool ! Exn String
 asBool (Value.Bool b) = b
 asBool other = throw ("expected a boolean, got " ++ showValue other)
 
-applyOp : (op : String) -> (l : Value) -> (r : Value) -> Value ! Exn String
+applyOp : String -> Value -> Value -> Value ! Exn String
 applyOp "+" l r = Value.Int (asInt l + asInt r)
 applyOp "-" l r = Value.Int (asInt l - asInt r)
 applyOp "*" l r = Value.Int (asInt l * asInt r)
@@ -56,7 +56,7 @@ applyOp "<=" l r = Value.Bool (asInt l <= asInt r)
 applyOp ">=" l r = Value.Bool (asInt l >= asInt r)
 applyOp op _ _ = throw ("unknown operator: " ++ op)
 
-eval : (env : List (String, Ref Value)) -> (e : Expr) -> Value ! Runs
+eval : List (String, Ref Value) -> Expr -> Value ! Runs
 eval env (Expr.Int n) = Value.Int n
 eval env (Expr.Bool b) = Value.Bool b
 eval env (Expr.Var name) = getRef (lookupCell env name)
@@ -83,5 +83,5 @@ eval env (Expr.Bin op l r) = applyOp op (eval env l) (eval env r)
 
 -- Run an expression. `Err` is whatever was thrown.
 @pub
-run : (e : Expr) -> Result String String ! {Mut, Div}
+run : Expr -> Result String String ! {Mut, Div}
 run e = toResult (\_ -> showValue (eval Nil e))

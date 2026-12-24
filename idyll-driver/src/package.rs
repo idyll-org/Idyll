@@ -1604,6 +1604,8 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
+            // (boot/'s Graph.idl says the same, word for word, which
+            // tests/boot.rs holds it to: to say `.lidl` here, say it there)
             format!("no .idl modules under {}", src_root.display()),
         )));
     }
@@ -1642,7 +1644,7 @@ fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result
     })
 }
 
-/// Every `.idl` file under `dir`.
+/// Every module file (`.idl`, `.lidl`) under `dir`.
 ///
 /// A link is followed only to somewhere inside the package (`root`): a
 /// module is the package's own source, not a file elsewhere on the machine
@@ -1666,7 +1668,7 @@ fn collect_idl_in(
         let entry = entry?;
         let path = entry.path();
         let linked = entry.file_type()?.is_symlink();
-        let is_idl = path.extension().and_then(|e| e.to_str()) == Some("idl");
+        let is_idl = idyllic::literate::is_module_file(&path);
         if linked {
             let to = canonical(&path);
             if !to.starts_with(root) {
@@ -1798,10 +1800,9 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
             .collect();
         for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
-            let name = if last {
-                part.strip_suffix(".idl").unwrap_or(part)
-            } else {
-                part
+            let (name, extension) = match part.rsplit_once('.') {
+                Some((stem, ext)) if last => (stem, ext),
+                _ => (*part, ""),
             };
             let good = if is_module_name(name) {
                 name.to_string()
@@ -1809,7 +1810,7 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
                 bad = true;
                 pascal_case(name)
             };
-            fixed.push(if last { format!("{good}.idl") } else { good });
+            fixed.push(if last { format!("{good}.{extension}") } else { good });
         }
         if bad {
             renames.push((rel.to_path_buf(), fixed));

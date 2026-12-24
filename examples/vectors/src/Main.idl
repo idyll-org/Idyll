@@ -27,7 +27,7 @@ primes = #[2, 3, 5, 7, 11]
 
 -- The element at `i`, if `i` is below five. `fromNat` checks it once, and
 -- gives a `Fin` that `index` takes without checking again.
-at : (i : Int) -> String
+at : Int -> String
 at i =
   case fromNat (fromInt i) (S (S (S (S (S Z))))) of
     Just k -> showInt (index k primes)

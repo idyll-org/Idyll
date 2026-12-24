@@ -553,6 +553,9 @@ const SCC_CORNERS: &[&str] = &[
     "data A = A (So (intGt 1 2)) B\ndata B = B (So (intNe 1 2)) A\nsize : A -> Int\nsize a = 1",
     // a data type that mentions a constant
     "k = 1\ndata D = D (So (intNe k 2))\nf : D -> Int\nf d = k",
+    // a name with two meanings (a type, a constructor of two data types that
+    // need each other) places a data type by the one it was renamed to
+    "data Lit = Unit | Num Int\ndata Term = Lit Lit | Let Decl\ndata Decl = Def Term\nuse Term.*\ndata Attr = Attr (List Lit)\nk = 1\ndata D = D (So (intNe k 2))\nf : Attr -> Int\nf a = 1\ng : Term -> Int\ng t = k",
     // a recursion through one with a parameter left to its body, which calls a chain
     "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
     // a `with`'s scrutinee defined after it; a match pattern used before it is defined; a `with` in a recursive group
@@ -879,6 +882,14 @@ const NAT_CORNERS: &[&str] = &[
     "data P : N -> Type -> Type where\n  Zero : {a : Type} -> a -> P Zz a\n  Succ : {a : Type} -> {n : N} -> P n (a, a) -> P (add n (Ss Zz)) a\n\nuse P.*\n\nSucc (Succ (Zero ((1, 2), (3, 4))))\n",
     // sums of several atoms, each way round
     "f : {n : N} -> (m : N) -> V (add n m) -> V (add m n)\nf m v = v\n\ng : (n : N) -> V (add n (add n n)) -> V (add (add n n) n)\ng n v = v\n\n()\n",
+    // a data type written with the prelude's `+` and literals, at a type whose
+    // instances are the program's: declared after the hints
+    // (`declare_hints_ahead`), the prelude's groups being in the module, and
+    // its literals its constructors, `fromInt`'s group not reached yet (this
+    // `fromInt` is not the constructors)
+    "instance Add N where\n  (+) = add\n\nthree : Int -> N\nthree k = Ss (Ss (Ss Zz))\n\ninstance Integer N where\n  toInt n = 0\n  toFloat n = 0.0\n  fromInt = three\n\ndata U : N -> Type where\n  UNil : U 0\n  UCons : Int -> U n -> U (n + 1)\n\nuse U.*\n\none : U (Ss Zz)\none = UCons 1 UNil\n\n()\n",
+    // ...and with no literal, the instance of `+` found all the same
+    "instance Add N where\n  (+) = add\n\ndata U : N -> Type where\n  UNil : U Zz\n  UCons : Int -> U n -> U (n + Ss Zz)\n\nuse U.*\n\none : U (Ss Zz)\none = UCons 1 UNil\n\n()\n",
 ];
 
 /// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),

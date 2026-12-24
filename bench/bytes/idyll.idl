@@ -3,14 +3,14 @@
 
 use Std.Num.Bits (Bits, bitXor)
 
-bytes : (i : Int) -> (n : Int) -> (acc : Array UInt8) -> Array UInt8
+bytes : Int -> Int -> Array UInt8 -> Array UInt8
 bytes i n acc = if i < n then bytes (i + 1) n (arrayPush acc (toUInt8 (i * 7 + 3))) else acc
 
-fnvFrom : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (h : UInt32) -> UInt32
+fnvFrom : Array UInt8 -> Int -> Int -> UInt32 -> UInt32
 fnvFrom b i n h =
   if i < n then fnvFrom b (i + 1) n (bitXor h (toUInt32 (arrayGetOr 0 b i)) * 16777619) else h
 
-rounds : (b : Array UInt8) -> (n : Int) -> (r : Int) -> (h : UInt32) -> UInt32
+rounds : Array UInt8 -> Int -> Int -> UInt32 -> UInt32
 rounds b n r h = if r <= 0 then h else rounds b n (r - 1) (fnvFrom b 0 n h)
 
 main : () -> () ! Eff

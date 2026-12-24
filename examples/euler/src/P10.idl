@@ -7,11 +7,11 @@ limit : Int
 limit = 2000000
 
 -- `m` with the multiples of `p` from `i` on crossed off.
-crossOff : (m : MArray Bool) -> (p : Int) -> (i : Int) -> MArray Bool ! Div
+crossOff : MArray Bool -> Int -> Int -> MArray Bool ! Div
 crossOff m p i = if limit < i + 1 then m else crossOff (write m i False) p (i + p)
 
 -- `m` with the multiples of every prime from `p` on crossed off.
-sieve : (m : MArray Bool) -> (p : Int) -> MArray Bool ! Div
+sieve : MArray Bool -> Int -> MArray Bool ! Div
 sieve m p =
   if limit < p * p + 1
     then m
@@ -20,7 +20,7 @@ sieve m p =
         let [prime] = b in if prime then sieve (crossOff m2 p (p * p)) (p + 1) else sieve m2 (p + 1)
 
 -- The sum of the numbers from `i` on that the sieve left.
-sumFrom : (primes : Array Bool) -> (i : Int) -> (acc : Int) -> Int ! Div
+sumFrom : Array Bool -> Int -> Int -> Int ! Div
 sumFrom primes i acc =
   if i == limit
     then acc

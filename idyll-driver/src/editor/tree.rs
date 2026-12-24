@@ -96,6 +96,8 @@ pub fn show(path: &Path, json: bool) -> Result<String, String> {
     let source = String::from_utf8(bytes).map_err(|e| {
         format!("cannot read {file}: it is not UTF-8 text (byte {} is not)", e.utf8_error().valid_up_to())
     })?;
+    // (a literate file's tree is of its code cells, where they are in it)
+    let source = idyllic::literate::code(&file, &source);
     let tree = read(&file, &source);
     Ok(if json { tree.json() } else { tree.text() })
 }

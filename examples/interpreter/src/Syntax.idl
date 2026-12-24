@@ -31,7 +31,7 @@ name depth = "x" ++ showInt depth
 -- A program as it would be written, with names for its variables: `depth`
 -- is how many binders are around it.
 @pub
-show : (depth : [] Int) -> (e : Expr) -> String
+show : (depth : [] Int) -> Expr -> String
 show depth (Num n) = showInt n
 show depth (Var i) = name (depth - 1 - i)
 show depth (Add a b) = "(" ++ show depth a ++ " + " ++ show depth b ++ ")"
