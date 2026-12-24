@@ -36,10 +36,11 @@ not b = if b then False else True
 -- it.
 lineStart : (src : String) -> (i : Int) -> Int ! Div
 lineStart src i =
-  if i <= 0 then (if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0)
-  else
-    let b = byte src (i - 1) in
-    if b == 10 or b == 12 or (b == 13 and byte src i != 10) then i else lineStart src (i - 1)
+  if i <= 0
+    then (if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0)
+    else let
+      b = byte src (i - 1)
+    in if b == 10 or b == 12 or (b == 13 and byte src i != 10) then i else lineStart src (i - 1)
 
 -- The column of byte `i`, from 1, in bytes from the start of its line.
 @pub
