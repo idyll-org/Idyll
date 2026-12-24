@@ -23,7 +23,8 @@
 //! is chosen.  ([`Scope`] works it out from the session's `use` lines.)
 //!
 //! [`Picker`] takes keys and draws frames and knows nothing of a terminal;
-//! [`pick`] is the few lines that give it one.  The picker is tested by
+//! [`pick`] is the few lines that give it one.  The notebook floats it over
+//! its own screen, keeping it as a [`Held`] between keys.  The picker is tested by
 //! driving it with keys and reading what it drew into a buffer.
 
 use crate::find::{Decl, Hit, Index, Kind, Query};
@@ -249,7 +250,32 @@ pub struct Picker<'a> {
     plain: bool,
 }
 
+/// A picker apart from its catalog: what a screen that owns the catalog
+/// keeps between keys (the notebook's does), and makes the picker again
+/// from with [`Picker::resume`].
+pub struct Held {
+    query: String,
+    cursor: usize,
+    hits: Vec<Hit>,
+    proofs: Option<Proofs>,
+    list: ListState,
+    plain: bool,
+}
+
 impl<'a> Picker<'a> {
+    /// The picker, apart from its catalog, until it is resumed over the
+    /// same one: what it lists are places in that catalog.
+    pub fn hold(self) -> Held {
+        Held { query: self.query, cursor: self.cursor, hits: self.hits, proofs: self.proofs, list: self.list, plain: self.plain }
+    }
+
+    /// The picker `held` was, over `catalog`, which has to be the one it
+    /// was held from.
+    pub fn resume(catalog: &'a Catalog, held: Held) -> Picker<'a> {
+        let Held { query, cursor, hits, proofs, list, plain } = held;
+        Picker { catalog, query, cursor, hits, proofs, list, plain }
+    }
+
     pub fn new(catalog: &'a Catalog) -> Picker<'a> {
         let mut p = Picker {
             catalog,
@@ -460,7 +486,13 @@ impl<'a> Picker<'a> {
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
-        let area = popup(frame.area());
+        self.draw_over(frame, frame.area());
+    }
+
+    /// The picker floating over `over`, as [`Picker::draw`] floats it over
+    /// the whole screen.
+    pub fn draw_over(&mut self, frame: &mut Frame, over: Rect) {
+        let area = popup(over);
         frame.render_widget(Clear, area);
         // a preview needs room beside the list; on a narrow terminal the
         // list is what matters

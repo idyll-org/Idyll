@@ -11,9 +11,12 @@
 //! over the same module, that keeps what is entered as the REPL does.
 
 use super::tactic::{self, Plan};
-use crate::find::{self, Decl};
+use crate::find::{self, Decl, Index};
+use crate::finder::Catalog;
 use crate::highlight::{self, Spelled};
 use crate::live;
+use crate::viewer::Tab;
+use idyllic::inspect;
 use crossbeam_channel::{Receiver, Sender};
 use idyllic::pipeline::{Mode, Options, Output, Session};
 use idyllic_diagnostics::OutputStyle;
@@ -44,6 +47,16 @@ pub enum Request {
     /// the place of `goal` in `code`, each in turn, and the first the code
     /// checks with kept.
     Try { generation: u64, code: String, goal: Goal, plan: Plan },
+    /// What the finder searches (`Space F`): the declarations the prompt
+    /// sees, the module's and its package's among them. `stamp` comes back
+    /// with it, to tell whether it is still up to date.
+    Catalog { stamp: u64 },
+    /// `:ir` (`Space i`): `code` at each of the `wanted` stages of the
+    /// compiler (every stage, if none), after `earlier`, or after the
+    /// prompt's session without it; with no `code`, the last entry at the
+    /// prompt, after what was before it. `ask` comes back with the answer,
+    /// to tell it from the answer to an `:ir` asked before it.
+    Ir { ask: u64, earlier: Option<String>, code: Option<String>, wanted: Vec<String> },
 }
 
 /// A goal, `?name`, left in the code: where it is, the type it wants, and
@@ -104,13 +117,21 @@ pub enum Reply {
     /// What an entry at the prompt came to, and whether it was
     /// declarations, kept by the prompt's session.
     Answered { entry: String, said: String, declares: bool },
+    /// What the finder searches, made for the request with `stamp`.
+    Catalog { stamp: u64, catalog: Box<Catalog> },
+    /// What `:ir` came to: the code's first line, a tab for each stage, and
+    /// what is wrong with the code, if anything is. No tabs, and `errors`
+    /// says why, when there was nothing to show.
+    Ir { ask: u64, title: String, tabs: Vec<Tab>, errors: Option<String> },
 }
 
 /// What the worker keeps between requests.
 struct State {
     opts: Options,
-    /// the module's code and package, as last loaded
+    /// the module's code and package, as last loaded, and the notebook's
+    /// file name
     code: String,
+    file: String,
     package: Option<PathBuf>,
     /// the prompt's session, and the entries it kept, made again on a load
     prompt: Session,
@@ -118,6 +139,9 @@ struct State {
     /// each data type in scope with its constructors, once tactic mode has
     /// asked, until the code changes
     datas: Option<Vec<(String, Vec<(String, usize)>)>>,
+    /// the last entry at the prompt that was code, and the session's code
+    /// before it: what `:ir` alone shows
+    last: Option<(String, String)>,
 }
 
 /// Start the worker: what to send it, and what it answers.
@@ -131,16 +155,29 @@ pub fn start(opts: Options) -> (Sender<Request>, Receiver<Reply>) {
             let mut state = State {
                 opts: Options { live: false, style: OutputStyle::PLAIN, ..opts },
                 code: String::new(),
+                file: String::new(),
                 package: None,
                 prompt: Session::default(),
                 kept: Vec::new(),
                 datas: None,
+                last: None,
             };
             for request in requests {
+                // (what waits on an answer is answered even so)
+                let waiting = match &request {
+                    Request::Catalog { stamp } => Some((false, *stamp)),
+                    Request::Ir { ask, .. } => Some((true, *ask)),
+                    _ => None,
+                };
                 // a compiler that gives up says so, and the notebook stays
                 let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.handle(request, &replies)));
                 if answered.is_err() {
-                    let _ = replies.send(Reply::Answered { entry: String::new(), said: "the compiler stopped with an error of its own (a bug: please report it)".into(), declares: false });
+                    let why = "the compiler stopped with an error of its own (a bug: please report it)";
+                    let _ = replies.send(match waiting {
+                        Some((false, stamp)) => Reply::Catalog { stamp, catalog: Box::default() },
+                        Some((true, ask)) => Reply::Ir { ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
+                        None => Reply::Answered { entry: String::new(), said: why.into(), declares: false },
+                    });
                 }
             }
         })
@@ -153,6 +190,7 @@ impl State {
         match request {
             Request::Load { generation, file, code, cells, package } => {
                 self.code = code;
+                self.file = file.clone();
                 self.package = package;
                 let (session, checked) = self.module();
                 self.prompt = session;
@@ -206,7 +244,15 @@ impl State {
                 let said = if said.starts_with(": ") { format!("{} {said}", entry[3..].trim()) } else { said };
                 let _ = replies.send(Reply::Answered { entry, said, declares: false });
             }
+            Request::Catalog { stamp } => {
+                let catalog = Box::new(self.catalog());
+                let _ = replies.send(Reply::Catalog { stamp, catalog });
+            }
+            Request::Ir { ask, earlier, code, wanted } => {
+                let _ = replies.send(self.ir(ask, earlier, code, &wanted));
+            }
             Request::Prompt { entry } => {
+                self.last = Some((self.prompt.source(), entry.clone()));
                 let entered = self.prompt.enter_in(&entry, &self.opts, Mode::Run);
                 let declares = keeps(&entered.output);
                 if declares {
@@ -216,6 +262,47 @@ impl State {
                 let _ = replies.send(Reply::Answered { entry, said, declares });
             }
         }
+    }
+
+    /// What the finder searches: the prompt's declarations, as the REPL's
+    /// finder has them (a package's root module's code is what its types
+    /// are read against).
+    fn catalog(&self) -> Catalog {
+        let source = self.prompt.source();
+        let earlier = match self.prompt.package() {
+            Some(p) => format!("{}\n{source}", p.root_code()),
+            None => source.clone(),
+        };
+        let checked = self.prompt.check(&self.opts);
+        let mut decls = Decl::all(&checked.declarations, &|ty| find::bare(&earlier, ty));
+        // the module's own are where the notebook has them: its code keeps
+        // the file's lines
+        for d in decls.iter_mut().filter(|d| d.module.is_empty()) {
+            d.location = line_of(&self.code, &d.name).map(|n| (self.file.clone(), n));
+        }
+        Catalog::new(Index::new(decls), source, Some(self.opts))
+    }
+
+    /// `:ir`: what `code` is at each stage, as the REPL's `:ir` shows it.
+    fn ir(&self, ask: u64, earlier: Option<String>, code: Option<String>, wanted: &[String]) -> Reply {
+        let (earlier, code) = match (earlier, code) {
+            (_, None) => match &self.last {
+                Some(last) => last.clone(),
+                None => return Reply::Ir { ask, title: String::new(), tabs: Vec::new(), errors: Some("nothing has been entered at the prompt yet: :ir CODE shows CODE, and Space i the chosen cell".into()) },
+            },
+            (Some(earlier), Some(code)) => (earlier, code),
+            (None, Some(code)) => (self.prompt.source(), code),
+        };
+        let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        let inspection = inspect::inspect(&earlier, &code, &self.opts, &wanted);
+        let about = |name: &str| inspect::STAGES.iter().find(|(n, _)| *n == name).map_or("", |(_, a)| a).to_string();
+        let tabs = inspection
+            .stages
+            .into_iter()
+            .map(|(name, text)| Tab { name: name.to_string(), about: about(name), text: text.unwrap_or_else(|why| format!("({why})")) })
+            .collect();
+        let title = code.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_end().to_string();
+        Reply::Ir { ask, title, tabs, errors: inspection.errors.map(|e| e.trim_end().to_string()) }
     }
 
     /// Check an exercise: whether it passed, and what to say of it.
@@ -368,6 +455,20 @@ impl State {
         let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
+}
+
+/// The line (one-based) of `code` that declares `name`: where a
+/// definition's first line is, or the type a constructor is of.
+fn line_of(code: &str, name: &str) -> Option<usize> {
+    let (head, last) = name.split_once('.').map_or((name, name), |(h, _)| (h, name.rsplit('.').next().unwrap_or(name)));
+    let defines = |l: &str| l.strip_prefix(last).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ':']));
+    let declares = |l: &str| {
+        let mut words = l.split_whitespace();
+        matches!(words.next(), Some("data" | "codata" | "type" | "effect" | "trait" | "record")) && words.next() == Some(head)
+    };
+    let lines: Vec<&str> = code.lines().map(|l| l.strip_prefix("@pub ").unwrap_or(l)).collect();
+    let at = if head == last { lines.iter().position(|l| defines(l) || declares(l)) } else { lines.iter().position(|l| declares(l)) };
+    at.map(|n| n + 1)
 }
 
 /// Whether an entry was kept by its session: declarations alone, with no
