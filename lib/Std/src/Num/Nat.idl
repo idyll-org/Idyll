@@ -7,9 +7,9 @@ use Std.Eq.Eq.*
 use Std.Dec (Dec)
 use Std.Dec.Dec.*
 use Std.Void (Void)
-use Std.Ordering (Ordering)
+use Std.Ordering (Ordering, invert)
 use Std.Ordering.Ordering.*
-use Std.Cmp (Ord)
+use Std.Cmp (Ord, LawfulOrd, ordOf)
 
 @pub
 data Nat = Z | S Nat
@@ -88,6 +88,14 @@ instance PartialOrd Nat where
 @pub
 instance Ord Nat where
   compare = compare
+
+-- `compare` on naturals is a total order: the proofs are below.
+@pub
+instance LawfulOrd Nat (ordOf Nat) where
+  compareSelf = compareSelf
+  compareFlip = compareFlip
+  compareTrans = compareTrans
+  compareEqual = compareEqual
 
 @pub
 max : Nat -> Nat -> Nat
@@ -168,6 +176,41 @@ zeroNotSucc r impossible
 @pub
 succInjective : {n m : Nat} -> Eq (S n) (S m) -> Eq n m
 succInjective Refl = Refl
+
+-- `compare`'s laws, which make `Nat` a `LawfulOrd`.
+@pub
+compareSelf : (n : Nat) -> Eq (compare n n) Equal
+compareSelf Z = Refl
+compareSelf (S n) = compareSelf n
+
+@pub
+compareFlip : (n : Nat) -> (m : Nat) -> Eq (compare m n) (invert (compare n m))
+compareFlip Z Z = Refl
+compareFlip Z (S m) = Refl
+compareFlip (S n) Z = Refl
+compareFlip (S n) (S m) = compareFlip n m
+
+@pub
+compareTrans
+   : (n : Nat)
+  -> (m : Nat)
+  -> (k : Nat)
+  -> Eq (compare n m) Less
+  -> Eq (compare m k) Less
+  -> Eq (compare n k) Less
+compareTrans Z Z k p q impossible
+compareTrans Z (S m) Z p q impossible
+compareTrans Z (S m) (S k) p q = Refl
+compareTrans (S n) Z k p q impossible
+compareTrans (S n) (S m) Z p q impossible
+compareTrans (S n) (S m) (S k) p q = compareTrans n m k p q
+
+@pub
+compareEqual : (n : Nat) -> (m : Nat) -> Eq (compare n m) Equal -> Eq n m
+compareEqual Z Z p = Refl
+compareEqual Z (S m) p impossible
+compareEqual (S n) Z p impossible
+compareEqual (S n) (S m) p = cong S (compareEqual n m p)
 
 -- Whether two naturals are equal, with the proof either way.
 @pub
