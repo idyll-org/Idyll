@@ -666,6 +666,50 @@ both p q = p and q
     s.stop();
 }
 
+/// What the editor sent after a request it is not worth answering: a
+/// cancel, or a change to the file the request is about. Typed a key at a
+/// time, a file is analysed once for the last key, not once for each.
+#[test]
+fn a_request_overtaken_is_not_analysed_for() {
+    let mut s = Server::start("overtaken");
+    let main = s.uri("Main");
+    let answer = |s: &mut Server, id: u64| loop {
+        let m = s.from.recv_timeout(Duration::from_secs(120)).expect("an answer");
+        if m["id"] == id {
+            break m;
+        }
+    };
+    // typing: each key a change and a request for the highlighting, the
+    // one before it cancelled
+    let typed = "\nfoo = True";
+    for (k, version) in (1..=typed.len()).zip(2..) {
+        s.tell("textDocument/didChange", json!({ "textDocument": { "uri": main, "version": version }, "contentChanges": [{ "text": format!("{MAIN}{}", &typed[..k]) }] }));
+        let id = 1000 + k as u64;
+        s.send(json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/semanticTokens/full", "params": { "textDocument": { "uri": main } } }));
+        if k == typed.len() {
+            break;
+        }
+        // the next key comes before it is answered: it is not answered
+        // with tokens of a text gone
+        if k % 2 == 0 {
+            s.tell("$/cancelRequest", json!({ "id": id }));
+        }
+    }
+    for k in 1..typed.len() {
+        let m = answer(&mut s, 1000 + k as u64);
+        let code = &m["error"]["code"];
+        // RequestCancelled, or ContentModified
+        assert!(*code == -32800 || *code == -32801, "key {k}: {m}");
+    }
+    // the last is answered, of the text as it is now
+    let last = answer(&mut s, 1000 + typed.len() as u64);
+    assert!(last["result"]["data"].as_array().is_some_and(|d| !d.is_empty()), "{last}");
+    let line = format!("{MAIN}{typed}").lines().count() as u32 - 1;
+    let h = s.at("textDocument/hover", "Main", line, 1, json!({}));
+    assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("foo : Bool")), "{h}");
+    s.stop();
+}
+
 const NOTES: &str = "\
 # Notes
 
@@ -739,4 +783,49 @@ fn it_answers_about_a_literate_module_where_its_code_is() {
 
 fn range_lines(from: u32, to: u32) -> Value {
     json!({ "start": { "line": from, "character": 0 }, "end": { "line": to, "character": 0 } })
+}
+
+#[test]
+fn it_colours_otherwise_as_the_prelude_value_it_is() {
+    // `| otherwise` names `Prelude.otherwise`, so it is coloured as any value
+    // from the prelude is, also after a comment between guards; one defined
+    // here is coloured as this module's own
+    let mut s = Server::start("otherwise");
+    let text = "\
+sign : (n : Int) -> Int
+sign n
+  | n == 0 = 0
+  -- a comment between the guards
+  | otherwise = 1
+";
+    let defined = "\
+otherwise : Bool
+otherwise = False
+
+pick : Int -> Int
+pick n
+  | otherwise = 0
+  | True = n
+";
+    let seen = |s: &mut Server, text: &str| {
+        s.edit("Main", text);
+        let main = s.uri("Main");
+        let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+        let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut line, mut col) = (0usize, 0usize);
+        let mut seen = Vec::new();
+        for t in data.chunks(5) {
+            line += t[0] as usize;
+            col = if t[0] == 0 { col + t[1] as usize } else { t[1] as usize };
+            seen.push((line, lines[line][col..col + t[2] as usize].to_string(), t[3], t[4]));
+        }
+        seen
+    };
+    let (variable, default_library) = (5, 2);
+    let prelude = seen(&mut s, text);
+    assert!(prelude.contains(&(4, "otherwise".to_string(), variable, default_library)), "{prelude:?}");
+    let own = seen(&mut s, defined);
+    assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
+    s.stop();
 }

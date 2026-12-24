@@ -150,3 +150,31 @@ now until a copy changes them (`persistent::PVec`, `persistent::Shared`).
 Checking Std whole went from 20 s to 2 s; compiling it, part by part, from 10
 s to 7.
 
+`lsp/typing.py` types a declaration at the end of a file a key at a time, 80
+ms apart, as VS Code sends it (each key a change and a request for the
+semantic tokens, the one before cancelled if not answered), and times the
+hover on the new name and the semantic tokens after the last key; then one
+edit alone and a hover:
+
+    python3 bench/lsp/typing.py target/release/idyll lib/Std/src/Bool.idl "foo = True"
+
+The cloud's Linux machine (4 cores), 2026-12-24, seconds. Before: every
+request analysed the package whole, in turn, cancelled or not; after: an
+answer is the edited module's part checked alone, against the parts it
+imports as compiled before (`compiler/idyllic/src/editing.rs`), and a
+request overtaken by a cancel or a later key is not analysed for.
+
+| file | after the last key, before | after | one edit, before | after |
+| --- | ---: | ---: | ---: | ---: |
+| `lib/Std/src/Bool.idl` | 24.5 | 0.23 | 2.6 | 0.31 |
+| `lib/Std/src/Collections/Vector.idl` | | 0.51 | | 0.56 |
+| `boot/src/Parse.idl` | 90.9 | 0.91 | 44.8 | 0.93 |
+| `boot/src/Elab.idl` | | 9.1 | | 9.0 |
+
+`Elab.idl` is in the 14 modules of boot/'s checker, which import each other
+in a circle and so are one part: what is left of its time is that part
+checked (about 7 s). Checking only what of a part the edited module needs,
+and reusing the rest from before, as Meadow's language server did with a
+package's binding groups (`meadow_compiler::focus`), is what would bring
+it down.
+

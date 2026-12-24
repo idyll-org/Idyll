@@ -9,7 +9,7 @@ effect Yield (a : Type) where
 
 -- Every value `body` yields, in order.
 @pub
-collect : {a : Type} -> (body : (u : ()) -> () ! {Yield a | e}) -> List a ! e
+collect : {a : Type} -> (() -> () ! {Yield a | e}) -> List a ! e
 collect body =
   handle body () with
     return u -> Nil
@@ -28,6 +28,6 @@ each (x :: rest) = let u = yield x in each rest
 forward
    : {a b : Type}
   -> (p : [] Remote (With (Yield a) e))
-  -> (body : (u : ()) -> b ! {Yield a | r})
+  -> (() -> b ! {Yield a | r})
   -> b ! {Thread | r}
 forward p body = handle body () with yield x k -> k (remote p (\u -> yield x))

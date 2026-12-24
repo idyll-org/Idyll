@@ -352,23 +352,38 @@ impl Checker {
     }
 
     /// The variables a `let` bound, from level `from` of `ctx` on, used in
-    /// its body as `usage` says: those of a linear type at most once. (A
-    /// `let`'s uses are charged to its right-hand side, its binder having
+    /// its body as `usage` says, and by the right-hand sides of the groups
+    /// after their own (`let m = new 2 0; a = Wrap m in ..` uses `m` in
+    /// `a`, once for each use of `a`): those of a linear type at most once.
+    /// (A `let`'s uses are charged to its right-hand side, its binder having
     /// no grade of its own.)
     pub(super) fn linear_lets(&mut self, ctx: &Ctx, from: Lvl, node: NodeId, usage: &Usage, pending: &[Pending]) {
         if usage.is_unknown() {
             return;
         }
+        // each binder is held while the body runs
         for l in from..ctx.lvl {
-            let b = &ctx.binders[l];
-            let Some(key) = b.key else { continue };
+            let Some(key) = ctx.binders[l].key else { continue };
             if !pending.iter().any(|p| matches!(p, Pending::NonRec { unique: Some(u), .. } if *u == key)) {
                 continue;
             }
             let (name, ty) = ctx.types[l].clone();
-            let used = usage.clone().take(Some(key));
-            self.linear_usage(ctx, node, &name, &ty, &used);
             self.note_held(ctx, node, Some(&name), &ty, usage);
+        }
+        // from the last group, charging each as `leave_groups` does
+        let mut usage = usage.clone();
+        for p in pending.iter().rev() {
+            if let Pending::NonRec { unique: Some(key), .. } = p {
+                if let Some(l) = (from..ctx.lvl).find(|&l| ctx.binders[l].key == Some(*key)) {
+                    let (name, ty) = ctx.types[l].clone();
+                    let used = usage.clone().take(Some(*key));
+                    self.linear_usage(ctx, node, &name, &ty, &used);
+                }
+            }
+            usage = Self::leave_groups(usage, vec![p.clone()]);
+            if usage.is_unknown() {
+                return;
+            }
         }
     }
 

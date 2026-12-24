@@ -1,47 +1,47 @@
 -- `Maybe a`, which the prelude declares: `Nothing`, or `Just` an `a`.
 
 @pub
-isJust : {a : Type} -> (m : Maybe a) -> Bool
+isJust : {a : Type} -> Maybe a -> Bool
 isJust Nothing = False
 isJust (Just x) = True
 
 @pub
-isNothing : {a : Type} -> (m : Maybe a) -> Bool
+isNothing : {a : Type} -> Maybe a -> Bool
 isNothing Nothing = True
 isNothing (Just x) = False
 
 -- What is there, or `default`.
 @pub
-withDefault : {a : Type} -> (default : a) -> Maybe a -> a
+withDefault : {a : Type} -> a -> Maybe a -> a
 withDefault d Nothing = d
 withDefault d (Just x) = x
 
 @pub
-map : {a b : Type} -> (f : (a -> b ! e)) -> (m : Maybe a) -> Maybe b ! e
+map : {a b : Type} -> (a -> b ! e) -> Maybe a -> Maybe b ! e
 map f Nothing = Nothing
 map f (Just x) = Just (f x)
 
 -- `f` of what is there, which may itself be nothing.
 @pub
-andThen : {a b : Type} -> (f : (a -> Maybe b ! e)) -> (m : Maybe a) -> Maybe b ! e
+andThen : {a b : Type} -> (a -> Maybe b ! e) -> Maybe a -> Maybe b ! e
 andThen f Nothing = Nothing
 andThen f (Just x) = f x
 
 -- The first, if it is there, and otherwise the second.
 @pub
-orElse : {a : Type} -> (m : Maybe a) -> (fallback : Maybe a) -> Maybe a
+orElse : {a : Type} -> Maybe a -> Maybe a -> Maybe a
 orElse Nothing fallback = fallback
 orElse (Just x) fallback = Just x
 
 -- `onNothing`, or `onJust` of what is there.
 @pub
-maybe : {a b : Type} -> (onNothing : b) -> (onJust : (a -> b ! e)) -> (m : Maybe a) -> b ! e
+maybe : {a b : Type} -> b -> (a -> b ! e) -> Maybe a -> b ! e
 maybe d f Nothing = d
 maybe d f (Just x) = f x
 
 -- `f` of what is there, for what it does; nothing, if nothing is.
 @pub
-forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (m : Maybe a) -> () ! e
+forEach : {a : Type} -> (a -> () ! e) -> Maybe a -> () ! e
 forEach f Nothing = ()
 forEach f (Just x) = f x
 
@@ -52,6 +52,6 @@ toList (Just x) = x :: Nil
 
 -- What is there, or `err`.
 @pub
-toResult : {a b : Type} -> (err : a) -> Maybe b -> Result a b
+toResult : {a b : Type} -> a -> Maybe b -> Result a b
 toResult err Nothing = Err err
 toResult err (Just x) = Ok x

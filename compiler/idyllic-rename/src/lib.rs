@@ -1925,11 +1925,6 @@ impl Renamer {
             A::Goal(n) => self.node(sp, H::Goal(n.clone())),
             A::Inf => self.node(sp, H::Inf),
             A::Lit(l) => self.node(sp, H::Lit(l.clone())),
-            // `otherwise` is `True`, unless it has been defined to be
-            // something else
-            A::Var(x) if x.node == "otherwise" && self.lookup(&x.node).is_none() => {
-                self.node(sp, H::Lit(ast::Lit::Bool(true)))
-            }
             // `includeStr "path"`: the file's text, read now, as a literal
             // (unless something of that name is in scope, which wins as
             // anything of one's own does)
@@ -2703,7 +2698,7 @@ fn free_variables(t: &LTerm, bound: &mut Vec<String>, known: &dyn Fn(&str) -> bo
         A::Var(x) => {
             let lower = x.node.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
             let seen = bound.contains(&x.node) || out.iter().any(|y| y.node == x.node);
-            if lower && !seen && !known(&x.node) && x.node != "otherwise" {
+            if lower && !seen && !known(&x.node) {
                 out.push(x.clone());
             }
         }
