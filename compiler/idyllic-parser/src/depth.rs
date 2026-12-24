@@ -278,6 +278,13 @@ fn children<'a>(t: &'a LTerm, depth: usize, todo: &mut Vec<(Node<'a>, usize)>) -
             }
             0
         }
+        Term::Cocase(alts) => {
+            for a in alts {
+                todo.extend(a.pats.iter().map(|p| (Node::Pat(p), depth)));
+                push_rhs(&a.rhs, depth, todo);
+            }
+            0
+        }
         Term::Handle(e, clauses) => {
             push(e);
             for c in clauses {
@@ -296,7 +303,7 @@ fn pat_children<'a>(p: &'a LPat, depth: usize, todo: &mut Vec<(Node<'a>, usize)>
             push_param(param, depth, todo);
             0
         }
-        Pat::Wild | Pat::Lit(_) => 0,
+        Pat::Wild | Pat::Lit(_) | Pat::Proj(_) => 0,
         Pat::Con(_, ps) => {
             todo.extend(ps.iter().map(|p| (Node::Pat(p), depth)));
             0
@@ -439,6 +446,12 @@ fn take_apart(node: Owned, todo: &mut Vec<Owned>) {
                     todo.push(Owned::Rhs(a.rhs));
                 }
             }
+            Term::Cocase(alts) => {
+                for a in alts {
+                    todo.extend(a.pats.into_iter().map(Owned::Pat));
+                    todo.push(Owned::Rhs(a.rhs));
+                }
+            }
             Term::Handle(e, clauses) => {
                 term(e);
                 for c in clauses {
@@ -449,7 +462,7 @@ fn take_apart(node: Owned, todo: &mut Vec<Owned>) {
         },
         Owned::Pat(p) => match p.node {
             Pat::Bind(param) => todo.push(Owned::Param(param)),
-            Pat::Wild | Pat::Lit(_) => {}
+            Pat::Wild | Pat::Lit(_) | Pat::Proj(_) => {}
             Pat::Con(_, ps) | Pat::Seq(ps) => todo.extend(ps.into_iter().map(Owned::Pat)),
             Pat::As(_, p) | Pat::Implicit(_, p) => todo.push(Owned::Pat(*p)),
             Pat::Dot(t) => todo.push(Owned::Term(*t)),
