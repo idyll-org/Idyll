@@ -5,7 +5,7 @@
 //! `idyll rename` work from (crate::editor), so that the editor and those
 //! commands never disagree.
 
-use super::state::{Facts, Package};
+use super::state::{guarded, Facts, Package};
 use super::text::{uri_of, Encoding, Lines, Shift};
 use crate::editor::names::{self, Index, Kind, Names, Occ, Target};
 use crate::editor::tree;
@@ -28,8 +28,8 @@ impl At<'_> {
         Lines::new(self.text, self.encoding)
     }
 
-    fn names(&self) -> Names {
-        names::names_in(&self.pkg.read, &self.facts.analysis, &self.facts.index, self.module)
+    fn names(&self) -> std::rc::Rc<Names> {
+        self.facts.names(&self.pkg.read, self.module)
     }
 }
 
@@ -88,9 +88,26 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
         return Some(Home::Module(m, span));
     }
     let (module, name, kind) = external(at, u)?;
+    // (a name another part of the package gives, where the part asked
+    // about was read alone: where it is declared in that module)
+    if let Some(m) = own_module(at, &module) {
+        let text = &at.facts.analysis.sources.file(m).text;
+        let span = declared(text, &name, kind)?;
+        // (where it is bound, as the package read whole has it: a
+        // definition's first equation, rather than its signature)
+        return Some(Home::Module(m, equation(text, span, &name).unwrap_or(span)));
+    }
     let (file, text) = source_of(&module)?;
     let span = declared(&text, &name, kind)?;
     Some(Home::File(file, text, span))
+}
+
+/// The module of the package that `module`, as [`external`] names one,
+/// is: one of another part, where the part asked about was read alone.
+fn own_module(at: &At, module: &str) -> Option<usize> {
+    let read = &at.pkg.read;
+    let path = if module == read.package { "" } else { module.strip_prefix(&format!("{}.", read.package))? };
+    read.modules.iter().position(|m| m.path.join(".") == path)
 }
 
 /// The source of a module of Std, or of the prelude, as a file on disk (in
@@ -163,6 +180,29 @@ fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
         (d.name == wanted || last == wanted) && is_member == member && !matches!(d.kind, "use" | "fixity")
     })?;
     name_in(text, d.span, name).or(Some(d.span))
+}
+
+/// Where the first equation of the definition whose name is at `span` of
+/// `text` names it, if a signature comes first: the line after it that
+/// starts with the name, not followed by a `:`.
+fn equation(text: &str, span: (usize, usize), name: &str) -> Option<(usize, usize)> {
+    let signature = text.get(span.0..)?.strip_prefix(name)?;
+    if !signature.trim_start().starts_with(':') {
+        return None;
+    }
+    let mut lines = text[span.0..].split_inclusive('\n');
+    let mut at = span.0 + lines.next()?.len();
+    for line in lines {
+        let starts = line.strip_prefix(name).is_some_and(|after| after.chars().next().is_some_and(|c| c == ' ' || c == '\n' || c == '='));
+        if starts && !line[name.len()..].trim_start().starts_with(':') {
+            return Some((at, at + name.len()));
+        }
+        if !line.starts_with([' ', '\t', '\n']) && !line.starts_with(name) {
+            return None;
+        }
+        at += line.len();
+    }
+    None
 }
 
 /// Where `name` is first written, as a whole name, in the bytes `span` of
@@ -239,7 +279,13 @@ pub fn hover(at: &At) -> Value {
                 let path = &at.pkg.read.modules[m].path;
                 Some(if path.is_empty() { at.pkg.read.package.clone() } else { path.join(".") })
             }
-            None => external(at, u).map(|e| e.0),
+            None => external(at, u).map(|e| match own_module(at, &e.0) {
+                Some(m) => {
+                    let path = &at.pkg.read.modules[m].path;
+                    if path.is_empty() { at.pkg.read.package.clone() } else { path.join(".") }
+                }
+                None => e.0,
+            }),
         };
         if let Some(k) = kind {
             out.push_str(&format!("\n\n*{}*", k.as_str()));
@@ -590,7 +636,13 @@ fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
     let read = &at.pkg.read;
     let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
     texts[at.module] = repaired;
-    let analysis = read.analyse(Some(&texts), true);
+    // (read as the answer it completes was: its part alone, if the
+    // package is read in parts)
+    let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();
+    let analysis = match parted {
+        Some(idyllic::editing::Focused::Part(a)) => a,
+        _ => read.analyse(Some(&texts), true),
+    };
     let checked = analysis.checked.as_ref()?;
     let base = analysis.sources.file(at.module).base;
     let bound = base + term_start(text, lhs_end);
@@ -1116,7 +1168,7 @@ pub fn classified(
 /// The file coloured: each token by what it is, each name by what it was
 /// resolved to (where the package was analysed as the file is now).
 pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, shift: Option<&Shift>, encoding: Encoding) -> Value {
-    let names = names::names_in(&pkg.read, &facts.analysis, &facts.index, module);
+    let names = facts.names(&pkg.read, module);
     let resolved = resolved(&names, |span| match shift {
         Some(s) => s.span_to_new(span),
         None => Some(span),

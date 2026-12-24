@@ -452,15 +452,37 @@ editors' clients add) is taken and changes nothing. Started with nothing to
 read, it exits at once, with status 0: that is how the VS Code extension
 asks an `idyll` whether it serves (`editors/vscode/src/resolve.js`).
 
-It answers from the same reading of a file the three commands above make,
-so that they never disagree: each file the editor opens is read as a module
-of its package as `idyll names` reads it (the package's other modules with
-it, its dependencies compiled, nothing fetched), the package renamed and
-checked whole. The editor's text counts, saved or not, for every module of
-the package it has open. A package is analysed again only once one of its
-modules has changed, and its problems published only once the editor has
-been quiet for 150 milliseconds. The compiler stopping on a file half
-written is answered as an error of that request, and the server goes on.
+Each file the editor opens is read as a module of its package as `idyll
+names` reads it (the package's other modules with it, its dependencies
+compiled, nothing fetched). The editor's text counts, saved or not, for
+every module of the package it has open.
+
+What is asked about a module (hover, highlighting, hints, lenses,
+completion, definitions) is answered from its part of the package alone:
+the modules that import each other in a circle with it (see
+`compiler/idyllic/src/parts.rs`), renamed and checked against the parts they
+import as they were compiled before, which the server keeps. After an edit,
+the edited module alone is parsed again and its part alone checked: in Std,
+a part is a module or two, and an answer takes a fraction of a second
+however big the package (`compiler/idyllic/src/editing.rs`). What is about
+every place a name is (references, renaming) is answered from the package
+renamed and checked whole, as the three commands above read it. A package
+that is one part, or whose modules clash, is read whole for everything.
+
+Its problems are those its parts have, each part checked again once what
+it is made from has changed (its modules, or a part it imports) and the
+rest read back: as a build checks them, and so what `idyll build` says.
+They are published once the editor has been quiet for 150 milliseconds,
+a part at a time, stopping for anything the editor asks in between.
+
+A request the editor has cancelled (`$/cancelRequest`) is answered with the
+protocol's RequestCancelled, and one about a file it has changed since
+(semantic tokens, hints, lenses, highlights, a hover) with ContentModified,
+without analysing the file for either: typed a key at a time, a file is
+analysed for the last key, not for each. Such a request about a file
+changed in the last 150 milliseconds waits that long for the next key. The
+compiler stopping on a file half written is answered as an error of that
+request, and the server goes on.
 
 Requests may come before the editor says it is `initialized`, and are
 answered as any other; one the server does not serve is answered with the

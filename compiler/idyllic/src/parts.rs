@@ -107,7 +107,7 @@ pub fn parts(package: &str, paths: &[Vec<String>], texts: &[&str]) -> Vec<Part> 
 /// Whether a module written inside a file has the path of another module of
 /// the package: the files are then one part, so that the renamer, which
 /// reports it, sees both.
-pub fn clash(paths: &[Vec<String>], programs: &[idyllic_ast::Program]) -> bool {
+pub fn clash<P: std::borrow::Borrow<idyllic_ast::Program>>(paths: &[Vec<String>], programs: &[P]) -> bool {
     fn inner(at: &[String], p: &idyllic_ast::Program, out: &mut Vec<Vec<String>>) {
         for (name, q) in &p.modules {
             let mut path = at.to_vec();
@@ -118,7 +118,7 @@ pub fn clash(paths: &[Vec<String>], programs: &[idyllic_ast::Program]) -> bool {
     }
     let mut all: Vec<Vec<String>> = paths.to_vec();
     for (path, p) in paths.iter().zip(programs) {
-        inner(path, p, &mut all);
+        inner(path, p.borrow(), &mut all);
     }
     let n = all.len();
     all.sort();
