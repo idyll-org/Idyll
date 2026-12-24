@@ -1,0 +1,53 @@
+# Throwaway: the Apple-silicon build made on an Intel Mac, then run on Apple
+# silicon. Publishes nothing.
+name: probe apple cross
+on:
+  push:
+    branches: [probe/apple-cross]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: read
+        run: sh .github/actions/build/info.sh >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/build
+        with:
+          target: aarch64-apple-darwin
+          cross: true
+          channel: edge
+          version: ${{ steps.read.outputs.version }}
+          glade: ${{ steps.read.outputs.glade }}
+          silo: ${{ steps.read.outputs.silo }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apple
+          path: idyll-*aarch64-apple-darwin.tar.gz
+  run:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apple
+          path: got
+      - run: |
+          uname -m
+          IDYLL_RUNTIME_RELEASE=edge IDYLL_NO_BUILD_FALLBACK=1 sh scripts/install.sh --runtimes-only
+          export PATH="$HOME/.idyll/bin:$PATH" IDYLL_HOME="$RUNNER_TEMP/h"
+          mkdir "$RUNNER_TEMP/i"; tar -xzf got/idyll-aarch64-apple-darwin.tar.gz -C "$RUNNER_TEMP/i"
+          tar -xzf got/idyll-fmt-aarch64-apple-darwin.tar.gz -C "$RUNNER_TEMP/i"
+          i="$RUNNER_TEMP/i/idyll"
+          "$i" --version; cat "$RUNNER_TEMP/i/requires"; codesign -dv "$i"
+          cd "$RUNNER_TEMP"; "$i" new Smoke; cd Smoke
+          "$i" run; "$i" build --release; "$i" test || true
+          printf 'x  =   1\n' > u.idl; "$RUNNER_TEMP/i/idyll-fmt" u.idl; cat u.idl
