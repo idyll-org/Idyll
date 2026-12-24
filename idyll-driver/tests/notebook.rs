@@ -1,0 +1,77 @@
+//! The notebook's worker (`idyll notebook`): a notebook's code is checked,
+//! its `idyll eval` cells are run against it on Glade, each seeing the code
+//! and the eval cells before it, and the prompt has a session of its own
+//! over the same code.
+
+mod common;
+
+use common::OPTS;
+use idyll::notebook::doc::Notebook;
+use idyll::notebook::worker::{self, Reply, Request, RunCell};
+use std::path::Path;
+use std::time::Duration;
+
+const BOOK: &str = "# Collatz\n\nHow many steps it takes to reach 1:\n\n```idyll\nsteps : Int -> Int ! Div\nsteps n\n  | n == 1 = 0\n  | n % 2 == 0 = 1 + steps (n / 2)\n  | otherwise = 1 + steps (3 * n + 1)\n```\n\n27 is the famous slow one.\n\n```idyll eval id=slow\nsteps 27\n```\n\nA run cell can define what the ones after it use:\n\n```idyll eval\ntwice : Int -> Int\ntwice n = n * 2\n```\n\n```idyll eval\ntwice (steps 27)\n```\n";
+
+fn next(replies: &crossbeam_channel::Receiver<Reply>) -> Reply {
+    replies.recv_timeout(Duration::from_secs(120)).expect("the worker answers")
+}
+
+fn load(nb: &Notebook, generation: u64) -> Request {
+    let cells = (0..nb.cells().len()).map(|i| nb.cell_text(i).to_string()).collect();
+    Request::Load { generation, file: "Collatz.lidl".into(), code: nb.read.code.clone(), cells, package: None }
+}
+
+#[test]
+fn eval_cells_run_against_the_code_and_each_other_and_the_prompt_sees_the_code() {
+    let nb = Notebook::new(Path::new("Collatz.lidl"), BOOK.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    match next(&from) {
+        Reply::Loaded { generation: 1, errors, tokens, problems } => {
+            assert_eq!(errors, 0, "{problems}");
+            assert_eq!(tokens.len(), 4);
+            // `steps` is coloured as the function it is
+            let code = nb.cell_text(0);
+            assert!(tokens[0].iter().any(|&((s, e), ty)| &code[s..e] == "steps" && ty == "function"), "{:?}", tokens[0]);
+        }
+        _ => panic!("a load"),
+    }
+    let cells = nb.runs().into_iter().map(|i| RunCell { cell: i, text: nb.cell_text(i).to_string(), hash: nb.hash(i), run: true }).collect();
+    to.send(Request::Run { generation: 1, cells }).expect("sent");
+    let mut said = Vec::new();
+    loop {
+        match next(&from) {
+            Reply::Running { .. } => {}
+            Reply::Ran { cell, said: s, .. } => said.push((cell, s)),
+            Reply::Done { generation: 1 } => break,
+            _ => panic!("a run"),
+        }
+    }
+    assert_eq!(said[0], (1, "111 : Int".to_string()));
+    assert!(said[1].1.starts_with("twice : "), "{}", said[1].1);
+    assert_eq!(said[2], (3, "222 : Int".to_string()));
+
+    // the prompt sees the code, but not what an eval cell defined
+    to.send(Request::Prompt { entry: "steps 6".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "8 : Int"));
+    to.send(Request::Prompt { entry: ":t steps".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "steps : Int -> Int ! Div"), "the type");
+    to.send(Request::Prompt { entry: "twice 1".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said.contains("twice")));
+}
+
+#[test]
+fn what_is_wrong_with_the_code_is_said_at_the_notebooks_own_lines() {
+    let nb = Notebook::new(Path::new("Broken.lidl"), "# Broken\n\nProse.\n\n```idyll\nx : Int\nx = \"no\"\n```\n".to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    match next(&from) {
+        Reply::Loaded { errors, problems, .. } => {
+            assert_eq!(errors, 1, "{problems}");
+            // `x = "no"` is the file's seventh line
+            assert!(problems.contains(":7:"), "{problems}");
+        }
+        _ => panic!("a load"),
+    }
+}
