@@ -47,6 +47,10 @@ time it is saved. `:w PATH` at the notebook's prompt moves it, and
 
 ## Keys
 
+`Space` opens a menu that floats over the notebook, as Helix's does, with
+what each next key does; `Space c`, `Space g` and `Space l` open the cells',
+goals' and lesson's menus the same way.
+
 | Keys | What they do |
 |---|---|
 | `j` `k`, `↓` `↑` | The next or the last cell, or stretch of text between cells. |
@@ -62,7 +66,7 @@ time it is saved. `:w PATH` at the notebook's prompt moves it, and
 | `Space n` | A new notebook, in the notebooks folder. |
 | `Space r` | Run the chosen `eval` cell. |
 | `Space R` | Run every `eval` cell, in order. |
-| `Space g` | Tactic mode, on the first goal in the chosen cell. |
+| `Space g t`, `Space g g` | Tactic mode, on the first goal in the chosen cell; the goals in the code. |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the cells. |
 | `q`, `Ctrl-c` | Leave. |
 
@@ -114,7 +118,7 @@ editor colours it, and takes it back when the editor ends.
 A goal, `?name`, is a part of the code not written yet: the checker says
 what type is wanted there and what is in scope, and the rest still checks.
 Tactic mode fills one a step at a time (`idyll-driver/src/notebook/tactic.rs`,
-after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g` on
+after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g t` on
 a cell, begins it on code that checks but for its goals. The pane above the
 prompt then shows the goal worked on, under what is in scope there, and the
 prompt takes a tactic per line:

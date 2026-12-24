@@ -268,7 +268,7 @@ and the lessons done are remembered (docs/NOTEBOOK.md).
 
 The course was first written for the REPL of `front/`, an earlier compiler,
 which has been removed. Its lesson on tactic mode is lesson 15: at a
-notebook's prompt `:tactic ?name` (or `Space g` on a cell) fills a goal a
+notebook's prompt `:tactic ?name` (or `Space g t` on a cell) fills a goal a
 step at a time, with `intro`, `exact`, `apply`, `cases`, `induction`,
 `search` and `undo`, each step written into the notebook in the goal's
 place (docs/NOTEBOOK.md).

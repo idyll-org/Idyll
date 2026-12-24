@@ -508,6 +508,35 @@ impl View {
         }
     }
 
+    /// The goals in the code, shown above the prompt (`Space g g`).
+    fn list_goals(&mut self) {
+        let text = if self.goals.is_empty() {
+            "none: write ?name where a part of the code is still to be written".to_string()
+        } else {
+            self.goals.iter().map(|g| format!("?{} : {}", g.name, g.ty)).collect::<Vec<_>>().join("\n") + "\nSpace g t, or :tactic ?name, fills one a step at a time."
+        };
+        self.note = Some((format!("goals: {}", self.goals.len()), text));
+    }
+
+    /// What each key does after `Space`, or after `Space` and `prefix`: the
+    /// menu that floats over the notebook.
+    fn menu(&self, prefix: char) -> (&'static str, Vec<(&'static str, &'static str)>) {
+        match prefix {
+            'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
+            'l' => ("Space l · the lesson", vec![("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")]),
+            'g' => ("Space g · goals", vec![("t", "tactic mode on a goal"), ("g", "list the goals")]),
+            _ => {
+                let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("c", "cells…"), ("g", "goals…")];
+                if self.lesson.is_some() {
+                    entries.push(("l", "the lesson…"));
+                }
+                entries.push(("n", "a new notebook"));
+                entries.push(("Esc", "nothing"));
+                ("Space", entries)
+            }
+        }
+    }
+
     /// Begin a proof of the goal `?name`, or, with no name, of the first
     /// goal in the chosen cell or else in the notebook.
     fn begin_proof(&mut self, name: Option<&str>) {
@@ -758,6 +787,14 @@ impl View {
                 self.lesson_key(key, step);
                 return;
             }
+            Some('g') => {
+                match key.code {
+                    KeyCode::Char('t') => self.begin_proof(None),
+                    KeyCode::Char('g') => self.list_goals(),
+                    _ => {}
+                }
+                return;
+            }
             Some('c') => {
                 match key.code {
                     KeyCode::Char('c') => self.new_cell(Kind::Code, ""),
@@ -821,7 +858,10 @@ impl View {
                     return;
                 }
                 KeyCode::Char('n') => step.new_notebook = true,
-                KeyCode::Char('g') => self.begin_proof(None),
+                KeyCode::Char('g') => {
+                    self.space = Some('g');
+                    return;
+                }
                 KeyCode::Char('l') => {
                     self.space = Some('l');
                     return;
@@ -909,6 +949,25 @@ impl View {
         frame.render_widget(Paragraph::new(below), answer);
         self.draw_prompt(frame, prompt);
         self.draw_hints(frame, hints);
+        if let Some(prefix) = self.space {
+            self.draw_menu(frame, prefix, body);
+        }
+    }
+
+    /// The Space menu, floating at the bottom right of the notebook, as
+    /// Helix's does: each next key and what it does.
+    fn draw_menu(&self, frame: &mut Frame, prefix: char, over: Rect) {
+        let (title, entries) = self.menu(prefix);
+        let key_w = entries.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(1);
+        let lines: Vec<Line> = entries.iter().map(|(k, what)| Line::from(vec![Span::styled(format!(" {k:<key_w$}  "), self.accent().bold()), Span::raw(what.to_string())])).collect();
+        let width = (entries.iter().map(|(_, w)| w.chars().count()).max().unwrap_or(0) + key_w + 6).max(title.chars().count() + 4) as u16;
+        let height = entries.len() as u16 + 2;
+        if width > over.width || height > over.height {
+            return;
+        }
+        let rect = Rect { x: over.x + over.width - width, y: over.y + over.height - height, width, height };
+        frame.render_widget(ratatui::widgets::Clear, rect);
+        frame.render_widget(Paragraph::new(lines).block(Block::bordered().border_type(BorderType::Rounded).border_style(self.accent()).title(format!(" {title} "))), rect);
     }
 
     fn draw_header(&self, frame: &mut Frame, area: Rect) {
@@ -1316,16 +1375,9 @@ impl View {
     fn draw_hints(&self, frame: &mut Frame, area: Rect) {
         let hints = if !self.message.is_empty() {
             self.message.clone()
-        } else if self.space == Some('c') {
-            "Space c…  c code · e eval · s sketch · t text · k keep the last prompt entry · o open in $EDITOR".into()
-        } else if self.space == Some('l') {
-            "Space l…  k check the exercise · h a hint · s a solution · n next lesson · p last one · c contents".into()
-        } else if self.space.is_some() {
-            if self.lesson.is_some() {
-                "Space…  l the lesson… · r run this cell · R run every eval cell · g tactic mode · c cells… · Esc nothing".into()
-            } else {
-                "Space…  r run this cell · R run every eval cell · g tactic mode on a goal · c cells… · n new notebook · Esc nothing".into()
-            }
+        } else if let Some(prefix) = self.space {
+            let (title, _) = self.menu(prefix);
+            format!("{title}: the next key says what to do · Esc nothing")
         } else if let Some(e) = self.editor.as_ref().filter(|_| self.focus == Focus::Edit) {
             match e.mode {
                 Mode::Insert => "INSERT  type · Enter a new line · Tab two spaces · Esc normal mode".into(),
@@ -1663,5 +1715,21 @@ mod tests {
         v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let s = screen(&mut v, 60, 30);
         assert!(!s.iter().any(|l| l.contains("tactic mode")), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn space_opens_a_menu_of_what_each_next_key_does() {
+        let mut v = view();
+        v.key(key(' '));
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("╭ Space ")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("│ r    run this cell")), "{}", s.join("\n"));
+        v.key(key('g'));
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("╭ Space g · goals ")), "{}", s.join("\n"));
+        v.key(key('g'));
+        let s = screen(&mut v, 60, 30);
+        assert!(!s.iter().any(|l| l.contains("╭ Space")), "the menu goes once a key is chosen: {}", s.join("\n"));
+        assert!(s.iter().any(|l| l.starts_with("─ goals: 0 ")), "{}", s.join("\n"));
     }
 }
