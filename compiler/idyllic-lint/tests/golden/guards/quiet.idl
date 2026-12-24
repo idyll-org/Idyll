@@ -20,9 +20,7 @@ scaled n = if n < 0 then big else if n == 0 then 0 else big + n
 
 -- a `let` before it: guards can't see it
 shifted : Int -> Int
-shifted n =
-  let m = n - 1
-  in if m < 0 then 0 else if m > 9 then 9 else m
+shifted n = let m = n - 1 in if m < 0 then 0 else if m > 9 then 9 else m
 
 Of : (b : Bool) -> Type
 Of True = Int

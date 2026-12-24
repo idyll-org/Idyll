@@ -3,6 +3,4 @@ f n =
   let
     a = n
     b = a + 1
-  in let
-    a = b * 2
-  in a + b
+  in let a = b * 2 in a + b

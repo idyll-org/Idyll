@@ -3,6 +3,4 @@ total n =
   let
     a = n + 1
   -- then the double
-  in let
-    b = a * 2
-  in a + b
+  in let b = a * 2 in a + b
