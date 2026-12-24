@@ -257,7 +257,7 @@ jobs:
           done
           [ -n "$sums" ] || { echo "nothing was built to sum" >&2; exit 1; }
           echo "$KEY=$sums" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: idyll-${{ matrix.target }}
           path: |
@@ -314,7 +314,7 @@ jobs:
           done
           [ -n "$sums" ] || { echo "nothing was built to sum" >&2; exit 1; }
           echo "$KEY=$sums" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: idyll-aarch64-apple-darwin
           path: idyll-*.tar.gz
@@ -347,7 +347,7 @@ jobs:
             sums="$sums$(sha256sum < "$f" | cut -d' ' -f1)  $f;"
           done
           echo "sums=$sums" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: idyll-vsix
           path: editors/vscode/*.vsix
@@ -456,7 +456,7 @@ jobs:
             echo "apple=false" >> "$GITHUB_OUTPUT"
             echo "::notice::aarch64-apple-darwin was not built here ($APPLE): published without it, and apple.yml attaches it once built"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets
           path: assets/*
