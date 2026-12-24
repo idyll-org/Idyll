@@ -2303,7 +2303,12 @@ classify : List Int -> Int
 
 `where` after an equation defines what its right-hand side uses, as a
 `let` does, but after it rather than before. With guards, what it
-defines is in scope in each guard and in what the guard chooses:
+defines is in scope in each guard and in what the guard chooses. When the
+last guard is `otherwise`, the guards are an `if` chain with the `where`
+around it, so a value it binds is computed once, before the first guard;
+`m` here is worked out once, however many guards are tried. (When no
+guard has to hold, the next equation may be tried instead, and a value is
+computed again in each guard that is tried.)
 
 ```idris
 > sign : Int -> Int
