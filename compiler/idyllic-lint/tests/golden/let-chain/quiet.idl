@@ -1,33 +1,15 @@
 -- shadowing: the inner block binds a name the outer one binds
 again : Int -> Int
-again x =
-  let
-    y = x + 1
-  in let
-    y = y * 2
-  in y
+again x = let y = x + 1 in let y = y * 2 in y
 
 -- capture: joined, `y = x` would see the inner `x`
 capture : Int -> Int
-capture x =
-  let
-    y = x
-  in let
-    x = 5
-  in x + y
+capture x = let y = x in let x = 5 in x + y
 
 -- unboxing takes a single binding
 unbox : Array Int -> Int
-unbox xs =
-  let
-    [n] = xs
-  in let
-    m = n + 1
-  in m
+unbox xs = let [n] = xs in let m = n + 1 in m
 
 -- not a chain: a `let` inside the body
 inside : Int -> Int
-inside n =
-  let
-    a = n
-  in a + (let b = a in b)
+inside n = let a = n in a + (let b = a in b)
