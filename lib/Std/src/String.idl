@@ -275,11 +275,12 @@ lines s
 -- `s` cut at its runs of whitespace, none of which is a word.
 @pub
 words : String -> List String
-words s = nonEmpty (split " " (trim (spaced s)))
+words s = s |> spaced |> trim |> split " " |> nonEmpty
 
 -- Every whitespace byte made a space.
 spaced : String -> String
-spaced s = fromChars (L.map (\(c : Char) -> if isSpaceByte (charCode c) then ' ' else c) (chars s))
+spaced s =
+  s |> chars |> L.map (\(c : Char) -> if isSpaceByte (charCode c) then ' ' else c) |> fromChars
 
 nonEmpty : List String -> List String
 nonEmpty Nil = Nil
@@ -294,11 +295,11 @@ nonEmpty (w :: rest)
 -- ASCII letters only; anything else is left alone.
 @pub
 toUpper : String -> String
-toUpper s = fromChars (L.map C.toUpper (chars s))
+toUpper s = s |> chars |> L.map C.toUpper |> fromChars
 
 @pub
 toLower : String -> String
-toLower s = fromChars (L.map C.toLower (chars s))
+toLower s = s |> chars |> L.map C.toLower |> fromChars
 
 -- ---------------------------------------------------------------------------
 -- Numbers

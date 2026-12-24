@@ -37,7 +37,7 @@ counted e u = runState 0 (\() -> eval Nil e)
 run : (text : [] String) -> String ! Div
 run text =
   text ++ "\n  " ++ (case toResult (\() -> parse text) of
-    Ok e -> show 0 e ++ "\n  = " ++ outcome (toResult (counted e))
+    Ok e -> show 0 e ++ "\n  = " ++ (e |> counted |> toResult |> outcome)
     Err message -> "does not read: " ++ message)
 
 main : () -> () ! Eff

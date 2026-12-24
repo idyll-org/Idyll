@@ -180,7 +180,7 @@ groups uf =
     gathered =
       V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) ->
         place uf acc i) start (V.range 0 (size uf))
-  in V.toList (V.map (\(g : Vector Int) -> V.toList g) (snd gathered))
+  in gathered |> snd |> V.map (\(g : Vector Int) -> V.toList g) |> V.toList
 
 -- `i` put in its group's list: a new one, the first time its
 -- representative is seen (`slot` says where each representative's list

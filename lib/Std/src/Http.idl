@@ -395,7 +395,7 @@ unsendable headers =
         else Just "a header's name is not a token"
 
 badHeader : (String, String) -> Bool
-badHeader h = not (isToken (fst h)) or not (allBytes valueByte (snd h))
+badHeader h = (h |> fst |> isToken |> not) or (h |> snd |> allBytes valueByte |> not)
 
 -- `t` as an error may quote what the other side sent: at most 64
 -- characters, a control character or one that turns the direction of text
@@ -404,7 +404,7 @@ quoted : String -> String
 quoted t =
   let
     cs = V.fromList (S.chars t)
-    shown = S.fromChars (V.toList (V.map shownOr (V.take cs 64)))
+    shown = V.take cs 64 |> V.map shownOr |> V.toList |> S.fromChars
   in if V.len cs > 64 then "`" ++ shown ++ "`..." else "`" ++ shown ++ "`"
 
 shownOr : Char -> Char
@@ -690,7 +690,7 @@ trailer s most buf at seen =
 hexOf : String -> Maybe Int
 hexOf t
   | t == "" = Nothing
-  | otherwise = L.foldl hexStep (Just 0) (S.chars (S.toLower t))
+  | otherwise = t |> S.toLower |> S.chars |> L.foldl hexStep (Just 0)
 
 hexStep : Maybe Int -> Char -> Maybe Int
 hexStep Nothing ch = Nothing
@@ -784,13 +784,14 @@ allOf name headers = V.map snd (V.filter (named (S.toLower name)) headers)
 -- The options of every `Connection` header, in lower case: a list, so that
 -- `keep-alive, close` says `close`.
 connectionOptions : Vector (String, String) -> Vector String
-connectionOptions headers = V.filter nonEmpty (V.concatMap optionsOf (allOf "Connection" headers))
+connectionOptions headers =
+  headers |> allOf "Connection" |> V.concatMap optionsOf |> V.filter nonEmpty
 
 nonEmpty : String -> Bool
 nonEmpty t = not (S.isEmpty t)
 
 optionsOf : String -> Vector String
-optionsOf v = V.fromList (L.map lowerTrimmed (S.split "," v))
+optionsOf v = v |> S.split "," |> L.map lowerTrimmed |> V.fromList
 
 lowerTrimmed : String -> String
 lowerTrimmed t = S.toLower (S.trim t)
@@ -879,7 +880,7 @@ readRequestWithin lim alive s have =
     Ok (head, rest) ->
       let
         lines = S.split "\r\n" (bytesToString head)
-      in case requestLine (M.withDefault "" (L.head lines)) of
+      in case lines |> L.head |> M.withDefault "" |> requestLine of
         Err f -> Err f
         Ok (method, target, version) ->
           case headersOf (afterFirst lines) of
@@ -897,7 +898,7 @@ requestBody
   -> Result Failure (Request, Array UInt8, Bool) ! {Net | e}
 requestBody lim s rest method target version headers
   | not (hostOk version headers) = refused 400 "an HTTP/1.1 request has one Host, and it is a host"
-  | version == "HTTP/1.0" and not (V.isEmpty (allOf "Transfer-Encoding" headers)) =
+  | version == "HTTP/1.0" and (headers |> allOf "Transfer-Encoding" |> V.isEmpty |> not) =
     refused 400 "an HTTP/1.0 request is not chunked"
   | otherwise =
     case framingOf headers False of
@@ -1008,7 +1009,7 @@ bodiless method status = method == "HEAD" or status < 200 or status == 204 or st
 -- --- writing -----------------------------------------------------------------
 
 headLines : Vector (String, String) -> String
-headLines headers = S.concatAll (V.toList (V.map headLine headers))
+headLines headers = headers |> V.map headLine |> V.toList |> S.concatAll
 
 headLine : (String, String) -> String
 headLine (n, v) = n ++ ": " ++ v ++ "\r\n"
@@ -1044,7 +1045,7 @@ unsendableResponse r
 
 -- Is the connection to be kept after `r`, where it would have been?
 keepsAfter : Bool -> Response -> Bool
-keepsAfter keep r = keep and not (has "close" (connectionOptions (Response.headers r)))
+keepsAfter keep r = keep and (r |> Response.headers |> connectionOptions |> has "close" |> not)
 
 -- The length `r` is said with, answering `method`.
 lengthFor : String -> Response -> Vector (String, String)
@@ -1057,7 +1058,7 @@ lengthFor method r
     in if V.len given == 1 and M.isJust (lengthOf n)
       then V.fromList (("Content-Length", n) :: Nil)
       else V.fromList (("Content-Length", "0") :: Nil)
-  | otherwise = V.fromList (("Content-Length", showInt (bytesLength (Response.body r))) :: Nil)
+  | otherwise = V.fromList (("Content-Length", r |> Response.body |> bytesLength |> showInt) :: Nil)
 
 -- `r` to `s`, as an answer to a `GET`: see `writeResponseTo`.
 @pub
@@ -1484,7 +1485,7 @@ requestHead method u headers body
   | not (isToken method) = Err ("the method `" ++ method ++ "` is not a token")
   | not (allBytes targetByte u.target) = Err "the target has a space or a control character in it"
   | V.len (allOf "Host" headers) > 1 = Err "two Host headers"
-  | not (V.all (\(h : String) -> allBytes hostByte h) (allOf "Host" headers)) =
+  | headers |> allOf "Host" |> V.all (\(h : String) -> allBytes hostByte h) |> not =
     Err "a Host header that is not a host"
   | otherwise =
     case V.find clients headers of
@@ -1510,7 +1511,7 @@ requestHead method u headers body
     all = V.append own headers
 
 clients : (String, String) -> Bool
-clients h = hopByHop (S.toLower (fst h))
+clients h = h |> fst |> S.toLower |> hopByHop
 
 sendRequest : Limits -> String -> Url -> String -> Array UInt8 -> Result String Response ! {Net | e}
 sendRequest lim method u head body =

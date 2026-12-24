@@ -54,7 +54,7 @@ string text = P.chunk text
 stringCI : String -> Parser String String
 stringCI text =
   let
-    want = V.map Ch.toLower (V.fromArray (stringToChars text))
+    want = text |> stringToChars |> V.fromArray |> V.map Ch.toLower
   in P.label (debug text) (P.try (P.bind (P.takeP "a word" (V.len want)) (\(got : String) ->
     if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
 

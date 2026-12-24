@@ -45,4 +45,4 @@ multiply p a b =
 rows : {r c : Nat} -> Matrix r c -> List String
 rows m =
   toList (map (\(row : Vec c Int) ->
-    Std.String.unwords (Std.Collections.List.map showInt (toList row))) m)
+    row |> toList |> Std.Collections.List.map showInt |> Std.String.unwords) m)
