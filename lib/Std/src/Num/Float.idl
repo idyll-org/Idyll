@@ -363,21 +363,21 @@ pow x y
 -- limbs, since there is no `BigInt`.
 @pub
 fromDecimal : (digits : String) -> (e : Int) -> Float
-fromDecimal digits e =
-  let
+fromDecimal digits e
+  | count == 0 = 0.0
+  | count > mostDigits =
+    let
+      rest = pastZeros digits (start + mostDigits) n == n
+      tail = if rest then "" else "1"
+    in nearestOf (stringSlice digits start (start + mostDigits) ++ tail) (e + count - mostDigits - stringByteLength tail) (count + e)
+  | otherwise =
+    let
+      stop = zerosFrom digits n
+    in nearestOf (stringSlice digits start stop) (e + n - stop) (count + e)
+  where
     n = stringByteLength digits
     start = pastZeros digits 0 n
     count = n - start
-  in if count == 0
-    then 0.0
-    else if count > mostDigits
-      then let
-        rest = pastZeros digits (start + mostDigits) n == n
-        tail = if rest then "" else "1"
-      in nearestOf (stringSlice digits start (start + mostDigits) ++ tail) (e + count - mostDigits - stringByteLength tail) (count + e)
-      else let
-        stop = zerosFrom digits n
-      in nearestOf (stringSlice digits start stop) (e + n - stop) (count + e)
 
 -- More than the 768 digits the farthest tie between two floats can need, so
 -- what comes after them can only say which side of a tie this is.
@@ -554,10 +554,13 @@ bigCompare : (a : List Int) -> (b : List Int) -> Int
 bigCompare Nil Nil = 0
 bigCompare Nil (y :: ys) = 0 - 1
 bigCompare (x :: xs) Nil = 1
-bigCompare (x :: xs) (y :: ys) =
-  let
+bigCompare (x :: xs) (y :: ys)
+  | above != 0 = above
+  | x < y = 0 - 1
+  | x > y = 1
+  | otherwise = 0
+  where
     above = bigCompare xs ys
-  in if above != 0 then above else if x < y then 0 - 1 else if x > y then 1 else 0
 
 -- `a` - `b`, where `b` is no more than `a`.
 bigSub : (a : List Int) -> (b : List Int) -> List Int

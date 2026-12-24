@@ -111,15 +111,14 @@ bitLength (Big s mag) = magBits mag
 -- The `Int` it is, if it is one: `Nothing` outside `Int`'s range.
 @pub
 toIntExact : (n : BigInt) -> Maybe Int
-toIntExact (Big s mag) =
-  let
+toIntExact (Big s mag)
+  | bits < 64 = Just (wrapped s mag)
+  -- (`Int`'s smallest, -2^63, is the one 64-bit magnitude that fits)
+  | bits == 64 and s < 0 and arrayGetOr 0 mag 0 == 0 and arrayGetOr 0 mag 1 == 0 and arrayLen mag == 3 =
+    Just (wrapped s mag)
+  | otherwise = Nothing
+  where
     bits = magBits mag
-  in if bits < 64
-    then Just (wrapped s mag)
-    -- (`Int`'s smallest, -2^63, is the one 64-bit magnitude that fits)
-    else if bits == 64 and s < 0 and arrayGetOr 0 mag 0 == 0 and arrayGetOr 0 mag 1 == 0 and arrayLen mag == 3
-      then Just (wrapped s mag)
-      else Nothing
 
 -- Its low 64 bits, as an `Int`: what `toInt` is, as a conversion to a sized
 -- integer keeps the low bits.
@@ -272,7 +271,12 @@ newton n x = let y = quot (add x (quot n x)) (fromInt 2) in if lessThan y x then
 
 @pub
 compare : (x : BigInt) -> (y : BigInt) -> Ordering
-compare x y = let c = compareInt x y in if c < 0 then Less else if c == 0 then Equal else Greater
+compare x y
+  | c < 0 = Less
+  | c == 0 = Equal
+  | otherwise = Greater
+  where
+    c = compareInt x y
 
 -- `-1`, `0` or `1`, as `x` is below, at or above `y`.
 compareInt : (x : BigInt) -> (y : BigInt) -> Int
@@ -401,7 +405,7 @@ fromStringRadix radix s =
     n = stringByteLength s
     negative = if 0 < n then stringByteAt s 0 == 45 else False
     from = if negative then 1 else 0
-  in if radix < 2 or 36 < radix or n < from + 1
+  in if radix < 2 or 36 < radix or n <= from
     then Nothing
     else let
       k = chunkDigits radix
@@ -425,11 +429,11 @@ readFrom
   -> (mag : Array Int)
   -> Maybe (Array Int)
 readFrom r k big s i n chunk count mag
-  | n < i + 1 = Just (magMulSmall mag (power r count) chunk)
+  | n <= i = Just (magMulSmall mag (power r count) chunk)
   | otherwise =
     let
       d = digitValue (stringByteAt s i)
-    in if d < 0 or r < d + 1
+    in if d < 0 or r <= d
       then Nothing
       else if count + 1 == k
         then readFrom r k big s (i + 1) n 0 0 (magMulSmall mag big (chunk * r + d))
@@ -501,7 +505,7 @@ popCount (Big s mag) = popFrom mag 0 0
 @terminating
 popFrom : (mag : Array Int) -> (i : Int) -> (acc : Int) -> Int
 popFrom mag i acc
-  | arrayLen mag < i + 1 = acc
+  | arrayLen mag <= i = acc
   | otherwise = popFrom mag (i + 1) (acc + Std.Num.Bits.popCount (arrayGetOr 0 mag i))
 
 -- `op` (0 and, 1 or, 2 xor) on two's complement limbs, one more than
@@ -522,7 +526,7 @@ bitwiseFrom
   -> (acc : Array Int)
   -> Array Int
 bitwiseFrom op a b i n acc
-  | n < i + 1 = acc
+  | n <= i = acc
   | otherwise =
     let
       x = arrayGetOr 0 a i
@@ -540,14 +544,14 @@ twos s mag n
 @terminating
 flipFrom : (mag : Array Int) -> (i : Int) -> (n : Int) -> (acc : Array Int) -> Array Int
 flipFrom mag i n acc
-  | n < i + 1 = acc
+  | n <= i = acc
   | otherwise = flipFrom mag (i + 1) n (arrayPush acc (bitXor (arrayGetOr 0 mag i) 2147483647))
 
 -- `mag` with zero limbs on top, to `n` of them.
 @terminating
 padFrom : (mag : Array Int) -> (i : Int) -> (n : Int) -> Array Int
 padFrom mag i n
-  | n < i + 1 = mag
+  | n <= i = mag
   | otherwise = padFrom (arrayPush mag 0) (i + 1) n
 
 -- The number two's complement limbs stand for: negative if the top limb's
@@ -621,7 +625,7 @@ instance Hash BigInt where
 @terminating
 hashFrom : (mag : Array Int) -> (i : Int) -> (h : Int) -> Int
 hashFrom mag i h
-  | arrayLen mag < i + 1 = h
+  | arrayLen mag <= i = h
   | otherwise = hashFrom mag (i + 1) (combine h (arrayGetOr 0 mag i))
 
 -- There is no width to shift within, so `ushr` is `shr`; and `popCount`
@@ -667,11 +671,13 @@ limbBits x k
 
 -- `-1`, `0` or `1`, as `a` is below, at or above `b`.
 magCompare : (a : Array Int) -> (b : Array Int) -> Int
-magCompare a b =
-  let
+magCompare a b
+  | n < m = 0 - 1
+  | m < n = 1
+  | otherwise = compareFrom a b (n - 1)
+  where
     n = arrayLen a
     m = arrayLen b
-  in if n < m then 0 - 1 else if m < n then 1 else compareFrom a b (n - 1)
 
 @terminating
 compareFrom : (a : Array Int) -> (b : Array Int) -> (i : Int) -> Int
@@ -696,7 +702,7 @@ addFrom
   -> (acc : Array Int)
   -> Array Int
 addFrom a b i n carry acc
-  | n < i + 1 = if carry == 0 then acc else arrayPush acc carry
+  | n <= i = if carry == 0 then acc else arrayPush acc carry
   | otherwise =
     let
       t = arrayGetOr 0 a i + arrayGetOr 0 b i + carry
@@ -716,7 +722,7 @@ subFrom
   -> (acc : Array Int)
   -> Array Int
 subFrom a b i n borrow acc
-  | n < i + 1 = acc
+  | n <= i = acc
   | otherwise =
     let
       t = arrayGetOr 0 a i - arrayGetOr 0 b i - borrow
@@ -738,7 +744,7 @@ mulSmallFrom
   -> (acc : Array Int)
   -> Array Int
 mulSmallFrom a m i n carry acc
-  | n < i + 1 = pushCarry carry acc
+  | n <= i = pushCarry carry acc
   | otherwise =
     let
       t = arrayGetOr 0 a i * m + carry
@@ -755,17 +761,14 @@ pushCarry carry acc
 -- `a[i] * b[k - i]`, whose low and high halves are summed apart, so that
 -- neither sum wraps for fewer than 2^31 terms.
 magMul : (a : Array Int) -> (b : Array Int) -> Array Int
-magMul a b =
-  let
+magMul a b
+  | n == 0 or m == 0 = #[; ]
+  | m == 1 = magMulSmall a (arrayGetOr 0 b 0) 0
+  | n == 1 = magMulSmall b (arrayGetOr 0 a 0) 0
+  | otherwise = trim (nextColumn a b n m 0 0 #[; ])
+  where
     n = arrayLen a
     m = arrayLen b
-  in if n == 0 or m == 0
-    then #[; ]
-    else if m == 1
-      then magMulSmall a (arrayGetOr 0 b 0) 0
-      else if n == 1
-        then magMulSmall b (arrayGetOr 0 a 0) 0
-        else trim (nextColumn a b n m 0 0 #[; ])
 
 -- Column `k` on, with `carry` from the columns before it.
 @terminating
@@ -960,7 +963,7 @@ shiftBitsFrom
   -> (acc : Array Int)
   -> Array Int
 shiftBitsFrom a k i n carry acc
-  | n < i + 1 = if carry == 0 then acc else arrayPush acc carry
+  | n <= i = if carry == 0 then acc else arrayPush acc carry
   | otherwise =
     let
       t = shl (arrayGetOr 0 a i) k + carry
@@ -981,7 +984,7 @@ unshiftFrom
   -> (acc : Array Int)
   -> Array Int
 unshiftFrom a k i n acc
-  | n < i + 1 = acc
+  | n <= i = acc
   | otherwise =
     unshiftFrom a k (i + 1) n (arrayPush acc (bitAnd (ushr (arrayGetOr 0 a i) k + shl (arrayGetOr 0 a (i + 1)) (31 - k)) 2147483647))
 
