@@ -27,68 +27,55 @@ transfer from to amount =
   Stm.atomically (\u ->
     let
       balance = Stm.readTVar from
-    in let
       c = Stm.check (balance >= amount)
-    in let w = Stm.writeTVar from (balance - amount) in Stm.modifyTVar to (\b -> b + amount))
+      w = Stm.writeTVar from (balance - amount)
+    in Stm.modifyTVar to (\b -> b + amount))
 
 -- `k` transfers of 1, each way round.
 shuffle : (a : [] TVar Int) -> (b : [] TVar Int) -> (k : [] Int) -> () ! {Thread, Div}
 shuffle a b k =
-  if k <= 0 then () else let u = transfer a b 1 in let w = transfer b a 1 in shuffle a b (k - 1)
+  if k <= 0
+    then ()
+    else let
+      u = transfer a b 1
+      w = transfer b a 1
+    in shuffle a b (k - 1)
 
 main : () -> () ! Eff
 main () =
   let
     fibs = Thread.parMap fib (20 :: 21 :: 22 :: Nil)
-  in let
     u = putStrLn ("fib, on three threads: " ++ showList fibs)
-  in let
     ch = Thread.newChannel ()
-  in let
     p = Thread.spawn (\v -> produce ch 1 500)
-  in let
     q = Thread.spawn (\v -> produce ch 501 500)
-  in let
     w = putStrLn ("1 to 1000, from two threads: " ++ showInt (drain ch 1000 0))
-  in let
     a = Stm.newTVarIO 100
-  in let
     b = Stm.newTVarIO 100
-  in let
     ts = Thread.parMap (\i -> shuffle a b 1000) (1 :: 2 :: 3 :: 4 :: Nil)
-  in let
     total = Stm.atomically (\v -> Stm.readTVar a + Stm.readTVar b)
-  in let
     x =
       putStrLn ("after 8000 transfers: " ++ showInt (Stm.readTVarIO a) ++ " and " ++ showInt (Stm.readTVarIO b) ++ ", " ++ showInt total ++ " in all")
-  in -- `orElse`: the first would wait for an account to hold 1000
-  let
+    -- `orElse`: the first would wait for an account to hold 1000
     which =
       Stm.atomically (\v ->
         Stm.orElse (\y -> let c = Stm.check (Stm.readTVar a >= 1000) in "the first") (\y ->
           "the second"))
   in let
     y = putStrLn ("orElse took " ++ which)
-  in -- releases: told on a channel as each thread ends
-  let
+    -- releases: told on a channel as each thread ends
     told = Thread.newChannel ()
-  in let
     ok = Thread.spawn (\v -> Thread.finally (\w -> Thread.send told "returned") (\w -> fib 15))
-  in let
     r1 =
       putStrLn ("a thread that answered " ++ showInt (Thread.await ok) ++ ": " ++ Thread.receive told)
-  in let
     bad =
       Thread.spawn (\v -> Thread.finally (\w -> Thread.send told "failed") (\w -> abort "no" + 1))
-  in let
     r2 = putStrLn ("a thread that aborted: " ++ Thread.receive told)
-  in -- the slow one loses the race, and is cancelled in its sleep
-  let
+    -- the slow one loses the race, and is cancelled in its sleep
     r =
       Thread.race (\v ->
         Thread.finally (\w -> Thread.send told "cancelled") (\w ->
           let z = sleep 3600000 in 0)) (\v -> fib 10)
-  in let
     r3 = putStrLn ("the race went to " ++ winner r ++ "; the sleeper was " ++ Thread.receive told)
   in case Thread.timeout 20 (\v -> let z = sleep 3600000 in 1) of
     Just n -> putStrLn "the timeout waited an hour"

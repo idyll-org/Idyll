@@ -230,7 +230,6 @@ insertIn hk shift key val (Collision ch pairs) =
 insertIn hk shift key val (Bitmap bitmap slots) =
   let
     bit = bitAt hk shift
-  in let
     i = slotIndex bitmap bit
   in if bitAnd bitmap bit == 0
     then (Bitmap (bitOr bitmap bit) (arrayInsert slots i (Entry hk key val)), True)
@@ -264,7 +263,6 @@ split shift h1 k1 v1 h2 k2 v2 =
     then Collision h1 #[(k1, v1); (k2, v2)]
     else let
       i1 = bitAnd (ushr h1 shift) 31
-    in let
       i2 = bitAnd (ushr h2 shift) 31
     in if i1 == i2
       then Bitmap
