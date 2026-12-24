@@ -876,6 +876,12 @@ pub fn is_package_name(name: &str) -> bool {
     cs.next().is_some_and(|c| c.is_ascii_uppercase()) && cs.all(|c| c.is_ascii_alphanumeric())
 }
 
+/// A package name to suggest for `name`: [`as_package_name`], if that is one
+/// a package can have.
+pub fn suggested_name(name: &str) -> Option<String> {
+    Some(as_package_name(name)).filter(|n| is_package_name(n) && n != idyllic::stdlib::NAME)
+}
+
 /// `name` as a package name, for suggesting one: each run of letters and
 /// digits capitalised, and everything else dropped. An initialism comes out as
 /// a word -- `mini-ml` as `MiniMl` -- which a person may want to write
@@ -919,10 +925,12 @@ impl Manifest {
         if manifest.is_package && read && !is_package_name(&manifest.name.to_string()) {
             manifest.problems.push(format!(
                 "`{}` is not a package name: a package is written where a module is, \
-                 so it is `{}` rather than `{}`",
+                 so it {}",
                 manifest.name,
-                as_package_name(&manifest.name.to_string()),
-                manifest.name
+                match suggested_name(&manifest.name) {
+                    Some(better) => format!("is `{better}` rather than `{}`", manifest.name),
+                    None => "starts with a capital letter, and has only letters and digits after it".to_string(),
+                }
             ));
         }
         if inherits.version || !inherits.deps.is_empty() {
@@ -1022,6 +1030,28 @@ impl Manifest {
     pub fn profile(&self, name: &str) -> ProfileConfig {
         self.profiles.get(name).cloned().unwrap_or_default()
     }
+}
+
+/// Why there is no package at `path` to build: it is not there, or it is a
+/// directory with neither a manifest nor a module in it. `None` when there
+/// is something to build, right or wrong.
+pub fn missing(path: &Path) -> Option<String> {
+    if !path.exists() {
+        return Some(format!("there is no file or directory `{}`", path.display()));
+    }
+    if !path.is_dir() || manifest_path(path).is_some() || misnamed_manifest(path).is_some() || path.join("src").is_dir() {
+        return None;
+    }
+    let mut files = Vec::new();
+    if collect_idl(path, path, &mut files).is_err() || !files.is_empty() {
+        return None;
+    }
+    let dir = canonical(path);
+    let shown = crate::workspace::shown;
+    Some(match enclosing_root(&dir.join("Main.idl")) {
+        Some(around) => format!("there is no Idyll.toml in {}: the package around it is {}", shown(&dir), shown(&around)),
+        None => format!("there is no Idyll.toml in {}: `idyll new NAME` makes a package", shown(&dir)),
+    })
 }
 
 /// The package directory a file belongs to: the nearest ancestor holding a
