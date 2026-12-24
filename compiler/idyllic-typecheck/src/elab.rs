@@ -20,6 +20,7 @@
 //! elaborated for their meaning and their usage dropped.
 
 use super::core::{self, lit_builtin, CoMethod, Core, Level, Lvl, MetaVar, Note};
+use super::handlers::{RowWant, Wanted};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -678,6 +679,63 @@ impl Checker {
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
         let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
+    }
+
+    /// Leaving `part` of what is at `node`, checked in `ctx`, for the context
+    /// it is in, of `outer` variables: what it does is said where those bound
+    /// in it (a constructor's arguments, a handler's clause's) are not there,
+    /// so it may be told by none of them. An `Exn t` with such a `t`, kept as
+    /// it is, would be read as whatever is bound in `t`'s place next, and
+    /// what is thrown be taken for one of that.
+    ///
+    /// What is still to be found there may not come to depend on them, where
+    /// that can be said now ([`Self::narrow_in`]); where it can't, it is looked
+    /// at again once the definition is closed ([`Wanted::Left`]).
+    pub(super) fn leave_effects(&mut self, ctx: &Ctx, outer: Lvl, node: NodeId, part: &'static str, usage: &mut Usage) {
+        if usage.is_unknown() || usage.effects.is_empty() || ctx.lvl == outer {
+            return;
+        }
+        // (not `take_effects`: it still calls what it does)
+        let effects = self.row(std::mem::take(&mut usage.effects).into_iter());
+        // (read back far from every level there is: what is still to be found
+        // may be applied to a part of what an inner match bound)
+        let core = self.quote(FAR, effects.clone());
+        let inside = |l: Lvl| (outer..FAR).contains(&l);
+        if !mentions_level(&core, FAR, &inside) && !unknown_in(&core) {
+            usage.add_effect(effects);
+            return;
+        }
+        let kept: Vec<Lvl> = ctx.bound_levels().filter(|l| *l < outer).collect();
+        self.narrow_in(FAR, &effects, &kept);
+        let parts = self.row_parts(&effects);
+        let (lost, left): (Vec<_>, Vec<_>) =
+            parts.labels.into_iter().chain(parts.tails).map(|(_, v)| v).partition(|v| told_by(&self.quote(FAR, v.clone()), outer));
+        if !lost.is_empty() {
+            let lost = self.row(lost.into_iter());
+            self.error(node, TypeErrorKind::EffectEscapes { part, effects: self.quote(FAR, lost) });
+            usage.add_effect(Rc::new(Value::Error));
+        }
+        let left = self.row(left.into_iter());
+        let core = self.quote(FAR, left.clone());
+        let mut open = mentions_level(&core, FAR, &inside);
+        // (a search is made with all there is in `ctx`, applied to none of it)
+        core.each_node(&mut |c| open |= matches!(&**c, Core::Meta(m) if self.placeholders.contains(m)));
+        if open {
+            let wanted = Wanted::Left { part, effects: left.clone(), outer };
+            self.row_wants.push(RowWant { ctx: ctx.clone(), node, wanted });
+        }
+        usage.add_effect(left);
+    }
+
+    /// The effects left with something still to be found in them, now that
+    /// nothing is (see [`Self::leave_effects`]).
+    pub(super) fn check_left(&mut self, node: NodeId, part: &'static str, effects: &Rc<Value>, outer: Lvl) {
+        let parts = self.row_parts(effects);
+        let lost = parts.labels.into_iter().chain(parts.tails).map(|(_, v)| v).filter(|v| told_by(&self.quote(FAR, v.clone()), outer));
+        let lost = self.row(lost);
+        if !self.row_is_empty(&lost) {
+            self.error(node, TypeErrorKind::EffectEscapes { part, effects: self.quote(FAR, lost) });
+        }
     }
 
     /// A row has one effect of each head: two with the same head (`State
@@ -2519,7 +2577,7 @@ impl Checker {
             },
             TermKind::Let(groups, body) => {
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
-                let (body_c, ty, usage) = self.infer(&ctx2, body);
+                let (body_c, ty, mut usage) = self.infer(&ctx2, body);
                 // the type may not mention what only has a value at run time
                 let quoted = self.quote(ctx2.lvl, ty.clone());
                 let escaped = (ctx.lvl..ctx2.lvl)
@@ -2531,6 +2589,7 @@ impl Checker {
                     }
                     None => ty,
                 };
+                self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
                 self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
                 (Self::wrap_lets(body_c, wraps), ty, Self::leave_groups(usage, pending))
             }
@@ -2959,7 +3018,8 @@ impl Checker {
             },
             (TermKind::Let(groups, body), _) => {
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
-                let (body_c, usage) = self.check(&ctx2, body, expected.clone());
+                let (body_c, mut usage) = self.check(&ctx2, body, expected.clone());
+                self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
                 self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
                 (Self::wrap_lets(body_c, wraps), Self::leave_groups(usage, pending))
             }
@@ -3679,6 +3739,9 @@ pub(super) const IMPLICIT: &str = "the implicit argument ";
 /// How a metavariable made with no type to say is described, if it is a type.
 const TYPES: [&str; 4] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"];
 
+/// What [`Checker::leave_effects`] calls the body of a `let`.
+const LET: &str = "the body of this";
+
 /// Further than every level there is.
 const FAR: Lvl = 1 << 32;
 
@@ -3731,6 +3794,14 @@ fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
         None
     });
     found.get()
+}
+
+/// Whether `c`, read at [`FAR`], mentions a variable bound outside it from
+/// the level `outer` on, other than as what something still to be found is
+/// applied to, which need not depend on it.
+fn told_by(c: &Rc<Core>, outer: Lvl) -> bool {
+    let known = c.transform(0, &|c, _| meta_head(c).map(|_| Rc::new(Core::Error)));
+    mentions_level(&known, FAR, &|l| (outer..FAR).contains(&l))
 }
 
 /// A part of a definition that runs only where something says `! Div`

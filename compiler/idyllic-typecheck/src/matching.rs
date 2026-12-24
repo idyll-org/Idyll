@@ -135,6 +135,9 @@ struct Matcher {
     failed: bool,
 }
 
+/// What [`Checker::leave_effects`] calls an alternative.
+const ALTERNATIVE: &str = "an alternative of this";
+
 /// What to do with the first problem.
 enum Step {
     /// every pattern settled: this is the case
@@ -329,6 +332,7 @@ impl Checker {
                 let ctx2 = ctx.bind_keyed(key, "_", s_ty, grade);
                 let (core, mut usage) =
                     self.run_match(&ctx2, nid, clauses, problems(ctx.lvl), goal.clone(), vec![ctx.lvl], failed);
+                self.leave_effects(&ctx2, ctx.lvl, nid, ALTERNATIVE, &mut usage);
                 // what the scrutinee uses, as often as its variable is used
                 let mut n = usage.take(Some(key));
                 if let Some(m) = meta {
@@ -1149,6 +1153,7 @@ impl Checker {
         let (problems, failed) = self.with_problems(parent, tops, w, clauses, &set_aside);
         args.push(w);
         let (core, mut usage) = self.run_match(&ctx2, scrutinee.id, clauses, problems, goal2, args, failed);
+        self.leave_effects(&ctx2, ctx.lvl, scrutinee.id, ALTERNATIVE, &mut usage);
         // what `e` uses, as often as `w` is used
         let mut n = usage.take(Some(key));
         if let Some(m) = meta {
@@ -1435,6 +1440,7 @@ impl Checker {
                                     if m.failed {
                                         u = Usage::unknown();
                                     }
+                                    self.leave_effects(&ctx2, ctx.lvl, m.node, ALTERNATIVE, &mut u);
                                     let whole = (!m.unnamed.contains(&k)).then(|| ctx.slot_name(k).clone());
                                     for (lvl, key, hint, grade) in delta.iter().rev().filter(|_| !absurd) {
                                         // a field that is a type (an associated type) is
