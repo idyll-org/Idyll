@@ -29,8 +29,14 @@
 //!   in `Ex` says what it holds, so nothing would keep one of it to a use.
 //!   With a grade that keeps it to one, written, the data type is linear
 //!   ([`Checker::hidden_in`]);
-//! - and no top-level definition is of a linear type, every use of it
-//!   being the same value.
+//! - no top-level definition is of a linear type, every use of it
+//!   being the same value;
+//! - and no value of a linear type is held where an operation may be
+//!   resumed more than once (`@many`): a handler that resumes it twice runs
+//!   the rest of the computation twice, each time with the same value, so
+//!   a variable of a linear type is not bound around such an operation, and
+//!   no argument of one is given before another that performs one
+//!   ([`Checker::note_held`]).
 
 use super::value::{Elim, VTy, Value};
 use super::elab::Pending;
@@ -334,6 +340,17 @@ impl Checker {
         }
     }
 
+    /// A value of type `ty`, a variable `name` (or an argument, if `None`),
+    /// held while what `usage` is of runs: if that may resume an operation
+    /// more than once, it is to be of no linear type, which is seen once
+    /// both are known.
+    pub(super) fn note_held(&mut self, ctx: &Ctx, node: NodeId, name: Option<&str>, ty: &VTy, usage: &Usage) {
+        let Some(effects) = self.effects_of(usage) else { return };
+        let name = name.map(str::to_string);
+        let wanted = super::handlers::Wanted::Held { name, ty: ty.clone(), effects };
+        self.row_wants.push(super::handlers::RowWant { ctx: ctx.clone(), node, wanted });
+    }
+
     /// The variables a `let` bound, from level `from` of `ctx` on, used in
     /// its body as `usage` says: those of a linear type at most once. (A
     /// `let`'s uses are charged to its right-hand side, its binder having
@@ -351,6 +368,7 @@ impl Checker {
             let (name, ty) = ctx.types[l].clone();
             let used = usage.clone().take(Some(key));
             self.linear_usage(ctx, node, &name, &ty, &used);
+            self.note_held(ctx, node, Some(&name), &ty, usage);
         }
     }
 
