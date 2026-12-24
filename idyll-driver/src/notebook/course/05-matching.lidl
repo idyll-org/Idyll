@@ -34,7 +34,7 @@ use Vec.*
 
 Define `tail : Vec (S n) a -> Vec n a`: all but the first element. Fill in
 the goal `?rest`: edit the cell below (`Enter`), then check it with
-`Space l k`.
+`Space L k`.
 
 ```idyll id=exercise
 tail : Vec (S n) a -> Vec n a

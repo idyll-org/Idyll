@@ -22,7 +22,7 @@ A variable a signature uses but does not bind, like `a` and `b` in
 
 Define `compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c`, which
 applies the second function, then the first. `?todo` is the goal to fill
-in. Edit the cell below (`Enter`), then check it with `Space l k`.
+in. Edit the cell below (`Enter`), then check it with `Space L k`.
 
 ```idyll id=exercise
 compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c

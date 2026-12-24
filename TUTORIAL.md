@@ -264,8 +264,8 @@ well-typed little language, twenty lessons in four parts. Each lesson is
 a notebook: the explanation in its text, what it uses in its code cells,
 and one exercise in a cell of its own, which the checker marks. Run `idyll`
 on a terminal and choose **Learn**, or type `:learn` (or `:learn 4`) at a
-notebook's prompt. In a lesson `Space l k` checks the exercise, `Space l h`
-gives a hint, `Space l s` a solution, and `Space l n` goes on; a question
+notebook's prompt. In a lesson `Space L k` checks the exercise, `Space L h`
+gives a hint, `Space L s` a solution, and `Space L n` goes on; a question
 about what the checker will do is answered at the prompt, `:answer Type 1`.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).

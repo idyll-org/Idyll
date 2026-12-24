@@ -4,7 +4,9 @@
 //!
 //! Two modes, as Helix has them. In **normal** mode keys move and act:
 //! `h` `j` `k` `l` (and the arrows), `w` `b` `e` by words, `gh` `gl` to
-//! the line's ends, `gg` `ge` to the cell's; `x` selects the line (again,
+//! the line's ends, `gg` `ge` to the cell's, `gd` to the definition of the
+//! name at the cursor and `K` says what it is (the view asks the language
+//! server); `x` selects the line (again,
 //! the next too), `d` deletes what is selected, or the character under the
 //! cursor, `c` does that and inserts, `y` copies and `p` `P` paste after
 //! or before, `u` `U` undo and redo; `i` `a` `I` `A` `o` `O` insert, and
@@ -32,6 +34,10 @@ pub enum Edit {
     Changed,
     /// the cell is left
     Leave,
+    /// `K`: what the name at the cursor is (hover)
+    Hover,
+    /// `g d`: go to the definition of the name at the cursor
+    Definition,
 }
 
 pub struct CellEditor {
@@ -107,6 +113,19 @@ impl CellEditor {
     pub fn position(&self) -> (usize, usize) {
         let line = self.text.char_to_line(self.cursor);
         (line, self.cursor - self.text.line_to_char(line))
+    }
+
+    /// The cursor, as a character of the text.
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    /// The cursor put at character `at` (or the end, if the text is
+    /// shorter), nothing selected.
+    pub fn put_cursor(&mut self, at: usize) {
+        self.cursor = at.min(self.text.len_chars());
+        self.anchor = None;
+        self.column = None;
     }
 
     /// What is selected, as a range of characters, end excluded.
@@ -319,6 +338,7 @@ impl CellEditor {
                 KeyCode::Char('e') => self.cursor = self.line_start(self.lines() - 1),
                 KeyCode::Char('h') => self.cursor = self.line_start(line),
                 KeyCode::Char('l') => self.cursor = self.line_end(line),
+                KeyCode::Char('d') => return Edit::Definition,
                 _ => {}
             }
             self.anchor = None;
@@ -330,6 +350,7 @@ impl CellEditor {
             KeyCode::Esc => return Edit::Leave,
             KeyCode::Char('c') if ctrl => return Edit::Leave,
             KeyCode::Char('g') => self.pending_g = true,
+            KeyCode::Char('K') => return Edit::Hover,
             KeyCode::Char('%') => self.select_all(),
             // a word moved over is selected, as Helix has it, so that `d`
             // and `c` act on it

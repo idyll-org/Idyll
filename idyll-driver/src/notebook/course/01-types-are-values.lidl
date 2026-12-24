@@ -21,7 +21,7 @@ The `[1]` or `[0..1]` in it says how often an argument is used, and
 Define `pick : (b : Bool) -> Pick b`, where `pick True` is 42 and
 `pick False` is "forty-two". `?int` and `?string` are goals: places you
 have still to fill in, which the checker reminds you of with the type each
-one wants. Edit the cell below (`Enter`), then check it with `Space l k`.
+one wants. Edit the cell below (`Enter`), then check it with `Space L k`.
 
 ```idyll id=exercise
 Pick : Bool -> Type
