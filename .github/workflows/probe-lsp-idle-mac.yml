@@ -1,0 +1,34 @@
+# A one-off probe, not for master: does `idyll lsp` use CPU while idle on an
+# Apple silicon Mac, with a scripted client and with VS Code?
+name: probe lsp idle on a Mac
+on:
+  push:
+    branches: [probe/lsp-idle-mac]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          runtimes: "false"
+      - name: Build
+        run: cd idyll-driver && cargo build --release
+      - name: Scripted client, left idle
+        run: |
+          E=$PWD/target/release/idyll
+          for f in editors/vscode/test/e2e/fixture/src/Main.idl examples/interpreter/src/Eval.idl lib/Std/src/Collections/List.idl boot/src/Parse.idl; do
+            echo "== $f"; python3 -I .github/probe/idle.py "$E" "$f" 40 || true
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: VS Code, left idle
+        run: |
+          cd editors/vscode && npm ci --no-audit --no-fund
+          cp ../../.github/probe/idle.test.js test/e2e/suite/ && cp ../../.github/probe/probe-run.js test/e2e/ && rm test/e2e/suite/lsp.test.js
+          PROBE_WS=$GITHUB_WORKSPACE PROBE_FILES=lib/Std/src/Collections/List.idl,examples/interpreter/src/Eval.idl,editors/vscode/test/e2e/fixture/src/Main.idl PROBE_SETTLE=40000 PROBE_ROUNDS=8 \
+            IDYLL_SERVER=$GITHUB_WORKSPACE/target/release/idyll node test/e2e/probe-run.js 2>&1 | grep -vE "^\s*$" | grep -E "servers|cpu |passing|failing|Error|^ +[0-9]+ |Call graph|Thread_|\+ " | head -400
