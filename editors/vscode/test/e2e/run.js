@@ -7,7 +7,7 @@
 // debug build (`target/debug/idyll`) is used. VS Code is downloaded into
 // `.vscode-test/` on the first run (`VSCODE_VERSION` pins one;
 // `VSCODE_PATH` names one already on disk instead). The
-// fixture package (`fixture/`) is copied to a scratch directory, so the
+// fixture package (`Demo/`) is copied to a scratch directory, so the
 // tests may edit it freely; `IDYLL_HOME` points into that scratch directory
 // too, so nothing installed on the machine is read or written. Running a
 // test from its lens needs Glade, Idyll's runtime: `IDYLL_GLADE`, or a
@@ -90,7 +90,7 @@ async function main() {
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "idyll-vscode-e2e-"));
   const workspace = path.join(scratch, "Demo");
-  fs.cpSync(path.join(__dirname, "fixture"), workspace, { recursive: true });
+  fs.cpSync(path.join(__dirname, "Demo"), workspace, { recursive: true });
   fs.mkdirSync(path.join(workspace, ".vscode"), { recursive: true });
   fs.writeFileSync(
     path.join(workspace, ".vscode", "settings.json"),

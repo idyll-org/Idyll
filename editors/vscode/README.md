@@ -164,7 +164,7 @@ arguments typed for it, and a check of the colour themes (`node --test`, no
 VS Code needed).
 `npm run test:e2e` runs the real VS Code, headless (under `xvfb-run -a` on
 Linux), with this extension, against `idyll lsp` on a small package
-(`test/e2e/fixture`), and asks for each of the server's features through
+(`test/e2e/Demo`), and asks for each of the server's features through
 VS Code's own commands: `IDYLL_SERVER` names the `idyll` to serve (the
 checkout's `target/debug/idyll` by default), `IDYLL_GLADE` a `glade` to run
 the Test lens with (without one, that test is skipped), and `VSCODE_PATH`

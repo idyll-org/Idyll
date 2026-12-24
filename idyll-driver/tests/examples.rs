@@ -67,12 +67,12 @@ fn every_example_builds() {
 
 #[test]
 fn hello_greets_and_counts_down() {
-    assert_eq!(printed("hello"), "Hello, world!\n3\n2\n1\nliftoff!\n");
+    assert_eq!(printed("Hello"), "Hello, world!\n3\n2\n1\nliftoff!\n");
 }
 
 #[test]
 fn effects_are_handled_each_their_own_way() {
-    let out = printed("effects");
+    let out = printed("Effects");
     for line in [
         "  log: 6 is even: halve it",
         "  8 steps",
@@ -91,7 +91,7 @@ fn effects_are_handled_each_their_own_way() {
 #[test]
 fn vectors_multiply_matrices_of_the_right_sizes() {
     assert_eq!(
-        printed("vectors"),
+        printed("Vectors"),
         "a times b:\n58 64\n139 154\nb transposed:\n7 9 11\n8 10 12\n\
          primes at 3: 7\nprimes at 9: out of range\ndouble 21: 42\n"
     );
@@ -100,7 +100,7 @@ fn vectors_multiply_matrices_of_the_right_sizes() {
 #[test]
 fn linear_sorts_in_place_and_redeems_its_tickets() {
     assert_eq!(
-        printed("linear"),
+        printed("Linear"),
         "square 7: 49\nidentity: 42\nfirstOr: 2\nsorted in place: 3 4 5 9 15 26 31 58\nseats: 42\n"
     );
 }
@@ -108,7 +108,7 @@ fn linear_sorts_in_place_and_redeems_its_tickets() {
 #[test]
 fn buffers_run_on_the_model_of_memory_and_its_faults_are_caught() {
     assert_eq!(
-        printed("buffers"),
+        printed("Buffers"),
         "sum of squares below 10: 285, as the specification says\nand on the stack: 285\nreversed: 101 100 99 98 97\n\
          read after free: fault: buffer 0 used after it was freed\n\
          past the end: fault: index 4 out of bounds of buffer 0, of length 4\nleaked: 0\n"
@@ -118,7 +118,7 @@ fn buffers_run_on_the_model_of_memory_and_its_faults_are_caught() {
 #[test]
 fn threads_share_work_a_channel_and_accounts() {
     assert_eq!(
-        printed("threads"),
+        printed("Threads"),
         "fib, on three threads: 6765, 10946, 17711\n1 to 1000, from two threads: 500500\n\
          after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n\
          a thread that answered 610: returned\na thread that aborted: failed\n\
@@ -128,7 +128,7 @@ fn threads_share_work_a_channel_and_accounts() {
 
 #[test]
 fn the_interpreter_runs_its_programs() {
-    let out = printed("interpreter");
+    let out = printed("Interpreter");
     for line in [
         "  = 7, in 5 steps",
         "  = 3628800, in 96 steps",
@@ -146,7 +146,7 @@ fn the_interpreter_runs_its_programs() {
 
 #[test]
 fn the_tour_runs() {
-    let out = printed("tour");
+    let out = printed("Tour");
     for line in [
         "a triangle with area 6.0",
         "degenerate: #[Just(\"a rectangle\")]",
@@ -179,7 +179,7 @@ fn printed_with(name: &str, args: &[&str]) -> String {
 fn rock_paper_scissors_plays_a_game_fed_its_moves() {
     // `--demo`: the moves given by `withInput`, the machine's seeded, so the
     // game is the same every time, with nothing typed
-    let out = printed_with("rps", &["--demo"]);
+    let out = printed_with("RockPaperScissors", &["--demo"]);
     for line in [
         "your move (rock / paper / scissors, or quit): I played rock. It's a tie.",
         "I do not know what that is: nonsense",
@@ -192,7 +192,7 @@ fn rock_paper_scissors_plays_a_game_fed_its_moves() {
 
 #[test]
 fn miniml_types_and_runs_its_programs() {
-    let out = printed_with("miniml", &["--demo"]);
+    let out = printed_with("MiniML", &["--demo"]);
     for line in [
         "> 7 : Int",
         "> 3628800 : Int",
@@ -212,7 +212,7 @@ fn miniml_types_and_runs_its_programs() {
 #[test]
 fn the_examples_own_tests_pass() {
     // their `@test` definitions, as `idyll test` runs them
-    for (name, count) in [("tour", 4), ("rps", 4), ("miniml", 23), ("buffers", 5)] {
+    for (name, count) in [("Tour", 4), ("RockPaperScissors", 4), ("MiniML", 23), ("Buffers", 5)] {
         let dir = example(name, "test");
         let printed = common::on_big_stack(|| {
             let out = pipeline::build_tests(&dir, Profile::Debug, &common::OPTS, &Default::default());
