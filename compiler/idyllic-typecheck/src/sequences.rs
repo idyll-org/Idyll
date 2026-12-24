@@ -102,10 +102,12 @@ impl Checker {
         let Value::Pi { icit: Icit::Auto, grade, dom, cod, .. } = &*forced else { return failed(self) };
         let instance = self.auto_argument_by_head(ctx, t.id, dom.clone());
         let instance_v = self.eval(&ctx.env, &instance);
+        let mut found = Usage::none();
+        self.charge_found(ctx, t.id, &instance, grade, &mut found);
         let f = Rc::new(Core::App(f, self.argument(grade, instance)));
         let f_ty = self.split_comp(self.apply(cod, instance_v)).0;
         // (a method of a trait, and so pure)
-        let (core, actual, mut usage) = self.apply_to(ctx, t.id, (f, f_ty, Usage::none()), t);
+        let (core, actual, mut usage) = self.apply_to(ctx, t.id, (f, f_ty, found), t);
         let (core, actual) = self.insert(ctx, t.id, core, actual, &mut usage);
         if self.subtype(ctx.lvl, actual.clone(), expected.clone()) {
             return (core, usage);

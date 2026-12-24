@@ -63,11 +63,60 @@ posMod : (v : Int) -> (m : [] Int) -> Int
 posMod v m = let r = v % m in if r < 0 then r + m else r
 
 -- From `lo` up to but not including `hi`, from a pure state; `lo` if there
--- is nothing between them.
+-- is nothing between them. Every one equally likely, whatever the span,
+-- from the least `Int` to the greatest too: a draw that would favour some
+-- of them -- one of the `2^64 mod span` least the generator gives -- is
+-- drawn again, as `secureBetween` does, so that what is left divides
+-- evenly. (Such a draw is one in `2^64 / span`: for a span of a few
+-- million, never seen.)
 @pub
 stepBetween : (lo : [] Int) -> (hi : [] Int) -> (s : Int) -> (Int, Int)
 stepBetween lo hi s =
-  case step s of (v, s2) -> if hi <= lo then (lo, s2) else (lo + posMod v (hi - lo), s2)
+  if hi <= lo
+    then (case step s of (v, s2) -> (lo, s2))
+    else -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
+    -- would overflow
+    let span = toUInt64 hi - toUInt64 lo in drawBetween 64 lo hi span ((toUInt64 0 - span) % span) s
+
+-- The least `Int`, -2^63.
+leastInt : Int
+leastInt = 0 - 9223372036854775807 - 1
+
+-- A draw from `s` whose place among all the generator gives, counted from
+-- the least `Int` up, is at or above `least`; after `tries` that were not,
+-- the last. Then where it falls in the span from `lo` to `hi`.
+@terminating
+drawBetween
+   : (tries : [] Int)
+  -> (lo : [] Int)
+  -> (hi : [] Int)
+  -> (span : [] UInt64)
+  -> (least : [] UInt64)
+  -> (s : Int)
+  -> (Int, Int)
+drawBetween tries lo hi span least s =
+  case step s of (v, s2) -> keptBetween tries lo hi span least v s2
+
+@terminating
+keptBetween
+   : (tries : [] Int)
+  -> (lo : [] Int)
+  -> (hi : [] Int)
+  -> (span : [] UInt64)
+  -> (least : [] UInt64)
+  -> (v : [] Int)
+  -> (s2 : Int)
+  -> (Int, Int)
+keptBetween tries lo hi span least v s2 =
+  if tries > 1 and toUInt64 (v - leastInt) < least
+    then drawBetween (tries - 1) lo hi span least s2
+    else (lo + inSpan v (hi - lo) span, s2)
+
+-- Where `v` falls in a span of `m`, from 0: `posMod`, as it always was,
+-- where `m` is an `Int`; as an unsigned remainder where the span is too
+-- wide for one (`m` overflowed).
+inSpan : (v : [] Int) -> (m : [] Int) -> (span : [] UInt64) -> Int
+inSpan v m span = if m > 0 then posMod v m else toInt (toUInt64 (v - leastInt) % span)
 
 -- From 0 up to 1, from the top 53 bits, the ones a `Float` holds exactly.
 @pub

@@ -683,7 +683,9 @@ impl<'p> Machine<'p> {
                 Ok(Array(Rc::new(ys)))
             }
             ("arrayPush", [Array(xs), x]) => Ok(Array(Rc::new(xs.iter().cloned().chain([x.clone()]).collect()))),
-            ("arrayPop", [Array(xs)]) => Ok(Array(Rc::new(xs[..xs.len().saturating_sub(1)].to_vec()))),
+            // an empty array stops the program, as it does the interpreter and Glade
+            ("arrayPop", [Array(xs)]) if xs.is_empty() => Err(Outcome::Stopped("arrayPop: empty array".into())),
+            ("arrayPop", [Array(xs)]) => Ok(Array(Rc::new(xs[..xs.len() - 1].to_vec()))),
             ("arraySlice", [Array(xs), Num(Number::Int(a)), Num(Number::Int(b))]) => {
                 let n = xs.len() as i64;
                 let (a, b) = ((*a).clamp(0, n), (*b).clamp(0, n));

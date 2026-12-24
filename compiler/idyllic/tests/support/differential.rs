@@ -444,6 +444,11 @@ pub mod w {
             Term::RecordLit(r, fs) => with(["record".to_string(), r.node.clone()], fields(fs, term)),
             Term::Proj(e, f) => sx(["proj".into(), term(e), f.node.clone()]),
             Term::Update(e, fs) => with(["update".to_string(), term(e)], fields(fs, term)),
+            // (boot/ reads no codata yet: see docs/CODATA-PORT.md)
+            Term::Cocase(alts) => with(
+                ["cocase"],
+                alts.iter().map(|a| sx([a.dtor.node.clone(), sx(a.pats.iter().map(pat)), rhs(&a.rhs)])).collect(),
+            ),
         }
     }
 
@@ -458,6 +463,7 @@ pub mod w {
             Pat::Seq(ps) => with(["pseq"], ps.iter().map(pat).collect()),
             Pat::Record(r, fs) => with(["precord".to_string(), r.node.clone()], fields(fs, pat)),
             Pat::Implicit(i, q) => sx(["pimplicit".into(), icit(*i).into(), pat(q)]),
+            Pat::Proj(d) => sx(["pproj".into(), d.node.clone()]),
         }
     }
 
@@ -1006,6 +1012,7 @@ pub mod h {
             PatKind::SeqNil => "pnil".into(),
             PatKind::SeqCons(ps) => with(["pcons"], ps.iter().map(pattern).collect()),
             PatKind::Implicit(icit, q) => sx(["pimplicit".into(), super::w::icit(*icit).into(), pattern(q)]),
+            PatKind::Proj(d) => sx(["pproj".into(), ident_at(p.id, d)]),
         }
     }
 
@@ -1338,6 +1345,11 @@ pub mod k {
                     ops.iter().map(|o| format!("(op #{} {} {} {})", o.op, quoted(&o.name), o.erased, core(&o.body))).collect();
                 format!("(handle {} {}{})", core(b), core(r), ops.iter().map(|o| format!(" {o}")).collect::<String>())
             }
+            Core::Cocase(ms) => {
+                let ms: Vec<String> = ms.iter().map(|m| format!(" (method #{} {} {})", m.dtor, quoted(&m.name), core(&m.body))).collect();
+                format!("(cocase{})", ms.concat())
+            }
+            Core::Proj(e, d, x) => format!("(proj {} #{d} {})", core(e), quoted(x)),
             Core::Error => "(error)".to_string(),
         }
     }

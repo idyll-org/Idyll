@@ -304,3 +304,32 @@ fn a_packages_fixities_hold_in_the_packages_that_depend_on_it() {
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "16\n");
 }
+
+/// A codata type and its destructors cross a package as a data type and its
+/// constructors do: observed by `.D` and by path, built by `cocase`, and
+/// defined by copatterns, in the package that uses them (docs/CODATA.md).
+#[test]
+fn a_codata_type_is_observed_and_built_in_another_package() {
+    let streams = library(
+        "Streams",
+        "@pub\ncodata Stream (a : Type) where\n  Head : Stream a -> a\n  Tail : Stream a -> Stream a\n\n\
+         @pub\n@terminating\nfrom : Int -> Stream Int\n(from n).Head = n\n(from n).Tail = from (n + 1)\n",
+        &[],
+        &[],
+        1,
+    );
+    let out = program(
+        "use Streams (Stream, from)\nuse Streams.Stream.*\n\n\
+         @terminating\nevens : Int -> Stream Int\nevens n = cocase\n  Head -> n\n  Tail -> evens (n + 2)\n\n\
+         main () = printInt ((from 1).Tail.Head + Stream.Head (evens 4).Tail)\n",
+        &[&streams],
+        &[("Streams", &streams)],
+    );
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    let cut = out.cut.as_deref().unwrap_or_default();
+    assert!(cut.contains("cocase"), "{cut}");
+    match out.evaluation.as_ref() {
+        Some(Evaluation::Failed(why)) if why.contains("glade") => {}
+        _ => assert_eq!(out.printed, "8\n"),
+    }
+}

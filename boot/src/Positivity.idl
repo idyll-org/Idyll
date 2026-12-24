@@ -33,7 +33,13 @@ record Field = { fCtor : String, fPart : Int, fLvl : Int, fTy : Value }
 -- A data type declared here: its unique, name, the level of its first
 -- parameter, how many parameters, and its parts.
 @pub
-record DataShape = { sUnique : Int, sName : String, sParamsAt : Int, sParams : Int, sFields : List Field }
+record DataShape = {
+  sUnique : Int,
+  sName : String,
+  sParamsAt : Int,
+  sParams : Int,
+  sFields : List Field
+}
 
 -- What an occurrence is looked for: these types, or a parameter.
 data Target = Types (Map Int Bool) | Param Int
@@ -56,94 +62,136 @@ trues n = if n <= 0 then Nil else True :: trues (n - 1)
 @pub
 checkPositivity : (t : Tc) -> (shapes : List DataShape) -> () ! Checks
 checkPositivity t shapes =
-  let _ = insertAll t shapes in
-  let byIndex = indexShapes shapes 0 M.empty in
-  let n = V.lengthL shapes in
-  let edges = edgesOf t shapes shapes 0 M.empty in
-  let groups = stronglyConnected edges n in
-  groupsEach t byIndex groups
+  let
+    _ = insertAll t shapes
+  in let
+    byIndex = indexShapes shapes 0 M.empty
+  in let
+    n = V.lengthL shapes
+  in let
+    edges = edgesOf t shapes shapes 0 M.empty
+  in let groups = stronglyConnected edges n in groupsEach t byIndex groups
 
 insertAll : (t : Tc) -> (shapes : List DataShape) -> () ! Checks
 insertAll t Nil = ()
-insertAll t (d :: rest) = let _ = setRef t.positiveParams (M.insert d.sUnique (trues d.sParams) (getRef t.positiveParams)) in insertAll t rest
+insertAll t (d :: rest) =
+  let
+    _ = setRef t.positiveParams (M.insert d.sUnique (trues d.sParams) (getRef t.positiveParams))
+  in insertAll t rest
 
-indexShapes : (shapes : List DataShape) -> (i : Int) -> (acc : Map Int DataShape) -> Map Int DataShape
+indexShapes
+   : (shapes : List DataShape)
+  -> (i : Int)
+  -> (acc : Map Int DataShape)
+  -> Map Int DataShape
 indexShapes Nil i acc = acc
 indexShapes (d :: rest) i acc = indexShapes rest (i + 1) (M.insert i d acc)
 
-edgesOf : (t : Tc) -> (all : List DataShape) -> (shapes : List DataShape) -> (i : Int) -> (acc : Map Int (List Int)) -> Map Int (List Int) ! Checks
+edgesOf
+   : (t : Tc)
+  -> (all : List DataShape)
+  -> (shapes : List DataShape)
+  -> (i : Int)
+  -> (acc : Map Int (List Int))
+  -> Map Int (List Int) ! Checks
 edgesOf t all Nil i acc = acc
 edgesOf t all (d :: rest) i acc = edgesOf t all rest (i + 1) (M.insert i (hasEach t d all 0) acc)
 
 hasEach : (t : Tc) -> (d : DataShape) -> (all : List DataShape) -> (j : Int) -> List Int ! Checks
 hasEach t d Nil j = Nil
 hasEach t d (e :: rest) j =
-  let one = Types (M.insert e.sUnique True M.empty) in
-  if anyHas t d.sFields one then j :: hasEach t d rest (j + 1) else hasEach t d rest (j + 1)
+  let
+    one = Types (M.insert e.sUnique True M.empty)
+  in if anyHas t d.sFields one then j :: hasEach t d rest (j + 1) else hasEach t d rest (j + 1)
 
 anyHas : (t : Tc) -> (fs : List Field) -> (target : Target) -> Bool ! Checks
 anyHas t Nil target = False
-anyHas t (f :: rest) target = case has t f target of
-  Just found -> True
-  Nothing -> anyHas t rest target
+anyHas t (f :: rest) target =
+  case has t f target of
+    Just found -> True
+    Nothing -> anyHas t rest target
 
 groupsEach : (t : Tc) -> (byIndex : Map Int DataShape) -> (groups : List (List Int)) -> () ! Checks
 groupsEach t byIndex Nil = ()
 groupsEach t byIndex (group :: rest) =
-  let _ = decidePolarities t byIndex group in
-  let members = membersOf byIndex group M.empty in
-  let _ = checkGroup t byIndex group (Types members) in
-  groupsEach t byIndex rest
+  let
+    _ = decidePolarities t byIndex group
+  in let
+    members = membersOf byIndex group M.empty
+  in let _ = checkGroup t byIndex group (Types members) in groupsEach t byIndex rest
 
-membersOf : (byIndex : Map Int DataShape) -> (group : List Int) -> (acc : Map Int Bool) -> Map Int Bool
+membersOf
+   : (byIndex : Map Int DataShape)
+  -> (group : List Int)
+  -> (acc : Map Int Bool)
+  -> Map Int Bool
 membersOf byIndex Nil acc = acc
-membersOf byIndex (i :: rest) acc = membersOf byIndex rest (case M.lookup i byIndex of { Just d -> M.insert d.sUnique True acc; Nothing -> acc })
+membersOf byIndex (i :: rest) acc =
+  membersOf byIndex rest (case M.lookup i byIndex of {
+    Just d -> M.insert d.sUnique True acc; Nothing -> acc })
 
-checkGroup : (t : Tc) -> (byIndex : Map Int DataShape) -> (group : List Int) -> (target : Target) -> () ! Checks
+checkGroup
+   : (t : Tc)
+  -> (byIndex : Map Int DataShape)
+  -> (group : List Int)
+  -> (target : Target)
+  -> () ! Checks
 checkGroup t byIndex Nil target = ()
 checkGroup t byIndex (i :: rest) target =
-  let _ = (case M.lookup i byIndex of { Just d -> checkFields t d.sFields target; Nothing -> () }) in
-  checkGroup t byIndex rest target
+  let
+    _ = (case M.lookup i byIndex of { Just d -> checkFields t d.sFields target; Nothing -> () })
+  in checkGroup t byIndex rest target
 
 checkFields : (t : Tc) -> (fs : List Field) -> (target : Target) -> () ! Checks
 checkFields t Nil target = ()
 checkFields t (f :: rest) target =
-  let _ = (case partHolds t f target of { Just v -> T.report t "NotStrictlyPositive"; Nothing -> () }) in
-  checkFields t rest target
+  let
+    _ = (case partHolds t f target of { Just v -> T.report t "NotStrictlyPositive"; Nothing -> () })
+  in checkFields t rest target
 
 -- The parameters a group of types uses strictly positively: all to start
 -- with, demoted until nothing changes.
 decidePolarities : (t : Tc) -> (byIndex : Map Int DataShape) -> (group : List Int) -> () ! Checks
-decidePolarities t byIndex group = if demoteGroup t byIndex group False then decidePolarities t byIndex group else ()
+decidePolarities t byIndex group =
+  if demoteGroup t byIndex group False then decidePolarities t byIndex group else ()
 
-demoteGroup : (t : Tc) -> (byIndex : Map Int DataShape) -> (group : List Int) -> (changed : Bool) -> Bool ! Checks
+demoteGroup
+   : (t : Tc)
+  -> (byIndex : Map Int DataShape)
+  -> (group : List Int)
+  -> (changed : Bool)
+  -> Bool ! Checks
 demoteGroup t byIndex Nil changed = changed
-demoteGroup t byIndex (i :: rest) changed = case M.lookup i byIndex of
-  Just d -> demoteGroup t byIndex rest (demoteParams t d 0 changed)
-  Nothing -> demoteGroup t byIndex rest changed
+demoteGroup t byIndex (i :: rest) changed =
+  case M.lookup i byIndex of
+    Just d -> demoteGroup t byIndex rest (demoteParams t d 0 changed)
+    Nothing -> demoteGroup t byIndex rest changed
 
 demoteParams : (t : Tc) -> (d : DataShape) -> (p : Int) -> (changed : Bool) -> Bool ! Checks
 demoteParams t d p changed =
-  if p >= d.sParams then changed
-  else if paramPositive t d.sUnique p then
-    (if anyFails t d.sFields (Param (d.sParamsAt + p)) then
-       let _ = setParam t d.sUnique p in demoteParams t d (p + 1) True
-     else demoteParams t d (p + 1) changed)
-  else demoteParams t d (p + 1) changed
+  if p >= d.sParams
+    then changed
+    else if paramPositive t d.sUnique p
+      then (if anyFails t d.sFields (Param (d.sParamsAt + p))
+        then let _ = setParam t d.sUnique p in demoteParams t d (p + 1) True
+        else demoteParams t d (p + 1) changed)
+      else demoteParams t d (p + 1) changed
 
 paramPositive : (t : Tc) -> (u : Int) -> (p : Int) -> Bool ! Checks
-paramPositive t u p = case M.lookup u (getRef t.positiveParams) of
-  Just ps -> nthB ps p
-  Nothing -> False
+paramPositive t u p =
+  case M.lookup u (getRef t.positiveParams) of
+    Just ps -> nthB ps p
+    Nothing -> False
 
 nthB : (bs : List Bool) -> (i : Int) -> Bool ! Div
 nthB Nil i = False
 nthB (b :: rest) i = if i == 0 then b else nthB rest (i - 1)
 
 setParam : (t : Tc) -> (u : Int) -> (p : Int) -> () ! Checks
-setParam t u p = case M.lookup u (getRef t.positiveParams) of
-  Just ps -> setRef t.positiveParams (M.insert u (setNth ps p) (getRef t.positiveParams))
-  Nothing -> ()
+setParam t u p =
+  case M.lookup u (getRef t.positiveParams) of
+    Just ps -> setRef t.positiveParams (M.insert u (setNth ps p) (getRef t.positiveParams))
+    Nothing -> ()
 
 setNth : (bs : List Bool) -> (i : Int) -> List Bool ! Div
 setNth Nil i = Nil
@@ -151,39 +199,47 @@ setNth (b :: rest) i = if i == 0 then False :: rest else b :: setNth rest (i - 1
 
 anyFails : (t : Tc) -> (fs : List Field) -> (target : Target) -> Bool ! Checks
 anyFails t Nil target = False
-anyFails t (f :: rest) target = case partHolds t f target of
-  Just v -> True
-  Nothing -> anyFails t rest target
+anyFails t (f :: rest) target =
+  case partHolds t f target of
+    Just v -> True
+    Nothing -> anyFails t rest target
 
 -- `target` in a part, anywhere.
 has : (t : Tc) -> (f : Field) -> (target : Target) -> Maybe Int ! Checks
-has t f target = if f.fPart == 1 then indexMentions t f.fLvl f.fTy target else mentions t f.fLvl f.fTy target
+has t f target =
+  if f.fPart == 1 then indexMentions t f.fLvl f.fTy target else mentions t f.fLvl f.fTy target
 
 -- Whether a part is strictly positive in `target` (`Nothing`), or where it
 -- is not.
 partHolds : (t : Tc) -> (f : Field) -> (target : Target) -> Maybe Int ! Checks
 partHolds t f target =
-  if f.fPart == 0 or f.fPart == 2 then positive t f.fLvl f.fTy target
-  else has t f target
+  if f.fPart == 0 or f.fPart == 2 then positive t f.fLvl f.fTy target else has t f target
 
 positive : (t : Tc) -> (l : Int) -> (v0 : Value) -> (target : Target) -> Maybe Int ! Checks
 positive t l v0 target =
-  let v = force t v0 in
-  case mentions t l v target of
+  let
+    v = force t v0
+  in case mentions t l v target of
     Nothing -> Nothing
-    Just found -> (case v of
-      Pi n i g it dom cod -> (case mentions t l dom target of
-        Just f2 -> Just f2
-        Nothing -> positive t (l + 1) (apply t cod (V.vvar l "_")) target)
-      Comp a e -> (case positive t l e target of { Just f2 -> Just f2; Nothing -> positive t l a target })
-      Row r -> positiveAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
-      BoxTy g a -> positive t l a target
-      Opaque u n sp ->
-        (if isType target u then notInArguments t l sp target
-         else if M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos) then nestedPositive t l (M.lookup u (getRef t.positiveParams)) sp 0 target found
-         else Just found)
-      Rigid k n sp -> if isParam target k then notInArguments t l sp target else Just found
-      _ -> Just found)
+    Just found ->
+      (case v of
+        Pi n i g it dom cod ->
+          (case mentions t l dom target of
+            Just f2 -> Just f2
+            Nothing -> positive t (l + 1) (apply t cod (V.vvar l "_")) target)
+        Comp a e ->
+          (case positive t l e target of { Just f2 -> Just f2; Nothing -> positive t l a target })
+        Row r ->
+          positiveAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
+        BoxTy g a -> positive t l a target
+        Opaque u n sp ->
+          (if isType target u
+            then notInArguments t l sp target
+            else if M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos)
+              then nestedPositive t l (M.lookup u (getRef t.positiveParams)) sp 0 target found
+              else Just found)
+        Rigid k n sp -> if isParam target k then notInArguments t l sp target else Just found
+        _ -> Just found)
 
 secondsOf : (ps : List (String, Value)) -> List Value
 secondsOf Nil = Nil
@@ -191,37 +247,62 @@ secondsOf ((k, v) :: rest) = v :: secondsOf rest
 
 positiveAll : (t : Tc) -> (l : Int) -> (vs : List Value) -> (target : Target) -> Maybe Int ! Checks
 positiveAll t l Nil target = Nothing
-positiveAll t l (v :: rest) target = case positive t l v target of
-  Just f -> Just f
-  Nothing -> positiveAll t l rest target
+positiveAll t l (v :: rest) target =
+  case positive t l v target of
+    Just f -> Just f
+    Nothing -> positiveAll t l rest target
 
-nestedPositive : (t : Tc) -> (l : Int) -> (polarity : Maybe (List Bool)) -> (sp : List Elim) -> (i : Int) -> (target : Target) -> (found : Int) -> Maybe Int ! Checks
+nestedPositive
+   : (t : Tc)
+  -> (l : Int)
+  -> (polarity : Maybe (List Bool))
+  -> (sp : List Elim)
+  -> (i : Int)
+  -> (target : Target)
+  -> (found : Int)
+  -> Maybe Int ! Checks
 nestedPositive t l polarity Nil i target found = Nothing
-nestedPositive t l polarity (App arg :: rest) i target found = case mentions t l arg target of
-  Just f ->
-    let ok = (case polarity of { Just ps -> nthB ps i; Nothing -> False }) in
-    (if ok then (case positive t l arg target of { Just f2 -> Just f2; Nothing -> nestedPositive t l polarity rest (i + 1) target found }) else Just f)
-  Nothing -> nestedPositive t l polarity rest (i + 1) target found
+nestedPositive t l polarity (App arg :: rest) i target found =
+  case mentions t l arg target of
+    Just f ->
+      let
+        ok = (case polarity of { Just ps -> nthB ps i; Nothing -> False })
+      in (if ok
+        then (case positive t l arg target of {
+          Just f2 -> Just f2; Nothing -> nestedPositive t l polarity rest (i + 1) target found })
+        else Just f)
+    Nothing -> nestedPositive t l polarity rest (i + 1) target found
 nestedPositive t l polarity (e :: rest) i target found = Just found
 
-notInArguments : (t : Tc) -> (l : Int) -> (sp : List Elim) -> (target : Target) -> Maybe Int ! Checks
+notInArguments
+   : (t : Tc)
+  -> (l : Int)
+  -> (sp : List Elim)
+  -> (target : Target)
+  -> Maybe Int ! Checks
 notInArguments t l Nil target = Nothing
-notInArguments t l (App arg :: rest) target = case mentions t l arg target of
-  Just f -> Just f
-  Nothing -> notInArguments t l rest target
+notInArguments t l (App arg :: rest) target =
+  case mentions t l arg target of
+    Just f -> Just f
+    Nothing -> notInArguments t l rest target
 notInArguments t l (e :: rest) target = notInArguments t l rest target
 
 -- The first occurrence in an index, but for the parameters a constructor
 -- in it is given.
 indexMentions : (t : Tc) -> (l : Int) -> (v0 : Value) -> (target : Target) -> Maybe Int ! Checks
 indexMentions t l v0 target =
-  let v = force t v0 in
-  case v of
-    Opaque u n sp -> (case M.lookup u (getRef t.ctors) of
-      Just info ->
-        let params = (case M.lookup info.ciData (getRef t.positiveParams) of { Just ps -> V.lengthL ps; Nothing -> 0 }) in
-        indexSpine t l (dropE params sp) target
-      Nothing -> mentions t l v target)
+  let
+    v = force t v0
+  in case v of
+    Opaque u n sp ->
+      (case M.lookup u (getRef t.ctors) of
+        Just info ->
+          let
+            params =
+              (case M.lookup info.ciData (getRef t.positiveParams) of {
+                Just ps -> V.lengthL ps; Nothing -> 0 })
+          in indexSpine t l (dropE params sp) target
+        Nothing -> mentions t l v target)
     _ -> mentions t l v target
 
 dropE : (k : Int) -> (sp : List Elim) -> List Elim ! Div
@@ -229,25 +310,33 @@ dropE k sp = if k <= 0 then sp else (case sp of { Nil -> Nil; e :: rest -> dropE
 
 indexSpine : (t : Tc) -> (l : Int) -> (sp : List Elim) -> (target : Target) -> Maybe Int ! Checks
 indexSpine t l Nil target = Nothing
-indexSpine t l (App a :: rest) target = case indexMentions t l a target of
-  Just f -> Just f
-  Nothing -> indexSpine t l rest target
+indexSpine t l (App a :: rest) target =
+  case indexMentions t l a target of
+    Just f -> Just f
+    Nothing -> indexSpine t l rest target
 indexSpine t l (e :: rest) target = indexSpine t l rest target
 
 -- The first occurrence of `target` in `v`.
 mentions : (t : Tc) -> (l : Int) -> (v0 : Value) -> (target : Target) -> Maybe Int ! Checks
 mentions t l v0 target =
-  let v = force t v0 in
-  case v of
+  let
+    v = force t v0
+  in case v of
     Handle env c -> written t l v target
     Prim p args -> mentionsAll t l args target
-    Stuck h sp -> (case mentions t l h target of { Just f -> Just f; Nothing -> spineMentions t l sp target })
-    Pi n i g it dom cod -> (case mentions t l dom target of { Just f -> Just f; Nothing -> mentions t (l + 1) (apply t cod (V.vvar l "_")) target })
+    Value.Nat s -> mentionsAll t l (V.natAtomValues s) target
+    Stuck h sp ->
+      (case mentions t l h target of { Just f -> Just f; Nothing -> spineMentions t l sp target })
+    Pi n i g it dom cod ->
+      (case mentions t l dom target of {
+        Just f -> Just f; Nothing -> mentions t (l + 1) (apply t cod (V.vvar l "_")) target })
     Lam n body -> mentions t (l + 1) (apply t body (V.vvar l "_")) target
     BoxTy g a -> mentions t l a target
     BoxIntro a -> mentions t l a target
-    Comp a e -> (case mentions t l a target of { Just f -> Just f; Nothing -> mentions t l e target })
-    Row r -> mentionsAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
+    Comp a e ->
+      (case mentions t l a target of { Just f -> Just f; Nothing -> mentions t l e target })
+    Row r ->
+      mentionsAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
     Rigid k n sp -> if isParam target k then Just k else spineMentions t l sp target
     Opaque u n sp -> if isType target u then Just u else spineMentions t l sp target
     Flex m sp -> spineMentions t l sp target
@@ -255,26 +344,36 @@ mentions t l v0 target =
 
 mentionsAll : (t : Tc) -> (l : Int) -> (vs : List Value) -> (target : Target) -> Maybe Int ! Checks
 mentionsAll t l Nil target = Nothing
-mentionsAll t l (v :: rest) target = case mentions t l v target of
-  Just f -> Just f
-  Nothing -> mentionsAll t l rest target
+mentionsAll t l (v :: rest) target =
+  case mentions t l v target of
+    Just f -> Just f
+    Nothing -> mentionsAll t l rest target
 
 spineMentions : (t : Tc) -> (l : Int) -> (sp : List Elim) -> (target : Target) -> Maybe Int ! Checks
 spineMentions t l Nil target = Nothing
 spineMentions t l (e :: rest) target =
-  let here = (case e of
-    App a -> mentions t l a target
-    Unbox -> Nothing
-    Case env alts -> altsMention t l env alts target) in
-  case here of
+  let
+    here =
+      (case e of
+        App a -> mentions t l a target
+        Unbox -> Nothing
+        Case env alts -> altsMention t l env alts target)
+  in case here of
     Just f -> Just f
     Nothing -> spineMentions t l rest target
 
-altsMention : (t : Tc) -> (l : Int) -> (env : List Value) -> (alts : List CaseAlt) -> (target : Target) -> Maybe Int ! Checks
+altsMention
+   : (t : Tc)
+  -> (l : Int)
+  -> (env : List Value)
+  -> (alts : List CaseAlt)
+  -> (target : Target)
+  -> Maybe Int ! Checks
 altsMention t l env Nil target = Nothing
 altsMention t l env (CaseAlt h name vs body :: rest) target =
-  let n = V.lengthL vs in
-  case mentions t (l + n) (eval t (underscores env n l) body) target of
+  let
+    n = V.lengthL vs
+  in case mentions t (l + n) (eval t (underscores env n l) body) target of
     Just f -> Just f
     Nothing -> altsMention t l env rest target
 
@@ -285,70 +384,110 @@ underscores env n l = if n <= 0 then env else underscores (V.vvar l "_" :: env) 
 -- Tarjan's algorithm: components, dependencies first
 -- ---------------------------------------------------------------------------
 
-record Tarjan = { tIndex : Ref (Map Int Int), tLow : Ref (Map Int Int), tOn : Ref (Map Int Bool), tStack : Ref (List Int), tNext : Ref Int, tOut : Ref (List (List Int)) }
+record Tarjan = {
+  tIndex : Ref (Map Int Int),
+  tLow : Ref (Map Int Int),
+  tOn : Ref (Map Int Bool),
+  tStack : Ref (List Int),
+  tNext : Ref Int,
+  tOut : Ref (List (List Int))
+}
 
 @pub
 stronglyConnected : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! {Mut, Div}
 stronglyConnected edges n =
-  let s = Tarjan { tIndex = newRef M.empty, tLow = newRef M.empty, tOn = newRef M.empty, tStack = newRef Nil, tNext = newRef 0, tOut = newRef Nil } in
-  let _ = visitAll s edges 0 n in
-  V.reverseL (getRef s.tOut)
+  let
+    s =
+      Tarjan {
+        tIndex = newRef M.empty,
+        tLow = newRef M.empty,
+        tOn = newRef M.empty,
+        tStack = newRef Nil,
+        tNext = newRef 0,
+        tOut = newRef Nil
+      }
+  in let _ = visitAll s edges 0 n in V.reverseL (getRef s.tOut)
 
 visitAll : (s : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> (n : Int) -> () ! {Mut, Div}
 visitAll s edges v n =
-  if v >= n then ()
-  else
-    let _ = (if M.member v (getRef s.tIndex) then () else visit s edges v) in
-    visitAll s edges (v + 1) n
+  if v >= n
+    then ()
+    else let
+      _ = (if M.member v (getRef s.tIndex) then () else visit s edges v)
+    in visitAll s edges (v + 1) n
 
 visit : (s : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
 visit s edges v =
-  let i = getRef s.tNext in
-  let _ = setRef s.tIndex (M.insert v i (getRef s.tIndex)) in
-  let _ = setRef s.tLow (M.insert v i (getRef s.tLow)) in
-  let _ = setRef s.tNext (i + 1) in
-  let _ = setRef s.tStack (v :: getRef s.tStack) in
-  let _ = setRef s.tOn (M.insert v True (getRef s.tOn)) in
-  let _ = visitEdges s edges v (M.getOr Nil v edges) in
-  if M.getOr 0 v (getRef s.tLow) == i then
-    let comp = popTo s v Nil in
-    setRef s.tOut (comp :: getRef s.tOut)
-  else ()
+  let
+    i = getRef s.tNext
+  in let
+    _ = setRef s.tIndex (M.insert v i (getRef s.tIndex))
+  in let
+    _ = setRef s.tLow (M.insert v i (getRef s.tLow))
+  in let
+    _ = setRef s.tNext (i + 1)
+  in let
+    _ = setRef s.tStack (v :: getRef s.tStack)
+  in let
+    _ = setRef s.tOn (M.insert v True (getRef s.tOn))
+  in let
+    _ = visitEdges s edges v (M.getOr Nil v edges)
+  in if M.getOr 0 v (getRef s.tLow) == i
+    then let comp = popTo s v Nil in setRef s.tOut (comp :: getRef s.tOut)
+    else ()
 
-visitEdges : (s : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> (ws : List Int) -> () ! {Mut, Div}
+visitEdges
+   : (s : Tarjan)
+  -> (edges : Map Int (List Int))
+  -> (v : Int)
+  -> (ws : List Int)
+  -> () ! {Mut, Div}
 visitEdges s edges v Nil = ()
 visitEdges s edges v (w :: rest) =
-  let _ = (case M.lookup w (getRef s.tIndex) of
-    Nothing ->
-      let _ = visit s edges w in
-      setLow s v (M.getOr 0 w (getRef s.tLow))
-    Just iw -> if M.getOr False w (getRef s.tOn) then setLow s v iw else ()) in
-  visitEdges s edges v rest
+  let
+    _ =
+      (case M.lookup w (getRef s.tIndex) of
+        Nothing -> let _ = visit s edges w in setLow s v (M.getOr 0 w (getRef s.tLow))
+        Just iw -> if M.getOr False w (getRef s.tOn) then setLow s v iw else ())
+  in visitEdges s edges v rest
 
 setLow : (s : Tarjan) -> (v : Int) -> (x : Int) -> () ! {Mut, Div}
-setLow s v x = let lo = M.getOr 0 v (getRef s.tLow) in if x < lo then setRef s.tLow (M.insert v x (getRef s.tLow)) else ()
+setLow s v x =
+  let
+    lo = M.getOr 0 v (getRef s.tLow)
+  in if x < lo then setRef s.tLow (M.insert v x (getRef s.tLow)) else ()
 
 -- The stack popped down to `v`: the component, in the order pushed.
 popTo : (s : Tarjan) -> (v : Int) -> (acc : List Int) -> List Int ! {Mut, Div}
-popTo s v acc = case getRef s.tStack of
-  w :: rest ->
-    let _ = setRef s.tStack rest in
-    let _ = setRef s.tOn (M.insert w False (getRef s.tOn)) in
-    if w == v then w :: acc else popTo s v (w :: acc)
-  Nil -> acc
+popTo s v acc =
+  case getRef s.tStack of
+    w :: rest ->
+      let
+        _ = setRef s.tStack rest
+      in let
+        _ = setRef s.tOn (M.insert w False (getRef s.tOn))
+      in if w == v then w :: acc else popTo s v (w :: acc)
+    Nil -> acc
 
 -- The first occurrence of `target` in what is stuck, read back.
 written : (t : Tc) -> (l : Int) -> (v : Value) -> (target : Target) -> Maybe Int ! Checks
 written t l v target =
-  let found = newRef Nothing in
-  let _ = C.transform (\(c : Core) (d : Int) ->
-    let here = (case c of
-      Core.Opaque u n -> if isType target u then Just u else Nothing
-      Var i n -> if i >= d and isParam target (l + d - i - 1) then Just (l + d - i - 1) else Nothing
-      _ -> Nothing) in
-    let _ = (case (here, getRef found) of { (Just h, Nothing) -> setRef found (Just h); _ -> () }) in
-    Nothing) 0 (quote t l v) in
-  getRef found
+  let
+    found = newRef Nothing
+  in let
+    _ =
+      C.transform (\(c : Core) (d : Int) ->
+        let
+          here =
+            (case c of
+              Core.Opaque u n -> if isType target u then Just u else Nothing
+              Var i n ->
+                if i >= d and isParam target (l + d - i - 1) then Just (l + d - i - 1) else Nothing
+              _ -> Nothing)
+        in let
+          _ = (case (here, getRef found) of { (Just h, Nothing) -> setRef found (Just h); _ -> () })
+        in Nothing) 0 (quote t l v)
+  in getRef found
 
 -- ---------------------------------------------------------------------------
 -- Effects
@@ -360,9 +499,18 @@ written t l v target =
 effectShapes : (t : Tc) -> (lvl : Int) -> (es : List HEffect) -> List DataShape ! Checks
 effectShapes t lvl Nil = Nil
 effectShapes t lvl (HEffect x ps ops :: rest) =
-  let n = V.lengthL ps in
-  let shape = DataShape { sUnique = idU x, sName = idT x, sParamsAt = lvl, sParams = n, sFields = opFields t lvl n ops } in
-  if idU x < 0 then effectShapes t lvl rest else shape :: effectShapes t lvl rest
+  let
+    n = V.lengthL ps
+  in let
+    shape =
+      DataShape {
+        sUnique = idU x,
+        sName = idT x,
+        sParamsAt = lvl,
+        sParams = n,
+        sFields = opFields t lvl n ops
+      }
+  in if idU x < 0 then effectShapes t lvl rest else shape :: effectShapes t lvl rest
 
 idU : (x : Id) -> Int
 idU (Id text u) = u
@@ -372,14 +520,27 @@ idT (Id text u) = text
 
 opFields : (t : Tc) -> (lvl : Int) -> (n : Int) -> (ops : List HOp) -> List Field ! Checks
 opFields t lvl n Nil = Nil
-opFields t lvl n (HOp x many ty :: rest) = case M.lookup (idU x) (getRef t.constants) of
-  Nothing -> opFields t lvl n rest
-  Just opTy -> V.appendL (opParts t (idT x) lvl n lvl opTy) (opFields t lvl n rest)
+opFields t lvl n (HOp x many ty :: rest) =
+  case M.lookup (idU x) (getRef t.constants) of
+    Nothing -> opFields t lvl n rest
+    Just opTy -> V.appendL (opParts t (idT x) lvl n lvl opTy) (opFields t lvl n rest)
 
-opParts : (t : Tc) -> (name : String) -> (base : Int) -> (n : Int) -> (l : Int) -> (ty : Value) -> List Field ! Checks
-opParts t name base n l ty = case force t ty of
-  Pi pn i g it dom cod ->
-    let rest = opParts t name base n (l + 1) (apply t cod (V.vvar l "_")) in
-    if l >= base + n then Field { fCtor = name, fPart = 2, fLvl = l, fTy = dom } :: rest else rest
-  forced -> (case splitComp t forced of
-    (a, e) -> Field { fCtor = name, fPart = 3, fLvl = l, fTy = a } :: Nil)
+opParts
+   : (t : Tc)
+  -> (name : String)
+  -> (base : Int)
+  -> (n : Int)
+  -> (l : Int)
+  -> (ty : Value)
+  -> List Field ! Checks
+opParts t name base n l ty =
+  case force t ty of
+    Pi pn i g it dom cod ->
+      let
+        rest = opParts t name base n (l + 1) (apply t cod (V.vvar l "_"))
+      in if l >= base + n
+        then Field { fCtor = name, fPart = 2, fLvl = l, fTy = dom } :: rest
+        else rest
+    forced ->
+      (case splitComp t forced of
+        (a, e) -> Field { fCtor = name, fPart = 3, fLvl = l, fTy = a } :: Nil)

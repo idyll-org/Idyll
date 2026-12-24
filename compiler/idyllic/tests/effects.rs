@@ -179,6 +179,47 @@ fn structural_recursion_is_total() {
     accepts(&format!("{NAT}double : Nat -> Nat\ndouble Z = Z\ndouble (S n) = S (S (double n))\n"));
 }
 
+/// A stream whose tail is a function that says it may not end: what calls
+/// the definition again only in such a function is a call made where `Div`
+/// is allowed, which the definition need not say of itself.
+const STREAM: &str = "record Stream = { head : Int, tail : () -> Stream ! Div }\n\n";
+const NATS: &str = "nats : Int -> Stream\nnats n = Stream { head = n, tail = \\u -> nats (n + 1) }\n\n";
+
+#[test]
+fn a_recursion_only_in_a_lambda_that_says_div_needs_no_div_of_its_own() {
+    assert_eq!(value(&format!("{STREAM}{NATS}(((nats 3).tail ()).tail ()).head")), "5 : Int");
+    // a constant, and a definition in a `where`, as well
+    accepts(&format!("{STREAM}ones : Stream\nones = Stream {{ head = 1, tail = \\u -> ones }}\n\n((ones.tail ()).tail ()).head"));
+    accepts(&format!(
+        "{STREAM}from : Int -> Stream\nfrom n = go n\n  where\n    go : Int -> Stream\n    go k = Stream {{ head = k, tail = \\u -> go (k + 1) }}\n\n(from 1).head"
+    ));
+    // a tail that does not say so is no such lambda
+    rejects(
+        "record Pure = { first : Int, rest : () -> Pure }\n\ncount : Int -> Pure\ncount n = Pure { first = n, rest = \\u -> count (n + 1) }\n",
+        &["count may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    // nor is a call outside one, beside it or with nothing between
+    rejects(
+        &format!("{STREAM}loop : Int -> Stream\nloop n = Stream {{ head = (loop n).head, tail = \\u -> loop n }}\n"),
+        &["loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    rejects(
+        &format!("{STREAM}spinS : Int -> Stream\nspinS n = spinS (n + 1)\n"),
+        &["spinS may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    // and running one has the effect `Div`, which a pure definition is not
+    // allowed
+    rejects(
+        "record Later = { force : () -> Int ! Div }\n\nf : Int -> Int\nf n = (Later { force = \\u -> f n }).force ()\n",
+        &["effects not allowed: this has the effects Div, but its type allows none"],
+    );
+    // such a definition ends, but is not unfolded in a type, where what is
+    // in the lambda would unfold for ever
+    let same = "data Same : Int -> Int -> Type where\n  Refl : Same n n\n\n";
+    let got = diags(&run(&format!("{STREAM}{NATS}{same}zero : Same ((nats 0).head) 0\nzero = Same.Refl\n")));
+    assert!(got.iter().any(|e| e.starts_with("type mismatch")), "{got:#?}");
+}
+
 #[test]
 fn a_program_may_diverge() {
     let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };

@@ -45,9 +45,18 @@
 //! before it won where it was still in the running, and as impossible if
 //! none did: then no value matches it at all.  Axiom K holds: a variable may
 //! be unified with itself, and that is simply dropped.
+//!
+//! **Copatterns** (docs/CODATA.md) are the rest of Cockx & Abel's paper: an
+//! equation `(f p).D q = e` has the patterns `p`, `.D` and `q`, and where
+//! the first problem's next one is a projection `.D`, the goal must be a
+//! codata type, and the tree splits on its *result* (**result split**): a
+//! `cocase` with a method for each destructor, under which each problem
+//! whose next pattern names that destructor goes on, against what the
+//! destructor gives. A destructor no problem names is reported missing. A
+//! `cocase` term is a function of no arguments by such equations.
 
-use super::core::{CaseAlt, Core, Head, Lvl, Note};
-use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
+use super::core::{CaseAlt, CoMethod, Core, Head, Lvl, Note};
+use super::value::{vvar, Closure, Elim, Env, NatSum, Poly, VTy, Value};
 use super::{BinderInfo, Checker, Ctx, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::{Icit, Lit};
@@ -451,6 +460,15 @@ impl Checker {
     fn tree(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         loop {
             let Some(first) = problems.first_mut() else {
+                // a value of a codata type with no destructors is the
+                // `cocase` with no methods, Agda's absurd copattern: there is
+                // nothing to say of it
+                if let Value::Opaque(d, _, _) = &*self.force(goal.clone()) {
+                    if self.codatas.get(d).is_some_and(Vec::is_empty) {
+                        let ty = self.quote(ctx.lvl, goal.clone());
+                        return (Rc::new(Core::Runtime(Note::Has(ty), Rc::new(Core::Cocase(Rc::new(Vec::new()))))), Usage::none());
+                    }
+                }
                 // no equation is left for this case, which is fine if it
                 // cannot happen: an argument of a type none of whose
                 // constructors it can be, as `LTE (S n) Z` (Agda's absurd
@@ -466,6 +484,13 @@ impl Checker {
                 return (Rc::new(Core::Error), Usage::unknown());
             };
             if !first.pending.is_empty() {
+                // `.D` next: split on the result, once the implicit
+                // arguments before it are bound
+                let projection = matches!(first.pending[0].kind, PatKind::Proj(_));
+                let implicit = matches!(&*self.force(goal.clone()), Value::Pi { icit: Icit::Implicit | Icit::Auto, .. });
+                if projection && !implicit {
+                    return self.result_split(m, ctx, problems, goal);
+                }
                 return self.intro(m, ctx, problems, goal);
             }
             match self.simplify(ctx, first) {
@@ -519,6 +544,13 @@ impl Checker {
                 // where an explicit argument is, misplaced)
                 for p in &mut problems {
                     let Some((pat, rest)) = p.pending.split_first() else { continue };
+                    if matches!(pat.kind, PatKind::Proj(_)) {
+                        if *icit == Icit::Explicit {
+                            self.error(pat.id, TypeErrorKind::MixedCopatterns);
+                            m.failed = true;
+                        }
+                        continue;
+                    }
                     let q = match takes(pat, *icit) {
                         Some(q) => q,
                         None if *icit == Icit::Explicit => {
@@ -581,6 +613,167 @@ impl Checker {
         }
     }
 
+    /// Split on the result: the first problem's next pattern is a
+    /// copattern, `.D`, so what is defined is of a codata type, and is a
+    /// `cocase` with a method for each of its destructors, in the order they
+    /// are declared. Under each, the problems whose next pattern names it go
+    /// on, against what it gives; a destructor that none names is missing.
+    /// The methods are counted as a `case`'s alternatives are, joined, as
+    /// only one of them runs each time the value is observed.
+    fn result_split(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
+        let fail = |m: &mut Matcher| {
+            m.failed = true;
+            (Rc::new(Core::Error), Usage::unknown())
+        };
+        // (a `cocase` whose type is to be inferred is of one with no effects
+        // of its own: what its methods do is up to their destructors' types)
+        let (goal, _) = self.split_comp(goal);
+        // the codata type, and its parameters; worked out from the
+        // destructor named, if nothing says yet
+        let named = |c: &Checker, p: &Problem<'_>| match &p.pending.first().map(|q| &q.kind) {
+            Some(PatKind::Proj(d)) => d.unique.and_then(|u| c.dtors.get(&u)).map(|i| (i.data, i.data_name.clone(), i.params)),
+            _ => None,
+        };
+        if let Value::Flex(..) = &*self.force(goal.clone()) {
+            if let Some((data, data_name, params)) = named(self, &problems[0]) {
+                let mut ty = Rc::new(Core::Opaque(data, data_name));
+                for _ in 0..params {
+                    let p = self.fresh_meta(ctx, m.node, "a parameter of the codata type");
+                    ty = Rc::new(Core::App(ty, p));
+                }
+                let ty = self.eval(&ctx.env, &ty);
+                if !self.unify(ctx.lvl, goal.clone(), ty) {
+                    let q = self.quote(ctx.lvl, goal.clone());
+                    self.error(problems[0].pending[0].id, TypeErrorKind::NotCodata(q));
+                    return fail(m);
+                }
+            }
+        }
+        let forced = self.force(goal.clone());
+        let (data, params) = match &*forced {
+            Value::Opaque(d, _, sp) if self.codatas.contains_key(d) => {
+                let params: Option<Vec<Rc<Value>>> = sp
+                    .iter()
+                    .map(|e| match e {
+                        Elim::App(a) => Some(a.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                match params {
+                    Some(params) => (*d, params),
+                    None => return fail(m),
+                }
+            }
+            Value::Error => return fail(m),
+            _ => {
+                let q = self.quote(ctx.lvl, goal.clone());
+                self.error(problems[0].pending[0].id, TypeErrorKind::NotCodata(q));
+                return fail(m);
+            }
+        };
+        let dtors = self.codatas[&data].clone();
+        // each problem's destructor, by its position among the type's: the
+        // one the renamer found, or the type's of that name
+        let mut groups: Vec<Vec<Problem<'_>>> = vec![Vec::new(); dtors.len()];
+        for mut p in problems.drain(..) {
+            let Some((pat, rest)) = p.pending.split_first() else {
+                self.error(p.clause.id, TypeErrorKind::MixedCopatterns);
+                m.failed = true;
+                continue;
+            };
+            let PatKind::Proj(d) = &pat.kind else {
+                self.error(pat.id, TypeErrorKind::MixedCopatterns);
+                m.failed = true;
+                continue;
+            };
+            let by_unique = d.unique.and_then(|u| dtors.iter().position(|x| *x == u));
+            let by_name = || dtors.iter().position(|x| self.dtors.get(x).is_some_and(|i| i.name == d.text));
+            let Some(i) = by_unique.or_else(by_name) else {
+                // (one the renamer found nothing for, it has said so of)
+                if d.unique.is_some() {
+                    let q = self.quote(ctx.lvl, goal.clone());
+                    self.error(pat.id, TypeErrorKind::NoSuchDestructor { dtor: d.text.clone(), data: q });
+                }
+                m.failed = true;
+                continue;
+            };
+            p.pending = rest;
+            groups[i].push(p);
+        }
+        let mut methods: Vec<CoMethod> = Vec::new();
+        let mut div = Vec::new();
+        let mut parts: Vec<Usage> = Vec::new();
+        let mut missing = Vec::new();
+        for (dtor, mut group) in dtors.iter().copied().zip(groups) {
+            let name = self.dtors[&dtor].name.clone();
+            if group.is_empty() {
+                missing.push(name);
+                continue;
+            }
+            // what the destructor gives: its type at the parameters, and at
+            // the value itself, which is the `cocase` so far (so a later
+            // destructor's type may read an earlier one off it, as a
+            // record's later field does)
+            let mut ty = self.constants.get(&dtor).cloned().unwrap_or_else(|| Rc::new(Value::Error));
+            for p in &params {
+                ty = match &*self.force(ty) {
+                    Value::Pi { cod, .. } => self.apply(cod, p.clone()),
+                    _ => Rc::new(Value::Error),
+                };
+            }
+            let itself = Rc::new(Value::Cocase(ctx.env.clone(), Rc::new(methods.clone())));
+            let ty = match &*self.force(ty) {
+                Value::Pi { cod, .. } => self.apply(cod, itself),
+                _ => Rc::new(Value::Error),
+            };
+            let (ty, effects) = self.split_comp(ty);
+            // every equation for it takes as many arguments
+            let arity = explicit_patterns(group[0].pending);
+            group.retain(|p| {
+                let given = explicit_patterns(p.pending);
+                if given != arity {
+                    self.error(p.clause.id, TypeErrorKind::ClauseArity { expected: arity, given });
+                    m.failed = true;
+                }
+                given == arity
+            });
+            let (args, arg_types) = (m.args.len(), m.arg_types.len());
+            let (body, mut usage) = self.tree(m, ctx, group, ty.clone());
+            m.args.truncate(args);
+            m.arg_types.truncate(arg_types);
+            if m.failed {
+                usage = Usage::unknown();
+            }
+            // what observing it does is what its type says; and where that
+            // says `! Div`, what the method does after its own lambdas need
+            // not be seen to end (see `Checker::without_div_parts`)
+            let lambdas = super::termination::arity(&body);
+            let says_div = |c: &Checker, row: &VTy| c.row_parts(row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
+            if (lambdas == 0 && says_div(self, &effects)) || self.declares_div(ctx.lvl, ty.clone(), lambdas) {
+                div.push((dtor, lambdas));
+            }
+            self.close_effects(ctx, m.node, &mut usage, effects);
+            if !std::mem::take(&mut m.absurd) {
+                parts.push(usage);
+            }
+            methods.push(CoMethod { dtor, name, body });
+        }
+        if !missing.is_empty() {
+            let at = m.node;
+            self.error(at, TypeErrorKind::MissingDestructors(missing));
+            m.failed = true;
+        }
+        let usage = parts.into_iter().reduce(|a, b| self.join_usage(m.node, a, b)).unwrap_or_else(Usage::none);
+        // (noted with its type, which nothing in it says, for whoever runs it
+        // to know how what its methods give is held)
+        let ty = self.quote(ctx.lvl, goal);
+        let cocase = Rc::new(Core::Cocase(Rc::new(methods)));
+        if !div.is_empty() {
+            self.note_div_part(&cocase, super::elab::DivPart::Methods(div));
+        }
+        (Rc::new(Core::Runtime(Note::Has(ty), cocase)), usage)
+    }
+
     fn too_many_patterns(&mut self, m: &mut Matcher, ctx: &Ctx, problems: &[Problem<'_>], goal: VTy) -> (Rc<Core>, Usage) {
         let ty = self.quote(ctx.lvl, goal);
         let pat = &problems[0].pending[0];
@@ -602,6 +795,10 @@ impl Checker {
         while i < p.constraints.len() {
             let (pat, target) = p.constraints[i].clone();
             match &pat.kind {
+                PatKind::Proj(_) => {
+                    self.error(pat.id, TypeErrorKind::MisplacedCopattern);
+                    return Step::Failed;
+                }
                 PatKind::Var(x) => {
                     p.bindings.push((pat.id, x, target));
                     p.constraints.remove(i);
@@ -721,15 +918,15 @@ impl Checker {
                         return Step::Failed;
                     }
                     let v = self.force(self.target_value(ctx, &target));
-                    match &*v {
-                        Value::Opaque(c2, _, sp) if self.ctors.contains_key(c2) => {
-                            if *c2 != cu {
+                    match (self.ctor_view(&v), &*v) {
+                        (Some((c2, _, sp)), _) => {
+                            if c2 != cu {
                                 return Step::Fails;
                             }
-                            let fields = self.field_targets(ctx, &target, cu, sp);
+                            let fields = self.field_targets(ctx, &target, cu, &sp);
                             p.constraints.splice(i..=i, args.iter().zip(fields));
                         }
-                        Value::Rigid(k, _, sp) if sp.is_empty() => return Step::Split(*k, Split::Con),
+                        (None, Value::Rigid(k, _, sp)) if sp.is_empty() => return Step::Split(*k, Split::Con),
                         _ => return self.cannot_split(ctx, pat, v),
                     }
                 }
@@ -1035,10 +1232,12 @@ impl Checker {
             };
             let named = self.pattern_unique(pat, c);
             let Some((u, info)) = named.and_then(|u| Some((u, self.ctors.get(&u)?.clone()))) else { continue };
-            match &*self.force(self.target_value(ctx, &target)) {
-                Value::Opaque(c2, _, _) if self.ctors.contains_key(c2) && *c2 != u => return false,
-                Value::Opaque(c2, _, sp) if *c2 == u => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
-                Value::Rigid(k, _, sp) if sp.is_empty() => {
+            let v = self.force(self.target_value(ctx, &target));
+            let view = self.ctor_view(&v);
+            match (&view, &*v) {
+                (Some((c2, _, _)), _) if *c2 != u => return false,
+                (Some((_, _, sp)), _) => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
+                (None, Value::Rigid(k, _, sp)) if sp.is_empty() => {
                     let of = self.force(ctx.slot_ty(*k).clone());
                     if !matches!(&*of, Value::Opaque(d, _, _) if *d == info.data) {
                         continue;
@@ -1490,8 +1689,9 @@ impl Checker {
 
     fn show_pattern(&self, v: Rc<Value>, nested: bool) -> String {
         let v = self.force(v);
-        match &*v {
-            Value::Opaque(c, name, sp) if self.ctors.contains_key(c) => {
+        let view = self.ctor_view(&v);
+        match (&view, &*v) {
+            (Some((c, name, sp)), _) => {
                 let params = self.ctors[c].params;
                 let args: Vec<String> = sp
                     .iter()
@@ -1515,7 +1715,7 @@ impl Checker {
                     shown
                 }
             }
-            Value::Lit(l) => l.to_string(),
+            (_, Value::Lit(l)) => l.to_string(),
             _ => "_".to_string(),
         }
     }
@@ -1563,6 +1763,43 @@ impl Checker {
                 (None, None) => {}
             }
             let is_ctor = |c: &usize| self.ctors.contains_key(c);
+            // Natural numbers, as sums (see `nats`): what both have is taken
+            // away. `0 = n + 1` has no solution; `0 = n + m` has one, each
+            // atom `0`; a variable that is all one side has left is what the
+            // other has, `n + 1 = k + 1` giving `n = k`. Nothing else is
+            // solved: `n + m = k + j` may hold in many ways.
+            if let (Value::Nat(n), _) | (_, Value::Nat(n)) = (&*a, &*b) {
+                let data = n.data;
+                let (p, q) = (self.to_nat(data, a.clone()), self.to_nat(data, b.clone()));
+                let (mut p, mut q) = (self.renat(&p), self.renat(&q));
+                NatSum::cancel(&mut p, &mut q);
+                if p.is_zero() && q.is_zero() {
+                    continue;
+                }
+                let is_var = |v: &Rc<Value>| var(&self.force(v.clone())).is_some();
+                if p.is_zero() || q.is_zero() {
+                    let rest = if p.is_zero() { &q } else { &p };
+                    if rest.constant > 0 {
+                        return Unified::Absurd;
+                    }
+                    if rest.atoms.iter().all(|(_, x, _)| is_var(x)) {
+                        for (_, x, _) in &rest.atoms {
+                            work.push_back((x.clone(), Rc::new(Value::Nat(NatSum::number(data, 0)))));
+                        }
+                        continue;
+                    }
+                } else if let Some(x) = p.lone_atom().filter(|x| is_var(x)) {
+                    work.push_back((x.clone(), q.into_value()));
+                    continue;
+                } else if let Some(y) = q.lone_atom().filter(|y| is_var(y)) {
+                    work.push_back((p.into_value(), y.clone()));
+                    continue;
+                }
+                if !self.unify(l, a.clone(), b.clone()) {
+                    return Unified::Stuck(a, b);
+                }
+                continue;
+            }
             match (&*a, &*b) {
                 (Value::Opaque(c1, _, s1), Value::Opaque(c2, _, s2)) if is_ctor(c1) && is_ctor(c2) => {
                     if c1 != c2 {
@@ -1606,6 +1843,10 @@ impl Checker {
     fn rigidly_in(&self, x: Lvl, t: &Rc<Value>) -> bool {
         match &*self.force(t.clone()) {
             Value::Rigid(y, _, sp) => *y == x && sp.is_empty(),
+            // `x = x + 1` has no solution, but `x = x + y` has, `y = 0`
+            Value::Nat(n) => {
+                n.constant > 0 && n.atoms.iter().any(|(_, a, _)| self.rigidly_in(x, a))
+            }
             Value::Opaque(c, _, sp) if self.ctors.contains_key(c) => {
                 sp.iter().any(|e| matches!(e, Elim::App(a) if self.rigidly_in(x, a)))
             }
@@ -1807,7 +2048,8 @@ fn mentions_in(c: &Core, i: usize, known: &mut HashMap<(*const Core, usize), boo
         | Core::GradeAdd(a, b)
         | Core::GradeMul(a, b)
         | Core::GradeRange(a, b) => mentions(a, i) || mentions(b, i),
-        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => mentions(a, i),
+        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) | Core::Proj(a, ..) => mentions(a, i),
+        Core::Cocase(ms) => ms.iter().any(|m| mentions(&m.body, i)),
         Core::Comp(a, e) => mentions(a, i) || mentions(e, i),
         Core::Handle(b, r, ops) => mentions(b, i) || mentions(r, i) || ops.iter().any(|op| mentions(&op.body, i)),
         Core::Row(labels, tails) => labels.iter().chain(tails).any(|c| mentions(c, i)),
@@ -1820,8 +2062,10 @@ fn mentions_in(c: &Core, i: usize, known: &mut HashMap<(*const Core, usize), boo
 
 /// How many of an equation's patterns are for arguments that are written:
 /// all but its implicit ones, `{p}` and `@{p}`.
+/// Those before a copattern, `.D`, only: what comes after it is for what
+/// the destructor takes.
 pub(super) fn explicit_patterns(pats: &[hir::Pattern]) -> usize {
-    pats.iter().filter(|p| !matches!(p.kind, PatKind::Implicit(..))).count()
+    pats.iter().take_while(|p| !matches!(p.kind, PatKind::Proj(_))).filter(|p| !matches!(p.kind, PatKind::Implicit(..))).count()
 }
 
 /// What of a clause's next pattern `p` matches a binder that is `icit`: the

@@ -24,7 +24,8 @@
 -- into the slots, so every read is of one; it is read with `readOr`, as if
 -- empty were it not, which keeps the table pure.
 --
--- Keys may be anything with a `Hash`, as for `HashMap`.
+-- Keys may be anything with a `Hash`, as for `HashMap`, and with what
+-- `Std.Hash` says of keys from outside.
 
 use Std.Hash (Hash, hash)
 use Std.Num.Bits (bitAnd)
