@@ -210,6 +210,9 @@ const PARSE_CORNERS: &[&str] = &[
     "Matrix : Nat -> Type\nMatrix n = Vec n Int\n_ = putStrLn \"a\"",
     "Z + m = m\nS n + m = S (n + m)\na `plus` b = 1\na `M.plus` b = 1",
     "f x | x > 0 = 1\n    | otherwise = 0\n  where y = 1\n        z = 2",
+    // guards with a `where`: an `if` chain inside it when the last guard is
+    // `True`, and each guard inside it when the guards may all fail
+    "f x | x > m = 1\n    | x < m = 2\n    | True = 0\n  where m = 3\ng x | x > m = 1\n    | x < m = 2\n  where m = 3\ng x = 0",
     "x = [] \ny = [1..2]\nz = (+)\nw = (:: xs)\nv = (`div` 2)\nu = (a `div`)",
     "x : Int = 1",
     "f x",
