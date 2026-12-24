@@ -302,27 +302,28 @@ impl Server<'_> {
                 }
                 continue;
             };
+            // the open files, to lint and to tell
+            let opened: Vec<(usize, PathBuf, String)> = pkg.read.modules.iter().enumerate().filter(|(_, m)| open.contains_key(&m.disk)).map(|(i, m)| (i, m.disk.clone(), m.text.clone())).collect();
             // and the lints of each file the editor has open (docs/LINT.md),
-            // once the checker is done with the package
-            for m in &pkg.read.modules {
-                if !open.contains_key(&m.disk) {
-                    continue;
-                }
-                let index = pkg.read.modules.iter().position(|x| x.disk == m.disk).expect("its own");
-                let checked = (facts.analysis.sources.file(index).text == m.text).then(|| crate::lint::Checked { analysis: &facts.analysis, module: index });
-                let lints: Vec<Value> = lints(&m.disk, &m.text, checked.as_ref()).iter().map(|d| lint_diagnostic(d, &m.text, encoding)).collect();
+            // once the checker is done with the package, with the facts its
+            // features are answered from (its part, or the package whole)
+            for (index, disk, text) in &opened {
+                let facts = self.state.focused(p, *index).map(|(_, f)| f);
+                // (only while the file is as it was when they were worked out)
+                let checked = facts.as_ref().filter(|f| f.analysis.sources.file(*index).text == *text).map(|f| crate::lint::Checked { analysis: &f.analysis, module: *index });
+                let lints: Vec<Value> = lints(disk, text, checked.as_ref()).iter().map(|d| lint_diagnostic(d, text, encoding)).collect();
                 if lints.is_empty() {
                     continue;
                 }
-                match found.iter_mut().find(|(p, _)| *p == m.disk) {
+                match found.iter_mut().find(|(p, _)| p == disk) {
                     Some((_, list)) => list.extend(lints),
-                    None => found.push((m.disk.clone(), lints)),
+                    None => found.push((disk.clone(), lints)),
                 }
             }
             // (each open file is told, if only that nothing is wrong)
-            for m in &pkg.read.modules {
-                if open.contains_key(&m.disk) && !found.iter().any(|(p, _)| *p == m.disk) {
-                    found.push((m.disk.clone(), Vec::new()));
+            for (_, disk, _) in &opened {
+                if !found.iter().any(|(p, _)| p == disk) {
+                    found.push((disk.clone(), Vec::new()));
                 }
             }
             let mut now: HashSet<PathBuf> = HashSet::new();
