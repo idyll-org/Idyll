@@ -184,16 +184,27 @@ pub fn ensure(
     let slug = slug(url);
     let db = root.join("db").join(&slug);
 
-    // The fast path: the commit is known and already unpacked.
+    // The fast path: the commit is known and already unpacked -- and still
+    // what was unpacked. A checkout edited since is that commit no longer, so
+    // it is unpacked again rather than built as if it were.
     if let Some(rev) = pinned {
         let path = root.join("checkouts").join(&slug).join(rev);
         if path.is_dir() {
-            let tree = tree_of(&db, rev).unwrap_or_default();
-            return Ok(Checkout {
-                path,
-                rev: rev.to_string(),
-                tree,
-            });
+            if untouched(&path, rev) {
+                let tree = tree_of(&db, rev).or_else(|_| tree_of(&path, rev)).unwrap_or_default();
+                return Ok(Checkout {
+                    path,
+                    rev: rev.to_string(),
+                    tree,
+                });
+            }
+            std::fs::remove_dir_all(&path)
+                .map_err(|e| format!("{} was changed since it was checked out, and could not be removed: {e}", path.display()))?;
+            if rev_parse(&db, rev).is_ok() {
+                unpack(&db, rev, &path)?;
+                let tree = tree_of(&db, rev)?;
+                return Ok(Checkout { path, rev: rev.to_string(), tree });
+            }
         }
     }
 
@@ -405,6 +416,14 @@ fn git_fetching(dir: Option<&Path>, args: &[&str]) -> Result<(), String> {
     })
 }
 
+/// Whether the checkout at `path` is still commit `rev` exactly: nothing
+/// edited, added or removed since it was unpacked.
+fn untouched(path: &Path, rev: &str) -> bool {
+    let head = git(Some(path), &["rev-parse", "--verify", "HEAD"]);
+    let status = git(Some(path), &["status", "--porcelain", "--untracked-files=all", "--ignored"]);
+    matches!((head, status), (Ok(h), Ok(s)) if h.trim() == rev && s.trim().is_empty())
+}
+
 /// The commit `what` names, in full.
 fn rev_parse(db: &Path, what: &str) -> Result<String, String> {
     // `^{commit}` so that an annotated tag gives the commit it points at rather
@@ -488,6 +507,17 @@ fn git_command(dir: Option<&Path>) -> Command {
     // The `ext::` transport runs an arbitrary command; a dependency url is not
     // trusted to ask for that, whatever the user's git configuration allows.
     cmd.args(["-c", "protocol.ext.allow=never"]);
+    // A transfer that has stalled for a minute is given up on rather than
+    // waited for for ever.
+    cmd.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]);
+    // Never stop to ask: `GIT_TERMINAL_PROMPT` keeps git from asking for a
+    // password, and `BatchMode` keeps ssh from asking for one, or about a host
+    // key, on the terminal -- unless how ssh is run is already the user's
+    // choice, which is theirs to keep.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    if let Some(ssh) = batch_ssh() {
+        cmd.env("GIT_SSH_COMMAND", ssh);
+    }
     if cfg!(windows) {
         cmd.args(["-c", "core.longpaths=true"]);
     }
@@ -498,6 +528,33 @@ fn git_command(dir: Option<&Path>) -> Command {
         cmd.arg("-C").arg(d);
     }
     cmd
+}
+
+/// How git is to run ssh, when nothing else says: never asking anything,
+/// and giving up on a connection that stops answering.
+fn batch_ssh() -> Option<&'static str> {
+    static CHOSEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let ours = *CHOSEN.get_or_init(|| {
+        std::env::var_os("GIT_SSH_COMMAND").is_none()
+            && std::env::var_os("GIT_SSH").is_none()
+            && Command::new("git")
+                .args(["config", "--get", "core.sshCommand"])
+                .output()
+                .is_ok_and(|o| o.stdout.iter().all(u8::is_ascii_whitespace))
+    });
+    ours.then_some("ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4")
+}
+
+/// `checkout`'s directory, when `path` is in a git dependency's checkout:
+/// `<cache>/checkouts/<repository>/<commit>`. Told by its shape, so that it
+/// holds wherever the cache is.
+pub fn checkout_root(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .find(|a| {
+            a.file_name().and_then(|n| n.to_str()).is_some_and(is_commit_id)
+                && a.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(|n| n == "checkouts")
+        })
+        .map(Path::to_path_buf)
 }
 
 fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
@@ -587,6 +644,32 @@ pub fn short(rev: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checkout_is_known_by_where_it_is() {
+        let rev = "a".repeat(40);
+        let at = PathBuf::from(format!("/c/git/checkouts/json-1a2b/{rev}"));
+        assert_eq!(checkout_root(&at.join("libs/util/src")), Some(at.clone()));
+        assert_eq!(checkout_root(&at), Some(at));
+        assert_eq!(checkout_root(Path::new("/home/me/proj/src")), None);
+        assert_eq!(checkout_root(&PathBuf::from(format!("/home/me/{rev}/x"))), None);
+    }
+
+    /// git is never left waiting for someone to type: not for a password,
+    /// and not, through ssh, for a passphrase or a host key; and a transfer
+    /// that stalls is given up on.
+    #[test]
+    fn git_never_asks_and_never_waits_for_ever() {
+        let cmd = git_command(None);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(std::ffi::OsStr::new("GIT_TERMINAL_PROMPT"), Some(std::ffi::OsStr::new("0")))));
+        if let Some(ssh) = batch_ssh() {
+            assert!(ssh.contains("BatchMode=yes"));
+            assert!(envs.contains(&(std::ffi::OsStr::new("GIT_SSH_COMMAND"), Some(std::ffi::OsStr::new(ssh)))));
+        }
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "http.lowSpeedTime=60"), "{args:?}");
+    }
 
     #[test]
     fn a_slug_is_readable_and_keeps_two_urls_apart() {

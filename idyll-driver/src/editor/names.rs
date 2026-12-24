@@ -232,6 +232,48 @@ impl Read {
     }
 }
 
+/// What [`Index`] and [`names_in`] need of where a file was read: a
+/// [`Read`]'s, or the REPL's for an entry being typed.
+pub struct Context<'a> {
+    /// the packages the file was read against, each by the name it is
+    /// called by (see [`Read::compiled`])
+    pub compiled: Vec<(&'a str, &'a CompiledPackage)>,
+    /// the package's name
+    pub package: &'a str,
+    /// its modules, the root first: each one's path in the package and its
+    /// file, as a name says where it is
+    pub modules: Vec<(&'a [String], String)>,
+    /// which of them is the file, as it was named, and what was wrong with
+    /// reading it
+    pub this: usize,
+    pub file: &'a str,
+    pub problems: &'a [String],
+}
+
+impl Context<'_> {
+    /// What `analysis` was checked against: [`Context::compiled`], and the
+    /// parts of the package's own it imports, for a part read alone (by the
+    /// package's name; see [`Read::compiled_in`]).
+    pub fn compiled_in<'b>(&'b self, analysis: &'b Analysis) -> Vec<(&'b str, &'b CompiledPackage)> {
+        let mut all = self.compiled.clone();
+        all.extend(analysis.imported.iter().map(|p| (self.package, &**p)));
+        all
+    }
+}
+
+impl Read {
+    pub fn context(&self) -> Context<'_> {
+        Context {
+            compiled: self.compiled(),
+            package: &self.package,
+            modules: self.modules.iter().map(|m| (m.path.as_slice(), m.disk.display().to_string())).collect(),
+            this: self.this,
+            file: &self.file,
+            problems: &self.problems,
+        }
+    }
+}
+
 /// What a name is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -326,9 +368,13 @@ pub struct Index {
 
 impl Index {
     pub fn new(read: &Read, analysis: &Analysis) -> Index {
+        Index::in_context(&read.context(), analysis)
+    }
+
+    pub fn in_context(context: &Context<'_>, analysis: &Analysis) -> Index {
         let module = &analysis.module;
         let own = module.uniques.0..module.uniques.1;
-        let compiled = read.compiled_in(analysis);
+        let compiled = context.compiled_in(analysis);
         let info = infos(module, &compiled);
         let external = externals(&compiled);
         let expected = |u: usize| info.get(&u).map(|i| i.text.as_str()).or_else(|| external.get(&u).map(|e| e.1.as_str()));
@@ -336,7 +382,7 @@ impl Index {
         let mut occs = Vec::new();
         for o in &analysis.occurrences {
             let Some((file, start)) = analysis.sources.locate(o.span.start) else { continue };
-            if file >= read.modules.len() {
+            if file >= context.modules.len() {
                 continue;
             }
             let text = &files[file].text;
@@ -799,7 +845,12 @@ pub fn core_type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -
 /// Every name module `this` of `read`'s package binds and uses, from the
 /// package as `analysis` read it.
 pub fn names_in(read: &Read, analysis: &Analysis, index: &Index, this: usize) -> Names {
-    let compiled = read.compiled_in(analysis);
+    names_in_context(&read.context(), analysis, index, this)
+}
+
+/// [`names_in`], from what `context` says of where the file was read.
+pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, this: usize) -> Names {
+    let compiled = &read.compiled_in(analysis);
     let module = &analysis.module;
     let text = &analysis.sources.file(this).text;
     let base = analysis.sources.file(this).base;
@@ -836,7 +887,7 @@ pub fn names_in(read: &Read, analysis: &Analysis, index: &Index, this: usize) ->
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mine = |q: &str| -> String {
         // a name of a module written inside this file is under that module
-        let own = read.modules[this].path.join(".");
+        let own = read.modules[this].0.join(".");
         let q = if own.is_empty() { q } else { q.strip_prefix(&own).map_or(q, |r| r.trim_start_matches('.')) };
         q.to_string()
     };
@@ -884,8 +935,8 @@ pub fn names_in(read: &Read, analysis: &Analysis, index: &Index, this: usize) ->
             },
             Some(&(m, _)) => {
                 let Some(info) = index.info.get(&o.unique) else { continue };
-                let path = &read.modules[m].path;
-                let home = if path.is_empty() { read.package.clone() } else { path.join(".") };
+                let path = read.modules[m].0;
+                let home = if path.is_empty() { read.package.to_string() } else { path.join(".") };
                 let home = match module.qualifiers.get(&o.unique) {
                     Some(q) if !q.is_empty() => q.clone(),
                     _ => home,
@@ -917,7 +968,7 @@ pub fn names_in(read: &Read, analysis: &Analysis, index: &Index, this: usize) ->
         }
     }
     let references = kept;
-    let file = if this == read.this { read.file.clone() } else { read.modules[this].disk.display().to_string() };
+    let file = if this == read.this { read.file.to_string() } else { read.modules[this].1.clone() };
     Names { file, errors, definitions, references }
 }
 

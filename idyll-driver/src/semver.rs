@@ -98,6 +98,24 @@ impl Version {
     }
 }
 
+/// Whether `text` is a version as a manifest gives its package's:
+/// `1.2.0`, `0.1.0-alpha`, `1.0.0-rc.1+build.5` -- what [`Version::parse`]
+/// reads, written out (no `v`), with nothing in its pre-release or build
+/// parts but letters, digits and `-` between the dots.
+pub fn is_package_version(text: &str) -> bool {
+    if text.starts_with('v') || Version::parse(text).is_none() {
+        return false;
+    }
+    let tail = |part: Option<&str>| {
+        part.is_none_or(|p| p.split('.').all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')))
+    };
+    let (rest, build) = match text.split_once('+') {
+        Some((r, b)) => (r, Some(b)),
+        None => (text, None),
+    };
+    tail(rest.split_once('-').map(|(_, pre)| pre)) && tail(build)
+}
+
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
@@ -248,6 +266,16 @@ mod tests {
             "1.2.3-",
         ] {
             assert!(Version::parse(text).is_none(), "{text} parsed");
+        }
+    }
+
+    #[test]
+    fn a_packages_version_is_a_release_written_out() {
+        for good in ["0.1.0", "1.2.3-rc.1", "1.0.0-alpha-2", "1.0.0+build.5", "1.0.0-rc.1+sha-1"] {
+            assert!(is_package_version(good), "{good}");
+        }
+        for bad in ["v1.0.0", "1.0.0+/../x", "1.0.0-a/b", "1.0.0-a..b", "1.0.0+", "1.0.0+a..b", "1.2", "1.0.0 "] {
+            assert!(!is_package_version(bad), "{bad}");
         }
     }
 

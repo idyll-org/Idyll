@@ -26,7 +26,7 @@ use State (Tc, Checks, Ctx, CtorInfo)
 use State as T
 use Eval (force, eval, quote, apply, constantOf)
 use Unify (sortOf)
-use Elab (Signature, checkType, closeType, knownCore, generalise, beforeSig, inferType, telescopeEnd, declareConstant, err, record, idUnique, idText)
+use Elab (Signature, hiddenIn, holdsAny, checkType, closeType, knownCore, generalise, beforeSig, inferType, telescopeEnd, declareConstant, err, record, idUnique, idText)
 use Elab.Signature.*
 use Positivity (Field, DataShape)
 use OrdMap as M
@@ -301,6 +301,49 @@ linearFields (HTerm.Pi x icit ann dom cod) (Pi name i grade it d c) =
   in Pi name i g it d (linearFields cod c)
 linearFields sig core = core
 
+-- A constructor's signature with the fields `shared` says at the default
+-- grade, `[]`, in place of `1`.
+sharedFields : (core : Core) -> (shared : List Bool) -> Core
+sharedFields (Pi name i grade it d c) (here :: rest) =
+  Pi name i (if here then GradeLit G.any else grade) it d (sharedFields c rest)
+sharedFields core shared = core
+
+-- Whether each binder of a signature says its grade, the `extra` it was
+-- generalised over first (which do not).
+writtenGrades : (sig : HTerm) -> List Bool
+writtenGrades (HTerm.Pi x icit ann dom cod) =
+  (case ann of { Nothing -> False; Just a -> True }) :: writtenGrades cod
+writtenGrades sig = Nil
+
+anyTrue : (bs : List Bool) -> Bool
+anyTrue Nil = False
+anyTrue (b :: rest) = if b then True else anyTrue rest
+
+falses : (n : Int) -> List Bool ! Div
+falses n = if n <= 0 then Nil else False :: falses (n - 1)
+
+-- Of each binder, whether it is a field that holds a type of the
+-- constructor's own that its result does not show (`hidden`), and says no
+-- grade: one that may be shared.
+sharedSlots
+   : (t : Tc)
+  -> (bs : List Slot)
+  -> (hidden : List Int)
+  -> (written : List Bool)
+  -> List Bool ! Checks
+sharedSlots t Nil hidden written = Nil
+sharedSlots t (Slot l icit g dom ts :: rest) hidden written =
+  case written of
+    w :: more ->
+      (icit == Explicit and (if w
+        then False
+        else True) and holdsAny t dom hidden) :: sharedSlots t rest hidden more
+    Nil -> False :: sharedSlots t rest hidden Nil
+
+slotLevels : (bs : List Slot) -> List (Int, Value)
+slotLevels Nil = Nil
+slotLevels (Slot l icit g dom ts :: rest) = (l, dom) :: slotLevels rest
+
 -- One slot of a constructor's signature: its level, icit, grade, type and
 -- the types of the slots before it.
 data Slot = Slot Int Icit Value Value (List (String, Value))
@@ -358,7 +401,14 @@ ctorSig t d params c sig indices shape =
                         then V.appendL fields (indexFields c (dropS n sp) (V.lengthL types))
                         else fields
                     _ -> fields)
-              in (sigC, implicit, V.lengthL binders - implicit, { shape | sFields = fields2 })))
+              in -- a field that holds a type of the constructor's own that its
+              -- result does not show may be shared, where it says no grade
+              let
+                shared =
+                  sharedSlots t binders (hiddenIn t (slotLevels binders) ty) (V.appendL (falses extra) (writtenGrades sig))
+              in let
+                sigC2 = (if anyTrue shared then sharedFields sigC shared else sigC)
+              in (sigC2, implicit, V.lengthL binders - implicit, { shape | sFields = fields2 })))
 
 slotsOf
    : (t : Tc)

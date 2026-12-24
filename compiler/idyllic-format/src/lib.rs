@@ -353,6 +353,32 @@ mod tests {
     }
 
     #[test]
+    fn a_long_pipe_chain_is_a_step_a_line() {
+        let long = "long xs = xs |> filter (\\x -> x % 2 == 0) |> map (\\x -> x * x * x * x + 1) |> map (\\x -> x + 1000000) |> map (\\x -> x + 1) |> sum\n";
+        assert_eq!(
+            once(long),
+            "long xs =\n  xs\n    |> filter (\\x -> x % 2 == 0)\n    |> map (\\x -> x * x * x * x + 1)\n    |> map (\\x -> x + 1000000)\n    |> map (\\x -> x + 1)\n    |> sum\n"
+        );
+        // one that fits is one line, however it was written
+        assert_eq!(once("short xs =\n  xs |> map f\n     |> sum\n"), "short xs = xs |> map f |> sum\n");
+    }
+
+    #[test]
+    fn a_long_backward_pipe_chain_is_a_step_a_line() {
+        let long = "back = sum <| map (\\x -> x * x * x * x + 1) <| filter (\\x -> x % 2 == 0) <| range 0 1000000000 <| fromIntegerLiteral 7\n";
+        assert_eq!(
+            once(long),
+            "back =\n  sum\n    <| map (\\x -> x * x * x * x + 1)\n    <| filter (\\x -> x % 2 == 0)\n    <| range 0 1000000000\n    <| fromIntegerLiteral 7\n"
+        );
+    }
+
+    #[test]
+    fn a_chain_of_other_operators_is_not_a_pipe() {
+        assert_eq!(once("x = xs |> sum + 1\n"), "x = xs |> sum + 1\n");
+        assert_eq!(once("y = a |> f <| b\n"), "y = a |> f <| b\n");
+    }
+
+    #[test]
     fn a_long_constructors_type_is_a_level_in() {
         // no line of it at the column of the next constructor, which it
         // would be read as

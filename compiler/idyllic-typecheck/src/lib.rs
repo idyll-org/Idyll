@@ -1034,10 +1034,16 @@ impl TypeError {
             TypeErrorKind::MayNotTerminate(name, counted) => {
                 let d = Diagnostic::error(format!("{name} may not terminate")).label(
                     here,
-                    "no argument gets smaller on every round of its recursion, so it has the effect Div",
+                    match counted {
+                        termination::Counted::Observed => "no argument gets smaller on every round of its recursion, and no round calls it under more destructors than observe what it gives, so it has the effect Div",
+                        _ => "no argument gets smaller on every round of its recursion, so it has the effect Div",
+                    },
                 );
                 let div = format!("say so in its type, as in {name} : .. -> .. ! Div");
                 d.help(match counted {
+                    termination::Counted::Observed => format!(
+                        "a call under a destructor that does not observe it gives that destructor's answer first, as `(nats n).Tail = nats (n + 1)` does; `bad.Head = bad.Head` observes what it is defining, and goes on for ever. Or say so in the destructor's type, as in Tail : Stream a -> Stream a ! Div, or {div}"
+                    ),
                     termination::Counted::Down => format!(
                         "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
                     ),
