@@ -69,6 +69,30 @@ versionOf core pre = case P.splitAt 46 core of
     _ -> Nothing)
   _ -> Nothing
 
+-- Whether `text` is a version as a manifest gives its package's: `1.2.0`,
+-- `0.1.0-alpha`, `1.0.0-rc.1+build.5` (`semver::is_package_version`):
+-- what `parseVersion` reads, written out (no `v`), with nothing in its
+-- pre-release or build parts but letters, digits and `-` between the dots.
+@pub
+isPackageVersion : (text : String) -> Bool ! Div
+isPackageVersion text =
+  if S.startsWith "v" text then False
+  else (case parseVersion text of
+    Nothing -> False
+    Just v -> (case P.splitOnce 43 text of
+      Just (rest, build) -> preTail rest and tailOk build
+      Nothing -> preTail text))
+
+-- The pre-release part of `rest`, if it has one, as a tail must be.
+preTail : (rest : String) -> Bool ! Div
+preTail rest = case P.splitOnce 45 rest of
+  Just (core, pre) -> tailOk pre
+  Nothing -> True
+
+-- Dot-separated fields, none empty, each of letters, digits and `-`.
+tailOk : (part : String) -> Bool ! Div
+tailOk part = L.all (\(f : String) -> f != "" and P.allBytes (\(b : Int) -> P.isAlnum b or b == 45) f) (P.splitAt 46 part)
+
 -- How a version is written: `1.2.3`, `1.2.3-rc1`.
 @pub
 showVersion : (v : Version) -> String
