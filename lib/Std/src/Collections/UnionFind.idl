@@ -63,8 +63,9 @@ make n x = if n < 1 then empty else Forest (V.range 0 n) (V.replicate n 1) (V.re
 @pub
 add : {a : Type} -> (x : a) -> (uf : UnionFind a) -> (Int, UnionFind a)
 add x (Forest parents sizes values parts) =
-  let i = V.len parents in
-  (i, Forest (V.pushBack parents i) (V.pushBack sizes 1) (V.pushBack values x) (parts + 1))
+  let
+    i = V.len parents
+  in (i, Forest (V.pushBack parents i) (V.pushBack sizes 1) (V.pushBack values x) (parts + 1))
 
 -- How many elements there are.
 @pub
@@ -95,9 +96,7 @@ find i (Forest parents sizes values parts) = root parents i
 -- element is read as its own parent.)
 @terminating
 root : (parents : Vector Int) -> (i : Int) -> Int
-root parents i =
-  let p = V.getOr i parents i in
-  if p == i then i else root parents p
+root parents i = let p = V.getOr i parents i in if p == i then i else root parents p
 
 -- Whether `i` and `j` are in one group. Something that is not an element
 -- is in a group with nothing, itself included.
@@ -134,23 +133,44 @@ union i j uf = unionWith (\(x : a) (y : a) -> x) i j uf
 -- `union`, where the joined group holds `f` of what `i`'s group held and
 -- what `j`'s did. `f` is not called if nothing is joined.
 @pub
-unionWith : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (i : Int) -> (j : Int) -> (uf : UnionFind a) -> UnionFind a
+unionWith
+   : {a : Type}
+  -> (f : ((x : a) -> (y : a) -> a))
+  -> (i : Int)
+  -> (j : Int)
+  -> (uf : UnionFind a)
+  -> UnionFind a
 unionWith f i j uf =
-  if same i j uf then uf
-  else if member i uf and member j uf then join f (find i uf) (find j uf) uf
-  else uf
+  if same i j uf
+    then uf
+    else if member i uf and member j uf then join f (find i uf) (find j uf) uf else uf
 
 -- Two representatives' groups, joined: the smaller tree goes under the
 -- larger, so no path grows unless the group it is in at least doubles.
 -- On a tie, `ri`'s stays on top.
-join : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (ri : Int) -> (rj : Int) -> (uf : UnionFind a) -> UnionFind a
+join
+   : {a : Type}
+  -> (f : ((x : a) -> (y : a) -> a))
+  -> (ri : Int)
+  -> (rj : Int)
+  -> (uf : UnionFind a)
+  -> UnionFind a
 join f ri rj (Forest parents sizes values parts) =
-  let si = V.getOr 1 sizes ri in
-  let sj = V.getOr 1 sizes rj in
-  let top = if si < sj then rj else ri in
-  let under = if si < sj then ri else rj in
-  let held = both f (V.get values ri) (V.get values rj) in
-  Forest (V.set parents under top) (V.set sizes top (si + sj)) (setTo values top held) (parts - 1)
+  let
+    si = V.getOr 1 sizes ri
+  in let
+    sj = V.getOr 1 sizes rj
+  in let
+    top = if si < sj then rj else ri
+  in let
+    under = if si < sj then ri else rj
+  in let
+    held = both f (V.get values ri) (V.get values rj)
+  in Forest
+    (V.set parents under top)
+    (V.set sizes top (si + sj))
+    (setTo values top held)
+    (parts - 1)
 
 both : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
 both f (Just x) (Just y) = Just (f x y)
@@ -167,16 +187,28 @@ setTo v i Nothing = v
 @pub
 groups : {a : Type} -> (uf : UnionFind a) -> List (List Int)
 groups uf =
-  let start = (V.replicate (size uf) (0 - 1), V.empty) in
-  let gathered = V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) -> place uf acc i) start (V.range 0 (size uf)) in
-  V.toList (V.map (\(g : Vector Int) -> V.toList g) (snd gathered))
+  let
+    start = (V.replicate (size uf) (0 - 1), V.empty)
+  in let
+    gathered =
+      V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) ->
+        place uf acc i) start (V.range 0 (size uf))
+  in V.toList (V.map (\(g : Vector Int) -> V.toList g) (snd gathered))
 
 -- `i` put in its group's list: a new one, the first time its
 -- representative is seen (`slot` says where each representative's list
 -- is, or -1).
-place : {a : Type} -> (uf : UnionFind a) -> (acc : (Vector Int, Vector (Vector Int))) -> (i : Int) -> (Vector Int, Vector (Vector Int))
+place
+   : {a : Type}
+  -> (uf : UnionFind a)
+  -> (acc : (Vector Int, Vector (Vector Int)))
+  -> (i : Int)
+  -> (Vector Int, Vector (Vector Int))
 place uf (slot, out) i =
-  let r = find i uf in
-  let k = V.getOr (0 - 1) slot r in
-  if k < 0 then (V.set slot r (V.len out), V.pushBack out (V.pushBack V.empty i))
-  else (slot, V.updateAt out k (\(g : Vector Int) -> V.pushBack g i))
+  let
+    r = find i uf
+  in let
+    k = V.getOr (0 - 1) slot r
+  in if k < 0
+    then (V.set slot r (V.len out), V.pushBack out (V.pushBack V.empty i))
+    else (slot, V.updateAt out k (\(g : Vector Int) -> V.pushBack g i))

@@ -47,7 +47,7 @@
 //! be unified with itself, and that is simply dropped.
 
 use super::core::{CaseAlt, Core, Head, Lvl, Note};
-use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
+use super::value::{vvar, Closure, Elim, Env, NatSum, Poly, VTy, Value};
 use super::{BinderInfo, Checker, Ctx, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::{Icit, Lit};
@@ -725,15 +725,15 @@ impl Checker {
                         return Step::Failed;
                     }
                     let v = self.force(self.target_value(ctx, &target));
-                    match &*v {
-                        Value::Opaque(c2, _, sp) if self.ctors.contains_key(c2) => {
-                            if *c2 != cu {
+                    match (self.ctor_view(&v), &*v) {
+                        (Some((c2, _, sp)), _) => {
+                            if c2 != cu {
                                 return Step::Fails;
                             }
-                            let fields = self.field_targets(ctx, &target, cu, sp);
+                            let fields = self.field_targets(ctx, &target, cu, &sp);
                             p.constraints.splice(i..=i, args.iter().zip(fields));
                         }
-                        Value::Rigid(k, _, sp) if sp.is_empty() => return Step::Split(*k, Split::Con),
+                        (None, Value::Rigid(k, _, sp)) if sp.is_empty() => return Step::Split(*k, Split::Con),
                         _ => return self.cannot_split(ctx, pat, v),
                     }
                 }
@@ -1039,10 +1039,12 @@ impl Checker {
             };
             let named = self.pattern_unique(pat, c);
             let Some((u, info)) = named.and_then(|u| Some((u, self.ctors.get(&u)?.clone()))) else { continue };
-            match &*self.force(self.target_value(ctx, &target)) {
-                Value::Opaque(c2, _, _) if self.ctors.contains_key(c2) && *c2 != u => return false,
-                Value::Opaque(c2, _, sp) if *c2 == u => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
-                Value::Rigid(k, _, sp) if sp.is_empty() => {
+            let v = self.force(self.target_value(ctx, &target));
+            let view = self.ctor_view(&v);
+            match (&view, &*v) {
+                (Some((c2, _, _)), _) if *c2 != u => return false,
+                (Some((_, _, sp)), _) => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
+                (None, Value::Rigid(k, _, sp)) if sp.is_empty() => {
                     let of = self.force(ctx.slot_ty(*k).clone());
                     if !matches!(&*of, Value::Opaque(d, _, _) if *d == info.data) {
                         continue;
@@ -1499,8 +1501,9 @@ impl Checker {
 
     fn show_pattern(&self, v: Rc<Value>, nested: bool) -> String {
         let v = self.force(v);
-        match &*v {
-            Value::Opaque(c, name, sp) if self.ctors.contains_key(c) => {
+        let view = self.ctor_view(&v);
+        match (&view, &*v) {
+            (Some((c, name, sp)), _) => {
                 let params = self.ctors[c].params;
                 let args: Vec<String> = sp
                     .iter()
@@ -1524,7 +1527,7 @@ impl Checker {
                     shown
                 }
             }
-            Value::Lit(l) => l.to_string(),
+            (_, Value::Lit(l)) => l.to_string(),
             _ => "_".to_string(),
         }
     }
@@ -1572,6 +1575,43 @@ impl Checker {
                 (None, None) => {}
             }
             let is_ctor = |c: &usize| self.ctors.contains_key(c);
+            // Natural numbers, as sums (see `nats`): what both have is taken
+            // away. `0 = n + 1` has no solution; `0 = n + m` has one, each
+            // atom `0`; a variable that is all one side has left is what the
+            // other has, `n + 1 = k + 1` giving `n = k`. Nothing else is
+            // solved: `n + m = k + j` may hold in many ways.
+            if let (Value::Nat(n), _) | (_, Value::Nat(n)) = (&*a, &*b) {
+                let data = n.data;
+                let (p, q) = (self.to_nat(data, a.clone()), self.to_nat(data, b.clone()));
+                let (mut p, mut q) = (self.renat(&p), self.renat(&q));
+                NatSum::cancel(&mut p, &mut q);
+                if p.is_zero() && q.is_zero() {
+                    continue;
+                }
+                let is_var = |v: &Rc<Value>| var(&self.force(v.clone())).is_some();
+                if p.is_zero() || q.is_zero() {
+                    let rest = if p.is_zero() { &q } else { &p };
+                    if rest.constant > 0 {
+                        return Unified::Absurd;
+                    }
+                    if rest.atoms.iter().all(|(_, x, _)| is_var(x)) {
+                        for (_, x, _) in &rest.atoms {
+                            work.push_back((x.clone(), Rc::new(Value::Nat(NatSum::number(data, 0)))));
+                        }
+                        continue;
+                    }
+                } else if let Some(x) = p.lone_atom().filter(|x| is_var(x)) {
+                    work.push_back((x.clone(), q.into_value()));
+                    continue;
+                } else if let Some(y) = q.lone_atom().filter(|y| is_var(y)) {
+                    work.push_back((p.into_value(), y.clone()));
+                    continue;
+                }
+                if !self.unify(l, a.clone(), b.clone()) {
+                    return Unified::Stuck(a, b);
+                }
+                continue;
+            }
             match (&*a, &*b) {
                 (Value::Opaque(c1, _, s1), Value::Opaque(c2, _, s2)) if is_ctor(c1) && is_ctor(c2) => {
                     if c1 != c2 {
@@ -1615,6 +1655,10 @@ impl Checker {
     fn rigidly_in(&self, x: Lvl, t: &Rc<Value>) -> bool {
         match &*self.force(t.clone()) {
             Value::Rigid(y, _, sp) => *y == x && sp.is_empty(),
+            // `x = x + 1` has no solution, but `x = x + y` has, `y = 0`
+            Value::Nat(n) => {
+                n.constant > 0 && n.atoms.iter().any(|(_, a, _)| self.rigidly_in(x, a))
+            }
             Value::Opaque(c, _, sp) if self.ctors.contains_key(c) => {
                 sp.iter().any(|e| matches!(e, Elim::App(a) if self.rigidly_in(x, a)))
             }

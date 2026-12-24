@@ -54,9 +54,10 @@ last (S n) = FS (last n)
 fromNat : (i : Nat) -> (n : Nat) -> Maybe (Fin n)
 fromNat i Z = Nothing
 fromNat Z (S n) = Just (FZ : Fin (S n))
-fromNat (S i) (S n) = case fromNat i n of
-  Nothing -> Nothing
-  Just f -> Just (FS f)
+fromNat (S i) (S n) =
+  case fromNat i n of
+    Nothing -> Nothing
+    Just f -> Just (FS f)
 
 -- There is nothing below zero.
 @pub

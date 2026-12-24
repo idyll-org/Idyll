@@ -17,11 +17,18 @@ use Std.Collections.List as L
 
 -- The options of `build` and `run`, then the package's directory, then,
 -- after `--`, what the program is given.
-record How = { hwRelease : Bool, hwEmit : List String, hwDir : String, hwArgs : List String, hwPrelude : Maybe String }
+record How = {
+  hwRelease : Bool,
+  hwEmit : List String,
+  hwDir : String,
+  hwArgs : List String,
+  hwPrelude : Maybe String
+}
 
 howOf : (args : List String) -> (h : How) -> How
 howOf ("--release" :: rest) h = howOf rest { h | hwRelease = True }
-howOf ("--emit" :: kinds :: rest) h = howOf rest { h | hwEmit = L.append h.hwEmit (S.split "," kinds) }
+howOf ("--emit" :: kinds :: rest) h =
+  howOf rest { h | hwEmit = L.append h.hwEmit (S.split "," kinds) }
 howOf ("--prelude" :: p :: rest) h = howOf rest { h | hwPrelude = Just p }
 howOf ("--" :: rest) h = { h | hwArgs = rest }
 howOf (dir :: rest) h = howOf rest { h | hwDir = dir }
@@ -37,25 +44,35 @@ failWith : (why : String) -> () ! Eff
 failWith why = let _ = putErr ("error: " ++ why ++ "\n") in exit 1
 
 preludeText : (h : How) -> Maybe String ! Eff
-preludeText h = case h.hwPrelude of
-  Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
-  Nothing -> Nothing
+preludeText h =
+  case h.hwPrelude of
+    Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
+    Nothing -> Nothing
 
 -- The package at the directory `h` names built (with `mark` for a run on
 -- Glade): what `idyll build` compiles and lowers.
 made : (h : How) -> (mark : Maybe String) -> Made ! Eff
 made h mark =
-  let profile = (if h.hwRelease then "release" else "debug") in
-  case ready (preludeText h) of
-    Beyond w -> MadeNot ("(unsupported " ++ w ++ ")")
-    Stopped d -> MadeNot ("(stopped) " ++ d.dgMsg)
-    Done rd -> buildCut rd.rdPrep rd.rdStd h.hwDir (Config { cfProfile = profile, cfCfg = Nil, cfFeatures = Nil, cfNoDefaults = False, cfAll = False }) mark
+  let
+    profile = (if h.hwRelease then "release" else "debug")
+  in case ready (preludeText h) of
+    Beyond w -> Not ("(unsupported " ++ w ++ ")")
+    Stopped d -> Not ("(stopped) " ++ d.dgMsg)
+    Done rd ->
+      buildCut rd.rdPrep rd.rdStd h.hwDir (Config {
+        cfProfile = profile,
+        cfCfg = Nil,
+        cfFeatures = Nil,
+        cfNoDefaults = False,
+        cfAll = False
+      }) mark
 
 -- Where boot/ keeps what it makes of a build of the package at `root`.
 boxOf : (root : String) -> (profile : String) -> String ! Eff
 boxOf root profile =
-  if isDir root then P.join (absolute root) ("target/" ++ profile ++ "/boot")
-  else "/tmp/idyllboot-" ++ showInt (currentPid ())
+  if isDir root
+    then P.join (absolute root) ("target/" ++ profile ++ "/boot")
+    else "/tmp/idyllboot-" ++ showInt (currentPid ())
 
 -- `path` from the root: Silo is run in a directory of its own.
 absolute : (path : String) -> String ! Eff
@@ -63,44 +80,56 @@ absolute path = if S.startsWith "/" path then path else P.join (currentDir ()) p
 
 writeFile : (file : String) -> (text : String) -> Bool ! Eff
 writeFile file text =
-  let _ = (case P.parent file of { Just d -> (case createDirAll d of { Ok u -> (); Err e -> () }); Nothing -> () }) in
-  case writeString file text of
+  let
+    _ =
+      (case P.parent file of {
+        Just d -> (case createDirAll d of { Ok u -> (); Err e -> () }); Nothing -> () })
+  in case writeString file text of
     Ok u -> True
     Err e -> False
 
 -- What a build came to that is not a program to run, said as an error.
 refused : (what : String) -> () ! Eff
 refused what =
-  if S.startsWith "(error) " what then failWith ("could not compile `" ++ S.drop what 8 ++ "`")
-  else if what == "(nothing to run)" then failWith "it has nothing to run: give it a `main`, or an expression"
-  else if S.startsWith "(stopped) " what then failWith (S.drop what 10)
-  else failWith what
+  if S.startsWith "(error) " what
+    then failWith ("could not compile `" ++ S.drop what 8 ++ "`")
+    else if what == "(nothing to run)"
+      then failWith "it has nothing to run: give it a `main`, or an expression"
+      else if S.startsWith "(stopped) " what then failWith (S.drop what 10) else failWith what
 
 -- The runtime `name` is: the one its variable names, else the one on the
 -- path.
 runtime : (name : String) -> (variable : String) -> String ! Eff
-runtime name variable = case getEnv variable of
-  Just p -> if p == "" then name else p
-  Nothing -> name
+runtime name variable =
+  case getEnv variable of
+    Just p -> if p == "" then name else p
+    Nothing -> name
 
 -- `cut` built by Silo into `exe`, in a directory of Silo's own beside it
 -- (`native::compile`).
 silo : (cut : String) -> (box : String) -> (name : String) -> Result String String ! Eff
 silo cut box name =
-  let work = P.join box "silo" in
-  let file = P.join work (name ++ ".cut") in
-  if writeFile file cut then
-    (case Pr.runCommand (Pr.withDir work (Pr.withArgs ("build" :: file :: Nil) (Pr.command (runtime "silo" "IDYLL_SILO")))) of
+  let
+    work = P.join box "silo"
+  in let
+    file = P.join work (name ++ ".cut")
+  in if writeFile file cut
+    then (case Pr.runCommand (Pr.withDir work (Pr.withArgs ("build" :: file :: Nil) (Pr.command (runtime "silo" "IDYLL_SILO")))) of
       Err why -> Err ("Idyll builds release programs with Silo, so it needs `silo` (" ++ why ++ ")")
-      Ok out -> if out.status == 0 then Ok (P.join work ("target/release/native/silo/" ++ name))
-        else Err (S.join "\n" (L.filter (\(l : String) -> if buildLine l then False else True) (S.lines out.stderr))))
-  else Err ("could not write " ++ file)
+      Ok out ->
+        if out.status == 0
+          then Ok (P.join work ("target/release/native/silo/" ++ name))
+          else Err (S.join "\n" (L.filter (\(l : String) ->
+            if buildLine l then False else True) (S.lines out.stderr))))
+    else Err ("could not write " ++ file)
 
 -- Whether a line Silo writes is its own account of a build.
 buildLine : (l : String) -> Bool ! Div
 buildLine l =
-  let t = P.trimStart l in
-  S.startsWith " " l and L.any (\(w : String) -> S.startsWith w t) ("Lowering " :: "Linking " :: "Reusing " :: "Compiling " :: "Finished " :: "Building " :: Nil)
+  let
+    t = P.trimStart l
+  in S.startsWith " " l and L.any (\(w : String) ->
+    S.startsWith w t) ("Lowering " :: "Linking " :: "Reusing " :: "Compiling " :: "Finished " :: "Building " :: Nil)
 
 -- `IdyllBoot build`: the package compiled and lowered; its Cut written
 -- (`--emit cut`), and for a build Silo makes (`--release`, or `--emit
@@ -108,28 +137,40 @@ buildLine l =
 @pub
 buildPackage : (args : List String) -> () ! Eff
 buildPackage args =
-  let h = howOf args noHow in
-  let profile = (if h.hwRelease then "release" else "debug") in
-  case made h Nothing of
-    MadeNot what -> refused what
-    MadeCut cut ranMain ty name root ->
-      let box = boxOf root profile in
-      let wants = \(k : String) -> L.any (\(e : String) -> e == k) h.hwEmit in
-      let _ = (if wants "cut" then
-          let file = P.join box ("cut/" ++ name ++ ".cut") in
-          if writeFile file cut then say "Emitted" file else failWith ("could not write " ++ file)
-        else ()) in
-      if wants "exe" or (L.isEmpty h.hwEmit and backendOf profile h.hwDir == "silo") then
-        let _ = say "Building" (name ++ " with Silo") in
-        (case silo cut box name of
+  let
+    h = howOf args noHow
+  in let
+    profile = (if h.hwRelease then "release" else "debug")
+  in case made h Nothing of
+    Not what -> refused what
+    Cut cut ranMain ty name root ->
+      let
+        box = boxOf root profile
+      in let
+        wants = \(k : String) -> L.any (\(e : String) -> e == k) h.hwEmit
+      in let
+        _ =
+          (if wants "cut"
+            then let
+              file = P.join box ("cut/" ++ name ++ ".cut")
+            in if writeFile file cut
+              then say "Emitted" file
+              else failWith ("could not write " ++ file)
+            else ())
+      in if wants "exe" or (L.isEmpty h.hwEmit and backendOf profile h.hwDir == "silo")
+        then let
+          _ = say "Building" (name ++ " with Silo")
+        in (case silo cut box name of
           Ok built ->
-            let exe = P.join box ("native/" ++ name) in
-            let _ = (case createDirAll (P.join box "native") of { Ok u -> (); Err e -> () }) in
-            (case copy built exe of
+            let
+              exe = P.join box ("native/" ++ name)
+            in let
+              _ = (case createDirAll (P.join box "native") of { Ok u -> (); Err e -> () })
+            in (case copy built exe of
               Ok u -> say "Finished" exe
               Err why -> failWith ("could not write " ++ exe ++ ": " ++ why))
           Err why -> failWith why)
-      else say "Finished" ("`" ++ profile ++ "` profile")
+        else say "Finished" ("`" ++ profile ++ "` profile")
 
 -- `IdyllBoot run`: the package built and run, on Silo as an executable
 -- for a build Silo makes, else on Glade, its answer shown after what it
@@ -137,29 +178,37 @@ buildPackage args =
 @pub
 runPackage : (args : List String) -> () ! Eff
 runPackage args =
-  let h = howOf args noHow in
-  let profile = (if h.hwRelease then "release" else "debug") in
-  if backendOf profile h.hwDir == "silo" then
-    (case made h Nothing of
-      MadeNot what -> refused what
-      MadeCut cut ranMain ty name root ->
-        let box = boxOf root profile in
-        (case silo cut box name of
-          Ok exe -> (case Pr.runInherit exe h.hwArgs of
-            Ok code -> exit code
-            Err why -> failWith ("could not run " ++ exe ++ ": " ++ why))
+  let
+    h = howOf args noHow
+  in let
+    profile = (if h.hwRelease then "release" else "debug")
+  in if backendOf profile h.hwDir == "silo"
+    then (case made h Nothing of
+      Not what -> refused what
+      Cut cut ranMain ty name root ->
+        let
+          box = boxOf root profile
+        in (case silo cut box name of
+          Ok exe ->
+            (case Pr.runInherit exe h.hwArgs of
+              Ok code -> exit code
+              Err why -> failWith ("could not run " ++ exe ++ ": " ++ why))
           Err why -> failWith why))
-  else
-    (case made h (Just answerMark) of
-      MadeNot what -> refused what
-      MadeCut cut ranMain ty name root ->
-        let box = boxOf root profile in
-        let file = P.join box ("cut/" ++ name ++ ".run.cut") in
-        if writeFile file cut then
-          (case Pr.run (runtime "glade" "IDYLL_GLADE") ("run" :: file :: (if L.isEmpty h.hwArgs then Nil else "--" :: h.hwArgs)) of
-            Err why -> failWith ("Idyll runs programs on Glade, so it needs `glade` (" ++ why ++ ")")
+    else (case made h (Just answerMark) of
+      Not what -> refused what
+      Cut cut ranMain ty name root ->
+        let
+          box = boxOf root profile
+        in let
+          file = P.join box ("cut/" ++ name ++ ".run.cut")
+        in if writeFile file cut
+          then (case Pr.run (runtime "glade" "IDYLL_GLADE") ("run" :: file :: (if L.isEmpty h.hwArgs
+            then Nil
+            else "--" :: h.hwArgs)) of
+            Err why ->
+              failWith ("Idyll runs programs on Glade, so it needs `glade` (" ++ why ++ ")")
             Ok out -> shown out ranMain ty)
-        else failWith ("could not write " ++ file))
+          else failWith ("could not write " ++ file))
 
 -- What a run on Glade came to, said as `idyll run` says it
 -- (`runtime::watched`, `Output::display`): what it printed, then its
@@ -169,72 +218,130 @@ record Said = { sdOut : String, sdErr : String, sdCode : Int }
 
 saidOf : (out : Pr.Output) -> (ranMain : Bool) -> (ty : Maybe String) -> Said ! Div
 saidOf out ranMain ty =
-  let marked = lastIndex answerMark out.stdout 0 Nothing in
-  let printed0 = (case marked of { Just at -> S.slice out.stdout 0 at; Nothing -> out.stdout }) in
-  let answer = (case marked of { Just at -> Just (S.drop out.stdout (at + S.byteLength answerMark)); Nothing -> Nothing }) in
-  let exited = S.endsWith exitMark printed0 in
-  let printed = (if exited then S.slice printed0 0 (S.byteLength printed0 - S.byteLength exitMark) else printed0) in
-  let lines = L.filter (\(l : String) -> if buildLine l then False else True) (S.lines out.stderr) in
-  let lastSaid = lastSaying lines in
-  -- what it came to: an answer, an exit of its own, or a stop
-  let came = (if out.status == 0 then (case answer of { Just a -> "value"; Nothing -> "opaque" })
-    else if exited then "exited"
-    else if out.status == 1 then (case lastSaid of
-      Just l -> if S.startsWith "error: " l and S.contains "program.cut" l then "failed" else "stopped"
-      Nothing -> "exited")
-    else "exited") in
-  let why = (case lastSaid of { Just l -> (case P.stripPrefix "error: " l of { Just w -> w; Nothing -> l }); Nothing -> "" }) in
-  let errLines = (if came == "stopped" then dropLastSaying lines else lines) in
-  let text = (case ty of
-    Just t ->
-      let head = (if ranMain then "" else (case answer of { Just a -> (if came == "value" then a ++ " " else ""); Nothing -> "" }) ++ ": " ++ t ++ "\n") in
-      let tail = (if came == "stopped" then "(stopped: " ++ why ++ ")\n"
-        else if came == "exited" and (if ranMain then False else True) then "(exited with " ++ showInt out.status ++ ")\n"
-        else if came == "failed" then "(could not be run: " ++ why ++ ")\n"
-        else "") in
-      let all = head ++ tail in
-      if S.endsWith "\n" all then S.slice all 0 (S.byteLength all - 1) else all
-    Nothing -> "") in
-  let code = (if came == "exited" then out.status % 256 else if came == "stopped" or came == "failed" then 1 else 0) in
-  Said { sdOut = printed ++ (if text == "" then "" else text ++ "\n"), sdErr = (if L.isEmpty errLines then "" else S.join "\n" errLines ++ "\n"), sdCode = code }
+  let
+    marked = lastIndex answerMark out.stdout 0 Nothing
+  in let
+    printed0 = (case marked of { Just at -> S.slice out.stdout 0 at; Nothing -> out.stdout })
+  in let
+    answer =
+      (case marked of {
+        Just at -> Just (S.drop out.stdout (at + S.byteLength answerMark)); Nothing -> Nothing })
+  in let
+    exited = S.endsWith exitMark printed0
+  in let
+    printed =
+      (if exited
+        then S.slice printed0 0 (S.byteLength printed0 - S.byteLength exitMark)
+        else printed0)
+  in let
+    lines = L.filter (\(l : String) -> if buildLine l then False else True) (S.lines out.stderr)
+  in let
+    lastSaid = lastSaying lines
+  in -- what it came to: an answer, an exit of its own, or a stop
+  let
+    came =
+      (if out.status == 0
+        then (case answer of { Just a -> "value"; Nothing -> "opaque" })
+        else if exited
+          then "exited"
+          else if out.status == 1
+            then (case lastSaid of
+              Just l ->
+                if S.startsWith "error: " l and S.contains "program.cut" l
+                  then "failed"
+                  else "stopped"
+              Nothing -> "exited")
+            else "exited")
+  in let
+    why =
+      (case lastSaid of {
+        Just l -> (case P.stripPrefix "error: " l of { Just w -> w; Nothing -> l }); Nothing ->
+          "" })
+  in let
+    errLines = (if came == "stopped" then dropLastSaying lines else lines)
+  in let
+    text =
+      (case ty of
+        Just t ->
+          let
+            head =
+              (if ranMain
+                then ""
+                else (case answer of {
+                  Just a -> (if came == "value" then a ++ " " else ""); Nothing ->
+                    "" }) ++ ": " ++ t ++ "\n")
+          in let
+            tail =
+              (if came == "stopped"
+                then "(stopped: " ++ why ++ ")\n"
+                else if came == "exited" and (if ranMain then False else True)
+                  then "(exited with " ++ showInt out.status ++ ")\n"
+                  else if came == "failed" then "(could not be run: " ++ why ++ ")\n" else "")
+          in let
+            all = head ++ tail
+          in if S.endsWith "\n" all then S.slice all 0 (S.byteLength all - 1) else all
+        Nothing -> "")
+  in let
+    code =
+      (if came == "exited"
+        then out.status % 256
+        else if came == "stopped" or came == "failed" then 1 else 0)
+  in Said {
+    sdOut = printed ++ (if text == "" then "" else text ++ "\n"),
+    sdErr = (if L.isEmpty errLines then "" else S.join "\n" errLines ++ "\n"),
+    sdCode = code
+  }
 
 shown : (out : Pr.Output) -> (ranMain : Bool) -> (ty : Maybe String) -> () ! Eff
 shown out ranMain ty =
-  let said = saidOf out ranMain ty in
-  let _ = putStr said.sdOut in
-  let _ = putErr said.sdErr in
-  if said.sdCode != 0 then exit said.sdCode else ()
+  let
+    said = saidOf out ranMain ty
+  in let
+    _ = putStr said.sdOut
+  in let _ = putErr said.sdErr in if said.sdCode != 0 then exit said.sdCode else ()
 
 -- `runcase`: a build a case asks for (as `cut` reads one) run on Glade,
 -- with no arguments: what it printed, then its answer, then `exit N`; or
 -- what the build came to instead.
 @pub
 runCase : (rd : Ready) -> (text : String) -> String ! Eff
-runCase rd text = case caseConfig text of
-  (entry :: more, config) -> (case buildCut rd.rdPrep rd.rdStd entry config (Just answerMark) of
-    MadeNot s -> s
-    MadeCut cut ranMain ty name root ->
-      let file = "/tmp/idyllboot-" ++ showInt (currentPid ()) ++ "/program.cut" in
-      if writeFile file cut then
-        (case Pr.run (runtime "glade" "IDYLL_GLADE") ("run" :: file :: Nil) of
-          Err why -> "(could not run: " ++ why ++ ")"
-          Ok out -> (let said = saidOf out ranMain ty in said.sdOut ++ "exit " ++ showInt said.sdCode))
-      else "(could not write " ++ file ++ ")")
-  (Nil, config) -> "(no entry)"
+runCase rd text =
+  case caseConfig text of
+    (entry :: more, config) ->
+      (case buildCut rd.rdPrep rd.rdStd entry config (Just answerMark) of
+        Not s -> s
+        Cut cut ranMain ty name root ->
+          let
+            file = "/tmp/idyllboot-" ++ showInt (currentPid ()) ++ "/program.cut"
+          in if writeFile file cut
+            then (case Pr.run (runtime "glade" "IDYLL_GLADE") ("run" :: file :: Nil) of
+              Err why -> "(could not run: " ++ why ++ ")"
+              Ok out ->
+                (let said = saidOf out ranMain ty in said.sdOut ++ "exit " ++ showInt said.sdCode))
+            else "(could not write " ++ file ++ ")")
+    (Nil, config) -> "(no entry)"
 
-lastIndex : (needle : String) -> (s : String) -> (from : Int) -> (found : Maybe Int) -> Maybe Int ! Div
-lastIndex needle s from found = case S.indexOfFrom needle s from of
-  Just at -> lastIndex needle s (at + 1) (Just at)
-  Nothing -> found
+lastIndex
+   : (needle : String)
+  -> (s : String)
+  -> (from : Int)
+  -> (found : Maybe Int)
+  -> Maybe Int ! Div
+lastIndex needle s from found =
+  case S.indexOfFrom needle s from of
+    Just at -> lastIndex needle s (at + 1) (Just at)
+    Nothing -> found
 
 lastSaying : (ls : List String) -> Maybe String ! Div
 lastSaying ls = L.last (L.filter (\(l : String) -> S.trim l != "") ls)
 
 dropLastSaying : (ls : List String) -> List String ! Div
-dropLastSaying ls = case L.reverse (dropBlank (L.reverse ls)) of
-  kept -> (case L.reverse kept of
-    x :: rest -> L.reverse rest
-    Nil -> Nil)
+dropLastSaying ls =
+  case L.reverse (dropBlank (L.reverse ls)) of
+    kept ->
+      (case L.reverse kept of
+        x :: rest -> L.reverse rest
+        Nil -> Nil)
 
 dropBlank : (ls : List String) -> List String ! Div
 dropBlank (l :: rest) = if S.trim l == "" then dropBlank rest else l :: rest

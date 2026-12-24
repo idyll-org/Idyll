@@ -112,6 +112,7 @@ mod exports;
 pub mod handlers;
 mod linear;
 mod literals;
+mod nats;
 mod match_patterns;
 mod matching;
 pub mod natives;
@@ -1472,9 +1473,9 @@ impl Ctx {
 /// to try what an overloaded name means (see [`overloads`]).
 #[derive(Clone)]
 pub struct Checker {
-    metas: Vec<MetaEntry>,
+    metas: persistent::PVec<MetaEntry>,
     /// node id to that node's type, quoted in the node's context
-    node_types: Vec<Option<Rc<Core>>>,
+    node_types: persistent::PVec<Option<Rc<Core>>>,
     errors: Vec<TypeError>,
     holes: Vec<HoleInfo>,
     /// the goals, `?name`, to report at the end
@@ -1482,18 +1483,18 @@ pub struct Checker {
     /// the level at which the top-level definition being checked starts:
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
-    rec_defs: Vec<RecDef>,
+    rec_defs: persistent::Shared<Vec<RecDef>>,
     /// the next of the module's uniques, for what checking makes more of (see
     /// [`Checker::declare_recursive`])
     next_unique: usize,
     /// every declared constructor, by the unique of its name
-    ctors: HashMap<usize, CtorInfo>,
+    ctors: persistent::Shared<HashMap<usize, CtorInfo>>,
     /// every declared data type, by the unique of its name: its
     /// constructors, in order
-    datas: HashMap<usize, Vec<usize>>,
+    datas: persistent::Shared<HashMap<usize, Vec<usize>>>,
     /// for each data type, which of its parameters it uses strictly
     /// positively (see [`positivity`]); and for each native type, all
-    positive_params: HashMap<usize, Vec<bool>>,
+    positive_params: persistent::Shared<HashMap<usize, Vec<bool>>>,
     /// every declared native, by its unique
     natives: HashMap<usize, natives::NativeInfo>,
     /// the definitions `@terminating` vouches for
@@ -1503,7 +1504,7 @@ pub struct Checker {
     linear: bool,
     /// the type of every constant (data type, constructor, recursive
     /// definition), by its unique
-    constants: HashMap<usize, VTy>,
+    constants: persistent::Shared<HashMap<usize, VTy>>,
     /// which data types are linear, as far as worked out (see [`linear`])
     linear_datas: HashMap<usize, bool>,
     /// the type parameters given what may be a linear type, to check once
@@ -1525,21 +1526,21 @@ pub struct Checker {
     next_key: usize,
     /// the recursive definitions that are known to terminate, and so unfold
     /// (see [`termination`])
-    transparent: HashMap<usize, termination::Unfold>,
+    transparent: persistent::Shared<HashMap<usize, termination::Unfold>>,
     /// How many times what is in `transparent` has changed: what a type
     /// reads back as may change with it (see [`auto::DeferredAuto`]).
     unfoldings: usize,
     /// the program's effects and their operations, by unique
     effects: HashMap<usize, handlers::EffectInfo>,
-    ops: HashMap<usize, handlers::OpInfo>,
+    ops: persistent::Shared<HashMap<usize, handlers::OpInfo>>,
     /// the data types a sequence literal can build, with the constructors
     /// it builds them with: `nil` and `cons`, by unique
     seqs: HashMap<usize, (usize, usize)>,
     /// every name the prelude declares (see [`hir::Module::prelude`])
-    prelude: HashMap<String, usize>,
+    prelude: persistent::Shared<HashMap<String, usize>>,
     /// what other packages' transparent definitions are, by unique: a
     /// constant of theirs evaluates to its value (see [`packages`])
-    globals: HashMap<usize, Rc<Value>>,
+    globals: persistent::Shared<HashMap<usize, Rc<Value>>>,
     /// how many `let`s in the checker is, which makes a recursive group
     /// defined there local (see [`RecDef::local`])
     lets: usize,
@@ -1559,6 +1560,12 @@ pub struct Checker {
     /// The recursive groups inside the top-level definition being checked,
     /// to be judged again once it is closed.
     nested: Vec<closing::Nested>,
+    /// The lambdas of the top-level definition being checked whose own type
+    /// says `! Div`, `\u -> nats (n + 1)` as a `tail : () -> Stream ! Div`:
+    /// what is called only in one of them is called only where something
+    /// says it may not end (see [`Checker::without_div_lambdas`]). Each kept
+    /// by its address, and held so that no other term is made there.
+    div_lambdas: (HashSet<*const Core>, Vec<Rc<Core>>),
     /// How many of the recursive definitions had been made when the last
     /// declaration was closed.
     rec_closed: usize,
@@ -1607,17 +1614,17 @@ pub struct Checker {
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
     deferred: Vec<overloads::Deferred>,
-    chosen: HashMap<MetaVar, (Rc<Core>, Lvl)>,
+    chosen: persistent::Shared<HashMap<MetaVar, (Rc<Core>, Lvl)>>,
     /// the placeholders, whose solutions are no closed terms
     placeholders: HashSet<MetaVar>,
     /// For messages about an overloaded name: how it is written, by node;
     /// and each meaning, how it is written in full and where it is from.
     overload_names: HashMap<NodeId, String>,
-    written_as: HashMap<usize, String>,
-    origin: HashMap<usize, String>,
+    written_as: persistent::Shared<HashMap<usize, String>>,
+    origin: persistent::Shared<HashMap<usize, String>>,
     /// where each type and constructor is from, by unique: its package, for
     /// a message about two of one name
-    homes: HashMap<usize, String>,
+    homes: persistent::Shared<HashMap<usize, String>>,
     /// the uniques of this package's earlier parts (see `idyllic::parts`),
     /// which are its own as much as the module's are
     kin: Vec<std::ops::Range<usize>>,
@@ -1625,7 +1632,7 @@ pub struct Checker {
     /// package's and those it depends on, with their names for messages;
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
-    hint_names: HashMap<usize, String>,
+    hint_names: persistent::Shared<HashMap<usize, String>>,
     /// the definitions `@match_pattern` lets a pattern name, this package's
     /// and those it depends on (see [`match_patterns`])
     match_patterns: HashSet<usize>,
@@ -1657,7 +1664,7 @@ pub struct Checker {
     /// instance with no parameters, with those of its fields that are a
     /// constant or a primitive: a method of it is that (see [`auto`])
     methods: HashMap<usize, (usize, usize, usize)>,
-    instance_fields: HashMap<usize, Vec<Option<Rc<Core>>>>,
+    instance_fields: persistent::Shared<HashMap<usize, Vec<Option<Rc<Core>>>>>,
     /// a signature's implicit binders that equations naming one before
     /// them left to their matching, by name (see `check_against_sig`)
     quantified: Vec<hir::Ident>,
@@ -1676,6 +1683,12 @@ pub struct Checker {
     naming: std::cell::Cell<bool>,
     /// the data types that live above `Type`, and where
     large: HashMap<usize, core::Level>,
+    /// what constants are to natural numbers, as far as that is known (see
+    /// [`nats`])
+    nat_roles: std::cell::RefCell<HashMap<usize, nats::NatRole>>,
+    /// each type of natural numbers' addition, by its unique and name, as
+    /// they are found
+    nat_plus: std::cell::RefCell<HashMap<usize, (usize, String)>>,
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
@@ -1922,39 +1935,40 @@ pub fn check_module_placed(
     // root module reads them (a group of another mode says so as it goes)
     core::print_linear(m.linear_body);
     let mut tc = Checker {
-        metas: Vec::new(),
-        node_types: vec![None; node_count],
+        metas: persistent::PVec::new(),
+        node_types: std::iter::repeat_n(None, node_count).collect(),
         errors: Vec::new(),
         holes: Vec::new(),
         goals: Vec::new(),
         local_from: 0,
-        rec_defs: Vec::new(),
+        rec_defs: Vec::new().into(),
         next_unique: m.uniques.1,
-        ctors: HashMap::new(),
-        datas: HashMap::new(),
-        positive_params: HashMap::new(),
+        ctors: HashMap::new().into(),
+        datas: HashMap::new().into(),
+        positive_params: HashMap::new().into(),
         natives: HashMap::new(),
         terminating: m.terminating.clone(),
         linear: false,
-        constants: HashMap::new(),
+        constants: HashMap::new().into(),
         linear_datas: HashMap::new(),
         linear_wants: Vec::new(),
         row_wants: Vec::new(),
         given_before: HashMap::new(),
         last_given: None,
         next_key: usize::MAX,
-        transparent: HashMap::new(),
+        transparent: HashMap::new().into(),
         unfoldings: 0,
         effects: HashMap::new(),
-        ops: HashMap::new(),
+        ops: HashMap::new().into(),
         seqs: HashMap::new(),
-        prelude: m.prelude.clone(),
-        globals: HashMap::new(),
+        prelude: m.prelude.clone().into(),
+        globals: HashMap::new().into(),
         lets: 0,
         postponed: Vec::new(),
         closed: 0,
         settled: std::cell::Cell::new(0),
         nested: Vec::new(),
+        div_lambdas: (HashSet::new(), Vec::new()),
         rec_closed: 0,
         main: m.main,
         undecided: Vec::new(),
@@ -1970,15 +1984,15 @@ pub fn check_module_placed(
         update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
-        chosen: HashMap::new(),
+        chosen: HashMap::new().into(),
         placeholders: HashSet::new(),
         overload_names: HashMap::new(),
-        written_as: HashMap::new(),
-        origin: HashMap::new(),
-        homes: HashMap::new(),
+        written_as: HashMap::new().into(),
+        origin: HashMap::new().into(),
+        homes: HashMap::new().into(),
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
-        hint_names: HashMap::new(),
+        hint_names: HashMap::new().into(),
         match_patterns: m.match_patterns.clone(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
@@ -1991,13 +2005,15 @@ pub fn check_module_placed(
         traits: m.datas.iter().filter(|d| d.is_trait).filter_map(|d| d.name.unique).collect(),
         supers: m.supers.clone(),
         methods: m.methods.clone(),
-        instance_fields: HashMap::new(),
+        instance_fields: HashMap::new().into(),
         quantified: Vec::new(),
         generalised: HashMap::new(),
         opening: Default::default(),
         delayed: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
+        nat_roles: Default::default(),
+        nat_plus: Default::default(),
         auto_given: false,
     };
     for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
@@ -2269,7 +2285,7 @@ pub fn check_module_placed(
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
-    let rec_defs = std::mem::take(&mut tc.rec_defs);
+    let rec_defs = std::mem::take(&mut tc.rec_defs).into_inner();
     let mut compiled = tc.compile_package(m, &ctx, &lets, body, &rec_defs, meta_solutions.clone());
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
@@ -2287,11 +2303,11 @@ pub fn check_module_placed(
         .chain(tc.natives.iter().filter(|(_, n)| n.native.is_type()).map(|(u, _)| *u))
         .collect();
     let natives = tc.natives.clone();
-    let ctors = tc.ctors.clone();
-    let ops = tc.ops.clone();
-    let node_types = std::mem::take(&mut tc.node_types);
+    let ctors = (*tc.ctors).clone();
+    let ops = (*tc.ops).clone();
+    let node_types = tc.node_types.iter().cloned().collect();
     let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
-    let metas = tc.metas.clone();
+    let metas = tc.metas.iter().cloned().collect();
     let mut errors = std::mem::take(&mut tc.errors);
     for e in &mut errors {
         if let TypeErrorKind::Mismatch { expected, actual } = &mut e.kind {
@@ -2468,7 +2484,7 @@ impl Checker {
     }
 
     fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>, spine: Rc<[Lvl]>) -> MetaVar {
-        self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
+        self.metas.push_back(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
         self.metas.len() - 1
     }
 

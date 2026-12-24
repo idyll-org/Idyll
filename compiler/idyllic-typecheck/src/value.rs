@@ -263,6 +263,9 @@ pub enum Value {
     /// `lo..hi` whose ends are not both constants, so it cannot be a
     /// coefficient yet.  Opaque to grade arithmetic.
     GradeRange(Rc<Value>, Rc<Value>),
+    /// A natural number in normal form: a number and a sum of stuck values
+    /// (see [`NatSum`]). Never a lone stuck value, which is just that value.
+    Nat(NatSum),
     /// `b ! e`, with `e` not empty (an empty one is just `b`).
     Comp(VTy, Rc<Value>),
     /// An effect row in normal form (see [`Row`]).  Never a lone variable,
@@ -323,6 +326,118 @@ pub fn vvar(l: Lvl, name: impl Into<String>) -> Rc<Value> {
 
 pub fn vmeta(m: MetaVar) -> Rc<Value> {
     Rc::new(Value::Flex(m, Vec::new()))
+}
+
+// ---------------------------------------------------------------------------
+// Natural numbers
+// ---------------------------------------------------------------------------
+
+/// A value of a type of natural numbers in normal form: a number, and a sum
+/// of *atoms*, the stuck values of the type (variables, metas, calls that
+/// cannot compute), each counted as many times as it is added. `S (S n)`,
+/// `n + 2` and `1 + S n` are all the atom `n` and the number `2`; `3` is
+/// the number alone, a machine integer and not three `S`s.
+///
+/// A type of natural numbers is any data type made like Std's `Nat`: no
+/// parameters or indices, a constructor with no fields and one whose one
+/// field is the type itself (see `Checker::nat_role`). Its addition is any
+/// function that is seen to be it, by its case tree. Two sums are the same
+/// when their numbers are and each atom is added as often in each, so `+`
+/// is commutative and associative in a type, and a number in a type is
+/// compared in one step. That is all: `*` still computes as it is written.
+///
+/// Atoms are keyed by a printed form (`Checker::nat_key`), worked out when
+/// two sums with atoms are added, where an atom may be in both, and when
+/// sums are compared; until then a key is empty, as most sums are one atom
+/// and a number (`S n`), and are never added to another. Atoms are kept in
+/// the order they came in, which is the order a sum is read back in. A key
+/// can go stale when a metavariable in the atom is solved: `Checker::force`
+/// and `Checker::unify` make the sum afresh.
+#[derive(Clone, Debug)]
+pub struct NatSum {
+    /// the data type it is of
+    pub data: usize,
+    pub constant: u128,
+    /// each atom's key (empty, if not worked out yet), the atom, and how
+    /// many times it is added (never 0)
+    pub atoms: Vec<(String, Rc<Value>, u128)>,
+}
+
+impl NatSum {
+    pub fn number(data: usize, constant: u128) -> NatSum {
+        NatSum { data, constant, atoms: Vec::new() }
+    }
+
+    /// A stuck value, standing for itself, under its key.
+    pub fn atom(data: usize, key: String, v: Rc<Value>) -> NatSum {
+        NatSum { data, constant: 0, atoms: vec![(key, v, 1)] }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.constant == 0 && self.atoms.is_empty()
+    }
+
+    /// `n` times an atom, added.
+    pub fn add_atom(&mut self, key: String, v: Rc<Value>, n: u128) {
+        if n == 0 {
+            return;
+        }
+        match self.atoms.iter_mut().find(|(k, ..)| *k == key) {
+            Some(slot) => slot.2 += n,
+            None => self.atoms.push((key, v, n)),
+        }
+    }
+
+    /// How many times an atom is added: 0 if it is not.
+    pub fn count(&self, key: &str) -> u128 {
+        self.atoms.iter().find(|(k, ..)| k == key).map_or(0, |(.., n)| *n)
+    }
+
+    /// The atom it is, if it is one atom added once and nothing else.
+    pub fn lone_atom(&self) -> Option<&Rc<Value>> {
+        match self.atoms.as_slice() {
+            [(_, a, 1)] if self.constant == 0 => Some(a),
+            _ => None,
+        }
+    }
+
+    /// The atoms, each as many times as it is added, in order.
+    pub fn spelled(&self) -> Vec<Rc<Value>> {
+        self.atoms.iter().flat_map(|(_, a, n)| std::iter::repeat_n(a.clone(), *n as usize)).collect()
+    }
+
+    /// One less, if its number is not 0: what it is the successor of.
+    pub fn pred(&self) -> Option<NatSum> {
+        let constant = self.constant.checked_sub(1)?;
+        Some(NatSum { constant, ..self.clone() })
+    }
+
+    /// Take away from both what they have in common: the smaller number, and
+    /// of each atom, as many as the one with fewer has. What is left of the
+    /// two is equal exactly when they were.
+    pub fn cancel(a: &mut NatSum, b: &mut NatSum) {
+        let c = a.constant.min(b.constant);
+        a.constant -= c;
+        b.constant -= c;
+        for (key, _, n) in a.atoms.iter_mut() {
+            if let Some(slot) = b.atoms.iter_mut().find(|(k, ..)| k == key) {
+                let common = (*n).min(slot.2);
+                *n -= common;
+                slot.2 -= common;
+            }
+        }
+        a.atoms.retain(|(.., n)| *n > 0);
+        b.atoms.retain(|(.., n)| *n > 0);
+    }
+
+    /// As a value: a lone atom is that atom, so that a variable looks the
+    /// same whether or not it has been through any arithmetic.
+    pub fn into_value(self) -> Rc<Value> {
+        if let Some(a) = self.lone_atom() {
+            return a.clone();
+        }
+        Rc::new(Value::Nat(self))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -511,6 +626,10 @@ pub fn atom_key(v: &Value) -> String {
         Value::Prim(p, args) => {
             let args: Vec<String> = args.iter().map(|a| format!(" ({})", atom_key(a))).collect();
             format!("{}{}", p.name(), args.concat())
+        }
+        Value::Nat(n) => {
+            let atoms: Vec<String> = n.atoms.iter().map(|(_, a, c)| format!("{c}*{}", atom_key(a))).collect();
+            format!("(nat {} + {})", n.constant, atoms.join("+"))
         }
         Value::Comp(t, e) => format!("({} ! {})", atom_key(t), atom_key(e)),
         Value::Row(r) => {

@@ -21,16 +21,18 @@ effect Exn (e : Type) where
 -- Run `body`: `Ok` what it gives, or `Err` what it threw.
 @pub
 toResult : {a b : Type} -> (body : (u : ()) -> b ! {Exn a | e}) -> Result a b ! e
-toResult body = handle body () with
-  return x -> Ok x
-  throw err k -> Err err
+toResult body =
+  handle body () with
+    return x -> Ok x
+    throw err k -> Err err
 
 -- What `body` gives, or `recover` of what it threw.
 @pub
 catch : {a b : Type} -> (recover : a -> b ! e) -> (body : (u : ()) -> b ! {Exn a | e}) -> b ! e
-catch recover body = handle body () with
-  return x -> x
-  throw err k -> recover err
+catch recover body =
+  handle body () with
+    return x -> x
+    throw err k -> recover err
 
 -- What `body` gives, or `fallback` if it threw.
 @pub

@@ -128,7 +128,7 @@ impl Checker {
             from += 1;
         }
         self.settled.set(from);
-        let unsolved = self.metas[from..self.closed].iter().find_map(|e| match e {
+        let unsolved = self.metas.range(from..self.closed).find_map(|e| match e {
             MetaEntry::Unsolved(info) => Some(match &info.origin {
                 MetaOrigin::Hole => "a `_`".to_string(),
                 MetaOrigin::Inferred(desc) => desc.clone(),

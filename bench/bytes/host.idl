@@ -3,8 +3,10 @@ use LowC as C
 use Std.Console (println)
 
 main : () -> () ! Eff
-main () = case C.load "LIBRARY" of
-  Err why -> println why
-  Ok lib -> case C.fnvBench lib 1000000 50 of
+main () =
+  case C.load "LIBRARY" of
     Err why -> println why
-    Ok h -> println (showInt (toInt h))
+    Ok lib ->
+      case C.fnvBench lib 1000000 50 of
+        Err why -> println why
+        Ok h -> println (showInt (toInt h))

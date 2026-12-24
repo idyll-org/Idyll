@@ -431,7 +431,7 @@ impl Checker {
     /// being closed.
     fn outside(&self, since: usize) -> Vec<MetaVar> {
         let mut met = Vec::new();
-        for e in &self.metas[self.closed..since] {
+        for e in self.metas.range(self.closed..since) {
             if let MetaEntry::Solved(v, _) = e {
                 self.open_metas(FAR, v.clone(), &mut met);
             }
@@ -1615,7 +1615,7 @@ impl Checker {
             let sig_c = self.check_type(&ctx, sig).0;
             self.infer_spine = 0;
             let signature = self.generalise(&ctx, sig, sig_c, before);
-            let open = self.metas[mark.metas..].iter().any(|e| matches!(e, MetaEntry::Unsolved(_)));
+            let open = self.metas.range(mark.metas..self.metas.len()).any(|e| matches!(e, MetaEntry::Unsolved(_)));
             if self.errors.len() > mark.errors || open || signature.core.mentions_error() {
                 self.roll_back(mark);
                 self.holes.truncate(holes);
@@ -1781,6 +1781,9 @@ impl Checker {
                 // 3. check each right-hand side against its own signature.
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();
+                // (and each as the termination check may also see it, with
+                // what only its lambdas that say `! Div` do left out)
+                let mut views = Vec::new();
                 for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
@@ -1799,6 +1802,7 @@ impl Checker {
                     }
                     if let Some(unique) = *unique {
                         let name = b.name.text.clone();
+                        views.push(self.without_div_lambdas(&core));
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
                         self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local, from: self.local_from, ty: None });
@@ -1818,6 +1822,7 @@ impl Checker {
                     self.specialize_rec_defs(&ctx_rec, mark);
                     members = members.into_iter().map(|(u, core)| (u, self.resolve(&core, ctx_rec.lvl))).collect();
                     members = members.into_iter().map(|(u, core)| (u, self.specialize(&ctx_rec, &core, ctx_rec.lvl))).collect();
+                    views = views.into_iter().map(|v| v.map(|v| self.specialize(&ctx_rec, &self.resolve(&v, ctx_rec.lvl), ctx_rec.lvl))).collect();
                     sound = self.close_definition(&ctx_rec, &named);
                     // an instance with no parameters: what of it a method
                     // call can be made into
@@ -1849,6 +1854,20 @@ impl Checker {
                     false if sound => Some(self.check_termination(&ctx_rec, &members)),
                     false => Some(self.ends(&ctx_rec, &members)),
                 };
+                // What is called only inside a lambda whose type says `!
+                // Div` is called only where `Div` is allowed: the group may
+                // still be seen to end without it. (Not to unfold, though:
+                // it is ended only as far as what calls it can tell, and
+                // a type that unfolded it would go on unfolding what is
+                // in that lambda for ever.)
+                let viewed: Option<Vec<(usize, Rc<Core>)>> = views
+                    .iter()
+                    .any(Option::is_some)
+                    .then(|| members.iter().zip(&views).map(|((u, core), v)| (*u, v.clone().unwrap_or_else(|| core.clone()))).collect());
+                let ended = match (ended, &viewed) {
+                    (Some(e), Some(viewed)) if !e.ends => Some(self.ends(&ctx_rec, viewed)),
+                    (ended, _) => ended,
+                };
                 self.unfold_instances(&ctx_rec, &members);
                 // one inside another definition with something still to be
                 // found in it, which may be a call, is asked of at the end
@@ -1860,7 +1879,7 @@ impl Checker {
                     }
                 }
                 if self.lets > 0 {
-                    let group = Rc::new(members.clone());
+                    let group = Rc::new(viewed.unwrap_or_else(|| members.clone()));
                     for (unique, name, node, ty) in named {
                         self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged });
                     }
@@ -1874,6 +1893,42 @@ impl Checker {
                 (ctx_rec, Pending::Rec { uniques, rhs }, None)
             }
         }
+    }
+
+    /// `core` as the termination check sees it, if it has a lambda whose own
+    /// type says `! Div` (`tail = \u -> nats (n + 1)`, a `tail : () ->
+    /// Stream ! Div`): with what each such lambda does left out. Its body
+    /// runs only where it is applied, and applying it has the effect `Div`,
+    /// which whatever applies it has to say, all the way out to where a
+    /// signature allows it: so a call there is made only where something
+    /// says it may not end. `None` if there is no such lambda in it.
+    pub(super) fn without_div_lambdas(&self, core: &Rc<Core>) -> Option<Rc<Core>> {
+        let (lambdas, _) = &self.div_lambdas;
+        if lambdas.is_empty() {
+            return None;
+        }
+        // (each part once, as it may be shared)
+        let mut any = false;
+        core.each_node(&mut |c| any |= lambdas.contains(&Rc::as_ptr(c)));
+        if !any {
+            return None;
+        }
+        Some(core.transform(0, &|c, _| {
+            if !lambdas.contains(&Rc::as_ptr(c)) {
+                return None;
+            }
+            // (its binder kept, as how many arguments a definition takes
+            // is counted by its lambdas)
+            let mut lam = c;
+            let mut notes = Vec::new();
+            while let Core::Runtime(note, inner) = &**lam {
+                notes.push(note.clone());
+                lam = inner;
+            }
+            let Core::Lam(x, _) = &**lam else { return None };
+            let emptied = Rc::new(Core::Lam(x.clone(), Rc::new(Core::Lit(Lit::Unit))));
+            Some(notes.into_iter().rev().fold(emptied, |c, note| Rc::new(Core::Runtime(note, c))))
+        }))
     }
 
     /// Whether a type says `! Div` where a call with `arity` arguments gets
@@ -1918,6 +1973,7 @@ impl Checker {
             let outer: HashSet<MetaVar> = self.inferred.keys().copied().collect();
             if self.lets == 0 {
                 self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
+                self.div_lambdas = Default::default();
             }
             let (next, p, w) = self.check_group(&ctx, g);
             self.settle_rest(&outer);
@@ -2670,8 +2726,14 @@ impl Checker {
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
                 // (held while the body runs, whose effects are taken next)
                 self.note_held(&ctx2, nid, Some(&name), dom, &usage);
+                // (whether what it does may not end, which only running it
+                // with `Div` allowed does: see `without_div_lambdas`)
+                let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
+                if div && self.div_lambdas.0.insert(Rc::as_ptr(&lam)) {
+                    self.div_lambdas.1.push(lam.clone());
+                }
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);
                 (lam, usage)
             }

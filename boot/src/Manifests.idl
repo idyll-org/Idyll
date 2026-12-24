@@ -29,19 +29,24 @@ use Std.Collections.List as L
 
 -- Which commit of a git dependency to build.
 @pub
-data GitRef = GDefault | GBranch String | GTag String | GRev String | GVersion Req
+data GitRef = Default | Branch String | Tag String | Rev String | Version Req
 
 use GitRef.*
 
 -- Where a dependency's source is: a directory, or a git repository.
 @pub
-data DepSource = DPath String | DGit String GitRef
+data DepSource = Path String | Git String GitRef
 
 use DepSource.*
 
 -- One entry of `[dependencies]`.
 @pub
-record Dependency = { depName : String, depSource : DepSource, depFeatures : List String, depDefaults : Bool }
+record Dependency = {
+  depName : String,
+  depSource : DepSource,
+  depFeatures : List String,
+  depDefaults : Bool
+}
 
 -- One `[profile.NAME]`: each part only if it says it.
 @pub
@@ -49,7 +54,13 @@ record ProfileConfig = { pcBackend : Maybe String, pcSample : Maybe Bool, pcCfg 
 
 -- What a workspace's root manifest says of the workspace.
 @pub
-record WorkspaceManifest = { wmMembers : List String, wmExclude : List String, wmDefaults : List String, wmVersion : Maybe String, wmDeps : List Dependency }
+record WorkspaceManifest = {
+  wmMembers : List String,
+  wmExclude : List String,
+  wmDefaults : List String,
+  wmVersion : Maybe String,
+  wmDeps : List Dependency
+}
 
 -- `[build]` (`jobs::BuildSection`): how much of a build runs at once,
 -- each part only if it says it. `bsJobs` is `Just 0` for `jobs = 0`, one
@@ -100,7 +111,14 @@ noProfile : ProfileConfig
 noProfile = ProfileConfig { pcBackend = Nothing, pcSample = Nothing, pcCfg = Nil }
 
 noWorkspace : WorkspaceManifest
-noWorkspace = WorkspaceManifest { wmMembers = Nil, wmExclude = Nil, wmDefaults = Nil, wmVersion = Nothing, wmDeps = Nil }
+noWorkspace =
+  WorkspaceManifest {
+    wmMembers = Nil,
+    wmExclude = Nil,
+    wmDefaults = Nil,
+    wmVersion = Nothing,
+    wmDeps = Nil
+  }
 
 snoc : {a : Type} -> (xs : List a) -> (x : a) -> List a
 snoc xs x = L.append xs (x :: Nil)
@@ -116,40 +134,56 @@ stripComment line = S.take line (commentAt line 0 False)
 
 commentAt : (line : String) -> (i : Int) -> (inStr : Bool) -> Int ! Div
 commentAt line i inStr =
-  if i >= S.byteLength line then i
-  else (let b = stringByteAt line i in
-    if b == 34 then commentAt line (i + 1) (if inStr then False else True)
-    else if b == 35 and (if inStr then False else True) then i
-    else commentAt line (i + 1) inStr)
+  if i >= S.byteLength line
+    then i
+    else (let
+      b = stringByteAt line i
+    in if b == 34
+      then commentAt line (i + 1) (if inStr then False else True)
+      else if b == 35 and (if inStr then False else True) then i else commentAt line (i + 1) inStr)
 
 -- How far `[` and `]` outside strings change how many are open.
 bracketDelta : (text : String) -> (i : Int) -> (inStr : Bool) -> (acc : Int) -> Int ! Div
 bracketDelta text i inStr acc =
-  if i >= S.byteLength text then acc
-  else (let b = stringByteAt text i in
-    if b == 34 then bracketDelta text (i + 1) (if inStr then False else True) acc
-    else if inStr then bracketDelta text (i + 1) inStr acc
-    else if b == 91 then bracketDelta text (i + 1) inStr (acc + 1)
-    else if b == 93 then bracketDelta text (i + 1) inStr (acc - 1)
-    else bracketDelta text (i + 1) inStr acc)
+  if i >= S.byteLength text
+    then acc
+    else (let
+      b = stringByteAt text i
+    in if b == 34
+      then bracketDelta text (i + 1) (if inStr then False else True) acc
+      else if inStr
+        then bracketDelta text (i + 1) inStr acc
+        else if b == 91
+          then bracketDelta text (i + 1) inStr (acc + 1)
+          else if b == 93
+            then bracketDelta text (i + 1) inStr (acc - 1)
+            else bracketDelta text (i + 1) inStr acc)
 
 -- The text as whole statements, comments gone: a header, or a `key =
 -- value` whose array ran over several lines joined onto one, a space
 -- between each two.
 @pub
 logicalLines : (text : String) -> List String ! Div
-logicalLines text = case L.foldl logicalStep (Nil, 0) (P.lines text) of
-  (out, open) -> L.reverse out
+logicalLines text = case L.foldl logicalStep (Nil, 0) (P.lines text) of (out, open) -> L.reverse out
 
 logicalStep : (st : (List String, Int)) -> (raw : String) -> (List String, Int) ! Div
 logicalStep (out, open) raw =
-  let line = P.trim (stripComment raw) in
-  if line == "" then (out, open)
-  else (let continuing = open > 0 in
-    let counted = (if continuing then line else (case P.splitOnce 61 line of { Just (k, v) -> v; Nothing -> "" })) in
-    let open2 = bracketDelta counted 0 False open in
-    case out of
-      last :: rest -> if continuing then ((last ++ " " ++ line) :: rest, open2) else (line :: out, open2)
+  let
+    line = P.trim (stripComment raw)
+  in if line == ""
+    then (out, open)
+    else (let
+      continuing = open > 0
+    in let
+      counted =
+        (if continuing
+          then line
+          else (case P.splitOnce 61 line of { Just (k, v) -> v; Nothing -> "" }))
+    in let
+      open2 = bracketDelta counted 0 False open
+    in case out of
+      last :: rest ->
+        if continuing then ((last ++ " " ++ line) :: rest, open2) else (line :: out, open2)
       Nil -> (line :: Nil, open2))
 
 -- `v` trimmed, without the `"`s at its ends.
@@ -161,18 +195,21 @@ unquote v = P.trimQuotes (P.trim v)
 @pub
 stringArray : (value : String) -> List String ! Div
 stringArray value =
-  let v = P.trim value in
-  case P.stripPrefix "[" v of
-    Just s -> (case P.stripSuffix "]" s of
-      Just inner -> L.filter (\(x : String) -> x != "") (L.map unquote (P.splitAt 44 inner))
-      Nothing -> Nil)
+  let
+    v = P.trim value
+  in case P.stripPrefix "[" v of
+    Just s ->
+      (case P.stripSuffix "]" s of
+        Just inner -> L.filter (\(x : String) -> x != "") (L.map unquote (P.splitAt 44 inner))
+        Nothing -> Nil)
     Nothing -> Nil
 
 -- What is between an inline table's braces.
 braced : (value : String) -> Maybe String ! Div
 braced value =
-  let v = P.trim value in
-  case P.stripPrefix "{" v of
+  let
+    v = P.trim value
+  in case P.stripPrefix "{" v of
     Just s -> P.stripSuffix "}" s
     Nothing -> Nothing
 
@@ -180,34 +217,54 @@ braced value =
 -- at every comma).
 @pub
 inlineFlag : (value : String) -> (key : String) -> Bool ! Div
-inlineFlag value key = case braced value of
-  Just inner -> L.any (\(kv : String) -> (case P.splitOnce 61 kv of
-    Just (k, v) -> P.trim k == key and unquote v == "true"
-    Nothing -> False)) (P.splitAt 44 inner)
-  Nothing -> False
+inlineFlag value key =
+  case braced value of
+    Just inner ->
+      L.any (\(kv : String) ->
+        (case P.splitOnce 61 kv of
+          Just (k, v) -> P.trim k == key and unquote v == "true"
+          Nothing -> False)) (P.splitAt 44 inner)
+    Nothing -> False
 
 -- `text` cut at each comma neither in a string nor in brackets.
 topLevelCommas : (text : String) -> List String ! Div
 topLevelCommas text = commasFrom text 0 0 False 0 Nil
 
-commasFrom : (text : String) -> (i : Int) -> (depth : Int) -> (inStr : Bool) -> (start : Int) -> (acc : List String) -> List String ! Div
+commasFrom
+   : (text : String)
+  -> (i : Int)
+  -> (depth : Int)
+  -> (inStr : Bool)
+  -> (start : Int)
+  -> (acc : List String)
+  -> List String ! Div
 commasFrom text i depth inStr start acc =
-  if i >= S.byteLength text then L.reverse (S.slice text start (S.byteLength text) :: acc)
-  else (let b = stringByteAt text i in
-    if b == 34 then commasFrom text (i + 1) depth (if inStr then False else True) start acc
-    else if inStr then commasFrom text (i + 1) depth inStr start acc
-    else if b == 91 then commasFrom text (i + 1) (depth + 1) inStr start acc
-    else if b == 93 then commasFrom text (i + 1) (depth - 1) inStr start acc
-    else if b == 44 and depth == 0 then commasFrom text (i + 1) depth inStr (i + 1) (S.slice text start i :: acc)
-    else commasFrom text (i + 1) depth inStr start acc)
+  if i >= S.byteLength text
+    then L.reverse (S.slice text start (S.byteLength text) :: acc)
+    else (let
+      b = stringByteAt text i
+    in if b == 34
+      then commasFrom text (i + 1) depth (if inStr then False else True) start acc
+      else if inStr
+        then commasFrom text (i + 1) depth inStr start acc
+        else if b == 91
+          then commasFrom text (i + 1) (depth + 1) inStr start acc
+          else if b == 93
+            then commasFrom text (i + 1) (depth - 1) inStr start acc
+            else if b == 44 and depth == 0
+              then commasFrom text (i + 1) depth inStr (i + 1) (S.slice text start i :: acc)
+              else commasFrom text (i + 1) depth inStr start acc)
 
 -- The fields of an inline table, each key trimmed and each value unquoted.
 inlineFields : (value : String) -> Maybe (List (String, String)) ! Div
-inlineFields value = case braced value of
-  Just inner -> Just (L.filterMap (\(kv : String) -> (case P.splitOnce 61 kv of
-    Just (k, v) -> Just (P.trim k, unquote v)
-    Nothing -> Nothing)) (topLevelCommas inner))
-  Nothing -> Nothing
+inlineFields value =
+  case braced value of
+    Just inner ->
+      Just (L.filterMap (\(kv : String) ->
+        (case P.splitOnce 61 kv of
+          Just (k, v) -> Just (P.trim k, unquote v)
+          Nothing -> Nothing)) (topLevelCommas inner))
+    Nothing -> Nothing
 
 fieldOf : (fields : List (String, String)) -> (want : String) -> Maybe String
 fieldOf Nil want = Nothing
@@ -217,72 +274,103 @@ fieldOf ((k, v) :: rest) want = if k == want then Just v else fieldOf rest want
 -- whether its defaults are wanted.
 depFeatures : (value : String) -> (List String, Bool) ! Div
 depFeatures value =
-  let fields = (case inlineFields value of { Just fs -> fs; Nothing -> Nil }) in
-  let features = (case fieldOf fields "features" of { Just v -> stringArray v; Nothing -> Nil }) in
-  let off = L.any (\(kv : (String, String)) -> (case kv of { (k, v) -> (k == "default-features" or k == "default_features") and v == "false" })) fields in
-  (features, if off then False else True)
+  let
+    fields = (case inlineFields value of { Just fs -> fs; Nothing -> Nil })
+  in let
+    features = (case fieldOf fields "features" of { Just v -> stringArray v; Nothing -> Nil })
+  in let
+    off =
+      L.any (\(kv : (String, String)) ->
+        (case kv of {
+          (k, v) -> (k == "default-features" or k == "default_features") and v == "false" })) fields
+  in (features, if off then False else True)
 
 -- A quoted TOML string's text, its `\"`s as `"`.
 unescape : (value : String) -> String ! Div
 unescape value =
-  let inner = (case P.stripPrefix "\"" value of
-    Just s -> (case P.stripSuffix "\"" s of { Just t -> t; Nothing -> value })
-    Nothing -> value) in
-  P.replaceAll "\\\"" "\"" inner
+  let
+    inner =
+      (case P.stripPrefix "\"" value of
+        Just s -> (case P.stripSuffix "\"" s of { Just t -> t; Nothing -> value })
+        Nothing -> value)
+  in P.replaceAll "\\\"" "\"" inner
 
 -- The flags of a comma-separated list, `fast, feature = "gpu"`, each as
 -- `fast` or `feature=gpu`: `idyllic_parser::cfg::flags`.
 @pub
 cfgFlags : (list : String) -> List String ! Div
-cfgFlags list = L.map cfgFlag (L.filter (\(f : String) -> f != "") (L.map P.trim (P.splitAt 44 list)))
+cfgFlags list =
+  L.map cfgFlag (L.filter (\(f : String) -> f != "") (L.map P.trim (P.splitAt 44 list)))
 
 cfgFlag : (f : String) -> String ! Div
-cfgFlag f = case P.splitOnce 61 f of
-  Just (k, v) -> P.trim k ++ "=" ++ P.trimQuotes (P.trim v)
-  Nothing -> f
+cfgFlag f =
+  case P.splitOnce 61 f of
+    Just (k, v) -> P.trim k ++ "=" ++ P.trimQuotes (P.trim v)
+    Nothing -> f
 
 -- One dependency's value, and what is to be said of it: a bare string is
 -- a path, said to be on its way out; a git one names at most one of
 -- `branch`, `tag`, `rev` and `version`.
 depSource : (value : String) -> (key : String) -> (List String, Maybe DepSource) ! Div
-depSource value key = case inlineFields value of
-  Nothing ->
-    let path = unquote (P.trim value) in
-    (("`" ++ key ++ " = \"" ++ path ++ "\"` will mean a version once packages can be named; write `" ++ key ++ " = { path = \"" ++ path ++ "\" }` for a directory") :: Nil, Just (DPath path))
-  Just fields -> (case fieldOf fields "git" of
-    Just url -> gitSource key url (L.filterMap (\(k : String) -> (case fieldOf fields k of { Just v -> Just (k, v); Nothing -> Nothing })) ("branch" :: "tag" :: "rev" :: "version" :: Nil))
-    Nothing -> (Nil, (case fieldOf fields "path" of { Just p -> Just (DPath p); Nothing -> Nothing })))
+depSource value key =
+  case inlineFields value of
+    Nothing ->
+      let
+        path = unquote (P.trim value)
+      in (("`" ++ key ++ " = \"" ++ path ++ "\"` will mean a version once packages can be named; write `" ++ key ++ " = { path = \"" ++ path ++ "\" }` for a directory") :: Nil, Just (Path path))
+    Just fields ->
+      (case fieldOf fields "git" of
+        Just url ->
+          gitSource key url (L.filterMap (\(k : String) ->
+            (case fieldOf fields k of {
+              Just v -> Just (k, v); Nothing ->
+                Nothing })) ("branch" :: "tag" :: "rev" :: "version" :: Nil))
+        Nothing ->
+          (Nil, (case fieldOf fields "path" of { Just p -> Just (Path p); Nothing -> Nothing })))
 
-gitSource : (key : String) -> (url : String) -> (named : List (String, String)) -> (List String, Maybe DepSource) ! Div
-gitSource key url Nil = (Nil, Just (DGit url GDefault))
-gitSource key url (("version", v) :: Nil) = (case parseReq v of
-  Just r -> (Nil, Just (DGit url (GVersion r)))
-  Nothing -> (("dependency `" ++ key ++ "` wants version `" ++ v ++ "`, which is not a release like `1.2.0`, so it was ignored") :: Nil, Nothing))
-gitSource key url (("branch", b) :: Nil) = (Nil, Just (DGit url (GBranch b)))
-gitSource key url (("tag", t) :: Nil) = (Nil, Just (DGit url (GTag t)))
-gitSource key url (("rev", r) :: Nil) = (Nil, Just (DGit url (GRev r)))
+gitSource
+   : (key : String)
+  -> (url : String)
+  -> (named : List (String, String))
+  -> (List String, Maybe DepSource) ! Div
+gitSource key url Nil = (Nil, Just (Git url Default))
+gitSource key url (("version", v) :: Nil) =
+  (case parseReq v of
+    Just r -> (Nil, Just (Git url (Version r)))
+    Nothing ->
+      (("dependency `" ++ key ++ "` wants version `" ++ v ++ "`, which is not a release like `1.2.0`, so it was ignored") :: Nil, Nothing))
+gitSource key url (("branch", b) :: Nil) = (Nil, Just (Git url (Branch b)))
+gitSource key url (("tag", t) :: Nil) = (Nil, Just (Git url (Tag t)))
+gitSource key url (("rev", r) :: Nil) = (Nil, Just (Git url (Rev r)))
 gitSource key url many =
-  (("dependency `" ++ key ++ "` names both `" ++ S.join "` and `" (L.map (\(kv : (String, String)) -> (case kv of { (k, v) -> k })) many) ++ "` -- only one of `branch`, `tag` and `rev` can be meant, so it was ignored") :: Nil, Nothing)
+  (("dependency `" ++ key ++ "` names both `" ++ S.join "` and `" (L.map (\(kv
+     : (String, String)) ->
+    (case kv of {
+      (k, v) ->
+        k })) many) ++ "` -- only one of `branch`, `tag` and `rev` can be meant, so it was ignored") :: Nil, Nothing)
 
 -- `key.workspace = true`: the key, if it is so.
 fromWorkspace : (key : String) -> (value : String) -> Maybe String ! Div
-fromWorkspace key value = case P.stripSuffix ".workspace" key of
-  Just k -> if unquote value == "true" then Just (P.trim k) else Nothing
-  Nothing -> Nothing
+fromWorkspace key value =
+  case P.stripSuffix ".workspace" key of
+    Just k -> if unquote value == "true" then Just (P.trim k) else Nothing
+    Nothing -> Nothing
 
 -- An entry of an association list set, in place of one of its key.
 setAssoc : {v : Type} -> (key : String) -> (val : v) -> (xs : List (String, v)) -> List (String, v)
 setAssoc key val Nil = (key, val) :: Nil
-setAssoc key val ((k, w) :: rest) = if k == key then (k, val) :: rest else (k, w) :: setAssoc key val rest
+setAssoc key val ((k, w) :: rest) =
+  if k == key then (k, val) :: rest else (k, w) :: setAssoc key val rest
 
 assocOr : {v : Type} -> (dflt : v) -> (key : String) -> (xs : List (String, v)) -> v
 assocOr dflt key Nil = dflt
 assocOr dflt key ((k, w) :: rest) = if k == key then w else assocOr dflt key rest
 
 wsOf : (pm : Pm) -> WorkspaceManifest
-wsOf pm = case pm.pmWorkspace of
-  Just w -> w
-  Nothing -> noWorkspace
+wsOf pm =
+  case pm.pmWorkspace of
+    Just w -> w
+    Nothing -> noWorkspace
 
 withWs : (pm : Pm) -> (w : WorkspaceManifest) -> Pm
 withWs pm w = { pm | pmWorkspace = Just w }
@@ -292,76 +380,158 @@ withWs pm w = { pm | pmWorkspace = Just w }
 @pub
 parseManifest : (text : String) -> (dir : String) -> (Manifest, Inherits) ! Div
 parseManifest text dir =
-  let start = Pm { pmName = packageName dir, pmVersion = "0.0.0", pmDeps = Nil, pmWarnings = Nil, pmProfiles = Nil, pmSection = "", pmSays = False, pmWorkspace = Nothing, pmInherits = Inherits { inVersion = False, inDeps = Nil }, pmFeatures = Nil, pmBuild = noBuild } in
-  let pm = L.foldl manifestLine start (logicalLines text) in
-  let isPkg = (case pm.pmWorkspace of { Nothing -> True; Just w -> pm.pmSays }) in
-  (Manifest { mName = pm.pmName, mVersion = pm.pmVersion, mDeps = pm.pmDeps, mWarnings = pm.pmWarnings, mProfiles = pm.pmProfiles, mFeatures = pm.pmFeatures, mIsPackage = isPkg, mWorkspace = pm.pmWorkspace, mProblems = Nil, mBuild = pm.pmBuild }, pm.pmInherits)
+  let
+    start =
+      Pm {
+        pmName = packageName dir,
+        pmVersion = "0.0.0",
+        pmDeps = Nil,
+        pmWarnings = Nil,
+        pmProfiles = Nil,
+        pmSection = "",
+        pmSays = False,
+        pmWorkspace = Nothing,
+        pmInherits = Inherits { inVersion = False, inDeps = Nil },
+        pmFeatures = Nil,
+        pmBuild = noBuild
+      }
+  in let
+    pm = L.foldl manifestLine start (logicalLines text)
+  in let
+    isPkg = (case pm.pmWorkspace of { Nothing -> True; Just w -> pm.pmSays })
+  in (Manifest {
+    mName = pm.pmName,
+    mVersion = pm.pmVersion,
+    mDeps = pm.pmDeps,
+    mWarnings = pm.pmWarnings,
+    mProfiles = pm.pmProfiles,
+    mFeatures = pm.pmFeatures,
+    mIsPackage = isPkg,
+    mWorkspace = pm.pmWorkspace,
+    mProblems = Nil,
+    mBuild = pm.pmBuild
+  }, pm.pmInherits)
 
 manifestLine : (pm : Pm) -> (line : String) -> Pm ! Div
-manifestLine pm line = case header line of
-  Just inner ->
-    let section = P.trim inner in
-    let pm2 = { pm | pmSection = section } in
-    if section == "package" then { pm2 | pmSays = True }
-    else if section == "workspace" or section == "workspace.package" or section == "workspace.dependencies" then withWs pm2 (wsOf pm2)
-    else pm2
-  Nothing -> (case P.splitOnce 61 line of
-    Nothing -> pm
-    Just (k, v) -> keyValue pm pm.pmSection (P.trim k) (P.trim v))
+manifestLine pm line =
+  case header line of
+    Just inner ->
+      let
+        section = P.trim inner
+      in let
+        pm2 = { pm | pmSection = section }
+      in if section == "package"
+        then { pm2 | pmSays = True }
+        else if section == "workspace" or section == "workspace.package" or section == "workspace.dependencies"
+          then withWs pm2 (wsOf pm2)
+          else pm2
+    Nothing ->
+      (case P.splitOnce 61 line of
+        Nothing -> pm
+        Just (k, v) -> keyValue pm pm.pmSection (P.trim k) (P.trim v))
 
 header : (line : String) -> Maybe String
-header line = case P.stripPrefix "[" line of
-  Just s -> P.stripSuffix "]" s
-  Nothing -> Nothing
+header line =
+  case P.stripPrefix "[" line of
+    Just s -> P.stripSuffix "]" s
+    Nothing -> Nothing
 
 keyValue : (pm : Pm) -> (section : String) -> (key : String) -> (value : String) -> Pm ! Div
 keyValue pm "dependencies" key value =
-  let inh = pm.pmInherits in
-  (case fromWorkspace key value of
+  let
+    inh = pm.pmInherits
+  in (case fromWorkspace key value of
     Just dep -> { pm | pmInherits = { inh | inDeps = snoc inh.inDeps (dep, Nil) } }
     Nothing ->
-      if inlineFlag value "workspace" then (case depFeatures value of { (fs, d) -> { pm | pmInherits = { inh | inDeps = snoc inh.inDeps (key, fs) } } })
-      else (case depSource value key of
-        (warns, src) -> let pm2 = { pm | pmWarnings = L.append pm.pmWarnings warns } in
-          (case src of
-            Just source -> (case depFeatures value of { (fs, d) -> { pm2 | pmDeps = snoc pm2.pmDeps (Dependency { depName = key, depSource = source, depFeatures = fs, depDefaults = d }) } })
-            Nothing -> pm2)))
-keyValue pm "features" key value = { pm | pmFeatures = setAssoc (unquote key) (stringArray value) pm.pmFeatures }
+      if inlineFlag value "workspace"
+        then (case depFeatures value of {
+          (fs, d) -> { pm | pmInherits = { inh | inDeps = snoc inh.inDeps (key, fs) } } })
+        else (case depSource value key of
+          (warns, src) ->
+            let
+              pm2 = { pm | pmWarnings = L.append pm.pmWarnings warns }
+            in (case src of
+              Just source ->
+                (case depFeatures value of {
+                  (fs, d) ->
+                    { pm2 | pmDeps = snoc pm2.pmDeps (Dependency {
+                      depName = key,
+                      depSource = source,
+                      depFeatures = fs,
+                      depDefaults = d
+                    }) } })
+              Nothing -> pm2)))
+keyValue pm "features" key value =
+  { pm | pmFeatures = setAssoc (unquote key) (stringArray value) pm.pmFeatures }
 keyValue pm "workspace" key value =
-  let w = wsOf pm in
-  let list = stringArray value in
-  if key == "members" then withWs pm { w | wmMembers = list }
-  else if key == "exclude" then withWs pm { w | wmExclude = list }
-  else if key == "default-members" or key == "default_members" then withWs pm { w | wmDefaults = list }
-  else withWs pm w
+  let
+    w = wsOf pm
+  in let
+    list = stringArray value
+  in if key == "members"
+    then withWs pm { w | wmMembers = list }
+    else if key == "exclude"
+      then withWs pm { w | wmExclude = list }
+      else if key == "default-members" or key == "default_members"
+        then withWs pm { w | wmDefaults = list }
+        else withWs pm w
 keyValue pm "workspace.package" key value =
-  if key == "version" then (let w = wsOf pm in withWs pm { w | wmVersion = Just (unquote value) }) else pm
-keyValue pm "workspace.dependencies" key value = (case depSource value key of
-  (warns, src) -> let pm2 = { pm | pmWarnings = L.append pm.pmWarnings warns } in
-    (case src of
-      Just source -> (case depFeatures value of { (fs, d) -> let w = wsOf pm2 in withWs pm2 { w | wmDeps = snoc w.wmDeps (Dependency { depName = key, depSource = source, depFeatures = fs, depDefaults = d }) } })
-      Nothing -> pm2))
+  if key == "version"
+    then (let w = wsOf pm in withWs pm { w | wmVersion = Just (unquote value) })
+    else pm
+keyValue pm "workspace.dependencies" key value =
+  (case depSource value key of
+    (warns, src) ->
+      let
+        pm2 = { pm | pmWarnings = L.append pm.pmWarnings warns }
+      in (case src of
+        Just source ->
+          (case depFeatures value of {
+            (fs, d) ->
+              let
+                w = wsOf pm2
+              in withWs pm2 { w | wmDeps = snoc w.wmDeps (Dependency {
+                depName = key,
+                depSource = source,
+                depFeatures = fs,
+                depDefaults = d
+              }) } })
+        Nothing -> pm2))
 keyValue pm "build" key value =
-  let b = pm.pmBuild in
-  if key == "jobs" then (case parseJobs (unquote value) of
-    (n, known) -> { pm | pmBuild = { b | bsJobs = n, bsKnown = known } })
-  else if key == "parallel-parts" or key == "parallel_parts" then { pm | pmBuild = { b | bsParallel = parseBool value } }
-  else pm
+  let
+    b = pm.pmBuild
+  in if key == "jobs"
+    then (case parseJobs (unquote value) of
+      (n, known) -> { pm | pmBuild = { b | bsJobs = n, bsKnown = known } })
+    else if key == "parallel-parts" or key == "parallel_parts"
+      then { pm | pmBuild = { b | bsParallel = parseBool value } }
+      else pm
 keyValue pm section key value =
-  if section == "package" or section == "" then packageKey pm section key value
-  else (case P.stripPrefix "profile." section of
-    Just name -> { pm | pmProfiles = setAssoc name (profileKey (assocOr noProfile name pm.pmProfiles) key value) pm.pmProfiles }
-    Nothing -> pm)
+  if section == "package" or section == ""
+    then packageKey pm section key value
+    else (case P.stripPrefix "profile." section of
+      Just name ->
+        { pm | pmProfiles = setAssoc name (profileKey (assocOr noProfile name pm.pmProfiles) key value) pm.pmProfiles }
+      Nothing -> pm)
 
 packageKey : (pm : Pm) -> (section : String) -> (key : String) -> (value : String) -> Pm ! Div
 packageKey pm0 section key value =
-  let pm = (if section == "" and (key == "name" or key == "version") then { pm0 | pmSays = True } else pm0) in
-  let inh = pm.pmInherits in
-  if key == "name" then { pm | pmName = unquote value }
-  else if key == "version" and inlineFlag value "workspace" then { pm | pmInherits = { inh | inVersion = True } }
-  else if key == "version" then { pm | pmVersion = unquote value }
-  else if (case fromWorkspace key value of { Just k -> k == "version"; Nothing -> False }) then { pm | pmInherits = { inh | inVersion = True } }
-  else pm
+  let
+    pm =
+      (if section == "" and (key == "name" or key == "version")
+        then { pm0 | pmSays = True }
+        else pm0)
+  in let
+    inh = pm.pmInherits
+  in if key == "name"
+    then { pm | pmName = unquote value }
+    else if key == "version" and inlineFlag value "workspace"
+      then { pm | pmInherits = { inh | inVersion = True } }
+      else if key == "version"
+        then { pm | pmVersion = unquote value }
+        else if (case fromWorkspace key value of { Just k -> k == "version"; Nothing -> False })
+          then { pm | pmInherits = { inh | inVersion = True } }
+          else pm
 
 -- `jobs = N` (`jobs::parse_jobs`, a `usize`): a number, `+` before it or
 -- not, none if it is no number or more than a `usize` holds; and whether
@@ -369,19 +539,27 @@ packageKey pm0 section key value =
 -- more than an `Int` holds, which a `usize` may).
 parseJobs : (value : String) -> (Maybe Int, Bool) ! Div
 parseJobs value =
-  let v = P.trim value in
-  let digits = (case P.stripPrefix "+" v of { Just d -> d; Nothing -> v }) in
-  if S.isEmpty digits or (if allDigits digits 0 then False else True) then (Nothing, True)
-  else
-    let sig = dropZeros digits in
-    if S.byteLength sig > 20 then (Nothing, True)
-    else if S.byteLength sig > 18 then (Just 0, False)
-    else (case S.toInt digits of
-      Just n -> (Just n, n > 0)
-      Nothing -> (Nothing, True))
+  let
+    v = P.trim value
+  in let
+    digits = (case P.stripPrefix "+" v of { Just d -> d; Nothing -> v })
+  in if S.isEmpty digits or (if allDigits digits 0 then False else True)
+    then (Nothing, True)
+    else let
+      sig = dropZeros digits
+    in if S.byteLength sig > 20
+      then (Nothing, True)
+      else if S.byteLength sig > 18
+        then (Just 0, False)
+        else (case S.toInt digits of
+          Just n -> (Just n, n > 0)
+          Nothing -> (Nothing, True))
 
 allDigits : (s : String) -> (i : Int) -> Bool ! Div
-allDigits s i = if i >= S.byteLength s then True else (let c = stringByteAt s i in c >= 48 and c <= 57 and allDigits s (i + 1))
+allDigits s i =
+  if i >= S.byteLength s
+    then True
+    else (let c = stringByteAt s i in c >= 48 and c <= 57 and allDigits s (i + 1))
 
 dropZeros : (s : String) -> String ! Div
 dropZeros s = if S.byteLength s > 0 and stringByteAt s 0 == 48 then dropZeros (S.drop s 1) else s
@@ -390,10 +568,11 @@ dropZeros s = if S.byteLength s > 0 and stringByteAt s 0 == 48 then dropZeros (S
 -- any case (`jobs::parse_bool`).
 parseBool : (value : String) -> Maybe Bool ! Div
 parseBool value =
-  let v = S.toLower (unquote value) in
-  if v == "true" or v == "1" or v == "yes" or v == "on" then Just True
-  else if v == "false" or v == "0" or v == "no" or v == "off" then Just False
-  else Nothing
+  let
+    v = S.toLower (unquote value)
+  in if v == "true" or v == "1" or v == "yes" or v == "on"
+    then Just True
+    else if v == "false" or v == "0" or v == "no" or v == "off" then Just False else Nothing
 
 backendOf : (s : String) -> Maybe String
 backendOf "glade" = Just "glade"
@@ -402,11 +581,18 @@ backendOf s = Nothing
 
 profileKey : (p : ProfileConfig) -> (key : String) -> (value : String) -> ProfileConfig ! Div
 profileKey p "backend" value = { p | pcBackend = backendOf (unquote value) }
-profileKey p "profile" value = { p | pcSample = (let u = unquote value in if u == "true" then Just True else if u == "false" then Just False else Nothing) }
+profileKey p "profile" value =
+  { p | pcSample = (let
+    u = unquote value
+  in if u == "true" then Just True else if u == "false" then Just False else Nothing) }
 profileKey p "cfg" value =
-  if S.startsWith "[" (P.trimStart value) then { p | pcCfg = L.append p.pcCfg (stringArray value) }
-  else { p | pcCfg = L.append p.pcCfg (cfgFlags (unescape (P.trim value))) }
-profileKey p "native" value = { p | pcBackend = (let u = unquote value in if u == "true" then Just "silo" else if u == "false" then Just "glade" else Nothing) }
+  if S.startsWith "[" (P.trimStart value)
+    then { p | pcCfg = L.append p.pcCfg (stringArray value) }
+    else { p | pcCfg = L.append p.pcCfg (cfgFlags (unescape (P.trim value))) }
+profileKey p "native" value =
+  { p | pcBackend = (let
+    u = unquote value
+  in if u == "true" then Just "silo" else if u == "false" then Just "glade" else Nothing) }
 profileKey p key value = p
 
 -- ---------------------------------------------------------------------------
@@ -416,7 +602,8 @@ profileKey p key value = p
 -- Whether `name` is a package's: PascalCase, letters and digits.
 @pub
 isPackageName : (name : String) -> Bool ! Div
-isPackageName name = S.byteLength name > 0 and P.isUpper (stringByteAt name 0) and P.allBytes P.isAlnum name
+isPackageName name =
+  S.byteLength name > 0 and P.isUpper (stringByteAt name 0) and P.allBytes P.isAlnum name
 
 -- `name` as a package name: each run of letters and digits capitalised,
 -- everything else dropped.
@@ -426,10 +613,15 @@ asPackageName name = asNameFrom name 0 True ""
 
 asNameFrom : (name : String) -> (i : Int) -> (starting : Bool) -> (acc : String) -> String ! Div
 asNameFrom name i starting acc =
-  if i >= S.byteLength name then acc
-  else (let b = stringByteAt name i in
-    if P.isAlnum b then asNameFrom name (i + 1) False (acc ++ P.byteString (if starting then P.upperByte b else b))
-    else asNameFrom name (i + 1) True acc)
+  if i >= S.byteLength name
+    then acc
+    else (let
+      b = stringByteAt name i
+    in if P.isAlnum b
+      then asNameFrom name (i + 1) False (acc ++ P.byteString (if starting
+        then P.upperByte b
+        else b))
+      else asNameFrom name (i + 1) True acc)
 
 -- The name of a package with no manifest to say it: its directory's (or
 -- file's) stem, as a package name.
@@ -447,79 +639,129 @@ manifestNames = "Idyll.toml" :: "Idyll.pkg" :: Nil
 -- What `dir` holds that could be a manifest: one by its very name, and
 -- one spelt otherwise, each the first the directory lists.
 named : (dir : String) -> (Maybe String, Maybe String) ! {Fs, Div}
-named dir = case readDir dir of
-  Err e -> (Nothing, Nothing)
-  Ok names -> L.foldl (\(acc : (Maybe String, Maybe String)) (n : String) -> L.foldl (namedOne dir n) acc manifestNames) (Nothing, Nothing) names
+named dir =
+  case readDir dir of
+    Err e -> (Nothing, Nothing)
+    Ok names ->
+      L.foldl (\(acc : (Maybe String, Maybe String)) (n : String) ->
+        L.foldl (namedOne dir n) acc manifestNames) (Nothing, Nothing) names
 
-namedOne : (dir : String) -> (n : String) -> (acc : (Maybe String, Maybe String)) -> (want : String) -> (Maybe String, Maybe String) ! Div
+namedOne
+   : (dir : String)
+  -> (n : String)
+  -> (acc : (Maybe String, Maybe String))
+  -> (want : String)
+  -> (Maybe String, Maybe String) ! Div
 namedOne dir n (exact, mis) want =
-  if n == want then (case exact of { Nothing -> (Just (P.join dir n), mis); Just e -> (exact, mis) })
-  else if P.sameIgnoringCase n want then (case mis of { Nothing -> (exact, Just (P.join dir n)); Just m -> (exact, mis) })
-  else (exact, mis)
+  if n == want
+    then (case exact of { Nothing -> (Just (P.join dir n), mis); Just e -> (exact, mis) })
+    else if P.sameIgnoringCase n want
+      then (case mis of { Nothing -> (exact, Just (P.join dir n)); Just m -> (exact, mis) })
+      else (exact, mis)
 
 -- The manifest file in `dir`, by its very name.
 @pub
 manifestPath : (dir : String) -> Maybe String ! {Fs, Div}
-manifestPath dir = case named dir of
-  (e, m) -> e
+manifestPath dir = case named dir of (e, m) -> e
 
 -- The manifest in `dir`: `Manifest::load`. `Err` with what reading it
 -- said; `Nothing` where there is none.
 @pub
 loadManifest : (dir : String) -> Result String (Maybe Manifest) ! {Fs, Div}
-loadManifest dir = case named dir of
-  (exact, mis) -> (case (case exact of { Just f -> Just f; Nothing -> mis }) of
-    Nothing -> Ok Nothing
-    Just file -> (case readToString file of
-      Err e -> Err e
-      Ok text -> (case parseManifest text dir of
-        (m0, inh) ->
-          let m1 = (case exact of
-            Nothing -> { m0 | mProblems = snoc m0.mProblems ("a package's manifest is `Idyll.toml`; this one is `" ++ (case P.fileName file of { Just n -> n; Nothing -> file }) ++ "`") }
-            Just e -> m0) in
-          let m2 = (if isPackageName m1.mName then m1 else { m1 | mProblems = snoc m1.mProblems ("`" ++ m1.mName ++ "` is not a package name: a package is written where a module is, so it is `" ++ asPackageName m1.mName ++ "` rather than `" ++ m1.mName ++ "`") }) in
-          Ok (Just (if inh.inVersion or (if L.isEmpty inh.inDeps then False else True) then inherit m2 dir inh else m2)))))
+loadManifest dir =
+  case named dir of
+    (exact, mis) ->
+      (case (case exact of { Just f -> Just f; Nothing -> mis }) of
+        Nothing -> Ok Nothing
+        Just file ->
+          (case readToString file of
+            Err e -> Err e
+            Ok text ->
+              (case parseManifest text dir of
+                (m0, inh) ->
+                  let
+                    m1 =
+                      (case exact of
+                        Nothing ->
+                          { m0 | mProblems = snoc m0.mProblems ("a package's manifest is `Idyll.toml`; this one is `" ++ (case P.fileName file of {
+                            Just n -> n; Nothing -> file }) ++ "`") }
+                        Just e -> m0)
+                  in let
+                    m2 =
+                      (if isPackageName m1.mName
+                        then m1
+                        else { m1 | mProblems = snoc m1.mProblems ("`" ++ m1.mName ++ "` is not a package name: a package is written where a module is, so it is `" ++ asPackageName m1.mName ++ "` rather than `" ++ m1.mName ++ "`") })
+                  in Ok (Just (if inh.inVersion or (if L.isEmpty inh.inDeps then False else True)
+                    then inherit m2 dir inh
+                    else m2)))))
 
 -- The text of the manifest in `dir`, if it has one that can be read.
 readManifest : (dir : String) -> Maybe String ! {Fs, Div}
-readManifest dir = case L.find (\(f : String) -> isFile f) (L.map (P.join dir) manifestNames) of
-  Just f -> (case readToString f of { Ok t -> Just t; Err e -> Nothing })
-  Nothing -> Nothing
+readManifest dir =
+  case L.find (\(f : String) -> isFile f) (L.map (P.join dir) manifestNames) of
+    Just f -> (case readToString f of { Ok t -> Just t; Err e -> Nothing })
+    Nothing -> Nothing
 
 -- The nearest directory at or above `dir` whose manifest has a
 -- `[workspace]`, and that.
 workspaceAbove : (dirs : List String) -> Maybe (String, WorkspaceManifest) ! {Fs, Div}
 workspaceAbove Nil = Nothing
-workspaceAbove (a :: rest) = case readManifest a of
-  Just text -> (case parseManifest text a of
-    (m, i) -> (case m.mWorkspace of
-      Just w -> Just (a, w)
-      Nothing -> workspaceAbove rest))
-  Nothing -> workspaceAbove rest
+workspaceAbove (a :: rest) =
+  case readManifest a of
+    Just text ->
+      (case parseManifest text a of
+        (m, i) ->
+          (case m.mWorkspace of
+            Just w -> Just (a, w)
+            Nothing -> workspaceAbove rest))
+    Nothing -> workspaceAbove rest
 
 -- What `inh` says comes from the workspace `dir` is in, filled in.
 inherit : (m : Manifest) -> (dir : String) -> (inh : Inherits) -> Manifest ! {Fs, Div}
-inherit m dir inh = case workspaceAbove (P.ancestors (P.canonical dir)) of
-  Nothing -> { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` inherits from a workspace, but is not in one: no `Idyll.toml` with a `[workspace]` above " ++ dir) }
-  Just (root, ws) ->
-    let rootManifest = P.join root "Idyll.toml" in
-    let m2 = (if inh.inVersion then (case ws.wmVersion of
-      Just v -> { m | mVersion = v }
-      Nothing -> { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` says `version.workspace = true`, but " ++ rootManifest ++ " has no `version` under `[workspace.package]`") }) else m) in
-    L.foldl (inheritDep root rootManifest ws) m2 inh.inDeps
+inherit m dir inh =
+  case workspaceAbove (P.ancestors (P.canonical dir)) of
+    Nothing ->
+      { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` inherits from a workspace, but is not in one: no `Idyll.toml` with a `[workspace]` above " ++ dir) }
+    Just (root, ws) ->
+      let
+        rootManifest = P.join root "Idyll.toml"
+      in let
+        m2 =
+          (if inh.inVersion
+            then (case ws.wmVersion of
+              Just v -> { m | mVersion = v }
+              Nothing ->
+                { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` says `version.workspace = true`, but " ++ rootManifest ++ " has no `version` under `[workspace.package]`") })
+            else m)
+      in L.foldl (inheritDep root rootManifest ws) m2 inh.inDeps
 
-inheritDep : (root : String) -> (rootManifest : String) -> (ws : WorkspaceManifest) -> (m : Manifest) -> (want : (String, List String)) -> Manifest
-inheritDep root rootManifest ws m (name, more) = case L.find (\(d : Dependency) -> d.depName == name) ws.wmDeps of
-  Just dep -> { m | mDeps = snoc m.mDeps (Dependency { depName = name, depSource = (case dep.depSource of { DPath p -> DPath (P.join root p); git -> git }), depFeatures = L.append dep.depFeatures more, depDefaults = dep.depDefaults }) }
-  Nothing -> { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` depends on `" ++ name ++ "` from the workspace, but " ++ rootManifest ++ " has no `" ++ name ++ "` under `[workspace.dependencies]`") }
+inheritDep
+   : (root : String)
+  -> (rootManifest : String)
+  -> (ws : WorkspaceManifest)
+  -> (m : Manifest)
+  -> (want : (String, List String))
+  -> Manifest
+inheritDep root rootManifest ws m (name, more) =
+  case L.find (\(d : Dependency) -> d.depName == name) ws.wmDeps of
+    Just dep ->
+      { m | mDeps = snoc m.mDeps (Dependency {
+        depName = name,
+        depSource = (case dep.depSource of { Path p -> Path (P.join root p); git -> git }),
+        depFeatures = L.append dep.depFeatures more,
+        depDefaults = dep.depDefaults
+      }) }
+    Nothing ->
+      { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` depends on `" ++ name ++ "` from the workspace, but " ++ rootManifest ++ " has no `" ++ name ++ "` under `[workspace.dependencies]`") }
 
 -- The manifest governing `path`, a package's directory or a file in one;
 -- nothing where it cannot be read.
 @pub
 findManifest : (path : String) -> Maybe Manifest ! {Fs, Div}
 findManifest path =
-  let dir = (if isDir path then Just path else P.parent path) in
-  case dir of
+  let
+    dir = (if isDir path then Just path else P.parent path)
+  in case dir of
     Just d -> (case loadManifest d of { Ok (Just m) -> Just m; _ -> Nothing })
     Nothing -> Nothing
 
@@ -536,11 +778,11 @@ profileOf m name = assocOr noProfile name m.mProfiles
 -- the default branch.
 @pub
 gitWritten : (r : GitRef) -> Maybe String
-gitWritten GDefault = Nothing
-gitWritten (GBranch b) = Just ("branch=" ++ b)
-gitWritten (GTag t) = Just ("tag=" ++ t)
-gitWritten (GRev r) = Just ("rev=" ++ r)
-gitWritten (GVersion q) = Just ("version=" ++ showReq q)
+gitWritten Default = Nothing
+gitWritten (Branch b) = Just ("branch=" ++ b)
+gitWritten (Tag t) = Just ("tag=" ++ t)
+gitWritten (Rev r) = Just ("rev=" ++ r)
+gitWritten (Version q) = Just ("version=" ++ showReq q)
 
 -- A list as the dumps write one: `[a, b]`.
 @pub
@@ -552,12 +794,19 @@ listed xs = "[" ++ S.join ", " xs ++ "]"
 depDump : (d : Dependency) -> String
 depDump d =
   d.depName ++ " " ++ (case d.depSource of
-    DPath p -> "path " ++ p
-    DGit url r -> "git " ++ url ++ (case gitWritten r of { Just w -> " " ++ w; Nothing -> "" }) ++ " source " ++ (case gitWritten r of { Just w -> "git+" ++ url ++ "?" ++ w; Nothing -> "git+" ++ url }))
-    ++ " features " ++ listed d.depFeatures ++ " default-features " ++ (if d.depDefaults then "true" else "false")
+    Path p -> "path " ++ p
+    Git url r ->
+      "git " ++ url ++ (case gitWritten r of {
+        Just w -> " " ++ w; Nothing -> "" }) ++ " source " ++ (case gitWritten r of {
+        Just w -> "git+" ++ url ++ "?" ++ w; Nothing -> "git+" ++ url }))
+    ++ " features " ++ listed d.depFeatures ++ " default-features " ++ (if d.depDefaults
+      then "true"
+      else "false")
 
 byKey : {v : Type} -> (xs : List (String, v)) -> List (String, v) ! Div
-byKey xs = P.sortWith (\(a : (String, v)) (b : (String, v)) -> (case (a, b) of { ((x, u), (y, w)) -> P.compareBytes x y })) xs
+byKey xs =
+  P.sortWith (\(a : (String, v)) (b : (String, v)) ->
+    (case (a, b) of { ((x, u), (y, w)) -> P.compareBytes x y })) xs
 
 optText : (m : Maybe String) -> String
 optText (Just s) = s
@@ -565,9 +814,12 @@ optText Nothing = "-"
 
 -- `[build]`, if it said anything.
 buildDump : (b : BuildSection) -> List String
-buildDump b = case (b.bsJobs, b.bsParallel) of
-  (Nothing, Nothing) -> Nil
-  (j, p) -> ("build jobs " ++ (case j of { Just n -> showInt n; Nothing -> "-" }) ++ " parallel-parts " ++ optBool p) :: Nil
+buildDump b =
+  case (b.bsJobs, b.bsParallel) of
+    (Nothing, Nothing) -> Nil
+    (j, p) ->
+      ("build jobs " ++ (case j of {
+        Just n -> showInt n; Nothing -> "-" }) ++ " parallel-parts " ++ optBool p) :: Nil
 
 optBool : (m : Maybe Bool) -> String
 optBool (Just True) = "true"
@@ -581,19 +833,30 @@ optBool Nothing = "-"
 @pub
 manifestDump : (m : Manifest) -> String ! Div
 manifestDump m =
-  if m.mBuild.bsKnown then manifestLines m
-  else "(unsupported `[build] jobs` of 0, the cores of the machine the driver runs on, or of more than an Int holds)"
+  if m.mBuild.bsKnown
+    then manifestLines m
+    else "(unsupported `[build] jobs` of 0, the cores of the machine the driver runs on, or of more than an Int holds)"
 
 manifestLines : (m : Manifest) -> String ! Div
-manifestLines m = S.join "\n" (L.concat (
-  (("name " ++ m.mName) :: ("version " ++ m.mVersion) :: ("package " ++ (if m.mIsPackage then "true" else "false")) :: Nil)
-  :: L.map (\(d : Dependency) -> "dep " ++ depDump d) m.mDeps
-  :: L.map (\(f : (String, List String)) -> (case f of { (k, v) -> "feature " ++ k ++ " " ++ listed v })) (byKey m.mFeatures)
-  :: L.map (\(f : (String, ProfileConfig)) -> (case f of { (k, p) -> "profile " ++ k ++ " backend " ++ optText p.pcBackend ++ " sample " ++ optBool p.pcSample ++ " cfg " ++ listed p.pcCfg })) (byKey m.mProfiles)
-  :: (case m.mWorkspace of
-    Just w -> ("workspace members " ++ listed w.wmMembers ++ " exclude " ++ listed w.wmExclude ++ " default-members " ++ listed w.wmDefaults ++ " version " ++ optText w.wmVersion) :: L.map (\(d : Dependency) -> "workspace-dep " ++ depDump d) w.wmDeps
-    Nothing -> Nil)
-  :: buildDump m.mBuild
-  :: L.map (\(w : String) -> "warning " ++ w) m.mWarnings
-  :: L.map (\(p : String) -> "problem " ++ p) m.mProblems
-  :: Nil))
+manifestLines m =
+  S.join "\n" (L.concat (
+    (("name " ++ m.mName) :: ("version " ++ m.mVersion) :: ("package " ++ (if m.mIsPackage
+      then "true"
+      else "false")) :: Nil)
+      :: L.map (\(d : Dependency) -> "dep " ++ depDump d) m.mDeps
+      :: L.map (\(f : (String, List String)) ->
+        (case f of { (k, v) -> "feature " ++ k ++ " " ++ listed v })) (byKey m.mFeatures)
+      :: L.map (\(f : (String, ProfileConfig)) ->
+        (case f of {
+          (k, p) ->
+            "profile " ++ k ++ " backend " ++ optText p.pcBackend ++ " sample " ++ optBool p.pcSample ++ " cfg " ++ listed p.pcCfg })) (byKey m.mProfiles)
+      :: (case m.mWorkspace of
+        Just w ->
+          ("workspace members " ++ listed w.wmMembers ++ " exclude " ++ listed w.wmExclude ++ " default-members " ++ listed w.wmDefaults ++ " version " ++ optText w.wmVersion) :: L.map (\(d
+             : Dependency) ->
+            "workspace-dep " ++ depDump d) w.wmDeps
+        Nothing -> Nil)
+      :: buildDump m.mBuild
+      :: L.map (\(w : String) -> "warning " ++ w) m.mWarnings
+      :: L.map (\(p : String) -> "problem " ++ p) m.mProblems
+      :: Nil))

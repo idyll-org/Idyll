@@ -87,6 +87,31 @@ fn above_bar(line: &str) {
     let _ = err.flush();
 }
 
+/// What `--timings` says once a build is done: how long it took, how long its
+/// packages took between them (more than the build, when several compiled at
+/// once) and with how many at a time, then each package it compiled, the
+/// slowest first. Said whether or not narration is on: it was asked for.
+pub fn timings(took: &[(String, Duration)], build: Duration, jobs: usize) {
+    for line in timing_lines(took, build, jobs, colour()) {
+        above_bar(&line);
+    }
+}
+
+fn timing_lines(took: &[(String, Duration)], build: Duration, jobs: usize, colour: bool) -> Vec<String> {
+    let verb = |word: &str| if colour { format!("\x1b[1;36m{word:>12}\x1b[0m") } else { format!("{word:>12}") };
+    let total: Duration = took.iter().map(|(_, d)| *d).sum();
+    let packages = match took.len() {
+        1 => "1 package".to_string(),
+        n => format!("{n} packages"),
+    };
+    let at_once = if jobs == 1 { "one at a time".to_string() } else { format!("up to {jobs} at once") };
+    let mut lines = vec![format!("{} {packages} compiled in {}, {} of compiling, {at_once}", verb("Timings"), elapsed(build), elapsed(total))];
+    let mut slowest: Vec<&(String, Duration)> = took.iter().collect();
+    slowest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    lines.extend(slowest.into_iter().map(|(name, d)| format!("{:>12} {:>8}  {name}", "", elapsed(*d))));
+    lines
+}
+
 /// `   Compiling app v0.1.0 (/home/me/app)`, in bold green.
 pub fn status(word: &str, msg: impl AsRef<str>) {
     if enabled() {
@@ -398,6 +423,15 @@ mod tests {
     fn lines_that_are_not_progress_are_ignored() {
         assert_eq!(git_progress("Cloning into bare repository 'x'..."), None);
         assert_eq!(git_progress("remote: Enumerating objects: 12, done."), None);
+    }
+
+    #[test]
+    fn timings_put_the_slowest_package_first() {
+        let took = [("Util v0.1.0".to_string(), Duration::from_millis(500)), ("App v0.1.0".to_string(), Duration::from_millis(1500))];
+        let lines = timing_lines(&took, Duration::from_millis(1600), 4, false);
+        assert!(lines[0].starts_with("     Timings 2 packages compiled in"), "{lines:?}");
+        assert!(lines[0].ends_with("up to 4 at once"), "{lines:?}");
+        assert!(lines[1].ends_with("App v0.1.0") && lines[2].ends_with("Util v0.1.0"), "{lines:?}");
     }
 
     #[test]

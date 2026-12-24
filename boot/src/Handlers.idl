@@ -10,16 +10,16 @@ use Syntax (Icit)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HEffect, HOp)
 use Hir.Id.*
-use Hir.HTerm.*
+use Hir.HTerm (IApp, AApp, Search, Ann, Hole, Goal, Box, Inf, Range, LetBox, Let, Lets, Case, Match, Omitted, SeqNil, SeqCons, Update)
 use Hir.HEffect.*
 use Hir.HOp.*
 use Grades (Grade)
 use Grades as G
 use Core (Core)
-use Core.Core.*
+use Core.Core (LitTy, Var, Opaque, Meta, Pi, App, BoxTy, Unbox, GradeLit, GradeAdd, GradeMul, Comp, Row)
 use Core as C
 use Value (Value)
-use Value.Value.*
+use Value.Value (Universe, Lit, Lam, BoxIntro, Flex, Rigid, Prim, Stuck, GradeRange, Handle, Error, Unsup, Shared, Delayed)
 use Value as V
 use State (Tc, Checks, Ctx, EffectInfo, OpInfo)
 use State as T
@@ -32,10 +32,10 @@ use OrdMap (Map)
 -- The kind of a row whose operations may be resumed more than once.
 @pub
 manyEffectKind : Core
-manyEffectKind = CBoxTy (CGradeLit G.any) (CLitTy C.bEffect)
+manyEffectKind = BoxTy (GradeLit G.any) (LitTy C.bEffect)
 
 pi : (name : String) -> (grade : Grade) -> (icit : Icit) -> (dom : Core) -> (cod : Core) -> Core
-pi name grade icit dom cod = CPi name icit (CGradeLit grade) (CGradeLit G.any) dom cod
+pi name grade icit dom cod = Pi name icit (GradeLit grade) (GradeLit G.any) dom cod
 
 anyMany : (ops : List HOp) -> Bool
 anyMany Nil = False
@@ -43,24 +43,36 @@ anyMany (HOp x many ty :: rest) = many or anyMany rest
 
 opUniques : (ops : List HOp) -> List Int
 opUniques Nil = Nil
-opUniques (HOp x many ty :: rest) = if idUnique x >= 0 then idUnique x :: opUniques rest else opUniques rest
+opUniques (HOp x many ty :: rest) =
+  if idUnique x >= 0 then idUnique x :: opUniques rest else opUniques rest
 
 -- The kinds of an effect's parameters, each checked under the ones before.
 kindsOf : (t : Tc) -> (under : Ctx) -> (ps : List (Id, Maybe HTerm)) -> List Core ! Checks
 kindsOf t under Nil = Nil
 kindsOf t under ((x, kind) :: rest) =
-  let checked = (case kind of
-    Just k -> checkType t under k
-    Nothing -> (CType 0, VType 0)) in
-  case checked of
+  let
+    checked =
+      (case kind of
+        Just k -> checkType t under k
+        Nothing -> (Core.Universe 0, Universe 0))
+  in case checked of
     (kc, kv) ->
-      let _ = closeType t under False in
-      let known = knownCore t under.lvl kc kv in
-      known :: kindsOf t (T.bind under (idUnique x) (idText x) kv) rest
+      let
+        _ = closeType t under False
+      in let
+        known = knownCore t under.lvl kc kv
+      in known :: kindsOf t (T.bind under (idUnique x) (idText x) kv) rest
 
 -- `(a : k) -> .. -> acc`, of the parameters and their kinds.
-pis : (ps : List (Id, Maybe HTerm)) -> (kinds : List Core) -> (grade : Grade) -> (icit : Icit) -> (acc : Core) -> Core
-pis ((x, k) :: ps) (kind :: ks) grade icit acc = pi (idText x) grade icit kind (pis ps ks grade icit acc)
+pis
+   : (ps : List (Id, Maybe HTerm))
+  -> (kinds : List Core)
+  -> (grade : Grade)
+  -> (icit : Icit)
+  -> (acc : Core)
+  -> Core
+pis ((x, k) :: ps) (kind :: ks) grade icit acc =
+  pi (idText x) grade icit kind (pis ps ks grade icit acc)
 pis ps ks grade icit acc = acc
 
 -- Declare each effect.
@@ -68,78 +80,145 @@ pis ps ks grade icit acc = acc
 declareEffects : (t : Tc) -> (ctx : Ctx) -> (es : List HEffect) -> Ctx ! Checks
 declareEffects t ctx Nil = ctx
 declareEffects t ctx (HEffect x ps ops :: rest) =
-  let kinds = kindsOf t ctx ps in
-  let kind = (if anyMany ops then manyEffectKind else CLitTy C.bEffect) in
-  let ty = pis ps kinds G.any Explicit kind in
-  let _ = record t (idUnique x) ty in
-  let tyv = eval t ctx.env ty in
-  let ctx2 = declareConstant t ctx (idUnique x) tyv in
-  let _ = (if idUnique x >= 0 then setRef t.effectInfos (M.insert (idUnique x) (EffectInfo { eiName = idText x, eiKinds = kinds, eiOps = opUniques ops }) (getRef t.effectInfos)) else ()) in
-  declareEffects t ctx2 rest
+  let
+    kinds = kindsOf t ctx ps
+  in let
+    kind = (if anyMany ops then manyEffectKind else LitTy C.bEffect)
+  in let
+    ty = pis ps kinds G.any Explicit kind
+  in let
+    _ = record t (idUnique x) ty
+  in let
+    tyv = eval t ctx.env ty
+  in let
+    ctx2 = declareConstant t ctx (idUnique x) tyv
+  in let
+    _ =
+      (if idUnique x >= 0
+        then setRef t.effectInfos (M.insert (idUnique x) (EffectInfo {
+          eiName = idText x,
+          eiKinds = kinds,
+          eiOps = opUniques ops
+        }) (getRef t.effectInfos))
+        else ())
+  in declareEffects t ctx2 rest
 
 -- Then their operations, once the data types they may mention are
 -- declared too.
 @pub
 declareOps : (t : Tc) -> (ctx : Ctx) -> (es : List HEffect) -> Ctx ! Checks
 declareOps t ctx Nil = ctx
-declareOps t ctx (HEffect x ps ops :: rest) = case M.lookup (idUnique x) (getRef t.effectInfos) of
-  Nothing -> declareOps t ctx rest
-  Just info ->
-    let n = V.lengthL ps in
-    let params = paramsCtx t ctx ps info.eiKinds in
-    declareOps t (opsIn t ctx params x ps info n ops 0) rest
+declareOps t ctx (HEffect x ps ops :: rest) =
+  case M.lookup (idUnique x) (getRef t.effectInfos) of
+    Nothing -> declareOps t ctx rest
+    Just info ->
+      let
+        n = V.lengthL ps
+      in let
+        params = paramsCtx t ctx ps info.eiKinds
+      in declareOps t (opsIn t ctx params x ps info n ops 0) rest
 
-paramsCtx : (t : Tc) -> (ctx : Ctx) -> (ps : List (Id, Maybe HTerm)) -> (kinds : List Core) -> Ctx ! Checks
-paramsCtx t ctx ((x, k) :: ps) (kind :: ks) = paramsCtx t (T.bind ctx (idUnique x) (idText x) (eval t ctx.env kind)) ps ks
+paramsCtx
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (ps : List (Id, Maybe HTerm))
+  -> (kinds : List Core)
+  -> Ctx ! Checks
+paramsCtx t ctx ((x, k) :: ps) (kind :: ks) =
+  paramsCtx t (T.bind ctx (idUnique x) (idText x) (eval t ctx.env kind)) ps ks
 paramsCtx t ctx ps ks = ctx
 
-opsIn : (t : Tc) -> (ctx : Ctx) -> (params : Ctx) -> (e : Id) -> (ps : List (Id, Maybe HTerm)) -> (info : EffectInfo) -> (n : Int) -> (ops : List HOp) -> (index : Int) -> Ctx ! Checks
+opsIn
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (params : Ctx)
+  -> (e : Id)
+  -> (ps : List (Id, Maybe HTerm))
+  -> (info : EffectInfo)
+  -> (n : Int)
+  -> (ops : List HOp)
+  -> (index : Int)
+  -> Ctx ! Checks
 opsIn t ctx params e ps info n Nil index = ctx
 opsIn t ctx params e ps info n (HOp x many sig :: rest) index =
-  let before = beforeSig t in
-  case checkType t params sig of
+  let
+    before = beforeSig t
+  in case checkType t params sig of
     (sig0, sigV) ->
       (case generalise t params sig sig0 before of
         Signature sigC gv bound ->
-          let _ = closeType t params True in
-          (case withRow sigC 0 (label e ps n) of
+          let
+            _ = closeType t params True
+          in (case withRow sigC 0 (label e ps n) of
             Nothing ->
-              let _ = (case sigC of { CError -> (); _ -> err t "OpSignature" }) in
-              opsIn t (declareConstant t ctx (idUnique x) VError) params e ps info n rest (index + 1)
+              let
+                _ = (case sigC of { Core.Error -> (); _ -> err t "OpSignature" })
+              in opsIn t (declareConstant t ctx (idUnique x) Error) params e ps info n rest (index + 1)
             Just (ty0, implicit, arity) ->
-              let ty = pis ps info.eiKinds G.zero Implicit ty0 in
-              let tyv = eval t ctx.env ty in
-              let shown = quote t ctx.lvl tyv in
-              let _ = record t (idUnique x) shown in
-              let ctx2 = declareConstant t ctx (idUnique x) tyv in
-              let _ = (if idUnique x >= 0 and idUnique e >= 0 then setRef t.opInfos (M.insert (idUnique x) (OpInfo { oiName = idText x, oiEffect = idUnique e, oiIndex = index, oiErased = n + implicit, oiArity = arity, oiMany = many }) (getRef t.opInfos)) else ()) in
-              opsIn t ctx2 params e ps info n rest (index + 1)))
+              let
+                ty = pis ps info.eiKinds G.zero Implicit ty0
+              in let
+                tyv = eval t ctx.env ty
+              in let
+                shown = quote t ctx.lvl tyv
+              in let
+                _ = record t (idUnique x) shown
+              in let
+                ctx2 = declareConstant t ctx (idUnique x) tyv
+              in let
+                _ =
+                  (if idUnique x >= 0 and idUnique e >= 0
+                    then setRef t.opInfos (M.insert (idUnique x) (OpInfo {
+                      oiName = idText x,
+                      oiEffect = idUnique e,
+                      oiIndex = index,
+                      oiErased = n + implicit,
+                      oiArity = arity,
+                      oiMany = many
+                    }) (getRef t.opInfos))
+                    else ())
+              in opsIn t ctx2 params e ps info n rest (index + 1)))
 
 -- The effect, applied to its parameters, under `depth` binders of the
 -- operation's own: the row on its last arrow.
 label : (e : Id) -> (ps : List (Id, Maybe HTerm)) -> (n : Int) -> (depth : Int) -> Core
-label e ps n depth = CRow (appliedTo (COpaque (if idUnique e >= 0 then idUnique e else 4611686018427387903) (idText e)) ps depth n 0 :: Nil) Nil
+label e ps n depth =
+  Row
+    (appliedTo (Opaque (if idUnique e >= 0
+      then idUnique e
+      else 4611686018427387903) (idText e)) ps depth n 0 :: Nil)
+    Nil
 
-appliedTo : (acc : Core) -> (ps : List (Id, Maybe HTerm)) -> (depth : Int) -> (n : Int) -> (j : Int) -> Core
+appliedTo
+   : (acc : Core)
+  -> (ps : List (Id, Maybe HTerm))
+  -> (depth : Int)
+  -> (n : Int)
+  -> (j : Int)
+  -> Core
 appliedTo acc Nil depth n j = acc
-appliedTo acc ((x, k) :: rest) depth n j = appliedTo (CApp acc (CVar (depth + n - j - 1) (idText x))) rest depth n (j + 1)
+appliedTo acc ((x, k) :: rest) depth n j =
+  appliedTo (App acc (Var (depth + n - j - 1) (idText x))) rest depth n (j + 1)
 
 -- An operation's type, `{..} -> a -> .. -> b`, with the effect's row put
 -- on its last arrow; how many implicit arguments come first, and how many
 -- explicit ones follow. Nothing if it is not a function type of at least
 -- one explicit argument, whose result is pure.
 withRow : (c : Core) -> (depth : Int) -> (label : (d : Int) -> Core) -> Maybe (Core, Int, Int)
-withRow (CPi name Implicit g it dom cod) depth label = case withRow cod (depth + 1) label of
-  Just (cod2, n, arity) -> Just (CPi name Implicit g it dom cod2, n + 1, arity)
-  Nothing -> Nothing
-withRow (CPi name Explicit g it dom cod) depth label = case arguments (CPi name Explicit g it dom cod) depth label of
-  Just (ty, arity) -> Just (ty, 0, arity)
-  Nothing -> Nothing
+withRow (Pi name Implicit g it dom cod) depth label =
+  case withRow cod (depth + 1) label of
+    Just (cod2, n, arity) -> Just (Pi name Implicit g it dom cod2, n + 1, arity)
+    Nothing -> Nothing
+withRow (Pi name Explicit g it dom cod) depth label =
+  case arguments (Pi name Explicit g it dom cod) depth label of
+    Just (ty, arity) -> Just (ty, 0, arity)
+    Nothing -> Nothing
 withRow c depth label = Nothing
 
 arguments : (c : Core) -> (depth : Int) -> (label : (d : Int) -> Core) -> Maybe (Core, Int)
-arguments (CPi name Explicit g it dom cod) depth label = case arguments cod (depth + 1) label of
-  Just (cod2, arity) -> Just (CPi name Explicit g it dom cod2, arity + 1)
-  Nothing -> Nothing
-arguments (CComp a e) depth label = Nothing
-arguments c depth label = Just (CComp c (label depth), 0)
+arguments (Pi name Explicit g it dom cod) depth label =
+  case arguments cod (depth + 1) label of
+    Just (cod2, arity) -> Just (Pi name Explicit g it dom cod2, arity + 1)
+    Nothing -> Nothing
+arguments (Comp a e) depth label = Nothing
+arguments c depth label = Just (Comp c (label depth), 0)

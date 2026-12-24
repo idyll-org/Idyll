@@ -17,9 +17,9 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 137 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 132 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 153 corners (36 of them views and match patterns, 19 natural numbers in types), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 49 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
-| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
+| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses and a nested type indexed by a sum, shown (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
 | The driver: packages | `Paths.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 386 directories' manifests (the driver's tests' packages, 35 corners of the reader, manifests by other names, and the repository's 15), 12 cases of versions and requirements, 12 lockfiles, 384 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 220 builds' package graphs and features, words of every message included; 6 builds that reach a git dependency are `(unsupported ..)` |
 | The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 229 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 6 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
@@ -29,8 +29,8 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (boot/'s sources grow
 with it), 153 corners of lexing and parsing, 110 of renaming, those 110
-with 27 more of dependency order, and 132 of checking; 29 of checking as
-Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
+with 27 more of dependency order, and 153 of checking; 29 of checking as
+Std, with Std's 64 modules; Std, as a package; 49 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
 views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
 each pass's (`VIEW_CORNERS` the checker's).
@@ -189,7 +189,7 @@ in front of it, records built, read, updated and matched as constructors and
 `case`s, sequences taken apart; a name that two `use`s (or a `use` and the
 module itself) give keeps every meaning, for the checker to choose by type,
 as a field that several records have does (and an update of one, as
-`HUpdate`, the update for each record).
+`HTerm.Update`, the update for each record).
 
 The tree it makes is `Hir.idl`, `idyllic-hir`'s, with what the Rust one
 keeps in tables by node beside it (a name's several meanings) kept on the
@@ -292,6 +292,32 @@ What a value is that the Rust checker keeps by address (an atom of a grade
 under a binder, a stuck `case` in a key) is written with a `\u{1}` here,
 and makes the program unsupported if it is ever compared or printed.
 
+**Natural numbers in types** (`nats.rs`) are `Eval.idl`'s section of that
+name: a value of a type made like Std's `Nat` is `Value.Nat`, a number and
+a sum of atoms (`Value.idl`'s `NatSum`), compared as such by `Unify.unifyNat`
+and by matching's index unification (`Elab.natIndices`), told apart by the
+shower (`Typer.apart`, `Eval.natsApart`), and read back as constructors
+and calls of the addition found (`Eval.natCore`). What constants are to
+natural numbers, and each type's addition, are kept in `State.Aside`
+(`aNatRoles`, `aNatPlus`; `Tc` has as many cells as Glade builds a record
+of), and a trial's copy puts them back, as the Rust one's clone does: the
+first addition found names a sum of several atoms. Where they differ, which
+none of the tests meets:
+
+- The Rust number is a `u128` that saturates, this one an `Int`: a number
+  or a count past `2^63 - 1` makes the program `(unsupported a natural
+  number past Int)` rather than wrap.
+- Two atoms are told apart by a key; where the Rust key has an address (a
+  stuck `case` in an atom), this one has `\u{1}`, and two atoms taken to be
+  the same by such a key make the program `(unsupported a natural number's
+  atom keyed by an address)`.
+- The Rust checker makes a sum afresh where forcing an atom gives back
+  another value, by its address (`nat_is_stale`); this one where it gives
+  one of another head (`Eval.natIsStale`): a solved metavariable, a
+  constructor or a definition that unfolds, a primitive or a `case` that
+  computes. An atom whose own arguments had a metavariable solved since is
+  kept, its key with it, by both.
+
 **What is shared.** A few places work out much more than Rust's checker
 would, unless they keep what it keeps, and two of its fixes are the same
 here. An argument is evaluated only where something looks at it, where it
@@ -318,7 +344,7 @@ noted by `aTops` as they are defined), each value made of numbered parts
 numbered by its shape (`Eval.canonical`), a numbered function applied to a
 numbered argument worked out once (`appShared`), each numbered value
 forced once (`forceShared`) and read back once at each level, its parts
-noted `NShared` in what it reads back to (`quoteShared`); and the walk
+noted `Note.Shared` in what it reads back to (`quoteShared`); and the walk
 over the bodies (`Termination.term`, `hasMeta`, `closedAt`,
 `mentionsMember`, `Elab.namedIn`) going into a noted part once for what
 is known there, and not into one that names no member. A recursion that
@@ -331,7 +357,7 @@ only shared.
 A local `let`'s value is worked out only when something asks for it, as
 Rust's is (`Env::push_delayed`): a type that mentions it, matching on it,
 a closure made where it is applied. Its slot holds the right-hand side and
-the environment it is in (`Value.VDelayed`), and the checker keeps what it
+the environment it is in (`Value.Delayed`), and the checker keeps what it
 is worked out to, by a number the slot was given (`State.Aside`'s
 `aDelayed`, `Eval.delayedValue`, the Rust `Checker::delayed`), so that a
 trial's copy that is thrown away (`restoreTc`) takes what it worked out
@@ -344,7 +370,7 @@ and a `let`'s is not. `let y = h20 x in y`, a value of `2^20` stuck `+`s
 nothing looks at, was spelled out where it was bound; a `case` or an `if`
 on `h20 x`, which lowering binds by a `let` of its own, by the Typer. The
 unboxing `let [x] = ..` (`Elab.unbox`), the Typer's `let`s
-(`Typer.growLater`) and a `let` evaluated in a term (`Core.CLet`, but
+(`Typer.growLater`) and a `let` evaluated in a term (`Core.Let`, but
 while instances are opened, `Eval.letSlot`) are the same; a top-level
 definition's value is wanted at once, for `globals`.
 
@@ -421,9 +447,9 @@ data type's field is read back as the Rust checker does.
 
 *Sized numbers and floats* (`literals.rs`'s `read_number` and
 `same_number`): an integer read at `Int8` .. `UInt64` is held as its bits
-(`LWord`, the builtin and the bits, all 64 of a `UInt64` in an `Int`),
+(`Lit.Word`, the builtin and the bits, all 64 of a `UInt64` in an `Int`),
 wrapped, and `NumberTooLarge` if they do not stand for it; a float read at
-`Float32` is the text of the `Float32` nearest it (`LFloat32`), made by the
+`Float32` is the text of the `Float32` nearest it (`Lit.Float32`), made by the
 runtime's `floatToFloat32` and `float32Show`, which round and print as Rust
 does. A number pattern is compared with what it is read as, and split on by
 its type's own equality native (`int8Eq`, `floatEq`), as the Rust matcher
@@ -534,7 +560,7 @@ its instances' fields. A dependent imports it first (`importPackages`,
 `Checker::import`): each constant declared, a transparent one's value
 among the checker's *globals* (`State.globals`, the Rust `globals`), by
 which a dependency's closed terms name the definitions they mention, the
-prelude's too (`Eval`: a `COpaque` with a global is its value, and is
+prelude's too (`Eval`: a `Core.Opaque` with a global is its value, and is
 forced to it). Its code, for linking, is not kept yet (`lets`, `rec_defs`,
 `body`); nor `kin` (a package's earlier parts, as `idyllic::parts` checks
 one) or `homes` (where what an error names lives), which no test here can
@@ -637,9 +663,9 @@ Type -> Type`, makes of some types (`Rep::Of`) is its descriptor, or the
 one of those it makes what it is given as, chosen as the program runs
 (`which`, `chosen`, `madeOf`). A record with fields that are types (a
 trait's dictionary with associated types) is passed with a descriptor for
-each (`PmDict`, `recordFields`), and a field's is read off the record
+each (`Param.Dict`, `recordFields`), and a field's is read off the record
 where nothing passed it (`readOff`); a value of what a family makes comes
-after its descriptor (`PmKeyed`, `bindKey`), captured by a local function
+after its descriptor (`Param.Keyed`, `bindKey`), captured by a local function
 as well as given to one; a record computed for a function that is told
 the types in it is bound first (`boundFirst`). A function given where one
 of `any` is wanted, or the other way, is made one that takes and gives
@@ -974,13 +1000,13 @@ the language's roadmap. So far:
   what Rust's checker keeps by an `Rc`'s address, what it evaluated, forced
   or read back already, has to be told apart some other way here, and a
   structural key (the value printed) costs what it saves. What is to be
-  shared is given a number where it is made (`Value.VShared`): within the
+  shared is given a number where it is made (`Value.Shared`): within the
   termination check's `consing`, the context's definitions by their
   levels, each value made of numbered parts by its shape, a key of their
   numbers (Rust's `canonical`, by numbers where it has addresses), and each
   function or value with a `case` waiting in it a number of its own; the
   memos are `OrdMap`s by number (`State.Consing`), and a term read back
-  carries the numbers where it shares (`Core.NShared`), for what walks it.
+  carries the numbers where it shares (`Core.Note.Shared`), for what walks it.
   The wrapper is made nowhere else, and `force` takes it off, so nothing
   outside sees it. What was made before, without numbers, is a tree to
   anything that goes over it, however much its parts are shared in memory.

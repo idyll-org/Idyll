@@ -13,22 +13,22 @@
 -- few of them one inside another would copy exponentially many times. So
 -- they are made normal within a consing (`Eval.numbered`): each part is
 -- worked out once and read back once, noted with its number where it is
--- (`C.NShared`), and the walk goes into each part once for what is known
+-- (`C.Note.Shared`), and the walk goes into each part once for what is known
 -- there, and not at all into one that names no member of the group. And a
 -- recursive definition already seen to end is not unfolded there given data
 -- of literals alone (`Eval.mayUnfold`): where a test or a step is a number
 -- it computes, it is worked out after all (`number`).
 
 use Syntax (Lit)
-use Syntax.Lit.*
+use Syntax.Lit (Str, Word)
 use Core (Core, CaseAlt, Head, Note, OpClause)
-use Core.Core.*
+use Core.Core (Prim, Var, Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle)
 use Core.CaseAlt.*
-use Core.Head.*
+use Core.Head (Con)
 use Core.Note.*
 use Core.OpClause.*
 use Value (Value)
-use Value.Value.*
+use Value.Value (Universe, LitTy, Flex, Rigid, Stuck, Error, Unsup, Delayed)
 use Value as V
 use State (Tc, Checks, Ctx, Info, Unfold, Binder, Consing)
 use State.Info.*
@@ -65,18 +65,21 @@ use Slot.*
 
 slotOf : (i : Int) -> (n : Int) -> Slot
 slotOf i n =
-  if i < n then Slot 0 i 0
-  else if i < 2 * n then Slot 1 (i - n) 0
-  else if i < 3 * n then Slot 2 (i - 2 * n) 0
-  else Slot 3 ((i - 3 * n) / n) ((i - 3 * n) % n)
+  if i < n
+    then Slot 0 i 0
+    else if i < 2 * n
+      then Slot 1 (i - n) 0
+      else if i < 3 * n then Slot 2 (i - 2 * n) 0 else Slot 3 ((i - 3 * n) / n) ((i - 3 * n) % n)
 
 place : (s : Slot) -> (n : Int) -> Maybe Int
 place (Slot k p q) n =
-  if k == 0 then Just p
-  else if k == 1 then Just (n + p)
-  else if k == 2 then Just (2 * n + p)
-  else if n <= mostGaps then Just (3 * n + p * n + q)
-  else Nothing
+  if k == 0
+    then Just p
+    else if k == 1
+      then Just (n + p)
+      else if k == 2
+        then Just (2 * n + p)
+        else if n <= mostGaps then Just (3 * n + p * n + q) else Nothing
 
 -- A variable (by level) or a number, in a comparison: `-1` a number.
 data Fact = Fact Int Int
@@ -115,9 +118,9 @@ data Ends = Ends Bool Bool
 @pub
 ends : (t : Tc) -> (ctx : Ctx) -> (members : List (Int, Core)) -> Ends ! Checks
 ends t ctx members =
-  let bodies = normalBodies t ctx ctx.lvl (coresOf members) in
-  let unknown = anyUnknown bodies in
-  Ends (allEnd t ctx.lvl members bodies) unknown
+  let
+    bodies = normalBodies t ctx ctx.lvl (coresOf members)
+  in let unknown = anyUnknown bodies in Ends (allEnd t ctx.lvl members bodies) unknown
 
 coresOf : (ms : List (Int, Core)) -> List Core
 coresOf Nil = Nil
@@ -130,16 +133,32 @@ coresOf ((u, core) :: rest) = core :: coresOf rest
 @pub
 normalBodies : (t : Tc) -> (ctx : Ctx) -> (base : Int) -> (cores : List Core) -> List Core ! Checks
 normalBodies t ctx base cores =
-  let around = T.consingOf t in
-  let _ = T.setConsing t (Just (Consing { cNext = ctx.lvl, cShapes = M.empty, cApplied = M.empty, cForced = M.empty, cQuoted = M.empty, cData = M.empty, cJudging = True })) in
-  let env = E.numbered t ctx in
-  let bodies = normalEach t env base cores in
-  let _ = T.setConsing t around in
-  bodies
+  let
+    around = T.consingOf t
+  in let
+    _ =
+      T.setConsing t (Just (Consing {
+        cNext = ctx.lvl,
+        cShapes = M.empty,
+        cApplied = M.empty,
+        cForced = M.empty,
+        cQuoted = M.empty,
+        cData = M.empty,
+        cJudging = True
+      }))
+  in let
+    env = E.numbered t ctx
+  in let bodies = normalEach t env base cores in let _ = T.setConsing t around in bodies
 
-normalEach : (t : Tc) -> (env : List Value) -> (base : Int) -> (cores : List Core) -> List Core ! Checks
+normalEach
+   : (t : Tc)
+  -> (env : List Value)
+  -> (base : Int)
+  -> (cores : List Core)
+  -> List Core ! Checks
 normalEach t env base Nil = Nil
-normalEach t env base (c :: rest) = let b = quote t base (eval t env c) in b :: normalEach t env base rest
+normalEach t env base (c :: rest) =
+  let b = quote t base (eval t env c) in b :: normalEach t env base rest
 
 -- Whether there is still something to be found in them: each part shared
 -- gone into once.
@@ -151,27 +170,29 @@ anyMeta seen Nil = False
 anyMeta seen (c :: rest) = hasMeta seen c or anyMeta seen rest
 
 hasMeta : (seen : Ref (Map Int Bool)) -> (c : Core) -> Bool ! {Mut, Div}
-hasMeta seen c = case c of
-  CMeta m -> True
-  CPi x i g it d cod -> hasMeta seen g or hasMeta seen it or hasMeta seen d or hasMeta seen cod
-  CLam x b -> hasMeta seen b
-  CApp a b -> hasMeta seen a or hasMeta seen b
-  CBoxTy a b -> hasMeta seen a or hasMeta seen b
-  CBoxIntro a -> hasMeta seen a
-  CUnbox a -> hasMeta seen a
-  CLet x e b -> hasMeta seen e or hasMeta seen b
-  CGradeAdd a b -> hasMeta seen a or hasMeta seen b
-  CGradeMul a b -> hasMeta seen a or hasMeta seen b
-  CGradeRange a b -> hasMeta seen a or hasMeta seen b
-  CCase s alts -> hasMeta seen s or altsMeta seen alts
-  CRuntime (NShared i) a -> (case M.lookup i (getRef seen) of
-    Just b -> b
-    Nothing -> let b = hasMeta seen a in let _ = setRef seen (M.insert i b (getRef seen)) in b)
-  CRuntime n a -> hasMeta seen a
-  CComp a e -> hasMeta seen a or hasMeta seen e
-  CRow ls ts -> anyMeta seen ls or anyMeta seen ts
-  CHandle b r ops -> True
-  _ -> False
+hasMeta seen c =
+  case c of
+    Meta m -> True
+    Pi x i g it d cod -> hasMeta seen g or hasMeta seen it or hasMeta seen d or hasMeta seen cod
+    Lam x b -> hasMeta seen b
+    App a b -> hasMeta seen a or hasMeta seen b
+    BoxTy a b -> hasMeta seen a or hasMeta seen b
+    BoxIntro a -> hasMeta seen a
+    Unbox a -> hasMeta seen a
+    Let x e b -> hasMeta seen e or hasMeta seen b
+    GradeAdd a b -> hasMeta seen a or hasMeta seen b
+    GradeMul a b -> hasMeta seen a or hasMeta seen b
+    GradeRange a b -> hasMeta seen a or hasMeta seen b
+    Case s alts -> hasMeta seen s or altsMeta seen alts
+    Core.Runtime (Shared i) a ->
+      (case M.lookup i (getRef seen) of
+        Just b -> b
+        Nothing -> let b = hasMeta seen a in let _ = setRef seen (M.insert i b (getRef seen)) in b)
+    Core.Runtime n a -> hasMeta seen a
+    Comp a e -> hasMeta seen a or hasMeta seen e
+    Row ls ts -> anyMeta seen ls or anyMeta seen ts
+    Handle b r ops -> True
+    _ -> False
 
 altsMeta : (seen : Ref (Map Int Bool)) -> (alts : List CaseAlt) -> Bool ! {Mut, Div}
 altsMeta seen Nil = False
@@ -181,32 +202,33 @@ altsMeta seen (CaseAlt h n vs b :: rest) = hasMeta seen b or altsMeta seen rest
 -- by address, has not).
 @pub
 bare : (c : Core) -> Core
-bare (CRuntime (NShared i) c) = bare c
+bare (Core.Runtime (Shared i) c) = bare c
 bare c = c
 
 -- Each of a term's immediate subterms, in the order `C.transform` goes
 -- into them (the types its notes hold among them): `core.rs`'s
 -- `each_child`.
 childrenOf : (c : Core) -> List Core
-childrenOf c = case c of
-  CPi x i g it d cod -> g :: it :: d :: cod :: Nil
-  CLam x a -> a :: Nil
-  CBoxIntro a -> a :: Nil
-  CUnbox a -> a :: Nil
-  CApp a b -> a :: b :: Nil
-  CBoxTy a b -> a :: b :: Nil
-  CLet x a b -> a :: b :: Nil
-  CGradeAdd a b -> a :: b :: Nil
-  CGradeMul a b -> a :: b :: Nil
-  CGradeRange a b -> a :: b :: Nil
-  CComp a b -> a :: b :: Nil
-  CCase s alts -> s :: altBodies alts
-  CRuntime (NBinds g (Just ty)) a -> ty :: a :: Nil
-  CRuntime (NHas ty) a -> ty :: a :: Nil
-  CRuntime n a -> a :: Nil
-  CRow ls ts -> V.appendL ls ts
-  CHandle b r ops -> b :: r :: opBodies ops
-  _ -> Nil
+childrenOf c =
+  case c of
+    Pi x i g it d cod -> g :: it :: d :: cod :: Nil
+    Lam x a -> a :: Nil
+    BoxIntro a -> a :: Nil
+    Unbox a -> a :: Nil
+    App a b -> a :: b :: Nil
+    BoxTy a b -> a :: b :: Nil
+    Let x a b -> a :: b :: Nil
+    GradeAdd a b -> a :: b :: Nil
+    GradeMul a b -> a :: b :: Nil
+    GradeRange a b -> a :: b :: Nil
+    Comp a b -> a :: b :: Nil
+    Case s alts -> s :: altBodies alts
+    Core.Runtime (Binds g (Just ty)) a -> ty :: a :: Nil
+    Core.Runtime (Has ty) a -> ty :: a :: Nil
+    Core.Runtime n a -> a :: Nil
+    Row ls ts -> V.appendL ls ts
+    Handle b r ops -> b :: r :: opBodies ops
+    _ -> Nil
 
 altBodies : (alts : List CaseAlt) -> List Core
 altBodies Nil = Nil
@@ -220,44 +242,65 @@ opBodies (OpClause o n e b :: rest) = b :: opBodies rest
 -- is under them.
 @pub
 lambdasOf : (c : Core) -> (Int, Core)
-lambdasOf (CLam x b) = case lambdasOf b of { (n, body) -> (n + 1, body) }
-lambdasOf (CRuntime n (CLam x b)) = lambdasOf (CLam x b)
+lambdasOf (Lam x b) = case lambdasOf b of { (n, body) -> (n + 1, body) }
+lambdasOf (Core.Runtime n (Lam x b)) = lambdasOf (Lam x b)
 lambdasOf c = (0, c)
 
 -- Up to `most` lambdas.
 lambdasUpTo : (c : Core) -> (most : Int) -> (Int, Core)
-lambdasUpTo (CLam x b) most = if most > 0 then (case lambdasUpTo b (most - 1) of { (n, body) -> (n + 1, body) }) else (0, CLam x b)
-lambdasUpTo (CRuntime (NShared i) c) most = lambdasUpTo c most
+lambdasUpTo (Lam x b) most =
+  if most > 0
+    then (case lambdasUpTo b (most - 1) of { (n, body) -> (n + 1, body) })
+    else (0, Lam x b)
+lambdasUpTo (Core.Runtime (Shared i) c) most = lambdasUpTo c most
 lambdasUpTo c most = (0, c)
 
 -- After a group has been checked: whether it ends; and if so, and it is
 -- inside no function, its members unfold from now on.
 @pub
 checkTermination : (t : Tc) -> (ctx : Ctx) -> (members : List (Int, Core)) -> Ends ! Checks
-checkTermination t ctx members = case ends t ctx members of
-  Ends e unknown ->
-    let _ = (if e and (if unknown then False else True) and (if T.anyBound ctx then False else True) then makeTransparent t ctx members else ()) in
-    Ends e unknown
-
+checkTermination t ctx members =
+  case ends t ctx members of
+    Ends e unknown ->
+      let
+        _ =
+          (if e and (if unknown then False else True) and (if T.anyBound ctx then False else True)
+            then makeTransparent t ctx members
+            else ())
+      in Ends e unknown
 
 makeTransparent : (t : Tc) -> (ctx : Ctx) -> (ms : List (Int, Core)) -> () ! Checks
 makeTransparent t ctx Nil = ()
-makeTransparent t ctx ((u, core) :: rest) = case lambdasOf core of
-  (arity, body) ->
-    let _ = setRef t.transparent (M.insert u (Unfold ctx.env arity body False) (getRef t.transparent)) in
-    makeTransparent t ctx rest
+makeTransparent t ctx ((u, core) :: rest) =
+  case lambdasOf core of
+    (arity, body) ->
+      let
+        _ =
+          setRef t.transparent (M.insert u (Unfold ctx.env arity body False) (getRef t.transparent))
+      in makeTransparent t ctx rest
 
 -- The same of their bodies, normal in a context of `base`.
 @pub
-allEnd : (t : Tc) -> (base : Int) -> (members : List (Int, Core)) -> (bodies : List Core) -> Bool ! Checks
+allEnd
+   : (t : Tc)
+  -> (base : Int)
+  -> (members : List (Int, Core))
+  -> (bodies : List Core)
+  -> Bool ! Checks
 allEnd t base members bodies =
-  let index = indexOf members 0 M.empty in
-  let arities = aritiesOf members 0 M.empty in
-  let calls = newRef Nil in
-  let mentions = newRef M.empty in
-  let closed = newRef M.empty in
-  let _ = walkAll t mentions closed base index arities bodies 0 calls in
-  terminates (getRef calls) (sizesOf members arities 0)
+  let
+    index = indexOf members 0 M.empty
+  in let
+    arities = aritiesOf members 0 M.empty
+  in let
+    calls = newRef Nil
+  in let
+    mentions = newRef M.empty
+  in let
+    closed = newRef M.empty
+  in let
+    _ = walkAll t mentions closed base index arities bodies 0 calls
+  in terminates (getRef calls) (sizesOf members arities 0)
 
 indexOf : (ms : List (Int, Core)) -> (i : Int) -> (acc : Map Int Int) -> Map Int Int
 indexOf Nil i acc = acc
@@ -265,152 +308,237 @@ indexOf ((u, c) :: rest) i acc = indexOf rest (i + 1) (M.insert u i acc)
 
 aritiesOf : (ms : List (Int, Core)) -> (i : Int) -> (acc : Map Int Int) -> Map Int Int
 aritiesOf Nil i acc = acc
-aritiesOf ((u, c) :: rest) i acc = case lambdasOf c of { (n, b) -> aritiesOf rest (i + 1) (M.insert i n acc) }
+aritiesOf ((u, c) :: rest) i acc =
+  case lambdasOf c of { (n, b) -> aritiesOf rest (i + 1) (M.insert i n acc) }
 
 sizesOf : (ms : List (Int, Core)) -> (arities : Map Int Int) -> (i : Int) -> List Int
 sizesOf Nil arities i = Nil
 sizesOf (m :: rest) arities i = slots (M.getOr 0 i arities) :: sizesOf rest arities (i + 1)
 
-walkAll : (t : Tc) -> (mentions : Ref (Map Int Bool)) -> (closed : Ref (Map String Bool)) -> (base : Int) -> (index : Map Int Int) -> (arities : Map Int Int) -> (bodies : List Core) -> (f : Int) -> (calls : Ref (List Call)) -> () ! Checks
+walkAll
+   : (t : Tc)
+  -> (mentions : Ref (Map Int Bool))
+  -> (closed : Ref (Map String Bool))
+  -> (base : Int)
+  -> (index : Map Int Int)
+  -> (arities : Map Int Int)
+  -> (bodies : List Core)
+  -> (f : Int)
+  -> (calls : Ref (List Call))
+  -> () ! Checks
 walkAll t mentions closed base index arities Nil f calls = ()
 walkAll t mentions closed base index arities (body :: rest) f calls =
   case lambdasUpTo body (M.getOr 0 f arities) of
     (n, inner) ->
-      let w = Walk { wT = t, wMentions = mentions, wWalked = newRef M.empty, wClosed = closed, wBase = base, wOrigin = newRef (originsFrom 0 n M.empty), wSize = newRef n, wSplits = newRef Nil, wFacts = newRef Nil, wCounted = newRef 0, wIndex = index, wArities = arities, wFrom = f, wCalls = calls } in
-      let _ = term w inner (base + n) in
-      walkAll t mentions closed base index arities rest (f + 1) calls
+      let
+        w =
+          Walk {
+            wT = t,
+            wMentions = mentions,
+            wWalked = newRef M.empty,
+            wClosed = closed,
+            wBase = base,
+            wOrigin = newRef (originsFrom 0 n M.empty),
+            wSize = newRef n,
+            wSplits = newRef Nil,
+            wFacts = newRef Nil,
+            wCounted = newRef 0,
+            wIndex = index,
+            wArities = arities,
+            wFrom = f,
+            wCalls = calls
+          }
+      in let
+        _ = term w inner (base + n)
+      in walkAll t mentions closed base index arities rest (f + 1) calls
 
-originsFrom : (p : Int) -> (n : Int) -> (acc : Map Int (Maybe (Int, Int))) -> Map Int (Maybe (Int, Int)) ! Div
+originsFrom
+   : (p : Int)
+  -> (n : Int)
+  -> (acc : Map Int (Maybe (Int, Int)))
+  -> Map Int (Maybe (Int, Int)) ! Div
 originsFrom p n acc = if p >= n then acc else originsFrom (p + 1) n (M.insert p (Just (p, 1)) acc)
 
 originAt : (w : Walk) -> (at : Int) -> Maybe (Int, Int) ! {Mut, Div}
-originAt w at = if at < 0 or at >= getRef w.wSize then Nothing else M.getOr Nothing at (getRef w.wOrigin)
+originAt w at =
+  if at < 0 or at >= getRef w.wSize then Nothing else M.getOr Nothing at (getRef w.wOrigin)
 
 originOf : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe (Int, Int) ! {Mut, Div}
-originOf w c lvl = case bare c of
-  CVar i x -> originAt w (lvl - i - 1 - w.wBase)
-  c2 -> (case spineOf c2 Nil of
-    (COpaque u x, args) -> splitOrigin (getRef w.wSplits) u args lvl
-    _ -> Nothing)
+originOf w c lvl =
+  case bare c of
+    Var i x -> originAt w (lvl - i - 1 - w.wBase)
+    c2 ->
+      (case spineOf c2 Nil of
+        (Opaque u x, args) -> splitOrigin (getRef w.wSplits) u args lvl
+        _ -> Nothing)
 
 spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
-spineOf (CApp f a) args = spineOf f (a :: args)
-spineOf (CRuntime (NShared i) f) args = spineOf f args
+spineOf (App f a) args = spineOf f (a :: args)
+spineOf (Core.Runtime (Shared i) f) args = spineOf f args
 spineOf c args = (c, args)
 
-splitOrigin : (ss : List (Int, List Int, Maybe (Int, Int))) -> (u : Int) -> (args : List Core) -> (lvl : Int) -> Maybe (Int, Int)
+splitOrigin
+   : (ss : List (Int, List Int, Maybe (Int, Int)))
+  -> (u : Int)
+  -> (args : List Core)
+  -> (lvl : Int)
+  -> Maybe (Int, Int)
 splitOrigin Nil u args lvl = Nothing
 splitOrigin ((c, vars, origin) :: rest) u args lvl =
-  if c == u and V.lengthL args == V.lengthL vars and argsAre args vars lvl then origin else splitOrigin rest u args lvl
+  if c == u and V.lengthL args == V.lengthL vars and argsAre args vars lvl
+    then origin
+    else splitOrigin rest u args lvl
 
 argsAre : (args : List Core) -> (vars : List Int) -> (lvl : Int) -> Bool
-argsAre (CVar i x :: as) (v :: vs) lvl = lvl - i - 1 == v and argsAre as vs lvl
+argsAre (Var i x :: as) (v :: vs) lvl = lvl - i - 1 == v and argsAre as vs lvl
 argsAre Nil Nil lvl = True
 argsAre as vs lvl = False
 
 param : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe Int ! {Mut, Div}
-param w c lvl = case c of
-  CRuntime n inner -> param w inner lvl
-  CVar i x -> (case originOf w c lvl of { Just (p, r) -> if r == 1 then Just p else Nothing; Nothing -> Nothing })
-  _ -> Nothing
+param w c lvl =
+  case c of
+    Core.Runtime n inner -> param w inner lvl
+    Var i x ->
+      (case originOf w c lvl of {
+        Just (p, r) -> if r == 1 then Just p else Nothing; Nothing -> Nothing })
+    _ -> Nothing
 
 -- The number a term is: one written, or one that a term with nothing in
 -- it from outside computes, which was left a call (see `E.mayUnfold`).
 number : (w : Walk) -> (c : Core) -> Maybe Int ! Checks
-number w c = case c of
-  CLit (LInt k) -> Just k
-  CRuntime n inner -> number w inner
-  CApp f a -> if closedAt w c 0 then (case E.force w.wT (eval w.wT Nil c) of
-    VLit (LInt k) -> Just k
-    _ -> Nothing) else Nothing
-  _ -> Nothing
+number w c =
+  case c of
+    Core.Lit (Lit.Int k) -> Just k
+    Core.Runtime n inner -> number w inner
+    App f a ->
+      if closedAt w c 0
+        then (case E.force w.wT (eval w.wT Nil c) of
+          Value.Lit (Lit.Int k) -> Just k
+          _ -> Nothing)
+        else Nothing
+    _ -> Nothing
 
 -- One of at least 1, as a step.
 numberOf : (w : Walk) -> (c : Core) -> Maybe Int ! Checks
-numberOf w c = case number w c of
-  Just k -> if k >= 1 then Just k else Nothing
-  Nothing -> Nothing
+numberOf w c =
+  case number w c of
+    Just k -> if k >= 1 then Just k else Nothing
+    Nothing -> Nothing
 
 -- Whether a term under `depth` binders has nothing in it from outside
 -- them, no variable and no metavariable: whether it computes the same
 -- wherever it is. A shared part's answer is kept, by its number.
 closedAt : (w : Walk) -> (c : Core) -> (depth : Int) -> Bool ! {Mut, Div}
-closedAt w c depth = case c of
-  CVar i x -> i < depth
-  CMeta m -> False
-  CLam x b -> closedAt w b (depth + 1)
-  CLet x e b -> closedAt w e depth and closedAt w b (depth + 1)
-  CPi x i g it d cod -> closedAt w g depth and closedAt w it depth and closedAt w d depth and closedAt w cod (depth + 1)
-  CCase s alts -> closedAt w s depth and altsClosed w alts depth
-  CRuntime (NShared i) a ->
-    let key = showInt i ++ "@" ++ showInt depth in
-    (case M.lookup key (getRef w.wClosed) of
-      Just b -> b
-      Nothing -> let b = closedAt w a depth in let _ = setRef w.wClosed (M.insert key b (getRef w.wClosed)) in b)
-  _ -> allClosed w (childrenOf c) depth
+closedAt w c depth =
+  case c of
+    Var i x -> i < depth
+    Meta m -> False
+    Lam x b -> closedAt w b (depth + 1)
+    Let x e b -> closedAt w e depth and closedAt w b (depth + 1)
+    Pi x i g it d cod ->
+      closedAt w g depth and closedAt w it depth and closedAt w d depth and closedAt w cod (depth + 1)
+    Case s alts -> closedAt w s depth and altsClosed w alts depth
+    Core.Runtime (Shared i) a ->
+      let
+        key = showInt i ++ "@" ++ showInt depth
+      in (case M.lookup key (getRef w.wClosed) of
+        Just b -> b
+        Nothing ->
+          let
+            b = closedAt w a depth
+          in let _ = setRef w.wClosed (M.insert key b (getRef w.wClosed)) in b)
+    _ -> allClosed w (childrenOf c) depth
 
 altsClosed : (w : Walk) -> (alts : List CaseAlt) -> (depth : Int) -> Bool ! {Mut, Div}
 altsClosed w Nil depth = True
-altsClosed w (CaseAlt h n vs b :: rest) depth = closedAt w b (depth + V.lengthL vs) and altsClosed w rest depth
+altsClosed w (CaseAlt h n vs b :: rest) depth =
+  closedAt w b (depth + V.lengthL vs) and altsClosed w rest depth
 
 allClosed : (w : Walk) -> (cs : List Core) -> (depth : Int) -> Bool ! {Mut, Div}
 allClosed w Nil depth = True
 allClosed w (c :: rest) depth = closedAt w c depth and allClosed w rest depth
 
 stepped : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe (Int, Int) ! Checks
-stepped w c lvl = case c of
-  CRuntime n inner -> stepped w inner lvl
-  CApp (CApp (CPrim op) a) b ->
-    (if op == 2 then (case (param w a lvl, numberOf w b) of { (Just p, Just k) -> Just (p, 0 - k); _ -> Nothing })
-     else if op == 0 then (case (param w a lvl, numberOf w b) of
-       (Just p, Just k) -> Just (p, k)
-       _ -> (case (numberOf w a, param w b lvl) of { (Just k, Just p) -> Just (p, k); _ -> Nothing }))
-     else Nothing)
-  _ -> Nothing
+stepped w c lvl =
+  case c of
+    Core.Runtime n inner -> stepped w inner lvl
+    App (App (Prim op) a) b ->
+      (if op == 2
+        then (case (param w a lvl, numberOf w b) of {
+          (Just p, Just k) -> Just (p, 0 - k); _ -> Nothing })
+        else if op == 0
+          then (case (param w a lvl, numberOf w b) of
+            (Just p, Just k) -> Just (p, k)
+            _ ->
+              (case (numberOf w a, param w b lvl) of {
+                (Just k, Just p) -> Just (p, k); _ -> Nothing }))
+          else Nothing)
+    _ -> Nothing
 
 -- An atom of a comparison: a variable's level, or `-1` for a number.
 atomOf : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe Int ! Checks
-atomOf w (CRuntime n inner) lvl = atomOf w inner lvl
-atomOf w (CVar i x) lvl = Just (lvl - i - 1)
-atomOf w c lvl = case number w c of
-  Just k -> Just (0 - 1)
-  Nothing -> Nothing
+atomOf w (Core.Runtime n inner) lvl = atomOf w inner lvl
+atomOf w (Var i x) lvl = Just (lvl - i - 1)
+atomOf w c lvl =
+  case number w c of
+    Just k -> Just (0 - 1)
+    Nothing -> Nothing
 
 factParam : (w : Walk) -> (a : Int) -> Maybe Int ! {Mut, Div}
-factParam w a = if a < 0 then Nothing else (case originAt w (a - w.wBase) of { Just (p, r) -> if r == 1 then Just p else Nothing; Nothing -> Nothing })
+factParam w a =
+  if a < 0
+    then Nothing
+    else (case originAt w (a - w.wBase) of {
+      Just (p, r) -> if r == 1 then Just p else Nothing; Nothing -> Nothing })
 
 -- What a test says where it is true, and where false.
 condition : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe (Fact, Fact) ! Checks
-condition w c lvl = case c of
-  CRuntime n inner -> condition w inner lvl
-  CApp (CApp (CPrim 5) a) b -> (case atomOf w a lvl of
-    Just x -> (case atomOf w b lvl of
-      Just y -> Just (Fact x y, Fact y x)
-      Nothing -> Nothing)
-    Nothing -> Nothing)
-  CCase s alts -> (case condition w s lvl of
-    Just (yes, no) -> (case (gives True alts, gives False alts) of
-      (Just True, Just False) -> Just (yes, no)
-      (Just False, Just True) -> Just (no, yes)
-      _ -> Nothing)
-    Nothing -> Nothing)
-  _ -> Nothing
+condition w c lvl =
+  case c of
+    Core.Runtime n inner -> condition w inner lvl
+    App (App (Prim 5) a) b ->
+      (case atomOf w a lvl of
+        Just x ->
+          (case atomOf w b lvl of
+            Just y -> Just (Fact x y, Fact y x)
+            Nothing -> Nothing)
+        Nothing -> Nothing)
+    Case s alts ->
+      (case condition w s lvl of
+        Just (yes, no) ->
+          (case (gives True alts, gives False alts) of
+            (Just True, Just False) -> Just (yes, no)
+            (Just False, Just True) -> Just (no, yes)
+            _ -> Nothing)
+        Nothing -> Nothing)
+    _ -> Nothing
 
 gives : (b : Bool) -> (alts : List CaseAlt) -> Maybe Bool
 gives b Nil = Nothing
-gives b (CaseAlt (HBool c) n vs body :: rest) = if b == c then (case body of { CLit (LBool v) -> Just v; _ -> Nothing }) else gives b rest
+gives b (CaseAlt (Head.Bool c) n vs body :: rest) =
+  if b == c then (case body of { Core.Lit (Lit.Bool v) -> Just v; _ -> Nothing }) else gives b rest
 gives b (alt :: rest) = gives b rest
 
 below : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}
-below w p = anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> lo < 0 and factParam w hi == Just p)
+below w p =
+  anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> lo < 0 and factParam w hi == Just p)
 
 above : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}
-above w p = anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> factParam w lo == Just p and hi < 0)
+above w p =
+  anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> factParam w lo == Just p and hi < 0)
 
 underParam : (w : Walk) -> (p : Int) -> (q : Maybe Int) -> Bool ! {Mut, Div}
-underParam w p q = anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> factParam w lo == Just p and (case q of { Just qq -> factParam w hi == Just qq; Nothing -> (case factParam w hi of { Just h -> True; Nothing -> False }) }))
+underParam w p q =
+  anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) ->
+    factParam w lo == Just p and (case q of {
+      Just qq -> factParam w hi == Just qq; Nothing ->
+        (case factParam w hi of { Just h -> True; Nothing -> False }) }))
 
-anyFact : (w : Walk) -> (fs : List Fact) -> (p : (lo : Int) -> (hi : Int) -> Bool ! {Mut, Div}) -> Bool ! {Mut, Div}
+anyFact
+   : (w : Walk)
+  -> (fs : List Fact)
+  -> (p : (lo : Int) -> (hi : Int) -> Bool ! {Mut, Div})
+  -> Bool ! {Mut, Div}
 anyFact w Nil p = False
 anyFact w (Fact lo hi :: rest) p = p lo hi or anyFact w rest p
 
@@ -419,17 +547,35 @@ nthC Nil j = Nothing
 nthC (x :: rest) j = if j == 0 then Just x else nthC rest (j - 1)
 
 -- The summary of a call of a definition of `m` parameters with `args`.
-summary : (w : Walk) -> (m : Int) -> (args : List Core) -> (lvl : Int) -> List (Maybe (Int, Int)) ! {Mut, Div}
+summary
+   : (w : Walk)
+  -> (m : Int)
+  -> (args : List Core)
+  -> (lvl : Int)
+  -> List (Maybe (Int, Int)) ! {Mut, Div}
 summary w m args lvl =
-  let n = M.getOr 0 w.wFrom w.wArities in
-  let origins = mapJ (\(a : Core) -> originOf w a lvl) args m 0 in
-  let params = mapJ (\(a : Core) -> param w a lvl) args m 0 in
-  let steps = mapJ (\(a : Core) -> stepped w a lvl) args m 0 in
-  let _ = countSteps w steps in
-  slotsSummary w m n origins params steps 0 (slots m)
+  let
+    n = M.getOr 0 w.wFrom w.wArities
+  in let
+    origins = mapJ (\(a : Core) -> originOf w a lvl) args m 0
+  in let
+    params = mapJ (\(a : Core) -> param w a lvl) args m 0
+  in let
+    steps = mapJ (\(a : Core) -> stepped w a lvl) args m 0
+  in let _ = countSteps w steps in slotsSummary w m n origins params steps 0 (slots m)
 
-mapJ : {b : Type} -> (f : (a : Core) -> Maybe b ! {Mut, Div}) -> (args : List Core) -> (m : Int) -> (j : Int) -> Map Int (Maybe b) ! {Mut, Div}
-mapJ f args m j = if j >= m then M.empty else M.insert j (case nthC args j of { Just a -> f a; Nothing -> Nothing }) (mapJ f args m (j + 1))
+mapJ
+   : {b : Type}
+  -> (f : (a : Core) -> Maybe b ! {Mut, Div})
+  -> (args : List Core)
+  -> (m : Int)
+  -> (j : Int)
+  -> Map Int (Maybe b) ! {Mut, Div}
+mapJ f args m j =
+  if j >= m
+    then M.empty
+    else M.insert j (case nthC args j of {
+      Just a -> f a; Nothing -> Nothing }) (mapJ f args m (j + 1))
 
 countSteps : (w : Walk) -> (steps : Map Int (Maybe (Int, Int))) -> () ! {Mut, Div}
 countSteps w steps = countEach w (M.toList steps)
@@ -437,108 +583,162 @@ countSteps w steps = countEach w (M.toList steps)
 countEach : (w : Walk) -> (xs : List (Int, Maybe (Int, Int))) -> () ! {Mut, Div}
 countEach w Nil = ()
 countEach w ((j, Just (p, k)) :: rest) =
-  let _ = (if k < 0 and (if below w p then False else True) then setRef w.wCounted 1
-    else if k > 0 and (if above w p then False else True) and (if underParam w p Nothing then False else True) and getRef w.wCounted == 0 then setRef w.wCounted 2
-    else ()) in
-  countEach w rest
+  let
+    _ =
+      (if k < 0 and (if below w p then False else True)
+        then setRef w.wCounted 1
+        else if k > 0 and (if above w p then False else True) and (if underParam w p Nothing
+          then False
+          else True) and getRef w.wCounted == 0
+          then setRef w.wCounted 2
+          else ())
+  in countEach w rest
 countEach w ((j, Nothing) :: rest) = countEach w rest
 
-slotsSummary : (w : Walk) -> (m : Int) -> (n : Int) -> (origins : Map Int (Maybe (Int, Int))) -> (params : Map Int (Maybe Int)) -> (steps : Map Int (Maybe (Int, Int))) -> (c : Int) -> (total : Int) -> List (Maybe (Int, Int)) ! {Mut, Div}
+slotsSummary
+   : (w : Walk)
+  -> (m : Int)
+  -> (n : Int)
+  -> (origins : Map Int (Maybe (Int, Int)))
+  -> (params : Map Int (Maybe Int))
+  -> (steps : Map Int (Maybe (Int, Int)))
+  -> (c : Int)
+  -> (total : Int)
+  -> List (Maybe (Int, Int)) ! {Mut, Div}
 slotsSummary w m n origins params steps c total =
-  if c >= total then Nil
-  else
-    let one = (case slotOf c m of
-      Slot k j q ->
-        (if k == 0 then M.getOr Nothing j origins
-         else if k == 1 then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
-           (Just p, s) -> from (Slot 1 p 0) n 1
-           (Nothing, Just (p, kk)) -> if kk < 0 and below w p then from (Slot 1 p 0) n 2 else Nothing
-           _ -> Nothing)
-         else if k == 2 then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
-           (Just p, s) -> from (Slot 2 p 0) n 1
-           (Nothing, Just (p, kk)) -> if kk > 0 and above w p then from (Slot 2 p 0) n 2 else Nothing
-           _ -> Nothing)
-         else (case M.getOr Nothing j params of
-           Just qq -> (case (M.getOr Nothing q params, M.getOr Nothing q steps) of
-             (Just p, s) -> if p != qq then from (Slot 3 qq p) n 1 else gapStep w qq (M.getOr Nothing q steps) n
-             (Nothing, st) -> gapStep w qq st n)
-           Nothing -> Nothing))) in
-    let kept = (case one of { Just (i, r) -> if r == 0 then Nothing else Just (i, r); Nothing -> Nothing }) in
-    kept :: slotsSummary w m n origins params steps (c + 1) total
+  if c >= total
+    then Nil
+    else let
+      one =
+        (case slotOf c m of
+          Slot k j q ->
+            (if k == 0
+              then M.getOr Nothing j origins
+              else if k == 1
+                then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
+                  (Just p, s) -> from (Slot 1 p 0) n 1
+                  (Nothing, Just (p, kk)) ->
+                    if kk < 0 and below w p then from (Slot 1 p 0) n 2 else Nothing
+                  _ -> Nothing)
+                else if k == 2
+                  then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
+                    (Just p, s) -> from (Slot 2 p 0) n 1
+                    (Nothing, Just (p, kk)) ->
+                      if kk > 0 and above w p then from (Slot 2 p 0) n 2 else Nothing
+                    _ -> Nothing)
+                  else (case M.getOr Nothing j params of
+                    Just qq ->
+                      (case (M.getOr Nothing q params, M.getOr Nothing q steps) of
+                        (Just p, s) ->
+                          if p != qq
+                            then from (Slot 3 qq p) n 1
+                            else gapStep w qq (M.getOr Nothing q steps) n
+                        (Nothing, st) -> gapStep w qq st n)
+                    Nothing -> Nothing)))
+    in let
+      kept =
+        (case one of { Just (i, r) -> if r == 0 then Nothing else Just (i, r); Nothing -> Nothing })
+    in kept :: slotsSummary w m n origins params steps (c + 1) total
 
-gapStep : (w : Walk) -> (qq : Int) -> (st : Maybe (Int, Int)) -> (n : Int) -> Maybe (Int, Int) ! {Mut, Div}
-gapStep w qq st n = case st of
-  Just (p, k) -> if p != qq and k > 0 and underParam w p (Just qq) then from (Slot 3 qq p) n 2 else Nothing
-  Nothing -> Nothing
+gapStep
+   : (w : Walk)
+  -> (qq : Int)
+  -> (st : Maybe (Int, Int))
+  -> (n : Int)
+  -> Maybe (Int, Int) ! {Mut, Div}
+gapStep w qq st n =
+  case st of
+    Just (p, k) ->
+      if p != qq and k > 0 and underParam w p (Just qq) then from (Slot 3 qq p) n 2 else Nothing
+    Nothing -> Nothing
 
 from : (s : Slot) -> (n : Int) -> (rel : Int) -> Maybe (Int, Int)
 from s n rel = case place s n of { Just i -> Just (i, rel); Nothing -> Nothing }
 
-under : (w : Walk) -> (n : Int) -> (origin : Maybe (Int, Int)) -> (body : Core) -> (lvl : Int) -> () ! {Mut, Div}
+under
+   : (w : Walk)
+  -> (n : Int)
+  -> (origin : Maybe (Int, Int))
+  -> (body : Core)
+  -> (lvl : Int)
+  -> () ! {Mut, Div}
 under w n origin body lvl =
-  let size = getRef w.wSize in
-  let _ = setRef w.wOrigin (fillOrigins (getRef w.wOrigin) size n origin) in
-  let _ = setRef w.wSize (size + n) in
-  let _ = term w body (lvl + n) in
-  setRef w.wSize size
+  let
+    size = getRef w.wSize
+  in let
+    _ = setRef w.wOrigin (fillOrigins (getRef w.wOrigin) size n origin)
+  in let _ = setRef w.wSize (size + n) in let _ = term w body (lvl + n) in setRef w.wSize size
 
-fillOrigins : (m : Map Int (Maybe (Int, Int))) -> (at : Int) -> (n : Int) -> (o : Maybe (Int, Int)) -> Map Int (Maybe (Int, Int)) ! Div
+fillOrigins
+   : (m : Map Int (Maybe (Int, Int)))
+  -> (at : Int)
+  -> (n : Int)
+  -> (o : Maybe (Int, Int))
+  -> Map Int (Maybe (Int, Int)) ! Div
 fillOrigins m at n o = if n <= 0 then m else fillOrigins (M.insert at o m) (at + 1) (n - 1) o
 
--- The calls in a term, at `lvl`. A part it shares (`NShared`) that names
+-- The calls in a term, at `lvl`. A part it shares (`Note.Shared`) that names
 -- no member of the group has no call in it, and is not gone into; and one
 -- is not gone into again where the same is known of it as before: it
 -- would find the same calls (`termination.rs`'s `walked`).
 term : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! Checks
-term w c lvl = case c of
-  CRuntime (NShared i) a ->
-    if mentionsMember w c then
-      let key = showInt i ++ "@" ++ showInt lvl ++ knownKey w in
-      if M.member key (getRef w.wWalked) then ()
-      else (let _ = setRef w.wWalked (M.insert key True (getRef w.wWalked)) in term w a lvl)
-    else ()
-  CLam x body -> under w 1 Nothing body lvl
-  CPi x i g it dom cod ->
-    let _ = term w g lvl in
-    let _ = term w it lvl in
-    let _ = term w dom lvl in
-    under w 1 Nothing cod lvl
-  CLet x e body ->
-    let _ = term w e lvl in
-    under w 1 (originOf w e lvl) body lvl
-  -- (one on what is the same wherever it is, left a call, goes the one way
-  -- it goes: see `E.mayUnfold`)
-  CCase s alts -> (case (if mentionsMember w s then Nothing else chosen w s alts) of
-    Just (body, fields) -> under w (V.lengthL fields) Nothing body lvl
-    Nothing ->
-      let _ = term w s lvl in
-      let whole = originOf w s lvl in
-      let o = (case whole of { Just (p, r) -> Just (p, 2); Nothing -> Nothing }) in
-      let test = condition w s lvl in
-      termAlts w alts lvl whole o test)
-  CApp f a -> termApp w c lvl
-  COpaque u x -> termApp w c lvl
-  CRow ls ts -> termAll w (V.appendL ls ts) lvl
-  CHandle b r ops -> let _ = term w b lvl in term w r lvl
-  CBoxTy a b -> let _ = term w a lvl in term w b lvl
-  CComp a b -> let _ = term w a lvl in term w b lvl
-  CGradeAdd a b -> let _ = term w a lvl in term w b lvl
-  CGradeMul a b -> let _ = term w a lvl in term w b lvl
-  CGradeRange a b -> let _ = term w a lvl in term w b lvl
-  CBoxIntro a -> term w a lvl
-  CUnbox a -> term w a lvl
-  CRuntime n a -> term w a lvl
-  _ -> ()
+term w c lvl =
+  case c of
+    Core.Runtime (Shared i) a ->
+      if mentionsMember w c
+        then let
+          key = showInt i ++ "@" ++ showInt lvl ++ knownKey w
+        in if M.member key (getRef w.wWalked)
+          then ()
+          else (let _ = setRef w.wWalked (M.insert key True (getRef w.wWalked)) in term w a lvl)
+        else ()
+    Lam x body -> under w 1 Nothing body lvl
+    Pi x i g it dom cod ->
+      let
+        _ = term w g lvl
+      in let _ = term w it lvl in let _ = term w dom lvl in under w 1 Nothing cod lvl
+    Let x e body -> let _ = term w e lvl in under w 1 (originOf w e lvl) body lvl
+    -- (one on what is the same wherever it is, left a call, goes the one way
+    -- it goes: see `E.mayUnfold`)
+    Case s alts ->
+      (case (if mentionsMember w s then Nothing else chosen w s alts) of
+        Just (body, fields) -> under w (V.lengthL fields) Nothing body lvl
+        Nothing ->
+          let
+            _ = term w s lvl
+          in let
+            whole = originOf w s lvl
+          in let
+            o = (case whole of { Just (p, r) -> Just (p, 2); Nothing -> Nothing })
+          in let test = condition w s lvl in termAlts w alts lvl whole o test)
+    App f a -> termApp w c lvl
+    Opaque u x -> termApp w c lvl
+    Row ls ts -> termAll w (V.appendL ls ts) lvl
+    Handle b r ops -> let _ = term w b lvl in term w r lvl
+    BoxTy a b -> let _ = term w a lvl in term w b lvl
+    Comp a b -> let _ = term w a lvl in term w b lvl
+    GradeAdd a b -> let _ = term w a lvl in term w b lvl
+    GradeMul a b -> let _ = term w a lvl in term w b lvl
+    GradeRange a b -> let _ = term w a lvl in term w b lvl
+    BoxIntro a -> term w a lvl
+    Unbox a -> term w a lvl
+    Core.Runtime n a -> term w a lvl
+    _ -> ()
 
 -- Whether a term names a member of the group, as only such a term can
 -- have a call of one in it.
 mentionsMember : (w : Walk) -> (c : Core) -> Bool ! {Mut, Div}
-mentionsMember w c = case c of
-  COpaque u x -> M.member u w.wIndex
-  CRuntime (NShared i) a -> (case M.lookup i (getRef w.wMentions) of
-    Just b -> b
-    Nothing -> let b = mentionsMember w a in let _ = setRef w.wMentions (M.insert i b (getRef w.wMentions)) in b)
-  _ -> anyMentions w (childrenOf c)
+mentionsMember w c =
+  case c of
+    Opaque u x -> M.member u w.wIndex
+    Core.Runtime (Shared i) a ->
+      (case M.lookup i (getRef w.wMentions) of
+        Just b -> b
+        Nothing ->
+          let
+            b = mentionsMember w a
+          in let _ = setRef w.wMentions (M.insert i b (getRef w.wMentions)) in b)
+    _ -> anyMentions w (childrenOf c)
 
 anyMentions : (w : Walk) -> (cs : List Core) -> Bool ! {Mut, Div}
 anyMentions w Nil = False
@@ -547,19 +747,23 @@ anyMentions w (c :: rest) = mentionsMember w c or anyMentions w rest
 -- The alternative a `case` on a term with nothing in it from outside
 -- takes, if it computes to one: its body and the values of its variables.
 chosen : (w : Walk) -> (s : Core) -> (alts : List CaseAlt) -> Maybe (Core, List Value) ! Checks
-chosen w s alts = case bare s of
-  CApp f a -> if closedAt w s 0 then E.choose (E.force w.wT (eval w.wT Nil s)) alts else Nothing
-  _ -> Nothing
+chosen w s alts =
+  case bare s of
+    App f a ->
+      if closedAt w s 0 then E.choose w.wT (E.force w.wT (eval w.wT Nil s)) alts else Nothing
+    _ -> Nothing
 
 -- What is known where a walk is: the origin of each variable, the splits
 -- and the tests (whatever order they came in).
 knownKey : (w : Walk) -> String ! {Mut, Div}
 knownKey w =
-  let size = getRef w.wSize in
-  "|" ++ originsKey (getRef w.wOrigin) 0 size ++ "|" ++ splitsKey (getRef w.wSplits) ++ "|" ++ S.join ";" (sortStrings (factKeys (getRef w.wFacts)))
+  let
+    size = getRef w.wSize
+  in "|" ++ originsKey (getRef w.wOrigin) 0 size ++ "|" ++ splitsKey (getRef w.wSplits) ++ "|" ++ S.join ";" (sortStrings (factKeys (getRef w.wFacts)))
 
 originsKey : (m : Map Int (Maybe (Int, Int))) -> (i : Int) -> (n : Int) -> String ! Div
-originsKey m i n = if i >= n then "" else originKey (M.getOr Nothing i m) ++ "," ++ originsKey m (i + 1) n
+originsKey m i n =
+  if i >= n then "" else originKey (M.getOr Nothing i m) ++ "," ++ originsKey m (i + 1) n
 
 originKey : (o : Maybe (Int, Int)) -> String
 originKey Nothing = "-"
@@ -567,7 +771,8 @@ originKey (Just (p, r)) = showInt p ++ ":" ++ showInt r
 
 splitsKey : (ss : List (Int, List Int, Maybe (Int, Int))) -> String
 splitsKey Nil = ""
-splitsKey ((c, vars, o) :: rest) = showInt c ++ "(" ++ S.join "," (intKeys vars) ++ ")" ++ originKey o ++ ";" ++ splitsKey rest
+splitsKey ((c, vars, o) :: rest) =
+  showInt c ++ "(" ++ S.join "," (intKeys vars) ++ ")" ++ originKey o ++ ";" ++ splitsKey rest
 
 intKeys : (xs : List Int) -> List String
 intKeys Nil = Nil
@@ -589,23 +794,45 @@ termAll : (w : Walk) -> (cs : List Core) -> (lvl : Int) -> () ! {Mut, Div}
 termAll w Nil lvl = ()
 termAll w (c :: rest) lvl = let _ = term w c lvl in termAll w rest lvl
 
-termAlts : (w : Walk) -> (alts : List CaseAlt) -> (lvl : Int) -> (whole : Maybe (Int, Int)) -> (o : Maybe (Int, Int)) -> (test : Maybe (Fact, Fact)) -> () ! {Mut, Div}
+termAlts
+   : (w : Walk)
+  -> (alts : List CaseAlt)
+  -> (lvl : Int)
+  -> (whole : Maybe (Int, Int))
+  -> (o : Maybe (Int, Int))
+  -> (test : Maybe (Fact, Fact))
+  -> () ! {Mut, Div}
 termAlts w Nil lvl whole o test = ()
 termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
-  let n = V.lengthL vs in
-  let _ = (case h of { HCon c -> setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); HBool b -> () }) in
-  let fact = (case (h, test) of
-    (HBool True, Just (yes, no)) -> Just yes
-    (HBool False, Just (yes, no)) -> Just no
-    _ -> Nothing) in
-  -- (each once: only whether one said it is asked)
-  let pushed = (case fact of
-    Just f -> if anyFactIs f (getRef w.wFacts) then False else (let _ = setRef w.wFacts (f :: getRef w.wFacts) in True)
-    Nothing -> False) in
-  let _ = under w n o body lvl in
-  let _ = (if pushed then setRef w.wFacts (dropOne (getRef w.wFacts)) else ()) in
-  let _ = (case h of { HCon c -> setRef w.wSplits (dropOne (getRef w.wSplits)); HBool b -> () }) in
-  termAlts w rest lvl whole o test
+  let
+    n = V.lengthL vs
+  in let
+    _ =
+      (case h of {
+        Con c -> setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); Head.Bool b ->
+          () })
+  in let
+    fact =
+      (case (h, test) of
+        (Head.Bool True, Just (yes, no)) -> Just yes
+        (Head.Bool False, Just (yes, no)) -> Just no
+        _ -> Nothing)
+  in -- (each once: only whether one said it is asked)
+  let
+    pushed =
+      (case fact of
+        Just f ->
+          if anyFactIs f (getRef w.wFacts)
+            then False
+            else (let _ = setRef w.wFacts (f :: getRef w.wFacts) in True)
+        Nothing -> False)
+  in let
+    _ = under w n o body lvl
+  in let
+    _ = (if pushed then setRef w.wFacts (dropOne (getRef w.wFacts)) else ())
+  in let
+    _ = (case h of { Con c -> setRef w.wSplits (dropOne (getRef w.wSplits)); Head.Bool b -> () })
+  in termAlts w rest lvl whole o test
 
 anyFactIs : (f : Fact) -> (fs : List Fact) -> Bool
 anyFactIs (Fact a b) Nil = False
@@ -619,16 +846,21 @@ levelsFrom : (l : Int) -> (n : Int) -> List Int ! Div
 levelsFrom l n = if n <= 0 then Nil else l :: levelsFrom (l + 1) (n - 1)
 
 termApp : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! {Mut, Div}
-termApp w c lvl = case spineOf c Nil of
-  (head, args) ->
-    let _ = (case head of
-      COpaque u x -> (case M.lookup u w.wIndex of
-        Just to ->
-          let s = summary w (M.getOr 0 to w.wArities) args lvl in
-          setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
-        Nothing -> ())
-      _ -> term w head lvl) in
-    termAll w args lvl
+termApp w c lvl =
+  case spineOf c Nil of
+    (head, args) ->
+      let
+        _ =
+          (case head of
+            Opaque u x ->
+              (case M.lookup u w.wIndex of
+                Just to ->
+                  let
+                    s = summary w (M.getOr 0 to w.wArities) args lvl
+                  in setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
+                Nothing -> ())
+            _ -> term w head lvl)
+      in termAll w args lvl
 
 -- ---------------------------------------------------------------------------
 -- The size-change test
@@ -636,16 +868,23 @@ termApp w c lvl = case spineOf c Nil of
 
 terminates : (calls : List Call) -> (sizes : List Int) -> Bool ! {Mut, Div}
 terminates calls sizes =
-  let starts = startsOf sizes 0 0 M.empty in
-  let total = sumL sizes in
-  let ls = linksOf calls starts in
-  let next = nextOf ls M.empty in
-  let comps = stronglyConnected next total in
-  let lot = lotsOf comps 0 M.empty in
-  let shrinks = shrinksOf ls lot M.empty in
-  let kept = keptOf sizes starts lot shrinks 0 M.empty in
-  let calls2 = narrowCalls calls starts lot kept in
-  closure calls2
+  let
+    starts = startsOf sizes 0 0 M.empty
+  in let
+    total = sumL sizes
+  in let
+    ls = linksOf calls starts
+  in let
+    next = nextOf ls M.empty
+  in let
+    comps = stronglyConnected next total
+  in let
+    lot = lotsOf comps 0 M.empty
+  in let
+    shrinks = shrinksOf ls lot M.empty
+  in let
+    kept = keptOf sizes starts lot shrinks 0 M.empty
+  in let calls2 = narrowCalls calls starts lot kept in closure calls2
 
 startsOf : (sizes : List Int) -> (i : Int) -> (at : Int) -> (acc : Map Int Int) -> Map Int Int
 startsOf Nil i at acc = acc
@@ -658,9 +897,15 @@ sumL (x :: rest) = x + sumL rest
 -- Each call's links: from a caller's slot to a callee's, and how.
 linksOf : (calls : List Call) -> (starts : Map Int Int) -> List (Int, Int, Int)
 linksOf Nil starts = Nil
-linksOf (Call f g m :: rest) starts = V.appendL (linksIn m (M.getOr 0 f starts) (M.getOr 0 g starts) 0) (linksOf rest starts)
+linksOf (Call f g m :: rest) starts =
+  V.appendL (linksIn m (M.getOr 0 f starts) (M.getOr 0 g starts) 0) (linksOf rest starts)
 
-linksIn : (m : List (Maybe (Int, Int))) -> (sf : Int) -> (sg : Int) -> (k : Int) -> List (Int, Int, Int)
+linksIn
+   : (m : List (Maybe (Int, Int)))
+  -> (sf : Int)
+  -> (sg : Int)
+  -> (k : Int)
+  -> List (Int, Int, Int)
 linksIn Nil sf sg k = Nil
 linksIn (Just (i, rel) :: rest) sf sg k = (sf + i, sg + k, rel) :: linksIn rest sf sg (k + 1)
 linksIn (Nothing :: rest) sf sg k = linksIn rest sf sg (k + 1)
@@ -677,36 +922,76 @@ lotAll : (is : List Int) -> (c : Int) -> (acc : Map Int Int) -> Map Int Int
 lotAll Nil c acc = acc
 lotAll (i :: rest) c acc = lotAll rest c (M.insert i c acc)
 
-shrinksOf : (ls : List (Int, Int, Int)) -> (lot : Map Int Int) -> (acc : Map Int Bool) -> Map Int Bool
+shrinksOf
+   : (ls : List (Int, Int, Int))
+  -> (lot : Map Int Int)
+  -> (acc : Map Int Bool)
+  -> Map Int Bool
 shrinksOf Nil lot acc = acc
 shrinksOf ((i, k, r) :: rest) lot acc =
-  shrinksOf rest lot (if M.getOr 0 i lot == M.getOr 0 k lot and r == 2 then M.insert (M.getOr 0 i lot) True acc else acc)
+  shrinksOf rest lot (if M.getOr 0 i lot == M.getOr 0 k lot and r == 2
+    then M.insert (M.getOr 0 i lot) True acc
+    else acc)
 
-keptOf : (sizes : List Int) -> (starts : Map Int Int) -> (lot : Map Int Int) -> (shrinks : Map Int Bool) -> (f : Int) -> (acc : Map Int (List Int)) -> Map Int (List Int) ! Div
+keptOf
+   : (sizes : List Int)
+  -> (starts : Map Int Int)
+  -> (lot : Map Int Int)
+  -> (shrinks : Map Int Bool)
+  -> (f : Int)
+  -> (acc : Map Int (List Int))
+  -> Map Int (List Int) ! Div
 keptOf Nil starts lot shrinks f acc = acc
 keptOf (n :: rest) starts lot shrinks f acc =
   keptOf rest starts lot shrinks (f + 1) (M.insert f (keptSlots (M.getOr 0 f starts) lot shrinks 0 n) acc)
 
-keptSlots : (at : Int) -> (lot : Map Int Int) -> (shrinks : Map Int Bool) -> (i : Int) -> (n : Int) -> List Int ! Div
+keptSlots
+   : (at : Int)
+  -> (lot : Map Int Int)
+  -> (shrinks : Map Int Bool)
+  -> (i : Int)
+  -> (n : Int)
+  -> List Int ! Div
 keptSlots at lot shrinks i n =
-  if i >= n then Nil
-  else if M.member (M.getOr 0 (at + i) lot) shrinks then i :: keptSlots at lot shrinks (i + 1) n
-  else keptSlots at lot shrinks (i + 1) n
+  if i >= n
+    then Nil
+    else if M.member (M.getOr 0 (at + i) lot) shrinks
+      then i :: keptSlots at lot shrinks (i + 1) n
+      else keptSlots at lot shrinks (i + 1) n
 
-narrowCalls : (calls : List Call) -> (starts : Map Int Int) -> (lot : Map Int Int) -> (kept : Map Int (List Int)) -> List Call
+narrowCalls
+   : (calls : List Call)
+  -> (starts : Map Int Int)
+  -> (lot : Map Int Int)
+  -> (kept : Map Int (List Int))
+  -> List Call
 narrowCalls Nil starts lot kept = Nil
 narrowCalls (Call f g m :: rest) starts lot kept =
   Call f g (narrowEach f g m starts lot kept (M.getOr Nil g kept)) :: narrowCalls rest starts lot kept
 
-narrowEach : (f : Int) -> (g : Int) -> (m : List (Maybe (Int, Int))) -> (starts : Map Int Int) -> (lot : Map Int Int) -> (kept : Map Int (List Int)) -> (ks : List Int) -> List (Maybe (Int, Int))
+narrowEach
+   : (f : Int)
+  -> (g : Int)
+  -> (m : List (Maybe (Int, Int)))
+  -> (starts : Map Int Int)
+  -> (lot : Map Int Int)
+  -> (kept : Map Int (List Int))
+  -> (ks : List Int)
+  -> List (Maybe (Int, Int))
 narrowEach f g m starts lot kept Nil = Nil
 narrowEach f g m starts lot kept (k :: rest) =
-  let one = (case nthM m k of
-    Just (i, rel) -> (case positionOf i (M.getOr Nil f kept) 0 of
-      Just to -> if M.getOr 0 (M.getOr 0 f starts + i) lot == M.getOr 0 (M.getOr 0 g starts + k) lot then Just (to, rel) else Nothing
-      Nothing -> Nothing)
-    Nothing -> Nothing) in
-  one :: narrowEach f g m starts lot kept rest
+  let
+    one =
+      (case nthM m k of
+        Just (i, rel) ->
+          (case positionOf i (M.getOr Nil f kept) 0 of
+            Just to ->
+              if M.getOr 0 (M.getOr 0 f starts + i) lot == M.getOr 0 (M.getOr 0 g starts + k) lot
+                then Just (to, rel)
+                else Nothing
+            Nothing -> Nothing)
+        Nothing -> Nothing)
+  in one :: narrowEach f g m starts lot kept rest
 
 nthM : (m : List (Maybe (Int, Int))) -> (k : Int) -> Maybe (Int, Int)
 nthM Nil k = Nothing
@@ -723,11 +1008,16 @@ saysLess (Just (i, r) :: as) (Just (j, s) :: bs) = i == j and r <= s and saysLes
 saysLess (Just x :: as) (Nothing :: bs) = False
 saysLess as bs = True
 
-compose : (first : List (Maybe (Int, Int))) -> (thenS : List (Maybe (Int, Int))) -> List (Maybe (Int, Int))
+compose
+   : (first : List (Maybe (Int, Int)))
+  -> (thenS : List (Maybe (Int, Int)))
+  -> List (Maybe (Int, Int))
 compose first Nil = Nil
 compose first (x :: rest) =
   (case x of
-    Just (middle, r2) -> (case nthM first middle of { Just (source, r1) -> Just (source, relThen r1 r2); Nothing -> Nothing })
+    Just (middle, r2) ->
+      (case nthM first middle of {
+        Just (source, r1) -> Just (source, relThen r1 r2); Nothing -> Nothing })
     Nothing -> Nothing) :: compose first rest
 
 -- Whether some slot, gone round again and again, comes back smaller.
@@ -735,71 +1025,109 @@ shrinksRound : (m : List (Maybe (Int, Int))) -> Bool ! Div
 shrinksRound m = anyStart m 0 (V.lengthL m)
 
 anyStart : (m : List (Maybe (Int, Int))) -> (start : Int) -> (n : Int) -> Bool ! Div
-anyStart m start n = if start >= n then False else roundFrom m start start False 0 n or anyStart m (start + 1) n
+anyStart m start n =
+  if start >= n then False else roundFrom m start start False 0 n or anyStart m (start + 1) n
 
-roundFrom : (m : List (Maybe (Int, Int))) -> (start : Int) -> (at : Int) -> (smaller : Bool) -> (steps : Int) -> (n : Int) -> Bool ! Div
+roundFrom
+   : (m : List (Maybe (Int, Int)))
+  -> (start : Int)
+  -> (at : Int)
+  -> (smaller : Bool)
+  -> (steps : Int)
+  -> (n : Int)
+  -> Bool ! Div
 roundFrom m start at smaller steps n =
-  if steps >= n then False
-  else (case nthM m at of
-    Nothing -> False
-    Just (from, rel) ->
-      let s2 = smaller or rel == 2 in
-      if from == start then s2 else roundFrom m start from s2 (steps + 1) n)
+  if steps >= n
+    then False
+    else (case nthM m at of
+      Nothing -> False
+      Just (from, rel) ->
+        let
+          s2 = smaller or rel == 2
+        in if from == start then s2 else roundFrom m start from s2 (steps + 1) n)
 
 -- The calls closed under composition: each way from a definition to
 -- itself must shrink round. Ways known are kept by their ends, each with a
 -- number, so that one dropped since it was found is passed over.
-record Closure = { cWays : Ref (Map Int (List (Int, List (Maybe (Int, Int))))), cFresh : Ref (List (Int, Int, Int, List (Maybe (Int, Int)))), cNext : Ref Int }
+record Closure = {
+  cWays : Ref (Map Int (List (Int, List (Maybe (Int, Int))))),
+  cFresh : Ref (List (Int, Int, Int, List (Maybe (Int, Int)))),
+  cNext : Ref Int
+}
 
 wayKey : (f : Int) -> (g : Int) -> Int
 wayKey f g = f * 65536 + g
 
 closure : (calls : List Call) -> Bool ! {Mut, Div}
 closure calls =
-  let c = Closure { cWays = newRef M.empty, cFresh = newRef Nil, cNext = newRef 0 } in
-  if foundAll c calls then drain c calls else False
+  let
+    c = Closure { cWays = newRef M.empty, cFresh = newRef Nil, cNext = newRef 0 }
+  in if foundAll c calls then drain c calls else False
 
 foundAll : (c : Closure) -> (calls : List Call) -> Bool ! {Mut, Div}
 foundAll c Nil = True
 foundAll c (Call f g m :: rest) = found c f g m and foundAll c rest
 
-found : (c : Closure) -> (f : Int) -> (g : Int) -> (m : List (Maybe (Int, Int))) -> Bool ! {Mut, Div}
+found
+   : (c : Closure)
+  -> (f : Int)
+  -> (g : Int)
+  -> (m : List (Maybe (Int, Int)))
+  -> Bool ! {Mut, Div}
 found c f g m =
-  let key = wayKey f g in
-  let known = M.getOr Nil key (getRef c.cWays) in
-  if anyLess known m then True
-  else if f == g and (if shrinksRound m then False else True) then False
-  else
-    let id = getRef c.cNext in
-    let _ = setRef c.cNext (id + 1) in
-    let kept = retainNot known m in
-    let _ = setRef c.cWays (M.insert key (V.snoc kept (id, m)) (getRef c.cWays)) in
-    let _ = setRef c.cFresh ((f, g, id, m) :: getRef c.cFresh) in
-    True
+  let
+    key = wayKey f g
+  in let
+    known = M.getOr Nil key (getRef c.cWays)
+  in if anyLess known m
+    then True
+    else if f == g and (if shrinksRound m then False else True)
+      then False
+      else let
+        id = getRef c.cNext
+      in let
+        _ = setRef c.cNext (id + 1)
+      in let
+        kept = retainNot known m
+      in let
+        _ = setRef c.cWays (M.insert key (V.snoc kept (id, m)) (getRef c.cWays))
+      in let _ = setRef c.cFresh ((f, g, id, m) :: getRef c.cFresh) in True
 
 anyLess : (known : List (Int, List (Maybe (Int, Int)))) -> (m : List (Maybe (Int, Int))) -> Bool
 anyLess Nil m = False
 anyLess ((i, k) :: rest) m = saysLess k m or anyLess rest m
 
-retainNot : (known : List (Int, List (Maybe (Int, Int)))) -> (m : List (Maybe (Int, Int))) -> List (Int, List (Maybe (Int, Int)))
+retainNot
+   : (known : List (Int, List (Maybe (Int, Int))))
+  -> (m : List (Maybe (Int, Int)))
+  -> List (Int, List (Maybe (Int, Int)))
 retainNot Nil m = Nil
 retainNot ((i, k) :: rest) m = if saysLess m k then retainNot rest m else (i, k) :: retainNot rest m
 
 drain : (c : Closure) -> (calls : List Call) -> Bool ! {Mut, Div}
-drain c calls = case getRef c.cFresh of
-  Nil -> True
-  (f, g, id, m) :: rest ->
-    let _ = setRef c.cFresh rest in
-    if stillKnown (M.getOr Nil (wayKey f g) (getRef c.cWays)) id then
-      (if composeAll c f g m calls then drain c calls else False)
-    else drain c calls
+drain c calls =
+  case getRef c.cFresh of
+    Nil -> True
+    (f, g, id, m) :: rest ->
+      let
+        _ = setRef c.cFresh rest
+      in if stillKnown (M.getOr Nil (wayKey f g) (getRef c.cWays)) id
+        then (if composeAll c f g m calls then drain c calls else False)
+        else drain c calls
 
 stillKnown : (known : List (Int, List (Maybe (Int, Int)))) -> (id : Int) -> Bool
 stillKnown Nil id = False
 stillKnown ((i, k) :: rest) id = i == id or stillKnown rest id
 
-composeAll : (c : Closure) -> (f : Int) -> (g : Int) -> (m : List (Maybe (Int, Int))) -> (calls : List Call) -> Bool ! {Mut, Div}
+composeAll
+   : (c : Closure)
+  -> (f : Int)
+  -> (g : Int)
+  -> (m : List (Maybe (Int, Int)))
+  -> (calls : List Call)
+  -> Bool ! {Mut, Div}
 composeAll c f g m Nil = True
 composeAll c f g m (Call g2 h thenS :: rest) =
-  if g2 == g then (if found c f h (compose m thenS) then composeAll c f g m rest else False)
-  else composeAll c f g m rest
+  if g2 == g
+    then (if found c f h (compose m thenS) then composeAll c f g m rest else False)
+    else composeAll c f g m rest

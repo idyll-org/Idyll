@@ -71,8 +71,21 @@ impl Checker {
                 // and what was waiting on it goes on once it does
                 Value::Stuck(h, sp) => match &*self.force(h.clone()) {
                     Value::Prim(..) => return v,
+                    // a sum of atoms alone, which no `case` can choose on
+                    Value::Nat(n) if n.constant == 0 && !n.atoms.is_empty() => return v,
                     _ => self.apply_spine(h.clone(), sp),
                 },
+                // a natural number whose atoms have since been solved
+                Value::Nat(n) => return if self.nat_is_stale(n) { self.renat(n).into_value() } else { v },
+                // a constructor of natural numbers, or their addition: a sum
+                Value::Opaque(u, _, sp) if (self.ctors.contains_key(u) || (unfold && self.transparent.contains_key(u)))
+                    && self.nat_role(*u) != super::nats::NatRole::None =>
+                {
+                    match self.nat_of(*u, sp, unfold) {
+                        Some(n) => n,
+                        None => return v,
+                    }
+                }
                 // grade arithmetic stuck on a meta likewise; this one cannot
                 // expose a new head to expand, so there is no going round again
                 Value::Grade(p) => return if self.is_stale(p) { self.renormalise(p).into_value() } else { v },
@@ -249,6 +262,7 @@ impl Checker {
             Value::Opaque(u, n, sp) => Value::Opaque(*u, n.clone(), push(sp)),
             Value::Stuck(h, sp) => Value::Stuck(h.clone(), push(sp)),
             Value::Prim(..) => Value::Stuck(head.clone(), vec![elim]),
+            Value::Nat(..) if matches!(elim, Elim::Case(..)) => Value::Stuck(head.clone(), vec![elim]),
             _ => Value::Error,
         })
     }
@@ -464,6 +478,7 @@ impl Checker {
             Value::Grade(p) => {
                 return self.poly_core(p, &mut |atom| Some(self.quote(l, atom.clone()))).expect("quoting cannot fail")
             }
+            Value::Nat(n) => return self.nat_core(n, &mut |atom| Some(self.quote(l, atom.clone()))).expect("quoting cannot fail"),
             Value::GradeRange(lo, hi) => Core::GradeRange(self.quote(l, lo.clone()), self.quote(l, hi.clone())),
             Value::BoxIntro(e) => Core::BoxIntro(self.quote(l, e.clone())),
             Value::Comp(t, e) => Core::Comp(self.quote(l, t.clone()), self.quote(l, e.clone())),

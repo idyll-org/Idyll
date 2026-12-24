@@ -199,7 +199,8 @@ attrArgs (Attr name args) = args
 @pub
 attrsNamed : String -> List Attr -> List (List Lit)
 attrsNamed name Nil = Nil
-attrsNamed name (Attr n args :: rest) = if n == name then args :: attrsNamed name rest else attrsNamed name rest
+attrsNamed name (Attr n args :: rest) =
+  if n == name then args :: attrsNamed name rest else attrsNamed name rest
 
 -- Whether an attribute called `name` is among `attrs`.
 @pub
@@ -263,8 +264,7 @@ visibilityAttrs Private = Nil
 
 -- What a derive may ask of the compiler while it runs.
 @pub
-effect Elab where
-  -- give up: the derive's error, reported at its `@derive`
+effect Elab where -- give up: the derive's error, reported at its `@derive`
   fail : {a : Type} -> String -> a
   -- give up, reported at the constructor of that name (or the type's)
   failAt : {a : Type} -> String -> String -> a
@@ -285,7 +285,11 @@ use Failure.*
 -- `first`. Its warnings, the declarations rendered as source, and the number
 -- the next derive's `fresh` names start at; or how it gave up.
 @pub
-runDerive : (derive : Data -> List Decl ! Elab) -> (d : Data) -> (first : Int) -> Result Failure (List String, String, Int)
+runDerive
+   : (derive : Data -> List Decl ! Elab)
+  -> (d : Data)
+  -> (first : Int)
+  -> Result Failure (List String, String, Int)
 runDerive derive d first =
   case elab (\(u : ()) -> derive d) first of
     (Err why, warnings, next) -> Err why
@@ -294,15 +298,24 @@ runDerive derive d first =
 -- `body`, run with `fresh` names numbered from `first`: what it answered or
 -- how it gave up, its warnings, and the next number.
 @pub
-elab : {a : Type} -> (body : (u : ()) -> a ! Elab) -> (first : Int) -> (Result Failure a, List String, Int)
-elab body first = (handle body () with
-  return x -> \(n : Int) -> (Ok x, Nil, n)
-  fail why k -> \(n : Int) -> (Err (Failure Nothing why), Nil, n)
-  failAt at why k -> \(n : Int) -> (Err (Failure (Just at) why), Nil, n)
-  warn w k -> \(n : Int) -> warned w (k () n)
-  fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)) first
+elab
+   : {a : Type}
+  -> (body : (u : ()) -> a ! Elab)
+  -> (first : Int)
+  -> (Result Failure a, List String, Int)
+elab body first =
+  (handle body () with
+    return x -> \(n : Int) -> (Ok x, Nil, n)
+    fail why k -> \(n : Int) -> (Err (Failure Nothing why), Nil, n)
+    failAt at why k -> \(n : Int) -> (Err (Failure (Just at) why), Nil, n)
+    warn w k -> \(n : Int) -> warned w (k () n)
+    fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)) first
 
-warned : {a : Type} -> String -> (Result Failure a, List String, Int) -> (Result Failure a, List String, Int)
+warned
+   : {a : Type}
+  -> String
+  -> (Result Failure a, List String, Int)
+  -> (Result Failure a, List String, Int)
 warned w (r, ws, n) = (r, w :: ws, n)
 
 -- --- rendering -----------------------------------------------------------------
@@ -348,12 +361,16 @@ attrsWithVisibility vis attrs = L.append (visibilityAttrs vis) attrs
 renderParams : List Param -> String
 renderParams Nil = ""
 renderParams (Param p Nothing :: rest) = " " ++ p ++ renderParams rest
-renderParams (Param p (Just k) :: rest) = " (" ++ p ++ " : " ++ renderTerm k ++ ")" ++ renderParams rest
+renderParams (Param p (Just k) :: rest) =
+  " (" ++ p ++ " : " ++ renderTerm k ++ ")" ++ renderParams rest
 
 @terminating
 renderCtors : List Ctor -> String
 renderCtors Nil = ""
-renderCtors cs = if allFields cs then " = " ++ S.join " | " (renderFieldCtors cs) else " where\n" ++ S.join "\n" (renderSigCtors cs)
+renderCtors cs =
+  if allFields cs
+    then " = " ++ S.join " | " (renderFieldCtors cs)
+    else " where\n" ++ S.join "\n" (renderSigCtors cs)
 
 allFields : List Ctor -> Bool
 allFields Nil = True
@@ -363,14 +380,16 @@ allFields (Ctor.Sig a n t :: rest) = False
 @terminating
 renderFieldCtors : List Ctor -> List String
 renderFieldCtors Nil = Nil
-renderFieldCtors (Ctor attrs name fields :: rest) = (renderAttrsInline attrs ++ binderName name ++ renderArgs fields) :: renderFieldCtors rest
+renderFieldCtors (Ctor attrs name fields :: rest) =
+  (renderAttrsInline attrs ++ binderName name ++ renderArgs fields) :: renderFieldCtors rest
 renderFieldCtors (Ctor.Sig attrs name ty :: rest) = renderFieldCtors rest
 
 @terminating
 renderSigCtors : List Ctor -> List String
 renderSigCtors Nil = Nil
 renderSigCtors (Ctor attrs name fields :: rest) = renderSigCtors rest
-renderSigCtors (Ctor.Sig attrs name ty :: rest) = ("  " ++ renderAttrsInline attrs ++ binderName name ++ " : " ++ renderTerm ty) :: renderSigCtors rest
+renderSigCtors (Ctor.Sig attrs name ty :: rest) =
+  ("  " ++ renderAttrsInline attrs ++ binderName name ++ " : " ++ renderTerm ty) :: renderSigCtors rest
 
 arrows : List Term -> Term -> Term
 arrows Nil r = r
@@ -422,13 +441,15 @@ escapeChar : Int -> Char -> String
 escapeChar q c =
   let
     k = charCode c
-  in if k == q or k == 92
+  in if k == q or (k == 92 or (q == 34 and k == 36))
     then "\\" ++ charString c
     else if k == 10
       then "\\n"
       else if k == 9
         then "\\t"
-        else if k < 32 or k == 127 then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16) else charString c
+        else if k < 32 or k == 127
+          then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
+          else charString c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
@@ -439,9 +460,10 @@ binderName : String -> String
 binderName name = if isOperator name then "(" ++ name ++ ")" else name
 
 isOperator : String -> Bool
-isOperator name = case S.byteAt name 0 of
-  Nothing -> False
-  Just b -> not ((b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95)
+isOperator name =
+  case S.byteAt name 0 of
+    Nothing -> False
+    Just b -> not ((b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95)
 
 @pub
 renderName : Name -> String
@@ -457,7 +479,8 @@ renderTerm (Var n) = renderName n
 renderTerm (Lit l) = renderLit l
 renderTerm (Pi b icit g dom cod) = renderDomain b icit g dom ++ " -> " ++ renderTerm cod
 renderTerm (Lam x Nothing body) = "(\\" ++ x ++ " -> " ++ renderTerm body ++ ")"
-renderTerm (Lam x (Just ty) body) = "(\\(" ++ x ++ " : " ++ renderTerm ty ++ ") -> " ++ renderTerm body ++ ")"
+renderTerm (Lam x (Just ty) body) =
+  "(\\(" ++ x ++ " : " ++ renderTerm ty ++ ") -> " ++ renderTerm body ++ ")"
 renderTerm (App f a) = "(" ++ renderTerm f ++ " " ++ renderTerm a ++ ")"
 renderTerm (ImplicitApp f a) = "(" ++ renderTerm f ++ " {" ++ renderTerm a ++ "})"
 renderTerm (Ann e t) = "(" ++ renderTerm e ++ " : " ++ renderTerm t ++ ")"
@@ -469,9 +492,12 @@ renderTerm (Range a b) = "(" ++ renderTerm a ++ ".." ++ renderTerm b ++ ")"
 -- result, where nothing needs it to be)
 renderTerm (Eff a e) = renderTerm a ++ " ! " ++ renderRowOrTerm e
 renderTerm (Row labels tail) = renderRow labels tail
-renderTerm (Let ds body) = "(let { " ++ S.join "; " (renderLocals ds) ++ " } in " ++ renderTerm body ++ ")"
-renderTerm (Case e alts) = "(case " ++ renderTerm e ++ " of { " ++ S.join "; " (renderAlts alts) ++ " })"
-renderTerm (If c a b) = "(if " ++ renderTerm c ++ " then " ++ renderTerm a ++ " else " ++ renderTerm b ++ ")"
+renderTerm (Let ds body) =
+  "(let { " ++ S.join "; " (renderLocals ds) ++ " } in " ++ renderTerm body ++ ")"
+renderTerm (Case e alts) =
+  "(case " ++ renderTerm e ++ " of { " ++ S.join "; " (renderAlts alts) ++ " })"
+renderTerm (If c a b) =
+  "(if " ++ renderTerm c ++ " then " ++ renderTerm a ++ " else " ++ renderTerm b ++ ")"
 renderTerm (Tuple ts) = "(" ++ S.join ", " (renderTerms ts) ++ ")"
 renderTerm (Array ts) = "#[" ++ S.join ", " (renderTerms ts) ++ "]"
 renderTerm (Raw text) = "(" ++ text ++ ")"
@@ -481,7 +507,8 @@ renderDomain : Maybe String -> Icit -> Maybe Term -> Term -> String
 renderDomain Nothing Explicit Nothing dom = "(" ++ renderTerm dom ++ ")"
 renderDomain b Explicit g dom = "(" ++ binderOr b ++ " : " ++ renderGrade g ++ renderTerm dom ++ ")"
 renderDomain b Implicit g dom = "{" ++ binderOr b ++ " : " ++ renderGrade g ++ renderTerm dom ++ "}"
-renderDomain b Auto g dom = "{auto " ++ binderOr b ++ " : " ++ renderGrade g ++ renderTerm dom ++ "}"
+renderDomain b Auto g dom =
+  "{auto " ++ binderOr b ++ " : " ++ renderGrade g ++ renderTerm dom ++ "}"
 
 binderOr : Maybe String -> String
 binderOr Nothing = "_"
@@ -500,7 +527,8 @@ renderRowOrTerm t = renderTerm t
 @terminating
 renderRow : List Term -> Maybe Term -> String
 renderRow labels Nothing = "{" ++ S.join ", " (renderTerms labels) ++ "}"
-renderRow labels (Just tail) = "{" ++ S.join ", " (renderTerms labels) ++ " | " ++ renderTerm tail ++ "}"
+renderRow labels (Just tail) =
+  "{" ++ S.join ", " (renderTerms labels) ++ " | " ++ renderTerm tail ++ "}"
 
 @terminating
 renderTerms : List Term -> List String
@@ -516,7 +544,8 @@ renderAlts (Alt p body :: rest) = (renderPat p ++ " -> " ++ renderTerm body) :: 
 @terminating
 renderLocals : List Decl -> List String
 renderLocals Nil = Nil
-renderLocals (Sig attrs name ty :: rest) = (binderName name ++ " : " ++ renderTerm ty) :: renderLocals rest
+renderLocals (Sig attrs name ty :: rest) =
+  (binderName name ++ " : " ++ renderTerm ty) :: renderLocals rest
 renderLocals (Def name clauses :: rest) = L.append (renderClauses name clauses) (renderLocals rest)
 renderLocals (d :: rest) = renderDecl d :: renderLocals rest
 

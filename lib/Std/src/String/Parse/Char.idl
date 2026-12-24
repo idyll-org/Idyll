@@ -32,7 +32,9 @@ crlf = string (charsToString (arrayFromList (Ch.fromCode 13 :: Ch.fromCode 10 ::
 -- A newline, or a carriage return before one.
 @pub
 eol : Parser String String
-eol = P.label "end of line" (P.alt (P.map (\(c : Char) -> charsToString (arrayFromList (c :: Nil))) newline) crlf)
+eol =
+  P.label "end of line" (P.alt (P.map (\(c : Char) ->
+    charsToString (arrayFromList (c :: Nil))) newline) crlf)
 
 @pub
 tab : Parser String Char
@@ -51,8 +53,9 @@ string text = P.chunk text
 @pub
 stringCI : (text : String) -> Parser String String
 stringCI text =
-  let want = V.map Ch.toLower (V.fromArray (stringToChars text)) in
-  P.label (debug text) (P.try (P.bind (P.takeP "a word" (V.len want)) (\(got : String) ->
+  let
+    want = V.map Ch.toLower (V.fromArray (stringToChars text))
+  in P.label (debug text) (P.try (P.bind (P.takeP "a word" (V.len want)) (\(got : String) ->
     if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
 
 isHorizontal : (c : Char) -> Bool
@@ -103,7 +106,8 @@ digitChar = P.label "a digit" (P.satisfy Ch.isDigit)
 
 @pub
 binDigitChar : Parser String Char
-binDigitChar = P.label "a binary digit" (P.satisfy (\(c : Char) -> if c == '0' then True else c == '1'))
+binDigitChar =
+  P.label "a binary digit" (P.satisfy (\(c : Char) -> if c == '0' then True else c == '1'))
 
 @pub
 octDigitChar : Parser String Char
@@ -119,4 +123,6 @@ asciiChar = P.label "an ASCII character" (P.satisfy Ch.isAscii)
 
 @pub
 printChar : Parser String Char
-printChar = P.label "a printable character" (P.satisfy (\(c : Char) -> if Ch.code c >= 32 then Ch.code c != 127 else False))
+printChar =
+  P.label "a printable character" (P.satisfy (\(c : Char) ->
+    if Ch.code c >= 32 then Ch.code c != 127 else False))
