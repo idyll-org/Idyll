@@ -274,6 +274,13 @@ mod tests {
         assert_eq!(once("x =\n  let a = 1\n      b = 2\n  in a + b\n"), "x =\n  let\n    a = 1\n    b = 2\n  in a + b\n");
     }
 
+    /// A byte order mark, as some editors begin a file with, is read past,
+    /// and kept.
+    #[test]
+    fn a_byte_order_mark_is_read_past() {
+        assert_eq!(once("\u{feff}x  =  1\n"), "\u{feff}x = 1\n");
+    }
+
     #[test]
     fn a_block_that_fits_stays_on_a_line() {
         assert_eq!(once("x = let a = 1 in a\n"), "x = let a = 1 in a\n");

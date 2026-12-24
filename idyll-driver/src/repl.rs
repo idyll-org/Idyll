@@ -775,7 +775,12 @@ impl Repl {
                 (package, finder::Reach::Via(alias)) => format!("  ({package}, as {alias}.{})", d.short()),
                 (package, _) => format!("  ({package})"),
             };
-            println!("{} {}{}", self.paint.dim(&format!("{:<6}", d.kind.label())), d.headline(), self.paint.dim(&from));
+            println!(
+                "{} {}{}",
+                self.paint.dim(&format!("{:<6}", d.kind.label())),
+                idyllic_diagnostics::printable(&d.headline()),
+                self.paint.dim(&idyllic_diagnostics::printable(&from))
+            );
         }
     }
 
