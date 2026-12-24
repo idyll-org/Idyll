@@ -1,0 +1,7 @@
+total : Int -> Int
+total n =
+  let
+    a = n + 1
+  in let
+    b = a * 2
+  in a + b

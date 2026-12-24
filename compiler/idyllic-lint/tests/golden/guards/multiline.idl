@@ -1,0 +1,10 @@
+grade : Int -> String
+grade score =
+  if score >= 90
+    then "excellent, and well above what was asked for"
+    else if score >= 50
+      then
+        case score of
+          50 -> "just"
+          _ -> "passed"
+      else "not yet"

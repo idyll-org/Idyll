@@ -1,0 +1,1 @@
+3:3 hint [guards] this `case` on `True` and `False` reads better as guards (fix: safe)

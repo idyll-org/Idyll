@@ -1,0 +1,6 @@
+sum3 : Int -> Int
+sum3 n =
+  let
+    a = n
+    b = a + 1
+  in a + b

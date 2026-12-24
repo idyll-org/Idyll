@@ -23,6 +23,7 @@ pub mod allow;
 pub mod config;
 pub mod fix;
 pub mod rules;
+mod syntax;
 
 pub use config::{Config, Level};
 pub use fix::{fixed, Fixed};

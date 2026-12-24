@@ -1,0 +1,9 @@
+f : Int -> Int
+f n =
+  let
+    a = n
+  in let
+    b = a + 1
+  in let
+    a = b * 2
+  in a + b
