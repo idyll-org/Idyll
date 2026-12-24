@@ -1,1 +1,1 @@
-5:6 warning [let-chain] a `let ... in let` chain: one `let` block says it (fix: safe)
+2:28 warning [let-chain] a `let ... in let` chain: one `let` block says it (fix: safe)
