@@ -47,29 +47,50 @@ pub fn type_at(analysis: &Analysis, module: usize, span: idyllic_span::Span) -> 
     None
 }
 
+/// Packages analysed, each once, by the directory they are in (or the
+/// file, for one read alone), shared by the files linted.
+#[derive(Default)]
+struct Analysed {
+    by_root: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<std::rc::Rc<(names::Read, Analysis)>>>>,
+}
+
+impl Analysed {
+    /// The package `file` is in, analysed with `file` as `text` says.
+    fn of(&self, file: &Path, text: &str) -> Option<std::rc::Rc<(names::Read, Analysis)>> {
+        let disk = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let root = crate::package::enclosing_root(&disk).unwrap_or_else(|| disk.clone());
+        if let Some(found) = self.by_root.borrow().get(&root) {
+            // (one analysed with this file as it is now)
+            if found.as_ref().is_none_or(|f| f.0.modules.iter().any(|m| m.disk == disk && m.text == text)) {
+                return found.clone();
+            }
+        }
+        let read = names::read_as(file, Some(text.to_string())).ok();
+        let analysed = read.map(|read| {
+            let analysis = read.analyse(None, true);
+            std::rc::Rc::new((read, analysis))
+        });
+        self.by_root.borrow_mut().insert(root, analysed.clone());
+        analysed
+    }
+}
+
 /// The facts about a file, its package analysed only once a rule asks.
 struct Lazily<'a> {
     file: &'a Path,
     text: &'a str,
-    analysed: OnceCell<Option<(names::Read, Analysis)>>,
+    packages: &'a Analysed,
+    analysed: OnceCell<Option<std::rc::Rc<(names::Read, Analysis)>>>,
 }
 
 impl Facts for Lazily<'_> {
     fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
-        let (read, analysis) = self
-            .analysed
-            .get_or_init(|| {
-                let read = names::read_as(self.file, Some(self.text.to_string())).ok()?;
-                let analysis = read.analyse(None, true);
-                Some((read, analysis))
-            })
-            .as_ref()?;
-        type_at(analysis, read.this, span)
+        let found = self.analysed.get_or_init(|| self.packages.of(self.file, self.text)).as_ref()?;
+        let (read, analysis) = &**found;
+        let disk = self.file.canonicalize().unwrap_or_else(|_| self.file.to_path_buf());
+        let module = read.modules.iter().position(|m| m.disk == disk).unwrap_or(read.this);
+        type_at(analysis, module, span)
     }
-}
-
-fn facts<'a>(file: &'a Path, text: &'a str) -> Lazily<'a> {
-    Lazily { file, text, analysed: OnceCell::new() }
 }
 
 pub struct Options {
@@ -231,6 +252,7 @@ pub fn run(opts: &Options) -> Outcome {
             outcome.failed.push((path.clone(), format!("could not read it: {e}")));
         }
     }
+    let packages = Analysed::default();
     for file in files {
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
@@ -246,14 +268,14 @@ pub fn run(opts: &Options) -> Outcome {
             }
         }
         config.set(denied.iter().copied(), Level::Deny);
-        let found = idyllic_lint::lint(&text, &facts(&file, &text), &config);
+        let found = idyllic_lint::lint(&text, &Lazily { file: &file, text: &text, packages: &packages, analysed: OnceCell::new() }, &config);
         if let Some(why) = found.skipped {
             outcome.skipped.push((file, why));
             continue;
         }
         let mut linted = Linted { file, text, diagnostics: found.diagnostics };
         if opts.fix {
-            fix(&mut linted, &config, opts.unsafe_fixes, &mut outcome);
+            fix(&mut linted, &config, opts.unsafe_fixes, &packages, &mut outcome);
         }
         outcome.files.push(linted);
     }
@@ -262,7 +284,7 @@ pub fn run(opts: &Options) -> Outcome {
 
 /// Make `linted`'s fixes, if the file still reads and its package still
 /// checks with them, and lint it again.
-fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, outcome: &mut Outcome) {
+fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, packages: &Analysed, outcome: &mut Outcome) {
     let fixes = idyllic_lint::fix::chosen(&linted.diagnostics, unsafe_too);
     if fixes.is_empty() {
         return;
@@ -287,7 +309,7 @@ fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, outcome: &mut Out
         return;
     }
     outcome.fixed.push((linted.file.clone(), fixed.applied));
-    let again = idyllic_lint::lint(&fixed.text, &facts(&linted.file, &fixed.text), config);
+    let again = idyllic_lint::lint(&fixed.text, &Lazily { file: &linted.file, text: &fixed.text, packages, analysed: OnceCell::new() }, config);
     linted.text = fixed.text;
     linted.diagnostics = again.diagnostics;
 }
