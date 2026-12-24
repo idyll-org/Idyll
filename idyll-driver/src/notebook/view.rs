@@ -7,12 +7,17 @@
 //! Each cell is drawn in a box of its own, set apart from the prose that
 //! describes it: a code cell's box is titled `idyll`, a run cell's `eval`,
 //! with its output under a rule in the same box, and a sketch's is dashed.
+//!
+//! Tactic mode ([`super::tactic`]) works on the notebook itself: each step
+//! is written into the file in the goal's place, and the goal worked on is
+//! shown above the prompt.
 
 use super::doc::{Notebook, Piece};
 use super::editor::{CellEditor, Edit, Mode};
 use super::learn::{self, Answer};
 use super::prompt::{Prompt, Said};
-use super::worker::{Reply, Request, RunCell, Token};
+use super::tactic;
+use super::worker::{Goal, Reply, Request, RunCell, Token};
 use crate::highlight::Theme;
 use idyllic::literate::Kind;
 use ratatui::buffer::Buffer;
@@ -104,7 +109,28 @@ pub struct View {
     /// what the course said last (a check's verdict, a hint), shown above
     /// the prompt in place of the last entry's answer
     note: Option<(String, String)>,
+    /// the goals the last load found
+    goals: Vec<Goal>,
+    /// the proof tactic mode is on, if it is on
+    proof: Option<Proof>,
     plain: bool,
+}
+
+/// A proof in tactic mode: the goals still to do, the first worked on.
+#[derive(Debug)]
+struct Proof {
+    goals: Vec<String>,
+    /// the notebook's text and the goals, before each step
+    before: Vec<(String, Vec<String>)>,
+    /// the text as it was when the proof began (`:abandon` puts it back)
+    original: String,
+    /// a tactic sent to the worker and not answered yet
+    pending: Option<String>,
+    /// a step taken and written, and the goals there were before it, until
+    /// the load after it says what goals it made
+    placed: Option<Vec<String>>,
+    /// what the last step said, when it was not taken
+    said: String,
 }
 
 impl View {
@@ -138,6 +164,8 @@ impl View {
             lesson: learn::lesson_at(&notebook_path),
             hints_shown: 0,
             note: None,
+            goals: Vec::new(),
+            proof: None,
             plain: std::env::var_os("NO_COLOR").is_some(),
         }
     }
@@ -204,6 +232,9 @@ impl View {
         self.tokens.clear();
         self.queued.clear();
         self.running = None;
+        if let Some(p) = self.proof.as_mut() {
+            p.pending = None;
+        }
         let cells = (0..self.notebook.cells().len()).map(|i| self.notebook.cell_text(i).to_string()).collect();
         let file = self.notebook.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         Request::Load { generation: self.generation, file, code: self.notebook.read.code.clone(), cells, package: self.package.clone() }
@@ -239,8 +270,17 @@ impl View {
     /// What the worker said.
     pub fn reply(&mut self, reply: Reply) {
         match reply {
-            Reply::Loaded { generation, problems, errors, tokens } if generation == self.generation => {
+            Reply::Loaded { generation, problems, errors, tokens, goals } if generation == self.generation => {
                 self.tokens = tokens;
+                let now: Vec<String> = goals.iter().map(|g| g.name.clone()).collect();
+                if let Some(p) = self.proof.as_mut() {
+                    match p.placed.take() {
+                        Some(had) => p.goals = tactic::after_step(&p.goals, &had, &now),
+                        // (one filled in, or taken out, by an edit)
+                        None => p.goals.retain(|g| now.contains(g)),
+                    }
+                }
+                self.goals = goals;
                 self.problems = problems;
                 self.errors = errors;
                 self.loaded = true;
@@ -267,6 +307,7 @@ impl View {
                 self.answer = Some((entry, said, declares));
             }
             Reply::Checked { generation, passed, said } if generation == self.generation => self.checked(passed, said),
+            Reply::Tried { generation, chosen, why } if generation == self.generation => self.tried(chosen, why),
             // about text since replaced
             _ => {}
         }
@@ -467,6 +508,136 @@ impl View {
         }
     }
 
+    /// Begin a proof of the goal `?name`, or, with no name, of the first
+    /// goal in the chosen cell or else in the notebook.
+    fn begin_proof(&mut self, name: Option<&str>) {
+        if !self.loaded {
+            self.message = "a moment: the code is being checked".into();
+            return;
+        }
+        if self.errors > 0 {
+            self.message = "the code has errors: tactic mode begins on code that checks, but for its goals".into();
+            return;
+        }
+        let name = name.map(|n| n.trim_start_matches('?'));
+        let in_cell = |g: &&Goal| self.selected_cell().is_some_and(|i| self.notebook.cells()[i].fence.contains(&g.span.0));
+        let goal = match name {
+            Some(n) => self.goals.iter().find(|g| g.name == n),
+            None => self.goals.iter().find(in_cell).or(self.goals.first()),
+        };
+        let Some(goal) = goal else {
+            self.message = match name {
+                Some(n) => format!("there is no goal ?{n} in the code"),
+                None => "there are no goals in the code: write ?name where a proof is wanted".into(),
+            };
+            return;
+        };
+        self.proof = Some(Proof { goals: vec![goal.name.clone()], before: Vec::new(), original: self.notebook.text.clone(), pending: None, placed: None, said: String::new() });
+        self.note = None;
+        self.answer = None;
+        self.focus = Focus::Prompt;
+    }
+
+    /// A line typed at the prompt in tactic mode.
+    fn tactic_entry(&mut self, entry: &str, step: &mut Step) {
+        let entry = entry.trim();
+        let entry = entry.strip_prefix(":by ").unwrap_or(entry);
+        match entry {
+            ":qed" | ":done" => {
+                let left = self.proof.take().map_or(0, |p| p.goals.len());
+                self.message = match left {
+                    0 => "the proof is in the notebook".to_string(),
+                    1 => "left tactic mode; one goal of the proof is still in the code".to_string(),
+                    n => format!("left tactic mode; {n} goals of the proof are still in the code"),
+                };
+            }
+            ":abandon" => {
+                if let Some(p) = self.proof.take() {
+                    if p.original != self.notebook.text {
+                        self.notebook.replace(p.original);
+                        self.settled();
+                    }
+                    self.message = "the proof is dropped, and the code is as it was".into();
+                }
+            }
+            "undo" | ":undo" => {
+                let Some(p) = self.proof.as_mut() else { return };
+                match p.before.pop() {
+                    Some((text, goals)) => {
+                        p.goals = goals;
+                        p.said.clear();
+                        p.placed = None;
+                        self.notebook.replace(text);
+                        self.settled();
+                    }
+                    None => p.said = "nothing to undo".into(),
+                }
+            }
+            _ if entry.starts_with(':') && !entry.starts_with(":t ") => {
+                if let Some(p) = self.proof.as_mut() {
+                    p.said = format!("{entry}: in tactic mode the prompt takes a tactic, :t E, :qed and :abandon");
+                }
+            }
+            _ if entry.starts_with(":t ") => step.requests.push(Request::Prompt { entry: entry.to_string() }),
+            _ => self.tactic(entry, step),
+        }
+    }
+
+    /// Take a step of the proof: what `text` would put in the goal's place,
+    /// sent to the worker to try.
+    fn tactic(&mut self, text: &str, step: &mut Step) {
+        let Some(p) = self.proof.as_mut() else { return };
+        if p.pending.is_some() || p.placed.is_some() || self.dirty.is_some() || !self.loaded {
+            p.said = "a moment: the last step is still being checked".into();
+            return;
+        }
+        let Some(focus) = p.goals.first() else {
+            p.said = "no goals are left: :qed keeps the proof, and undo takes the last step back".into();
+            return;
+        };
+        let Some(goal) = self.goals.iter().find(|g| &g.name == focus) else {
+            p.said = format!("?{focus} is not in the code any more");
+            return;
+        };
+        match tactic::plan(text, goal, &self.notebook.read.code) {
+            Ok(plan) => {
+                p.pending = Some(text.to_string());
+                p.said.clear();
+                step.requests.push(Request::Try { generation: self.generation, code: self.notebook.read.code.clone(), goal: goal.clone(), plan });
+            }
+            Err(why) => p.said = why,
+        }
+    }
+
+    /// What the worker said of a step.
+    fn tried(&mut self, chosen: Option<String>, why: String) {
+        let Some(p) = self.proof.as_mut() else { return };
+        let tactic = p.pending.take().unwrap_or_default();
+        let Some(text) = chosen else {
+            p.said = if why.is_empty() { format!("`{tactic}` does not fit ?{}", p.goals.first().map_or("", |g| g)) } else { format!("`{tactic}` is not taken: {why}") };
+            return;
+        };
+        let Some(goal) = p.goals.first().and_then(|f| self.goals.iter().find(|g| &g.name == f)) else { return };
+        let (s, e) = goal.span;
+        let mut new = self.notebook.text.clone();
+        if !(e <= new.len() && new.is_char_boundary(s) && new.is_char_boundary(e)) {
+            return;
+        }
+        new.replace_range(s..e, &text);
+        p.before.push((self.notebook.text.clone(), p.goals.clone()));
+        p.placed = Some(self.goals.iter().map(|g| g.name.clone()).collect());
+        self.notebook.replace(new);
+        self.settled();
+    }
+
+    /// The text changed here, and is to be saved and checked at once.
+    fn settled(&mut self) {
+        let now = Instant::now();
+        self.dirty = Some(now.checked_sub(SETTLE).unwrap_or(now));
+        self.tokens.clear();
+        self.follow = true;
+    }
+
     fn the_lesson(&self) -> Option<&'static learn::Lesson> {
         learn::course().lessons.get(self.lesson?)
     }
@@ -650,6 +821,7 @@ impl View {
                     return;
                 }
                 KeyCode::Char('n') => step.new_notebook = true,
+                KeyCode::Char('g') => self.begin_proof(None),
                 KeyCode::Char('l') => {
                     self.space = Some('l');
                     return;
@@ -684,8 +856,11 @@ impl View {
         match self.prompt.key(key) {
             Said::Nothing => {}
             Said::Leave => self.focus = Focus::Cells,
+            Said::Entry(entry) if self.proof.is_some() && entry != ":q" && entry != ":quit" => self.tactic_entry(&entry, step),
             Said::Entry(entry) => match entry.as_str() {
                 ":q" | ":quit" => step.quit = true,
+                ":tactic" => self.begin_proof(None),
+                _ if entry.starts_with(":tactic ") => self.begin_proof(Some(entry[8..].trim())),
                 ":check" => self.check_lesson(step),
                 ":hint" => self.hint(),
                 ":solution" => self.solution(),
@@ -699,7 +874,7 @@ impl View {
                 _ if entry.starts_with(":answer ") => self.answer_lesson(entry[8..].trim(), step),
                 _ if entry.starts_with(":w ") => step.move_to = Some(PathBuf::from(entry[3..].trim())),
                 _ if entry.starts_with(':') && !entry.starts_with(":t ") => {
-                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :w PATH, :learn, :answer and :q");
+                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :tactic ?goal, :w PATH, :learn, :answer and :q");
                 }
                 _ => step.requests.push(Request::Prompt { entry }),
             },
@@ -1058,6 +1233,9 @@ impl View {
         let most = 8;
         let rule = |label: &str| Line::styled(format!("─ {label} {}", "─".repeat((width as usize).saturating_sub(label.len() + 3))), self.dim());
         let mut out = Vec::new();
+        if let Some(p) = &self.proof {
+            return self.goal_pane(p, width, most);
+        }
         let (label, text) = match (&self.note, &self.answer) {
             (Some((label, text)), _) => (label.clone(), text.as_str()),
             (None, Some((entry, said, _))) => (format!("> {entry}"), said.as_str()),
@@ -1086,10 +1264,53 @@ impl View {
         out
     }
 
+    /// Tactic mode's pane: the goal worked on, under what is in scope there,
+    /// and what the last step said.
+    fn goal_pane(&self, p: &Proof, width: u16, most: usize) -> Vec<Line<'static>> {
+        let label = match p.goals.first() {
+            Some(g) => format!("tactic mode · ?{g}"),
+            None => "tactic mode · no goals left".into(),
+        };
+        let mut out = vec![Line::styled(format!("─ {label} {}", "─".repeat((width as usize).saturating_sub(label.chars().count() + 3))), self.accent())];
+        let mut lines = Vec::new();
+        match p.goals.first().and_then(|f| self.goals.iter().find(|g| &g.name == f)) {
+            Some(goal) => {
+                for (x, t) in &goal.context {
+                    lines.push(Line::raw(format!(" {x} : {t}")));
+                }
+                lines.push(Line::styled(format!(" ?{} : {}", goal.name, goal.ty), self.style(Style::new().fg(Color::Yellow).bold())));
+                match p.goals.len() {
+                    1 => {}
+                    2 => lines.push(Line::styled(" (and one goal more)", self.dim())),
+                    n => lines.push(Line::styled(format!(" (and {} goals more)", n - 1), self.dim())),
+                }
+            }
+            None if p.goals.is_empty() => lines.push(Line::raw(" The proof is done: :qed keeps it, and undo takes the last step back.")),
+            None => lines.push(Line::styled(" checking…", self.dim())),
+        }
+        if p.pending.is_some() || p.placed.is_some() {
+            lines.push(Line::styled(" checking…", self.dim()));
+        } else if !p.said.is_empty() {
+            for l in p.said.lines() {
+                lines.extend(wrap(l, (width as usize).saturating_sub(2).max(8)).into_iter().map(|l| Line::styled(format!(" {l}"), self.style(Style::new().fg(Color::Red)))));
+            }
+        }
+        // (what is in scope is cut first: the goal and what was said matter
+        // most)
+        let room = most - 1;
+        if lines.len() > room {
+            let cut = lines.len() - room;
+            lines.drain(..cut);
+        }
+        out.extend(lines);
+        out
+    }
+
     fn draw_prompt(&self, frame: &mut Frame, area: Rect) {
         let on = self.focus == Focus::Prompt;
         let mark = if on { self.accent().bold() } else { self.dim() };
-        self.prompt.draw(frame, area, on, "Tab or : to type at the prompt", mark, self.dim());
+        let placeholder = if self.proof.is_some() { "Tab, then a tactic: intro x · exact e · apply f · cases x · search · undo" } else { "Tab or : to type at the prompt" };
+        self.prompt.draw(frame, area, on, placeholder, mark, self.dim());
     }
 
     fn draw_hints(&self, frame: &mut Frame, area: Rect) {
@@ -1101,17 +1322,19 @@ impl View {
             "Space l…  k check the exercise · h a hint · s a solution · n next lesson · p last one · c contents".into()
         } else if self.space.is_some() {
             if self.lesson.is_some() {
-                "Space…  l the lesson… · r run this cell · R run every eval cell · c cells… · Esc nothing".into()
+                "Space…  l the lesson… · r run this cell · R run every eval cell · g tactic mode · c cells… · Esc nothing".into()
             } else {
-                "Space…  r run this cell · R run every eval cell · c cells… · n new notebook · Esc nothing".into()
+                "Space…  r run this cell · R run every eval cell · g tactic mode on a goal · c cells… · n new notebook · Esc nothing".into()
             }
         } else if let Some(e) = self.editor.as_ref().filter(|_| self.focus == Focus::Edit) {
             match e.mode {
                 Mode::Insert => "INSERT  type · Enter a new line · Tab two spaces · Esc normal mode".into(),
                 Mode::Normal => "NORMAL  hjkl w b e move · x line · d c change · y p · u undo · i a o insert · Esc leave".into(),
             }
+        } else if self.focus == Focus::Prompt && self.proof.is_some() {
+            "TACTIC  intro x · intros · exact e · apply f · cases x · induction x · search · undo · :qed keep · :abandon".into()
         } else if self.focus == Focus::Prompt {
-            "Enter run · ↑↓ earlier entries · :t E its type · Esc back to the cells".into()
+            "Enter run · ↑↓ earlier entries · :t E its type · :tactic ?goal · Esc back to the cells".into()
         } else {
             if self.lesson.is_some() {
                 "j/k cell · Enter edit · Space l k check · Space l h hint · Space r run · Tab prompt · q quit".into()
@@ -1268,7 +1491,7 @@ mod tests {
         std::fs::write(&path, BOOK).expect("written");
         let mut v = View::new(Notebook::open(&path).expect("read"), None).plain();
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
-        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new() });
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new() });
         v.key(key('j'));
         v.key(key('j'));
         v.key(key(' '));
@@ -1292,7 +1515,7 @@ mod tests {
         let mut v = view();
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
         let _ = v.reloaded();
-        v.reply(Reply::Loaded { generation, problems: "old".into(), errors: 3, tokens: Vec::new() });
+        v.reply(Reply::Loaded { generation, problems: "old".into(), errors: 3, tokens: Vec::new(), goals: Vec::new() });
         assert!(v.busy(), "still waiting for the newer load");
     }
 
@@ -1399,5 +1622,46 @@ mod tests {
     fn a_long_line_of_prose_is_wrapped_at_spaces() {
         assert_eq!(wrap("one two three four", 9), ["one two", "three", "four"]);
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+    }
+
+    #[test]
+    fn tactic_mode_shows_the_goal_and_sends_each_step_to_be_tried() {
+        let mut v = view();
+        let generation = match v.load() {
+            Request::Load { generation, .. } => generation,
+            _ => panic!("a load"),
+        };
+        let goal = Goal { name: "p".into(), ty: "Eq Nat (S n) (S n)".into(), context: vec![("n".into(), "Nat".into())], span: (0, 0) };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![goal] });
+        v.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        for c in ":tactic ?p".chars() {
+            v.key(key(c));
+        }
+        v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.starts_with("─ tactic mode · ?p ─")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l == " n : Nat"), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l == " ?p : Eq Nat (S n) (S n)"), "{}", s.join("\n"));
+        for c in "exact Refl".chars() {
+            v.key(key(c));
+        }
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(step.requests.as_slice(), [Request::Try { plan: tactic::Plan::Try { attempts, .. }, .. }] if attempts == &["(Refl)".to_string()]));
+        // the checker did not take it
+        v.reply(Reply::Tried { generation, chosen: None, why: "a mismatch".into() });
+        let s = screen(&mut v, 60, 30);
+        assert!(s.iter().any(|l| l.contains("`exact Refl` is not taken: a mismatch")), "{}", s.join("\n"));
+        // an unknown tactic is said so, and nothing is sent
+        for c in "frobnicate".chars() {
+            v.key(key(c));
+        }
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(step.requests.is_empty());
+        for c in ":abandon".chars() {
+            v.key(key(c));
+        }
+        v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let s = screen(&mut v, 60, 30);
+        assert!(!s.iter().any(|l| l.contains("tactic mode")), "{}", s.join("\n"));
     }
 }

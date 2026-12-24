@@ -10,6 +10,7 @@
 //! it and nothing typed at the prompt. The prompt has a session of its own,
 //! over the same module, that keeps what is entered as the REPL does.
 
+use super::tactic::{self, Plan};
 use crate::find::{self, Decl};
 use crate::highlight::{self, Spelled};
 use crate::live;
@@ -39,6 +40,22 @@ pub enum Request {
     /// Check a lesson's exercise (see [`super::learn`]): each step after the
     /// notebook's code, in order, until one fails.
     Check { generation: u64, steps: Vec<CheckStep> },
+    /// Tactic mode's step (see [`super::tactic`]): what `plan` says put in
+    /// the place of `goal` in `code`, each in turn, and the first the code
+    /// checks with kept.
+    Try { generation: u64, code: String, goal: Goal, plan: Plan },
+}
+
+/// A goal, `?name`, left in the code: where it is, the type it wants, and
+/// what is in scope there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Goal {
+    pub name: String,
+    pub ty: String,
+    /// each variable in scope and its type
+    pub context: Vec<(String, String)>,
+    /// where it is in the code, as bytes, which are the file's
+    pub span: (usize, usize),
 }
 
 /// One step of checking an exercise.
@@ -64,11 +81,21 @@ pub struct RunCell {
 pub enum Reply {
     /// The module read: what is wrong with it, if anything, and each cell's
     /// tokens, by cell.
-    Loaded { generation: u64, problems: String, errors: usize, tokens: Vec<Vec<Token>> },
+    Loaded {
+        generation: u64,
+        problems: String,
+        errors: usize,
+        tokens: Vec<Vec<Token>>,
+        /// the goals left in the code, in order
+        goals: Vec<Goal>,
+    },
     /// A cell about to run.
     Running { generation: u64, cell: usize },
     /// What a run cell came to.
     Ran { generation: u64, cell: usize, hash: String, said: String },
+    /// What a tactic's step came to: the attempt the code checked with, or
+    /// what was wrong with the first.
+    Tried { generation: u64, chosen: Option<String>, why: String },
     /// A run of cells over.
     Done { generation: u64 },
     /// What checking an exercise came to: whether it passed, and what to
@@ -88,6 +115,9 @@ struct State {
     /// the prompt's session, and the entries it kept, made again on a load
     prompt: Session,
     kept: Vec<String>,
+    /// each data type in scope with its constructors, once tactic mode has
+    /// asked, until the code changes
+    datas: Option<Vec<(String, Vec<(String, usize)>)>>,
 }
 
 /// Start the worker: what to send it, and what it answers.
@@ -104,6 +134,7 @@ pub fn start(opts: Options) -> (Sender<Request>, Receiver<Reply>) {
                 package: None,
                 prompt: Session::default(),
                 kept: Vec::new(),
+                datas: None,
             };
             for request in requests {
                 // a compiler that gives up says so, and the notebook stays
@@ -141,7 +172,9 @@ impl State {
                     sources.set_name(0, &file);
                 }
                 let problems = idyllic_diagnostics::render_map(&checked.diagnostics, &sources, OutputStyle::PLAIN).trim_end().to_string();
-                let _ = replies.send(Reply::Loaded { generation, problems, errors, tokens });
+                let goals = goals_in(&checked);
+                self.datas = None;
+                let _ = replies.send(Reply::Loaded { generation, problems, errors, tokens, goals });
             }
             Request::Run { generation, cells } => {
                 let (mut session, _) = self.module();
@@ -156,6 +189,10 @@ impl State {
                     }
                 }
                 let _ = replies.send(Reply::Done { generation });
+            }
+            Request::Try { generation, code, goal, plan } => {
+                let (chosen, why) = self.attempt(&code, &goal, plan);
+                let _ = replies.send(Reply::Tried { generation, chosen, why });
             }
             Request::Check { generation, steps } => {
                 let (passed, said) = self.check(&steps);
@@ -225,17 +262,109 @@ impl State {
         (true, said)
     }
 
+    /// What a tactic's plan comes to in the place of `goal`: the text the
+    /// code checked with, or what was wrong with the first tried.
+    fn attempt(&mut self, code: &str, goal: &Goal, plan: Plan) -> (Option<String>, String) {
+        let (s, e) = goal.span;
+        if !(s <= e && e <= code.len() && code.is_char_boundary(s) && code.is_char_boundary(e)) {
+            return (None, format!("?{} is not where it was", goal.name));
+        }
+        let (attempts, search) = match plan {
+            Plan::Try { attempts, search } => (attempts, search),
+            Plan::Cases { var, ty } => {
+                let datas = self.datas.get_or_insert_with(|| datas_of(&self.prompt, &self.opts));
+                // a type of the notebook's own before one of the same name
+                // further away
+                let found = datas.iter().rev().find(|(t, _)| *t == ty).or_else(|| datas.iter().find(|(t, _)| t.rsplit('.').next() == Some(ty.as_str())));
+                let Some((_, ctors)) = found else {
+                    return (None, format!("{var} is a {ty}, which is no data type to match on"));
+                };
+                let taken: Vec<String> = goal.context.iter().map(|(x, _)| x.clone()).collect();
+                (vec![tactic::cases(code, s, &goal.name, &var, ctors, &taken)], false)
+            }
+        };
+        let mut why = String::new();
+        let tried = |attempt: &str, why: &mut String| {
+            let mut text = code.to_string();
+            text.replace_range(s..e, attempt);
+            let (_, checked) = self.module_of(&text);
+            match checked.diagnostics.iter().find(|d| d.is_error()) {
+                None => true,
+                Some(d) => {
+                    if why.is_empty() {
+                        *why = d.labels.first().map_or_else(|| d.message.clone(), |l| format!("{}: {}", d.message, l.message));
+                    }
+                    false
+                }
+            }
+        };
+        for attempt in &attempts {
+            if tried(attempt, &mut why) {
+                return (Some(attempt.clone()), String::new());
+            }
+        }
+        if search {
+            // proof search, of the goal's type with what is in scope as
+            // arguments (a definition is not a proof of itself, so what is
+            // searched is the code before the goal's)
+            let ty = goal.context.iter().rev().fold(goal.ty.clone(), |t, (x, xt)| format!("({x} : {xt}) -> {t}"));
+            let earlier = format!("{}\n", self.blanked_without(code, goal.span));
+            let (session, _) = self.module_of(&earlier);
+            let decls = {
+                let before = session.source();
+                let checked = session.check(&self.opts);
+                Decl::all(&checked.declarations, &|t| find::bare(&before, t))
+            };
+            let applied: String = goal.context.iter().map(|(x, _)| format!(" {x}")).collect();
+            for term in crate::prove::prove(&earlier, &ty, &decls, &self.opts, 8).unwrap_or_default() {
+                let attempt = format!("(({term}){applied})");
+                if tried(&attempt, &mut why) {
+                    return (Some(attempt), String::new());
+                }
+            }
+            why = format!("search found nothing for ?{}", goal.name);
+        }
+        (None, why)
+    }
+
     /// A fresh session with the module in it: inside the package, if the
     /// notebook is in one that checks, and with its code entered after.
     /// What checking the code said comes with it.
     fn module(&self) -> (Session, Output) {
+        self.module_of(&self.code)
+    }
+
+    /// `code`, with everything from the goal at `span` to the end of its
+    /// declaration left out: what proof search may use (a definition is
+    /// not a proof of itself).
+    fn blanked_without(&self, code: &str, span: (usize, usize)) -> String {
+        // the declarations before the goal's line, by layout: from the last
+        // line at column 0 before it
+        let line_start = code[..span.0].rfind('\n').map_or(0, |i| i + 1);
+        let mut decl_start = line_start;
+        while decl_start > 0 {
+            let prev = code[..decl_start - 1].rfind('\n').map_or(0, |i| i + 1);
+            let line = &code[prev..decl_start - 1];
+            decl_start = prev;
+            if line.starts_with(|c: char| !c.is_whitespace()) && !line.contains(':') {
+                continue;
+            }
+            if line.starts_with(|c: char| !c.is_whitespace()) {
+                break;
+            }
+        }
+        code[..decl_start].to_string()
+    }
+
+    /// The same, of `code`.
+    fn module_of(&self, code: &str) -> (Session, Output) {
         let mut session = match self.package.as_deref().map(|dir| live::load(dir, &self.opts)) {
             Some(Ok((live, checked))) if !checked.has_errors() => Session::in_package(live.loaded),
             _ => Session::default(),
         };
         // (a notebook of no code, or the start screen's prompt, has nothing
         // to enter)
-        let code = if self.code.trim().is_empty() { "" } else { self.code.as_str() };
+        let code = if code.trim().is_empty() { "" } else { code };
         let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
@@ -253,4 +382,83 @@ fn spelled(session: &Session, opts: &Options) -> Spelled {
     let checked = session.check(opts);
     let decls = Decl::all(&checked.declarations, &|ty| find::bare(&earlier, ty));
     Spelled::new(&decls)
+}
+
+/// The goals a check found, in order, each with where it is and what is in
+/// scope (read off the checker's own message for it).
+fn goals_in(checked: &Output) -> Vec<Goal> {
+    let mut out = Vec::new();
+    for d in &checked.diagnostics {
+        let Some(name) = d.message.strip_prefix("goal ?") else { continue };
+        let Some(label) = d.labels.first() else { continue };
+        // (spans are the entry's own; an entry is compiled after nothing
+        // but `use` lines, which the session takes off)
+        let span = match checked.sources.locate(label.span.start) {
+            Some((0, at)) => (at, at + (label.span.end - label.span.start)),
+            _ => continue,
+        };
+        let ty = label.message.split_once(" : ").map_or_else(String::new, |(_, t)| t.to_string());
+        let mut context = Vec::new();
+        for help in &d.help {
+            for line in help.lines().skip_while(|l| !l.starts_with("in scope")).skip(1) {
+                let line = line.trim();
+                let line = line.split("  (grade").next().unwrap_or(line);
+                if let Some((x, t)) = line.split_once(" : ") {
+                    context.push((x.trim().to_string(), t.trim().to_string()));
+                }
+            }
+        }
+        out.push(Goal { name: name.to_string(), ty, context, span });
+    }
+    out
+}
+
+/// Each data type in scope and its constructors, with how many explicit
+/// arguments each takes.
+fn datas_of(session: &Session, opts: &Options) -> Vec<(String, Vec<(String, usize)>)> {
+    let earlier = session.source();
+    let checked = session.check(opts);
+    let decls = Decl::all(&checked.declarations, &|t| find::bare(&earlier, t));
+    let mut out: Vec<(String, Vec<(String, usize)>)> = Vec::new();
+    for d in decls.iter().filter(|d| d.kind == find::Kind::Constructor) {
+        let Some((ty, _)) = d.name.rsplit_once('.') else { continue };
+        let arity = explicit_arrows(&d.detail);
+        match out.iter_mut().find(|(t, _)| t == ty) {
+            Some((_, cs)) => cs.push((d.spelling.clone(), arity)),
+            None => out.push((ty.to_string(), vec![(d.spelling.clone(), arity)])),
+        }
+    }
+    out
+}
+
+/// How many explicit arguments a type takes: its arrows at the top, those
+/// after a binder in braces left out.
+pub fn explicit_arrows(ty: &str) -> usize {
+    let mut depth = 0i32;
+    let mut count = 0;
+    let mut implicit = false;
+    let bytes = ty.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'{' if depth == 0 => {
+                implicit = true;
+                depth += 1;
+            }
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            b'-' if depth == 0 && bytes.get(i + 1) == Some(&b'>') => {
+                if !std::mem::take(&mut implicit) {
+                    count += 1;
+                }
+                i += 1;
+            }
+            b'!' if depth == 0 => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    count
 }

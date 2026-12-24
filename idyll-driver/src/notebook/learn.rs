@@ -44,11 +44,12 @@ const FILES: &[(&str, &str)] = &[
     ("12-symmetry.lidl", include_str!("course/12-symmetry.lidl")),
     ("13-induction.lidl", include_str!("course/13-induction.lidl")),
     ("14-transport.lidl", include_str!("course/14-transport.lidl")),
-    ("15-impossible.lidl", include_str!("course/15-impossible.lidl")),
-    ("16-sigma.lidl", include_str!("course/16-sigma.lidl")),
-    ("17-decidable.lidl", include_str!("course/17-decidable.lidl")),
-    ("18-erased-proofs.lidl", include_str!("course/18-erased-proofs.lidl")),
-    ("19-typed-language.lidl", include_str!("course/19-typed-language.lidl")),
+    ("15-tactics.lidl", include_str!("course/15-tactics.lidl")),
+    ("16-impossible.lidl", include_str!("course/16-impossible.lidl")),
+    ("17-sigma.lidl", include_str!("course/17-sigma.lidl")),
+    ("18-decidable.lidl", include_str!("course/18-decidable.lidl")),
+    ("19-erased-proofs.lidl", include_str!("course/19-erased-proofs.lidl")),
+    ("20-typed-language.lidl", include_str!("course/20-typed-language.lidl")),
 ];
 
 const COURSE: &str = include_str!("course/course.json");

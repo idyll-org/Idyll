@@ -228,8 +228,25 @@
       "why": "Matching `Refl` makes `m` be `n`, so `v : Vec n a` is a `Vec m a`. It is `subst (\\k -> Vec k a)`, written out."
     },
     {
+      "id": "tactics",
+      "file": "15-tactics.lidl",
+      "part": 2,
+      "kind": "define",
+      "name": "doublePlus",
+      "want": "(n : Nat) -> Eq (double n) (plus n n)",
+      "tests": [],
+      "hints": [
+        "`induction n` gives a goal for `Z` and one for `S n1`.",
+        "The goal for `Z` is `Eq Z Z`: `exact Refl`.",
+        "The other has `S (S ..)` around both sides: `apply cong S` twice, then `exact doublePlus n1`."
+      ],
+      "solution": "doublePlus : (n : Nat) -> Eq (double n) (plus n n)\ndoublePlus Z = Refl\ndoublePlus (S k) = cong S (cong S (doublePlus k))\n",
+      "wrong": "doublePlus : (n : Nat) -> Eq (double n) (plus n n)\ndoublePlus n = Refl\n",
+      "why": "`double (S k)` is `S (S (double k))`, and the checker counts `plus (S k) (S k)` as `S (S (plus k k))`: so both sides have `S (S ..)` around them, and what is under them is the proof for `k`. In tactic mode: `induction n`, `exact Refl`, `apply cong S` twice, `exact doublePlus n1`, then `:qed`."
+    },
+    {
       "id": "impossible",
-      "file": "15-impossible.lidl",
+      "file": "16-impossible.lidl",
       "part": 3,
       "kind": "define",
       "name": "zeroNotSucc",
@@ -245,7 +262,7 @@
     },
     {
       "id": "sigma",
-      "file": "16-sigma.lidl",
+      "file": "17-sigma.lidl",
       "part": 3,
       "kind": "define",
       "name": "filter",
@@ -261,7 +278,7 @@
     },
     {
       "id": "decidable",
-      "file": "17-decidable.lidl",
+      "file": "18-decidable.lidl",
       "part": 3,
       "kind": "define",
       "name": "decEq",
@@ -277,7 +294,7 @@
     },
     {
       "id": "erased-proofs",
-      "file": "18-erased-proofs.lidl",
+      "file": "19-erased-proofs.lidl",
       "part": 3,
       "kind": "define",
       "name": "minus",
@@ -293,7 +310,7 @@
     },
     {
       "id": "typed-language",
-      "file": "19-typed-language.lidl",
+      "file": "20-typed-language.lidl",
       "part": 3,
       "kind": "define",
       "name": "eval",

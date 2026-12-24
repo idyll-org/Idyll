@@ -1884,7 +1884,9 @@ native code. `boot/README.md` has it pass by pass.
     no place of its own put on the name it is about (what idyll-org/Idyll's
     PR 77 was to do in front/);
   - [ ] the agent server, `idyll agent` (MCP);
-  - [ ] the REPL's tactic mode (`:tactic`, `:by`, `:qed`);
+  - [ ] the REPL's tactic mode (`:tactic`, `:by`, `:qed`) (the Rust
+    driver has it now, in the notebook: docs/NOTEBOOK.md, without
+    `rewrite`);
   - [ ] the course, `:learn`, with its check of what a proof rests on
     (the Rust driver has it now, as lesson notebooks: docs/NOTEBOOK.md;
     its check of what a proof rests on is goals and `@terminating` only);
