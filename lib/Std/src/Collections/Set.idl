@@ -1,20 +1,58 @@
--- Sets of values in order, backed by a binary search tree, of
+-- Sets of values in order, backed by a balanced binary search tree, of
 -- any type with an `Ord`.
 -- Reach these as `Set.insert` etc.
 --
 -- As a `Map` is, a set is only in order by the `Ord` it was built with,
 -- which is part of its type: `SetBy a o`, and `Set a` for the `Ord a` a
 -- search finds where it is written.
+--
+-- The tree is the one a `Map` has without its values: an AVL tree whose
+-- height is in its type, private to this module and erased at run time, so
+-- that every insert and delete is seen to keep it balanced.
 
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Cmp (Ord, compare)
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Hash (Hash, hash, combine)
 
+-- How a node's two subtrees' heights compare, and so how high it is.
+data Bal : Nat -> Nat -> Nat -> Type where
+  LeftHigh : Bal (S n) n (S (S n))
+  Even : Bal n n (S n)
+  RightHigh : Bal n (S n) (S (S n))
+
+use Bal.*
+
+-- A search tree of height `h`: every element in a node's left subtree is
+-- below its element, and every element in its right subtree above.
+data Avl (a : Type) : Nat -> Type where
+  Leaf : Avl a Z
+  Node : Bal l r h -> Avl a l -> a -> Avl a r -> Avl a h
+
+use Avl.*
+
+-- What an insert gives: a tree as high as before, or one higher.
+data Grown (a : Type) (h : Nat) : Type where
+  Same : Avl a h -> Grown a h
+  Grew : Avl a (S h) -> Grown a h
+
+use Grown.*
+
+-- What a delete gives: a tree as high as before, or one lower.
+data Shrunk (a : Type) : Nat -> Type where
+  Kept : Avl a h -> Shrunk a h
+  Lost : Avl a h -> Shrunk a (S h)
+
+use Shrunk.*
+
+-- A set: a tree of some height, which is erased.
 @pub
-data SetBy (a : Type) (o : Ord a) = Leaf | Node (SetBy a o) a (SetBy a o)
+data SetBy (a : Type) (o : Ord a) : Type where
+  SetBy : {h : Nat} -> Avl a h -> SetBy a o
 
 use SetBy.*
 
@@ -23,82 +61,207 @@ use SetBy.*
 Set : (a : Type) -> {auto o : Ord a} -> Type
 Set a @{o} = SetBy a o
 
+-- ---------------------------------------------------------------------------
+-- The tree
+-- ---------------------------------------------------------------------------
+
+-- A left subtree two higher than the right, put right.
+rotateRight : {n : Nat} -> Avl a (S (S n)) -> a -> Avl a n -> Grown a (S (S n))
+rotateRight (Node LeftHigh ll lx lr) x r = Same (Node Even ll lx (Node Even lr x r))
+rotateRight (Node Even ll lx lr) x r = Grew (Node RightHigh ll lx (Node LeftHigh lr x r))
+rotateRight (Node RightHigh ll lx (Node LeftHigh p m q)) x r =
+  Same (Node Even (Node Even ll lx p) m (Node RightHigh q x r))
+rotateRight (Node RightHigh ll lx (Node Even p m q)) x r =
+  Same (Node Even (Node Even ll lx p) m (Node Even q x r))
+rotateRight (Node RightHigh ll lx (Node RightHigh p m q)) x r =
+  Same (Node Even (Node LeftHigh ll lx p) m (Node Even q x r))
+
+-- A right subtree two higher than the left, put right.
+rotateLeft : {n : Nat} -> Avl a n -> a -> Avl a (S (S n)) -> Grown a (S (S n))
+rotateLeft l x (Node RightHigh rl rx rr) = Same (Node Even (Node Even l x rl) rx rr)
+rotateLeft l x (Node Even rl rx rr) = Grew (Node LeftHigh (Node RightHigh l x rl) rx rr)
+rotateLeft l x (Node LeftHigh (Node LeftHigh p m q) rx rr) =
+  Same (Node Even (Node Even l x p) m (Node RightHigh q rx rr))
+rotateLeft l x (Node LeftHigh (Node Even p m q) rx rr) =
+  Same (Node Even (Node Even l x p) m (Node Even q rx rr))
+rotateLeft l x (Node LeftHigh (Node RightHigh p m q) rx rr) =
+  Same (Node Even (Node LeftHigh l x p) m (Node Even q rx rr))
+
+-- A node whose left subtree grew by one.
+growLeft : Bal l r h -> Avl a (S l) -> a -> Avl a r -> Grown a h
+growLeft RightHigh t x r = Same (Node Even t x r)
+growLeft Even t x r = Grew (Node LeftHigh t x r)
+growLeft LeftHigh t x r = rotateRight t x r
+
+-- A node whose right subtree grew by one.
+growRight : Bal l r h -> Avl a l -> a -> Avl a (S r) -> Grown a h
+growRight LeftHigh l x t = Same (Node Even l x t)
+growRight Even l x t = Grew (Node RightHigh l x t)
+growRight RightHigh l x t = rotateLeft l x t
+
+-- A node whose left subtree lost one level.
+shrinkLeft : Bal (S l) r h -> Avl a l -> a -> Avl a r -> Shrunk a h
+shrinkLeft LeftHigh t x r = Lost (Node Even t x r)
+shrinkLeft Even t x r = Kept (Node RightHigh t x r)
+shrinkLeft RightHigh t x r =
+  case rotateLeft t x r of
+    Same u -> Lost u
+    Grew u -> Kept u
+
+-- A node whose right subtree lost one level.
+shrinkRight : Bal l (S r) h -> Avl a l -> a -> Avl a r -> Shrunk a h
+shrinkRight RightHigh l x t = Lost (Node Even l x t)
+shrinkRight Even l x t = Kept (Node LeftHigh l x t)
+shrinkRight LeftHigh l x t =
+  case rotateRight l x t of
+    Same u -> Lost u
+    Grew u -> Kept u
+
+-- The smallest element of a node, and the node without it.
+popMin : Bal l r h -> Avl a l -> a -> Avl a r -> (a, Shrunk a h)
+popMin b l x r =
+  case l of
+    Leaf ->
+      (case b of
+        Even -> (x, Lost r)
+        RightHigh -> (x, Lost r))
+    Node lb ll lx lr ->
+      (case popMin lb ll lx lr of
+        (m, Kept l2) -> (m, Kept (Node b l2 x r))
+        (m, Lost l2) -> (m, shrinkLeft b l2 x r))
+
+-- A node's two subtrees, joined, the node gone: what is left is as high as
+-- the node was, or one lower.
+joined : Bal l r h -> Avl a l -> Avl a r -> Shrunk a h
+joined b l r =
+  case r of
+    Leaf ->
+      (case b of
+        Even -> Lost l
+        LeftHigh -> Lost l)
+    Node rb rl rx rr ->
+      (case popMin rb rl rx rr of
+        (m, Kept r2) -> Kept (Node b l m r2)
+        (m, Lost r2) -> shrinkRight b l m r2)
+
+insertAvl : {h : Nat} -> {a : Type} -> {auto o : Ord a} -> a -> Avl a h -> Grown a h
+insertAvl x Leaf = Grew (Node Even Leaf x Leaf)
+insertAvl x (Node b l y r) =
+  case compare x y of
+    Less ->
+      (case insertAvl x l of
+        Same l2 -> Same (Node b l2 y r)
+        Grew l2 -> growLeft b l2 y r)
+    Greater ->
+      (case insertAvl x r of
+        Same r2 -> Same (Node b l y r2)
+        Grew r2 -> growRight b l y r2)
+    Equal -> Same (Node b l y r)
+
+deleteAvl : {h : Nat} -> {a : Type} -> {auto o : Ord a} -> a -> Avl a h -> Shrunk a h
+deleteAvl x Leaf = Kept Leaf
+deleteAvl x (Node b l y r) =
+  case compare x y of
+    Less ->
+      (case deleteAvl x l of
+        Kept l2 -> Kept (Node b l2 y r)
+        Lost l2 -> shrinkLeft b l2 y r)
+    Greater ->
+      (case deleteAvl x r of
+        Kept r2 -> Kept (Node b l y r2)
+        Lost r2 -> shrinkRight b l y r2)
+    Equal -> joined b l r
+
+memberAvl : {h : Nat} -> {a : Type} -> {auto o : Ord a} -> a -> Avl a h -> Bool
+memberAvl x Leaf = False
+memberAvl x (Node b l y r) =
+  case compare x y of
+    Less -> memberAvl x l
+    Greater -> memberAvl x r
+    Equal -> True
+
+sizeAvl : {h : Nat} -> {a : Type} -> Avl a h -> Int
+sizeAvl Leaf = 0
+sizeAvl (Node b l x r) = 1 + sizeAvl l + sizeAvl r
+
+minAvl : {h : Nat} -> {a : Type} -> Avl a h -> Maybe a
+minAvl Leaf = Nothing
+minAvl (Node b Leaf x r) = Just x
+minAvl (Node b l@(Node lb ll lx lr) x r) = minAvl l
+
+maxAvl : {h : Nat} -> {a : Type} -> Avl a h -> Maybe a
+maxAvl Leaf = Nothing
+maxAvl (Node b l x Leaf) = Just x
+maxAvl (Node b l x r@(Node rb rl rx rr)) = maxAvl r
+
+-- Every element, ascending, pushed onto `acc`.
+pushInOrder : {h : Nat} -> {a : Type} -> Vector a -> Avl a h -> Vector a
+pushInOrder acc Leaf = acc
+pushInOrder acc (Node b l x r) = pushInOrder (V.pushBack (pushInOrder acc l) x) r
+
+-- Every element, ascending, in front of `acc`.
+consInOrder : {h : Nat} -> {a : Type} -> List a -> Avl a h -> List a
+consInOrder acc Leaf = acc
+consInOrder acc (Node b l x r) = consInOrder (x :: consInOrder acc r) l
+
+forEachAvl : {h : Nat} -> {a : Type} -> (a -> () ! e) -> Avl a h -> () ! e
+forEachAvl f Leaf = ()
+forEachAvl f (Node b l x r) =
+  let u = forEachAvl f l
+      w = f x
+  in forEachAvl f r
+
+-- An insert's tree, as a set.
+grown : {h : Nat} -> {a : Type} -> {auto o : Ord a} -> Grown a h -> Set a
+grown (Same t) = SetBy t
+grown (Grew t) = SetBy t
+
+-- A delete's tree, as a set.
+shrunk : {h : Nat} -> {a : Type} -> {auto o : Ord a} -> Shrunk a h -> Set a
+shrunk (Kept t) = SetBy t
+shrunk (Lost t) = SetBy t
+
+-- ---------------------------------------------------------------------------
+-- Sets
+-- ---------------------------------------------------------------------------
+
 @pub
 empty : {a : Type} -> {auto o : Ord a} -> Set a
-empty = Leaf
+empty = SetBy Leaf
 
 @pub
 null : {a : Type} -> {auto o : Ord a} -> Set a -> Bool
-null Leaf = True
-null (Node l x r) = False
+null (SetBy Leaf) = True
+null (SetBy (Node b l x r)) = False
 
 @pub
 size : {a : Type} -> {auto o : Ord a} -> Set a -> Int
-size Leaf = 0
-size (Node l x r) = 1 + size l + size r
+size (SetBy t) = sizeAvl t
 
 @pub
 insert : {a : Type} -> {auto o : Ord a} -> a -> Set a -> Set a
-insert x Leaf = Node Leaf x Leaf
-insert x (Node l y r) =
-  case compare x y of
-    Less -> Node (insert x l) y r
-    Greater -> Node l y (insert x r)
-    Equal -> Node l y r
+insert x (SetBy t) = grown (insertAvl x t)
 
 @pub
 member : {a : Type} -> {auto o : Ord a} -> a -> Set a -> Bool
-member x Leaf = False
-member x (Node l y r) =
-  case compare x y of
-    Less -> member x l
-    Greater -> member x r
-    Equal -> True
+member x (SetBy t) = memberAvl x t
 
 @pub
 minElem : {a : Type} -> {auto o : Ord a} -> Set a -> Maybe a
-minElem Leaf = Nothing
-minElem (Node Leaf x r) = Just x
-minElem (Node l@(Node ll lx lr) x r) = minElem l
+minElem (SetBy t) = minAvl t
 
 @pub
 maxElem : {a : Type} -> {auto o : Ord a} -> Set a -> Maybe a
-maxElem Leaf = Nothing
-maxElem (Node l x Leaf) = Just x
-maxElem (Node l x r@(Node rl rx rr)) = maxElem r
-
-deleteMin : {a : Type} -> {auto o : Ord a} -> Set a -> Set a
-deleteMin Leaf = Leaf
-deleteMin (Node Leaf x r) = r
-deleteMin (Node l@(Node ll lx lr) x r) = Node (deleteMin l) x r
-
--- Two subtrees, every element of the first below every one of the second,
--- as one.
-joined : {a : Type} -> {auto o : Ord a} -> Set a -> Set a -> Set a
-joined Leaf r = r
-joined l Leaf = l
-joined l r =
-  case minElem r of
-    Nothing -> l
-    Just m -> Node l m (deleteMin r)
+maxElem (SetBy t) = maxAvl t
 
 @pub
 delete : {a : Type} -> {auto o : Ord a} -> a -> Set a -> Set a
-delete x Leaf = Leaf
-delete x (Node l y r) =
-  case compare x y of
-    Less -> Node (delete x l) y r
-    Greater -> Node l y (delete x r)
-    Equal -> joined l r
+delete x (SetBy t) = shrunk (deleteAvl x t)
 
 -- Every element, ascending.
 @pub
 toVec : {a : Type} -> {auto o : Ord a} -> Set a -> Vector a
-toVec s = pushInOrder V.empty s
-
-pushInOrder : {a : Type} -> {auto o : Ord a} -> Vector a -> Set a -> Vector a
-pushInOrder acc Leaf = acc
-pushInOrder acc (Node l x r) = pushInOrder (V.pushBack (pushInOrder acc l) x) r
+toVec (SetBy t) = pushInOrder V.empty t
 
 @pub
 fromVec : {a : Type} -> {auto o : Ord a} -> Vector a -> Set a
@@ -107,20 +270,12 @@ fromVec xs = V.foldl (\(acc : Set a) (x : a) -> insert x acc) empty xs
 -- Every element, ascending, as a `List`.
 @pub
 toList : {a : Type} -> {auto o : Ord a} -> Set a -> List a
-toList s = consInOrder Nil s
-
-consInOrder : {a : Type} -> {auto o : Ord a} -> List a -> Set a -> List a
-consInOrder acc Leaf = acc
-consInOrder acc (Node l x r) = consInOrder (x :: consInOrder acc r) l
+toList (SetBy t) = consInOrder Nil t
 
 -- `f` of each element, ascending, for what it does.
 @pub
 forEach : {a : Type} -> {auto o : Ord a} -> (a -> () ! e) -> Set a -> () ! e
-forEach f Leaf = ()
-forEach f (Node l x r) =
-  let u = forEach f l
-      w = f x
-  in forEach f r
+forEach f (SetBy t) = forEachAvl f t
 
 @pub
 fromList : {a : Type} -> {auto o : Ord a} -> List a -> Set a
@@ -154,11 +309,7 @@ subset s t = V.foldl (\(acc : Bool) (x : a) -> if acc then member x t else False
 -- Every element in order, by the order the set's type names, which needs
 -- no `Ord` found where it is asked for.
 elements : {a : Type} -> {o : Ord a} -> SetBy a o -> List a
-elements s = elementsOnto Nil s
-
-elementsOnto : {a : Type} -> {o : Ord a} -> List a -> SetBy a o -> List a
-elementsOnto acc Leaf = acc
-elementsOnto acc (Node l x r) = elementsOnto (x :: elementsOnto acc r) l
+elements (SetBy t) = consInOrder Nil t
 
 -- Two sets are equal when their elements are, however they were built.
 instance PartialEq a => PartialEq (SetBy a o) where

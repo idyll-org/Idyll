@@ -1,0 +1,70 @@
+-- The search tree Std's map was before it was balanced, never rebalanced,
+-- on the same work as `idyll.idl`. Keys inserted in order make it a list
+-- as long as the map.
+
+use Std.Cmp (Ord, compare)
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Ordering.Ordering.*
+
+data Plain (k : Type) (v : Type) = Tip | Node (Plain k v) k v (Plain k v)
+
+use Plain.*
+
+insert : {k v : Type} -> {auto o : Ord k} -> k -> v -> Plain k v -> Plain k v
+insert key val Tip = Node Tip key val Tip
+insert key val (Node l at x r) =
+  case compare key at of
+    Less -> Node (insert key val l) at x r
+    Greater -> Node l at x (insert key val r)
+    Equal -> Node l key val r
+
+getOr : {k v : Type} -> {auto o : Ord k} -> v -> k -> Plain k v -> v
+getOr default key Tip = default
+getOr default key (Node l at x r) =
+  case compare key at of
+    Less -> getOr default key l
+    Greater -> getOr default key r
+    Equal -> x
+
+deleteMin : {k v : Type} -> Plain k v -> Plain k v
+deleteMin Tip = Tip
+deleteMin (Node Tip key val r) = r
+deleteMin (Node l@(Node ll lk lv lr) key val r) = Node (deleteMin l) key val r
+
+minEntry : {k v : Type} -> Plain k v -> Maybe (k, v)
+minEntry Tip = Nothing
+minEntry (Node Tip key val r) = Just (key, val)
+minEntry (Node l@(Node ll lk lv lr) key val r) = minEntry l
+
+joined : {k v : Type} -> Plain k v -> Plain k v -> Plain k v
+joined Tip r = r
+joined l Tip = l
+joined l r =
+  case minEntry r of
+    Nothing -> l
+    Just (mk, mv) -> Node l mk mv (deleteMin r)
+
+delete : {k v : Type} -> {auto o : Ord k} -> k -> Plain k v -> Plain k v
+delete key Tip = Tip
+delete key (Node l at x r) =
+  case compare key at of
+    Less -> Node (delete key l) at x r
+    Greater -> Node l at x (delete key r)
+    Equal -> joined l r
+
+size : {k v : Type} -> Plain k v -> Int
+size Tip = 0
+size (Node l key val r) = 1 + size l + size r
+
+n : Int
+n = 2999
+
+work : Vector Int -> Int
+work ks =
+  let m = V.foldl (\acc k -> insert k k acc) Tip ks
+      found = V.foldl (\acc k -> acc + getOr 0 k m) 0 ks
+      left = size (V.foldl (\acc k -> delete k acc) m ks)
+  in found + left
+
+work (V.range 0 n) + work (V.map (\i -> (7919 * i) % n) (V.range 0 n))

@@ -1,5 +1,5 @@
--- Maps from keys in order to values, backed by a binary search tree,
--- keyed by any type with an `Ord`. Reach these as `Map.insert` etc.
+-- Maps from keys in order to values, backed by a balanced binary search
+-- tree, keyed by any type with an `Ord`. Reach these as `Map.insert` etc.
 --
 -- A map is only in order by the `Ord` it was built with, so that `Ord` is
 -- part of its type: `MapBy k o v` is a map keyed by `k`, ordered by `o`.
@@ -7,17 +7,59 @@
 -- written, so a map built with the usual order is a `Map Int String`, and
 -- one built with another, `insert @{down} ..`, is a `MapBy Int down
 -- String`, which a function wanting a `Map Int String` does not take.
+--
+-- The tree is an AVL tree whose height is in its type (`Avl k v h`), so
+-- its balance is checked, not hoped for: a node's `Bal` says its two
+-- subtrees' heights differ by one at most, and every insert and delete is
+-- seen to keep that so. The tree is private to this module and its height
+-- is erased, so a map is as plain to use as an unbalanced one, and the
+-- proof costs nothing at run time. Looking up, inserting and deleting take
+-- time logarithmic in the size, in whatever order the keys come.
 
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Cmp (Ord, compare)
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Tuple (fst, snd)
 use Std.Hash (Hash, hash, combine)
 
+-- How a node's two subtrees' heights compare, and so how high it is.
+data Bal : Nat -> Nat -> Nat -> Type where
+  LeftHigh : Bal (S n) n (S (S n))
+  Even : Bal n n (S n)
+  RightHigh : Bal n (S n) (S (S n))
+
+use Bal.*
+
+-- A search tree of height `h`: every key in a node's left subtree is below
+-- its key, and every key in its right subtree above.
+data Avl (k : Type) (v : Type) : Nat -> Type where
+  Tip : Avl k v Z
+  Node : Bal l r h -> Avl k v l -> k -> v -> Avl k v r -> Avl k v h
+
+use Avl.*
+
+-- What an insert gives: a tree as high as before, or one higher.
+data Grown (k : Type) (v : Type) (h : Nat) : Type where
+  Same : Avl k v h -> Grown k v h
+  Grew : Avl k v (S h) -> Grown k v h
+
+use Grown.*
+
+-- What a delete gives: a tree as high as before, or one lower.
+data Shrunk (k : Type) (v : Type) : Nat -> Type where
+  Kept : Avl k v h -> Shrunk k v h
+  Lost : Avl k v h -> Shrunk k v (S h)
+
+use Shrunk.*
+
+-- A map: a tree of some height, which is erased.
 @pub
-data MapBy (k : Type) (o : Ord k) (v : Type) = Tip | Node (MapBy k o v) k v (MapBy k o v)
+data MapBy (k : Type) (o : Ord k) (v : Type) : Type where
+  MapBy : {h : Nat} -> Avl k v h -> MapBy k o v
 
 use MapBy.*
 
@@ -26,38 +68,240 @@ use MapBy.*
 Map : (k : Type) -> {auto o : Ord k} -> Type -> Type
 Map k @{o} v = MapBy k o v
 
+-- ---------------------------------------------------------------------------
+-- The tree
+-- ---------------------------------------------------------------------------
+
+-- A left subtree two higher than the right, put right.
+rotateRight : {n : Nat} -> Avl k v (S (S n)) -> k -> v -> Avl k v n -> Grown k v (S (S n))
+rotateRight (Node LeftHigh ll lk lv lr) key val r =
+  Same (Node Even ll lk lv (Node Even lr key val r))
+rotateRight (Node Even ll lk lv lr) key val r =
+  Grew (Node RightHigh ll lk lv (Node LeftHigh lr key val r))
+rotateRight (Node RightHigh ll lk lv (Node LeftHigh a mk mv b)) key val r =
+  Same (Node Even (Node Even ll lk lv a) mk mv (Node RightHigh b key val r))
+rotateRight (Node RightHigh ll lk lv (Node Even a mk mv b)) key val r =
+  Same (Node Even (Node Even ll lk lv a) mk mv (Node Even b key val r))
+rotateRight (Node RightHigh ll lk lv (Node RightHigh a mk mv b)) key val r =
+  Same (Node Even (Node LeftHigh ll lk lv a) mk mv (Node Even b key val r))
+
+-- A right subtree two higher than the left, put right.
+rotateLeft : {n : Nat} -> Avl k v n -> k -> v -> Avl k v (S (S n)) -> Grown k v (S (S n))
+rotateLeft l key val (Node RightHigh rl rk rv rr) =
+  Same (Node Even (Node Even l key val rl) rk rv rr)
+rotateLeft l key val (Node Even rl rk rv rr) =
+  Grew (Node LeftHigh (Node RightHigh l key val rl) rk rv rr)
+rotateLeft l key val (Node LeftHigh (Node LeftHigh a mk mv b) rk rv rr) =
+  Same (Node Even (Node Even l key val a) mk mv (Node RightHigh b rk rv rr))
+rotateLeft l key val (Node LeftHigh (Node Even a mk mv b) rk rv rr) =
+  Same (Node Even (Node Even l key val a) mk mv (Node Even b rk rv rr))
+rotateLeft l key val (Node LeftHigh (Node RightHigh a mk mv b) rk rv rr) =
+  Same (Node Even (Node LeftHigh l key val a) mk mv (Node Even b rk rv rr))
+
+-- A node whose left subtree grew by one.
+growLeft : Bal l r h -> Avl k v (S l) -> k -> v -> Avl k v r -> Grown k v h
+growLeft RightHigh t key val r = Same (Node Even t key val r)
+growLeft Even t key val r = Grew (Node LeftHigh t key val r)
+growLeft LeftHigh t key val r = rotateRight t key val r
+
+-- A node whose right subtree grew by one.
+growRight : Bal l r h -> Avl k v l -> k -> v -> Avl k v (S r) -> Grown k v h
+growRight LeftHigh l key val t = Same (Node Even l key val t)
+growRight Even l key val t = Grew (Node RightHigh l key val t)
+growRight RightHigh l key val t = rotateLeft l key val t
+
+-- A node whose left subtree lost one level.
+shrinkLeft : Bal (S l) r h -> Avl k v l -> k -> v -> Avl k v r -> Shrunk k v h
+shrinkLeft LeftHigh t key val r = Lost (Node Even t key val r)
+shrinkLeft Even t key val r = Kept (Node RightHigh t key val r)
+shrinkLeft RightHigh t key val r =
+  case rotateLeft t key val r of
+    Same u -> Lost u
+    Grew u -> Kept u
+
+-- A node whose right subtree lost one level.
+shrinkRight : Bal l (S r) h -> Avl k v l -> k -> v -> Avl k v r -> Shrunk k v h
+shrinkRight RightHigh l key val t = Lost (Node Even l key val t)
+shrinkRight Even l key val t = Kept (Node LeftHigh l key val t)
+shrinkRight LeftHigh l key val t =
+  case rotateRight l key val t of
+    Same u -> Lost u
+    Grew u -> Kept u
+
+-- The smallest entry of a node, and the node without it.
+popMin : Bal l r h -> Avl k v l -> k -> v -> Avl k v r -> (k, v, Shrunk k v h)
+popMin b l key val r =
+  case l of
+    Tip ->
+      (case b of
+        Even -> (key, val, Lost r)
+        RightHigh -> (key, val, Lost r))
+    Node lb ll lk lv lr ->
+      (case popMin lb ll lk lv lr of
+        (mk, mv, Kept l2) -> (mk, mv, Kept (Node b l2 key val r))
+        (mk, mv, Lost l2) -> (mk, mv, shrinkLeft b l2 key val r))
+
+-- A node's two subtrees, joined, the node gone: what is left is as high as
+-- the node was, or one lower.
+joined : Bal l r h -> Avl k v l -> Avl k v r -> Shrunk k v h
+joined b l r =
+  case r of
+    Tip ->
+      (case b of
+        Even -> Lost l
+        LeftHigh -> Lost l)
+    Node rb rl rk rv rr ->
+      (case popMin rb rl rk rv rr of
+        (mk, mv, Kept r2) -> Kept (Node b l mk mv r2)
+        (mk, mv, Lost r2) -> shrinkRight b l mk mv r2)
+
+insertAvl : {h : Nat} -> {k v : Type} -> {auto o : Ord k} -> k -> v -> Avl k v h -> Grown k v h
+insertAvl key val Tip = Grew (Node Even Tip key val Tip)
+insertAvl key val (Node b l at x r) =
+  case compare key at of
+    Less ->
+      (case insertAvl key val l of
+        Same l2 -> Same (Node b l2 at x r)
+        Grew l2 -> growLeft b l2 at x r)
+    Greater ->
+      (case insertAvl key val r of
+        Same r2 -> Same (Node b l at x r2)
+        Grew r2 -> growRight b l at x r2)
+    Equal -> Same (Node b l key val r)
+
+insertWithAvl
+   : {h : Nat}
+  -> {k v : Type}
+  -> {auto o : Ord k}
+  -> (v -> v -> v ! e)
+  -> k
+  -> v
+  -> Avl k v h
+  -> Grown k v h ! e
+insertWithAvl f key val Tip = Grew (Node Even Tip key val Tip)
+insertWithAvl f key val (Node b l at x r) =
+  case compare key at of
+    Less ->
+      (case insertWithAvl f key val l of
+        Same l2 -> Same (Node b l2 at x r)
+        Grew l2 -> growLeft b l2 at x r)
+    Greater ->
+      (case insertWithAvl f key val r of
+        Same r2 -> Same (Node b l at x r2)
+        Grew r2 -> growRight b l at x r2)
+    Equal -> Same (Node b l at (f val x) r)
+
+deleteAvl : {h : Nat} -> {k v : Type} -> {auto o : Ord k} -> k -> Avl k v h -> Shrunk k v h
+deleteAvl key Tip = Kept Tip
+deleteAvl key (Node b l at x r) =
+  case compare key at of
+    Less ->
+      (case deleteAvl key l of
+        Kept l2 -> Kept (Node b l2 at x r)
+        Lost l2 -> shrinkLeft b l2 at x r)
+    Greater ->
+      (case deleteAvl key r of
+        Kept r2 -> Kept (Node b l at x r2)
+        Lost r2 -> shrinkRight b l at x r2)
+    Equal -> joined b l r
+
+lookupAvl : {h : Nat} -> {k v : Type} -> {auto o : Ord k} -> k -> Avl k v h -> Maybe v
+lookupAvl key Tip = Nothing
+lookupAvl key (Node b l at x r) =
+  case compare key at of
+    Less -> lookupAvl key l
+    Greater -> lookupAvl key r
+    Equal -> Just x
+
+adjustAvl
+   : {h : Nat}
+  -> {k v : Type}
+  -> {auto o : Ord k}
+  -> k
+  -> (v -> v ! e)
+  -> Avl k v h
+  -> Avl k v h ! e
+adjustAvl key f Tip = Tip
+adjustAvl key f (Node b l at x r) =
+  case compare key at of
+    Less -> Node b (adjustAvl key f l) at x r
+    Greater -> Node b l at x (adjustAvl key f r)
+    Equal -> Node b l at (f x) r
+
+sizeAvl : {h : Nat} -> {k v : Type} -> Avl k v h -> Int
+sizeAvl Tip = 0
+sizeAvl (Node b l key val r) = 1 + sizeAvl l + sizeAvl r
+
+mapAvl : {h : Nat} -> {k a c : Type} -> (a -> c ! e) -> Avl k a h -> Avl k c h ! e
+mapAvl f Tip = Tip
+mapAvl f (Node b l key val r) = Node b (mapAvl f l) key (f val) (mapAvl f r)
+
+minAvl : {h : Nat} -> {k v : Type} -> Avl k v h -> Maybe (k, v)
+minAvl Tip = Nothing
+minAvl (Node b Tip key val r) = Just (key, val)
+minAvl (Node b l@(Node lb ll lk lv lr) key val r) = minAvl l
+
+maxAvl : {h : Nat} -> {k v : Type} -> Avl k v h -> Maybe (k, v)
+maxAvl Tip = Nothing
+maxAvl (Node b l key val Tip) = Just (key, val)
+maxAvl (Node b l key val r@(Node rb rl rk rv rr)) = maxAvl r
+
+-- Every `(key, value)` pair, in key order, pushed onto `acc`.
+pushInOrder : {h : Nat} -> {k v : Type} -> Vector (k, v) -> Avl k v h -> Vector (k, v)
+pushInOrder acc Tip = acc
+pushInOrder acc (Node b l key val r) = pushInOrder (V.pushBack (pushInOrder acc l) (key, val)) r
+
+-- Every `(key, value)` pair, in key order, in front of `acc`.
+consInOrder : {h : Nat} -> {k v : Type} -> List (k, v) -> Avl k v h -> List (k, v)
+consInOrder acc Tip = acc
+consInOrder acc (Node b l key val r) = consInOrder ((key, val) :: consInOrder acc r) l
+
+foldrAvl : {h : Nat} -> {k v c : Type} -> (k -> v -> c -> c ! e) -> c -> Avl k v h -> c ! e
+foldrAvl f z Tip = z
+foldrAvl f z (Node b l key val r) = foldrAvl f (f key val (foldrAvl f z r)) l
+
+forEachAvl : {h : Nat} -> {k v : Type} -> (k -> v -> () ! e) -> Avl k v h -> () ! e
+forEachAvl f Tip = ()
+forEachAvl f (Node b l key val r) =
+  let u = forEachAvl f l
+      w = f key val
+  in forEachAvl f r
+
+-- An insert's tree, as a map.
+grown : {h : Nat} -> {k v : Type} -> {auto o : Ord k} -> Grown k v h -> Map k v
+grown (Same t) = MapBy t
+grown (Grew t) = MapBy t
+
+-- A delete's tree, as a map.
+shrunk : {h : Nat} -> {k v : Type} -> {auto o : Ord k} -> Shrunk k v h -> Map k v
+shrunk (Kept t) = MapBy t
+shrunk (Lost t) = MapBy t
+
+-- ---------------------------------------------------------------------------
+-- Maps
+-- ---------------------------------------------------------------------------
+
 @pub
 empty : {k v : Type} -> {auto o : Ord k} -> Map k v
-empty = Tip
+empty = MapBy Tip
 
 @pub
 null : {k v : Type} -> {auto o : Ord k} -> Map k v -> Bool
-null Tip = True
-null (Node l key val r) = False
+null (MapBy Tip) = True
+null (MapBy (Node b l key val r)) = False
 
 @pub
 size : {k v : Type} -> {auto o : Ord k} -> Map k v -> Int
-size Tip = 0
-size (Node l key val r) = 1 + size l + size r
+size (MapBy t) = sizeAvl t
 
 -- `m` with `key` holding `val`, in place of what it held.
 @pub
 insert : {k v : Type} -> {auto o : Ord k} -> k -> v -> Map k v -> Map k v
-insert key val Tip = Node Tip key val Tip
-insert key val (Node l at x r) =
-  case compare key at of
-    Less -> Node (insert key val l) at x r
-    Greater -> Node l at x (insert key val r)
-    Equal -> Node l key val r
+insert key val (MapBy t) = grown (insertAvl key val t)
 
 @pub
 lookup : {k v : Type} -> {auto o : Ord k} -> k -> Map k v -> Maybe v
-lookup key Tip = Nothing
-lookup key (Node l at x r) =
-  case compare key at of
-    Less -> lookup key l
-    Greater -> lookup key r
-    Equal -> Just x
+lookup key (MapBy t) = lookupAvl key t
 
 @pub
 member : {k v : Type} -> {auto o : Ord k} -> k -> Map k v -> Bool
@@ -76,11 +320,7 @@ getOr default key m =
 -- Every `(key, value)` pair, in key order.
 @pub
 toVec : {k v : Type} -> {auto o : Ord k} -> Map k v -> Vector (k, v)
-toVec m = pushInOrder V.empty m
-
-pushInOrder : {k v : Type} -> {auto o : Ord k} -> Vector (k, v) -> Map k v -> Vector (k, v)
-pushInOrder acc Tip = acc
-pushInOrder acc (Node l key val r) = pushInOrder (V.pushBack (pushInOrder acc l) (key, val)) r
+toVec (MapBy t) = pushInOrder V.empty t
 
 @pub
 keys : {k v : Type} -> {auto o : Ord k} -> Map k v -> Vector k
@@ -97,11 +337,7 @@ fromVec ps = V.foldl (\(acc : Map k v) (p : (k, v)) -> insert (fst p) (snd p) ac
 -- Every `(key, value)` pair, in key order, as a `List`.
 @pub
 toList : {k v : Type} -> {auto o : Ord k} -> Map k v -> List (k, v)
-toList m = consInOrder Nil m
-
-consInOrder : {k v : Type} -> {auto o : Ord k} -> List (k, v) -> Map k v -> List (k, v)
-consInOrder acc Tip = acc
-consInOrder acc (Node l key val r) = consInOrder ((key, val) :: consInOrder acc r) l
+toList (MapBy t) = consInOrder Nil t
 
 @pub
 fromList : {k v : Type} -> {auto o : Ord k} -> List (k, v) -> Map k v
@@ -111,56 +347,27 @@ fromList ((key, val) :: rest) = insert key val (fromList rest)
 -- `f` given each value, the keys and the order as they were.
 @pub
 map : {k a b : Type} -> {auto o : Ord k} -> (a -> b ! e) -> Map k a -> Map k b ! e
-map f Tip = Tip
-map f (Node l key val r) = Node (map f l) key (f val) (map f r)
+map f (MapBy t) = MapBy (mapAvl f t)
 
 -- The entry with the smallest key, if there is one.
 @pub
 minEntry : {k v : Type} -> {auto o : Ord k} -> Map k v -> Maybe (k, v)
-minEntry Tip = Nothing
-minEntry (Node Tip key val r) = Just (key, val)
-minEntry (Node l@(Node ll lk lv lr) key val r) = minEntry l
+minEntry (MapBy t) = minAvl t
 
 -- The entry with the largest key, if there is one.
 @pub
 maxEntry : {k v : Type} -> {auto o : Ord k} -> Map k v -> Maybe (k, v)
-maxEntry Tip = Nothing
-maxEntry (Node l key val Tip) = Just (key, val)
-maxEntry (Node l key val r@(Node rl rk rv rr)) = maxEntry r
-
-deleteMin : {k v : Type} -> {auto o : Ord k} -> Map k v -> Map k v
-deleteMin Tip = Tip
-deleteMin (Node Tip key val r) = r
-deleteMin (Node l@(Node ll lk lv lr) key val r) = Node (deleteMin l) key val r
-
--- Two subtrees, every key of the first below every key of the second, as one.
-joined : {k v : Type} -> {auto o : Ord k} -> Map k v -> Map k v -> Map k v
-joined Tip r = r
-joined l Tip = l
-joined l r =
-  case minEntry r of
-    Nothing -> l
-    Just (mk, mv) -> Node l mk mv (deleteMin r)
+maxEntry (MapBy t) = maxAvl t
 
 -- `m` without `key`.
 @pub
 delete : {k v : Type} -> {auto o : Ord k} -> k -> Map k v -> Map k v
-delete key Tip = Tip
-delete key (Node l at x r) =
-  case compare key at of
-    Less -> Node (delete key l) at x r
-    Greater -> Node l at x (delete key r)
-    Equal -> joined l r
+delete key (MapBy t) = shrunk (deleteAvl key t)
 
 -- What `key` holds, given to `f`, if it holds anything.
 @pub
 adjust : {k v : Type} -> {auto o : Ord k} -> k -> (v -> v ! e) -> Map k v -> Map k v ! e
-adjust key f Tip = Tip
-adjust key f (Node l at x r) =
-  case compare key at of
-    Less -> Node (adjust key f l) at x r
-    Greater -> Node l at x (adjust key f r)
-    Equal -> Node l at (f x) r
+adjust key f (MapBy t) = MapBy (adjustAvl key f t)
 
 -- `insert`, combining with what `key` held as `f new old`.
 @pub
@@ -172,27 +379,17 @@ insertWith
   -> v
   -> Map k v
   -> Map k v ! e
-insertWith f key val Tip = Node Tip key val Tip
-insertWith f key val (Node l at x r) =
-  case compare key at of
-    Less -> Node (insertWith f key val l) at x r
-    Greater -> Node l at x (insertWith f key val r)
-    Equal -> Node l at (f val x) r
+insertWith f key val (MapBy t) = grown (insertWithAvl f key val t)
 
 -- The values, last key first, folded into `z`.
 @pub
 foldr : {k v b : Type} -> {auto o : Ord k} -> (k -> v -> b -> b ! e) -> b -> Map k v -> b ! e
-foldr f z Tip = z
-foldr f z (Node l key val r) = foldr f (f key val (foldr f z r)) l
+foldr f z (MapBy t) = foldrAvl f z t
 
 -- `f key val` of each entry, in key order, for what it does.
 @pub
 forEach : {k v : Type} -> {auto o : Ord k} -> (k -> v -> () ! e) -> Map k v -> () ! e
-forEach f Tip = ()
-forEach f (Node l key val r) =
-  let u = forEach f l
-      w = f key val
-  in forEach f r
+forEach f (MapBy t) = forEachAvl f t
 
 -- ---------------------------------------------------------------------------
 -- Comparing, showing and hashing
@@ -201,11 +398,7 @@ forEach f (Node l key val r) =
 -- Every `(key, value)` pair in key order, by the order the map's type
 -- names, which needs no `Ord` found where it is asked for.
 entries : {k v : Type} -> {o : Ord k} -> MapBy k o v -> List (k, v)
-entries m = entriesOnto Nil m
-
-entriesOnto : {k v : Type} -> {o : Ord k} -> List (k, v) -> MapBy k o v -> List (k, v)
-entriesOnto acc Tip = acc
-entriesOnto acc (Node l key val r) = entriesOnto ((key, val) :: entriesOnto acc r) l
+entries (MapBy t) = consInOrder Nil t
 
 -- Two maps are equal when their entries are, however they were built: both
 -- are in the one order their type names.

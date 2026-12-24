@@ -178,3 +178,31 @@ and reusing the rest from before, as Meadow's language server did with a
 package's binding groups (`meadow_compiler::focus`), is what would bring
 it down.
 
+## Ordered maps
+
+`ordmap/` times Std's `Map`, an AVL tree whose height is in its type
+(`idyll.idl`), beside the unbalanced search tree it replaced, copied into
+`unbalanced.idl`. Each inserts 2,999 keys, looks every one up and deletes
+every one, first with the keys in order and then scattered
+(`7919 * i % 2999`); both answer 8991002. `run.sh` builds each with
+`idyllic -o` and times it.
+
+    bench/ordmap/run.sh
+
+The cloud's Linux machine (4 cores), 2026-12-24, on Silo; milliseconds,
+start-up included.
+
+| | best | median |
+| --- | ---: | ---: |
+| AVL (Std) | 21 | 23 |
+| unbalanced (before) | 530 | 547 |
+
+Keys in order made the old tree a list as long as the map, so each insert
+and lookup took time linear in the size: that is nearly all of the 24-fold
+difference, and it grows with the map (at 4,999 keys it was 53 ms against
+1,648 ms). Timed a step at a time with `Std.Bench` on Glade at 4,999 keys,
+scattered keys keep even the old tree fairly low, and there the AVL tree
+was still 10 to 25% faster at inserting, looking up and deleting, being
+lower; deleting sorted keys in the order they went in was the one step the
+old tree won (1.2 ms against 5.8 ms), since its smallest key was always at
+the root.

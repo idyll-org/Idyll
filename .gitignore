@@ -9,4 +9,5 @@ target
 line-count.sh
 bench/build/
 bench/bytes/build/
+bench/ordmap/build/
 bench/*/*.exe
