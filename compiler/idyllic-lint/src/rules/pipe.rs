@@ -271,16 +271,20 @@ fn defined<'s>(src: &'s str, line: &Branch) -> Option<&'s str> {
     toks.first().filter(|t| t.0 == Kind::Lower).map(|t| &src[t.1..t.2])
 }
 
-/// The names an `if`'s condition, a `case`'s scrutinee or a guard writes,
-/// anywhere in `item`.
+/// The names that are the whole of an `if`'s condition, a `case`'s
+/// scrutinee or a guard, anywhere in `item`: what is split on there is
+/// the variable, refined in each branch (`if b and c` splits on a call).
 fn split_on<'s>(src: &'s str, item: &Branch) -> HashSet<&'s str> {
     fn find<'s>(src: &'s str, s: &Syntax, out: &mut HashSet<&'s str>) {
         let Syntax::Branch(b) = s else { return };
         if matches!(b.kind, Kind::IfE | Kind::CaseE | Kind::Guard | Kind::AltGuard) {
             if let Some(cond) = kids(b).get(1) {
+                let bare = unwrap(syntax::unparen(cond, src));
                 let mut toks = Vec::new();
-                syntax::tokens(cond, &mut toks);
-                out.extend(toks.iter().filter(|t| t.0 == Kind::Lower).map(|t| &src[t.1..t.2]));
+                syntax::tokens(bare, &mut toks);
+                if let [(Kind::Lower, from, to)] = toks[..] {
+                    out.insert(&src[from..to]);
+                }
             }
         }
         b.kids.iter().for_each(|k| find(src, k, out));

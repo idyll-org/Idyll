@@ -121,12 +121,13 @@ unwritten: `|>`'s grade variable takes them, and a field the clause
 matches is "used (0..1) * ?0 times" against its grade `?0`. Nor does the
 rule look in the right-hand side of a local value (`let` or `where`) with
 no signature that an `if`, a `case` or a guard of the definition splits
-on: there a call of a function whose effects are a variable, as `|>`'s
-are, leaves them unknown while the value is checked, the checker takes it
-for one with effects, which types can't see, and the `if` on it refines
-it to `True` and `False` in each branch, where what is still to be solved
-(`V.empty`'s element) can't be. A signature on the value, `b : Bool`, lets
-the chain be piped.
+on, its name the whole condition (`if b`, not `if b and c`): there a call
+of a function whose effects are a variable, as `|>`'s are, leaves them
+unknown while the value is checked, the checker takes it for one with
+effects, which types can't see, and the `if` on it refines it to `True`
+and `False` in each branch, where what is still to be solved (`V.empty`'s
+element) can't be. A signature on the value, `b : Bool`, lets the chain be
+piped.
 
 `|>`'s type, `(x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e`, does
 not depend on `x`, and takes `a` and `b` in `Type`. So a call is a step only

@@ -27,6 +27,10 @@ signed lock xs =
     withOpts = xs |> V.reverse |> V.isEmpty |> not
   in if withOpts then Nil else Gap :: Nil
 
--- and a value no condition splits on
+-- and a value no condition splits on: a condition that is a call splits on
+-- what the call gives
 unsplit : Vector Int -> Int
 unsplit xs = let n = xs |> V.reverse |> V.reverse |> V.length in n + 1
+
+called : Bool -> Vector Int -> Int
+called lock xs = let full = xs |> V.reverse |> V.isEmpty |> not in if full and lock then 1 else 0
