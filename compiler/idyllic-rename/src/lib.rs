@@ -73,6 +73,10 @@ pub enum RenameError {
     /// `includeStr "path"` where that file cannot be read: the path it
     /// looked for, and why
     IncludeStrUnreadable { path: String, why: String, missing: bool, span: Span },
+    /// `includeStr "path"` where that file is outside the repository (or
+    /// package) the module is in (see [`include_root`]): the file, and
+    /// where it had to be
+    IncludeStrOutside { path: String, root: String, span: Span },
 }
 
 impl RenameError {
@@ -111,6 +115,11 @@ impl RenameError {
             RenameError::IncludeStrUnreadable { path, why, missing, span } => {
                 Diagnostic::error(format!("cannot embed {path}: {why}"))
                     .label(*span, if *missing { "no such file" } else { "this file cannot be read as text" })
+            }
+            RenameError::IncludeStrOutside { path, root, span } => {
+                Diagnostic::error(format!("cannot embed {path}: it is outside {root}"))
+                    .label(*span, "a file outside the repository this module is in")
+                    .help("includeStr reads the files of the repository the module is in (or, outside one, of its package)")
             }
             RenameError::DuplicateModule { path, span } => Diagnostic::error(format!("the package has a module {path} already"))
                 .label(*span, "a second module of this name")
@@ -165,6 +174,68 @@ pub fn embedded_digest(text: &str) -> u64 {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     h
+}
+
+/// The most `includeStr` embeds of one file. A program's text is not that
+/// big; a file that is -- or a device, which never ends -- is refused, not
+/// read until memory runs out.
+pub const MOST_EMBEDDED: u64 = 16 * 1024 * 1024;
+
+/// Where `includeStr` in a module whose file is in `dir` may read: the
+/// repository the file is in (the nearest directory above it with a
+/// `.git`); outside one, its package (the nearest with an `Idyll.toml` or
+/// `Idyll.pkg`, or the one holding the `src` it is under); and failing both,
+/// `dir` itself. A dependency's files, which are a repository of their own,
+/// so read only what that repository holds, and nothing else on the machine.
+pub fn include_root(dir: &std::path::Path) -> std::path::PathBuf {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let found = dir
+        .ancestors()
+        .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
+        .or_else(|| dir.ancestors().find(|a| a.join("Idyll.toml").is_file() || a.join("Idyll.pkg").is_file()))
+        .or_else(|| dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "src")).and_then(std::path::Path::parent));
+    found.map_or(dir.clone(), std::path::Path::to_path_buf)
+}
+
+/// Why a file could not be embedded.
+#[derive(Debug)]
+pub enum Unembeddable {
+    /// it could not be read: why, and whether it is not there at all
+    Unreadable(String, bool),
+    /// it is outside the directory it had to be in
+    Outside(std::path::PathBuf),
+}
+
+/// The text of the file at `at`, for `includeStr`, with where it is,
+/// symlinks resolved. It has to be a file -- not a directory, a device or a
+/// pipe -- of at most [`MOST_EMBEDDED`] bytes, and, when `within` is given,
+/// under that directory once every link and `..` is resolved.
+pub fn read_embedded(at: &std::path::Path, within: Option<&std::path::Path>) -> Result<(std::path::PathBuf, String), Unembeddable> {
+    use std::io::Read;
+    let io = |e: std::io::Error| Unembeddable::Unreadable(e.to_string(), e.kind() == std::io::ErrorKind::NotFound);
+    let real = std::fs::canonicalize(at).map_err(io)?;
+    if let Some(root) = within {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        if !real.starts_with(&root) {
+            return Err(Unembeddable::Outside(root));
+        }
+    }
+    let meta = std::fs::metadata(&real).map_err(io)?;
+    if !meta.is_file() {
+        let what = if meta.is_dir() { "it is a directory" } else { "it is not a file" };
+        return Err(Unembeddable::Unreadable(what.to_string(), false));
+    }
+    let too_big = || Unembeddable::Unreadable(format!("it is larger than the {} MiB includeStr embeds", MOST_EMBEDDED >> 20), false);
+    if meta.len() > MOST_EMBEDDED {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&real).and_then(|f| f.take(MOST_EMBEDDED + 1).read_to_end(&mut bytes)).map_err(io)?;
+    if bytes.len() as u64 > MOST_EMBEDDED {
+        return Err(too_big());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| Unembeddable::Unreadable("stream did not contain valid UTF-8".to_string(), false))?;
+    Ok((real, text))
 }
 
 /// A name as it is written, and what it was resolved to: its binding, where
@@ -247,6 +318,10 @@ struct Renamer {
     /// each record's fields, in order, by the record type's unique: each
     /// one's name and its projection's unique (`Point.x`)
     fields: HashMap<usize, Vec<(String, usize)>>,
+    /// the codata types, this package's and those of the packages it
+    /// depends on: their destructors are in `fields`, read as a record's
+    /// fields are, `s.Head` (docs/CODATA.md)
+    codatas: std::collections::HashSet<usize>,
     /// the definitions marked `@terminating`
     terminating: std::collections::HashSet<usize>,
     /// the definitions marked `@test`, in order
@@ -538,6 +613,7 @@ pub fn rename_part(
             .filter(|d: &&hir::DataDecl| own(&d.name.unique))
             .filter_map(|d| Some((d.name.unique?, r.fields.get(&d.name.unique?)?.clone())))
             .collect(),
+        codatas: datas.iter().filter(|d: &&hir::DataDecl| own(&d.name.unique) && d.codata).filter_map(|d| d.name.unique).collect(),
         defaults: datas
             .iter()
             .filter(|d: &&hir::DataDecl| own(&d.name.unique))
@@ -650,6 +726,7 @@ impl Renamer {
             twins: HashMap::new(),
             twin_types: HashMap::new(),
             fields: HashMap::new(),
+            codatas: Default::default(),
             terminating: Default::default(),
             tests: Vec::new(),
             exports: Vec::new(),
@@ -721,6 +798,13 @@ impl Renamer {
             })
             .collect();
         let defs = self.bind_decls(decls);
+        // a codata type's destructors, read off a value as a record's fields
+        // are, `s.Head`, and named in a copattern, `(f x).Head`
+        for (d, (name, dtors)) in datas.iter().zip(&data_names) {
+            let (true, Some(u)) = (d.node.codata, name.unique) else { continue };
+            self.codatas.insert(u);
+            self.fields.insert(u, dtors.iter().filter_map(|x| Some((x.text.clone(), x.unique?))).collect());
+        }
         // a record's fields, by their projections, which the parser named
         // `Point.x` and are bound (under that name) with the definitions
         for (d, (name, _)) in datas.iter().zip(&data_names) {
@@ -886,6 +970,7 @@ impl Renamer {
         self.supers.extend(names.supers.iter().cloned());
         self.methods.extend(names.methods.iter().cloned());
         self.match_patterns.extend(names.match_patterns.iter().copied());
+        self.codatas.extend(names.codatas.iter().copied());
     }
 
     /// May the current module see something of module `owner`'s, that is
@@ -1445,7 +1530,7 @@ impl Renamer {
     fn record_named(&mut self, name: &ast::Ident, report: bool) -> Option<(usize, Ident, Vec<String>)> {
         let ty = self.as_type(|r| r.use_name(name));
         let u = ty.unique?;
-        let Some(fields) = self.fields.get(&u) else {
+        let Some(fields) = self.fields.get(&u).filter(|_| !self.codatas.contains(&u)) else {
             if report {
                 self.errors.push(RenameError::Record {
                     message: format!("{} is not a record", name.node),
@@ -1616,6 +1701,15 @@ impl Renamer {
     /// error of there being none.
     fn the_records_with(&mut self, wanted: &[&str], span: Span, what: &str) -> Option<Vec<(usize, Vec<(String, usize)>)>> {
         let found = self.records_with(wanted);
+        // (a destructor, `s.Head`, is upper case, as no field is)
+        if found.is_empty() && wanted.iter().all(|w| w.starts_with(|c: char| c.is_uppercase())) {
+            self.errors.push(RenameError::Record {
+                message: format!("no codata type in scope has the destructor{} {}", if wanted.len() == 1 { "" } else { "s" }, wanted.join(", ")),
+                label: format!("{what} a codata value's destructors, which this does not name"),
+                span,
+            });
+            return None;
+        }
         if found.is_empty() {
             self.errors.push(RenameError::Record {
                 message: format!("no record in scope has the field{} {}", if wanted.len() == 1 { "" } else { "s" }, wanted.join(", ")),
@@ -1645,6 +1739,49 @@ impl Renamer {
         }
         let e = self.rename_term(e);
         Some(self.node(span, hir::TermKind::App(Box::new(head), Box::new(e))))
+    }
+
+    /// A destructor named in a copattern, `.Head`, or a `cocase`'s
+    /// alternative: of the codata types in scope with one of that name, the
+    /// first; the checker takes the one of the type it observes, by name,
+    /// where several have one. `Stream.Head`, written with its type, is
+    /// that type's.
+    fn destructor(&mut self, d: &ast::Ident) -> Ident {
+        if d.node.contains('.') {
+            return self.as_term(|r| r.use_name(d));
+        }
+        let found = self.records_with(&[d.node.as_str()]);
+        let dtor = found
+            .iter()
+            .filter(|(t, _)| self.codatas.contains(t))
+            .find_map(|(_, fs)| fs.iter().find(|(f, _)| *f == d.node).map(|&(_, u)| u));
+        if dtor.is_none() {
+            self.errors.push(RenameError::Record {
+                message: format!("no codata type in scope has the destructor {}", d.node),
+                label: "a copattern names a codata type's destructor, which this is not".into(),
+                span: d.span,
+            });
+        }
+        if let Some(u) = dtor {
+            self.occurrences.push(Occurrence { span: d.span, unique: u, binds: false, choice: None });
+        }
+        Ident { unique: dtor, text: d.node.clone() }
+    }
+
+    /// `cocase D x -> a; ..`: a function of no arguments, defined by
+    /// equations each of which is a copattern, `.D x = a`, for matching to
+    /// split on (see [`hir::PatKind::Proj`]).
+    fn cocase(&mut self, alts: &[ast::CoAlt], span: Span) -> hir::Term {
+        let clauses = alts
+            .iter()
+            .map(|alt| {
+                let mut pats = vec![Spanned::new(ast::Pat::Proj(alt.dtor.clone()), alt.dtor.span)];
+                pats.extend(alt.pats.iter().cloned());
+                let at = rhs_span(&alt.rhs).map_or(alt.dtor.span, |r| alt.dtor.span.merge(r));
+                self.rename_clause(at, &pats, None, &alt.rhs)
+            })
+            .collect();
+        self.node(span, hir::TermKind::Match(clauses))
     }
 
     /// `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`.
@@ -1736,7 +1873,10 @@ impl Renamer {
     /// `includeStr "path"` as the text of that file, read now: what the
     /// program has is a string literal, with no trace at run time that it
     /// came from anywhere. The path is taken beside the file that wrote it
-    /// (see [`ModuleSource::dir`]), and an absolute one as it is.
+    /// (see [`ModuleSource::dir`]), and an absolute one as it is; either way
+    /// it is a file of the repository that file is in (see [`include_root`]
+    /// and [`read_embedded`]). A module with no file, as the REPL's entries
+    /// are, is what someone typed, and reads where they are.
     fn include_str(&mut self, sp: Span, arg: &LTerm) -> hir::Term {
         let empty = |r: &mut Self| r.node(sp, hir::TermKind::Lit(ast::Lit::Str(String::new())));
         let ast::Term::Lit(ast::Lit::Str(path)) = &arg.node else {
@@ -1745,22 +1885,29 @@ impl Renamer {
         };
         let given = std::path::Path::new(path);
         let dir = self.current.and_then(|c| self.modules[c].dir.clone());
+        let within = dir.as_deref().filter(|d| !d.as_os_str().is_empty()).map(include_root);
         let at = match dir {
             Some(dir) if !given.is_absolute() && !dir.as_os_str().is_empty() => dir.join(given),
             _ => given.to_path_buf(),
         };
-        match std::fs::read_to_string(&at) {
-            Ok(text) => {
-                let recorded = std::fs::canonicalize(&at).unwrap_or_else(|_| at.clone());
+        match read_embedded(&at, within.as_deref()) {
+            Ok((recorded, text)) => {
                 self.embedded.push((recorded.to_string_lossy().into_owned(), embedded_digest(&text)));
                 self.node(sp, hir::TermKind::Lit(ast::Lit::Str(text)))
             }
-            Err(e) => {
-                let missing = e.kind() == std::io::ErrorKind::NotFound;
+            Err(Unembeddable::Unreadable(why, missing)) => {
                 self.errors.push(RenameError::IncludeStrUnreadable {
                     path: at.display().to_string(),
-                    why: e.to_string(),
+                    why,
                     missing,
+                    span: arg.span,
+                });
+                empty(self)
+            }
+            Err(Unembeddable::Outside(root)) => {
+                self.errors.push(RenameError::IncludeStrOutside {
+                    path: at.display().to_string(),
+                    root: root.display().to_string(),
                     span: arg.span,
                 });
                 empty(self)
@@ -1926,6 +2073,7 @@ impl Renamer {
                 // (reported; nothing to say about it after)
                 None => self.node(sp, H::Var(Ident { unique: None, text: "_".into() })),
             },
+            A::Cocase(alts) => self.cocase(alts, sp),
             A::Update(e, values) => match self.record_update(e, values, sp) {
                 Some(rebuilt) => rebuilt,
                 // (reported; nothing to say about it after)
@@ -2064,7 +2212,7 @@ impl Renamer {
                 self.bind_pattern(q, names);
                 self.in_implicit_pattern = outer;
             }
-            ast::Pat::Wild | ast::Pat::Lit(_) | ast::Pat::Dot(_) => {}
+            ast::Pat::Wild | ast::Pat::Lit(_) | ast::Pat::Dot(_) | ast::Pat::Proj(_) => {}
         }
     }
 
@@ -2108,6 +2256,7 @@ impl Renamer {
                 None => hir::PatKind::Wild,
             },
             ast::Pat::Implicit(icit, q) => hir::PatKind::Implicit(*icit, Box::new(self.rename_pattern(q, names))),
+            ast::Pat::Proj(d) => hir::PatKind::Proj(self.destructor(d)),
             ast::Pat::Wild => hir::PatKind::Wild,
             ast::Pat::Lit(l) => hir::PatKind::Lit(l.clone()),
             ast::Pat::Dot(e) => hir::PatKind::Dot(self.as_term(|r| r.rename_term(e))),
@@ -2207,7 +2356,7 @@ impl Renamer {
                         Ident { unique: found, text: c.node.clone() }
                     };
                     let seq = d.node.seq.as_ref().map(|s| (own(r, &s.nil), own(r, &s.cons)));
-                    hir::DataDecl { id, name, params, kind, ctors, seq, linear: r.linear, is_trait: d.node.is_trait }
+                    hir::DataDecl { id, name, params, kind, ctors, seq, linear: r.linear, is_trait: d.node.is_trait, codata: d.node.codata }
                 })
             })
             .collect()
@@ -2612,5 +2761,7 @@ fn free_variables(t: &LTerm, bound: &mut Vec<String>, known: &dyn Fn(&str) -> bo
             bound.truncate(bound.len() - n);
         }
         A::Case(scrutinee, _) | A::Handle(scrutinee, _) => free_variables(scrutinee, bound, known, out),
+        // (as a `case`'s alternatives are not looked in)
+        A::Cocase(_) => {}
     }
 }

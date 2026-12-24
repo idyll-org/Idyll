@@ -90,7 +90,11 @@ spin n act = if n <= 0 then () else let x = act () in spin (n - 1) act
 
 -- Nanoseconds for `n` calls, the loop around them included.
 timeLoop : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int ! {Time | e}
-timeLoop n act = let start = monotonic () in let u = spin n act in monotonic () - start
+timeLoop n act =
+  let
+    start = monotonic ()
+    u = spin n act
+  in monotonic () - start
 
 -- The loop itself, with nothing in it, which every measurement has taken
 -- off it: in an interpreter, calling an empty closure a million times
@@ -133,15 +137,10 @@ benchUnitsWith
 benchUnitsWith config name units act =
   let
     w = warmUp (monotonic () + config.warmupNanos) act
-  in let
     n = calibrate 1 act config.sampleNanos
-  in let
     overhead = loopOverhead n
-  in let
     raw = collect (BenchConfig.samples config) n act V.empty
-  in let
     perCall = sortVector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw)
-  in let
     mid = middle perCall
   in Report {
     name = name,
@@ -238,7 +237,6 @@ report : (reports : Vector Report) -> () ! Console
 report reports =
   let
     a = println header
-  in let
     b = println (S.repeat "-" 78)
   in V.forEach (\(r : Report) -> println (formatReport r)) reports
 

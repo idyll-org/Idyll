@@ -248,6 +248,7 @@ fn token_name(token: &Token, text: &str) -> &'static str {
         Module => "Module",
         Use => "Use",
         Data => "Data",
+        Codata => "Codata",
         Type => "TypeUpper",
         Let => "Let",
         In => "In",
@@ -256,6 +257,7 @@ fn token_name(token: &Token, text: &str) -> &'static str {
         Handle => "Handle",
         With => "With",
         Case => "Case",
+        Cocase => "Cocase",
         And => "And",
         Or => "Or",
         Of => "Of",
@@ -450,7 +452,8 @@ impl Names {
 ///
 /// - a definition's signature and its equations share `value:<name>`, with
 ///   the roles `signature` and `definition` (an operator's name is in
-///   parentheses, `value:(<+>)`);
+///   parentheses, `value:(<+>)`; a type alias, `Player : Type`, is a value
+///   too, `value:Player`, as `idyll names` has it);
 /// - a data type or a record is `type:<Name>`, each of its constructors
 ///   `type:<Name>/<Constructor>` and each of a record's fields
 ///   `type:<Name>/<field>`;
@@ -609,8 +612,8 @@ fn line_declares(line: &Node, source: &str) -> Option<(String, &'static str)> {
 }
 
 /// The name an equation's or a signature's left-hand side defines: its first
-/// name, or the operator it is written with (`a <+> b`, `(<+>) : ...`), in
-/// parentheses.
+/// name (upper case for a type alias, `Player`), or the operator it is
+/// written with (`a <+> b`, `(<+>) : ...`), in parentheses.
 fn defined_name(chain: &Node, source: &str) -> Option<String> {
     let operator = |leaf: &Node| -> Option<String> {
         if !leaf.leaf {
@@ -628,7 +631,8 @@ fn defined_name(chain: &Node, source: &str) -> Option<String> {
     }
     let atom = first(chain, &["App"])?.children.iter().find(|child| !child.trivia)?;
     match atom.kind.as_str() {
-        "Name" => token(atom, "LowerIdent", source),
+        // a type alias's, `Player : Type`, is a value's whose name is upper case
+        "Name" => token(atom, "LowerIdent", source).or_else(|| token(atom, "UpperIdent", source)),
         "OpName" => atom.children.iter().find(|child| !child.trivia && child.kind != "LParen").and_then(operator),
         _ => None,
     }

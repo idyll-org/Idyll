@@ -157,19 +157,30 @@ pub fn binary(lhs: LTerm, op: Ident, rhs: LTerm) -> LTerm {
 }
 
 /// A chain of operands and the operators between them, `a + b * c`,
-/// grouped by the operators' fixities; or, where two operators of one level
-/// do not group the same way, the second of them and why.
-pub fn group(first: LTerm, rest: Vec<(Ident, LTerm)>, fixities: &Fixities) -> Result<LTerm, (Ident, String)> {
-    let mut rest = rest.into_iter().peekable();
-    climb(first, 0, &mut rest, fixities)
+/// grouped by the operators' fixities; and, where two operators of one
+/// level do not group the same way, the second of them and why, with the
+/// chain read as if it grouped to the left.
+///
+/// The operators are grouped once on their own, to find whether they can
+/// be, and then with their operands, which are moved into the tree, never
+/// copied: an operand is a whole subterm, and copying it at every level of
+/// a nested expression is quadratic in how deep it nests.
+pub fn group(first: LTerm, rest: Vec<(Ident, LTerm)>, fixities: &Fixities) -> (LTerm, Option<(Ident, String)>) {
+    let ops: Vec<(Ident, ())> = rest.iter().map(|(op, _)| (op.clone(), ())).collect();
+    if let Err(e) = climb((), 0, &mut ops.into_iter().peekable(), fixities, &mut |(), _, ()| ()) {
+        return (rest.into_iter().fold(first, |l, (op, r)| binary(l, op, r)), Some(e));
+    }
+    let grouped = climb(first, 0, &mut rest.into_iter().peekable(), fixities, &mut binary);
+    (grouped.expect("the operators group, as they did alone"), None)
 }
 
-fn climb(
-    mut lhs: LTerm,
+fn climb<T>(
+    mut lhs: T,
     min: u8,
-    rest: &mut std::iter::Peekable<std::vec::IntoIter<(Ident, LTerm)>>,
+    rest: &mut std::iter::Peekable<std::vec::IntoIter<(Ident, T)>>,
     fixities: &Fixities,
-) -> Result<LTerm, (Ident, String)> {
+    join: &mut impl FnMut(T, Ident, T) -> T,
+) -> Result<T, (Ident, String)> {
     while let Some(here) = rest.peek().map(|(op, _)| of(&op.node, fixities)) {
         if here.level < min {
             break;
@@ -177,10 +188,10 @@ fn climb(
         let (op, mut rhs) = rest.next().expect("peeked");
         while let Some((next, after)) = rest.peek().map(|(o, _)| (o.clone(), of(&o.node, fixities))) {
             if after.level > here.level {
-                rhs = climb(rhs, here.level + 1, rest, fixities)?;
+                rhs = climb(rhs, here.level + 1, rest, fixities, join)?;
             } else if after.level == here.level {
                 match (here.assoc, after.assoc) {
-                    (Assoc::Right, Assoc::Right) => rhs = climb(rhs, here.level, rest, fixities)?,
+                    (Assoc::Right, Assoc::Right) => rhs = climb(rhs, here.level, rest, fixities, join)?,
                     (Assoc::Left, Assoc::Left) => break,
                     _ => {
                         let why = if here == after {
@@ -198,7 +209,7 @@ fn climb(
                 break;
             }
         }
-        lhs = binary(lhs, op, rhs);
+        lhs = join(lhs, op, rhs);
     }
     Ok(lhs)
 }

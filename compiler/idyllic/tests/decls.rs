@@ -540,11 +540,11 @@ fn a_parse_error_in_a_right_hand_side_is_reported_where_it_is() {
     // not at the `=` (or `->`) that another reading of the line stopped at
     rejects(
         "main : () -> () ! Eff\nmain () =\n  let s = (\\y -> ) in ()\n",
-        &["parse error: found ')' expected '\\', 'let', 'case', 'if', 'handle', '(', '{', or atom"],
+        &["parse error: found ')' expected '\\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom"],
     );
     rejects(
         "f : (m : Maybe Int) -> Int\nf m = case m of\n  Just n -> (n, )\n  Nothing -> 0\n\nf Nothing",
-        &["parse error: found ')' expected '\\', 'let', 'case', 'if', 'handle', '(', '{', or atom"],
+        &["parse error: found ')' expected '\\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom"],
     );
 }
 

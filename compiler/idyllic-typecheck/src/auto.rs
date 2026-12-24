@@ -104,6 +104,9 @@ pub(super) struct DeferredAuto {
     wanted: VTy,
     /// put off till the end of the definition (see `auto_argument_in`)
     later: bool,
+    /// whether what is found is used at run time: given for a parameter
+    /// whose grade is not `0`
+    runtime: bool,
     /// The unsolved metas its type was last read back with, and how far the
     /// unfolding of definitions had got then (see [`Checker::unfoldings`]).
     /// Until one of them is solved or something more unfolds, it reads back
@@ -117,20 +120,22 @@ pub(super) struct DeferredAuto {
 impl Checker {
     /// The auto argument of type `wanted`, for the term at `node`.
     pub(super) fn auto_argument(&mut self, ctx: &Ctx, node: NodeId, wanted: VTy) -> Rc<Core> {
-        self.auto_argument_in(ctx, node, wanted, false)
+        self.auto_argument_in(ctx, node, wanted, false, true)
     }
 
     /// The same; put off till the end of the definition if `later`, when
     /// the rest of the function's type mentions the argument (`MapBy k o v`
     /// after `{auto o : Ord k}`): then what it is applied to says which it
     /// is, as unification finds, whatever order it comes in, and a search
-    /// is made only if nothing does.
-    pub(super) fn auto_argument_in(&mut self, ctx: &Ctx, node: NodeId, wanted: VTy, later: bool) -> Rc<Core> {
+    /// is made only if nothing does. `runtime` if what is found is used at
+    /// run time (see [`Checker::charge_found`]).
+    pub(super) fn auto_argument_in(&mut self, ctx: &Ctx, node: NodeId, wanted: VTy, later: bool, runtime: bool) -> Rc<Core> {
         if later || !self.known(ctx, &wanted) {
             let meta = self.new_meta(node, MetaOrigin::Inferred("an auto argument".into()), None, Rc::new([]));
             self.placeholders.insert(meta);
             let unfoldings = self.unfoldings;
-            self.deferred_autos.push(DeferredAuto { meta, node, ctx: ctx.clone(), wanted, later, waits_on: Vec::new(), unfoldings });
+            let d = DeferredAuto { meta, node, ctx: ctx.clone(), wanted, later, runtime, waits_on: Vec::new(), unfoldings };
+            self.deferred_autos.push(d);
             return Rc::new(Core::Meta(meta));
         }
         match self.search(ctx, node, &wanted, 0) {
@@ -271,6 +276,12 @@ impl Checker {
                 self.error(d.node, TypeErrorKind::UnknownInstance(wanted));
                 Rc::new(Core::Error)
             };
+            // (the binders it uses were left before it was found)
+            if d.runtime {
+                for lvl in self.binders_found(&d.ctx, &found) {
+                    self.found_unseen(&d.ctx, d.node, lvl);
+                }
+            }
             let value = self.eval(&d.ctx.env, &found);
             if let MetaEntry::Unsolved(info) = &self.metas[d.meta] {
                 let info = info.clone();
@@ -280,6 +291,56 @@ impl Checker {
             progress = true;
         }
         progress
+    }
+
+    /// Charge what `found`, an auto argument for a parameter of grade
+    /// `grade` in `ctx`, uses of the auto binders in scope to them, to
+    /// `usage`, as a use of them written there would be. One no name is
+    /// charged for (bound for an auto parameter a lambda does not name) is
+    /// held to its grade at once, as one whose search waited is.
+    pub(super) fn charge_found(&mut self, ctx: &Ctx, node: NodeId, found: &Rc<Core>, grade: &Rc<Value>, usage: &mut Usage) {
+        let grade = self.to_poly(grade.clone());
+        if grade.is_zero() {
+            return;
+        }
+        for lvl in self.binders_found(ctx, found) {
+            match ctx.binders[lvl].key {
+                Some(key) => *usage = std::mem::take(usage) + Usage::var(key).scale(&grade),
+                None => self.found_unseen(ctx, node, lvl),
+            }
+        }
+    }
+
+    /// The auto binders of `ctx` that `found`, a term there, uses at run
+    /// time, by level, once for each use: not where it is erased.
+    fn binders_found(&self, ctx: &Ctx, found: &Rc<Core>) -> Vec<Lvl> {
+        let used = std::cell::RefCell::new(Vec::new());
+        found.transform(0, &|c, d| match &**c {
+            Core::Runtime(core::Note::Erased, _) => Some(c.clone()),
+            Core::Var(i, _) if *i >= d && i - d < ctx.lvl => {
+                let lvl = ctx.lvl - (i - d) - 1;
+                if ctx.binders[lvl].auto {
+                    used.borrow_mut().push(lvl);
+                }
+                None
+            }
+            _ => None,
+        });
+        used.into_inner()
+    }
+
+    /// The auto binder at `lvl` of `ctx`, taken at `node` where its uses
+    /// cannot be counted (they could be any number, for all that is known
+    /// there): it is to allow as many as that.
+    fn found_unseen(&mut self, ctx: &Ctx, node: NodeId, lvl: Lvl) {
+        let Some(allowed) = ctx.binders[lvl].grade.clone() else { return };
+        let used = Poly::constant(Grade::ANY);
+        if self.grade_fits(ctx, &used, allowed.clone()) {
+            return;
+        }
+        let name = ctx.slot_name(lvl).clone();
+        let (used, allowed) = (self.quote(ctx.lvl, used.into_value()), self.quote(ctx.lvl, allowed));
+        self.error(node, TypeErrorKind::UsageMismatch { name, used, allowed, in_type: false, operation: None });
     }
 
     /// What there is of type `wanted`: an auto binder in scope, or a hint.
@@ -511,6 +572,7 @@ impl Checker {
             deferred_literals: self.deferred_literals.len(),
             ahead_uses: self.ahead_uses.len(),
             linear_wants: self.linear_wants.len(),
+            row_wants: self.row_wants.len(),
         }
     }
 
@@ -529,6 +591,7 @@ impl Checker {
         self.deferred_literals.truncate(mark.deferred_literals);
         self.ahead_uses.truncate(mark.ahead_uses);
         self.linear_wants.truncate(mark.linear_wants);
+        self.row_wants.truncate(mark.row_wants);
         // (what those left were waiting on, if it was made since, is
         // forgotten, its number to be another's: they are looked at again)
         self.autos_waiting.removed(mark.deferred_autos);
@@ -953,6 +1016,7 @@ pub(super) struct Mark {
     deferred_literals: usize,
     ahead_uses: usize,
     linear_wants: usize,
+    row_wants: usize,
 }
 
 /// Whether a hint whose type comes to `hint` could give what comes to

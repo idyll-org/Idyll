@@ -179,6 +179,47 @@ fn structural_recursion_is_total() {
     accepts(&format!("{NAT}double : Nat -> Nat\ndouble Z = Z\ndouble (S n) = S (S (double n))\n"));
 }
 
+/// A stream whose tail is a function that says it may not end: what calls
+/// the definition again only in such a function is a call made where `Div`
+/// is allowed, which the definition need not say of itself.
+const STREAM: &str = "record Stream = { head : Int, tail : () -> Stream ! Div }\n\n";
+const NATS: &str = "nats : Int -> Stream\nnats n = Stream { head = n, tail = \\u -> nats (n + 1) }\n\n";
+
+#[test]
+fn a_recursion_only_in_a_lambda_that_says_div_needs_no_div_of_its_own() {
+    assert_eq!(value(&format!("{STREAM}{NATS}(((nats 3).tail ()).tail ()).head")), "5 : Int");
+    // a constant, and a definition in a `where`, as well
+    accepts(&format!("{STREAM}ones : Stream\nones = Stream {{ head = 1, tail = \\u -> ones }}\n\n((ones.tail ()).tail ()).head"));
+    accepts(&format!(
+        "{STREAM}from : Int -> Stream\nfrom n = go n\n  where\n    go : Int -> Stream\n    go k = Stream {{ head = k, tail = \\u -> go (k + 1) }}\n\n(from 1).head"
+    ));
+    // a tail that does not say so is no such lambda
+    rejects(
+        "record Pure = { first : Int, rest : () -> Pure }\n\ncount : Int -> Pure\ncount n = Pure { first = n, rest = \\u -> count (n + 1) }\n",
+        &["count may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    // nor is a call outside one, beside it or with nothing between
+    rejects(
+        &format!("{STREAM}loop : Int -> Stream\nloop n = Stream {{ head = (loop n).head, tail = \\u -> loop n }}\n"),
+        &["loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    rejects(
+        &format!("{STREAM}spinS : Int -> Stream\nspinS n = spinS (n + 1)\n"),
+        &["spinS may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    // and running one has the effect `Div`, which a pure definition is not
+    // allowed
+    rejects(
+        "record Later = { force : () -> Int ! Div }\n\nf : Int -> Int\nf n = (Later { force = \\u -> f n }).force ()\n",
+        &["effects not allowed: this has the effects Div, but its type allows none"],
+    );
+    // such a definition ends, but is not unfolded in a type, where what is
+    // in the lambda would unfold for ever
+    let same = "data Same : Int -> Int -> Type where\n  Refl : Same n n\n\n";
+    let got = diags(&run(&format!("{STREAM}{NATS}{same}zero : Same ((nats 0).head) 0\nzero = Same.Refl\n")));
+    assert!(got.iter().any(|e| e.starts_with("type mismatch")), "{got:#?}");
+}
+
 #[test]
 fn a_program_may_diverge() {
     let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };
@@ -986,6 +1027,62 @@ fn a_row_has_one_of_each_effect() {
          handle both () with\n  get _ k -> k (\"text\", 41)\n  put p k -> k ()\n"
     );
     assert_eq!(value(&src), "42 : Int");
+}
+
+// A row variable beside an effect stands for effects without it, so that a
+// row has one of each: what says so is the signature that binds it, and a
+// handler answers only what its row variables are known to lack, as every
+// use of that signature gives it such a row.
+#[test]
+fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
+    let state = "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
+    let run = "threadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\n\
+               threadSt body = handle body () with\n  \
+                 return x -> \\(st : s) -> x\n  \
+                 get u k -> \\(st : s) -> k st st\n  \
+                 put new k -> \\(st : s) -> k () new\n\n\
+               runSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\n\
+               runSt init body = threadSt body init\n\n";
+    let answers = |e: &str| {
+        format!("this handler would also answer what {e} does: {e} may stand for effects that include St, at other parameters than this handler's, and a handler answers an operation by its name")
+    };
+    // a handler around a function whose row says nothing of St: a caller
+    // may give it one of St String, which this one would answer with Ints
+    rejects(
+        &format!("{state}poly : (f : () -> Int ! e) -> Int ! e\npoly f = handle f () with\n  get u k -> k 1\n  put n k -> k ()\n"),
+        &[&answers("e")],
+    );
+    // the same with a St of the handler's own beside it
+    rejects(
+        &format!("{state}counting : (f : () -> Int ! e) -> Int ! e\ncounting f = handle get {{Int}} () + f () with\n  get u k -> k 1\n  put n k -> k ()\n"),
+        &[&answers("e")],
+    );
+    // a row variable the signature puts beside St has none: its handler is
+    // fine, and so is a use of it that says the same
+    let src = format!(
+        "{state}{run}user : (g : () -> Int ! {{St String | r}}) -> Int ! r\nuser g = runSt \"abc\" g\n\n\
+         runSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))"
+    );
+    assert_eq!(value(&src), "42 : Int");
+    // a use of it that says nothing of its own row variable may be given
+    // one with a St in it
+    rejects(
+        &format!("{state}{run}user : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n"),
+        &["nothing says r has no St in it: this puts r beside St, and a row has one St at most"],
+    );
+    // and a row given for one that is beside a St of another type is that
+    // twice, wherever it goes
+    let twice = "a row has one St at most: this has both St Int and St String, and a handler of either would answer the operations of both";
+    rejects(
+        &format!(
+            "{state}{run}g : (h : () -> Int ! r) -> () -> Int ! {{St String | r}}\ng h u = stringByteLength (get ()) + h ()\n\n\
+             outer : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n"
+        ),
+        &[twice, twice],
+    );
+    // a handler of an effect its body's row has none of, and no row
+    // variable, does nothing, and is fine
+    assert_eq!(value(&format!("{state}handle 3 with\n  get u k -> k 1\n  put n k -> k ()")), "3 : Int");
 }
 
 #[test]

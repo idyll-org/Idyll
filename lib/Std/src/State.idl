@@ -42,7 +42,11 @@ gets f = f (get ())
 -- Put `new`, and give the state it replaced.
 @pub
 swap : {s : Type} -> (new : s) -> s ! State s
-swap new = let old = get () in let u = put new in old
+swap new =
+  let
+    old = get ()
+    u = put new
+  in old
 
 -- `body`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it. (Handling runs `body` at once, up

@@ -17,7 +17,10 @@ use Std.Collections.List as L
 numbered : (lines : List String) -> List String ! State Int
 numbered Nil = Nil
 numbered (line :: rest) =
-  let n = get () in let u = put (n + 1) in (showInt n ++ ". " ++ line) :: numbered rest
+  let
+    n = get ()
+    u = put (n + 1)
+  in (showInt n ++ ". " ++ line) :: numbered rest
 
 -- Exceptions: the mean of some numbers, which there must be some of.
 mean : (xs : [] List Int) -> Int ! Exn String
@@ -43,24 +46,17 @@ main : () -> () ! Eff
 main () =
   let
     u1 = putStrLn "Collatz from 6, the log printed as it goes:"
-  in let
     steps = printed (\() -> collatz 6)
-  in let
     u2 = putStrLn ("  " ++ showInt steps ++ " steps")
-  in let
     u3 = putStrLn ("From 3, the log kept: " ++ keptReport (kept (\() -> collatz 3)))
-  in let
     u4 =
       putStrLn ("From 27, the log thrown away: " ++ showInt (quiet (\() -> collatz 27)) ++ " steps")
-  in let
     u5 = printLines (fst (runState 1 (\() -> numbered #["apples", "pears", "plums"])))
-  in let
     u6 =
       printLines #[
         "mean of 1 2 3 4: " ++ showResult (toResult (\() -> mean #[1, 2, 3, 4])),
         "mean of nothing: " ++ showResult (toResult (\() -> mean Nil))
       ]
-  in let
     u7 =
       putStrLn ("Fibonacci below 100: " ++ unwords (L.map showInt (collect (\() -> fibs 0 1 100))))
   in putStrLn ("Right triangles with sides up to 20: " ++ unwords (L.map showTriangle (all (\() ->

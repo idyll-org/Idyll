@@ -125,8 +125,8 @@ A leaf's kind is its token's, as front/'s lexer named them:
   it), `Float`, `Str`, `Char`, and a string with holes as
   `InterpStart` (`"a ${`), `InterpMid` (`} b ${`) and `InterpEnd` (`} c"`),
   the tokens of each hole between them;
-- keywords: `Mod`, `Module`, `Use`, `Data`, `TypeUpper` (`Type`), `Let`,
-  `In`, `Where`, `Effect`, `Handle`, `With`, `Case`, `And`, `Or`, `Of`,
+- keywords: `Mod`, `Module`, `Use`, `Data`, `Codata`, `TypeUpper` (`Type`), `Let`,
+  `In`, `Where`, `Effect`, `Handle`, `With`, `Case`, `Cocase`, `And`, `Or`, `Of`,
   `If`, `Then`, `Else`, `Inf` (`inf`), `Infinity` (`∞`); `record`, `trait`,
   `instance`, `infixl`, `infixr` and `infix` are keywords only where the
   grammar says, and are `LowerIdent`s;
@@ -163,7 +163,7 @@ is not a choice between rules. These are all there are:
 `CtorSigs`, `CtorSig`, `RecordDecl`, `FieldDecl`, `TraitDecl`,
 `InstanceDecl`, `InstanceName`, `EffectDecl`, `OpBlock`, `OpSig`, `OpAttr`,
 `EffectAlias`, `UseDecl`, `FixityDecl`, `BareOp`, `ParenOp`, `UseAlias`,
-`UseNames`, `UseName`, `Lam`, `LetE`, `CaseE`, `Alt`, `AltPlain`,
+`UseNames`, `UseName`, `Lam`, `LetE`, `CaseE`, `CocaseE`, `Alt`, `AltPlain`,
 `AltGuards`, `AltGuard`, `IfE`, `HandleE`, `Clause`, `ClauseParam`, `Op`,
 `Annot`, `Arrow`, `Constraint`, `Chain`, `Link`, `App`, `Name`, `AsTail`,
 `Number`, `StrLit`, `CharLit`, `Hole`, `GoalA`, `TypeA`, `InfA`, `OpName`,
@@ -230,7 +230,9 @@ editor keeps what it shows of a declaration by it), made as Mira makes it:
 
 - a value's signature and its equations share `value:<name>`, with the roles
   `signature` and `definition` (an operator's name is in parentheses,
-  `value:(<+>)`; one defined by backticks, `` a `max` b ``, is `value:max`);
+  `value:(<+>)`; one defined by backticks, `` a `max` b ``, is `value:max`;
+  a type alias, `Player : Type` with `Player = (String, Int)`, is a value
+  too, `value:Player`, as `idyll names` has it);
   an equation goes with the signature of its name before it, or with the
   equation just before it, and is a declaration of its own otherwise;
 - a data type or a record is `type:<Name>`, each of its constructors
@@ -500,8 +502,10 @@ module parses again.
   over the cursor the checker gave one; over a space or a comment, nothing.
 - **Definition**: where the name is bound: in the file, in another module
   of the package, or, for one from Std or the prelude, in its source,
-  written out (once, unchanged after) to a directory of the system's
-  temporary one named for those sources, `idyll-std-<hash>`. A name another
+  written out (once, unchanged after) to a directory of the user's cache
+  named for those sources, `idyll/std-<hash>` (under `$XDG_CACHE_HOME` or
+  `~/.cache`, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows).
+  A name another
   package gives has no definition yet.
 - **References** and **document highlights**: every place the package names
   what the name at the cursor means (and what is bound at the same place:

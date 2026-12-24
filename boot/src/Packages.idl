@@ -46,7 +46,13 @@ use OrdMap (Map)
 -- before it can compute, its case tree under them, whether only where a
 -- `case` waits on it). All closed.
 @pub
-record Imported = { cUnique : Int, cName : String, cTy : Core, cValue : Maybe Core, cUnfold : Maybe (Int, Core, Bool) }
+record Imported = {
+  cUnique : Int,
+  cName : String,
+  cTy : Core,
+  cValue : Maybe Core,
+  cUnfold : Maybe (Int, Core, Bool)
+}
 
 -- What compiling a package makes (`CompiledPackage`): its name, the
 -- uniques it named its own things with (from `pkFirst` on, up to
@@ -94,7 +100,16 @@ record Code = {
 
 @pub
 noCode : Code
-noCode = Code { cdBase = 0, cdLets = Nil, cdRecDefs = Nil, cdBody = Nothing, cdMain = False, cdSymbols = Nil, cdSolutions = M.empty }
+noCode =
+  Code {
+    cdBase = 0,
+    cdLets = Nil,
+    cdRecDefs = Nil,
+    cdBody = Nothing,
+    cdMain = False,
+    cdSymbols = Nil,
+    cdSolutions = M.empty
+  }
 
 -- A program checked, for whoever lowers it (the Rust `TypeCheckResult`,
 -- what of it a lowering reads): the checker and its top-level context,
@@ -150,11 +165,13 @@ record Tables = {
 importPackages : (t : Tc) -> (ctx : Ctx) -> (deps : List Package) -> Ctx ! Checks
 importPackages t ctx Nil = ctx
 importPackages t ctx deps =
-  let kept = T.globals t in
-  let _ = T.setGlobals t (builtinGlobals (M.toList kept) M.empty) in
-  let ctx2 = importEach t ctx deps in
-  let _ = T.setGlobals t (unionOld (M.toList kept) (T.globals t)) in
-  ctx2
+  let
+    kept = T.globals t
+  in let
+    _ = T.setGlobals t (builtinGlobals (M.toList kept) M.empty)
+  in let
+    ctx2 = importEach t ctx deps
+  in let _ = T.setGlobals t (unionOld (M.toList kept) (T.globals t)) in ctx2
 
 -- Of the globals, the builtins' and the primitives' (whose uniques come
 -- before the first a program's renamer gives): what the context starts
@@ -171,39 +188,62 @@ unionOld ((k, v) :: rest) new = unionOld rest (if M.member k new then new else M
 importEach : (t : Tc) -> (ctx : Ctx) -> (deps : List Package) -> Ctx ! Checks
 importEach t ctx Nil = ctx
 importEach t ctx (p :: rest) =
-  let ctx2 = importConstants t ctx p.pkConstants in
-  let tb = p.pkTables in
-  let _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors)) in
-  let _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas)) in
-  let _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams)) in
-  let _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs)) in
-  let _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos)) in
-  let _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos)) in
-  let _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives)) in
-  -- (what `check_module` takes of each dependency: its hints, with the
+  let
+    ctx2 = importConstants t ctx p.pkConstants
+  in let
+    tb = p.pkTables
+  in let
+    _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors))
+  in let
+    _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas))
+  in let
+    _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams))
+  in let
+    _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs))
+  in let
+    _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos))
+  in let
+    _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos))
+  in let
+    _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives))
+  in -- (what `check_module` takes of each dependency: its hints, with the
   -- names a type shows them by, its traits and its instances' fields; and
   -- what its renamer would have handed on of its traits)
-  let _ = setRef t.hints (insertAll (truesOf p.pkHints) (getRef t.hints)) in
-  let _ = setRef t.hintNames (insertAll p.pkHints (getRef t.hintNames)) in
-  let _ = setRef t.traits (insertAll (trueEach p.pkTraits) (getRef t.traits)) in
-  let _ = setRef t.instanceFields (insertAll p.pkInstanceFields (getRef t.instanceFields)) in
-  let _ = setRef t.supers (insertAll p.pkSupers (getRef t.supers)) in
-  let _ = setRef t.methods (insertAll (firstsOf p.pkMethods) (getRef t.methods)) in
-  let _ = setRef t.methodNames (insertAll (secondsOf p.pkMethods) (getRef t.methodNames)) in
-  importEach t ctx2 rest
+  let
+    _ = setRef t.hints (insertAll (truesOf p.pkHints) (getRef t.hints))
+  in let
+    _ = setRef t.hintNames (insertAll p.pkHints (getRef t.hintNames))
+  in let
+    _ = setRef t.traits (insertAll (trueEach p.pkTraits) (getRef t.traits))
+  in let
+    _ = setRef t.instanceFields (insertAll p.pkInstanceFields (getRef t.instanceFields))
+  in let
+    _ = setRef t.supers (insertAll p.pkSupers (getRef t.supers))
+  in let
+    _ = setRef t.methods (insertAll (firstsOf p.pkMethods) (getRef t.methods))
+  in let
+    _ = setRef t.methodNames (insertAll (secondsOf p.pkMethods) (getRef t.methodNames))
+  in importEach t ctx2 rest
 
 importConstants : (t : Tc) -> (ctx : Ctx) -> (cs : List Imported) -> Ctx ! Checks
 importConstants t ctx Nil = ctx
 importConstants t ctx (c :: rest) =
-  let ty = eval t Nil c.cTy in
-  let ctx2 = declareConstant t ctx c.cUnique ty in
-  let _ = (case c.cValue of
-      Just v -> T.setGlobals t (M.insert c.cUnique (eval t Nil v) (T.globals t))
-      Nothing -> ()) in
-  let _ = (case c.cUnfold of
-      Just (arity, body, onCase) -> setRef t.transparent (M.insert c.cUnique (Unfold Nil arity body onCase) (getRef t.transparent))
-      Nothing -> ()) in
-  importConstants t ctx2 rest
+  let
+    ty = eval t Nil c.cTy
+  in let
+    ctx2 = declareConstant t ctx c.cUnique ty
+  in let
+    _ =
+      (case c.cValue of
+        Just v -> T.setGlobals t (M.insert c.cUnique (eval t Nil v) (T.globals t))
+        Nothing -> ())
+  in let
+    _ =
+      (case c.cUnfold of
+        Just (arity, body, onCase) ->
+          setRef t.transparent (M.insert c.cUnique (Unfold Nil arity body onCase) (getRef t.transparent))
+        Nothing -> ())
+  in importConstants t ctx2 rest
 
 @pub
 insertAll : {a : Type} -> (ps : List (Int, a)) -> (m : Map Int a) -> Map Int a
@@ -238,18 +278,22 @@ closeAt : (ctx : Ctx) -> (at : Int) -> (limit : Int) -> (c : Core) -> Core ! Che
 closeAt ctx at limit c = C.transform (\(x : Core) (d : Int) -> closeVar ctx at limit x d) 0 c
 
 closeVar : (ctx : Ctx) -> (at : Int) -> (limit : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Div
-closeVar ctx at limit c d = case c of
-  Var i x ->
-    if i >= d and i - d < at then
-      let level = at - 1 - (i - d) in
-      if level >= limit then Nothing
-      else (case M.lookup level ctx.binders of
-        Just b -> (case b.bKey of
-          Just k -> Just (Opaque k x)
-          Nothing -> Nothing)
-        Nothing -> Nothing)
-    else Nothing
-  _ -> Nothing
+closeVar ctx at limit c d =
+  case c of
+    Var i x ->
+      if i >= d and i - d < at
+        then let
+          level = at - 1 - (i - d)
+        in if level >= limit
+          then Nothing
+          else (case M.lookup level ctx.binders of
+            Just b ->
+              (case b.bKey of
+                Just k -> Just (Opaque k x)
+                Nothing -> Nothing)
+            Nothing -> Nothing)
+        else Nothing
+    _ -> Nothing
 
 close : (ctx : Ctx) -> (c : Core) -> Core ! Checks
 close ctx c = closeAt ctx ctx.lvl ctx.lvl c
@@ -262,16 +306,20 @@ zonked : (sols : Map Int Core) -> (c : Core) -> Core ! Checks
 zonked sols c = C.transform (\(x : Core) (d : Int) -> zonkOne sols x) 0 c
 
 zonkOne : (sols : Map Int Core) -> (c : Core) -> Maybe Core ! Checks
-zonkOne sols c = case c of
-  Meta m -> (case M.lookup m sols of
-    Just s -> Just (zonked sols s)
-    Nothing -> Nothing)
-  App f a -> (case spineOf c Nil of
-    (Meta m, args) -> (case M.lookup m sols of
-      Just s -> Just (takeIn (zonked sols s) (zonkAll sols args))
-      Nothing -> Nothing)
-    _ -> Nothing)
-  _ -> Nothing
+zonkOne sols c =
+  case c of
+    Meta m ->
+      (case M.lookup m sols of
+        Just s -> Just (zonked sols s)
+        Nothing -> Nothing)
+    App f a ->
+      (case spineOf c Nil of
+        (Meta m, args) ->
+          (case M.lookup m sols of
+            Just s -> Just (takeIn (zonked sols s) (zonkAll sols args))
+            Nothing -> Nothing)
+        _ -> Nothing)
+    _ -> Nothing
 
 spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
 spineOf (App f a) args = spineOf f (a :: args)
@@ -294,9 +342,12 @@ applyAll f (a :: rest) = applyAll (App f a) rest
 -- A lambda's body with its variable made `Core.Var j` of the context the
 -- lambda is in.
 instantiate : (j : Int) -> (x : String) -> (body : Core) -> Core ! Checks
-instantiate j x body = C.transform (\(c : Core) (d : Int) -> (case c of
-  Var i y -> if i == d then Just (Var (j + d) x) else if i > d then Just (Var (i - 1) y) else Nothing
-  _ -> Nothing)) 0 body
+instantiate j x body =
+  C.transform (\(c : Core) (d : Int) ->
+    (case c of
+      Var i y ->
+        if i == d then Just (Var (j + d) x) else if i > d then Just (Var (i - 1) y) else Nothing
+      _ -> Nothing)) 0 body
 
 -- What each metavariable was solved with, but an overloaded name's
 -- placeholders, which were written over (`meta_solutions`).
@@ -304,14 +355,21 @@ instantiate j x body = C.transform (\(c : Core) (d : Int) -> (case c of
 metaSolutions : (t : Tc) -> Map Int Core ! Checks
 metaSolutions t = solutionsFrom t 0 (getRef t.metaCount) M.empty
 
-solutionsFrom : (t : Tc) -> (m : Int) -> (end : Int) -> (acc : Map Int Core) -> Map Int Core ! Checks
+solutionsFrom
+   : (t : Tc)
+  -> (m : Int)
+  -> (end : Int)
+  -> (acc : Map Int Core)
+  -> Map Int Core ! Checks
 solutionsFrom t m end acc =
-  if m >= end then acc
-  else (case T.metaEntry t m of
-    Solved v info ->
-      if M.member m (getRef t.placeholders) then solutionsFrom t (m + 1) end acc
-      else solutionsFrom t (m + 1) end (M.insert m (solution t v info) acc)
-    Unsolved info -> solutionsFrom t (m + 1) end acc)
+  if m >= end
+    then acc
+    else (case T.metaEntry t m of
+      Solved v info ->
+        if M.member m (getRef t.placeholders)
+          then solutionsFrom t (m + 1) end acc
+          else solutionsFrom t (m + 1) end (M.insert m (solution t v info) acc)
+      Unsolved info -> solutionsFrom t (m + 1) end acc)
 
 -- ---------------------------------------------------------------------------
 -- Compiling
@@ -322,83 +380,147 @@ solutionsFrom t m end acc =
 -- definitions' re-bindings, one per group of `groups`, and `hintNames` the
 -- names a type shows its hints by.
 @pub
-compilePackage : (t : Tc) -> (m : HModule) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (wraps : List (Maybe (String, Core))) -> (body : Maybe (Core, Core)) -> (main : Bool) -> (symbols : List (Int, (String, String))) -> Package ! Checks
+compilePackage
+   : (t : Tc)
+  -> (m : HModule)
+  -> (ctx : Ctx)
+  -> (groups : List (HGroup HBind))
+  -> (wraps : List (Maybe (String, Core)))
+  -> (body : Maybe (Core, Core))
+  -> (main : Bool)
+  -> (symbols : List (Int, (String, String)))
+  -> Package ! Checks
 compilePackage t m ctx groups wraps body main symbols =
-  let sols = metaSolutions t in
-  let first = m.mfirst in
-  let next = getRef t.nextUnique in
-  let code = Code {
-    cdBase = (case codeBase ctx first next groups of
-      Just b -> b
-      Nothing -> firstOwnSlot ctx first next 0),
-    cdLets = codeLets first next groups wraps,
-    cdRecDefs = ownRecDefs t ctx first next (getRef t.recDefs),
-    cdBody = body,
-    cdMain = main,
-    cdSymbols = ownSymbols first m.mnext symbols,
-    cdSolutions = sols } in
-  { (compileInterface t m ctx groups wraps sols) | pkCode = code }
+  let
+    sols = metaSolutions t
+  in let
+    first = m.mfirst
+  in let
+    next = getRef t.nextUnique
+  in let
+    code =
+      Code {
+        cdBase = (case codeBase ctx first next groups of
+          Just b -> b
+          Nothing -> firstOwnSlot ctx first next 0),
+        cdLets = codeLets first next groups wraps,
+        cdRecDefs = ownRecDefs t ctx first next (getRef t.recDefs),
+        cdBody = body,
+        cdMain = main,
+        cdSymbols = ownSymbols first m.mnext symbols,
+        cdSolutions = sols
+      }
+  in { (compileInterface t m ctx groups wraps sols) | pkCode = code }
 
 -- Where a package's own definitions start: the first slot of one of them.
-codeBase : (ctx : Ctx) -> (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> Maybe Int ! Div
+codeBase
+   : (ctx : Ctx)
+  -> (first : Int)
+  -> (next : Int)
+  -> (gs : List (HGroup HBind))
+  -> Maybe Int ! Div
 codeBase ctx first next Nil = Nothing
 codeBase ctx first next (g :: gs) =
-  let binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs }) in
-  if anyOwn first next binds then
-    (case firstLocal ctx binds of
+  let
+    binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs })
+  in if anyOwn first next binds
+    then (case firstLocal ctx binds of
       Just l -> Just l
       Nothing -> codeBase ctx first next gs)
-  else codeBase ctx first next gs
+    else codeBase ctx first next gs
 
 firstLocal : (ctx : Ctx) -> (bs : List HBind) -> Maybe Int ! Div
 firstLocal ctx Nil = Nothing
-firstLocal ctx (HBind x ty rhs lin :: rest) = case M.lookup (idUnique x) ctx.names of
-  Just (Local l) -> Just l
-  _ -> firstLocal ctx rest
+firstLocal ctx (HBind x ty rhs lin :: rest) =
+  case M.lookup (idUnique x) ctx.names of
+    Just (Local l) -> Just l
+    _ -> firstLocal ctx rest
 
 firstOwnSlot : (ctx : Ctx) -> (first : Int) -> (next : Int) -> (l : Int) -> Int ! Div
 firstOwnSlot ctx first next l =
-  if l >= ctx.lvl then ctx.lvl
-  else (case (T.binderAt ctx l).bKey of
-    Just k -> if k >= first and k < next then l else firstOwnSlot ctx first next (l + 1)
-    Nothing -> firstOwnSlot ctx first next (l + 1))
+  if l >= ctx.lvl
+    then ctx.lvl
+    else (case (T.binderAt ctx l).bKey of
+      Just k -> if k >= first and k < next then l else firstOwnSlot ctx first next (l + 1)
+      Nothing -> firstOwnSlot ctx first next (l + 1))
 
-codeLets : (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> (ws : List (Maybe (String, Core))) -> List (Int, String, Core)
+codeLets
+   : (first : Int)
+  -> (next : Int)
+  -> (gs : List (HGroup HBind))
+  -> (ws : List (Maybe (String, Core)))
+  -> List (Int, String, Core)
 codeLets first next (g :: gs) (w :: ws) =
-  let binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs }) in
-  if anyOwn first next binds then
-    (case (g, w) of
-      (NonRec (HBind x ty rhs lin), Just (name, c)) -> if idUnique x >= 0 then (idUnique x, name, c) :: codeLets first next gs ws else codeLets first next gs ws
+  let
+    binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs })
+  in if anyOwn first next binds
+    then (case (g, w) of
+      (NonRec (HBind x ty rhs lin), Just (name, c)) ->
+        if idUnique x >= 0
+          then (idUnique x, name, c) :: codeLets first next gs ws
+          else codeLets first next gs ws
       _ -> codeLets first next gs ws)
-  else codeLets first next gs ws
+    else codeLets first next gs ws
 codeLets first next gs ws = Nil
 
 -- The package's own recursive definitions, a local one with its type.
-ownRecDefs : (t : Tc) -> (ctx : Ctx) -> (first : Int) -> (next : Int) -> (ds : List RecDef) -> List RecDef ! Checks
+ownRecDefs
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (first : Int)
+  -> (next : Int)
+  -> (ds : List RecDef)
+  -> List RecDef ! Checks
 ownRecDefs t ctx first next Nil = Nil
 ownRecDefs t ctx first next (d :: rest) =
-  if d.rdUnique >= first and d.rdUnique < next then
-    let ty = (if d.rdLocal then (case M.lookup d.rdUnique (getRef t.constants) of
-        Just v -> Just (closeAt ctx d.rdLvl d.rdFrom (quote t d.rdLvl v))
-        Nothing -> Nothing)
-      else Nothing) in
-    { d | rdTy = ty } :: ownRecDefs t ctx first next rest
-  else ownRecDefs t ctx first next rest
+  if d.rdUnique >= first and d.rdUnique < next
+    then let
+      ty =
+        (if d.rdLocal
+          then (case M.lookup d.rdUnique (getRef t.constants) of
+            Just v -> Just (closeAt ctx d.rdLvl d.rdFrom (quote t d.rdLvl v))
+            Nothing -> Nothing)
+          else Nothing)
+    in { d | rdTy = ty } :: ownRecDefs t ctx first next rest
+    else ownRecDefs t ctx first next rest
 
-ownSymbols : (first : Int) -> (next : Int) -> (ss : List (Int, (String, String))) -> List (Int, (String, String))
+ownSymbols
+   : (first : Int)
+  -> (next : Int)
+  -> (ss : List (Int, (String, String)))
+  -> List (Int, (String, String))
 ownSymbols first next Nil = Nil
-ownSymbols first next ((u, s) :: rest) = if u >= first and u < next then (u, s) :: ownSymbols first next rest else ownSymbols first next rest
+ownSymbols first next ((u, s) :: rest) =
+  if u >= first and u < next
+    then (u, s) :: ownSymbols first next rest
+    else ownSymbols first next rest
 
-compileInterface : (t : Tc) -> (m : HModule) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (wraps : List (Maybe (String, Core))) -> (sols : Map Int Core) -> Package ! Checks
+compileInterface
+   : (t : Tc)
+  -> (m : HModule)
+  -> (ctx : Ctx)
+  -> (groups : List (HGroup HBind))
+  -> (wraps : List (Maybe (String, Core)))
+  -> (sols : Map Int Core)
+  -> Package ! Checks
 compileInterface t m ctx groups wraps sols =
-  let first = m.mfirst in
-  let next = getRef t.nextUnique in
-  let datas = dataConstants t ctx sols first next m.mdatas in
-  let effects = effectConstants t ctx sols first next m.meffects in
-  let natives = nativeConstants t ctx sols first next m.mnatives in
-  let defs = groupConstants t ctx sols first next groups wraps in
-  Package {
-    pkName = m.mpackage, pkFirst = first, pkNext = m.mnext, pkNames = m.mnames,
+  let
+    first = m.mfirst
+  in let
+    next = getRef t.nextUnique
+  in let
+    datas = dataConstants t ctx sols first next m.mdatas
+  in let
+    effects = effectConstants t ctx sols first next m.meffects
+  in let
+    natives = nativeConstants t ctx sols first next m.mnatives
+  in let
+    defs = groupConstants t ctx sols first next groups wraps
+  in Package {
+    pkName = m.mpackage,
+    pkFirst = first,
+    pkNext = m.mnext,
+    pkNames = m.mnames,
     pkConstants = V.appendL datas (V.appendL effects (V.appendL natives defs)),
     pkTables = Tables {
       tCtors = ownOf first next (M.toList (getRef t.ctors)),
@@ -407,7 +529,8 @@ compileInterface t m ctx groups wraps sols =
       tSeqs = ownOf first next (M.toList (getRef t.seqs)),
       tEffects = ownOf first next (M.toList (getRef t.effectInfos)),
       tOps = ownOf first next (M.toList (getRef t.opInfos)),
-      tNatives = ownOf first next (M.toList (getRef t.natives)) },
+      tNatives = ownOf first next (M.toList (getRef t.natives))
+    },
     pkHints = hintsOf first next (M.toList (getRef t.hints)) (getRef t.hintNames),
     pkTraits = traitsOf first next m.mdatas,
     pkInstanceFields = ownOf first next (M.toList (getRef t.instanceFields)),
@@ -415,47 +538,76 @@ compileInterface t m ctx groups wraps sols =
     pkMethods = methodsOf first next (M.toList (getRef t.methods)) (getRef t.methodNames),
     pkCode = noCode,
     pkEnd = next,
-    pkFixities = Nil }
+    pkFixities = Nil
+  }
 
 ownOf : {a : Type} -> (first : Int) -> (next : Int) -> (ps : List (Int, a)) -> List (Int, a)
 ownOf first next Nil = Nil
-ownOf first next ((k, v) :: rest) = if k >= first and k < next then (k, v) :: ownOf first next rest else ownOf first next rest
+ownOf first next ((k, v) :: rest) =
+  if k >= first and k < next then (k, v) :: ownOf first next rest else ownOf first next rest
 
-hintsOf : (first : Int) -> (next : Int) -> (hs : List (Int, Bool)) -> (names : Map Int String) -> List (Int, String)
+hintsOf
+   : (first : Int)
+  -> (next : Int)
+  -> (hs : List (Int, Bool))
+  -> (names : Map Int String)
+  -> List (Int, String)
 hintsOf first next Nil names = Nil
 hintsOf first next ((u, b) :: rest) names =
-  if u >= first and u < next then (u, M.getOr "" u names) :: hintsOf first next rest names else hintsOf first next rest names
+  if u >= first and u < next
+    then (u, M.getOr "" u names) :: hintsOf first next rest names
+    else hintsOf first next rest names
 
 traitsOf : (first : Int) -> (next : Int) -> (ds : List HData) -> List Int
 traitsOf first next Nil = Nil
 traitsOf first next (d :: rest) =
-  let u = idUnique d.hname in
-  if d.htrait and u >= first and u < next then u :: traitsOf first next rest else traitsOf first next rest
+  let
+    u = idUnique d.hname
+  in if d.htrait and u >= first and u < next
+    then u :: traitsOf first next rest
+    else traitsOf first next rest
 
-methodsOf : (first : Int) -> (next : Int) -> (ms : List (Int, (Int, Int, Int))) -> (names : Map Int String) -> List (Int, ((Int, Int, Int), String))
+methodsOf
+   : (first : Int)
+  -> (next : Int)
+  -> (ms : List (Int, (Int, Int, Int)))
+  -> (names : Map Int String)
+  -> List (Int, ((Int, Int, Int), String))
 methodsOf first next Nil names = Nil
 methodsOf first next ((u, info) :: rest) names =
-  if u >= first and u < next then (u, (info, M.getOr "" u names)) :: methodsOf first next rest names else methodsOf first next rest names
+  if u >= first and u < next
+    then (u, (info, M.getOr "" u names)) :: methodsOf first next rest names
+    else methodsOf first next rest names
 
 -- A constant with no slot (a data type, a constructor, an effect, an
 -- operation, a native, a recursive definition): its type closed, and how
 -- it unfolds if it does.
 constantOf : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (x : Id) -> Maybe Imported ! Checks
 constantOf t ctx sols x =
-  let u = idUnique x in
-  case M.lookup u (getRef t.constants) of
+  let
+    u = idUnique x
+  in case M.lookup u (getRef t.constants) of
     Nothing -> Nothing
     Just ty ->
-      let closed = close ctx (quote t ctx.lvl ty) in
-      let unfold = (case M.lookup u (getRef t.transparent) of
-        -- the case tree, under its parameters, closed for another package
-        -- to unfold: as it was written, solutions in the place of its
-        -- metavariables (`Unfold::export`)
-        Just (Unfold env arity body onCase) ->
-          let top = V.lengthL env in
-          Just (arity, closeAt ctx (top + arity) top (zonked sols body), onCase)
-        Nothing -> Nothing) in
-      Just (Imported { cUnique = u, cName = idText x, cTy = closed, cValue = Nothing, cUnfold = unfold })
+      let
+        closed = close ctx (quote t ctx.lvl ty)
+      in let
+        unfold =
+          (case M.lookup u (getRef t.transparent) of -- the case tree, under its parameters, closed for another package
+          -- to unfold: as it was written, solutions in the place of its
+          -- metavariables (`Unfold::export`)
+            Just (Unfold env arity body onCase) ->
+              let
+                top = V.lengthL env
+              in Just (arity, closeAt ctx (top + arity) top (zonked sols body), onCase)
+            Nothing -> Nothing)
+      in Just (Imported {
+        cUnique = u,
+        cName = idText x,
+        cTy = closed,
+        cValue = Nothing,
+        cUnfold = unfold
+      })
 
 maybeList : {a : Type} -> (m : Maybe a) -> List a
 maybeList (Just x) = x :: Nil
@@ -464,81 +616,179 @@ maybeList Nothing = Nil
 isOwn : (first : Int) -> (next : Int) -> (x : Id) -> Bool
 isOwn first next x = idUnique x >= first and idUnique x < next
 
-dataConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (ds : List HData) -> List Imported ! Checks
+dataConstants
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (first : Int)
+  -> (next : Int)
+  -> (ds : List HData)
+  -> List Imported ! Checks
 dataConstants t ctx sols first next Nil = Nil
 dataConstants t ctx sols first next (d :: rest) =
-  if isOwn first next d.hname then
-    V.appendL (maybeList (constantOf t ctx sols d.hname)) (V.appendL (ctorConstants t ctx sols d.hctors) (dataConstants t ctx sols first next rest))
-  else dataConstants t ctx sols first next rest
+  if isOwn first next d.hname
+    then V.appendL (maybeList (constantOf t ctx sols d.hname)) (V.appendL (ctorConstants t ctx sols d.hctors) (dataConstants t ctx sols first next rest))
+    else dataConstants t ctx sols first next rest
 
-ctorConstants : {s : Type} -> (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (cs : List (Id, s)) -> List Imported ! Checks
+ctorConstants
+   : {s : Type}
+  -> (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (cs : List (Id, s))
+  -> List Imported ! Checks
 ctorConstants t ctx sols Nil = Nil
-ctorConstants t ctx sols ((c, shape) :: rest) = V.appendL (maybeList (constantOf t ctx sols c)) (ctorConstants t ctx sols rest)
+ctorConstants t ctx sols ((c, shape) :: rest) =
+  V.appendL (maybeList (constantOf t ctx sols c)) (ctorConstants t ctx sols rest)
 
-effectConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (es : List HEffect) -> List Imported ! Checks
+effectConstants
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (first : Int)
+  -> (next : Int)
+  -> (es : List HEffect)
+  -> List Imported ! Checks
 effectConstants t ctx sols first next Nil = Nil
 effectConstants t ctx sols first next (HEffect x ps ops :: rest) =
-  if isOwn first next x then
-    V.appendL (maybeList (constantOf t ctx sols x)) (V.appendL (opConstants t ctx sols ops) (effectConstants t ctx sols first next rest))
-  else effectConstants t ctx sols first next rest
+  if isOwn first next x
+    then V.appendL (maybeList (constantOf t ctx sols x)) (V.appendL (opConstants t ctx sols ops) (effectConstants t ctx sols first next rest))
+    else effectConstants t ctx sols first next rest
 
-opConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (ops : List HOp) -> List Imported ! Checks
+opConstants
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (ops : List HOp)
+  -> List Imported ! Checks
 opConstants t ctx sols Nil = Nil
-opConstants t ctx sols (HOp x many ty :: rest) = V.appendL (maybeList (constantOf t ctx sols x)) (opConstants t ctx sols rest)
+opConstants t ctx sols (HOp x many ty :: rest) =
+  V.appendL (maybeList (constantOf t ctx sols x)) (opConstants t ctx sols rest)
 
-nativeConstants : {s : Type} -> (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (ns : List (Id, s)) -> List Imported ! Checks
+nativeConstants
+   : {s : Type}
+  -> (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (first : Int)
+  -> (next : Int)
+  -> (ns : List (Id, s))
+  -> List Imported ! Checks
 nativeConstants t ctx sols first next Nil = Nil
 nativeConstants t ctx sols first next ((x, ty) :: rest) =
-  if isOwn first next x then V.appendL (maybeList (constantOf t ctx sols x)) (nativeConstants t ctx sols first next rest)
-  else nativeConstants t ctx sols first next rest
+  if isOwn first next x
+    then V.appendL (maybeList (constantOf t ctx sols x)) (nativeConstants t ctx sols first next rest)
+    else nativeConstants t ctx sols first next rest
 
 -- The definitions: a non-recursive one has a slot, and a value the types
 -- may see unless computing it has effects; a recursive one is a constant
 -- already.
-groupConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> (ws : List (Maybe (String, Core))) -> List Imported ! Checks
+groupConstants
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (first : Int)
+  -> (next : Int)
+  -> (gs : List (HGroup HBind))
+  -> (ws : List (Maybe (String, Core)))
+  -> List Imported ! Checks
 groupConstants t ctx sols first next (g :: gs) (w :: ws) =
-  let binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs }) in
-  if anyOwn first next binds then V.appendL (bindConstants t ctx sols g w binds) (groupConstants t ctx sols first next gs ws)
-  else groupConstants t ctx sols first next gs ws
+  let
+    binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs })
+  in if anyOwn first next binds
+    then V.appendL (bindConstants t ctx sols g w binds) (groupConstants t ctx sols first next gs ws)
+    else groupConstants t ctx sols first next gs ws
 groupConstants t ctx sols first next gs ws = Nil
 
 anyOwn : (first : Int) -> (next : Int) -> (bs : List HBind) -> Bool
 anyOwn first next Nil = False
 anyOwn first next (HBind x ty rhs lin :: rest) = isOwn first next x or anyOwn first next rest
 
-bindConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (g : HGroup HBind) -> (w : Maybe (String, Core)) -> (bs : List HBind) -> List Imported ! Checks
+bindConstants
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (sols : Map Int Core)
+  -> (g : HGroup HBind)
+  -> (w : Maybe (String, Core))
+  -> (bs : List HBind)
+  -> List Imported ! Checks
 bindConstants t ctx sols g w Nil = Nil
 bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
-  let u = idUnique x in
-  let here = (case M.lookup u ctx.names of
-    Just (Local level) ->
-      let b = T.binderAt ctx level in
-      let closedTy = close ctx (quote t ctx.lvl b.bTy) in
-      -- its right-hand side, as it was written (closed over the
-      -- definitions before it, by their names): not what it computes to,
-      -- which takes in all it uses
-      let written = (case (g, w) of
-        (NonRec b1, Just (name, rhsCore)) -> Just (closeAt ctx level level (zonked sols rhsCore))
-        _ -> Nothing) in
-      let value = (if b.bInfo == Defined then
-          (case written of
-            Just c -> Just c
-            Nothing -> Just (close ctx (quote t ctx.lvl (valueAt t ctx level))))
-        else Nothing) in
-      Imported { cUnique = u, cName = idText x, cTy = closedTy, cValue = value, cUnfold = Nothing } :: Nil
-    _ -> maybeList (constantOf t ctx sols x)) in
-  V.appendL here (bindConstants t ctx sols g w rest)
+  let
+    u = idUnique x
+  in let
+    here =
+      (case M.lookup u ctx.names of
+        Just (Local level) ->
+          let
+            b = T.binderAt ctx level
+          in let
+            closedTy = close ctx (quote t ctx.lvl b.bTy)
+          in -- its right-hand side, as it was written (closed over the
+          -- definitions before it, by their names): not what it computes to,
+          -- which takes in all it uses
+          let
+            written =
+              (case (g, w) of
+                (NonRec b1, Just (name, rhsCore)) ->
+                  Just (closeAt ctx level level (zonked sols rhsCore))
+                _ -> Nothing)
+          in let
+            value =
+              (if b.bInfo == Defined
+                then (case written of
+                  Just c -> Just c
+                  Nothing -> Just (close ctx (quote t ctx.lvl (valueAt t ctx level))))
+                else Nothing)
+          in Imported {
+            cUnique = u,
+            cName = idText x,
+            cTy = closedTy,
+            cValue = value,
+            cUnfold = Nothing
+          } :: Nil
+        _ -> maybeList (constantOf t ctx sols x))
+  in V.appendL here (bindConstants t ctx sols g w rest)
 
 -- A package with nothing in it: what a package that does not check
 -- compiles to, as far as the tests are concerned.
 @pub
 emptyPackage : Package
-emptyPackage = Package {
-  pkName = "", pkFirst = 0, pkNext = 0,
-  pkNames = PackageNames { pnModules = Nil, pnExports = Nil, pnTypes = Nil, pnEffectOps = Nil, pnFields = Nil, pnDefaults = Nil, pnSupers = Nil, pnMethods = Nil, pnMatchPatterns = Nil },
-  pkConstants = Nil,
-  pkTables = Tables { tCtors = Nil, tDatas = Nil, tPositive = Nil, tSeqs = Nil, tEffects = Nil, tOps = Nil, tNatives = Nil },
-  pkHints = Nil, pkTraits = Nil, pkInstanceFields = Nil, pkSupers = Nil, pkMethods = Nil, pkCode = noCode, pkEnd = 0, pkFixities = Nil }
+emptyPackage =
+  Package {
+    pkName = "",
+    pkFirst = 0,
+    pkNext = 0,
+    pkNames = PackageNames {
+      pnModules = Nil,
+      pnExports = Nil,
+      pnTypes = Nil,
+      pnEffectOps = Nil,
+      pnFields = Nil,
+      pnDefaults = Nil,
+      pnSupers = Nil,
+      pnMethods = Nil,
+      pnMatchPatterns = Nil
+    },
+    pkConstants = Nil,
+    pkTables = Tables {
+      tCtors = Nil,
+      tDatas = Nil,
+      tPositive = Nil,
+      tSeqs = Nil,
+      tEffects = Nil,
+      tOps = Nil,
+      tNatives = Nil
+    },
+    pkHints = Nil,
+    pkTraits = Nil,
+    pkInstanceFields = Nil,
+    pkSupers = Nil,
+    pkMethods = Nil,
+    pkCode = noCode,
+    pkEnd = 0,
+    pkFixities = Nil
+  }
 
 -- ---------------------------------------------------------------------------
 -- Linking
@@ -552,57 +802,82 @@ emptyPackage = Package {
 @pub
 link : (ck : Checked) -> (deps : List Package) -> Checked ! Checks
 link ck deps =
-  let own = ck.ckCompiled in
-  let t = ck.ckTc in
-  let base = own.pkCode.cdBase in
-  let packages = V.snoc deps own in
-  -- each package's definitions get the slots after those before it
+  let
+    own = ck.ckCompiled
+  in let
+    t = ck.ckTc
+  in let
+    base = own.pkCode.cdBase
+  in let
+    packages = V.snoc deps own
+  in -- each package's definitions get the slots after those before it
   case slotsOf packages base M.empty Nil of
     (slots, offsets) ->
-      let lets = linkedLets packages offsets slots in
-      let prelude = preludeRecDefs packages ck.ckRecDefs in
-      let recs = V.appendL prelude (linkedRecDefs packages offsets slots) in
-      (case own.pkCode.cdBody of
+      let
+        lets = linkedLets packages offsets slots
+      in let
+        prelude = preludeRecDefs packages ck.ckRecDefs
+      in let
+        recs = V.appendL prelude (linkedRecDefs packages offsets slots)
+      in (case own.pkCode.cdBody of
         Nothing -> ck
         Just (body0, ty) ->
-          let at = base + V.lengthL own.pkCode.cdLets in
-          let body = relocate own (lastOf offsets base) slots at body0 in
-          let program = wrapAll body (V.appendL ck.ckPreludeLets lets) in
-          -- a recursive definition inside another has a type that may
+          let
+            at = base + V.lengthL own.pkCode.cdLets
+          in let
+            body = relocate own (lastOf offsets base) slots at body0
+          in let
+            program = wrapAll body (V.appendL ck.ckPreludeLets lets)
+          in -- a recursive definition inside another has a type that may
           -- mention the variables of the one it is in, which have moved as
           -- its body's have
           -- the root's own constants, which its checker has not seen
           -- when it is linked from its compiled package alone: without
           -- them, what its recursive definitions answer has no type to
           -- lower by
-          let known = (if anyUnknown t own.pkConstants then V.snoc deps own else deps) in
-          let _ = importPackages t ck.ckCtx known in
-          let _ = declareLocals t packages offsets in
-          let preludeCount = V.lengthL ck.ckPreludeLets in
-          { ck |
+          let
+            known = (if anyUnknown t own.pkConstants then V.snoc deps own else deps)
+          in let
+            _ = importPackages t ck.ckCtx known
+          in let
+            _ = declareLocals t packages offsets
+          in let
+            preludeCount = V.lengthL ck.ckPreludeLets
+          in { ck |
             ckProgram = Just program,
-            ckRecDefs = recs,
-            ckToplevel = V.appendL (takeL preludeCount ck.ckToplevel) (letUniques packages),
-            ckPure = pureOf packages ck.ckPure,
-            ckSymbols = symbolsOf packages ck.ckSymbols,
-            ckBodyType = Just (zonked own.pkCode.cdSolutions ty),
-            ckSolutions = M.empty,
-            ckRanMain = own.pkCode.cdMain })
+              ckRecDefs = recs,
+              ckToplevel = V.appendL (takeL preludeCount ck.ckToplevel) (letUniques packages),
+              ckPure = pureOf packages ck.ckPure,
+              ckSymbols = symbolsOf packages ck.ckSymbols,
+              ckBodyType = Just (zonked own.pkCode.cdSolutions ty),
+              ckSolutions = M.empty,
+              ckRanMain = own.pkCode.cdMain })
 
 -- Whether a constant of a package's is one with no value the checker
 -- does not know.
 anyUnknown : (t : Tc) -> (cs : List Imported) -> Bool ! Checks
 anyUnknown t Nil = False
-anyUnknown t (c :: rest) = (case c.cValue of
-  Nothing -> if M.member c.cUnique (getRef t.constants) then False else True
-  Just v -> False) or anyUnknown t rest
+anyUnknown t (c :: rest) =
+  (case c.cValue of
+    Nothing -> if M.member c.cUnique (getRef t.constants) then False else True
+    Just v -> False) or anyUnknown t rest
 
-slotsOf : (ps : List Package) -> (next : Int) -> (slots : Map Int Int) -> (offsets : List Int) -> (Map Int Int, List Int)
+slotsOf
+   : (ps : List Package)
+  -> (next : Int)
+  -> (slots : Map Int Int)
+  -> (offsets : List Int)
+  -> (Map Int Int, List Int)
 slotsOf Nil next slots offsets = (slots, V.reverseL offsets)
-slotsOf (p :: rest) next slots offsets = case slotsFor p.pkCode.cdLets next slots of
-  (after, slots2) -> slotsOf rest after slots2 (next :: offsets)
+slotsOf (p :: rest) next slots offsets =
+  case slotsFor p.pkCode.cdLets next slots of
+    (after, slots2) -> slotsOf rest after slots2 (next :: offsets)
 
-slotsFor : (ls : List (Int, String, Core)) -> (next : Int) -> (slots : Map Int Int) -> (Int, Map Int Int)
+slotsFor
+   : (ls : List (Int, String, Core))
+  -> (next : Int)
+  -> (slots : Map Int Int)
+  -> (Int, Map Int Int)
 slotsFor Nil next slots = (next, slots)
 slotsFor ((u, x, c) :: rest) next slots = slotsFor rest (next + 1) (M.insert u next slots)
 
@@ -612,7 +887,8 @@ lastOf (x :: Nil) d = x
 lastOf (x :: rest) d = lastOf rest d
 
 takeL : {a : Type} -> (n : Int) -> (xs : List a) -> List a ! Div
-takeL n xs = if n <= 0 then Nil else (case xs of { Nil -> Nil; x :: rest -> x :: takeL (n - 1) rest })
+takeL n xs =
+  if n <= 0 then Nil else (case xs of { Nil -> Nil; x :: rest -> x :: takeL (n - 1) rest })
 
 -- A level of package `p`'s, where its definitions are now.
 moved : (p : Package) -> (offset : Int) -> (l : Int) -> Int
@@ -621,42 +897,84 @@ moved p offset l = if l < p.pkCode.cdBase then l else l - p.pkCode.cdBase + offs
 -- `core`, made at level `at` of package `p`'s, as it is in the program:
 -- its metavariables solved, its variables renumbered, and its constants
 -- for other packages' definitions the variables they now are.
-relocate : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (at : Int) -> (core : Core) -> Core ! Checks
+relocate
+   : (p : Package)
+  -> (offset : Int)
+  -> (slots : Map Int Int)
+  -> (at : Int)
+  -> (core : Core)
+  -> Core ! Checks
 relocate p offset slots at core =
-  let placed = moved p offset at in
-  C.transform (\(c : Core) (d : Int) -> relocated p offset slots at placed c d) 0 (zonked p.pkCode.cdSolutions core)
+  let
+    placed = moved p offset at
+  in C.transform (\(c : Core) (d : Int) ->
+    relocated p offset slots at placed c d) 0 (zonked p.pkCode.cdSolutions core)
 
-relocated : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (at : Int) -> (placed : Int) -> (c : Core) -> (d : Int) -> Maybe Core
-relocated p offset slots at placed c d = case c of
-  Var i n -> if i >= d then Just (Var (placed + d - 1 - moved p offset (at - 1 - (i - d))) n) else Nothing
-  Opaque u n -> (case M.lookup u slots of
-    Just s -> Just (Var (placed + d - 1 - s) n)
-    Nothing -> Nothing)
-  _ -> Nothing
+relocated
+   : (p : Package)
+  -> (offset : Int)
+  -> (slots : Map Int Int)
+  -> (at : Int)
+  -> (placed : Int)
+  -> (c : Core)
+  -> (d : Int)
+  -> Maybe Core
+relocated p offset slots at placed c d =
+  case c of
+    Var i n ->
+      if i >= d then Just (Var (placed + d - 1 - moved p offset (at - 1 - (i - d))) n) else Nothing
+    Opaque u n ->
+      (case M.lookup u slots of
+        Just s -> Just (Var (placed + d - 1 - s) n)
+        Nothing -> Nothing)
+    _ -> Nothing
 
-linkedLets : (ps : List Package) -> (offsets : List Int) -> (slots : Map Int Int) -> List (String, Core) ! Checks
-linkedLets (p :: ps) (o :: os) slots = V.appendL (letsOf p o slots 0 p.pkCode.cdLets) (linkedLets ps os slots)
+linkedLets
+   : (ps : List Package)
+  -> (offsets : List Int)
+  -> (slots : Map Int Int)
+  -> List (String, Core) ! Checks
+linkedLets (p :: ps) (o :: os) slots =
+  V.appendL (letsOf p o slots 0 p.pkCode.cdLets) (linkedLets ps os slots)
 linkedLets ps os slots = Nil
 
-letsOf : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (k : Int) -> (ls : List (Int, String, Core)) -> List (String, Core) ! Checks
+letsOf
+   : (p : Package)
+  -> (offset : Int)
+  -> (slots : Map Int Int)
+  -> (k : Int)
+  -> (ls : List (Int, String, Core))
+  -> List (String, Core) ! Checks
 letsOf p offset slots k Nil = Nil
-letsOf p offset slots k ((u, name, rhs) :: rest) = (name, relocate p offset slots (p.pkCode.cdBase + k) rhs) :: letsOf p offset slots (k + 1) rest
+letsOf p offset slots k ((u, name, rhs) :: rest) =
+  (name, relocate p offset slots (p.pkCode.cdBase + k) rhs) :: letsOf p offset slots (k + 1) rest
 
 -- The prelude's recursive definitions, which are the same in every
 -- package and no package's own: the root's, as its prelude `let`s are.
 preludeRecDefs : (ps : List Package) -> (ds : List RecDef) -> List RecDef
 preludeRecDefs ps Nil = Nil
-preludeRecDefs ps (d :: rest) = if anyHas ps d.rdUnique then preludeRecDefs ps rest else d :: preludeRecDefs ps rest
+preludeRecDefs ps (d :: rest) =
+  if anyHas ps d.rdUnique then preludeRecDefs ps rest else d :: preludeRecDefs ps rest
 
 anyHas : (ps : List Package) -> (u : Int) -> Bool
 anyHas Nil u = False
 anyHas (p :: rest) u = (u >= p.pkFirst and u < p.pkNext) or anyHas rest u
 
-linkedRecDefs : (ps : List Package) -> (offsets : List Int) -> (slots : Map Int Int) -> List RecDef ! Checks
-linkedRecDefs (p :: ps) (o :: os) slots = V.appendL (recDefsOf p o slots p.pkCode.cdRecDefs) (linkedRecDefs ps os slots)
+linkedRecDefs
+   : (ps : List Package)
+  -> (offsets : List Int)
+  -> (slots : Map Int Int)
+  -> List RecDef ! Checks
+linkedRecDefs (p :: ps) (o :: os) slots =
+  V.appendL (recDefsOf p o slots p.pkCode.cdRecDefs) (linkedRecDefs ps os slots)
 linkedRecDefs ps os slots = Nil
 
-recDefsOf : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (ds : List RecDef) -> List RecDef ! Checks
+recDefsOf
+   : (p : Package)
+  -> (offset : Int)
+  -> (slots : Map Int Int)
+  -> (ds : List RecDef)
+  -> List RecDef ! Checks
 recDefsOf p offset slots Nil = Nil
 recDefsOf p offset slots (d :: rest) =
   { d | rdLvl = moved p offset d.rdLvl, rdCore = relocate p offset slots d.rdLvl d.rdCore } :: recDefsOf p offset slots rest
@@ -681,37 +999,56 @@ pureOf (p :: rest) acc = pureOf rest (valuedIn p.pkConstants acc)
 
 valuedIn : (cs : List Imported) -> (acc : Map Int Bool) -> Map Int Bool
 valuedIn Nil acc = acc
-valuedIn (c :: rest) acc = valuedIn rest (case c.cValue of { Just v -> M.insert c.cUnique True acc; Nothing -> acc })
+valuedIn (c :: rest) acc =
+  valuedIn rest (case c.cValue of { Just v -> M.insert c.cUnique True acc; Nothing -> acc })
 
 symbolsOf : (ps : List Package) -> (acc : Map Int (String, String)) -> Map Int (String, String)
 symbolsOf Nil acc = acc
 symbolsOf (p :: rest) acc = symbolsOf rest (insertAll p.pkCode.cdSymbols acc)
 
 declareLocals : (t : Tc) -> (ps : List Package) -> (offsets : List Int) -> () ! Checks
-declareLocals t (p :: ps) (o :: os) = let _ = declareLocalsOf t p o p.pkCode.cdRecDefs in declareLocals t ps os
+declareLocals t (p :: ps) (o :: os) =
+  let _ = declareLocalsOf t p o p.pkCode.cdRecDefs in declareLocals t ps os
 declareLocals t ps os = ()
 
 declareLocalsOf : (t : Tc) -> (p : Package) -> (offset : Int) -> (ds : List RecDef) -> () ! Checks
 declareLocalsOf t p offset Nil = ()
 declareLocalsOf t p offset (d :: rest) =
-  let _ = (case d.rdTy of
-    Just ty -> declareLocal t d.rdUnique d.rdLvl (zonked p.pkCode.cdSolutions ty) (\(l : Int) -> moved p offset l)
-    Nothing -> ()) in
-  declareLocalsOf t p offset rest
+  let
+    _ =
+      (case d.rdTy of
+        Just ty ->
+          declareLocal t d.rdUnique d.rdLvl (zonked p.pkCode.cdSolutions ty) (\(l : Int) ->
+            moved p offset l)
+        Nothing -> ())
+  in declareLocalsOf t p offset rest
 
 -- Declare the recursive definition `u`, inside another, of type `ty`,
 -- said where `at` variables were in scope, as linking has put it: the
 -- variable at each level `l` is now at `movedTo l` (`Typer::declare_local`).
 @pub
-declareLocal : (t : Tc) -> (u : Int) -> (at : Int) -> (ty : Core) -> (movedTo : (l : Int) -> Int) -> () ! Checks
+declareLocal
+   : (t : Tc)
+  -> (u : Int)
+  -> (at : Int)
+  -> (ty : Core)
+  -> (movedTo : (l : Int) -> Int)
+  -> () ! Checks
 declareLocal t u at ty movedTo =
-  let env = movedEnv at 0 movedTo Nil in
-  setRef t.constants (M.insert u (eval t env ty) (getRef t.constants))
+  let
+    env = movedEnv at 0 movedTo Nil
+  in setRef t.constants (M.insert u (eval t env ty) (getRef t.constants))
 
 -- The environment of `at` variables, each the one at its moved level,
 -- innermost first.
-movedEnv : (at : Int) -> (l : Int) -> (movedTo : (l : Int) -> Int) -> (acc : List Value) -> List Value ! Div
-movedEnv at l movedTo acc = if l >= at then acc else movedEnv at (l + 1) movedTo (V.vvar (movedTo l) "x" :: acc)
+movedEnv
+   : (at : Int)
+  -> (l : Int)
+  -> (movedTo : (l : Int) -> Int)
+  -> (acc : List Value)
+  -> List Value ! Div
+movedEnv at l movedTo acc =
+  if l >= at then acc else movedEnv at (l + 1) movedTo (V.vvar (movedTo l) "x" :: acc)
 
 -- What checking the program found wrong, by kind.
 @pub
@@ -734,29 +1071,39 @@ merge (first :: rest) = mergeOnto (solvedPackage first) rest
 
 solvedPackage : (p : Package) -> Package ! Checks
 solvedPackage p =
-  let sols = p.pkCode.cdSolutions in
-  let code = p.pkCode in
-  { p |
+  let
+    sols = p.pkCode.cdSolutions
+  in let
+    code = p.pkCode
+  in { p |
     pkCode = { code |
       cdLets = zonkLets sols code.cdLets,
-      cdRecDefs = zonkRecDefs sols code.cdRecDefs,
-      cdBody = (case code.cdBody of { Just (b, ty) -> Just (zonked sols b, zonked sols ty); Nothing -> Nothing }),
-      cdSolutions = M.empty },
-    pkInstanceFields = zonkFields sols p.pkInstanceFields }
+        cdRecDefs = zonkRecDefs sols code.cdRecDefs,
+        cdBody = (case code.cdBody of {
+          Just (b, ty) -> Just (zonked sols b, zonked sols ty); Nothing -> Nothing }),
+        cdSolutions = M.empty },
+      pkInstanceFields = zonkFields sols p.pkInstanceFields }
 
-zonkLets : (sols : Map Int Core) -> (ls : List (Int, String, Core)) -> List (Int, String, Core) ! Checks
+zonkLets
+   : (sols : Map Int Core)
+  -> (ls : List (Int, String, Core))
+  -> List (Int, String, Core) ! Checks
 zonkLets sols Nil = Nil
 zonkLets sols ((u, x, c) :: rest) = (u, x, zonked sols c) :: zonkLets sols rest
 
 zonkRecDefs : (sols : Map Int Core) -> (ds : List RecDef) -> List RecDef ! Checks
 zonkRecDefs sols Nil = Nil
-zonkRecDefs sols (d :: rest) = { d | rdCore = zonked sols d.rdCore, rdTy = zonkMaybe sols d.rdTy } :: zonkRecDefs sols rest
+zonkRecDefs sols (d :: rest) =
+  { d | rdCore = zonked sols d.rdCore, rdTy = zonkMaybe sols d.rdTy } :: zonkRecDefs sols rest
 
 zonkMaybe : (sols : Map Int Core) -> (c : Maybe Core) -> Maybe Core ! Checks
 zonkMaybe sols (Just c) = Just (zonked sols c)
 zonkMaybe sols Nothing = Nothing
 
-zonkFields : (sols : Map Int Core) -> (fs : List (Int, List (Maybe Core))) -> List (Int, List (Maybe Core)) ! Checks
+zonkFields
+   : (sols : Map Int Core)
+  -> (fs : List (Int, List (Maybe Core)))
+  -> List (Int, List (Maybe Core)) ! Checks
 zonkFields sols Nil = Nil
 zonkFields sols ((u, cs) :: rest) = (u, zonkEach sols cs) :: zonkFields sols rest
 
@@ -765,58 +1112,76 @@ zonkEach sols Nil = Nil
 zonkEach sols (c :: rest) = zonkMaybe sols c :: zonkEach sols rest
 
 mergeOnto : (out : Package) -> (ps : List Package) -> Package ! Checks
-mergeOnto out Nil = let oc = out.pkCode in { out | pkCode = { oc | cdSymbols = sortSymbols oc.cdSymbols } }
+mergeOnto out Nil =
+  let oc = out.pkCode in { out | pkCode = { oc | cdSymbols = sortSymbols oc.cdSymbols } }
 mergeOnto out (p :: rest) =
-  let offset = out.pkCode.cdBase + V.lengthL out.pkCode.cdLets in
-  let sols = p.pkCode.cdSolutions in
-  let base = p.pkCode.cdBase in
-  let code = p.pkCode in
-  let oc = out.pkCode in
-  let lets = mergedLets p offset 0 code.cdLets in
-  let recs = mergedRecDefs p offset code.cdRecDefs in
-  let body = (case code.cdBody of
-    Just (b, ty) -> Just (partRelocate p offset (base + V.lengthL code.cdLets) b, zonked sols ty)
-    Nothing -> Nothing) in
-  let n = out.pkNames in
-  let q = p.pkNames in
-  let tb = out.pkTables in
-  let tq = p.pkTables in
-  let merged = { out |
-    pkFirst = (if p.pkFirst < out.pkFirst then p.pkFirst else out.pkFirst),
-    pkNext = (if p.pkNext > out.pkNext then p.pkNext else out.pkNext),
-    pkEnd = (if p.pkEnd > out.pkEnd then p.pkEnd else out.pkEnd),
-    pkNames = { n |
-      pnModules = V.appendL n.pnModules q.pnModules,
-      pnExports = V.appendL n.pnExports q.pnExports,
-      pnTypes = V.appendL n.pnTypes q.pnTypes,
-      pnEffectOps = V.appendL n.pnEffectOps q.pnEffectOps,
-      pnFields = V.appendL n.pnFields q.pnFields,
-      pnDefaults = V.appendL n.pnDefaults q.pnDefaults,
-      pnSupers = V.appendL n.pnSupers q.pnSupers,
-      pnMethods = V.appendL n.pnMethods q.pnMethods,
-      pnMatchPatterns = V.appendL n.pnMatchPatterns q.pnMatchPatterns },
-    pkConstants = V.appendL out.pkConstants p.pkConstants,
-    pkTables = Tables {
-      tCtors = V.appendL tb.tCtors tq.tCtors,
-      tDatas = V.appendL tb.tDatas tq.tDatas,
-      tPositive = V.appendL tb.tPositive tq.tPositive,
-      tSeqs = V.appendL tb.tSeqs tq.tSeqs,
-      tEffects = V.appendL tb.tEffects tq.tEffects,
-      tOps = V.appendL tb.tOps tq.tOps,
-      tNatives = V.appendL tb.tNatives tq.tNatives },
-    pkHints = V.appendL out.pkHints p.pkHints,
-    pkTraits = V.appendL out.pkTraits p.pkTraits,
-    pkInstanceFields = V.appendL out.pkInstanceFields (zonkFields sols p.pkInstanceFields),
-    pkSupers = V.appendL out.pkSupers p.pkSupers,
-    pkMethods = V.appendL out.pkMethods p.pkMethods,
-    pkFixities = V.appendL out.pkFixities p.pkFixities,
-    pkCode = { oc |
-      cdLets = V.appendL oc.cdLets lets,
-      cdRecDefs = V.appendL oc.cdRecDefs recs,
-      cdBody = body,
-      cdMain = code.cdMain,
-      cdSymbols = V.appendL oc.cdSymbols code.cdSymbols } } in
-  mergeOnto merged rest
+  let
+    offset = out.pkCode.cdBase + V.lengthL out.pkCode.cdLets
+  in let
+    sols = p.pkCode.cdSolutions
+  in let
+    base = p.pkCode.cdBase
+  in let
+    code = p.pkCode
+  in let
+    oc = out.pkCode
+  in let
+    lets = mergedLets p offset 0 code.cdLets
+  in let
+    recs = mergedRecDefs p offset code.cdRecDefs
+  in let
+    body =
+      (case code.cdBody of
+        Just (b, ty) ->
+          Just (partRelocate p offset (base + V.lengthL code.cdLets) b, zonked sols ty)
+        Nothing -> Nothing)
+  in let
+    n = out.pkNames
+  in let
+    q = p.pkNames
+  in let
+    tb = out.pkTables
+  in let
+    tq = p.pkTables
+  in let
+    merged =
+      { out |
+        pkFirst = (if p.pkFirst < out.pkFirst then p.pkFirst else out.pkFirst),
+          pkNext = (if p.pkNext > out.pkNext then p.pkNext else out.pkNext),
+          pkEnd = (if p.pkEnd > out.pkEnd then p.pkEnd else out.pkEnd),
+          pkNames = { n |
+            pnModules = V.appendL n.pnModules q.pnModules,
+              pnExports = V.appendL n.pnExports q.pnExports,
+              pnTypes = V.appendL n.pnTypes q.pnTypes,
+              pnEffectOps = V.appendL n.pnEffectOps q.pnEffectOps,
+              pnFields = V.appendL n.pnFields q.pnFields,
+              pnDefaults = V.appendL n.pnDefaults q.pnDefaults,
+              pnSupers = V.appendL n.pnSupers q.pnSupers,
+              pnMethods = V.appendL n.pnMethods q.pnMethods,
+              pnMatchPatterns = V.appendL n.pnMatchPatterns q.pnMatchPatterns },
+          pkConstants = V.appendL out.pkConstants p.pkConstants,
+          pkTables = Tables {
+            tCtors = V.appendL tb.tCtors tq.tCtors,
+            tDatas = V.appendL tb.tDatas tq.tDatas,
+            tPositive = V.appendL tb.tPositive tq.tPositive,
+            tSeqs = V.appendL tb.tSeqs tq.tSeqs,
+            tEffects = V.appendL tb.tEffects tq.tEffects,
+            tOps = V.appendL tb.tOps tq.tOps,
+            tNatives = V.appendL tb.tNatives tq.tNatives
+          },
+          pkHints = V.appendL out.pkHints p.pkHints,
+          pkTraits = V.appendL out.pkTraits p.pkTraits,
+          pkInstanceFields = V.appendL out.pkInstanceFields (zonkFields sols p.pkInstanceFields),
+          pkSupers = V.appendL out.pkSupers p.pkSupers,
+          pkMethods = V.appendL out.pkMethods p.pkMethods,
+          pkFixities = V.appendL out.pkFixities p.pkFixities,
+          pkCode = { oc |
+            cdLets = V.appendL oc.cdLets lets,
+              cdRecDefs = V.appendL oc.cdRecDefs recs,
+              cdBody = body,
+              cdMain = code.cdMain,
+              cdSymbols = V.appendL oc.cdSymbols code.cdSymbols } }
+  in mergeOnto merged rest
 
 -- A level of part `p`'s, where it is in the package made one.
 partMoved : (p : Package) -> (offset : Int) -> (l : Int) -> Int
@@ -826,23 +1191,36 @@ partMoved p offset l = if l < p.pkCode.cdBase then l else l - p.pkCode.cdBase + 
 -- its metavariables solved and its variables renumbered.
 partRelocate : (p : Package) -> (offset : Int) -> (at : Int) -> (core : Core) -> Core ! Checks
 partRelocate p offset at core =
-  let placed = partMoved p offset at in
-  C.transform (\(c : Core) (d : Int) -> (case c of
-    Var i x -> if i >= d then Just (Var (placed + d - 1 - partMoved p offset (at - 1 - (i - d))) x) else Nothing
-    _ -> Nothing)) 0 (zonked p.pkCode.cdSolutions core)
+  let
+    placed = partMoved p offset at
+  in C.transform (\(c : Core) (d : Int) ->
+    (case c of
+      Var i x ->
+        if i >= d
+          then Just (Var (placed + d - 1 - partMoved p offset (at - 1 - (i - d))) x)
+          else Nothing
+      _ -> Nothing)) 0 (zonked p.pkCode.cdSolutions core)
 
-mergedLets : (p : Package) -> (offset : Int) -> (k : Int) -> (ls : List (Int, String, Core)) -> List (Int, String, Core) ! Checks
+mergedLets
+   : (p : Package)
+  -> (offset : Int)
+  -> (k : Int)
+  -> (ls : List (Int, String, Core))
+  -> List (Int, String, Core) ! Checks
 mergedLets p offset k Nil = Nil
-mergedLets p offset k ((u, x, rhs) :: rest) = (u, x, partRelocate p offset (p.pkCode.cdBase + k) rhs) :: mergedLets p offset (k + 1) rest
+mergedLets p offset k ((u, x, rhs) :: rest) =
+  (u, x, partRelocate p offset (p.pkCode.cdBase + k) rhs) :: mergedLets p offset (k + 1) rest
 
 mergedRecDefs : (p : Package) -> (offset : Int) -> (ds : List RecDef) -> List RecDef ! Checks
 mergedRecDefs p offset Nil = Nil
 mergedRecDefs p offset (d :: rest) =
   { d |
     rdLvl = partMoved p offset d.rdLvl,
-    rdCore = partRelocate p offset d.rdLvl d.rdCore,
-    rdFrom = partMoved p offset d.rdFrom,
-    rdTy = (case d.rdTy of { Just ty -> Just (partRelocate p offset d.rdLvl ty); Nothing -> Nothing }) } :: mergedRecDefs p offset rest
+      rdCore = partRelocate p offset d.rdLvl d.rdCore,
+      rdFrom = partMoved p offset d.rdFrom,
+      rdTy = (case d.rdTy of {
+        Just ty -> Just (partRelocate p offset d.rdLvl ty); Nothing ->
+          Nothing }) } :: mergedRecDefs p offset rest
 
 -- Sorted by unique.
 sortSymbols : (ss : List (Int, (String, String))) -> List (Int, (String, String))

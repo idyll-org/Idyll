@@ -1,11 +1,117 @@
 # Codata and copatterns in Idyll: a feasibility report
 
-*Written 2026-12-16. This report proposes a design. Nothing in it is built.
-Claims marked **[ran]** were checked by running programs with
+*Written 2026-12-16 as a proposal. **Phase B is now built in the Rust
+compiler** (2026-12-23; see [What is built](#what-is-built) just below):
+codata is a Core form, copatterns are a result split, and a codata value
+lowers to one Cut `cocase`. Phase A was skipped, and Phase C
+(productivity) is not built. boot/ has none of it yet:
+[CODATA-PORT.md](CODATA-PORT.md) lists what it needs, file by file. The
+rest of this report is the proposal as written, before the decisions
+below; where they differ, the decisions win.*
+
+*Claims marked **[ran]** were checked by running programs with
 `target/debug/idyllic` or by running their Cut on Glade and Silo. The
 programs are in `/tmp/claude-0/s/911750812195/scratchpad/codata/`
 (`tN_*.idl`, `pN_*.idl`, `tree.cut`). Claims marked **[read]** come from reading the code, and the
 others are inference or proposal.*
+
+## What is built
+
+The user's example, as it is written now and checked and run by
+`compiler/idyllic/tests/codata.rs`:
+
+```idris
+codata TreeVisitor (a : Type) where
+  VisitLeaf : TreeVisitor a -> Int -> a
+  VisitBranch : TreeVisitor a -> a -> a -> a
+
+codata Tree : Type 1 where
+  Walk : Tree -> {a : Type} -> TreeVisitor a -> a
+
+leaf : Int -> Tree
+(leaf x).Walk v = v.VisitLeaf x
+
+branch : Tree -> Tree -> Tree
+(branch l r).Walk v = v.VisitBranch (l.Walk v) (r.Walk v)
+
+summing : TreeVisitor Int
+summing = cocase
+  VisitLeaf n -> n
+  VisitBranch a b -> a + b
+
+(branch (leaf 1) (branch (leaf 2) (leaf 3))).Walk summing
+```
+
+Decided, where the proposal below said otherwise or left it open:
+
+- **Destructors are upper case**, as constructors are, and live under
+  their type: `Tree.Walk`, `use Tree.*`. A projection takes an upper-case
+  name after the `.`, `t.Walk v`, and `Tree.Walk` (one `QualUpper` token)
+  is the destructor wherever that name means it. A destructor is a
+  function too: `Stream.Head s`, or `Stream.Head` passed on.
+- **`cocase`**, a keyword with a layout block, alternatives `D x -> e`.
+  `codata` and `cocase` are reserved words.
+- **Copattern equations** project after a closing parenthesis,
+  `(f p).D x = e`, nesting `((f p).D x).E y = e` or chaining
+  `(f p).D.E y = e`; and a definition of no arguments projects its own
+  name, `ones.Head = 1`. The dot-pattern hazard is avoided because a
+  copattern's `.` follows `)` or starts the equation's name.
+- **The value observed is the first explicit argument** of each
+  destructor's type, used at most once (`[0..1]`) unless it says
+  otherwise, `(self : [g] T a) -> ..`; a later destructor's type may
+  observe an earlier one, `Snd : (p : Sigma a b) -> b p.Fst`.
+- **A destructor that binds a type makes its codata type large**
+  (`Type 1`), inferred when no kind is given. There is no impredicativity:
+  `tests/universes.rs` is unchanged.
+
+How it works:
+
+- **Core**: `Cocase` (a method for each destructor) and `Proj` (a
+  destructor applied), with `Elim::Proj` on neutral values. Conversion
+  compares two `cocase`s method by method, and a `cocase` with anything
+  else by observing the other side (lazy eta, never by type). A
+  definition by copatterns unfolds only under a projection it has a
+  method for, so `(nats n).Tail` and `nats (n + 1)` are convertible and
+  `nats n` is never unfolded on its own.
+- **Matching**: copatterns are a *result split* in the case-tree
+  elaborator: one method per destructor, each checked against the
+  destructor's type at the value built so far; the methods' usages are
+  joined as a `case`'s branches are, so a linear variable is used once in
+  each (the t13/t14 example). A missing destructor is "not every
+  destructor is defined" and names it; a codata type with no destructors
+  has one value, the empty `cocase`.
+- **Positivity**: a codata type must occur strictly positively in its
+  destructors' types after the value.
+- **Termination**: as before Phase C, a call under a destructor gets no
+  credit for it, so corecursion needs `@terminating`, or a destructor
+  whose type says `! Div` (`Tail : Stream a -> Stream a ! Div`). A method
+  whose destructor's type says so where the method's own lambdas get to
+  runs only where `Div` is allowed, as a lambda whose own type says so
+  does (phase 0, #170): the group is seen to end with what such methods
+  and lambdas do left out, and is accepted, opaque, if it does; the head
+  is still a value. The walk of a `cocase` is where Phase C's
+  observation-depth slot will go.
+- **Lowering**: a codata value is one Cut `cocase` with a method per
+  destructor in declaration order; a projection is a method call. A
+  method takes no parameters and one continuation; a destructor that takes
+  arguments has a method that returns a closure, and a type-binding one a
+  generic closure (the `#genericN` scheme lambdas over types use). The
+  reference interpreter (`idyll-eval`) runs codata too.
+- **Tooling**: the formatter, the VS Code grammar and keyword completion
+  know the new forms. TUTORIAL.md has a section, "Codata and copatterns".
+
+Not built, or not yet:
+
+- **Phase C, productivity.** `nats n = cocase Head -> n; Tail -> nats (n
+  + 1)` is refused without `@terminating` or `! Div`.
+- **A copattern definition with `with`**, and one that mixes plain and
+  copattern equations (an error, "an argument where a destructor is
+  observed").
+- **A type variable generalised before the value** in a destructor's
+  signature: it must be bound after it, `{b : Type}`.
+- **Extraction** refuses a codata value.
+- **boot/**: see [CODATA-PORT.md](CODATA-PORT.md). Until it is ported, no
+  codata program is in the shared corpus or in TUTORIAL.md's sessions.
 
 ## Summary
 

@@ -10,7 +10,9 @@
 -- it was made from is untouched.
 --
 -- Two keys whose 64-bit hashes are the same share a collision node,
--- searched with `==`. Deleting collapses a node left holding one entry, so a
+-- searched with `==`. The hashes are fixed and anyone can find keys that
+-- share one (see `Std.Hash`): a map of keys from outside, more of them than
+-- some bound, is one an adversary can make slow. Deleting collapses a node left holding one entry, so a
 -- map's shape depends only on what is in it, not on the order it was built
 -- in.
 --
@@ -228,7 +230,6 @@ insertIn hk shift key val (Collision ch pairs) =
 insertIn hk shift key val (Bitmap bitmap slots) =
   let
     bit = bitAt hk shift
-  in let
     i = slotIndex bitmap bit
   in if bitAnd bitmap bit == 0
     then (Bitmap (bitOr bitmap bit) (arrayInsert slots i (Entry hk key val)), True)
@@ -262,7 +263,6 @@ split shift h1 k1 v1 h2 k2 v2 =
     then Collision h1 #[(k1, v1); (k2, v2)]
     else let
       i1 = bitAnd (ushr h1 shift) 31
-    in let
       i2 = bitAnd (ushr h2 shift) 31
     in if i1 == i2
       then Bitmap

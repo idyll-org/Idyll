@@ -6,8 +6,10 @@
 --
 -- Separators: `/` always works, and `\` is taken on input too, as Windows
 -- writes it. Output always uses `/`, which every Windows API also takes.
--- There is no attempt at UNC paths, drive-relative paths, or the other
--- corners of Windows path semantics.
+-- A drive, `C:`, is one only on Windows: anywhere else `c:x` is a name like
+-- any other, relative as it is to the system the program runs on. There is
+-- no attempt at UNC paths, drive-relative paths, or the other corners of
+-- Windows path semantics.
 
 use Std.Bool (not)
 use Std.String as S
@@ -64,23 +66,35 @@ parent p =
       then (if S.byteLength p == 1 then Nothing else Just separator)
       else Just (S.slice p 0 n)
 
--- The last component: `fileName "a/b/c.txt"` is `"c.txt"`.
+-- The last component: `fileName "a/b/c.txt"` is `"c.txt"`. `""` when that
+-- is `.` or `..`, which name no file but a directory already in the path:
+-- so `join dir (fileName name)` stays in `dir`.
 @pub
 fileName : (p : String) -> String
-fileName p = let n = lastSeparator p in if n < 0 then p else S.drop p (n + 1)
+fileName p =
+  let
+    n = lastSeparator p
+    name = if n < 0 then p else S.drop p (n + 1)
+  in if name == "." or name == ".." then "" else name
 
 -- The last component without its extension.
 @pub
 fileStem : (p : String) -> String
 fileStem p =
-  let name = fileName p in let d = lastDot name in if d <= 0 then name else S.slice name 0 d
+  let
+    name = fileName p
+    d = lastDot name
+  in if d <= 0 then name else S.slice name 0 d
 
 -- The extension, without its dot, or `""` if there is none. A leading dot
 -- does not count: `.gitignore` has no extension, it is a name.
 @pub
 extension : (p : String) -> String
 extension p =
-  let name = fileName p in let d = lastDot name in if d <= 0 then "" else S.drop name (d + 1)
+  let
+    name = fileName p
+    d = lastDot name
+  in if d <= 0 then "" else S.drop name (d + 1)
 
 @pub
 hasExtension : (p : String) -> Bool
@@ -117,9 +131,19 @@ isAbsolute p = if S.isEmpty p then False else if isSeparator (byteAt p 0) then T
 isRelative : (p : String) -> Bool
 isRelative p = not (isAbsolute p)
 
--- `C:` and the like: only the shape is looked at, not the letter.
+-- `C:` and the like, on Windows: a letter and a colon.
+@cfg(windows)
 hasDrive : String -> Bool
-hasDrive p = if S.byteLength p < 2 then False else byteAt p 1 == 58
+hasDrive p = if S.byteLength p < 2 then False else byteAt p 1 == 58 and isLetter (byteAt p 0)
+
+-- Anywhere else a colon is a byte of a name like any other.
+@cfg(not(windows))
+hasDrive : String -> Bool
+hasDrive p = False
+
+@cfg(windows)
+isLetter : Int -> Bool
+isLetter b = (64 < b and b < 91) or (96 < b and b < 123)
 
 -- ---------------------------------------------------------------------------
 -- Normalising
@@ -134,11 +158,9 @@ normalize : (p : String) -> String
 normalize p =
   let
     abs = isAbsolute p
-  in let
     parts =
       L.reverse (L.foldl (\(acc : List String) (c : String) ->
         pushPart abs acc c) Nil (components p))
-  in let
     body = S.join separator parts
   in if hasDrive p
     then body

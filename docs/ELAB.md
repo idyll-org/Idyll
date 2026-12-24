@@ -209,7 +209,8 @@ All of it is in the pipeline's front, between parsing and renaming
    in scope, or does not have the type `Data -> List Decl ! Elab`, that is
    reported at the `@derive`, in those words.
 4. **Run it.** The program is linked and run on the reference interpreter
-   (`idyll-eval`, the CEK machine over Core), with a budget of steps. Its
+   (`idyll-eval`, the CEK machine over Core), with a budget of steps and of
+   memory, as a macro's (docs/MACROS.md). Its
    answer is a string: the declarations, rendered as source by
    `Std.Elab.render`, which parenthesises everything and writes every
    `Global` name as its full path.

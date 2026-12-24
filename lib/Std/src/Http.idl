@@ -17,7 +17,9 @@
 --
 -- `serve` answers each connection on a green thread of its own, so a
 -- handler is a function a thread may run -- `Request -> Response ! Eff` --
--- and a slow one holds up only its own connection. A handler that gives up
+-- and a slow one holds up only its own connection. No more than 512
+-- connections are served at once (`Limits`' `maxConnections`): the next
+-- waits, in the system's queue, for one of them to end. A handler that gives up
 -- (`abort`) gives up its connection, and the thread says why on standard
 -- error. A connection is kept for the next request unless either
 -- side says `Connection: close`. `serveTls` is the same over TLS, from a
@@ -73,6 +75,7 @@ use Std.Net (Stream, Listener)
 use Std.Tls as Tls
 use Std.Log as Log
 use Std.Thread as Thread
+use Std.Stm as Stm
 use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -267,24 +270,27 @@ classOf status =
 -- takes. A server also gives a whole head no longer than that from when it
 -- starts waiting for it, a read under way aside; a body has no deadline of
 -- its own, only each read's. A chunked body's size lines count toward
--- `maxBody`, and its trailer toward `maxHead`.
+-- `maxBody`, and its trailer toward `maxHead`. A server serves at most
+-- `maxConnections` connections at once, 0 for as many as come; a client
+-- makes one and pays it no heed.
 @pub
-record Limits = { maxHead : Int, maxBody : Int, timeout : Int }
+record Limits = { maxHead : Int, maxBody : Int, timeout : Int, maxConnections : Int }
 
--- A head of up to 64 KiB, a body of up to 1 MiB and 30 seconds a read:
--- what `serve`, `serveOn`, `serveOne` and `serveTls` take. For others,
--- serve with `serveWith` and its kin:
+-- A head of up to 64 KiB, a body of up to 1 MiB, 30 seconds a read, and
+-- 512 connections at once: what `serve`, `serveOn`, `serveOne` and
+-- `serveTls` take. For others, serve with `serveWith` and its kin:
 --
 --   Http.serveWith { Http.defaultLimits | maxBody = 16777216 } "0.0.0.0" 8080 hello
 @pub
 defaultLimits : Limits
-defaultLimits = Limits { maxHead = 65536, maxBody = 1048576, timeout = 30000 }
+defaultLimits = Limits { maxHead = 65536, maxBody = 1048576, timeout = 30000, maxConnections = 512 }
 
 -- What the client takes of a response: a head of up to 64 KiB, a body of
 -- up to 32 MiB, and 30 seconds a read. `requestWith` takes others.
 @pub
 defaultClientLimits : Limits
-defaultClientLimits = Limits { maxHead = 65536, maxBody = 33554432, timeout = 30000 }
+defaultClientLimits =
+  Limits { maxHead = 65536, maxBody = 33554432, timeout = 30000, maxConnections = 0 }
 
 -- --- bytes -------------------------------------------------------------------
 
@@ -352,10 +358,13 @@ valueByte n = n == 9 or (n >= 32 and n != 127)
 targetByte : (n : Int) -> Bool
 targetByte n = n > 32 and n != 127
 
--- A byte a `Host` may hold: a name, an address, a port.
+-- A byte a `Host` may hold: a name, an address (an IPv6 one in brackets,
+-- `[::1]`), a port.
 hostByte : (n : Int) -> Bool
 hostByte n =
   (n >= 48 and n <= 58)
+    or n == 91
+    or n == 93
     or (n >= 65 and n <= 90)
     or (n >= 97 and n <= 122)
     or n == 45
@@ -397,7 +406,6 @@ quoted : (t : String) -> String
 quoted t =
   let
     cs = V.fromList (S.chars t)
-  in let
     shown = S.fromChars (V.toList (V.map shownOr (V.take cs 64)))
   in if V.len cs > 64 then "`" ++ shown ++ "`..." else "`" ++ shown ++ "`"
 
@@ -507,7 +515,6 @@ headWith
 headWith s most alive parts total tail more =
   let
     window = bytesConcat tail more
-  in let
     all = V.pushBack parts more
   in case blankAt window 0 of
     Just k ->
@@ -519,7 +526,6 @@ headWith s most alive parts total tail more =
     Nothing ->
       let
         now = total + bytesLength more
-      in let
         last = bytesSlice window (max 0 (bytesLength window - 3)) (bytesLength window)
       in if now > most
         then refused 431 "the head is too large"
@@ -665,7 +671,6 @@ chunkSize : (line : String) -> Maybe Int
 chunkSize line =
   let
     n = runOf hexByte line 0
-  in let
     ext = S.drop line n
   in if n == 0 or n > 15
     then Nothing
@@ -739,7 +744,6 @@ headerLine l =
     Just i ->
       let
         name = S.take l i
-      in let
         raw = S.drop l (i + 1)
       in if not (isToken name)
         then refused 400 "a header's name is not a token"
@@ -773,9 +777,7 @@ statusLine : (start : String) -> Maybe Int
 statusLine start =
   let
     words = V.fromList (S.split " " start)
-  in let
     version = V.getOr "" words 0
-  in let
     code = V.getOr "" words 1
   in if S.byteLength version == 8 and S.startsWith "HTTP/1." version and allBytes digitByte (S.drop version 7) and S.byteLength code == 3 and allBytes digitByte code and allBytes valueByte start
     then M.andThen inStatusRange (S.toInt code)
@@ -825,7 +827,6 @@ framingOf : (headers : Vector (String, String)) -> (toEnd : Bool) -> Result Fail
 framingOf headers toEnd =
   let
     encodings = allOf "Transfer-Encoding" headers
-  in let
     lengths = allOf "Content-Length" headers
   in if not (V.isEmpty encodings)
     then if not (V.isEmpty lengths)
@@ -978,7 +979,6 @@ responseFrom lim method s have interim =
     Ok (head, rest) ->
       let
         lines = S.split "\r\n" (bytesToString head)
-      in let
         start = M.withDefault "" (L.head lines)
       in case statusLine start of
         Nothing -> refused 400 ("not a status line: " ++ quoted start)
@@ -1066,7 +1066,6 @@ lengthFor method r =
     else if method == "HEAD" and bytesLength (Response.body r) == 0
       then let
         given = allOf "Content-Length" (Response.headers r)
-      in let
         n = V.getOr "" given 0
       in if V.len given == 1 and M.isJust (lengthOf n)
         then V.fromList (("Content-Length", n) :: Nil)
@@ -1096,10 +1095,8 @@ writeResponseTo s method r keep =
     Nothing ->
       let
         connection = if keepsAfter keep r then "keep-alive" else "close"
-      in let
         all =
           V.concat (V.fromList (endToEnd (Response.headers r) :: lengthFor method r :: V.fromList (("Connection", connection) :: Nil) :: Nil))
-      in let
         head =
           "HTTP/1.1 " ++ showInt r.status ++ " " ++ reason r.status ++ "\r\n" ++ headLines all ++ "\r\n"
       in case Net.writeText s head of
@@ -1137,9 +1134,9 @@ connection lim s handler have =
     Err (Failure.Refused status why) ->
       let
         u = Log.debug ("a request refused, " ++ showInt status ++ ": " ++ why)
-      in let
         w = writeResponse s (text status (why ++ "\n")) False
-      in let d = linger s in Net.close s
+        d = linger s
+      in Net.close s
     Ok (req, rest, keep) -> answer lim s handler req.method (handler req) rest keep
 
 -- Whether there is time left for a head begun now: as long as `lim`'s
@@ -1168,7 +1165,6 @@ answer lim s handler method resp rest keep =
     Just why ->
       let
         u = Log.error ("a response was not sent: " ++ why)
-      in let
         w = writeResponseTo s method (text 500 "the response could not be sent\n") False
       in Net.close s
     Nothing ->
@@ -1217,7 +1213,11 @@ onItsOwn : (body : (u : ()) -> () ! Eff) -> () ! Runtime
 onItsOwn body =
   handle body () with
     return x -> x
-    abort m k -> let a = putErr "a connection was given up: " in let b = putErr m in putErr "\n"
+    abort m k ->
+      let
+        a = putErr "a connection was given up: "
+        b = putErr m
+      in putErr "\n"
 
 -- Each connection `l` takes, answered on a thread of its own, until `l` is
 -- closed.
@@ -1225,22 +1225,63 @@ onItsOwn body =
 serveOn : (l : Listener) -> (handler : (r : Request) -> Response ! Eff) -> () ! Eff
 serveOn l handler = serveOnWith defaultLimits l handler
 
--- The same, taking no more of a request than `lim` allows.
+-- The same, taking no more of a request, and no more connections at once,
+-- than `lim` allows.
 @pub
-@terminating
 serveOnWith
    : (lim : Limits)
   -> (l : Listener)
   -> (handler : (r : Request) -> Response ! Eff)
   -> () ! Eff
-serveOnWith lim l handler =
-  case Net.accept l of
+serveOnWith lim l handler = acceptEach lim l (\(s : Stream) -> serveStream lim s handler)
+
+-- Each connection `l` takes, `serve`d on a thread of its own, until `l` is
+-- closed. No more than `lim.maxConnections` at once: the next is not taken
+-- until one of them has ended, and waits in the system's queue. An
+-- `accept` that failed with `l` still open (for want of a file handle, say,
+-- which only a connection's end gives back) is tried again after a pause,
+-- 10 ms the first time and twice as long each time after, up to a second,
+-- rather than at once and over and over.
+acceptEach : (lim : Limits) -> (l : Listener) -> (serve : (s : Stream) -> () ! Eff) -> () ! Eff
+acceptEach lim l serve = acceptFrom lim l serve (Stm.newTVarIO 0) 0
+
+-- The same, with `live` the connections being served, and `pause` how long
+-- the last pause was, after an `accept` that failed, or 0.
+@terminating
+acceptFrom
+   : (lim : Limits)
+  -> (l : Listener)
+  -> (serve : (s : Stream) -> () ! Eff)
+  -> (live : TVar Int)
+  -> (pause : Int)
+  -> () ! Eff
+acceptFrom lim l serve live pause =
+  let
+    room =
+      if lim.maxConnections > 0
+        then Stm.atomically (\(u : ()) -> Stm.check (Stm.readTVar live < lim.maxConnections))
+        else ()
+  in case Net.accept l of
     Err why ->
-      if closed l then () else let u = Log.warn ("accept: " ++ why) in serveOnWith lim l handler
+      if closed l
+        then ()
+        else let
+          next = if pause <= 0 then 10 else min 1000 (pause * 2)
+          u = Log.warn ("accept: " ++ why ++ "; trying again in " ++ showInt next ++ " ms")
+          w = sleep next
+        in acceptFrom lim l serve live next
     Ok (s, peer) ->
       let
-        t = Thread.spawn (\(u : ()) -> onItsOwn (\(v : ()) -> serveStream lim s handler))
-      in serveOnWith lim l handler
+        more = Stm.atomically (\(u : ()) -> Stm.modifyTVar live (\(n : Int) -> n + 1))
+        t = Thread.spawn (\(u : ()) -> servedOf serve s live)
+      in acceptFrom lim l serve live 0
+
+-- `serve s`, as `onItsOwn` runs it, and then one connection fewer `live`.
+servedOf : (serve : (s : Stream) -> () ! Eff) -> (s : Stream) -> (live : TVar Int) -> () ! Eff
+servedOf serve s live =
+  let
+    v = onItsOwn (\(w : ()) -> serve s)
+  in Stm.atomically (\(x : ()) -> Stm.modifyTVar live (\(n : Int) -> n - 1))
 
 -- The next connection `l` takes, answered here, on this thread: what a
 -- test or a server of one client at a time wants.
@@ -1283,7 +1324,8 @@ serveWith lim host port handler =
     Ok l ->
       let
         u = Log.info ("serving http on " ++ host ++ ":" ++ showInt port)
-      in let v = serveOnWith lim l handler in Ok ()
+        v = serveOnWith lim l handler
+      in Ok ()
 
 -- The same, over TLS, as the certificate chain in the PEM file
 -- `certificate` and its key in `key` say this server is.
@@ -1314,12 +1356,13 @@ serveTlsWith lim host port certificate key handler =
     Ok l ->
       let
         u = Log.info ("serving https on " ++ host ++ ":" ++ showInt port)
-      in let v = tlsOn lim l certificate key handler in Ok ()
+        v = tlsOn lim l certificate key handler
+      in Ok ()
 
 -- Each connection `l` takes, its handshake and then its requests answered
--- on a thread of its own, until `l` is closed.
+-- on a thread of its own, until `l` is closed; no more at once than `lim`
+-- allows, as `serveOnWith` serves them.
 @pub
-@terminating
 tlsOn
    : (lim : Limits)
   -> (l : Listener)
@@ -1328,17 +1371,7 @@ tlsOn
   -> (handler : (r : Request) -> Response ! Eff)
   -> () ! Eff
 tlsOn lim l certificate key handler =
-  case Net.accept l of
-    Err why ->
-      if closed l
-        then ()
-        else let u = Log.warn ("accept: " ++ why) in tlsOn lim l certificate key handler
-    Ok (plain, peer) ->
-      let
-        t =
-          Thread.spawn (\(u : ()) ->
-            onItsOwn (\(v : ()) -> tlsStream lim plain certificate key handler))
-      in tlsOn lim l certificate key handler
+  acceptEach lim l (\(plain : Stream) -> tlsStream lim plain certificate key handler)
 
 -- The handshake, and then the requests, each waiting no longer than `lim`
 -- says.
@@ -1360,7 +1393,11 @@ tlsStream lim plain certificate key handler =
 
 -- Where a URL points: `https://example.com:8443/a?b` is scheme "https",
 -- host "example.com", port 8443 and target "/a?b". A fragment, `#` and
--- what follows it, is the client's own, and no part of the target.
+-- what follows it, is the client's own, and no part of the target. An IPv6
+-- address is written in brackets, `http://[::1]:8080/`, and its host is
+-- the address alone, `::1`. A URL with a user name or a password in it
+-- (`http://user:pw@host/`) is refused: this client sends neither, and the
+-- name before the `@` is no part of the host.
 @pub
 record Url = { scheme : String, host : String, port : Int, target : String }
 
@@ -1377,24 +1414,63 @@ urlFrom : (url : String) -> (scheme : String) -> (rest : String) -> Result Strin
 urlFrom url scheme rest =
   let
     parts = authorityAndTarget rest
-  in let
     authority = fst parts
-  in let
     target = snd parts
-  in let
     defaultPort = if scheme == "https" then 443 else 80
   in if scheme != "http" and scheme != "https"
     then Err ("`" ++ scheme ++ "` is not http or https")
     else if authority == ""
       then Err ("`" ++ url ++ "` has no host")
-      else case S.indexOf ":" authority of
-        Just j ->
-          case portOf (S.drop authority (j + 1)) of
-            Just port ->
-              Ok (Url { scheme = scheme, host = S.take authority j, port = port, target = target })
-            Nothing -> Err ("`" ++ authority ++ "` has a port that is not a number from 1 to 65535")
-        Nothing ->
-          Ok (Url { scheme = scheme, host = authority, port = defaultPort, target = target })
+      else if S.contains "@" authority
+        then Err ("`" ++ authority ++ "` has a user name or a password in it, which this client does not send")
+        else if S.startsWith "[" authority
+          then bracketed scheme authority target defaultPort
+          else case S.indexOf ":" authority of
+            Just j ->
+              case portOf (S.drop authority (j + 1)) of
+                Just port ->
+                  Ok (Url {
+                    scheme = scheme,
+                    host = S.take authority j,
+                    port = port,
+                    target = target
+                  })
+                Nothing ->
+                  Err ("`" ++ authority ++ "` has a port that is not a number from 1 to 65535")
+            Nothing ->
+              Ok (Url { scheme = scheme, host = authority, port = defaultPort, target = target })
+
+-- An authority that is an IPv6 address, `[::1]` or `[::1]:8080`: its host
+-- is the address, without the brackets.
+bracketed
+   : (scheme : String)
+  -> (authority : String)
+  -> (target : String)
+  -> (defaultPort : Int)
+  -> Result String Url
+bracketed scheme authority target defaultPort =
+  case S.indexOf "]" authority of
+    Nothing -> Err ("`" ++ authority ++ "` has no `]` to end its address")
+    Just j ->
+      let
+        address = S.slice authority 1 j
+        after = S.drop authority (j + 1)
+      in if address == "" or not (allBytes addressByte address)
+        then Err ("`[" ++ address ++ "]` is not an IPv6 address")
+        else if after == ""
+          then Ok (Url { scheme = scheme, host = address, port = defaultPort, target = target })
+          else if S.startsWith ":" after
+            then (case portOf (S.drop after 1) of
+              Just port ->
+                Ok (Url { scheme = scheme, host = address, port = port, target = target })
+              Nothing ->
+                Err ("`" ++ authority ++ "` has a port that is not a number from 1 to 65535"))
+            else Err ("`" ++ authority ++ "` has more after its address than a port")
+
+-- A byte of an IPv6 address: a hexadecimal digit, a colon, or a dot (of an
+-- IPv4 address at its end).
+addressByte : (n : Int) -> Bool
+addressByte n = (n >= 48 and n <= 58) or (n >= 65 and n <= 70) or (n >= 97 and n <= 102) or n == 46
 
 authorityAndTarget : (rest : String) -> (String, String)
 authorityAndTarget rest =
@@ -1486,11 +1562,10 @@ requestHead
 requestHead method u headers body =
   let
     defaultPort = if u.scheme == "https" then 443 else 80
+    name = if S.contains ":" u.host then "[" ++ u.host ++ "]" else u.host
   in let
-    host = if u.port == defaultPort then u.host else u.host ++ ":" ++ showInt u.port
-  in let
+    host = if u.port == defaultPort then name else name ++ ":" ++ showInt u.port
     theirs = \(name : String) -> not (V.isEmpty (allOf name headers))
-  in let
     own =
       V.fromList (L.concat (
         (if theirs "Host" then Nil else ("Host", host) :: Nil)
@@ -1500,7 +1575,6 @@ requestHead method u headers body =
             then ("Content-Length", showInt (bytesLength body)) :: Nil
             else Nil)
           :: Nil))
-  in let
     all = V.append own headers
   in if not (isToken method)
     then Err ("the method `" ++ method ++ "` is not a token")
@@ -1539,7 +1613,9 @@ sendRequest lim method u head body =
         Ok s ->
           let
             v = if lim.timeout > 0 then Net.setTimeout s lim.timeout else Ok ()
-          in let got = exchange lim method s head body in let c = Net.close s in got
+            got = exchange lim method s head body
+            c = Net.close s
+          in got
 
 -- `head` and `body` sent on `s`, and the response read.
 exchange

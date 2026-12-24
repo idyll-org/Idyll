@@ -60,6 +60,11 @@ fn uri(path: &Path) -> String {
 
 impl Server {
     fn start(who: &str) -> Server {
+        Server::start_with(who, &[])
+    }
+
+    /// The same, with `env` set for the server.
+    fn start_with(who: &str, env: &[(&str, &Path)]) -> Server {
         let dir = scratch(who);
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
@@ -68,6 +73,7 @@ impl Server {
             .args(["lsp", "--stdio"])
             .current_dir(&dir)
             .env("IDYLL_HOME", dir.join("home"))
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -243,6 +249,38 @@ fn it_answers_about_names() {
     s.stop();
 }
 
+/// Std's sources, for going to a definition in them, are written to the
+/// user's own cache -- not the shared temporary directory -- and a file
+/// there is replaced, never written through.
+#[test]
+fn stds_sources_are_written_to_the_users_cache() {
+    let cache = std::env::temp_dir().join(format!("idyll-lsp-{}-cache", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cache);
+    std::fs::create_dir_all(&cache).unwrap();
+    let cache = cache.canonicalize().unwrap();
+    let mut s = Server::start_with("cache", &[("XDG_CACHE_HOME", &cache), ("HOME", &cache)]);
+    let d = s.at("textDocument/definition", "Main", 8, 9, json!({}));
+    let file = PathBuf::from(d[0]["uri"].as_str().unwrap().strip_prefix("file://").unwrap());
+    if cfg!(target_os = "macos") {
+        assert!(file.starts_with(cache.join("Library/Caches/idyll")), "{}", file.display());
+    } else if cfg!(unix) {
+        assert!(file.starts_with(cache.join("idyll")), "{}", file.display());
+    }
+    #[cfg(unix)]
+    {
+        let victim = cache.join("victim.txt");
+        std::fs::write(&victim, "untouched").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&victim, &file).unwrap();
+        let again = s.at("textDocument/definition", "Main", 8, 9, json!({}));
+        assert_eq!(again, d);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_file(), "the link was replaced");
+    }
+    s.stop();
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
 #[test]
 fn it_says_what_is_wrong_where_it_is() {
     let mut s = Server::start("diagnostics");
@@ -258,6 +296,21 @@ fn it_says_what_is_wrong_where_it_is() {
     // and cleared once it is put right
     s.edit("Geometry", GEOMETRY);
     assert_eq!(s.diagnostics("Geometry", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+}
+
+/// A module that embeds what is not a file of its package -- the server's
+/// own input among them -- is told so, and the server goes on answering.
+#[test]
+fn embedding_what_is_not_the_packages_is_said_and_answered() {
+    let mut s = Server::start("embed");
+    for path in ["/dev/stdin", "/dev/zero", "../../../../../../../../../../../etc/hostname"] {
+        s.edit("Geometry", &format!("{GEOMETRY}\nnote : String\nnote = includeStr \"{path}\"\n"));
+        let g = s.diagnostics("Geometry", |d| !d.is_empty());
+        assert!(g.iter().any(|d| d["message"].as_str().is_some_and(|m| m.starts_with("cannot embed"))), "{path}: {g:?}");
+        let h = s.at("textDocument/hover", "Main", 15, 22, json!({}));
+        assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("area : Int -> Int")), "{path}: {h}");
+    }
     s.stop();
 }
 
@@ -352,6 +405,59 @@ fn it_sets_out_and_outlines_a_file() {
     );
     // only the line that changes
     assert_eq!(edits, json!([{ "range": { "start": { "line": 5, "character": 0 }, "end": { "line": 6, "character": 0 } }, "newText": "double n = n * 2\n" }]));
+    s.stop();
+}
+
+/// A type alias is in the outline, as `idyll names` has it: a value, its
+/// signature and its equation one symbol.
+#[test]
+fn the_outline_has_a_type_alias() {
+    let mut s = Server::start("outline-alias");
+    let main = s.uri("Main");
+    s.edit("Main", "Player : Type\nPlayer = (String, Int)\n\nscore : Player -> Int\nscore p = 0\n");
+    let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Player", "score"]);
+    assert_eq!(symbols[0]["selectionRange"], range(0, 0, 6));
+    assert_eq!(symbols[0]["range"]["end"]["line"], 1);
+    s.stop();
+}
+
+/// A message that is not JSON, or too long to be one an editor sends, is
+/// passed over, and the next answered.
+#[test]
+fn a_message_that_is_not_one_is_passed_over() {
+    let mut s = Server::start("not-a-message");
+    write!(s.stdin, "Content-Length: 5\r\n\r\nhello").unwrap();
+    let long = (64 << 20) + 1;
+    write!(s.stdin, "Content-Length: {long}\r\n\r\n").unwrap();
+    s.stdin.write_all(&vec![b' '; long]).unwrap();
+    let hover = s.at("textDocument/hover", "Main", 5, 1, json!({}));
+    assert!(hover["contents"].is_object(), "{hover}");
+    s.stop();
+}
+
+/// A long file's semantic tokens are found in time about linear in it: each
+/// name looked up among those resolved in order, not by trying them all
+/// (8,000 definitions took 15 s, and the server answered nothing else).
+#[test]
+fn semantic_tokens_of_a_long_file_take_little_time() {
+    let mut s = Server::start("semantic-long");
+    let mut text = MAIN.to_string();
+    for i in 0..8_000 {
+        text.push_str(&format!("\nf{i} : Int -> Int\nf{i} x = double x + {i}\n"));
+    }
+    s.edit("Main", &text);
+    let main = s.uri("Main");
+    // (analysed first, which is not what is timed)
+    s.at("textDocument/hover", "Main", 5, 1, json!({}));
+    let started = std::time::Instant::now();
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+    let took = started.elapsed();
+    let data = tokens["data"].as_array().unwrap();
+    // each definition's name twice, its type, `x` twice, `double` and its number
+    assert!(data.len() / 5 > 8_000 * 6, "{}", data.len() / 5);
+    assert!(took < Duration::from_secs(10), "took {took:?}");
     s.stop();
 }
 
