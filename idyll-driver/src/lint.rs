@@ -15,9 +15,12 @@ use idyllic_lint::{Config, Facts, Level};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
-/// What the checker knows of module `module` of an analysed package.
+/// What the renamer and the checker know of module `module` of an
+/// analysed package.
 pub struct Checked<'a> {
+    pub read: &'a names::Read,
     pub analysis: &'a Analysis,
+    pub index: &'a names::Index,
     pub module: usize,
 }
 
@@ -25,6 +28,21 @@ impl Facts for Checked<'_> {
     fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
         type_at(self.analysis, self.module, span)
     }
+
+    fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
+        module_of(self.read, self.index, self.module, span)
+    }
+}
+
+/// The module the name written at `span` of module `module` is from, as a
+/// `use` writes it.
+pub fn module_of(read: &names::Read, index: &names::Index, module: usize, span: idyllic_span::Span) -> Option<String> {
+    let occ = index.occs.iter().find(|o| o.module == module && o.span == (span.start, span.end) && !o.binds)?;
+    if let Some((m, _, _)) = index.external.get(&occ.unique) {
+        return Some(m.clone());
+    }
+    let (bound, _) = index.binder.get(&occ.unique)?;
+    Some(read.modules[*bound].path.join("."))
 }
 
 /// The type the checker gave the term that covers exactly `span` of module
@@ -51,28 +69,36 @@ pub fn type_at(analysis: &Analysis, module: usize, span: idyllic_span::Span) -> 
 /// file, for one read alone), shared by the files linted.
 #[derive(Default)]
 struct Analysed {
-    by_root: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<std::rc::Rc<(names::Read, Analysis)>>>>,
+    by_root: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<std::rc::Rc<Package>>>>,
 }
 
 impl Analysed {
     /// The package `file` is in, analysed with `file` as `text` says.
-    fn of(&self, file: &Path, text: &str) -> Option<std::rc::Rc<(names::Read, Analysis)>> {
+    fn of(&self, file: &Path, text: &str) -> Option<std::rc::Rc<Package>> {
         let disk = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
         let root = crate::package::enclosing_root(&disk).unwrap_or_else(|| disk.clone());
         if let Some(found) = self.by_root.borrow().get(&root) {
             // (one analysed with this file as it is now)
-            if found.as_ref().is_none_or(|f| f.0.modules.iter().any(|m| m.disk == disk && m.text == text)) {
+            if found.as_ref().is_none_or(|f| f.read.modules.iter().any(|m| m.disk == disk && m.text == text)) {
                 return found.clone();
             }
         }
         let read = names::read_as(file, Some(text.to_string())).ok();
         let analysed = read.map(|read| {
             let analysis = read.analyse(None, true);
-            std::rc::Rc::new((read, analysis))
+            let index = names::Index::new(&read, &analysis);
+            std::rc::Rc::new(Package { read, analysis, index })
         });
         self.by_root.borrow_mut().insert(root, analysed.clone());
         analysed
     }
+}
+
+/// A package read, analysed and indexed.
+struct Package {
+    read: names::Read,
+    analysis: Analysis,
+    index: names::Index,
 }
 
 /// The facts about a file, its package analysed only once a rule asks.
@@ -80,16 +106,25 @@ struct Lazily<'a> {
     file: &'a Path,
     text: &'a str,
     packages: &'a Analysed,
-    analysed: OnceCell<Option<std::rc::Rc<(names::Read, Analysis)>>>,
+    analysed: OnceCell<Option<std::rc::Rc<Package>>>,
+}
+
+impl Lazily<'_> {
+    fn with<T>(&self, f: impl FnOnce(&Checked<'_>) -> Option<T>) -> Option<T> {
+        let p = self.analysed.get_or_init(|| self.packages.of(self.file, self.text)).as_ref()?;
+        let disk = self.file.canonicalize().unwrap_or_else(|_| self.file.to_path_buf());
+        let module = p.read.modules.iter().position(|m| m.disk == disk).unwrap_or(p.read.this);
+        f(&Checked { read: &p.read, analysis: &p.analysis, index: &p.index, module })
+    }
 }
 
 impl Facts for Lazily<'_> {
     fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
-        let found = self.analysed.get_or_init(|| self.packages.of(self.file, self.text)).as_ref()?;
-        let (read, analysis) = &**found;
-        let disk = self.file.canonicalize().unwrap_or_else(|_| self.file.to_path_buf());
-        let module = read.modules.iter().position(|m| m.disk == disk).unwrap_or(read.this);
-        type_at(analysis, module, span)
+        self.with(|c| c.type_at(span))
+    }
+
+    fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
+        self.with(|c| c.module_of(span))
     }
 }
 

@@ -128,7 +128,7 @@ impl Allowed {
 
 /// The index, among `kids`, of the last attribute line with a blank line
 /// between it and what comes after it.
-fn last_before_blank(text: &str, kids: &[Syntax]) -> Option<usize> {
+pub(crate) fn last_before_blank(text: &str, kids: &[Syntax]) -> Option<usize> {
     let mut last = None;
     for (j, kid) in kids.iter().enumerate() {
         if kid.kind() != Kind::AttrLine {
