@@ -34,6 +34,14 @@ at its edges, so going from a paragraph into the next cell takes `Esc`, `Esc`,
   is in; those that make something new (`Space c c/e/s/t`, `o`) put it after
   the cursor's cell or paragraph.
 
+- A new code block without typing a fence (Chris, 2026-12-24 22:28):
+  `Space c c` (and `Space c e` for an eval cell, `Space c s` for a sketch)
+  puts the new cell right after the cursor's line. In the middle of a
+  paragraph it splits the paragraph there, the text above staying above the
+  cell and the rest going below it. The cursor lands inside the new cell in
+  insert mode, ready to type. `o` becomes Helix's "open a line below" in text
+  and code alike, rather than a new code cell as today.
+
 ## Non-goals
 
 - No change to the `.lidl` format, the worker, runs, outputs, the course,
