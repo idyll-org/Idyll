@@ -9,7 +9,8 @@ long s =
 
 -- written on one line, but too wide for one piped
 wide : String -> String
-wide s = step "10000001" (step "20000002" (step "30000003" (step "40000004" (step "50000005" s))))
+wide s =
+  step "10000001" (step "20000002" (step "30000003" (step "40000004" (step "50000005" (step "60000006" s)))))
 
 -- inside a line: piped on it, where it fits
 inside : String -> (String, String)

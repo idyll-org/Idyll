@@ -13,18 +13,18 @@ use Piece.*
 -- still to be solved
 pieces : Bool -> Vector Int -> List Piece
 pieces lock xs =
-  let
-    withOpts = not (V.isEmpty (V.reverse xs))
-    calls =
-      if lock then V.empty else if withOpts then V.singleton (Text "a") else V.singleton (Text "b")
+  let withOpts = not (V.isEmpty (V.reverse xs))
+      calls =
+        if lock
+          then V.empty
+          else if withOpts then V.singleton (Text "a") else V.singleton (Text "b")
   in if withOpts then V.toList calls else V.toList (V.concat (V.fromList #[calls, calls]))
 
 -- with a signature, it is piped
 signed : Bool -> Vector Int -> List Piece
 signed lock xs =
-  let
-    withOpts : Bool
-    withOpts = not (V.isEmpty (V.reverse xs))
+  let withOpts : Bool
+      withOpts = not (V.isEmpty (V.reverse xs))
   in if withOpts then Nil else Gap :: Nil
 
 -- and a value no condition splits on: a condition that is a call splits on

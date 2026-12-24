@@ -10,6 +10,7 @@ long s =
 wide : String -> String
 wide s =
   s
+    |> step "60000006"
     |> step "50000005"
     |> step "40000004"
     |> step "30000003"
