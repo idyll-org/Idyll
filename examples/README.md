@@ -16,7 +16,6 @@ installed.
 | [`effects/`](effects) | Effects you declare yourself, and their handlers: a log kept, printed or thrown away, and backtracking search with an operation resumed many times (`@many`); also Std's `State`, `Exn` and `Yield` |
 | [`vectors/`](vectors) | Dependent types: matrices whose dimensions are in their types, an index checked once and then carried as a `Fin`, and a proof by induction |
 | [`linear/`](linear) | Grades: `[0]`, `[1]`, `[0..1]`, `[2]`, and `@linear` modules: an insertion sort in place on an `MArray`, and tickets that have to be redeemed exactly once |
-| [`interpreter/`](interpreter) | An interpreter for a small functional language, read from its text (strings and characters taken apart, a recursive-descent parser), with closures and recursion. Errors are `Exn`, and steps are counted with `State` |
 | [`buffers/`](buffers) | C's memory as an effect (`Std.Low`, the first step of `docs/LOW.md`): buffers whose lengths are in their types, `malloc`, `free`, `alloca` in a frame, docs/LOW.md's sum held to its specification, all run on a model of the heap that catches a read after a free and an index past the end; indices proved in bounds; and the same functions as C, `idyllic --extract` |
 | [`threads/`](threads) | Green threads (`Std.Thread`) and transactions (`Std.Stm`): `parMap`, a channel fed by two threads, transfers between accounts that `retry` until there is money, and `orElse`. Glade and Silo only: the reference interpreter runs no threads |
 
