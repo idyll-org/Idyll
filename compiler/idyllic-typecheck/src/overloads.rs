@@ -17,6 +17,12 @@
 //! fitting, or several still fitting at the end, is an error that lists
 //! them.
 //!
+//! The placeholder uses no variable and has no effects, which the term it
+//! stands for may: so a top-level definition (or the program's expression)
+//! a term was put off in is checked again from its start once each is
+//! chosen, every name meaning what was chosen for it, and what that check
+//! finds is what counts ([`Checker::checked_again`]).
+//!
 //! Names whose choices hang on each other are chosen together for free: a
 //! trial of `size (Just 5)` with one `size` elaborates `Just 5`, which
 //! tries each `Just` in turn against what that `size` takes. A constructor
@@ -129,6 +135,28 @@ impl Checker {
         })
     }
 
+    /// `check` a top-level definition, or the program's expression, and
+    /// settle what it put off; and if a term put off was given a meaning
+    /// then, check it again from the start, as it was before, but with each
+    /// overloaded name meaning what was chosen for it: the placeholder that
+    /// stood for the term used nothing and did nothing, and the term need
+    /// not, which only a check with the term in its place finds. Each round
+    /// chooses for more names than the one before (a name put off had no
+    /// meaning chosen), so it ends.
+    pub(super) fn checked_again<T>(&mut self, mut check: impl FnMut(&mut Self) -> T) -> T {
+        let saved = (!self.overloads.is_empty()).then(|| self.clone());
+        let mut result = check(self);
+        if let Some(saved) = saved {
+            while self.settled_overloads > saved.settled_overloads {
+                let forced = std::mem::take(&mut self.forced);
+                *self = saved.clone();
+                self.forced = forced;
+                result = check(self);
+            }
+        }
+        result
+    }
+
     /// Elaborate `t` for real, its overloaded name meaning `u`.
     fn elaborate_as(&mut self, ctx: &Ctx, t: &hir::Term, head: NodeId, u: usize, wanted: Option<&VTy>) -> (Rc<Core>, VTy, Usage) {
         self.forced.insert(head, u);
@@ -156,6 +184,7 @@ impl Checker {
                     [u] => {
                         let (core, _, _) = self.elaborate_as(&d.ctx, &d.term, d.head, u, Some(&d.ty));
                         self.choose_deferred(&d, core);
+                        self.settled_overloads += 1;
                         progress = true;
                     }
                     [] => {

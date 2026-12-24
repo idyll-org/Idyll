@@ -29,9 +29,8 @@ row : (cy : [] Float) -> (i : [] Int) -> (acc : [] Int) -> Int ! Div
 row cy i acc =
   if i >= side
     then acc
-    else let
-      cx = toFloat i / toFloat side * 3.0 - 2.0
-    in row cy (i + 1) (acc + escape cx cy 0 0.0 0.0)
+    else let cx = toFloat i / toFloat side * 3.0 - 2.0
+         in row cy (i + 1) (acc + escape cx cy 0 0.0 0.0)
 
 band : (j : [] Int) -> (acc : [] Int) -> Int ! Div
 band j acc =

@@ -14,11 +14,11 @@ square : (n : [2] Int) -> Int
 square n = n * n
 
 -- The type is only looked at, never computed with: erased, `[0]`.
-identity : (a : [0] Type) -> (x : a) -> a
+identity : (a : [0] Type) -> a -> a
 identity a x = x
 
 -- May drop its second argument: at most once.
-firstOr : (x : Int) -> (y : [0..1] Int) -> (useFirst : Bool) -> Int
+firstOr : Int -> (y : [0..1] Int) -> Bool -> Int
 firstOr x y useFirst = if useFirst then x else y
 
 -- Every ticket issued is redeemed: the pair `trade` gives back holds the
@@ -26,7 +26,7 @@ firstOr x y useFirst = if useFirst then x else y
 seats : () -> Int
 seats () = case trade (issue 12) (issue 30) of (kept, torn) -> redeem kept + torn
 
-showAll : (xs : List Int) -> String
+showAll : List Int -> String
 showAll xs = Std.String.unwords (Std.Collections.List.map showInt xs)
 
 main : () -> () ! Eff
