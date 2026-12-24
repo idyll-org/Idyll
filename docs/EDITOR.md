@@ -230,7 +230,9 @@ editor keeps what it shows of a declaration by it), made as Mira makes it:
 
 - a value's signature and its equations share `value:<name>`, with the roles
   `signature` and `definition` (an operator's name is in parentheses,
-  `value:(<+>)`; one defined by backticks, `` a `max` b ``, is `value:max`);
+  `value:(<+>)`; one defined by backticks, `` a `max` b ``, is `value:max`;
+  a type alias, `Player : Type` with `Player = (String, Int)`, is a value
+  too, `value:Player`, as `idyll names` has it);
   an equation goes with the signature of its name before it, or with the
   equation just before it, and is a declaration of its own otherwise;
 - a data type or a record is `type:<Name>`, each of its constructors
