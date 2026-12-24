@@ -49,35 +49,35 @@ nanosPerSecond : Int
 nanosPerSecond = 1000000000
 
 @pub
-seconds : (n : Int) -> Int
+seconds : Int -> Int
 seconds n = n * millisPerSecond
 
 @pub
-minutes : (n : Int) -> Int
+minutes : Int -> Int
 minutes n = n * millisPerMinute
 
 @pub
-hours : (n : Int) -> Int
+hours : Int -> Int
 hours n = n * millisPerHour
 
 @pub
-days : (n : Int) -> Int
+days : Int -> Int
 days n = n * millisPerDay
 
 @pub
-toSeconds : (ms : Int) -> Int
+toSeconds : Int -> Int
 toSeconds ms = ms / millisPerSecond
 
 @pub
-nanosToMicros : (ns : Int) -> Int
+nanosToMicros : Int -> Int
 nanosToMicros ns = ns / nanosPerMicro
 
 @pub
-nanosToMillis : (ns : Int) -> Int
+nanosToMillis : Int -> Int
 nanosToMillis ns = ns / nanosPerMilli
 
 @pub
-millisToNanos : (ms : Int) -> Int
+millisToNanos : Int -> Int
 millisToNanos ms = ms * nanosPerMilli
 
 -- --- measuring ---------------------------------------------------------------
@@ -86,7 +86,7 @@ millisToNanos ms = ms * nanosPerMilli
 -- clock, so that a change to the system clock part-way through cannot make
 -- a duration negative.
 @pub
-timed : {a : Type} -> (act : (u : ()) -> a ! {Time | e}) -> (a, Int) ! {Time | e}
+timed : {a : Type} -> (() -> a ! {Time | e}) -> (a, Int) ! {Time | e}
 timed act =
   let
     start = monotonic ()
@@ -96,16 +96,12 @@ timed act =
 
 -- How long `act` took, alone.
 @pub
-elapsed : {a : Type} -> (act : (u : ()) -> a ! {Time | e}) -> Int ! {Time | e}
+elapsed : {a : Type} -> (() -> a ! {Time | e}) -> Int ! {Time | e}
 elapsed act = case timed act of (result, ns) -> ns
 
 -- Run `act`, print how long it took as `label: 1.23ms`, and give what it gave.
 @pub
-time
-   : {a : Type}
-  -> (label : String)
-  -> (act : (u : ()) -> a ! {Time, Console | e})
-  -> a ! {Time, Console | e}
+time : {a : Type} -> String -> (() -> a ! {Time, Console | e}) -> a ! {Time, Console | e}
 time label act =
   case timed act of (result, ns) -> let u = putStrLn (label ++ ": " ++ formatNanos ns) in result
 
@@ -113,12 +109,7 @@ time label act =
 -- 1.23s for 1_000 runs, 1.23ms each`; give what the last run gave. For
 -- something too quick to time once.
 @pub
-timeRuns
-   : {a : Type}
-  -> (label : String)
-  -> (n : Int)
-  -> (act : (u : ()) -> a ! {Time, Console | e})
-  -> a ! {Time, Console | e}
+timeRuns : {a : Type} -> String -> Int -> (() -> a ! {Time, Console | e}) -> a ! {Time, Console | e}
 timeRuns label n act =
   let
     runs = if n < 1 then 1 else n
@@ -131,7 +122,7 @@ timeRuns label n act =
       in result
 
 @terminating
-repeatRuns : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> a ! e
+repeatRuns : {a : Type} -> Int -> (() -> a ! e) -> a ! e
 repeatRuns n act
   | n <= 1 = act ()
   | otherwise = let x = act () in repeatRuns (n - 1) act
@@ -141,7 +132,7 @@ repeatRuns n act
 -- Run `act` with the clock stopped at `t`: every `now` is `t`, `monotonic`
 -- is 0, and `sleep` returns at once.
 @pub
-withClock : {a : Type} -> (t : Int) -> (act : (u : ()) -> a ! {Time | e}) -> a ! e
+withClock : {a : Type} -> Int -> (() -> a ! {Time | e}) -> a ! e
 withClock t act =
   handle act () with
     return x -> x
@@ -153,19 +144,10 @@ withClock t act =
 -- reading: enough to test code that compares two `now`s, and to have `sleep`
 -- move the clock without waiting.
 @pub
-withTickingClock
-   : {a : Type}
-  -> (t : Int)
-  -> (tick : Int)
-  -> (act : (u : ()) -> a ! {Time | e})
-  -> a ! e
+withTickingClock : {a : Type} -> Int -> Int -> (() -> a ! {Time | e}) -> a ! e
 withTickingClock t tick act = ticking tick act t
 
-ticking
-   : {a : Type}
-  -> (tick : Int)
-  -> (act : (u : ()) -> a ! {Time | e})
-  -> ((s : Int) -> a ! e) ! e
+ticking : {a : Type} -> Int -> (() -> a ! {Time | e}) -> (Int -> a ! e) ! e
 ticking tick act =
   handle act () with
     return x -> \(s : Int) -> x
@@ -187,7 +169,7 @@ minInt = 0 - maxInt - 1
 -- `1.00ms`), and a negative one keeps its sign.
 @pub
 @terminating
-formatNanos : (ns : Int) -> String
+formatNanos : Int -> String
 formatNanos ns
   | ns < 0 = "-" ++ formatNanos (if ns == minInt then maxInt else 0 - ns)
   | ns < 1000 = S.fromInt ns ++ "ns"
@@ -209,20 +191,20 @@ formatNanos ns
 -- nanoseconds no longer fit an `Int`.
 @pub
 @terminating
-formatMillis : (ms : Int) -> String
+formatMillis : Int -> String
 formatMillis ms
   | ms < 0 = "-" ++ formatMillis (if ms == minInt then maxInt else 0 - ms)
   | ms < 9223372036854 = formatNanos (ms * nanosPerMilli)
   | otherwise = formatMinutes (roundDiv ms 60000)
 
 -- `3d 04h 05m`.
-formatMinutes : (mins : Int) -> String
+formatMinutes : Int -> String
 formatMinutes mins =
   groupDigits (mins / 1440) ++ "d " ++ pad2 (mins % 1440 / 60) ++ "h " ++ pad2 (mins % 60) ++ "m"
 
 -- `ns` in `unit`s, rounded to three significant figures: `1.23`, `12.3` or
 -- `123`, below `999.5` of them.
-threeFigures : (ns : Int) -> (unit : Int) -> String
+threeFigures : Int -> Int -> String
 threeFigures ns unit =
   let
     hundredths = (ns * 100 + unit / 2) / unit
@@ -237,7 +219,7 @@ threeFigures ns unit =
 -- `hh:mm:ss.mmm` of a duration in milliseconds, as a stopwatch shows one;
 -- the hours go on counting past a day.
 @pub
-formatDuration : (ms : Int) -> String
+formatDuration : Int -> String
 formatDuration ms =
   let
     n = abs ms
@@ -269,7 +251,7 @@ record DateTime = {
 
 -- The UTC date and time `ms` milliseconds after the Unix epoch.
 @pub
-utc : (ms : Int) -> DateTime
+utc : Int -> DateTime
 utc ms =
   let
     d = floorDiv ms millisPerDay
@@ -297,22 +279,22 @@ utc ms =
 
 -- ISO 8601, in UTC: `2026-09-14T17:04:05.123Z`.
 @pub
-formatTimestamp : (ms : Int) -> String
+formatTimestamp : Int -> String
 formatTimestamp ms = let t = utc ms in dateOf t ++ "T" ++ clockOf t ++ "Z"
 
 -- The UTC date alone: `2026-09-14`.
 @pub
-formatDate : (ms : Int) -> String
+formatDate : Int -> String
 formatDate ms = dateOf (utc ms)
 
 -- The UTC time of day alone: `17:04:05.123`.
 @pub
-formatTimeOfDay : (ms : Int) -> String
+formatTimeOfDay : Int -> String
 formatTimeOfDay ms = clockOf (utc ms)
 
 -- For people rather than parsers: `Mon 14 Sep 2026 17:04:05 UTC`.
 @pub
-formatReadable : (ms : Int) -> String
+formatReadable : Int -> String
 formatReadable ms =
   let
     t = utc ms
@@ -323,7 +305,7 @@ formatReadable ms =
 -- matters: `just now`, `42s ago`, `5m ago`, `3h ago`, `2d ago`, or `in 5m`
 -- for a moment still to come.
 @pub
-formatAgo : (at : Int) -> (past : Int) -> String
+formatAgo : Int -> Int -> String
 formatAgo at past =
   let
     d = at - past
@@ -332,7 +314,7 @@ formatAgo at past =
     else if d > 0 then coarse d ++ " ago" else "in " ++ coarse (0 - d)
 
 -- The largest whole unit of a positive duration in milliseconds.
-coarse : (ms : Int) -> String
+coarse : Int -> String
 coarse ms
   | ms < millisPerMinute = S.fromInt (ms / millisPerSecond) ++ "s"
   | ms < millisPerHour = S.fromInt (ms / millisPerMinute) ++ "m"
@@ -340,7 +322,7 @@ coarse ms
   | otherwise = groupDigits (ms / millisPerDay) ++ "d"
 
 @pub
-monthName : (m : Int) -> String
+monthName : Int -> String
 monthName m = V.getOr "?" monthNames (m - 1)
 
 monthNames : Vector String
@@ -362,21 +344,21 @@ monthNames =
 
 -- The name of ISO weekday `w`: 1 is Monday.
 @pub
-weekdayName : (w : Int) -> String
+weekdayName : Int -> String
 weekdayName w = V.getOr "?" weekdayNames (w - 1)
 
 weekdayNames : Vector String
 weekdayNames =
   V.fromList #["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
-dateOf : (t : DateTime) -> String
+dateOf : DateTime -> String
 dateOf t = yearOf t.year ++ "-" ++ pad2 t.month ++ "-" ++ pad2 t.day
 
-clockOf : (t : DateTime) -> String
+clockOf : DateTime -> String
 clockOf t = pad2 t.hour ++ ":" ++ pad2 t.minute ++ ":" ++ pad2 t.second ++ "." ++ pad3 t.millis
 
 -- Four digits at least, and a sign before the year 0.
-yearOf : (y : Int) -> String
+yearOf : Int -> String
 yearOf y
   | y < 0 = "-" ++ padTo 4 (0 - y)
   | otherwise = padTo 4 y
@@ -385,7 +367,7 @@ yearOf y
 
 -- Division rounding down, where `/` rounds towards zero: what a date before
 -- 1970 needs.
-floorDiv : (a : Int) -> (b : Int) -> Int
+floorDiv : Int -> Int -> Int
 floorDiv a b =
   let
     q = a / b
@@ -395,20 +377,20 @@ floorDiv a b =
 
 -- `n / d` rounded to the nearest, for `n` and `d` above zero, without the
 -- overflow of adding half of `d` first.
-roundDiv : (n : Int) -> (d : Int) -> Int
+roundDiv : Int -> Int -> Int
 roundDiv n d = n / d + (if n % d >= d - n % d then 1 else 0)
 
-floorMod : (a : Int) -> (b : Int) -> Int
+floorMod : Int -> Int -> Int
 floorMod a b = a - floorDiv a b * b
 
-pad2 : (n : Int) -> String
+pad2 : Int -> String
 pad2 n = padTo 2 n
 
-pad3 : (n : Int) -> String
+pad3 : Int -> String
 pad3 n = padTo 3 n
 
 -- `n`, with zeros before it to at least `width` digits.
-padTo : (width : Int) -> (n : Int) -> String
+padTo : Int -> Int -> String
 padTo width n =
   let
     s = S.fromInt n
@@ -417,7 +399,7 @@ padTo width n =
 
 -- `1_234_567`, so that a big count reads at a glance.
 @terminating
-groupDigits : (n : Int) -> String
+groupDigits : Int -> String
 groupDigits n
   | n < 0 = "-" ++ groupDigits (0 - n)
   | n < 1000 = S.fromInt n

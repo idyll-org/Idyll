@@ -14,7 +14,7 @@ use Std.Cmp (reversed, comparing)
 -- were.
 @pub
 @terminating
-sortBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (xs : List a) -> List a
+sortBy : {a : Type} -> (a -> a -> Ordering) -> List a -> List a
 sortBy cmp Nil = Nil
 sortBy cmp (x :: Nil) = x :: Nil
 sortBy cmp (x :: y :: rest) =
@@ -22,53 +22,43 @@ sortBy cmp (x :: y :: rest) =
 
 -- The integers, smallest first.
 @pub
-sort : (xs : List Int) -> List Int
+sort : List Int -> List Int
 sort xs = sortBy I.compare xs
 
 -- The integers, largest first.
 @pub
-sortDesc : (xs : List Int) -> List Int
+sortDesc : List Int -> List Int
 sortDesc xs = sortBy (reversed I.compare) xs
 
 -- In order of a key, as `cmp` compares keys.
 @pub
-sortOn
-   : {a b : Type}
-  -> (key : ((x : a) -> b))
-  -> (cmp : ((x : b) -> (y : b) -> Ordering))
-  -> (xs : List a)
-  -> List a
+sortOn : {a b : Type} -> (a -> b) -> (b -> b -> Ordering) -> List a -> List a
 sortOn key cmp xs = sortBy (comparing key cmp) xs
 
 @pub
-sortArrayBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (xs : Array a) -> Array a
+sortArrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
 sortArrayBy cmp xs = arrayFromList (sortBy cmp (arrayToList xs))
 
 @pub
-sortArray : (xs : Array Int) -> Array Int
+sortArray : Array Int -> Array Int
 sortArray xs = sortArrayBy I.compare xs
 
 @pub
-sortVectorBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (v : Vector a) -> Vector a
+sortVectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
 sortVectorBy cmp v = V.fromList (sortBy cmp (V.toList v))
 
 @pub
-sortVector : (v : Vector Int) -> Vector Int
+sortVector : Vector Int -> Vector Int
 sortVector v = sortVectorBy I.compare v
 
 -- Whether the list is in order, as `cmp` compares.
 @pub
-isSortedBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (xs : List a) -> Bool
+isSortedBy : {a : Type} -> (a -> a -> Ordering) -> List a -> Bool
 isSortedBy cmp Nil = True
 isSortedBy cmp (x :: rest) = sortedAfter cmp x rest
 
 -- Whether `x` and then `xs` are in order.
-sortedAfter
-   : {a : Type}
-  -> (cmp : ((x : a) -> (y : a) -> Ordering))
-  -> (x : a)
-  -> (xs : List a)
-  -> Bool
+sortedAfter : {a : Type} -> (a -> a -> Ordering) -> a -> List a -> Bool
 sortedAfter cmp x Nil = True
 sortedAfter cmp x (y :: rest) =
   case cmp x y of
@@ -77,19 +67,14 @@ sortedAfter cmp x (y :: rest) =
     Equal -> sortedAfter cmp y rest
 
 @pub
-isSorted : (xs : List Int) -> Bool
+isSorted : List Int -> Bool
 isSorted xs = isSortedBy I.compare xs
 
 -- Two lists in order, as one; on a tie, the first list's first. (Each
 -- round takes an element off one list or the other, which the checker does
 -- not see as either getting smaller, since the other is rebuilt.)
 @terminating
-merge
-   : {a : Type}
-  -> (cmp : ((x : a) -> (y : a) -> Ordering))
-  -> (xs : List a)
-  -> (ys : List a)
-  -> List a
+merge : {a : Type} -> (a -> a -> Ordering) -> List a -> List a -> List a
 merge cmp Nil ys = ys
 merge cmp (x :: xs) Nil = x :: xs
 merge cmp (x :: xs) (y :: ys) =
@@ -99,20 +84,20 @@ merge cmp (x :: xs) (y :: ys) =
     Greater -> x :: merge cmp xs (y :: ys)
 
 -- The first half, the longer when there is a middle element.
-front : {a : Type} -> (xs : List a) -> List a
+front : {a : Type} -> List a -> List a
 front xs = takeN ((L.length xs + 1) / 2) xs
 
 -- The rest.
-back : {a : Type} -> (xs : List a) -> List a
+back : {a : Type} -> List a -> List a
 back xs = dropN ((L.length xs + 1) / 2) xs
 
-takeN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
+takeN : {a : Type} -> Int -> List a -> List a
 takeN n Nil = Nil
 takeN n (x :: rest)
   | n < 1 = Nil
   | otherwise = x :: takeN (n - 1) rest
 
-dropN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
+dropN : {a : Type} -> Int -> List a -> List a
 dropN n Nil = Nil
 dropN n (x :: rest)
   | n < 1 = x :: rest

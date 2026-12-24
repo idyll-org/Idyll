@@ -26,30 +26,30 @@ tau : Float
 tau = 6.283185307179586
 
 @pub
-abs : (x : Float) -> Float
+abs : Float -> Float
 abs x
   | x < 0.0 = 0.0 - x
   | otherwise = x
 
 -- The least whole number at or above `x`.
 @pub
-ceil : (x : Float) -> Int
+ceil : Float -> Int
 ceil x = let f = floor x in if toFloat f < x then f + 1 else f
 
 -- The whole number nearest `x`, a half away from zero.
 @pub
-round : (x : Float) -> Int
+round : Float -> Int
 round x
   | x < 0.0 = 0 - floor (0.5 - x)
   | otherwise = floor (x + 0.5)
 
 -- Whether `x` is not a number, and whether it is a finite one.
 @pub
-isNaN : (x : Float) -> Bool
+isNaN : Float -> Bool
 isNaN x = x != x
 
 @pub
-isFinite : (x : Float) -> Bool
+isFinite : Float -> Bool
 isFinite x = x - x == 0.0
 
 -- The smaller of two, and the larger, as IEEE 754-2019's `minimumNumber`
@@ -59,7 +59,7 @@ isFinite x = x - x == 0.0
 -- `-0.0` and `max` is `0.0`, in either order. (A `Float` has no `Ord`, a
 -- NaN being below nothing, so `Std.Cmp`'s `min` and `max` are not for it.)
 @pub
-min : (x : Float) -> (y : Float) -> Float
+min : Float -> Float -> Float
 min x y
   | isNaN x = y
   | isNaN y = x
@@ -69,7 +69,7 @@ min x y
   | otherwise = y
 
 @pub
-max : (x : Float) -> (y : Float) -> Float
+max : Float -> Float -> Float
 max x y
   | isNaN x = y
   | isNaN y = x
@@ -84,7 +84,7 @@ max x y
 
 -- The square root: what is not a number for `x` below zero.
 @pub
-sqrt : (x : Float) -> Float
+sqrt : Float -> Float
 sqrt x
   | x == 0.0 or not (isFinite x) = if x < 0.0 then 0.0 / 0.0 else x
   | x < 0.0 = 0.0 / 0.0
@@ -152,7 +152,7 @@ cosNear r =
       + r2 * (1.0 / 20922789888000.0 - r2 / 6402373705728000.0))))))))
 
 @pub
-sin : (x : Float) -> Float
+sin : Float -> Float
 sin x
   | not (isFinite x) = 0.0 / 0.0
   | otherwise =
@@ -163,7 +163,7 @@ sin x
       (_, r) -> 0.0 - cosNear r
 
 @pub
-cos : (x : Float) -> Float
+cos : Float -> Float
 cos x
   | not (isFinite x) = 0.0 / 0.0
   | otherwise =
@@ -174,7 +174,7 @@ cos x
       (_, r) -> sinNear r
 
 @pub
-tan : (x : Float) -> Float
+tan : Float -> Float
 tan x = sin x / cos x
 
 -- ---------------------------------------------------------------------------
@@ -193,7 +193,7 @@ root3 = 1.7320508075688772
 -- atan x = π/6 + atan ((x√3 - 1) / (x + √3)), where its series has what it
 -- needs in sixteen terms.
 @pub
-atan : (x : Float) -> Float
+atan : Float -> Float
 atan x
   | isNaN x = x
   | x < 0.0 = 0.0 - atanPositive (0.0 - x)
@@ -226,7 +226,7 @@ atanFrom x2 n acc
 -- The angle of the point (`x`, `y`) from the positive x-axis, in (-π, π]:
 -- `y` first, as C's `atan2` has it.
 @pub
-atan2 : (y : Float) -> (x : Float) -> Float
+atan2 : Float -> Float -> Float
 atan2 y x
   | isNaN x or isNaN y = 0.0 / 0.0
   | x > 0.0 = atan (y / x)
@@ -237,19 +237,19 @@ atan2 y x
 
 -- The length of (`x`, `y`).
 @pub
-hypot : (x : Float) -> (y : Float) -> Float
+hypot : Float -> Float -> Float
 hypot x y = sqrt (x * x + y * y)
 
 -- The angle whose sine is `x`, in [-π/2, π/2], and the one whose cosine is,
 -- in [0, π]: what is not a number outside [-1, 1].
 @pub
-asin : (x : Float) -> Float
+asin : Float -> Float
 asin x
   | not (abs x <= 1.0) = 0.0 / 0.0
   | otherwise = atan2 x (sqrt ((1.0 - x) * (1.0 + x)))
 
 @pub
-acos : (x : Float) -> Float
+acos : Float -> Float
 acos x
   | not (abs x <= 1.0) = 0.0 / 0.0
   | otherwise = atan2 (sqrt ((1.0 - x) * (1.0 + x))) x
@@ -275,7 +275,7 @@ root2 = 1.4142135623730951
 -- e to the `x`: `x` as `k` ln 2 and what is left, within ln 2 / 2, whose
 -- series is summed to its twentieth term and scaled by 2 to the `k`.
 @pub
-exp : (x : Float) -> Float
+exp : Float -> Float
 exp x
   | isNaN x = x
   | x > 709.782712893384 = 1.0 / 0.0
@@ -307,7 +307,7 @@ timesTwoTo x k
 -- of √2 of 1, whose logarithm is 2 atanh ((m - 1) / (m + 1)) by its series.
 -- What is not a number below zero, and minus infinity at it.
 @pub
-ln : (x : Float) -> Float
+ln : Float -> Float
 ln x
   | isNaN x or x < 0.0 = 0.0 / 0.0
   | x == 0.0 = 0.0 - 1.0 / 0.0
@@ -334,7 +334,7 @@ atanhFrom s2 n acc
 
 -- `x` to the `y`: e to the `y` ln `x`; a negative `x` only to a whole `y`.
 @pub
-pow : (x : Float) -> (y : Float) -> Float
+pow : Float -> Float -> Float
 pow x y
   | y == 0.0 = 1.0
   | isNaN x or isNaN y = 0.0 / 0.0
@@ -362,7 +362,7 @@ pow x y
 -- by whole numbers as long as they need to be (`rounded`), lists of 32-bit
 -- limbs, since there is no `BigInt`.
 @pub
-fromDecimal : (digits : String) -> (e : Int) -> Float
+fromDecimal : String -> Int -> Float
 fromDecimal digits e =
   let
     n = stringByteLength digits
@@ -384,11 +384,11 @@ fromDecimal digits e =
 mostDigits : Int
 mostDigits = 800
 
-digitAt : (s : String) -> (i : Int) -> Int
+digitAt : String -> Int -> Int
 digitAt s i = stringByteAt s i - 48
 
 @terminating
-pastZeros : (s : String) -> (i : Int) -> (n : Int) -> Int
+pastZeros : String -> Int -> Int -> Int
 pastZeros s i n
   | i < n and digitAt s i == 0 = pastZeros s (i + 1) n
   | otherwise = i
@@ -396,7 +396,7 @@ pastZeros s i n
 -- Where the zeros that end `s` (its first `n` bytes) start; `s` has a digit
 -- that is not one.
 @terminating
-zerosFrom : (s : String) -> (n : Int) -> Int
+zerosFrom : String -> Int -> Int
 zerosFrom s n
   | digitAt s (n - 1) == 0 = zerosFrom s (n - 1)
   | otherwise = n
@@ -405,7 +405,7 @@ zerosFrom s n
 -- how long its whole part is, so 10^(`point` - 1) <= it < 10^`point`. 1e309
 -- is past every float and 1e-324 under half the least of them, so neither end
 -- needs a number that long worked out.
-nearestOf : (digits : String) -> (e : Int) -> (point : Int) -> Float
+nearestOf : String -> Int -> Int -> Float
 nearestOf digits e point
   | point > 309 = 1.0 / 0.0
   | point < 0 - 323 = 0.0
@@ -415,22 +415,22 @@ nearestOf digits e point
 -- What one operation gets right by itself: digits a float holds exactly and
 -- a power of ten it holds exactly (the largest is 10^22), so that dividing or
 -- multiplying rounds once, and that is the rounding asked for.
-oneStep : (digits : String) -> (e : Int) -> Bool
+oneStep : String -> Int -> Bool
 oneStep digits e =
   stringByteLength digits <= 18 and e <= 22 and e >= 0 - 22 and smallDigits digits 0 0 <= 9007199254740992
 
-atOneStep : (digits : String) -> (e : Int) -> Float
+atOneStep : String -> Int -> Float
 atOneStep digits e =
   let m = toFloat (smallDigits digits 0 0) in if e < 0 then m / tenTo (0 - e) else m * tenTo e
 
 @terminating
-tenTo : (k : Int) -> Float
+tenTo : Int -> Float
 tenTo k
   | k <= 0 = 1.0
   | otherwise = 10.0 * tenTo (k - 1)
 
 @terminating
-smallDigits : (s : String) -> (i : Int) -> (acc : Int) -> Int
+smallDigits : String -> Int -> Int -> Int
 smallDigits s i acc
   | i >= stringByteLength s = acc
   | otherwise = smallDigits s (i + 1) (acc * 10 + digitAt s i)
@@ -440,7 +440,7 @@ smallDigits s i acc
 -- brings the quotient to between 2^54 and 2^56, whatever the number's size.
 -- Past that it is rounding, by hand, with `inexact` for what the division
 -- left.
-rounded : (m : List Int) -> (e : Int) -> Float
+rounded : List Int -> Int -> Float
 rounded m e =
   let
     top = if e > 0 then bigTimesTenTo m e else m
@@ -452,7 +452,7 @@ rounded m e =
 
 -- The nearest float to `q` (a little more if `inexact`) × 2^`at`. A float has
 -- 53 bits, or fewer below 2^-1022, where its last bit is 2^-1074 at the least.
-ofQuotient : (q : Int) -> (inexact : Bool) -> (at : Int) -> Float
+ofQuotient : Int -> Bool -> Int -> Float
 ofQuotient q inexact at =
   let
     whole = bitsOf q 0 - 53 + at
@@ -469,13 +469,13 @@ ofQuotient q inexact at =
     in scaledBy (toFloat (if up then kept + 1 else kept)) last
 
 @terminating
-bitsOf : (q : Int) -> (n : Int) -> Int
+bitsOf : Int -> Int -> Int
 bitsOf q n
   | q == 0 = n
   | otherwise = bitsOf (q / 2) (n + 1)
 
 @terminating
-twoTo : (k : Int) -> Int
+twoTo : Int -> Int
 twoTo k
   | k <= 0 = 1
   | otherwise = 2 * twoTo (k - 1)
@@ -484,7 +484,7 @@ twoTo k
 -- so no step here rounds: going down, every step's answer is coarser than
 -- the end's; going up, the steps can only overflow, and so does the end.
 @terminating
-scaledBy : (x : Float) -> (k : Int) -> Float
+scaledBy : Float -> Int -> Float
 scaledBy x k
   | k >= 30 = scaledBy (x * 1073741824.0) (k - 30)
   | k <= 0 - 30 = scaledBy (x / 1073741824.0) (k + 30)
@@ -502,55 +502,55 @@ limb = 4294967296
 
 -- `n` × `m` + `c`, where `m` and `c` are under 2^31, so no step overflows.
 @terminating
-bigMulAdd : (n : List Int) -> (m : Int) -> (c : Int) -> List Int
+bigMulAdd : List Int -> Int -> Int -> List Int
 bigMulAdd Nil m c
   | c == 0 = Nil
   | otherwise = c :: Nil
 bigMulAdd (d :: ds) m c = let t = d * m + c in (t % limb) :: bigMulAdd ds m (t / limb)
 
 @terminating
-bigDigits : (s : String) -> (i : Int) -> (acc : List Int) -> List Int
+bigDigits : String -> Int -> List Int -> List Int
 bigDigits s i acc
   | i >= stringByteLength s = acc
   | otherwise = bigDigits s (i + 1) (bigMulAdd acc 10 (digitAt s i))
 
 -- `n` × 10^`k`, nine digits at a time.
 @terminating
-bigTimesTenTo : (n : List Int) -> (k : Int) -> List Int
+bigTimesTenTo : List Int -> Int -> List Int
 bigTimesTenTo n k
   | k >= 9 = bigTimesTenTo (bigMulAdd n 1000000000 0) (k - 9)
   | k > 0 = bigMulAdd n (smallTenTo k) 0
   | otherwise = n
 
 @terminating
-smallTenTo : (k : Int) -> Int
+smallTenTo : Int -> Int
 smallTenTo k
   | k <= 0 = 1
   | otherwise = 10 * smallTenTo (k - 1)
 
 -- `n` × 2^`k`: whole limbs of zeros, then the bits left over.
-bigShl : (n : List Int) -> (k : Int) -> List Int
+bigShl : List Int -> Int -> List Int
 bigShl n k =
   case n of
     Nil -> Nil
     other -> zerosBefore (k / 32) (bigMulAdd n (twoTo (k % 32)) 0)
 
 @terminating
-zerosBefore : (k : Int) -> (n : List Int) -> List Int
+zerosBefore : Int -> List Int -> List Int
 zerosBefore k n
   | k <= 0 = n
   | otherwise = zerosBefore (k - 1) (0 :: n)
 
 -- How many bits `n` takes.
 @terminating
-bigBits : (n : List Int) -> Int
+bigBits : List Int -> Int
 bigBits Nil = 0
 bigBits (d :: Nil) = bitsOf d 0
 bigBits (d :: ds) = 32 + bigBits ds
 
 -- Below, the same or above: -1, 0 or 1.
 @terminating
-bigCompare : (a : List Int) -> (b : List Int) -> Int
+bigCompare : List Int -> List Int -> Int
 bigCompare Nil Nil = 0
 bigCompare Nil (y :: ys) = 0 - 1
 bigCompare (x :: xs) Nil = 1
@@ -560,11 +560,11 @@ bigCompare (x :: xs) (y :: ys) =
   in if above != 0 then above else if x < y then 0 - 1 else if x > y then 1 else 0
 
 -- `a` - `b`, where `b` is no more than `a`.
-bigSub : (a : List Int) -> (b : List Int) -> List Int
+bigSub : List Int -> List Int -> List Int
 bigSub a b = trimmed (subFrom a b 0)
 
 @terminating
-subFrom : (a : List Int) -> (b : List Int) -> (borrow : Int) -> List Int
+subFrom : List Int -> List Int -> Int -> List Int
 subFrom Nil b borrow = Nil
 subFrom (x :: xs) Nil borrow =
   let t = x - borrow in if t < 0 then (t + limb) :: subFrom xs Nil 1 else t :: subFrom xs Nil 0
@@ -573,7 +573,7 @@ subFrom (x :: xs) (y :: ys) borrow =
 
 -- Without the zeros last.
 @terminating
-trimmed : (n : List Int) -> List Int
+trimmed : List Int -> List Int
 trimmed Nil = Nil
 trimmed (d :: ds) =
   case trimmed ds of
@@ -583,7 +583,7 @@ trimmed (d :: ds) =
 -- `num` / `den` and whether anything is left, from bit `i` of the quotient
 -- down, where it has none above that bit.
 @terminating
-quotientOf : (num : List Int) -> (den : List Int) -> (i : Int) -> (q : Int) -> (Int, Bool)
+quotientOf : List Int -> List Int -> Int -> Int -> (Int, Bool)
 quotientOf num den i q
   | i < 0 = (q, isNonZero num)
   | otherwise =
@@ -593,6 +593,6 @@ quotientOf num den i q
       then quotientOf (bigSub num part) den (i - 1) (q * 2 + 1)
       else quotientOf num den (i - 1) (q * 2)
 
-isNonZero : (n : List Int) -> Bool
+isNonZero : List Int -> Bool
 isNonZero Nil = False
 isNonZero (d :: ds) = True

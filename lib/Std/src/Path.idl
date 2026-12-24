@@ -22,7 +22,7 @@ separator = "/"
 
 -- Whether a byte is a separator, `/` or `\`.
 @pub
-isSeparator : (b : Int) -> Bool
+isSeparator : Int -> Bool
 isSeparator b
   | b == 47 = True
   | otherwise = b == 92
@@ -41,7 +41,7 @@ byteAt p i
 -- `join "a" "b"` is `"a/b"`. An absolute `b` wins outright, as it does in
 -- Rust's `Path::join`: joining onto it would make a path nobody meant.
 @pub
-join : (a : String) -> (b : String) -> String
+join : String -> String -> String
 join a b
   | S.isEmpty a = b
   | S.isEmpty b = a
@@ -51,7 +51,7 @@ join a b
 
 -- Every part joined, in order.
 @pub
-joinAll : (parts : List String) -> String
+joinAll : List String -> String
 joinAll parts = L.foldl (\(acc : String) (p : String) -> join acc p) "" parts
 
 -- ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ joinAll parts = L.foldl (\(acc : String) (p : String) -> join acc p) "" parts
 -- Everything before the last separator: `parent "a/b/c"` is `"a/b"`.
 -- `Nothing` when there is nothing above: a bare name, or the root itself.
 @pub
-parent : (p : String) -> Maybe String
+parent : String -> Maybe String
 parent p =
   let
     n = lastSeparator p
@@ -75,7 +75,7 @@ parent p =
 -- is `.` or `..`, which name no file but a directory already in the path:
 -- so `join dir (fileName name)` stays in `dir`.
 @pub
-fileName : (p : String) -> String
+fileName : String -> String
 fileName p =
   let
     n = lastSeparator p
@@ -84,7 +84,7 @@ fileName p =
 
 -- The last component without its extension.
 @pub
-fileStem : (p : String) -> String
+fileStem : String -> String
 fileStem p =
   let
     name = fileName p
@@ -94,7 +94,7 @@ fileStem p =
 -- The extension, without its dot, or `""` if there is none. A leading dot
 -- does not count: `.gitignore` has no extension, it is a name.
 @pub
-extension : (p : String) -> String
+extension : String -> String
 extension p =
   let
     name = fileName p
@@ -102,18 +102,18 @@ extension p =
   in if d <= 0 then "" else S.drop name (d + 1)
 
 @pub
-hasExtension : (p : String) -> Bool
+hasExtension : String -> Bool
 hasExtension p = not (S.isEmpty (extension p))
 
 -- The extension replaced (given without a dot); an empty `ext` removes it.
 @pub
-withExtension : (p : String) -> (ext : String) -> String
+withExtension : String -> String -> String
 withExtension p ext =
   let base = withFileName p (fileStem p) in if S.isEmpty ext then base else base ++ "." ++ ext
 
 -- The last component replaced.
 @pub
-withFileName : (p : String) -> (name : String) -> String
+withFileName : String -> String -> String
 withFileName p name =
   case parent p of
     Nothing -> name
@@ -121,7 +121,7 @@ withFileName p name =
 
 -- Every component that is not empty, the separators dropped.
 @pub
-components : (p : String) -> List String
+components : String -> List String
 components p = L.filter (\(c : String) -> not (S.isEmpty c)) (splitAny p)
 
 -- ---------------------------------------------------------------------------
@@ -129,14 +129,14 @@ components p = L.filter (\(c : String) -> not (S.isEmpty c)) (splitAny p)
 -- ---------------------------------------------------------------------------
 
 @pub
-isAbsolute : (p : String) -> Bool
+isAbsolute : String -> Bool
 isAbsolute p
   | S.isEmpty p = False
   | isSeparator (byteAt p 0) = True
   | otherwise = hasDrive p
 
 @pub
-isRelative : (p : String) -> Bool
+isRelative : String -> Bool
 isRelative p = not (isAbsolute p)
 
 -- `C:` and the like, on Windows: a letter and a colon.
@@ -164,7 +164,7 @@ isLetter b = (64 < b and b < 91) or (96 < b and b < 123)
 -- is `"b"` even if `a` is a link somewhere else. A path with a drive keeps
 -- it first: `C:\a\..\b` is `C:/b`.
 @pub
-normalize : (p : String) -> String
+normalize : String -> String
 normalize p =
   let
     abs = isAbsolute p
@@ -177,7 +177,7 @@ normalize p =
     else if abs then separator ++ body else if S.isEmpty body then "." else body
 
 -- A component onto what came before it, innermost first.
-pushPart : (abs : Bool) -> List String -> String -> List String
+pushPart : Bool -> List String -> String -> List String
 pushPart abs acc c
   | c == "." = acc
   | not (c == "..") = c :: acc
@@ -202,7 +202,7 @@ splitAny : String -> List String
 splitAny p = L.reverse (splitFrom p 0 0 Nil)
 
 @terminating
-splitFrom : String -> (start : Int) -> (i : Int) -> List String -> List String
+splitFrom : String -> Int -> Int -> List String -> List String
 splitFrom p start i acc
   | i >= S.byteLength p = S.slice p start i :: acc
   | isSeparator (byteAt p i) = splitFrom p (i + 1) (i + 1) (S.slice p start i :: acc)
@@ -212,7 +212,7 @@ lastSeparator : String -> Int
 lastSeparator p = lastSeparatorFrom p (S.byteLength p - 1)
 
 @terminating
-lastSeparatorFrom : String -> (i : Int) -> Int
+lastSeparatorFrom : String -> Int -> Int
 lastSeparatorFrom p i
   | i < 0 = 0 - 1
   | isSeparator (byteAt p i) = i
@@ -222,7 +222,7 @@ lastDot : String -> Int
 lastDot name = lastDotFrom name (S.byteLength name - 1)
 
 @terminating
-lastDotFrom : String -> (i : Int) -> Int
+lastDotFrom : String -> Int -> Int
 lastDotFrom name i
   | i < 0 = 0 - 1
   | byteAt name i == 46 = i

@@ -48,7 +48,7 @@ initialCapacity = 16
 
 -- A new, empty table.
 @pub
-new : {k v : Type} -> (u : ()) -> HashTable k v
+new : {k v : Type} -> () -> HashTable k v
 new u = withCapacity initialCapacity
 
 -- A table with room for `n` entries before it first grows.

@@ -14,7 +14,7 @@ use Std.String (unwords)
 use Std.Collections.List as L
 
 -- State: each line numbered, the next number kept in the state.
-numbered : (lines : List String) -> List String ! State Int
+numbered : List String -> List String ! State Int
 numbered Nil = Nil
 numbered (line :: rest) =
   let
@@ -31,15 +31,15 @@ mean xs = L.sum xs / L.length xs
 fibs : (a : [] Int) -> (b : [] Int) -> (limit : [] Int) -> () ! {Yield Int, Div}
 fibs a b limit = if limit < a + 1 then () else let u = yield a in fibs b (a + b) limit
 
-showResult : (r : Result String Int) -> String
+showResult : Result String Int -> String
 showResult (Ok n) = "Ok " ++ showInt n
 showResult (Err e) = "Err (" ++ e ++ ")"
 
-showTriangle : (t : (Int, Int, Int)) -> String
+showTriangle : (Int, Int, Int) -> String
 showTriangle (a, b, c) = showInt a ++ "-" ++ showInt b ++ "-" ++ showInt c
 
 -- What a run with the log kept found.
-keptReport : (run : (Int, List String)) -> String
+keptReport : (Int, List String) -> String
 keptReport (n, ms) = showInt n ++ " steps, " ++ showInt (L.length ms) ++ " messages"
 
 main : () -> () ! Eff

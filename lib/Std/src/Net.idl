@@ -52,18 +52,18 @@ data Stream = Stream Int
 
 -- The handle the runtime knows a stream by, for `Std.Tls`.
 @pub
-streamId : (s : Stream) -> Int
+streamId : Stream -> Int
 streamId (Stream.Stream n) = n
 
 -- The handle the runtime knows a listener by.
-listenerId : (l : Listener) -> Int
+listenerId : Listener -> Int
 listenerId (Listener.Listener n) = n
 
 -- A listener on `host`'s `port`: `"0.0.0.0"` for every address,
 -- `"127.0.0.1"` for this machine alone, and port 0 for any free one
 -- (`port` says which).
 @pub
-listen : (host : String) -> (port : Int) -> Result String Listener ! {Net | e}
+listen : String -> Int -> Result String Listener ! {Net | e}
 listen host port =
   case tcpListen host port of
     Ok n -> Ok (Listener.Listener n)
@@ -71,18 +71,18 @@ listen host port =
 
 -- The next connection, waiting for one, and the address it came from.
 @pub
-accept : (l : Listener) -> Result String (Stream, String) ! {Net | e}
+accept : Listener -> Result String (Stream, String) ! {Net | e}
 accept l =
   case tcpAccept (listenerId l) of
     Ok p -> Ok (accepted p)
     Err why -> Err why
 
-accepted : (p : (Int, String)) -> (Stream, String)
+accepted : (Int, String) -> (Stream, String)
 accepted (s, peer) = (Stream.Stream s, peer)
 
 -- A connection to `host`'s `port`.
 @pub
-connect : (host : String) -> (port : Int) -> Result String Stream ! {Net | e}
+connect : String -> Int -> Result String Stream ! {Net | e}
 connect host port =
   case tcpConnect host port of
     Ok n -> Ok (Stream.Stream n)
@@ -91,12 +91,12 @@ connect host port =
 -- Up to `max` bytes, waiting for at least one: none at all is the end of
 -- the stream, the other end having closed it.
 @pub
-read : (s : Stream) -> (max : Int) -> Result String (Array UInt8) ! {Net | e}
+read : Stream -> Int -> Result String (Array UInt8) ! {Net | e}
 read s max = tcpRead (streamId s) max
 
 -- The same, as text (UTF-8, a malformed byte read as U+FFFD).
 @pub
-readText : (s : Stream) -> (max : Int) -> Result String String ! {Net | e}
+readText : Stream -> Int -> Result String String ! {Net | e}
 readText s max =
   case read s max of
     Ok b -> Ok (bytesToString b)
@@ -104,7 +104,7 @@ readText s max =
 
 -- All of `bytes`.
 @pub
-write : (s : Stream) -> (bytes : Array UInt8) -> Result String () ! {Net | e}
+write : Stream -> Array UInt8 -> Result String () ! {Net | e}
 write s bytes =
   case tcpWrite (streamId s) bytes of
     Ok n -> Ok ()
@@ -112,33 +112,33 @@ write s bytes =
 
 -- All of `text`, as UTF-8.
 @pub
-writeText : (s : Stream) -> (text : String) -> Result String () ! {Net | e}
+writeText : Stream -> String -> Result String () ! {Net | e}
 writeText s text = write s (stringToBytes text)
 
 -- Close the stream; closing one twice does nothing.
 @pub
-close : (s : Stream) -> () ! {Net | e}
+close : Stream -> () ! {Net | e}
 close s = tcpClose (streamId s)
 
 -- Close the listener; its port is free again.
 @pub
-closeListener : (l : Listener) -> () ! {Net | e}
+closeListener : Listener -> () ! {Net | e}
 closeListener l = tcpClose (listenerId l)
 
 -- How long a read or a write waits before it is `Err "timed out"`, in
 -- milliseconds; 0 for as long as it takes, which is how a stream starts.
 @pub
-setTimeout : (s : Stream) -> (millis : Int) -> Result String () ! {Net | e}
+setTimeout : Stream -> Int -> Result String () ! {Net | e}
 setTimeout s millis = tcpTimeout (streamId s) millis
 
 -- The port a listener is on: the one port 0 was given.
 @pub
-port : (l : Listener) -> Result String Int ! {Net | e}
+port : Listener -> Result String Int ! {Net | e}
 port l = tcpLocalPort (listenerId l)
 
 -- The addresses a name has.
 @pub
-lookup : (host : String) -> Result String (Vector String) ! {Net | e}
+lookup : String -> Result String (Vector String) ! {Net | e}
 lookup host =
   case netResolve host of
     Ok xs -> Ok (fromArray xs)

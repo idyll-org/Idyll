@@ -495,11 +495,11 @@ use Expansion.*
 -- `Nothing`.
 @pub
 expanding
-   : (settled : Bool)
-  -> (scope : List (String, Datum))
-  -> (first : Int)
-  -> (run : List TokenTree -> List TokenTree ! Expand)
-  -> (input : List TokenTree)
+   : Bool
+  -> List (String, Datum)
+  -> Int
+  -> (List TokenTree -> List TokenTree ! Expand)
+  -> List TokenTree
   -> Expansion
 expanding settled scope first run input =
   case ran settled scope (\(u : ()) -> run input) first of
@@ -524,13 +524,7 @@ use Ran (Ran)
 -- `body`, run under `Expand`, with `fresh` names numbered from `first`: what
 -- a macro's own tests can run it with, as the compiler does.
 @pub
-ran
-   : {a : Type}
-  -> (settled : Bool)
-  -> (scope : List (String, Datum))
-  -> (body : (u : ()) -> a ! Expand)
-  -> (first : Int)
-  -> Ran a
+ran : {a : Type} -> Bool -> List (String, Datum) -> (() -> a ! Expand) -> Int -> Ran a
 ran settled scope body first =
   (handle body () with
     return x -> \(n : Int) -> Ran x Nil Nil n
