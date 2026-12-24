@@ -295,7 +295,7 @@ fn parsing(pkg: &Package) -> Vec<usize> {
     std::thread::scope(|scope| {
         let reading: Vec<_> = chunks
             .iter()
-            .map(|chunk| scope.spawn(move || chunk.iter().copied().filter(|&m| parses(&modules[m].text)).collect::<Vec<usize>>()))
+            .map(|chunk| scope.spawn(move || chunk.iter().copied().filter(|&m| parses(&modules[m].code())).collect::<Vec<usize>>()))
             .collect();
         for r in reading {
             // (a module the parser panics on is one that does not parse)

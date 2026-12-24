@@ -492,6 +492,19 @@ Positions are in UTF-16 code units along a line, as the protocol has them,
 or in bytes where the editor offers `utf-8` in
 `general.positionEncodings`.
 
+### A literate file
+
+A literate module (`.lidl`, [LITERATE.md](LITERATE.md)) is served as a
+`.idl` one is. Every request reads its code cells, with the rest of the
+file as space, so positions are the file's own and need no mapping: hover,
+definitions, references, rename, completion, hints, lenses and colours are
+about its code, and its prose is coloured, outlined and answered about by
+nothing. What is wrong with its Markdown (a cell of no kind, a cell
+indented into a list) is published with its other problems. Formatting
+sets out its code cells, each on its own, and leaves the rest alone.
+`idyll tree`, `idyll names` and `idyll rename` read it the same way, and
+`rename --write` edits only its code.
+
 ### A file that does not parse
 
 What the server knows of a module is what the compiler made of it the last
@@ -612,7 +625,7 @@ over its standard streams, and `editors/vscode/test/e2e` (`npm run
 test:e2e`) asks the real VS Code, through the extension, for each feature.
 
 The server watches nothing itself: the editor tells it (as the VS Code
-extension does) when a `.idl` file, an `Idyll.toml` or a lock file changes
+extension does) when a `.idl` or `.lidl` file, an `Idyll.toml` or a lock file changes
 on disk. A module not open is read again; a manifest, a lock, or a module
 made or removed has every package read again.
 

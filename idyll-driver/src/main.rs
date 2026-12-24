@@ -67,7 +67,7 @@ enum Cmd {
     /// Check a package and everything it depends on; for a native build,
     /// compile it into an executable.
     Build {
-        /// Package directory (or a single `.idl` file), or a workspace.
+        /// Package directory (or a single `.idl` or `.lidl` file), or a workspace.
         #[arg(default_value = ".")]
         path: PathBuf,
         /// What to write, in place of what a build writes by default -- an
@@ -99,7 +99,7 @@ enum Cmd {
     },
     /// Build a package, then run it: its `main`, or its expression.
     Run {
-        /// Package directory (or a single `.idl` file), or a workspace.
+        /// Package directory (or a single `.idl` or `.lidl` file), or a workspace.
         #[arg(default_value = ".")]
         path: PathBuf,
         /// In a workspace: the member to run.
@@ -136,7 +136,7 @@ enum Cmd {
         /// Run only the test whose whole name is the filter.
         #[arg(long, requires = "filter")]
         exact: bool,
-        /// Package directory (or a single `.idl` file).
+        /// Package directory (or a single `.idl` or `.lidl` file).
         #[arg(long, default_value = ".")]
         path: PathBuf,
         #[command(flatten)]
@@ -211,10 +211,11 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Set `.idl` files out, in place.
+    /// Set `.idl` files out, in place, and the code cells of literate
+    /// `.lidl` files, leaving their prose alone.
     Fmt {
-        /// Files or directories. A directory means every `.idl` under it, but
-        /// for what is built (`target`) and what is hidden.
+        /// Files or directories. A directory means every `.idl` and `.lidl`
+        /// under it, but for what is built (`target`) and what is hidden.
         #[arg(default_value = ".", value_name = "PATHS")]
         paths: Vec<PathBuf>,
         /// Change nothing: say which files are not set out, and fail if any
@@ -243,9 +244,11 @@ enum Cmd {
     },
     /// The lossless tree of an `.idl` file, for an editor: its every token,
     /// space and comment, in the nodes of the grammar, after what is wrong
-    /// with it. Only the file is read: nothing is built or checked.
+    /// with it. Only the file is read: nothing is built or checked. Of a
+    /// literate `.lidl` file, the tree is of its code cells, at their places
+    /// in it, its prose read as space.
     Tree {
-        /// The `.idl` file.
+        /// The `.idl` or `.lidl` file.
         #[arg(value_name = "FILE")]
         file: PathBuf,
         /// Write it as JSON (`idyll-tree/1`, docs/EDITOR.md), with the
@@ -271,7 +274,7 @@ enum Cmd {
     /// editor shows of a name, its definition and uses (see docs/EDITOR.md).
     /// The file is read as a module of its package, offline.
     Names {
-        /// The `.idl` file.
+        /// The `.idl` or `.lidl` file.
         file: PathBuf,
         /// Write JSON, for an editor to read.
         #[arg(long)]
@@ -281,7 +284,7 @@ enum Cmd {
     /// the file, and for a `@pub` name in the rest of its package. Says the
     /// edits; `--write` makes them.
     Rename {
-        /// The `.idl` file.
+        /// The `.idl` or `.lidl` file.
         file: PathBuf,
         /// The byte, from 0, of the name in the file.
         #[arg(long, value_name = "BYTE")]

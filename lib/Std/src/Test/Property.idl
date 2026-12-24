@@ -70,12 +70,12 @@ between lo hi
 
 -- `False` when it shrinks.
 @pub
-bool : (u : ()) -> Bool ! Gen
+bool : () -> Bool ! Gen
 bool u = pick 2 == 1
 
 -- One of `xs`, the first when it shrinks; `Nothing` of none.
 @pub
-element : {a : Type} -> (xs : Vector a) -> Maybe a ! Gen
+element : {a : Type} -> Vector a -> Maybe a ! Gen
 element xs
   | V.isEmpty xs = Nothing
   | otherwise = V.get xs (pick (V.len xs))
@@ -83,11 +83,7 @@ element xs
 -- What one of the generators `first` and `rest` makes: `first`'s when it
 -- shrinks, so put the simplest first.
 @pub
-oneOf
-   : {a : Type}
-  -> (first : (u : ()) -> a ! {Gen | e})
-  -> (rest : Vector ((u : ()) -> a ! {Gen | e}))
-  -> a ! {Gen | e}
+oneOf : {a : Type} -> (() -> a ! {Gen | e}) -> Vector (() -> a ! {Gen | e}) -> a ! {Gen | e}
 oneOf first rest =
   let
     k = pick (V.len rest + 1)
@@ -99,7 +95,7 @@ oneOf first rest =
 
 -- `Nothing`, or what `item` makes: `Nothing` when it shrinks.
 @pub
-maybe : {a : Type} -> (item : (u : ()) -> a ! {Gen | e}) -> Maybe a ! {Gen | e}
+maybe : {a : Type} -> (() -> a ! {Gen | e}) -> Maybe a ! {Gen | e}
 maybe item
   | pick 4 == 0 = Nothing
   | otherwise = Just (item ())
@@ -107,16 +103,11 @@ maybe item
 -- At most `most` of what `item` makes, about five on average. One draw
 -- before each says whether there is another, so a vector shrinks by ending.
 @pub
-vector : {a : Type} -> (most : Int) -> (item : (u : ()) -> a ! {Gen | e}) -> Vector a ! {Gen | e}
+vector : {a : Type} -> Int -> (() -> a ! {Gen | e}) -> Vector a ! {Gen | e}
 vector most item = vectorFrom most item V.empty
 
 @terminating
-vectorFrom
-   : {a : Type}
-  -> (most : Int)
-  -> (item : (u : ()) -> a ! {Gen | e})
-  -> Vector a
-  -> Vector a ! {Gen | e}
+vectorFrom : {a : Type} -> Int -> (() -> a ! {Gen | e}) -> Vector a -> Vector a ! {Gen | e}
 vectorFrom most item acc
   | V.len acc >= most = acc
   | pick 6 == 0 = acc
@@ -124,13 +115,13 @@ vectorFrom most item acc
 
 -- A character that prints, of ASCII's: `a` when it shrinks.
 @pub
-char : (u : ()) -> Char ! Gen
+char : () -> Char ! Gen
 char u = C.fromCode (32 + (pick 95 + 65) % 95)
 
 -- Any character at all but a surrogate, which is none: most draws are
 -- ASCII, since that is where most code looks.
 @pub
-anyChar : (u : ()) -> Char ! Gen
+anyChar : () -> Char ! Gen
 anyChar u
   | kind < 6 = char ()
   | kind == 6 = C.fromCode (pick 55296)
@@ -140,7 +131,7 @@ anyChar u
 
 -- At most `most` characters that print.
 @pub
-text : (most : Int) -> String ! Gen
+text : Int -> String ! Gen
 text most = S.fromChars (V.toList (vector most (\(u : ()) -> char ())))
 
 -- ---------------------------------------------------------------------------
@@ -160,11 +151,11 @@ standard = Config { runs = 100, seed = 20261013, shrinks = 2000 }
 -- found that it does not hold of. It draws what it is about and asserts
 -- what holds of it; `forAll` is this with the value named in the failure.
 @pub
-check : (prop : (u : ()) -> () ! {Gen, Test | e}) -> () ! {Test | e}
+check : (() -> () ! {Gen, Test | e}) -> () ! {Test | e}
 check prop = checkWith standard prop
 
 @pub
-checkWith : (c : Config) -> (prop : (u : ()) -> () ! {Gen, Test | e}) -> () ! {Test | e}
+checkWith : Config -> (() -> () ! {Gen, Test | e}) -> () ! {Test | e}
 checkWith c prop =
   case firstFailing c prop 0 of
     Nothing -> ()
@@ -175,13 +166,7 @@ checkWith c prop =
 -- what `checkWith` does with the first it finds, for whoever finds a
 -- failing case another way.
 @pub
-failing
-   : (c : Config)
-  -> (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (n : Int)
-  -> (draws : Vector Int)
-  -> (why : String)
-  -> () ! {Test | e}
+failing : Config -> (() -> () ! {Gen, Test | e}) -> Int -> Vector Int -> String -> () ! {Test | e}
 failing c prop n draws why =
   case shrunk prop draws why c.shrinks of
     (small, said, left) -> failWith "${said}\n  after ${n + 1} cases, on draws ${small:?}"
@@ -192,8 +177,8 @@ failing c prop n draws why =
 forAll
    : {a : Type}
   -> {auto d : Debug a}
-  -> (gen : (u : ()) -> a ! {Gen | e})
-  -> (prop : (x : a) -> () ! {Gen, Test | e})
+  -> (() -> a ! {Gen | e})
+  -> (a -> () ! {Gen, Test | e})
   -> () ! {Test | e}
 forAll gen prop = forAllWith standard gen prop
 
@@ -201,9 +186,9 @@ forAll gen prop = forAllWith standard gen prop
 forAllWith
    : {a : Type}
   -> {auto d : Debug a}
-  -> (c : Config)
-  -> (gen : (u : ()) -> a ! {Gen | e})
-  -> (prop : (x : a) -> () ! {Gen, Test | e})
+  -> Config
+  -> (() -> a ! {Gen | e})
+  -> (a -> () ! {Gen, Test | e})
   -> () ! {Test | e}
 forAllWith c gen prop =
   checkWith c (\(u : ()) ->
@@ -216,7 +201,7 @@ forAllWith c gen prop =
 -- The one case that draws `draws`: what a failure said it failed on,
 -- checked again. Draws past the end of them are 0.
 @pub
-replay : (draws : Vector Int) -> (prop : (u : ()) -> () ! {Gen, Test | e}) -> () ! {Test | e}
+replay : Vector Int -> (() -> () ! {Gen, Test | e}) -> () ! {Test | e}
 replay draws prop =
   case attempt prop draws False 0 of
     ((True, why), used) -> failWith "${why}\n  on draws ${used:?}"
@@ -225,13 +210,13 @@ replay draws prop =
 -- What `act` makes of the draws `draws`: for whoever wants a generator's
 -- value outside a property, to look at what it makes.
 @pub
-generated : {a : Type} -> (draws : Vector Int) -> (act : (u : ()) -> a ! {Gen | e}) -> a ! e
+generated : {a : Type} -> Vector Int -> (() -> a ! {Gen | e}) -> a ! e
 generated draws act = case drawing draws False 0 act of (x, used) -> x
 
 -- The same, of draws made up from `from`: a value a property would be
 -- checked on.
 @pub
-sample : {a : Type} -> (from : Int) -> (act : (u : ()) -> a ! {Gen | e}) -> a ! e
+sample : {a : Type} -> Int -> (() -> a ! {Gen | e}) -> a ! e
 sample from act = case drawing V.empty True (seed from) act of (x, used) -> x
 
 -- ---------------------------------------------------------------------------
@@ -243,23 +228,17 @@ sample from act = case drawing V.empty True (seed from) act of (x, used) -> x
 -- not. With what it answered, the draws it made. What every check here is
 -- made of, for a checker of another kind.
 @pub
-drawing
-   : {a : Type}
-  -> (given : Vector Int)
-  -> (random : Bool)
-  -> (from : Int)
-  -> (act : (u : ()) -> a ! {Gen | e})
-  -> (a, Vector Int) ! e
+drawing : {a : Type} -> Vector Int -> Bool -> Int -> (() -> a ! {Gen | e}) -> (a, Vector Int) ! e
 drawing given random from act = threaded given random act (0, from, V.empty)
 
 -- `act`, as a function of where it is in its draws: how many it has made,
 -- the generator's state, and the draws so far.
 threaded
    : {a : Type}
-  -> (given : Vector Int)
-  -> (random : Bool)
-  -> (act : (u : ()) -> a ! {Gen | e})
-  -> ((st : (Int, Int, Vector Int)) -> (a, Vector Int) ! e) ! e
+  -> Vector Int
+  -> Bool
+  -> (() -> a ! {Gen | e})
+  -> ((Int, Int, Vector Int) -> (a, Vector Int) ! e) ! e
 threaded given random act =
   handle act () with
     return x -> \(st : (Int, Int, Vector Int)) -> case st of (i, s, used) -> (x, used)
@@ -271,13 +250,7 @@ threaded given random act =
 
 -- The draw at `i`, of `n`: the one given there, brought into range, or one
 -- made up from the state `s` (or 0), with the state after it.
-drawn
-   : (given : Vector Int)
-  -> (random : Bool)
-  -> (i : Int)
-  -> (s : Int)
-  -> (n : [] Int)
-  -> (Int, Int)
+drawn : Vector Int -> Bool -> Int -> Int -> (n : [] Int) -> (Int, Int)
 drawn given random i s n =
   case V.get given i of
     Just v -> (if n <= 1 then 0 else if v < 0 then 0 else if v >= n then n - 1 else v, s)
@@ -285,20 +258,16 @@ drawn given random i s n =
 
 -- One case of `prop`: whether it failed and what it said, and its draws.
 attempt
-   : (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (given : Vector Int)
-  -> (random : Bool)
-  -> (from : Int)
+   : (() -> () ! {Gen, Test | e})
+  -> Vector Int
+  -> Bool
+  -> Int
   -> ((Bool, String), Vector Int) ! e
 attempt prop given random from = drawing given random from (\(u : ()) -> failure prop)
 
 -- The first of the cases from `n` on that fails: which, its draws, and
 -- what it said.
-firstFailing
-   : (c : Config)
-  -> (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (n : Int)
-  -> Maybe (Int, Vector Int, String) ! e
+firstFailing : Config -> (() -> () ! {Gen, Test | e}) -> Int -> Maybe (Int, Vector Int, String) ! e
 firstFailing c prop n
   | n >= c.runs = Nothing
   | otherwise =
@@ -315,10 +284,10 @@ firstFailing c prop n
 -- longest first, then each draw made 0, halved, or one less.
 @terminating
 shrunk
-   : (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (draws : Vector Int)
-  -> (why : String)
-  -> (left : Int)
+   : (() -> () ! {Gen, Test | e})
+  -> Vector Int
+  -> String
+  -> Int
   -> (Vector Int, String, Int) ! e
 shrunk prop draws why left =
   case withoutRuns prop draws why (V.len draws / 2) 0 left of
@@ -329,13 +298,13 @@ shrunk prop draws why left =
 -- Whether `a` is before `b`: shorter, or as long and smaller at the first
 -- place they differ. A case is only ever replaced by one before it, which
 -- is why shrinking ends.
-before : (a : Vector Int) -> (b : Vector Int) -> Bool
+before : Vector Int -> Vector Int -> Bool
 before a b
   | V.len a != V.len b = V.len a < V.len b
   | otherwise = beforeAt a b 0
 
 @terminating
-beforeAt : (a : Vector Int) -> (b : Vector Int) -> (i : Int) -> Bool
+beforeAt : Vector Int -> Vector Int -> Int -> Bool
 beforeAt a b i =
   case (V.get a i, V.get b i) of
     (Just x, Just y) -> if x == y then beforeAt a b (i + 1) else x < y
@@ -345,12 +314,12 @@ beforeAt a b i =
 -- without them, and then of half that, down to one.
 @terminating
 withoutRuns
-   : (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (draws : Vector Int)
-  -> (why : String)
-  -> (size : Int)
-  -> (at : Int)
-  -> (left : Int)
+   : (() -> () ! {Gen, Test | e})
+  -> Vector Int
+  -> String
+  -> Int
+  -> Int
+  -> Int
   -> (Vector Int, String, Int) ! e
 withoutRuns prop draws why size at left
   | size <= 0 or left <= 0 = (draws, why, left)
@@ -366,11 +335,11 @@ withoutRuns prop draws why size at left
 -- `draws` with each made as small as the case still fails with.
 @terminating
 lowered
-   : (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (draws : Vector Int)
-  -> (why : String)
-  -> (i : Int)
-  -> (left : Int)
+   : (() -> () ! {Gen, Test | e})
+  -> Vector Int
+  -> String
+  -> Int
+  -> Int
   -> (Vector Int, String, Int) ! e
 lowered prop draws why i left
   | left <= 0 = (draws, why, left)
@@ -387,11 +356,11 @@ lowered prop draws why i left
 -- The first of `values` that, put at `i` of `draws`, still fails and makes
 -- a case before this one: its draws and what it said.
 firstBefore
-   : (prop : (u : ()) -> () ! {Gen, Test | e})
-  -> (draws : Vector Int)
-  -> (i : Int)
-  -> (values : List Int)
-  -> (left : Int)
+   : (() -> () ! {Gen, Test | e})
+  -> Vector Int
+  -> Int
+  -> List Int
+  -> Int
   -> (Maybe (Vector Int, String), Int) ! e
 firstBefore prop draws i values left
   | left <= 0 = (Nothing, left)

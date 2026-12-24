@@ -3,7 +3,7 @@
 -- The largest prime factor of `n`, which no number below `d` divides: it
 -- is divided by `d` while it can be, and once `d * d` is past it, what is
 -- left is prime.
-largest : (n : Int) -> (d : Int) -> Int ! Div
+largest : Int -> Int -> Int ! Div
 largest n d
   | n < d * d = n
   | n % d == 0 = (if n == d then d else largest (n / d) d)

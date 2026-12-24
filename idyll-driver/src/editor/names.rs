@@ -66,6 +66,14 @@ pub struct Module {
     pub text: String,
 }
 
+impl Module {
+    /// Its text as Idyll: a literate module's code cells, blanked around
+    /// (see [`idyllic::literate`]), at the same offsets as in its file.
+    pub fn code(&self) -> std::borrow::Cow<'_, str> {
+        idyllic::literate::code(&self.disk.to_string_lossy(), &self.text)
+    }
+}
+
 /// Read `file`, and find the package it is a module of, with its
 /// dependencies compiled. Fails only when the file cannot be read.
 pub fn read(file: &Path) -> Result<Read, String> {

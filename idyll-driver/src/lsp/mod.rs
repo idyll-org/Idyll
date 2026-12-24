@@ -392,9 +392,13 @@ impl Server<'_> {
         }
         // what needs only the text
         let doc_text = self.state.docs.get(&uri).map(|d| d.text.clone());
+        // a literate file is answered about from its code cells, blanked
+        // around, which are where they are in the file (idyllic::literate)
+        let literate = self.state.docs.get(&uri).is_some_and(|d| idyllic::literate::is_literate(&d.path));
+        let code = |t: &str| if literate { idyllic::literate::read(t).code } else { t.to_string() };
         match req.method.as_str() {
-            "textDocument/formatting" => return Ok(doc_text.map_or(json!([]), |t| features::formatting(&t, encoding))),
-            "textDocument/documentSymbol" => return Ok(doc_text.map_or(json!([]), |t| features::document_symbols(&t, encoding))),
+            "textDocument/formatting" => return Ok(doc_text.map_or(json!([]), |t| features::formatting(&t, literate, encoding))),
+            "textDocument/documentSymbol" => return Ok(doc_text.map_or(json!([]), |t| features::document_symbols(&code(&t), encoding))),
             "workspace/symbol" => {
                 let query = p.get("query").and_then(Value::as_str).unwrap_or("").to_string();
                 let open = self.open_uris();
@@ -423,7 +427,7 @@ impl Server<'_> {
         // A file that does not parse is known as it was when it last did:
         // what is outside the edit since is where it was, moved by it.
         let (facts, shift): (Rc<Facts>, Option<Shift>) = match pkg.parsed.get(&module) {
-            Some(then) if !features::current(pkg, &facts, module) || !state::parses(&text) => {
+            Some(then) if !features::current(pkg, &facts, module) || !state::parses(&code(&text)) => {
                 let old = &then.analysis.sources.file(module).text;
                 if *old == text { (then.clone(), None) } else { (then.clone(), Some(Shift::between(old, &text))) }
             }
@@ -431,6 +435,9 @@ impl Server<'_> {
         };
         let old_text = facts.analysis.sources.file(module).text.clone();
         let old_lines = Lines::new(&old_text, encoding);
+        // from here on, what the requests read is Idyll: the same text for a
+        // `.idl` file, and for a literate one its code at the same offsets
+        let (text, old_text) = (code(&text), code(&old_text));
         // the cursor in the text analysed
         let old_offset = match &shift {
             None => Some(offset),

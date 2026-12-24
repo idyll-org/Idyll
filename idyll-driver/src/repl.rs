@@ -680,7 +680,7 @@ impl Repl {
     /// session's, after the root module's inside a package.
     fn earlier(&self) -> String {
         match self.session.package() {
-            Some(p) => format!("{}\n{}", p.root_text(), self.session.source()),
+            Some(p) => format!("{}\n{}", p.root_code(), self.session.source()),
             None => self.session.source(),
         }
     }
