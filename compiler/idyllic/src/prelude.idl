@@ -24,6 +24,11 @@ use List.*
 use Maybe.*
 use Result.*
 
+-- `True`, by another name: the last guard of a function, which always
+-- holds, reads better as `| otherwise = ...`.
+otherwise : Bool
+otherwise = True
+
 trait Add (a : Type) where
   (+) : a -> a -> a
 

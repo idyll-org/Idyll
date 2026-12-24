@@ -105,19 +105,16 @@ stdNamed name dir root =
 -- `Builder::visit`.
 visit : (bd : Bd) -> (path : String) -> Outcome Int ! Builds
 visit bd path =
-  let
-    canon = P.canonical path
+  let canon = P.canonical path
   in case lookupAssoc canon (getRef bd.bdByRoot) of
     Just id -> Done id
     Nothing ->
-      let
-        stack = L.reverse (getRef bd.bdStack)
+      let stack = L.reverse (getRef bd.bdStack)
       in (case stackPos canon stack 0 of
         Just pos ->
-          let
-            chain =
-              S.join " -> " (L.append (L.map (\(e : (String, String)) ->
-                (case e of { (p, n) -> n })) (dropN pos stack)) (packageName canon :: Nil))
+          let chain =
+                S.join " -> " (L.append (L.map (\(e : (String, String)) ->
+                  (case e of { (p, n) -> n })) (dropN pos stack)) (packageName canon :: Nil))
           in Stopped (diag ("packages cannot be mutually recursive: " ++ chain) canon "dependency cycle starts here")
         Nothing ->
           (case loadManifest canon of
@@ -126,68 +123,59 @@ visit bd path =
 
 visitManifest : (bd : Bd) -> (canon : String) -> (manifest : Maybe Manifest) -> Outcome Int ! Builds
 visitManifest bd canon manifest =
-  let
-    here = P.join canon "Idyll.toml"
-  in let
-    problem =
-      (case manifest of
-        Just m ->
-          if m.mIsPackage
-            then (if L.isEmpty m.mProblems then Nothing else Just (S.join "; " m.mProblems))
-            else Just (canon ++ " is a workspace with no package of its own: build its members with `--workspace`, or one of them with `-p NAME`")
-        Nothing -> Nothing)
+  let here = P.join canon "Idyll.toml"
+  in let problem =
+           (case manifest of
+             Just m ->
+               if m.mIsPackage
+                 then (if L.isEmpty m.mProblems then Nothing else Just (S.join "; " m.mProblems))
+                 else Just (canon ++ " is a workspace with no package of its own: build its members with `--workspace`, or one of them with `-p NAME`")
+             Nothing -> Nothing)
   in case problem of
     Just msg -> Stopped (diag msg here "here")
     Nothing ->
-      let
-        _ =
-          (case manifest of
-            Just m ->
-              L.forEach (\(w : String) ->
-                let
-                  said = here ++ ": " ++ w
-                in if L.any (\(x : String) -> x == said) (getRef bd.bdWarnings)
-                  then ()
-                  else setRef bd.bdWarnings (L.append (getRef bd.bdWarnings) (said :: Nil))) m.mWarnings
-            Nothing -> ())
-      in let
-        name = (case manifest of { Just m -> m.mName; Nothing -> packageName canon })
+      let _ =
+            (case manifest of
+              Just m ->
+                L.forEach (\(w : String) ->
+                  let said = here ++ ": " ++ w
+                  in if L.any (\(x : String) -> x == said) (getRef bd.bdWarnings)
+                    then ()
+                    else setRef bd.bdWarnings (L.append (getRef bd.bdWarnings) (said :: Nil))) m.mWarnings
+              Nothing -> ())
+      in let name = (case manifest of { Just m -> m.mName; Nothing -> packageName canon })
       in (case stdNamed name canon (L.isEmpty (getRef bd.bdStack)) of
         Just msg -> Stopped (diag msg here "here")
         Nothing ->
-          let
-            _ = setRef bd.bdStack ((canon, name) :: getRef bd.bdStack)
+          let _ = setRef bd.bdStack ((canon, name) :: getRef bd.bdStack)
           in (case visitDeps bd canon name (case manifest of {
             Just m -> m.mDeps; Nothing -> Nil }) Nil of
             Done deps ->
-              let
-                _ = setRef bd.bdStack (dropN 1 (getRef bd.bdStack))
+              let _ = setRef bd.bdStack (dropN 1 (getRef bd.bdStack))
               in (case discoverModules canon name of
                 Stopped d -> Stopped d
                 Beyond w -> Beyond w
                 Done modules ->
-                  let
-                    id = L.length (getRef bd.bdPackages)
-                  in let
-                    pkg =
-                      GPackage {
-                        gpId = id,
-                        gpName = name,
-                        gpVersion = (case manifest of {
-                          Just m -> Just m.mVersion; Nothing -> Nothing }),
-                        gpOrigin = canon,
-                        gpRoot = canon,
-                        gpModules = modules,
-                        gpDeps = L.map (\(d : (Int, String, FeatureAsk)) ->
-                          (case d of { (i, n, a) -> i })) deps,
-                        gpDepNames = L.map (\(d : (Int, String, FeatureAsk)) ->
-                          (case d of { (i, n, a) -> n })) deps,
-                        gpDepAsks = L.map (\(d : (Int, String, FeatureAsk)) ->
-                          (case d of { (i, n, a) -> a })) deps,
-                        gpFeatures = (case manifest of { Just m -> m.mFeatures; Nothing -> Nil })
-                      }
-                  in let
-                    _ = setRef bd.bdPackages (L.append (getRef bd.bdPackages) (pkg :: Nil))
+                  let id = L.length (getRef bd.bdPackages)
+                  in let pkg =
+                           GPackage {
+                             gpId = id,
+                             gpName = name,
+                             gpVersion = (case manifest of {
+                               Just m -> Just m.mVersion; Nothing -> Nothing }),
+                             gpOrigin = canon,
+                             gpRoot = canon,
+                             gpModules = modules,
+                             gpDeps = L.map (\(d : (Int, String, FeatureAsk)) ->
+                               (case d of { (i, n, a) -> i })) deps,
+                             gpDepNames = L.map (\(d : (Int, String, FeatureAsk)) ->
+                               (case d of { (i, n, a) -> n })) deps,
+                             gpDepAsks = L.map (\(d : (Int, String, FeatureAsk)) ->
+                               (case d of { (i, n, a) -> a })) deps,
+                             gpFeatures = (case manifest of {
+                               Just m -> m.mFeatures; Nothing -> Nil })
+                           }
+                  in let _ = setRef bd.bdPackages (L.append (getRef bd.bdPackages) (pkg :: Nil))
                   in let _ = setRef bd.bdByRoot ((canon, id) :: getRef bd.bdByRoot) in Done id)
             Stopped d -> Stopped d
             Beyond w -> Beyond w))
@@ -202,15 +190,13 @@ visitDeps
   -> Outcome (List (Int, String, FeatureAsk)) ! Builds
 visitDeps bd canon name Nil acc = Done (L.reverse acc)
 visitDeps bd canon name (dep :: rest) acc =
-  let
-    here = P.join canon "Idyll.toml"
+  let here = P.join canon "Idyll.toml"
   in if dep.depName == "Std"
     then Stopped (diag ("`" ++ dep.depName ++ "` is the standard library, which every package has: call this dependency of `" ++ name ++ "` something else") here "declared here")
     else (case dep.depSource of
       Git url r -> Beyond ("git dependency `" ++ dep.depName ++ "`")
       Path rel ->
-        let
-          depPath = P.join canon rel
+        let depPath = P.join canon rel
         in if (if exists depPath then False else True)
           then Stopped (diag ("dependency `" ++ dep.depName ++ "` of `" ++ name ++ "` not found at " ++ depPath) canon "declared here")
           else (case visit bd depPath of
@@ -246,8 +232,7 @@ collectEach
   -> Result String (List String) ! {Fs, Div}
 collectEach dir Nil acc = Ok acc
 collectEach dir (n :: rest) acc =
-  let
-    path = P.join dir n
+  let path = P.join dir n
   in if isDir path
     then (case collectIdl path of
       Err e -> Err e
@@ -277,42 +262,35 @@ wordsOf s start i acc =
 -- PascalCase; or what to rename.
 checkModuleNames : (srcRoot : String) -> (files : List String) -> Maybe Diagnostic ! Div
 checkModuleNames srcRoot files =
-  let
-    renames =
-      L.filterMap (\(file : String) ->
-        renameOf (case P.stripBase file srcRoot of { Just r -> r; Nothing -> file })) files
+  let renames =
+        L.filterMap (\(file : String) ->
+          renameOf (case P.stripBase file srcRoot of { Just r -> r; Nothing -> file })) files
   in case renames of
     Nil -> Nothing
     (first, f) :: more ->
-      let
-        list =
-          S.join ", " (L.map (\(r : (String, String)) ->
-            (case r of { (a, b) -> "`" ++ a ++ "` to `" ++ b ++ "`" })) renames)
+      let list =
+            S.join ", " (L.map (\(r : (String, String)) ->
+              (case r of { (a, b) -> "`" ++ a ++ "` to `" ++ b ++ "`" })) renames)
       in Just (diag ("module files and directories must be PascalCase, since each is a name in a `use` path — rename " ++ list) (P.join srcRoot first) "not PascalCase")
 
 renameOf : (rel : String) -> Maybe (String, String) ! Div
 renameOf rel =
-  let
-    parts = P.components rel
-  in let
-    n = L.length parts
-  in let
-    fixed =
-      L.map (\(ip : (Int, String)) ->
-        (case ip of
-          (i, part) ->
-            let
-              last = i + 1 == n
-            in let
-              name =
-                (if last
-                  then (case P.stripSuffix ".idl" part of { Just s -> s; Nothing -> part })
-                  else part)
-            in let
-              good = (if isPackageName name then name else pascalCase name)
-            in (isPackageName name, if last
-              then good ++ ".idl"
-              else good))) (L.zip (countUp 0 n) parts)
+  let parts = P.components rel
+  in let n = L.length parts
+  in let fixed =
+           L.map (\(ip : (Int, String)) ->
+             (case ip of
+               (i, part) ->
+                 let last = i + 1 == n
+                 in let name =
+                          (if last
+                            then (case P.stripSuffix ".idl" part of {
+                              Just s -> s; Nothing -> part })
+                            else part)
+                 in let good = (if isPackageName name then name else pascalCase name)
+                 in (isPackageName name, if last
+                   then good ++ ".idl"
+                   else good))) (L.zip (countUp 0 n) parts)
   in if L.all (\(f : (Bool, String)) -> (case f of { (ok, g) -> ok })) fixed
     then Nothing
     else Just (rel, P.fromComponents (L.map (\(f : (Bool, String)) ->
@@ -330,23 +308,21 @@ discoverModules root pkgName =
       Ok text ->
         Done (ModuleSource { msPath = Nil, msName = pkgName, msFile = root, msText = text } :: Nil)
       Err e -> Stopped (ioDiag root e))
-    else let
-      srcRoot = (let s = P.join root "src" in if isDir s then s else root)
-    in (case collectIdl srcRoot of
-      Err e -> Stopped (ioDiag root e)
-      Ok found ->
-        let
-          files = P.sortWith P.comparePaths found
-        in (case checkModuleNames srcRoot files of
-          Just d -> Stopped d
-          Nothing ->
-            (case readModules root srcRoot pkgName files Nil of
-              Stopped d -> Stopped d
-              Beyond w -> Beyond w
-              Done modules ->
-                if L.isEmpty modules
-                  then Stopped (ioDiag root ("no .idl modules under " ++ srcRoot))
-                  else Done modules)))
+    else let srcRoot = (let s = P.join root "src" in if isDir s then s else root)
+         in (case collectIdl srcRoot of
+           Err e -> Stopped (ioDiag root e)
+           Ok found ->
+             let files = P.sortWith P.comparePaths found
+             in (case checkModuleNames srcRoot files of
+               Just d -> Stopped d
+               Nothing ->
+                 (case readModules root srcRoot pkgName files Nil of
+                   Stopped d -> Stopped d
+                   Beyond w -> Beyond w
+                   Done modules ->
+                     if L.isEmpty modules
+                       then Stopped (ioDiag root ("no .idl modules under " ++ srcRoot))
+                       else Done modules)))
 
 readModules
    : (root : String)
@@ -357,16 +333,11 @@ readModules
   -> Outcome (List ModuleSource) ! {Fs, Div}
 readModules root srcRoot pkgName Nil acc = Done (L.reverse acc)
 readModules root srcRoot pkgName (file :: rest) acc =
-  let
-    rel = (case P.stripBase file srcRoot of { Just r -> r; Nothing -> file })
-  in let
-    dirSegs = (case P.parent rel of { Just p -> P.components p; Nothing -> Nil })
-  in let
-    stem = (case P.fileStem file of { Just s -> s; Nothing -> "Mod" })
-  in let
-    segs = (if rootStem stem then dirSegs else L.append dirSegs (stem :: Nil))
-  in let
-    name = (case L.last segs of { Just s -> s; Nothing -> pkgName })
+  let rel = (case P.stripBase file srcRoot of { Just r -> r; Nothing -> file })
+  in let dirSegs = (case P.parent rel of { Just p -> P.components p; Nothing -> Nil })
+  in let stem = (case P.fileStem file of { Just s -> s; Nothing -> "Mod" })
+  in let segs = (if rootStem stem then dirSegs else L.append dirSegs (stem :: Nil))
+  in let name = (case L.last segs of { Just s -> s; Nothing -> pkgName })
   in case readToString file of
     Ok text ->
       readModules root srcRoot pkgName rest (ModuleSource {
@@ -386,14 +357,13 @@ readModules root srcRoot pkgName (file :: rest) acc =
 @pub
 buildGraph : (entries : List String) -> Outcome Graph ! Builds
 buildGraph entries =
-  let
-    bd =
-      Bd {
-        bdPackages = newRef Nil,
-        bdByRoot = newRef Nil,
-        bdStack = newRef Nil,
-        bdWarnings = newRef Nil
-      }
+  let bd =
+        Bd {
+          bdPackages = newRef Nil,
+          bdByRoot = newRef Nil,
+          bdStack = newRef Nil,
+          bdWarnings = newRef Nil
+        }
   in case visitAll bd entries Nil of
     Done roots ->
       Done (Graph {
@@ -430,11 +400,9 @@ discover entries =
 @pub
 lockDirFor : (entry : String) -> String ! {Fs, Div}
 lockDirFor entry =
-  let
-    start =
-      (if isDir entry then entry else (case P.parent entry of { Just p -> p; Nothing -> entry }))
-  in let
-    dirs = P.ancestors start
+  let start =
+        (if isDir entry then entry else (case P.parent entry of { Just p -> p; Nothing -> entry }))
+  in let dirs = P.ancestors start
   in case L.find declaresWorkspace dirs of
     Just d -> d
     Nothing -> (case L.find hasManifest dirs of { Just d -> d; Nothing -> start })
@@ -448,11 +416,10 @@ lockDirFor entry =
 @pub
 fromManifest : (profile : String) -> (path : String) -> ProfileConfig ! {Fs, Div}
 fromManifest profile path =
-  let
-    m =
-      (case findWorkspace path of
-        Ok (Just ws) -> Just ws.wsManifest
-        _ -> findManifest path)
+  let m =
+        (case findWorkspace path of
+          Ok (Just ws) -> Just ws.wsManifest
+          _ -> findManifest path)
   in case m of
     Just man -> profileOf man profile
     Nothing -> noProfile
@@ -462,16 +429,12 @@ fromManifest profile path =
 @pub
 resolvedProfile : (profile : String) -> (path : String) -> String ! {Fs, Div}
 resolvedProfile profile path =
-  let
-    pc = fromManifest profile path
-  in let
-    backend =
-      (case pc.pcBackend of {
-        Just b -> b; Nothing -> if profile == "release" then "silo" else "glade" })
-  in let
-    named = (case pc.pcBackend of { Just b -> True; Nothing -> False })
-  in let
-    sample = (case pc.pcSample of { Just s -> s; Nothing -> False })
+  let pc = fromManifest profile path
+  in let backend =
+           (case pc.pcBackend of {
+             Just b -> b; Nothing -> if profile == "release" then "silo" else "glade" })
+  in let named = (case pc.pcBackend of { Just b -> True; Nothing -> False })
+  in let sample = (case pc.pcSample of { Just s -> s; Nothing -> False })
   in "backend " ++ backend ++ " named " ++ showBool named ++ " sample " ++ showBool sample
 
 showBool : (b : Bool) -> String
@@ -516,28 +479,26 @@ configure
   -> (entry : String)
   -> Outcome (List (List String)) ! {Fs, Div}
 configure g config entry =
-  let
-    base = L.concatMap cfgFlags (L.append (fromManifest config.cfProfile entry).pcCfg config.cfCfg)
-  in let
-    commandLine =
-      FeatureAsk {
-        faFeatures = config.cfFeatures,
-        faDefaults = (if config.cfNoDefaults then False else True),
-        faAll = config.cfAll
-      }
-  in let
-    asks =
-      (\(id : Int) ->
-        L.append (if L.any (\(r : Int) -> r == id) g.grRoots
-          then (commandLine, "the command line (`--features`)") :: Nil
-          else Nil)
-          (L.concatMap (\(p : GPackage) ->
-            L.filterMap (\(da : (Int, FeatureAsk)) ->
-              (case da of {
-                (d, a) ->
-                  if d == id
-                    then Just (a, "`" ++ p.gpName ++ "`, in its `[dependencies]`")
-                    else Nothing })) (L.zip p.gpDeps p.gpDepAsks)) g.grPackages))
+  let base =
+        L.concatMap cfgFlags (L.append (fromManifest config.cfProfile entry).pcCfg config.cfCfg)
+  in let commandLine =
+           FeatureAsk {
+             faFeatures = config.cfFeatures,
+             faDefaults = (if config.cfNoDefaults then False else True),
+             faAll = config.cfAll
+           }
+  in let asks =
+           (\(id : Int) ->
+             L.append (if L.any (\(r : Int) -> r == id) g.grRoots
+               then (commandLine, "the command line (`--features`)") :: Nil
+               else Nil)
+               (L.concatMap (\(p : GPackage) ->
+                 L.filterMap (\(da : (Int, FeatureAsk)) ->
+                   (case da of {
+                     (d, a) ->
+                       if d == id
+                         then Just (a, "`" ++ p.gpName ++ "`, in its `[dependencies]`")
+                         else Nothing })) (L.zip p.gpDeps p.gpDepAsks)) g.grPackages))
   in configureEach g.grPackages asks base Nil
 
 configureEach
@@ -556,13 +517,11 @@ configureEach (pkg :: rest) asks base acc =
 
 unknownFeature : (pkg : GPackage) -> (feature : String) -> (by : String) -> Diagnostic ! Div
 unknownFeature pkg feature by =
-  let
-    has =
-      L.map (\(f : String) -> "`" ++ f ++ "`") (L.filter (\(f : String) ->
-        f != "default") (setOf (L.map (\(kv : (String, List String)) ->
-        (case kv of { (k, v) -> k })) pkg.gpFeatures)))
-  in let
-    hasText = (if L.isEmpty has then "it has none" else "it has " ++ S.join ", " has)
+  let has =
+        L.map (\(f : String) -> "`" ++ f ++ "`") (L.filter (\(f : String) ->
+          f != "default") (setOf (L.map (\(kv : (String, List String)) ->
+          (case kv of { (k, v) -> k })) pkg.gpFeatures)))
+  in let hasText = (if L.isEmpty has then "it has none" else "it has " ++ S.join ", " has)
   in diag ("`" ++ pkg.gpName ++ "` has no feature `" ++ feature ++ "`, which " ++ by ++ " asks for: " ++ hasText) (P.join pkg.gpRoot "Idyll.toml") "here"
 
 -- The features of `pkg` that are on, sorted.
@@ -586,21 +545,18 @@ asked pkg ((ask, by) :: rest) todo =
     (if hasFeature pkg.gpFeatures f then False else True) or f == "default") ask.faFeatures of
     Just f -> Err (unknownFeature pkg f by)
     Nothing ->
-      let
-        t1 = L.append todo ask.faFeatures
-      in let
-        t2 =
-          (if ask.faDefaults
-            then L.append t1 (case featureOf pkg.gpFeatures "default" of {
-              Just ds -> ds; Nothing -> Nil })
-            else t1)
-      in let
-        t3 =
-          (if ask.faAll
-            then L.append t2 (L.filter (\(f : String) -> f != "default") (setOf (L.map (\(kv
-               : (String, List String)) ->
-              (case kv of { (k, v) -> k })) pkg.gpFeatures)))
-            else t2)
+      let t1 = L.append todo ask.faFeatures
+      in let t2 =
+               (if ask.faDefaults
+                 then L.append t1 (case featureOf pkg.gpFeatures "default" of {
+                   Just ds -> ds; Nothing -> Nil })
+                 else t1)
+      in let t3 =
+               (if ask.faAll
+                 then L.append t2 (L.filter (\(f : String) -> f != "default") (setOf (L.map (\(kv
+                    : (String, List String)) ->
+                   (case kv of { (k, v) -> k })) pkg.gpFeatures)))
+                 else t2)
       in asked pkg rest t3
 
 -- What is to do taken from its end, each feature on once, with what it
@@ -614,8 +570,7 @@ turnOn pkg todo on =
   case L.last todo of
     Nothing -> Ok (setOf on)
     Just f ->
-      let
-        rest = dropLastOne todo
+      let rest = dropLastOne todo
       in (case (if f == "default" then Nothing else featureOf pkg.gpFeatures f) of
         Nothing ->
           Err (unknownFeature pkg f ("a feature of `" ++ pkg.gpName ++ "` in its `[features]`"))
@@ -666,30 +621,26 @@ packageDump p =
 @pub
 resolveDump : (entries : List String) -> (config : Config) -> String ! Builds
 resolveDump entries config =
-  let
-    first = (case entries of { e :: rest -> e; Nil -> "." })
-  in let
-    head = "lock-dir " ++ lockDirFor first ++ "\n" ++ resolvedProfile config.cfProfile first
+  let first = (case entries of { e :: rest -> e; Nil -> "." })
+  in let head = "lock-dir " ++ lockDirFor first ++ "\n" ++ resolvedProfile config.cfProfile first
   in case discover entries of
     Beyond w -> "(unsupported " ++ w ++ ")"
     Stopped d -> head ++ "\n" ++ diagDump d
     Done g ->
-      let
-        body =
-          S.join "\n" (L.concat (
-            L.map (\(w : String) -> "warning " ++ w) g.grWarnings
-              :: L.map packageDump g.grPackages
-              :: (("order " ++ S.join " " (L.map (\(p : GPackage) ->
-                showInt p.gpId) g.grPackages)) :: ("roots " ++ S.join " " (L.map showInt g.grRoots)) :: Nil)
-              :: Nil))
-      in let
-        flags =
-          (case configure g config first of
-            Done fs ->
-              S.join "\n" (L.map (\(pf : (GPackage, List String)) ->
-                (case pf of {
-                  (p, f) ->
-                    "flags " ++ showInt p.gpId ++ " " ++ listed f ++ " test false" })) (L.zip g.grPackages fs))
-            Stopped d -> "configure " ++ diagDump d
-            Beyond w -> "(unsupported " ++ w ++ ")")
+      let body =
+            S.join "\n" (L.concat (
+              L.map (\(w : String) -> "warning " ++ w) g.grWarnings
+                :: L.map packageDump g.grPackages
+                :: (("order " ++ S.join " " (L.map (\(p : GPackage) ->
+                  showInt p.gpId) g.grPackages)) :: ("roots " ++ S.join " " (L.map showInt g.grRoots)) :: Nil)
+                :: Nil))
+      in let flags =
+               (case configure g config first of
+                 Done fs ->
+                   S.join "\n" (L.map (\(pf : (GPackage, List String)) ->
+                     (case pf of {
+                       (p, f) ->
+                         "flags " ++ showInt p.gpId ++ " " ++ listed f ++ " test false" })) (L.zip g.grPackages fs))
+                 Stopped d -> "configure " ++ diagDump d
+                 Beyond w -> "(unsupported " ++ w ++ ")")
       in head ++ "\n" ++ body ++ "\n" ++ flags

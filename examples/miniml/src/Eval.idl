@@ -27,24 +27,24 @@ data Value = Int Int | Bool Bool | Closure String Expr (List (String, Ref Value)
 effect Runs = {Mut, Exn String, Div}
 
 @pub
-showValue : (v : Value) -> String
+showValue : Value -> String
 showValue (Value.Int n) = S.fromInt n
 showValue (Value.Bool b) = if b then "true" else "false"
 showValue (Value.Closure p b env) = "<function>"
 
-lookupCell : (env : List (String, Ref Value)) -> (name : String) -> Ref Value ! Exn String
+lookupCell : List (String, Ref Value) -> String -> Ref Value ! Exn String
 lookupCell Nil name = throw ("unbound at run time: " ++ name)
 lookupCell ((x, cell) :: rest) name = if x == name then cell else lookupCell rest name
 
-asInt : (v : Value) -> Int ! Exn String
+asInt : Value -> Int ! Exn String
 asInt (Value.Int n) = n
 asInt other = throw ("expected a number, got " ++ showValue other)
 
-asBool : (v : Value) -> Bool ! Exn String
+asBool : Value -> Bool ! Exn String
 asBool (Value.Bool b) = b
 asBool other = throw ("expected a boolean, got " ++ showValue other)
 
-applyOp : (op : String) -> (l : Value) -> (r : Value) -> Value ! Exn String
+applyOp : String -> Value -> Value -> Value ! Exn String
 applyOp "+" l r = Value.Int (asInt l + asInt r)
 applyOp "-" l r = Value.Int (asInt l - asInt r)
 applyOp "*" l r = Value.Int (asInt l * asInt r)
@@ -56,16 +56,14 @@ applyOp "<=" l r = Value.Bool (asInt l <= asInt r)
 applyOp ">=" l r = Value.Bool (asInt l >= asInt r)
 applyOp op _ _ = throw ("unknown operator: " ++ op)
 
-eval : (env : List (String, Ref Value)) -> (e : Expr) -> Value ! Runs
+eval : List (String, Ref Value) -> Expr -> Value ! Runs
 eval env (Expr.Int n) = Value.Int n
 eval env (Expr.Bool b) = Value.Bool b
 eval env (Expr.Var name) = getRef (lookupCell env name)
 eval env (Expr.Lam param body) = Value.Closure param body env
 eval env (Expr.App f a) =
-  let
-    fv = eval env f
-  in let
-    av = eval env a
+  let fv = eval env f
+      av = eval env a
   in case fv of
     Value.Closure param body closed -> eval ((param, newRef av) :: closed) body
     other -> throw ("not a function: " ++ showValue other)
@@ -74,15 +72,14 @@ eval env (Expr.Let name rhs body) = eval ((name, newRef (eval env rhs)) :: env) 
 -- the cell is in, then the cell filled with the closure. What it held first
 -- is never read: making a `fun` does not run its body.
 eval env (Expr.LetRec name param rhs body) =
-  let
-    cell = newRef (Value.Int 0)
-  in let
-    inner = (name, cell) :: env
-  in let _ = setRef cell (Value.Closure param rhs inner) in eval inner body
+  let cell = newRef (Value.Int 0)
+      inner = (name, cell) :: env
+      _ = setRef cell (Value.Closure param rhs inner)
+  in eval inner body
 eval env (Expr.If c t f) = if asBool (eval env c) then eval env t else eval env f
 eval env (Expr.Bin op l r) = applyOp op (eval env l) (eval env r)
 
 -- Run an expression. `Err` is whatever was thrown.
 @pub
-run : (e : Expr) -> Result String String ! {Mut, Div}
+run : Expr -> Result String String ! {Mut, Div}
 run e = toResult (\_ -> showValue (eval Nil e))

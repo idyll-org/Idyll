@@ -65,10 +65,19 @@ impl Server {
 
     /// The same, with `env` set for the server.
     fn start_with(who: &str, env: &[(&str, &Path)]) -> Server {
+        Server::start_files(who, env, &[])
+    }
+
+    /// The same, with more files in `src/`, each opened too: a name and
+    /// what it says.
+    fn start_files(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)]) -> Server {
         let dir = scratch(who);
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
         std::fs::write(dir.join("src/Geometry.idl"), GEOMETRY).unwrap();
+        for (name, text) in more {
+            std::fs::write(dir.join("src").join(name), text).unwrap();
+        }
         let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
             .args(["lsp", "--stdio"])
             .current_dir(&dir)
@@ -108,15 +117,18 @@ impl Server {
         let mut s = Server { child, stdin, from, kept: Vec::new(), next: 1, dir };
         s.ask("initialize", json!({ "capabilities": {} }));
         s.tell("initialized", json!({}));
-        for (name, text) in [("Main", MAIN), ("Geometry", GEOMETRY)] {
+        for (name, text) in [("Main", MAIN), ("Geometry", GEOMETRY)].iter().chain(more) {
             let uri = s.uri(name);
             s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri, "languageId": "idyll", "version": 1, "text": text } }));
         }
         s
     }
 
+    /// A module's file: `Main`'s is `src/Main.idl`; one given with its
+    /// extension, `Notes.lidl`, is `src/Notes.lidl`.
     fn uri(&self, module: &str) -> String {
-        uri(&self.dir.join(format!("src/{module}.idl")))
+        let file = if module.contains('.') { module.to_string() } else { format!("{module}.idl") };
+        uri(&self.dir.join("src").join(file))
     }
 
     fn send(&mut self, message: Value) {
@@ -408,6 +420,21 @@ fn it_sets_out_and_outlines_a_file() {
     s.stop();
 }
 
+/// A type alias is in the outline, as `idyll names` has it: a value, its
+/// signature and its equation one symbol.
+#[test]
+fn the_outline_has_a_type_alias() {
+    let mut s = Server::start("outline-alias");
+    let main = s.uri("Main");
+    s.edit("Main", "Player : Type\nPlayer = (String, Int)\n\nscore : Player -> Int\nscore p = 0\n");
+    let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Player", "score"]);
+    assert_eq!(symbols[0]["selectionRange"], range(0, 0, 6));
+    assert_eq!(symbols[0]["range"]["end"]["line"], 1);
+    s.stop();
+}
+
 /// A message that is not JSON, or too long to be one an editor sends, is
 /// passed over, and the next answered.
 #[test]
@@ -661,5 +688,169 @@ fn it_says_what_idyll_lint_finds_and_answers_for_code_actions() {
     // and once the name is right, nothing to say
     s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"guards\")\n"));
     assert_eq!(s.diagnostics("Main", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+}
+
+/// What the editor sent after a request it is not worth answering: a
+/// cancel, or a change to the file the request is about. Typed a key at a
+/// time, a file is analysed once for the last key, not once for each.
+#[test]
+fn a_request_overtaken_is_not_analysed_for() {
+    let mut s = Server::start("overtaken");
+    let main = s.uri("Main");
+    let answer = |s: &mut Server, id: u64| loop {
+        let m = s.from.recv_timeout(Duration::from_secs(120)).expect("an answer");
+        if m["id"] == id {
+            break m;
+        }
+    };
+    // typing: each key a change and a request for the highlighting, the
+    // one before it cancelled
+    let typed = "\nfoo = True";
+    for (k, version) in (1..=typed.len()).zip(2..) {
+        s.tell("textDocument/didChange", json!({ "textDocument": { "uri": main, "version": version }, "contentChanges": [{ "text": format!("{MAIN}{}", &typed[..k]) }] }));
+        let id = 1000 + k as u64;
+        s.send(json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/semanticTokens/full", "params": { "textDocument": { "uri": main } } }));
+        if k == typed.len() {
+            break;
+        }
+        // the next key comes before it is answered: it is not answered
+        // with tokens of a text gone
+        if k % 2 == 0 {
+            s.tell("$/cancelRequest", json!({ "id": id }));
+        }
+    }
+    for k in 1..typed.len() {
+        let m = answer(&mut s, 1000 + k as u64);
+        let code = &m["error"]["code"];
+        // RequestCancelled, or ContentModified
+        assert!(*code == -32800 || *code == -32801, "key {k}: {m}");
+    }
+    // the last is answered, of the text as it is now
+    let last = answer(&mut s, 1000 + typed.len() as u64);
+    assert!(last["result"]["data"].as_array().is_some_and(|d| !d.is_empty()), "{last}");
+    let line = format!("{MAIN}{typed}").lines().count() as u32 - 1;
+    let h = s.at("textDocument/hover", "Main", line, 1, json!({}));
+    assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("foo : Bool")), "{h}");
+    s.stop();
+}
+
+const NOTES: &str = "\
+# Notes
+
+Prose that names `area`, and a use Geometry line, which are not code.
+
+```idyll
+use Geometry (area)
+
+-- The area, twice.
+twiceArea : Int -> Int
+twiceArea s = area s * 2
+```
+
+A sketch:
+
+```idyll skip
+nope =
+```
+";
+
+/// A literate module is answered about as a `.idl` one is, at its own lines
+/// and columns, and its prose is no Idyll: not coloured, not outlined, not
+/// set out.
+#[test]
+fn it_answers_about_a_literate_module_where_its_code_is() {
+    let mut s = Server::start_files("literate", &[], &[("Notes.lidl", NOTES)]);
+    let notes = s.uri("Notes.lidl");
+    assert_eq!(s.diagnostics("Notes.lidl", |_| true), Vec::<Value>::new());
+
+    // hover, in a cell
+    let h = s.at("textDocument/hover", "Notes.lidl", 9, 15, json!({}));
+    let shown = h["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("area : Int -> Int"), "{shown}");
+    assert_eq!(h["range"], range(9, 14, 18));
+    // and nothing in the prose that names it
+    let h = s.at("textDocument/hover", "Notes.lidl", 2, 20, json!({}));
+    assert_eq!(h, Value::Null, "{h}");
+
+    // the outline is of the code
+    let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": notes } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["twiceArea"]);
+
+    // every coloured token is in the code cell, lines 5 to 9
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": notes } }));
+    let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert!(!data.is_empty());
+    let mut line = 0;
+    for t in data.chunks(5) {
+        line += t[0];
+        assert!((5..=9).contains(&line), "a token on line {line}: {data:?}");
+    }
+
+    // a mistake, where it is
+    s.edit("Notes.lidl", &NOTES.replace("area s * 2", "area s * nope"));
+    let d = s.diagnostics("Notes.lidl", |d| !d.is_empty());
+    assert_eq!(d[0]["message"], "name not in scope: nope");
+    assert_eq!(d[0]["range"], range(9, 23, 27));
+    // and what is wrong with the Markdown
+    s.edit("Notes.lidl", &NOTES.replace("```idyll skip", "```idyll run"));
+    let d = s.diagnostics("Notes.lidl", |d| !d.is_empty());
+    assert!(d[0]["message"].as_str().unwrap().contains("`run` is not a kind of cell"), "{d:?}");
+    assert_eq!(d[0]["range"], range(14, 9, 12));
+
+    // set out: the code, and the prose left as it is
+    s.edit("Notes.lidl", &NOTES.replace("twiceArea s = area s * 2", "twiceArea s   =   area s * 2").replace("Prose that", "Prose   that"));
+    let edits = s.ask("textDocument/formatting", json!({ "textDocument": { "uri": notes }, "options": { "tabSize": 2, "insertSpaces": true } }));
+    assert_eq!(edits, json!([{ "range": range_lines(9, 10), "newText": "twiceArea s = area s * 2\n" }]));
+    s.stop();
+}
+
+fn range_lines(from: u32, to: u32) -> Value {
+    json!({ "start": { "line": from, "character": 0 }, "end": { "line": to, "character": 0 } })
+}
+
+#[test]
+fn it_colours_otherwise_as_the_prelude_value_it_is() {
+    // `| otherwise` names `Prelude.otherwise`, so it is coloured as any value
+    // from the prelude is, also after a comment between guards; one defined
+    // here is coloured as this module's own
+    let mut s = Server::start("otherwise");
+    let text = "\
+sign : (n : Int) -> Int
+sign n
+  | n == 0 = 0
+  -- a comment between the guards
+  | otherwise = 1
+";
+    let defined = "\
+otherwise : Bool
+otherwise = False
+
+pick : Int -> Int
+pick n
+  | otherwise = 0
+  | True = n
+";
+    let seen = |s: &mut Server, text: &str| {
+        s.edit("Main", text);
+        let main = s.uri("Main");
+        let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+        let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut line, mut col) = (0usize, 0usize);
+        let mut seen = Vec::new();
+        for t in data.chunks(5) {
+            line += t[0] as usize;
+            col = if t[0] == 0 { col + t[1] as usize } else { t[1] as usize };
+            seen.push((line, lines[line][col..col + t[2] as usize].to_string(), t[3], t[4]));
+        }
+        seen
+    };
+    let (variable, default_library) = (5, 2);
+    let prelude = seen(&mut s, text);
+    assert!(prelude.contains(&(4, "otherwise".to_string(), variable, default_library)), "{prelude:?}");
+    let own = seen(&mut s, defined);
+    assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
     s.stop();
 }

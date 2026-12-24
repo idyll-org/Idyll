@@ -106,108 +106,112 @@ dropMaybeId (Just x) s = dropId x s
 unionU : (a : Uniques) -> (b : Uniques) -> Uniques
 unionU a b = M.foldr (\(k : Int) (v : Bool) (acc : Uniques) -> M.insert k True acc) a b
 
--- What `t` uses that it does not bind, added to `out`.
-free : (t : HTerm) -> (out : Uniques) -> Uniques ! Div
-free Universe out = out
+-- What `t` uses that it does not bind, added to `out`: of a name with more
+-- than one meaning, with `ms`, each meaning too (`free_uniques` while a
+-- module's groups are put in order, the Rust `MEANINGS`).
+free : (ms : Bool) -> (t : HTerm) -> (out : Uniques) -> Uniques ! Div
+free ms Universe out = out
 -- (a name with more than one meaning mentions every one of them: any may
 -- be the one the checker takes, so each comes before it)
-free (Var x us) out = addId x (addAll us out)
-free (Lit l) out = out
-free (Pi x i g dom cod) out = unionU (free dom (freeGrade g out)) (dropMaybeId x (free cod M.empty))
-free (Lam x g ty body) out = unionU (freeOpt ty (freeGrade g out)) (dropId x (free body M.empty))
-free (App f a) out = free a (free f out)
-free (IApp f a) out = free a (free f out)
-free (AApp f a) out = free a (free f out)
-free Search out = out
-free (Ann e ty) out = free ty (free e out)
-free Hole out = out
-free (Goal n) out = out
-free (Box e) out = free e out
-free Inf out = out
-free (Range a b) out = free b (free a out)
-free (LetBox x e body) out = unionU (free e out) (dropId x (free body M.empty))
-free (Let bs body) out = unionU out (freeLet bs body)
-free (Lets gs body) out = unionU out (freeLet (groupsBinds gs) body)
-free (Case e cs) out = freeClauses cs (free e out)
-free (Match cs) out = freeClauses cs out
-free Omitted out = out
-free (HTerm.Eff b e) out = free e (free b out)
-free (Row ls tl) out = freeOpt tl (freeAll ls out)
-free (Handle e hs) out = freeHandlers hs (free e out)
-free SeqNil out = out
-free (SeqCons h tl) out = free tl (free h out)
-free (HTerm.Array es) out = freeAll es out
+free ms (Var x us) out = addId x (if ms then addAll us out else out)
+free ms (Lit l) out = out
+free ms (Pi x i g dom cod) out =
+  unionU (free ms dom (freeGrade ms g out)) (dropMaybeId x (free ms cod M.empty))
+free ms (Lam x g ty body) out =
+  unionU (freeOpt ms ty (freeGrade ms g out)) (dropId x (free ms body M.empty))
+free ms (App f a) out = free ms a (free ms f out)
+free ms (IApp f a) out = free ms a (free ms f out)
+free ms (AApp f a) out = free ms a (free ms f out)
+free ms Search out = out
+free ms (Ann e ty) out = free ms ty (free ms e out)
+free ms Hole out = out
+free ms (Goal n) out = out
+free ms (Box e) out = free ms e out
+free ms Inf out = out
+free ms (Range a b) out = free ms b (free ms a out)
+free ms (LetBox x e body) out = unionU (free ms e out) (dropId x (free ms body M.empty))
+free ms (Let bs body) out = unionU out (freeLet ms bs body)
+free ms (Lets gs body) out = unionU out (freeLet ms (groupsBinds gs) body)
+free ms (Case e cs) out = freeClauses ms cs (free ms e out)
+free ms (Match cs) out = freeClauses ms cs out
+free ms Omitted out = out
+free ms (HTerm.Eff b e) out = free ms e (free ms b out)
+free ms (Row ls tl) out = freeOpt ms tl (freeAll ms ls out)
+free ms (Handle e hs) out = freeHandlers ms hs (free ms e out)
+free ms SeqNil out = out
+free ms (SeqCons h tl) out = free ms tl (free ms h out)
+free ms (HTerm.Array es) out = freeAll ms es out
 -- (what is updated is in each record's update)
-free (Update e us) out = freeUpdates us out
+free ms (Update e us) out = freeUpdates ms us out
 
-freeUpdates : (us : List (Id, HTerm)) -> (out : Uniques) -> Uniques ! Div
-freeUpdates Nil out = out
-freeUpdates ((r, u) :: rest) out = freeUpdates rest (free u out)
+freeUpdates : (ms : Bool) -> (us : List (Id, HTerm)) -> (out : Uniques) -> Uniques ! Div
+freeUpdates ms Nil out = out
+freeUpdates ms ((r, u) :: rest) out = freeUpdates ms rest (free ms u out)
 
-freeOpt : (t : Maybe HTerm) -> (out : Uniques) -> Uniques ! Div
-freeOpt Nothing out = out
-freeOpt (Just t) out = free t out
+freeOpt : (ms : Bool) -> (t : Maybe HTerm) -> (out : Uniques) -> Uniques ! Div
+freeOpt ms Nothing out = out
+freeOpt ms (Just t) out = free ms t out
 
-freeAll : (ts : List HTerm) -> (out : Uniques) -> Uniques ! Div
-freeAll Nil out = out
-freeAll (t :: rest) out = freeAll rest (free t out)
+freeAll : (ms : Bool) -> (ts : List HTerm) -> (out : Uniques) -> Uniques ! Div
+freeAll ms Nil out = out
+freeAll ms (t :: rest) out = freeAll ms rest (free ms t out)
 
-freeGrade : (g : Maybe HGrade) -> (out : Uniques) -> Uniques ! Div
-freeGrade Nothing out = out
-freeGrade (Just (HGrade s r)) out = freeOpt r (free s out)
+freeGrade : (ms : Bool) -> (g : Maybe HGrade) -> (out : Uniques) -> Uniques ! Div
+freeGrade ms Nothing out = out
+freeGrade ms (Just (HGrade s r)) out = freeOpt ms r (free ms s out)
 
 -- A `let`'s: its bindings' and its body's, less what it binds.
-freeLet : (bs : List HBind) -> (body : HTerm) -> Uniques ! Div
-freeLet bs body = dropBound bs (free body (freeBinds bs M.empty))
+freeLet : (ms : Bool) -> (bs : List HBind) -> (body : HTerm) -> Uniques ! Div
+freeLet ms bs body = dropBound bs (free ms body (freeBinds ms bs M.empty))
 
-freeBinds : (bs : List HBind) -> (out : Uniques) -> Uniques ! Div
-freeBinds Nil out = out
-freeBinds (b :: rest) out = freeBinds rest (unionU out (freeBind b))
+freeBinds : (ms : Bool) -> (bs : List HBind) -> (out : Uniques) -> Uniques ! Div
+freeBinds ms Nil out = out
+freeBinds ms (b :: rest) out = freeBinds ms rest (unionU out (freeBind ms b))
 
 dropBound : (bs : List HBind) -> (s : Uniques) -> Uniques
 dropBound Nil s = s
 dropBound (HBind x ty r linear :: rest) s = dropBound rest (dropId x s)
 
 -- A binding's: its signature's and its right-hand side's (`free_uniques_bind`).
-freeBind : (b : HBind) -> Uniques ! Div
-freeBind (HBind x ty r linear) = freeOpt ty (free r M.empty)
+freeBind : (ms : Bool) -> (b : HBind) -> Uniques ! Div
+freeBind ms (HBind x ty r linear) = freeOpt ms ty (free ms r M.empty)
 
-freeClauses : (cs : List HClause) -> (out : Uniques) -> Uniques ! Div
-freeClauses Nil out = out
-freeClauses (HClause ps r :: rest) out = freeClauses rest (freeRhs r (freePats ps out))
+freeClauses : (ms : Bool) -> (cs : List HClause) -> (out : Uniques) -> Uniques ! Div
+freeClauses ms Nil out = out
+freeClauses ms (HClause ps r :: rest) out = freeClauses ms rest (freeRhs ms r (freePats ms ps out))
 
-freeRhs : (r : HRhs) -> (out : Uniques) -> Uniques ! Div
-freeRhs (Plain e) out = free e out
-freeRhs (Guarded gs) out = freeGuards gs out
-freeRhs Impossible out = out
-freeRhs (With e cs) out = freeClauses cs (free e out)
+freeRhs : (ms : Bool) -> (r : HRhs) -> (out : Uniques) -> Uniques ! Div
+freeRhs ms (Plain e) out = free ms e out
+freeRhs ms (Guarded gs) out = freeGuards ms gs out
+freeRhs ms Impossible out = out
+freeRhs ms (With e cs) out = freeClauses ms cs (free ms e out)
 
-freeGuards : (gs : List (HTerm, HTerm)) -> (out : Uniques) -> Uniques ! Div
-freeGuards Nil out = out
-freeGuards ((g, e) :: rest) out = freeGuards rest (free e (free g out))
+freeGuards : (ms : Bool) -> (gs : List (HTerm, HTerm)) -> (out : Uniques) -> Uniques ! Div
+freeGuards ms Nil out = out
+freeGuards ms ((g, e) :: rest) out = freeGuards ms rest (free ms e (free ms g out))
 
-freeHandlers : (hs : List HHandler) -> (out : Uniques) -> Uniques ! Div
-freeHandlers Nil out = out
-freeHandlers (HHandler op ps body :: rest) out =
-  freeHandlers rest (free body (freeParams ps (addMaybeId op out)))
+freeHandlers : (ms : Bool) -> (hs : List HHandler) -> (out : Uniques) -> Uniques ! Div
+freeHandlers ms Nil out = out
+freeHandlers ms (HHandler op ps body :: rest) out =
+  freeHandlers ms rest (free ms body (freeParams ms ps (addMaybeId op out)))
 
 -- (names are unique, so what a clause binds cannot be mistaken for anything
 -- outside it: only what is written on its parameters)
-freeParams : (ps : List HParam) -> (out : Uniques) -> Uniques ! Div
-freeParams Nil out = out
-freeParams (HParam x g ty :: rest) out = freeParams rest (freeOpt ty (freeGrade g out))
+freeParams : (ms : Bool) -> (ps : List HParam) -> (out : Uniques) -> Uniques ! Div
+freeParams ms Nil out = out
+freeParams ms (HParam x g ty :: rest) out = freeParams ms rest (freeOpt ms ty (freeGrade ms g out))
 
-freePats : (ps : List HPat) -> (out : Uniques) -> Uniques ! Div
-freePats Nil out = out
-freePats (p :: rest) out = freePats rest (freePat p out)
+freePats : (ms : Bool) -> (ps : List HPat) -> (out : Uniques) -> Uniques ! Div
+freePats ms Nil out = out
+freePats ms (p :: rest) out = freePats ms rest (freePat ms p out)
 
-freePat : (p : HPat) -> (out : Uniques) -> Uniques ! Div
-freePat (Con c us ps) out = freePats ps (addId c out)
-freePat (HPat.SeqCons h tl) out = freePat tl (freePat h out)
-freePat (As x q) out = freePat q out
-freePat (Implicit i q) out = freePat q out
-freePat (Dot e) out = free e out
-freePat p out = out
+freePat : (ms : Bool) -> (p : HPat) -> (out : Uniques) -> Uniques ! Div
+freePat ms (Con c us ps) out = freePats ms ps (addId c out)
+freePat ms (HPat.SeqCons h tl) out = freePat ms tl (freePat ms h out)
+freePat ms (As x q) out = freePat ms q out
+freePat ms (Implicit i q) out = freePat ms q out
+freePat ms (Dot e) out = free ms e out
+freePat ms p out = out
 
 groupsBinds : (gs : List (HGroup HBind)) -> List HBind
 groupsBinds Nil = Nil
@@ -329,20 +333,13 @@ minI a b = if a < b then a else b
 
 visit : (t : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
 visit t edges v =
-  let
-    n = getRef t.tNext
-  in let
-    _ = setRef t.tIndex (M.insert v n (getRef t.tIndex))
-  in let
-    _ = setLow t v n
-  in let
-    _ = setRef t.tNext (n + 1)
-  in let
-    _ = setRef t.tStack (v :: getRef t.tStack)
-  in let
-    _ = setRef t.tOn (M.insert v True (getRef t.tOn))
-  in let
-    _ = visitEdges t edges v (at edges v Nil)
+  let n = getRef t.tNext
+  in let _ = setRef t.tIndex (M.insert v n (getRef t.tIndex))
+  in let _ = setLow t v n
+  in let _ = setRef t.tNext (n + 1)
+  in let _ = setRef t.tStack (v :: getRef t.tStack)
+  in let _ = setRef t.tOn (M.insert v True (getRef t.tOn))
+  in let _ = visitEdges t edges v (at edges v Nil)
   in if lowOf t v == n
     then let comp = popTo t v Nil in setRef t.tComps (comp :: getRef t.tComps)
     else ()
@@ -355,11 +352,10 @@ visitEdges
   -> () ! {Mut, Div}
 visitEdges t edges v Nil = ()
 visitEdges t edges v (w :: rest) =
-  let
-    _ =
-      (case M.lookup w (getRef t.tIndex) of
-        Nothing -> let _ = visit t edges w in setLow t v (minI (lowOf t v) (lowOf t w))
-        Just wi -> if at (getRef t.tOn) w False then setLow t v (minI (lowOf t v) wi) else ())
+  let _ =
+        (case M.lookup w (getRef t.tIndex) of
+          Nothing -> let _ = visit t edges w in setLow t v (minI (lowOf t v) (lowOf t w))
+          Just wi -> if at (getRef t.tOn) w False then setLow t v (minI (lowOf t v) wi) else ())
   in visitEdges t edges v rest
 
 -- The component whose root is `v`, off the stack, in the order popped.
@@ -368,25 +364,22 @@ popTo t v acc =
   case getRef t.tStack of
     Nil -> reverseL acc
     w :: rest ->
-      let
-        _ = setRef t.tStack rest
-      in let
-        _ = setRef t.tOn (M.insert w False (getRef t.tOn))
+      let _ = setRef t.tStack rest
+      in let _ = setRef t.tOn (M.insert w False (getRef t.tOn))
       in if w == v then reverseL (w :: acc) else popTo t v (w :: acc)
 
 -- The components, dependencies first, each in the order popped.
 tarjan : (n : Int) -> (edges : Map Int (List Int)) -> List (List Int) ! {Mut, Div}
 tarjan n edges =
-  let
-    t =
-      Tarjan {
-        tIndex = newRef M.empty,
-        tLow = newRef M.empty,
-        tOn = newRef M.empty,
-        tStack = newRef Nil,
-        tNext = newRef 0,
-        tComps = newRef Nil
-      }
+  let t =
+        Tarjan {
+          tIndex = newRef M.empty,
+          tLow = newRef M.empty,
+          tOn = newRef M.empty,
+          tStack = newRef Nil,
+          tNext = newRef 0,
+          tComps = newRef Nil
+        }
   in let _ = visitAll t edges (upTo n) in reverseL (getRef t.tComps)
 
 visitAll : (t : Tarjan) -> (edges : Map Int (List Int)) -> (vs : List Int) -> () ! {Mut, Div}
@@ -423,8 +416,7 @@ edgesOf
   -> Map Int (List Int) ! Div
 edgesOf index needs Nil i acc = acc
 edgesOf index needs (b :: rest) i acc =
-  let
-    mentioned = addAll (at needs (uniqueOf b) Nil) (freeBind b)
+  let mentioned = addAll (at needs (uniqueOf b) Nil) (freeBind True b)
   in edgesOf index needs rest (i + 1) (M.insert i (placesIn index mentioned) acc)
 
 -- Split `bs` into its components, in dependency order, each of `early`
@@ -439,16 +431,11 @@ sccBinds
   -> (bs : List HBind)
   -> List (HGroup HBind) ! {Mut, Div}
 sccBinds hints early needs bs =
-  let
-    n = lengthL bs
-  in let
-    index = placesOf bs 0 M.empty
-  in let
-    edges = edgesOf index needs bs 0 M.empty
-  in let
-    byPlace = indexed bs
-  in let
-    comps = earlyFirst byPlace edges (tarjan n edges) early hints
+  let n = lengthL bs
+  in let index = placesOf bs 0 M.empty
+  in let edges = edgesOf index needs bs 0 M.empty
+  in let byPlace = indexed bs
+  in let comps = earlyFirst byPlace edges (tarjan n edges) early hints
   in groupsOf hints byPlace edges comps
 
 groupsOf
@@ -522,33 +509,22 @@ earlyFirst
   -> (hints : Uniques)
   -> List (List Int) ! {Mut, Div}
 earlyFirst byPlace edges comps early hints =
-  let
-    n = M.size byPlace
-  in let
-    all = upTo n
-  in let
-    earlies = filterPlaces (\(i : Int) -> isIn early (M.lookup i byPlace)) all
+  let n = M.size byPlace
+  in let all = upTo n
+  in let earlies = filterPlaces (\(i : Int) -> isIn early (M.lookup i byPlace)) all
   in case earlies of
     Nil -> comps
     _ ->
-      let
-        compOf = componentOf comps 0 M.empty
-      in let
-        byComp = indexed comps
-      in let
-        done = newRef (M.empty : Map Int Bool)
-      in let
-        order = newRef (Nil : List Int)
-      in let
-        isHint = \(i : Int) -> isIn hints (M.lookup i byPlace)
-      in let
-        firsts =
-          appendL (filterPlaces (\(i : Int) ->
-            if isHint i then False else True) earlies) (filterPlaces isHint earlies)
-      in let
-        _ = emitEach byComp edges compOf done order (compsOf compOf firsts)
-      in let
-        _ = emitEach byComp edges compOf done order (upTo (lengthL comps))
+      let compOf = componentOf comps 0 M.empty
+      in let byComp = indexed comps
+      in let done = newRef (M.empty : Map Int Bool)
+      in let order = newRef (Nil : List Int)
+      in let isHint = \(i : Int) -> isIn hints (M.lookup i byPlace)
+      in let firsts =
+               appendL (filterPlaces (\(i : Int) ->
+                 if isHint i then False else True) earlies) (filterPlaces isHint earlies)
+      in let _ = emitEach byComp edges compOf done order (compsOf compOf firsts)
+      in let _ = emitEach byComp edges compOf done order (upTo (lengthL comps))
       in compsAt byComp (reverseL (getRef order))
 
 filterPlaces : (keep : (i : Int) -> Bool ! Div) -> (is : List Int) -> List Int ! Div
@@ -588,11 +564,9 @@ emit
 emit byComp edges compOf done order c =
   if at (getRef done) c False
     then ()
-    else let
-      _ = setRef done (M.insert c True (getRef done))
-    in let
-      _ = emitMembers byComp edges compOf done order (at byComp c Nil)
-    in setRef order (c :: getRef order)
+    else let _ = setRef done (M.insert c True (getRef done))
+         in let _ = emitMembers byComp edges compOf done order (at byComp c Nil)
+         in setRef order (c :: getRef order)
 
 emitMembers
    : (byComp : Map Int (List Int))
@@ -604,8 +578,7 @@ emitMembers
   -> () ! {Mut, Div}
 emitMembers byComp edges compOf done order Nil = ()
 emitMembers byComp edges compOf done order (v :: rest) =
-  let
-    _ = emitEach byComp edges compOf done order (compsOf compOf (at edges v Nil))
+  let _ = emitEach byComp edges compOf done order (compsOf compOf (at edges v Nil))
   in emitMembers byComp edges compOf done order rest
 
 -- ---------------------------------------------------------------------------
@@ -640,21 +613,21 @@ mapL f Nil = Nil
 mapL f (x :: rest) = f x :: mapL f rest
 
 -- What its parameters' kinds and its kind mention.
-kindUniques : (d : HData) -> Uniques ! Div
-kindUniques d = freeOpt d.hkind (paramUniques d.hparams M.empty)
+kindUniques : (ms : Bool) -> (d : HData) -> Uniques ! Div
+kindUniques ms d = freeOpt ms d.hkind (paramUniques ms d.hparams M.empty)
 
-paramUniques : (ps : List (Id, Maybe HTerm)) -> (out : Uniques) -> Uniques ! Div
-paramUniques Nil out = out
-paramUniques ((x, k) :: rest) out = paramUniques rest (freeOpt k out)
+paramUniques : (ms : Bool) -> (ps : List (Id, Maybe HTerm)) -> (out : Uniques) -> Uniques ! Div
+paramUniques ms Nil out = out
+paramUniques ms ((x, k) :: rest) out = paramUniques ms rest (freeOpt ms k out)
 
 -- What a data type's declaration mentions: `data_uniques`.
-dataUniques : (d : HData) -> Uniques ! Div
-dataUniques d = ctorUniques d.hctors (kindUniques d)
+dataUniques : (ms : Bool) -> (d : HData) -> Uniques ! Div
+dataUniques ms d = ctorUniques ms d.hctors (kindUniques ms d)
 
-ctorUniques : (cs : List (Id, HCtor)) -> (out : Uniques) -> Uniques ! Div
-ctorUniques Nil out = out
-ctorUniques ((c, Fields ts) :: rest) out = ctorUniques rest (freeAll ts out)
-ctorUniques ((c, Sig ty) :: rest) out = ctorUniques rest (free ty out)
+ctorUniques : (ms : Bool) -> (cs : List (Id, HCtor)) -> (out : Uniques) -> Uniques ! Div
+ctorUniques ms Nil out = out
+ctorUniques ms ((c, Fields ts) :: rest) out = ctorUniques ms rest (freeAll ms ts out)
+ctorUniques ms ((c, Sig ty) :: rest) out = ctorUniques ms rest (free ms ty out)
 
 dataUnique : (d : HData) -> Int
 dataUnique d = case d.hname of { Id x u -> u }
@@ -662,16 +635,11 @@ dataUnique d = case d.hname of { Id x u -> u }
 -- Data types, each after those its kinds mention: `order_datas`.
 orderDatas : (ds : List HData) -> List HData ! {Mut, Div}
 orderDatas ds =
-  let
-    index = dataPlaces ds 0 M.empty
-  in let
-    needs = dataNeeds index ds 0 M.empty
-  in let
-    seen = newRef (M.empty : Map Int Bool)
-  in let
-    order = newRef (Nil : List Int)
-  in let
-    _ = visitDatas needs seen order (upTo (lengthL ds))
+  let index = dataPlaces ds 0 M.empty
+  in let needs = dataNeeds index ds 0 M.empty
+  in let seen = newRef (M.empty : Map Int Bool)
+  in let order = newRef (Nil : List Int)
+  in let _ = visitDatas needs seen order (upTo (lengthL ds))
   in let byPlace = indexed ds in datasAt byPlace (reverseL (getRef order))
 
 dataPlaces : (ds : List HData) -> (i : Int) -> (acc : Map Int Int) -> Map Int Int
@@ -687,8 +655,7 @@ dataNeeds
   -> Map Int (List Int) ! Div
 dataNeeds index Nil i acc = acc
 dataNeeds index (d :: rest) i acc =
-  let
-    before = filterPlaces (\(j : Int) -> j != i) (placesIn index (kindUniques d))
+  let before = filterPlaces (\(j : Int) -> j != i) (placesIn index (kindUniques True d))
   in dataNeeds index rest (i + 1) (M.insert i before acc)
 
 visitDatas
@@ -699,13 +666,12 @@ visitDatas
   -> () ! {Mut, Div}
 visitDatas needs seen order Nil = ()
 visitDatas needs seen order (i :: rest) =
-  let
-    _ =
-      (if at (getRef seen) i False
-        then ()
-        else let
-          _ = setRef seen (M.insert i True (getRef seen))
-        in let _ = visitDatas needs seen order (at needs i Nil) in setRef order (i :: getRef order))
+  let _ =
+        (if at (getRef seen) i False
+          then ()
+          else let _ = setRef seen (M.insert i True (getRef seen))
+               in let _ = visitDatas needs seen order (at needs i Nil)
+               in setRef order (i :: getRef order))
   in visitDatas needs seen order rest
 
 datasAt : (byPlace : Map Int HData) -> (is : List Int) -> List HData
@@ -762,10 +728,9 @@ nodesIn
   -> Uniques
 nodesIn groupOf groupNode self dataOf selfData s =
   M.foldr (\(u : Int) (yes : Bool) (acc : Uniques) ->
-    let
-      acc2 =
-        (case M.lookup u groupOf of {
-          Just g -> if g == self then acc else M.insert (groupNode g) True acc; Nothing -> acc })
+    let acc2 =
+          (case M.lookup u groupOf of {
+            Just g -> if g == self then acc else M.insert (groupNode g) True acc; Nothing -> acc })
     in case M.lookup u dataOf of {
       Just j -> if j == selfData then acc2 else M.insert j True acc2; Nothing -> acc2 }) M.empty s
 
@@ -783,60 +748,62 @@ anyMentioned groupOf (m :: rest) =
     else anyMentioned groupOf rest
 
 uniquesOfGroup : (bs : List HBind) -> Uniques ! Div
-uniquesOfGroup bs = freeBinds bs M.empty
+uniquesOfGroup bs = freeBinds False bs M.empty
 
 -- The program's data types and groups in one order, each after what it
 -- mentions, with the prelude's groups in a row before the program's:
 -- the data types in their new order, with how many of the program's
--- groups come before each, and the groups.
+-- groups come before each, the groups, and how many of the prelude's
+-- groups come before each data type.
 interleave
    : (pre : PreludeOrder)
   -> (ds : List HData)
   -> (gs : List (HGroup (HBind, Bool, Bool)))
-  -> (List HData, List Int, List (HGroup (HBind, Bool, Bool))) ! {Mut, Div}
+  -> (List HData, List Int, List (HGroup (HBind, Bool, Bool)), List Int) ! {Mut, Div}
 interleave pre ds gs =
-  let
-    k = pre.poGroups
-  in let
-    nd = lengthL ds
-  in let
-    ng = lengthL gs
-  in let
-    plain = mapL plainGroup gs
-  in let
-    groupOf = groupPlaces plain k pre.poGroupOf
-  in let
-    mentions = mapL (\(d : HData) -> dataUniques d) ds
+  let k = pre.poGroups
+  in let nd = lengthL ds
+  in let ng = lengthL gs
+  in let plain = mapL plainGroup gs
+  in let groupOf = groupPlaces plain k pre.poGroupOf
+  in -- (of an overloaded name, only the meaning it was renamed to, here and in
+  -- the groups' needs: `scc_module_with` clears `MEANINGS` before it)
+  let mentions = mapL (\(d : HData) -> dataUniques False d) ds
   in if anyMentioned groupOf mentions
-    then let
-      dataOf = ownersOf ds 0 M.empty
-    in -- nodes: the data types, the prelude's groups, the program's groups
-    let
-      groupNode = \(g : Int) -> nd + g
-    in let
-      n = nd + k + ng
-    in let
-      dataNeedsL = dataNodeNeeds groupOf groupNode dataOf mentions 0
-    in let
-      groupNeedsL = groupNodeNeeds groupOf groupNode dataOf plain k
-    in let
-      chainNeeds =
-        mapL (\(j : Int) ->
-          if j == 0 then (M.empty : Uniques) else M.insert (nd + j - 1) True M.empty) (upTo k)
-    in let
-      needs = indexed (appendL dataNeedsL (appendL chainNeeds groupNeedsL))
-    in let
-      places =
-        indexed (appendL (mapL (\(m : Uniques) -> maxPlace groupOf m) mentions) (mapL (\(g : Int) ->
-          2 * g + 1) (upTo (k + ng))))
-    in let
-      done = newRef (M.empty : Map Int Bool)
-    in let
-      order = kahn n needs places done Nil
-    in let
-      byData = indexed ds
-    in let byGroup = indexed gs in placed nd k byData byGroup order 0 Nil Nil Nil
-    else (ds, mapL (\(d : HData) -> 0) ds, gs)
+    then let dataOf = ownersOf ds 0 M.empty
+         in -- nodes: the data types, the prelude's groups, the program's groups
+         let groupNode = \(g : Int) -> nd + g
+         in let n = nd + k + ng
+         in let dataNeedsL = dataNodeNeeds groupOf groupNode dataOf mentions 0
+         in let groupNeedsL = groupNodeNeeds groupOf groupNode dataOf plain k
+         in let chainNeeds =
+                  mapL (\(j : Int) ->
+                    if j == 0
+                      then (M.empty : Uniques)
+                      else M.insert (nd + j - 1) True M.empty) (upTo k)
+         in let needs = indexed (appendL dataNeedsL (appendL chainNeeds groupNeedsL))
+         in let places =
+                  indexed (appendL (mapL (\(m : Uniques) -> maxPlace groupOf m) mentions) (mapL (\(g
+                     : Int) ->
+                    2 * g + 1) (upTo (k + ng))))
+         in let done = newRef (M.empty : Map Int Bool)
+         in let order = kahn n needs places done Nil
+         in let byData = indexed ds
+         in let byGroup = indexed gs
+         in (case placed nd k byData byGroup order 0 Nil Nil Nil of
+           (ds2, after, gs2) -> (ds2, after, gs2, preludeBefore nd k order 0))
+    else (ds, mapL (\(d : HData) -> 0) ds, gs, mapL (\(d : HData) -> 0) ds)
+
+-- For each data type, in the order, how many of the prelude's groups come
+-- before it: which of the prelude's definitions the Rust checker, whose
+-- module the prelude's groups are in, has declared when it declares it,
+-- and whether it declares it before every group (`data_after` 0).
+preludeBefore : (nd : Int) -> (k : Int) -> (order : List Int) -> (seen : Int) -> List Int
+preludeBefore nd k Nil seen = Nil
+preludeBefore nd k (v :: rest) seen =
+  if v < nd
+    then seen :: preludeBefore nd k rest seen
+    else if v < nd + k then preludeBefore nd k rest (seen + 1) else preludeBefore nd k rest seen
 
 plainGroup : (g : HGroup (HBind, Bool, Bool)) -> HGroup HBind ! {Mut, Div}
 plainGroup (NonRec (b, v, h)) = NonRec b
@@ -876,20 +843,17 @@ kahn
 kahn n needs places done acc =
   if lengthL acc >= n
     then reverseL acc
-    else let
-      d = getRef done
-    in let
-      ready =
-        best places (filterPlaces (\(v : Int) ->
-          if M.member v d then False else allDone d (at needs v M.empty)) (upTo n))
-    in let
-      next =
-        (case ready of {
-          Just v -> v; Nothing ->
-            (case best places (filterPlaces (\(v : Int) ->
-              if M.member v d then False else True) (upTo n)) of {
-              Just v -> v; Nothing -> 0 }) })
-    in let _ = setRef done (M.insert next True d) in kahn n needs places done (next :: acc)
+    else let d = getRef done
+         in let ready =
+                  best places (filterPlaces (\(v : Int) ->
+                    if M.member v d then False else allDone d (at needs v M.empty)) (upTo n))
+         in let next =
+                  (case ready of {
+                    Just v -> v; Nothing ->
+                      (case best places (filterPlaces (\(v : Int) ->
+                        if M.member v d then False else True) (upTo n)) of {
+                        Just v -> v; Nothing -> 0 }) })
+         in let _ = setRef done (M.insert next True d) in kahn n needs places done (next :: acc)
 
 allDone : (d : Map Int Bool) -> (s : Uniques) -> Bool
 allDone d s = M.foldr (\(w : Int) (yes : Bool) (acc : Bool) -> acc and M.member w d) True s
@@ -933,12 +897,17 @@ placed nd k byData byGroup (v :: rest) seen ds after gs =
 
 -- A program in dependency order: its module (data types, and traits, in
 -- their new order), how many of its groups come before each data type, and
--- its groups, each binding with whether `@terminating` and `@hint`.
+-- its groups, each binding with whether `@terminating` and `@hint`; and how
+-- many of the prelude's groups come before each data type, with the group
+-- of each of the prelude's definitions (where the Rust checker, whose
+-- module the prelude's groups are in, declares the data type).
 @pub
 record Ordered = {
   oModule : HModule,
   oAfter : List Int,
-  oGroups : List (HGroup (HBind, Bool, Bool))
+  oGroups : List (HGroup (HBind, Bool, Bool)),
+  oPreludeBefore : List Int,
+  oPreludeGroupOf : Map Int Int
 }
 
 hintsOf : (bs : List (HBind, Bool, Bool)) -> (acc : Uniques) -> Uniques
@@ -972,10 +941,8 @@ firstOf (b, v, h) = b
 -- The program's bindings, put in order as one group of the Rust module's.
 topGroups : (m : HModule) -> (needs : Map Int (List Int)) -> List (HGroup HBind) ! {Mut, Div}
 topGroups m needs =
-  let
-    hints = hintsOf m.mbinds M.empty
-  in let
-    early = supersOf m.mtraits hints
+  let hints = hintsOf m.mbinds M.empty
+  in let early = supersOf m.mtraits hints
   in sccBinds hints early needs (mapL (\(b : (HBind, Bool, Bool)) -> sccBind (firstOf b)) m.mbinds)
 
 -- The traits, in the order of their data types.
@@ -1011,24 +978,23 @@ sccModuleWith
   -> (extra : List (Int, Int))
   -> Ordered ! {Mut, Div}
 sccModuleWith pre m extra =
-  let
-    marks = marksOf m.mbinds M.empty
-  in let
-    groups = mapL (markGroup marks) (topGroups m (needsOf extra M.empty))
-  in let
-    datas = orderDatas (mapL sccData m.mdatas)
-  in let
-    effects = mapL sccEffect m.meffects
-  in let
-    natives = mapL sccNative m.mnatives
-  in let
-    body = sccOpt m.mbody
+  let marks = marksOf m.mbinds M.empty
+  in let groups = mapL (markGroup marks) (topGroups m (needsOf extra M.empty))
+  in let datas = orderDatas (mapL sccData m.mdatas)
+  in let effects = mapL sccEffect m.meffects
+  in let natives = mapL sccNative m.mnatives
+  in let body = sccOpt m.mbody
   in case interleave pre datas groups of
-    (ds, after, gs) ->
-      let
-        m2 =
-          { m | mdatas = ds, mtraits = traitsIn ds m.mtraits, meffects = effects, mnatives = natives, mbody = body }
-      in Ordered { oModule = m2, oAfter = after, oGroups = gs }
+    (ds, after, gs, pbefore) ->
+      let m2 =
+            { m | mdatas = ds, mtraits = traitsIn ds m.mtraits, meffects = effects, mnatives = natives, mbody = body }
+      in Ordered {
+        oModule = m2,
+        oAfter = after,
+        oGroups = gs,
+        oPreludeBefore = pbefore,
+        oPreludeGroupOf = pre.poGroupOf
+      }
 
 needsOf : (extra : List (Int, Int)) -> (acc : Map Int (List Int)) -> Map Int (List Int)
 needsOf Nil acc = acc
@@ -1041,10 +1007,8 @@ needsOf ((user, hint) :: rest) acc = needsOf rest (M.insert user (hint :: at acc
 @pub
 preludeOrder : (base : Rn) -> (own : HModule) -> PreludeOrder ! {Mut, Div}
 preludeOrder base own =
-  let
-    gs = topGroups own M.empty
-  in let
-    names = (case getRef base.rOuter of { s :: rest -> s; Nil -> M.empty })
+  let gs = topGroups own M.empty
+  in let names = (case getRef base.rOuter of { s :: rest -> s; Nil -> M.empty })
   in PreludeOrder { poGroups = lengthL gs, poGroupOf = realPlaces names gs 0 M.empty }
 
 realPlaces

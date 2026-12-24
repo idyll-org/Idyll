@@ -112,7 +112,7 @@ double : (_ : [1] Int [2]) -> Int
 | `:ir [stages] <code>` | the code at each stage of the compiler (see below) |
 | `:time` / `:time <expr>` | time every entry from now on, or just this one |
 | `:tour`              | a guided tour of the language (see below)        |
-| `:learn`             | a course on dependent types (see below)          |
+| `:learn`             | in the notebook: a course on dependent types (see below) |
 | `:help`              | list the commands                                |
 | `:quit` / `:q`       | exit (commands run as soon as you press Enter)   |
 | `:reset`             | forget the declarations made so far              |
@@ -122,10 +122,11 @@ double : (_ : [1] Int [2]) -> Int
 | **Ctrl-\\**, and **Ctrl-Z** on Windows | the same as Ctrl-C              |
 | **Ctrl-D**           | exit (on an empty entry)                         |
 
-**Inside a package.** `idyll repl`, run in a package (or `idyll repl
-<path>`, a directory or file inside one), starts the REPL with the package
-loaded: entries are compiled against it, with what it depends on, and see
-what its root module sees. Its root's definitions are in scope, every one of
+**Inside a package.** `idyll repl --plain`, run in a package (or `idyll
+repl --plain <path>`, a directory or file inside one), starts the REPL with
+the package loaded (without `--plain`, on a terminal, it opens the package
+as a project, below): entries are compiled against it, with what it depends
+on, and see what its root module sees. Its root's definitions are in scope, every one of
 them and not only what it makes `@pub`, and so are its modules, by name
 (`Syntax.Expr`), and whatever the root `use`s. `:module Syntax` lists what a
 module declares. An entry may define a name the package defines again, to
@@ -138,7 +139,12 @@ entered again into the new package, and one that no longer checks is
 dropped, with what is wrong with it. If the package itself has errors, they
 are shown and the REPL carries on with the version that last checked.
 Nothing is fetched: run `idyll build` once to fetch the package's
-dependencies. `idyll` alone starts the REPL outside any package.
+dependencies. `idyll --plain` starts the REPL outside any package, and
+`idyll` alone, on a terminal, opens the notebooks' start screen, from which
+the REPL is one choice. On a terminal `idyll repl` opens the package as a
+project, a notebook with the package's file tree beside it (`Space e` hides
+and shows it, `Space f` finds a file by name; docs/NOTEBOOK.md), and
+`idyll repl --plain` is the line REPL this section describes.
 
 ### Finding things, and proving them
 
@@ -253,10 +259,23 @@ language does: each feature gets a step when it lands.
 
 ### The course
 
-`:learn`, a course on dependent types in twenty lessons, was in the
-`idyll` built from `front/`, an earlier compiler, which has been
-removed; the Rust REPL in `idyll-driver/` hasn't got it. It comes back with
-the REPL of the compiler being written in Idyll (`boot/`).
+`:learn` is a course on dependent types, from types as values to a
+well-typed little language, twenty lessons in four parts. Each lesson is
+a notebook: the explanation in its text, what it uses in its code cells,
+and one exercise in a cell of its own, which the checker marks. Run `idyll`
+on a terminal and choose **Learn**, or type `:learn` (or `:learn 4`) at a
+notebook's prompt. In a lesson `Space l k` checks the exercise, `Space l h`
+gives a hint, `Space l s` a solution, and `Space l n` goes on; a question
+about what the checker will do is answered at the prompt, `:answer Type 1`.
+Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
+and the lessons done are remembered (docs/NOTEBOOK.md).
+
+The course was first written for the REPL of `front/`, an earlier compiler,
+which has been removed. Its lesson on tactic mode is lesson 15: at a
+notebook's prompt `:tactic ?name` (or `Space g t` on a cell) fills a goal a
+step at a time, with `intro`, `exact`, `apply`, `cases`, `induction`,
+`search` and `undo`, each step written into the notebook in the goal's
+place (docs/NOTEBOOK.md).
 
 ### Editing and history
 
@@ -264,6 +283,24 @@ The line editor is [rustyline](https://github.com/kkawakam/rustyline),
 with its Emacs key bindings. You can move around a multi-line entry and fix earlier lines
 before submitting it; pressing Enter on a non-empty line inserts a new
 line wherever the cursor is.
+
+Pressing Enter on an unfinished entry starts the next line already
+indented: two columns in, so that the entry lines up under the prompt as
+it would in a file, and then where layout wants the line. That is a level
+in after `where`, `of`, `let`, `=` or `->`; level with the first item of a
+block still open, such as a `case`'s first alternative; and at the left
+edge for the next declaration, as the equation under a signature is. An
+entry lined up under the prompt this way is read as it shows. One pasted
+with its own indentation is read as it was written.
+
+What you type is coloured as you type it, as an editor colours Idyll:
+keywords, types, constructors, functions, other names, literals and
+comments, each in Idyll Dark's colour (the VS Code theme's, which are
+Meadow's). A name is coloured by what it means where it is used. `id`
+is a function if the session defines it as one, and a parameter is
+coloured as one. The colours are 24-bit where the terminal says it has
+them (`COLORTERM=truecolor`), the nearest of 256 otherwise, and Idyll
+Light's where it says its background is light (`COLORFGBG`).
 
 Submitted entries are kept in `repl_history` in your own data directory
 (`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
@@ -2307,7 +2344,12 @@ classify : List Int -> Int
 
 `where` after an equation defines what its right-hand side uses, as a
 `let` does, but after it rather than before. With guards, what it
-defines is in scope in each guard and in what the guard chooses:
+defines is in scope in each guard and in what the guard chooses. When the
+last guard is `otherwise`, the guards are an `if` chain with the `where`
+around it, so a value it binds is computed once, before the first guard;
+`m` here is worked out once, however many guards are tried. (When no
+guard has to hold, the next equation may be tried instead, and a value is
+computed again in each guard that is tried.)
 
 ```idris
 > sign : Int -> Int
@@ -2827,19 +2869,35 @@ a -> a`, makes its codata type large: `Tree : Type 1`, as a type with such a
 constructor would be, so a `Tree` can't go in a `List`. Idyll infers this
 when the declaration gives no kind.
 
+Corecursion has to be *productive*: each observation of what a
+definition gives must be answered in finitely many steps. A call of the
+definition under a destructor that does not observe it is: `(nats n).Tail
+= nats (n + 1)` answers `Tail` before it calls `nats` again, and so does
+`Tail -> ones` in `ones`'s `cocase`. So these need nothing said, though
+no argument gets smaller. A call observed as often as it is under
+destructors, `bad.Head = bad.Head`, would go on for ever, and is refused
+as a recursion that may not terminate; so is one observed more often,
+`(skip n).Tail = (skip (n + 1)).Tail`. The checker counts the destructors
+a call is under where what it gives is what the definition gives, a
+method's answer, or a constructor's field; a call given to some other
+function, `Tail -> smap f nats`, may be observed there as often as that
+function likes, and counts for nothing. Rounds that observe and rounds that
+make an argument smaller mix, as they do for arguments alone. What is
+not productive can still say so: `@terminating`, or `Div` on the
+destructor its recursion goes round (`Tail : Lazy a -> Lazy a ! Div`, and
+then observing the tail may not end, but the head is still a value), or
+on its own type, as for any recursion the checker can't see the end of.
+
 Two values of a codata type are the same when every observation of them
 is: a `cocase` compares with anything destructor by destructor. A
-definition by copatterns unfolds only when it is projected, so `(nats
-n).Tail` and `nats (n + 1)` are the same, but `nats n` itself is not
-unfolded into an infinite object.
-
-What corecursion is accepted is, for now, what recursion is: a definition
-whose equations call it again on arguments that don't get smaller is
-refused, even when each call is under a destructor. Say `@terminating` before
-its signature, or give it `Div` (`Tail : Stream a -> Stream a ! Div`), as
-for any recursion the checker can't see the end of. At run time, a codata
-value is one Cut object with a method for each destructor, and a
-projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
+productive definition unfolds only when it is projected by a destructor it
+has an equation for, so `(nats n).Tail` and `nats (n + 1)` are the same,
+and `ones.Tail` is `ones`, but `nats n` itself is never unfolded into an
+infinite object, and two definitions of the same stream are not the same
+(that they agree on every observation is a proof to write, not something
+the checker sees). One the checker does not see is productive, taken at
+its word by `@terminating` or let off by a `Div`, does not unfold at all. At run time, a codata value is one Cut object
+with a method for each destructor, and a projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
 a larger example, a tree given by how it is walked.
 
 ## Effects

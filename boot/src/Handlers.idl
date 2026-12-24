@@ -50,17 +50,14 @@ opUniques (HOp x many ty :: rest) =
 kindsOf : (t : Tc) -> (under : Ctx) -> (ps : List (Id, Maybe HTerm)) -> List Core ! Checks
 kindsOf t under Nil = Nil
 kindsOf t under ((x, kind) :: rest) =
-  let
-    checked =
-      (case kind of
-        Just k -> checkType t under k
-        Nothing -> (Core.Universe 0, Universe 0))
+  let checked =
+        (case kind of
+          Just k -> checkType t under k
+          Nothing -> (Core.Universe 0, Universe 0))
   in case checked of
     (kc, kv) ->
-      let
-        _ = closeType t under False
-      in let
-        known = knownCore t under.lvl kc kv
+      let _ = closeType t under False
+      in let known = knownCore t under.lvl kc kv
       in known :: kindsOf t (T.bind under (idUnique x) (idText x) kv) rest
 
 -- `(a : k) -> .. -> acc`, of the parameters and their kinds.
@@ -80,27 +77,20 @@ pis ps ks grade icit acc = acc
 declareEffects : (t : Tc) -> (ctx : Ctx) -> (es : List HEffect) -> Ctx ! Checks
 declareEffects t ctx Nil = ctx
 declareEffects t ctx (HEffect x ps ops :: rest) =
-  let
-    kinds = kindsOf t ctx ps
-  in let
-    kind = (if anyMany ops then manyEffectKind else LitTy C.bEffect)
-  in let
-    ty = pis ps kinds G.any Explicit kind
-  in let
-    _ = record t (idUnique x) ty
-  in let
-    tyv = eval t ctx.env ty
-  in let
-    ctx2 = declareConstant t ctx (idUnique x) tyv
-  in let
-    _ =
-      (if idUnique x >= 0
-        then setRef t.effectInfos (M.insert (idUnique x) (EffectInfo {
-          eiName = idText x,
-          eiKinds = kinds,
-          eiOps = opUniques ops
-        }) (getRef t.effectInfos))
-        else ())
+  let kinds = kindsOf t ctx ps
+  in let kind = (if anyMany ops then manyEffectKind else LitTy C.bEffect)
+  in let ty = pis ps kinds G.any Explicit kind
+  in let _ = record t (idUnique x) ty
+  in let tyv = eval t ctx.env ty
+  in let ctx2 = declareConstant t ctx (idUnique x) tyv
+  in let _ =
+           (if idUnique x >= 0
+             then setRef t.effectInfos (M.insert (idUnique x) (EffectInfo {
+               eiName = idText x,
+               eiKinds = kinds,
+               eiOps = opUniques ops
+             }) (getRef t.effectInfos))
+             else ())
   in declareEffects t ctx2 rest
 
 -- Then their operations, once the data types they may mention are
@@ -112,10 +102,8 @@ declareOps t ctx (HEffect x ps ops :: rest) =
   case M.lookup (idUnique x) (getRef t.effectInfos) of
     Nothing -> declareOps t ctx rest
     Just info ->
-      let
-        n = V.lengthL ps
-      in let
-        params = paramsCtx t ctx ps info.eiKinds
+      let n = V.lengthL ps
+      in let params = paramsCtx t ctx ps info.eiKinds
       in declareOps t (opsIn t ctx params x ps info n ops 0) rest
 
 paramsCtx
@@ -141,42 +129,33 @@ opsIn
   -> Ctx ! Checks
 opsIn t ctx params e ps info n Nil index = ctx
 opsIn t ctx params e ps info n (HOp x many sig :: rest) index =
-  let
-    before = beforeSig t
+  let before = beforeSig t
   in case checkType t params sig of
     (sig0, sigV) ->
       (case generalise t params sig sig0 before of
         Signature sigC gv bound ->
-          let
-            _ = closeType t params True
+          let _ = closeType t params True
           in (case withRow sigC 0 (label e ps n) of
             Nothing ->
-              let
-                _ = (case sigC of { Core.Error -> (); _ -> err t "OpSignature" })
+              let _ = (case sigC of { Core.Error -> (); _ -> err t "OpSignature" })
               in opsIn t (declareConstant t ctx (idUnique x) Error) params e ps info n rest (index + 1)
             Just (ty0, implicit, arity) ->
-              let
-                ty = pis ps info.eiKinds G.zero Implicit ty0
-              in let
-                tyv = eval t ctx.env ty
-              in let
-                shown = quote t ctx.lvl tyv
-              in let
-                _ = record t (idUnique x) shown
-              in let
-                ctx2 = declareConstant t ctx (idUnique x) tyv
-              in let
-                _ =
-                  (if idUnique x >= 0 and idUnique e >= 0
-                    then setRef t.opInfos (M.insert (idUnique x) (OpInfo {
-                      oiName = idText x,
-                      oiEffect = idUnique e,
-                      oiIndex = index,
-                      oiErased = n + implicit,
-                      oiArity = arity,
-                      oiMany = many
-                    }) (getRef t.opInfos))
-                    else ())
+              let ty = pis ps info.eiKinds G.zero Implicit ty0
+              in let tyv = eval t ctx.env ty
+              in let shown = quote t ctx.lvl tyv
+              in let _ = record t (idUnique x) shown
+              in let ctx2 = declareConstant t ctx (idUnique x) tyv
+              in let _ =
+                       (if idUnique x >= 0 and idUnique e >= 0
+                         then setRef t.opInfos (M.insert (idUnique x) (OpInfo {
+                           oiName = idText x,
+                           oiEffect = idUnique e,
+                           oiIndex = index,
+                           oiErased = n + implicit,
+                           oiArity = arity,
+                           oiMany = many
+                         }) (getRef t.opInfos))
+                         else ())
               in opsIn t ctx2 params e ps info n rest (index + 1)))
 
 -- The effect, applied to its parameters, under `depth` binders of the

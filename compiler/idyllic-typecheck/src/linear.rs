@@ -17,7 +17,18 @@
 //! - a linear type is given for a type parameter only of something that
 //!   holds values of that type at most once: `Pair`, whose fields are
 //!   linear, but not a function taking `(x : [] a)`, which could share it
-//!   ([`Checker::note_linear_want`], checked when the module is);
+//!   ([`Checker::note_linear_want`], checked when the module is). The same
+//!   of a parameter that makes types, `(f : [0] () -> Type) -> (x : [] f
+//!   ()) -> ..`, and of one a type applied to it is given, `{a : Type} ->
+//!   {f : Type -> Type} -> (x : [] f a) -> ..`: the function's domains, with
+//!   what it is given in place, are to be no linear types where it may
+//!   share them;
+//! - a constructor's field that holds a type of the constructor's own that
+//!   its result does not show, `MkEx : {a : Type} -> a -> (a -> Int) ->
+//!   Ex`, is one that may be shared, `[]`, where it says no grade: nothing
+//!   in `Ex` says what it holds, so nothing would keep one of it to a use.
+//!   With a grade that keeps it to one, written, the data type is linear
+//!   ([`Checker::hidden_in`]);
 //! - no top-level definition is of a linear type, every use of it
 //!   being the same value;
 //! - and no value of a linear type is held where an operation may be
@@ -49,6 +60,10 @@ pub(super) struct LinearWant {
     /// what is wanted of it: that it be no linear type, or (the same check,
     /// made at the same places) one a compact region may hold
     pub want: crate::compact::Want,
+    /// where the parameter makes types, or is held only as what one is
+    /// given: the rest of the function's type, whose domains (or the
+    /// `Compact` it answers) are looked at with `given` in place
+    pub within: Option<super::value::Closure>,
 }
 
 /// A use of something whose type is not all known yet: of a variable, as
@@ -130,28 +145,66 @@ impl Checker {
         'ctors: for c in ctors {
             let Some(mut ty) = self.constants.get(&c).cloned() else { continue };
             let mut l = 0;
+            let mut binders = Vec::new();
             loop {
-                let Value::Pi { name, icit, dom, cod, .. } = &*self.force(ty.clone()) else { break };
+                let Value::Pi { name, icit, grade, dom, cod, .. } = &*self.force(ty.clone()) else { break };
                 if *icit == Icit::Explicit && self.is_linear(dom) {
                     linear = true;
                     break 'ctors;
                 }
+                binders.push((l, *icit, grade.clone(), dom.clone()));
                 ty = self.apply(cod, super::value::vvar(l, name.clone()));
                 l += 1;
+            }
+            // and a field held at a grade that keeps it to a use, of a type
+            // the result does not show, which may be a linear one
+            let hidden = self.hidden_in(&binders.iter().map(|b| (b.0, b.3.clone())).collect::<Vec<_>>(), &ty);
+            if binders.iter().any(|(_, icit, grade, dom)| {
+                let shared = self.constant(grade).is_some_and(|g| g == Grade::ANY || g == Grade::ZERO);
+                *icit == Icit::Explicit && !shared && hidden.iter().any(|&h| self.holds(dom, h, true))
+            }) {
+                linear = true;
+                break 'ctors;
             }
         }
         self.linear_datas.insert(u, linear);
         linear
     }
 
-    /// Whether `ty` holds a value of the type variable at `a`: is it, or
-    /// has it among a data type's arguments or in a box, but not under a
-    /// function type (a function of one is no value of one).
-    fn holds(&self, ty: &VTy, a: Lvl) -> bool {
+    /// Of a constructor's binders, each at its level with its type, and the
+    /// type it makes: the binders of types (or of what makes them) that
+    /// the type does not show as linearity looks at it, as an argument of a
+    /// data type or an array (see [`Checker::is_linear`]). `{a : Type} -> a
+    /// -> Ex`'s `a`, and `Cons : .. -> a -> Env (Sn g a)`'s, which is in an
+    /// index.
+    pub(super) fn hidden_in(&self, binders: &[(Lvl, VTy)], result: &VTy) -> Vec<Lvl> {
+        binders.iter().filter(|(l, dom)| self.makes_types(*l, dom) && !self.shows(result, *l)).map(|(l, _)| *l).collect()
+    }
+
+    /// Whether `ty` is the type variable at `a`, or has it among the
+    /// arguments of a data type or an array, or in a box.
+    fn shows(&self, ty: &VTy, a: Lvl) -> bool {
         match &*self.force(ty.clone()) {
             Value::Rigid(l, _, spine) => *l == a && spine.is_empty(),
-            Value::Opaque(_, _, spine) => spine.iter().any(|e| matches!(e, Elim::App(x) if self.holds(x, a))),
-            Value::BoxTy(_, inner) | Value::Comp(inner, _) => self.holds(inner, a),
+            Value::Opaque(u, _, spine) if self.datas.contains_key(u) || self.natives.get(u).is_some_and(|n| n.native == Native::Array) => {
+                spine.iter().any(|e| matches!(e, Elim::App(x) if self.shows(x, a)))
+            }
+            Value::BoxTy(_, inner) | Value::Comp(inner, _) => self.shows(inner, a),
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` holds a value of the type variable at `a`: is it, or
+    /// has it among a data type's arguments or in a box, but not under a
+    /// function type (a function of one is no value of one). And `through`
+    /// a variable's application: `a ()`, where `a` makes types, or `f a`,
+    /// where `f` may give back what it is given.
+    pub(super) fn holds(&self, ty: &VTy, a: Lvl, through: bool) -> bool {
+        match &*self.force(ty.clone()) {
+            Value::Rigid(l, _, spine) if *l == a => spine.is_empty() || through,
+            Value::Rigid(_, _, spine) if through => spine.iter().any(|e| matches!(e, Elim::App(x) if self.holds(x, a, through))),
+            Value::Opaque(_, _, spine) => spine.iter().any(|e| matches!(e, Elim::App(x) if self.holds(x, a, through))),
+            Value::BoxTy(_, inner) | Value::Comp(inner, _) => self.holds(inner, a, through),
             _ => false,
         }
     }
@@ -159,7 +212,7 @@ impl Checker {
     /// Whether a function type, after its implicit type parameter `name`
     /// bound at `lvl` (its body `cod`), takes a value holding one of that
     /// type at a grade that allows more than one use.
-    fn shares(&self, lvl: Lvl, name: &str, cod: &super::value::Closure) -> bool {
+    fn shares(&self, lvl: Lvl, name: &str, cod: &super::value::Closure, through: bool) -> bool {
         let a = lvl;
         let mut ty = self.apply(cod, super::value::vvar(lvl, name.to_string()));
         let mut l = lvl + 1;
@@ -167,11 +220,50 @@ impl Checker {
             let forced = self.force(ty.clone());
             let Value::Pi { name, grade, dom, cod, .. } = &*forced else { return false };
             let once = self.constant(grade).is_some_and(|g| g.fits(at_most_once()));
-            if !once && self.holds(dom, a) {
+            if !once && self.holds(dom, a, through) {
                 return true;
             }
             ty = self.split_comp(self.apply(cod, super::value::vvar(l, name.clone()))).0;
             l += 1;
+        }
+    }
+
+    /// Of a function type whose parameter at `lvl` (its body `cod`) is given
+    /// `given`: a domain that holds the parameter, at a grade that allows
+    /// more than one use, that is a linear type with `given` in its place.
+    /// The level it is at, it as written, and it with `given`.
+    fn shared_instance(&mut self, lvl: Lvl, name: &str, cod: &super::value::Closure, given: &VTy) -> Option<(Lvl, VTy, VTy)> {
+        let mut written = self.apply(cod, super::value::vvar(lvl, name.to_string()));
+        let mut instance = self.apply(cod, given.clone());
+        let mut l = lvl + 1;
+        loop {
+            let forced = self.force(written.clone());
+            let Value::Pi { name, grade, dom, cod, .. } = &*forced else { return None };
+            let Value::Pi { dom: dom_i, cod: cod_i, .. } = &*self.force(instance.clone()) else { return None };
+            let (dom_i, cod_i) = (dom_i.clone(), cod_i.clone());
+            let once = self.constant(grade).is_some_and(|g| g.fits(at_most_once()));
+            if !once && self.holds(dom, lvl, true) && self.is_linear(&dom_i) {
+                return Some((l, dom.clone(), dom_i));
+            }
+            let x = super::value::vvar(l, name.clone());
+            written = self.split_comp(self.apply(cod, x.clone())).0;
+            instance = self.split_comp(self.apply(&cod_i, x)).0;
+            l += 1;
+        }
+    }
+
+    /// Whether `ty`, at level `l`, is `Type` or a function that makes one.
+    fn makes_types(&self, l: Lvl, ty: &VTy) -> bool {
+        let (mut ty, mut l) = (ty.clone(), l);
+        loop {
+            match &*self.force(ty.clone()) {
+                Value::Type(_) => return true,
+                Value::Pi { name, cod, .. } => {
+                    ty = self.apply(cod, super::value::vvar(l, name.clone()));
+                    l += 1;
+                }
+                _ => return false,
+            }
         }
     }
 
@@ -183,16 +275,34 @@ impl Checker {
     /// And if the function answers a `Compact` of values of that type, the
     /// argument is to be a type a compact region may hold (see
     /// [`compact`](super::compact)).
+    ///
+    /// A parameter that makes types, `f : () -> Type`, or one held only as
+    /// what one is given, `f a`, is checked with the rest of the function's
+    /// type: each domain it may share is to be no linear type with the
+    /// argument in place, and what it answers a `Compact` of is to be what
+    /// a region may hold.
     pub(super) fn note_linear_want(&mut self, ctx: &Ctx, node: NodeId, name: &str, dom: &VTy, cod: &super::value::Closure, given: Rc<Value>) {
         use crate::compact::Want;
-        if !matches!(*self.force(dom.clone()), Value::Type(_)) {
-            return;
-        }
-        if self.shares(ctx.lvl, name, cod) {
-            self.linear_wants.push(LinearWant { node, lvl: ctx.lvl, given: given.clone(), param: name.to_string(), want: Want::Unshared });
+        let family = match &*self.force(dom.clone()) {
+            Value::Type(_) => false,
+            _ if self.makes_types(ctx.lvl, dom) => true,
+            _ => return,
+        };
+        let want = |want, within: Option<&super::value::Closure>| LinearWant {
+            node,
+            lvl: ctx.lvl,
+            given: given.clone(),
+            param: name.to_string(),
+            want,
+            within: within.cloned(),
+        };
+        if !family && self.shares(ctx.lvl, name, cod, false) {
+            self.linear_wants.push(want(Want::Unshared, None));
+        } else if self.shares(ctx.lvl, name, cod, true) {
+            self.linear_wants.push(want(Want::Unshared, Some(cod)));
         }
         if self.compacts(ctx.lvl, name, cod) {
-            self.linear_wants.push(LinearWant { node, lvl: ctx.lvl, given, param: name.to_string(), want: Want::Compactable });
+            self.linear_wants.push(want(Want::Compactable, family.then_some(cod)));
         }
     }
 
@@ -201,14 +311,26 @@ impl Checker {
     /// that could hold what changes or runs.
     pub(super) fn check_linear_wants(&mut self) {
         for w in std::mem::take(&mut self.linear_wants) {
-            match w.want {
-                crate::compact::Want::Unshared => {
+            match (w.want, &w.within) {
+                (crate::compact::Want::Unshared, Some(cod)) => {
+                    if let Some((l, written, ty)) = self.shared_instance(w.lvl, &w.param, cod, &w.given) {
+                        let (ty, param) = (self.quote(l, ty), self.quote(l, written).to_string());
+                        self.error(w.node, TypeErrorKind::LinearInstance { ty, param });
+                    }
+                }
+                (crate::compact::Want::Compactable, Some(cod)) => {
+                    if let Some((l, ty, what)) = self.compacted_instance(w.lvl, cod, &w.given) {
+                        let ty = self.quote(l, ty);
+                        self.error(w.node, TypeErrorKind::Uncompactable { ty, what });
+                    }
+                }
+                (crate::compact::Want::Unshared, None) => {
                     if self.is_linear(&w.given) {
                         let ty = self.quote(w.lvl, w.given.clone());
                         self.error(w.node, TypeErrorKind::LinearInstance { ty, param: w.param });
                     }
                 }
-                crate::compact::Want::Compactable => {
+                (crate::compact::Want::Compactable, None) => {
                     if let Some(what) = self.uncompactable(&w.given) {
                         let ty = self.quote(w.lvl, w.given.clone());
                         self.error(w.node, TypeErrorKind::Uncompactable { ty, what });
@@ -230,23 +352,38 @@ impl Checker {
     }
 
     /// The variables a `let` bound, from level `from` of `ctx` on, used in
-    /// its body as `usage` says: those of a linear type at most once. (A
-    /// `let`'s uses are charged to its right-hand side, its binder having
+    /// its body as `usage` says, and by the right-hand sides of the groups
+    /// after their own (`let m = new 2 0; a = Wrap m in ..` uses `m` in
+    /// `a`, once for each use of `a`): those of a linear type at most once.
+    /// (A `let`'s uses are charged to its right-hand side, its binder having
     /// no grade of its own.)
     pub(super) fn linear_lets(&mut self, ctx: &Ctx, from: Lvl, node: NodeId, usage: &Usage, pending: &[Pending]) {
         if usage.is_unknown() {
             return;
         }
+        // each binder is held while the body runs
         for l in from..ctx.lvl {
-            let b = &ctx.binders[l];
-            let Some(key) = b.key else { continue };
+            let Some(key) = ctx.binders[l].key else { continue };
             if !pending.iter().any(|p| matches!(p, Pending::NonRec { unique: Some(u), .. } if *u == key)) {
                 continue;
             }
             let (name, ty) = ctx.types[l].clone();
-            let used = usage.clone().take(Some(key));
-            self.linear_usage(ctx, node, &name, &ty, &used);
             self.note_held(ctx, node, Some(&name), &ty, usage);
+        }
+        // from the last group, charging each as `leave_groups` does
+        let mut usage = usage.clone();
+        for p in pending.iter().rev() {
+            if let Pending::NonRec { unique: Some(key), .. } = p {
+                if let Some(l) = (from..ctx.lvl).find(|&l| ctx.binders[l].key == Some(*key)) {
+                    let (name, ty) = ctx.types[l].clone();
+                    let used = usage.clone().take(Some(*key));
+                    self.linear_usage(ctx, node, &name, &ty, &used);
+                }
+            }
+            usage = Self::leave_groups(usage, vec![p.clone()]);
+            if usage.is_unknown() {
+                return;
+            }
         }
     }
 

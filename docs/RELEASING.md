@@ -79,17 +79,30 @@ So a stable Idyll never depends on a moving nightly.
 
 1. Release the runtimes it needs, if `release/requires.stable` names a
    version of them not released yet: in Glade and in Silo, set the version
-   in `Cargo.toml` in a pull request, and once it has merged push the tag
-   from `main`:
+   in `Cargo.toml` in a pull request, and once it has merged cut it from
+   `main`, as in step 3:
 
-       git tag v0.1.0 && git push origin v0.1.0
+       gh workflow run cut-release.yml --repo idyll-org/Glade -f version=0.1.0
 
 2. In this repository, in one pull request: set `version` in
    `idyll-driver/Cargo.toml`, and `release/requires.stable` to the runtimes
    of step 1.
-3. Once it has merged and `ci` has passed on `master`, tag that commit:
+3. Once it has merged, cut it from `master`:
+
+       gh workflow run cut-release.yml -f version=0.1.0
+
+   `cut-release.yml` waits for `ci` to pass on `master`'s commit, makes the
+   tag, and starts `release.yml` on it with `channel: stable`. Anyone who may
+   push tags can push it by hand instead, once `ci` has passed:
 
        git tag v0.1.0 <commit> && git push origin v0.1.0
+
+   Claude's sessions cannot push a tag, but can start a workflow, which is
+   why `cut-release.yml` is there. Every idyll-org repository has the same
+   `cut-release.yml` and `.github/release/checks.sh`, the checks it runs:
+   Glade, Silo and idyllup for their versions in step 1 and beyond, and each
+   package, whose `release.yml` publishes the tag that a dependency's
+   `version = "0.2"` resolves to.
 
 `release.yml` then checks, before it builds anything for publishing:
 

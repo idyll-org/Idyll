@@ -13,44 +13,58 @@ negate : Int -> Int
 negate n = 0 - n
 
 @pub
-abs : (n : Int) -> Int
-abs n = if n < 0 then 0 - n else n
+abs : Int -> Int
+abs n
+  | n < 0 = 0 - n
+  | otherwise = n
 
 @pub
-signum : (n : Int) -> Int
-signum n = if n < 0 then 0 - 1 else if n == 0 then 0 else 1
+signum : Int -> Int
+signum n
+  | n < 0 = 0 - 1
+  | n == 0 = 0
+  | otherwise = 1
 
 @pub
-max : (a : Int) -> (b : Int) -> Int
-max a b = if a < b then b else a
+max : Int -> Int -> Int
+max a b
+  | a < b = b
+  | otherwise = a
 
 @pub
-min : (a : Int) -> (b : Int) -> Int
-min a b = if a < b then a else b
+min : Int -> Int -> Int
+min a b
+  | a < b = a
+  | otherwise = b
 
 -- `n`, but no lower than `lo` and no higher than `hi`: `clamp 0 10 42` is
 -- 10. (Where `hi` is below `lo`, the answer is `lo`.)
 @pub
-clamp : (lo : Int) -> (hi : Int) -> (n : Int) -> Int
+clamp : Int -> Int -> Int -> Int
 clamp lo hi n = max lo (min hi n)
 
 -- The next integer up, and the next down; they wrap around at the ends,
 -- as `+` and `-` do.
 @pub
-succ : (n : Int) -> Int
+succ : Int -> Int
 succ n = n + 1
 
 @pub
-pred : (n : Int) -> Int
+pred : Int -> Int
 pred n = n - 1
 
 @pub
-compare : (a : Int) -> (b : Int) -> Ordering
-compare a b = if a < b then Less else if a == b then Equal else Greater
+compare : Int -> Int -> Ordering
+compare a b
+  | a < b = Less
+  | a == b = Equal
+  | otherwise = Greater
 
 @pub
-lessOrEqual : (a : Int) -> (b : Int) -> Bool
-lessOrEqual a b = if a < b then True else a == b
+lessOrEqual : Int -> Int -> Bool
+lessOrEqual a b
+  | a < b = True
+  | otherwise = a == b
 
 @pub
 greaterThan : Int -> Int -> Bool
@@ -62,11 +76,13 @@ isEven n = n % 2 == 0
 
 @pub
 isOdd : Int -> Bool
-isOdd n = if n % 2 == 0 then False else True
+isOdd n
+  | n % 2 == 0 = False
+  | otherwise = True
 
 -- `base` multiplied by itself `e` times: `pow 2 (Std.Num.Nat.fromInt 10)` is 1024.
 @pub
-pow : (base : Int) -> Nat -> Int
+pow : Int -> Nat -> Int
 pow base Z = 1
 pow base (S e) = base * pow base e
 
@@ -75,28 +91,33 @@ pow base (S e) = base * pow base e
 -- Fibonacci numbers), which is the bound it counts down, so that it is
 -- seen to end.
 @pub
-gcd : (a : Int) -> (b : Int) -> Int
+gcd : Int -> Int -> Int
 gcd a b = euclid oneTwentyEight (abs a) (abs b)
 
 -- The least common multiple, never negative; 0 if either is. It divides
 -- before it multiplies, so it overflows only when the answer does.
 @pub
-lcm : (a : Int) -> (b : Int) -> Int
-lcm a b = if a == 0 then 0 else if b == 0 then 0 else abs (a / gcd a b * b)
+lcm : Int -> Int -> Int
+lcm a b
+  | a == 0 = 0
+  | b == 0 = 0
+  | otherwise = abs (a / gcd a b * b)
 
-euclid : (fuel : Nat) -> (a : Int) -> (b : Int) -> Int
+euclid : Nat -> Int -> Int -> Int
 euclid Z a b = a
-euclid (S fuel) a b = if b == 0 then a else euclid fuel b (a % b)
+euclid (S fuel) a b
+  | b == 0 = a
+  | otherwise = euclid fuel b (a % b)
 
 oneTwentyEight : Nat
 oneTwentyEight = N.fromInt 128
 
 -- How `n` is written in decimal.
 @pub
-show : (n : Int) -> String
+show : Int -> String
 show n = showInt n
 
 -- The natural number an `Int` counts, or `Z` for a negative one.
 @pub
-toNat : (n : Int) -> Nat
+toNat : Int -> Nat
 toNat n = N.fromInt n
