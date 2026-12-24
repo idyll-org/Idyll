@@ -10,6 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const vscode = require("vscode");
 const { pickDriver } = require("./resolve");
+const { isIdyll } = require("./languages");
 
 /// The package a file is in: the nearest directory above it with an
 /// `Idyll.toml`.
@@ -44,7 +45,7 @@ async function lensAtCursor(editor, command) {
 async function testFunction(target) {
   if (!target) {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.languageId !== "idyll") {
+    if (!editor || !isIdyll(editor.document)) {
       return vscode.window.showInformationMessage("Put the cursor in an Idyll `@test` to run it.");
     }
     target = await lensAtCursor(editor, "idyll.testFunction");

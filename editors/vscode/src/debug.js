@@ -13,6 +13,7 @@ const vscode = require("vscode");
 const { pick, speaksDap } = require("./resolve");
 const { packageRoot } = require("./testing");
 const { splitArguments } = require("./arguments");
+const { isIdyll } = require("./languages");
 
 class ConfigurationProvider {
   /// Fill in a launch when there is no `launch.json`, from the open file:
@@ -20,7 +21,7 @@ class ConfigurationProvider {
   resolveDebugConfiguration(_folder, config) {
     if (!config.type && !config.request && !config.name) {
       const editor = vscode.window.activeTextEditor;
-      if (editor && editor.document.languageId === "idyll") {
+      if (editor && isIdyll(editor.document)) {
         const file = editor.document.fileName;
         config.type = "idyll";
         config.request = "launch";
@@ -77,7 +78,7 @@ async function lensAtCursor(editor, command) {
 async function debugFunction(context, target) {
   if (!target) {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.languageId !== "idyll") {
+    if (!editor || !isIdyll(editor.document)) {
       return vscode.window.showInformationMessage("Put the cursor in an Idyll function to debug it.");
     }
     target = await lensAtCursor(editor, "idyll.debugFunction");

@@ -286,8 +286,7 @@ mulOne
   -> Poly
 mulOne t Nil acc = acc
 mulOne (k1, a1, g1) ((k2, a2, g2) :: rest) acc =
-  let
-    pairs = sortPairs (appendL (zipKeys (splitKey k1) a1) (zipKeys (splitKey k2) a2))
+  let pairs = sortPairs (appendL (zipKeys (splitKey k1) a1) (zipKeys (splitKey k2) a2))
   in mulOne (k1, a1, g1) rest (addTerm acc (S.join sep (firsts pairs)) (seconds pairs) (G.mul g1 g2))
 
 splitKey : (k : String) -> List String

@@ -29,12 +29,13 @@ use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
 use idyllic_hir::{self as hir, NodeId, TermKind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a binding group still owes once its scope has been checked: the
 /// usage of each right-hand side, to be charged as often as the binding was
 /// actually used.
+#[derive(Clone)]
 pub(super) enum Pending {
     NonRec { unique: Option<usize>, rhs: Usage },
     Rec { uniques: Vec<Option<usize>>, rhs: Usage },
@@ -345,7 +346,7 @@ impl Checker {
     /// Whether `m` is a grade being worked out from a definition's uses, or
     /// a join of such.
     fn worked_out(&self, m: MetaVar) -> bool {
-        self.inferred.contains_key(&m) || self.joins.iter().any(|(j, _, _)| *j == m)
+        self.inferred.contains_key(&m) || self.join_index(m).is_some()
     }
 
     /// How many variables the metavariable `m` is applied to: those of the
@@ -1021,14 +1022,22 @@ impl Checker {
     /// As [`Self::insert`], but only the implicit arguments: up to an auto
     /// one, or anything else.
     pub(super) fn insert_implicit(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
+        // (whether a row variable was given a row beside effects)
+        let mut beside = false;
         loop {
             ty = self.force(ty);
-            let Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. } = &*ty else { return (core, ty) };
+            let Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. } = &*ty else {
+                if beside {
+                    self.note_rows(ctx, node, &ty);
+                }
+                return (core, ty);
+            };
             let desc = MetaOrigin::Inferred(format!("the implicit argument {name}"));
             let arg = self.fresh_meta_with(ctx, node, desc, Some(dom.clone()));
             let arg_v = self.eval(&ctx.env, &arg);
             let (name, dom, cod) = (name.clone(), dom.clone(), cod.clone());
             self.note_linear_want(ctx, node, &name, &dom, &cod, arg_v.clone());
+            beside |= self.beside(ctx, &name, &dom, &cod).is_some();
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
             ty = self.given(&cod, arg_v, usage);
         }
@@ -1087,9 +1096,20 @@ impl Checker {
     /// meta for an implicit argument, what is found for an auto one. What
     /// doing so has the effects of is added to `usage`.
     pub(super) fn insert(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
+        // (whether a row variable was given a row beside effects: what it
+        // was given is to have none of them, which is seen in the rows of
+        // what the type comes to, once the arguments after it are given
+        // too, as `State s` of `{e : Effect} -> {s : Type} -> .. {State s
+        // | e}` is)
+        let mut beside = false;
         loop {
             ty = self.force(ty);
-            let Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. } = &*ty else { return (core, ty) };
+            let Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. } = &*ty else {
+                if beside {
+                    self.note_rows(ctx, node, &ty);
+                }
+                return (core, ty);
+            };
             // an auto argument is found by search; an implicit one, worked out
             let arg = if *icit == Icit::Auto {
                 let later = self.mentioned_after(ctx, cod, name);
@@ -1104,6 +1124,7 @@ impl Checker {
             if *icit == Icit::Implicit {
                 let (name, dom, cod) = (name.clone(), dom.clone(), cod.clone());
                 self.note_linear_want(ctx, node, &name, &dom, &cod, arg_v.clone());
+                beside |= self.beside(ctx, &name, &dom, &cod).is_some();
             }
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
             ty = self.given(cod, arg_v, usage);
@@ -1169,6 +1190,7 @@ impl Checker {
             let q = theirs.remove(&k).unwrap_or_default();
             let joined = if self.waits_on(&p).is_some() || self.waits_on(&q).is_some() {
                 let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None, Rc::new([]));
+                debug_assert!(self.joins.last().is_none_or(|(last, _, _)| *last < j), "joins in the order of their metas");
                 self.joins.push((j, p, q));
                 Poly::atom(Rc::new(Value::Flex(j, Default::default())))
             } else {
@@ -1181,27 +1203,39 @@ impl Checker {
         a
     }
 
+    /// Where the join `n` is in `joins`, if it is one. Each join's meta is
+    /// made fresh as it is put there, and a roll-back forgets metas and
+    /// joins together, so they are in the order of their metas.
+    fn join_index(&self, n: MetaVar) -> Option<usize> {
+        self.joins.binary_search_by_key(&n, |(j, _, _)| *j).ok()
+    }
+
     /// A join meta still standing for its join: what it joins.
-    fn unsolved_join(&self, n: MetaVar) -> Option<(Poly, Poly)> {
+    fn unsolved_join(&self, n: MetaVar) -> Option<(&Poly, &Poly)> {
         if !matches!(self.metas[n], MetaEntry::Unsolved(_)) {
             return None;
         }
-        self.joins.iter().find(|(j, _, _)| *j == n).map(|(_, p, q)| (p.clone(), q.clone()))
+        self.join_index(n).map(|i| (&self.joins[i].1, &self.joins[i].2))
     }
 
     /// The first grade still being worked out that `p` mentions, itself or
     /// in a join it mentions.
     fn waits_on(&self, p: &Poly) -> Option<MetaVar> {
+        self.waits_on_in(p, &mut HashMap::new())
+    }
+
+    /// [`Self::waits_on`], with what each join met waits on kept in `known`
+    /// (a join may be met many times over, in the parts of others), for as
+    /// long as nothing changes.
+    fn waits_on_in(&self, p: &Poly, known: &mut HashMap<MetaVar, Option<MetaVar>>) -> Option<MetaVar> {
         for (atoms, _) in p.terms() {
             for a in atoms {
                 if let Some(m) = self.unsettled(a) {
                     return Some(m);
                 }
                 if let Value::Flex(n, _) = &*self.force(a.clone()) {
-                    if let Some((p, q)) = self.unsolved_join(*n) {
-                        if let Some(m) = self.waits_on(&p).or_else(|| self.waits_on(&q)) {
-                            return Some(m);
-                        }
+                    if let Some(m) = self.join_waits_on(*n, known) {
+                        return Some(m);
                     }
                 }
             }
@@ -1209,14 +1243,30 @@ impl Checker {
         None
     }
 
+    /// What the join `n` waits on, if it is one still standing: the first
+    /// grade still being worked out in either of its parts.
+    fn join_waits_on(&self, n: MetaVar, known: &mut HashMap<MetaVar, Option<MetaVar>>) -> Option<MetaVar> {
+        if let Some(m) = known.get(&n) {
+            return *m;
+        }
+        let m = self.unsolved_join(n).and_then(|(p, q)| self.waits_on_in(p, known).or_else(|| self.waits_on_in(q, known)));
+        known.insert(n, m);
+        m
+    }
+
     /// Solve each join whose parts no longer wait on anything, now that a
     /// grade is settled; one with a grade variable in it, at `[]`.
     fn solve_joins(&mut self) {
         loop {
+            let mut known = HashMap::new();
             let ready: Vec<(MetaVar, Poly, Poly)> = self
                 .joins
                 .iter()
-                .filter(|(j, p, q)| matches!(self.metas[*j], MetaEntry::Unsolved(_)) && self.waits_on(p).is_none() && self.waits_on(q).is_none())
+                .filter(|(j, p, q)| {
+                    matches!(self.metas[*j], MetaEntry::Unsolved(_))
+                        && self.waits_on_in(p, &mut known).is_none()
+                        && self.waits_on_in(q, &mut known).is_none()
+                })
                 .cloned()
                 .collect();
             if ready.is_empty() {
@@ -1277,20 +1327,25 @@ impl Checker {
     /// checked against it. A `()` may be used as often as wanted, whatever
     /// its grade says, so its grade stays `[]`, as is written least.
     pub(super) fn settle_grade(&mut self, m: MetaVar, used: Option<&Poly>, unit: bool) {
-        let waiting = self.inferred.get(&m).map(|i| i.waiting.clone()).unwrap_or_default();
         let candidates = [Grade::ONE, Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"), Grade::ANY];
         let mut chosen = Grade::ANY;
         if let (Some(used), false) = (used, unit) {
+            let waiting = self.inferred.get(&m).map_or(&[][..], |i| &i.waiting[..]);
             for c in candidates {
-                let direct = self.grade_under(used, m, c).is_some_and(|u| u.fits(c));
-                let rest = waiting.iter().all(|w| {
-                    let allowed = self.to_poly(self.force(w.allowed.clone()));
-                    match (self.grade_under(&w.used, m, c), self.grade_under(&allowed, m, c)) {
-                        (Some(u), Some(a)) => u.fits(a),
-                        _ => false,
-                    }
-                });
-                if direct && rest {
+                // (what each join comes to, with `m` at `c`, kept from one
+                // question to the next: nothing changes while they are asked)
+                let mut known = HashMap::new();
+                let direct = self.grade_under_in(used, m, c, &mut known).is_some_and(|u| u.fits(c));
+                let mut rest = || {
+                    waiting.iter().all(|w| {
+                        let allowed = self.to_poly(self.force(w.allowed.clone()));
+                        match (self.grade_under_in(&w.used, m, c, &mut known), self.grade_under_in(&allowed, m, c, &mut known)) {
+                            (Some(u), Some(a)) => u.fits(a),
+                            _ => false,
+                        }
+                    })
+                };
+                if direct && rest() {
                     chosen = c;
                     break;
                 }
@@ -1302,7 +1357,14 @@ impl Checker {
     /// `p`'s grade with the meta `m` taken at `c` and every other grade
     /// still being worked out at `[]`; `None` if it mentions anything else
     /// not known (a grade variable).
-    fn grade_under(&mut self, p: &Poly, m: MetaVar, c: Grade) -> Option<Grade> {
+    fn grade_under(&self, p: &Poly, m: MetaVar, c: Grade) -> Option<Grade> {
+        self.grade_under_in(p, m, c, &mut HashMap::new())
+    }
+
+    /// [`Self::grade_under`], with what each join met comes to kept in
+    /// `known` (a join may be met many times over, in the parts of others),
+    /// for as long as nothing changes and `m` and `c` stay the same.
+    fn grade_under_in(&self, p: &Poly, m: MetaVar, c: Grade, known: &mut HashMap<MetaVar, Option<Grade>>) -> Option<Grade> {
         let p = self.renormalise(p);
         let mut total = Grade::ZERO;
         for (atoms, coefficient) in p.terms() {
@@ -1312,10 +1374,7 @@ impl Checker {
                     Value::Flex(n, _) if *n == m => c,
                     Value::Flex(n, _) if self.inferred.contains_key(n) => Grade::ANY,
                     // a join still standing: worked out from its parts
-                    Value::Flex(n, _) => {
-                        let (p, q) = self.unsolved_join(*n)?;
-                        self.grade_under(&p, m, c)?.join(self.grade_under(&q, m, c)?)
-                    }
+                    Value::Flex(n, _) => self.join_under(*n, m, c, known)?,
                     _ => return None,
                 };
                 product = product * g;
@@ -1323,6 +1382,18 @@ impl Checker {
             total = total + product;
         }
         Some(total)
+    }
+
+    /// What the join `n` comes to, as [`Self::grade_under_in`] works it
+    /// out: `None` if it is no join still standing, or a part of it is not
+    /// known.
+    fn join_under(&self, n: MetaVar, m: MetaVar, c: Grade, known: &mut HashMap<MetaVar, Option<Grade>>) -> Option<Grade> {
+        if let Some(g) = known.get(&n) {
+            return *g;
+        }
+        let g = self.unsolved_join(n).and_then(|(p, q)| Some(self.grade_under_in(p, m, c, known)?.join(self.grade_under_in(q, m, c, known)?)));
+        known.insert(n, g);
+        g
     }
 
     /// Solve a grade being worked out as `g`, and check what waited on it.
@@ -1455,6 +1526,10 @@ impl Checker {
         // binder's grade (see [`linear`])
         let ty = key.and_then(|_| ctx.binders.iter().rposition(|b| b.key == key)).map(|l| ctx.slot_ty(l).clone());
         if let Some(ty) = &ty {
+            // (and is not held where an operation may be resumed again)
+            if !in_type && !usage.is_unknown() {
+                self.note_held(ctx, node, Some(name), ty, usage);
+            }
             if !in_type && !usage.is_unknown() && self.linear_usage(ctx, node, name, ty, &used) {
                 return;
             }
@@ -1498,7 +1573,8 @@ impl Checker {
         if let (true, Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. }) = (bound > 0, &*vsig) {
             if !names_implicit(rhs, Icit::Implicit) {
                 let key = self.fresh_key();
-                let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone()));
+                let beside = self.beside(ctx, name, dom, cod);
+                let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone())).beside(beside);
                 let applied = self.apply(cod, vvar(ctx.lvl, name.clone()));
                 let (ty, rest) = (self.quote(ctx.lvl, dom.clone()), self.quote(ctx2.lvl, applied.clone()));
                 self.generalised.insert(key, generalised_note(name, &ty, sig, &rest, bound - 1));
@@ -1516,7 +1592,8 @@ impl Checker {
         ) = (&sig.kind, &*vsig)
         {
             if !names_implicit(rhs, *sig_icit) {
-                let ctx2 = ctx.bind(Some(x), name, dom.clone()).graded(grade);
+                let beside = self.beside(ctx, name, dom, cod);
+                let ctx2 = ctx.bind(Some(x), name, dom.clone()).graded(grade).beside(beside);
                 // an auto binder is what a search inside may find
                 let ctx2 = if *sig_icit == Icit::Auto { ctx2.auto_bound() } else { ctx2 };
                 let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
@@ -1561,7 +1638,11 @@ impl Checker {
         };
         let outer = std::mem::replace(&mut self.linear, linear);
         let printing = crate::core::print_linear(linear);
-        let result = self.check_group_in(ctx, group);
+        // (a top-level one checked again if a term was put off in it)
+        let result = match self.lets {
+            0 => self.checked_again(|c| c.check_group_in(ctx, group)),
+            _ => self.check_group_in(ctx, group),
+        };
         crate::core::print_linear(printing);
         self.linear = outer;
         result
@@ -1591,6 +1672,7 @@ impl Checker {
             // (and what a signature's checking leaves besides, which a
             // search's does not)
             let (holes, goals, wants) = (self.holes.len(), self.goals.len(), self.linear_wants.len());
+            let row_wants = self.row_wants.len();
             self.infer_spine = parameters(&b.rhs);
             let before = self.before_sig();
             let sig_c = self.check_type(&ctx, sig).0;
@@ -1602,6 +1684,7 @@ impl Checker {
                 self.holes.truncate(holes);
                 self.goals.truncate(goals);
                 self.linear_wants.truncate(wants);
+                self.row_wants.truncate(row_wants);
                 continue;
             }
             ctx = self.declare_constant(&ctx, &b.name, signature.value);
@@ -2071,7 +2154,7 @@ impl Checker {
     /// of it: `let y = e in body` uses what `e` uses once per use of `y`.  A
     /// recursive group can call itself any number of times, so if it is used
     /// at all, whatever it captures is used without restriction.
-    fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
+    pub(super) fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
@@ -2236,6 +2319,10 @@ impl Checker {
                     }
                     _ => {
                         let (core, ty, mut usage) = self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a);
+                        // (what it was given, for an argument after it)
+                        if let Some(given) = self.last_given.take() {
+                            self.given_before.insert(nid, given);
+                        }
                         // an auto argument after the last one given is
                         // found now: what it is for is all there
                         let (core, ty) = if given { (core, ty) } else { self.insert_autos(ctx, nid, core, ty, &mut usage) };
@@ -2388,6 +2475,8 @@ impl Checker {
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
+                // (held while the body runs, whose effects are taken next)
+                self.note_held(&ctx2, nid, Some(&name), &dom, &usage);
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 if !usage.is_unknown() {
@@ -2566,6 +2655,17 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
+                // the arguments `f` was given are held while this one is
+                // computed, after them: of no linear type if that may
+                // resume an operation more than once (see `linear`)
+                let mut given = self.given_before.remove(&node).map(|g| (*g).clone()).unwrap_or_default();
+                if !a_usage.is_unknown() {
+                    for (at, ty) in &given {
+                        self.note_held(ctx, *at, None, ty, &a_usage);
+                    }
+                }
+                given.push((a.id, dom.clone()));
+                self.last_given = Some(Rc::new(given));
                 // (its value is worked out only where something looks at it:
                 // where it is a type, or the result's type depends on it. A
                 // long term, a list literal of thousands, is an application
@@ -2576,6 +2676,11 @@ impl Checker {
                     false => Rc::new(Value::Error),
                 };
                 self.note_linear_want(ctx, a.id, &param, &dom, &cod, a_v.clone());
+                // (a row variable given a row: see `insert`)
+                if self.beside(ctx, &param, &dom, &cod).is_some() {
+                    let rest = self.apply(&cod, a_v.clone());
+                    self.note_rows(ctx, a.id, &rest);
+                }
                 // A computation with effects never reaches a type: not
                 // as an argument the result type mentions, and not as
                 // an erased one, which is never run, so its effects
@@ -2706,7 +2811,8 @@ impl Checker {
             // (unless the term is equations that name it, `f {n} xs = ..`,
             // whose matching binds it: see `matching`)
             (_, Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. }) if !names_implicit(t, *icit) => {
-                let ctx2 = ctx.bind(None, name, dom.clone()).graded(grade);
+                let beside = self.beside(ctx, name, dom, cod);
+                let ctx2 = ctx.bind(None, name, dom.clone()).graded(grade).beside(beside);
                 // an auto binder is what a search inside may find
                 let ctx2 = if *icit == Icit::Auto { ctx2.auto_bound() } else { ctx2 };
                 let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
@@ -2721,9 +2827,12 @@ impl Checker {
                 }
                 let allowed = self.written_grades(ctx, nid, x, ann.as_ref(), pi_grade, pi_in_type);
                 let name = x.text.clone();
-                let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed);
+                let beside = self.beside(ctx, &name, dom, cod);
+                let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed).beside(beside);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
+                // (held while the body runs, whose effects are taken next)
+                self.note_held(&ctx2, nid, Some(&name), dom, &usage);
                 // (whether what it does may not end, which only running it
                 // with `Div` allowed does: see `without_div_parts`)
                 let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
@@ -3424,6 +3533,26 @@ impl Checker {
             }
             shape.fields.push(Field { node, ctor: c.name.text.clone(), part: Part::Field, lvl, ty: dom });
         }
+        // a field that holds a type of the constructor's own that its result
+        // does not show may be shared, where it says no grade (see
+        // [`linear`](super::linear))
+        let hidden = self.hidden_in(&binders.iter().map(|b| (b.0, b.3.clone())).collect::<Vec<_>>(), &ty);
+        let shared: Vec<bool> = binders
+            .iter()
+            .map(|(_, icit, _, dom, _)| *icit == Icit::Explicit && hidden.iter().any(|&h| self.holds(dom, h, true)))
+            .collect();
+        let sig_c = if shared.contains(&true) {
+            let mut written = vec![false; extra];
+            let mut t = sig;
+            while let TermKind::Pi(_, _, ann, _, cod) = &t.kind {
+                written.push(ann.is_some());
+                t = cod;
+            }
+            let shared: Vec<bool> = shared.iter().zip(written.iter().chain(std::iter::repeat(&true))).map(|(s, w)| *s && !w).collect();
+            shared_fields(&sig_c, &shared)
+        } else {
+            sig_c
+        };
         if let Some(sp) = match &*ty {
             Value::Opaque(u, _, sp) if Some(*u) == d.name.unique => Some(sp),
             _ => None,
@@ -3510,6 +3639,18 @@ fn linear_fields(sig: &hir::Term, core: &Rc<Core>) -> Rc<Core> {
         (TermKind::Pi(_, icit, ann, _, cod), Core::Pi { name, icit: i, grade, in_type, dom, cod: c }) => {
             let grade = if ann.is_none() && *icit == Icit::Explicit { Core::grade(Grade::ONE) } else { grade.clone() };
             Rc::new(Core::Pi { name: name.clone(), icit: *i, grade, in_type: in_type.clone(), dom: dom.clone(), cod: linear_fields(cod, c) })
+        }
+        _ => core.clone(),
+    }
+}
+
+/// A constructor's signature with the fields `shared` says at the default
+/// grade, `[]`, in place of `1`.
+fn shared_fields(core: &Rc<Core>, shared: &[bool]) -> Rc<Core> {
+    match (&**core, shared) {
+        (Core::Pi { name, icit, grade, in_type, dom, cod }, [here, rest @ ..]) => {
+            let grade = if *here { Core::grade(Grade::DEFAULT) } else { grade.clone() };
+            Rc::new(Core::Pi { name: name.clone(), icit: *icit, grade, in_type: in_type.clone(), dom: dom.clone(), cod: shared_fields(cod, rest) })
         }
         _ => core.clone(),
     }

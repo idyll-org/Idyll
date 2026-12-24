@@ -32,9 +32,12 @@ pub struct Lines<'t> {
 
 impl<'t> Lines<'t> {
     pub fn new(text: &'t str, encoding: Encoding) -> Lines<'t> {
+        // (a line ends at `\n`, `\r\n` or a `\r` alone, as the protocol
+        // says, and as the compiler reads them)
         let mut starts = vec![0];
-        for (i, b) in text.bytes().enumerate() {
-            if b == b'\n' {
+        let bytes = text.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
                 starts.push(i + 1);
             }
         }
@@ -175,6 +178,18 @@ mod tests {
         // past the end of a line is its end
         assert_eq!(lines.offset(0, 99), 1);
         assert_eq!(lines.offset(9, 0), text.len());
+    }
+
+    /// A `\r` alone ends a line, as `\n` and `\r\n` do.
+    #[test]
+    fn a_carriage_return_alone_ends_a_line() {
+        for text in ["ab\ncd", "ab\r\ncd", "ab\rcd"] {
+            let lines = Lines::new(text, Encoding::Utf16);
+            let at = text.find('d').unwrap();
+            assert_eq!(lines.line_col(at), (1, 1), "{text:?}");
+            assert_eq!(lines.offset(1, 1), at, "{text:?}");
+            assert_eq!(lines.offset(0, 9), 2, "{text:?}");
+        }
     }
 
     #[test]

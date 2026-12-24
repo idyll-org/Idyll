@@ -125,8 +125,9 @@ splitOn p ts = splitting p ts Nil
 @terminating
 splitting : String -> List TokenTree -> List TokenTree -> List (List TokenTree)
 splitting p Nil current = L.reverse current :: Nil
-splitting p (t :: rest) current =
-  if isPunct p t then L.reverse current :: splitting p rest Nil else splitting p rest (t :: current)
+splitting p (t :: rest) current
+  | isPunct p t = L.reverse current :: splitting p rest Nil
+  | otherwise = splitting p rest (t :: current)
 
 -- A token as it is written.
 @pub
@@ -172,18 +173,14 @@ escapeChars Nil = ""
 escapeChars (c :: rest) = escapeChar 34 c ++ escapeChars rest
 
 escapeChar : Int -> Char -> String
-escapeChar q c =
-  let
+escapeChar q c
+  | k == q or (k == 92 or (q == 34 and k == 36)) = "\\" ++ charString c
+  | k == 10 = "\\n"
+  | k == 9 = "\\t"
+  | k < 32 or k == 127 = "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
+  | otherwise = charString c
+  where
     k = charCode c
-  in if k == q or (k == 92 or (q == 34 and k == 36))
-    then "\\" ++ charString c
-    else if k == 10
-      then "\\n"
-      else if k == 9
-        then "\\t"
-        else if k < 32 or k == 127
-          then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
-          else charString c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
@@ -396,11 +393,10 @@ paramNames (Param x k :: rest) = x :: paramNames rest
 
 reflectInstance : String -> List String -> List Ctor -> String
 reflectInstance t ps ctors =
-  let
-    head =
-      case ps of
-        Nil -> t
-        _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
+  let head =
+        case ps of
+          Nil -> t
+          _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
   in "instance " ++ S.join "" (L.map (\(p : String) ->
     "Std.Macro.Reflect " ++ p ++ " => ") ps) ++ "Std.Macro.Reflect " ++ head ++ " where\n"
     ++ S.join "" (L.map (toClause t) ctors)
@@ -408,13 +404,14 @@ reflectInstance t ps ctors =
     ++ "  fromDatum other = Err (\"expected a " ++ t ++ ", not \" ++ Std.Macro.describe other)\n"
 
 fieldNames : String -> Int -> Int -> List String
-fieldNames x i n = if i >= n then Nil else (x ++ showInt i) :: fieldNames x (i + 1) n
+fieldNames x i n
+  | i >= n = Nil
+  | otherwise = (x ++ showInt i) :: fieldNames x (i + 1) n
 
 toClause : String -> Ctor -> String
 toClause t c =
-  let
-    n = L.length (E.ctorFields c)
-    xs = fieldNames "x" 0 n
+  let n = L.length (E.ctorFields c)
+      xs = fieldNames "x" 0 n
   in "  toDatum (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) ->
     " " ++ x) xs) ++ ") = Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(x
      : String) ->
@@ -422,10 +419,9 @@ toClause t c =
 
 fromClause : String -> Ctor -> String
 fromClause t c =
-  let
-    n = L.length (E.ctorFields c)
-    ds = fieldNames "d" 0 n
-    xs = fieldNames "x" 0 n
+  let n = L.length (E.ctorFields c)
+      ds = fieldNames "d" 0 n
+      xs = fieldNames "x" 0 n
   in "  fromDatum (Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(d
      : String) ->
     d ++ " :: ") ds) ++ "Nil)) = "
@@ -468,7 +464,9 @@ defineAs n x = define n (toDatum x)
 @pub
 field : String -> List (String, Datum) -> Result String Datum
 field n Nil = Err ("no field " ++ n)
-field n ((m, d) :: rest) = if n == m then Ok d else field n rest
+field n ((m, d) :: rest)
+  | n == m = Ok d
+  | otherwise = field n rest
 
 -- --- running a macro ---------------------------------------------------------
 --
@@ -490,11 +488,11 @@ use Expansion.*
 -- `Nothing`.
 @pub
 expanding
-   : (settled : Bool)
-  -> (scope : List (String, Datum))
-  -> (first : Int)
-  -> (run : List TokenTree -> List TokenTree ! Expand)
-  -> (input : List TokenTree)
+   : Bool
+  -> List (String, Datum)
+  -> Int
+  -> (List TokenTree -> List TokenTree ! Expand)
+  -> List TokenTree
   -> Expansion
 expanding settled scope first run input =
   case ran settled scope (\(u : ()) -> run input) first of
@@ -519,13 +517,7 @@ use Ran (Ran)
 -- `body`, run under `Expand`, with `fresh` names numbered from `first`: what
 -- a macro's own tests can run it with, as the compiler does.
 @pub
-ran
-   : {a : Type}
-  -> (settled : Bool)
-  -> (scope : List (String, Datum))
-  -> (body : (u : ()) -> a ! Expand)
-  -> (first : Int)
-  -> Ran a
+ran : {a : Type} -> Bool -> List (String, Datum) -> (() -> a ! Expand) -> Int -> Ran a
 ran settled scope body first =
   (handle body () with
     return x -> \(n : Int) -> Ran x Nil Nil n
@@ -558,7 +550,9 @@ failIn (t :: rest) = failIn rest
 
 find : String -> List (String, Datum) -> Maybe Datum
 find n Nil = Nothing
-find n ((m, d) :: rest) = if n == m then Just d else find n rest
+find n ((m, d) :: rest)
+  | n == m = Just d
+  | otherwise = find n rest
 
 -- A datum as the Idyll that builds it, which the compiler gives the next
 -- macros that ask for it.
@@ -583,7 +577,9 @@ listSource : List String -> String
 listSource xs = "(" ++ S.join " :: " (L.append xs ("Nil" :: Nil)) ++ ")"
 
 intSource : Int -> String
-intSource n = if n < 0 then "0 - " ++ showInt (0 - n) else showInt n
+intSource n
+  | n < 0 = "0 - " ++ showInt (0 - n)
+  | otherwise = showInt n
 
 -- A token as the Idyll that builds it.
 @pub
@@ -711,14 +707,16 @@ isOp op = (op == "*") or ((op == "+") or (op == "?"))
 @terminating
 matched : List Piece -> List TokenTree -> Maybe (List (String, Took), List TokenTree)
 matched Nil ts = Just (Nil, ts)
-matched (Exact p :: ps) (t :: ts) = if same p t then matched ps ts else Nothing
+matched (Exact p :: ps) (t :: ts)
+  | same p t = matched ps ts
+  | otherwise = Nothing
 matched (Exact p :: ps) Nil = Nothing
-matched (Within d inner :: ps) (Group e its at :: ts) =
-  if sameDelim d e
-    then (case matched inner its of
+matched (Within d inner :: ps) (Group e its at :: ts)
+  | sameDelim d e =
+    case matched inner its of
       Just (took, Nil) -> joined took (matched ps ts)
-      _ -> Nothing)
-    else Nothing
+      _ -> Nothing
+  | otherwise = Nothing
 matched (Within d inner :: ps) ts = Nothing
 matched (Var x kind at :: ps) ts =
   case taken kind (stopAt ps) ts of
@@ -767,18 +765,17 @@ joined took (Just (more, rest)) = Just (L.append took more, rest)
 @terminating
 taken : String -> Maybe TokenTree -> List TokenTree -> Maybe (List TokenTree, List TokenTree)
 taken kind stop Nil = Nothing
-taken kind stop (t :: rest) =
-  if kind == "tt"
-    then Just (t :: Nil, rest)
-    else if kind == "ident"
-      then (case t of
-        Word w at -> Just (t :: Nil, rest)
-        _ -> Nothing)
-      else if kind == "lit"
-        then (if isLit t then Just (t :: Nil, rest) else Nothing)
-        else (case upTo stop (t :: rest) Nil of
-          (Nil, more) -> Nothing
-          (these, more) -> Just (these, more))
+taken kind stop (t :: rest)
+  | kind == "tt" = Just (t :: Nil, rest)
+  | kind == "ident" =
+    case t of
+      Word w at -> Just (t :: Nil, rest)
+      _ -> Nothing
+  | kind == "lit" = if isLit t then Just (t :: Nil, rest) else Nothing
+  | otherwise =
+    case upTo stop (t :: rest) Nil of
+      (Nil, more) -> Nothing
+      (these, more) -> Just (these, more)
 
 isLit : TokenTree -> Bool
 isLit (Str s at) = True
@@ -790,8 +787,9 @@ isLit t = False
 @terminating
 upTo : Maybe TokenTree -> List TokenTree -> List TokenTree -> (List TokenTree, List TokenTree)
 upTo stop Nil acc = (L.reverse acc, Nil)
-upTo stop (t :: rest) acc =
-  if ends stop t then (L.reverse acc, t :: rest) else upTo stop rest (t :: acc)
+upTo stop (t :: rest) acc
+  | ends stop t = (L.reverse acc, t :: rest)
+  | otherwise = upTo stop rest (t :: acc)
 
 ends : Maybe TokenTree -> TokenTree -> Bool
 ends (Just s) t = same s t or (isPunct "," t or isPunct ";" t)
@@ -874,12 +872,11 @@ written
   -> Int
   -> Int
   -> List TokenTree ! Expand
-written took inner sep i n =
-  if i >= n
-    then Nil
-    else let
-      once = filled (L.append (nth took i) took) inner
-      more = written took inner sep (i + 1) n
+written took inner sep i n
+  | i >= n = Nil
+  | otherwise =
+    let once = filled (L.append (nth took i) took) inner
+        more = written took inner sep (i + 1) n
     in if i + 1 < n
       then (case sep of
         Just s -> L.append once (s :: more)
@@ -916,9 +913,13 @@ nth (other :: rest) i = nth rest i
 @terminating
 findTook : String -> List (String, Took) -> Maybe Took
 findTook x Nil = Nothing
-findTook x ((y, t) :: rest) = if x == y then Just t else findTook x rest
+findTook x ((y, t) :: rest)
+  | x == y = Just t
+  | otherwise = findTook x rest
 
 @terminating
 itemAt : {a : Type} -> Int -> List a -> Maybe a
 itemAt i Nil = Nothing
-itemAt i (x :: rest) = if i == 0 then Just x else itemAt (i - 1) rest
+itemAt i (x :: rest)
+  | i == 0 = Just x
+  | otherwise = itemAt (i - 1) rest

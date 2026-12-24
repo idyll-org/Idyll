@@ -81,17 +81,13 @@ frontOf : (cfg : Cfg) -> (prelude : String) -> Maybe Prep ! Compiles
 frontOf cfg prelude =
   case (parsedWith (platform cfg) Nothing prelude, parsedWith cfg Nothing "") of
     (Parsed p, Parsed none) ->
-      let
-        base = withPrelude p
-      in let
-        r = withPrelude none
-      in let
-        _ = setRef r.rBase Nil
+      let base = withPrelude p
+      in let r = withPrelude none
+      in let _ = setRef r.rBase Nil
       in (case renameModule r p of
         Just own ->
-          let
-            checked =
-              checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own)
+          let checked =
+                checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own)
           in Just (Prep {
             frBase = base,
             frPre = preludeOrder base own,
@@ -154,11 +150,10 @@ userDerives src toks i =
       if t.kind == RParen
         then False
         else if t.kind == Upper or t.kind == QualUpper
-          then (let
-            w = stringSlice src t.start t.stop
-          in if w == "Display" or w == "Debug" or w == "PartialEq" or w == "PartialOrd"
-            then userDerives src toks (i + 1)
-            else True)
+          then (let w = stringSlice src t.start t.stop
+                in if w == "Display" or w == "Debug" or w == "PartialEq" or w == "PartialOrd"
+                  then userDerives src toks (i + 1)
+                  else True)
           else userDerives src toks (i + 1)
 
 -- ---------------------------------------------------------------------------
@@ -217,91 +212,77 @@ compileSource
   -> (parallel : Bool)
   -> Compiled ! Compiles
 compileSource fr src all direct first entry parallel =
-  let
-    texts = L.map (\(m : ModuleSource) -> m.msText) src.soModules
-  in let
-    paths = L.map (\(m : ModuleSource) -> m.msPath) src.soModules
-  in let
-    toks = L.map laidTokens texts
+  let texts = L.map (\(m : ModuleSource) -> m.msText) src.soModules
+  in let paths = L.map (\(m : ModuleSource) -> m.msPath) src.soModules
+  in let toks = L.map laidTokens texts
   in if L.any (\(tt : (String, Vector Tok)) ->
     (case tt of { (t, ts) -> macroIn t ts 0 })) (L.zip texts toks)
     then Compiled.Beyond "a macro (`docs/MACROS.md`)"
     else if L.any (\(tt : (String, Vector Tok)) ->
       (case tt of { (t, ts) -> deriveIn t ts 0 })) (L.zip texts toks)
       then Compiled.Beyond "a derive written in Idyll (`docs/ELAB.md`)"
-      else let
-        n = L.length texts
-      in let
-        ps = parts src.soName paths texts
-      in let
-        elsewhere = L.append (L.concatMap (\(p : Package) -> p.pkFixities) all) fr.frFixities
-      in let
-        declared =
-          L.map (\(tt : (String, Vector Tok)) ->
-            (case tt of { (t, ts) -> declaredEach t ts })) (L.zip texts toks)
-      in let
-        fixWhole = fixityTable (L.append elsewhere (L.concat declared))
-      in let
-        own = ownFixities (L.concat declared) Nil
-      in (case fixWhole of
-        (whole, True) -> Failed 0
-        (whole, False) ->
-          let
-            partOf =
-              L.foldl (\(m : Map Int Int) (kp : (Int, Part)) ->
-                (case kp of {
-                  (k, p) ->
-                    L.foldl (\(m2 : Map Int Int) (i : Int) ->
-                      M.insert i k m2) m p.ptModules })) M.empty (L.zip (upTo 0 (L.length ps)) ps)
-          in let
-            tables =
-              L.map (\(k : Int) ->
-                (case fixityTable (L.append elsewhere (L.concatMap (\(q : Int) ->
-                  L.concatMap (\(i : Int) -> nthOf Nil declared i) (nthOf (Part {
-                    ptModules = Nil,
-                    ptImports = Nil,
-                    ptRoot = False
-                  }) ps q).ptModules) (reachedParts ps k))) of {
-                  (t, bad) -> t })) (upTo 0 (L.length ps))
-          in let
-            parsed =
-              L.map (\(i : Int) ->
-                parsedWith src.soCfg (Just (nthOf whole tables (M.getOr 0 i partOf))) (nthOf "" texts i)) (upTo 0 n)
-          in (case allParsed parsed Nil of
-            Nothing -> Failed 0
-            Just asts ->
-              let
-                dirs = L.map (\(m : ModuleSource) -> dirOf m.msFile) src.soModules
-              in let
-                firstOwn = maxInt first firstUser
-              in if L.length ps > 1 and (if clash paths asts then False else True)
-                then partedSource fr src all direct firstOwn entry parallel ps asts paths dirs own
-                else let
-                  asts2 =
-                    (if L.length ps > 1
-                      then (case allParsed (L.map (\(t : String) ->
-                        parsedWith src.soCfg (Just whole) t) texts) Nil of {
-                        Just w -> w; Nothing -> asts })
-                      else asts)
-                in let
-                  order =
-                    (case ps of
-                      one :: Nil -> if L.length one.ptModules == n then one.ptModules else upTo 0 n
-                      _ -> upTo 0 n)
-                in let
-                  modules =
-                    L.map (\(i : Int) ->
-                      (nthOf Nil paths i, nthOf emptyAst asts2 i, nthOf Nothing dirs i)) order
-                in let
-                  directNames =
-                    L.map (\(np : (String, Package)) ->
-                      (case np of { (x, p) -> (x, p.pkNames) })) direct
-                in (case renamePart fr.frBase src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
-                  Nothing -> Failed 0
-                  Just m0 ->
-                    (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
-                      Compiled.Done pk -> Compiled.Done { pk | pkFixities = own }
-                      other -> other))))
+      else let n = L.length texts
+           in let ps = parts src.soName paths texts
+           in let elsewhere =
+                    L.append (L.concatMap (\(p : Package) -> p.pkFixities) all) fr.frFixities
+           in let declared =
+                    L.map (\(tt : (String, Vector Tok)) ->
+                      (case tt of { (t, ts) -> declaredEach t ts })) (L.zip texts toks)
+           in let fixWhole = fixityTable (L.append elsewhere (L.concat declared))
+           in let own = ownFixities (L.concat declared) Nil
+           in (case fixWhole of
+             (whole, True) -> Failed 0
+             (whole, False) ->
+               let partOf =
+                     L.foldl (\(m : Map Int Int) (kp : (Int, Part)) ->
+                       (case kp of {
+                         (k, p) ->
+                           L.foldl (\(m2 : Map Int Int) (i : Int) ->
+                             M.insert i k m2) m p.ptModules })) M.empty (L.zip (upTo 0 (L.length ps)) ps)
+               in let tables =
+                        L.map (\(k : Int) ->
+                          (case fixityTable (L.append elsewhere (L.concatMap (\(q : Int) ->
+                            L.concatMap (\(i : Int) -> nthOf Nil declared i) (nthOf (Part {
+                              ptModules = Nil,
+                              ptImports = Nil,
+                              ptRoot = False
+                            }) ps q).ptModules) (reachedParts ps k))) of {
+                            (t, bad) -> t })) (upTo 0 (L.length ps))
+               in let parsed =
+                        L.map (\(i : Int) ->
+                          parsedWith src.soCfg (Just (nthOf whole tables (M.getOr 0 i partOf))) (nthOf "" texts i)) (upTo 0 n)
+               in (case allParsed parsed Nil of
+                 Nothing -> Failed 0
+                 Just asts ->
+                   let dirs = L.map (\(m : ModuleSource) -> dirOf m.msFile) src.soModules
+                   in let firstOwn = maxInt first firstUser
+                   in if L.length ps > 1 and (if clash paths asts then False else True)
+                     then partedSource fr src all direct firstOwn entry parallel ps asts paths dirs own
+                     else let asts2 =
+                                (if L.length ps > 1
+                                  then (case allParsed (L.map (\(t : String) ->
+                                    parsedWith src.soCfg (Just whole) t) texts) Nil of {
+                                    Just w -> w; Nothing -> asts })
+                                  else asts)
+                          in let order =
+                                   (case ps of
+                                     one :: Nil ->
+                                       if L.length one.ptModules == n
+                                         then one.ptModules
+                                         else upTo 0 n
+                                     _ -> upTo 0 n)
+                          in let modules =
+                                   L.map (\(i : Int) ->
+                                     (nthOf Nil paths i, nthOf emptyAst asts2 i, nthOf Nothing dirs i)) order
+                          in let directNames =
+                                   L.map (\(np : (String, Package)) ->
+                                     (case np of { (x, p) -> (x, p.pkNames) })) direct
+                          in (case renamePart fr.frBase src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
+                            Nothing -> Failed 0
+                            Just m0 ->
+                              (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
+                                Compiled.Done pk -> Compiled.Done { pk | pkFixities = own }
+                                other -> other))))
 
 emptyAst : Program
 emptyAst =
@@ -347,13 +328,12 @@ checkedPackage fr m all entry =
   case m.mexports of
     e :: more -> Compiled.Beyond "what C may call (`@export`)"
     Nil ->
-      let
-        first = checkEntry fr.frChecked all (sccModule fr.frPre m) entry
-      in let
-        again =
-          (case first of
-            (d, ck, Nil) -> first
-            (d, ck, ahead) -> checkEntry fr.frChecked all (sccModuleWith fr.frPre m ahead) entry)
+      let first = checkEntry fr.frChecked all (sccModule fr.frPre m) entry
+      in let again =
+               (case first of
+                 (d, ck, Nil) -> first
+                 (d, ck, ahead) ->
+                   checkEntry fr.frChecked all (sccModuleWith fr.frPre m ahead) entry)
       in (case again of
         (d, ck, ahead) ->
           if S.startsWith "(unsupported" d
@@ -388,17 +368,14 @@ partedSource
   -> (own : List (String, Fixity))
   -> Compiled ! Compiles
 partedSource fr src all direct first entry parallel ps asts paths dirs own =
-  let
-    everything =
-      L.map (\(i : Int) ->
-        (nthOf Nil paths i, nthOf emptyAst asts i, nthOf Nothing dirs i)) (upTo 0 (L.length asts))
-  in let
-    vis = packageMentionsVisibility everything
-  in let
-    directNames =
-      L.map (\(np : (String, Package)) -> (case np of { (x, p) -> (x, p.pkNames) })) direct
-  in let
-    inOrder = (\(u : ()) -> partsFrom fr src all directNames entry ps paths asts dirs vis first Nil)
+  let everything =
+        L.map (\(i : Int) ->
+          (nthOf Nil paths i, nthOf emptyAst asts i, nthOf Nothing dirs i)) (upTo 0 (L.length asts))
+  in let vis = packageMentionsVisibility everything
+  in let directNames =
+           L.map (\(np : (String, Package)) -> (case np of { (x, p) -> (x, p.pkNames) })) direct
+  in let inOrder =
+           (\(u : ()) -> partsFrom fr src all directNames entry ps paths asts dirs vis first Nil)
   in if parallel and L.length ps * partWindow <= packageSlot
     then (case windowsFrom fr src all directNames entry (L.length ps - 1) ps paths asts dirs vis first 0 Nil False of
       Just c -> c
@@ -426,10 +403,9 @@ checkPart
   -> (next : Int)
   -> Compiled ! Compiles
 checkPart fr src all directNames entry part imported paths asts dirs vis next =
-  let
-    modules =
-      L.map (\(i : Int) ->
-        (nthOf Nil paths i, nthOf emptyAst asts i, nthOf Nothing dirs i)) part.ptModules
+  let modules =
+        L.map (\(i : Int) ->
+          (nthOf Nil paths i, nthOf emptyAst asts i, nthOf Nothing dirs i)) part.ptModules
   in case renamePart fr.frBase src.soName modules directNames next part.ptRoot vis (L.map (\(p
      : Package) ->
     p.pkNames) imported) of
@@ -464,12 +440,9 @@ windowsFrom
 windowsFrom fr src all directNames entry root Nil paths asts dirs vis base k done failed =
   Just (Failed 0)
 windowsFrom fr src all directNames entry root (part :: rest) paths asts dirs vis base k done failed =
-  let
-    first = base + k * partWindow
-  in let
-    imported = L.map (\(j : Int) -> nthOf Nothing done j) part.ptImports
-  in let
-    checked = allJust imported Nil
+  let first = base + k * partWindow
+  in let imported = L.map (\(j : Int) -> nthOf Nothing done j) part.ptImports
+  in let checked = allJust imported Nil
   in if k == root
     then (case checked of
       Nothing -> Just (Failed 0)
@@ -520,8 +493,7 @@ partsFrom
 partsFrom fr src all directNames entry Nil paths asts dirs vis next done =
   Compiled.Done (merge done)
 partsFrom fr src all directNames entry (part :: rest) paths asts dirs vis next done =
-  let
-    imported = L.map (\(j : Int) -> nthOf emptyPkg done j) part.ptImports
+  let imported = L.map (\(j : Int) -> nthOf emptyPkg done j) part.ptImports
   in case checkPart fr src all directNames entry part imported paths asts dirs vis next of
     Compiled.Done pk ->
       partsFrom fr src all directNames entry rest paths asts dirs vis (alignTo 4096 pk.pkEnd) (L.append done (pk :: Nil))
@@ -545,8 +517,7 @@ stdSource cfg =
     soModules = L.map (\(pt : (String, String)) ->
       (case pt of
         (path, text) ->
-          let
-            file = (if path == "" then "Lib" else S.join "/" (S.split "." path))
+          let file = (if path == "" then "Lib" else S.join "/" (S.split "." path))
           in ModuleSource {
             msPath = (if path == "" then Nil else S.split "." path),
             msName = "",
@@ -587,8 +558,7 @@ record Built = { bdCompiled : Map Int Package, bdFailed : List String }
 -- `root` and everything it depends on, dependencies first (`closure`).
 closureOf : (g : Graph) -> (root : Int) -> List Int ! Div
 closureOf g root =
-  let
-    wanted = wantedFrom g (root :: Nil) M.empty
+  let wanted = wantedFrom g (root :: Nil) M.empty
   in L.filter (\(i : Int) -> M.member i wanted) (L.map (\(p : GPackage) -> p.gpId) g.grPackages)
 
 wantedFrom : (g : Graph) -> (todo : List Int) -> (seen : Map Int Bool) -> Map Int Bool ! Div
@@ -669,31 +639,28 @@ graphFrom
 graphFrom fr std g parallel Nil place b = Done b
 graphFrom fr std g parallel ((pkg, cfg) :: rest) place b =
   if L.isEmpty b.bdFailed
-    then let
-      closure = L.filter (\(i : Int) -> i != pkg.gpId) (closureOf g pkg.gpId)
-    in if L.all (\(i : Int) -> M.member i b.bdCompiled) closure
-      then let
-        all = std :: L.map (\(i : Int) -> M.getOr emptyPkg i b.bdCompiled) closure
-      in let
-        direct =
-          ("Std", std) :: L.map (\(dn : (Int, String)) ->
-            (case dn of {
-              (d, x) -> (x, M.getOr emptyPkg d b.bdCompiled) })) (L.zip pkg.gpDeps pkg.gpDepNames)
-      in let
-        source =
-          Source {
-            soName = pkg.gpName,
-            soVersion = pkg.gpVersion,
-            soCfg = cfg,
-            soModules = rootFirst pkg.gpModules
-          }
-      in (case compileSource fr source all direct (maxInt (slotAt place) std.pkEnd) True parallel of
-        Compiled.Done p ->
-          graphFrom fr std g parallel rest (place + 1) { b | bdCompiled = M.insert pkg.gpId p b.bdCompiled }
-        Failed end ->
-          graphFrom fr std g parallel rest (place + 1) { b | bdFailed = L.append b.bdFailed (pkg.gpName :: Nil) }
-        Compiled.Beyond w -> Beyond w)
-      else graphFrom fr std g parallel rest (place + 1) b
+    then let closure = L.filter (\(i : Int) -> i != pkg.gpId) (closureOf g pkg.gpId)
+         in if L.all (\(i : Int) -> M.member i b.bdCompiled) closure
+           then let all = std :: L.map (\(i : Int) -> M.getOr emptyPkg i b.bdCompiled) closure
+                in let direct =
+                         ("Std", std) :: L.map (\(dn : (Int, String)) ->
+                           (case dn of {
+                             (d, x) ->
+                               (x, M.getOr emptyPkg d b.bdCompiled) })) (L.zip pkg.gpDeps pkg.gpDepNames)
+                in let source =
+                         Source {
+                           soName = pkg.gpName,
+                           soVersion = pkg.gpVersion,
+                           soCfg = cfg,
+                           soModules = rootFirst pkg.gpModules
+                         }
+                in (case compileSource fr source all direct (maxInt (slotAt place) std.pkEnd) True parallel of
+                  Compiled.Done p ->
+                    graphFrom fr std g parallel rest (place + 1) { b | bdCompiled = M.insert pkg.gpId p b.bdCompiled }
+                  Failed end ->
+                    graphFrom fr std g parallel rest (place + 1) { b | bdFailed = L.append b.bdFailed (pkg.gpName :: Nil) }
+                  Compiled.Beyond w -> Beyond w)
+           else graphFrom fr std g parallel rest (place + 1) b
     else Done b
 
 -- The modules, the root's first, the rest as they were.
@@ -727,17 +694,15 @@ linkedProgram
 linkedProgram fr std packages mark =
   case (L.reverse packages, parsedWith fixed Nothing "") of
     (root :: revDeps, Parsed none) ->
-      let
-        deps = L.reverse revDeps
-      in let
-        withStd = (if L.any (\(p : Package) -> p.pkName == "Std") deps then deps else std :: deps)
+      let deps = L.reverse revDeps
+      in let withStd =
+               (if L.any (\(p : Package) -> p.pkName == "Std") deps then deps else std :: deps)
       in (case renamePart fr.frBase "Main" ((Nil, none, Nothing) :: Nil) (("Std", std.pkNames) :: Nil) (maxInt std.pkEnd firstUser) True False Nil of
         Nothing -> Not "(not linked)"
         Just m ->
           (case checkEntry fr.frChecked (std :: Nil) (sccModule fr.frPre m) False of
             (d, ck, ahead) ->
-              let
-                linked = link { ck | ckCompiled = root } withStd
+              let linked = link { ck | ckCompiled = root } withStd
               in (case root.pkCode.cdBody of
                 Nothing -> Not "(nothing to run)"
                 Just b ->
@@ -769,18 +734,15 @@ metasFrom s start i seen acc =
   if i >= S.byteLength s
     then stringSlice s start i :: acc
     else if stringByteAt s i == 63
-      then let
-        j = digitsEnd s (i + 1)
-      in if j > i + 1
-        then let
-          key = stringSlice s (i + 1) j
-        in (case M.lookup key seen of
-          Just n -> metasFrom s j j seen (showInt n :: stringSlice s start (i + 1) :: acc)
-          Nothing ->
-            let
-              n = M.size seen
-            in metasFrom s j j (M.insert key n seen) (showInt n :: stringSlice s start (i + 1) :: acc))
-        else metasFrom s start (i + 1) seen acc
+      then let j = digitsEnd s (i + 1)
+           in if j > i + 1
+             then let key = stringSlice s (i + 1) j
+                  in (case M.lookup key seen of
+                    Just n -> metasFrom s j j seen (showInt n :: stringSlice s start (i + 1) :: acc)
+                    Nothing ->
+                      let n = M.size seen
+                      in metasFrom s j j (M.insert key n seen) (showInt n :: stringSlice s start (i + 1) :: acc))
+             else metasFrom s start (i + 1) seen acc
       else metasFrom s start (i + 1) seen acc
 
 digitsEnd : (s : String) -> (i : Int) -> Int ! Div
@@ -816,10 +778,8 @@ buildCut fr std entry config mark =
         Beyond w -> Not ("(unsupported " ++ w ++ ")")
         Stopped d -> Not ("(stopped) " ++ d.dgMsg)
         Done flags ->
-          let
-            backend = backendOf config.cfProfile entry
-          in let
-            cfgs = L.map (cfgFor config.cfProfile backend) flags
+          let backend = backendOf config.cfProfile entry
+          in let cfgs = L.map (cfgFor config.cfProfile backend) flags
           in if L.any (\(p : GPackage) -> p.gpName == "Std") g.grPackages
             then Not "(unsupported a package called Std)"
             else (case compileGraph fr std g cfgs (parallelParts entry) of
@@ -831,10 +791,8 @@ buildCut fr std entry config mark =
                   Nil ->
                     (case g.grRoots of
                       root :: others ->
-                        let
-                          ids = closureOf g root
-                        in let
-                          rp = packageAt g root
+                        let ids = closureOf g root
+                        in let rp = packageAt g root
                         in (case linkedProgram fr std (L.map (\(i : Int) ->
                           M.getOr emptyPkg i b.bdCompiled) ids) mark of
                           Made.Cut cut ranMain ty x y ->
@@ -849,11 +807,10 @@ buildCut fr std entry config mark =
 -- the tests set none.)
 parallelParts : (path : String) -> Bool ! {Fs, Div}
 parallelParts path =
-  let
-    m =
-      (case findWorkspace path of
-        Ok (Just ws) -> Just ws.wsManifest
-        _ -> findManifest path)
+  let m =
+        (case findWorkspace path of
+          Ok (Just ws) -> Just ws.wsManifest
+          _ -> findManifest path)
   in case m of
     Just man -> (case man.mBuild.bsParallel of { Just p -> p; Nothing -> False })
     Nothing -> False

@@ -233,3 +233,55 @@ fn what_a_let_was_worked_out_to_under_a_meaning_tried_goes_with_it() {
     let wrong = "w = (\\q -> let T = VecOf q in Pick q (VCons 1 VNil : T)) P\n\n";
     assert!(!diags(&pipeline::check(&format!("{src}{wrong}1\n"), &OPTIONS)).is_empty());
 }
+
+// --- a term put off is still charged ------------------------------------------
+
+/// Two types with a constructor `Wrap` of one field of type `field`, both
+/// in scope, and `unA` taking the first apart: a `Wrap` whose type only
+/// what comes after it says is put off to the end of its definition.
+fn wraps(field: &str) -> String {
+    format!(
+        "data A = Wrap ({field})\ndata B = Wrap ({field})\nuse A.*\nuse B.*\n\n\
+         unA : A -> {field}\nunA (A.Wrap x) = x\n\n"
+    )
+}
+
+#[test]
+fn a_term_put_off_uses_what_it_uses() {
+    // `f` is erased, and the `Wrap` chosen at the end keeps it
+    let src = format!("{}useErased : (f : [0] Int -> Int) -> Int\nuseErased f =\n  let a = Wrap f\n  in unA a 41\n\nuseErased (\\x -> x + 1)\n", wraps("Int -> Int"));
+    assert!(format!("{:?}", rejected(&src).diagnostics).contains("f has grade 0, but is used once"), "{src}");
+    // (and under a lambda)
+    let src = format!("{}useErased : (f : [0] Int -> Int) -> Int\nuseErased f = (\\(n : Int) -> let a = Wrap f in unA a n) 41\n\nuseErased (\\x -> x + 1)\n", wraps("Int -> Int"));
+    assert!(format!("{:?}", rejected(&src).diagnostics).contains("f has grade 0, but is used once"), "{src}");
+    // what it uses as it should is as it was
+    let src = format!("{}useOnce : (f : [1] Int -> Int) -> Int\nuseOnce f =\n  let a = Wrap f\n  in unA a 41\n\nuseOnce (\\x -> x + 1)\n", wraps("Int -> Int"));
+    assert_eq!(value(&src), "42");
+}
+
+#[test]
+fn a_term_put_off_has_the_effects_it_has() {
+    let pure = format!("{}pure : () -> Int\npure u =\n  let a = Wrap (abort \"no\")\n  in unA a\n\n", wraps("Int"));
+    let out = rejected(&format!("{pure}pure ()\n"));
+    assert_eq!(diags(&out), ["effects not allowed"]);
+    // (as the same with the constructor written in full is)
+    let full = pure.replace("Wrap (abort", "A.Wrap (abort");
+    assert_eq!(diags(&rejected(&format!("{full}pure ()\n"))), ["effects not allowed"]);
+    // under a lambda, and in the program's expression
+    let lam = format!("{}pure : () -> Int\npure u = (\\(n : Int) -> let a = Wrap (abort \"no\") in unA a + n) 1\n\npure ()\n", wraps("Int"));
+    assert_eq!(diags(&rejected(&lam)), ["effects not allowed"]);
+    // a type says it may, and it may
+    let said = format!("{}aborts : () -> Int ! Abort\naborts u =\n  let a = Wrap 3\n  in unA a\n\naborts ()\n", wraps("Int"));
+    assert_eq!(value(&said), "3");
+}
+
+#[test]
+fn a_linear_value_given_to_a_term_put_off_is_used() {
+    let src = format!(
+        "use Std.Collections.MArray (MArray, new, write, freeze)\n\n{}\
+         go : () -> (Array Int, Array Int)\ngo u =\n  let m = new 2 0\n      a = Wrap m\n  \
+         in (freeze (write (unA a) 0 1), freeze (write m 1 2))\n\ngo ()\n",
+        wraps("MArray Int")
+    );
+    assert_eq!(diags(&rejected(&src)), ["a linear value used more than once"]);
+}
