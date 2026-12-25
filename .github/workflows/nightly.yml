@@ -7,9 +7,11 @@
 # release is replaced each time; it is a pre-release, so `/releases/latest`
 # never names it. `idyllup default nightly` is how a machine follows it.
 #
-# When no macOS arm64 runner takes release.yml's Apple-silicon build, the
-# release is published without it, its notes say so, and apple.yml attaches
-# it once a runner is free and while `nightly` is still at that commit.
+# When no runner takes release.yml's Apple-silicon build, the release is
+# published without it, its notes say so, and apple.yml attaches it once a
+# runner is free and while `nightly` is still at that commit. Until then, the
+# newest one from before it is kept under `nightly-aarch64-apple-darwin`
+# (.github/release/keep-apple.sh), which idyllup installs instead.
 
 name: nightly
 
@@ -71,7 +73,7 @@ jobs:
       commit: ${{ needs.changed.outputs.commit }}
 
   # Published when release.yml's `assets` was: with every required target,
-  # and with Apple silicon's too unless no macOS arm64 runner took it, when
+  # and with Apple silicon's too unless no runner took it, when
   # apple.yml attaches it later. `build`, as a whole, then ends cancelled or
   # failed, so this says when it runs; with no `assets` to download it fails.
   # Not in a run that was cancelled.
@@ -108,7 +110,10 @@ jobs:
           if [ ! -f artifacts/idyll-aarch64-apple-darwin.tar.gz ]; then
             notes="$notes
 
-          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a macOS arm64 runner has built it."
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a runner has built it. Until then \`idyllup install nightly\` installs the newest one from before it."
+            # A release that cannot be kept does not hold this one up.
+            .github/release/keep-apple.sh nightly \
+              || echo "::warning::the Apple-silicon build of the nightly release being replaced was not kept"
           fi
           git tag -f nightly
           git push -f origin refs/tags/nightly

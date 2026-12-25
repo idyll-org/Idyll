@@ -1,0 +1,8 @@
+step : Int -> Int
+step n
+  | n < 0 = twice n
+  | n == 0 = 1
+  | otherwise = n
+  where
+    twice : Int -> Int
+    twice k = k * 2

@@ -111,6 +111,55 @@ fn a_partial_application_waits_for_the_rest() {
     has(&text, "<cocase {\n    apply(a_N: i64; k_N: ptr) =>\n      idyll:Main/add(1, a_N; k_N)\n  } | μ̃ f_N: ptr.\n    <f_N | apply(2; μ̃ answer_N: i64.");
 }
 
+/// Functions a pipeline is made of: one given all it takes, and one given
+/// all but the list it is piped.
+const STAGES: &str = "scale : Int -> List Int -> List Int\n\
+                      scale k Nil = Nil\n\
+                      scale k (x :: xs) = x * k :: scale k xs\n\n\
+                      total : List Int -> Int\n\
+                      total Nil = 0\n\
+                      total (x :: xs) = x + total xs\n\n";
+
+#[test]
+fn a_pipe_is_the_call_it_makes() {
+    // `x |> f` and `f <| x` are `f x`: each stage is the call it would be
+    // written as, with no object made of `scale 2` and no call of the
+    // prelude's pipes, which are left out
+    let nested = lowered(&format!("{STAGES}f : List Int -> Int\nf xs = total (scale 3 (scale 2 xs))\n\nf (1 :: 2 :: Nil)\n"));
+    let forward = lowered(&format!("{STAGES}f : List Int -> Int\nf xs = xs |> scale 2 |> scale 3 |> total\n\nf (1 :: 2 :: Nil)\n"));
+    let backward = lowered(&format!("{STAGES}f : List Int -> Int\nf xs = total <| scale 3 <| scale 2 xs\n\nf (1 :: 2 :: Nil)\n"));
+    has(&nested, "idyll:Main/scale(2, xs_N; μ̃ v_N: ptr.");
+    assert_eq!(forward, nested);
+    assert_eq!(backward, nested);
+    // and so is what a pipe gives, given more
+    let add = "add : Int -> Int -> Int\nadd a b = a + b\n\n";
+    assert_eq!(lowered(&format!("{add}(5 |> add) 6\n")), lowered(&format!("{add}add 5 6\n")));
+    // as is a section, which is given its operand where it is called; but
+    // a pipe given less is the prelude's function, waiting for the rest
+    let section = lowered(&format!("{STAGES}let g = (|> total) in g (1 :: Nil)\n"));
+    has(&section, "apply(v_section_N_N: ptr; k_N: ptr) ! {} =>\n      idyll:Main/total(v_section_N_N; k_N)");
+    let partial = lowered(&format!("{STAGES}let g = (|>) (1 :: Nil) in g total\n"));
+    has(&partial, "def idyll:Prelude/\"|>\"");
+}
+
+#[test]
+fn a_pipe_computes_what_it_is_given_first() {
+    // `x |> f` computes `x` before `f`, which `f x` would not: where both
+    // do something, `x` is bound first
+    let src = "tick : Int -> Int ! Console\n\
+               tick n =\n  let\n    u = printInt n\n  in n\n\n\
+               pick : Int -> (Int -> Int) ! Console\n\
+               pick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\n\
+               main : () -> () ! Console\n\
+               main u = printInt (tick 1 |> pick 2)\n";
+    let text = lowered(src);
+    has(&text, "idyll:Main/tick(1; μ̃ x_N: i64.\n    idyll:Main/pick(2; μ̃ r_N: ptr.");
+    assert!(!text.contains("\"|>\""), "{text}");
+    // `f <| x` computes `f` first, as `f x` does
+    let text = lowered(&src.replace("tick 1 |> pick 2", "pick 2 <| tick 1"));
+    has(&text, "idyll:Main/pick(2; μ̃ r_N: ptr.\n    idyll:Main/tick(1; μ̃ v_N: i64.");
+}
+
 #[test]
 fn a_recursive_definition_inside_another_is_lifted() {
     let nat = "data Nat = Z | S Nat\n\nuse Nat.*\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\n";

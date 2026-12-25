@@ -366,6 +366,67 @@ This is about explicit arguments, in parentheses. It doesn't touch:
 
 `idyll lint`'s `unused-binder` rule finds these and drops the names.
 
+### Pipes for a chain of calls on one value
+
+*Chris*, 2026-12-24: "where you have some data and you want to call
+successive functions on it like OO languages have `.` chains".
+
+`x |> f` is `f x`, and `f <| x` is `f x` too (the prelude's, both looser
+than every other operator). When a value goes through one function after
+another, write the value first and pipe it through them, so the steps read
+in the order they happen.
+
+Before:
+
+```idris
+sumOfEvenSquares : List Int -> Int
+sumOfEvenSquares xs = sum (map (\x -> x * x) (filter (\x -> x % 2 == 0) xs))
+```
+
+After:
+
+```idris
+sumOfEvenSquares : List Int -> Int
+sumOfEvenSquares xs = xs |> filter (\x -> x % 2 == 0) |> map (\x -> x * x) |> sum
+```
+
+Each step is given the value as its last argument, so a step can be a
+function given the rest of what it takes, as `filter (\x -> ..)` is. A
+chain too long for its line puts each step on a line of its own (see
+[Pipe chains](#pipe-chains)):
+
+```idris
+build : () -> Result String Output ! Process
+build () =
+  command "make"
+    |> withArgs #["-j", "4"]
+    |> withDir "build"
+    |> runCommand
+```
+
+`<|` saves the parentheses around a last argument that is a long
+expression:
+
+```idris
+report : List Int -> () ! Console
+report xs = putStrLn <| "even squares: " ++ showInt (sumOfEvenSquares xs)
+```
+
+Keep the nested calls where a pipe doesn't help:
+
+- **One or two calls.** `showInt (length xs)` stays as it is; `xs |> f` for
+  a single `f xs` adds nothing.
+- **The value isn't every step's last argument.** Piping it would need a
+  lambda for each step; give the steps names in a `let` block instead.
+- **Both pipes in one expression.** Don't mix `|>` and `<|`.
+
+A function written to be piped takes the value it works on last, as Std's
+`map`, `filter` and `foldl` and `Std.Process`'s `with..` builders do.
+
+A pipe costs nothing at run time: `x |> f` is compiled as the call `f x`
+(idyll-org/idyll#219). `idyll lint`'s rule `pipe` finds a chain of three or
+more nested calls and rewrites it (docs/LINT.md).
+
 ### Attributes on their own line
 
 As in section 1: `@pub` above the declaration, not in front of it on its
@@ -378,7 +439,8 @@ Before you write or change Idyll code in any idyll-org repository:
 1. Read this file.
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
-   constructor or a name a type never uses.
+   constructor, a name a type never uses or nested calls that should be a
+   pipe.
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,

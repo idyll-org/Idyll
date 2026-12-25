@@ -72,6 +72,42 @@ fn a_pipeline_reads_in_the_order_it_runs() {
 }
 
 #[test]
+fn a_pipeline_does_what_it_does_in_the_order_it_reads() {
+    // what `x` does is done before what computing `f` does, for `x |> f`;
+    // after it, for `f <| x`
+    let src = "tick : Int -> Int ! Console\n\
+               tick n =\n  let\n    u = printInt n\n  in n\n\n\
+               pick : Int -> (Int -> Int) ! Console\n\
+               pick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\n\
+               main : () -> () ! Console\n\
+               main u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n";
+    let out = run(src);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", diags(&out));
+    assert_eq!(out.printed, "1\n2\n12\n4\n3\n34\n");
+}
+
+#[test]
+fn a_pipeline_takes_a_linear_value_through_and_finds_auto_arguments() {
+    // a value used once goes from stage to stage, as a `Command` of
+    // `Std.Process` does, and the last stage does something with it; a
+    // stage with implicit and auto arguments has them found
+    let src = "record Job = { name : String [], steps : Int [] }\n\n\
+               start : String -> Job\nstart s = Job { name = [s], steps = [0] }\n\n\
+               step : Int -> (j : [1] Job) -> Job\n\
+               step n (Job { name = nm, steps = bs }) = let [s] = bs in Job { name = nm, steps = [s + n] }\n\n\
+               finish : (j : [1] Job) -> () ! Console\n\
+               finish (Job { name = bn, steps = bs }) = let [nm] = bn in let [s] = bs in putStrLn (nm ++ \" \" ++ showInt s)\n\n\
+               size : {a : Type} -> List a -> Int\nsize Nil = 0\nsize (x :: xs) = 1 + size xs\n\n\
+               shown : {a : Type} -> {auto d : Debug a} -> a -> String\nshown x = debug x\n\n\
+               main : () -> () ! Console\n\
+               main u =\n  let\n    a = start \"make\" |> step 2 |> step 3 |> finish\n    \
+               b = printInt (1 :: 2 :: 3 :: Nil |> size)\n  in putStrLn (shown <| Just 7)\n";
+    let out = run(src);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", diags(&out));
+    assert_eq!(out.printed, "make 5\n3\nJust(7)\n");
+}
+
+#[test]
 fn a_section_waits_for_the_operand_it_is_missing() {
     let src = "((+ 1) 2, (10 -) 3, (- 1) 10, (:: Nil) 7, (\"a\" ++) \"b\")\n";
     assert_eq!(result(src), "(3, 7, 9, 7 :: Nil, \"ab\") : (Int, Int, Int, List Int, String)");

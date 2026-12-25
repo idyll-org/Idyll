@@ -169,6 +169,21 @@ fn a_local_function_is_shown_by_its_name_and_a_types_by_how_idyll_writes_it() {
 }
 
 #[test]
+fn a_pipe_to_debug_is_the_call_it_makes() {
+    // the call a pipe makes is a step where the pipe was written, and no
+    // object is made of the stage written after it
+    let src = "scale : Int -> List Int -> List Int\nscale k Nil = Nil\nscale k (x :: xs) = x * k :: scale k xs\n\n\
+               total : List Int -> Int\ntotal Nil = 0\ntotal (x :: xs) = x + total xs\n\n\
+               main : () -> () ! Console\nmain u = printInt (1 :: 2 :: Nil |> scale 2 |> scale 3 |> total)\n";
+    let (package, dir) = package("pipes", src);
+    let (debug, plain) = both(&package, &dir);
+    let text = debug.to_string();
+    assert!(!text.contains("\"|>\"") && !text.contains("cocase"), "{text}");
+    assert_eq!(debug.stripped().to_string(), plain.to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_program_to_debug_is_the_program_without_its_positions() {
     let (package, dir) = package("same", PROGRAM);
     let (debug, plain) = both(&package, &dir);

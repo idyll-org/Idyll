@@ -195,6 +195,17 @@ pub struct Manifest {
     pub problems: Vec<String>,
     /// `[build]`: how much of a build runs at once (see [`crate::jobs`]).
     pub build: crate::jobs::BuildSection,
+    /// `[lint]`: the lints `idyll lint` leaves out, and those it fails on
+    /// (see [`crate::lint`]).
+    pub lint: LintSection,
+}
+
+/// What a manifest's `[lint]` says: `allow = ["ctor-prefix"]`,
+/// `deny = ["guards"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LintSection {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
 }
 
 /// What a workspace's root manifest says about the workspace -- see
@@ -1167,7 +1178,7 @@ fn mistakes(a: &[char], b: &[char]) -> usize {
 
 /// The sections a manifest has, as they are written.
 const SECTIONS: &[&str] = &[
-    "package", "dependencies", "features", "build", "workspace", "workspace.package", "workspace.dependencies",
+    "package", "dependencies", "features", "build", "lint", "workspace", "workspace.package", "workspace.dependencies",
     "profile.debug", "profile.release",
 ];
 
@@ -1205,6 +1216,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut inherits = Inherits::default();
     let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     let mut build = crate::jobs::BuildSection::default();
+    let mut lint = LintSection::default();
 
     for statement in statements(text) {
         said.line = statement.line;
@@ -1316,6 +1328,12 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     Err(why) => said.problem(why),
                 }
             }
+            // which lints are off, and which fail
+            "lint" => match key {
+                "allow" => lint.allow = string_array(value),
+                "deny" => lint.deny = string_array(value),
+                _ => said.unknown_key(key, "lint", &["allow", "deny"]),
+            },
             // how much of a build runs at once
             "build" => match key {
                 "jobs" => build.jobs = crate::jobs::parse_jobs(unquote(value)),
@@ -1373,6 +1391,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         workspace,
         problems,
         build,
+        lint,
     };
     (manifest, inherits)
 }
