@@ -5219,6 +5219,7 @@ carries on after an error, so one input can report several problems.
 | `a row has one State at most` | a row with one effect at two different parameters, `{State String, State Int}`; see [Your own effects](#your-own-effects) |
 | `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div` |
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
+| `effects known only inside` | an alternative, a handler's clause or a `let` has an effect told by something bound in it, `Exn t` with the hidden `t` of a constructor it matched; handle it there |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
 | `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq` and no `Sequence` instance (or, as a pattern, no `@seq`), or an `@seq` that names the wrong constructors |
