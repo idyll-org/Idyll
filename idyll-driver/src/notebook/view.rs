@@ -57,6 +57,12 @@ use std::time::{Duration, Instant};
 /// How long after a change the notebook is saved, and read again.
 const SETTLE: Duration = Duration::from_millis(500);
 
+/// How long the answer box's text has to stay as it is before the box
+/// shows what was said of it (red or green) and a right answer keeps the
+/// lesson done: so that an answer met on the way to another (`y` on the
+/// way to `yes`, `Type` on the way to `Type 1`) does not flash.
+const BOX_SETTLE: Duration = Duration::from_millis(350);
+
 /// How wide the screen has to be for the side pane to go beside the
 /// notebook, rather than float over it.
 const SIDE_ROOM: u16 = 100;
@@ -183,8 +189,16 @@ pub struct View {
     /// shows it only while its text is still that
     box_said: Option<(String, Verdict)>,
     /// the text a live check is out for: one at a time, so that a check
-    /// never piles up behind keys typed faster than the checker answers
+    /// never piles up behind keys typed faster than the checker answers (in
+    /// a lesson with an exercise, the empty text, while the exercise's check
+    /// is out)
     box_asked: Option<String>,
+    /// when the box's text last changed, until it has stayed as it is for
+    /// [`BOX_SETTLE`] or the box is left: till then the box shows no colour,
+    /// and a right answer does not keep the lesson done yet
+    box_typed: Option<Instant>,
+    /// whether what the box last said right has kept the lesson done
+    box_kept: bool,
     /// what the course said last (a check's verdict, a hint), shown above
     /// the prompt in place of the last entry's answer
     note: Option<(String, String)>,
@@ -352,6 +366,8 @@ impl View {
             answer_box: Prompt::default(),
             box_said: None,
             box_asked: None,
+            box_typed: None,
+            box_kept: false,
             note: None,
             goals: Vec::new(),
             proof: None,
@@ -661,7 +677,7 @@ impl View {
     }
 
     pub fn busy(&self) -> bool {
-        self.running.is_some() || !self.queued.is_empty() || !self.loaded || self.dirty.is_some()
+        self.running.is_some() || !self.queued.is_empty() || !self.loaded || self.dirty.is_some() || self.box_asked.is_some() || self.box_typed.is_some()
     }
 
     /// Whether the notebook has changes not saved yet.
@@ -690,6 +706,10 @@ impl View {
     /// Time passing: a moment after the last change the notebook is saved,
     /// and what to send the worker then.
     pub fn tick(&mut self, now: Instant) -> Option<Request> {
+        if self.box_typed.is_some_and(|typed| now.duration_since(typed) >= BOX_SETTLE) {
+            self.box_typed = None;
+            self.box_settled();
+        }
         let changed = self.dirty?;
         if now.duration_since(changed) < SETTLE {
             return None;
@@ -1488,7 +1508,12 @@ impl View {
     fn menu(&self, prefix: char) -> (&'static str, Vec<(&'static str, &'static str)>) {
         match prefix {
             'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
-            'L' => ("Space L · the lesson", vec![("a", "the answer box"), ("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")]),
+            'L' => {
+                // (a lesson with an exercise has nothing to type in its box)
+                let mut entries = vec![("a", "the answer box"), ("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")];
+                entries.retain(|(k, _)| *k != "a" || self.answered());
+                ("Space L · the lesson", entries)
+            }
             'l' => ("Space l · language", vec![("h", "what the name is (hover)"), ("d", "go to its definition"), ("f", "set out the cell (idyll fmt)")]),
             'g' => ("Space g · goals", vec![("g", "the goals pane"), ("p", "proof search on a goal"), ("t", "tactic mode on a goal")]),
             _ => {
@@ -1716,9 +1741,14 @@ impl View {
                     self.focus = Focus::Edit;
                 }
                 if self.answer_box.text() != before {
+                    self.box_typed = Some(Instant::now());
                     step.requests.extend(self.check_live());
                 }
             }
+        }
+        // the box left: what was said of it shows at once
+        if self.focus != Focus::Answer && self.box_typed.take().is_some() {
+            self.box_settled();
         }
     }
 
@@ -1737,13 +1767,16 @@ impl View {
                     Verdict::Unfinished("the code does not check yet".into())
                 } else if !self.goals.is_empty() {
                     let n = self.goals.len();
-                    Verdict::Unfinished(if n == 1 { "there is a goal still to fill".into() } else { format!("there are {n} goals still to fill") })
+                    Verdict::Unfinished(if n == 1 { "a goal is still to fill".into() } else { format!("{n} goals are still to fill") })
                 } else if let Some(why) = exercise.and_then(|i| learn::trusted(self.notebook.cell_text(i))) {
                     Verdict::Wrong(why)
                 } else {
-                    return Some(Request::Live { generation: self.generation, input: String::new(), steps: learn::checks(lesson) });
+                    let steps = learn::checks(lesson);
+                    self.box_asked = Some(String::new());
+                    return Some(Request::Live { generation: self.generation, input: String::new(), steps });
                 };
-                self.box_said = Some((String::new(), verdict));
+                self.box_asked = None;
+                self.said_of_box(String::new(), verdict);
                 None
             }
             Some(Answer::Said(yes, no)) => {
@@ -1773,6 +1806,7 @@ impl View {
     fn live(&mut self, generation: u64, input: String, verdict: Verdict) -> Option<Request> {
         if !self.answered() {
             if generation == self.generation {
+                self.box_asked = None;
                 self.said_of_box(input, verdict);
             }
             return None;
@@ -1788,17 +1822,31 @@ impl View {
         }
     }
 
-    /// Keep what was said of the box, and when it is newly right, the lesson
-    /// as done, as a right `:answer` or `Space L k` keeps it.
+    /// Keep what was said of the box, and, once the box has settled, the
+    /// lesson as done if it is newly right (see [`View::box_settled`]).
     fn said_of_box(&mut self, input: String, verdict: Verdict) {
         let was_right = matches!(&self.box_said, Some((i, Verdict::Right(_))) if *i == input);
-        if let (Verdict::Right(said), false) = (&verdict, was_right) {
-            let said = said.clone();
-            self.box_said = Some((input, verdict));
-            self.checked(true, said);
-        } else {
-            self.box_said = Some((input, verdict));
+        if !(was_right && matches!(verdict, Verdict::Right(_))) {
+            self.box_kept = false;
         }
+        self.box_said = Some((input, verdict));
+        if self.box_typed.is_none() {
+            self.box_settled();
+        }
+    }
+
+    /// The box's text has stayed as it is (or the box was left): when what
+    /// was said of it is right, and has not kept the lesson done yet, keep
+    /// it done, as a right `:answer` or `Space L k` keeps it.
+    fn box_settled(&mut self) {
+        let text = self.answer_box.text();
+        let Some((input, Verdict::Right(said))) = &self.box_said else { return };
+        if self.box_kept || (self.answered() && input != text) {
+            return;
+        }
+        let said = said.clone();
+        self.box_kept = true;
+        self.checked(true, said);
     }
 
     fn hint(&mut self) {
@@ -3087,13 +3135,20 @@ impl View {
         let text = self.answer_box.text();
         let said = self.box_said.as_ref().filter(|(i, _)| !predict || i == text).map(|(_, v)| v);
         let room = (area.width as usize).saturating_sub(16).max(8);
+        // (an exercise's verdict is about the code as last checked: while an
+        // edit is unsaved, loading or being checked, it is not said)
+        let checking = if predict { said.is_none() } else { self.dirty.is_some() || !self.loaded || self.box_asked.is_some() };
+        let unfinished = if predict { "not an answer yet" } else { "not finished yet" };
         let (state, colour) = match said {
             _ if predict && text.trim().is_empty() => (String::new(), None),
+            _ if checking => ("checking…".to_string(), None),
+            // (while the text is still changing, an answer on the way is
+            // not said right or wrong)
+            Some(Verdict::Right(_) | Verdict::Wrong(_)) if self.box_typed.is_some() => (String::new(), None),
             Some(Verdict::Right(_)) => (if predict { "✓ right".to_string() } else { "✓ the exercise passes".to_string() }, Some(Color::Green)),
             Some(Verdict::Wrong(why)) => (format!("✗ {}", why.lines().next().unwrap_or("not yet")), Some(Color::Red)),
-            Some(Verdict::Unfinished(why)) if !why.is_empty() => (format!("not an answer yet: {}", why.lines().next().unwrap_or("")), None),
-            Some(Verdict::Unfinished(_)) => ("not an answer yet".to_string(), None),
-            None if predict => ("checking…".to_string(), None),
+            Some(Verdict::Unfinished(why)) if !why.is_empty() => (format!("{unfinished}: {}", why.lines().next().unwrap_or("")), None),
+            Some(Verdict::Unfinished(_)) => (unfinished.to_string(), None),
             None => (String::new(), None),
         };
         let border = match colour {
@@ -3157,7 +3212,7 @@ impl View {
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
-                Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · :q quit".into(),
+                Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · : prompt · :q quit".into(),
                 Mode::Normal if self.lesson.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · Space L k check · :q quit".into(),
                 Mode::Normal => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · :q quit".into(),
             }
@@ -4844,6 +4899,16 @@ mod tests {
         (y, rows[y].clone(), colour)
     }
 
+    /// Time enough passing, after the last key, for the box to show what
+    /// was said of it.
+    fn settle(v: &mut View) {
+        v.tick(Instant::now() + BOX_SETTLE);
+    }
+
+    fn neutral(colour: Option<Color>) -> bool {
+        colour != Some(Color::Red) && colour != Some(Color::Green)
+    }
+
     fn lives(requests: &[Request]) -> Vec<String> {
         requests.iter().filter_map(|r| if let Request::Live { input, .. } = r { Some(input.clone()) } else { None }).collect()
     }
@@ -4893,6 +4958,9 @@ mod tests {
         assert_eq!(lives(&more), vec!["Type".to_string()]);
         v.reply(Reply::Live { generation: v.generation, input: "Type".into(), verdict: Verdict::Wrong("`Type` is not the type wanted".into()) });
         let (_, top, colour) = answer_box(&mut v, "answer");
+        assert!(neutral(colour), "not red while the text may still be on its way to `Type 1`: {top}");
+        settle(&mut v);
+        let (_, top, colour) = answer_box(&mut v, "answer");
         assert_eq!(colour, Some(Color::Red), "{top}");
         assert!(top.contains("✗"), "said in words too: {top}");
         assert!(!progress.exists(), "not done");
@@ -4901,6 +4969,8 @@ mod tests {
         let more = v.reply(Reply::Live { generation: v.generation, input: "Type ".into(), verdict: Verdict::Wrong(String::new()) });
         assert_eq!(lives(&more), vec!["Type 1".to_string()]);
         v.reply(Reply::Live { generation: v.generation, input: "Type 1".into(), verdict: Verdict::Right(Vec::new()) });
+        assert!(!progress.exists(), "not done before typing has stopped");
+        settle(&mut v);
         let (_, top, colour) = answer_box(&mut v, "answer");
         assert_eq!(colour, Some(Color::Green), "{top}");
         assert!(top.contains("✓"), "{top}");
@@ -4924,6 +4994,7 @@ mod tests {
         assert_eq!(lives(&more), vec!["Type 1".to_string()], "and what is in the box now asked about");
         // nothing in flight after it: the next key asks at once
         v.reply(Reply::Live { generation: v.generation, input: "Type 1".into(), verdict: Verdict::Right(Vec::new()) });
+        settle(&mut v);
         let sent = typed(&mut v, "x");
         assert_eq!(lives(&sent), vec!["Type 1x".to_string()]);
         let (_, top, colour) = answer_box(&mut v, "answer");
@@ -4942,14 +5013,78 @@ mod tests {
         assert!(colour != Some(Color::Red) && colour != Some(Color::Green), "no answer yet: {colour:?}");
         v.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         typed(&mut v, "no");
+        settle(&mut v);
         let (_, _, colour) = answer_box(&mut v, "answer");
         assert_eq!(colour, Some(Color::Red));
         v.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         typed(&mut v, "yes");
+        settle(&mut v);
         let (_, _, colour) = answer_box(&mut v, "answer");
         assert_eq!(colour, Some(Color::Green));
         assert_eq!(std::fs::read_to_string(&progress).ok().as_deref(), Some("equality\n"));
         let _ = std::fs::remove_file(&progress);
+    }
+
+    #[test]
+    fn the_box_shows_its_colour_and_keeps_the_lesson_done_only_once_typing_has_stopped() {
+        // `y` is one of lesson 11's right words, on the way to `yes`, and
+        // `n` and `no` wrong ones, on the way to `nope`
+        let (mut v, progress) = lesson_view(10, "settle");
+        tab(&mut v);
+        for c in "yes".chars() {
+            v.key(key(c));
+            let (_, top, colour) = answer_box(&mut v, "answer");
+            assert!(neutral(colour) && !top.contains('✓'), "neutral at `{}`: {top}", v.answer_box.text());
+            assert!(!progress.exists(), "not done at `{}`", v.answer_box.text());
+        }
+        assert!(v.busy(), "the screen is looked at again soon, to show it once settled");
+        // (not yet settled, a moment on)
+        v.tick(Instant::now() + BOX_SETTLE / 4);
+        assert!(neutral(answer_box(&mut v, "answer").2) && !progress.exists());
+        settle(&mut v);
+        let (_, top, colour) = answer_box(&mut v, "answer");
+        assert_eq!(colour, Some(Color::Green), "{top}");
+        assert_eq!(std::fs::read_to_string(&progress).ok().as_deref(), Some("equality\n"));
+        let _ = std::fs::remove_file(&progress);
+        // leaving the box shows it at once
+        v.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        typed(&mut v, "nope");
+        assert!(neutral(answer_box(&mut v, "answer").2));
+        press_key(&mut v, KeyCode::Esc);
+        assert_eq!(answer_box(&mut v, "answer").2, Some(Color::Red));
+    }
+
+    #[test]
+    fn the_screen_is_looked_at_often_while_a_check_of_the_box_is_out() {
+        let (mut v, _) = lesson_view(1, "busy");
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        assert!(!v.busy());
+        tab(&mut v);
+        typed(&mut v, "T");
+        settle(&mut v);
+        assert!(v.busy(), "a check is out");
+        v.reply(Reply::Live { generation, input: "T".into(), verdict: Verdict::Unfinished(String::new()) });
+        assert!(!v.busy(), "answered, and settled");
+    }
+
+    #[test]
+    fn a_predict_lessons_status_line_says_how_to_reach_the_prompt() {
+        let (mut v, _) = lesson_view(1, "hints");
+        let s = screen(&mut v, 110, 40);
+        assert!(s[39].contains("Tab the answer box") && s[39].contains(": prompt"), "{}", s[39]);
+    }
+
+    #[test]
+    fn a_define_lessons_menu_has_no_answer_box_entry() {
+        let (mut v, _) = lesson_view(4, "menu");
+        press(&mut v, " L");
+        let s = screen(&mut v, 100, 40);
+        assert!(s.iter().any(|l| l.contains("check the exercise")), "{}", s.join("\n"));
+        assert!(!s.iter().any(|l| l.contains("the answer box")), "{}", s.join("\n"));
+        let (mut p, _) = lesson_view(1, "menu-predict");
+        press(&mut p, " L");
+        assert!(screen(&mut p, 100, 40).iter().any(|l| l.contains("the answer box")));
     }
 
     #[test]
@@ -4999,6 +5134,37 @@ mod tests {
     }
 
     #[test]
+    fn a_define_lessons_box_is_neutral_while_an_edit_is_unsaved_or_being_checked() {
+        let (mut v, progress) = lesson_view(4, "define-edit");
+        // with a goal left, it says so as not finished
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let goal = Goal { name: "tail".into(), ty: "Vec n a".into(), context: Vec::new(), span: (0, 1) };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![goal], diagnostics: Vec::new() });
+        let (_, top, _) = answer_box(&mut v, "exercise");
+        assert!(top.contains("not finished yet: a goal is still to fill"), "{top}");
+        // green once it passes
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let asked = v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        assert_eq!(asked.len(), 1);
+        let (_, top, colour) = answer_box(&mut v, "exercise");
+        assert!(neutral(colour) && top.contains("checking"), "while its check is out: {top}");
+        assert!(v.busy(), "a check is out");
+        v.reply(Reply::Live { generation, input: String::new(), verdict: Verdict::Right(Vec::new()) });
+        assert_eq!(answer_box(&mut v, "exercise").2, Some(Color::Green));
+        // an edit not saved yet: no longer green
+        press(&mut v, "ix");
+        press_key(&mut v, KeyCode::Esc);
+        assert!(v.unsaved());
+        let (_, top, colour) = answer_box(&mut v, "exercise");
+        assert!(neutral(colour) && top.contains("checking"), "while the edit is unsaved: {top}");
+        // and while it loads
+        let _ = v.load();
+        let (_, top, colour) = answer_box(&mut v, "exercise");
+        assert!(neutral(colour) && top.contains("checking"), "while it loads: {top}");
+        let _ = std::fs::remove_file(&progress);
+    }
+
+    #[test]
     fn an_answer_checked_against_the_notebook_before_an_edit_is_asked_again() {
         let (mut v, progress) = lesson_view(1, "edited");
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
@@ -5016,6 +5182,7 @@ mod tests {
         let (_, top, colour) = answer_box(&mut v, "answer");
         assert!(colour != Some(Color::Green) && !progress.exists(), "{top}");
         v.reply(Reply::Live { generation: now, input: "Type 1".into(), verdict: Verdict::Right(Vec::new()) });
+        settle(&mut v);
         let (_, top, colour) = answer_box(&mut v, "answer");
         assert_eq!(colour, Some(Color::Green), "{top}");
         let _ = std::fs::remove_file(&progress);
