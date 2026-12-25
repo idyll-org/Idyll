@@ -22,7 +22,7 @@
 //! first time it is opened, and is the learner's from then on; the lessons
 //! done are kept in the user data folder (`learn`), an id a line.
 
-use super::worker::CheckStep;
+use super::worker::{CheckStep, Verdict};
 use crate::user_dirs;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -238,6 +238,30 @@ pub fn typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
     }]
 }
 
+/// What checks a typed answer as it is typed in the answer box: first that
+/// it is a type at all (not half typed, nor naming what is not in scope
+/// yet, nor short of an argument), and then as [`typed_checks`] does.
+pub fn live_typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
+    let mut steps = vec![CheckStep::Complete { code: format!("check0 : ({answer}) -> ({answer})\ncheck0 x = x") }];
+    steps.extend(typed_checks(answer, want));
+    steps
+}
+
+/// What the answer box says of `said`, for a prediction made of words: not
+/// an answer yet until a word or phrase of either list, or a number, is in
+/// it, and then whether [`says`] takes it.
+pub fn heard(said: &str, yes: &[String], no: &[String]) -> Verdict {
+    let number = said.split(|c: char| !c.is_alphanumeric()).any(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()));
+    let either = says(said, yes, &[]) || says(said, no, &[]);
+    if !number && !either {
+        Verdict::Unfinished(String::new())
+    } else if says(said, yes, no) {
+        Verdict::Right(Vec::new())
+    } else {
+        Verdict::Wrong(format!("not \"{}\"", said.trim()))
+    }
+}
+
 /// Whether `said` answers a prediction made of words: one of `yes` is in
 /// it, as a word, and none of `no`.
 pub fn says(said: &str, yes: &[String], no: &[String]) -> bool {
@@ -285,5 +309,28 @@ mod tests {
         assert!(says("two equations, I think", &yes, &no));
         assert!(!says("2 or three", &yes, &no));
         assert!(!says("twenty", &yes, &no));
+    }
+
+    #[test]
+    fn a_word_answer_is_unfinished_until_a_word_either_way_or_a_number_is_in_it() {
+        let yes = vec!["2".to_string(), "two".to_string()];
+        let no = vec!["three".to_string(), "not".to_string()];
+        assert!(matches!(heard("", &yes, &no), Verdict::Unfinished(_)));
+        assert!(matches!(heard("tw", &yes, &no), Verdict::Unfinished(_)));
+        assert!(matches!(heard("I think", &yes, &no), Verdict::Unfinished(_)));
+        assert!(matches!(heard("two", &yes, &no), Verdict::Right(_)));
+        assert!(matches!(heard("I think 2", &yes, &no), Verdict::Right(_)));
+        assert!(matches!(heard("three", &yes, &no), Verdict::Wrong(_)));
+        assert!(matches!(heard("not two", &yes, &no), Verdict::Wrong(_)));
+        // a number neither list has is still an answer, and wrong
+        assert!(matches!(heard("4", &yes, &no), Verdict::Wrong(_)));
+    }
+
+    #[test]
+    fn a_typed_answer_is_first_checked_to_be_a_type_at_all() {
+        let steps = live_typed_checks("Vec (S Z)", "Vec (S Z) Bool");
+        assert!(matches!(steps.first(), Some(CheckStep::Complete { code, .. }) if code.contains("check0 : (Vec (S Z)) -> (Vec (S Z))")));
+        // and then as `:answer` checks it
+        assert_eq!(steps.len(), 1 + typed_checks("Vec (S Z)", "Vec (S Z) Bool").len());
     }
 }

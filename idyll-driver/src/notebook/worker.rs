@@ -43,6 +43,11 @@ pub enum Request {
     /// Check a lesson's exercise (see [`super::learn`]): each step after the
     /// notebook's code, in order, until one fails.
     Check { generation: u64, steps: Vec<CheckStep> },
+    /// Check what is in a lesson's answer box as it is typed, or its
+    /// exercise as it is edited: as `Check` does, but saying whether what
+    /// failed was only not finished yet. `input` comes back with the
+    /// answer, to tell an answer about text since typed over.
+    Live { generation: u64, input: String, steps: Vec<CheckStep> },
     /// Tactic mode's step (see [`super::tactic`]): what `plan` says put in
     /// the place of `goal` in `code`, each in turn, and the first the code
     /// checks with kept.
@@ -123,6 +128,20 @@ pub enum CheckStep {
     Declares { code: String, fails: String },
     /// `expr`, run, says `want`, as the prompt says it
     Says { expr: String, want: String },
+    /// `code`, declarations, checks after it, with no goal in it; when it
+    /// does not, what is checked is not finished yet, rather than wrong
+    Complete { code: String },
+}
+
+/// What a lesson's answer box says of what is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// not an answer yet (half typed, or with goals left), and why
+    Unfinished(String),
+    /// an answer, and wrong, and why
+    Wrong(String),
+    /// right, and what to say of it
+    Right(Vec<String>),
 }
 
 pub struct RunCell {
@@ -159,6 +178,8 @@ pub enum Reply {
     /// What checking an exercise came to: whether it passed, and what to
     /// say of it.
     Checked { generation: u64, passed: bool, said: Vec<String> },
+    /// What the live check of `input` came to.
+    Live { generation: u64, input: String, verdict: Verdict },
     /// What an entry at the prompt came to, and whether it was
     /// declarations, kept by the prompt's session.
     Answered { entry: String, said: String, declares: bool },
@@ -292,8 +313,15 @@ impl State {
                 let _ = replies.send(Reply::Tried { generation, chosen, why });
             }
             Request::Check { generation, steps } => {
-                let (passed, said) = self.check(&steps);
+                let (passed, said) = match self.check(&steps) {
+                    Verdict::Right(said) => (true, said),
+                    Verdict::Unfinished(why) | Verdict::Wrong(why) => (false, why.lines().map(str::to_string).collect()),
+                };
                 let _ = replies.send(Reply::Checked { generation, passed, said });
+            }
+            Request::Live { generation, input, steps } => {
+                let verdict = self.check(&steps);
+                let _ = replies.send(Reply::Live { generation, input, verdict });
             }
             Request::Prompt { entry } if entry.starts_with(":t ") => {
                 let mut entered = self.prompt.enter_in(&entry[3..], &self.opts, Mode::Check);
@@ -452,34 +480,40 @@ impl State {
         Reply::Ir { ask, title, tabs, errors: inspection.errors.map(|e| e.trim_end().to_string()) }
     }
 
-    /// Check an exercise: whether it passed, and what to say of it.
-    fn check(&self, steps: &[CheckStep]) -> (bool, Vec<String>) {
+    /// Check an exercise, or an answer: whether it passed, and what to say
+    /// of it, or whether it is not finished yet, and why.
+    fn check(&self, steps: &[CheckStep]) -> Verdict {
         let (mut session, checked) = self.module();
         let first_error = |out: &Output| out.diagnostics.iter().find(|d| d.is_error()).map(|d| d.message.clone());
+        // each goal with the type it wants, as its label says it
+        let goals_in = |out: &Output| -> Vec<String> { out.diagnostics.iter().filter(|d| d.message.starts_with("goal ?")).map(|d| d.labels.first().map_or_else(|| d.message.clone(), |l| l.message.clone())).collect() };
         let mut said = Vec::new();
         for step in steps {
             match step {
                 CheckStep::NoGoals => {
                     if let Some(why) = first_error(&checked) {
-                        return (false, vec![format!("the code does not check yet: {why}")]);
+                        return Verdict::Unfinished(format!("the code does not check yet: {why}"));
                     }
-                    // each with the type it wants, as its label says it
-                    let goals: Vec<String> = checked
-                        .diagnostics
-                        .iter()
-                        .filter(|d| d.message.starts_with("goal ?"))
-                        .map(|d| d.labels.first().map_or_else(|| d.message.clone(), |l| l.message.clone()))
-                        .collect();
+                    let goals = goals_in(&checked);
                     if !goals.is_empty() {
                         let mut out = vec!["there are goals still to fill:".to_string()];
                         out.extend(goals.into_iter().map(|g| format!("  {g}")));
-                        return (false, out);
+                        return Verdict::Unfinished(out.join("\n"));
+                    }
+                }
+                CheckStep::Complete { code } => {
+                    let out = session.enter_in(code, &self.opts, Mode::Lower).output;
+                    if let Some(why) = first_error(&out) {
+                        return Verdict::Unfinished(why);
+                    }
+                    if !goals_in(&out).is_empty() {
+                        return Verdict::Unfinished("a goal is no answer".into());
                     }
                 }
                 CheckStep::Declares { code, fails } => {
                     let out = session.enter_in(code, &self.opts, Mode::Lower).output;
                     if let Some(why) = first_error(&out) {
-                        return (false, vec![fails.clone(), format!("  ({why})")]);
+                        return Verdict::Wrong(format!("{fails}\n  ({why})"));
                     }
                 }
                 CheckStep::Says { expr, want } => {
@@ -487,13 +521,13 @@ impl State {
                     let got = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
                     if got.trim() != want.trim() {
                         let got = got.trim().lines().next().unwrap_or("nothing").to_string();
-                        return (false, vec![format!("`{expr}` says {got}, and the lesson wants {}", want.trim())]);
+                        return Verdict::Wrong(format!("`{expr}` says {got}, and the lesson wants {}", want.trim()));
                     }
                     said.push(format!("`{expr}` is {}", want.trim()));
                 }
             }
         }
-        (true, said)
+        Verdict::Right(said)
     }
 
     /// What a tactic's plan comes to in the place of `goal`: the text the

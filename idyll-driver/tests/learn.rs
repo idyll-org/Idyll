@@ -7,7 +7,7 @@ mod common;
 use common::OPTS;
 use idyll::notebook::doc::Notebook;
 use idyll::notebook::learn::{self, Answer, Kind};
-use idyll::notebook::worker::{self, CheckStep, Reply, Request};
+use idyll::notebook::worker::{self, CheckStep, Reply, Request, Verdict};
 use std::path::Path;
 use std::time::Duration;
 
@@ -77,6 +77,60 @@ fn every_lesson_passes_with_its_solution_and_not_without_it() {
                     }
                 }
             },
+        }
+    }
+    assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
+}
+
+/// What the lesson's answer box says of `input`, after the code of `nb`.
+fn live(to: &crossbeam_channel::Sender<Request>, from: &crossbeam_channel::Receiver<Reply>, nb: &Notebook, input: &str, steps: Vec<CheckStep>) -> Verdict {
+    to.send(Request::Load { generation: 1, file: "Lesson.lidl".into(), code: nb.read.code.clone(), cells: Vec::new(), package: None }).expect("sent");
+    loop {
+        if let Reply::Loaded { .. } = from.recv_timeout(Duration::from_secs(120)).expect("loaded") {
+            break;
+        }
+    }
+    to.send(Request::Live { generation: 1, input: input.to_string(), steps }).expect("sent");
+    loop {
+        if let Reply::Live { input: said_for, verdict, .. } = from.recv_timeout(Duration::from_secs(120)).expect("checked") {
+            assert_eq!(said_for, input, "the answer says what it was for");
+            return verdict;
+        }
+    }
+}
+
+#[test]
+fn the_answer_box_stays_neutral_on_the_way_to_a_typed_answer() {
+    let (to, from) = worker::start(OPTS);
+    let mut wrongly = Vec::new();
+    for lesson in &learn::course().lessons {
+        let Some(Answer::Typed(want)) = lesson.answer.as_ref() else { continue };
+        let nb = Notebook::new(Path::new("Lesson.lidl"), learn::text_of(&lesson.file).expect("a notebook").to_string());
+        match live(&to, &from, &nb, &lesson.solution, learn::live_typed_checks(&lesson.solution, want)) {
+            Verdict::Right(_) => {}
+            v => wrongly.push(format!("{}: its answer is {v:?}", lesson.id)),
+        }
+        match live(&to, &from, &nb, &lesson.wrong, learn::live_typed_checks(&lesson.wrong, want)) {
+            Verdict::Wrong(_) => {}
+            v => wrongly.push(format!("{}: the wrong answer is {v:?}", lesson.id)),
+        }
+        // each prefix of the answer, cut inside a word or a bracket, or
+        // short of an argument, is no answer yet: not wrong
+        let typed = lesson.solution.as_str();
+        for cut in (1..typed.len()).filter(|&n| typed.is_char_boundary(n) && !typed[..n].ends_with(' ')) {
+            let part = &typed[..cut];
+            if let Verdict::Wrong(why) = live(&to, &from, &nb, part, learn::live_typed_checks(part, want)) {
+                // a whole answer of its own on the way (`Type` on the way
+                // to `Type 1`) is rightly wrong
+                if part != lesson.wrong {
+                    wrongly.push(format!("{}: `{part}` on the way is wrong: {why}", lesson.id));
+                }
+            }
+        }
+        // and a goal is no answer
+        match live(&to, &from, &nb, "?t", learn::live_typed_checks("?t", want)) {
+            Verdict::Unfinished(_) => {}
+            v => wrongly.push(format!("{}: a goal is {v:?}", lesson.id)),
         }
     }
     assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
