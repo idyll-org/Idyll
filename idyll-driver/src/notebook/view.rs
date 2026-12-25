@@ -3463,7 +3463,7 @@ impl View {
                 Mode::Normal => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · :q quit".into(),
             }
         } else if self.focus == Focus::Answer && self.tour.is_some() {
-            "TRY  type code: its type shows as you type · Enter run it · ↑↓ earlier tries · Tab the prompt · Esc the document".into()
+            "TRY  its type shows as you type · Enter run it · ↑↓ earlier tries · Tab the prompt · Esc the document".into()
         } else if self.focus == Focus::Answer {
             "ANSWER  type your answer: it is checked as you type · Tab the prompt · Enter or Esc the document".into()
         } else if self.focus == Focus::Tree {
