@@ -13,6 +13,7 @@ mod ctor_prefix;
 mod guards;
 mod let_chain;
 mod repeated_path;
+mod unused_binder;
 
 /// Where the style guide is, for a link from a rule to the rule it checks.
 pub const STYLE_URL: &str = "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md";
@@ -82,6 +83,13 @@ pub const RULES: &[Rule] = &[
         style: "\"`x < y + 1` is `x <= y`\"",
         anchor: "x--y--1-is-x--y",
         check: Some(compare_plus_one::check),
+    },
+    Rule {
+        name: "unused-binder",
+        summary: "a type names an argument only when a later part of it uses the name",
+        style: "\"A type names an argument only when it uses the name\"",
+        anchor: "a-type-names-an-argument-only-when-it-uses-the-name",
+        check: Some(unused_binder::check),
     },
 ];
 

@@ -1,0 +1,4 @@
+3:38 warning [unused-binder] `x` is named, but nothing later in the type uses it (fix: safe)
+3:49 warning [unused-binder] `xs` is named, but nothing later in the type uses it (fix: safe)
+5:9 warning [unused-binder] `x`, `y` and `z` are named, but nothing later in the type uses them (fix: safe)
+8:10 warning [unused-binder] `n` and `k` are named, but nothing later in the type uses them (fix: safe)
