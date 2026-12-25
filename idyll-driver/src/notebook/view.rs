@@ -36,10 +36,12 @@ use super::editor::{CellEditor, Edit, Mode};
 use super::learn::{self, Answer};
 use super::prompt::{Prompt, Said};
 use super::tactic;
+use super::tour;
 use super::tree::{Picked, Picker, Tree, TreeStep};
 use super::worker::{Goal, Level, Place, Problem, Reply, Request, RunCell, Token, Verdict};
 use crate::finder::{self, Catalog, Choice, Held};
 use crate::highlight::Theme;
+use crate::tour::{Section, STEPS};
 use crate::viewer::Viewer;
 use idyllic::literate::Kind;
 use ratatui::buffer::Buffer;
@@ -115,6 +117,9 @@ pub struct Step {
     pub contents: bool,
     /// a file to hand to `$EDITOR` as it is (`o` in the file tree)
     pub edit_file: Option<PathBuf>,
+    /// a step of the tour to open, in its section's notebook (`:tour`, or
+    /// `Space T n` past a section's last step)
+    pub tour: Option<usize>,
 }
 
 pub struct View {
@@ -199,6 +204,22 @@ pub struct View {
     box_typed: Option<Instant>,
     /// whether what the box last said right has kept the lesson done
     box_kept: bool,
+    /// the section of the tour this notebook is, if it is one: its answer
+    /// box is the try box
+    tour: Option<Section>,
+    /// the step `Space T t` last offered an example of, and how many
+    tried: (Option<usize>, usize),
+    /// what the worker last said of the try box's text as it was typed (its
+    /// type, or nothing when it does not check), with the text it was said
+    /// of
+    try_type: Option<(String, Option<String>)>,
+    /// what was last run from the try box, whether it failed, and the first
+    /// line of why; and what is running from it now
+    try_ran: Option<(String, bool, String)>,
+    try_running: Option<String>,
+    /// whether the cursor's line is to be scrolled to the top at the next
+    /// frame (a step of the tour gone to)
+    to_top: bool,
     /// what the course said last (a check's verdict, a hint), shown above
     /// the prompt in place of the last entry's answer
     note: Option<(String, String)>,
@@ -368,6 +389,12 @@ impl View {
             box_asked: None,
             box_typed: None,
             box_kept: false,
+            tour: tour::section_at(&notebook_path),
+            tried: (None, 0),
+            try_type: None,
+            try_ran: None,
+            try_running: None,
+            to_top: false,
             note: None,
             goals: Vec::new(),
             proof: None,
@@ -632,6 +659,18 @@ impl View {
                 self.note = None;
                 self.answer = Some((entry, said, declares));
             }
+            Reply::TypeOf { input, said } => requests.extend(self.typed_box(input, said)),
+            Reply::TriedOut { entry, said, failed, declares } => {
+                if declares {
+                    self.known += 1;
+                }
+                self.try_running = None;
+                let first = said.lines().next().unwrap_or("");
+                let why = first.rsplit_once("error: ").map_or(first, |(_, w)| w).to_string();
+                self.try_ran = Some((entry.clone(), failed, why));
+                self.note = None;
+                self.answer = Some((entry, said, declares));
+            }
             Reply::Catalog { stamp, catalog } => {
                 let catalog: Arc<Catalog> = Arc::from(catalog);
                 self.catalog = Some((stamp, catalog.clone()));
@@ -646,7 +685,7 @@ impl View {
                     // notebook's, as far as they only ask the worker
                     for key in typed {
                         let step = self.key(key);
-                        let more = step.quit || step.external.is_some() || step.move_to.is_some() || step.new_notebook || step.open.is_some() || step.contents || step.edit_file.is_some();
+                        let more = step.quit || step.external.is_some() || step.move_to.is_some() || step.new_notebook || step.open.is_some() || step.contents || step.edit_file.is_some() || step.tour.is_some();
                         requests.extend(step.requests);
                         if more {
                             break;
@@ -677,7 +716,7 @@ impl View {
     }
 
     pub fn busy(&self) -> bool {
-        self.running.is_some() || !self.queued.is_empty() || !self.loaded || self.dirty.is_some() || self.box_asked.is_some() || self.box_typed.is_some()
+        self.running.is_some() || !self.queued.is_empty() || !self.loaded || self.dirty.is_some() || self.box_asked.is_some() || self.box_typed.is_some() || self.try_running.is_some()
     }
 
     /// Whether the notebook has changes not saved yet.
@@ -1045,7 +1084,7 @@ impl View {
                     self.space = Some(' ');
                     return;
                 }
-                KeyCode::Tab if self.answered() => {
+                KeyCode::Tab if self.answered() || self.tour.is_some() => {
                     self.focus = Focus::Answer;
                     return;
                 }
@@ -1514,12 +1553,16 @@ impl View {
                 entries.retain(|(k, _)| *k != "a" || self.answered());
                 ("Space L · the lesson", entries)
             }
+            'T' => ("Space T · the tour", vec![("n", "the next step"), ("p", "the last one"), ("t", "an example in the try box"), ("c", "the sections")]),
             'l' => ("Space l · language", vec![("h", "what the name is (hover)"), ("d", "go to its definition"), ("f", "set out the cell (idyll fmt)")]),
             'g' => ("Space g · goals", vec![("g", "the goals pane"), ("p", "proof search on a goal"), ("t", "tactic mode on a goal")]),
             _ => {
                 let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("i", "this cell at each stage"), ("c", "cells…"), ("g", "goals…"), ("l", "language…")];
                 if self.lesson.is_some() {
                     entries.push(("L", "the lesson…"));
+                }
+                if self.tour.is_some() {
+                    entries.push(("T", "the tour…"));
                 }
                 entries.push(("f", "open a file…"));
                 entries.push(("F", "find a declaration…"));
@@ -1661,6 +1704,135 @@ impl View {
         self.tokens.clear();
         self.follow_text();
         self.follow = true;
+    }
+
+    /// The step of the tour the cursor is in, in a section's notebook.
+    fn tour_step(&self) -> Option<usize> {
+        tour::step_at(&self.notebook.text, self.tour?, self.cursor_byte().unwrap_or(0))
+    }
+
+    /// Put the cursor on step `n`'s heading, at the top of the screen, if
+    /// it is in this notebook; and with the step in another section, open
+    /// its notebook.
+    fn go_to_step(&mut self, n: usize, step: &mut Step) {
+        let Some(s) = STEPS.get(n) else { return };
+        if self.tour != Some(s.section) {
+            step.tour = Some(n);
+        } else if !self.to_step(n) {
+            self.message = format!("step {}'s heading, ## {}, is not in this notebook any more", n + 1, s.title);
+        }
+    }
+
+    /// Put the cursor on step `n`'s heading, at the top of the screen:
+    /// whether it is in this notebook.
+    pub fn to_step(&mut self, n: usize) -> bool {
+        let Some(at) = tour::heading_in(&self.notebook.text, n) else { return false };
+        self.focus = Focus::Edit;
+        self.open_near(at, Mode::Normal);
+        self.follow = true;
+        self.to_top = true;
+        true
+    }
+
+    /// `Space T`, the tour's keys.
+    fn tour_key(&mut self, key: KeyEvent, step: &mut Step) {
+        let here = self.tour_step();
+        match key.code {
+            KeyCode::Char('n') => match here {
+                Some(n) if n + 1 < STEPS.len() => self.go_to_step(n + 1, step),
+                _ => self.message = "that is the last step: the tour grows as Idyll does, and TUTORIAL.md has everything in detail".into(),
+            },
+            KeyCode::Char('p') => match here {
+                Some(n) if n > 0 => self.go_to_step(n - 1, step),
+                _ => self.message = "that is the first step".into(),
+            },
+            KeyCode::Char('t') => step.requests.extend(self.offer_example()),
+            KeyCode::Char('c') => {
+                let mut said = Vec::new();
+                for (k, section) in Section::ALL.into_iter().enumerate() {
+                    let steps: Vec<usize> = (0..STEPS.len()).filter(|&n| STEPS[n].section == section).collect();
+                    if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
+                        said.push(format!("{}. {}: steps {} to {}", k + 1, section.title(), first + 1, last + 1));
+                    }
+                }
+                said.push("`:tour N` goes to step N, and `:tour grades` to where a section starts.".into());
+                self.note = Some(("the tour".into(), said.join("\n")));
+            }
+            _ => {}
+        }
+    }
+
+    /// `Space T t`, as the line REPL's `:try`: the step's next example of
+    /// one line in the try box, to read, change and run (an example of
+    /// more lines is in the step's cells). What to ask the worker.
+    fn offer_example(&mut self) -> Option<Request> {
+        let n = self.tour_step()?;
+        let short: Vec<&str> = STEPS[n].examples.iter().map(|e| e.source).filter(|s| !s.contains('\n')).collect();
+        if short.is_empty() {
+            self.message = "this step's examples are in its cells: Space r runs the one the cursor is in".into();
+            return None;
+        }
+        let k = if self.tried.0 == Some(n) { self.tried.1 } else { 0 };
+        self.tried = (Some(n), k + 1);
+        self.answer_box.set(short[k % short.len()]);
+        self.focus = Focus::Answer;
+        self.type_of_box()
+    }
+
+    /// A key in the tour's try box: what is typed has its type asked as it
+    /// is typed; `Enter` runs it, keeping it in the box; `Tab` goes on to
+    /// the prompt, and `Esc` back to the document.
+    fn try_key(&mut self, key: KeyEvent, step: &mut Step) {
+        match key.code {
+            KeyCode::Esc => self.focus = Focus::Edit,
+            KeyCode::Tab => self.focus = Focus::Prompt,
+            _ => {
+                let before = self.answer_box.text().to_string();
+                match self.answer_box.key(key) {
+                    Said::Nothing => {}
+                    Said::Leave => self.focus = Focus::Edit,
+                    Said::Entry(entry) => {
+                        self.answer_box.set(entry.clone());
+                        if entry.starts_with(":t ") {
+                            step.requests.push(Request::Prompt { entry });
+                        } else if entry.starts_with(':') {
+                            self.message = "the try box takes code (and :t E): Tab goes to the prompt, for the rest".into();
+                        } else {
+                            self.try_running = Some(entry.clone());
+                            step.requests.push(Request::TryOut { entry });
+                        }
+                    }
+                }
+                if self.answer_box.text() != before {
+                    step.requests.extend(self.type_of_box());
+                }
+            }
+        }
+    }
+
+    /// Ask the worker the type of what is in the try box, if no question is
+    /// out already (when it is answered, the box's text then is asked).
+    fn type_of_box(&mut self) -> Option<Request> {
+        let text = self.answer_box.text().trim().to_string();
+        if text.is_empty() || text.starts_with(':') || self.box_asked.is_some() {
+            return None;
+        }
+        self.box_asked = Some(text.clone());
+        Some(Request::TypeOf { input: text })
+    }
+
+    /// What the worker said of the try box's text: kept if it is about the
+    /// text as it is, and otherwise the box asked about again.
+    fn typed_box(&mut self, input: String, said: Option<String>) -> Option<Request> {
+        if self.box_asked.as_ref() == Some(&input) {
+            self.box_asked = None;
+        }
+        if input == self.answer_box.text().trim() {
+            self.try_type = Some((input, said));
+            None
+        } else {
+            self.type_of_box()
+        }
     }
 
     fn the_lesson(&self) -> Option<&'static learn::Lesson> {
@@ -2136,6 +2308,7 @@ impl View {
         match self.focus {
             Focus::Edit => self.edit_key(key, &mut step),
             Focus::Prompt => self.prompt_key(key, &mut step),
+            Focus::Answer if self.tour.is_some() => self.try_key(key, &mut step),
             Focus::Answer => self.answer_key(key, &mut step),
             Focus::Tree => self.tree_key(key, &mut step),
             Focus::Side => self.side_key(key, &mut step),
@@ -2211,6 +2384,7 @@ impl View {
                 }
             }
             Some('L') => self.lesson_key(key, step),
+            Some('T') => self.tour_key(key, step),
             Some('l') => self.language_key(key, step),
             Some('g') => match key.code {
                 KeyCode::Char('t') => self.begin_proof(None),
@@ -2266,6 +2440,11 @@ impl View {
                     self.space = Some(c);
                     return;
                 }
+                KeyCode::Char('T') if self.tour.is_some() => {
+                    self.space = Some('T');
+                    return;
+                }
+                KeyCode::Char('T') => self.message = "Space T is the tour's keys: :tour opens the tour".into(),
                 KeyCode::Char('r') => match self.selected_cell().map(|i| (i, self.notebook.cells()[i].kind)) {
                     Some((i, Kind::Run)) => step.requests.extend(self.run(&[i])),
                     Some(_) => self.message = "Space r runs an eval cell; Space R runs them all".into(),
@@ -2349,6 +2528,18 @@ impl View {
                 ":check" => self.check_lesson(step),
                 ":hint" => self.hint(),
                 ":solution" => self.solution(),
+                ":next" if self.tour.is_some() => self.tour_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), step),
+                ":back" if self.tour.is_some() => self.tour_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE), step),
+                ":try" if self.tour.is_some() => step.requests.extend(self.offer_example()),
+                ":tour" => self.go_to_step(0, step),
+                _ if entry.starts_with(":tour ") => {
+                    let what = entry[6..].trim();
+                    match (Section::named(what).and_then(Section::first), what.parse::<usize>()) {
+                        (Some(n), _) => self.go_to_step(n, step),
+                        (None, Ok(n)) if n >= 1 && n <= STEPS.len() => self.go_to_step(n - 1, step),
+                        _ => self.message = format!(":tour N goes to step N, from 1 to {}, and :tour grades (or basics, dependent, matching, effects, modules) to where a section starts", STEPS.len()),
+                    }
+                }
                 ":next" => self.lesson_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), step),
                 ":back" => self.lesson_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE), step),
                 ":learn" | ":learn contents" => step.contents = true,
@@ -2361,7 +2552,7 @@ impl View {
                 ":ir" => self.ir(Some(""), step),
                 _ if entry.starts_with(":ir ") => self.ir(Some(&entry[4..]), step),
                 _ if entry.starts_with(':') && !entry.starts_with(":t ") => {
-                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :ir CODE, :tactic ?goal, :w PATH, :learn, :answer and :q");
+                    self.message = format!("{entry}: the notebook's prompt takes code, :t E, :ir CODE, :tactic ?goal, :w PATH, :learn, :answer, :tour and :q");
                 }
                 _ => {
                     // what names chosen in the finder need, first
@@ -2390,7 +2581,7 @@ impl View {
     pub fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         let below = self.below(area.width);
-        let boxed = if self.lesson.is_some() { 3 } else { 0 };
+        let boxed = if self.lesson.is_some() || self.tour.is_some() { 3 } else { 0 };
         let [header, body, answer, answer_box, prompt, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
@@ -2424,7 +2615,9 @@ impl View {
         };
         self.draw_body(frame, body);
         frame.render_widget(Paragraph::new(below), answer);
-        if boxed > 0 {
+        if self.tour.is_some() {
+            self.draw_try_box(frame, answer_box);
+        } else if boxed > 0 {
             self.draw_answer_box(frame, answer_box);
         }
         self.draw_prompt(frame, prompt);
@@ -2646,6 +2839,9 @@ impl View {
                 left.push(Span::styled(" · done ✓", self.style(Style::new().fg(Color::Green))));
             }
         }
+        if let (Some(section), Some(n)) = (self.tour, self.tour_step()) {
+            left.push(Span::styled(format!(" · tour · step {} of {} · {}", n + 1, STEPS.len(), section.title()), self.dim()));
+        }
         let left = Line::from(left);
         let state = if !self.loaded {
             Span::styled("checking… ", self.dim())
@@ -2710,6 +2906,12 @@ impl View {
                 self.scroll = top + h - self.height;
             }
             self.follow = false;
+        }
+        // a step of the tour gone to: its heading at the top
+        if std::mem::take(&mut self.to_top)
+            && let (Some((row, _)), Some((top, _))) = (self.cursor_spot(width as usize), chosen)
+        {
+            self.scroll = top + row;
         }
         // the line being edited stays on screen
         let spot = self.cursor_spot(width as usize).filter(|_| self.focus == Focus::Edit);
@@ -3182,6 +3384,44 @@ impl View {
         }
     }
 
+    /// The tour's try box: what is typed in it, with its type in the title
+    /// as it is typed, in a neutral border; once run, green if it ran and
+    /// red if it did not, saying why, until it is changed.
+    fn draw_try_box(&self, frame: &mut Frame, area: Rect) {
+        let on = self.focus == Focus::Answer;
+        let text = self.answer_box.text();
+        let key = text.trim();
+        let room = (area.width as usize).saturating_sub(16).max(8);
+        let (state, colour) = match self.try_ran.as_ref().filter(|(t, _, _)| t == key) {
+            _ if self.try_running.is_some() => ("running…".to_string(), None),
+            Some((_, false, _)) => ("✓ ran".to_string(), Some(Color::Green)),
+            Some((_, true, why)) => (format!("✗ {why}"), Some(Color::Red)),
+            None => match self.try_type.as_ref().filter(|(t, _)| t == key) {
+                Some((_, Some(ty))) => (ty.clone(), None),
+                _ => (String::new(), None),
+            },
+        };
+        let border = match colour {
+            Some(c) => self.style(Style::new().fg(c)),
+            None if on => Style::default(),
+            None => self.dim(),
+        };
+        let state_style = if colour.is_some() { border } else { self.dim() };
+        let mut block = Block::bordered().border_type(BorderType::Rounded).border_style(border).padding(Padding::horizontal(1)).title(Line::styled(" try ", if on { border.bold() } else { border }));
+        if !state.is_empty() {
+            block = block.title_top(Line::styled(format!(" {} ", finder::truncate(&state, room)), state_style).right_aligned());
+        }
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let line = if text.is_empty() && !on { Line::styled("Tab, then code to try: Enter runs it · Space T t puts the step's next example here", self.dim()) } else { Line::raw(text.to_string()) };
+        let cursor = self.answer_box.cursor() as u16;
+        let scroll = (cursor + 1).saturating_sub(inner.width);
+        frame.render_widget(Paragraph::new(line).scroll((0, scroll)), inner);
+        if on {
+            frame.set_cursor_position((inner.x + cursor - scroll, inner.y));
+        }
+    }
+
     fn draw_prompt(&self, frame: &mut Frame, area: Rect) {
         let on = self.focus == Focus::Prompt;
         let mark = if on { self.accent().bold() } else { self.dim() };
@@ -3212,10 +3452,13 @@ impl View {
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Normal if self.tour.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the try box · Space T n next step · :q quit".into(),
                 Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · : prompt · :q quit".into(),
                 Mode::Normal if self.lesson.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · Space L k check · :q quit".into(),
                 Mode::Normal => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · :q quit".into(),
             }
+        } else if self.focus == Focus::Answer && self.tour.is_some() {
+            "TRY  type code: its type shows as you type · Enter run it · ↑↓ earlier tries · Tab the prompt · Esc the document".into()
         } else if self.focus == Focus::Answer {
             "ANSWER  type your answer: it is checked as you type · Tab the prompt · Enter or Esc the document".into()
         } else if self.focus == Focus::Tree {
@@ -5226,5 +5469,225 @@ mod tests {
         assert!(!s.iter().any(|l| l.starts_with("╭ answer") || l.starts_with("╭ exercise")), "{}", s.join("\n"));
         tab(&mut v);
         assert_eq!(v.focus, Focus::Prompt);
+    }
+    // ---------------------------------------------------------------- the tour
+
+    /// A view of the tour's notebook for `section`, as it is first written.
+    fn tour_view(section: crate::tour::Section) -> View {
+        let path = Path::new("/nowhere/Tour").join(super::super::tour::file(section));
+        let v = View::new(Notebook::new(&path, super::super::tour::text(section)), None);
+        assert_eq!(v.tour, Some(section));
+        v
+    }
+
+    fn first_of(section: crate::tour::Section) -> usize {
+        crate::tour::STEPS.iter().position(|s| s.section == section).expect("steps")
+    }
+
+    #[test]
+    fn the_tour_opens_in_the_notebook_on_its_first_step_with_a_try_box_at_the_bottom() {
+        use crate::tour::{Section, STEPS};
+        let mut v = tour_view(Section::Basics).plain();
+        let s = screen(&mut v, 100, 40);
+        assert!(s[0].contains(&format!("tour · step 1 of {}", STEPS.len())), "{}", s[0]);
+        assert!(s[0].contains("the basics"), "{}", s[0]);
+        assert!(s.iter().any(|l| l.contains("The tour: the basics")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.trim() == "Expressions"), "the first step's heading: {}", s.join("\n"));
+        let (y, _) = find(&s, "╭ try ");
+        assert_eq!(y, 35, "at the bottom, right above the prompt and the hints");
+        assert!(s[36].contains("Tab"), "says how to get to it: {}", s[36]);
+        assert!(s[39].contains("Tab the try box") && s[39].contains("Space T n"), "{}", s[39]);
+        // a notebook that is no tour has no try box
+        let mut other = view();
+        assert!(other.tour.is_none());
+        assert!(!screen(&mut other, 100, 40).iter().any(|l| l.contains("╭ try ")));
+    }
+
+    #[test]
+    fn space_t_n_and_space_t_p_go_to_the_next_and_the_last_step() {
+        use crate::tour::{Section, STEPS};
+        let mut v = tour_view(Section::Basics).plain();
+        screen(&mut v, 100, 40);
+        press(&mut v, " Tn");
+        let second = super::super::tour::heading_in(&v.notebook.text, 1).expect("a heading");
+        assert_eq!(v.cursor_byte(), Some(second), "the cursor on the next step's heading");
+        let s = screen(&mut v, 100, 40);
+        assert!(s[0].contains(&format!("step 2 of {}", STEPS.len())), "{}", s[0]);
+        assert!(s[1].contains(STEPS[1].title), "its heading at the top: {}", s[1]);
+        press(&mut v, " Tp");
+        assert!(screen(&mut v, 100, 40)[0].contains("step 1 of"));
+        // before the first step there is none
+        press(&mut v, " Tp");
+        assert!(screen(&mut v, 100, 40)[39].contains("the first step"));
+        // past the section's last step, the next section's notebook
+        let last = first_of(Section::Grades) - 1;
+        let at = super::super::tour::heading_in(&v.notebook.text, last).expect("a heading");
+        v.open_near(at, Mode::Normal);
+        let step = v.key(key(' '));
+        assert!(step.tour.is_none());
+        v.key(KeyEvent::new(KeyCode::Char('T'), KeyModifiers::NONE));
+        let step = v.key(key('n'));
+        assert_eq!(step.tour, Some(last + 1), "the next section's first step");
+    }
+
+    #[test]
+    fn the_tours_code_cells_are_coloured_by_what_their_names_mean() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        v.plain = false;
+        let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+        let (to, from) = super::super::worker::start(opts);
+        to.send(v.load()).expect("sent");
+        loop {
+            let reply = from.recv_timeout(Duration::from_secs(120)).expect("the worker answers");
+            let loaded = matches!(reply, Reply::Loaded { .. });
+            v.reply(reply);
+            if loaded {
+                break;
+            }
+        }
+        assert_eq!(v.errors, 0, "{}", v.problems);
+        let at = v.notebook.text.find("inc : Int -> Int").expect("the cell");
+        v.open_near(at, Mode::Normal);
+        let buf = drawn(&mut v, 100, 40);
+        let rows: Vec<String> = (0..40).map(|y| (0..100).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect::<String>()).collect();
+        let (y, x) = find(&rows, "inc : Int -> Int");
+        let paint = |ty: &str| crate::highlight::Theme::detect().paint(ty).map(|p| Color::Rgb(p.rgb.0, p.rgb.1, p.rgb.2));
+        let fg = |dx: u16| buf.cell((x + dx, y as u16)).map(|c| c.fg);
+        assert_eq!(fg(0), paint("function"), "`inc` is coloured as the function it is");
+        // and in an eval cell, a name a code cell declares, as what it is
+        let at = v.notebook.text.find("add (inc 1) 40").expect("the eval cell");
+        v.open_near(at, Mode::Normal);
+        let buf = drawn(&mut v, 100, 40);
+        let rows: Vec<String> = (0..40).map(|y| (0..100).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect::<String>()).collect();
+        let (y, x) = find(&rows, "add (inc 1) 40");
+        let fg = |dx: u16| buf.cell((x + dx, y as u16)).map(|c| c.fg);
+        assert_eq!(fg(0), paint("function"), "`add`, declared in a code cell");
+        assert_eq!(fg(5), paint("function"), "`inc` too");
+        assert_eq!(fg(9), paint("number"), "and a number as a number");
+    }
+
+    fn type_ofs(requests: &[Request]) -> Vec<String> {
+        requests.iter().filter_map(|r| if let Request::TypeOf { input } = r { Some(input.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn the_try_box_says_the_type_as_it_is_typed_and_runs_on_enter() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        tab(&mut v);
+        assert_eq!(v.focus, Focus::Answer);
+        let sent = typed(&mut v, "1 + 1");
+        assert_eq!(type_ofs(&sent), vec!["1".to_string()], "one question at a time");
+        // an answer about text since typed over: the box's text asked about
+        let more = v.reply(Reply::TypeOf { input: "1".into(), said: Some(": Int".into()) });
+        assert_eq!(type_ofs(&more), vec!["1 + 1".to_string()]);
+        v.reply(Reply::TypeOf { input: "1 + 1".into(), said: Some(": Int".into()) });
+        let (y, top, colour) = answer_box(&mut v, "try");
+        assert_eq!(y, 35);
+        assert!(top.contains(": Int"), "the type, as it is typed: {top}");
+        assert!(neutral(colour), "{colour:?}");
+        // Enter runs it, and the text stays
+        let step = press_key(&mut v, KeyCode::Enter);
+        assert!(step.requests.iter().any(|r| matches!(r, Request::TryOut { entry } if entry == "1 + 1")), "run as an entry");
+        assert_eq!(v.answer_box.text(), "1 + 1");
+        assert_eq!(v.focus, Focus::Answer);
+        v.reply(Reply::TriedOut { entry: "1 + 1".into(), said: "2 : Int".into(), failed: false, declares: false });
+        let (_, top, colour) = answer_box(&mut v, "try");
+        assert_eq!(colour, Some(Color::Green), "it ran: {top}");
+        let s = screen(&mut v, 100, 40);
+        assert!(s[..35].iter().any(|l| l.contains("2 : Int")), "what it came to, above the box: {}", s.join("\n"));
+        // changed, the box is neutral again; run and wrong, red with why
+        typed(&mut v, " + x");
+        assert!(neutral(answer_box(&mut v, "try").2));
+        press_key(&mut v, KeyCode::Enter);
+        v.reply(Reply::TriedOut { entry: "1 + 1 + x".into(), said: "error: name not in scope: x\n  at 1:9".into(), failed: true, declares: false });
+        let (_, top, colour) = answer_box(&mut v, "try");
+        assert_eq!(colour, Some(Color::Red), "{top}");
+        assert!(top.contains("✗ name not in scope: x"), "{top}");
+        // ↑ goes back through what was tried; Tab to the prompt, Esc back
+        press_key(&mut v, KeyCode::Up);
+        assert_eq!(v.answer_box.text(), "1 + 1 + x");
+        press_key(&mut v, KeyCode::Up);
+        assert_eq!(v.answer_box.text(), "1 + 1");
+        tab(&mut v);
+        assert_eq!(v.focus, Focus::Prompt);
+        press_key(&mut v, KeyCode::Esc);
+        tab(&mut v);
+        press_key(&mut v, KeyCode::Esc);
+        assert_eq!(v.focus, Focus::Edit);
+    }
+
+    #[test]
+    fn typing_in_the_try_box_never_waits_on_the_worker() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        tab(&mut v);
+        typed(&mut v, "2");
+        press_key(&mut v, KeyCode::Enter);
+        // a question and a run out, and nothing answered: keys still type
+        let sent = typed(&mut v, " * 21");
+        assert!(type_ofs(&sent).is_empty(), "nothing more asked while a question is out: {:?}", type_ofs(&sent));
+        assert_eq!(v.answer_box.text(), "2 * 21");
+        let (_, top, _) = answer_box(&mut v, "try");
+        assert!(top.contains("running"), "{top}");
+        assert!(v.busy(), "the screen is looked at often while the worker is out");
+    }
+
+    #[test]
+    fn space_t_t_puts_the_steps_next_example_in_the_try_box() {
+        use crate::tour::{Section, STEPS};
+        let mut v = tour_view(Section::Basics);
+        press(&mut v, " Tt");
+        assert_eq!(v.focus, Focus::Answer);
+        assert_eq!(v.answer_box.text(), STEPS[0].examples[0].source);
+        press_key(&mut v, KeyCode::Esc);
+        press(&mut v, " Tt");
+        assert_eq!(v.answer_box.text(), STEPS[0].examples[1].source, "the next one");
+        // (a step's examples of more than one line are in its cells only)
+        let at = super::super::tour::heading_in(&v.notebook.text, 6).expect("Definitions");
+        press_key(&mut v, KeyCode::Esc);
+        v.open_near(at, Mode::Normal);
+        press(&mut v, " Tt");
+        assert_eq!(v.answer_box.text(), "add (inc 1) 40", "{}", STEPS[5].title);
+    }
+
+    #[test]
+    fn colon_tour_at_the_prompt_opens_the_tour_at_a_step_or_a_section() {
+        use crate::tour::Section;
+        let entry = |v: &mut View, e: &str| {
+            v.focus = Focus::Prompt;
+            v.prompt.set(e);
+            press_key(v, KeyCode::Enter)
+        };
+        let mut v = view();
+        assert_eq!(entry(&mut v, ":tour").tour, Some(0));
+        assert_eq!(entry(&mut v, ":tour 5").tour, Some(4));
+        assert_eq!(entry(&mut v, ":tour grades").tour, Some(first_of(Section::Grades)));
+        // in the tour, a step of the same section is gone to in place
+        let mut t = tour_view(Section::Basics);
+        assert_eq!(entry(&mut t, ":tour 3").tour, None);
+        assert_eq!(t.cursor_byte(), super::super::tour::heading_in(&t.notebook.text, 2));
+        assert_eq!(entry(&mut t, ":next").tour, None);
+        assert_eq!(t.cursor_byte(), super::super::tour::heading_in(&t.notebook.text, 3));
+        entry(&mut t, ":back");
+        assert_eq!(t.cursor_byte(), super::super::tour::heading_in(&t.notebook.text, 2));
+        entry(&mut t, ":try");
+        assert_eq!(t.focus, Focus::Answer);
+        assert!(!t.answer_box.text().is_empty());
+    }
+
+    #[test]
+    fn the_tours_menu_is_under_space_t() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics).plain();
+        press(&mut v, " ");
+        assert!(screen(&mut v, 100, 40).iter().any(|l| l.contains("the tour…")));
+        press(&mut v, "T");
+        let s = screen(&mut v, 100, 40);
+        assert!(s.iter().any(|l| l.contains("Space T · the tour")), "{}", s.join("\n"));
+        press(&mut v, "c");
+        let s = screen(&mut v, 100, 40);
+        assert!(s.iter().any(|l| l.contains("pattern matching")), "the sections: {}", s.join("\n"));
     }
 }
