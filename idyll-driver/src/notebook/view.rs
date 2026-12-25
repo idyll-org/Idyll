@@ -2960,6 +2960,7 @@ impl View {
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Normal if self.lesson.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · Space L k check · :q quit".into(),
                 Mode::Normal => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · :q quit".into(),
             }
         } else if self.focus == Focus::Tree {
@@ -4347,6 +4348,12 @@ mod tests {
         let s = screen(&mut v, 100, 30);
         assert!(s[29].starts_with(" NORMAL  j/k move"), "{}", s[29]);
         assert!(s[29].contains(":q quit"), "{}", s[29]);
+        assert!(!s[29].contains("Space L k"), "only in a lesson: {}", s[29]);
+        // in a lesson, how to check it too
+        v.lesson = Some(0);
+        let s = screen(&mut v, 120, 30);
+        assert!(s[29].ends_with("Tab prompt · Space L k check · :q quit"), "{}", s[29]);
+        v.lesson = None;
         press(&mut v, "i");
         let s = screen(&mut v, 100, 30);
         assert!(s[29].starts_with(" INSERT  Esc normal mode"), "{}", s[29]);

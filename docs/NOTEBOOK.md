@@ -108,7 +108,7 @@ the tree hands it to `$EDITOR`.
 - The REPL's prompt, and a line of the keys that work now. In the
   document it starts with the mode, `NORMAL` or `INSERT`, which the
   terminal's cursor shows too: a block in normal mode, a bar in insert
-  mode.
+  mode; in a lesson, normal mode's line has `Space L k check` too.
 
 ## Keys
 
