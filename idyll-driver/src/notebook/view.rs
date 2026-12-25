@@ -982,6 +982,14 @@ impl View {
             self.follow_text();
         }
         let Some((mode, waiting)) = self.editor.as_ref().map(|e| (e.mode, e.waiting())) else { return };
+        // Alt and a key in insert mode is `Esc` and the key, come together
+        // (the terminal reads them as one): the key is normal mode's, the
+        // notebook's own keys too
+        if mode == Mode::Insert && key.modifiers.contains(KeyModifiers::ALT) && matches!(key.code, KeyCode::Char(_)) {
+            self.edit_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), step);
+            self.edit_key(KeyEvent::new(key.code, key.modifiers - KeyModifiers::ALT), step);
+            return;
+        }
         if mode == Mode::Normal && !waiting {
             let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
             let page = (self.height / 2).max(1) as isize;
@@ -1008,7 +1016,9 @@ impl View {
         let Some(editor) = self.editor.as_mut() else { return };
         match editor.key(key) {
             Edit::Moved => {}
-            // (Esc and Ctrl-c leave nothing: the notebook is always edited)
+            // (Esc and Ctrl-c leave nothing: the notebook is always edited;
+            // Ctrl-c says how to quit)
+            Edit::Leave if key.code == KeyCode::Char('c') => self.message = ":q quits (or Ctrl-c at the prompt)".into(),
             Edit::Leave => {}
             Edit::Above { column } => {
                 if let Some(k) = self.selected.checked_sub(1) {
@@ -4155,6 +4165,7 @@ mod tests {
         assert_eq!(at(&v), (Some(0), (0, 0)));
         assert!(!v.key(ctrl('c')).quit, "Ctrl-c in the document is the editor's");
         assert_eq!(v.focus, Focus::Edit);
+        assert_eq!(v.message, ":q quits (or Ctrl-c at the prompt)", "and says how to quit");
         press(&mut v, "ix⎋⎋");
         assert_eq!(v.focus, Focus::Edit);
         assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Normal));
@@ -4554,6 +4565,20 @@ mod tests {
         assert_eq!(at(&v), (Some(0), (0, 0)));
         press(&mut v, "p");
         assert_eq!(v.notebook.cell_text(0), "xHello = 1\n");
+    }
+
+    #[test]
+    fn alt_and_a_key_in_insert_mode_is_esc_and_the_key() {
+        let mut v = View::new(Notebook::new(Path::new("A.lidl"), "One.\nTwo.\n".to_string()), None).plain();
+        press(&mut v, "ix");
+        v.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT));
+        assert_eq!(v.notebook.text, "xOne.\nTwo.\n", "no j typed");
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Normal));
+        assert_eq!(at(&v), (None, (1, 1)));
+        // the notebook's own keys too: Alt-Space is Esc and the menu
+        press(&mut v, "i");
+        v.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::ALT));
+        assert_eq!(v.space, Some(' '));
     }
 
     #[test]

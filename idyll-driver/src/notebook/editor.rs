@@ -250,6 +250,12 @@ impl CellEditor {
 
     fn insert_key(&mut self, key: KeyEvent) -> Edit {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Alt and a key is `Esc` and the key, come together (the terminal
+        // reads them as one): normal mode, and the key there
+        if key.modifiers.contains(KeyModifiers::ALT) && matches!(key.code, KeyCode::Char(_)) {
+            self.mode = Mode::Normal;
+            return self.normal_key(KeyEvent::new(key.code, key.modifiers - KeyModifiers::ALT));
+        }
         match key.code {
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
@@ -558,6 +564,16 @@ mod tests {
         let mut e = CellEditor::new(0, "", Mode::Insert);
         keys(&mut e, "outlet⏎a⏎  where⏎b⏎(let⏎c");
         assert_eq!(e.body(), "outlet\na\n  where\n    b\n    (let\n      c\n");
+    }
+
+    #[test]
+    fn alt_and_a_key_in_insert_mode_is_esc_and_the_key() {
+        let mut e = CellEditor::new(0, "ab\ncd", Mode::Insert);
+        keys(&mut e, "x");
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT)), Edit::Moved);
+        assert_eq!(e.mode, Mode::Normal);
+        assert_eq!(e.body(), "xab\ncd\n", "nothing typed");
+        assert_eq!(e.position(), (1, 1), "j moved down");
     }
 
     #[test]
