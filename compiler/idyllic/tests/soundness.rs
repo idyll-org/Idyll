@@ -125,6 +125,14 @@ fn a_copatterns_match_is_an_alternative() {
     stays_in(ALTERNATIVE, "Exn t", &boxed(" ! Exn Int", "(mk (Mk x)).Get = throw x", "handle (mk (pack 0)).Get with\n  throw e k -> e"));
 }
 
+#[test]
+fn a_where_function_is_checked_as_any_is() {
+    let body = "f : Pack -> Int\nf p = handle (1 + go p) with\n    throw e k -> k e\n  where\n    go : Pack -> Int ! Exn Int\n    go (Mk x) = throw x\n\nf (pack 0)\n";
+    stays_in(ALTERNATIVE, "Exn t", &format!("{PACK}{body}"));
+    // called where it was matched: what it does is done there
+    stays_in(ALTERNATIVE, "Exn t", &thrown("(case p of Mk x -> let go = \\u -> throw x in go ())"));
+}
+
 /// Two of them were taken for one effect: what one put, of its own type, the
 /// other got, as its own.
 #[test]
