@@ -57,8 +57,9 @@ runs:
     # test runs one on: their nightly builds, for an edge build their edge
     # builds, and for a stable one the versions it pins. Downloaded, never
     # built from their `main` instead: a release is tested on released
-    # runtimes or not at all.
+    # runtimes or not at all. Not for another system, which runs nothing.
     - name: Install the runtimes
+      if: inputs.cross != 'true'
       shell: bash
       env:
         IDYLL_NO_BUILD_FALLBACK: "1"
@@ -104,9 +105,12 @@ runs:
         DAY: ${{ inputs.date }}
         COMMIT: ${{ inputs.commit }}
         CRATE: ${{ inputs.version }}
+        CROSS: ${{ inputs.cross }}
       run: |
-        glade --version
-        silo --version
+        if [ "$CROSS" != true ]; then
+          glade --version
+          silo --version
+        fi
         day="${DAY:-$(date -u +%Y-%m-%d)}"
         commit="${COMMIT:-$(git rev-parse --short=7 HEAD)}"
         case "$CHANNEL" in
