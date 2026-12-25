@@ -416,9 +416,10 @@ says which step the cursor is in, `tour · step 7 of 68`.
 
 | Keys | What they do |
 |---|---|
-| `Space T n`, `Space T p`, `:next`, `:back` | The next or the last step: the cursor on its heading, at the top of the screen; past a section's end, the next section's notebook. |
-| `Space T t`, `:try` | The step's next example of one line in the try box, to read, change and run, as the line REPL's `:try` puts it on the prompt (an example of more lines is in the step's cells). |
+| `Space T n`, `Space T p`, `:next`, `:back` | The next or the last step: the cursor on its heading, at the top of the screen; past a section's end, the next section's notebook. A step whose heading is not in your copy any more is gone past. |
+| `Space T t`, `:try` | The step's next example of one line in the try box, to read, change and run, as the line REPL's `:try` puts it on the prompt: one of its `eval` cells (an example of more lines, or one that declares something, is in the step's cells already). The try box does not see `eval` cells, so an example that uses a name one of them declares (`app`, in Grade polymorphism) is left to its cell, and the step says so. |
 | `Space T c` | The sections, and their steps. |
+| `:tour off` | Says how to leave the tour: it is its notebooks, so `:q`, or another notebook (`Space f`). |
 | `:tour`, `:tour N`, `:tour grades` | The tour's first step, step `N`, or where a section starts (`basics`, `grades`, `dependent`, `matching`, `effects`, `modules`). |
 | `Tab` | Go to the try box; in it `Tab` goes on to the prompt, and `Esc` back to the document. |
 
@@ -434,7 +435,10 @@ first line of why, when it did not, until it is changed, and what it came
 to is shown above the box, as an entry's is. The text stays, to change and
 run again; `↑` `↓` go through what was tried, and `:t E` works there too.
 Nothing runs before `Enter`, so code with effects (`putStrLn`,
-`intBetween`) runs only when asked.
+`intBetween`) runs only when asked. While it runs, the title says so;
+`Esc` leaves the box, but a loop in it cannot be stopped yet. When the
+notebook is read again, after a change to its code, the type is asked
+again.
 
 `idyll --plain` and the line REPL keep their own tour (`:tour`, `:next`,
 `:back`, `:try`), as TUTORIAL.md describes. Every step's examples are
