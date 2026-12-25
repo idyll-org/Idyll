@@ -114,12 +114,18 @@ pub struct View {
     /// again after the text changes other than by the editor
     prose_after: usize,
     prose_lead: usize,
+    /// where the cursor was in the file after the last key or move: where
+    /// it goes back to, as near as it can, when the text changes under it
+    /// and its piece is gone
+    was_at: usize,
     /// the first row of the notebook on screen
     scroll: usize,
     /// whether the chosen cell is to be kept on screen at the next frame
     follow: bool,
-    /// how many rows the last frame had for the notebook
+    /// how many rows the last frame had for the notebook, and how many
+    /// columns
     height: usize,
+    width: usize,
     /// the row each piece started on in the last frame, and how many rows
     /// there were in all
     rows: Vec<usize>,
@@ -295,9 +301,11 @@ impl View {
             prose_range: 0..0,
             prose_after: 0,
             prose_lead: 0,
+            was_at: 0,
             scroll: 0,
             follow: true,
             height: 20,
+            width: 80,
             rows: Vec::new(),
             focus: Focus::Edit,
             space: None,
@@ -625,6 +633,14 @@ impl View {
         self.message = message.into();
     }
 
+    /// The editor's mode while the notebook has the keys, for the
+    /// terminal's cursor to take its shape from: a block in normal mode, a
+    /// bar in insert mode.
+    pub fn cursor_style(&self) -> Option<Mode> {
+        let over = self.picker.is_some() || self.finder.is_some() || self.found.is_some();
+        self.editor.as_ref().filter(|_| self.focus == Focus::Edit && !over).map(|e| e.mode)
+    }
+
     /// Whether a cell is being edited.
     pub fn editing(&self) -> Option<&CellEditor> {
         self.editor.as_ref()
@@ -722,15 +738,28 @@ impl View {
         }
         self.editor = Some(e);
         self.prose_edit = matches!(piece, Piece::Prose(_));
-        if let Piece::Prose(r) = &piece {
-            self.prose_range = r.clone();
-            self.prose_after = self.notebook.cells().iter().filter(|c| c.fence.start < r.start).count();
-            self.prose_lead = r.start.saturating_sub(self.stretch_start(self.prose_after));
-            self.reselect_prose();
+        if let Piece::Prose(r) = piece {
+            self.set_prose(r);
         } else if let Piece::Cell(i) = piece {
             self.choose_cell(i);
         }
         self.follow = true;
+        self.remember();
+    }
+
+    /// The prose being edited is at `r` in the text now.
+    fn set_prose(&mut self, r: std::ops::Range<usize>) {
+        self.prose_after = self.notebook.cells().iter().filter(|c| c.fence.start < r.start).count();
+        self.prose_lead = r.start.saturating_sub(self.stretch_start(self.prose_after));
+        self.prose_range = r;
+        self.reselect_prose();
+    }
+
+    /// Where the cursor is now kept in [`View::was_at`].
+    fn remember(&mut self) {
+        if let Some(at) = self.cursor_byte() {
+            self.was_at = at;
+        }
     }
 
     /// Put the cursor in the piece that holds `byte`, at it, or else in the
@@ -810,6 +839,19 @@ impl View {
                 if start + text.len() <= to && self.notebook.text.get(start..start + text.len()) == Some(text) {
                     self.prose_range = start..start + text.len();
                     self.reselect_prose();
+                    self.remember();
+                    return;
+                }
+                // the prose that says just what it did, nearest where it
+                // was (cells may have been added or taken away before it)
+                let cells_before = |at: usize| self.notebook.cells().iter().filter(|c| c.fence.start < at).count();
+                let same = self.notebook.pieces().into_iter().filter_map(|p| match p {
+                    Piece::Prose(q) if !text.is_empty() && self.notebook.text[q.clone()] == *text => Some(q),
+                    _ => None,
+                }).min_by_key(|q| cells_before(q.start).abs_diff(n));
+                if let Some(q) = same {
+                    self.set_prose(q);
+                    self.remember();
                     return;
                 }
                 self.notebook.pieces().into_iter().find(|p| matches!(p, Piece::Prose(q) if from <= q.start && q.start <= to))
@@ -824,6 +866,7 @@ impl View {
                     e.cell = i;
                 }
                 self.choose_cell(i);
+                self.remember();
                 return;
             }
             (cell < n).then_some(Piece::Cell(cell))
@@ -834,12 +877,10 @@ impl View {
                 if let Some(e) = self.editor.as_mut() {
                     e.put_line_col(line, column);
                 }
+                self.remember();
             }
-            None => {
-                // (a cell past the last there is now: the end)
-                let at = self.cursor_byte().unwrap_or(self.notebook.text.len());
-                self.open_near(at, mode);
-            }
+            // (its piece is gone: as near where it was as there is now)
+            None => self.open_near(self.was_at.min(self.notebook.text.len()), mode),
         }
     }
 
@@ -1011,7 +1052,8 @@ impl View {
     }
 
     /// `K` and `Space l h`: what the name at the editor's cursor is, its type
-    /// and doc comment, in a card. With a cell chosen and not edited, the
+    /// and doc comment, in a card. With the cursor in a cell while the
+    /// notebook does not have the keys (`Space l h` from the file tree), the
     /// cell's first goal, or else the first name it declares.
     fn hover(&mut self, step: &mut Step) {
         let at = match self.cursor_in_file() {
@@ -1022,7 +1064,7 @@ impl View {
                     return;
                 }
                 let Some(cell) = self.selected_cell() else {
-                    self.message = "K says what a name is: choose a cell, or edit one and put the cursor on the name".into();
+                    self.message = "K says what a name is: put the cursor in a cell, on the name".into();
                     return;
                 };
                 let body = self.notebook.cells()[cell].body.clone();
@@ -1695,7 +1737,7 @@ impl View {
             (None, None, "the last entry".to_string())
         } else {
             let Some(cell) = self.selected_cell() else {
-                self.message = "Space i shows the chosen cell at each stage of the compiler; choose a cell first, or :ir CODE".into();
+                self.message = "Space i shows the cursor's cell at each stage of the compiler; put the cursor in a cell first, or :ir CODE".into();
                 return;
             };
             let text = self.notebook.cell_text(cell).to_string();
@@ -1855,6 +1897,7 @@ impl View {
             Focus::Tree => self.tree_key(key, &mut step),
             Focus::Side => self.side_key(key, &mut step),
         }
+        self.remember();
         step
     }
 
@@ -1940,9 +1983,12 @@ impl View {
                 KeyCode::Char('k') => match self.answer.clone() {
                     Some((entry, _, declares)) if !entry.starts_with(':') => {
                         self.new_cell(if declares { Kind::Code } else { Kind::Run }, &entry);
-                        // (kept as it was typed: nothing more to type)
+                        // (kept as it was typed: nothing more to type, and
+                        // the cursor on its last character, as normal mode
+                        // has it, not past it)
                         if let Some(e) = self.editor.as_mut() {
                             e.mode = Mode::Normal;
+                            e.put_cursor(e.cursor().saturating_sub(1));
                         }
                     }
                     _ => self.message = "nothing typed at the prompt to keep yet".into(),
@@ -2010,15 +2056,24 @@ impl View {
             return;
         };
         self.scroll = (from as isize + by).clamp(0, total.saturating_sub(self.height) as isize) as usize;
-        let (Some(e), Some(&top)) = (self.editor.as_ref(), self.rows.get(self.selected)) else { return };
-        let ((line, column), mode) = (e.position(), e.mode);
-        let row = ((top + 1 + line) as isize + self.scroll as isize - from as isize).clamp(0, total.saturating_sub(1) as isize) as usize;
+        let (Some(e), Some(&top), Some((spot, _))) = (self.editor.as_ref(), self.rows.get(self.selected), self.cursor_spot(self.width)) else { return };
+        let (column, mode) = (e.position().1, e.mode);
+        let row = ((top + spot) as isize + self.scroll as isize - from as isize).clamp(0, total.saturating_sub(1) as isize) as usize;
         let tops = &self.rows[..self.rows.len() - 1];
         let k = tops.iter().rposition(|&t| t <= row).unwrap_or(0);
-        // (a box's first row is its border: a cell's, or the prose being
-        // edited's)
-        let boxed = k == self.selected || matches!(self.pieces().get(k), Some(Piece::Cell(_)));
-        let line = (row - tops[k]).saturating_sub(usize::from(boxed));
+        // the line drawn on that row (a cell's first row is its border, and
+        // a line of prose may be wrapped to more than one)
+        let Some(piece) = self.pieces().get(k).cloned() else { return };
+        let into = (row - tops[k]).saturating_sub(usize::from(matches!(piece, Piece::Cell(_))));
+        let mut line = 0;
+        let mut below = 0;
+        for (n, rows) in self.piece_rows(k, &piece, self.width).iter().enumerate() {
+            below += rows.len();
+            line = n;
+            if into < below {
+                break;
+            }
+        }
         if k != self.selected {
             self.open_piece_in(k, Where::First(0), mode);
             self.follow = false;
@@ -2034,8 +2089,9 @@ impl View {
             self.open_finder(step);
             return;
         }
-        // Ctrl-c at an empty prompt leaves the notebook, as `:q` does
-        if key.code == KeyCode::Char('c') && ctrl && self.prompt.text().is_empty() {
+        // Ctrl-c at an empty prompt leaves the notebook, as `:q` does (but
+        // in tactic mode, where it only leaves the prompt)
+        if key.code == KeyCode::Char('c') && ctrl && self.prompt.text().is_empty() && self.proof.is_none() {
             step.quit = true;
             return;
         }
@@ -2360,6 +2416,7 @@ impl View {
     /// screen is cut as it should be.
     fn draw_body(&mut self, frame: &mut Frame, area: Rect) {
         self.height = area.height as usize;
+        self.width = area.width as usize;
         let width = area.width;
         if width < 8 {
             return;
@@ -2377,7 +2434,10 @@ impl View {
                 chosen = Some((y, *h - 1));
             }
             match piece {
-                Piece::Prose(_) if k == self.selected && self.editing_prose() => self.draw_prose_edit(lines.clone(), rect, &mut page),
+                Piece::Prose(_) if k == self.selected && self.editing_prose() => {
+                    Paragraph::new(lines.clone()).render(rect, &mut page);
+                    self.draw_prose_selection(rect, &mut page);
+                }
                 Piece::Prose(_) => {
                     Paragraph::new(lines.clone()).render(rect, &mut page);
                     if k == self.selected {
@@ -2404,8 +2464,9 @@ impl View {
             self.follow = false;
         }
         // the line being edited stays on screen
-        if let (Some(e), Some((top, _))) = (self.editor.as_ref().filter(|_| self.focus == Focus::Edit), chosen) {
-            let row = top + 1 + e.position().0;
+        let spot = self.cursor_spot(width as usize).filter(|_| self.focus == Focus::Edit);
+        if let (Some((row, _)), Some((top, _))) = (spot, chosen) {
+            let row = top + row;
             if row < self.scroll {
                 self.scroll = row.saturating_sub(1);
             } else if row >= self.scroll + self.height {
@@ -2414,20 +2475,21 @@ impl View {
         }
         self.scroll = self.scroll.min(total.saturating_sub(self.height));
         // the editor's cursor, where it is on the screen
-        let cursor = self.editor.as_ref().filter(|_| self.focus == Focus::Edit).and_then(|e| {
+        let cursor = spot.and_then(|(row, col)| {
             let (top, _) = chosen?;
-            let (line, col) = e.position();
-            let y = (top + 1 + line).checked_sub(self.scroll)?;
-            (y < self.height).then(|| (area.x + 2 + (col as u16).min(width.saturating_sub(4)), area.y + y as u16))
+            let y = (top + row).checked_sub(self.scroll)?;
+            (y < self.height).then(|| (area.x + col as u16, area.y + y as u16))
         });
         if let Some(at) = cursor {
             frame.set_cursor_position(at);
         }
-        // where a card goes: under the cursor, or the chosen piece's first line
+        // where a card goes: under the cursor, or the first line of the
+        // piece it is in (inside a cell's box)
         self.anchor = cursor.or_else(|| {
             let (top, _) = chosen?;
-            let y = (top + 1).checked_sub(self.scroll)?;
-            (y < self.height).then(|| (area.x + 2, area.y + y as u16))
+            let boxed = usize::from(!self.prose_edit);
+            let y = (top + boxed).checked_sub(self.scroll)?;
+            (y < self.height).then(|| (area.x + 1 + boxed as u16, area.y + y as u16))
         });
         let buf = frame.buffer_mut();
         for row in 0..area.height {
@@ -2449,17 +2511,9 @@ impl View {
         let mut out = Vec::new();
         for (k, piece) in self.pieces().into_iter().enumerate() {
             match piece {
-                // prose being edited is shown as written, in a box, as code is
-                Piece::Prose(_) if k == self.selected && self.editing_prose() => {
-                    let text = &self.notebook.text[self.prose_range.clone()];
-                    let lines: Vec<Line<'static>> = text.split('\n').map(|l| Line::raw(l.to_string())).collect();
-                    let h = 2 + lines.len().max(1) + 1;
-                    out.push((piece, h, lines));
-                }
-                Piece::Prose(ref r) => {
-                    let text = &self.notebook.text[r.clone()];
-                    let lines = self.prose(text, width.saturating_sub(2) as usize);
-                    let h = lines.len() + 1;
+                Piece::Prose(_) => {
+                    let lines: Vec<Line<'static>> = self.piece_rows(k, &piece, width as usize).concat();
+                    let h = lines.len().max(1) + 1;
                     out.push((piece, h, lines));
                 }
                 Piece::Cell(i) => {
@@ -2475,14 +2529,22 @@ impl View {
         out
     }
 
-    /// Prose, wrapped to `width`, a heading bold and coloured, and code
-    /// between backticks coloured.
-    fn prose(&self, text: &str, width: usize) -> Vec<Line<'static>> {
+    /// Prose, each of its lines wrapped to `width`: a heading bold and
+    /// coloured, and code between backticks coloured, but for line `raw`
+    /// (the cursor's), drawn as it is written.
+    fn prose(&self, text: &str, width: usize, raw: Option<usize>) -> Vec<Vec<Line<'static>>> {
+        let width = width.max(8);
         let mut out = Vec::new();
-        for line in text.lines() {
+        for (n, line) in text.split('\n').enumerate() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if raw == Some(n) {
+                out.push(wrap(line, width).into_iter().map(|piece| Line::from(vec![Span::raw(" "), Span::raw(piece)])).collect());
+                continue;
+            }
             let heading = line.starts_with('#');
             let shown = if heading { line.trim_start_matches('#').trim_start() } else { line };
-            for piece in wrap(shown, width.max(8)) {
+            let mut rows = Vec::new();
+            for piece in wrap(shown, width) {
                 let mut spans = vec![Span::raw(" ")];
                 if heading {
                     spans.push(Span::styled(piece, self.style(Style::new().bold().fg(Color::Cyan)).add_modifier(Modifier::BOLD)));
@@ -2495,10 +2557,41 @@ impl View {
                         }
                     }
                 }
-                out.push(Line::from(spans));
+                rows.push(Line::from(spans));
             }
+            out.push(rows);
         }
         out
+    }
+
+    /// Each line of piece `k` of [`View::pieces`], as the rows it is drawn
+    /// in at `width`, the notebook's: a cell's code a row a line, and
+    /// prose wrapped, the cursor's line as written while it is in it.
+    fn piece_rows(&self, k: usize, piece: &Piece, width: usize) -> Vec<Vec<Line<'static>>> {
+        match piece {
+            Piece::Prose(_) if k == self.selected && self.editing_prose() => {
+                let line = self.editor.as_ref().map(CellEditor::line);
+                self.prose(&self.notebook.text[self.prose_range.clone()], width.saturating_sub(2), line)
+            }
+            Piece::Prose(r) => self.prose(&self.notebook.text[r.clone()], width.saturating_sub(2), None),
+            Piece::Cell(i) => self.code(*i, width.saturating_sub(4)).into_iter().map(|l| vec![l]).collect(),
+        }
+    }
+
+    /// Where the cursor is drawn in its piece: the row, from the piece's
+    /// first, and the column, from the notebook's left edge. In prose it is
+    /// on its line as written, wrapped; in a cell, inside the box.
+    fn cursor_spot(&self, width: usize) -> Option<(usize, usize)> {
+        let e = self.editor.as_ref()?;
+        let (line, col) = e.position();
+        if !self.prose_edit {
+            return Some((1 + line, 2 + col.min(width.saturating_sub(4))));
+        }
+        let text = &self.notebook.text[self.prose_range.clone()];
+        let above: usize = self.piece_rows(self.selected, &Piece::Prose(self.prose_range.clone()), width).iter().take(line).map(Vec::len).sum();
+        let shown = text.split('\n').nth(line).unwrap_or("");
+        let (row, into) = prose_place(shown, true, width.saturating_sub(2), col);
+        Some((above + row, (1 + into).min(width.saturating_sub(1))))
     }
 
     /// `text` with what is between backticks coloured, the backticks left
@@ -2572,26 +2665,26 @@ impl View {
         self.prose_edit && self.editor.is_some() && self.focus == Focus::Edit
     }
 
-    /// Prose being edited: in a box of its own while it is, its lines as
-    /// written, with what is selected shown reversed.
-    fn draw_prose_edit(&self, lines: Vec<Line<'static>>, rect: Rect, buf: &mut Buffer) {
+    /// What is selected in the prose being edited, drawn in `rect` (where
+    /// the prose is) reversed: on the cursor's line, each character as
+    /// written; on the others, as near each as the prose shown has it.
+    fn draw_prose_selection(&self, rect: Rect, buf: &mut Buffer) {
         let Some(e) = self.editor.as_ref() else { return };
-        let border = self.style(Style::new().fg(Color::Yellow).bold());
-        let title = if e.mode == Mode::Insert { " text · insert " } else { " text · normal " };
-        let block = Block::bordered().border_type(BorderType::Rounded).border_style(border).title(Line::styled(title, border));
-        let inner = block.inner(rect);
-        block.render(rect, buf);
-        let inner = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner };
-        Paragraph::new(lines).render(inner, buf);
-        if let Some((lo, hi)) = e.selection() {
-            for at in lo..hi {
-                let (line, col) = e.line_col(at);
-                if (line as u16) < inner.height
-                    && (col as u16) < inner.width
-                    && let Some(c) = buf.cell_mut((inner.x + col as u16, inner.y + line as u16))
-                {
-                    c.set_style(Style::new().add_modifier(Modifier::REVERSED));
-                }
+        let Some((lo, hi)) = e.selection() else { return };
+        let width = rect.width as usize;
+        let text = &self.notebook.text[self.prose_range.clone()];
+        let lines: Vec<&str> = text.split('\n').collect();
+        let tops: Vec<usize> = self.piece_rows(self.selected, &Piece::Prose(self.prose_range.clone()), width).iter().scan(0, |y, rows| { let top = *y; *y += rows.len(); Some(top) }).collect();
+        for at in lo..hi {
+            let (line, col) = e.line_col(at);
+            let (Some(shown), Some(top)) = (lines.get(line), tops.get(line)) else { continue };
+            let (row, into) = prose_place(shown, line == e.line(), width.saturating_sub(2), col);
+            let (x, y) = (1 + into, top + row);
+            if x < width
+                && y < rect.height as usize
+                && let Some(c) = buf.cell_mut((rect.x + x as u16, rect.y + y as u16))
+            {
+                c.set_style(Style::new().add_modifier(Modifier::REVERSED));
             }
         }
     }
@@ -2600,13 +2693,8 @@ impl View {
         let c = &self.notebook.cells()[cell];
         let chosen = self.selected_cell() == Some(cell);
         let editing = self.editor.as_ref().filter(|e| e.cell == cell && !self.prose_edit && self.focus == Focus::Edit);
-        let border = if editing.is_some() {
-            self.style(Style::new().fg(Color::Yellow).bold())
-        } else if chosen {
-            self.style(Style::new().fg(Color::Cyan).bold())
-        } else {
-            self.dim()
-        };
+        // the cell the cursor is in is bright; the others dim
+        let border = if chosen { self.style(Style::new().fg(Color::Cyan).bold()) } else { self.dim() };
         let (kind, ty) = match c.kind {
             Kind::Code => ("idyll", BorderType::Rounded),
             Kind::Run => ("eval", BorderType::Rounded),
@@ -2615,9 +2703,6 @@ impl View {
         let mut title = format!(" {kind}");
         if let Some(id) = &c.id {
             title.push_str(&format!(" · {id}"));
-        }
-        if let Some(e) = editing {
-            title.push_str(if e.mode == Mode::Insert { " · insert" } else { " · normal" });
         }
         title.push(' ');
         let mut block = Block::bordered().border_type(ty).border_style(border).title(Line::styled(title, border));
@@ -2813,23 +2898,17 @@ impl View {
         } else if let Some(prefix) = self.space {
             let (title, _) = self.menu(prefix);
             format!("{title}: the next key says what to do · Esc nothing")
-        } else if let Some(e) = self.editor.as_ref().filter(|_| self.focus == Focus::Edit) {
-            match e.mode {
-                Mode::Insert => "INSERT  type · Enter a new line · Tab two spaces · Esc normal mode".into(),
-                Mode::Normal => "NORMAL  hjkl w b e move · x line · d c change · y p · u undo · i a o insert · K what is it · gd definition · Space menu · Tab prompt".into(),
+        } else if self.focus == Focus::Edit {
+            match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
+                Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Normal => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · :q quit".into(),
             }
         } else if self.focus == Focus::Tree {
             "TREE  j/k move · Enter/l open · h close · o $EDITOR · Ctrl-w l the notebook · Space e hide · Esc back".into()
         } else if self.focus == Focus::Prompt && self.proof.is_some() {
             "TACTIC  intro x · intros · exact e · apply f · cases x · induction x · search · undo · :qed keep · :abandon".into()
-        } else if self.focus == Focus::Prompt {
-            "Enter run · ↑↓ earlier entries · Ctrl-f find · :t E its type · :ir E its stages · :tactic ?goal · Esc back".into()
         } else {
-            if self.lesson.is_some() {
-                "j/k cell · Enter edit · Space L k check · Space L h hint · Space r run · Tab prompt · q quit".into()
-            } else {
-                "j/k cell · Enter edit · o new cell · K what is it · Space r run · Space f files · Space F find · Space g goals · Tab prompt · q quit".into()
-            }
+            "Enter run · ↑↓ earlier entries · Ctrl-f find · :t E its type · :ir E its stages · :tactic ?goal · Esc back".into()
         };
         frame.render_widget(Paragraph::new(Line::styled(format!(" {hints}"), self.dim())), area);
         if let Some(cell) = self.running {
@@ -2878,19 +2957,30 @@ fn first_declared(text: &str) -> Option<usize> {
 /// `text` cut into lines of at most `width` characters, at spaces where it
 /// can be.
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_at(text, width).into_iter().map(|(_, line)| line).collect()
+}
+
+/// `text` cut as [`wrap`] cuts it, with the character of `text` each line
+/// starts at (the space a line is cut at is in neither line).
+fn wrap_at(text: &str, width: usize) -> Vec<(usize, String)> {
     if text.is_empty() {
-        return vec![String::new()];
+        return vec![(0, String::new())];
     }
     let mut out = Vec::new();
     let mut line = String::new();
     let mut len = 0;
+    // where the line being made starts, and where the next word does
+    let mut start = 0;
+    let mut at = 0;
     for word in text.split(' ') {
         let w = word.chars().count();
         if len > 0 && len + 1 + w > width {
-            out.push(std::mem::take(&mut line));
+            out.push((start, std::mem::take(&mut line)));
             len = 0;
         }
-        if len > 0 {
+        if len == 0 {
+            start = at;
+        } else {
             line.push(' ');
             len += 1;
         }
@@ -2899,14 +2989,38 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         while len + rest.len() > width && width > 0 {
             let take = width - len;
             line.extend(rest.drain(..take));
-            out.push(std::mem::take(&mut line));
+            out.push((start, std::mem::take(&mut line)));
+            start += width;
             len = 0;
         }
         len += rest.len();
         line.extend(rest);
+        at += w + 1;
     }
-    out.push(line);
+    out.push((start, line));
     out
+}
+
+/// Where column `col` of `line`, a line of prose, is drawn among the rows
+/// it is wrapped to at `width`: the row, and the column in it. Written as
+/// it is (`raw`) every character is drawn; shown as prose, a heading's
+/// `#`s and the backticks around code are left out.
+fn prose_place(line: &str, raw: bool, width: usize, col: usize) -> (usize, usize) {
+    let heading = !raw && line.starts_with('#');
+    let (shown, col) = if heading {
+        let shown = line.trim_start_matches('#').trim_start();
+        (shown, col.saturating_sub(line.chars().count() - shown.chars().count()))
+    } else {
+        (line, col)
+    };
+    let rows = wrap_at(shown, width.max(8));
+    let row = rows.iter().rposition(|(start, _)| *start <= col).unwrap_or(0);
+    let (start, text) = &rows[row];
+    let mut into = col - start;
+    if !raw && !heading {
+        into -= text.chars().take(into).filter(|&c| c == '`').count();
+    }
+    (row, into)
 }
 
 /// A line cut at `width` characters, with `…` where it was cut.
@@ -3092,7 +3206,8 @@ mod tests {
         press(&mut v, "jjjjA⏎steps2 = steps 2");
         assert_eq!(v.focus, Focus::Edit);
         let s = screen(&mut v, 60, 30);
-        assert!(s.iter().any(|l| l.starts_with("╭ idyll · insert ")), "{}", s.join("\n"));
+        assert!(s.iter().any(|l| l.starts_with("╭ idyll ─")), "{}", s.join("\n"));
+        assert!(s[29].starts_with(" INSERT"), "{}", s[29]);
         assert_eq!(v.notebook.cell_text(0), "steps : Int -> Int\nsteps n = n\nsteps2 = steps 2\n");
         assert!(v.unsaved());
         assert!(v.tick(Instant::now()).is_none(), "not yet");
@@ -3105,11 +3220,11 @@ mod tests {
     }
 
     #[test]
-    fn prose_is_chosen_and_edited_as_a_cell_is() {
+    fn prose_is_edited_where_it_is_as_a_cell_is() {
         let mut v = view();
         assert_eq!(v.selected_cell(), None);
         let s = screen(&mut v, 50, 30);
-        assert!(s.iter().any(|l| l.starts_with("╭ text · normal")), "being edited: {}", s.join("\n"));
+        assert_eq!(s[1], " # Collatz", "being edited: {}", s.join("\n"));
         // the bar beside it while the prompt has the keys
         press_key(&mut v, KeyCode::Tab);
         let s = screen(&mut v, 50, 30);
@@ -3120,7 +3235,7 @@ mod tests {
         assert_eq!(v.focus, Focus::Edit);
         press(&mut v, "uggxc# Steps⎋");
         let s = screen(&mut v, 50, 30);
-        assert!(s.iter().any(|l| l.starts_with("╭ text · normal")), "{}", s.join("\n"));
+        assert_eq!(s[1], " # Steps", "{}", s.join("\n"));
         // (`x` takes the line break too, as Helix's does)
         assert!(v.notebook.text.starts_with("# Steps\nHow many steps it takes:\n\n```idyll"), "{}", v.notebook.text);
         press(&mut v, "⎋");
@@ -3131,7 +3246,7 @@ mod tests {
     }
 
     #[test]
-    fn space_c_e_adds_an_eval_cell_after_the_chosen_one() {
+    fn space_c_e_adds_an_eval_cell_after_the_cursors_cell() {
         let mut v = view();
         press(&mut v, "jjj ce1 + 1⎋⎋");
         assert_eq!(v.notebook.cells().len(), 4);
@@ -3492,11 +3607,11 @@ mod tests {
         v.key(key('q'));
         assert_eq!(v.focus, Focus::Edit);
         assert!(!screen(&mut v, 120, 30).iter().any(|l| l.contains(":ir")));
-        // prose chosen: nothing to show
+        // the cursor in text: nothing to show
         let step = press_key(&mut v, KeyCode::Char(' '));
         assert!(step.requests.is_empty());
         assert!(v.key(key('i')).requests.is_empty());
-        assert!(v.message.contains("choose a cell"), "{}", v.message);
+        assert!(v.message.contains("put the cursor in a cell"), "{}", v.message);
     }
 
     #[test]
@@ -4085,5 +4200,182 @@ mod tests {
         v.key(ctrl('u'));
         let _ = screen(&mut v, 60, 24);
         assert_eq!(at(&v).0, Some(0), "and back up");
+    }
+
+    #[test]
+    fn text_being_edited_has_no_box() {
+        let mut v = view();
+        let s = screen(&mut v, 50, 30);
+        assert!(!s.iter().any(|l| l.contains("text · ")), "{}", s.join("\n"));
+        // the first box on the screen is the first cell's
+        let first = s.iter().find(|l| l.starts_with('╭')).cloned().unwrap_or_default();
+        assert!(first.starts_with("╭ idyll"), "{}", s.join("\n"));
+        assert_eq!(s[1], " # Collatz", "the cursor's line as written, where a box's border was");
+        assert!(s.iter().any(|l| l == " How many steps it takes:"), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn only_the_cursors_line_is_raw() {
+        let mut v = View::new(Notebook::new(Path::new("T.lidl"), "# Title\nBody.\n".to_string()), None).plain();
+        press(&mut v, "j");
+        assert_eq!(at(&v), (None, (1, 0)));
+        let s = screen(&mut v, 40, 12);
+        assert_eq!(&s[1..3], [" Title", " Body."], "{}", s.join("\n"));
+        press(&mut v, "k");
+        let s = screen(&mut v, 40, 12);
+        assert_eq!(&s[1..3], [" # Title", " Body."], "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn the_mode_is_on_the_status_line() {
+        let mut v = view();
+        let s = screen(&mut v, 100, 30);
+        assert!(s[29].starts_with(" NORMAL  j/k move"), "{}", s[29]);
+        assert!(s[29].contains(":q quit"), "{}", s[29]);
+        press(&mut v, "i");
+        let s = screen(&mut v, 100, 30);
+        assert!(s[29].starts_with(" INSERT  Esc normal mode"), "{}", s[29]);
+        // and no box's title says it
+        assert!(!s.iter().any(|l| l.contains("· insert") || l.contains("· normal")), "{}", s.join("\n"));
+        press(&mut v, "⎋jjj");
+        let s = screen(&mut v, 100, 30);
+        assert!(s.iter().any(|l| l.starts_with("╭ idyll ─")), "a cell's title is its kind: {}", s.join("\n"));
+    }
+
+    /// The screen's cursor, after a frame of `w` by `h`.
+    fn cursor_at(v: &mut View, w: u16, h: u16) -> (u16, u16) {
+        let mut t = Terminal::new(TestBackend::new(w, h)).expect("a test terminal");
+        t.draw(|f| v.draw(f)).expect("drawn");
+        let p = t.get_cursor_position().expect("a cursor");
+        (p.x, p.y)
+    }
+
+    #[test]
+    fn a_wrapped_line_puts_the_cursor_on_the_right_row() {
+        let book = "One two three four five six seven eight nine ten.\nNext.\n";
+        let mut v = View::new(Notebook::new(Path::new("W.lidl"), book.to_string()), None).plain();
+        // (28 columns for the text: `One two three four five six`, then the rest)
+        let s = screen(&mut v, 30, 12);
+        assert_eq!(&s[1..4], [" One two three four five six", " seven eight nine ten.", " Next."], "{}", s.join("\n"));
+        assert_eq!(cursor_at(&mut v, 30, 12), (1, 1));
+        press(&mut v, "A");
+        assert_eq!(cursor_at(&mut v, 30, 12), (1 + 21, 2), "at the end of the second row");
+        // j goes on to the next line as written, below both rows
+        press(&mut v, "⎋j");
+        assert_eq!(at(&v), (None, (1, 21.min(5))));
+        assert_eq!(cursor_at(&mut v, 30, 12).1, 3);
+        // the line it left is wrapped as prose is, and the cursor's own line
+        // as written
+        press(&mut v, "kgh");
+        assert_eq!(cursor_at(&mut v, 30, 12), (1, 1));
+    }
+
+    #[test]
+    fn cursor_style_follows_the_mode() {
+        let mut v = view();
+        assert_eq!(v.cursor_style(), Some(Mode::Normal));
+        press(&mut v, "i");
+        assert_eq!(v.cursor_style(), Some(Mode::Insert));
+        press(&mut v, "⎋");
+        assert_eq!(v.cursor_style(), Some(Mode::Normal));
+        press_key(&mut v, KeyCode::Tab);
+        assert_eq!(v.cursor_style(), None, "the prompt has the keys");
+        press_key(&mut v, KeyCode::Esc);
+        assert_eq!(v.cursor_style(), Some(Mode::Normal));
+    }
+
+    #[test]
+    fn a_cell_gone_from_the_end_puts_the_cursor_near_where_it_was() {
+        let book = "# T\n\n```idyll\nx = 1\n```\n\n```idyll\ny = 2\n```\n\nA long last paragraph, long enough that the end of the file is far from where the cell was.\n";
+        let mut v = View::new(Notebook::new(Path::new("G.lidl"), book.to_string()), None).plain();
+        let _ = v.load();
+        v.open_piece(2, Where::First(0));
+        assert_eq!(at(&v), (Some(1), (0, 0)));
+        let gone = v.notebook.text.replace("```idyll\ny = 2\n```\n\n", "");
+        v.notebook.replace(gone);
+        let _ = v.reloaded();
+        // where `y = 2` was is nine bytes into the paragraph now
+        assert_eq!(at(&v), (None, (0, 9)), "near where it was, not at the end of the file");
+    }
+
+    #[test]
+    fn a_cell_added_above_the_text_keeps_the_cursor_in_its_text() {
+        let mut v = view();
+        let _ = v.load();
+        v.open_piece(2, Where::First(3));
+        assert_eq!(at(&v), (None, (0, 3)));
+        let text = v.notebook.text.replace("# Collatz\n\n", "# Collatz\n\n```idyll\nmore = 2\n```\n\n");
+        v.notebook.replace(text);
+        let _ = v.reloaded();
+        assert_eq!(v.notebook.cells().len(), 4);
+        assert_eq!(at(&v), (None, (0, 3)));
+        press(&mut v, "i!⎋");
+        assert!(v.notebook.text.contains("27 !is the slow one."), "still in its paragraph: {}", v.notebook.text);
+    }
+
+    #[test]
+    fn a_fence_typed_in_a_cell_keeps_the_cursor() {
+        let mut v = view();
+        v.open_piece(1, Where::Last(11));
+        let typed = v.notebook.text.find("steps n = n").expect("there") + "steps n = n\n```".len();
+        press(&mut v, "A⏎```");
+        assert_eq!(v.focus, Focus::Edit);
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Insert), "still inserting");
+        let at = v.cursor_byte().expect("the cursor in a piece");
+        assert!(at.abs_diff(typed) <= 4, "the cursor near where the fence was typed: {at} for {typed} in\n{}", v.notebook.text);
+        // and typing goes on there
+        press(&mut v, "⎋");
+        assert!(v.editing().is_some());
+    }
+
+    #[test]
+    fn ctrl_c_at_an_empty_prompt_in_tactic_mode_only_leaves_the_prompt() {
+        let mut v = view();
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let goal = Goal { name: "p".into(), ty: "Eq Nat (S n) (S n)".into(), context: Vec::new(), span: (0, 0) };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: vec![goal], diagnostics: Vec::new() });
+        press_key(&mut v, KeyCode::Tab);
+        press(&mut v, ":tactic ?p");
+        press_key(&mut v, KeyCode::Enter);
+        assert_eq!(v.focus, Focus::Prompt);
+        assert!(v.proof.is_some());
+        assert!(!v.key(ctrl('c')).quit, "in tactic mode Ctrl-c does not quit");
+        assert_eq!(v.focus, Focus::Edit);
+        assert!(v.proof.is_some(), "tactic mode goes on");
+    }
+
+    #[test]
+    fn space_c_k_leaves_the_cursor_on_the_last_character() {
+        let mut v = view();
+        v.reply(Reply::Answered { entry: "double x = x * 2".into(), said: "double : Int -> Int".into(), declares: true });
+        press(&mut v, "jjj ck");
+        assert_eq!(at(&v), (Some(1), (0, 15)), "on the last `2`, as normal mode has it");
+    }
+
+    #[test]
+    fn a_selection_in_text_is_drawn_reversed_on_its_wrapped_rows() {
+        let book = "# T\n\nOne two three four five six seven eight nine ten.\n";
+        let mut v = View::new(Notebook::new(Path::new("S.lidl"), book.to_string()), None).plain();
+        // the long line selected whole: both its rows reversed, the heading not
+        press(&mut v, "jjx");
+        let buf = drawn(&mut v, 30, 12);
+        let reversed = |x: u16, y: u16| buf.cell((x, y)).is_some_and(|c| c.modifier.contains(Modifier::REVERSED));
+        assert!(!reversed(1, 1), "the heading");
+        assert!((1..28).all(|x| reversed(x, 3)), "`One two three four five six`");
+        assert!((1..22).all(|x| reversed(x, 4)), "`seven eight nine ten.`");
+        assert!(!reversed(1, 5));
+    }
+
+    #[test]
+    fn a_page_down_in_text_puts_the_cursor_on_the_line_drawn_there() {
+        let book: String = (0..40).map(|i| format!("Paragraph {i}.\n\n")).collect();
+        let mut v = View::new(Notebook::new(Path::new("P.lidl"), book), None).plain();
+        let _ = screen(&mut v, 60, 24);
+        v.key(ctrl('d'));
+        let (line, _) = at(&v).1;
+        assert!(line > 0, "the cursor went down with the screen");
+        let s = screen(&mut v, 60, 24);
+        let (_, y) = cursor_at(&mut v, 60, 24);
+        assert_eq!(s[y as usize], format!(" {}", v.notebook.text.split('\n').nth(line).unwrap_or("")), "{}", s.join("\n"));
     }
 }
