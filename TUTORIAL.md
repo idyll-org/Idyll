@@ -245,6 +245,9 @@ Each step explains something and lists examples; `:try` puts the next
 example on the prompt, where you can change it before running it, and the
 prompt in between is the ordinary one, so try anything you like.
 
+The start screen of bare `idyll` opens the same tour in notebooks, with a
+try box for code (docs/NOTEBOOK.md, The tour).
+
 | Command                  | Effect                                        |
 | ------------------------ | --------------------------------------------- |
 | `:tour`                  | the list of steps (or the current step)       |

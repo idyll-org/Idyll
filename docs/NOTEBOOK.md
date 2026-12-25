@@ -13,7 +13,7 @@ The code is in `idyll-driver/src/notebook/`.
 
 Bare `idyll`, when both its input and output are a terminal, opens a list
 to choose from: a new notebook, the course (**Learn**), the notebooks opened lately, those in the
-notebooks folder, the tour and the line REPL. The prompt at the bottom is
+notebooks folder, the tour (**The tour**, below) and the line REPL. The prompt at the bottom is
 ready at once, so an expression typed first runs as it did at the REPL;
 with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
 `:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
@@ -111,7 +111,7 @@ the tree hands it to `$EDITOR`.
   mode; in a lesson, normal mode's line has `Space L k check` too (or, in
   a lesson answered in its box, `Tab the answer box` and `: prompt`).
 - In a lesson, its answer box, right above the prompt (below, under The
-  course).
+  course); in the tour, its try box (below, under The tour).
 
 ## Keys
 
@@ -125,8 +125,9 @@ mode (below, under Editing). What acts on a cell acts on the one the cursor
 is in.
 
 `Space` opens a menu that floats over the notebook, as Helix's does, with
-what each next key does; `Space c`, `Space g`, `Space l` and `Space L` open
-the cells', goals', language and lesson's menus the same way. These keys
+what each next key does; `Space c`, `Space g`, `Space l`, `Space L` and
+`Space T` open the cells', goals', language, lesson's and tour's menus the
+same way. These keys
 are the notebook's in normal mode; the editor's own are under Editing.
 
 | Keys | What they do |
@@ -153,6 +154,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space g t` | Tactic mode, on that goal. |
 | `Space l h`, `Space l d`, `Space l f` | Hover, as `K`; go to the definition, as `gd`; set out the cursor's code cell with `idyll fmt`. |
 | `Space L` | The lesson's menu, in a lesson (below, under The course). |
+| `Space T` | The tour's menu, in the tour (below, under The tour). |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and `:` still to the prompt. |
 | `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
 
@@ -394,6 +396,51 @@ the checker proves with `Refl` alone, and three others were changed because the 
 `plus m n` are one), so `times` stands in for `plus` where a proof by
 induction is the point. front/ also turned down a native that takes a type
 in a proof; the notebook does not check for that yet.
+
+## The tour
+
+**The tour** on the start screen, or `:tour` at a prompt, is the line
+REPL's tour (`idyll-driver/src/tour.rs`) in the notebook: a notebook a
+section (the basics, grades, dependent types, pattern matching, effects,
+modules), written into `Tour` in the notebooks folder the first time it is
+opened, and yours from then on. Each step is a `##` heading, its words as
+text, and its examples as cells: one that declares something a code cell,
+so it is checked and coloured as any cell is, and seen by the cells, the
+prompt and the try box; an expression an `eval` cell, run with `Space r`
+(`Space R` runs them all); and one the checker turns down an `eval` cell
+too, after a line saying what it is turned down with, so that running it
+shows the error. (Declarations that start with `@linear` are an `eval`
+cell, as `@linear` would make the whole notebook linear.) The few steps
+whose words are about the line REPL say it the notebook's way. The header
+says which step the cursor is in, `tour · step 7 of 68`.
+
+| Keys | What they do |
+|---|---|
+| `Space T n`, `Space T p`, `:next`, `:back` | The next or the last step: the cursor on its heading, at the top of the screen; past a section's end, the next section's notebook. |
+| `Space T t`, `:try` | The step's next example of one line in the try box, to read, change and run, as the line REPL's `:try` puts it on the prompt (an example of more lines is in the step's cells). |
+| `Space T c` | The sections, and their steps. |
+| `:tour`, `:tour N`, `:tour grades` | The tour's first step, step `N`, or where a section starts (`basics`, `grades`, `dependent`, `matching`, `effects`, `modules`). |
+| `Tab` | Go to the try box; in it `Tab` goes on to the prompt, and `Esc` back to the document. |
+
+**The try box.** At the bottom, above the prompt, as a lesson's answer box
+is, a box for code to try. As it is typed, its type is said in the box's
+title (`: Int`, or what a declaration declares), its border neutral; the
+worker is asked one question at a time, and an answer about text since
+typed over is dropped and the box's text then asked about, so keys never
+wait. `Enter` runs it as the prompt runs an entry, in the prompt's session
+(the section's code, and what was tried before, so a declaration tried is
+kept): the border turns green (`✓ ran`) when it ran, and red, with the
+first line of why, when it did not, until it is changed, and what it came
+to is shown above the box, as an entry's is. The text stays, to change and
+run again; `↑` `↓` go through what was tried, and `:t E` works there too.
+Nothing runs before `Enter`, so code with effects (`putStrLn`,
+`intBetween`) runs only when asked.
+
+`idyll --plain` and the line REPL keep their own tour (`:tour`, `:next`,
+`:back`, `:try`), as TUTORIAL.md describes. Every step's examples are
+replayed by the tests both ways: in order in one session, each section from
+a fresh session, and as the notebook takes them (the code cells a module
+that checks, the `eval` cells run after it in order).
 
 ## Not built yet
 
