@@ -11,6 +11,7 @@ use idyllic_diagnostics::Diagnostic;
 mod compare_plus_one;
 mod guards;
 mod let_chain;
+mod repeated_path;
 
 /// Where the style guide is, for a link from a rule to the rule it checks.
 pub const STYLE_URL: &str = "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md";
@@ -56,7 +57,7 @@ pub const RULES: &[Rule] = &[
         summary: "`use` a module whose full path is written more than once",
         style: "\"`use` a path you need more than once\"",
         anchor: "use-a-path-you-need-more-than-once",
-        check: None,
+        check: Some(repeated_path::check),
     },
     Rule {
         name: "ctor-prefix",

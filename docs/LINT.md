@@ -21,7 +21,8 @@ The default is `.`.
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links
-back to it. `guards`, `let-chain` and `compare-plus-one` are built.
+back to it. `guards`, `let-chain`, `compare-plus-one` and `repeated-path`
+are built.
 `codata-case` needs no check: the parser already refuses a lower-case
 destructor. The others are known by name (so `@allow` of one is no
 mistake) and find nothing yet. Each is built
@@ -75,6 +76,21 @@ smallest and the two differ: the fix is safe only where what is given or
 taken the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and
 unsafe otherwise. Its safety is that arithmetic, not the corpus check,
 since the fix changes the sums the program does.
+
+### `repeated-path`
+
+Counts the names a file writes with their module's whole path in front,
+`Std.Collections.Array.all`, by the module the renamer resolved, not by
+text: `V.getOr` after `use Std.Collections.Vector as V` is short already,
+and `Term.Var` is a type's constructor. A path of one segment, `Net.read`
+inside Std, is as short as an alias, and is left alone. Two or more from one
+module fire, at the first. The fix adds a `use` after the file's last one
+(or at the top, after the module's own attributes) and shortens each: it
+brings the names into scope, `use M (a, b)`, where there are at most four
+and none is written elsewhere in the file; otherwise it gives the module an
+alias, its last segment or that segment's first letter or its segments'
+initials, the first that is free. Choosing a name is taste, so the fix is
+unsafe.
 
 ### `let-chain`
 

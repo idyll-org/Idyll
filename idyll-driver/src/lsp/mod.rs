@@ -308,10 +308,15 @@ impl Server<'_> {
             // once the checker is done with the package, with the facts its
             // features are answered from (its part, or the package whole)
             for (index, disk, text) in &opened {
-                let facts = self.state.focused(p, *index).map(|(_, f)| f);
                 // (only while the file is as it was when they were worked out)
-                let checked = facts.as_ref().filter(|f| f.analysis.sources.file(*index).text == *text).map(|f| crate::lint::Checked { analysis: &f.analysis, module: *index });
-                let lints: Vec<Value> = lints(disk, text, checked.as_ref()).iter().map(|d| lint_diagnostic(d, text, encoding)).collect();
+                let said = match self.state.focused(p, *index) {
+                    Some((pkg, f)) if f.analysis.sources.file(*index).text == *text => {
+                        let checked = crate::lint::Checked { read: &pkg.read, analysis: &f.analysis, index: &f.index, module: *index };
+                        lints(disk, text, Some(&checked))
+                    }
+                    _ => lints(disk, text, None),
+                };
+                let lints: Vec<Value> = said.iter().map(|d| lint_diagnostic(d, text, encoding)).collect();
                 if lints.is_empty() {
                     continue;
                 }
@@ -421,13 +426,14 @@ impl Server<'_> {
             "textDocument/codeAction" => {
                 let path = self.state.docs.get(&uri).map(|d| d.path.clone());
                 // the checker's facts, if the package is analysed as the file is now
-                let analysed = path.as_ref().and_then(|path| self.state.package_of(path)).and_then(|(i, m)| self.state.analysed(i).map(|(_, f)| (f, m)));
+                let at = path.as_ref().and_then(|path| self.state.package_of(path));
+                let analysed = at.and_then(|(i, m)| self.state.analysed(i).map(|(_, f)| (i, f, m)));
                 return Ok(match (doc_text, path) {
                     (Some(t), Some(path)) => {
-                        let checked = analysed
-                            .as_ref()
-                            .filter(|(f, m)| f.analysis.sources.file(*m).text == t)
-                            .map(|(f, m)| crate::lint::Checked { analysis: &f.analysis, module: *m });
+                        let checked = analysed.as_ref().filter(|(_, f, m)| f.analysis.sources.file(*m).text == t).and_then(|(i, f, m)| {
+                            let read = &self.state.packages.get(*i)?.as_ref()?.read;
+                            Some(crate::lint::Checked { read, analysis: &f.analysis, index: &f.index, module: *m })
+                        });
                         code_actions(&uri, &path, &t, p, encoding, checked.as_ref())
                     }
                     _ => json!([]),
