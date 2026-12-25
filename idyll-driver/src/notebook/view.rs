@@ -1734,17 +1734,25 @@ impl View {
         true
     }
 
+    /// Whether `Space T n` and `Space T p` can go to step `n`: it is in
+    /// another section's notebook, or its heading is in this one (a step
+    /// whose heading the reader took out, or a later Idyll renamed, is gone
+    /// past).
+    fn step_is_there(&self, n: usize) -> bool {
+        self.tour != Some(STEPS[n].section) || tour::heading_in(&self.notebook.text, n).is_some()
+    }
+
     /// `Space T`, the tour's keys.
     fn tour_key(&mut self, key: KeyEvent, step: &mut Step) {
         let here = self.tour_step();
         match key.code {
-            KeyCode::Char('n') => match here {
-                Some(n) if n + 1 < STEPS.len() => self.go_to_step(n + 1, step),
-                _ => self.message = "that is the last step: the tour grows as Idyll does, and TUTORIAL.md has everything in detail".into(),
+            KeyCode::Char('n') => match here.and_then(|n| (n + 1..STEPS.len()).find(|&k| self.step_is_there(k))) {
+                Some(k) => self.go_to_step(k, step),
+                None => self.message = "that is the last step: the tour grows as Idyll does, and TUTORIAL.md has everything in detail".into(),
             },
-            KeyCode::Char('p') => match here {
-                Some(n) if n > 0 => self.go_to_step(n - 1, step),
-                _ => self.message = "that is the first step".into(),
+            KeyCode::Char('p') => match here.and_then(|n| (0..n).rev().find(|&k| self.step_is_there(k))) {
+                Some(k) => self.go_to_step(k, step),
+                None => self.message = "that is the first step".into(),
             },
             KeyCode::Char('t') => step.requests.extend(self.offer_example()),
             KeyCode::Char('c') => {
@@ -5554,6 +5562,23 @@ mod tests {
         v.key(KeyEvent::new(KeyCode::Char('T'), KeyModifiers::NONE));
         let step = v.key(key('n'));
         assert_eq!(step.tour, Some(last + 1), "the next section's first step");
+    }
+
+    /// A step whose heading is not in the reader's copy (taken out, or
+    /// renamed in a later Idyll while the copy written stays as it was) is
+    /// gone past, to the next heading that is there.
+    #[test]
+    fn space_t_n_goes_past_a_step_whose_heading_is_not_there() {
+        use crate::tour::{Section, STEPS};
+        let path = Path::new("/nowhere/Tour").join(super::super::tour::file(Section::Basics));
+        let text = super::super::tour::text(Section::Basics).replace(&format!("\n## {}\n", STEPS[1].title), "\n");
+        let mut v = View::new(Notebook::new(&path, text), None).plain();
+        v.tour = Some(Section::Basics);
+        screen(&mut v, 100, 40);
+        press(&mut v, " Tn");
+        assert_eq!(v.cursor_byte(), super::super::tour::heading_in(&v.notebook.text, 2), "on to step 3: {}", v.message);
+        press(&mut v, " Tp");
+        assert_eq!(v.cursor_byte(), super::super::tour::heading_in(&v.notebook.text, 0), "back to step 1: {}", v.message);
     }
 
     #[test]
