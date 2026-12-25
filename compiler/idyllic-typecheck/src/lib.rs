@@ -549,6 +549,10 @@ pub enum TypeErrorKind {
     /// the type of a `let`'s body mentions a variable whose definition has
     /// effects, and so has no value the type could mean
     EffectfulLetEscapes(String),
+    /// a part of what is there (`part`: an alternative, a handler's clause)
+    /// has effects told by what is bound in it alone, `Exn t` with the `t` of
+    /// what was matched, which mean nothing outside it
+    EffectEscapes { part: &'static str, effects: Rc<Core> },
     /// a recursive definition the termination checker cannot see ending,
     /// whose type does not say `! Div`
     /// a recursion not seen to end, and whether it counts an `Int` down
@@ -1031,6 +1035,9 @@ impl TypeError {
             TypeErrorKind::EffectfulLetEscapes(name) => Diagnostic::error("a type cannot depend on this")
                 .label(here, format!("the type of this depends on {name}, whose definition has effects"))
                 .help("give the whole a type annotation that does not mention it"),
+            TypeErrorKind::EffectEscapes { part, effects } => Diagnostic::error("effects known only inside")
+                .label(here, format!("{part} has the effects {effects}, and what that is, is known only inside it"))
+                .help("handle them inside it"),
             TypeErrorKind::MayNotTerminate(name, counted) => {
                 let d = Diagnostic::error(format!("{name} may not terminate")).label(
                     here,
