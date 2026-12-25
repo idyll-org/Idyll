@@ -104,9 +104,9 @@ the whole tutorial, whose REPL examples are run as tests:
 - effects and handlers, with `@many` operations;
 - records, traits, codata, modules and packages;
 - derives and macros written in Idyll: `@derive(Lexer)`, or a call
-  `syntax! { .. }`, runs an ordinary Idyll function from a package it
-  depends on while compiling, and checks what it writes
-  ([docs/ELAB.md](docs/ELAB.md), [docs/MACROS.md](docs/MACROS.md));
+  `syntax! { .. }`, runs an ordinary Idyll function from a package it depends
+  on while compiling, and checks what it writes ([docs/ELAB.md](docs/ELAB.md),
+  [docs/MACROS.md](docs/MACROS.md));
 - a standard library (`lib/Std`), with threads, channels and transactions
   (`Std.Thread`, `Std.Stm`).
 

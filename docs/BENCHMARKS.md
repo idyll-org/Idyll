@@ -265,14 +265,13 @@ table specialized to `String` would call the string comparison. `place` returns
 its answer as `#tuple(Pair(idx, found))` inside another `Pair`.
 
 **Now.** The reads are cause 3's one native. The keys are still compared
-through the superclass. To remove that, have `specialize` resolve
-methods reached through a superclass of a known instance, not only those of
-the instance itself. After the back end's inliner has made
-`insertWith_str_i64`, `hk` is a known constant, but by then it is too late
-for the checker. So either Idyll specializes Std's generic functions at their
-instances before lowering (as the back end's `specialize` does for types), or
-the dictionary must be a `val` (cause 1) so that the inliner can see through
-it.
+through the superclass. To remove that, have `specialize` resolve methods
+reached through a superclass of a known instance, not only those of the
+instance itself. After the back end's inliner has made `insertWith_str_i64`,
+`hk` is a known constant, but by then it is too late for the checker. So
+either Idyll specializes Std's generic functions at their instances before
+lowering (as the back end's `specialize` does for types), or the dictionary
+must be a `val` (cause 1) so that the inliner can see through it.
 
 ## Summary
 
