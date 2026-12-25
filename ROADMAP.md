@@ -1050,8 +1050,8 @@ accepted when what it does fits within what resuming was found to.
   `idyll-driver/src/testing.rs`): the program is asked for its tests' names,
   then run once a test with its number, several at a time, so a test stopped
   by an error of its own (dividing by zero) fails alone, and what a test
-  printed is shown with its failure. With no
-  argument the program still runs them all in turn.
+  printed is shown with its failure. With no argument the program still runs
+  them all in turn.
 - [x] **The formatter**, `idyll fmt [--check] [--stdout] [paths]`
   (2026-11-01, `idyllic-format`): sets files out in place, within 100
   columns, a level two spaces; a directory is every `.idl` and `.lidl` under
@@ -1367,11 +1367,10 @@ repository.
   `Fs.copy` does, and `listDir` and `argv` are the runtime's `Fs.readDir` and
   `Process.argv`. A program's answer is written out in Cut as the REPL writes
   it, and answered as a string (`idyllic-cut/src/lower/show.rs`: monomorphic
-  show `def`s per type, the
-  prelude's `showInt`, tuples, lists, arrays, boxes, strings escaped). The
-  back end's Cut parser and reference interpreter run Idyll's Cut
-  (2026-10-02). Also done: effect variables on `def`s (`<e: Effect>`,
-  `<e: ManyEffect>`); a package's version in its symbols
+  show `def`s per type, the prelude's `showInt`, tuples, lists, arrays, boxes,
+  strings escaped). The back end's Cut parser and reference interpreter run
+  Idyll's Cut (2026-10-02). Also done: effect variables on `def`s
+  (`<e: Effect>`, `<e: ManyEffect>`); a package's version in its symbols
   (`idyll:Util@0.1.0/double`, from the manifest); the natives with
   no runtime primitive (`arrayToList`, `arrayFromList`, the mutable arrays)
   as generic `def`s of the program's own; and `abort`, which no runtime
@@ -1707,12 +1706,11 @@ and runs packages; it does not build itself yet.
   to `abstract_over` and the unfolding of match patterns in the matcher,
   across packages too. No corpus program uses them yet: corners written for each
   pass agree.
-- [x] **Types** (`Grades.idl` .. `Check.idl`): the checker, ported in
-  slices since 2026-12-21: the core language, unification, dependent
-  matching and termination; effects and handlers, and `main`; sized numbers,
-  sequences and overloaded names; linear types; packages, and Std. Every
-  program agrees with `idyllic-typecheck`'s types and errors, and so do
-  Std's 64 modules as one package.
+- [x] **Types** (`Grades.idl` .. `Check.idl`): the checker, ported in slices
+  since 2026-12-21: the core language, unification, dependent matching and
+  termination; effects and handlers, and `main`; sized numbers, sequences and
+  overloaded names; linear types; packages, and Std. Every program agrees with
+  `idyllic-typecheck`'s types and errors, and so does Std as one package.
 - [x] **Cut** (`Typer.idl`, `Lower.idl`, and the checks of it): the lowering,
   the same Cut byte for byte on every program of the corpus that lowers.
 - [~] **The driver** (`Driver.idl`, `Build.idl`, ..): the package model
@@ -1723,10 +1721,10 @@ and runs packages; it does not build itself yet.
   incremental cache, `idyll test`, and derives and macros.
 - [ ] **What the Rust compiler has had since**: codata (docs/CODATA-PORT.md),
   derives and macros, and what `IdyllBoot/port/README.md` lists.
-- [ ] **The tools**, once IdyllBoot/ builds itself: the REPL, the language
-  server, the formatter, the linter and the notebook, which the Rust driver
-  has. What front/ had and neither has yet, to be ported from its source
-  (`IdyllBoot/port/README.md`):
+- [ ] **The tools, and front/'s features**, once IdyllBoot/ builds itself: the
+  REPL, the language server, the formatter, the linter and the notebook, which
+  the Rust driver has. What front/ had and neither has yet, to be ported from
+  its source (`IdyllBoot/port/README.md`):
   - [ ] the agent server, `idyll agent` (MCP);
   - [ ] tactic mode's `rewrite`, and a check of what a proof rests on that
     sees natives (the course's sees goals and `@terminating` only);
