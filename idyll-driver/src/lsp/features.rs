@@ -5,7 +5,7 @@
 //! `idyll rename` work from (crate::editor), so that the editor and those
 //! commands never disagree.
 
-use super::state::{Facts, Package};
+use super::state::{guarded, Facts, Package};
 use super::text::{uri_of, Encoding, Lines, Shift};
 use crate::editor::names::{self, Index, Kind, Names, Occ, Target};
 use crate::editor::tree;
@@ -28,9 +28,16 @@ impl At<'_> {
         Lines::new(self.text, self.encoding)
     }
 
-    fn names(&self) -> Names {
-        names::names_in(&self.pkg.read, &self.facts.analysis, &self.facts.index, self.module)
+    fn names(&self) -> std::rc::Rc<Names> {
+        self.facts.names(&self.pkg.read, self.module)
     }
+}
+
+/// Module `m`'s text as the analysis read it, as Idyll: a literate
+/// module's code cells, blanked around, at the same offsets.
+fn analysed_code(facts: &Facts, m: usize) -> std::borrow::Cow<'_, str> {
+    let file = facts.analysis.sources.file(m);
+    idyllic::literate::code(&file.name, &file.text)
 }
 
 /// Whether module `m` of the package is analysed as it is now.
@@ -81,9 +88,26 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
         return Some(Home::Module(m, span));
     }
     let (module, name, kind) = external(at, u)?;
+    // (a name another part of the package gives, where the part asked
+    // about was read alone: where it is declared in that module)
+    if let Some(m) = own_module(at, &module) {
+        let text = &at.facts.analysis.sources.file(m).text;
+        let span = declared(text, &name, kind)?;
+        // (where it is bound, as the package read whole has it: a
+        // definition's first equation, rather than its signature)
+        return Some(Home::Module(m, equation(text, span, &name).unwrap_or(span)));
+    }
     let (file, text) = source_of(&module)?;
     let span = declared(&text, &name, kind)?;
     Some(Home::File(file, text, span))
+}
+
+/// The module of the package that `module`, as [`external`] names one,
+/// is: one of another part, where the part asked about was read alone.
+fn own_module(at: &At, module: &str) -> Option<usize> {
+    let read = &at.pkg.read;
+    let path = if module == read.package { "" } else { module.strip_prefix(&format!("{}.", read.package))? };
+    read.modules.iter().position(|m| m.path.join(".") == path)
 }
 
 /// The source of a module of Std, or of the prelude, as a file on disk (in
@@ -156,6 +180,29 @@ fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
         (d.name == wanted || last == wanted) && is_member == member && !matches!(d.kind, "use" | "fixity")
     })?;
     name_in(text, d.span, name).or(Some(d.span))
+}
+
+/// Where the first equation of the definition whose name is at `span` of
+/// `text` names it, if a signature comes first: the line after it that
+/// starts with the name, not followed by a `:`.
+fn equation(text: &str, span: (usize, usize), name: &str) -> Option<(usize, usize)> {
+    let signature = text.get(span.0..)?.strip_prefix(name)?;
+    if !signature.trim_start().starts_with(':') {
+        return None;
+    }
+    let mut lines = text[span.0..].split_inclusive('\n');
+    let mut at = span.0 + lines.next()?.len();
+    for line in lines {
+        let starts = line.strip_prefix(name).is_some_and(|after| after.chars().next().is_some_and(|c| c == ' ' || c == '\n' || c == '='));
+        if starts && !line[name.len()..].trim_start().starts_with(':') {
+            return Some((at, at + name.len()));
+        }
+        if !line.starts_with([' ', '\t', '\n']) && !line.starts_with(name) {
+            return None;
+        }
+        at += line.len();
+    }
+    None
 }
 
 /// Where `name` is first written, as a whole name, in the bytes `span` of
@@ -232,7 +279,13 @@ pub fn hover(at: &At) -> Value {
                 let path = &at.pkg.read.modules[m].path;
                 Some(if path.is_empty() { at.pkg.read.package.clone() } else { path.join(".") })
             }
-            None => external(at, u).map(|e| e.0),
+            None => external(at, u).map(|e| match own_module(at, &e.0) {
+                Some(m) => {
+                    let path = &at.pkg.read.modules[m].path;
+                    if path.is_empty() { at.pkg.read.package.clone() } else { path.join(".") }
+                }
+                None => e.0,
+            }),
         };
         if let Some(k) = kind {
             out.push_str(&format!("\n\n*{}*", k.as_str()));
@@ -241,8 +294,8 @@ pub fn hover(at: &At) -> Value {
             }
         }
         let doc = match home_of(at, u).filter(|_| !kind.is_some_and(Kind::local)) {
-            Some(Home::Module(m, span)) => doc_comment(&at.facts.analysis.sources.file(m).text, span.0),
-            Some(Home::File(_, text, span)) => doc_comment(&text, span.0),
+            Some(Home::Module(m, span)) => doc_comment(&analysed_code(at.facts, m), span.0),
+            Some(Home::File(file, text, span)) => doc_comment(&idyllic::literate::code(&file.to_string_lossy(), &text), span.0),
             None => None,
         };
         if let Some(doc) = doc {
@@ -320,6 +373,15 @@ fn location(at: &At, home: &Home, docs: &HashMap<PathBuf, String>) -> Value {
 /// The URI the editor knows a file by, if it has it open.
 fn uri_for(disk: &Path, docs: &HashMap<PathBuf, String>) -> String {
     docs.get(disk).cloned().unwrap_or_else(|| uri_of(disk))
+}
+
+/// Where the name at the cursor is defined: what [`definition`] answers, as
+/// a place rather than the protocol's location, for a caller in the same
+/// process (the notebook).
+pub fn definition_home(at: &At) -> Option<Home> {
+    let index = &at.facts.index;
+    let o = occ_at(index, at.module, at.offset)?;
+    home_of(at, meaning(index, &o))
 }
 
 pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
@@ -418,9 +480,13 @@ const KEYWORDS: &[&str] = &[
 /// (a path's last segment only), and is filtered by its label as more is
 /// typed. Where the cursor is asks for one of:
 ///
-/// - after `x |>`: what `x` can be piped into, a function whose first
-///   argument takes it (`x |> f` is `f x`) or, after those, one whose last
-///   argument does (`xs |> foldl f z`);
+/// - after `x |>`: what `x` can be piped into (`x |> f` is `f x`): a
+///   function that takes it as its only argument, or as its last
+///   (`xs |> foldl f z`), then one that takes it first of several; those
+///   that take its own type before those that take any; and among each,
+///   what the module of its type gives (`V.map` after a `Vector`, under the
+///   file's alias for that module), then what is nearer. After `x |> V.`,
+///   what of `V` it can be piped into, ranked the same;
 /// - in a `use`'s path, the modules under what is written; in its `( )`,
 ///   what that module gives;
 /// - after `Q.`: what the module `Q` names (by its path or its alias)
@@ -437,7 +503,11 @@ pub fn completion(at: &At) -> Value {
             .into_iter()
             .map(|mut i| {
                 let label = i["label"].as_str().unwrap_or("").to_string();
-                i["filterText"] = Value::String(label.clone());
+                // (a qualified offer, `V.map`, is filtered by its last
+                // segment, which is what is typed)
+                if i.get("filterText").is_none() {
+                    i["filterText"] = Value::String(label.clone());
+                }
                 i["textEdit"] = json!({ "range": range, "newText": label });
                 i
             })
@@ -459,7 +529,7 @@ pub fn completion(at: &At) -> Value {
     // a pipe
     if let Some(head) = before.trim_end().strip_suffix("|>") {
         let pipe_at = head.len();
-        if let Some(items) = piped(at, pipe_at, start) {
+        if let Some(items) = piped(at, pipe_at, start, None) {
             return finish(items, true);
         }
     }
@@ -468,6 +538,12 @@ pub fn completion(at: &At) -> Value {
         let qstart = q.char_indices().rev().take_while(|(_, c)| word(*c) || *c == '.').last().map_or(q.len(), |(i, _)| i);
         let qualifier = &q[qstart..];
         if qualifier.chars().next().is_some_and(char::is_uppercase) {
+            // `x |> V.`: what of `V` the value can be piped into
+            if let Some(head) = q[..qstart].trim_end().strip_suffix("|>")
+                && let Some(items) = piped(at, head.len(), qstart, Some(qualifier))
+            {
+                return finish(items, true);
+            }
             return finish(members(at, qualifier), false);
         }
     }
@@ -516,7 +592,7 @@ fn in_scope(at: &At) -> Vec<Offer> {
     };
     let unique_at = |span: (usize, usize)| index.defined_at(at.module, span);
     // the locals of the definition the cursor is in
-    let analysed_text = &at.facts.analysis.sources.file(at.module).text;
+    let analysed_text = &*analysed_code(at.facts, at.module);
     let now = tree::read("", text);
     let enclosing = now.declarations.iter().filter(|d| !d.id.contains('/') && d.span.0 <= at.offset).max_by_key(|d| d.span.0);
     let then = tree::read("", analysed_text);
@@ -568,22 +644,48 @@ fn in_scope(at: &At) -> Vec<Offer> {
 }
 
 /// After `x |>`, `pipe_at` being where the `|>` is and `start` where the
-/// name being written starts: the names in scope that `x` can be piped
-/// into, those taking it first ahead of those taking it last, and the rest
-/// of what is in scope after them. None if the type of `x` cannot be told.
+/// name being written starts (after `x |> Q.`, where the qualifier starts,
+/// and `qualified` is `Q`): what `x` can be piped into, ranked, or None if
+/// the type of `x` cannot be told.
+///
+/// What can take `x` is told by the checker's types as a search compares
+/// them ([`crate::find::shape`]): implicit and `auto` binders are not
+/// arguments, and grades and effects are left out, so `xs |> show` is
+/// offered after `xs : List Int` though `show` asks for `Display a`, and an
+/// effectful step as readily as a pure one. Each offer's `sortText` is its
+/// fit, then where it is from, then its name:
+///
+/// - the fit: `0` takes `x`'s own type as its only argument or its last,
+///   `1` as the first of several (a function given `x` alone, still to be
+///   given the rest), `2` and `3` the same for one that takes any type
+///   there (`id`, `show`);
+/// - where from: `0` the module that declares `x`'s type (Std's
+///   `Collections.Vector` for a `Vector`), then the definition's locals, the
+///   file's own, what it imports, the prelude's.
+///
+/// The type's module's functions are offered under the file's alias for
+/// that module (`V.map`), or its whole path, where they are not in scope
+/// unqualified; such an offer is filtered by its last segment.
 ///
 /// A half-written pipe does not parse, so the file is read with the pipe and
 /// the name after it taken out, and `x` is then a term like any other.
-fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
+fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Option<Vec<Value>> {
     use crate::find::shape::{rename, Sig, Subst, Ty, DECL};
     let text = at.text;
-    let word_end = text[start..].char_indices().find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '\'')).map_or(text.len(), |(i, _)| start + i);
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'' || c == '.';
+    let word_end = text[start..].char_indices().find(|(_, c)| !word(*c)).map_or(text.len(), |(i, _)| start + i);
     let lhs_end = text[..pipe_at].trim_end().len();
     let repaired = format!("{}{}", &text[..lhs_end], &text[word_end..]);
     let read = &at.pkg.read;
     let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
     texts[at.module] = repaired;
-    let analysis = read.analyse(Some(&texts), true);
+    // (read as the answer it completes was: its part alone, if the
+    // package is read in parts)
+    let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();
+    let analysis = match parted {
+        Some(idyllic::editing::Focused::Part(a)) => a,
+        _ => read.analyse(Some(&texts), true),
+    };
     let checked = analysis.checked.as_ref()?;
     let base = analysis.sources.file(at.module).base;
     let bound = base + term_start(text, lhs_end);
@@ -604,37 +706,92 @@ fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
         return None;
     }
     let value = Sig::of_core(&ty).as_ty();
-    let index = names::Index::new(read, &analysis);
-    // how well a function takes the value: first, last, or not at all; and
-    // whether it takes it as itself, or as any type at all
-    let fits = |sig: &Sig, at_first: bool| -> Option<bool> {
-        let arg = if at_first { sig.args.first()? } else { sig.args.last().filter(|_| sig.args.len() > 1)? };
-        let exact = !matches!(arg, Ty::Var(_)) || matches!(value, Ty::Var(_));
-        let arg = rename(arg, DECL);
-        let mut s = Subst::rigid();
-        s.unify(&value, &arg).then_some(exact)
+    // what is in scope is told from this reading too, which has the file as
+    // it is now but for the pipe, where the last that parsed may be older
+    let facts = Facts::of(read, analysis);
+    let (analysis, index) = (&facts.analysis, &facts.index);
+    let now = At { pkg: at.pkg, facts: &facts, module: at.module, text: at.text, offset: at.offset, encoding: at.encoding };
+    // the modules that declare the value's type, as a `use` writes them
+    let home: HashSet<String> = match &value {
+        Ty::Con(name, _) => index
+            .external
+            .values()
+            .filter(|(_, n, k)| *k == Kind::Type && n == name)
+            .map(|(m, ..)| m.clone())
+            .collect(),
+        _ => HashSet::new(),
     };
-    let mut ranked: Vec<(u8, Value)> = Vec::new();
-    // (an operator is written between its arguments, not after a pipe)
-    for offer in in_scope(at).into_iter().filter(|o| !o.label.starts_with('(')) {
-        let ty = offer.unique.and_then(|u| names::core_type_of(read, &analysis, &index, u));
-        let rank = match ty.map(|t| Sig::of_core(&t)) {
-            Some(sig) => match (fits(&sig, true), fits(&sig, false)) {
-                (Some(true), _) => 0,
-                (_, Some(true)) => 1,
-                (Some(false), _) => 2,
-                (_, Some(false)) => 3,
-                _ => continue,
-            },
-            None => continue,
+    // how a function takes the value: as its only or last argument, or the
+    // first of several; and whether as itself or as any type at all
+    let fit = |sig: &Sig| -> Option<u8> {
+        let takes = |arg: &Ty| -> Option<bool> {
+            let exact = !matches!(arg, Ty::Var(_)) || matches!(value, Ty::Var(_));
+            let mut s = Subst::rigid();
+            s.unify(&value, &rename(arg, DECL)).then_some(exact)
         };
-        let mut item = offer.item();
-        // within one fit, what is nearer comes first: this file's names and
-        // what it uses before the prelude's
-        item["sortText"] = Value::String(format!("{rank}{}{}", offer.rank, offer.label));
-        ranked.push((rank, item));
+        let n = sig.args.len();
+        let last = sig.args.last().and_then(takes).map(|exact| (exact, true));
+        let first = if n > 1 { sig.args.first().and_then(takes).map(|exact| (exact, false)) } else { None };
+        // the better of the two: exact before any, natural before first
+        let tier = |(exact, natural): (bool, bool)| u8::from(!exact) * 2 + u8::from(!natural);
+        [last, first].into_iter().flatten().map(tier).min()
+    };
+    let core = |u: usize| names::core_type_of(read, analysis, index, u).map(|t| Sig::of_core(&t));
+    let mut ranked: Vec<(String, Value)> = Vec::new();
+    let mut push = |rank: u8, near: &str, label: String, filter: Option<&str>, kind: u32, detail: Option<String>| {
+        let sort = format!("{rank}{near}{label}");
+        let mut item = json!({ "label": label, "kind": kind, "sortText": sort });
+        if let Some(f) = filter {
+            item["filterText"] = Value::String(f.to_string());
+        }
+        if let Some(d) = detail {
+            item["detail"] = Value::String(d);
+        }
+        ranked.push((sort, item));
+    };
+    let near = |u: usize, otherwise: &str| -> String {
+        if index.external.get(&u).is_some_and(|(m, ..)| home.contains(m)) { "0".to_string() } else { format!("{}", otherwise.parse::<u8>().unwrap_or(4) + 1) }
+    };
+    let public = names::public_externals(read);
+    let pipeable = |name: &str, kind: Kind| !name.starts_with('#') && !names::is_operator(name) && matches!(kind, Kind::Value | Kind::Method | Kind::Operation | Kind::Constructor);
+    match qualified {
+        // after `Q.`: what that module gives, by its last segment
+        Some(q) => {
+            let path = imports(text).get(q).cloned().unwrap_or_else(|| q.to_string());
+            for (u, (module, name, kind)) in &index.external {
+                if *module != path || !public.contains(u) || !pipeable(name, *kind) {
+                    continue;
+                }
+                let Some(rank) = core(*u).as_ref().and_then(fit) else { continue };
+                let detail = names::type_of(read, analysis, index, *u);
+                push(rank, &near(*u, "1"), name.clone(), None, completion_kind(*kind, detail.as_deref()), detail);
+            }
+        }
+        None => {
+            let mut offered: HashSet<usize> = HashSet::new();
+            // (an operator is written between its arguments, not after a pipe)
+            for offer in in_scope(&now).into_iter().filter(|o| !o.label.starts_with('(')) {
+                let Some(u) = offer.unique else { continue };
+                let Some(rank) = core(u).as_ref().and_then(fit) else { continue };
+                offered.insert(u);
+                push(rank, &near(u, &offer.rank), offer.label.clone(), None, offer.kind, offer.detail.clone());
+            }
+            // the type's module's functions not in scope unqualified, under
+            // the file's alias for the module or its path
+            let aliases = imports(text);
+            for (u, (module, name, kind)) in &index.external {
+                if !home.contains(module) || !public.contains(u) || offered.contains(u) || !pipeable(name, *kind) || *kind == Kind::Constructor {
+                    continue;
+                }
+                let Some(rank) = core(*u).as_ref().and_then(fit) else { continue };
+                let alias = aliases.iter().filter(|(a, p)| *p == module && *a != module).map(|(a, _)| a.as_str()).min_by_key(|a| a.len());
+                let label = format!("{}.{name}", alias.unwrap_or(module));
+                let detail = names::type_of(read, analysis, index, *u);
+                push(rank, "0", label, Some(name), completion_kind(*kind, detail.as_deref()), detail);
+            }
+        }
     }
-    ranked.sort_by_key(|r| r.0);
+    ranked.sort_by(|a, b| a.0.cmp(&b.0));
     Some(ranked.into_iter().map(|(_, v)| v).collect())
 }
 
@@ -770,9 +927,10 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
         }
         items.entry(label).or_insert(item);
     };
-    // another package's module
+    // another package's module: what it gives anyone, not its own
+    let public = names::public_externals(&at.pkg.read);
     for (u, (module, name, kind)) in &index.external {
-        if *module == path {
+        if *module == path && public.contains(u) {
             put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
         }
     }
@@ -1109,7 +1267,7 @@ pub fn classified(
 /// The file coloured: each token by what it is, each name by what it was
 /// resolved to (where the package was analysed as the file is now).
 pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, shift: Option<&Shift>, encoding: Encoding) -> Value {
-    let names = names::names_in(&pkg.read, &facts.analysis, &facts.index, module);
+    let names = facts.names(&pkg.read, module);
     let resolved = resolved(&names, |span| match shift {
         Some(s) => s.span_to_new(span),
         None => Some(span),
@@ -1339,8 +1497,10 @@ pub fn code_lenses(uri: &str, path: &[String], text: &str, at: Option<&At>, enco
 /// change, from the first to the last of them, so that what is the same
 /// (and the cursor in it, and what the editor marks there) is left alone;
 /// or none, if it is set out already or does not parse.
-pub fn formatting(text: &str, encoding: Encoding) -> Value {
-    match idyllic_format::format(text) {
+pub fn formatting(text: &str, literate: bool, encoding: Encoding) -> Value {
+    // a literate file's code cells are set out, and its prose left alone
+    let formatted = if literate { idyllic::literate::map_code(text, idyllic_format::format) } else { idyllic_format::format(text) };
+    match formatted {
         Ok(out) if out != text => {
             let (from, to, new) = changed_lines(text, &out);
             let lines = Lines::new(text, encoding);

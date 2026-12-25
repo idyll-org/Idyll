@@ -1668,6 +1668,10 @@ pub struct Checker {
     /// level it was elaborated at.
     deferred: Vec<overloads::Deferred>,
     chosen: persistent::Shared<HashMap<MetaVar, (Rc<Core>, Lvl)>>,
+    /// How many terms put off have had their meaning chosen: a top-level
+    /// definition in which one has is checked again (see
+    /// [`overloads`]).
+    settled_overloads: usize,
     /// the placeholders, whose solutions are no closed terms
     placeholders: HashSet<MetaVar>,
     /// For messages about an overloaded name: how it is written, by node;
@@ -2059,6 +2063,7 @@ pub fn check_module_placed(
         update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
+        settled_overloads: 0,
         chosen: HashMap::new().into(),
         placeholders: HashSet::new(),
         overload_names: HashMap::new(),
@@ -2210,9 +2215,12 @@ pub fn check_module_placed(
             // in the root module's mode
             tc.linear = m.linear_body;
             let mark = tc.rec_defs.len();
-            let (core, ty, usage) = tc.infer(&ctx, body);
+            let (core, ty, usage) = tc.checked_again(|tc| {
+                let checked = tc.infer(&ctx, body);
+                tc.settle_deferred();
+                checked
+            });
             uses = Some(usage.clone());
-            tc.settle_deferred();
             let core = tc.resolve(&core, ctx.lvl);
             tc.resolve_rec_defs(mark);
             let core = tc.specialize(&ctx, &core, ctx.lvl);

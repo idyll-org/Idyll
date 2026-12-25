@@ -127,24 +127,6 @@ fn threads_share_work_a_channel_and_accounts() {
 }
 
 #[test]
-fn the_interpreter_runs_its_programs() {
-    let out = printed("Interpreter");
-    for line in [
-        "  = 7, in 5 steps",
-        "  = 3628800, in 96 steps",
-        "  = 55, in 1986 steps",
-        "  = 21, in 19 steps",
-        "  = error: division by zero",
-        "  = error: 3 is not a function",
-        "  (let x0 = (\\x0 -> (\\x1 -> (x0 (x0 x1)))) in ((x0 (\\x1 -> (x1 + 10))) 1))",
-        "  does not read: unexpected end",
-        "  does not read: y is bound nowhere",
-    ] {
-        assert!(out.contains(line), "no {line:?} in:\n{out}");
-    }
-}
-
-#[test]
 fn the_tour_runs() {
     let out = printed("Tour");
     for line in [

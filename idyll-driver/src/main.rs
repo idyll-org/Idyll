@@ -30,8 +30,8 @@ const VERSION: &str = match option_env!("IDYLL_VERSION") {
     None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
-/// The Idyll tool: builds and runs packages. With no command, starts the
-/// REPL.
+/// The Idyll tool: builds and runs packages. With no command, on a
+/// terminal, opens the notebooks' start screen (`--plain`: the REPL).
 #[derive(Parser)]
 #[command(name = "idyll", version = VERSION, about)]
 struct Cli {
@@ -60,6 +60,11 @@ struct Cli {
     /// entry.
     #[arg(long)]
     debug: bool,
+    /// `idyll` alone and `idyll repl`: the line REPL, rather than the
+    /// notebooks' start screen or the project's notebook. Without a
+    /// terminal it is the line REPL anyway.
+    #[arg(long, global = true)]
+    plain: bool,
 }
 
 #[derive(Subcommand)]
@@ -67,7 +72,7 @@ enum Cmd {
     /// Check a package and everything it depends on; for a native build,
     /// compile it into an executable.
     Build {
-        /// Package directory (or a single `.idl` file), or a workspace.
+        /// Package directory (or a single `.idl` or `.lidl` file), or a workspace.
         #[arg(default_value = ".")]
         path: PathBuf,
         /// What to write, in place of what a build writes by default -- an
@@ -99,7 +104,7 @@ enum Cmd {
     },
     /// Build a package, then run it: its `main`, or its expression.
     Run {
-        /// Package directory (or a single `.idl` file), or a workspace.
+        /// Package directory (or a single `.idl` or `.lidl` file), or a workspace.
         #[arg(default_value = ".")]
         path: PathBuf,
         /// In a workspace: the member to run.
@@ -136,7 +141,7 @@ enum Cmd {
         /// Run only the test whose whole name is the filter.
         #[arg(long, requires = "filter")]
         exact: bool,
-        /// Package directory (or a single `.idl` file).
+        /// Package directory (or a single `.idl` or `.lidl` file).
         #[arg(long, default_value = ".")]
         path: PathBuf,
         #[command(flatten)]
@@ -147,10 +152,25 @@ enum Cmd {
     /// The REPL, inside a package: its root module's definitions, its
     /// modules and what it depends on are in scope, and it is read again
     /// when one of its files changes (or on `:reload`), keeping what was
-    /// defined at the prompt. `idyll` alone is the REPL outside any package.
+    /// defined at the prompt. `idyll --plain` is the REPL outside any package.
+    ///
+    /// On a terminal, without `--plain`, the package opens as a project: a
+    /// notebook (the one named, or the first in `notebooks/`) with the file
+    /// tree at the package's root beside it, or the start screen if it has
+    /// none.
     Repl {
         /// The package, or a directory or file inside it.
         #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// A notebook: a literate module (`.lidl`) opened full-screen, its prose
+    /// as text and each cell in a box of its own, with the REPL's prompt at
+    /// the bottom. `Space r` runs an `idyll eval` cell against the code
+    /// cells and writes what it came to into the file; the file is read
+    /// again when another editor changes it. A file that is not there is
+    /// made.
+    Notebook {
+        /// The notebook's file.
         path: PathBuf,
     },
     /// Create a package: an `Idyll.toml` and a `src/Main.idl` that runs.
@@ -211,10 +231,11 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Set `.idl` files out, in place.
+    /// Set `.idl` files out, in place, and the code cells of literate
+    /// `.lidl` files, leaving their prose alone.
     Fmt {
-        /// Files or directories. A directory means every `.idl` under it, but
-        /// for what is built (`target`) and what is hidden.
+        /// Files or directories. A directory means every `.idl` and `.lidl`
+        /// under it, but for what is built (`target`) and what is hidden.
         #[arg(default_value = ".", value_name = "PATHS")]
         paths: Vec<PathBuf>,
         /// Change nothing: say which files are not set out, and fail if any
@@ -224,6 +245,33 @@ enum Cmd {
         /// Write the result to standard output, not back to the file.
         #[arg(long)]
         stdout: bool,
+    },
+    /// Point out the shapes `idyll fmt` can't fix: an `if` chain that should
+    /// be guards, a chained `let`, a full path written twice (docs/LINT.md).
+    ///
+    /// Each lint is a rule of docs/STYLE.md. A package's `[lint]` table turns
+    /// lints off (`allow`) or makes them errors (`deny`), and `@allow("rule")`
+    /// above a declaration turns one off there.
+    Lint {
+        /// Files or directories. A directory means every `.idl` under it, but
+        /// for what is built (`target`) and what is hidden.
+        #[arg(default_value = ".", value_name = "PATHS")]
+        paths: Vec<PathBuf>,
+        /// Make each finding's safe fix: one shown to give the same program.
+        /// A fix is kept only if the package still checks with it.
+        #[arg(long)]
+        fix: bool,
+        /// With `--fix`, make the unsafe fixes too: those that may change
+        /// what a program does, or choose a name.
+        #[arg(long, requires = "fix")]
+        unsafe_fixes: bool,
+        /// `warnings`, to fail on any warning (a hint never fails), or a lint
+        /// whose warnings are to be errors. Repeated, or comma-separated.
+        #[arg(long, value_name = "WHAT", value_delimiter = ',')]
+        deny: Vec<String>,
+        /// Write what was found as JSON (`idyll-lint/1`) on standard output.
+        #[arg(long)]
+        json: bool,
     },
     /// Bring a package's dependencies forward to what their branches and tags
     /// now name, rewriting `Idyll.lock`.
@@ -243,9 +291,11 @@ enum Cmd {
     },
     /// The lossless tree of an `.idl` file, for an editor: its every token,
     /// space and comment, in the nodes of the grammar, after what is wrong
-    /// with it. Only the file is read: nothing is built or checked.
+    /// with it. Only the file is read: nothing is built or checked. Of a
+    /// literate `.lidl` file, the tree is of its code cells, at their places
+    /// in it, its prose read as space.
     Tree {
-        /// The `.idl` file.
+        /// The `.idl` or `.lidl` file.
         #[arg(value_name = "FILE")]
         file: PathBuf,
         /// Write it as JSON (`idyll-tree/1`, docs/EDITOR.md), with the
@@ -271,7 +321,7 @@ enum Cmd {
     /// editor shows of a name, its definition and uses (see docs/EDITOR.md).
     /// The file is read as a module of its package, offline.
     Names {
-        /// The `.idl` file.
+        /// The `.idl` or `.lidl` file.
         file: PathBuf,
         /// Write JSON, for an editor to read.
         #[arg(long)]
@@ -281,7 +331,7 @@ enum Cmd {
     /// the file, and for a `@pub` name in the rest of its package. Says the
     /// edits; `--write` makes them.
     Rename {
-        /// The `.idl` file.
+        /// The `.idl` or `.lidl` file.
         file: PathBuf,
         /// The byte, from 0, of the name in the file.
         #[arg(long, value_name = "BYTE")]
@@ -530,13 +580,27 @@ fn command() -> ExitCode {
     });
     // Say what is being done -- `Compiling`, `Finished` -- except in the
     // REPL, whose terminal is not ours to write to.
-    if cli.cmd.as_ref().is_some_and(|c| !matches!(c, Cmd::Repl { .. })) {
+    if cli.cmd.as_ref().is_some_and(|c| !matches!(c, Cmd::Repl { .. } | Cmd::Notebook { .. })) {
         status::enable();
     }
     match cli.cmd {
-        // No subcommand → interactive REPL.
-        None => repl::run(&opts, cli.cut, None),
+        // No subcommand → the start screen, or the REPL.
+        None if cli.plain || !idyll::notebook::has_terminal() => repl::run(&opts, cli.cut, None),
+        // on a terminal, the notebooks' start screen, from which the line
+        // REPL is one choice
+        None => match idyll::notebook::start(&opts) {
+            idyll::notebook::Left::Done(code) => code,
+            idyll::notebook::Left::LineRepl { tour } => repl::run_starting(&opts, cli.cut, None, tour.then_some(":tour")),
+        },
+        // on a terminal, the package as a project in the notebook
+        Some(Cmd::Repl { path }) if !cli.plain && idyll::notebook::has_terminal() => match idyll::notebook::project(&opts, &path) {
+            Some(idyll::notebook::Left::Done(code)) => code,
+            Some(idyll::notebook::Left::LineRepl { tour }) => repl::run_starting(&opts, cli.cut, Some(&path), tour.then_some(":tour")),
+            // in no package: the line REPL says so, as it always has
+            None => repl::run(&opts, cli.cut, Some(&path)),
+        },
         Some(Cmd::Repl { path }) => repl::run(&opts, cli.cut, Some(&path)),
+        Some(Cmd::Notebook { path }) => idyll::notebook::run(&opts, &path),
         Some(Cmd::Build { path, emit, packages, profile, cfg, target, debug_info }) => {
             let selected = select(&packages.selection(), &path);
             let mut profile = profile.resolve(&path);
@@ -629,6 +693,46 @@ fn command() -> ExitCode {
             }
             for file in &out.changed {
                 status::status("Formatted", file.display().to_string());
+            }
+            if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Some(Cmd::Lint { paths, fix, unsafe_fixes, deny, json }) => {
+            let out = idyll::lint::run(&idyll::lint::Options { paths, fix, unsafe_fixes, deny, style: opts.style });
+            if json {
+                println!("{}", out.json());
+            } else {
+                for problem in &out.problems {
+                    status::error(problem);
+                }
+                for (file, why) in &out.failed {
+                    status::error(format!("{}: {why}", file.display()));
+                }
+                for f in &out.files {
+                    if !f.diagnostics.is_empty() {
+                        eprint!("{}", idyllic_diagnostics::render(&f.diagnostics, &f.file.display().to_string(), &f.text, opts.style));
+                    }
+                }
+                for (file, why) in &out.skipped {
+                    status::warning(format!("{}: not linted: {why}", file.display()));
+                }
+                for (file, why) in &out.unfixed {
+                    status::warning(format!("{}: not fixed: {why}", file.display()));
+                }
+                for (file, n) in &out.fixed {
+                    status::status("Fixed", format!("{} ({n} fix{})", file.display(), if *n == 1 { "" } else { "es" }));
+                }
+                let (errors, warnings, hints) = out.counts();
+                let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+                status::status(
+                    "Linted",
+                    format!(
+                        "{}: {}, {}, {}",
+                        plural(out.files.len(), "file", "files"),
+                        plural(errors, "error", "errors"),
+                        plural(warnings, "warning", "warnings"),
+                        plural(hints, "hint", "hints")
+                    ),
+                );
             }
             if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }

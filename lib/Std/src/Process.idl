@@ -37,10 +37,10 @@ argCount u = arrayLen (argv ())
 
 -- The argument at `i`, counting from zero, if there is one.
 @pub
-arg : (i : Int) -> Maybe String ! Process
+arg : Int -> Maybe String ! Process
 arg i = argIn (argv ()) i
 
-argIn : (xs : Array String) -> (i : Int) -> Maybe String
+argIn : Array String -> Int -> Maybe String
 argIn xs i =
   case arrayIndex xs i of
     Just ok -> Just (arrayAt xs i ok)
@@ -48,12 +48,12 @@ argIn xs i =
 
 -- The environment variable, or `fallback` if it is not set.
 @pub
-envOr : (fallback : String) -> (name : String) -> String ! Process
+envOr : String -> String -> String ! Process
 envOr fallback name = withDefault fallback (getEnv name)
 
 -- Whether the environment variable is set.
 @pub
-hasEnv : (name : String) -> Bool ! Process
+hasEnv : String -> Bool ! Process
 hasEnv name = isJust (getEnv name)
 
 -- End the program, successfully.
@@ -113,8 +113,7 @@ withDir dir (Command { program = p, args = xs, dir = bd, env = vs }) =
 @pub
 withEnv : String -> String -> (c : [1] Command) -> Command
 withEnv name value (Command { program = p, args = xs, dir = d, env = bvs }) =
-  let
-    [vs] = bvs
+  let [vs] = bvs
   in Command { program = p, args = xs, dir = d, env = [L.append vs ((name, value) :: Nil)] }
 
 -- Run it to its end, keeping what it wrote: `Err` if it could not be
@@ -122,14 +121,10 @@ withEnv name value (Command { program = p, args = xs, dir = d, env = bvs }) =
 @pub
 runCommand : (c : [1] Command) -> Result String Output ! Process
 runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
-  let
-    [p] = bp
-  in let
-    [xs] = bxs
-  in let
-    [d] = bd
-  in let
-    [vs] = bvs
+  let [p] = bp
+  in let [xs] = bxs
+  in let [d] = bd
+  in let [vs] = bvs
   in case spawnCaptured p (arrayFromList xs) d (envOf vs) of
     Ok out ->
       Ok (Output {
@@ -144,22 +139,20 @@ runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
 @pub
 runCommandInherit : (c : [1] Command) -> Result String Int ! Process
 runCommandInherit (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
-  let
-    [p] = bp
-  in let
-    [xs] = bxs
+  let [p] = bp
+  in let [xs] = bxs
   in let [d] = bd in let [vs] = bvs in spawnInherited p (arrayFromList xs) d (envOf vs)
 
 -- Run `program` with `args` to its end, keeping what it wrote.
 @pub
 run : String -> List String -> Result String Output ! Process
-run program args = runCommand (withArgs args (command program))
+run program args = program |> command |> withArgs args |> runCommand
 
 -- Run `program` with `args` to its end, writing where this program does:
 -- its exit status.
 @pub
 runInherit : String -> List String -> Result String Int ! Process
-runInherit program args = runCommandInherit (withArgs args (command program))
+runInherit program args = program |> command |> withArgs args |> runCommandInherit
 
 -- What `program` wrote to standard output, if it started and ended with
 -- status 0; otherwise `Err` with why it did not start, or with its status

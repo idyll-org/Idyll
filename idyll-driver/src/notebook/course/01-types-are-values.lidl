@@ -1,0 +1,40 @@
++++
+title = "Types are values"
++++
+# Types are values
+
+In Idyll a type is a value like any other. `Int` and `Bool` are values of
+type `Type`: try `:t Int` at the prompt. (`Type` itself is in `Type 1`.)
+
+So a function can take a value and give back a type, and a function's
+result type can call it. In `(b : Bool) -> Pick b` the argument has a name,
+`b`, and the result type uses it: given `True` the result is an `Int`, given
+`False` a `String`. That is a dependent function type, the heart of this
+course.
+
+The prompt answers with a type in full, as `pick : (b : [1] Bool) -> ..`.
+The `[1]` or `[0..1]` in it says how often an argument is used, and
+`(_ : Int) -> ..` is only `Int -> ..`. You can ignore both for now.
+
+## Your turn
+
+Define `pick : (b : Bool) -> Pick b`, where `pick True` is 42 and
+`pick False` is "forty-two". `?int` and `?string` are goals: places you
+have still to fill in, which the checker reminds you of with the type each
+one wants. Edit the cell below (`Enter`), then check it with `Space L k`.
+
+```idyll id=exercise
+Pick : Bool -> Type
+Pick True = Int
+Pick False = String
+
+pick : (b : Bool) -> Pick b
+pick True = ?int
+pick False = ?string
+```
+
+What it gives, once it is filled in:
+
+```idyll eval
+pick True
+```

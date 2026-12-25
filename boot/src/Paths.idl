@@ -26,8 +26,7 @@ byteOr s i = if i < 0 then -1 else if i < S.byteLength s then stringByteAt s i e
 @pub
 wsAt : (s : String) -> (i : Int) -> Int
 wsAt s i =
-  let
-    b = byteOr s i
+  let b = byteOr s i
   in if b == 32 or (b >= 9 and b <= 13)
     then 1
     else if b == 194
@@ -107,9 +106,8 @@ linesFrom s start i n acc =
   if i >= n
     then L.reverse (if start < n then S.slice s start n :: acc else acc)
     else if stringByteAt s i == 10
-      then let
-        stop = (if i > start and stringByteAt s (i - 1) == 13 then i - 1 else i)
-      in linesFrom s (i + 1) (i + 1) n (S.slice s start stop :: acc)
+      then let stop = (if i > start and stringByteAt s (i - 1) == 13 then i - 1 else i)
+           in linesFrom s (i + 1) (i + 1) n (S.slice s start stop :: acc)
       else linesFrom s start (i + 1) n acc
 
 -- Where the byte `b` first is in `s` from `i`, or -1.
@@ -221,11 +219,9 @@ cmpFrom a b i na nb =
     then (if i >= nb then 0 else -1)
     else if i >= nb
       then 1
-      else (let
-        x = stringByteAt a i
-      in let
-        y = stringByteAt b i
-      in if x < y then -1 else if x > y then 1 else cmpFrom a b (i + 1) na nb)
+      else (let x = stringByteAt a i
+            in let y = stringByteAt b i
+            in if x < y then -1 else if x > y then 1 else cmpFrom a b (i + 1) na nb)
 
 -- `xs` sorted by `cmp`, keeping the order of what it says is the same:
 -- `sort_by`.
@@ -252,15 +248,12 @@ insertWith cmp x (y :: ys) = if cmp x y <= 0 then x :: y :: ys else y :: insertW
 @pub
 components : (p : String) -> List String ! Div
 components p =
-  let
-    parts = splitAt 47 p
-  in let
-    root = (if S.startsWith "/" p then "/" :: Nil else Nil)
-  in let
-    cur =
-      (if S.startsWith "/" p
-        then Nil
-        else if p == "." or S.startsWith "./" p then "." :: Nil else Nil)
+  let parts = splitAt 47 p
+  in let root = (if S.startsWith "/" p then "/" :: Nil else Nil)
+  in let cur =
+           (if S.startsWith "/" p
+             then Nil
+             else if p == "." or S.startsWith "./" p then "." :: Nil else Nil)
   in L.append root (L.append cur (L.filter (\(c : String) ->
     if c == "" then False else c != ".") parts))
 
@@ -286,8 +279,7 @@ fileName p =
 @pub
 parent : (p : String) -> Maybe String ! Div
 parent p =
-  let
-    cs = components p
+  let cs = components p
   in case L.last cs of
     Nothing -> Nothing
     Just c -> if c == "/" then Nothing else Just (fromComponents (dropLast cs))
@@ -308,9 +300,8 @@ stemAndExt : (name : String) -> (String, Maybe String) ! Div
 stemAndExt name =
   if name == ".."
     then (name, Nothing)
-    else (let
-      d = lastDot name (S.byteLength name - 1)
-    in if d <= 0 then (name, Nothing) else (S.take name d, Just (S.drop name (d + 1))))
+    else (let d = lastDot name (S.byteLength name - 1)
+          in if d <= 0 then (name, Nothing) else (S.take name d, Just (S.drop name (d + 1))))
 
 lastDot : (s : String) -> (i : Int) -> Int ! Div
 lastDot s i = if i < 0 then -1 else if stringByteAt s i == 46 then i else lastDot s (i - 1)
@@ -398,8 +389,6 @@ componentRank c = if c == "/" then 0 else if c == "." then 1 else if c == ".." t
 
 cmpComponent : (x : String) -> (y : String) -> Int ! Div
 cmpComponent x y =
-  let
-    rx = componentRank x
-  in let
-    ry = componentRank y
+  let rx = componentRank x
+  in let ry = componentRank y
   in if rx < ry then -1 else if rx > ry then 1 else if rx < 3 then 0 else compareBytes x y

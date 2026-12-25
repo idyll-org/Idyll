@@ -7,9 +7,9 @@ use Std.Eq.Eq.*
 use Std.Dec (Dec)
 use Std.Dec.Dec.*
 use Std.Void (Void)
-use Std.Ordering (Ordering)
+use Std.Ordering (Ordering, invert)
 use Std.Ordering.Ordering.*
-use Std.Cmp (Ord)
+use Std.Cmp (Ord, LawfulOrd, ordOf)
 
 @pub
 data Nat = Z | S Nat
@@ -30,13 +30,13 @@ instance Add Nat where
   (+) = plus
 
 @pub
-times : Nat -> (m : Nat) -> Nat
+times : Nat -> Nat -> Nat
 times Z m = Z
 times (S n) m = plus m (times n m)
 
 -- Subtraction that stops at zero: `minus 2 5` is `Z`.
 @pub
-minus : Nat -> (m : Nat) -> Nat
+minus : Nat -> Nat -> Nat
 minus n Z = n
 minus Z (S m) = Z
 minus (S n) (S m) = minus n m
@@ -52,26 +52,26 @@ double Z = Z
 double (S n) = S (S (double n))
 
 @pub
-isZero : (n : Nat) -> Bool
+isZero : Nat -> Bool
 isZero Z = True
 isZero (S n) = False
 
 @pub
-equal : (n : Nat) -> (m : Nat) -> Bool
+equal : Nat -> Nat -> Bool
 equal Z Z = True
 equal Z (S m) = False
 equal (S n) Z = False
 equal (S n) (S m) = equal n m
 
 @pub
-compare : (n : Nat) -> (m : Nat) -> Ordering
+compare : Nat -> Nat -> Ordering
 compare Z Z = Equal
 compare Z (S m) = Less
 compare (S n) Z = Greater
 compare (S n) (S m) = compare n m
 
 @pub
-lessThan : (n : Nat) -> (m : Nat) -> Bool
+lessThan : Nat -> Nat -> Bool
 lessThan n Z = False
 lessThan Z (S m) = True
 lessThan (S n) (S m) = lessThan n m
@@ -89,6 +89,14 @@ instance PartialOrd Nat where
 instance Ord Nat where
   compare = compare
 
+-- `compare` on naturals is a total order: the proofs are below.
+@pub
+instance LawfulOrd Nat (ordOf Nat) where
+  compareSelf = compareSelf
+  compareFlip = compareFlip
+  compareTrans = compareTrans
+  compareEqual = compareEqual
+
 @pub
 max : Nat -> Nat -> Nat
 max Z m = m
@@ -96,7 +104,7 @@ max (S n) Z = S n
 max (S n) (S m) = S (max n m)
 
 @pub
-min : (n : Nat) -> (m : Nat) -> Nat
+min : Nat -> Nat -> Nat
 min Z m = Z
 min (S n) Z = Z
 min (S n) (S m) = S (min n m)
@@ -110,10 +118,10 @@ toInt (S n) = 1 + toInt n
 -- time, the bits of a 64-bit `Int` being few enough to count: a recursion
 -- on an `Int` itself would not be seen to end.
 @pub
-fromInt : (n : Int) -> Nat
+fromInt : Int -> Nat
 fromInt n = bits sixtyFour n
 
-bits : (fuel : Nat) -> (n : Int) -> Nat
+bits : Nat -> Int -> Nat
 bits Z n = Z
 bits (S fuel) n
   | n < 1 = Z
@@ -132,7 +140,7 @@ instance Integer Nat where
   fromInt = fromInt
 
 @pub
-show : (n : Nat) -> String
+show : Nat -> String
 show n = showInt (toInt n)
 
 -- Proofs. Each is a function from naturals to an equality, by induction:
@@ -168,6 +176,41 @@ zeroNotSucc r impossible
 @pub
 succInjective : {n m : Nat} -> Eq (S n) (S m) -> Eq n m
 succInjective Refl = Refl
+
+-- `compare`'s laws, which make `Nat` a `LawfulOrd`.
+@pub
+compareSelf : (n : Nat) -> Eq (compare n n) Equal
+compareSelf Z = Refl
+compareSelf (S n) = compareSelf n
+
+@pub
+compareFlip : (n : Nat) -> (m : Nat) -> Eq (compare m n) (invert (compare n m))
+compareFlip Z Z = Refl
+compareFlip Z (S m) = Refl
+compareFlip (S n) Z = Refl
+compareFlip (S n) (S m) = compareFlip n m
+
+@pub
+compareTrans
+   : (n : Nat)
+  -> (m : Nat)
+  -> (k : Nat)
+  -> Eq (compare n m) Less
+  -> Eq (compare m k) Less
+  -> Eq (compare n k) Less
+compareTrans Z Z k p q impossible
+compareTrans Z (S m) Z p q impossible
+compareTrans Z (S m) (S k) p q = Refl
+compareTrans (S n) Z k p q impossible
+compareTrans (S n) (S m) Z p q impossible
+compareTrans (S n) (S m) (S k) p q = compareTrans n m k p q
+
+@pub
+compareEqual : (n : Nat) -> (m : Nat) -> Eq (compare n m) Equal -> Eq n m
+compareEqual Z Z p = Refl
+compareEqual Z (S m) p impossible
+compareEqual (S n) Z p impossible
+compareEqual (S n) (S m) p = cong S (compareEqual n m p)
 
 -- Whether two naturals are equal, with the proof either way.
 @pub

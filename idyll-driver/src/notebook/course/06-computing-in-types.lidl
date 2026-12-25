@@ -1,0 +1,52 @@
++++
+title = "Computing in types"
++++
+# Computing in types
+
+Types compute. `plus` adds two `Nat`s, and the checker can run it inside a
+type, because it can see that it always finishes:
+
+```idyll skip
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+```
+
+So two vectors appended make one as long as both, `Vec (plus n m) a`. In
+the `Nil` equation `n` is `Z`, and `plus Z m` computes to `m`; in the
+`Cons` one it is `S k`, and `plus (S k) m` to `S (plus k m)`.
+
+The checker knows more of `plus` than its equations: it sees that `plus` is
+addition, and compares sums as numbers, so `plus n m` and `plus m n` are
+one length, and so are `S n` and `plus n (S Z)`. Any other function it
+runs by its equations alone.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+```
+
+## Your turn
+
+This `append` is refused: its type says the result is as long as the first
+vector. Read the errors, then fix its type (its equations are right): edit the cell below (`Enter`), then check it with
+`Space L k`.
+
+```idyll id=exercise
+append : Vec n a -> Vec m a -> Vec n a
+append Nil ys = ys
+append (Cons x xs) ys = Cons x (append xs ys)
+```

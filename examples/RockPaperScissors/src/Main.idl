@@ -22,16 +22,16 @@ data Outcome = Win | Lose | Draw
 
 use Outcome.*
 
-choiceName : (c : Choice) -> String
+choiceName : Choice -> String
 choiceName Rock = "rock"
 choiceName Paper = "paper"
 choiceName Scissors = "scissors"
 
 -- Forgiving on purpose: case and the space around it are not answers.
-parseChoice : (s : String) -> Maybe Choice
-parseChoice s = choiceOf (S.toLower (S.trim s))
+parseChoice : String -> Maybe Choice
+parseChoice s = s |> S.trim |> S.toLower |> choiceOf
 
-choiceOf : (w : String) -> Maybe Choice
+choiceOf : String -> Maybe Choice
 choiceOf w =
   case w of
     "rock" -> Just Rock
@@ -43,15 +43,15 @@ choiceOf w =
     _ -> Nothing
 
 -- Who beats whom, once. Everything else is worked out from this.
-beats : (c : Choice) -> Choice
+beats : Choice -> Choice
 beats Rock = Scissors
 beats Paper = Rock
 beats Scissors = Paper
 
-judge : (you : Choice) -> (me : Choice) -> Outcome
+judge : Choice -> Choice -> Outcome
 judge you me = if you == me then Draw else if beats you == me then Win else Lose
 
-outcomeLine : (o : Outcome) -> String
+outcomeLine : Outcome -> String
 outcomeLine Win = "You win!"
 outcomeLine Lose = "You lose!"
 outcomeLine Draw = "It's a tie."
@@ -69,9 +69,9 @@ round : () -> Maybe Outcome ! {Console, Random, Div}
 round u =
   case prompt "your move (rock / paper / scissors, or quit): " of
     Nothing -> Nothing
-    Just typed -> answered (S.toLower (S.trim typed))
+    Just typed -> typed |> S.trim |> S.toLower |> answered
 
-answered : (answer : String) -> Maybe Outcome ! {Console, Random, Div}
+answered : String -> Maybe Outcome ! {Console, Random, Div}
 answered answer =
   if answer == "quit" or answer == "q"
     then Nothing
@@ -79,14 +79,13 @@ answered answer =
       Nothing -> let _ = println ("I do not know what that is: " ++ answer) in round ()
       Just you -> played you (randomChoice ())
 
-played : (you : Choice) -> (me : Choice) -> Maybe Outcome ! Console
+played : Choice -> Choice -> Maybe Outcome ! Console
 played you me =
-  let
-    o = judge you me
-    _ = println ("I played " ++ choiceName me ++ ". " ++ outcomeLine o)
+  let o = judge you me
+      _ = println ("I played " ++ choiceName me ++ ". " ++ outcomeLine o)
   in Just o
 
-tally : (wins : Int) -> (losses : Int) -> (draws : Int) -> (Int, Int, Int) ! {Console, Random, Div}
+tally : Int -> Int -> Int -> (Int, Int, Int) ! {Console, Random, Div}
 tally wins losses draws =
   case round () of
     Nothing -> (wins, losses, draws)
@@ -96,8 +95,7 @@ tally wins losses draws =
 
 game : () -> () ! {Console, Random, Div}
 game u =
-  let
-    _ = println "Rock paper scissors. Ctrl-D or `quit` to stop."
+  let _ = println "Rock paper scissors. Ctrl-D or `quit` to stop."
   in case tally 0 0 0 of
     (wins, losses, draws) ->
       println ("\nYou won " ++ display wins ++ ", lost " ++ display losses ++ ", drew " ++ display draws ++ ".")
@@ -110,7 +108,7 @@ main () =
     then R.withSeed 7 (\_ -> withInput (V.fromList #["rock", "nonsense", "paper", "quit"]) game)
     else game ()
 
-demoAsked : (given : List String) -> Bool
+demoAsked : List String -> Bool
 demoAsked (first :: rest) = first == "--demo"
 demoAsked Nil = False
 
@@ -125,18 +123,16 @@ beatingIsACycle u = assertEq (beats (beats (beats Rock))) Rock "rock -> scissors
 @test
 judgingAgreesWithBeating : () -> () ! Test
 judgingAgreesWithBeating u =
-  let
-    _ = assertEq (judge Rock Scissors) Win "rock beats scissors"
-    _ = assertEq (judge Scissors Rock) Lose "and loses the other way round"
+  let _ = assertEq (judge Rock Scissors) Win "rock beats scissors"
+      _ = assertEq (judge Scissors Rock) Lose "and loses the other way round"
   in assertEq (judge Paper Paper) Draw "a draw"
 
 @test
 inputIsForgiving : () -> () ! Test
 inputIsForgiving u =
-  let
-    _ = assertEq (parseChoice "ROCK") (Just Rock) "case"
-    _ = assertEq (parseChoice " p ") (Just Paper) "space and shorthand"
-    _ = assertEq (parseChoice "Scissors") (Just Scissors) "a capital"
+  let _ = assertEq (parseChoice "ROCK") (Just Rock) "case"
+      _ = assertEq (parseChoice " p ") (Just Paper) "space and shorthand"
+      _ = assertEq (parseChoice "Scissors") (Just Scissors) "a capital"
   in assertEq (parseChoice "banana") Nothing "not a move"
 
 -- The whole game, with no terminal and no entropy: `withInput` gives the
@@ -146,10 +142,9 @@ inputIsForgiving u =
 @test
 playsAFullRound : () -> () ! {Test, Console, Div}
 playsAFullRound u =
-  let
-    played =
-      withOutput (\_ ->
-        R.withSeed 7 (\_ -> withInput (V.fromList #["rock", "nonsense", "paper", "quit"]) game))
+  let played =
+        withOutput (\_ ->
+          R.withSeed 7 (\_ -> withInput (V.fromList #["rock", "nonsense", "paper", "quit"]) game))
   in case played of
     (x, transcript) ->
       assertTrue (S.contains "You won 1, lost 0, drew 1." transcript) "the game plays through to its summary"

@@ -1,0 +1,119 @@
+//! The corpus check: a fix is labelled safe only if it gives the same
+//! program. Every safe fix the rules find in the compiler's corpora (about
+//! 1,400 programs) is made, and each program it changed is lowered before and
+//! after: the Cut has to be the same, definition by definition, once local
+//! names and generated names are numbered afresh (as the guards sweep's
+//! `cutcmp.py` did).
+
+use idyllic::pipeline::{self, Options};
+use idyllic_diagnostics::{Applicability, OutputStyle};
+use idyllic_lint::{fix, lint, Config, NoFacts};
+use std::collections::BTreeMap;
+
+const CORPORA: &[&str] = &[
+    include_str!("../../idyllic/tests/corpus/exhaustive.txt"),
+    include_str!("../../idyllic/tests/corpus/families.txt"),
+    include_str!("../../idyllic/tests/corpus/handwritten.txt"),
+    include_str!("../../idyllic/tests/corpus/idioms.txt"),
+    include_str!("../../idyllic/tests/corpus/tutorial.txt"),
+];
+
+/// The program's Cut, each definition with its names numbered afresh, by
+/// the definition's name; `None` if it does not check or lower.
+fn cut(src: &str) -> Option<BTreeMap<String, Vec<String>>> {
+    let out = pipeline::compile(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+    if out.has_errors() {
+        return None;
+    }
+    let mut checked = out.checked?;
+    checked.program.as_ref()?;
+    let text = idyllic_cut::lower::lower(&mut checked, "Main").ok()?.to_string();
+    let mut defs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for block in text.split("\ndef ").skip(1) {
+        let block = renumbered(block);
+        let name = block.split([' ', '(', '<']).next().unwrap_or("").to_string();
+        defs.entry(name).or_default().push(block.trim().to_string());
+    }
+    for v in defs.values_mut() {
+        v.sort();
+    }
+    Some(defs)
+}
+
+/// `text` with each `name_12` as `x0`, `x1`, ... in the order it first appears, and
+/// each generated `#lambda12` as `#lambdaN`.
+fn renumbered(text: &str) -> String {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out = String::with_capacity(text.len());
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    while i < chars.len() {
+        if word(chars[i]) && (i == 0 || !word(chars[i - 1])) {
+            let mut j = i;
+            while j < chars.len() && word(chars[j]) {
+                j += 1;
+            }
+            let w: String = chars[i..j].iter().collect();
+            let numbered = w.rfind('_').filter(|&u| u > 0 && u + 1 < w.len() && w[u + 1..].chars().all(|c| c.is_ascii_digit()));
+            let generated = i > 0 && (chars[i - 1] == '#' || chars[i - 1] == '@');
+            match numbered {
+                // (by its number alone: an `if`'s test is `v__12`, a guard's `v_12`)
+                Some(_) => {
+                    let n = seen.len();
+                    let n = *seen.entry(w.clone()).or_insert(n);
+                    out.push_str(&format!("x{n}"));
+                }
+                None if generated => out.push_str(w.trim_end_matches(|c: char| c.is_ascii_digit())),
+                None => out.push_str(&w),
+            }
+            i = j;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn every_safe_fix_in_the_corpora_gives_the_same_cut() {
+    let (mut changed, mut compared) = (0, 0);
+    let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
+    let mut wrong = Vec::new();
+    for corpus in CORPORA {
+        for src in corpus.replace("\r\n", "\n").split("\n%%%\n") {
+            let found = lint(src, &NoFacts, &Config::default());
+            let safe: Vec<_> = found.diagnostics.iter().filter(|d| d.fixes.iter().any(|f| f.applicability == Applicability::Safe)).collect();
+            if safe.is_empty() {
+                continue;
+            }
+            for d in &safe {
+                *by_rule.entry(d.code.clone().unwrap_or_default()).or_default() += 1;
+            }
+            let fixes = fix::chosen(&found.diagnostics, false);
+            let fixed = match idyllic_lint::fixed(src, &fixes) {
+                Ok(f) => f.text,
+                Err(why) => {
+                    wrong.push(format!("{why}\n{src}"));
+                    continue;
+                }
+            };
+            changed += 1;
+            let Some(before) = cut(src) else { continue };
+            compared += 1;
+            match cut(&fixed) {
+                None => wrong.push(format!("the fixed program does not check or lower:\n{fixed}\n-- was:\n{src}")),
+                Some(after) if after != before => {
+                    let names: Vec<&String> = before.keys().filter(|k| before.get(*k) != after.get(*k)).collect();
+                    let first = names.first().map(|k| format!("\n-- before:\n{:?}\n-- after:\n{:?}", before.get(*k), after.get(*k))).unwrap_or_default();
+                    wrong.push(format!("its Cut differs in {names:?}:\n{fixed}\n-- was:\n{src}{first}"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    eprintln!("{changed} programs fixed, {compared} lowered and compared; fixes by rule: {by_rule:?}");
+    assert!(wrong.is_empty(), "{} of {changed}:\n\n{}", wrong.len(), wrong.join("\n\n"));
+    assert!(compared > 20, "only {compared} programs compared");
+}

@@ -157,8 +157,8 @@ forRange
    : {s : Type}
   -> (lo : [] Int)
   -> (hi : [] Int)
-  -> (f : [] ((i : [] Int) -> (st : s) -> s))
-  -> (st : s)
+  -> (f : [] ((i : [] Int) -> s -> s))
+  -> s
   -> s
 forRange lo hi f st
   | lo >= hi = st
@@ -166,11 +166,6 @@ forRange lo hi f st
 
 -- `step` while `cond` holds of the state, which each gives back.
 @pub
-while
-   : {s : Type}
-  -> (cond : [] ((st : s) -> (Bool [], s)))
-  -> (step : [] ((st : s) -> s))
-  -> (st : s)
-  -> s ! Div
+while : {s : Type} -> (cond : [] (s -> (Bool [], s))) -> (step : [] (s -> s)) -> s -> s ! Div
 while cond step st =
   case cond st of (b, st2) -> let [go] = b in if go then while cond step (step st2) else st2

@@ -250,7 +250,7 @@ int n = Lit (Lit.Int n)
 
 -- A function with its signature: `name : ty`, then an equation per clause.
 @pub
-fun : (attrs : List Attr) -> (name : String) -> (ty : Term) -> (clauses : List Clause) -> List Decl
+fun : List Attr -> String -> Term -> List Clause -> List Decl
 fun attrs name ty clauses = Sig attrs name ty :: Def name clauses :: Nil
 
 -- `@pub`, for a declaration as visible as the data type it is derived for.
@@ -286,11 +286,7 @@ use Failure.*
 -- `first`. Its warnings, the declarations rendered as source, and the number
 -- the next derive's `fresh` names start at; or how it gave up.
 @pub
-runDerive
-   : (derive : Data -> List Decl ! Elab)
-  -> (d : Data)
-  -> (first : Int)
-  -> Result Failure (List String, String, Int)
+runDerive : (Data -> List Decl ! Elab) -> Data -> Int -> Result Failure (List String, String, Int)
 runDerive derive d first =
   case elab (\(u : ()) -> derive d) first of
     (Err why, warnings, next) -> Err why
@@ -299,11 +295,7 @@ runDerive derive d first =
 -- `body`, run with `fresh` names numbered from `first`: what it answered or
 -- how it gave up, its warnings, and the next number.
 @pub
-elab
-   : {a : Type}
-  -> (body : (u : ()) -> a ! Elab)
-  -> (first : Int)
-  -> (Result Failure a, List String, Int)
+elab : {a : Type} -> (() -> a ! Elab) -> Int -> (Result Failure a, List String, Int)
 elab body first =
   (handle body () with
     return x -> \(n : Int) -> (Ok x, Nil, n)

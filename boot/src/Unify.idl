@@ -40,24 +40,20 @@ use OrdMap (Map)
 @pub
 subtype : (t : Tc) -> (l : Int) -> (actual0 : Value) -> (expected0 : Value) -> Bool ! Checks
 subtype t l actual0 expected0 =
-  let
-    actual = force t actual0
-  in let
-    expected = force t expected0
+  let actual = force t actual0
+  in let expected = force t expected0
   in if isEffectKind actual and rowKind t expected == Just True
     then True
     else case (actual, expected) of
       (Universe i, Universe j) -> i <= j
       (Pi name i1 g1 t1 d1 c1, Pi name2 i2 g2 t2 d2 c2) ->
         if i1 == i2
-          then let
-            grades =
-              (case (constantOf t g1, constantOf t g2) of
-                (Just a, Just b) -> G.eq a b or G.fits a b
-                _ -> unify t l g1 g2)
-          in let
-            x = V.vvar l name
-          in grades and unify t l t1 t2 and unify t l d1 d2 and subtype t (l + 1) (apply t c1 x) (apply t c2 x)
+          then let grades =
+                     (case (constantOf t g1, constantOf t g2) of
+                       (Just a, Just b) -> G.eq a b or G.fits a b
+                       _ -> unify t l g1 g2)
+               in let x = V.vvar l name
+               in grades and unify t l t1 t2 and unify t l d1 d2 and subtype t (l + 1) (apply t c1 x) (apply t c2 x)
           else unify t l actual expected
       (Comp a e1, Comp b e2) -> subtype t l a b and effectsFit t l e1 e2
       (Flex m sp, Comp b e) -> unify t l actual expected
@@ -105,10 +101,8 @@ subtypeArgs
   -> (sb : List Elim)
   -> Bool ! Checks
 subtypeArgs t l ps (App x :: ra) (App y :: rb) =
-  let
-    here = (case ps of { p :: more -> p; Nil -> False })
-  in let
-    rest = (case ps of { p :: more -> more; Nil -> Nil })
+  let here = (case ps of { p :: more -> p; Nil -> False })
+  in let rest = (case ps of { p :: more -> more; Nil -> Nil })
   in (if here and widens t x and widens t y
     then subtype t l x y
     else unify t l x y) and subtypeArgs t l rest ra rb
@@ -129,35 +123,27 @@ effectsFit : (t : Tc) -> (l : Int) -> (effects : Value) -> (allowed : Value) -> 
 effectsFit t l effects allowed =
   if rowHasError t effects or rowHasError t allowed
     then True
-    else let
-      e = rowParts t effects
-    in let
-      a = rowParts t allowed
-    in let
-      paired = pairEffects t l (V.rowLabels e) (V.rowLabels a) False
-    in let
-      e2 = (if paired then rowParts t effects else e)
-    in let
-      a2 = (if paired then rowParts t allowed else a)
-    in let
-      missing =
-        V.appendL (notIn (V.rowLabels e2) (V.rowLabels a2)) (notIn (V.rowTails e2) (V.rowTails a2))
-    in case missing of
-      Nil -> True
-      _ ->
-        let
-          flex = flexOf (V.rowTails a2)
-        in (case flex of
-          first :: more ->
-            (if unifyAllWith t l more first
-              then let
-                open = sibling t first
-              in let
-                rest =
-                  row t (V.appendL missing (case open of { Just o -> o :: Nil; Nothing -> Nil }))
-              in unify t l first rest
-              else False)
-          Nil -> if allFlex missing then unifyEach t l missing allowed else False)
+    else let e = rowParts t effects
+         in let a = rowParts t allowed
+         in let paired = pairEffects t l (V.rowLabels e) (V.rowLabels a) False
+         in let e2 = (if paired then rowParts t effects else e)
+         in let a2 = (if paired then rowParts t allowed else a)
+         in let missing =
+                  V.appendL (notIn (V.rowLabels e2) (V.rowLabels a2)) (notIn (V.rowTails e2) (V.rowTails a2))
+         in case missing of
+           Nil -> True
+           _ ->
+             let flex = flexOf (V.rowTails a2)
+             in (case flex of
+               first :: more ->
+                 (if unifyAllWith t l more first
+                   then let open = sibling t first
+                        in let rest =
+                                 row t (V.appendL missing (case open of {
+                                   Just o -> o :: Nil; Nothing -> Nil }))
+                        in unify t l first rest
+                   else False)
+               Nil -> if allFlex missing then unifyEach t l missing allowed else False)
 
 pairEffects
    : (t : Tc)
@@ -217,8 +203,7 @@ unifyEach t l (x :: rest) y = unify t l x y and unifyEach t l rest y
 @pub
 rowHasError : (t : Tc) -> (r : Value) -> Bool ! Checks
 rowHasError t r =
-  let
-    parts = rowParts t r
+  let parts = rowParts t r
   in anyError (V.appendL (secondsOf (V.rowLabels parts)) (secondsOf (V.rowTails parts)))
 
 anyError : (vs : List Value) -> Bool
@@ -269,14 +254,11 @@ sibling : (t : Tc) -> (tail : Value) -> Maybe Value ! Checks
 sibling t tail =
   case force t tail of
     Flex m sp ->
-      let
-        info = T.metaInfo t m
+      let info = T.metaInfo t m
       in (case info of
         MetaInfo origin ty spine ->
-          let
-            fresh = T.newMeta t origin ty spine
-          in let
-            _ = setRef t.opened (V.snoc (getRef t.opened) (fresh, V.lengthL sp))
+          let fresh = T.newMeta t origin ty spine
+          in let _ = setRef t.opened (V.snoc (getRef t.opened) (fresh, V.lengthL sp))
           in Just (Flex fresh sp))
     _ -> Nothing
 
@@ -293,42 +275,35 @@ unifyRows : (t : Tc) -> (l : Int) -> (a : Value) -> (b : Value) -> (pair : Bool)
 unifyRows t l ta ub pair =
   if rowHasError t ta or rowHasError t ub
     then True
-    else let
-      paired = (if pair then pairRows t l ta ub else Just False)
-    in case paired of
-      Nothing -> False
-      Just True -> unifyRows t l ta ub False
-      Just False ->
-        let
-          a = rowParts t ta
-        in let
-          b = rowParts t ub
-        in let
-          la = notIn (V.rowLabels a) (V.rowLabels b)
-        in let
-          tA = notIn (V.rowTails a) (V.rowTails b)
-        in let
-          lb = notIn (V.rowLabels b) (V.rowLabels a)
-        in let
-          tB = notIn (V.rowTails b) (V.rowTails a)
-        in (case (la, tA, lb, tB) of
-          (Nil, Nil, Nil, Nil) -> True
-          _ ->
-            (if loneMeta tA la
-              then unify t l (headOr tA) (row t (V.appendL lb tB))
-              else if loneMeta tB lb
-                then unify t l (row t (V.appendL la tA)) (headOr tB)
-                else if manyFlex tA or manyFlex tB
-                  then (mergeFlex t l tA and mergeFlex t l tB and unifyRows t l ta ub False)
-                  else (case (tA, tB) of
-                    (x :: Nil, y :: Nil) ->
-                      (if isFlex x and isFlex y
-                        then (case sibling t x of
-                          Just fresh ->
-                            unify t l x (row t (V.snoc lb fresh)) and unify t l y (row t (V.snoc la fresh))
-                          Nothing -> False)
-                        else False)
-                    _ -> False)))
+    else let paired = (if pair then pairRows t l ta ub else Just False)
+         in case paired of
+           Nothing -> False
+           Just True -> unifyRows t l ta ub False
+           Just False ->
+             let a = rowParts t ta
+             in let b = rowParts t ub
+             in let la = notIn (V.rowLabels a) (V.rowLabels b)
+             in let tA = notIn (V.rowTails a) (V.rowTails b)
+             in let lb = notIn (V.rowLabels b) (V.rowLabels a)
+             in let tB = notIn (V.rowTails b) (V.rowTails a)
+             in (case (la, tA, lb, tB) of
+               (Nil, Nil, Nil, Nil) -> True
+               _ ->
+                 (if loneMeta tA la
+                   then unify t l (headOr tA) (row t (V.appendL lb tB))
+                   else if loneMeta tB lb
+                     then unify t l (row t (V.appendL la tA)) (headOr tB)
+                     else if manyFlex tA or manyFlex tB
+                       then (mergeFlex t l tA and mergeFlex t l tB and unifyRows t l ta ub False)
+                       else (case (tA, tB) of
+                         (x :: Nil, y :: Nil) ->
+                           (if isFlex x and isFlex y
+                             then (case sibling t x of
+                               Just fresh ->
+                                 unify t l x (row t (V.snoc lb fresh)) and unify t l y (row t (V.snoc la fresh))
+                               Nothing -> False)
+                             else False)
+                         _ -> False)))
 
 headOr : (vs : List Value) -> Value
 headOr (v :: rest) = v
@@ -354,14 +329,10 @@ mergeFlex t l ts =
 -- whether any was (`Nothing` if one failed).
 pairRows : (t : Tc) -> (l : Int) -> (ta : Value) -> (ub : Value) -> Maybe Bool ! Checks
 pairRows t l ta ub =
-  let
-    a = rowParts t ta
-  in let
-    b = rowParts t ub
-  in let
-    la = notIn (V.rowLabels a) (V.rowLabels b)
-  in let
-    lb = notIn (V.rowLabels b) (V.rowLabels a)
+  let a = rowParts t ta
+  in let b = rowParts t ub
+  in let la = notIn (V.rowLabels a) (V.rowLabels b)
+  in let lb = notIn (V.rowLabels b) (V.rowLabels a)
   in let ha = headsOf t la in let hb = headsOf t lb in pairEach t l la ha ha lb hb False
 
 headsOf : (t : Tc) -> (vs : List Value) -> List (Maybe (Bool, Int)) ! Checks
@@ -404,12 +375,9 @@ pairEach t l xs hs ha lb hb paired = Just paired
 @pub
 unify : (t : Tc) -> (l : Int) -> (t0 : Value) -> (u0 : Value) -> Bool ! Checks
 unify t l t0 u0 =
-  let
-    a = force t t0
-  in let
-    b = force t u0
-  in let
-    fresh = V.vvar l "_"
+  let a = force t t0
+  in let b = force t u0
+  in let fresh = V.vvar l "_"
   in case (a, b) of
     (Error, _) -> True
     (_, Error) -> True
@@ -486,10 +454,8 @@ unifyNat t l d a b =
             (case flexAtom q of
               Just y -> unify t l (V.natValue p) y
               Nothing ->
-                let
-                  xs = V.natSpelled p
-                in let
-                  ys = V.natSpelled q
+                let xs = V.natSpelled p
+                in let ys = V.natSpelled q
                 in (if V.natConstant p == V.natConstant q and V.lengthL xs == V.lengthL ys
                   then unifyPairs t l xs ys
                   else False))))
@@ -506,10 +472,8 @@ unifyPairs t l xs ys = True
 
 gradesSame : (t : Tc) -> (a : Value) -> (b : Value) -> Bool ! Checks
 gradesSame t a b =
-  let
-    p = toPoly t a
-  in let
-    q = toPoly t b
+  let p = toPoly t a
+  in let q = toPoly t b
   in keysSame (V.polyKeys p) (V.polyKeys q) and coefficientsSame p q (V.polyKeys p)
 
 keysSame : (xs : List String) -> (ys : List String) -> Bool
@@ -551,9 +515,8 @@ altsUnify
 altsUnify t l env Nil env2 Nil = True
 altsUnify t l env (CaseAlt h n vs b :: xs) env2 (CaseAlt h2 n2 vs2 b2 :: ys) =
   if headSame h h2 and V.lengthL vs == V.lengthL vs2
-    then let
-      k = V.lengthL vs
-    in unify t (l + k) (eval t (freshVars env k l) b) (eval t (freshVars env2 k l) b2) and altsUnify t l env xs env2 ys
+    then let k = V.lengthL vs
+         in unify t (l + k) (eval t (freshVars env k l) b) (eval t (freshVars env2 k l) b2) and altsUnify t l env xs env2 ys
     else False
 altsUnify t l env xs env2 ys = False
 
@@ -611,37 +574,27 @@ solveDeferredAuto
   -> (rhs : Value)
   -> Bool ! Checks
 solveDeferredAuto t gamma m ctx rhs =
-  let
-    lvl = ctx.lvl
-  in let
-    pren =
-      Pren {
-        pdom = lvl,
-        pcod = gamma,
-        pmap = identityMap 0 (if lvl < gamma then lvl else gamma) M.empty,
-        pnames = Nil
-      }
-  in let
-    _ = setRef t.naming True
-  in let
-    named = rename t m pren rhs
-  in let
-    _ = setRef t.naming False
-  in let
-    _ = setRef t.prunes Nil
-  in let
-    body = (case named of { Just b -> Just b; Nothing -> rename t m pren rhs })
-  in let
-    _ = setRef t.prunes Nil
+  let lvl = ctx.lvl
+  in let pren =
+           Pren {
+             pdom = lvl,
+             pcod = gamma,
+             pmap = identityMap 0 (if lvl < gamma then lvl else gamma) M.empty,
+             pnames = Nil
+           }
+  in let _ = setRef t.naming True
+  in let named = rename t m pren rhs
+  in let _ = setRef t.naming False
+  in let _ = setRef t.prunes Nil
+  in let body = (case named of { Just b -> Just b; Nothing -> rename t m pren rhs })
+  in let _ = setRef t.prunes Nil
   in case body of
     Nothing -> False
     Just b ->
       (case T.metaEntry t m of
         Unsolved info ->
-          let
-            _ = T.setSolved t m (eval t ctx.env b) info
-          in let
-            _ = setRef t.chosen (M.insert m (b, lvl) (getRef t.chosen))
+          let _ = T.setSolved t m (eval t ctx.env b) info
+          in let _ = setRef t.chosen (M.insert m (b, lvl) (getRef t.chosen))
           in let _ = setRef t.deferredAutos (removeAuto (getRef t.deferredAutos) m) in True
         Solved v info -> False)
 
@@ -656,25 +609,17 @@ solvePattern t gamma m sp rhs =
   case invert t gamma sp of
     Nothing -> False
     Just pren ->
-      let
-        _ = setRef t.prunes Nil
-      in let
-        _ = setRef t.naming True
-      in let
-        named = rename t m pren rhs
-      in let
-        _ = setRef t.naming False
-      in let
-        _ = setRef t.prunes Nil
+      let _ = setRef t.prunes Nil
+      in let _ = setRef t.naming True
+      in let named = rename t m pren rhs
+      in let _ = setRef t.naming False
+      in let _ = setRef t.prunes Nil
       in (case solveBody t m pren rhs named of
         Nothing -> False
         Just body ->
-          let
-            solution = lams (V.reverseL pren.pnames) body
-          in let
-            value = eval t Nil solution
-          in let
-            info = T.metaInfo t m
+          let solution = lams (V.reverseL pren.pnames) body
+          in let value = eval t Nil solution
+          in let info = T.metaInfo t m
           in (case violation t info value of
             Just kind -> let _ = T.report t kind in let _ = T.setSolved t m Error info in True
             Nothing -> let _ = T.setSolved t m value info in True))
@@ -693,10 +638,8 @@ solveBody t m pren rhs named =
       (case rename t m pren rhs of
         Just body -> Just body
         Nothing ->
-          let
-            prunes = getRef t.prunes
-          in let
-            _ = setRef t.prunes Nil
+          let prunes = getRef t.prunes
+          in let _ = setRef t.prunes Nil
           in (case prunes of
             Nil -> Nothing
             _ -> if pruneAll t prunes then solveBody t m pren rhs Nothing else Nothing))
@@ -725,12 +668,9 @@ prune t n keep =
       (case mty of
         Nothing -> let _ = pruneTo t n keep in True
         Just (MetaTy types mspine ty) ->
-          let
-            closed = Pren { pdom = 0, pcod = T.typesCount types, pmap = M.empty, pnames = Nil }
-          in let
-            isClosed = (case rename t n closed ty of { Just c -> True; Nothing -> False })
-          in let
-            _ = setRef t.prunes Nil
+          let closed = Pren { pdom = 0, pcod = T.typesCount types, pmap = M.empty, pnames = Nil }
+          in let isClosed = (case rename t n closed ty of { Just c -> True; Nothing -> False })
+          in let _ = setRef t.prunes Nil
           in if isClosed and V.lengthL mspine == V.lengthL keep
             then (let _ = pruneTo t n keep in True)
             else False)
@@ -742,21 +682,15 @@ pruneTo t n keep =
   case T.metaEntry t n of
     Solved v info -> ()
     Unsolved (MetaInfo origin mty spine) ->
-      let
-        ty =
-          (case mty of {
-            Just (MetaTy types msp mt) -> Just (MetaTy types (kept msp keep) mt); Nothing ->
-              Nothing })
-      in let
-        fresh = T.newMeta t origin ty (kept spine keep)
-      in let
-        _ = setRef t.opened (replaceOpened (getRef t.opened) n fresh (countTrue keep))
-      in let
-        len = V.lengthL keep
-      in let
-        body = keptApps (Meta fresh) keep 0 len
-      in let
-        solution = lamsX 0 len body
+      let ty =
+            (case mty of {
+              Just (MetaTy types msp mt) -> Just (MetaTy types (kept msp keep) mt); Nothing ->
+                Nothing })
+      in let fresh = T.newMeta t origin ty (kept spine keep)
+      in let _ = setRef t.opened (replaceOpened (getRef t.opened) n fresh (countTrue keep))
+      in let len = V.lengthL keep
+      in let body = keptApps (Meta fresh) keep 0 len
+      in let solution = lamsX 0 len body
       in T.setSolved t n (eval t Nil solution) (MetaInfo origin mty spine)
 
 kept : (xs : List Int) -> (keep : List Bool) -> List Int
@@ -818,12 +752,9 @@ detachRowsIn t binder l v =
     Opaque u n sp -> detachSpine t binder l sp
     Stuck h sp -> let _ = detachRowsIn t binder l h in detachSpine t binder l sp
     Pi name i g it d c ->
-      let
-        _ = detachRowsIn t binder l g
-      in let
-        _ = detachRowsIn t binder l it
-      in let
-        _ = detachRowsIn t binder l d
+      let _ = detachRowsIn t binder l g
+      in let _ = detachRowsIn t binder l it
+      in let _ = detachRowsIn t binder l d
       in detachRowsIn t binder (l + 1) (apply t c (V.vvar l name))
     Comp a e -> let _ = detachRowsIn t binder l a in detachRowsIn t binder l e
     Value.Value.Row r ->
@@ -875,8 +806,7 @@ universeViolation t (MetaInfo origin mty spine) solution =
     Just (MetaTy types msp ty) ->
       (case force t ty of
         Universe allowed ->
-          let
-            inst = applyAt t solution msp types
+          let inst = applyAt t solution msp types
           in (case sortOf t types inst of
             Just actual -> if actual > allowed then Just "UniverseTooLarge" else Nothing
             Nothing -> Nothing)
@@ -885,8 +815,7 @@ universeViolation t (MetaInfo origin mty spine) solution =
 applyAt : (t : Tc) -> (f : Value) -> (ks : List Int) -> (types : T.Types) -> Value ! Checks
 applyAt t f Nil types = f
 applyAt t f (k :: rest) types =
-  let
-    name = (case T.typeAt types k of { Just (x, ty) -> x; Nothing -> "_" })
+  let name = (case T.typeAt types k of { Just (x, ty) -> x; Nothing -> "_" })
   in applyAt t (vapp t f (V.vvar k name)) rest types
 
 @pub
@@ -941,10 +870,8 @@ sortOf t types v0 =
     BoxTy g a -> sortOf t types a
     Comp a e -> sortOf t types a
     Pi name i g it dom cod ->
-      let
-        d = sortOf t types dom
-      in let
-        l = T.typesCount types
+      let d = sortOf t types dom
+      in let l = T.typesCount types
       in let c = sortOf t (T.typesPush types name dom) (apply t cod (V.vvar l name)) in maxMaybe d c
     Rigid k n sp ->
       (case T.typeAt types k of { Just (x, ty) -> neutralSort t ty sp; Nothing -> Nothing })
@@ -995,8 +922,7 @@ invertFrom t (e :: rest) dom m names gamma = Nothing
 @pub
 rename : (t : Tc) -> (m : Int) -> (pren : Pren) -> (v0 : Value) -> Maybe Core ! Checks
 rename t m pren v0 =
-  let
-    v = (if getRef t.naming then forceNamed t v0 else force t v0)
+  let v = (if getRef t.naming then forceNamed t v0 else force t v0)
   in case v of
     Universe n -> Just (Core.Universe n)
     LitTy b -> Just (Core.LitTy b)
@@ -1159,10 +1085,8 @@ renameAlts
   -> Maybe (List CaseAlt) ! Checks
 renameAlts t m pren env Nil = Just Nil
 renameAlts t m pren env (CaseAlt h name vs body :: rest) =
-  let
-    under = liftAll pren vs
-  in let
-    inner = pushVars env vs pren.pcod
+  let under = liftAll pren vs
+  in let inner = pushVars env vs pren.pcod
   in case rename t m under (eval t inner body) of
     Just b ->
       (case renameAlts t m pren env rest of {

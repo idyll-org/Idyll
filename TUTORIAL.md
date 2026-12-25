@@ -112,7 +112,7 @@ double : (_ : [1] Int [2]) -> Int
 | `:ir [stages] <code>` | the code at each stage of the compiler (see below) |
 | `:time` / `:time <expr>` | time every entry from now on, or just this one |
 | `:tour`              | a guided tour of the language (see below)        |
-| `:learn`             | a course on dependent types (see below)          |
+| `:learn`             | in the notebook: a course on dependent types (see below) |
 | `:help`              | list the commands                                |
 | `:quit` / `:q`       | exit (commands run as soon as you press Enter)   |
 | `:reset`             | forget the declarations made so far              |
@@ -122,10 +122,11 @@ double : (_ : [1] Int [2]) -> Int
 | **Ctrl-\\**, and **Ctrl-Z** on Windows | the same as Ctrl-C              |
 | **Ctrl-D**           | exit (on an empty entry)                         |
 
-**Inside a package.** `idyll repl`, run in a package (or `idyll repl
-<path>`, a directory or file inside one), starts the REPL with the package
-loaded: entries are compiled against it, with what it depends on, and see
-what its root module sees. Its root's definitions are in scope, every one of
+**Inside a package.** `idyll repl --plain`, run in a package (or `idyll
+repl --plain <path>`, a directory or file inside one), starts the REPL with
+the package loaded (without `--plain`, on a terminal, it opens the package
+as a project, below): entries are compiled against it, with what it depends
+on, and see what its root module sees. Its root's definitions are in scope, every one of
 them and not only what it makes `@pub`, and so are its modules, by name
 (`Syntax.Expr`), and whatever the root `use`s. `:module Syntax` lists what a
 module declares. An entry may define a name the package defines again, to
@@ -138,7 +139,12 @@ entered again into the new package, and one that no longer checks is
 dropped, with what is wrong with it. If the package itself has errors, they
 are shown and the REPL carries on with the version that last checked.
 Nothing is fetched: run `idyll build` once to fetch the package's
-dependencies. `idyll` alone starts the REPL outside any package.
+dependencies. `idyll --plain` starts the REPL outside any package, and
+`idyll` alone, on a terminal, opens the notebooks' start screen, from which
+the REPL is one choice. On a terminal `idyll repl` opens the package as a
+project, a notebook with the package's file tree beside it (`Space e` hides
+and shows it, `Space f` finds a file by name; docs/NOTEBOOK.md), and
+`idyll repl --plain` is the line REPL this section describes.
 
 ### Finding things, and proving them
 
@@ -253,10 +259,25 @@ language does: each feature gets a step when it lands.
 
 ### The course
 
-`:learn`, a course on dependent types in twenty lessons, was in the
-`idyll` built from `front/`, an earlier compiler, which has been
-removed; the Rust REPL in `idyll-driver/` hasn't got it. It comes back with
-the REPL of the compiler being written in Idyll (`boot/`).
+`:learn` is a course on dependent types, from types as values to a
+well-typed little language, twenty-one lessons in four parts. The last, "Why
+dependent types?", shows what they buy in an ordinary program: a check made
+once, when data is loaded, and never again. Each lesson is a notebook: the
+explanation in its text, what it uses in its code cells, and one exercise in
+a cell of its own, which the checker marks. Run `idyll` on a terminal and
+choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt.
+In a lesson `Space L k` checks the exercise, `Space L h` gives a hint,
+`Space L s` a solution, and `Space L n` goes on; a question about what the
+checker will do is answered at the prompt, `:answer Type 1`.
+Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
+and the lessons done are remembered (docs/NOTEBOOK.md).
+
+The course was first written for the REPL of `front/`, an earlier compiler,
+which has been removed. Its lesson on tactic mode is lesson 15: at a
+notebook's prompt `:tactic ?name` (or `Space g t` on a cell) fills a goal a
+step at a time, with `intro`, `exact`, `apply`, `cases`, `induction`,
+`search` and `undo`, each step written into the notebook in the goal's
+place (docs/NOTEBOOK.md).
 
 ### Editing and history
 
@@ -4061,6 +4082,9 @@ nothing and fails if one is not set out, which is what CI wants). It never
 changes what a program means: a string, holes and all, and a macro's call
 are kept as they were written, and what it writes is read again and has to
 be the same tokens; an item it could not set out so is kept as it is.
+`idyll lint` points out what the formatter can't change, the shapes the
+style guide (docs/STYLE.md) asks you to write another way, and `--fix`
+fixes what it safely can (docs/LINT.md).
 
 ### Embedding a file: `includeStr`
 

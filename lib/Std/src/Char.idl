@@ -162,7 +162,7 @@ compare a b
   | otherwise = Greater
 
 @pub
-isBetween : (lo : Char) -> (hi : Char) -> Char -> Bool
+isBetween : Char -> Char -> Char -> Bool
 isBetween lo hi c = between (code lo) (code hi) (code c)
 
 -- In single quotes: `show 'a'` is `"'a'"`. (Only `'` is escaped.)

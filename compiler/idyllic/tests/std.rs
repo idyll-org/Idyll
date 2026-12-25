@@ -485,6 +485,18 @@ fn mutable_arrays() {
     assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
 }
 
+/// A `let`'s mutable array given to a binding after it in the same `let`
+/// is used there, as much as in its body.
+#[test]
+fn a_mutable_array_used_by_the_next_binding_is_used() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\ndata A = A (MArray Int)\n\n\
+             unA : A -> MArray Int\nunA (A.A m) = m\n\n";
+    let twice = format!("{m}let m = new 2 0\n    a = A.A m\nin (freeze (write (unA a) 0 1), freeze (write m 1 2))\n");
+    assert!(rejected(&twice).iter().any(|e| e == "a linear value used more than once"), "{:?}", rejected(&twice));
+    let once = format!("{m}let m = new 2 0\n    a = A.A m\nin freeze (write (unA a) 0 1)\n");
+    assert_eq!(value(&once), "#[1; 0]");
+}
+
 #[test]
 fn a_mutable_array_is_written_in_place() {
     // a million writes to an array of a million: a write that copied the
@@ -715,6 +727,25 @@ fn sets_hold_each_value_once_in_order() {
         "(1 :: 2 :: 3 :: Nil, 3, True, 1 :: 2 :: 3 :: 4 :: Nil, 1 :: 2 :: Nil, 3 :: Nil, True, Just 1, Just 2)"
     );
     assert_eq!(value(&format!("{ORDERED}Set.toList (Set.fromList @{{down}} (1 :: 3 :: 2 :: Nil))\n")), "3 :: 2 :: 1 :: Nil");
+}
+
+/// `LawfulOrd`: `Nat`'s order with its laws proved, used where only the
+/// laws give what a function claims, and an instance that claims laws it
+/// does not prove refused.
+#[test]
+fn a_lawful_order_proves_its_laws() {
+    let header = "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Num.Nat as N\n\
+                  use Std.Cmp (Ord, LawfulOrd, compare, compareEqual, ordOf)\nuse Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\
+                  use Std.Ordering.Ordering.*\n\n";
+    let same = "same : {a : Type} -> {auto o : Ord a} -> {auto l : LawfulOrd a o} -> (x : a) -> (y : a) -> Eq (compare @{o} x y) Equal -> Eq x y\n\
+                same x y p = compareEqual x y p\n\n\
+                two : Eq (S (S Z)) (S (S Z))\ntwo = same (S (S Z)) (S (S Z)) Refl\n\n\
+                below : Eq (compare Z (S (S Z))) Less\nbelow = N.compareTrans Z (S Z) (S (S Z)) Refl Refl\n\n";
+    assert_eq!(value(&format!("{header}{same}compare (S (S Z)) (S Z)\n")), "Greater");
+    // `Int`'s comparison is a native, so nothing proves its laws
+    let int = "instance LawfulOrd Int (ordOf Int) where\n  compareSelf x = Refl\n  compareFlip x y = Refl\n  \
+               compareTrans x y z p q = q\n  compareEqual x y p = Refl\n\n";
+    assert!(rejected(&format!("{header}{int}1\n")).iter().any(|e| e == "type mismatch"));
 }
 
 const HASHED: &str = "use Std.Collections.HashMap (HashMap, HashMapBy)\nuse Std.Collections.HashMap as HashMap\n\

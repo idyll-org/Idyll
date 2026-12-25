@@ -195,6 +195,17 @@ pub struct Manifest {
     pub problems: Vec<String>,
     /// `[build]`: how much of a build runs at once (see [`crate::jobs`]).
     pub build: crate::jobs::BuildSection,
+    /// `[lint]`: the lints `idyll lint` leaves out, and those it fails on
+    /// (see [`crate::lint`]).
+    pub lint: LintSection,
+}
+
+/// What a manifest's `[lint]` says: `allow = ["ctor-prefix"]`,
+/// `deny = ["guards"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LintSection {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
 }
 
 /// What a workspace's root manifest says about the workspace -- see
@@ -1069,6 +1080,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut inherits = Inherits::default();
     let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     let mut build = crate::jobs::BuildSection::default();
+    let mut lint = LintSection::default();
     let mut problems: Vec<String> = Vec::new();
 
     for line in logical_lines(text) {
@@ -1172,6 +1184,12 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     Err(why) => problems.push(why),
                 }
             }
+            // which lints are off, and which fail
+            "lint" => match key {
+                "allow" => lint.allow = string_array(value),
+                "deny" => lint.deny = string_array(value),
+                _ => {}
+            },
             // how much of a build runs at once
             "build" => match key {
                 "jobs" => build.jobs = crate::jobs::parse_jobs(unquote(value)),
@@ -1227,6 +1245,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         workspace,
         problems,
         build,
+        lint,
     };
     (manifest, inherits)
 }
@@ -1606,6 +1625,8 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
+            // (boot/'s Graph.idl says the same, word for word, which
+            // tests/boot.rs holds it to: to say `.lidl` here, say it there)
             format!("no .idl modules under {}", src_root.display()),
         )));
     }
@@ -1644,7 +1665,7 @@ fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result
     })
 }
 
-/// Every `.idl` file under `dir`.
+/// Every module file (`.idl`, `.lidl`) under `dir`.
 ///
 /// A link is followed only to somewhere inside the package (`root`): a
 /// module is the package's own source, not a file elsewhere on the machine
@@ -1668,7 +1689,7 @@ fn collect_idl_in(
         let entry = entry?;
         let path = entry.path();
         let linked = entry.file_type()?.is_symlink();
-        let is_idl = path.extension().and_then(|e| e.to_str()) == Some("idl");
+        let is_idl = idyllic::literate::is_module_file(&path);
         if linked {
             let to = canonical(&path);
             if !to.starts_with(root) {
@@ -1862,10 +1883,9 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
             .collect();
         for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
-            let name = if last {
-                part.strip_suffix(".idl").unwrap_or(part)
-            } else {
-                part
+            let (name, extension) = match part.rsplit_once('.') {
+                Some((stem, ext)) if last => (stem, ext),
+                _ => (*part, ""),
             };
             let good = if is_module_name(name) {
                 name.to_string()
@@ -1873,7 +1893,7 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
                 bad = true;
                 pascal_case(name)
             };
-            fixed.push(if last { format!("{good}.idl") } else { good });
+            fixed.push(if last { format!("{good}.{extension}") } else { good });
         }
         if bad {
             renames.push((rel.to_path_buf(), fixed));
