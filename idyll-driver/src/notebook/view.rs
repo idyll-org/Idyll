@@ -213,6 +213,10 @@ pub struct View {
     /// type, or nothing when it does not check), with the text it was said
     /// of
     try_type: Option<(String, Option<String>)>,
+    /// the tokens the worker last sent of the try box's text, with the text
+    /// they are of: all of them coloured while it is still the box's text,
+    /// and as it is typed on, those in what it still begins with
+    try_tokens: Option<(String, Vec<Token>)>,
     /// what was last run from the try box, whether it failed, and the first
     /// line of why; and how many runs from it are out (each answered in
     /// turn, so the box runs until the last is)
@@ -393,6 +397,7 @@ impl View {
             tour: tour::section_at(&notebook_path),
             tried: (None, 0),
             try_type: None,
+            try_tokens: None,
             try_ran: None,
             try_running: 0,
             to_top: false,
@@ -1841,10 +1846,13 @@ impl View {
 
     /// What the worker said of the try box's text: kept if it is about the
     /// text as it is, and otherwise the box asked about again.
-    fn typed_box(&mut self, input: String, said: Option<String>, _tokens: Vec<Token>) -> Option<Request> {
+    fn typed_box(&mut self, input: String, said: Option<String>, tokens: Vec<Token>) -> Option<Request> {
         if self.box_asked.as_ref() == Some(&input) {
             self.box_asked = None;
         }
+        // (the newest, whatever it is of: what the box's text still begins
+        // with is coloured by it)
+        self.try_tokens = Some((input.clone(), tokens));
         if input == self.answer_box.text().trim() {
             self.try_type = Some((input, said));
             None
@@ -3088,7 +3096,6 @@ impl View {
         let text = self.notebook.cell_text(cell);
         let text = text.strip_suffix('\n').map_or(text, |t| t.strip_suffix('\r').unwrap_or(t));
         let tokens: &[Token] = if self.plain { &[] } else { self.tokens.get(cell).map_or(&[], Vec::as_slice) };
-        let theme = Theme::detect();
         let mut out = Vec::new();
         let mut at = 0;
         for line in text.split('\n') {
@@ -3096,25 +3103,12 @@ impl View {
             let end = start + line.len();
             at = end + 1;
             let line = line.trim_end_matches('\r');
-            let mut spans = Vec::new();
-            let mut i = start;
-            for &((s, e), ty) in tokens.iter().filter(|((s, e), _)| *e > start && *s < end) {
-                let (s, e) = (s.max(start), e.min(start + line.len()));
-                if s < i || s >= e || !text.is_char_boundary(s) || !text.is_char_boundary(e) {
-                    continue;
-                }
-                spans.push(Span::raw(text[i..s].to_string()));
-                let style = theme.paint(ty).map_or_else(Style::default, |p| {
-                    let st = Style::new().fg(Color::Rgb(p.rgb.0, p.rgb.1, p.rgb.2));
-                    if p.bold { st.bold() } else { st }
-                });
-                spans.push(Span::styled(text[s..e].to_string(), style));
-                i = e;
-            }
-            if i < start + line.len() {
-                spans.push(Span::raw(text[i..start + line.len()].to_string()));
-            }
-            let mut l = Line::from(spans);
+            let here: Vec<Token> = tokens
+                .iter()
+                .filter(|((s, e), _)| *e > start && *s < end)
+                .map(|&((s, e), ty)| ((s.max(start) - start, e.min(end) - start), ty))
+                .collect();
+            let mut l = Line::from(coloured(line, &here));
             if line.chars().count() > width {
                 l = truncate_line(l, width);
             }
@@ -3441,13 +3435,31 @@ impl View {
         }
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let line = if text.is_empty() && !on { Line::styled("Tab, then code to try: Enter runs it · Space T t puts the step's next example here", self.dim()) } else { Line::raw(text.to_string()) };
+        let line = if text.is_empty() && !on { Line::styled("Tab, then code to try: Enter runs it · Space T t puts the step's next example here", self.dim()) } else { Line::from(self.try_text(text)) };
         let cursor = self.answer_box.cursor() as u16;
         let scroll = (cursor + 1).saturating_sub(inner.width);
         frame.render_widget(Paragraph::new(line).scroll((0, scroll)), inner);
         if on {
             frame.set_cursor_position((inner.x + cursor - scroll, inner.y));
         }
+    }
+
+    /// The try box's text, coloured by the tokens the worker last sent: all
+    /// of them if they are of this text, and otherwise those that end in
+    /// what it still begins with, before anything typed onto a name.
+    fn try_text(&self, text: &str) -> Vec<Span<'static>> {
+        let Some((of, tokens)) = self.try_tokens.as_ref().filter(|_| !self.plain) else { return vec![Span::raw(text.to_string())] };
+        // (they are of the text trimmed, as it is asked)
+        let lead = text.len() - text.trim_start().len();
+        let now = text.trim();
+        let same = of.bytes().zip(now.bytes()).take_while(|(a, b)| a == b).count();
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let kept: Vec<Token> = tokens
+            .iter()
+            .filter(|((_, e), _)| of == now || (*e <= same && !now[*e..].starts_with(word) && !of[*e..].starts_with(word)))
+            .map(|&((s, e), ty)| ((s + lead, e + lead), ty))
+            .collect();
+        coloured(text, &kept)
     }
 
     fn draw_prompt(&self, frame: &mut Frame, area: Rect) {
@@ -3619,6 +3631,35 @@ fn prose_place(line: &str, raw: bool, width: usize, col: usize) -> (usize, usize
         into -= text.chars().take(into).filter(|&c| c == '`').count();
     }
     (row, into)
+}
+
+/// The style the theme paints a token type in: nothing for what it leaves
+/// the terminal's colour (operators, punctuation).
+fn token_style(ty: &str) -> Style {
+    Theme::detect().paint(ty).map_or_else(Style::default, |p| {
+        let style = Style::new().fg(Color::Rgb(p.rgb.0, p.rgb.1, p.rgb.2));
+        if p.bold { style.bold() } else { style }
+    })
+}
+
+/// `text`, one line, each token in it painted: tokens in order, one over an
+/// earlier one, or not on characters of `text`, left out.
+fn coloured(text: &str, tokens: &[Token]) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for &((s, e), ty) in tokens {
+        let e = e.min(text.len());
+        if s < at || s >= e || !text.is_char_boundary(s) || !text.is_char_boundary(e) {
+            continue;
+        }
+        spans.push(Span::raw(text[at..s].to_string()));
+        spans.push(Span::styled(text[s..e].to_string(), token_style(ty)));
+        at = e;
+    }
+    if at < text.len() {
+        spans.push(Span::raw(text[at..].to_string()));
+    }
+    spans
 }
 
 /// A line cut at `width` characters, with `…` where it was cut.
@@ -5691,6 +5732,48 @@ mod tests {
         tab(&mut v);
         press_key(&mut v, KeyCode::Esc);
         assert_eq!(v.focus, Focus::Edit);
+    }
+
+    /// The colour the theme paints a token type, as the buffer has it.
+    fn paint(ty: &str) -> Option<Color> {
+        crate::highlight::Theme::detect().paint(ty).map(|p| Color::Rgb(p.rgb.0, p.rgb.1, p.rgb.2))
+    }
+
+    /// The screen's rows, and the colour of the cell at a row and column.
+    fn rows_and_colours(v: &mut View) -> (Vec<String>, impl Fn(usize, u16) -> Option<Color> + use<>) {
+        let buf = drawn(v, 100, 40);
+        let rows: Vec<String> = (0..40).map(|y| (0..100).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect::<String>()).collect();
+        (rows, move |y: usize, x: u16| buf.cell((x, y as u16)).map(|c| c.fg))
+    }
+
+    /// What is typed in the try box is coloured as a cell is, by the tokens
+    /// the worker sends back with its type; while a key's answer is out,
+    /// what was typed before it keeps its colours.
+    #[test]
+    fn what_is_typed_in_the_try_box_is_coloured_as_it_is_typed() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        v.plain = false;
+        tab(&mut v);
+        typed(&mut v, "add 1 2");
+        v.reply(Reply::TypeOf { input: "a".into(), said: None, tokens: vec![((0, 1), "variable")] });
+        let tokens = vec![((0, 3), "function"), ((4, 5), "number"), ((6, 7), "number")];
+        v.reply(Reply::TypeOf { input: "add 1 2".into(), said: Some(": Int".into()), tokens });
+        let (rows, fg) = rows_and_colours(&mut v);
+        let (y, x) = find(&rows[30..], "│ add 1 2");
+        let (y, x) = (y + 30, x + 2);
+        assert_eq!(fg(y, x), paint("function"), "`add`: {}", rows[y]);
+        assert_eq!(fg(y, x + 4), paint("number"), "`1`");
+        // typed on, with nothing answered yet: the keys are not held up, and
+        // what was coloured stays coloured
+        let sent = typed(&mut v, " + 3");
+        assert_eq!(v.answer_box.text(), "add 1 2 + 3");
+        assert_eq!(type_ofs(&sent).len(), 1, "one question out: {:?}", type_ofs(&sent));
+        let (rows, fg) = rows_and_colours(&mut v);
+        assert!(rows[y].contains("add 1 2 + 3"), "{}", rows[y]);
+        assert_eq!(fg(y, x), paint("function"), "`add` still: {}", rows[y]);
+        assert_eq!(fg(y, x + 6), paint("number"), "`2` still");
+        assert_eq!(fg(y, x + 10), Some(Color::Reset), "`3`, not answered yet");
     }
 
     /// The notebook read again (a code cell changed) may change what is in
