@@ -97,6 +97,10 @@ pub struct CompiledPackage {
     /// what is around them, and to how much (see [`super::around`])
     #[serde(default)]
     pub around: Vec<(usize, usize)>,
+    /// the types of those inside others that give types, as functions of
+    /// what is around them
+    #[serde(default)]
+    pub families: Vec<(usize, Rc<Core>)>,
     /// its definitions offered to the search for an auto argument
     #[serde(default)]
     pub hints: Vec<usize>,
@@ -167,6 +171,10 @@ impl Checker {
             self.ops.extend(p.ops.iter().cloned());
             self.natives.extend(p.natives.iter().cloned());
             self.around.extend(p.around.iter().copied());
+            for (u, family) in &p.families {
+                let family = self.eval(&empty, family);
+                self.families.insert(*u, family);
+            }
         }
         ctx
     }
@@ -314,6 +322,10 @@ impl Checker {
                 let mut around: Vec<(usize, usize)> = self.around.iter().filter(|(u, _)| own_set.contains(u)).map(|(u, n)| (*u, *n)).collect();
                 around.sort_unstable();
                 around
+            },
+            families: {
+                let inner = rec_defs.iter().filter(|d| d.local && own_set.contains(&d.unique));
+                inner.filter_map(|d| Some((d.unique, self.family(ctx, d.unique)?))).collect()
             },
             hints: {
                 let mut hints: Vec<usize> = self.hints.iter().copied().filter(|u| own_set.contains(u)).collect();
@@ -528,6 +540,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             body: _, // relocated above
             instance_fields: _, // zonked above
             around,
+            families,
             uniques,
             names,
             constants,
@@ -574,6 +587,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.ops.extend(ops.iter().cloned());
         out.natives.extend(natives.iter().cloned());
         out.around.extend(around.iter().copied());
+        out.families.extend(families.iter().cloned());
         out.lets.extend(lets);
         out.rec_defs.extend(rec_defs);
         out.body = body;

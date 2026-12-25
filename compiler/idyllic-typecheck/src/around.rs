@@ -33,8 +33,9 @@
 
 use super::core::{Core, Lvl, MetaVar};
 use super::value::{Elim, VTy};
-use super::{Checker, Ctx, MetaEntry, TypeErrorKind};
+use super::{BinderInfo, Checker, Ctx, MetaEntry, TypeErrorKind};
 use idyllic_ast::Lit;
+use idyllic_builtins::Builtin;
 use idyllic_hir as hir;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -77,9 +78,15 @@ struct GoesBy<'a> {
 impl Checker {
     /// Declare `x`, of a recursive group inside another definition or a
     /// type, the constant `unique` of type `ty`: a reference to it is
-    /// applied to what is around it.
+    /// applied to what is around it. (With nothing but computations' values
+    /// around it, there is one of it: it unfolds as one at the top level
+    /// does, and what has such a one in it is not seen by the types.)
     pub(super) fn declare_inner(&mut self, ctx: &Ctx, x: &hir::Ident, unique: usize, ty: VTy) -> Ctx {
-        let around: Rc<[Lvl]> = ctx.bound_levels().filter(|l| *l >= self.local_from).collect();
+        let known = |l: &Lvl| *l >= self.local_from;
+        let around: Rc<[Lvl]> = match ctx.bound_levels().filter(known).any(|l| ctx.binders[l].info == BinderInfo::Bound) {
+            true => ctx.bound_levels().filter(known).collect(),
+            false => Rc::new([]),
+        };
         self.constants.insert(unique, ty.clone());
         if !around.is_empty() {
             self.around.insert(unique, around.len());
@@ -120,6 +127,11 @@ impl Checker {
     /// The type of the constant `u` applied to `sp`, before what is written
     /// after what is around it; and that.
     pub(super) fn constant_at<'s>(&self, u: usize, sp: &'s [Elim]) -> Option<(VTy, &'s [Elim])> {
+        // (another package's)
+        if let Some(family) = self.families.get(&u) {
+            let (given, rest) = sp.split_at_checked(self.around.get(&u).copied().unwrap_or(0))?;
+            return Some((self.apply_spine(family.clone(), given), rest));
+        }
         let Some(inner) = self.inner.get(&u).filter(|i| !i.around.is_empty()) else {
             return Some((self.constants.get(&u)?.clone(), sp));
         };
@@ -135,6 +147,32 @@ impl Checker {
             });
         }
         Some((self.substitute(inner.ctx.lvl, &env, inner.ty.clone()), rest))
+    }
+
+    /// The type of the recursive definition `u`, inside another, for another
+    /// package, as a function of what is around it: if it gives a type, or an
+    /// effect, whose universe is asked of its type.
+    pub(super) fn family(&self, ctx: &Ctx, u: usize) -> Option<Rc<Core>> {
+        let inner = self.inner.get(&u)?;
+        let (lvl, around) = (inner.ctx.lvl, &inner.around);
+        let ty = self.quote(lvl, inner.ty.clone());
+        let mut gives = &ty;
+        while let Core::Pi { cod, .. } = &**gives {
+            gives = cod;
+        }
+        if !matches!(&**gives, Core::Type(_) | Core::LitTy(Builtin::Effect) | Core::BoxTy(..)) {
+            return None;
+        }
+        let given = ty.transform(0, &|c, d| {
+            let Core::Var(i, x) = &**c else { return None };
+            let l = (lvl + d).checked_sub(i + 1).filter(|_| *i >= d)?;
+            Some(Rc::new(match around.iter().position(|a| *a == l) {
+                Some(at) => Core::Var(d + around.len() - 1 - at, x.clone()),
+                // (what is not around it is at the top level)
+                None => ctx.binders.get(l).filter(|_| l < inner.from).and_then(|b| b.key).map_or(Core::Error, |u| Core::Opaque(u, x.clone())),
+            }))
+        });
+        Some(around.iter().fold(given, |c, l| Rc::new(Core::Lam(inner.ctx.slot_name(*l).clone(), c))))
     }
 
     /// The constants the recursive definition `u`, inside another or a type,

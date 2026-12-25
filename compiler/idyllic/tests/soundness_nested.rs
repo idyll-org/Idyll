@@ -193,3 +193,14 @@ fn an_equation_checked_twice_defines_two_things() {
     let got = errors(&f("(S k)"));
     assert!(got.len() == 2 && got[0].starts_with("h may not terminate") && got[1].starts_with("f may not terminate"), "{got:#?}");
 }
+
+/// A definition a function gives to a recursion inside it is around that
+/// one, so that it calls it back is seen.
+#[test]
+fn a_definition_given_to_a_local_recursion_is_judged() {
+    let ap = "ap : (Nat2 -> Void) -> Nat2 -> Void\nap k n = go n\n  where\n    go : Nat2 -> Void\n    go Z = k n\n    go (S m) = go m\n\n";
+    for f in ["f : Nat2 -> Void\nf n = ap f n\n", "f : Nat2 -> Void\nf n = ap (\\m -> f m) n\n"] {
+        let got = errors(&format!("{NAT}{ap}{f}"));
+        assert!(got.len() == 1 && got[0].starts_with("f may not terminate"), "{got:#?}");
+    }
+}

@@ -1604,6 +1604,9 @@ pub struct Checker {
     /// depends on, with something around them: how much a reference to each
     /// is applied to first (see [`around`])
     around: persistent::Shared<HashMap<usize, usize>>,
+    /// the types of those of the packages it depends on that give types, as
+    /// functions of what is around them
+    families: persistent::Shared<HashMap<usize, Rc<Value>>>,
     /// this package's, where each is
     inner: persistent::PMap<Rc<around::Inner>>,
     /// the next of the module's uniques, for what checking makes more of (see
@@ -2102,6 +2105,7 @@ pub fn check_module_placed(
         local_from: 0,
         rec_defs: Vec::new().into(),
         around: HashMap::new().into(),
+        families: HashMap::new().into(),
         inner: persistent::PMap::new(),
         next_unique: m.uniques.1,
         ctors: HashMap::new().into(),
