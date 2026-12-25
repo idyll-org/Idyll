@@ -1025,6 +1025,9 @@ impl View {
                 }
                 self.tokens.clear();
                 self.changed();
+                // (the cursor's line is kept on screen as it is: following
+                // the whole piece would scroll a long one to its top)
+                self.follow = false;
             }
             Edit::Changed => {
                 let (cell, body, mode) = (editor.cell, editor.body(), editor.mode);
@@ -1045,6 +1048,7 @@ impl View {
                 // what the colours were for is gone until the next load
                 self.tokens.clear();
                 self.changed();
+                self.follow = false;
             }
         }
     }
@@ -2630,7 +2634,10 @@ impl View {
 
     /// A cell's code, coloured by its tokens, each line cut at `width`.
     fn code(&self, cell: usize, width: usize) -> Vec<Line<'static>> {
-        let text = self.notebook.cell_text(cell).trim_end_matches(['\n', '\r']);
+        // (only the last line break, as the editor has it, so that a blank
+        // last line is drawn where the cursor can be on it)
+        let text = self.notebook.cell_text(cell);
+        let text = text.strip_suffix('\n').map_or(text, |t| t.strip_suffix('\r').unwrap_or(t));
         let tokens: &[Token] = if self.plain { &[] } else { self.tokens.get(cell).map_or(&[], Vec::as_slice) };
         let theme = Theme::detect();
         let mut out = Vec::new();
@@ -4486,5 +4493,42 @@ mod tests {
         let s = screen(&mut v, 60, 24);
         let (_, y) = cursor_at(&mut v, 60, 24);
         assert_eq!(s[y as usize], format!(" {}", v.notebook.text.split('\n').nth(line).unwrap_or("")), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn typing_in_a_long_text_keeps_the_cursor_on_its_row() {
+        let book: String = (0..60).map(|i| format!("Line {i}.\n")).collect();
+        let mut v = View::new(Notebook::new(Path::new("L.lidl"), book), None).plain();
+        let _ = screen(&mut v, 40, 20);
+        for _ in 0..40 {
+            press(&mut v, "j");
+            let _ = screen(&mut v, 40, 20);
+        }
+        for _ in 0..8 {
+            press(&mut v, "k");
+            let _ = screen(&mut v, 40, 20);
+        }
+        let before = cursor_at(&mut v, 40, 20);
+        press(&mut v, "iZ");
+        assert_eq!(cursor_at(&mut v, 40, 20), (before.0 + 1, before.1), "the screen does not jump");
+    }
+
+    #[test]
+    fn a_cell_ending_in_a_blank_line_has_the_cursor_inside_its_box() {
+        let mut v = View::new(Notebook::new(Path::new("B.lidl"), "```idyll\nx = 1\n\n```\n\nText.\n".to_string()), None).plain();
+        assert_eq!(at(&v), (Some(0), (0, 0)));
+        press(&mut v, "j");
+        assert_eq!(at(&v), (Some(0), (1, 0)), "on the blank line");
+        let s = screen(&mut v, 30, 12);
+        let bottom = s.iter().position(|l| l.starts_with('╰')).expect("the cell's bottom border");
+        let (_, y) = cursor_at(&mut v, 30, 12);
+        assert!((y as usize) < bottom, "the cursor (row {y}) is inside the box (bottom {bottom}): {}", s.join("\n"));
+        // so is it on a line opened after the last
+        press(&mut v, "k");
+        press(&mut v, "o");
+        let s = screen(&mut v, 30, 12);
+        let bottom = s.iter().position(|l| l.starts_with('╰')).expect("the cell's bottom border");
+        let (_, y) = cursor_at(&mut v, 30, 12);
+        assert!((y as usize) < bottom, "the cursor (row {y}) is inside the box (bottom {bottom}): {}", s.join("\n"));
     }
 }
