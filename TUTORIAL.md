@@ -267,15 +267,24 @@ dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
 explanation in its text, what it uses in its code cells, and one exercise in
 a cell of its own, which the checker marks. Run `idyll` on a terminal and
-choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt.
-In a lesson `Space L k` checks the exercise, `Space L h` gives a hint,
-`Space L s` a solution, and `Space L n` goes on; a question about what the
-checker will do is answered at the prompt, `:answer Type 1`.
+choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt. A
+notebook is one document with one cursor in it: `j` and `k` move a line at a
+time through its text and cells alike, `i` types where the cursor is, `Esc`
+stops typing, `:` goes to the prompt (as `Tab` does, but in a lesson that
+asks a question), and `:q` there leaves. In a lesson `Space L k` checks the
+exercise, `Space L h` gives a hint, `Space L s` a solution, and `Space L n`
+goes on. A question about what the checker will do is answered in the box
+at the bottom of the lesson (in such a lesson `Tab` goes to the box, and
+`Tab` again on to the prompt): it is checked as you type, staying neutral
+while the answer is half typed, red when it is a whole answer and wrong,
+and green when it is right, once you stop typing for a moment. A lesson
+with an exercise has the same box, following the exercise cell a moment
+after each change.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
 Lesson 15 is on tactic mode: at a notebook's prompt `:tactic ?name` (or
-`Space g t` on a cell) fills a goal a step at a time, with `intro`, `exact`,
+`Space g t` with the cursor in a cell) fills a goal a step at a time, with `intro`, `exact`,
 `apply`, `cases`, `induction`, `search` and `undo`, each step written into
 the notebook in the goal's place (docs/NOTEBOOK.md).
 

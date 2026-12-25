@@ -32,8 +32,8 @@ use Vec.*
 ## Your turn
 
 Define `replicate : (n : Nat) -> a -> Vec n a`, `n` copies of a value. Fill
-in the goals `?none` and `?more`: edit the cell below (`Enter`), then check
-it with `Space L k`.
+in the goals `?none` and `?more`: move into the cell below and press `i`,
+then check it with `Space L k`.
 
 ```idyll id=exercise
 replicate : (n : Nat) -> a -> Vec n a
