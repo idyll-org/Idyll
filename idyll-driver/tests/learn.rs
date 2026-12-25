@@ -1,6 +1,8 @@
 //! The course, `:learn`, replayed: every lesson's model solution passes its
 //! check, a plausible wrong one does not, and neither does the exercise as
-//! the lesson's notebook starts it.
+//! the lesson's notebook starts it. And the lesson's answer box, checked as
+//! it is typed (or as the exercise is edited), tells what is not finished
+//! yet from what is wrong.
 
 mod common;
 
@@ -131,6 +133,30 @@ fn the_answer_box_stays_neutral_on_the_way_to_a_typed_answer() {
         match live(&to, &from, &nb, "?t", learn::live_typed_checks("?t", want)) {
             Verdict::Unfinished(_) => {}
             v => wrongly.push(format!("{}: a goal is {v:?}", lesson.id)),
+        }
+    }
+    assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
+}
+
+#[test]
+fn the_exercise_box_is_neutral_as_a_lesson_starts_and_green_with_its_solution() {
+    let (to, from) = worker::start(OPTS);
+    let mut wrongly = Vec::new();
+    for lesson in learn::course().lessons.iter().filter(|l| l.kind != Kind::Predict) {
+        let text = learn::text_of(&lesson.file).expect("a notebook");
+        // as the notebook starts, with a goal to fill or a definition the
+        // checker refuses: not finished, rather than wrong
+        let as_given = Notebook::new(Path::new("Lesson.lidl"), text.to_string());
+        match live(&to, &from, &as_given, "", learn::checks(lesson)) {
+            Verdict::Unfinished(_) => {}
+            v => wrongly.push(format!("{}: as it starts it is {v:?}", lesson.id)),
+        }
+        match live(&to, &from, &with_exercise(text, &lesson.solution), "", learn::checks(lesson)) {
+            Verdict::Right(_) => {}
+            v => wrongly.push(format!("{}: its solution is {v:?}", lesson.id)),
+        }
+        if let Verdict::Right(_) = live(&to, &from, &with_exercise(text, &lesson.wrong), "", learn::checks(lesson)) {
+            wrongly.push(format!("{}: the wrong answer is right", lesson.id));
         }
     }
     assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
