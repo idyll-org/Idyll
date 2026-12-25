@@ -3,7 +3,6 @@
 //! things together, and prints results.
 
 mod repl;
-mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{

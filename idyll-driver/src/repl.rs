@@ -21,7 +21,7 @@ use idyll::live::{self, Live};
 use idyll::find::{Decl, Index};
 use idyll::finder::{self, Catalog};
 use idyll::highlight;
-use crate::tour::{self, Section, STEPS};
+use idyll::tour::{self, Section, STEPS};
 use idyll::viewer::{self, Tab, Viewer};
 use idyllic::inspect;
 use idyllic::pipeline::{self, Mode, Options, Session};
