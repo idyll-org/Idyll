@@ -18,13 +18,14 @@ down. In Idyll:
 | Layer | Written as | Given | Answers | Runs |
 | --- | --- | --- | --- | --- |
 | procedural macro | an Idyll function | tokens | tokens | before parsing |
-| pattern macro | `macro name { rules }` | tokens | tokens | before parsing |
+| pattern macro | `macro name where` and its rules | tokens | tokens | before parsing |
 | notation (later) | `syntax` declaration | the parser's own nodes | a macro call | while parsing |
 | derive | an Idyll function | a declaration | declarations | before renaming |
 
 Everything any of them writes is then parsed, renamed and type checked like
 code written by hand: a macro cannot write a program that is ill-typed, only
-one that is rejected. What **(v1)** marks is what is built first.
+one that is rejected. What **(v1)** marks is built; what **Later** or
+*(later)* marks is not.
 
 ## What is built
 
@@ -33,7 +34,10 @@ patterns go; the tokens (laid-out blocks included); the `Expand` effect; the
 package's bindings, with calls set aside until what they look up is defined;
 `quote!`; pattern macros; `@derive(Reflect)`; expansion in the compiler and
 the editor; and the errors below (`compiler/idyllic/tests/macros.rs`).
-Notation comes next.
+
+Not built: notation; bindings that cross packages; hygiene by marks; a cache
+of expansions. And IdyllBoot/ expands no macros: a package that calls or
+declares one is beyond it, and it says so.
 
 ## Calls
 
@@ -45,8 +49,8 @@ from an effect annotation, `a ! e`, which is written with spaces.
 A call may stand where a declaration does, and then answers declarations
 **(v1)**, or where an expression does, and then answers one expression,
 parenthesised when it is put in **(v1)**. A call at the start of a `case`
-alternative is put in as written; one inside a pattern is parenthesised, as
-in an expression. A call in a type comes later.
+alternative is put in as written; one inside a pattern or a type is
+parenthesised, as in an expression: `g : int!() -> Int`.
 
 ## Procedural macros
 
@@ -57,16 +61,18 @@ use Std.Macro (TokenTree, Expand)
 
 @pub
 pass : List TokenTree -> List TokenTree ! Expand
+pass tokens = tokens
 ```
 
 `pass! { … }` runs `pass`, found by that name from the module's `use`s, as a
 derive is. As with derives, the function must come from a package the
 calling one depends on **(v1)**: it has been compiled before the call is read,
 so compilation stays a straight line. A function of any other type called
-with `!` is reported as not a macro. Its effects are exactly `Expand`: a
-macro that wants state keeps it in its own values, or in bindings
-(below), since nothing else is handled while it runs. Functions whose
-effects are a variable, as `L.map` and `V.any` are, can be called inside it.
+with `!` is an error that says the type it should have. Its effects are
+exactly `Expand`: a macro that wants state keeps it in its own values, or in
+bindings (below), since nothing else is handled while it runs. Functions
+whose effects are a variable, as `L.map` and `V.any` are, can be called
+inside it.
 
 ### Tokens
 
@@ -120,10 +126,9 @@ effect Expand where
   define : String -> Datum -> ()
 ```
 
-`fail` and `failAt` are effects here, where Meadow had a `Fail` token, so that
-a macro can give up from deep inside the parser it reads its input with. A
-`Fail` token in an answer is still reported, which is what a port of a Meadow
-macro returns.
+`fail` and `failAt` are effects so that a macro can give up from deep inside
+the parser it reads its input with. A `Fail` token in an answer is reported
+the same way.
 
 ### Compile-time bindings
 
@@ -133,7 +138,7 @@ pass over it: the second has to know what the first defined. So a macro can
 leave a value under a name, `define`, and a later one can ask for it,
 `lookup`.
 
-What is left is a `Datum`, data any macro can read, as Meadow's:
+What is left is a `Datum`, data any macro can read:
 
 ```idris
 data Datum
@@ -155,7 +160,7 @@ derive is an `Elab` derive in `Std.Macro`: the first user of the layer below.
 **(v1)** Bindings are the package's: a name defined by a call is seen by every
 call after it in the package. A `lookup` of a name nothing has defined yet
 sets the call aside, the rest are expanded, and it is run again once
-something has, as Meadow did; only when nothing more can be defined is
+something has; only when nothing more can be defined is
 `Nothing` the answer. So the order calls are written in never matters, only
 what they define. **Later:** bindings in a package's interface, for the
 packages that depend on it, and scoped by the module's visibility.
@@ -163,9 +168,9 @@ packages that depend on it, and scoped by the module's visibility.
 ### Writing tokens
 
 A macro writes tokens with the constructors, as text with `Code`, or with
-`quote! { … }` **(v1)**, a macro in `Std.Macro` itself: `quote! { $name : Int
--> Int }` is a list of tokens with `name`'s tokens spliced in, through
-`ToTokens`. `$( … )` splices an expression. Layout is off inside explicit
+`quote! { … }` **(v1)**, a macro in `Std.Macro` itself, `use Std.Macro
+(quote)`: `quote! { $name : Int -> Int }` is a list of tokens with `name`'s
+tokens spliced in, through `ToTokens`. `$( … )` splices an expression. Layout is off inside explicit
 brackets, as everywhere in Idyll, so declarations in a quote are separated
 with `;`: `quote! { @pub; $g : Int; $g = $(value) }`. The tokens a quote
 writes have no place in the caller's file, so they are given none.
@@ -180,18 +185,23 @@ macro vec where
   () => Nil
   ($x:term) => $x :: Nil
   ($x:term, $($rest:term),*) => $x :: vec!($($rest),*)
+
+vec![1, 2, 3]
 ```
 
 A pattern macro is rules, one to a line, tried in order: a pattern of tokens
-in parentheses, `=>`, and what it writes. `$x:kind` stands for a piece
-(`$x` alone is a `tt`): `term`, `type`, `pat`, `ident`, `lit`, `tt` (one token tree),
-and `$( … )sep*` / `+` / `?` for repetition — and the tokens to write, with
-the pieces put in. It needs no compiled code of its own, only the rules, so
-unlike a procedural macro it can be used in the package that declares it,
-in any of its modules **(v1)**. The matcher is Idyll (`Std.Macro.rules`), run
-on the same evaluator, so the rules are data to it. A piece of kind `term`
-is matched by reading one term's worth of tokens (to the next `,` or `;` at
-its depth, or the group's end), and checked when the answer is parsed.
+in parentheses, `=>`, and the tokens to write, with the pieces put in.
+`$x:kind` stands for a piece, of kind `term`, `type`, `pat`, `ident`, `lit` or
+`tt` (one token tree, which `$x` alone is), and `$( … )sep*` / `+` / `?` for
+repetition. It needs no compiled code of its own, only the rules, so unlike
+a procedural macro it can be used in the package that declares it, in any of
+its modules, and only there **(v1)**. The matcher is Idyll
+(`Std.Macro.rules`), run on the same evaluator, so the rules are data to it.
+A piece of kind `term`, `type` or `pat` takes the tokens up to the next `,`
+or `;` at its depth, what the pattern wants next, or the group's end, and is
+checked when the answer is parsed. A macro's answer may declare a pattern
+macro. `@cfg` on one is an error: macros are expanded before any condition is
+read.
 
 ## Notation (later)
 
@@ -242,7 +252,7 @@ ordinary code.
 
 ## Hygiene
 
-**(v1)** As Meadow's: names a macro writes are resolved where the call is.
+**(v1)** Names a macro writes are resolved where the call is.
 What keeps that safe is the same discipline as derives: a macro refers to its
 own helpers by their full path (`Lingua.Lang.columnAt`), which no `use` in the
 calling module can capture, and names its helper definitions with `fresh`.
@@ -258,7 +268,7 @@ what is needed to take such marks off (`set` families).
 * A macro that does not finish (out of steps, or stuck): at the call.
 * A package's expansion that spends more than it may: at the call written in
   the package. Each run of a macro may take 2 · 10^8 steps (a derive's,
-  2 · 10^9) and 2 GiB more memory than there was when it started; a
+  2 · 10^9) and, on Linux, 2 GiB more memory than there was when it started; a
   package's macros may make 1,000 calls, those their answers make included,
   and be given and write 200,000 tokens in all (`IDYLL_MACRO_CALLS` and
   `IDYLL_MACRO_TOKENS` say otherwise). A macro whose answer calls it twice
@@ -281,16 +291,16 @@ has to be laid out into the same tokens as what it read.
 ## Cost
 
 A call costs what a derive does: a check of the small program that calls the
-macro, a link, and a run on the reference interpreter. Linking once per
-package and caching expansions by the call's tokens and the macro's package
-hash ([ELAB.md](ELAB.md), Cost) serve both.
+macro, a link, and a run on the reference interpreter, about a tenth of a
+second for a small macro. Linking once per package and caching expansions by
+the call's tokens and the macro's package hash would serve both; neither is
+built ([ELAB.md](ELAB.md), "How the compiler runs a derive").
 
 ## Lingua
 
-Lingua's macros — `syntax!`, `lang!`, `pass!`, `format!`, `make!`,
-`database!`, `cli!`, `repl!`, `lsp!`, `mcp!`, `dap!` — are all called where
-declarations go, with braces, and read their input with parser combinators
-over `List TokenTree`; `syntax!` leaves its language for `lang!` and `pass!`
-with `defineAs`, which they read with `lookupAs`. That is v1's procedural
-macros and bindings exactly, so the port can turn its hand-written generators
-back into macros without changing what they read or write.
+[Lingua](https://github.com/idyll-org/Lingua)'s `syntax!`, `lang!`, `pass!`,
+`format!`, `make!`, `database!`, `cli!`, `repl!`, `lsp!`, `mcp!` and `dap!`
+are procedural macros, all called where declarations go, with braces, and
+read their input with parser combinators over `List TokenTree`. `syntax!` and
+`lang!` leave their languages with `defineAs`, and what builds on one,
+`lang!`, `pass!` and `format!`, reads it with `lookupAs`.
