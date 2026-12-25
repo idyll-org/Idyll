@@ -264,9 +264,10 @@ f m =
     Nothing -> 0
 ```
 
-An `if` or `case` inside a larger expression stays. One caveat: a `where`
-that binds a value is copied into each guard, so the value is worked out
-again for each one. If that value is costly, keep the `if`.
+An `if` or `case` inside a larger expression stays. A `where` that binds a
+value costs nothing extra under guards that end in `otherwise`: the value is
+worked out once, before the first guard. (Guards that can all fail fall
+through to the next equation, and work it out again in each guard tried.)
 
 ### `use` a path you need more than once
 
@@ -331,9 +332,8 @@ use Vis.*
 *Chris*, 2026-12-23.
 
 A `codata` type's destructors are written in upper case, and so are their
-uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`.
-(docs/CODATA.md still shows the earlier lower-case proposal; this decision
-replaces it.)
+uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`
+([CODATA.md](CODATA.md)).
 
 ### Packages, and their directories, are PascalCase
 
@@ -389,7 +389,7 @@ This is about explicit arguments, in parentheses. It doesn't touch:
 - a binder with a grade, `(x : [0] a)`: the grade needs the parentheses,
   and Idyll has no way to write one without a name.
 
-`idyll lint`'s `unused-binder` rule finds these and drops the names.
+`idyll lint` has no rule for this yet.
 
 ### Pipes for a chain of calls on one value
 
@@ -424,7 +424,8 @@ chain too long for its line puts each step on a line of its own (see
 build : () -> Result String Output ! Process
 build () =
   command "make"
-    |> withArgs #["-j", "4"]
+    |> withArgs #["-j", "4", "--keep-going"]
+    |> withEnv "CC" "clang"
     |> withDir "build"
     |> runCommand
 ```
@@ -449,8 +450,7 @@ A function written to be piped takes the value it works on last, as Std's
 `map`, `filter` and `foldl` and `Std.Process`'s `with..` builders do.
 
 A pipe costs nothing at run time: `x |> f` is compiled as the call `f x`
-(idyll-org/idyll#219). `idyll lint`'s rule `pipe` finds a chain of three or
-more nested calls and rewrites it (docs/LINT.md).
+(idyll-org/idyll#219). `idyll lint` has no rule for this yet.
 
 ### Attributes on their own line
 
@@ -465,7 +465,7 @@ Before you write or change Idyll code in any idyll-org repository:
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
    constructor, a name a type never uses or nested calls that should be a
-   pipe.
+   pipe. `idyll lint` finds some of these ([LINT.md](LINT.md)).
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,

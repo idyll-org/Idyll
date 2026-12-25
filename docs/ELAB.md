@@ -8,8 +8,11 @@ mechanism of Idris 2's `Elab` and Lean's metaprogramming, applied first to
 derives: there is no second language, nothing a derive writes escapes the
 checker, and a derive is a function you can test like any other.
 
-This document is the design. What is built so far is marked **(v1)**; the
-rest is where it goes next.
+Derives are built, in the Rust compiler (`compiler/idyllic/src/derive.rs`,
+`compiler/idyllic/tests/derives.rs`, `lib/Std/src/Elab.idl`): what is marked
+**(v1)** is so today. What says **Later**, or *next*, is not built: a derive
+can't ask the compiler about types yet, `@derive` is the only place `Elab`
+runs, and a derive runs again at every build. IdyllBoot/ runs none.
 
 ## What a derive is
 
@@ -28,17 +31,18 @@ in, so a derive is brought in with a `use`, exactly like a function:
 use Scythe.Derive (deriveLexer)
 
 @derive(Lexer, PartialEq, Debug)
-@pub data Token
+@pub
+data Token
   = @regex("[ \t\r\n]+") @skip Whitespace
   | @token("+") Plus
   | @regex("[0-9]+") Number String
 ```
 
 `Display`, `Debug`, `PartialEq` and `PartialOrd` are written by the compiler
-itself, as they are today; any other name in `@derive(..)` is a derive
-function. **(v1)** The four built in ones move to `Std` as `Elab` derives once
-compile-time evaluation is fast enough that every `@derive(PartialEq)` in Std
-can afford it.
+itself; any other name in `@derive(..)` is a derive function. **(v1)** Std has
+one, `Std.Macro.deriveReflect` ([MACROS.md](MACROS.md)). The four built in ones
+move to `Std` as `Elab` derives once compile-time evaluation is fast enough
+that every `@derive(PartialEq)` in Std can afford it.
 
 **Staging (v1).** A derive must come from a package the current one depends
 on (Std included): it has been checked and compiled before the package that
@@ -46,7 +50,8 @@ uses it is read. This is the rule Rust's procedural macros and Lean's
 `initialize` have, and it is what keeps compilation a straight line: a
 package never has to check part of itself, run it, and go back. Scythe's
 derive lives in Scythe, and is used by Scythe's examples and by anyone
-depending on Scythe. A derive used in its own package is reported as such.
+depending on Scythe. A derive used in its own package is not in scope, and the
+error says where one has to come from.
 
 ## Reflected syntax: `Std.Elab`
 
@@ -150,11 +155,13 @@ declaration (`dataName`, `dataCtors`, `ctorName`, `ctorFields`, `ctorAttrs`,
 and rendering terms and literals as source (`renderTerm`, `renderLit`).
 
 **(v1)** A binder's grade is reflected as the grade of its uses; Gerty's
-second grade, `(x : (s, r) a)`, is not yet. Syntax with no constructor of
-its own (records, handlers, sequence literals, auto applications) reaches a
-derive as `Raw` text. The mutually recursive types (`Term`, `Decl`, ..) do
-not derive `PartialEq` yet, since `@derive` cannot write instances that
-depend on each other; `Name`, `Lit`, `Attr`, `Pat` and the rest do.
+second grade, `(x : (s, r) a)`, is not yet. A derive can answer every `Term`,
+but is not given every one: `let`, `case`, `if` and sequence literals reach it
+as `Raw` text, as does syntax with no constructor of its own (records,
+handlers, auto applications). A tuple type, `(a, b)`, is the name `Local ","`
+applied to its parts. `Name`, `Lit`, `Attr`, `Visibility` and `Pat` derive
+`PartialEq` and `Debug`; `Term`, `Decl`, `Data` and what they are made of do
+not.
 
 ## The `Elab` effect
 
@@ -178,8 +185,8 @@ effects of its own (`Exn`, `State`) handled inside it. The compiler runs it
 under `Std.Elab.runDerive`, a handler written in Idyll (`Std.Elab.elab`),
 which turns failures, warnings and fresh names into the result the compiler
 reads. The same handler runs a derive in a test, with no compiler:
-`elab (\(u : ()) -> deriveLexer d) 0` is what it answered, its warnings,
-and the next fresh number.
+`elab (\(u : ()) -> deriveLexer d) 0` is what it answered or how it gave up,
+its warnings, and the next fresh number.
 
 **Later.** Operations that need the compiler rather than a handler:
 `lookupType : Name -> Term` (the type of a definition in a dependency,
@@ -210,10 +217,9 @@ All of it is in the pipeline's front, between parsing and renaming
    reported at the `@derive`, in those words.
 4. **Run it.** The program is linked and run on the reference interpreter
    (`idyll-eval`, the CEK machine over Core), with a budget of steps and of
-   memory, as a macro's (docs/MACROS.md). Its
-   answer is a string: the declarations, rendered as source by
-   `Std.Elab.render`, which parenthesises everything and writes every
-   `Global` name as its full path.
+   memory, as a macro's (docs/MACROS.md). Its answer is a string: the
+   declarations, rendered as source by `Std.Elab.render`, which parenthesises
+   everything and writes every `Global` name as its full path.
 5. **Read the result.** The text is parsed with the module's fixities and
    its declarations added to the module, right after the data type, as if
    written there. It is registered in the source map as a file of its own,
@@ -223,15 +229,13 @@ All of it is in the pipeline's front, between parsing and renaming
    hold the derived code to every rule hand-written code is held to:
    grades, effects, totality and visibility.
 
-Running a derive costs a link and an interpretation of the derive. Both are
-measured on Scythe's lexer derive: linking against Scythe and Std takes
-about 3 s and running the automaton construction about 2 s. That is why
-compile-time evaluation speed matters, and the next steps are: link once per
-package rather than once per derive; keep a derive's output in the
-incremental store, keyed by the declaration's text and the hash of the
-package the derive comes from, so an unchanged module does not run its
-derives again; and run derives on Glade's successor rather than the
-reference interpreter once there is one in process.
+Running a derive costs a check, a link and an interpretation of the derive:
+some 0.4 s for Scythe's lexer derive on three patterns, at every build that
+compiles the package. The next steps are: link once per package rather than
+once per derive; keep a derive's output in the incremental store, keyed by
+the declaration's text and the hash of the package the derive comes from, so
+an unchanged module does not run its derives again; and run derives as
+compiled code rather than on the reference interpreter.
 
 ## Hygiene
 
@@ -267,11 +271,11 @@ capture are possible.
 
 ## Bootstrap
 
-`IdyllBoot/` follows the same design once its type checker exists: the
-reflected types and `runDerive` are Std's, so they are shared, and what
-IdyllBoot/ needs is the expansion step between its parser and renamer, and an
-evaluator for Core to run derives on. Until then, IdyllBoot/ compiles programs
-whose derives are only the four built in ones.
+`IdyllBoot/` reads `@derive` and keeps the attributes a derive reads, but runs
+no derive written in Idyll: a package that uses one is beyond it, and it says
+so (`Build.idl`). The reflected types and `runDerive` are Std's, so they are
+shared; what it needs is the expansion step between its parser and renamer,
+and an evaluator for Core to run derives on.
 
 ## Tooling
 
@@ -282,12 +286,11 @@ A data type's own attributes are lines of their own, as every attribute is.
 
 ## Scythe
 
-`Scythe.Derive.deriveLexer` reads `@token`, `@regex` and `@skip` off the
-reflected constructors and the type's own `@skip(..)`, builds the automaton
-with the code the generator already uses, and answers the lexer functions
-the generator writes today (`lexToken`, `lexTokenAll`, `foldToken`,
-`nextToken`, `reachToken` and the state functions), as `Source` with every
-reference global. The behaviour to match is the generator's, which matched
-Meadow's derive on 59,442 tokens; the derived functions are compared with
-the generator's output on the same declaration. The generator stays for
-grammars kept outside the program.
+[Scythe](https://github.com/idyll-org/Scythe)'s `Scythe.Derive.deriveLexer`
+reads `@token`, `@regex`, `@skip`, `@priority` and `@virtual` off the
+reflected constructors, and `@skip(..)`, `@utf8`, `@strict` and what to write
+off the type, builds the automaton, and answers the lexer's functions
+(`lexToken`, `lexTokenAll`, `foldToken`, `nextToken`, `reachToken` and the
+state functions) as `Source`. It shares all but its entry with Scythe's
+generator, which writes the same code to a file, for grammars kept outside
+the program.

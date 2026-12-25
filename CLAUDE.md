@@ -5,8 +5,10 @@ repository, read [docs/STYLE.md](docs/STYLE.md) and follow it. `idyll fmt`
 settles layout, but it never changes a token, so the rules in the guide's
 section 2 (one `let` block instead of chained `let ... in let`, guards over
 `if`/`case`, `use` for a path written more than once, unprefixed
-constructors, upper-case codata destructors, `|>` for a chain of calls on
-one value) are yours to keep.
+constructors, upper-case codata destructors, PascalCase packages and their
+directories, no name in a type that nothing uses, `|>` for a chain of calls
+on one value) are yours to keep. `idyll lint` finds some of what breaks them
+([docs/LINT.md](docs/LINT.md)).
 
 Before every push, run the formatter on what you changed and check the
 repository the way CI does:
