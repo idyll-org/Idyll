@@ -39,6 +39,8 @@
 # someone to look at it, and a run by hand for its tag.
 
 name: apple
+# `again` tells a run for one tag from a run for all of them by this.
+run-name: ${{ inputs.tag && format('apple {0}', inputs.tag) || 'apple' }}
 
 on:
   schedule:
@@ -386,8 +388,8 @@ jobs:
   # it: a run started by hand or by this is one GitHub does not skip, as it
   # does most of the half-hour ones. Not for a build that failed, nor for one
   # cancelled at once (by a later run for the same tag, or by hand), nor
-  # where a later run is under way, which does this itself: so there is one
-  # such chain at most.
+  # where a later run for all the releases, or for the same one, is under way,
+  # which does this itself: so there is one such chain at most.
   again:
     name: try again
     needs: [missing, build, attach]
@@ -399,6 +401,7 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           waited=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
@@ -409,10 +412,11 @@ jobs:
             exit 0
           fi
           later=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apple.yml/runs?per_page=30" --jq "
-            [.workflow_runs[] | select(.status != \"completed\" and .id > $GITHUB_RUN_ID) | .id] | join(\" \")")
+            [.workflow_runs[] | select(.status != \"completed\" and .id > $GITHUB_RUN_ID)
+              | select(.display_title == \"apple\" or .display_title == \"apple $ONLY\") | .id] | join(\" \")")
           if [ -n "$later" ]; then
             echo "no runner took: $waited. A later run is under way ($later), and tries again"
             exit 0
           fi
           echo "no runner took: $waited. Starting again"
-          gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f tag="$ONLY"
