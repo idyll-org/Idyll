@@ -8,8 +8,10 @@
 use crate::Context;
 use idyllic_diagnostics::Diagnostic;
 
+mod compare_plus_one;
 mod guards;
 mod let_chain;
+mod repeated_path;
 
 /// Where the style guide is, for a link from a rule to the rule it checks.
 pub const STYLE_URL: &str = "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md";
@@ -55,7 +57,7 @@ pub const RULES: &[Rule] = &[
         summary: "`use` a module whose full path is written more than once",
         style: "\"`use` a path you need more than once\"",
         anchor: "use-a-path-you-need-more-than-once",
-        check: None,
+        check: Some(repeated_path::check),
     },
     Rule {
         name: "ctor-prefix",
@@ -64,6 +66,8 @@ pub const RULES: &[Rule] = &[
         anchor: "constructors-are-not-prefixed",
         check: None,
     },
+    // (no check: the parser already refuses a lower-case destructor, so a
+    // file with one is not read, and there is nothing left to find)
     Rule {
         name: "codata-case",
         summary: "codata destructors are upper case",
@@ -76,7 +80,7 @@ pub const RULES: &[Rule] = &[
         summary: "`x < y + 1` on `Int` is `x <= y`",
         style: "\"`x < y + 1` is `x <= y`\"",
         anchor: "x--y--1-is-x--y",
-        check: None,
+        check: Some(compare_plus_one::check),
     },
 ];
 

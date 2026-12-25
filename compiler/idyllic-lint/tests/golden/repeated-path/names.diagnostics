@@ -1,0 +1,1 @@
+2:18 warning [repeated-path] `Std.Collections.Array` is written in full 2 times: `use` it (fix: unsafe)

@@ -1,0 +1,5 @@
+allPositive : Array Int -> Bool
+allPositive xs = Std.Collections.Array.all (\x -> x > 0) xs
+
+anyNegative : Array Int -> Bool
+anyNegative xs = Std.Collections.Array.any (\x -> x < 0) xs

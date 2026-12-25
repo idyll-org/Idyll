@@ -43,6 +43,12 @@ pub trait Facts {
     fn type_at(&self, _span: Span) -> Option<String> {
         None
     }
+
+    /// The module the name written at `span` (just the name, its path left
+    /// out) is from, as a `use` writes it: `Std.Collections.Array`.
+    fn module_of(&self, _span: Span) -> Option<String> {
+        None
+    }
 }
 
 /// No facts: only what the tree shows.

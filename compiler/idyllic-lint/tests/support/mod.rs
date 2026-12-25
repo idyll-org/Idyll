@@ -1,0 +1,61 @@
+//! What the tests share: the renamer's and the checker's facts about a
+//! program.
+
+use idyllic::pipeline::{self, Analysis, Deps, ModuleFile, PackageSource};
+use idyllic_lint::Facts;
+use idyllic_span::Span;
+use std::cell::OnceCell;
+
+/// The facts about a program, worked out once a rule asks, as `idyll lint`
+/// works them out.
+pub struct Checked<'s> {
+    src: &'s str,
+    analysis: OnceCell<Analysis>,
+}
+
+impl<'s> Checked<'s> {
+    pub fn new(src: &'s str) -> Checked<'s> {
+        Checked { src, analysis: OnceCell::new() }
+    }
+
+    fn analysed(&self) -> &Analysis {
+        self.analysis.get_or_init(|| {
+            let source = PackageSource {
+                name: "Main".into(),
+                version: None,
+                linear: false,
+                modules: vec![ModuleFile { path: Vec::new(), file: "Main.idl".into(), text: self.src.to_string() }],
+                cfg: Default::default(),
+                root: None,
+            };
+            pipeline::analyse_package(&source, Deps::default(), true)
+        })
+    }
+}
+
+impl Facts for Checked<'_> {
+    fn type_at(&self, span: Span) -> Option<String> {
+        let analysis = self.analysed();
+        let checked = analysis.checked.as_ref()?;
+        let base = analysis.sources.file(0).base;
+        (0..analysis.spans.len()).find_map(|id| {
+            let s = analysis.spans.get(idyllic_hir::NodeId(id))?;
+            if s.start != base + span.start || s.end != base + span.end {
+                return None;
+            }
+            let ty = checked.node_types.get(id)?.clone()?.zonked(&checked.meta_solutions);
+            (!ty.mentions_error()).then(|| ty.to_string())
+        })
+    }
+
+    /// Std's names only: all the golden files use.
+    fn module_of(&self, span: Span) -> Option<String> {
+        let analysis = self.analysed();
+        let base = analysis.sources.file(0).base;
+        // (an occurrence spans the name's path too)
+        let o = analysis.occurrences.iter().find(|o| !o.binds && o.span.start <= base + span.start && o.span.end == base + span.end)?;
+        let std = idyllic::stdlib::compiled();
+        let name = idyllic::stdlib::NAME;
+        std.names.exports.iter().find(|(_, _, u, _)| *u == o.unique).map(|(path, ..)| if path.is_empty() { name.to_string() } else { format!("{name}.{}", path.join(".")) })
+    }
+}
