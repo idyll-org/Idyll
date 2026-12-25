@@ -55,6 +55,18 @@ pub struct Start {
     contents: bool,
     /// the ids of the lessons done, for the contents
     done: Vec<String>,
+    /// how a notebook is deleted: [`super::library::discard`], and in tests
+    /// the same with no system trash, so that a test never fills the real one
+    discard: fn(&Path, Option<&Path>) -> std::io::Result<super::library::Gone>,
+    /// the file of the notebooks opened lately, which a deleted notebook
+    /// leaves: none in tests, so that a test never changes the real one
+    recent: Option<PathBuf>,
+    /// the notebook asked about deleting, until the answer
+    deleting: Option<PathBuf>,
+    /// whether a Backspace with nothing typed asks about deleting: not just
+    /// after a Backspace, or a key that edited the prompt, so that one that
+    /// empties the prompt, or is held down, never does
+    backspace_asks: bool,
 }
 
 impl Start {
@@ -82,6 +94,10 @@ impl Start {
             plain: std::env::var_os("NO_COLOR").is_some(),
             contents: false,
             done: Vec::new(),
+            discard: if cfg!(test) { |path, library| super::library::discard_with(path, library, |_| false) } else { super::library::discard },
+            recent: if cfg!(test) { None } else { super::library::recent_file() },
+            deleting: None,
+            backspace_asks: true,
         }
     }
 
@@ -96,6 +112,13 @@ impl Start {
         start.contents = true;
         start.done = done;
         start
+    }
+
+    /// The notebooks opened lately are kept in `file`.
+    #[cfg(test)]
+    pub fn recent_in(mut self, file: PathBuf) -> Self {
+        self.recent = Some(file);
+        self
     }
 
     pub fn plain(mut self) -> Self {
@@ -123,12 +146,52 @@ impl Start {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> StartStep {
+        let before = self.prompt.text().to_string();
+        let step = self.take(key);
+        self.backspace_asks = key.code != KeyCode::Backspace && self.prompt.text() == before;
+        step
+    }
+
+    /// What `key` does, apart from noting whether the next Backspace may
+    /// ask about deleting (see [`Start::key`]).
+    fn take(&mut self, key: KeyEvent) -> StartStep {
         let mut step = StartStep::default();
         self.message.clear();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let empty = self.prompt.text().is_empty();
         let n = self.items.len();
+        if let Some(path) = self.deleting.take() {
+            // only `y` deletes, and anything else keeps it; `n`, Esc, Enter
+            // and the keys that type nothing are only the answer, and any
+            // other key that types is typed at the prompt as well, so that
+            // nothing typed is lost
+            let typing = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+            match key.code {
+                KeyCode::Char('y') if typing => {
+                    self.delete(&path);
+                    return step;
+                }
+                KeyCode::Char(c) if typing && c != 'n' => self.message = format!("kept {}", Self::file_name(&path)),
+                _ => {
+                    self.message = format!("kept {}", Self::file_name(&path));
+                    return step;
+                }
+            }
+        }
         match key.code {
+            // with nothing typed, Delete (or Backspace, the Mac's delete
+            // key, but not one held down or emptying the prompt) asks to
+            // delete the notebook chosen
+            KeyCode::Delete | KeyCode::Backspace if empty => match &self.items[self.selected] {
+                Item::Open(path) if Self::deletable(path) => {
+                    if key.code == KeyCode::Delete || self.backspace_asks {
+                        self.deleting = Some(path.clone());
+                    }
+                }
+                // (Backspace says nothing, held down as it may be to empty the prompt)
+                _ if key.code == KeyCode::Delete => self.message = "only a notebook file can be deleted".into(),
+                _ => {}
+            },
             KeyCode::Esc if self.contents && empty => step.chosen = Some(Item::Back),
             // with nothing typed, the arrows and Enter are the list's
             KeyCode::Down | KeyCode::Tab if empty => self.selected = (self.selected + 1) % n,
@@ -159,6 +222,39 @@ impl Start {
             },
         }
         step
+    }
+
+    /// Delete the notebook at `path`: move it to the trash, take it off the
+    /// list (and the notebooks opened lately), and say where it went.
+    fn delete(&mut self, path: &Path) {
+        let name = Self::file_name(path);
+        let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        match (self.discard)(path, self.folder.as_deref()) {
+            Ok(gone) => {
+                if let Some(file) = &self.recent {
+                    super::library::forget_in(file, &key);
+                }
+                self.items.retain(|i| *i != Item::Open(path.to_path_buf()));
+                self.selected = self.selected.min(self.items.len() - 1);
+                self.message = match gone {
+                    super::library::Gone::Trash => format!("moved {name} to the trash"),
+                    super::library::Gone::Folder(dir) => format!("moved {name} to {}", Self::shown(&dir)),
+                };
+            }
+            Err(e) => self.message = format!("could not delete {name}: {e}"),
+        }
+    }
+
+    /// Whether the start screen offers to delete `path`: only a literate
+    /// notebook, as one is opened, so that a recent list edited by hand
+    /// cannot offer to delete another kind of file.
+    fn deletable(path: &Path) -> bool {
+        idyllic::literate::is_literate(path)
+    }
+
+    /// A notebook's file name, as the question about deleting it says it.
+    fn file_name(path: &Path) -> String {
+        path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }
 
     fn style(&self, s: Style) -> Style {
@@ -206,9 +302,13 @@ impl Start {
         self.draw_list(frame, list);
         frame.render_widget(Paragraph::new(below), answer);
         self.prompt.draw(frame, prompt, true, "", self.style(Style::new().fg(Color::Cyan).bold()), self.dim());
-        let hint = if self.message.is_empty() {
+        let hint = if let Some(path) = &self.deleting {
+            format!("Delete {}? y/n", Self::file_name(path))
+        } else if self.message.is_empty() {
             if self.contents {
                 "↑↓ choose · Enter open the lesson · Esc back · Ctrl-c leave".to_string()
+            } else if matches!(&self.items[self.selected], Item::Open(path) if Self::deletable(path)) {
+                "↑↓ choose · Enter open · ⌫ delete · or type an entry at the prompt · Ctrl-c leave".to_string()
             } else {
                 "↑↓ choose · Enter open · or type an entry at the prompt · :tour the tour · Ctrl-c leave".to_string()
             }
@@ -299,6 +399,199 @@ mod tests {
         let s = Start::contents(vec![lessons[0].id.clone()]);
         assert_eq!(s.items().len(), lessons.len() + 1);
         assert_eq!(s.items()[s.selected], Item::Lesson(1));
+    }
+
+    /// The screen as drawn, a row a string.
+    fn drawn(s: &mut Start) -> Vec<String> {
+        let mut t = Terminal::new(TestBackend::new(90, 16)).expect("a test terminal");
+        t.draw(|f| s.draw(f)).expect("drawn");
+        let buf = t.backend().buffer().clone();
+        (0..16).map(|y| (0..90).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect()).collect()
+    }
+
+    /// A scratch folder with `notes.lidl` in it, and the start screen over
+    /// it as the notebooks folder, its notebooks opened lately in `recent`
+    /// there, with the notebook chosen.
+    fn scratch(name: &str) -> (PathBuf, PathBuf, Start) {
+        let dir = std::env::temp_dir().join(format!("idyll-start-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let notes = dir.join("notes.lidl");
+        std::fs::write(&notes, "# Notes\n").expect("written");
+        let mut s = Start::new(Some(dir.clone()), vec![notes.clone()]).plain().recent_in(dir.join("recent"));
+        s.key(key(KeyCode::Down));
+        s.key(key(KeyCode::Down));
+        assert_eq!(s.items()[s.selected], Item::Open(notes.clone()));
+        (dir, notes, s)
+    }
+
+    /// Whether the question about deleting shows.
+    fn asked(s: &mut Start) -> bool {
+        drawn(s).iter().any(|r| r.contains("y/n"))
+    }
+
+    #[test]
+    fn delete_asks_first_naming_the_notebook() {
+        let (dir, notes, mut s) = scratch("asks");
+        let step = s.key(key(KeyCode::Delete));
+        assert!(step.chosen.is_none() && step.requests.is_empty());
+        assert!(notes.is_file(), "not deleted before the answer");
+        let rows = drawn(&mut s);
+        assert!(rows.iter().any(|r| r.contains("Delete notes.lidl? y/n")), "{}", rows.join("\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn n_esc_and_enter_keep_the_notebook_and_only_answer() {
+        let (dir, notes, mut s) = scratch("keeps");
+        for answer in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Enter, KeyCode::Backspace, KeyCode::Delete] {
+            s.key(key(KeyCode::Delete));
+            let step = s.key(key(answer));
+            assert!(step.chosen.is_none() && !step.quit, "{answer:?} only answers the question");
+            assert!(notes.is_file(), "{answer:?} keeps it");
+            assert!(s.items().contains(&Item::Open(notes.clone())));
+            assert!(s.prompt.text().is_empty(), "{answer:?} is not typed at the prompt");
+            let rows = drawn(&mut s);
+            assert!(!rows.iter().any(|r| r.contains("y/n")), "the question is gone: {}", rows.join("\n"));
+            assert!(rows.iter().any(|r| r.contains(" kept notes.lidl") && !r.contains("kept notes.lidl.")), "{}", rows.join("\n"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_typed_while_asked_keeps_the_notebook_and_is_typed_at_the_prompt() {
+        let (dir, notes, mut s) = scratch("typed");
+        s.key(key(KeyCode::Delete));
+        s.key(key(KeyCode::Char('Y')));
+        assert!(notes.is_file(), "Y keeps it");
+        assert_eq!(s.prompt.text(), "Y");
+        assert!(drawn(&mut s).iter().any(|r| r.contains(" kept notes.lidl")));
+        s.key(key(KeyCode::Backspace));
+        s.key(key(KeyCode::Up));
+        s.key(key(KeyCode::Down));
+        s.key(key(KeyCode::Delete));
+        s.key(key(KeyCode::Char('1')));
+        s.key(key(KeyCode::Char('+')));
+        assert!(notes.is_file(), "1 keeps it");
+        assert_eq!(s.prompt.text(), "1+", "nothing typed is lost");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_backspace_that_empties_the_prompt_or_is_held_does_not_ask() {
+        let (dir, notes, mut s) = scratch("held");
+        for c in "ab".chars() {
+            s.key(key(KeyCode::Char(c)));
+        }
+        // one Backspace more than the prompt needs, and a few more, held
+        for _ in 0..5 {
+            s.key(key(KeyCode::Backspace));
+            assert!(!asked(&mut s), "a Backspace after one that edited the prompt does not ask");
+        }
+        s.key(key(KeyCode::Char('y')));
+        assert!(notes.is_file(), "the y after it is typed, not an answer");
+        assert_eq!(s.prompt.text(), "y");
+        s.key(key(KeyCode::Backspace));
+        // held down on an empty prompt: the first asks, the next keeps, and the rest do nothing
+        s.key(key(KeyCode::Up));
+        s.key(key(KeyCode::Down));
+        s.key(key(KeyCode::Backspace));
+        assert!(asked(&mut s), "a Backspace after a key that left the prompt alone asks");
+        for _ in 0..5 {
+            s.key(key(KeyCode::Backspace));
+            assert!(!asked(&mut s), "held down, it asks only once");
+        }
+        s.key(key(KeyCode::Char('y')));
+        assert!(notes.is_file());
+        assert_eq!(s.prompt.text(), "y");
+        // Delete asks whatever came before
+        s.key(key(KeyCode::Backspace));
+        s.key(key(KeyCode::Backspace));
+        s.key(key(KeyCode::Delete));
+        assert!(asked(&mut s), "Delete asks after an edit too");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn y_moves_the_notebook_to_the_trash_and_off_the_list_and_the_recent_ones() {
+        let (dir, notes, mut s) = scratch("moves");
+        let key_of = |p: &Path| p.canonicalize().expect("there").display().to_string();
+        std::fs::write(dir.join("recent"), format!("/else/other.lidl\n{}\n", key_of(&notes))).expect("written");
+        // the Mac's delete key is Backspace, and asks too
+        s.key(key(KeyCode::Backspace));
+        s.key(key(KeyCode::Char('y')));
+        assert!(!notes.exists(), "moved out");
+        // with no system trash (as in tests), into `.trash` in the notebooks folder
+        assert!(dir.join(".trash/notes.lidl").is_file(), "into the trash");
+        assert!(!s.items().contains(&Item::Open(notes.clone())));
+        assert_eq!(s.items()[s.selected], Item::Tour, "the next item is chosen");
+        assert_eq!(std::fs::read_to_string(dir.join("recent")).ok().as_deref(), Some("/else/other.lidl\n"));
+        let rows = drawn(&mut s);
+        let said = format!(" moved notes.lidl to {}", Start::shown(&dir.join(".trash")));
+        assert!(rows.iter().any(|r| r.trim_end() == said), "{}", rows.join("\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_notebook_that_cannot_be_deleted_says_so() {
+        let (dir, notes, mut s) = scratch("fails");
+        s.discard = |_, _| Err(std::io::Error::other("no room"));
+        s.key(key(KeyCode::Delete));
+        s.key(key(KeyCode::Char('y')));
+        assert!(notes.is_file());
+        assert!(drawn(&mut s).iter().any(|r| r.trim_end() == " could not delete notes.lidl: no room"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_notebook_can_be_deleted() {
+        let (dir, notes, mut s) = scratch("only");
+        for _ in 0..s.items().len() {
+            s.key(key(KeyCode::Down));
+            if matches!(s.items()[s.selected], Item::Open(_)) {
+                continue;
+            }
+            s.key(key(KeyCode::Delete));
+            assert!(!asked(&mut s), "{:?} is not asked about", s.items()[s.selected]);
+            s.key(key(KeyCode::Char('y')));
+            s.key(key(KeyCode::Backspace));
+        }
+        assert_eq!(s.items().len(), 5, "nothing went");
+        assert!(notes.is_file());
+        let mut c = Start::contents(Vec::new());
+        c.folder = Some(dir.clone());
+        for _ in 0..c.items().len() {
+            c.key(key(KeyCode::Delete));
+            assert!(!asked(&mut c), "a lesson is not asked about");
+            c.key(key(KeyCode::Char('y')));
+            c.key(key(KeyCode::Backspace));
+            c.key(key(KeyCode::Down));
+        }
+        assert_eq!(c.items().len(), crate::notebook::learn::course().lessons.len() + 1);
+        assert!(!dir.join(".trash").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_literate_notebook_is_asked_about() {
+        let dir = std::env::temp_dir().join(format!("idyll-start-literate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let other = dir.join("notes.txt");
+        std::fs::write(&other, "notes").expect("written");
+        // a recent list edited by hand may name any file
+        let mut s = Start::new(None, vec![other.clone()]).plain();
+        s.key(key(KeyCode::Down));
+        s.key(key(KeyCode::Down));
+        assert_eq!(s.items()[s.selected], Item::Open(other.clone()));
+        assert!(!drawn(&mut s).iter().any(|r| r.contains("delete")), "no ⌫ delete in the hint");
+        s.key(key(KeyCode::Delete));
+        assert!(!asked(&mut s));
+        assert!(drawn(&mut s).iter().any(|r| r.contains("only a notebook file can be deleted")));
+        s.key(key(KeyCode::Char('y')));
+        assert!(other.is_file());
+        assert!(!dir.join(".trash").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

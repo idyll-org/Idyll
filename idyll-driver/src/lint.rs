@@ -10,8 +10,136 @@
 use crate::editor::names;
 use crate::package::Manifest;
 use idyllic_diagnostics::{Diagnostic, OutputStyle, Severity};
-use idyllic_lint::{Config, Level, NoFacts};
+use idyllic::pipeline::Analysis;
+use idyllic_lint::{Config, Facts, Level};
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+
+/// What the renamer and the checker know of module `module` of an
+/// analysed package.
+pub struct Checked<'a> {
+    pub read: &'a names::Read,
+    pub analysis: &'a Analysis,
+    pub index: &'a names::Index,
+    pub module: usize,
+}
+
+impl Facts for Checked<'_> {
+    fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
+        type_at(self.analysis, self.module, span)
+    }
+
+    fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
+        module_of(self.read, self.index, self.module, span)
+    }
+
+    fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {
+        let occ = self.index.occs.iter().find(|o| o.module == self.module && o.binds && o.span == (binder.start, binder.end))?;
+        let all: Vec<&names::Occ> = self.index.occs.iter().filter(|o| o.unique == occ.unique).collect();
+        if all.iter().any(|o| o.module != self.module) {
+            return None;
+        }
+        Some(all.iter().map(|o| idyllic_span::Span::new(o.span.0, o.span.1)).collect())
+    }
+}
+
+/// The module the name written at `span` of module `module` is from, as a
+/// `use` writes it.
+pub fn module_of(read: &names::Read, index: &names::Index, module: usize, span: idyllic_span::Span) -> Option<String> {
+    let occ = index.occs.iter().find(|o| o.module == module && o.span == (span.start, span.end) && !o.binds)?;
+    if let Some((m, _, _)) = index.external.get(&occ.unique) {
+        return Some(m.clone());
+    }
+    let (bound, _) = index.binder.get(&occ.unique)?;
+    Some(read.modules[*bound].path.join("."))
+}
+
+/// The type the checker gave the term that covers exactly `span` of module
+/// `module`.
+pub fn type_at(analysis: &Analysis, module: usize, span: idyllic_span::Span) -> Option<String> {
+    let checked = analysis.checked.as_ref()?;
+    let base = analysis.sources.file(module).base;
+    let (from, to) = (base + span.start, base + span.end);
+    for id in 0..analysis.spans.len() {
+        let Some(s) = analysis.spans.get(idyllic_hir::NodeId(id)) else { continue };
+        if s.start != from || s.end != to {
+            continue;
+        }
+        let Some(Some(ty)) = checked.node_types.get(id) else { continue };
+        let ty = ty.clone().zonked(&checked.meta_solutions);
+        if !ty.mentions_error() {
+            return Some(ty.to_string());
+        }
+    }
+    None
+}
+
+/// Packages analysed, each once, by the directory they are in (or the
+/// file, for one read alone), shared by the files linted.
+#[derive(Default)]
+struct Analysed {
+    by_root: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<std::rc::Rc<Package>>>>,
+}
+
+impl Analysed {
+    /// The package `file` is in, analysed with `file` as `text` says.
+    fn of(&self, file: &Path, text: &str) -> Option<std::rc::Rc<Package>> {
+        let disk = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let root = crate::package::enclosing_root(&disk).unwrap_or_else(|| disk.clone());
+        if let Some(found) = self.by_root.borrow().get(&root) {
+            // (one analysed with this file as it is now)
+            if found.as_ref().is_none_or(|f| f.read.modules.iter().any(|m| m.disk == disk && m.text == text)) {
+                return found.clone();
+            }
+        }
+        let read = names::read_as(file, Some(text.to_string())).ok();
+        let analysed = read.map(|read| {
+            let analysis = read.analyse(None, true);
+            let index = names::Index::new(&read, &analysis);
+            std::rc::Rc::new(Package { read, analysis, index })
+        });
+        self.by_root.borrow_mut().insert(root, analysed.clone());
+        analysed
+    }
+}
+
+/// A package read, analysed and indexed.
+struct Package {
+    read: names::Read,
+    analysis: Analysis,
+    index: names::Index,
+}
+
+/// The facts about a file, its package analysed only once a rule asks.
+struct Lazily<'a> {
+    file: &'a Path,
+    text: &'a str,
+    packages: &'a Analysed,
+    analysed: OnceCell<Option<std::rc::Rc<Package>>>,
+}
+
+impl Lazily<'_> {
+    fn with<T>(&self, f: impl FnOnce(&Checked<'_>) -> Option<T>) -> Option<T> {
+        let p = self.analysed.get_or_init(|| self.packages.of(self.file, self.text)).as_ref()?;
+        let disk = self.file.canonicalize().unwrap_or_else(|_| self.file.to_path_buf());
+        let module = p.read.modules.iter().position(|m| m.disk == disk).unwrap_or(p.read.this);
+        f(&Checked { read: &p.read, analysis: &p.analysis, index: &p.index, module })
+    }
+}
+
+impl Facts for Lazily<'_> {
+    fn type_at(&self, span: idyllic_span::Span) -> Option<String> {
+        self.with(|c| c.type_at(span))
+    }
+
+    fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
+        self.with(|c| c.module_of(span))
+    }
+
+    fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {
+        self.with(|c| c.uses_in_file(binder))
+    }
+}
 
 pub struct Options {
     /// Files or directories; a directory means every `.idl` under it, as
@@ -172,6 +300,7 @@ pub fn run(opts: &Options) -> Outcome {
             outcome.failed.push((path.clone(), format!("could not read it: {e}")));
         }
     }
+    let packages = Analysed::default();
     for file in files {
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
@@ -187,14 +316,14 @@ pub fn run(opts: &Options) -> Outcome {
             }
         }
         config.set(denied.iter().copied(), Level::Deny);
-        let found = idyllic_lint::lint(&text, &NoFacts, &config);
+        let found = idyllic_lint::lint(&text, &Lazily { file: &file, text: &text, packages: &packages, analysed: OnceCell::new() }, &config);
         if let Some(why) = found.skipped {
             outcome.skipped.push((file, why));
             continue;
         }
         let mut linted = Linted { file, text, diagnostics: found.diagnostics };
         if opts.fix {
-            fix(&mut linted, &config, opts.unsafe_fixes, &mut outcome);
+            fix(&mut linted, &config, opts.unsafe_fixes, &packages, &mut outcome);
         }
         outcome.files.push(linted);
     }
@@ -203,7 +332,7 @@ pub fn run(opts: &Options) -> Outcome {
 
 /// Make `linted`'s fixes, if the file still reads and its package still
 /// checks with them, and lint it again.
-fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, outcome: &mut Outcome) {
+fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, packages: &Analysed, outcome: &mut Outcome) {
     let fixes = idyllic_lint::fix::chosen(&linted.diagnostics, unsafe_too);
     if fixes.is_empty() {
         return;
@@ -228,7 +357,7 @@ fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, outcome: &mut Out
         return;
     }
     outcome.fixed.push((linted.file.clone(), fixed.applied));
-    let again = idyllic_lint::lint(&fixed.text, &NoFacts, config);
+    let again = idyllic_lint::lint(&fixed.text, &Lazily { file: &linted.file, text: &fixed.text, packages, analysed: OnceCell::new() }, config);
     linted.text = fixed.text;
     linted.diagnostics = again.diagnostics;
 }
