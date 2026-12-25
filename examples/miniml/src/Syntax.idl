@@ -26,26 +26,28 @@ data Expr
   | If Expr Expr Expr
   | Bin String Expr Expr
 
--- A type. `Ty.Var` is a mutable cell, a `Ref`, which is what makes this
--- Algorithm J rather than Algorithm W: unification writes the answer into
--- the variable instead of building a substitution to apply later. Cells are
--- shared, held all over the type tree, so these are `Ref`s, not linear
--- cells.
+-- A type. `Ty.Var` is a type variable: an element of the union-find that
+-- inference keeps (`Std.Collections.UnionFind`), named by its number.
+-- Unifying two variables joins their groups, so a variable stands for
+-- whatever its group has been solved to, and two are the same variable
+-- exactly when the union-find puts them in one group.
 @pub
-data Ty = Int | Bool | Fun Ty Ty | Var (Ref Tv)
+data Ty = Int | Bool | Fun Ty Ty | Var Int
 
--- What a type variable knows of itself now.
+-- What a group of type variables knows of itself now, the value the
+-- union-find keeps for each group.
 --
--- `Unbound id level`: not solved yet. The level is how deep in `let`s it
--- was made, and is how generalizing stays cheap: a variable may be
--- quantified exactly when its level is deeper than the binding being
--- generalized, which needs no look at the environment.
+-- `Unbound level`: not solved yet. The level is how deep in `let`s it was
+-- made, and is how generalizing stays cheap: a variable may be quantified
+-- exactly when its level is deeper than the binding being generalized,
+-- which needs no look at the environment.
 --
--- `Link t`: solved, and every reader follows the link.
+-- `Solved t`: solved, to `t`, which is never a variable itself, since two
+-- variables are joined rather than one solved to the other.
 @pub
-data Tv = Unbound Int Int | Link Ty
+data Tv = Unbound Int | Solved Ty
 
--- A type scheme: `forall ids. ty`. The ids are the `Unbound` ids that were
--- generalized; `instantiate` swaps each for a fresh variable.
+-- A type scheme: `forall ids. ty`. The ids are the unbound variables that
+-- were generalized; `instantiate` swaps each for a fresh variable.
 @pub
 data Scheme = Forall (Vector Int) Ty

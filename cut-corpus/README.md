@@ -17,6 +17,8 @@ Each program is two files:
 - `NAME.expect`, which has:
   - the Idyll source (`-- |` lines);
   - a `prints:` line for each line the program prints;
+  - `unterminated`, if no newline ends the last line it prints (it wrote
+    with `putStr`), when the answer follows that line's text directly;
   - `answer:` with its answer as the REPL writes it, which the Cut computes
     and prints as its `answer str` (absent for `answer none`);
   - `exit:` with its exit status;
@@ -24,8 +26,8 @@ Each program is two files:
     it prints cannot be expected again and only its exit status is checked.
 
 So a program's whole standard output is its `prints:` lines, each followed
-by a newline, then its `answer:` text with no newline after it; and its exit
-status is `exit:`. That is what `glade run` gives, and what `silo run`'s
+by a newline but the last if `unterminated` is there, then its `answer:`
+text with no newline after it; and its exit status is `exit:`. That is what `glade run` gives, and what `silo run`'s
 output ends with (its build may write lines of its own first): what the
 program wrote, then the `answer str` exactly as it is.
 
@@ -35,7 +37,12 @@ The answers are the reference interpreter's, Idyll's specification
 A program that does not lower yet is listed in `not-lowered.txt`, with why.
 Today there are none.
 
-Generated; don't edit by hand. To regenerate, from `idyll-eval/`:
+Generated; don't edit by hand. CI writes it again before it runs it, so
+Glade and Silo are held to the Cut the compiler writes today; what is
+checked in is the copy Glade's repository takes (its `scripts/corpus.sh`),
+and the back end's reference machines run the same programs, compiled
+afresh, in `idyll-eval/tests/machines.rs`. To regenerate, from
+`idyll-eval/`:
 
 ```sh
 cargo run --release --example cut_corpus -- ../cut-corpus

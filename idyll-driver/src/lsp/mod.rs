@@ -13,7 +13,7 @@
 //! the definition under the cursor in one of the compiler's IRs.
 
 pub mod features;
-mod state;
+pub mod state;
 pub mod text;
 
 use crate::editor::names;

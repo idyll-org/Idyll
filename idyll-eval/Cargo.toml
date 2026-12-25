@@ -17,6 +17,10 @@ idyllic-typecheck = { path = "../compiler/idyllic-typecheck" }
 idyllic-world = { path = "../compiler/idyllic-world" }
 
 [dev-dependencies]
+# The back end's reference machines: Cut's reference interpreter and the AxCut
+# machine, from Glade, where the back end lives (`tests/machines.rs`).
+axcut = { git = "https://github.com/idyll-org/Glade", rev = "b17afe0548afe86f22e9ebb7be2558e96e11f932" }
+cut = { git = "https://github.com/idyll-org/Glade", rev = "b17afe0548afe86f22e9ebb7be2558e96e11f932" }
 idyllic = { path = "../compiler/idyllic" }
 idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }

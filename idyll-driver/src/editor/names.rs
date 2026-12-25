@@ -722,6 +722,18 @@ impl Walker<'_> {
 
 /// What the packages depended on give, by unique: the module each name is
 /// in, as a `use` writes it, its name, and what it is.
+/// The names other packages give that anyone who depends on them may use:
+/// those declared `@pub`, by unique. ([`Index::external`] holds every name
+/// a package's modules bind, its private ones too.)
+pub fn public_externals(read: &Read) -> HashSet<usize> {
+    read.compiled()
+        .iter()
+        .flat_map(|(_, p)| &p.names.exports)
+        .filter(|(.., v)| *v == idyllic_ast::Visibility::Public)
+        .map(|(_, _, u, _)| *u)
+        .collect()
+}
+
 fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, String, Kind)> {
     let mut out = HashMap::new();
     for (alias, p) in compiled {

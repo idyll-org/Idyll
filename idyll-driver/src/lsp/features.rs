@@ -375,6 +375,15 @@ fn uri_for(disk: &Path, docs: &HashMap<PathBuf, String>) -> String {
     docs.get(disk).cloned().unwrap_or_else(|| uri_of(disk))
 }
 
+/// Where the name at the cursor is defined: what [`definition`] answers, as
+/// a place rather than the protocol's location, for a caller in the same
+/// process (the notebook).
+pub fn definition_home(at: &At) -> Option<Home> {
+    let index = &at.facts.index;
+    let o = occ_at(index, at.module, at.offset)?;
+    home_of(at, meaning(index, &o))
+}
+
 pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
     let Some(o) = occ_at(index, at.module, at.offset) else { return Value::Null };
@@ -471,9 +480,13 @@ const KEYWORDS: &[&str] = &[
 /// (a path's last segment only), and is filtered by its label as more is
 /// typed. Where the cursor is asks for one of:
 ///
-/// - after `x |>`: what `x` can be piped into, a function whose first
-///   argument takes it (`x |> f` is `f x`) or, after those, one whose last
-///   argument does (`xs |> foldl f z`);
+/// - after `x |>`: what `x` can be piped into (`x |> f` is `f x`): a
+///   function that takes it as its only argument, or as its last
+///   (`xs |> foldl f z`), then one that takes it first of several; those
+///   that take its own type before those that take any; and among each,
+///   what the module of its type gives (`V.map` after a `Vector`, under the
+///   file's alias for that module), then what is nearer. After `x |> V.`,
+///   what of `V` it can be piped into, ranked the same;
 /// - in a `use`'s path, the modules under what is written; in its `( )`,
 ///   what that module gives;
 /// - after `Q.`: what the module `Q` names (by its path or its alias)
@@ -490,7 +503,11 @@ pub fn completion(at: &At) -> Value {
             .into_iter()
             .map(|mut i| {
                 let label = i["label"].as_str().unwrap_or("").to_string();
-                i["filterText"] = Value::String(label.clone());
+                // (a qualified offer, `V.map`, is filtered by its last
+                // segment, which is what is typed)
+                if i.get("filterText").is_none() {
+                    i["filterText"] = Value::String(label.clone());
+                }
                 i["textEdit"] = json!({ "range": range, "newText": label });
                 i
             })
@@ -512,7 +529,7 @@ pub fn completion(at: &At) -> Value {
     // a pipe
     if let Some(head) = before.trim_end().strip_suffix("|>") {
         let pipe_at = head.len();
-        if let Some(items) = piped(at, pipe_at, start) {
+        if let Some(items) = piped(at, pipe_at, start, None) {
             return finish(items, true);
         }
     }
@@ -521,6 +538,12 @@ pub fn completion(at: &At) -> Value {
         let qstart = q.char_indices().rev().take_while(|(_, c)| word(*c) || *c == '.').last().map_or(q.len(), |(i, _)| i);
         let qualifier = &q[qstart..];
         if qualifier.chars().next().is_some_and(char::is_uppercase) {
+            // `x |> V.`: what of `V` the value can be piped into
+            if let Some(head) = q[..qstart].trim_end().strip_suffix("|>")
+                && let Some(items) = piped(at, head.len(), qstart, Some(qualifier))
+            {
+                return finish(items, true);
+            }
             return finish(members(at, qualifier), false);
         }
     }
@@ -621,16 +644,36 @@ fn in_scope(at: &At) -> Vec<Offer> {
 }
 
 /// After `x |>`, `pipe_at` being where the `|>` is and `start` where the
-/// name being written starts: the names in scope that `x` can be piped
-/// into, those taking it first ahead of those taking it last, and the rest
-/// of what is in scope after them. None if the type of `x` cannot be told.
+/// name being written starts (after `x |> Q.`, where the qualifier starts,
+/// and `qualified` is `Q`): what `x` can be piped into, ranked, or None if
+/// the type of `x` cannot be told.
+///
+/// What can take `x` is told by the checker's types as a search compares
+/// them ([`crate::find::shape`]): implicit and `auto` binders are not
+/// arguments, and grades and effects are left out, so `xs |> show` is
+/// offered after `xs : List Int` though `show` asks for `Display a`, and an
+/// effectful step as readily as a pure one. Each offer's `sortText` is its
+/// fit, then where it is from, then its name:
+///
+/// - the fit: `0` takes `x`'s own type as its only argument or its last,
+///   `1` as the first of several (a function given `x` alone, still to be
+///   given the rest), `2` and `3` the same for one that takes any type
+///   there (`id`, `show`);
+/// - where from: `0` the module that declares `x`'s type (Std's
+///   `Collections.Vector` for a `Vector`), then the definition's locals, the
+///   file's own, what it imports, the prelude's.
+///
+/// The type's module's functions are offered under the file's alias for
+/// that module (`V.map`), or its whole path, where they are not in scope
+/// unqualified; such an offer is filtered by its last segment.
 ///
 /// A half-written pipe does not parse, so the file is read with the pipe and
 /// the name after it taken out, and `x` is then a term like any other.
-fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
+fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Option<Vec<Value>> {
     use crate::find::shape::{rename, Sig, Subst, Ty, DECL};
     let text = at.text;
-    let word_end = text[start..].char_indices().find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '\'')).map_or(text.len(), |(i, _)| start + i);
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'' || c == '.';
+    let word_end = text[start..].char_indices().find(|(_, c)| !word(*c)).map_or(text.len(), |(i, _)| start + i);
     let lhs_end = text[..pipe_at].trim_end().len();
     let repaired = format!("{}{}", &text[..lhs_end], &text[word_end..]);
     let read = &at.pkg.read;
@@ -663,37 +706,92 @@ fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
         return None;
     }
     let value = Sig::of_core(&ty).as_ty();
-    let index = names::Index::new(read, &analysis);
-    // how well a function takes the value: first, last, or not at all; and
-    // whether it takes it as itself, or as any type at all
-    let fits = |sig: &Sig, at_first: bool| -> Option<bool> {
-        let arg = if at_first { sig.args.first()? } else { sig.args.last().filter(|_| sig.args.len() > 1)? };
-        let exact = !matches!(arg, Ty::Var(_)) || matches!(value, Ty::Var(_));
-        let arg = rename(arg, DECL);
-        let mut s = Subst::rigid();
-        s.unify(&value, &arg).then_some(exact)
+    // what is in scope is told from this reading too, which has the file as
+    // it is now but for the pipe, where the last that parsed may be older
+    let facts = Facts::of(read, analysis);
+    let (analysis, index) = (&facts.analysis, &facts.index);
+    let now = At { pkg: at.pkg, facts: &facts, module: at.module, text: at.text, offset: at.offset, encoding: at.encoding };
+    // the modules that declare the value's type, as a `use` writes them
+    let home: HashSet<String> = match &value {
+        Ty::Con(name, _) => index
+            .external
+            .values()
+            .filter(|(_, n, k)| *k == Kind::Type && n == name)
+            .map(|(m, ..)| m.clone())
+            .collect(),
+        _ => HashSet::new(),
     };
-    let mut ranked: Vec<(u8, Value)> = Vec::new();
-    // (an operator is written between its arguments, not after a pipe)
-    for offer in in_scope(at).into_iter().filter(|o| !o.label.starts_with('(')) {
-        let ty = offer.unique.and_then(|u| names::core_type_of(read, &analysis, &index, u));
-        let rank = match ty.map(|t| Sig::of_core(&t)) {
-            Some(sig) => match (fits(&sig, true), fits(&sig, false)) {
-                (Some(true), _) => 0,
-                (_, Some(true)) => 1,
-                (Some(false), _) => 2,
-                (_, Some(false)) => 3,
-                _ => continue,
-            },
-            None => continue,
+    // how a function takes the value: as its only or last argument, or the
+    // first of several; and whether as itself or as any type at all
+    let fit = |sig: &Sig| -> Option<u8> {
+        let takes = |arg: &Ty| -> Option<bool> {
+            let exact = !matches!(arg, Ty::Var(_)) || matches!(value, Ty::Var(_));
+            let mut s = Subst::rigid();
+            s.unify(&value, &rename(arg, DECL)).then_some(exact)
         };
-        let mut item = offer.item();
-        // within one fit, what is nearer comes first: this file's names and
-        // what it uses before the prelude's
-        item["sortText"] = Value::String(format!("{rank}{}{}", offer.rank, offer.label));
-        ranked.push((rank, item));
+        let n = sig.args.len();
+        let last = sig.args.last().and_then(takes).map(|exact| (exact, true));
+        let first = if n > 1 { sig.args.first().and_then(takes).map(|exact| (exact, false)) } else { None };
+        // the better of the two: exact before any, natural before first
+        let tier = |(exact, natural): (bool, bool)| u8::from(!exact) * 2 + u8::from(!natural);
+        [last, first].into_iter().flatten().map(tier).min()
+    };
+    let core = |u: usize| names::core_type_of(read, analysis, index, u).map(|t| Sig::of_core(&t));
+    let mut ranked: Vec<(String, Value)> = Vec::new();
+    let mut push = |rank: u8, near: &str, label: String, filter: Option<&str>, kind: u32, detail: Option<String>| {
+        let sort = format!("{rank}{near}{label}");
+        let mut item = json!({ "label": label, "kind": kind, "sortText": sort });
+        if let Some(f) = filter {
+            item["filterText"] = Value::String(f.to_string());
+        }
+        if let Some(d) = detail {
+            item["detail"] = Value::String(d);
+        }
+        ranked.push((sort, item));
+    };
+    let near = |u: usize, otherwise: &str| -> String {
+        if index.external.get(&u).is_some_and(|(m, ..)| home.contains(m)) { "0".to_string() } else { format!("{}", otherwise.parse::<u8>().unwrap_or(4) + 1) }
+    };
+    let public = names::public_externals(read);
+    let pipeable = |name: &str, kind: Kind| !name.starts_with('#') && !names::is_operator(name) && matches!(kind, Kind::Value | Kind::Method | Kind::Operation | Kind::Constructor);
+    match qualified {
+        // after `Q.`: what that module gives, by its last segment
+        Some(q) => {
+            let path = imports(text).get(q).cloned().unwrap_or_else(|| q.to_string());
+            for (u, (module, name, kind)) in &index.external {
+                if *module != path || !public.contains(u) || !pipeable(name, *kind) {
+                    continue;
+                }
+                let Some(rank) = core(*u).as_ref().and_then(fit) else { continue };
+                let detail = names::type_of(read, analysis, index, *u);
+                push(rank, &near(*u, "1"), name.clone(), None, completion_kind(*kind, detail.as_deref()), detail);
+            }
+        }
+        None => {
+            let mut offered: HashSet<usize> = HashSet::new();
+            // (an operator is written between its arguments, not after a pipe)
+            for offer in in_scope(&now).into_iter().filter(|o| !o.label.starts_with('(')) {
+                let Some(u) = offer.unique else { continue };
+                let Some(rank) = core(u).as_ref().and_then(fit) else { continue };
+                offered.insert(u);
+                push(rank, &near(u, &offer.rank), offer.label.clone(), None, offer.kind, offer.detail.clone());
+            }
+            // the type's module's functions not in scope unqualified, under
+            // the file's alias for the module or its path
+            let aliases = imports(text);
+            for (u, (module, name, kind)) in &index.external {
+                if !home.contains(module) || !public.contains(u) || offered.contains(u) || !pipeable(name, *kind) || *kind == Kind::Constructor {
+                    continue;
+                }
+                let Some(rank) = core(*u).as_ref().and_then(fit) else { continue };
+                let alias = aliases.iter().filter(|(a, p)| *p == module && *a != module).map(|(a, _)| a.as_str()).min_by_key(|a| a.len());
+                let label = format!("{}.{name}", alias.unwrap_or(module));
+                let detail = names::type_of(read, analysis, index, *u);
+                push(rank, "0", label, Some(name), completion_kind(*kind, detail.as_deref()), detail);
+            }
+        }
     }
-    ranked.sort_by_key(|r| r.0);
+    ranked.sort_by(|a, b| a.0.cmp(&b.0));
     Some(ranked.into_iter().map(|(_, v)| v).collect())
 }
 
@@ -829,9 +927,10 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
         }
         items.entry(label).or_insert(item);
     };
-    // another package's module
+    // another package's module: what it gives anyone, not its own
+    let public = names::public_externals(&at.pkg.read);
     for (u, (module, name, kind)) in &index.external {
-        if *module == path {
+        if *module == path && public.contains(u) {
             put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
         }
     }

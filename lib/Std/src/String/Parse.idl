@@ -75,7 +75,7 @@ trait Stream (s : Type) where -- what one token is
   -- several, as a message names them: by default each as `showToken` says,
   -- with spaces between
   showTokens : s -> Vector Token -> String
-  showTokens input ts = S.join " " (V.toList (V.map (\(t : Token s) -> showToken input t) ts))
+  showTokens input ts = ts |> V.map (\(t : Token s) -> showToken input t) |> V.toList |> S.join " "
   -- the span of the source the tokens from offset `from` up to `to` were
   -- read out of (from an offset up to, not including, another): what an
   -- error needs to point at its cause; by default the offsets themselves
@@ -185,7 +185,7 @@ instance Display t => Stream (Vector t) where
   chunkToTokens v = v
   chunkLength v = V.len v
   showToken input x = display x
-  showTokens input xs = S.join " " (V.toList (V.map (\(x : t) -> display x) xs))
+  showTokens input xs = xs |> V.map (\(x : t) -> display x) |> V.toList |> S.join " "
 
 -- ---------------------------------------------------------------------------
 -- Errors
@@ -839,7 +839,7 @@ orList xs
 -- or the program's own messages.
 @pub
 parseErrorTextPretty : {s : Type} -> {auto st : Stream s} -> ParseError s -> String
-parseErrorTextPretty (Fancy o messages) = S.join "\n" (V.toList (dedupe messages)) ++ "\n"
+parseErrorTextPretty (Fancy o messages) = (messages |> dedupe |> V.toList |> S.join "\n") ++ "\n"
 parseErrorTextPretty (Trivial o unexpected expected) =
   let u = unexpectedLine unexpected
       wants = dedupe (V.map (\(i : ErrorItem s) -> showItem i) expected)

@@ -28,9 +28,15 @@ use std::rc::Rc;
 /// out, and the recursive definitions that are live; `None` if there is no
 /// program, only declarations.
 pub fn prune(tc: &TypeCheckResult) -> Option<(Rc<Core>, HashSet<usize>)> {
-    let program = tc.program.as_ref()?;
+    Some(prune_program(tc, tc.program.as_ref()?))
+}
+
+/// The same, of `program` in place of the checked one: one the lowering
+/// changed, or pruned before and changed (a definition left out before is
+/// left out again).
+pub fn prune_program(tc: &TypeCheckResult, program: &Rc<Core>) -> (Rc<Core>, HashSet<usize>) {
     let is_ctor = |u: usize| tc.ctors.contains_key(&u);
-    Some(prune_with(program, &tc.toplevel, &tc.rec_defs, &is_ctor, &tc.roots, &tc.pure))
+    prune_with(program, &tc.toplevel, &tc.rec_defs, &is_ctor, &tc.roots, &tc.pure)
 }
 
 /// `program` with the top-level definitions nothing live uses left out, and

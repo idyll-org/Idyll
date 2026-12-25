@@ -43,7 +43,7 @@ plus (S n) m = S (plus n m)
 
 This `append` is refused: its type says the result is as long as the first
 vector. Read the errors, then fix its type (its equations are right): edit the cell below (`Enter`), then check it with
-`Space l k`.
+`Space L k`.
 
 ```idyll id=exercise
 append : Vec n a -> Vec m a -> Vec n a
