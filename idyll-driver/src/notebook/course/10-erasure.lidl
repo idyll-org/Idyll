@@ -36,7 +36,7 @@ use Vec.*
 
 This `len` would give the length without walking the vector, but the
 checker refuses it. Fix its type: edit the cell below (`Enter`), then check
-it with `Space l k`.
+it with `Space L k`.
 
 ```idyll id=exercise
 len : {n : Nat} -> {a : Type} -> Vec n a -> Nat

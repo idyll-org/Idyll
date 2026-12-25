@@ -6,8 +6,9 @@
 -- `PartialOrd` has it from its `<` unless it says better. (There is no
 -- `Eq` trait here: `Eq` is propositional equality.)
 
-use Std.Ordering (Ordering, isEqual, isLess)
+use Std.Ordering (Ordering, isEqual, isLess, invert)
 use Std.Ordering.Ordering.*
+use Std.Eq (Eq)
 
 @pub
 trait PartialOrd a => Ord (a : Type) where
@@ -38,6 +39,43 @@ instance Ord UInt16 where
 instance Ord UInt32 where
 
 instance Ord UInt64 where
+
+-- An order whose `compare` is proved to be a total order, for code that
+-- has to prove what it sorts or searches: everything compares equal to
+-- itself, comparing the other way round gives the other answer, what is
+-- below what is below is below, and what compares equal is equal.
+--
+-- It is apart from `Ord`, so only an order that can be proved has one:
+-- `Nat`'s does, and `Int`'s, `Char`'s and `String`'s do not, their
+-- comparisons being natives the checker cannot see into. A function that
+-- only compares asks for an `Ord`; one that needs the laws asks for a
+-- `LawfulOrd` of that `Ord` as well:
+--
+--   f : {a : Type} -> {auto o : Ord a} -> {auto l : LawfulOrd a o} -> ..
+--
+-- The laws are of one order, `o`, as a map's order is part of its type
+-- (`MapBy k o v`): another order of the same type has laws of its own to
+-- prove. (Where a `LawfulOrd a o` is in scope, name the order in a
+-- `compare` in a type, `compare @{o} x y`: a search there does not find
+-- it yet.)
+@pub
+trait LawfulOrd (a : Type) (o : Ord a) where
+  compareSelf : (x : a) -> Eq (compare @{o} x x) Equal
+  compareFlip : (x : a) -> (y : a) -> Eq (compare @{o} y x) (invert (compare @{o} x y))
+  compareTrans
+     : (x : a)
+    -> (y : a)
+    -> (z : a)
+    -> Eq (compare @{o} x y) Less
+    -> Eq (compare @{o} y z) Less
+    -> Eq (compare @{o} x z) Less
+  compareEqual : (x : a) -> (y : a) -> Eq (compare @{o} x y) Equal -> Eq x y
+
+-- The `Ord a` a search finds, as a value: what an instance of `LawfulOrd`
+-- names, `instance LawfulOrd Nat (ordOf Nat)`.
+@pub
+ordOf : (a : Type) -> {auto o : Ord a} -> Ord a
+ordOf a @{o} = o
 
 -- The smaller of two; the first, if they are equal.
 @pub

@@ -38,6 +38,14 @@ impl Prompt {
         self.cursor = self.text.chars().count();
     }
 
+    /// Put `text` in at the cursor, the cursor after it: a name chosen in
+    /// the finder.
+    pub fn insert(&mut self, text: &str) {
+        let at = self.byte(self.cursor);
+        self.text.insert_str(at, text);
+        self.cursor += text.chars().count();
+    }
+
     /// The byte the `n`th character starts at.
     fn byte(&self, n: usize) -> usize {
         self.text.char_indices().nth(n).map_or(self.text.len(), |(i, _)| i)

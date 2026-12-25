@@ -121,12 +121,15 @@ runs:
         [ "$CHANNEL" = stable ] && requires=release/requires.stable
         echo "REQUIRES=$requires" >> "$GITHUB_ENV"
 
-    # Linked with the NDK's clang for the oldest Android Termux runs on, and
+    # An Intel Mac builds for Apple silicon with nothing more: Xcode's SDK
+    # and linker are for both.
+    #
+    # Android is linked with the NDK's clang for the oldest Android Termux runs on, and
     # the C that crates build (chumsky's `stacker` builds `psm`'s assembly)
     # compiled with the same clang and archived with its llvm-ar: cc-rs
     # otherwise looks for an `aarch64-linux-android-clang` no runner has.
     - name: Use the Android NDK
-      if: inputs.cross == 'true'
+      if: inputs.cross == 'true' && endsWith(inputs.target, '-linux-android')
       shell: bash
       run: |
         bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -152,7 +155,13 @@ runs:
       run: |
         cargo build --release --locked --manifest-path idyll-driver/Cargo.toml --target "$TARGET"
         built="target/$TARGET/release/idyll"
-        file "$built" | tee /dev/stderr | grep -q 'ARM aarch64'
+        case "$TARGET" in
+          aarch64-apple-darwin) is='Mach-O 64-bit executable arm64' ;;
+          *) is='ARM aarch64' ;;
+        esac
+        file "$built" | tee /dev/stderr | grep -q "$is"
+        # Apple silicon runs nothing unsigned; the linker signs it.
+        [ "$RUNNER_OS" != macOS ] || codesign --verify --verbose "$built"
         grep -aqF "$VERSION" "$built"
         mkdir -p "$RUNNER_TEMP/idyll" "$RUNNER_TEMP/idyll-fmt"
         cp "$built" "$RUNNER_TEMP/idyll/idyll"

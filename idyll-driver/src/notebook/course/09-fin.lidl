@@ -43,7 +43,7 @@ use Fin.*
 Define `index : Fin n -> Vec n a -> a`: `index FZ` is the first element,
 `index (FS FZ)` the second. Put equations that match the index and the
 vector in place of the one there, with its goal `?index`: edit the cell
-below (`Enter`), then check it with `Space l k`.
+below (`Enter`), then check it with `Space L k`.
 
 ```idyll id=exercise
 index : Fin n -> Vec n a -> a

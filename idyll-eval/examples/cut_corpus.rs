@@ -129,6 +129,11 @@ fn write(dir: &std::path::Path, name: &str, src: &str, opts: &Options, written: 
     for line in printed.lines() {
         expect.push_str(&format!("prints: {line}\n"));
     }
+    // the last line printed, when no newline ends it, is followed by the
+    // answer on the same line of output
+    if !printed.is_empty() && !printed.ends_with('\n') {
+        expect.push_str("unterminated\n");
+    }
     if let Some(answer) = answer {
         expect.push_str(&format!("answer: {answer}\n"));
     }

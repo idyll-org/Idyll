@@ -7,7 +7,7 @@ mod common;
 
 use common::OPTS;
 use idyll::notebook::doc::Notebook;
-use idyll::notebook::worker::{self, Reply, Request, RunCell};
+use idyll::notebook::worker::{self, Level, Reply, Request, RunCell};
 use std::path::Path;
 use std::time::Duration;
 
@@ -73,5 +73,137 @@ fn what_is_wrong_with_the_code_is_said_at_the_notebooks_own_lines() {
             assert!(problems.contains(":7:"), "{problems}");
         }
         _ => panic!("a load"),
+    }
+}
+
+#[test]
+fn the_finder_searches_what_the_prompt_sees_and_ir_shows_a_cell_at_each_stage() {
+    let nb = Notebook::new(Path::new("Collatz.lidl"), BOOK.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    assert!(matches!(next(&from), Reply::Loaded { errors: 0, .. }));
+
+    // the module's own declarations, and the prelude's, as the prompt names them
+    to.send(Request::Catalog { stamp: 7 }).expect("sent");
+    let catalog = match next(&from) {
+        Reply::Catalog { stamp: 7, catalog } => catalog,
+        _ => panic!("a catalog"),
+    };
+    let steps = catalog.index.decls.iter().position(|d| d.name == "steps").expect("steps is found");
+    assert_eq!(catalog.choose(steps).text, "steps");
+    // at its line in the notebook
+    assert_eq!(catalog.index.decls[steps].location, Some(("Collatz.lidl".to_string(), 6)));
+    assert!(catalog.index.decls.iter().any(|d| d.name == "showInt"), "the prelude's too");
+    // and what is declared at the prompt, once it is
+    to.send(Request::Prompt { entry: "halve : Int -> Int ! Div\nhalve n = n / 2".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { declares: true, .. }));
+    to.send(Request::Catalog { stamp: 8 }).expect("sent");
+    assert!(matches!(next(&from), Reply::Catalog { catalog, .. } if catalog.index.decls.iter().any(|d| d.name == "halve")));
+
+    // a run cell, after the module's code: every stage, and no errors
+    let code: String = nb.cells().iter().enumerate().filter(|(_, c)| c.kind == idyllic::literate::Kind::Code).map(|(i, _)| nb.cell_text(i).to_string()).collect();
+    to.send(Request::Ir { ask: 1, earlier: Some(code), code: Some("steps 27\n".into()), wanted: Vec::new() }).expect("sent");
+    match next(&from) {
+        Reply::Ir { ask: 1, title, tabs, errors } => {
+            assert_eq!(title, "steps 27");
+            assert!(errors.is_none(), "{errors:?}");
+            let names: Vec<&str> = tabs.iter().map(|t| t.name.as_str()).collect();
+            assert!(names.starts_with(&["tokens", "ast", "hir", "core", "cut"]), "{names:?}");
+            let core = tabs.iter().find(|t| t.name == "core").expect("core");
+            assert!(core.text.contains("steps"), "{}", core.text);
+        }
+        _ => panic!("the stages"),
+    }
+    // the stages asked for, of code after the prompt's session
+    to.send(Request::Ir { ask: 1, earlier: None, code: Some("halve 8".into()), wanted: vec!["core".into()] }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { tabs, errors: None, .. } if tabs.len() == 1 && tabs[0].name == "core"));
+    // the last entry at the prompt, and what is wrong with code that does not check
+    to.send(Request::Prompt { entry: "steps 6".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { .. }));
+    to.send(Request::Ir { ask: 1, earlier: None, code: None, wanted: vec!["core".into()] }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { title, tabs, .. } if title == "steps 6" && tabs.len() == 1));
+    to.send(Request::Ir { ask: 1, earlier: None, code: Some("steps \"no\"".into()), wanted: Vec::new() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { errors: Some(e), .. } if !e.is_empty()));
+}
+
+#[test]
+fn ir_with_nothing_entered_says_so() {
+    let (to, from) = worker::start(OPTS);
+    to.send(Request::Ir { ask: 1, earlier: None, code: None, wanted: Vec::new() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Ir { tabs, errors: Some(e), .. } if tabs.is_empty() && e.contains("nothing has been entered")));
+}
+
+#[test]
+fn what_is_wrong_is_placed_at_the_files_own_bytes_and_goals_are_marked_as_goals() {
+    let text = "# Broken\n\nProse.\n\n```idyll\nx : Int\nx = \"no\"\n\ny : Int\ny = ?later\n```\n";
+    let nb = Notebook::new(Path::new("Broken.lidl"), text.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    let Reply::Loaded { diagnostics, problems, .. } = next(&from) else { panic!("a load") };
+    let error = diagnostics.iter().find(|d| d.level == Level::Error).unwrap_or_else(|| panic!("an error: {diagnostics:?}\n{problems}"));
+    assert!(text[error.span.0..error.span.1].contains("\"no\""), "{:?} is {:?}", error, &text[error.span.0..error.span.1]);
+    assert!(!error.message.is_empty());
+    let goal = diagnostics.iter().find(|d| d.level == Level::Goal).unwrap_or_else(|| panic!("a goal: {diagnostics:?}"));
+    assert_eq!(&text[goal.span.0..goal.span.1], "?later");
+    assert!(goal.message.contains("?later : Int"), "{goal:?}");
+}
+
+const LANG: &str = "# Language\n\n```idyll\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n-- One more than it.\nnext : Nat -> Nat\nnext n = S n\n```\n\nThen:\n\n```idyll\ntwo : Nat\ntwo = next (next Z)\n\ndata Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\n\nuse Eq.*\n\nsame : (n : Nat) -> Eq n n\nsame n = ?p\n```\n";
+
+#[test]
+fn hover_and_go_to_definition_ask_the_language_server_in_process() {
+    let nb = Notebook::new(Path::new("Language.lidl"), LANG.to_string());
+    let (to, from) = worker::start(OPTS);
+    let used = LANG.find("next (next").expect("there");
+    to.send(Request::Hover { ask: 1, path: "Language.lidl".into(), text: LANG.into(), at: used + 1 }).expect("sent");
+    match next(&from) {
+        Reply::Hover { ask: 1, said: Some(said) } => {
+            assert!(said.contains("next : ") && said.contains("-> Nat"), "its type: {said}");
+            assert!(said.contains("One more than it."), "the doc comment: {said}");
+        }
+        _ => panic!("a hover"),
+    }
+    // over nothing, nothing
+    to.send(Request::Hover { ask: 2, path: "Language.lidl".into(), text: LANG.into(), at: LANG.find("Then:").expect("there") }).expect("sent");
+    assert!(matches!(next(&from), Reply::Hover { ask: 2, said: None }));
+    // the definition is in the notebook, in its first cell
+    to.send(Request::Definition { ask: 3, path: "Language.lidl".into(), text: LANG.into(), at: used + 1 }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 3, place: Some(place), .. } => {
+            assert!(place.here, "{place:?}");
+            assert!(LANG[place.at..].starts_with("next"), "{place:?}");
+            assert!(place.at < nb.cells()[0].body.end, "{place:?}");
+            assert!(matches!(place.line, 9 | 10), "{place:?}");
+        }
+        _ => panic!("a definition"),
+    }
+    // a name of the prelude's is defined elsewhere
+    let int = "# I\n\n```idyll\nb : Bool\nb = intNe 1 2\n```\n";
+    to.send(Request::Definition { ask: 4, path: "I.lidl".into(), text: int.into(), at: int.find("intNe").expect("there") }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 4, place: Some(place), .. } => {
+            assert!(!place.here, "{place:?}");
+            assert!(place.path.ends_with("prelude.idl"), "{place:?}");
+        }
+        Reply::Definition { ask: 4, place: None, why } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+}
+
+#[test]
+fn proof_search_offers_every_term_the_checker_takes() {
+    let nb = Notebook::new(Path::new("Language.lidl"), LANG.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    let Reply::Loaded { goals, errors, problems, .. } = next(&from) else { panic!("a load") };
+    assert_eq!(errors, 0, "{problems}");
+    let goal = goals.into_iter().find(|g| g.name == "p").expect("the goal");
+    to.send(Request::Search { generation: 1, code: nb.read.code.clone(), goal }).expect("sent");
+    match next(&from) {
+        Reply::Found { generation: 1, goal, terms, why } => {
+            assert_eq!(goal, "p");
+            assert!(terms.contains(&"Refl".to_string()), "{terms:?} {why}");
+        }
+        _ => panic!("found"),
     }
 }

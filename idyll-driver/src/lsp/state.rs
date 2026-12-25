@@ -35,7 +35,7 @@ pub struct Facts {
 }
 
 impl Facts {
-    fn of(read: &Read, analysis: Analysis) -> Facts {
+    pub(crate) fn of(read: &Read, analysis: Analysis) -> Facts {
         let index = Index::new(read, &analysis);
         Facts { analysis, index, names: Default::default() }
     }

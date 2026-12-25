@@ -59,9 +59,9 @@
 # say that the Apple-silicon build follows shortly. apple.yml builds it from
 # the release's commit when a runner is free and attaches it. An Apple build
 # that ran and failed holds the release up, as any required target's does.
-# A nightly or edge build leaves Apple silicon to apple.yml altogether, which
-# runs as soon as it is published: a Mac job that no runner took would
-# otherwise mark every such run failed.
+# A nightly or edge build is built for Apple silicon on an Intel Mac, since
+# one is nearly always free: built and checked, but not run, as Android's is.
+# A stable one is built and tested on Apple silicon itself.
 #
 # Every release carries `SHA256SUMS`, the SHA-256 of each of its archives and
 # of the extension (`sha256sum -c --ignore-missing SHA256SUMS` checks those
@@ -289,13 +289,14 @@ jobs:
   # runner is free. A build that ran and failed holds the release up as any
   # other required target's does.
   #
-  # Not for a nightly or edge build, whose Apple-silicon archives apple.yml
-  # always builds and attaches, once it is published.
+  # A nightly or edge build is made on an Intel Mac instead, for which there
+  # is a runner within minutes, and so is not run there: `edge` moves many
+  # times a day, and waiting for an Apple-silicon one each time left most of
+  # its releases without this build for a while, and some for good.
   apple:
     name: aarch64-apple-darwin
     needs: checks
-    if: ${{ inputs.channel != 'nightly' && inputs.channel != 'edge' }}
-    runs-on: macos-latest
+    runs-on: ${{ (inputs.channel == 'nightly' || inputs.channel == 'edge') && 'macos-15-intel' || 'macos-latest' }}
     timeout-minutes: 90
     outputs:
       sums: ${{ steps.sums.outputs.sums }}
@@ -306,6 +307,7 @@ jobs:
       - uses: ./.github/actions/build
         with:
           target: aarch64-apple-darwin
+          cross: ${{ inputs.channel == 'nightly' || inputs.channel == 'edge' }}
           channel: ${{ env.CHANNEL }}
           date: ${{ inputs.date }}
           commit: ${{ inputs.commit }}
@@ -370,17 +372,16 @@ jobs:
           if-no-files-found: error
 
   # What is published, in one artifact: every target's archives and the
-  # extension, or every one but Apple silicon's when `apple` could not run
-  # (or, for a nightly or edge build, did not), and `SHA256SUMS`, which lists
-  # them all. Each job after `build` says when it runs, since a job that is
-  # skipped or cancelled would otherwise skip every job after it. Not in a run
-  # that was cancelled (`edge`'s, when a newer push replaces it).
+  # extension, or every one but Apple silicon's when `apple` could not run,
+  # and `SHA256SUMS`, which lists them all. Each job after `build` says when
+  # it runs, since a job that is skipped or cancelled would otherwise skip
+  # every job after it. Not in a run that was cancelled (`edge`'s, when a newer push replaces it).
   #
   # Published when `checks`, `extension` and every required target of
   # `build` passed (an experimental one may fail, as before), and `apple`
   # either passed or did not finish: cancelled, which is how a job that no
-  # runner took ends, or skipped. An `apple` that ran and failed fails this,
-  # as a required target does.
+  # runner took ends. An `apple` that ran and failed fails this, as a required
+  # target does.
   #
   # Any job of the run can upload an artifact under any name, so a file is
   # taken only from its own target's artifact, and only if its SHA-256 is the
