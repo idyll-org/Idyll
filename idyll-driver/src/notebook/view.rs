@@ -3118,9 +3118,12 @@ impl View {
         } else {
             Line::styled("the exercise cell above, checked a moment after each change · Space L k says more", self.dim())
         };
-        frame.render_widget(Paragraph::new(line), inner);
+        // an answer wider than the box is scrolled to keep the cursor in it
+        let cursor = self.answer_box.cursor() as u16;
+        let scroll = (cursor + 1).saturating_sub(inner.width);
+        frame.render_widget(Paragraph::new(line).scroll((0, scroll)), inner);
         if on {
-            frame.set_cursor_position((inner.x + self.answer_box.cursor() as u16, inner.y));
+            frame.set_cursor_position((inner.x + cursor - scroll, inner.y));
         }
     }
 
@@ -5014,6 +5017,20 @@ mod tests {
         let (_, top, colour) = answer_box(&mut v, "answer");
         assert_eq!(colour, Some(Color::Green), "{top}");
         let _ = std::fs::remove_file(&progress);
+    }
+
+    #[test]
+    fn an_answer_longer_than_the_box_keeps_the_cursor_in_it_and_its_end_in_view() {
+        let (mut v, _) = lesson_view(1, "long");
+        tab(&mut v);
+        let long = format!("{}end", "Vec (S Z) ".repeat(6));
+        typed(&mut v, &long);
+        let (x, y) = cursor_at(&mut v, 40, 40);
+        let (row, _, _) = answer_box(&mut v, "answer");
+        assert_eq!(y as usize, row + 1, "on the box's line");
+        assert!(x < 39, "inside the box: column {x}");
+        let s = screen(&mut v, 40, 40);
+        assert!(s[row + 1].contains("end"), "the end typed is shown: {}", s[row + 1]);
     }
 
     #[test]
