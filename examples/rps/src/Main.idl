@@ -29,7 +29,7 @@ choiceName Scissors = "scissors"
 
 -- Forgiving on purpose: case and the space around it are not answers.
 parseChoice : String -> Maybe Choice
-parseChoice s = choiceOf (S.toLower (S.trim s))
+parseChoice s = s |> S.trim |> S.toLower |> choiceOf
 
 choiceOf : String -> Maybe Choice
 choiceOf w =
@@ -69,7 +69,7 @@ round : () -> Maybe Outcome ! {Console, Random, Div}
 round u =
   case prompt "your move (rock / paper / scissors, or quit): " of
     Nothing -> Nothing
-    Just typed -> answered (S.toLower (S.trim typed))
+    Just typed -> typed |> S.trim |> S.toLower |> answered
 
 answered : String -> Maybe Outcome ! {Console, Random, Div}
 answered answer =
