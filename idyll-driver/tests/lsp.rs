@@ -473,6 +473,82 @@ fn semantic_tokens_of_a_long_file_take_little_time() {
     s.stop();
 }
 
+/// After `x |>`, the offers are ranked by how they take `x`: what takes its
+/// own type alone or last first, then what takes it first of several, then
+/// what takes any type; the module of `x`'s type is offered under the
+/// file's alias for it (`V.map` after a `Vector`), filtered by its last
+/// segment; implicit and `auto` binders, grades and effects don't hide a
+/// function that fits; and after `x |> V.`, `V`'s functions are ranked the
+/// same way.
+#[test]
+fn it_completes_after_a_pipe_by_the_values_type() {
+    let mut s = Server::start("completion-pipe-types");
+    let items = |v: &Value| -> Vec<Value> {
+        let mut items = v["items"].as_array().unwrap().clone();
+        items.sort_by_key(|i| i["sortText"].as_str().unwrap_or("").to_string());
+        items
+    };
+    let labels = |v: &Value| -> Vec<String> { items(v).iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    let at = |l: &[String], x: &str| l.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} not in {l:?}"));
+    let head = "\
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Collections.List (map, foldl)
+
+vs : Vector Int
+vs = V.fromList #[1, 2]
+
+xs : List Int
+xs = #[1, 2]
+
+shown : {a : Type} -> {auto d : Display a} -> (x : a) -> String
+shown x = show x
+
+loud : (s : String) -> () ! Console
+loud s = putStrLn s
+
+firstOf : (xs : List Int) -> (n : Int) -> Int
+firstOf xs n = n
+
+";
+    let line = head.lines().count() as u32;
+    // a Vector: its module's functions, under the file's alias, before what
+    // takes any type
+    s.edit("Main", &format!("{head}demo = vs |> "));
+    let c = s.at("textDocument/completion", "Main", line, 13, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(at(&l, "V.length") < at(&l, "shown") && at(&l, "V.map") < at(&l, "shown"), "{l:?}");
+    // (a function of a List is not offered for a Vector, nor one that takes
+    // a Vector nowhere)
+    assert!(!l.contains(&"V.fromList".to_string()) && !l.contains(&"foldl".to_string()) && !l.contains(&"loud".to_string()), "{l:?}");
+    // (nor what the module keeps to itself, which is not `@pub`)
+    assert!(!l.contains(&"V.nodeUpdate".to_string()), "{l:?}");
+    let vmap = items(&c).into_iter().find(|i| i["label"] == "V.map").unwrap();
+    assert_eq!(vmap["filterText"], "map");
+    assert_eq!(vmap["textEdit"]["newText"], "V.map");
+    // a List: what takes it last (`map f`), or alone, before what takes it
+    // first of several (`firstOf`, still to be given `n`), before `shown`,
+    // which takes any type and asks for `Display` by an `auto` binder
+    s.edit("Main", &format!("{head}demo = xs |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", line, 13, json!({})));
+    assert!(at(&l, "map") < at(&l, "firstOf") && at(&l, "foldl") < at(&l, "firstOf") && at(&l, "firstOf") < at(&l, "shown"), "{l:?}");
+    // a String: an effectful step fits as a pure one does
+    s.edit("Main", &format!("{head}demo = \"hi\" |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", line, 15, json!({})));
+    assert!(at(&l, "loud") < at(&l, "shown"), "{l:?}");
+    // after `vs |> V.`: what of `V` takes a Vector, by its last segment
+    s.edit("Main", &format!("{head}demo = vs |> V."));
+    let c = s.at("textDocument/completion", "Main", line, 15, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(l.contains(&"map".to_string()) && l.contains(&"length".to_string()) && !l.contains(&"fromList".to_string()), "{l:?}");
+    assert!(!l.contains(&"nodeUpdate".to_string()), "{l:?}");
+    let map = items(&c).into_iter().find(|i| i["label"] == "map").unwrap();
+    assert_eq!(map["textEdit"]["range"], range(line, 15, 15));
+    s.stop();
+}
+
 #[test]
 fn it_completes_after_a_pipe_a_use_and_a_type() {
     let mut s = Server::start("completion-kinds");
@@ -663,6 +739,56 @@ both p q = p and q
     for word in ["use", "as", "auto", "and"] {
         assert!(seen.contains(&(word.to_string(), keyword)), "`{word}` is a keyword: {seen:?}");
     }
+    s.stop();
+}
+
+#[test]
+fn it_says_what_idyll_lint_finds_and_answers_for_code_actions() {
+    let mut s = Server::start("lint");
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"gaurds\")\n"));
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    let d = &found[0];
+    assert_eq!(d["source"], "idyll lint");
+    assert_eq!(d["code"], "unknown-lint");
+    assert_eq!(d["severity"], 2);
+    assert_eq!(d["range"], range(4, 7, 15));
+    assert!(d["message"].as_str().unwrap().starts_with("no lint is called `gaurds`"), "{d}");
+    // nothing to fix, and an answer that says so
+    let main = s.uri("Main");
+    let actions = s.ask(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": main }, "range": range(4, 0, 16), "context": { "diagnostics": found } }),
+    );
+    assert_eq!(actions, json!([]));
+    // and once the name is right, nothing to say
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"guards\")\n"));
+    assert_eq!(s.diagnostics("Main", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+}
+
+#[test]
+fn a_lint_with_a_fix_is_a_quick_fix() {
+    let mut s = Server::start("quickfix");
+    let text = format!("{MAIN}\nclamp : Int -> Int\nclamp n = if n < 0 then 0 else if n > 9 then 9 else n\n");
+    s.edit("Main", &text);
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "guards");
+    assert_eq!(found[0]["codeDescription"]["href"], "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md#guards-over-if-and-case");
+    let main = s.uri("Main");
+    let actions = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(18, 10, 12), "context": { "diagnostics": found } }));
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 2, "{actions:?}");
+    assert_eq!(actions[0]["kind"], "quickfix");
+    assert_eq!(actions[0]["isPreferred"], true);
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], "\n  | n < 0 = 0\n  | n > 9 = 9\n  | otherwise = n");
+    assert_eq!(actions[1]["kind"], "source.fixAll.idyll");
+    // asked only for what fixes the whole file
+    let all = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(0, 0, 0), "context": { "diagnostics": [], "only": ["source.fixAll"] } }));
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert!(all[0]["edit"]["changes"][&main][0]["newText"].as_str().unwrap().contains("  | otherwise = n\n"), "{all}");
     s.stop();
 }
 

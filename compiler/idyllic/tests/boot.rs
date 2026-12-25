@@ -1819,6 +1819,14 @@ const LOWER_CORNERS: &[&str] = &[
     "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
     // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`
     "use Std.Ffi as F\n\nmain : () -> () ! Process\nmain _ = case F.own () of\n  Ok lib -> (case F.function lib \"labs\" of\n    Ok f -> (case F.callInt f (F.Arg.Int 3 :: F.Arg.Float 1.5 :: F.Arg.String \"x\" :: Nil) of\n      Ok n -> (case F.callString f Nil of\n        Ok s -> (case F.callFloat f Nil of { Ok x -> (); Err e -> () })\n        Err e -> ())\n      Err e -> ())\n    Err e -> ())\n  Err e -> ()\n",
+    // the prelude's pipes given all they take, the calls they make
+    // (`lower/pipes.rs`): forward and backward, given more, inside a
+    // recursive definition; a section and a pipe given less, the prelude's
+    // functions
+    "scale : Int -> List Int -> List Int\nscale k Nil = Nil\nscale k (x :: xs) = x * k :: scale k xs\n\ntotal : List Int -> Int\ntotal Nil = 0\ntotal (x :: xs) = x + total xs\n\nadd : Int -> Int -> Int\nadd a b = a + b\n\ncount : Int -> Int\ncount n = if n <= 0 then 0 else (n |> add 1) + count (n - 1)\n\nf : List Int -> Int\nf xs = xs |> scale 2 |> scale 3 |> total\n\ng : List Int -> Int\ng xs = total <| scale 3 <| scale 2 xs\n\nlet h = (|> total) in let k = (|>) (1 :: Nil) in (f (1 :: 2 :: Nil), g (3 :: Nil), (5 |> add) 6, (add <| 1) 2, h (4 :: Nil), k total, count 3)\n",
+    // and where what is piped and what it is piped to both do something:
+    // `x |> f` computes `x` first, `f <| x` computes `f` first
+    "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
 ];
 
 #[test]

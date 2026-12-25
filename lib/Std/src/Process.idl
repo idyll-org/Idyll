@@ -146,13 +146,13 @@ runCommandInherit (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
 -- Run `program` with `args` to its end, keeping what it wrote.
 @pub
 run : String -> List String -> Result String Output ! Process
-run program args = runCommand (withArgs args (command program))
+run program args = program |> command |> withArgs args |> runCommand
 
 -- Run `program` with `args` to its end, writing where this program does:
 -- its exit status.
 @pub
 runInherit : String -> List String -> Result String Int ! Process
-runInherit program args = runCommandInherit (withArgs args (command program))
+runInherit program args = program |> command |> withArgs args |> runCommandInherit
 
 -- What `program` wrote to standard output, if it started and ended with
 -- status 0; otherwise `Err` with why it did not start, or with its status

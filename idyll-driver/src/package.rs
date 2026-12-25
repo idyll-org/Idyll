@@ -195,6 +195,17 @@ pub struct Manifest {
     pub problems: Vec<String>,
     /// `[build]`: how much of a build runs at once (see [`crate::jobs`]).
     pub build: crate::jobs::BuildSection,
+    /// `[lint]`: the lints `idyll lint` leaves out, and those it fails on
+    /// (see [`crate::lint`]).
+    pub lint: LintSection,
+}
+
+/// What a manifest's `[lint]` says: `allow = ["ctor-prefix"]`,
+/// `deny = ["guards"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LintSection {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
 }
 
 /// What a workspace's root manifest says about the workspace -- see
@@ -1067,6 +1078,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut inherits = Inherits::default();
     let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     let mut build = crate::jobs::BuildSection::default();
+    let mut lint = LintSection::default();
     let mut problems: Vec<String> = Vec::new();
 
     for line in logical_lines(text) {
@@ -1170,6 +1182,12 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     Err(why) => problems.push(why),
                 }
             }
+            // which lints are off, and which fail
+            "lint" => match key {
+                "allow" => lint.allow = string_array(value),
+                "deny" => lint.deny = string_array(value),
+                _ => {}
+            },
             // how much of a build runs at once
             "build" => match key {
                 "jobs" => build.jobs = crate::jobs::parse_jobs(unquote(value)),
@@ -1225,6 +1243,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         workspace,
         problems,
         build,
+        lint,
     };
     (manifest, inherits)
 }

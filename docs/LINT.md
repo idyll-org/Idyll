@@ -1,0 +1,203 @@
+# `idyll lint`
+
+`idyll fmt` only moves the space between tokens. It never adds, removes or
+reorders one, so it can't turn one way of writing something into another.
+Section 2 of the style guide (docs/STYLE.md) is the rules for those
+choices, and `idyll lint` points out where code breaks them: an `if` chain
+that should be guards, a chained `let ... in let`, a full path written
+twice, a prefixed constructor. Where it can, it fixes them.
+
+The design, and Chris's decisions on it (2026-12-24), are in the Claude Doc
+"Idyll linter design". This page is what is built.
+
+```
+idyll lint [PATHS] [--fix] [--unsafe-fixes] [--deny WHAT] [--json]
+```
+
+`PATHS` are files or directories, as for `idyll fmt`: a directory means
+every `.idl` under it, but for what is built (`target`) and what is hidden.
+The default is `.`.
+
+## Rules
+
+Each rule is one rule of section 2 of the style guide, and its help links
+back to it. `guards` and `let-chain` are built; the others are known by
+name (so `@allow` of one is no mistake) and find nothing yet. Each is built
+in its own step, with a sweep of Std and the ports so that turning it on
+breaks nothing.
+
+| Rule | Asks for | Level | Fix |
+|---|---|---|---|
+| `guards` | a definition whose whole body is an `if` chain takes guards | warning at 2+ `if`s, hint at 1 | safe |
+| `let-chain` | one `let` block, not `let ... in let` | warning | safe |
+| `repeated-path` | `use` a module whose full path is written twice | warning | unsafe (it picks a name) |
+| `ctor-prefix` | constructors don't repeat their type's name | warning | rename, private types only |
+| `codata-case` | codata destructors are upper case | warning | rename, private types only |
+| `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
+
+A hint is advice: an editor draws it faintly, and it never fails a run.
+
+### `guards`
+
+Fires on an equation with a parameter, or a `where` equation, whose whole
+right-hand side is an `if` (or a `case` on `True` and `False`), after
+looking through parentheses; and on a `case` alternative whose whole body
+is an `if`, which takes alternative guards (`Just n | n < 0 -> 0`). Each
+`else if` becomes a guard and the last `else` becomes `otherwise`.
+
+It stays quiet where the style guide keeps the `if`:
+
+- the `if` is inside a larger expression;
+- the equation has guards or a `with` already, or no parameter;
+- the equation has a `where` that binds a value: the parser puts a `where`
+  around each guard (`with_where`), so the value would be worked out again
+  for each one;
+- the body is `let ... in if ...`, which guards can't see;
+- a condition is a parameter the signature binds by name, as `b` in
+  `choose : (b : Bool) -> Of b`: an `if` on it refines the type, and a guard
+  does not.
+
+There is no fix where a comment sits between the parts. A `where`
+equation of a definition whose signature binds a name gets an unsafe fix:
+there, the guarded local function can be lifted where the `if` was a
+closure, which runs the same but lowers to different Cut.
+
+### `let-chain`
+
+Fires where the body after a `let` block's `in` is a `let`, and makes one
+block of as many of the chain's blocks as can be one. It stays quiet where
+joining would change what the program means: a later block binds a name an
+earlier one binds (shadowing), or any name written in the earlier blocks
+(capture: the rule asks no renamer, so it is quiet a little more often than
+it has to be), or a block unboxes, `let [x] = e`. There is no fix where a
+comment sits between the blocks, or a block is written in braces.
+
+## Turning lints off
+
+**For a package**, its `Idyll.toml`:
+
+```toml
+[lint]
+allow = ["ctor-prefix"]   # off
+deny = ["guards"]         # its warnings are errors
+```
+
+A workspace's `[lint]` table is its members', and a member's own table
+changes what it names on top of it. A name no lint has is an error.
+
+**For a declaration**, `@allow` on its own line above it, as the style guide
+writes attributes. Above a signature, it covers the equations under it too:
+
+```idris
+@allow("guards")
+step : Int -> Int
+step n = if n < 0 then 0 else n
+```
+
+**For a module**, the same at the top of the file with a blank line after
+it, as `@linear` is written:
+
+```idris
+@allow("repeated-path")
+
+use Std.Collections.Vector as V
+```
+
+`@allow` takes one or more names, each a string. The compiler passes over
+it; a name no lint has is reported (`unknown-lint`). There is no comment
+form, `-- lint: allow`: a mistyped comment silently does nothing, and a
+mistyped attribute is said.
+
+## Fixes
+
+Every fix is labelled, as clippy's applicability and ruff's fix safety are:
+
+| Label | Means | Made by |
+|---|---|---|
+| safe | the same program: shown to compile to the same Cut | `--fix`, and the editor's quick fix |
+| unsafe | valid code, but it may change what the program does, or it picks a name | `--fix --unsafe-fixes`, or the editor's quick fix, which says so |
+| none | too wide to make blindly, such as renaming a public constructor | nothing: the lint only says it |
+
+`--fix` makes each finding's first safe fix (or its first fix of either
+kind, with `--unsafe-fixes`). A fix whose edits overlap one made before it
+waits for the next run. Then:
+
+1. The file is read again. If it can't be, none of its fixes are kept.
+2. It is set out by `idyll fmt`, if it was set out before.
+3. Its package is checked. If the fixes would add an error, none are kept.
+
+The file is linted again, and what is left is said.
+
+A rule's fix is labelled safe only once the corpus check has shown it
+gives the same program: `compiler/idyllic-lint/tests/corpus.rs` makes
+every safe fix the rules find in the compiler's corpora (about 1,400
+programs), lowers each program changed before and after, and compares the
+Cut definition by definition, local and generated names numbered afresh.
+Any difference demotes the fix until the rule is narrowed. The rules
+themselves are held to golden files, `tests/golden/<rule>/`: each case's
+diagnostics and, fixed, its text.
+
+## Output and exit status
+
+Findings are drawn as the compiler draws warnings, on standard error, each
+with its rule in brackets (`[guards]`), and a last line counts them. With
+`--json`, one object is written on standard output, `"format":
+"idyll-lint/1"`:
+
+```json
+{
+  "format": "idyll-lint/1",
+  "files": [
+    {
+      "file": "src/Main.idl",
+      "diagnostics": [
+        {
+          "rule": "guards",
+          "severity": "warning",
+          "message": "...",
+          "start": { "offset": 7, "line": 1, "column": 8 },
+          "end": { "offset": 15, "line": 1, "column": 16 },
+          "help": ["..."],
+          "fixes": [{ "title": "...", "applicability": "safe", "edits": [{ "start": 7, "end": 15, "text": "..." }] }]
+        }
+      ]
+    }
+  ],
+  "skipped": [{ "file": "...", "why": "..." }],
+  "fixed": [{ "file": "...", "fixes": 2 }],
+  "unfixed": [{ "file": "...", "why": "..." }],
+  "failed": [],
+  "problems": [],
+  "counts": { "errors": 0, "warnings": 1, "hints": 0 }
+}
+```
+
+Offsets are bytes, from 0; lines and columns count from 1, a column in
+characters. Only files with findings are listed. The same tree always
+writes the same text. A file that does not parse, or that the formatter's
+grammar can't read (a grammar macro's examples), is skipped and listed.
+
+The run fails if a file can't be read, a `[lint]` table or `--deny` names
+no lint, or an error is found. `--deny warnings` fails it on any warning
+too; `--deny guards` makes that rule's warnings errors. A hint never fails
+it.
+
+## In the editor
+
+`idyll lsp` publishes each open file's lints with the compiler's
+diagnostics, and offers their fixes as quick fixes (docs/EDITOR.md,
+section 4).
+
+## Where it lives
+
+The rules are `compiler/idyllic-lint`, beside `idyllic-format`, whose
+lossless tree they read: the parser turns `if` into `case` and keeps no
+comments, so an `if` chain and a hand-written `case` look the same to it.
+A rule that needs names or types asks for them through `Facts`.
+`idyll-driver/src/lint.rs` is the command, and the language server calls
+the same crate.
+
+IdyllBoot/ has no lossless tree or formatter yet, so the linter is Rust only
+for now; it is held to golden tests so that IdyllBoot/ can port it once it has
+a formatter. IdyllBoot/'s parser will need to pass over `@allow` as the Rust
+one does.

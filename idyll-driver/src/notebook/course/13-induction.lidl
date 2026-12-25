@@ -58,7 +58,7 @@ cong f Refl = Refl
 
 Prove `timesOne : (n : Nat) -> Eq (times n (S Z)) n`. Fill in the goals
 `?zero` and `?succ`: edit the cell below (`Enter`), then check it with
-`Space l k`.
+`Space L k`.
 
 ```idyll id=exercise
 timesOne : (n : Nat) -> Eq (times n (S Z)) n

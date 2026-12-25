@@ -42,7 +42,7 @@ lteDown (Succ p) = p
 Define `minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat`, `n` take away
 `m`. Put equations that match `n` and `m` in place of the one there, with
 its goal `?minus`: edit the cell below (`Enter`), then check it with
-`Space l k`.
+`Space L k`.
 
 ```idyll id=exercise
 minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat
