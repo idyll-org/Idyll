@@ -9,6 +9,10 @@
 //! Each cell is drawn in a box of its own, set apart from the prose that
 //! describes it: a code cell's box is titled `idyll`, a run cell's `eval`,
 //! with its output under a rule in the same box, and a sketch's is dashed.
+//! The box of the cell the cursor is in is bright. Prose is never boxed:
+//! it is drawn styled (a heading's `#`s left out, code between backticks
+//! coloured), but for the line the cursor is on, shown as written. The
+//! editor's mode is on the hints line, and in the cursor's shape.
 //!
 //! Tactic mode ([`super::tactic`]) works on the notebook itself: each step
 //! is written into the file in the goal's place, and the goal worked on is
