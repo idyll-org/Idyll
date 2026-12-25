@@ -1194,8 +1194,7 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     run_starting(opts, cut, package, None)
 }
 
-/// The same, with `first` entered before the first prompt, as if typed
-/// (`:tour`, from the notebooks' start screen).
+/// The same, with `first` entered before the first prompt, as if typed.
 pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Option<&str>) -> ExitCode {
     let package = match package {
         None => None,

@@ -1,6 +1,6 @@
 //! The start screen: what bare `idyll` opens on a terminal. A new
 //! notebook, the ones opened lately and the ones in the notebooks folder,
-//! and the line REPL (with its tour), to choose from; and the prompt, ready
+//! the tour and the line REPL, to choose from; and the prompt, ready
 //! at once, so that typing an expression first works as it always has.
 
 use super::prompt::{Prompt, Said};
@@ -27,7 +27,7 @@ pub enum Item {
     /// back from the course's contents to the start screen
     Back,
     Open(PathBuf),
-    /// the REPL's tour, in the line REPL
+    /// the tour, in notebooks (see [`super::tour`])
     Tour,
     LineRepl,
 }
@@ -250,7 +250,7 @@ impl Start {
                     (format!("{:>2}. {}", n + 1, l.title), format!("{done}{}", course.parts.get(l.part).map_or("", String::as_str)))
                 }
                 Item::Back => ("Back".to_string(), "to the start screen".to_string()),
-                Item::Tour => ("The tour".to_string(), "Idyll a step at a time, in the line REPL".to_string()),
+                Item::Tour => ("The tour".to_string(), "Idyll a step at a time, in notebooks: read it, run it, try it".to_string()),
                 Item::LineRepl => ("The line REPL".to_string(), "the prompt alone, as `idyll --plain` opens it".to_string()),
             };
             let width = if self.contents { 44 } else { 28 };

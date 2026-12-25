@@ -62,8 +62,8 @@ pub fn has_terminal() -> bool {
 /// What leaving the notebook asks for.
 pub enum Left {
     Done(ExitCode),
-    /// the line REPL, and whether to start its tour
-    LineRepl { tour: bool },
+    /// the line REPL
+    LineRepl,
 }
 
 /// Open the notebook at `path` (made, if there is none) until it is left.
@@ -86,7 +86,7 @@ pub fn run(opts: &Options, path: &Path) -> ExitCode {
     match screen(opts, Screen::Notebook(view), None) {
         Ok(Left::Done(code)) => code,
         // (not asked for from a notebook)
-        Ok(Left::LineRepl { .. }) => ExitCode::SUCCESS,
+        Ok(Left::LineRepl) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
@@ -175,6 +175,21 @@ fn lesson(opts: &Options, n: usize) -> Result<View, String> {
     let folder = learn::folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
     let path = learn::open_in(&folder, n).map_err(|e| format!("cannot write the lesson into {}: {e}", folder.display()))?;
     open(opts, &path)
+}
+
+/// The tour at step `n`: its section's notebook, written into the tour's
+/// folder the first time, the cursor on the step's heading (or, for a
+/// section's first step, at the top, where the section says how the tour
+/// is taken).
+fn tour(opts: &Options, n: usize) -> Result<View, String> {
+    let section = crate::tour::STEPS.get(n).ok_or("the tour has no such step")?.section;
+    let folder = tour::folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
+    let path = tour::open_in(&folder, section).map_err(|e| format!("cannot write the tour into {}: {e}", folder.display()))?;
+    let mut view = open(opts, &path)?;
+    if section.first() != Some(n) {
+        view.to_step(n);
+    }
+    Ok(view)
 }
 
 /// A new notebook, in the notebooks folder.
@@ -294,8 +309,8 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         return Ok(Left::Done(ExitCode::SUCCESS));
                     }
                     match step.chosen {
-                        Some(Item::LineRepl) => return Ok(Left::LineRepl { tour: false }),
-                        Some(Item::Tour) => return Ok(Left::LineRepl { tour: true }),
+                        Some(Item::LineRepl) => return Ok(Left::LineRepl),
+                        Some(Item::Tour) => next = Some(tour(opts, 0)),
                         Some(Item::New) => next = Some(new_notebook(opts)),
                         Some(Item::Learn) => {
                             let _ = to_worker.send(start.load());
@@ -360,6 +375,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                     if let Some(path) = step.open {
                         let _ = view.save_now();
                         next = Some(open(opts, &path));
+                    }
+                    if let Some(n) = step.tour {
+                        let _ = view.save_now();
+                        next = Some(tour(opts, n));
                     }
                     if step.contents {
                         let _ = view.save_now();
