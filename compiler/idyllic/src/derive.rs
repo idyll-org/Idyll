@@ -26,18 +26,14 @@ use crate::pipeline::{self, Deps, Options, PackageSource, Stage};
 use idyllic_ast::{Ctor, Data, Ident, Icit, LAttr, LData, LTerm, Lit, Program, Term, Visibility};
 use idyllic_diagnostics::Diagnostic;
 use idyllic_parser::Fixities;
-use idyllic_rename::{self as rename, NoDerive};
+use idyllic_rename::{self as rename, DerivesUsed as Found, NoDerive};
 use idyllic_span::{SourceMap, Span};
 use idyllic_typecheck::packages::CompiledPackage;
-use std::collections::HashMap;
 
 /// The steps a derive may take before it is taken to have run away (it runs
 /// in every build and in the editor, as a macro does). Scythe's lexer
 /// derive, which builds a minimised automaton, takes about 3 · 10^8.
 const FUEL: u64 = 2_000_000_000;
-
-/// What each `@derive(..)` means, by where it is written.
-pub(crate) type Found = HashMap<Span, Result<usize, NoDerive>>;
 
 /// What the derives of a package mean: `programs` are its modules, as
 /// parsed, all of them, since one may give on with `@pub use` what another
@@ -70,8 +66,8 @@ pub(crate) fn expand(
         return;
     }
     let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0 };
-    for program in programs.iter_mut() {
-        run.module(program);
+    for (m, program) in package.modules.iter().zip(programs.iter_mut()) {
+        run.module(&mut m.path.clone(), program);
     }
 }
 
@@ -97,27 +93,30 @@ struct Runner<'a, 'd> {
 const RUN: &str = "Derive'";
 
 impl Runner<'_, '_> {
-    /// The derives of a module and of the modules written inside it.
-    fn module(&mut self, program: &mut Program) {
+    /// The derives of the module at `path` and of the modules written
+    /// inside it.
+    fn module(&mut self, path: &mut Vec<String>, program: &mut Program) {
         let datas: Vec<LData> = program.datas.iter().filter(|d| !d.node.derives.is_empty()).cloned().collect();
         for data in &datas {
             for derive in &data.node.derives {
-                if let Some(written) = self.derive(data, derive) {
+                if let Some(written) = self.derive(path, data, derive) {
                     add(program, written, derive.span, self.diagnostics);
                 }
             }
         }
-        for (_, inner) in program.modules.iter_mut() {
-            self.module(inner);
+        for (name, inner) in program.modules.iter_mut() {
+            path.push(name.node.clone());
+            self.module(path, inner);
+            path.pop();
         }
     }
 
     /// The function `@derive(name)` runs, and its name; or nothing, and why
     /// there is none is reported.
-    fn function(&mut self, name: &Ident) -> Option<(usize, String)> {
+    fn function(&mut self, module: &[String], name: &Ident) -> Option<(usize, String)> {
         let short = short(&name.node);
         let missing = NoDerive::NotInScope { from: Vec::new() };
-        let report = match self.found.get(&name.span).cloned().unwrap_or(Err(missing)) {
+        let report = match self.found.get(&(module.to_vec(), name.span)).cloned().unwrap_or(Err(missing)) {
             Ok(f) => {
                 let symbol = self.deps.all.iter().find_map(|p| p.symbols.iter().find(|(u, ..)| *u == f));
                 let called = symbol.map_or(short, |(_, _, path)| path.rsplit('.').next().unwrap_or(path));
@@ -144,8 +143,8 @@ impl Runner<'_, '_> {
 
     /// Run `@derive(name)` on `data`: the declarations it wrote, read, or
     /// nothing if it gave up (and that is reported).
-    fn derive(&mut self, data: &LData, name: &Ident) -> Option<Program> {
-        let (unique, function) = self.function(name)?;
+    fn derive(&mut self, module: &[String], data: &LData, name: &Ident) -> Option<Program> {
+        let (unique, function) = self.function(module, name)?;
         let at = name.span;
         let reflected = match reflect_data(&data.node, self.sources) {
             Ok(r) => r,

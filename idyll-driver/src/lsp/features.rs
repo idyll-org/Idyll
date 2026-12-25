@@ -585,9 +585,10 @@ fn derives(at: &At, before: &str) -> Option<Vec<Value>> {
     }
     let index = &at.facts.index;
     let item = |name: &str| json!({ "label": name, "kind": completion_kind(Kind::Derive, None) });
-    let public = names::public_externals(&at.pkg.read);
+    let all = names::given_by(&at.pkg.read);
     let given = |path: &str| -> Vec<String> {
-        index.external.iter().filter(|(u, (m, _, k))| *k == Kind::Derive && m == path && public.contains(u)).map(|(_, (_, x, _))| x.clone()).collect()
+        let here = all.iter().filter(|(m, _)| m == path).filter_map(|(_, u)| index.external.get(u));
+        here.filter(|(_, _, k)| *k == Kind::Derive).map(|(_, x, _)| x.clone()).collect()
     };
     let last = written.rsplit([',', ' ', '\n']).next().unwrap_or("");
     let mut found: Vec<String> = match last.strip_suffix('.') {
@@ -994,8 +995,9 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
     // (a derive after a type of its name, which is offered as it is)
     let mut given: Vec<_> = index.external.iter().collect();
     given.sort_by_key(|(u, (.., kind))| (*kind == Kind::Derive, **u));
+    let on: HashSet<usize> = names::given_by(&at.pkg.read).into_iter().filter(|(m, _)| *m == path).map(|(_, u)| u).collect();
     for (u, (module, name, kind)) in given {
-        if *module == path && public.contains(u) {
+        if (*module == path && public.contains(u)) || on.contains(u) {
             put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
         }
     }

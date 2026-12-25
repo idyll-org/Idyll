@@ -156,6 +156,11 @@ fn a_derive_entered_is_used_by_the_entries_after_it() {
     define(&mut s, "@derive_macro(Named)\nnamed : Data -> List Decl ! Elab\nnamed d = Std.Elab.Decl.Source (\"nameOf\" ++ Std.Elab.dataName d ++ \" = 7\") :: Nil");
     define(&mut s, "@derive(Named)\ndata Shape = Dot");
     assert_eq!(type_of(&mut s, "nameOfShape"), "Int");
+    // a type of its name entered before it is still there after it
+    let mut t = Session::default();
+    define(&mut t, "data Named = Is Int");
+    define(&mut t, "@derive_macro(Named)\nnamed : Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab\nnamed d = Nil");
+    assert_eq!(type_of(&mut t, "Named.Is 1"), "Named");
     // and one of another package's
     define(&mut s, "use Std.Macro (Reflect)");
     define(&mut s, "@derive(Reflect)\ndata Size = Small | Large");

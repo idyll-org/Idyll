@@ -291,8 +291,10 @@ fn a_private_derive_is_private() {
 
 /// A package that gives on the derives of another, and one of its own of a
 /// name the other has.
-const GIVEN_ON: &str = "@pub\nuse Derives (Names, Tag)\nuse Std.Elab (Data, Decl, Elab)\n\n\
-                        @pub\n@derive_macro(Fields)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n";
+const GIVEN_ON: &str = "@pub\nuse Derives (Names, Tag)\n@pub\nuse Kit.Inner (Both)\nuse Std.Elab (Data, Decl, Elab)\n\n\
+                        @pub\n@derive_macro(Fields)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n\n\
+                        module Inner where\n  use Std.Elab (Data, Decl, Elab)\n\n  @pub\n  data Both = Both\n\n  \
+                        @pub(pkg)\n  @derive_macro(Both)\n  both : Data -> List Decl ! Elab\n  both d = Nil\n";
 
 #[test]
 fn a_derive_is_given_on_with_pub_use() {
@@ -308,6 +310,9 @@ fn a_derive_is_given_on_with_pub_use() {
     // though the package using it does not depend on the one that has it
     let through = check(&[("Kit", &kit)], "use Kit (Names)\n\n@derive(Names)\ndata T = A | B\n\ncountT\n");
     assert!(through.is_empty(), "{through:#?}");
+    // a type given on does not give on the derive its package keeps
+    let kept = check(&[("Kit", &kit)], "use Kit (Both)\n\n@derive(Both)\ndata T = A Both\n\n1\n");
+    assert_eq!(kept, ["no derive Both in scope: used here"]);
     // the same derive by two ways is one derive
     let both = [("Derives", &lib), ("Kit", &kit)];
     let twice = check(&both, "use Kit (Names)\nuse Derives (Names)\n\n@derive(Names)\ndata T = A | B\n\ncountT\n");
@@ -323,6 +328,31 @@ fn a_derive_is_given_on_with_pub_use() {
 fn a_derive_is_not_used_in_the_package_that_has_it() {
     let own = "use Std.Elab (Data, Decl, Elab)\n\n@derive_macro(None)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n\n@derive(None)\ndata T = A\n\n1\n";
     assert_eq!(errors(own), ["the derive None is defined in this package: a derive is run while the package using it is compiled, so it comes from another"]);
+}
+
+#[test]
+fn a_public_derive_of_the_packages_own_is_said_to_be_its_own() {
+    let own = "module Kit where\n  use Std.Elab (Data, Decl, Elab)\n\n  @pub\n  @derive_macro(Mine)\n  mine : Data -> List Decl ! Elab\n  mine d = Nil\n\nuse Main.Kit (Mine)\n\n@derive(Mine)\n@pub\ndata T = A\n\n1\n".replace("Main.Kit", "App.Kit");
+    let said = "the derive Mine is defined in this package: a derive is run while the package using it is compiled, so it comes from another";
+    assert_eq!(errors(&own), [said]);
+    assert_eq!(errors(&own.replace("@derive(Mine)", "@derive(Kit.Mine)")), [said]);
+    // one of the package's own is not what is meant where another is there
+    let both = "use Derives (Names)\nuse Std.Elab (Data, Decl, Elab)\n\n@derive_macro(Names)\nmine : Data -> List Decl ! Elab\nmine d = Nil\n\n@derive(Names)\ndata T = A | B\n\ncountT\n";
+    assert_eq!(value(both), "2");
+}
+
+#[test]
+fn a_derive_is_found_from_the_module_it_is_written_in() {
+    // one token a macro writes in two modules, in scope in one of them
+    let src = "use Derives (Names)\n\nmacro both where\n  ($d:ident) => @derive($d) data Q = Yy; module In where { @derive($d) @pub data Z = Zz }\n\nboth!(Names)\n\ncountQ\n";
+    let said = errors(src);
+    assert_eq!(said, ["no derive Names in scope: used here"], "{said:#?}");
+}
+
+#[test]
+fn a_use_of_one_derive_says_what_is_wrong() {
+    assert_eq!(errors("use Derives.Hidden\n\n1\n"), ["Hidden is private to Derives: used here"]);
+    assert_eq!(errors("use Derives.Names as N\n\n1\n"), ["Derives.Names is a derive, and only a module takes an alias: bring it by its own name"]);
 }
 
 #[test]

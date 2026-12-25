@@ -2201,13 +2201,13 @@ fn opened(mut compiled: CompiledPackage) -> CompiledPackage {
 
 /// The names a compiled package's root module gives, as `use` brings them:
 /// not the checker's own (instances, defaults), which come with any `use`.
+/// A derive is there as it is bound, `#derive@Lexer`, apart from a type of
+/// its name.
 fn names_of(compiled: &CompiledPackage) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for (path, name, u, _) in &compiled.names.exports {
-        // (a derive by the name a `use` brings it by)
-        let derive = compiled.names.derives.iter().find(|(d, ..)| d == u).map(|(_, x, _)| x);
-        let name = derive.unwrap_or(name);
-        if path.is_empty() && !name.starts_with('#') && !name.starts_with("__") && !names.contains(name) {
+        let derive = compiled.names.derives.iter().any(|(d, ..)| d == u);
+        if path.is_empty() && (derive || !name.starts_with('#')) && !name.starts_with("__") && !names.contains(name) {
             names.push(name.clone());
         }
     }
@@ -2254,7 +2254,7 @@ fn defined_in(program: &idyllic_ast::Program) -> Vec<String> {
         }
     }
     for (_, x) in &program.derive_macros {
-        add(&x.node);
+        add(&rename::derive_key(&x.node));
     }
     names
 }
@@ -2278,10 +2278,14 @@ fn use_line(u: &idyllic_ast::Use) -> String {
 }
 
 /// `use` of `package`'s `names`, but those in `hidden`: all of them, `use
-/// P`, when none is hidden; none, when all are.
+/// P`, when none is hidden; none, when all are. (A type and a derive of one
+/// name are one name to a `use`: both, or neither.)
 fn use_some(package: &str, names: &[String], hidden: &[String]) -> Option<String> {
-    let left: Vec<&String> = names.iter().filter(|n| !hidden.contains(n)).collect();
-    if left.len() == names.len() {
+    let plain = |x: &String| x.strip_prefix(rename::DERIVE).unwrap_or(x).to_string();
+    let gone: Vec<String> = names.iter().filter(|n| hidden.contains(n)).map(plain).collect();
+    let mut left: Vec<String> = names.iter().map(plain).filter(|n| !gone.contains(n)).collect();
+    left.dedup();
+    if gone.is_empty() {
         return Some(format!("use {package}"));
     }
     if left.is_empty() {

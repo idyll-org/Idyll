@@ -44,7 +44,8 @@ writes that trait's instances. One `use` then brings both: `use Std.Macro
 a name like any other. It is as visible as its function; `use M`, `use M.*`
 and `use M.Lexer` bring it too; `@pub use` gives it on, so that a package may
 offer at its root a derive written in one of its modules, or another
-package's; and `@derive(Scythe.Lexer)`, with its path, needs no `use`.
+package's; and `@derive(Scythe.Lexer)`, with its path, needs no `use`. A
+module written inside a file has its own `use`s, for derives as for the rest.
 Importing the function, `use Scythe.Derive (deriveLexer)`, is importing a
 function: it can be called, in a test say, and brings no derive.
 

@@ -742,6 +742,19 @@ pub fn public_externals(read: &Read) -> HashSet<usize> {
         .collect()
 }
 
+/// What each module of the packages depended on gives anyone, its own and
+/// what it gives on with `@pub use`: the module, as a `use` writes it, and
+/// the unique of each thing.
+pub fn given_by(read: &Read) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for (alias, p) in read.compiled() {
+        for (path, _, u, _) in p.names.exports.iter().filter(|(.., v)| *v == idyllic_ast::Visibility::Public) {
+            out.push((if path.is_empty() { alias.to_string() } else { format!("{alias}.{}", path.join(".")) }, *u));
+        }
+    }
+    out
+}
+
 fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, String, Kind)> {
     let mut out = HashMap::new();
     for (alias, p) in compiled {
