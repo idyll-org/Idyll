@@ -6,16 +6,16 @@ The suite in `bench/suite/` has eight cross-language tasks: `fib`,
 into a native executable for both of Idyll's runtimes and timed. Glade and
 Silo share one back end, which reads the Cut, inlines and specializes it,
 and lowers it to AxCut; so where Idyll is slow, the cause is the Cut Idyll
-hands them. This document gives the times, says which parts of that
-Cut were the cause, and what change to the lowering would remove each.
+hands them. This document gives the times, measured on 2026-12-07, and says
+which parts of that Cut were the cause. Most of them have been fixed since:
+"Since" below has the times after, and each cause says what is left of it.
 
 ## Setup
 
 - **Machine.** A 4-core Linux VM (`nproc` = 4), Intel Xeon @ 2.10GHz, 15GB,
   Linux 6.18 x86-64. Nothing else ran during the measurements.
 - **Runtimes.** Glade and Silo, as installed on 2026-12-07.
-- **Idyll.** `idyllic`, built `--release` from 7559f8d3
-  (`claude/confident-pascal-n6o5o8`).
+- **Idyll.** `idyllic`, built `--release` from 7559f8d3.
 - **Method.** Each program is built ahead of time into a native executable
   for each of Idyll's two runtimes, and the whole process is timed by wall
   clock, start-up included.
@@ -26,8 +26,8 @@ Cut were the cause, and what change to the lowering would remove each.
     `idyllic -o` builds the executable.
 - **Runs and answers.** Each executable runs 7 times. The tables give the
   median; `results.tsv` has the minimum too, and every run.
-- **Reproducing it.** `bench/suite/run.sh` builds and times everything; see
-  "Files" at the end.
+- **Reproducing it.** `bench/suite/run.sh` builds and times everything, with
+  the `idyllic` that `IDYLLIC` names; see "Files" at the end.
 
 **About noise.** This VM's absolute times move by up to about 30% between
 runs of the whole suite: `binarytrees` on Glade took 3.1s in one run and
@@ -60,8 +60,8 @@ Answers: `fib` 2178309, `binarytrees` 733200515072, `matmul` 1045520,
 | --- | ---: | ---: |
 | range over the tasks | 1.5–4.4 | 1.2–4.3 |
 
-**`mandelbrot` on one thread.** When these tables were measured, Idyll had
-no threads, so the program runs the eight bands one after another.
+**`mandelbrot` on one thread.** The program runs its eight bands one after
+another: when these tables were measured, Idyll had no threads.
 
 ### Since: what has been fixed
 
@@ -72,9 +72,8 @@ no threads, so the program runs the eight bands one after another.
   `binarytrees` on Silo went from 2185ms to 1985ms. These are from a
   later, busier run than the tables.
 - **Threads, channels and STM** are in Idyll (`Std.Thread`, `Std.Stm`),
-  bound to the runtimes' natives. So `pipeline` and `contention` now have
-  Idyll versions.
-
+  bound to the runtimes' natives, so `pipeline` and `contention` have Idyll
+  versions.
 - **Causes 3 and 4 below**, for the most part (PR #74). `MArray.readOr`
   is one native read. A `case` on a call is the call's continuation. A
   lambda of several binders has a `def` of its own for its body. And a
@@ -114,12 +113,13 @@ restart. `pipeline` prints 19999900000, and `contention` prints the same
   that matters).
 - **`binarytrees` on Silo.** On Glade it pays for cause 2.
 
-## What made Idyll slow, and what would fix it
+## What made Idyll slow
 
-Each cause is in the Cut Idyll emits. Each was checked by changing only
-what it names and re-timing (`diagnose.sh`, Silo unless stated). Timings in
-this section are medians of 5 interleaved runs, taken from a later run than
-the tables.
+Each cause was in the Cut Idyll emitted on 2026-12-07, which is what is
+described and shown here; **Now** says what is left of it. Each was checked
+by changing only what it names and re-timing (on Silo unless stated).
+Timings in this section are medians of 5 interleaved runs, taken from a later
+run than the tables.
 
 | variant | ms |
 | --- | ---: |
@@ -167,7 +167,12 @@ The back end's inliner removes none of this. Writing the test as
 `4.0 < x*x + y*y` makes it `prim ltF`, and the time falls from 12.4s to
 0.44s.
 
-**Fix, in the lowering.**
+**Now.** The prelude names every comparison of its own types, so
+`mandelbrot`'s test is a call of `floatGt` and builds nothing. An instance of
+a program's own is as it was: with `instance PartialOrd P` giving only `<`,
+each `a > b` at `P` builds the dictionary. Two changes to the lowering would
+remove that:
+
 - `specialize` should resolve a default method at a known instance too. One
   way: when an instance is checked, give each method it leaves to the
   default a definition of its own, elaborated at that instance (for Float,
@@ -179,11 +184,6 @@ The back end's inliner removes none of this. Writing the test as
   dictionary, such as generic code or calls through `Ord a =>`, would then
   stop allocating it per call, and the default closures inside it would
   refer to the `val` and not rebuild it.
-
-**A stop-gap in the prelude.** Give `instance PartialOrd Float` (and
-`Float32`, `Char`, `String`) explicit `(>)`, `(<=)` and `(>=)`, as
-`instance PartialOrd Int` has. That fixes the program here, and any other
-that compares `Float`s with them, but not user-defined instances.
 
 ### 2. `>=`, `<=` and `!=` on `Int` leave a join point that the back end splits into a second function (mandelbrot 1.5×, binarytrees 1.2× on Glade)
 
@@ -208,11 +208,8 @@ With every test in mandelbrot written with `<`, it runs in 287ms against
 million times): written with `<`, it takes 2968ms against 3651ms. It also
 happens in `St.forRange`, whose test is `lo >= hi`.
 
-**Fix.** Lower `intGe`, `intLe`, `intGt` and `intNe` (and `Int`'s `>=`,
-`<=`, `>`, `!=`) straight to Cut's `ge`, `le`, `gt` and `ne` prims in
-`idyllic-cut/src/lower/natives.rs`, as `intLt` is lowered to `lt`. A more
-general fix would be in the Cut that Idyll emits for `if c then False else
-True`: emit the negated comparison, or swap the branches.
+**Now** fixed: `intGe`, `intLe`, `intGt` and `intNe` are Cut's `ge`, `le`,
+`gt` and `ne`, as `intLt` is `lt`.
 
 ### 3. Linear arrays: every read allocates about six objects, and `forRange`'s step allocates a closure and a tuple (matmul: 12× on Silo, until PR #74)
 
@@ -242,25 +239,11 @@ removes the closures and the tuple: 2300ms becomes 1860ms. The reads are
 most of what remains. (PR #74, under "Since" above, took matmul on Silo
 from 1991ms to 159ms.)
 
-**Fixes, largest first:**
-- **Do not materialize what a linear native gives back.** `marrayGet` and
-  `marrayLen` return their array unchanged, so `case marrayGet m i of (b,
-  m2) -> body` can be lowered as `prim stGetArray(m, i; μ̃ x.` body with
-  `b := x` and `m2 := m`, with no pair and no box. The lowering knows the
-  natives' types, so it can do this for every native whose result is `(x
-  [], <the linear argument>)`. Better still, give `MArray` a native
-  `readOr` (a bounds-checked `stGetArray` with a default), so the read is
-  not the `marrayLen`, then `Maybe`, then pair chain that `tryRead` and
-  `readOr` make now.
-- **Fold a constructor that is cased on at once.** In the Cut Idyll emits,
-  `<C(xs) | μ̃ v. <v | case {C(ys) => …}>>` should be reduced
-  (case-of-known-constructor through a `μ̃`), which the back end's inliner
-  does not do today. This pattern comes from inlining the library's
-  wrappers (`readOr` around `tryRead` around `marrayGet`), so either
-  Idyll's lowering or the back end's inliner could do it.
-- **Uncurry lambdas of several binders** that are passed where the callee
-  applies all their arguments at once (`forRange`'s `f lo st`). Lower them
-  to one method of two parameters instead of a closure returning a closure.
+**Now.** `MArray.readOr` is one native, a bounds-checked `stGetArray` with a
+default, its result bound straight to the caller's `case`; and `forRange`'s
+step is one method of two parameters. What is left is the state tuple, built
+again each step, the box around what a read gives (`a []`), and, on Glade,
+the bounds test's join point.
 
 ### 4. `wordfreq`: the hash table, not the strings (1.4× on Silo, until PR #74)
 
@@ -281,31 +264,26 @@ That is two indirect calls and a closure for each comparison, where a
 table specialized to `String` would call the string comparison. `place` returns
 its answer as `#tuple(Pair(idx, found))` inside another `Pair`.
 
-**Fixes.**
-- Cause 3's fixes for the reads.
-- Have `specialize` resolve methods reached through a superclass of a known
-  instance, not only those of the instance itself. After the back end's
-  inliner has made `insertWith_str_i64`, `hk` is a known constant, but by
-  then it is too late for the checker. So either Idyll specializes Std's
-  generic functions at their instances before lowering (as the back end's
-  `specialize` does for types), or the dictionary must be a `val` (cause 1)
-  so that the inliner can see through it.
+**Now.** The reads are cause 3's one native. The keys are still compared
+through the superclass. To remove that, have `specialize` resolve
+methods reached through a superclass of a known instance, not only those of
+the instance itself. After the back end's inliner has made
+`insertWith_str_i64`, `hk` is a known constant, but by then it is too late
+for the checker. So either Idyll specializes Std's generic functions at their
+instances before lowering (as the back end's `specialize` does for types), or
+the dictionary must be a `val` (cause 1) so that the inliner can see through
+it.
 
 ## Summary
 
 Where Idyll's Cut is calls, prims and known constructors (`fib`, `rbtree`,
-`binarytrees` on Silo), it has none of these costs. It is slow where three
-habits of its lowering meet a hot loop:
+`binarytrees`), it is fast, and since the fixes `mandelbrot` and `matmul` are
+too. What still costs, where it meets a hot loop:
 
-- trait methods it cannot resolve statically, mainly defaults, are paid
-  for by building a dictionary per call;
-- `>=`, `<=` and `!=` are a bool and a branch rather than a prim;
-- linear arrays give back a pair and a box for every read.
-
-The first two are small changes to the lowering (or, as a stop-gap, to the
-prelude). Avoiding the first takes `mandelbrot` on Silo from 12.4s to
-0.44s, and avoiding both, to 0.29s. The third is what `matmul` and, in
-part, `wordfreq` need.
+- a method reached through a superclass is two indirect calls, and a default
+  method at an instance of the program's own builds the dictionary as well;
+- state threaded through a loop as a tuple is a tuple built each step, and a
+  value read out of a linear array comes in a box.
 
 ## Files
 
@@ -313,8 +291,8 @@ In `bench/suite/`:
 
 - `idyll/*.idl`: the programs.
 - `run.sh [RUNS] [TASK…]`: builds and times everything, and writes
-  `work/results.tsv` (every run). `wordfreq` reads `work/corpus.txt`, a
-  3MB text that is not kept here, and is skipped without it.
-
-`diagnose.sh` and its variants, which the explanations above used, are not
-kept.
+  `work/results.tsv` (every run). `IDYLLIC` names the `idyllic` to build
+  with, by its whole path (`IDYLLIC=$PWD/target/release/idyllic
+  bench/suite/run.sh` after `cd compiler && cargo build --release`), and
+  `GLADE` the `glade`. `wordfreq` reads `work/corpus.txt`, a 3MB text that
+  is not kept here, and is skipped without it.
