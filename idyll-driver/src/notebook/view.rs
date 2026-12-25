@@ -728,7 +728,10 @@ impl View {
             Piece::Cell(i) => (self.notebook.cells()[*i].body.start, self.notebook.cell_text(*i)),
             Piece::Prose(r) => (r.start, &self.notebook.text[r.clone()]),
         };
-        let mut e = CellEditor::new(if let Piece::Cell(i) = piece { i } else { usize::MAX }, text, mode);
+        let mut e = match piece {
+            Piece::Cell(i) => CellEditor::new(i, text, mode),
+            Piece::Prose(_) => CellEditor::new(usize::MAX, text, mode).prose(),
+        };
         match at {
             Where::First(column) => e.put_line_col(0, column),
             Where::Last(column) => e.put_line_col(usize::MAX, column),
@@ -4511,6 +4514,13 @@ mod tests {
         let before = cursor_at(&mut v, 40, 20);
         press(&mut v, "iZ");
         assert_eq!(cursor_at(&mut v, 40, 20), (before.0 + 1, before.1), "the screen does not jump");
+    }
+
+    #[test]
+    fn enter_in_text_adds_no_code_indent() {
+        let mut v = View::new(Notebook::new(Path::new("P.lidl"), "Here is the proof\n".to_string()), None).plain();
+        press(&mut v, "A⏎next where⏎x");
+        assert_eq!(v.notebook.text, "Here is the proof\nnext where\nx\n");
     }
 
     #[test]

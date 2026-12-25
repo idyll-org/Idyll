@@ -66,6 +66,9 @@ pub struct CellEditor {
     redo: Vec<(String, usize)>,
     /// what `y` and `d` copied, and `p` pastes
     register: String,
+    /// whether the text is prose, not code: `Enter` then keeps the line's
+    /// indent and adds none after a keyword
+    prose: bool,
 }
 
 impl CellEditor {
@@ -84,7 +87,15 @@ impl CellEditor {
             undo: Vec::new(),
             redo: Vec::new(),
             register: String::new(),
+            prose: false,
         }
+    }
+
+    /// The editor on prose, not code: `Enter` keeps the line's indent and
+    /// adds none.
+    pub fn prose(mut self) -> Self {
+        self.prose = true;
+        self
     }
 
     /// Everything selected, as `%` does in Helix.
@@ -210,13 +221,15 @@ impl CellEditor {
     }
 
     /// Enter at the cursor: a new line, indented as the one it leaves, and
-    /// two more after a line that ends with `=`.
+    /// in code two more after a line that ends with `=` or with the word
+    /// `where`, `of` or `let`.
     fn newline(&mut self) {
         let (line, _) = self.position();
         let mut indent = self.indent_of(line);
         let before: String = self.text.slice(self.line_start(line)..self.cursor).chars().collect();
         let t = before.trim_end();
-        if t.ends_with('=') || t.ends_with("where") || t.ends_with("of") || t.ends_with("let") {
+        let ends_with_word = |w: &str| t.strip_suffix(w).is_some_and(|rest| rest.chars().next_back().is_none_or(|c| Self::class(c) != 1));
+        if !self.prose && (t.ends_with('=') || ["where", "of", "let"].into_iter().any(ends_with_word)) {
             indent.push_str("  ");
         }
         self.insert(&format!("\n{indent}"));
@@ -522,6 +535,23 @@ mod tests {
         keys(&mut e, "steps : Int -> Int⏎steps n =⏎n⎋");
         assert_eq!(e.body(), "steps : Int -> Int\nsteps n =\n  n\n");
         assert_eq!(e.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn enter_indents_after_a_keyword_only_as_a_whole_word() {
+        let mut e = CellEditor::new(0, "", Mode::Insert);
+        keys(&mut e, "go = proof⏎x⏎case n of⏎y");
+        assert_eq!(e.body(), "go = proof\nx\ncase n of\n  y\n");
+        let mut e = CellEditor::new(0, "", Mode::Insert);
+        keys(&mut e, "outlet⏎a⏎  where⏎b⏎(let⏎c");
+        assert_eq!(e.body(), "outlet\na\n  where\n    b\n    (let\n      c\n");
+    }
+
+    #[test]
+    fn enter_in_prose_keeps_only_the_indent() {
+        let mut e = CellEditor::new(0, "", Mode::Insert).prose();
+        keys(&mut e, "Here is the proof of⏎next⏎  x =⏎y");
+        assert_eq!(e.body(), "Here is the proof of\nnext\n  x =\n  y\n");
     }
 
     #[test]
