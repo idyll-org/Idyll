@@ -76,7 +76,10 @@ digitOf c =
 
 digitsIn : Int -> String -> Int
 digitsIn base chunk =
-  V.foldl (\(acc : Int) (c : Char) -> acc * base + digitOf c) 0 (V.fromArray (stringToChars chunk))
+  chunk
+    |> stringToChars
+    |> V.fromArray
+    |> V.foldl (\(acc : Int) (c : Char) -> acc * base + digitOf c) 0
 
 digits : Parser String String
 digits = P.takeWhile1P "a digit" Ch.isDigit
@@ -114,7 +117,7 @@ exponentDigits : Parser String Int
 exponentDigits =
   let grow = \(acc : Int) (c : Char) -> if acc > exponentLimit then acc else acc * 10 + digitOf c
   in P.label "an integer" (P.map (\(ds : String) ->
-    V.foldl grow 0 (V.fromArray (stringToChars ds))) digits)
+    ds |> stringToChars |> V.fromArray |> V.foldl grow 0) digits)
 
 -- `e7`, `E-3`, `e+2`: the power of ten. One too long for an `Int` stops at
 -- `exponentLimit`, rather than wrapping round to a small one.
@@ -322,7 +325,7 @@ manyBlock
   -> Parser String c
   -> Parser String b
 manyBlock sc ref indent f p =
-  let next = P.optional (P.try (P.skipThen C.eol (indentGuard sc Greater ref)))
+  let next = indentGuard sc Greater ref |> P.skipThen C.eol |> P.try |> P.optional
   in P.bind next (\(lvl : Maybe Int) ->
     P.bind (P.optional P.eof) (\(done : Maybe ()) ->
       case (lvl, done) of

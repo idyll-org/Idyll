@@ -148,7 +148,7 @@ okPtr (Ok p) = p
 okPtr (Err e) = Ffi.null
 
 slot : Ptr -> Int -> Function ! Process
-slot api i = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.offset api (8 + 8 * i))))
+slot api i = Ffi.offset api (8 + 8 * i) |> Ffi.readPtr |> okPtr |> Ffi.functionAt
 
 apiOf : System -> Ptr
 apiOf (System.System api s mine) = api
@@ -343,7 +343,7 @@ mira_idyll_run : Int -> Int -> () ! Process
 mira_idyll_run s user =
   let one = Ptr.Ptr user
       mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
-      body = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.field one running 1)))
+      body = Ffi.field one running 1 |> Ffi.readPtr |> okPtr |> Ffi.functionAt
       r = Ffi.callUnit body (Arg.Int s :: Arg.Int (Ffi.address mine) :: Nil)
   in told s mine
 
@@ -394,7 +394,7 @@ mira_idyll_hook : Int -> Int -> Int -> () ! Process
 mira_idyll_hook s entity user =
   let one = Ptr.Ptr user
       mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
-      body = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.field one running 1)))
+      body = Ffi.field one running 1 |> Ffi.readPtr |> okPtr |> Ffi.functionAt
       r = Ffi.callUnit body (Arg.Int s :: Arg.Int entity :: Arg.Int (Ffi.address mine) :: Nil)
   in told s mine
 

@@ -42,5 +42,5 @@ main () =
   in printLines #[
     "primes at 3: " ++ at 3,
     "primes at 9: " ++ at 9,
-    "double 21: " ++ showInt (toInt (double (fromInt 21)))
+    "double 21: " ++ (fromInt 21 |> double |> toInt |> showInt)
   ]

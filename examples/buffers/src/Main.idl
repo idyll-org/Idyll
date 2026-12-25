@@ -156,7 +156,7 @@ main () =
     "reversed: " ++ shown bytes (runMem reversed),
     "read after free: " ++ shown word (runMem afterFree),
     "past the end: " ++ shown word (runMem pastTheEnd),
-    "leaked: " ++ unwords (L.map showInt (leakedBy leaky))
+    "leaked: " ++ (leaky |> leakedBy |> L.map showInt |> unwords)
   ]
 
 @test
