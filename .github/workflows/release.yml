@@ -378,9 +378,10 @@ jobs:
   # every job after it. Not in a run that was cancelled (`edge`'s, when a newer push replaces it).
   #
   # Published when `checks`, `extension` and every required target of
-  # `build` passed (an experimental one may fail, as before), and `apple`
-  # either passed or did not finish: cancelled, which is how a job that no
-  # runner took ends. An `apple` that ran and failed fails this, as a required
+  # `build` passed (an experimental one may fail, as before, or find no
+  # runner, which makes `build` as a whole cancelled: the step below fails if
+  # a required target's archives are not there), and `apple` either passed or
+  # did not finish: cancelled, which is how a job that no runner took ends. An `apple` that ran and failed fails this, as a required
   # target does.
   #
   # Any job of the run can upload an artifact under any name, so a file is
@@ -391,7 +392,7 @@ jobs:
     if: >-
       ${{ !cancelled()
       && needs.checks.result == 'success'
-      && needs.build.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'cancelled')
       && needs.extension.result == 'success'
       && needs.apple.result != 'failure' }}
     runs-on: ubuntu-latest

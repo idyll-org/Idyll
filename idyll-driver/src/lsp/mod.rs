@@ -302,25 +302,33 @@ impl Server<'_> {
                 }
                 continue;
             };
+            // the open files, to lint and to tell
+            let opened: Vec<(usize, PathBuf, String)> = pkg.read.modules.iter().enumerate().filter(|(_, m)| open.contains_key(&m.disk)).map(|(i, m)| (i, m.disk.clone(), m.text.clone())).collect();
             // and the lints of each file the editor has open (docs/LINT.md),
-            // once the checker is done with the package
-            for m in &pkg.read.modules {
-                if !open.contains_key(&m.disk) {
-                    continue;
-                }
-                let lints: Vec<Value> = lints(&m.disk, &m.text).iter().map(|d| lint_diagnostic(d, &m.text, encoding)).collect();
+            // once the checker is done with the package, with the facts its
+            // features are answered from (its part, or the package whole)
+            for (index, disk, text) in &opened {
+                // (only while the file is as it was when they were worked out)
+                let said = match self.state.focused(p, *index) {
+                    Some((pkg, f)) if f.analysis.sources.file(*index).text == *text => {
+                        let checked = crate::lint::Checked { read: &pkg.read, analysis: &f.analysis, index: &f.index, module: *index };
+                        lints(disk, text, Some(&checked))
+                    }
+                    _ => lints(disk, text, None),
+                };
+                let lints: Vec<Value> = said.iter().map(|d| lint_diagnostic(d, text, encoding)).collect();
                 if lints.is_empty() {
                     continue;
                 }
-                match found.iter_mut().find(|(p, _)| *p == m.disk) {
+                match found.iter_mut().find(|(p, _)| p == disk) {
                     Some((_, list)) => list.extend(lints),
-                    None => found.push((m.disk.clone(), lints)),
+                    None => found.push((disk.clone(), lints)),
                 }
             }
             // (each open file is told, if only that nothing is wrong)
-            for m in &pkg.read.modules {
-                if open.contains_key(&m.disk) && !found.iter().any(|(p, _)| *p == m.disk) {
-                    found.push((m.disk.clone(), Vec::new()));
+            for (_, disk, _) in &opened {
+                if !found.iter().any(|(p, _)| p == disk) {
+                    found.push((disk.clone(), Vec::new()));
                 }
             }
             let mut now: HashSet<PathBuf> = HashSet::new();
@@ -417,8 +425,17 @@ impl Server<'_> {
             "textDocument/documentSymbol" => return Ok(doc_text.map_or(json!([]), |t| features::document_symbols(&code(&t), encoding))),
             "textDocument/codeAction" => {
                 let path = self.state.docs.get(&uri).map(|d| d.path.clone());
+                // the checker's facts, if the package is analysed as the file is now
+                let at = path.as_ref().and_then(|path| self.state.package_of(path));
+                let analysed = at.and_then(|(i, m)| self.state.analysed(i).map(|(_, f)| (i, f, m)));
                 return Ok(match (doc_text, path) {
-                    (Some(t), Some(path)) => code_actions(&uri, &path, &t, p, encoding),
+                    (Some(t), Some(path)) => {
+                        let checked = analysed.as_ref().filter(|(_, f, m)| f.analysis.sources.file(*m).text == t).and_then(|(i, f, m)| {
+                            let read = &self.state.packages.get(*i)?.as_ref()?.read;
+                            Some(crate::lint::Checked { read, analysis: &f.analysis, index: &f.index, module: *m })
+                        });
+                        code_actions(&uri, &path, &t, p, encoding, checked.as_ref())
+                    }
                     _ => json!([]),
                 });
             }
@@ -637,9 +654,14 @@ const FIX_ALL: &str = "source.fixAll.idyll";
 
 /// What `idyll lint` finds in `text`, the file at `path`, with its
 /// package's `[lint]` table.
-fn lints(path: &std::path::Path, text: &str) -> Vec<idyllic_diagnostics::Diagnostic> {
+/// The checker's facts are used where `checked` gives them, for the text
+/// as it was analysed.
+fn lints(path: &std::path::Path, text: &str, checked: Option<&crate::lint::Checked<'_>>) -> Vec<idyllic_diagnostics::Diagnostic> {
     let (config, _) = crate::lint::config_for(path);
-    idyllic_lint::lint(text, &idyllic_lint::NoFacts, &config).diagnostics
+    match checked {
+        Some(c) => idyllic_lint::lint(text, c, &config).diagnostics,
+        None => idyllic_lint::lint(text, &idyllic_lint::NoFacts, &config).diagnostics,
+    }
 }
 
 /// A lint as the protocol has it: from `idyll lint`, with its rule as its
@@ -674,14 +696,14 @@ fn lint_diagnostic(d: &idyllic_diagnostics::Diagnostic, text: &str, encoding: En
 
 /// The quick fixes for the lints in the range asked about, each its own
 /// action, and one that makes every safe fix in the file.
-fn code_actions(uri: &str, path: &std::path::Path, text: &str, p: &Value, encoding: Encoding) -> Value {
+fn code_actions(uri: &str, path: &std::path::Path, text: &str, p: &Value, encoding: Encoding, checked: Option<&crate::lint::Checked<'_>>) -> Value {
     let lines = Lines::new(text, encoding);
     let (from, to) = p.get("range").map_or((0, text.len()), |r| {
         (r.get("start").map_or(0, |s| lines.offset_of(s)), r.get("end").map_or(text.len(), |e| lines.offset_of(e)))
     });
     let only: Option<Vec<String>> = p.pointer("/context/only").and_then(Value::as_array).map(|o| o.iter().filter_map(Value::as_str).map(str::to_string).collect());
     let wants = |kind: &str| only.as_ref().is_none_or(|o| o.iter().any(|k| kind == k || kind.starts_with(&format!("{k}."))));
-    let found = lints(path, text);
+    let found = lints(path, text, checked);
     let mut actions = Vec::new();
     if wants("quickfix") {
         for d in &found {

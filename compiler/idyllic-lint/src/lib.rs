@@ -43,6 +43,19 @@ pub trait Facts {
     fn type_at(&self, _span: Span) -> Option<String> {
         None
     }
+
+    /// The module the name written at `span` (just the name, its path left
+    /// out) is from, as a `use` writes it: `Std.Collections.Array`.
+    fn module_of(&self, _span: Span) -> Option<String> {
+        None
+    }
+
+    /// Every place the name bound at `binder` is written, in this file (its
+    /// binding among them, each just the name, its path left out); `None`
+    /// if the package writes it anywhere else too.
+    fn uses_in_file(&self, _binder: Span) -> Option<Vec<Span>> {
+        None
+    }
 }
 
 /// No facts: only what the tree shows.

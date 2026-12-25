@@ -25,7 +25,11 @@ def expected(text):
     prints = [l[len("prints: "):] for l in lines if l.startswith("prints: ")]
     answer = next((l[len("answer: "):] for l in lines if l.startswith("answer: ")), None)
     code = int(next((l[len("exit: "):] for l in lines if l.startswith("exit: ")), "0"))
-    return "".join(p + "\n" for p in prints) + (answer or ""), code, "nondeterministic" in text
+    printed = "".join(p + "\n" for p in prints)
+    # no newline ends the last line printed: the answer follows it on its line
+    if "unterminated" in lines:
+        printed = printed[:-1]
+    return printed + (answer or ""), code, "nondeterministic" in lines
 
 
 def main():

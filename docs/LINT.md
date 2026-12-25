@@ -21,10 +21,10 @@ The default is `.`.
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links
-back to it. `guards` and `let-chain` are built; the others are known by
-name (so `@allow` of one is no mistake) and find nothing yet. Each is built
-in its own step, with a sweep of Std and the ports so that turning it on
-breaks nothing.
+back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path` and
+`ctor-prefix` are built. `codata-case` needs no check: the parser already
+refuses a lower-case destructor, so its name is known (an `@allow` of it is
+no mistake) and it finds nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|
@@ -61,6 +61,49 @@ There is no fix where a comment sits between the parts. A `where`
 equation of a definition whose signature binds a name gets an unsafe fix:
 there, the guarded local function can be lifted where the `if` was a
 closure, which runs the same but lowers to different Cut.
+
+### `compare-plus-one`
+
+Fires on `a < b + 1`, `a + 1 <= b`, `a <= b - 1` and `a > b - 1` where the
+checker says `a` is an `Int` and the comparison stands alone in its
+operator chain, or beside `and`, `or` or a pipe. Quiet on `Float`, where the
+two differ, and where the checker has nothing to say (a file being typed,
+a package with errors). `Int` wraps, so at the largest `Int` `b + 1` is the
+smallest and the two differ: the fix is safe only where what is given or
+taken the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and
+unsafe otherwise. Its safety is that arithmetic, not the corpus check,
+since the fix changes the sums the program does.
+
+### `repeated-path`
+
+Counts the names a file writes with their module's whole path in front,
+`Std.Collections.Array.all`, by the module the renamer resolved, not by
+text: `V.getOr` after `use Std.Collections.Vector as V` is short already,
+and `Term.Var` is a type's constructor. A path of one segment, `Net.read`
+inside Std, is as short as an alias, and is left alone. Two or more from one
+module fire, at the first. The fix adds a `use` after the file's last one
+(or at the top, after the module's own attributes) and shortens each: it
+brings the names into scope, `use M (a, b)`, where there are at most four
+and none is written elsewhere in the file; otherwise it gives the module an
+alias, its last segment or that segment's first letter or its segments'
+initials, the first that is free. Choosing a name is taste, so the fix is
+unsafe.
+
+### `ctor-prefix`
+
+Fires when two or more of a data type's constructors share a prefix and
+taking it off leaves a name that starts upper case: the type's name
+(`TermVar`), its initials or first letter (`VPub` and `VPriv` on `Vis`), or
+`Mk`. A constructor may share its type's name, as `Pair` does. Quiet where
+only one has the prefix, where what is left would start lower case
+(`Square` on `Shape`), and where it would be another constructor's name.
+For a `@pub` type there is no fix: renaming breaks every package that uses
+it (decision 7). For any other, the fix renames each constructor
+everywhere it is written, if the package writes them in this file alone
+and the new names are written nowhere in it; it is unsafe, since a `use`
+of another module's names could bring one of the new names in, and
+`--fix` checks the package after it. Elsewhere, an editor's rename (or
+`idyll rename`) changes every module.
 
 ### `let-chain`
 
@@ -193,7 +236,10 @@ section 4).
 The rules are `compiler/idyllic-lint`, beside `idyllic-format`, whose
 lossless tree they read: the parser turns `if` into `case` and keeps no
 comments, so an `if` chain and a hand-written `case` look the same to it.
-A rule that needs names or types asks for them through `Facts`.
+A rule that needs names or types asks for them through `Facts`: `idyll
+lint` analyses a file's package only once a rule asks, and the language
+server answers from the package it has analysed, while the file is as it
+was then.
 `idyll-driver/src/lint.rs` is the command, and the language server calls
 the same crate.
 
