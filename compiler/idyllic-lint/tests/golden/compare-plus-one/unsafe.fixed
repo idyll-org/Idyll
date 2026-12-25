@@ -1,0 +1,5 @@
+within : Int -> Int -> Bool
+within a b = a <= b
+
+below : Int -> Int -> Bool
+below a b = a < b or a >= b
