@@ -3420,7 +3420,8 @@ impl View {
         let key = text.trim();
         let room = (area.width as usize).saturating_sub(16).max(8);
         let (state, colour) = match self.try_ran.as_ref().filter(|(t, _, _)| t == key) {
-            _ if self.try_running > 0 => ("running…".to_string(), None),
+            // (the worker cannot yet be interrupted, so a loop runs on)
+            _ if self.try_running > 0 => ("running… (Esc leaves the box; a loop in it can't be stopped yet)".to_string(), None),
             Some((_, false, _)) => ("✓ ran".to_string(), Some(Color::Green)),
             Some((_, true, why)) => (format!("✗ {why}"), Some(Color::Red)),
             None => match self.try_type.as_ref().filter(|(t, _)| t == key) {
@@ -5745,6 +5746,7 @@ mod tests {
         assert_eq!(v.answer_box.text(), "2 * 21");
         let (_, top, _) = answer_box(&mut v, "try");
         assert!(top.contains("running"), "{top}");
+        assert!(top.contains("Esc leaves the box") && top.contains("can't be stopped yet"), "says what can be done while it runs: {top}");
         assert!(v.busy(), "the screen is looked at often while the worker is out");
     }
 
