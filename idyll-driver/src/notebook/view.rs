@@ -50,6 +50,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
 use ratatui::Frame;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,12 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// How wide the screen has to be for the side pane to go beside the
 /// notebook, rather than float over it.
 const SIDE_ROOM: u16 = 100;
+
+/// The last generation any notebook's load has had. Every notebook opened
+/// talks to the same worker, so its loads take their generations from
+/// here, and an answer about the notebook left (a check of the last
+/// lesson's exercise, say) is never taken for one about the notebook open.
+static GENERATIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Where keys go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -518,7 +525,7 @@ impl View {
     /// What the notebook is, for the worker: sent at the start and after
     /// every change to the file.
     pub fn load(&mut self) -> Request {
-        self.generation += 1;
+        self.generation = GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1;
         self.known += 1;
         self.loaded = false;
         self.tokens.clear();
@@ -4983,6 +4990,23 @@ mod tests {
         assert_eq!(colour, Some(Color::Green), "{top}");
         assert_eq!(std::fs::read_to_string(&progress).ok().as_deref(), Some("matching\n"));
         let _ = std::fs::remove_file(&progress);
+    }
+
+    #[test]
+    fn an_answer_meant_for_the_last_lesson_is_not_taken_for_the_next() {
+        // lesson 5's exercise passes on its first load, and the learner
+        // goes on to lesson 6 before the answer comes back
+        let (mut five, five_done) = lesson_view(4, "last");
+        let Request::Load { generation, .. } = five.load() else { panic!("a load") };
+        let asked = five.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        assert_eq!(asked.len(), 1, "the exercise checked");
+        let (mut six, six_done) = lesson_view(5, "next");
+        let Request::Load { generation: next, .. } = six.load() else { panic!("a load") };
+        assert_ne!(next, generation, "a new notebook's loads never repeat an old one's");
+        six.reply(Reply::Live { generation, input: String::new(), verdict: Verdict::Right(Vec::new()) });
+        let (_, top, colour) = answer_box(&mut six, "exercise");
+        assert!(colour != Some(Color::Green) && !six_done.exists(), "{top}");
+        let _ = (std::fs::remove_file(&five_done), std::fs::remove_file(&six_done));
     }
 
     #[test]
