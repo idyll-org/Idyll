@@ -260,7 +260,8 @@ impl Checker {
         let mut calls = vec![Vec::new(); lifted.len()];
         // (with what is shared kept so, and no data of literals computed:
         // see `Checker::judging`)
-        let bodies: Vec<Rc<Core>> = self.judging(|| {
+        let judged = |group: &[(usize, Rc<Core>)]| super::judging::Group::of(ctx, group, &lifted);
+        let bodies: Vec<Rc<Core>> = self.judging(judged(&lifted), || {
             self.sharing(|| self.consing(|| lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect()))
         });
         for (i, body) in bodies.iter().enumerate() {
@@ -295,8 +296,8 @@ impl Checker {
                 if ended.ends {
                     continue;
                 }
-                let within: HashMap<usize, &Ctx> = nested.iter().map(|n| (n.unique, &n.ctx)).collect();
-                if self.end_by_method(ctx, &group, &within).is_some_and(|e| e.ends) {
+                let members: Vec<(usize, Rc<Core>)> = round.iter().map(|&i| lifted[i].clone()).collect();
+                if self.follow(ctx, judged(&members), &lifted) {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
@@ -319,6 +320,17 @@ impl Checker {
         self.transparent.extend(unfolding.into_iter().filter(|(u, _)| !opaque.contains(u)));
         self.unfoldings += 1;
         !top.iter().any(|(u, ..)| opaque.contains(u))
+    }
+
+    /// What an instance's type says it is of, `Show (List a)`; `None` if it
+    /// is no instance's.
+    pub(super) fn instance_said(&self, mut lvl: Lvl, ty: &VTy) -> Option<Rc<Core>> {
+        let mut ty = self.force(ty.clone());
+        while let Value::Pi { name, icit: idyllic_ast::Icit::Auto | idyllic_ast::Icit::Implicit, cod, .. } = &*ty.clone() {
+            ty = self.force(self.apply(cod, vvar(lvl, name.clone())));
+            lvl += 1;
+        }
+        matches!(&*ty, Value::Opaque(t, ..) if self.traits.contains(t)).then(|| self.quote(lvl, ty))
     }
 
     /// A definition not seen to end reported, unless its type says so or it

@@ -109,8 +109,9 @@ pub mod grade;
 mod elab;
 mod eval;
 mod exports;
+mod follow;
 pub mod handlers;
-mod instances;
+mod judging;
 mod linear;
 mod literals;
 mod nats;
@@ -1529,6 +1530,11 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: persistent::Shared<Vec<RecDef>>,
+    /// where each is in that, as far as was looked; those of the packages
+    /// depended on; and what was found of them (see [`judging`])
+    rec_index: std::cell::RefCell<(usize, HashMap<usize, usize>)>,
+    recursions: Rc<Vec<judging::Recursions>>,
+    definitions: std::cell::RefCell<HashMap<usize, Rc<judging::Definition>>>,
     /// the next of the module's uniques, for what checking makes more of (see
     /// [`Checker::declare_recursive`])
     next_unique: usize,
@@ -2024,6 +2030,9 @@ pub fn check_module_placed(
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new().into(),
+        rec_index: Default::default(),
+        recursions: Default::default(),
+        definitions: Default::default(),
         next_unique: m.uniques.1,
         ctors: HashMap::new().into(),
         dtors: HashMap::new().into(),

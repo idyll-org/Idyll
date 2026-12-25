@@ -163,6 +163,7 @@ impl Checker {
             self.ops.extend(p.ops.iter().cloned());
             self.natives.extend(p.natives.iter().cloned());
         }
+        self.recursions = Rc::new(deps.iter().map(|p| super::judging::Recursions::of(p, &ctx)).collect());
         ctx
     }
 
