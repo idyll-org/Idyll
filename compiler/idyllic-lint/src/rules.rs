@@ -9,6 +9,7 @@ use crate::Context;
 use idyllic_diagnostics::Diagnostic;
 
 mod compare_plus_one;
+mod ctor_prefix;
 mod guards;
 mod let_chain;
 mod repeated_path;
@@ -64,7 +65,7 @@ pub const RULES: &[Rule] = &[
         summary: "constructors don't repeat their type's name",
         style: "\"Constructors are not prefixed\"",
         anchor: "constructors-are-not-prefixed",
-        check: None,
+        check: Some(ctor_prefix::check),
     },
     // (no check: the parser already refuses a lower-case destructor, so a
     // file with one is not read, and there is nothing left to find)
