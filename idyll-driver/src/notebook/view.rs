@@ -1767,8 +1767,9 @@ impl View {
     }
 
     /// What a live check came to: kept if it is about the box's text as it
-    /// is (or the exercise as it was last loaded), and otherwise dropped,
-    /// and the box checked again. What to send the worker, if anything.
+    /// is, checked against the notebook as it is (or about the exercise as
+    /// it was last loaded), and otherwise dropped, and the box checked
+    /// again. What to send the worker, if anything.
     fn live(&mut self, generation: u64, input: String, verdict: Verdict) -> Option<Request> {
         if !self.answered() {
             if generation == self.generation {
@@ -1779,7 +1780,7 @@ impl View {
         if self.box_asked.as_ref() == Some(&input) {
             self.box_asked = None;
         }
-        if input == self.answer_box.text() {
+        if input == self.answer_box.text() && generation == self.generation {
             self.said_of_box(input, verdict);
             None
         } else {
@@ -4989,6 +4990,29 @@ mod tests {
         let (_, top, colour) = answer_box(&mut v, "exercise");
         assert_eq!(colour, Some(Color::Green), "{top}");
         assert_eq!(std::fs::read_to_string(&progress).ok().as_deref(), Some("matching\n"));
+        let _ = std::fs::remove_file(&progress);
+    }
+
+    #[test]
+    fn an_answer_checked_against_the_notebook_before_an_edit_is_asked_again() {
+        let (mut v, progress) = lesson_view(1, "edited");
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        tab(&mut v);
+        typed(&mut v, "Type 1");
+        let more = v.reply(Reply::Live { generation, input: "T".into(), verdict: Verdict::Unfinished(String::new()) });
+        assert_eq!(lives(&more), vec!["Type 1".to_string()]);
+        // the notebook changes while `Type 1` is being checked against it
+        let Request::Load { generation: now, .. } = v.load() else { panic!("a load") };
+        let asked = v.reply(Reply::Loaded { generation: now, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        assert!(lives(&asked).is_empty(), "one check at a time");
+        let more = v.reply(Reply::Live { generation, input: "Type 1".into(), verdict: Verdict::Right(Vec::new()) });
+        assert!(matches!(more.as_slice(), [Request::Live { generation: g, input, .. }] if *g == now && input == "Type 1"), "asked again, of the notebook as it is: {:?}", lives(&more));
+        let (_, top, colour) = answer_box(&mut v, "answer");
+        assert!(colour != Some(Color::Green) && !progress.exists(), "{top}");
+        v.reply(Reply::Live { generation: now, input: "Type 1".into(), verdict: Verdict::Right(Vec::new()) });
+        let (_, top, colour) = answer_box(&mut v, "answer");
+        assert_eq!(colour, Some(Color::Green), "{top}");
         let _ = std::fs::remove_file(&progress);
     }
 
