@@ -17,7 +17,7 @@ use crate::editor::names::{self, Kind, Names, Target};
 use crate::editor::tree::{self, Tree};
 use idyllic_lexer::keyword::{self, Soft};
 use serde_json::{json, Value};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
 pub const TOKEN_TYPES: &[&str] = &[
@@ -153,6 +153,11 @@ impl Leaf<'_> {
         matches!(self.kind, "VSemi" | "Semi" | "VRBrace" | "RBrace")
     }
 
+    /// Whether what parts two items is here.
+    fn parts_items(&self) -> bool {
+        matches!(self.kind, "VSemi" | "Semi")
+    }
+
     fn opens_block(&self) -> bool {
         matches!(self.kind, "VLBrace" | "LBrace")
     }
@@ -191,40 +196,65 @@ fn soft_at(leaves: &[Leaf<'_>], i: usize) -> Option<Soft> {
     let soft = Soft::of(leaf.text)?;
     let before = i.checked_sub(1).map(|j| &leaves[j]);
     let next = leaves.get(i + 1).map_or("", |l| l.kind);
-    let starts_item = before.is_none_or(|b| b.ends_item() || b.opens_block() || b.attribute);
+    let starts_item = before.is_none_or(|b| b.parts_items() || b.opens_block() || b.attribute);
+    // the first `where` or `=` of the item, or its end
+    let then = || leaves[i..].iter().position(|l| matches!(l.kind, "Where" | "Equals") || l.parts_items() || l.kind == "VRBrace").map(|n| i + n);
+    let before_where = || match then().map(|n| leaves[n].kind) {
+        Some("Where") => true,
+        Some("Equals") => false,
+        // (half written)
+        _ => next == "UpperIdent",
+    };
     let is = match soft {
-        Soft::Record | Soft::Trait => starts_item && next == "UpperIdent",
-        Soft::Instance => starts_item && matches!(next, "UpperIdent" | "LowerIdent"),
+        // (`record True = 1` is an equation of a function's)
+        Soft::Record => {
+            let fields = || then().filter(|n| leaves[*n].kind == "Equals").and_then(|n| leaves.get(n + 1));
+            starts_item && next == "UpperIdent" && fields().is_none_or(|l| l.kind == "LBrace" || l.ends_item())
+        }
+        // `trait (Eq a) => Foo a where`
+        Soft::Trait => starts_item && matches!(next, "UpperIdent" | "LParen") && before_where(),
+        Soft::Instance => starts_item && matches!(next, "UpperIdent" | "LParen" | "LowerIdent") && before_where(),
         Soft::Macro => starts_item && next == "LowerIdent" && leaves.get(i + 2).is_none_or(|l| l.kind == "Where"),
-        Soft::Infixl | Soft::Infixr | Soft::Infix => starts_item && next == "Decimal",
+        Soft::Infixl | Soft::Infixr | Soft::Infix => starts_item && matches!(next, "Decimal" | "Binary" | "Octal" | "Hexadecimal"),
         // `use M as N`, `use M.* as N`
-        Soft::As => leaves[..i].iter().rev().take(3).any(|l| l.kind == "Use"),
+        Soft::As => leaves[..i].iter().rev().take(3).take_while(|l| !l.ends_item()).any(|l| l.kind == "Use"),
         Soft::Auto => before.is_some_and(|b| b.kind == "LBrace") && matches!(next, "LowerIdent" | "Underscore" | "UpperIdent"),
         // first in a clause of a `handle`'s, whose block a `with` opens
         Soft::Return => starts_item && opener(leaves, i).is_some_and(|o| o > 0 && leaves[o - 1].kind == "With"),
         // after the last pattern of an equation or an alternative
         Soft::Impossible => {
-            let item = leaves[..i].iter().rev().take_while(|l| !l.ends_item() && !l.opens_block());
+            let patterns = &leaves[item_start(leaves, i)..i];
             leaves.get(i + 1).is_none_or(Leaf::ends_item)
-                && before.is_some_and(|b| !b.ends_item() && !b.opens_block())
-                && !item.into_iter().any(|l| matches!(l.kind, "Equals" | "RArrow" | "Colon"))
+                && !patterns.is_empty()
+                && !patterns.iter().any(|l| matches!(l.kind, "Equals" | "RArrow" | "Colon" | "If" | "Then" | "Else" | "In" | "Case"))
         }
     };
     is.then_some(soft)
 }
 
-/// The `{`, written or the layout's, that opens the block `leaves[i]` is in.
-fn opener(leaves: &[Leaf<'_>], i: usize) -> Option<usize> {
+/// Where the item `leaves[i]` is in starts, the braces closed since (an
+/// implicit pattern's, a block's) being part of it.
+fn item_start(leaves: &[Leaf<'_>], i: usize) -> usize {
     let mut depth = 0usize;
     for j in (0..i).rev() {
         match leaves[j].kind {
             "VRBrace" | "RBrace" => depth += 1,
-            "VLBrace" | "LBrace" if depth == 0 => return Some(j),
+            "VLBrace" | "LBrace" if depth == 0 => return j + 1,
             "VLBrace" | "LBrace" => depth -= 1,
+            "VSemi" | "Semi" if depth == 0 => return j + 1,
             _ => {}
         }
     }
-    None
+    0
+}
+
+/// The `{`, written or the layout's, that opens the block `leaves[i]` is in.
+fn opener(leaves: &[Leaf<'_>], i: usize) -> Option<usize> {
+    let mut at = item_start(leaves, i);
+    while at > 0 && !leaves[at - 1].opens_block() {
+        at = item_start(leaves, at - 1);
+    }
+    at.checked_sub(1)
 }
 
 /// `text` cut into the stretches an editor colours, each with its token
@@ -246,7 +276,7 @@ pub fn classified(
     let mut spans: Vec<Coloured> = Vec::new();
     let mut leaves_of = Vec::new();
     leaves(&t.root, text, (false, false), &mut leaves_of, &mut spans);
-    let words = Words { leaves: &leaves_of, resolved, spelled, declared: OnceCell::new(), tree: &t };
+    let words = Words { leaves: &leaves_of, resolved, spelled, declared: OnceCell::new(), imports: OnceCell::new(), tree: &t };
     for (i, leaf) in leaves_of.iter().enumerate().filter(|(_, l)| l.span.0 < l.span.1) {
         let what = match leaf.kind {
             _ if leaf.attribute || words.attribute_at(i) => "decorator",
@@ -280,6 +310,8 @@ struct Words<'t> {
     spelled: &'t dyn Fn(&str) -> Option<&'static str>,
     /// what the text declares, read once something is not resolved
     declared: OnceCell<Declared<'t>>,
+    /// the modules its `use`s name
+    imports: OnceCell<HashMap<String, String>>,
     tree: &'t Tree<'t>,
 }
 
@@ -316,6 +348,7 @@ impl Words<'_> {
     fn sigil(&self, i: usize) -> bool {
         self.leaves[i].in_macro
             && self.leaves[i].text == "$"
+            && !self.resolved.contains_key(&self.leaves[i].span)
             && self.leaves.get(i + 1).is_some_and(|x| x.kind == "LowerIdent" && self.leaves[i].touches(x))
     }
 
@@ -335,15 +368,17 @@ impl Words<'_> {
         if i > 2 && self.kind(i - 1) == "Colon" && self.sigil(i - 3) && self.leaves[i - 1].touches(leaf) {
             return put((s, e), "type", 0);
         }
-        // the name part, and the module path before it (of several, `M.x`
-        // and `x`, the last: the name, after its module's)
-        let hit = self.resolved.range((s, s)..=(e, e)).filter(|((_, b), _)| *b <= e).last().map(|(span, v)| (*span, *v));
         let called = self.called(i);
         let written = leaf.text.trim_matches('`');
         let start = s + (leaf.text.len() - leaf.text.trim_start_matches('`').len());
         let qualified = matches!(leaf.kind, "QualLower" | "QualUpper" | "BacktickIdent");
         let short = if qualified { names::short(written) } else { written };
         let end = start + written.len();
+        // the name part, and the module path before it (of several, `M.x`
+        // and `x`, the last: the name, after its module's); not a name that
+        // was there before the one now written was (`area` in `areas`)
+        let whole = |a: usize, b: usize| b == end && (a == start || a > start && self.tree.source[start..a].ends_with('.'));
+        let hit = self.resolved.range((start, start)..=(end, end)).filter(|((a, b), _)| whole(*a, *b)).last().map(|(span, v)| (*span, *v));
         let ((a, b), ty, modifiers) = match hit {
             Some((span, (ty, modifiers))) if !called => (span, ty, modifiers),
             _ => {
@@ -372,7 +407,7 @@ impl Words<'_> {
         let last = names::short(written);
         let ty = match of {
             "enumMember" => Some("type"),
-            "property" | "method" | "event" if !imports(self.tree.source).contains_key(written) => {
+            "property" | "method" | "event" if !self.imports.get_or_init(|| imports(self.tree.source)).contains_key(written) => {
                 (self.spelled)(last).or_else(|| self.declared(last)).filter(|ty| matches!(*ty, "type" | "interface"))
             }
             _ => None,
@@ -399,7 +434,8 @@ impl Words<'_> {
                 let last = names::short(path);
                 let of_type = self.kind(i + 1) == "OpIdent" && is(last, "type");
                 let of_constructor = path.strip_suffix(last).is_some_and(|t| is(names::short(t.trim_end_matches('.')), "type"));
-                !(of_type || of_constructor && !self.tree.errors.is_empty() && is(last, "enumMember"))
+                // (in a file that parses, a type would be resolved)
+                self.tree.errors.is_empty() || !(of_type || of_constructor && is(last, "enumMember"))
             }
             _ => i > 0 && soft_at(self.leaves, i - 1) == Some(Soft::As),
         }
@@ -437,6 +473,10 @@ struct Known<'a> {
     facts: &'a Facts,
     names: std::rc::Rc<Names>,
     text: &'a str,
+    /// what each spelling asked for was, and what the module's own names and
+    /// those it uses are: a file is asked about name by name
+    asked: RefCell<HashMap<String, Option<&'static str>>>,
+    here: OnceCell<HashMap<String, &'static str>>,
     /// the prelude's and the imported names, by what they are written as:
     /// `map`, `L.map`
     others: OnceCell<HashMap<String, usize>>,
@@ -464,17 +504,33 @@ fn globbed(text: &str) -> impl Iterator<Item = &str> {
 
 impl Known<'_> {
     fn of(&self, written: &str) -> Option<&'static str> {
-        let short = names::short(written);
-        let own = self.names.definitions.iter().find(|d| !d.kind.local() && names::short(&d.name) == short);
-        if let Some(d) = own {
-            return Some(kind_token(d.kind, short, d.ty.as_deref()));
+        if let Some(known) = self.asked.borrow().get(written) {
+            return *known;
         }
-        let used = self.names.references.iter().find_map(|r| match &r.target {
-            Target::External { name, kind, ty, .. } if names::short(name) == short => Some(kind_token(*kind, short, ty.as_deref())),
-            _ => None,
+        let known = self.find(written);
+        self.asked.borrow_mut().insert(written.to_string(), known);
+        known
+    }
+
+    fn find(&self, written: &str) -> Option<&'static str> {
+        let short = names::short(written);
+        let here = self.here.get_or_init(|| {
+            let own = self.names.definitions.iter().filter(|d| !d.kind.local()).map(|d| (&d.name, d.kind, &d.ty));
+            let used = self.names.references.iter().filter_map(|r| match &r.target {
+                Target::External { name, kind, ty, .. } => Some((name, *kind, ty)),
+                Target::Here(_) => None,
+            });
+            let mut here = HashMap::new();
+            for (name, kind, ty) in own.chain(used) {
+                let name = names::short(name);
+                if !here.contains_key(name) {
+                    here.insert(name.to_string(), kind_token(kind, name, ty.as_deref()));
+                }
+            }
+            here
         });
-        if used.is_some() {
-            return used;
+        if let Some(ty) = here.get(short) {
+            return Some(ty);
         }
         let index = &self.facts.index;
         let others = self.others.get_or_init(|| {
@@ -534,7 +590,9 @@ pub fn cells_beside(text: &str) -> Vec<(usize, String)> {
 /// The file coloured: each token by what it is, each name by what it was
 /// resolved to (where the package was analysed as the file is now).
 /// `beside` is a literate file's other cells ([`cells_beside`]), whose
-/// names nothing resolves: each is what the module knows it as.
+/// names nothing resolves: each is what the module knows it as. `written` is
+/// the file as it is, which `text`, its code, has the lines and bytes of and
+/// not the characters.
 pub fn semantic_tokens(
     pkg: &Package,
     facts: &Facts,
@@ -542,6 +600,7 @@ pub fn semantic_tokens(
     text: &str,
     shift: Option<&Shift>,
     beside: &[(usize, String)],
+    written: &str,
     encoding: Encoding,
 ) -> Value {
     let names = facts.names(&pkg.read, module);
@@ -549,7 +608,7 @@ pub fn semantic_tokens(
         Some(s) => s.span_to_new(span),
         None => Some(span),
     });
-    let known = Known { pkg, facts, names, text, others: OnceCell::new() };
+    let known = Known { pkg, facts, names, text, asked: Default::default(), here: OnceCell::new(), others: OnceCell::new() };
     let spelled = |name: &str| known.of(name);
     let mut coloured = classified(text, &resolved, &spelled);
     for (at, cell) in beside {
@@ -558,13 +617,13 @@ pub fn semantic_tokens(
     coloured.sort_by_key(|(span, ..)| *span);
     let spans = coloured.into_iter().map(|(span, ty, m)| (span, token_type(ty), m));
     // relative to the one before, a line each (no token spans lines)
-    let lines = Lines::new(text, encoding);
+    let lines = Lines::new(written, encoding);
     let mut data: Vec<u32> = Vec::new();
     let (mut last_line, mut last_col) = (0usize, 0usize);
     for ((s, e), ty, m) in spans {
         let mut from = s;
         while from < e {
-            let to = text[from..e].find('\n').map_or(e, |i| from + i);
+            let to = written[from..e].find('\n').map_or(e, |i| from + i);
             if to > from {
                 let (line, col) = lines.line_col(from);
                 let (_, end_col) = lines.line_col(to);
@@ -710,6 +769,11 @@ broken = area (Circle (log
     #[test]
     fn the_grammar_has_the_keywords() {
         let grammar: Value = serde_json::from_str(include_str!("../../../editors/vscode/syntaxes/idyll.tmLanguage.json")).unwrap();
+        for rule in grammar["repository"]["keyword"]["patterns"].as_array().unwrap() {
+            assert!(rule["name"].as_str().unwrap().starts_with("keyword."), "{rule}");
+            let hidden = rule["match"].as_str().unwrap().split("(?:").skip(1).any(|g| g.starts_with(|c: char| c.is_ascii_lowercase()));
+            assert!(!hidden, "a word in a group that is not `(word|word)`: {rule}");
+        }
         let mut found: std::collections::BTreeSet<&str> = Default::default();
         let rules = |of: &str| grammar["repository"][of]["patterns"].as_array().unwrap().iter();
         for rule in rules("keyword").chain(rules("module")) {
@@ -727,5 +791,35 @@ broken = area (Circle (log
     #[test]
     fn the_names_a_use_lists() {
         assert_eq!(listed("use A.B (c, D)\nuse E\nuse F (g)\n"), [("A.B", "c"), ("A.B", "D"), ("F", "g")]);
+    }
+
+    #[test]
+    fn a_soft_keyword_in_each_form_the_parser_reads() {
+        for (text, word) in [
+            ("trait (Eq a) => Foo a where\n  foo : a", "trait"),
+            ("instance (Eq a) => Eq (List a) where\n  eq x y = True", "instance"),
+            ("instance (Sh Int) where\n  sh n = n", "instance"),
+            ("infixl 0x6 <+>", "infixl"),
+            ("no v {n} impossible", "impossible"),
+            ("f x = case x of\n  Nil impossible", "impossible"),
+            ("@pub record P = { x : Int }", "record"),
+        ] {
+            let got = unresolved(text);
+            assert!(tree::read("", text).errors.is_empty(), "{text}: {:?}", tree::read("", text).errors);
+            assert!(got.contains(&(word.to_string(), "keyword")), "{text}: {got:?}");
+        }
+        for text in ["record True = 1", "trait (x) = x", "f x = if x then y else impossible", "use M\nas = 1"] {
+            let got = unresolved(text);
+            let word = text.split(|c: char| !c.is_alphabetic()).find(|w| matches!(*w, "record" | "trait" | "impossible" | "as")).unwrap();
+            assert!(!got.contains(&(word.to_string(), "keyword")), "{text}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_coloured_whole_though_what_it_was_is_resolved() {
+        // `area` was there, and is `areaBig` now
+        let resolved = BTreeMap::from([((4, 8), ("function", 0))]);
+        let got = classified("x = areaBig 3", &resolved, &|_| None);
+        assert!(got.contains(&((4, 11), "variable", 0)), "{got:?}");
     }
 }

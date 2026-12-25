@@ -3186,7 +3186,8 @@ mod tests {
     fn every_word_the_parser_looks_for_is_a_listed_keyword() {
         let source = include_str!("lib.rs");
         let source = &source[..source.find("#[cfg(test)]").unwrap()];
-        assert_eq!(source.matches("Token::LowerIdent(s) if").count(), 1, "a word is read by `soft`, or `word` for an attribute's part");
+        let guarded = source.split("LowerIdent(").skip(1).filter(|r| r.split_once(')').is_some_and(|(_, after)| after.starts_with(" if "))).count();
+        assert_eq!(guarded, 1, "a word is read by `soft`, or `word` for an attribute's part");
         let mut words: Vec<&str> = source.split(" word(\"").chain(source.split("(word(\"")).skip(1).filter_map(|r| r.split('"').next()).collect();
         words.retain(|w| w.chars().all(|c| c.is_ascii_lowercase()));
         words.sort_unstable();

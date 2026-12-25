@@ -481,6 +481,7 @@ impl Server<'_> {
         // (the cells of a literate file that are no part of its module, a run
         // cell's and a sketch's, are coloured as code all the same)
         let beside = if literate && req.method == "textDocument/semanticTokens/full" { colours::cells_beside(&text) } else { Vec::new() };
+        let written = &text;
         let (text, old_text) = (code(&text), code(&old_text));
         // the cursor in the text analysed
         let old_offset = match &shift {
@@ -530,7 +531,7 @@ impl Server<'_> {
                 });
                 features::inlay_hints(&at_old(0), &text, shift.as_ref(), range, &open)
             }
-            "textDocument/semanticTokens/full" => colours::semantic_tokens(pkg, &facts, module, &text, shift.as_ref(), &beside, encoding),
+            "textDocument/semanticTokens/full" => colours::semantic_tokens(pkg, &facts, module, &text, shift.as_ref(), &beside, written, encoding),
             "idyll/ir" => {
                 let ir = p.get("ir").and_then(Value::as_str).unwrap_or("cut");
                 features::ir(pkg, module, &text, offset, ir, encoding)

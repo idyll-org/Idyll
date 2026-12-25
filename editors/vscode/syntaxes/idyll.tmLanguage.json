@@ -78,17 +78,18 @@
     "keyword": {
       "comment": "The words of compiler/idyllic-lexer/src/keyword.rs, and no others (idyll-driver/src/lsp/colours.rs tests that): the reserved ones anywhere, and each soft one where the parser reads it as a keyword.",
       "patterns": [
-        { "name": "keyword.control.idyll", "match": "\\b(case|cocase|of|if|then|else|let|in|where|handle|with)\\b" },
-        { "name": "keyword.other.declaration.idyll", "match": "\\b(data|codata|effect|module|mod|use)\\b" },
-        { "name": "keyword.other.idyll", "match": "\\b(Type|inf)\\b|(∞)" },
-        { "name": "keyword.operator.logical.idyll", "match": "\\b(and|or)\\b" },
-        { "name": "keyword.other.declaration.idyll", "match": "\\b(record|trait)\\b(?=\\s+[A-Z])" },
-        { "name": "keyword.other.declaration.idyll", "match": "\\b(instance)\\b(?=\\s+(?:[A-Z]|[a-z_][A-Za-z0-9_']*\\s*:))" },
+        { "name": "keyword.control.idyll", "match": "\\b(case|cocase|of|if|then|else|let|in|where|handle|with)\\b(?!')" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(data|codata|effect|module|mod|use)\\b(?!')" },
+        { "name": "keyword.other.idyll", "match": "\\b(Type|inf)\\b(?!')|(∞)" },
+        { "name": "keyword.operator.logical.idyll", "match": "\\b(and|or)\\b(?!')" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(record)\\b(?=\\s+[A-Z][^=]*(?:=\\s*(?:\\{|$)|$))" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(trait)\\b(?=\\s+[(A-Z](?:[^=]|=>)*$)" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(instance)\\b(?=\\s+(?:[(A-Z]|[a-z_][A-Za-z0-9_']*\\s*:)(?:[^=]|=>)*$)" },
         { "name": "keyword.other.declaration.idyll", "match": "\\b(macro)\\b(?=\\s+[a-z_][A-Za-z0-9_']*\\s+where\\b)" },
         { "name": "keyword.other.declaration.idyll", "match": "\\b(infixl|infixr|infix)\\b(?=\\s+[0-9])" },
         { "name": "keyword.other.idyll", "match": "(?<=\\{)\\s*(auto)\\b(?=\\s+[A-Za-z_])" },
-        { "name": "keyword.control.idyll", "match": "\\b(return)\\b(?=\\s+[^=|;]*->)" },
-        { "name": "keyword.control.idyll", "match": "\\b(impossible)\\b(?=\\s*(?:$|--|[;}]))" }
+        { "name": "keyword.control.idyll", "match": "\\b(return)\\b(?=\\s+(?:[A-Za-z_][A-Za-z0-9_']*|\\([^)]*\\))\\s*->)" },
+        { "name": "keyword.control.idyll", "match": "(?<![=(>]\\s)(?<!\\bif\\s)(?<!\\bin\\s)(?<!\\bthen\\s)(?<!\\belse\\s)\\b(impossible)\\b(?=\\s*(?:$|--|[;}]))" }
       ]
     },
     "constant": {
