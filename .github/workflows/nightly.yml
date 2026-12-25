@@ -110,10 +110,12 @@ jobs:
           if [ ! -f artifacts/idyll-aarch64-apple-darwin.tar.gz ]; then
             notes="$notes
 
-          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a runner has built it. Until then \`idyllup install nightly\` installs the newest one from before it."
-            # A release that cannot be kept does not hold this one up.
-            .github/release/keep-apple.sh nightly \
-              || echo "::warning::the Apple-silicon build of the nightly release being replaced was not kept"
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a runner has built it."
+            # One that cannot be kept does not hold this release up.
+            .github/release/keep-apple.sh nightly | tee kept.txt || true
+            if [ "$(tail -n 1 kept.txt)" = kept ]; then
+              notes="$notes Until then \`idyllup install nightly\` installs the newest one from before it."
+            fi
           fi
           git tag -f nightly
           git push -f origin refs/tags/nightly
