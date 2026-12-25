@@ -15,3 +15,4 @@ idyllic-span.workspace = true
 # the corpus check: a safe fix lowers to the same Cut
 idyllic = { path = "../idyllic" }
 idyllic-cut.workspace = true
+idyllic-hir.workspace = true
