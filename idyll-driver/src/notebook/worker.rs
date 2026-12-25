@@ -242,28 +242,42 @@ pub fn start(opts: Options) -> (Sender<Request>, Receiver<Reply>) {
                 lsp: crate::lsp::state::State::default(),
             };
             for request in requests {
-                // (what waits on an answer is answered even so)
-                let why = "the compiler stopped with an error of its own (a bug: please report it)";
-                let instead = match &request {
-                    Request::Catalog { stamp } => Reply::Catalog { stamp: *stamp, catalog: Box::default() },
-                    Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
-                    Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
-                    Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
-                    Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
-                    _ => Reply::Answered { entry: String::new(), said: why.into(), declares: false },
-                };
+                let instead = instead(&request);
                 // a compiler that gives up says so, and the notebook stays
                 let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.handle(request, &replies)));
                 if answered.is_err() {
                     // (the language server's state may be half changed: it is
                     // read again)
                     state.lsp = crate::lsp::state::State::default();
-                    let _ = replies.send(instead);
+                    for reply in instead {
+                        let _ = replies.send(reply);
+                    }
                 }
             }
         })
         .expect("the notebook's worker starts");
     (to_worker, from_worker)
+}
+
+/// What answers `request` when the compiler panics on it: what waits on
+/// an answer is answered even so, saying what happened.
+fn instead(request: &Request) -> Vec<Reply> {
+    let why = "the compiler stopped with an error of its own (a bug: please report it)";
+    let said = || Reply::Answered { entry: String::new(), said: why.into(), declares: false };
+    let one = match request {
+        Request::Catalog { stamp } => Reply::Catalog { stamp: *stamp, catalog: Box::default() },
+        Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
+        Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
+        Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
+        Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
+        Request::Live { generation, input, .. } => Reply::Live { generation: *generation, input: input.clone(), verdict: Verdict::Unfinished(why.into()) },
+        Request::Check { generation, .. } => Reply::Checked { generation: *generation, passed: false, said: vec![why.into()] },
+        // (a run is said to have stopped, and then over)
+        Request::Run { generation, .. } => return vec![said(), Reply::Done { generation: *generation }],
+        Request::Try { generation, .. } => Reply::Tried { generation: *generation, chosen: None, why: why.into() },
+        _ => said(),
+    };
+    vec![one]
 }
 
 impl State {
@@ -848,4 +862,36 @@ pub fn explicit_arrows(ty: &str) -> usize {
         i += 1;
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_the_compiler_panics_on_is_answered_as_a_check() {
+        // the answer box waits on a `Live` answer, and `Space L k` on a
+        // `Checked` one: either would wait for good on an `Answered`
+        let live = Request::Live { generation: 7, input: "Vec (S Z)".into(), steps: Vec::new() };
+        assert!(matches!(&instead(&live)[..], [Reply::Live { generation: 7, input, verdict: Verdict::Unfinished(why) } ] if input == "Vec (S Z)" && why.contains("compiler stopped")));
+        let check = Request::Check { generation: 8, steps: Vec::new() };
+        assert!(matches!(&instead(&check)[..], [Reply::Checked { generation: 8, passed: false, said }] if said.iter().any(|s| s.contains("compiler stopped"))));
+        // and a run, and a tactic's step, end too
+        assert!(matches!(&instead(&Request::Run { generation: 9, cells: Vec::new() })[..], [Reply::Answered { .. }, Reply::Done { generation: 9 }]));
+        let goal = Goal { name: "g".into(), ty: "Nat".into(), context: Vec::new(), span: (0, 2) };
+        assert!(matches!(&instead(&Request::Try { generation: 10, code: "?g".into(), goal, plan: Plan::Try { attempts: Vec::new(), search: false } })[..], [Reply::Tried { generation: 10, chosen: None, why }] if why.contains("compiler stopped")));
+    }
+
+    #[test]
+    fn what_stops_in_the_middle_and_what_still_wants_an_argument() {
+        assert!(runs_out("Vec (S (S"));
+        assert!(runs_out("Nat ->"));
+        assert!(runs_out("Nat - "));
+        assert!(!runs_out("Vec (S (S Z)) Bool"));
+        assert!(!runs_out("Vec (S (S Z)) Bool)"));
+        assert_eq!(result_of("Nat -> Type -> Type"), Some("Type"));
+        assert_eq!(result_of("(a : Type) -> Type"), Some("Type"));
+        assert_eq!(result_of("(f : Nat -> Nat) -> Nat"), Some("Nat"));
+        assert_eq!(result_of("Vec (S Z) Bool"), None);
+    }
 }
