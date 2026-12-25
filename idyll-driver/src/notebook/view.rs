@@ -34,13 +34,13 @@
 use super::doc::{Notebook, Piece};
 use super::editor::{CellEditor, Edit, Mode};
 use super::learn::{self, Answer};
+use super::paint::{self, coloured};
 use super::prompt::{Prompt, Said};
 use super::tactic;
 use super::tour;
 use super::tree::{Picked, Picker, Tree, TreeStep};
 use super::worker::{Goal, Level, Place, Problem, Reply, Request, RunCell, Token, Verdict};
 use crate::finder::{self, Catalog, Choice, Held};
-use crate::highlight::Theme;
 use crate::tour::{Section, STEPS};
 use crate::viewer::Viewer;
 use idyllic::literate::Kind;
@@ -3129,8 +3129,12 @@ impl View {
         match self.notebook.output_text(cell) {
             None => vec![Line::styled("not run yet: Space r runs it", self.dim())],
             Some(text) => {
+                // (what is out of date is dim, and nothing is painted in a
+                // notebook drawn plain)
+                let paint = !self.notebook.stale(cell) && !self.plain;
                 let style = if self.notebook.stale(cell) { self.dim() } else { Style::default() };
-                let lines: Vec<Line<'static>> = text.trim_end_matches('\n').split('\n').map(|l| Line::styled(l.to_string(), style)).collect();
+                let lines: Vec<Line<'static>> =
+                    text.trim_end_matches('\n').split('\n').map(|l| if paint { Line::from(paint::said(l)) } else { Line::styled(l.to_string(), style) }).collect();
                 if lines.is_empty() { vec![Line::default()] } else { lines }
             }
         }
@@ -3282,7 +3286,10 @@ impl View {
             _ if self.errors > 0 => ("what is wrong with the code".to_string(), self.problems.as_str()),
             _ => return out,
         };
-        out.push(rule(&label));
+        match self.answer.as_ref().filter(|_| self.note.is_none()) {
+            Some((entry, _, _)) => out.push(self.entry_rule(entry, width)),
+            None => out.push(rule(&label)),
+        }
         // (the course's sentences are long: wrapped, where code is not)
         let lines: Vec<String> = if self.note.is_some() {
             text.trim_end().lines().flat_map(|l| wrap(l, (width as usize).saturating_sub(2).max(8))).collect()
@@ -3294,14 +3301,33 @@ impl View {
                 // the course's words, with code between backticks coloured
                 // as the prose's is
                 out.push(Line::from(self.backticked(&format!(" {l}"))));
-            } else {
+            } else if self.plain {
                 out.push(Line::raw(format!(" {l}")));
+            } else {
+                out.push(Line::from([vec![Span::raw(" ")], paint::said(l)].concat()));
             }
         }
         if lines.len() > most - 1 {
             out.push(Line::styled(format!(" … {} more lines", lines.len() - (most - 1)), self.dim()));
         }
         out
+    }
+
+    /// The rule over what an entry came to, `─ > entry ───`: the entry
+    /// coloured as it was in the try box, when it was the box's.
+    fn entry_rule(&self, entry: &str, width: u16) -> Line<'static> {
+        let label = format!("> {entry}");
+        let rest = format!(" {}", "─".repeat((width as usize).saturating_sub(label.chars().count() + 3)));
+        let tokens = self.try_tokens.as_ref().filter(|(of, _)| !self.plain && of == entry.trim()).map(|(_, t)| t);
+        match tokens {
+            Some(tokens) if !entry.contains('\n') => {
+                let lead = entry.len() - entry.trim_start().len();
+                let shifted: Vec<Token> = tokens.iter().map(|&((s, e), ty)| ((s + lead, e + lead), ty)).collect();
+                let entry = coloured(entry, &shifted).into_iter().map(|s| if s.style.fg.is_some() { s } else { s.style(self.dim()) });
+                Line::from([vec![Span::styled("─ > ", self.dim())], entry.collect(), vec![Span::styled(rest, self.dim())]].concat())
+            }
+            _ => Line::styled(format!("─ {label}{rest}"), self.dim()),
+        }
     }
 
     /// Tactic mode's pane: the goal worked on, under what is in scope there,
@@ -3631,35 +3657,6 @@ fn prose_place(line: &str, raw: bool, width: usize, col: usize) -> (usize, usize
         into -= text.chars().take(into).filter(|&c| c == '`').count();
     }
     (row, into)
-}
-
-/// The style the theme paints a token type in: nothing for what it leaves
-/// the terminal's colour (operators, punctuation).
-fn token_style(ty: &str) -> Style {
-    Theme::detect().paint(ty).map_or_else(Style::default, |p| {
-        let style = Style::new().fg(Color::Rgb(p.rgb.0, p.rgb.1, p.rgb.2));
-        if p.bold { style.bold() } else { style }
-    })
-}
-
-/// `text`, one line, each token in it painted: tokens in order, one over an
-/// earlier one, or not on characters of `text`, left out.
-fn coloured(text: &str, tokens: &[Token]) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut at = 0;
-    for &((s, e), ty) in tokens {
-        let e = e.min(text.len());
-        if s < at || s >= e || !text.is_char_boundary(s) || !text.is_char_boundary(e) {
-            continue;
-        }
-        spans.push(Span::raw(text[at..s].to_string()));
-        spans.push(Span::styled(text[s..e].to_string(), token_style(ty)));
-        at = e;
-    }
-    if at < text.len() {
-        spans.push(Span::raw(text[at..].to_string()));
-    }
-    spans
 }
 
 /// A line cut at `width` characters, with `…` where it was cut.
@@ -5774,6 +5771,35 @@ mod tests {
         assert_eq!(fg(y, x), paint("function"), "`add` still: {}", rows[y]);
         assert_eq!(fg(y, x + 6), paint("number"), "`2` still");
         assert_eq!(fg(y, x + 10), Some(Color::Reset), "`3`, not answered yet");
+    }
+
+    /// What a try came to, above the box, and what an eval cell came to,
+    /// under it, are painted as the line REPL paints them: the value's
+    /// literals and the type; and the entry over it as it was in the box.
+    #[test]
+    fn what_was_tried_and_what_a_cell_came_to_are_coloured() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        v.plain = false;
+        tab(&mut v);
+        typed(&mut v, "inc 41");
+        v.reply(Reply::TypeOf { input: "inc 41".into(), said: Some(": Int".into()), tokens: vec![((0, 3), "function"), ((4, 6), "number")] });
+        press_key(&mut v, KeyCode::Enter);
+        v.reply(Reply::TriedOut { entry: "inc 41".into(), said: "42 : Int".into(), failed: false, declares: false });
+        let (rows, fg) = rows_and_colours(&mut v);
+        let (y, x) = find(&rows[..35], " 42 : Int");
+        assert_eq!(fg(y, x + 1), paint("number"), "the value: {}", rows[y]);
+        assert_eq!(fg(y, x + 6), paint("type"), "its type");
+        let (y, x) = find(&rows[..35], "> inc 41");
+        assert_eq!(fg(y, x + 2), paint("function"), "the entry, as in the box: {}", rows[y]);
+        // an eval cell's output
+        let cell = (0..v.notebook.cells().len()).position(|i| v.notebook.cell_text(i).starts_with("1 + 2 * 3")).expect("the cell");
+        let hash = v.notebook.hash(cell);
+        v.reply(Reply::Ran { generation: v.generation, cell, hash, said: "7 : Int".into() });
+        let (rows, fg) = rows_and_colours(&mut v);
+        let (y, x) = find(&rows, "│ 7 : Int");
+        assert_eq!(fg(y, x + 2), paint("number"), "{}", rows[y]);
+        assert_eq!(fg(y, x + 6), paint("type"));
     }
 
     /// The notebook read again (a code cell changed) may change what is in

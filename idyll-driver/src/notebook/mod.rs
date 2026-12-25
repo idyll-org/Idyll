@@ -31,6 +31,7 @@ pub mod doc;
 pub mod editor;
 pub mod learn;
 pub mod library;
+pub mod paint;
 pub mod prompt;
 pub mod start;
 pub mod tactic;
