@@ -12,10 +12,10 @@ by reading the source, running it, or looking at the release or CI run;
 
 **In one sentence:** Termux on arm64 Android is the target
 `aarch64-linux-android`, which `idyll`, `glade` and `silo` are each built for
-by their release workflows, experimentally and without being run, and its
-archive is in every nightly and edge release; and `idyll build --release
---target <triple>` builds a package with Silo for Android or iOS, for an app
-to carry. Neither has run on a phone yet.
+by their release workflows, experimentally and without being run, and which
+the nightly and edge releases carry; and `idyll build --release --target
+<triple>` builds a package with Silo for Android or iOS, for an app to carry.
+Neither has run on a phone yet.
 
 ## 1. Idyll in Termux, on the phone
 
