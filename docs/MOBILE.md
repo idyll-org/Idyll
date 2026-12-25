@@ -4,16 +4,18 @@ Idyll reaches a phone in two ways: the whole toolchain in Termux, on an
 Android phone, and Idyll programs built on a desktop into a library or an
 executable that an app carries. This is where each stands, and what is left.
 
-Checked 2026-12-21 against Idyll `master` 3de33fd, Glade d8307c2, Silo
-9aa6a17 and idyllup 6bfeab3, and against the releases published that day.
-**[V]** = verified by reading the source, running it, or looking at the
-release or CI run; **[I]** = inferred, not tried.
+What it says of Idyll was checked on 2026-12-25, with the `nightly` and `edge`
+releases published that day; what it says of Glade, Silo and idyllup on
+2026-12-21 (Glade d8307c2, Silo 9aa6a17, idyllup 6bfeab3). **[V]** = verified
+by reading the source, running it, or looking at the release or CI run;
+**[I]** = inferred, not tried.
 
 **In one sentence:** Termux on arm64 Android is the target
 `aarch64-linux-android`, which `idyll`, `glade` and `silo` are each built for
-by their release workflows, experimentally and without being run; and
-`idyll build --release --target <triple>` builds a package with Silo for
-Android or iOS, for an app to carry. Neither has run on a phone yet.
+by their release workflows, experimentally and without being run, and its
+archive is in every nightly and edge release; and `idyll build --release
+--target <triple>` builds a package with Silo for Android or iOS, for an app
+to carry. Neither has run on a phone yet.
 
 ## 1. Idyll in Termux, on the phone
 
@@ -25,8 +27,8 @@ the two runtimes it runs programs on, `glade` and `silo`.
 ### Install
 
 - **idyllup** [V]. `scripts/idyllup-init.sh` picks `aarch64-linux-android`
-  when `uname -o` says `Android` (lines 151-157), and `idyllup` itself maps
-  `("android", "aarch64")` to the same triple (`src/lib.rs:581-584`). Its
+  when `uname -o` says `Android`, and `idyllup` itself maps
+  `("android", "aarch64")` to the same triple (`src/lib.rs`). Its
   `src/lang.rs` lists that triple for Idyll as `Experimental` (a release may
   lack it, and idyllup says so), gives the runtimes the same targets, and
   builds idyllup itself for it. `idyllup install nightly` in Termux installs
@@ -34,9 +36,6 @@ the two runtimes it runs programs on, `glade` and `silo`.
   `glade nightly <day>`, `silo nightly <day>`), installs those runtimes from
   idyll-org/Glade and idyll-org/Silo, and writes `idyll.glade` and
   `idyll.silo` beside `idyll`, which is where `idyll` looks for them first.
-- **idyllup has no release yet** [V, 2026-12-21]. idyll-org/idyllup has
-  published none, so the init script has nothing to download, on a phone or
-  anywhere. Until it does, idyllup is built from a checkout with cargo.
 - **From source, on the phone** [I, not tried]. `scripts/install.sh`
   recognises Termux in the same way (`host_triple`): with
   `pkg install rust git clang`, it builds `idyll` and `idyllic` with cargo and
@@ -53,27 +52,23 @@ the two runtimes it runs programs on, `glade` and `silo`.
   smoke test is skipped, because the runner cannot run the binary. Both
   `nightly` releases carry `glade-aarch64-linux-android.tar.gz` and
   `silo-aarch64-linux-android.tar.gz`, and Silo's `edge` does too.
-- **`idyll`** [V]. Idyll's `release.yml` has the same leg: `cargo build
-  --release --target aarch64-linux-android` of `idyll-driver/`, checked with
-  `file` to be an aarch64 binary and to carry its version, packaged as
-  `idyll` with `requires`, and as `idyll-fmt`, with the smoke tests skipped.
-  **It fails.** It sets only the linker, and `psm` (through `stacker`,
-  through `chumsky`, which `idyllic-parser` uses) compiles C with `cc`, which
-  then looks for an `aarch64-linux-android-clang` that is not on the path.
-  That is why the `edge` release of 7ef51fa has no Android archive. Setting
-  `CC_aarch64_linux_android` and `AR_aarch64_linux_android` as Glade's and
-  Silo's legs do should be enough [I].
-- **The Android archive on `nightly`** [V] is from 2026-12-20 (e7a603a),
-  before programs ran on Glade and Silo, and its `requires` names neither.
-  It is not the `idyll` this document describes. The first nightly built
-  after the leg is fixed replaces it.
+- **`idyll`** [V]. Idyll's `release.yml` has the same leg, its steps in
+  `.github/actions/build`: `cargo build --release --target
+  aarch64-linux-android` of `idyll-driver/`, with the NDK's clang as the
+  linker and the C compiler, checked with `file` to be an aarch64 binary and
+  to carry its version, packaged as `idyll` with `requires`, and as
+  `idyll-fmt`, with the smoke tests skipped. The `nightly` and `edge`
+  releases of 2026-12-25 carry both,
+  `idyll-aarch64-linux-android.tar.gz` and
+  `idyll-fmt-aarch64-linux-android.tar.gz`. The stable `v0.1.0-alpha`
+  (2026-12-03) has no Android build.
 
 ### What runs on the device
 
 All read from the source; none of it has run on a phone.
 
-- **`idyll`** [V, read]: the REPL, `new`, `build`, `run`, `test`, `fmt` and
-  the rest, in one executable. It finds each runtime by
+- **`idyll`** [V, read]: the REPL and the notebooks, `new`, `build`, `run`,
+  `test`, `fmt` and the rest, in one executable. It finds each runtime by
   `IDYLL_GLADE`/`IDYLL_SILO`, then `idyll.glade`/`idyll.silo` beside it,
   then the executable beside it, then `PATH`. It keeps shared files in
   `$IDYLL_HOME` or `~/.idyll`, and temporary ones in the system's temporary
@@ -150,21 +145,14 @@ as a static `.a` on iOS.
 
 ## 3. What is left
 
-1. **Fix the Android leg of Idyll's release build.** Set
-   `CC_aarch64_linux_android` and `AR_aarch64_linux_android` from the NDK, as
-   Glade and Silo do. Then `nightly` and `edge` carry
-   `idyll-aarch64-linux-android.tar.gz`, and `idyllup install nightly` in
-   Termux has all three programs to install.
-2. **Publish idyllup** (idyll-org/idyllup), so that its init script works,
-   in Termux as elsewhere.
-3. **Silo's clang in Termux.** On an Android host with no NDK and no
+1. **Silo's clang in Termux.** On an Android host with no NDK and no
    `SILO_CLANG`, Silo could take the `clang` on the path, which is Termux's.
    Until it does, `export SILO_CLANG=clang` belongs in the install steps.
-4. **Runtime libraries for the phone targets.** Ship Silo's runtime library
+2. **Runtime libraries for the phone targets.** Ship Silo's runtime library
    for each Android and iOS target in Silo's releases, where an installed
    `silo` finds it (`lib/<triple>/` beside it), so that `idyll build
    --target` works from an install without a Silo checkout.
-5. **An Android emulator job** in Idyll's CI, on `ubuntu-latest` with KVM
+3. **An Android emulator job** in Idyll's CI, on `ubuntu-latest` with KVM
    and `reactivecircus/android-emulator-runner` (API 30, x86_64). No
    x86_64-Android `idyll`, `glade` or `silo` is published, so the job builds
    all three for `x86_64-linux-android` with the runner's NDK. It
@@ -174,12 +162,12 @@ as a static `.a` on iOS.
    x86_64-linux-android` and loads the `.so` from a small C host on the
    emulator. It runs on PRs that touch the driver's runtime or target code,
    or `release.yml`, and by hand.
-6. **An iOS job** on `macos-latest`: `idyll build --release --target
+4. **An iOS job** on `macos-latest`: `idyll build --release --target
    aarch64-apple-ios-sim` of a program, run with `xcrun simctl spawn`, and of
    an `@export` package, linked into a C host. The device triple is built
    but not run.
-7. **A real phone.** In Termux: install idyllup, `idyllup install nightly`,
-   `pkg install clang git` (and `export SILO_CLANG=clang` until 3 is done),
+5. **A real phone.** In Termux: install idyllup, `idyllup install nightly`,
+   `pkg install clang git` (and `export SILO_CLANG=clang` until 1 is done),
    then `idyll new Hello && cd Hello && idyll run`, `idyll` (the REPL),
    `idyll test` and `idyll run --release`. Record the phone, its Android
    version and what passed in this file. Once that passes on one phone, drop
