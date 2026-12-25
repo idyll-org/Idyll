@@ -169,7 +169,20 @@ impl Server {
     /// The diagnostics published for `module`, waiting until there are
     /// some that `wanted` says are the ones looked for.
     fn diagnostics(&mut self, module: &str, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
-        let uri = self.uri(module);
+        self.published(&self.uri(module), wanted)
+    }
+
+    /// The file at `path` opened, and what the compiler says is wrong with
+    /// it (not what the linter would have otherwise).
+    fn open(&mut self, path: &Path) -> Vec<Value> {
+        let text = std::fs::read_to_string(path).expect("the file reads");
+        self.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri(path), "languageId": "idyll", "version": 1, "text": text } }));
+        let said = self.published(&uri(path), |_| true);
+        said.into_iter().filter(|d| d["source"] != "idyll lint").collect()
+    }
+
+    /// [`Server::diagnostics`], for a file by its URI.
+    fn published(&mut self, uri: &str, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             let found: Option<Vec<Value>> = self
@@ -674,7 +687,7 @@ fn it_answers_as_the_protocol_asks() {
     );
     let m = hints.as_array().unwrap().iter().find(|h| h["position"]["character"] == 15).unwrap().clone();
     assert_eq!(m["label"][1]["value"], "List", "{m}");
-    assert!(m["label"][1]["location"]["uri"].as_str().unwrap().ends_with("prelude.idl"), "{m}");
+    assert!(m["label"][1]["location"]["uri"].as_str().unwrap().ends_with("Collections/List.idl"), "{m}");
     s.stop();
 }
 
@@ -970,4 +983,60 @@ pick n
     let own = seen(&mut s, defined);
     assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
     s.stop();
+}
+
+/// Every `.idl` file under `dir`.
+fn modules_in(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("a directory").filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(modules_in(&path));
+        } else if path.extension().is_some_and(|e| e == "idl") {
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn nothing_is_wrong_with_std_opened_in_the_repository() {
+    let mut s = Server::start("std-repo");
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src").canonicalize().unwrap();
+    let files = modules_in(&std);
+    assert!(files.iter().any(|f| f.ends_with("Prelude.idl")), "{files:?}");
+    for file in files {
+        assert_eq!(s.open(&file), Vec::<Value>::new(), "{}", file.display());
+    }
+    s.stop();
+}
+
+/// Going to what Std defines lands in a copy of Std's source, which is one
+/// of Std's modules as much as the original is: read as a program of its
+/// own, each `@native` in it was an error.
+#[cfg(unix)]
+#[test]
+fn nothing_is_wrong_with_std_where_going_to_a_definition_lands() {
+    let cache = scratch("std-copy-cache");
+    let mut s = Server::start_with("std-copy", &[("XDG_CACHE_HOME", &cache), ("HOME", &cache)]);
+    s.edit("Main", "f : Int -> Bool\nf n = intNe n 2\n");
+    let place = s.at("textDocument/definition", "Main", 1, 7, json!({}));
+    let first = PathBuf::from(place[0]["uri"].as_str().expect("a file").trim_start_matches("file://"));
+    assert!(first.ends_with("Num/Int.idl"), "{place}");
+    assert_eq!(s.open(&first), Vec::<Value>::new());
+    // and with every other module, which one may go on to from there
+    let dir = first.ancestors().nth(2).expect("the copy").to_path_buf();
+    let files = modules_in(&dir);
+    assert!(files.iter().any(|f| f.ends_with("Prelude.idl")), "{files:?}");
+    for file in files {
+        assert_eq!(s.open(&file), Vec::<Value>::new(), "{}", file.display());
+    }
+    // a copy that an earlier `idyll` made, and an editor still has open
+    let old = dir.with_file_name("std-0123456789abcdef").join("prelude.idl");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "@native\nintNe : Int -> Int -> Bool\n").unwrap();
+    assert_eq!(s.open(&old), Vec::<Value>::new());
+    s.stop();
+    let _ = std::fs::remove_dir_all(&cache);
 }

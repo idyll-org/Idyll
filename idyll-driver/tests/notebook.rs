@@ -183,7 +183,7 @@ fn hover_and_go_to_definition_ask_the_language_server_in_process() {
     match next(&from) {
         Reply::Definition { ask: 4, place: Some(place), .. } => {
             assert!(!place.here, "{place:?}");
-            assert!(place.path.ends_with("prelude.idl"), "{place:?}");
+            assert!(place.path.ends_with("Num/Int.idl"), "{place:?}");
         }
         Reply::Definition { ask: 4, place: None, why } => panic!("no definition: {why}"),
         _ => panic!("a definition"),

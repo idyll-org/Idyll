@@ -1869,7 +1869,21 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
     }
     let mut seen = std::collections::HashSet::new();
     public.retain(|(path, name, u)| seen.insert((path.clone(), name.clone(), *u)));
+    // (the prelude's before the rest, being what is in scope; a record it
+    // gives with its fields)
     let from_prelude = |path: &[String]| package == rename::STD && path.first().is_some_and(|m| m == rename::PRELUDE);
+    let (mut public, rest): (Vec<_>, Vec<_>) = public.into_iter().partition(|(path, ..)| from_prelude(path));
+    let fields: Vec<_> = public
+        .iter()
+        .filter_map(|(path, name, u)| {
+            let (_, members) = p.names.fields.iter().find(|(t, _)| t == u && !p.traits.contains(t))?;
+            let under: Vec<String> = path.iter().cloned().chain(std::iter::once(name.clone())).collect();
+            Some(members.iter().map(move |(field, u)| (under.clone(), field.clone(), *u)))
+        })
+        .flatten()
+        .collect();
+    public.extend(fields);
+    public.extend(rest);
     let given: std::collections::HashSet<usize> = public.iter().filter(|(path, ..)| from_prelude(path)).map(|(.., u)| *u).collect();
     let homes = p.names.homes();
     let dotted = |path: &[String]| std::iter::once(package).chain(path.iter().map(String::as_str)).collect::<Vec<_>>().join(".");

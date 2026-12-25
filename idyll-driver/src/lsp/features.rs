@@ -566,15 +566,11 @@ fn in_scope(at: &At) -> Vec<Offer> {
         }
     }
     // the prelude's
-    for (u, info) in &index.info {
-        if index.own.contains(u) || info.kind.local() || index.external.contains_key(u) || info.kind == Kind::Instance {
-            continue;
-        }
-        if info.parent.is_some() && !matches!(info.kind, Kind::Constructor | Kind::Method | Kind::Operation) {
-            continue;
-        }
+    for (name, u) in &at.facts.analysis.module.prelude {
+        // (a constructor under its type is that type's to complete)
+        let Some((_, _, kind)) = index.external.get(u).filter(|_| names::is_operator(name) || !name.contains('.')) else { continue };
         let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, *u);
-        put(names::short(&info.text), completion_kind(info.kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
+        put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
     }
     for k in KEYWORDS {
         put(k, 14, None, "4", None);
@@ -882,6 +878,15 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
         for (u, c) in &index.info {
             if c.kind == Kind::Constructor && c.parent == Some(*t) {
                 put(names::short(&c.text), c.kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+            }
+        }
+    }
+    for (_, p) in at.pkg.read.compiled() {
+        for (t, _, constructors) in &p.names.types {
+            if index.external.get(t).is_some_and(|(_, name, _)| name == short) && public.contains(t) {
+                for (name, u) in constructors {
+                    put(name, Kind::Constructor, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+                }
             }
         }
     }

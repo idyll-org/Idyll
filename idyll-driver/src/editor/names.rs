@@ -747,6 +747,8 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
         let traits: HashSet<usize> = p.traits.iter().copied().collect();
         let effects: HashSet<usize> = p.names.effect_ops.iter().map(|(u, _)| *u).collect();
         let methods: HashSet<usize> = p.names.methods.iter().map(|(u, _)| *u).collect();
+        let constructors: HashSet<usize> = p.names.types.iter().flat_map(|(_, _, ms)| ms).map(|(_, u)| *u).collect();
+        let operations: HashSet<usize> = p.names.effect_ops.iter().flat_map(|(_, ms)| ms).map(|(_, u)| *u).collect();
         let homes = p.names.homes();
         for (_, name, u, _) in &p.names.exports {
             let kind = if traits.contains(u) {
@@ -757,6 +759,10 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
                 Kind::Effect
             } else if methods.contains(u) {
                 Kind::Method
+            } else if constructors.contains(u) {
+                Kind::Constructor
+            } else if operations.contains(u) {
+                Kind::Operation
             } else {
                 Kind::Value
             };
