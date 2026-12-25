@@ -50,7 +50,7 @@ asked to (a flag on the elaboration, set by a debug-info build):
 - a function's body, and a top-level value's;
 - a call (an application whose head is not a constructor or a primitive
   the lowering opens up);
-- each branch of an `if` and arm of a `match`, and each clause of a
+- each branch of an `if` and alternative of a `case`, and each clause of a
   handler, its `return` clause included;
 - a `let` whose right side computes (not a plain value).
 

@@ -16,7 +16,8 @@ idyll lint [PATHS] [--fix] [--unsafe-fixes] [--deny WHAT] [--json]
 
 `PATHS` are files or directories, as for `idyll fmt`: a directory means
 every `.idl` under it, but for what is built (`target`) and what is hidden.
-The default is `.`.
+The default is `.`. A literate module (`.lidl`) is not linted yet: it is
+listed among the files skipped.
 
 ## Rules
 
@@ -32,7 +33,7 @@ no mistake) and it finds nothing.
 | `let-chain` | one `let` block, not `let ... in let` | warning | safe |
 | `repeated-path` | `use` a module whose full path is written twice | warning | unsafe (it picks a name) |
 | `ctor-prefix` | constructors don't repeat their type's name | warning | rename, private types only |
-| `codata-case` | codata destructors are upper case | warning | rename, private types only |
+| `codata-case` | codata destructors are upper case | none: a parse error | none |
 | `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
 
 A hint is advice: an editor draws it faintly, and it never fails a run.
@@ -64,15 +65,16 @@ closure, which runs the same but lowers to different Cut.
 
 ### `compare-plus-one`
 
-Fires on `a < b + 1`, `a + 1 <= b`, `a <= b - 1` and `a > b - 1` where the
-checker says `a` is an `Int` and the comparison stands alone in its
+A decision of the design (2026-12-24) with no rule of its own in the style
+guide yet. Fires on `a < b + 1`, `a + 1 <= b`, `a <= b - 1` and `a > b - 1`
+where the checker says `a` is an `Int` and the comparison stands alone in its
 operator chain, or beside `and`, `or` or a pipe. Quiet on `Float`, where the
-two differ, and where the checker has nothing to say (a file being typed,
-a package with errors). `Int` wraps, so at the largest `Int` `b + 1` is the
-smallest and the two differ: the fix is safe only where what is given or
-taken the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and
-unsafe otherwise. Its safety is that arithmetic, not the corpus check,
-since the fix changes the sums the program does.
+two differ, and where the checker has nothing to say (a file being typed, a
+package with errors). `Int` wraps, so at the largest `Int` `b + 1` is the
+smallest and the two differ: the fix is safe only where what is given or taken
+the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and unsafe
+otherwise. Its safety is that arithmetic, not the corpus check, since the fix
+changes the sums the program does.
 
 ### `repeated-path`
 
@@ -173,8 +175,8 @@ The file is linted again, and what is left is said.
 
 A rule's fix is labelled safe only once the corpus check has shown it
 gives the same program: `compiler/idyllic-lint/tests/corpus.rs` makes
-every safe fix the rules find in the compiler's corpora (about 1,400
-programs), lowers each program changed before and after, and compares the
+every safe fix of `guards` and `let-chain` in the compiler's corpora (about
+1,400 programs), lowers each program changed before and after, and compares the
 Cut definition by definition, local and generated names numbered afresh.
 Any difference demotes the fix until the rule is narrowed. The rules
 themselves are held to golden files, `tests/golden/<rule>/`: each case's
@@ -223,7 +225,7 @@ grammar can't read (a grammar macro's examples), is skipped and listed.
 The run fails if a file can't be read, a `[lint]` table or `--deny` names
 no lint, or an error is found. `--deny warnings` fails it on any warning
 too; `--deny guards` makes that rule's warnings errors. A hint never fails
-it.
+it. CI does not run `idyll lint` yet.
 
 ## In the editor
 
@@ -245,5 +247,5 @@ the same crate.
 
 IdyllBoot/ has no lossless tree or formatter yet, so the linter is Rust only
 for now; it is held to golden tests so that IdyllBoot/ can port it once it has
-a formatter. IdyllBoot/'s parser will need to pass over `@allow` as the Rust
-one does.
+a formatter. IdyllBoot/'s parser refuses `@allow`, which it will need to
+pass over as the Rust one does.
