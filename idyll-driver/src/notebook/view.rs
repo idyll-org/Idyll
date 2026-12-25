@@ -1763,15 +1763,18 @@ impl View {
     }
 
     /// `Space T t`, as the line REPL's `:try`: the step's next example of
-    /// one line in the try box, to read, change and run (an example of
-    /// more lines is in the step's cells). What to ask the worker.
+    /// one line in the try box, to read, change and run, of those
+    /// [`tour::offered`] says it can take (an example of more lines is in
+    /// the step's cells). What to ask the worker.
     fn offer_example(&mut self) -> Option<Request> {
         let n = self.tour_step()?;
-        let short: Vec<&str> = STEPS[n].examples.iter().map(|e| e.source).filter(|s| !s.contains('\n')).collect();
-        if short.is_empty() {
-            self.message = "this step's examples are in its cells: Space r runs the one the cursor is in".into();
-            return None;
-        }
+        let short = match tour::offered(n) {
+            Ok(short) => short,
+            Err(why) => {
+                self.message = why;
+                return None;
+            }
+        };
         let k = if self.tried.0 == Some(n) { self.tried.1 } else { 0 };
         self.tried = (Some(n), k + 1);
         self.answer_box.set(short[k % short.len()]);
@@ -5673,6 +5676,16 @@ mod tests {
         v.open_near(at, Mode::Normal);
         press(&mut v, " Tt");
         assert_eq!(v.answer_box.text(), "add (inc 1) 40", "{}", STEPS[5].title);
+        // an example that uses a name only an eval cell declares is not
+        // put in the box, which does not see it: the step says why
+        let n = STEPS.iter().position(|s| s.title == "Grade polymorphism").expect("the step");
+        let mut g = tour_view(Section::Grades).plain();
+        let at = super::super::tour::heading_in(&g.notebook.text, n).expect("its heading");
+        g.open_near(at, Mode::Normal);
+        press(&mut g, " Tt");
+        assert_eq!(g.answer_box.text(), "", "nothing put in the box");
+        assert_eq!(g.focus, Focus::Edit);
+        assert!(screen(&mut g, 100, 40)[39].contains("`app`, which an eval cell declares"), "{}", g.message);
     }
 
     #[test]

@@ -107,6 +107,32 @@ fn is_run(ex: &Example) -> bool {
     ex.rejected_with.is_some() || !declares(ex.source) || ex.source.starts_with("@linear")
 }
 
+/// What `Space T t` can put in the try box at step `n`: the step's
+/// examples of one line that its `eval` cells hold (one that declares
+/// something is in a code cell already, and entered again would declare it
+/// over), but those that use a name only an `eval` cell declares, as the
+/// `@linear` declaration of `app` is, which the try box does not see; or
+/// why there are none to put there.
+pub fn offered(n: usize) -> Result<Vec<&'static str>, String> {
+    let step = STEPS.get(n).ok_or("there is no such step")?;
+    let short: Vec<&Example> = step.examples.iter().filter(|ex| !ex.source.contains('\n') && is_run(ex)).collect();
+    if short.is_empty() {
+        return Err("this step's examples are in its cells: Space r runs the eval cell the cursor is in".into());
+    }
+    let unseen: Vec<&str> = steps_of(step.section).take_while(|(k, _)| *k <= n).flat_map(|(_, s)| s.examples).filter(|ex| ex.rejected_with.is_none() && is_run(ex) && declares(ex.source)).flat_map(|ex| named(ex.source)).collect();
+    let uses = |source: &str| unseen.iter().copied().find(|name| source.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')).any(|w| w == *name));
+    let offered: Vec<&str> = short.iter().map(|ex| ex.source).filter(|s| uses(s).is_none()).collect();
+    match short.iter().find_map(|ex| uses(ex.source)) {
+        Some(name) if offered.is_empty() => Err(format!("this step's examples use `{name}`, which an eval cell declares and the try box does not see: Space r runs them in their cells")),
+        _ => Ok(offered),
+    }
+}
+
+/// The names a declaration's signatures give, `app` of `app : ...`.
+fn named(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().filter(|l| !l.starts_with(['@', ' '])).filter_map(|l| l.split_once(" : ")).map(|(name, _)| name.trim()).filter(|name| !name.is_empty() && !name.contains(' '))
+}
+
 /// What each section's notebook says first, of how to take the tour.
 const INTRO: &str = "Each step is a heading, with code to read and run: `Space T n` goes on \
 to the next step, and `Space T p` back. `Space r` runs the `eval` cell the cursor \
@@ -287,6 +313,48 @@ mod tests {
                 assert_eq!(declares(ex.source), out.body_type.is_none(), "`{}`", ex.source);
             }
         }
+    }
+
+    /// Every one-line example that `Space T t` can put in the try box does
+    /// what the tour says when it is run there: as the try box runs it, in
+    /// the prompt's session, after the section's code cells and what was
+    /// tried before it. One that uses a name only an `eval` cell declares
+    /// (an `@linear` declaration, as `app` is) is not offered, since the try
+    /// box does not see it, and the step says why instead.
+    #[test]
+    fn every_example_the_try_box_is_offered_does_what_the_tour_says() {
+        let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+        for section in Section::ALL {
+            let text = text(section);
+            let read = idyllic::literate::read(&text);
+            let mut session = Session::default();
+            session.enter_in(&read.code, &opts, Mode::Lower);
+            for (n, step) in steps_of(section) {
+                let short = step.examples.iter().filter(|ex| !ex.source.contains('\n')).count();
+                let offered = match offered(n) {
+                    Ok(offered) => offered,
+                    Err(why) => {
+                        assert!(short == 0 || why.contains("eval cell"), "{}: {why}", step.title);
+                        continue;
+                    }
+                };
+                for source in offered {
+                    let ex = step.examples.iter().find(|ex| ex.source == source).expect("one of the step's examples");
+                    let out = session.enter_in(source, &opts, Mode::Run).output;
+                    let errors: Vec<&str> = out.diagnostics.iter().filter(|d| d.is_error()).map(|d| d.message.as_str()).collect();
+                    match ex.rejected_with {
+                        None => {
+                            assert!(errors.is_empty(), "{}: `{source}` in the try box has errors: {errors:?}", step.title);
+                            assert!(!matches!(out.evaluation, Some(Evaluation::Failed(_))), "{}: `{source}` failed: {:?}", step.title, out.evaluation);
+                        }
+                        Some(headline) => assert_eq!(errors, [headline], "{}: `{source}` in the try box", step.title),
+                    }
+                }
+            }
+        }
+        let grades = STEPS.iter().position(|s| s.title == "Grade polymorphism").expect("the step");
+        let why = offered(grades).expect_err("its examples use `app`, which an eval cell declares");
+        assert!(why.contains("`app`") && why.contains("Space r"), "{why}");
     }
 
     /// Every section's notebook, as the notebook takes it: its code cells
