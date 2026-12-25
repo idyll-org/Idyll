@@ -1625,7 +1625,7 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            // (boot/'s Graph.idl says the same, word for word, which
+            // (IdyllBoot/'s Graph.idl says the same, word for word, which
             // tests/boot.rs holds it to: to say `.lidl` here, say it there)
             format!("no .idl modules under {}", src_root.display()),
         )));

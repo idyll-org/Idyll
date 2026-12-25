@@ -197,7 +197,7 @@ A rule that needs names or types asks for them through `Facts`.
 `idyll-driver/src/lint.rs` is the command, and the language server calls
 the same crate.
 
-boot/ has no lossless tree or formatter yet, so the linter is Rust only
-for now; it is held to golden tests so that boot/ can port it once it has
-a formatter. boot/'s parser will need to pass over `@allow` as the Rust
+IdyllBoot/ has no lossless tree or formatter yet, so the linter is Rust only
+for now; it is held to golden tests so that IdyllBoot/ can port it once it has
+a formatter. IdyllBoot/'s parser will need to pass over `@allow` as the Rust
 one does.

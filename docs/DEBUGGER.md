@@ -104,13 +104,13 @@ shown name.
 
 ## The bootstrap
 
-`boot/`, the compiler written in Idyll, reaches the same debugger the same
+`IdyllBoot/`, the compiler written in Idyll, reaches the same debugger the same
 way: it writes the same positions and names into its Cut (the same
 boundaries, the same `source` symbols, the same shown names), and its
 driver's `dap` hands the session to `glade dap` as the Rust driver does.
 Everything else is Glade's, so there is nothing more for it to match. The
 tests that hold the Rust compiler to its positions (a program's Cut checked
-for a position at each boundary above) are what boot/'s should pass as well.
+for a position at each boundary above) are what IdyllBoot/'s should pass as well.
 
 ## Order of work
 

@@ -1,6 +1,6 @@
 //! The rules, held to golden files: each `tests/golden/<rule>/<case>.idl`
 //! beside what `idyll lint` says of it (`.diagnostics`) and, where it
-//! offers fixes, the file with them all made (`.fixed`). boot/'s port of
+//! offers fixes, the file with them all made (`.fixed`). IdyllBoot/'s port of
 //! the linter is to be held to the same files.
 //!
 //! `IDYLL_BLESS=1 cargo test -p idyllic-lint --test golden` writes them

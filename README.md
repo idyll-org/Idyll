@@ -72,7 +72,7 @@ the language as it works today. Where it is going is in the
   bytecode VM and JIT for development, and
   [Silo](https://github.com/idyll-org/Silo), native code through LLVM for
   release.
-- **A compiler written in Idyll**, `boot/`, built by the Rust compiler and
+- **A compiler written in Idyll**, `IdyllBoot/`, built by the Rust compiler and
   held to it pass by pass. A CEK machine on Idyll's core language is the
   reference both are checked against.
 - **Interactive programming**: a REPL that type-checks and runs what you
@@ -110,10 +110,10 @@ tests packages, and has the REPL and its tour, a formatter, a
 language server (`idyll lsp`, which the VS Code extension in
 `editors/vscode` starts), and a debugger (`idyll dap`, VS Code's F5, run
 by Glade's `glade dap`). Idyll's
-compiler is being written again in Idyll (`boot/`), held to the Rust one
+compiler is being written again in Idyll (`IdyllBoot/`), held to the Rust one
 pass by pass, so that Idyll builds itself. (An earlier compiler,
 `front/`, had the REPL's tactics and course; it has been removed, and those
-come back through boot/.)
+come back through IdyllBoot/.)
 
 The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
@@ -124,7 +124,7 @@ The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
 | `idyll-driver/`| `idyll`: the REPL, its tour, the build system and the formatter                    |
-| `boot/`        | The compiler in Idyll, the bootstrap, begun: tokens, layout, the parser and the renamer ([boot/README.md](boot/README.md)) |
+| `IdyllBoot/`   | The compiler in Idyll, the bootstrap, begun: tokens, layout, the parser and the renamer ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
@@ -191,8 +191,8 @@ program becomes an executable; a package that exports functions to C
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
 builds and tests all three (`make test`), and running programs needs
-`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them). boot/, the compiler written in Idyll, is built by the Rust one;
-[boot/README.md](boot/README.md) says how, and how it is checked.
+`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them). IdyllBoot/, the compiler written in Idyll, is built by the Rust one;
+[IdyllBoot/README.md](IdyllBoot/README.md) says how, and how it is checked.
 
 **Paths and `use`.** In the Idyll code here (lib/Std, examples, bench,
 bindings, tests), a module path written more than once in a file is brought
