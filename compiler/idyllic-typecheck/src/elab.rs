@@ -588,8 +588,11 @@ impl Checker {
         let kept: Vec<Lvl> = mt.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
         // (what its type is of first, the `n` of `Fin n`)
         self.narrow_in(mt.types.len(), &mt.ty, &kept);
-        let within = |l: Lvl, ty: &VTy| !mentions_level(&self.quote(l, ty.clone()), l, &|i| !kept.contains(&i));
-        if !within(mt.types.len(), &mt.ty) || !kept.iter().all(|l| within(*l, &mt.types[*l].1)) {
+        // (matching may have said the type of a variable is of one bound
+        // after it: the `x : a` of `f (RL r) x` a `List t`, with `RL`'s `t`)
+        let lvl = mt.types.len();
+        let within = |ty: &VTy| !mentions_level(&self.quote(lvl, ty.clone()), lvl, &|i| !kept.contains(&i));
+        if !within(&mt.ty) || !kept.iter().all(|l| within(&mt.types[*l].1)) {
             return false;
         }
         self.prune_to(m, keep);

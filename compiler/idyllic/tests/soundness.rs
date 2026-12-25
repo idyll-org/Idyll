@@ -127,10 +127,10 @@ fn a_copatterns_match_is_an_alternative() {
 
 #[test]
 fn a_where_function_is_checked_as_any_is() {
-    let body = "f : Pack -> Int\nf p = handle (1 + go p) with\n    throw e k -> k e\n  where\n    go : Pack -> Int ! Exn Int\n    go (Mk x) = throw x\n\nf (pack 0)\n";
+    let body = "f : Pack -> Int\nf p = handle (1 + go p) with\n    throw e k -> e\n  where\n    go : Pack -> Int ! Exn Int\n    go (Mk x) = throw x\n\nf (pack 0)\n";
     stays_in(ALTERNATIVE, "Exn t", &format!("{PACK}{body}"));
     // called where it was matched: what it does is done there
-    stays_in(ALTERNATIVE, "Exn t", &thrown("(case p of Mk x -> let go = \\u -> throw x in go ())"));
+    stays_in(ALTERNATIVE, "Exn t", &thrown("(case p of Mk x -> let go = \\u -> (throw x : Int) in go ())"));
 }
 
 /// Two of them were taken for one effect: what one put, of its own type, the
@@ -276,6 +276,12 @@ fn what_is_not_known_yet_leaves_without_it() {
     assert_eq!(value(&format!("{ask}{f}")), "12 : Int");
     let nothing = "f : Pack -> Int\nf p = handle (case p of Mk x -> throw Nothing) with\n  throw e k -> case e of { Nothing -> 1; Just n -> n + 1 }\n\nf (pack 0)\n";
     assert_eq!(value(&format!("{PACK}{nothing}")), "1 : Int");
+    // where matching said the type of a variable is of one bound after it:
+    // `x` is a `List t`, with the `t` of `RL`
+    let after = "data Rep : Type -> Type 1 where\n  RI : Rep Int\n  RL : {t : Type} -> Rep t -> Rep (List t)\n\nuse Rep.*\n\n\
+                 f : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn (Maybe Int)\nf RI x = x\nf (RL r) x = throw Nothing\n\n\
+                 handle f (RL RI) (4 :: Nil) with { throw e k -> 3 }\n";
+    assert_eq!(value(&format!("{PACK}{after}")), "3 : Int");
 }
 
 // ---------------------------------------------------------------------------
