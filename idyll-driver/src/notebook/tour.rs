@@ -10,6 +10,7 @@
 //! reader's from then on.
 
 use crate::tour::{Example, Section, Step, STEPS};
+use std::path::{Path, PathBuf};
 
 /// The file a section's notebook is written to: its number and its title,
 /// `1-basics.lidl`.
@@ -60,6 +61,53 @@ to the next step, and `Space T p` back. `Space r` runs the `eval` cell the curso
 is in, and `Space R` every one. `Tab` goes to the try box at the bottom: type \
 anything there, and `Enter` runs it (`Space T t` puts the step's next example \
 in it).\n";
+
+/// Where the tour's notebooks are written: `Tour` in the notebooks folder.
+pub fn folder() -> Option<PathBuf> {
+    crate::user_dirs::notebooks_dir().map(|d| d.join("Tour"))
+}
+
+/// A section's notebook, written into `folder` the first time.
+pub fn open_in(folder: &Path, section: Section) -> std::io::Result<PathBuf> {
+    let path = folder.join(file(section));
+    if !path.exists() {
+        std::fs::create_dir_all(folder)?;
+        std::fs::write(&path, text(section))?;
+    }
+    Ok(path)
+}
+
+/// Which section the notebook at `path` is, if it is one: a section's
+/// file, in a folder called `Tour`.
+pub fn section_at(path: &Path) -> Option<Section> {
+    let name = path.file_name()?.to_str()?;
+    let in_tour = path.parent().and_then(Path::file_name).is_some_and(|d| d == "Tour");
+    Section::ALL.into_iter().find(|&s| in_tour && file(s) == name)
+}
+
+/// Where step `n`'s heading is in `text`, a section's notebook, if it is
+/// there.
+pub fn heading_in(text: &str, n: usize) -> Option<usize> {
+    let heading = format!("## {}", STEPS.get(n)?.title);
+    lines(text).find(|(_, line)| *line == heading).map(|(at, _)| at)
+}
+
+/// Which step byte `at` of `text`, `section`'s notebook, is in: the one
+/// whose heading is the last before it, or the section's first.
+pub fn step_at(text: &str, section: Section, at: usize) -> Option<usize> {
+    let first = steps_of(section).next()?.0;
+    let titled = |line: &str| steps_of(section).find(|(_, s)| line.strip_prefix("## ") == Some(s.title)).map(|(n, _)| n);
+    Some(lines(text).take_while(|(start, _)| *start <= at).filter_map(|(_, line)| titled(line)).last().unwrap_or(first))
+}
+
+/// Each line of `text`, with where it starts.
+fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.split_inclusive('\n').scan(0, |at, line| {
+        let start = *at;
+        *at += line.len();
+        Some((start, line.trim_end_matches(['\n', '\r'])))
+    })
+}
 
 /// Whether an example declares something, rather than being an expression
 /// to run: by what is written. Past its attributes (`@hint`), it starts
@@ -116,6 +164,49 @@ mod tests {
     fn an_example_the_checker_turns_down_is_an_eval_cell_after_a_line_saying_so() {
         let text = text(Section::Grades);
         assert!(text.contains("The checker turns this down (`usage mismatch`):\n\n```idyll eval\n\\(x : [1] Int) -> x + x\n```\n"), "{text}");
+    }
+
+    #[test]
+    fn a_section_is_written_into_the_folder_once_and_known_by_where_it_is() {
+        let folder = std::env::temp_dir().join(format!("idyll-tour-{}", std::process::id())).join("Tour");
+        let _ = std::fs::remove_dir_all(&folder);
+        let path = open_in(&folder, Section::Grades).expect("written");
+        assert_eq!(path, folder.join("2-grades.lidl"));
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text(Section::Grades));
+        // the reader's from then on
+        std::fs::write(&path, "# mine\n").expect("written");
+        open_in(&folder, Section::Grades).expect("opened");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "# mine\n");
+        assert_eq!(section_at(&path), Some(Section::Grades));
+        assert_eq!(section_at(Path::new("/elsewhere/2-grades.lidl")), None, "only in a folder called Tour");
+        assert_eq!(section_at(&folder.join("Notes.lidl")), None);
+        let _ = std::fs::remove_dir_all(folder.parent().expect("a parent"));
+    }
+
+    #[test]
+    fn the_step_is_the_heading_the_cursor_is_under() {
+        let text = text(Section::Grades);
+        let first = STEPS.iter().position(|s| s.section == Section::Grades).expect("grades has steps");
+        let at = heading_in(&text, first + 1).expect("the second step's heading");
+        assert!(text[at..].starts_with("## Ranges\n"), "{}", &text[at..at + 20]);
+        assert_eq!(step_at(&text, Section::Grades, at), Some(first + 1));
+        assert_eq!(step_at(&text, Section::Grades, at + 12), Some(first + 1));
+        assert_eq!(step_at(&text, Section::Grades, at - 1), Some(first), "the line before it is the step before");
+        assert_eq!(step_at(&text, Section::Grades, 0), Some(first), "the section's opening words are its first step's");
+        assert_eq!(heading_in(&text, 0), None, "a step of another section is not in it");
+    }
+
+    /// Each step is found by its heading, so no two of a section share a
+    /// title.
+    #[test]
+    fn every_step_has_a_heading_of_its_own() {
+        for section in Section::ALL {
+            let text = text(section);
+            for (n, step) in steps_of(section) {
+                let at = heading_in(&text, n).unwrap_or_else(|| panic!("no heading for {}", step.title));
+                assert_eq!(step_at(&text, section, at), Some(n), "{}", step.title);
+            }
+        }
     }
 
     /// What is written says whether an example declares something, as the
