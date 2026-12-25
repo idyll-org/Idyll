@@ -5,7 +5,7 @@
 -- its first fault: here a read after a free, and an index past the end.
 -- Nothing is proved yet: a later step proves those faults away.
 --
--- The same code compiles to C: `idyllic --extract out examples/buffers`
+-- The same code compiles to C: `idyllic --extract out examples/Buffers`
 -- makes plain C of the functions marked `@extract` (`sum`, `reverseInto` and
 -- `squaresBelow`), with no runtime, and a library of it that a program calls
 -- through the binding it writes beside it (docs/LOW.md, "Step 4, as built").

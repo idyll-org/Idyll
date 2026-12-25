@@ -3829,7 +3829,11 @@ every other file is a module named by its path: `src/Syntax.idl` is
 `Syntax`, and `src/Geometry/Shapes.idl` is `Geometry.Shapes`. Each is a
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
-`Idyll.toml`, the package is named after its directory. The one name it
+`Idyll.toml`, the package is named after its directory. Inside a git
+repository the package's directory is PascalCase as well (`examples/MiniML`,
+not `examples/miniml`), and a lower-case one is an error that names the
+package to rename it after; the top of a checkout, whatever `git clone`
+called it, is left alone. The one name it
 can't have is `Std`, the standard library's, which every package has.
 A package has one root: one with both `Main.idl` and `Lib.idl` is an
 error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`
