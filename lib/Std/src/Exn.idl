@@ -15,6 +15,10 @@
 use Std.Result as R
 
 @pub
+effect Abort where
+  abort : {a : Type} -> (message : [1] String) -> a
+
+@pub
 effect Exn (e : Type) where
   throw : {a : Type} -> e -> a
 

@@ -53,8 +53,8 @@ pub struct Output {
     /// The elaborated program, if checking got that far: what is lowered,
     /// and what the reference interpreter (`idyll-eval`) runs.
     pub checked: Option<typecheck::TypeCheckResult>,
-    /// Every file the program was read from, its own first and the
-    /// prelude's last, in the one address space their spans share.
+    /// Every file the program was read from, in the one address space their
+    /// spans share.
     pub sources: SourceMap,
     /// Every name the program and the prelude declare, if checking got that
     /// far: what the REPL lists and searches.
@@ -338,23 +338,6 @@ fn collect_modules(
     Ok(())
 }
 
-/// What every program starts with: `prelude.idl`, beside this file, which
-/// boot/ reads too.
-///
-/// Lists are an ordinary data type; what is built in is only the spelling of
-/// the constructor, an infix `::`, and that a sequence literal with nothing
-/// to say otherwise is one.  Constructors live under their types, and the
-/// prelude's `use`s are what put `Nil`, `::`, `Nothing`, `Just`, `Err` and
-/// `Ok` in every program's scope bare.
-///
-/// `Eff` is the effects the runtime handles, which are what a program's top
-/// level, and so its `main`, may have: the runtimes', less the ones Idyll has
-/// no means for yet (`Mut`'s references and `Thread`'s threads).  An operation
-/// of one of them that no handler of the program's own takes is done by
-/// the runtime, as the operation of its own it is declared `native` to be
-/// (`docs/CUT.md` in Glade).
-pub const PRELUDE: &str = include_str!("prelude.idl");
-
 /// One file lexed and laid out, added to `map`, so that its spans are where
 /// it is there: what is parsed once every file's fixities are known.
 pub(crate) struct Lexed {
@@ -432,8 +415,8 @@ pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cf
 /// How a package's operators group (see `idyllic_parser::fixity`): a
 /// fixity holds in the module that declares it, the modules of its package
 /// that import it, and the packages that depend on its package. So a file
-/// is parsed with what the packages it depends on, the prelude, and the
-/// modules of its part and of the parts that part imports declare (as
+/// is parsed with what the packages it depends on (Std's pipes among them)
+/// and the modules of its part and of the parts that part imports declare (as
 /// front/, which builds a part from its own files, sees them); a package
 /// read whole, with what all its modules do. Its own, once each, go with it
 /// to the packages that depend on it. Two that disagree are an error, where
@@ -444,11 +427,10 @@ pub(crate) struct PackageFixities {
     pub(crate) own: Vec<(String, idyllic_ast::Fixity)>,
 }
 
-pub(crate) fn fixities(deps: &[&CompiledPackage], prelude: &Lexed, files: &[Lexed], parts: &[crate::parts::Part], diagnostics: &mut Vec<Diagnostic>) -> PackageFixities {
+pub(crate) fn fixities(deps: &[&CompiledPackage], files: &[Lexed], parts: &[crate::parts::Part], diagnostics: &mut Vec<Diagnostic>) -> PackageFixities {
     let nowhere = Span::new(0, 0);
-    let mut elsewhere: Vec<(idyllic_ast::Ident, idyllic_ast::Fixity)> =
+    let elsewhere: Vec<(idyllic_ast::Ident, idyllic_ast::Fixity)> =
         deps.iter().flat_map(|p| p.fixities.iter().map(|(op, f)| (Spanned::new(op.clone(), nowhere), *f))).collect();
-    elsewhere.extend(parser::fixity::declared(&prelude.tokens));
     let declared: Vec<Vec<(idyllic_ast::Ident, idyllic_ast::Fixity)>> = files.iter().map(|f| parser::fixity::declared(&f.tokens)).collect();
     let all = |modules: &mut dyn Iterator<Item = usize>| {
         let mut ds = elsewhere.clone();
@@ -968,7 +950,6 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     let mut diagnostics = Vec::new();
     let mut sources = SourceMap::default();
     let mut files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
-    let prelude_file = lex(&mut sources, "<prelude>", PRELUDE, &mut diagnostics);
     // the macros written in Idyll, run, and what they wrote put in their
     // calls' places (docs/MACROS.md)
     crate::macros::expand(package, deps, &MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
@@ -977,7 +958,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     let texts: Vec<&str> = code.iter().map(|c| c.as_ref()).collect();
     let parts = crate::parts::parts(&package.name, &paths, &texts);
     let before = diagnostics.len();
-    let fixity = fixities(deps.all, &prelude_file, &files, &parts, &mut diagnostics);
+    let fixity = fixities(deps.all, &files, &parts, &mut diagnostics);
     let fixities_wrong = diagnostics.len() > before;
     // each module with its part's fixities, as it is read if the package is
     // built in parts
@@ -1007,9 +988,6 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
 
     // name resolution -> HIR, then SCC / retopologize, then type check
-    let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
-        panic!("the prelude does not parse: {diagnostics:#?}")
-    };
     // (a module written inside a file whose path another module has is
     // the renamer's to report, which it can only with both in one part)
     if parts.len() > 1 && deps.tests.is_none() && !deps.extracting && !crate::parts::clash(&paths, &asts) {
@@ -1017,7 +995,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         // their modules (docs/ELAB.md)
         crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
         let salts = fixity.parts.iter().map(fixity_salt).collect();
-        return Ok(parted(package, deps, &asts, &prelude, &parts, entry, diagnostics, sources, (salts, fixity.own)));
+        return Ok(parted(package, deps, &asts, &parts, entry, diagnostics, sources, (salts, fixity.own)));
     }
     // read whole: every module with every module's fixities
     let asts: Vec<idyllic_ast::Program> = if parts.len() > 1 {
@@ -1043,7 +1021,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         .collect();
     let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
     let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
-    let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
+    let mut renamed = rename::rename_package(&package.name, &modules, &direct, first_unique, package.linear);
     renamed.module.version = package.version.clone();
     diagnostics.extend(
         renamed
@@ -1115,7 +1093,7 @@ pub fn ordered_and_checked(
 pub struct Analysis {
     /// Every diagnostic, in pass order.
     pub diagnostics: Vec<Diagnostic>,
-    /// Every file read, the package's modules first and the prelude's last.
+    /// Every file read, the package's modules first.
     pub sources: SourceMap,
     pub module: idyllic_hir::Module,
     pub spans: idyllic_hir::SpanTable,
@@ -1147,7 +1125,6 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let mut diagnostics = Vec::new();
     let mut sources = SourceMap::default();
     let mut files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
-    let prelude_file = lex(&mut sources, "<prelude>", PRELUDE, &mut diagnostics);
     // the macros written in Idyll, run, and what they wrote put in their
     // calls' places (docs/MACROS.md)
     crate::macros::expand(package, deps, &MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
@@ -1155,7 +1132,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let code: Vec<std::borrow::Cow<'_, str>> = package.modules.iter().map(|m| crate::literate::code(&m.file, &m.text)).collect();
     let texts: Vec<&str> = code.iter().map(|c| c.as_ref()).collect();
     let parts = crate::parts::parts(&package.name, &paths, &texts);
-    let fixity = fixities(deps.all, &prelude_file, &files, &parts, &mut diagnostics);
+    let fixity = fixities(deps.all, &files, &parts, &mut diagnostics);
     // every module with every module's fixities, as a package read whole is
     let asts: Vec<idyllic_ast::Program> = files
         .iter()
@@ -1184,9 +1161,6 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let mut asts = asts;
     let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
     crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
-    let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
-        panic!("the prelude does not parse: {diagnostics:#?}")
-    };
     // the root first, then each module after those it uses, as the parts
     // come
     let mut order: Vec<usize> = parts.iter().flat_map(|p| p.modules.iter().copied()).collect();
@@ -1199,7 +1173,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
         .collect();
     let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
     let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
-    let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
+    let mut renamed = rename::rename_package(&package.name, &modules, &direct, first_unique, package.linear);
     renamed.module.version = package.version.clone();
     diagnostics.extend(renamed.errors.iter().map(rename::RenameError::to_diagnostic));
     let node_count = renamed.spans.len();
@@ -1320,7 +1294,6 @@ fn parted(
     package: &PackageSource,
     deps: Deps<'_>,
     asts: &[idyllic_ast::Program],
-    prelude: &idyllic_ast::Program,
     parts: &[crate::parts::Part],
     entry: bool,
     mut diagnostics: Vec<Diagnostic>,
@@ -1330,7 +1303,7 @@ fn parted(
 ) -> Front {
     let programs: Vec<&idyllic_ast::Program> = asts.iter().collect();
     let visibility_mentioned = rename::package_mentions_visibility(&programs);
-    let inputs = PartInputs { package, asts, prelude, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info };
+    let inputs = PartInputs { package, asts, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info };
     if deps.parallel_parts && parts.len() * PART_WINDOW <= PACKAGE_SLOT {
         let salts = PartSalts { fixity: &fixity_salts, debugged: debugged_salt(deps), store: deps.parts.map_or(0, |s| s.salt()) };
         if let Some(done) = parted_at_once(&inputs, deps, parts, &salts) {
@@ -1412,7 +1385,6 @@ fn parted(
 pub(crate) struct PartInputs<'a> {
     pub(crate) package: &'a PackageSource,
     pub(crate) asts: &'a [idyllic_ast::Program],
-    pub(crate) prelude: &'a idyllic_ast::Program,
     pub(crate) sources: &'a SourceMap,
     pub(crate) visibility_mentioned: bool,
     pub(crate) entry: bool,
@@ -1448,7 +1420,7 @@ pub(crate) fn check_part(
     imported: &[&CompiledPackage],
     first: usize,
 ) -> PartChecked {
-    let PartInputs { package, asts, prelude, sources, visibility_mentioned, entry, debug_info } = *inputs;
+    let PartInputs { package, asts, sources, visibility_mentioned, entry, debug_info } = *inputs;
     let dirs: Vec<Option<std::path::PathBuf>> = part.modules.iter().map(|&i| package.module_dir(i)).collect();
     let modules: Vec<rename::ModuleSource<'_>> = part
         .modules
@@ -1458,7 +1430,7 @@ pub(crate) fn check_part(
         .collect();
     let siblings: Vec<&idyllic_hir::PackageNames> = imported.iter().map(|p| &p.names).collect();
     let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned };
-    let mut renamed = rename::rename_part(&package.name, &modules, prelude, direct, first, package.linear, at);
+    let mut renamed = rename::rename_part(&package.name, &modules, direct, first, package.linear, at);
     renamed.module.version = package.version.clone();
     let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
     let all: Vec<&CompiledPackage> = all.iter().copied().chain(imported.iter().copied()).collect();
@@ -1833,7 +1805,7 @@ pub fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::S
                 kind: d.kind,
                 ty: d.ty.clone(),
                 shown: d.ty.to_string(),
-                prelude: d.prelude,
+                prelude: false,
                 span,
                 file: file.name.clone(),
                 line: line + 1,
@@ -1861,7 +1833,9 @@ fn own_lines_from(lines: &[&str], line: usize, name: &str) -> usize {
 }
 
 /// What a package depended on gives its dependents, as declarations: each
-/// public name, written in full (`Std.Collections.List.map`), with its type.
+/// public name, written in full (`Std.Collections.List.map`), with its type;
+/// and what Std's `Prelude` gives as every module has it, `showInt`, its
+/// constructors under their types as anywhere, `Maybe.Just`.
 pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
     use typecheck::DeclKind;
     let types: std::collections::HashMap<usize, &std::rc::Rc<typecheck::core::Core>> =
@@ -1885,9 +1859,15 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
     }
     let mut seen = std::collections::HashSet::new();
     public.retain(|(path, name, u)| seen.insert((path.clone(), name.clone(), *u)));
+    let prelude = |path: &[String]| package == rename::STD && path.first().is_some_and(|m| m == rename::PRELUDE);
     let mut out = Vec::new();
     for (path, name, u) in &public {
         let Some(ty) = types.get(u) else { continue };
+        if prelude(path) {
+            if path.len() == 1 && ctors.contains(u) {
+                continue;
+            }
+        }
         let kind = if datas.contains(u) {
             DeclKind::Type
         } else if ctors.contains(u) {
@@ -1899,6 +1879,14 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
         } else {
             DeclKind::Value
         };
+        if prelude(path) {
+            let name = path[1..].iter().chain(std::iter::once(name)).cloned().collect::<Vec<_>>().join(".");
+            let doc = crate::stdlib::doc(&name);
+            let shown = ty.to_string();
+            let (span, file) = (Span::new(0, 0), "<prelude>".to_string());
+            out.push(Declaration { name, kind, ty: (*ty).clone(), shown, prelude: true, span, file, line: 0, column: 0, doc, package: None });
+            continue;
+        }
         let full = std::iter::once(package.to_string()).chain(path.iter().cloned()).chain(std::iter::once(name.clone()));
         out.push(Declaration {
             name: full.collect::<Vec<_>>().join("."),
@@ -1919,7 +1907,7 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
 
 /// The `--` comment on the lines just above line `line` (zero-based) of
 /// `lines`, without its dashes.
-fn doc_above(lines: &[&str], line: usize) -> Option<String> {
+pub(crate) fn doc_above(lines: &[&str], line: usize) -> Option<String> {
     let mut doc: Vec<&str> = lines[..line.min(lines.len())]
         .iter()
         .rev()

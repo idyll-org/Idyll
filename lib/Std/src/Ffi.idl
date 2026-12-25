@@ -50,6 +50,32 @@
 use Std.Collections.List as L
 use Std.Bytes (stringToBytes)
 
+-- An argument of a call of C, and what one answers, as the runtime has them
+-- (`Process`'s `ffiCall`): `Std.Ffi` makes the one and reads the other.
+@pub
+@native
+FfiArg : Type
+
+@pub
+@native
+ffiArg : (kind : [1] Int) -> (whole : [1] Int) -> (real : [1] Float) -> (text : [1] String) -> FfiArg
+
+@pub
+@native
+FfiAnswer : Type
+
+@pub
+@native
+ffiAnswerInt : (answer : [1] FfiAnswer) -> Int
+
+@pub
+@native
+ffiAnswerFloat : (answer : [1] FfiAnswer) -> Float
+
+@pub
+@native
+ffiAnswerText : (answer : [1] FfiAnswer) -> String
+
 -- A library, opened.
 @pub
 data Library = Library Int

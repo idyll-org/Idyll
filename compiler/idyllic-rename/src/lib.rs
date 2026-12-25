@@ -420,9 +420,17 @@ enum Target {
 
 /// Rename a whole program, one module: its declarations become the
 /// top-level bindings and its trailing expression, if any, the body.
-pub fn rename_module(prog: &ast::Program, prelude: &ast::Program) -> RenameResult {
-    rename_package("Main", &[ModuleSource { path: Vec::new(), program: prog, dir: None }], prelude, &[], FIRST_USER_UNIQUE, false)
+pub fn rename_module(prog: &ast::Program) -> RenameResult {
+    rename_package("Main", &[ModuleSource { path: Vec::new(), program: prog, dir: None }], &[], FIRST_USER_UNIQUE, false)
 }
+
+/// What the standard library is called, and the module of it that says what
+/// every module of every package has in scope with no `use`: what `Prelude`
+/// gives on with `@pub use`, and nothing it defines, since it defines
+/// nothing. Std's own modules have it too, those it takes the names from
+/// among them.
+pub const STD: &str = "Std";
+pub const PRELUDE: &str = "Prelude";
 
 /// Rename a package: every module of it at once, so that any may mention
 /// any other, even one that mentions it.  Each module is its own namespace,
@@ -431,22 +439,21 @@ pub fn rename_module(prog: &ast::Program, prelude: &ast::Program) -> RenameResul
 /// whose `main` is run.  For the sake of one-liners, a root that is nothing
 /// but `let ... in body` is taken as those declarations and that body.
 ///
-/// The prelude's declarations come first, in scopes of their own, for every
-/// module's to shadow.  What packages it depends on give is reached through
-/// their names, `use Util (double)`, and only what they make `@pub`.  The
-/// package names its own things with uniques from `first_unique` on (the
-/// prelude's are the same in every package).
+/// What the prelude gives (see [`PRELUDE`]) is in a scope of its own, under
+/// every module's, for it to shadow: there is a prelude if `Std` is among
+/// `deps`, or is the package.  What packages it depends on give is reached
+/// through their names, `use Util (double)`, and only what they make `@pub`.
+/// The package names its own things with uniques from `first_unique` on.
 pub fn rename_package(
     package: &str,
     modules: &[ModuleSource<'_>],
-    prelude: &ast::Program,
     deps: &[(&str, &hir::PackageNames)],
     first_unique: usize,
     linear: bool,
 ) -> RenameResult {
     let programs: Vec<&ast::Program> = modules.iter().map(|m| m.program).collect();
     let part = PartOf { siblings: &[], root: true, visibility_mentioned: package_mentions_visibility(&programs) };
-    rename_part(package, modules, prelude, deps, first_unique, linear, part)
+    rename_part(package, modules, deps, first_unique, linear, part)
 }
 
 /// Where the modules being renamed are in their package, when they are one
@@ -477,7 +484,6 @@ pub fn package_mentions_visibility(programs: &[&ast::Program]) -> bool {
 pub fn rename_part(
     package: &str,
     modules: &[ModuleSource<'_>],
-    prelude: &ast::Program,
     deps: &[(&str, &hir::PackageNames)],
     first_unique: usize,
     linear: bool,
@@ -490,20 +496,10 @@ pub fn rename_part(
     let mut r = Renamer::new(package);
     r.errors = errors;
     r.linear_package = linear;
-    // the prelude's names get scopes of their own (what it brings in with
-    // `use`, then what it declares), so that redefining a builtin shadows it
-    // rather than clashing with it
+    // what the prelude gives gets a scope of its own, over the builtins',
+    // so that a module's own name shadows it rather than clashing with it:
+    // empty until what it gives is known, below
     r.scopes.push(Scope::new());
-    r.scopes.push(Scope::new());
-    r.linear = prelude.linear;
-    let bound = r.bind_program(prelude, &prelude.decls);
-    for u in &prelude.uses {
-        r.rename_use(u);
-    }
-    let (mut datas, mut effects, mut natives, prelude_binds) = r.rename_program(prelude, bound);
-    r.linear = false;
-    let n = r.scopes.len();
-    let names = r.scopes[n - 2..].iter().flatten().map(|(x, &(u, _))| (x.clone(), u)).collect();
     r.base = std::mem::take(&mut r.scopes);
     r.visibility_mentioned = part.visibility_mentioned;
     r.modules = modules
@@ -552,9 +548,23 @@ pub fn rename_part(
         r.leave();
         bound.push(b);
     }
-    // 2. what their `use`s bring.  Twice, since a `@pub use` may give on
-    // what another module's `use` brings it; only the second time reports.
+    // 2. what their `use`s bring: the prelude's own first, if it is among
+    // them, since what it gives is in scope in the rest.  Then all of them
+    // twice, since a `@pub use` may give on what another module's `use`
+    // brings it; only the second time reports.
+    let prelude = r.prelude_module();
+    if let Some(i) = prelude.filter(|&i| i < modules.len()) {
+        let (mark, said) = (r.errors.len(), r.occurrences.len());
+        r.enter(i);
+        for u in &modules[i].program.uses {
+            r.rename_use(u);
+        }
+        r.leave();
+        r.errors.truncate(mark);
+        r.occurrences.truncate(said);
+    }
     for quiet in [true, false] {
+        r.base[1] = r.prelude_scope(prelude);
         let mark = r.errors.len();
         let said = r.occurrences.len();
         for (i, m) in modules.iter().enumerate() {
@@ -570,7 +580,7 @@ pub fn rename_part(
         }
     }
     // 3. what each of them says
-    let mut binds = Vec::new();
+    let (mut datas, mut effects, mut natives, mut binds) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut body = None;
     let mut main = None;
     for (i, (m, b)) in modules.iter().zip(bound).enumerate() {
@@ -587,7 +597,7 @@ pub fn rename_part(
         }
         r.leave();
     }
-    let groups = [prelude_binds, binds].into_iter().filter(|bs| !bs.is_empty()).map(hir::BindGroup::Rec).collect();
+    let groups = [binds].into_iter().filter(|bs| !bs.is_empty()).map(hir::BindGroup::Rec).collect();
     // what it gives other packages
     let own = |u: &Option<usize>| u.is_some_and(|u| u >= first);
     let names_given = hir::PackageNames {
@@ -642,7 +652,7 @@ pub fn rename_part(
         natives,
         groups,
         body,
-        prelude: names,
+        prelude: r.base[1].iter().map(|(x, &(u, _))| (x.clone(), u)).collect(),
         main,
         qualifiers: r.qualifiers,
         package: package.to_string(),
@@ -755,6 +765,19 @@ impl Renamer {
             occurrences: Vec::new(),
             embedded: Vec::new(),
         }
+    }
+
+    /// The module that says what is in scope with no `use` (see
+    /// [`PRELUDE`]): the package's own, in Std, and otherwise its `Std`'s.
+    fn prelude_module(&self) -> Option<usize> {
+        let package = if self.package == STD { 0 } else { self.deps.iter().position(|d| d == STD)? + 1 };
+        self.module_at(package, &[PRELUDE])
+    }
+
+    /// What the prelude, module `prelude`, gives.
+    fn prelude_scope(&self, prelude: Option<usize>) -> Scope {
+        let given = prelude.into_iter().flat_map(|p| &self.modules[p].exports);
+        given.filter(|(_, (_, vis))| *vis == Visibility::Public).map(|(x, &(u, _))| (x.clone(), (u, Span::at(0)))).collect()
     }
 
     /// Put module `i`'s names in scope: the prelude's, then what it uses,
@@ -1313,19 +1336,18 @@ impl Renamer {
     }
 
     /// The prelude's `Pair`, which a tuple is made of: the type in a type,
-    /// the constructor elsewhere. (In the prelude itself, its own.)
+    /// the constructor elsewhere.
     fn tuple(&mut self, span: Span) -> Ident {
-        let found = self.base.iter().rev().find_map(|s| s.get("Pair")).map(|&(u, _)| u).or_else(|| self.lookup("Pair"));
+        let found = self.base.iter().rev().find_map(|s| s.get("Pair")).map(|&(u, _)| u);
         if found.is_none() {
             self.errors.push(RenameError::Unbound { name: "Pair".into(), span });
         }
         Ident { unique: found.map(|u| self.as_written(u)), text: "Pair".into() }
     }
 
-    /// A name of the prelude's, as it is there: from the prelude's scopes,
-    /// or, in the prelude itself, its own.
+    /// A name of the prelude's, whatever else is in scope by that name.
     fn prelude_name(&mut self, text: &str, span: Span) -> Ident {
-        let found = self.base.iter().rev().find_map(|s| s.get(text)).map(|&(u, _)| u).or_else(|| self.lookup(text));
+        let found = self.base.iter().rev().find_map(|s| s.get(text)).map(|&(u, _)| u);
         if found.is_none() {
             self.errors.push(RenameError::Unbound { name: text.into(), span });
         }

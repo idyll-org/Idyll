@@ -1,0 +1,40 @@
+-- The arithmetic operators, a trait for each: `+` is `Add`'s, `-` `Sub`'s,
+-- `*` `Mul`'s, `/` `Divide`'s and `%` `Rem`'s, and a type has the operators
+-- it has instances of. `==` and `<` are `Std.Cmp`'s.
+
+@linear
+
+@pub
+trait Add (a : Type) where
+  (+) : a -> a -> a
+
+@pub
+trait Sub (a : Type) where
+  (-) : a -> a -> a
+
+@pub
+trait Mul (a : Type) where
+  (*) : a -> a -> a
+
+@pub
+trait Divide (a : Type) where
+  (/) : a -> a -> a
+
+@pub
+trait Rem (a : Type) where
+  (%) : a -> a -> a
+
+instance Add Int where
+  (+) = intAdd
+
+instance Sub Int where
+  (-) = intSub
+
+instance Mul Int where
+  (*) = intMul
+
+instance Divide Int where
+  (/) = intDiv
+
+instance Rem Int where
+  (%) = intMod

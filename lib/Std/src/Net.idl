@@ -40,6 +40,23 @@
 use Std.Collections.Vector (Vector, fromArray)
 use Std.Bytes (stringToBytes, bytesToString)
 
+-- TCP sockets and TLS sessions, what `Std.Net` and `Std.Tls` are written
+-- over (look there for how to use them): a socket is the runtime's handle,
+-- an `Int`, and an operation that fails answers why.
+@pub
+effect Net where
+  tcpListen : (host : [1] String) -> (port : [1] Int) -> Result String Int
+  tcpAccept : (listener : [1] Int) -> Result String (Int, String)
+  tcpConnect : (host : [1] String) -> (port : [1] Int) -> Result String Int
+  tcpRead : (socket : [1] Int) -> (most : [1] Int) -> Result String (Array UInt8)
+  tcpWrite : (socket : [1] Int) -> (bytes : [1] Array UInt8) -> Result String Int
+  tcpClose : (socket : [1] Int) -> ()
+  tcpTimeout : (socket : [1] Int) -> (millis : [1] Int) -> Result String ()
+  tcpLocalPort : (socket : [1] Int) -> Result String Int
+  netResolve : (host : [1] String) -> Result String (Array String)
+  tlsConnect : (socket : [1] Int) -> (server : [1] String) -> (authority : [1] String) -> Result String Int
+  tlsAccept : (socket : [1] Int) -> (certificate : [1] String) -> (key : [1] String) -> Result String Int
+
 -- A socket that takes connections.
 @pub
 @derive(Debug, PartialEq)

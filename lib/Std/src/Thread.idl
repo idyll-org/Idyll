@@ -44,6 +44,83 @@ use Std.Either (Either)
 use Std.Either.Either.*
 use Std.Stm as Stm
 
+-- Green threads (`Std.Thread` is written over these): each
+-- with a heap of its own, run on every core by the runtime. Starting one,
+-- waiting for one and a channel's sending and receiving are the effect
+-- `Thread`, which the runtime does itself, as it does `Mut`'s. Threads
+-- share nothing mutable: what crosses -- the function a thread is started
+-- with and what it captures, a message, an answer -- is copied, and a
+-- `Ref` or a mutable array that would cross is refused when it runs; what
+-- is sent is unrestricted (`[]`), so a linear value never is.
+@pub
+effect Thread where
+
+@pub
+@native
+Task : Type -> Type
+
+@pub
+@native
+Channel : Type -> Type
+
+-- Start running `body ()` on a thread of its own, which may do what the
+-- runtime answers (`Runtime`, written out: a native comes before the
+-- names of rows).
+@pub
+@native
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+
+-- Wait for a thread to end, and take a copy of what it answered.
+@pub
+@native
+threadAwait : {a : Type} -> (task : [1] Task a) -> a ! Thread
+
+@pub
+@native
+threadYield : () -> () ! Thread
+
+@pub
+@native
+threadCancel : {a : Type} -> (task : [1] Task a) -> () ! Thread
+
+@pub
+@native
+threadCancelled : () -> Bool ! Thread
+
+-- Push `release` on this thread's release stack, and answer its key. It
+-- runs when a `threadTake` takes it back, or when the thread ends, however
+-- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
+-- these two).
+@pub
+@native
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+
+-- Take back the newest release whose key is at least `key`, if there is
+-- one, to run in place; a cancel is held off while it runs, until a
+-- `threadTake` says (`True`) that the one it took has run.
+@pub
+@native
+threadTake : (key : [1] Int) -> (ran : [1] Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread}) ! Thread
+
+-- Fail this thread with `message`, as a division by zero fails it, its
+-- releases run on its way out: how `Std.Thread` ends a thread that
+-- performs `abort`. (In the program's first thread, the program stops.)
+@pub
+@native
+threadFail : {a : Type} -> (message : [1] String) -> a ! Thread
+
+@pub
+@native
+channelNew : {a : Type} -> () -> Channel a ! Thread
+
+@pub
+@native
+channelSend : {a : Type} -> (channel : [1] Channel a) -> (x : [] a) -> () ! Thread
+
+@pub
+@native
+channelReceive : {a : Type} -> (channel : [1] Channel a) -> a ! Thread
+
 -- Start running `body ()` on a thread of its own. An `abort` in it fails
 -- the thread, with its message.
 @pub

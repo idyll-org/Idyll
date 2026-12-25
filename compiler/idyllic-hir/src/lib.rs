@@ -311,13 +311,13 @@ pub struct Module {
     /// pass). Empty: every one first.
     pub data_after: Vec<usize>,
     pub effects: Vec<EffectDecl>,
-    /// the prelude's, then the modules' in order
+    /// the modules', in order
     pub natives: Vec<NativeDecl>,
     pub groups: Vec<BindGroup>,
     pub body: Option<Term>,
-    /// Every name the prelude declares, by its spelling.  The prelude's
-    /// declarations come first in the others; the program may shadow these
-    /// names, and these are still the prelude's.
+    /// Every name the prelude gives (Std's `Prelude`, which every module
+    /// has in scope with no `use`), by its spelling: what the checker finds
+    /// `List`, `Integer` and `Eff` by, whatever the program calls so.
     pub prelude: std::collections::HashMap<String, usize>,
     /// the root module's `main`, if it has one: what running the package
     /// runs

@@ -18,6 +18,34 @@
 -- through a cell. A cell only one place ever holds is better a linear one,
 -- changed with no effect at all: see `Std.St`.
 
+-- Mutable cells: a `Ref` is a cell that may be shared, held
+-- in many places at once, and what is put in it is seen through every one
+-- of them. Making, reading and writing one is the effect `Mut`, which the
+-- runtime does itself: it has no operations a handler could take, its
+-- cells being the runtime's own. (A cell no one else holds is a linear
+-- one instead, with no effect: `Std.Collections.MArray`.)
+@pub
+effect Mut where
+
+@pub
+@native
+Ref : Type -> Type
+
+-- A new cell holding `x`.
+@pub
+@native
+newRef : {a : Type} -> (x : [] a) -> Ref a ! Mut
+
+-- What a cell holds.
+@pub
+@native
+getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
+
+-- Put `x` in a cell, in place of what it held.
+@pub
+@native
+setRef : {a : Type} -> (r : [1] Ref a) -> (x : [] a) -> () ! Mut
+
 -- `f` of what the cell holds, put in it.
 @pub
 modify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> () ! {Mut | e}

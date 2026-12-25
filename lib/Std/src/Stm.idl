@@ -26,6 +26,60 @@
 -- handlers over the prelude's effect `Stm`, here. Glade and Silo only: the
 -- reference interpreter runs no threads.
 
+-- A transaction's control, never resumed (`Std.Stm`'s `atomically` and
+-- `orElse` handle it), and the runtime's log, which the natives below
+-- that end in `Stm` read and write.
+@pub
+effect Stm where
+  retrySignal : {a : Type} -> () -> a
+  conflictSignal : {a : Type} -> () -> a
+
+@pub
+@native
+TVar : Type -> Type
+
+@pub
+@native
+stmNew : {a : Type} -> (x : [] a) -> TVar a ! Stm
+
+@pub
+@native
+stmNewIO : {a : Type} -> (x : [] a) -> TVar a ! Thread
+
+-- What a transaction sees in `tv`; `Nothing` if it was written since the
+-- transaction began, which is a conflict.
+@pub
+@native
+stmRead : {a : Type} -> (tv : [1] TVar a) -> Maybe a ! Stm
+
+@pub
+@native
+stmWrite : {a : Type} -> (tv : [1] TVar a) -> (x : [] a) -> () ! Stm
+
+@pub
+@native
+stmBegin : () -> () ! Thread
+
+@pub
+@native
+stmCommit : () -> Bool ! Thread
+
+@pub
+@native
+stmWait : () -> () ! Thread
+
+@pub
+@native
+stmNest : () -> () ! Stm
+
+@pub
+@native
+stmMerge : () -> () ! Stm
+
+@pub
+@native
+stmRollback : () -> () ! Stm
+
 -- How an attempt at a transaction ended.
 data Attempt a = Done a | Retried | Conflicted
 

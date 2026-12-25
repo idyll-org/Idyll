@@ -31,6 +31,28 @@ use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 
+@pub
+effect Console where
+  putStr : (text : [1] String) -> ()
+  putErr : (text : [1] String) -> ()
+  readLine : () -> Maybe String
+
+-- Standard input by the byte rather than the line, as `Std.Console` reads
+-- it with `readExact`: exactly so many bytes, as text, or `Nothing` if the
+-- input ends first. An effect of its own, so that a handler of `Console`
+-- need not take it.
+@pub
+effect Stdin where
+  readExact : (n : [] Int) -> Maybe String
+
+@pub
+putStrLn : String -> () ! Console
+putStrLn s = putStr (s ++ "\n")
+
+@pub
+printInt : (n : [] Int) -> () ! Console
+printInt n = putStrLn (showInt n)
+
 -- --- writing -----------------------------------------------------------------
 
 -- A value with no newline after it, as `display` writes it: `print 42`

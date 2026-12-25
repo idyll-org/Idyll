@@ -1,7 +1,7 @@
--- Comparing: `Ord`, and comparing by a
+-- Comparing: `PartialEq`, `PartialOrd` and `Ord`, and comparing by a
 -- function passed along, to an `Ordering`, as `Std.Num.Int.compare` is.
 --
--- `==` and `<` are the prelude's `PartialEq` and `PartialOrd`. `Ord` says
+-- `==` and `<` are `PartialEq`'s and `PartialOrd`'s. `Ord` says
 -- every two values are ordered, and `compare` says how: a type with a
 -- `PartialOrd` has it from its `<` unless it says better. (There is no
 -- `Eq` trait here: `Eq` is propositional equality.)
@@ -9,6 +9,70 @@
 use Std.Ordering (Ordering, isEqual, isLess, invert)
 use Std.Ordering.Ordering.*
 use Std.Eq (Eq)
+
+@pub
+trait PartialEq (a : Type) where
+  (==) : (x : [] a) -> (y : [] a) -> Bool
+  (!=) : (x : [] a) -> (y : [] a) -> Bool
+  (!=) x y = if x == y then False else True
+
+@pub
+trait PartialEq a => PartialOrd (a : Type) where
+  (<) : (x : [] a) -> (y : [] a) -> Bool
+  (>) : (x : [] a) -> (y : [] a) -> Bool
+  (>) x y = y < x
+  -- `<` or `==`, and not `not (>)`: in a partial order two values may be
+  -- neither, as a float is with NaN, and then `<=` and `>=` are false.
+  (<=) : (x : [] a) -> (y : [] a) -> Bool
+  (<=) x y = if x < y then True else x == y
+  (>=) : (x : [] a) -> (y : [] a) -> Bool
+  (>=) x y = if y < x then True else x == y
+
+instance PartialEq Int where
+  (==) = intEq
+  (!=) = intNe
+
+instance PartialOrd Int where
+  (<) = intLt
+  (>) = intGt
+  (<=) = intLe
+  (>=) = intGe
+
+instance PartialEq Bool where
+  x == y = if x then y else if y then False else True
+
+instance PartialEq Char where
+  x == y = intEq (charCode x) (charCode y)
+
+instance PartialOrd Char where
+  (<) = charLt
+  (>) = charGt
+  (<=) = charLe
+  (>=) = charGe
+
+instance PartialEq String where
+  x == y = intEq (stringCompare x y) 0
+
+instance PartialOrd String where
+  (<) = stringLt
+  (>) = stringGt
+  (<=) = stringLe
+  (>=) = stringGe
+
+instance PartialEq () where
+  x == y = True
+
+instance PartialEq a => PartialEq b => PartialEq (a, b) where
+  p == q = case p of (a, b) -> case q of (c, d) -> if a == c then b == d else False
+
+instance PartialEq a => PartialEq (List a) where
+  Nil == Nil = True
+  (x :: xs) == (y :: ys) = if x == y then xs == ys else False
+  xs == ys = False
+
+-- (two arrays of different lengths differ before any element is looked at)
+instance PartialEq a => PartialEq (Array a) where
+  xs == ys = if intEq (arrayLen xs) (arrayLen ys) then arrayToList xs == arrayToList ys else False
 
 @pub
 trait PartialOrd a => Ord (a : Type) where

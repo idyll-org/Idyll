@@ -4,6 +4,21 @@
 
 use Std.Void (Void)
 
+-- `So b`: that the test `b` came out `True`, as a type. Its one value,
+-- `So.Oh`, has the type `So True` and no other, so a function that takes a
+-- `So t` can only be given one where `t` is `True`; `holds` gives one where
+-- it is. A proof like this is wanted by the types alone, so it is taken at
+-- grade `0`, and is never there at run time.
+@pub
+data So : Bool -> Type where
+  Oh : So True
+
+-- `So b`, if `b` is `True`.
+@pub
+holds : (b : [1] Bool) -> Maybe (So b)
+holds True = Just So.Oh
+holds False = Nothing
+
 @pub
 data Dec (p : Type) = Yes p | No (p -> Void)
 

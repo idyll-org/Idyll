@@ -30,6 +30,74 @@
 use Std.Maybe (withDefault, isJust)
 use Std.Collections.List as L
 
+-- A variable set for a program `Process` runs, and what one run with its
+-- output kept answered, as the runtime has them (`Process`'s
+-- `spawnCaptured`): `Std.Process` makes the one and reads the other.
+@pub
+@native
+EnvVar : Type
+
+@pub
+@native
+envVar : (name : [1] String) -> (value : [1] String) -> EnvVar
+
+@pub
+@native
+ProcessOutput : Type
+
+-- The program's exit status, or -1 where a signal ended it.
+@pub
+@native
+processStatus : (output : [1] ProcessOutput) -> Int
+
+@pub
+@native
+processStdout : (output : [1] ProcessOutput) -> String
+
+@pub
+@native
+processStderr : (output : [1] ProcessOutput) -> String
+
+@pub
+effect Process where
+  exit : (status : [1] Int) -> ()
+  currentPid : () -> Int
+  -- The path of the executable running: the program's own, for one Silo
+  -- built, and Glade's, for one Glade runs; "" where the system cannot say.
+  currentExe : () -> String
+  -- The directory this program runs in; "" where the system cannot say,
+  -- as when the directory has been removed.
+  currentDir : () -> String
+  argv : () -> Array String
+  getEnv : (name : [1] String) -> Maybe String
+  setEnv : (name : [1] String) -> (value : [1] String) -> ()
+  removeEnv : (name : [1] String) -> ()
+  isTerminal : (stream : [1] Int) -> Bool
+  -- Calling C, what `Std.Ffi` is written over (look there for how to use
+  -- them): a library, a function and a place in memory are addresses.
+  ffiOpen : (path : [1] String) -> Result String Int
+  ffiSymbol : (library : [1] Int) -> (name : [1] String) -> Result String Int
+  ffiAlloc : (bytes : [1] Int) -> Int
+  ffiFree : (at : [1] Int) -> ()
+  ffiWriteInts : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Int) -> Result String ()
+  ffiReadInts : (at : [1] Int) -> (width : [1] Int) -> (signed : [1] Bool) -> (count : [1] Int) -> Result String (Array Int)
+  ffiWriteFloats : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Float) -> Result String ()
+  ffiReadFloats : (at : [1] Int) -> (width : [1] Int) -> (count : [1] Int) -> Result String (Array Float)
+  ffiReadText : (at : [1] Int) -> (bytes : [1] Int) -> String
+  ffiFailure : () -> String
+  ffiCall : (function : [1] Int) -> (answer : [1] Int) -> (arguments : [1] Array FfiArg) -> Result String FfiAnswer
+  -- Running another program, what `Std.Process.run` is written over: its
+  -- name or path, its arguments, the directory it runs in (this one's if
+  -- `Nothing`) and variables set for it on top of this one's environment.
+  -- Each waits for it to end; `Err` if it could not be started. The one
+  -- keeps what it wrote, the other lets it write where this program does.
+  spawnCaptured : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String ProcessOutput
+  spawnInherited : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String Int
+
+@pub
+args : () -> List String ! Process
+args () = arrayToList (argv ())
+
 -- How many arguments the program was given.
 @pub
 argCount : () -> Int ! Process

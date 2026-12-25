@@ -5,6 +5,10 @@
 -- `handle` comes first, which is how `didFail` checks that something does
 -- fail.
 
+@pub
+effect Test where
+  fail : (message : [1] String) -> ()
+
 -- --- assertions --------------------------------------------------------------
 
 @pub

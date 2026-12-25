@@ -18,6 +18,12 @@ use Std.Num.Int (abs)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 
+@pub
+effect Time where
+  now : () -> Int
+  monotonic : () -> Int
+  sleep : (ms : [] Int) -> ()
+
 -- --- units -------------------------------------------------------------------
 
 @pub

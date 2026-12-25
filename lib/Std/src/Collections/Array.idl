@@ -1,7 +1,7 @@
 -- Arrays: elements side by side in memory, read at any index in constant
--- time. The prelude declares `Array` itself, its literals (`#[1; 2; 3]`,
--- `#[x;]`, `#[;]`), and its natives (`arrayLen`, `arrayAt`, `arraySet`,
--- `arrayPush`, ...); this is the rest.
+-- time: `Array` itself, written `#[1; 2; 3]`, `#[x;]`, `#[;]`, its natives
+-- (`arrayLen`, `arrayAt`, `arraySet`, `arrayPush`, ...), which are in scope
+-- everywhere, and the rest, which a `use` brings.
 --
 -- An array is persistent: `set` gives a new array and the old one is still
 -- there, for whoever has it. That costs a copy only when someone does: an
@@ -12,7 +12,7 @@
 -- anything in Std may: these say nothing about grades.
 --
 -- Nothing here fails, or has an effect it was not given: every element is
--- read with the prelude's `arrayAt`, given the proof (`arrayIndex`) that its
+-- read with `arrayAt`, given the proof (`arrayIndex`) that its
 -- index is in range. Indexing with an `Int` checks it: `get` gives a
 -- `Maybe`. An index can also be checked once and then used as often as
 -- wanted: `checkIndex` gives an `Index (arrayLen xs)`, an index with the
@@ -21,6 +21,114 @@
 
 use Std.Num.Nat (Nat)
 use Std.Maybe (isJust, isNothing)
+
+-- An array: elements in a row, each found by its index from 0 in constant
+-- time, written `#[1, 2, 3]`. `Std.Collections.Array` has what works on one.
+@pub
+@native
+Array : Type -> Type
+
+@pub
+@native
+arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
+
+-- That `i` is an index of something `n` long: `0 <= i` (which the
+-- primitive says as `-1 < i`) and `i < n`. `checkBounds` gives one, where
+-- it is so. Both are erased, so one holds nothing when the program runs.
+@pub
+data InBounds (i : Int) (n : Int) : Type where
+  InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
+
+-- That `i` is an index of something `n` long, if it is.
+@pub
+checkBounds : (i : [] Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
+checkBounds i n = boundsOf (intLt (intSub 0 1) i) (intLt i n) (\p -> p) (\p -> p)
+
+-- `checkBounds`, given its two tests, `lo` and `hi`, as variables, so that
+-- matching on them teaches the types: where both are `True`, `So.Oh` is a
+-- `So lo`, and what the test was of is what `isLo` (erased) says it was.
+boundsOf
+   : {i n : Int}
+  -> (lo : Bool)
+  -> (hi : [0..1] Bool)
+  -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
+  -> (isHi : [0] So hi -> So (intLt i n))
+  -> Maybe (InBounds i n)
+boundsOf True True isLo isHi = Just (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
+boundsOf lo hi isLo isHi = Nothing
+
+-- The element at `i`, which `ok` proves is an index of `xs`: nothing to
+-- fail. The proof is erased, and the element read as `arrayGet` reads it,
+-- in constant time, with no check.
+@pub
+@native
+arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
+
+-- The proof that `i` is an index of `xs`, if it is one: what `arrayAt`
+-- takes. The test a program makes anyway, `i < arrayLen xs`, made this way
+-- gives the proof in the branch where it holds:
+--
+--   case arrayIndex xs i of
+--     Just ok -> arrayAt xs i ok
+--     Nothing -> 0
+@pub
+arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : [] Int) -> Maybe (InBounds i (arrayLen xs))
+arrayIndex xs i = checkBounds i (arrayLen xs)
+
+-- The element at `i`, checked: an index outside `xs` aborts, saying the
+-- index and the length. A pure function could not stop like that (a proof
+-- of anything could be made of one that does: `arrayGet #[;] 0 : Void`),
+-- so this one has the effect `Abort`, and `arrayAt` is the pure one.
+@pub
+arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+arrayGet xs i = arrayGetIf xs i (intLt (intSub 0 1) i) (intLt i (arrayLen xs)) (\p -> p) (\p -> p)
+
+-- `arrayGet`, given `arrayIndex`'s two tests, as `boundsOf` is: nothing is
+-- made for them.
+arrayGetIf
+   : {a : Type}
+  -> (xs : [] Array a)
+  -> (i : [] Int)
+  -> (lo : Bool)
+  -> (hi : [0..1] Bool)
+  -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
+  -> (isHi : [0] So hi -> So (intLt i (arrayLen xs)))
+  -> a ! Abort
+arrayGetIf xs i True True isLo isHi = arrayAt xs i (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
+arrayGetIf xs i lo hi isLo isHi =
+  abort ("arrayGet: index " ++ showInt i ++ " out of bounds (len " ++ showInt (arrayLen xs) ++ ")")
+
+@pub
+@native
+arrayGetOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
+
+@pub
+@native
+arraySet : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
+
+@pub
+@native
+arrayPush : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
+
+@pub
+@native
+arrayPop : {a : Type} -> (xs : [0..1] Array a) -> Array a
+
+@pub
+@native
+arraySlice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
+
+@pub
+@native
+arrayConcat : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
+
+@pub
+@native
+arrayFromList : {a : Type} -> (items : [1] List a) -> Array a
+
+@pub
+@native
+arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
 
 @pub
 empty : {a : Type} -> Array a
