@@ -332,7 +332,7 @@ describe("Idyll language server, in VS Code", function () {
     const m = h.find((x) => x.position.line === 18 && x.position.character === 15);
     show("the hint after `m`", m && m.label.map((p) => ({ value: p.value, at: p.location && `${path.basename(p.location.uri.fsPath)}:${p.location.range.start.line}` })));
     const list = m.label.find((p) => p.value === "List");
-    assert.ok(list && list.location && list.location.uri.fsPath.endsWith("prelude.idl"));
+    assert.ok(list && list.location && list.location.uri.fsPath.endsWith("Collections/List.idl"));
   });
 
   it("hover: nothing over a space or a comment", async function () {
