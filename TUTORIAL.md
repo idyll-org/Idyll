@@ -51,7 +51,7 @@ cargo run
 ```
 
 To check a file instead, use the compiler, `idyllic`, in the `compiler/`
-directory: `cargo run -- program.idl`. The exit status is non-zero if any
+directory: `cargo run -- Program.idl`. The exit status is non-zero if any
 error was reported. A program of several files, or with dependencies, is a
 package, which `idyll run` builds and runs (see
 [Building and running](#building-and-running-idyll)).
@@ -1516,10 +1516,10 @@ flip : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] a -> b -> c) -> b -> a
 3 : Int
 ```
 
-In a file, that looks like this (`cargo run -- program.idl`, in `compiler/`):
+In a file, that looks like this (`cargo run -- Program.idl`, in `compiler/`):
 
 ```idris
--- program.idl
+-- Program.idl
 id : {a : Type} -> a -> a
 id x = x
 
@@ -1568,7 +1568,7 @@ the comment and the equation. A blank line ends it, so a comment separated
 from a declaration by one belongs to no declaration.
 
 ```idris
--- shapes.idl
+-- Shapes.idl
 
 -- The area of a shape, rounded down.
 @pub
@@ -3607,7 +3607,7 @@ Error: effects not allowed
    │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 ```
 
-A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
+A file with a `main` is run with `idyllic Hello.idl` (in `compiler/`); what comes after
 `--` on that command line is what `args ()` gives it (and `argv ()`, as an array), and `exit n`
 becomes its exit code. It compiles the same way as any other program
 (see [Compiling to native code](#compiling-to-native-code)), and the
@@ -3828,7 +3828,7 @@ lower-case one is an error that says what to rename it to. Without an
 can't have is `Std`, the standard library's, which every package has.
 A package has one root: one with both `Main.idl` and `Lib.idl` is an
 error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`
-builds and runs a package (its root's `main`), as `idyll run hello.idl`
+builds and runs a package (its root's `main`), as `idyll run Hello.idl`
 does a single file, which is a package of one module (see
 [Building and running](#building-and-running-idyll)).
 
@@ -5178,8 +5178,8 @@ the same (in `compiler/`), and its `--release` builds it and runs it at
 once:
 
 ```sh
-cargo run --release -- program.idl -o program.exe
-./program.exe
+cargo run --release -- Program.idl -o Program.exe
+./Program.exe
 ```
 
 A program run for its `main` prints what `main` prints and no answer at

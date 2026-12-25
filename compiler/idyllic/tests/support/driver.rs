@@ -678,7 +678,10 @@ fn corners(dir: &Path) {
     w("modules/badutf8/Idyll.toml", &manifest("BadUtf8"));
     write(&dir.join("modules/badutf8/src/Main.idl"), "1\n");
     std::fs::write(dir.join("modules/badutf8/src/Bad.idl"), [0x66, 0x6f, 0xff, 0xfe]).expect("a file");
-    w("modules/lone/script.idl", "1\n");
+    w("modules/lone/Script.idl", "1\n");
+    w("modules/lone/Tool.idl", "1\n");
+    // (refused: a file alone is a module, named as one)
+    w("modules/lone/lower.idl", "1\n");
     w("modules/lone/my-tool.idl", "1\n");
     w("modules/noman/src/Main.idl", "1\n");
     w("modules/noman/src/Helper.idl", "1\n");
@@ -702,7 +705,7 @@ fn corners(dir: &Path) {
     package(&dir.join("deps/cycle/c"), "[package]\nname = \"C\"\n[dependencies]\nA = { path = \"../a\" }\n", "Lib.idl", "1\n");
     package(&dir.join("deps/self"), "[package]\nname = \"Selfish\"\n[dependencies]\nMe = { path = \".\" }\n", "Main.idl", "1\n");
     package(&dir.join("deps/missing"), "[package]\nname = \"Missing\"\n[dependencies]\nGone = { path = \"../gone\" }\n", "Main.idl", "1\n");
-    package(&dir.join("deps/file"), "[package]\nname = \"File\"\n[dependencies]\nScript = { path = \"../../modules/lone/script.idl\" }\nTool = { path = \"../../modules/lone/my-tool.idl\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/file"), "[package]\nname = \"File\"\n[dependencies]\nScript = { path = \"../../modules/lone/Script.idl\" }\nTool = { path = \"../../modules/lone/Tool.idl\" }\n", "Main.idl", "1\n");
     package(
         &dir.join("deps/diamond/app"),
         "[package]\nname = \"App\"\n[dependencies]\nL = { path = \"../left\" }\nR = { path = \"../right/\" }\nAgain = { path = \"../left/../left\" }\n",
@@ -819,7 +822,7 @@ pub fn resolve_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
             out.push((case_name("resolve", dir, d), format!("entry {}\n", d.display())));
         }
     }
-    for f in ["modules/lone/script.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
+    for f in ["modules/lone/Script.idl", "modules/lone/Tool.idl", "modules/lone/lower.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
         out.push((case_name("resolve-file", dir, &dir.join(f)), format!("entry {}\n", dir.join(f).display())));
     }
     for (i, d) in repo.iter().enumerate() {
@@ -894,8 +897,9 @@ pub fn workspace_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
                 format!("select {} -p App", at("paths/app")),
                 format!("select {} -p Util", at("paths/app")),
                 format!("select {} -p App", at("paths/app/src/Main.idl")),
-                format!("select {} -p X", at("modules/lone/script.idl")),
-                format!("select {}", at("modules/lone/script.idl")),
+                format!("select {} -p X", at("modules/lone/Script.idl")),
+                format!("select {}", at("modules/lone/Script.idl")),
+                format!("select {}", at("modules/lone/lower.idl")),
             ],
         ),
         (

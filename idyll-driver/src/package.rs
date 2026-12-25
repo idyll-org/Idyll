@@ -65,6 +65,7 @@
 //! member takes those with `version.workspace = true` and
 //! `util = { workspace = true }`; see [`crate::workspace`].
 
+use idyllic::naming;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -1576,11 +1577,12 @@ fn discover_modules_io(
     root: &Path,
     pkg_name: &str,
 ) -> Result<Vec<ModuleSource>, Discovery> {
-    // A single `.idl` file is a one-module package. Its name is exempt from the
-    // PascalCase rule below: it is the *package's* name, and a package may be
-    // lower-case (`idyll init` makes `app`), whereas a module in a package is a
-    // name a `use` has to write.
+    // a single `.idl` file is a package of that one module
     if root.is_file() {
+        if let Some(msg) = naming::refused(root) {
+            let (filename, label) = (root.display().to_string(), "not PascalCase".to_string());
+            return Err(Discovery::Misnamed(Diagnostic { msg, filename, label }));
+        }
         return Ok(vec![module_from_file(root, &[], pkg_name)?]);
     }
     let src_root = {
@@ -1775,30 +1777,6 @@ fn io_diag(root: &Path, e: std::io::Error) -> Diagnostic {
 /// its own name.
 const ROOT_STEMS: &[&str] = &["Main", "Lib", "Mod"];
 
-/// Is `s` a module name — PascalCase, as a `use` path segment must be?
-///
-/// The rule is the lexer's for an upper-case identifier, less the `'` it also
-/// allows, which has no business in a file name.
-pub fn is_module_name(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(|c| c.is_ascii_uppercase()) && chars.all(|c| c.is_ascii_alphanumeric())
-}
-
-/// The PascalCase spelling of a name, for suggesting a rename: `main` -> `Main`,
-/// `p5` -> `P5`, `my-mod` and `my_mod` -> `MyMod`.
-fn pascal_case(s: &str) -> String {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut cs = w.chars();
-            match cs.next() {
-                Some(c) => c.to_ascii_uppercase().to_string() + cs.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
-}
-
 /// Every module file, and every directory between it and the source root, has to
 /// be PascalCase.
 ///
@@ -1823,11 +1801,11 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
                 Some((stem, ext)) if last => (stem, ext),
                 _ => (*part, ""),
             };
-            let good = if is_module_name(name) {
+            let good = if naming::is_module_name(name) {
                 name.to_string()
             } else {
                 bad = true;
-                pascal_case(name)
+                naming::pascal_case(name)
             };
             fixed.push(if last { format!("{good}.{extension}") } else { good });
         }
@@ -1856,32 +1834,6 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
         filename: src_root.join(first).display().to_string(),
         label: "not PascalCase".to_string(),
     })
-}
-
-#[cfg(test)]
-mod naming_tests {
-    use super::*;
-
-    #[test]
-    fn a_module_name_is_pascal_case() {
-        for good in ["Main", "Lib", "Vector", "P5", "HttpServer"] {
-            assert!(is_module_name(good), "{good}");
-        }
-        for bad in [
-            "main", "prelude", "p5", "my-mod", "My_Mod", "", "5p", "Don't",
-        ] {
-            assert!(!is_module_name(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_suggested_name_is_what_someone_would_have_meant() {
-        assert_eq!(pascal_case("main"), "Main");
-        assert_eq!(pascal_case("p5"), "P5");
-        assert_eq!(pascal_case("my-mod"), "MyMod");
-        assert_eq!(pascal_case("my_mod"), "MyMod");
-        assert_eq!(pascal_case("httpServer"), "HttpServer");
-    }
 }
 
 #[cfg(test)]

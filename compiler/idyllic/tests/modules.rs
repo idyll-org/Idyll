@@ -360,3 +360,22 @@ fn what_a_module_gives_comes_before_its_namesakes_members() {
     let out = run("use Options (make)\n\nmain () = printInt (Options.width 1)\n", &[("Options", hidden)]);
     assert_eq!(diags(&out), ["Options has no width: used here"]);
 }
+
+#[test]
+fn a_file_alone_is_named_as_a_module_too() {
+    let dir = std::env::temp_dir().join(format!("idyllic-lone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |file: &str| {
+        std::fs::write(dir.join(file), "x : Int\nx = 1 + 1\n").unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_idyllic")).arg("--no-color").arg(file).current_dir(&dir).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    for (file, fixed) in [("hello.idl", "Hello.idl"), ("my-tool.idl", "MyTool.idl"), ("x_y.idl", "XY.idl"), ("9lives.idl", "a name such as Main.idl")] {
+        let (ok, said) = run(file);
+        assert!(!ok && said.contains(&format!("{file} is a module, and a module's name is PascalCase: rename it to {fixed}")), "{said}");
+    }
+    let (ok, said) = run("Sum.idl");
+    assert!(ok, "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

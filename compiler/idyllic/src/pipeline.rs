@@ -316,13 +316,10 @@ fn collect_modules(
         .collect();
     entries.sort();
     let pascal = |name: &str, what: &str, file: &std::path::Path| {
-        if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if crate::naming::is_module_name(name) {
             return Ok(());
         }
-        let mut fixed = name.to_string();
-        if let Some(first) = fixed.get_mut(..1) {
-            first.make_ascii_uppercase();
-        }
+        let fixed = crate::naming::pascal_case(name);
         Err(format!("{} is a {what}, and so a name in a use path, which is PascalCase: rename it to {fixed}", file.display()))
     };
     for entry in entries {

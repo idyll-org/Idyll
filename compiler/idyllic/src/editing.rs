@@ -384,7 +384,7 @@ pub fn focus(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory, modul
         let mut diagnostics = read.diagnostics.clone();
         diagnostics.extend(done.said.iter().cloned());
         let done = *done;
-        Focused::Part(Analysis {
+        let analysis = Analysis {
             diagnostics,
             sources,
             module: done.module,
@@ -392,14 +392,15 @@ pub fn focus(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory, modul
             occurrences: done.occurrences,
             checked: Some(done.checked),
             imported,
-        })
+        };
+        Focused::Part { analysis, modules: read.parts[p].modules.clone() }
     })
 }
 
 /// What [`focus`] made of a module.
 pub enum Focused {
-    /// its part, checked
-    Part(Analysis),
+    /// its part, checked, and the modules that are in it
+    Part { analysis: Analysis, modules: Vec<usize> },
     /// nothing: a module of its part does not parse as it is
     Unread,
     /// nothing: the package is not to be read in parts (see [`read`]), and

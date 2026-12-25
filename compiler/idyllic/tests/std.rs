@@ -20,7 +20,7 @@ fn value(src: &str) -> String {
 
 /// The same, on Silo, as native code.
 fn value_on_silo(src: &str) -> String {
-    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let package = pipeline::PackageSource::single("Main", "Main.idl", src);
     let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
     match out.evaluation {
@@ -2025,7 +2025,7 @@ fn threads_channels_and_transactions() {
 
 /// How a program ran on Silo, as native code.
 fn evaluation_on_silo(src: &str) -> Option<Evaluation> {
-    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let package = pipeline::PackageSource::single("Main", "Main.idl", src);
     let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
     out.evaluation
@@ -2199,7 +2199,7 @@ fn a_guest_uses_its_hosts_handlers() {
     // a guest that fails, here after asking, fails its host with its message
     for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
         let src = format!("{uses}handle hosted (\\p -> forwardAsk p (\\u -> 10 / (ask () - 7))) with {{ ask u k -> k 7 }}");
-        let package = pipeline::PackageSource::single("Main", "main.idl", &src);
+        let package = pipeline::PackageSource::single("Main", "Main.idl", &src);
         let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), runtime);
         assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
         assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("division by zero")), "{:?}", out.evaluation);

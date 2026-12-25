@@ -172,12 +172,14 @@ impl Server {
         self.published(&self.uri(module), wanted)
     }
 
-    /// The file at `path` opened, and what the compiler says is wrong with
-    /// it (not what the linter would have otherwise).
-    fn open(&mut self, path: &Path) -> Vec<Value> {
+    /// The file at `path` opened and closed, and what the compiler says is
+    /// wrong with it (not what the linter would have otherwise).
+    fn opened(&mut self, path: &Path) -> Vec<Value> {
         let text = std::fs::read_to_string(path).expect("the file reads");
         self.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri(path), "languageId": "idyll", "version": 1, "text": text } }));
         let said = self.published(&uri(path), |_| true);
+        self.tell("textDocument/didClose", json!({ "textDocument": { "uri": uri(path) } }));
+        self.kept.clear();
         said.into_iter().filter(|d| d["source"] != "idyll lint").collect()
     }
 
@@ -1007,7 +1009,7 @@ fn nothing_is_wrong_with_std_opened_in_the_repository() {
     let files = modules_in(&std);
     assert!(files.iter().any(|f| f.ends_with("Prelude.idl")), "{files:?}");
     for file in files {
-        assert_eq!(s.open(&file), Vec::<Value>::new(), "{}", file.display());
+        assert_eq!(s.opened(&file), Vec::<Value>::new(), "{}", file.display());
     }
     s.stop();
 }
@@ -1024,19 +1026,38 @@ fn nothing_is_wrong_with_std_where_going_to_a_definition_lands() {
     let place = s.at("textDocument/definition", "Main", 1, 7, json!({}));
     let first = PathBuf::from(place[0]["uri"].as_str().expect("a file").trim_start_matches("file://"));
     assert!(first.ends_with("Num/Int.idl"), "{place}");
-    assert_eq!(s.open(&first), Vec::<Value>::new());
+    assert_eq!(s.opened(&first), Vec::<Value>::new());
     // and with every other module, which one may go on to from there
     let dir = first.ancestors().nth(2).expect("the copy").to_path_buf();
     let files = modules_in(&dir);
     assert!(files.iter().any(|f| f.ends_with("Prelude.idl")), "{files:?}");
     for file in files {
-        assert_eq!(s.open(&file), Vec::<Value>::new(), "{}", file.display());
+        assert_eq!(s.opened(&file), Vec::<Value>::new(), "{}", file.display());
     }
     // a copy that an earlier `idyll` made, and an editor still has open
     let old = dir.with_file_name("std-0123456789abcdef").join("prelude.idl");
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::write(&old, "@native\nintNe : Int -> Int -> Bool\n").unwrap();
-    assert_eq!(s.open(&old), Vec::<Value>::new());
+    assert_eq!(s.opened(&old), Vec::<Value>::new());
     s.stop();
     let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn a_module_with_a_lower_case_name_is_said_to_have_one() {
+    let mut s = Server::start("lower-case");
+    let alone = scratch("lower-case-alone");
+    let places = [
+        (s.dir.join("src/helpers.idl"), "must be PascalCase, since each is a name in a `use` path — rename `helpers.idl` to `Helpers.idl`"),
+        (alone.join("helpers.idl"), "a module's name is PascalCase: rename it to Helpers.idl"),
+    ];
+    for (file, wanted) in places {
+        std::fs::write(&file, "x : Int\nx = 1\n").unwrap();
+        let said = s.opened(&file);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0]["message"].as_str().unwrap().contains(wanted), "{said:?}");
+        assert_eq!((&said[0]["severity"], &said[0]["range"]["start"]), (&json!(1), &json!({ "line": 0, "character": 0 })));
+    }
+    let _ = std::fs::remove_dir_all(&alone);
+    s.stop();
 }

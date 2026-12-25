@@ -99,6 +99,9 @@ fn load(path: &Path, linear: bool) -> Result<pipeline::PackageSource, String> {
     let mut package = if path.is_dir() {
         pipeline::load_package(path)?
     } else {
+        if let Some(why) = idyllic::naming::refused(path) {
+            return Err(why);
+        }
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let name = path.file_stem().map_or("Main".into(), |s| s.to_string_lossy().into_owned());
         // (a file is no standard library, whatever it is called: only Std

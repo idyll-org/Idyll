@@ -13,7 +13,7 @@ repository the way CI does:
 
 ```sh
 cd idyll-driver
-cargo run --quiet -- fmt ../path/to/changed.idl
+cargo run --quiet -- fmt ../path/to/Changed.idl
 cargo run --quiet -- fmt --check ..
 ```
 

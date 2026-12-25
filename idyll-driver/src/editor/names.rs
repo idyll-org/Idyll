@@ -111,7 +111,8 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
         modules[this].text = text.clone();
         return Ok(Read { package: idyllic::stdlib::NAME.into(), modules, this, ..alone(Vec::new()) });
     }
-    let Some(root) = crate::package::enclosing_root(&disk) else { return Ok(alone(Vec::new())) };
+    let misnamed = || idyllic::naming::refused(file).into_iter().collect();
+    let Some(root) = crate::package::enclosing_root(&disk) else { return Ok(alone(misnamed())) };
     let deps = match crate::pipeline::dependencies(&root, crate::Profile::Debug) {
         Ok(deps) => deps,
         Err(d) => {
@@ -133,7 +134,7 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
     let Some(this) = modules.iter().position(|m| m.disk == disk) else {
         // (a file under the package that is none of its modules: a script
         // beside it, say)
-        return Ok(alone(Vec::new()));
+        return Ok(alone(misnamed()));
     };
     // the file as it is now, which is what the spans are in
     modules[this].text = text;

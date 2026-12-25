@@ -253,11 +253,13 @@ impl State {
             use idyllic::editing::Focused;
             let (read, memory) = (&pkg.read, &pkg.memory);
             match guarded(|| read.focus(&mut memory.borrow_mut(), m, None)) {
-                Ok(Focused::Part(analysis)) => {
+                Ok(Focused::Part { analysis, modules }) => {
                     let facts = Rc::new(guarded(|| Facts::of(read, analysis)).ok()?);
                     // (every module of the part parses: it was checked)
-                    pkg.parsed.insert(m, facts.clone());
-                    pkg.focused.insert(m, facts.clone());
+                    for m in modules {
+                        pkg.parsed.insert(m, facts.clone());
+                        pkg.focused.insert(m, facts.clone());
+                    }
                     return Some((self.packages[p].as_ref()?, facts));
                 }
                 // (a module of its part half written: what it last was,

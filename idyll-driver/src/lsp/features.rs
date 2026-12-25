@@ -618,7 +618,7 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
     // package is read in parts)
     let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();
     let analysis = match parted {
-        Some(idyllic::editing::Focused::Part(a)) => a,
+        Some(idyllic::editing::Focused::Part { analysis, .. }) => analysis,
         _ => read.analyse(Some(&texts), true),
     };
     let checked = analysis.checked.as_ref()?;

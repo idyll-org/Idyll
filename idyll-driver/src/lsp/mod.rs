@@ -845,7 +845,7 @@ fn placed(pkg: &state::Package, found: &[idyllic_diagnostics::Diagnostic], sourc
         let this = &sources.file(pkg.read.this).text;
         by[pkg.read.this].push(json!({
             "range": Lines::new(this, encoding).range((0, 0)),
-            "severity": 2,
+            "severity": 1,
             "source": "idyll",
             "message": problem,
         }));

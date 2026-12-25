@@ -355,7 +355,7 @@ sequence literals.
   An operation of the world's that no handler of the program's own takes
   is done by the runtime, as the operation of its own the
   prelude's `native` table binds it to (and, for the reference
-  interpreter, `compiler/idyllic-world/`). The REPL and `idyllic file.idl -- args` talk to
+  interpreter, `compiler/idyllic-world/`). The REPL and `idyllic File.idl -- args` talk to
   the real world; tests to a captured one, whose output is kept, input
   empty and randomness seeded. `exit n` is the process's exit code. Giving
   up with a message is the prelude's `Abort` effect (`abort : {a : Type} ->
