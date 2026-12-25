@@ -407,6 +407,10 @@ pub struct PackageNames {
     /// projections are
     #[serde(default)]
     pub codatas: Vec<usize>,
+    /// the derives among its exports, its own and those it gives on: each
+    /// one's unique, its name, and the function it runs (`@derive_macro`)
+    #[serde(default)]
+    pub derives: Vec<(usize, String, usize)>,
 }
 
 /// A type's constructors, or an effect's operations: each name, with its

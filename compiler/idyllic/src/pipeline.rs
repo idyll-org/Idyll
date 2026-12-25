@@ -1015,7 +1015,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     if parts.len() > 1 && deps.tests.is_none() && !deps.extracting && !crate::parts::clash(&paths, &asts) {
         // the derives written in Idyll, run, and what they wrote added to
         // their modules (docs/ELAB.md)
-        crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
+        let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>(), &prelude);
+        crate::derive::expand(package, deps, opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
         let salts = fixity.parts.iter().map(fixity_salt).collect();
         return Ok(parted(package, deps, &asts, &prelude, &parts, entry, diagnostics, sources, (salts, fixity.own)));
     }
@@ -1029,7 +1030,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         asts
     };
     let mut asts = asts;
-    crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
+    let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>(), &prelude);
+    crate::derive::expand(package, deps, opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let own_fixities = fixity.own;
     // (in the one part's order: each module after those it uses)
     let order: Vec<usize> = match &parts[..] {
@@ -1173,6 +1175,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
                 extracts: Vec::new(),
                 hints: Vec::new(),
                 match_patterns: Vec::new(),
+                derive_macros: Vec::new(),
                 linear: false,
                 body: None,
                 modules: Vec::new(),
@@ -1183,10 +1186,11 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     // its names are bound in files of their own, never in the package's
     let mut asts = asts;
     let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
-    crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
+    let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>(), &prelude);
+    crate::derive::expand(package, deps, &opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     // the root first, then each module after those it uses, as the parts
     // come
     let mut order: Vec<usize> = parts.iter().flat_map(|p| p.modules.iter().copied()).collect();
