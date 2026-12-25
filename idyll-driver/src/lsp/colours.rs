@@ -36,6 +36,8 @@ fn token_type(name: &str) -> u32 {
 fn kind_token(k: Kind, name: &str, ty: Option<&str>) -> &'static str {
     match k {
         Kind::Parameter => "parameter",
+        // (a `let`'s or a `where`'s function is one, as at the top)
+        Kind::Let if ty.is_some_and(|t| t.contains("->")) => "function",
         Kind::Pattern | Kind::Let | Kind::Instance => "variable",
         // `effect Both = {Log | State}`
         Kind::Value if name.starts_with(char::is_uppercase) => "type",
@@ -282,6 +284,8 @@ pub fn classified(
             _ if leaf.attribute || words.attribute_at(i) => "decorator",
             "Str" | "Char" | "InterpStart" | "InterpMid" | "InterpEnd" => "string",
             "Decimal" | "Binary" | "Octal" | "Hexadecimal" | "Float" => "number",
+            // a hole left for later, `?name`: gold in our themes
+            "Goal" => "decorator",
             "LowerIdent" | "UpperIdent" | "QualLower" | "QualUpper" | "BacktickIdent" | "OpIdent" | "ConOpIdent" => {
                 words.name(i, &mut spans);
                 continue;
@@ -821,5 +825,10 @@ broken = area (Circle (log
         let resolved = BTreeMap::from([((4, 8), ("function", 0))]);
         let got = classified("x = areaBig 3", &resolved, &|_| None);
         assert!(got.contains(&((4, 11), "variable", 0)), "{got:?}");
+    }
+
+    #[test]
+    fn a_goal_is_coloured_whole() {
+        assert!(unresolved("later n = ?later").contains(&("?later".into(), "decorator")));
     }
 }

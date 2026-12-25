@@ -8,6 +8,7 @@
     { "include": "#string" },
     { "include": "#char" },
     { "include": "#number" },
+    { "include": "#goal" },
     { "include": "#macro" },
     { "include": "#module" },
     { "include": "#keyword" },
@@ -95,6 +96,10 @@
     "constant": {
       "name": "constant.language.idyll",
       "match": "\\b(?:True|False)\\b"
+    },
+    "goal": {
+      "name": "storage.modifier.attribute.goal.idyll",
+      "match": "(?<![!$%&*+./<=>?@|\\\\~:^-])\\?[_a-z][A-Za-z0-9_']*"
     },
     "macro": {
       "patterns": [

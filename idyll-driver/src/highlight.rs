@@ -108,7 +108,13 @@ fn resolved(session: &Session, code: &str) -> Resolved {
         let index = Index::in_context(&context, &analysis);
         let mut names = names::names_in_context(&context, &analysis, &index, 0);
         for d in &mut names.definitions {
-            if d.kind == names::Kind::Value && d.ty.is_none() && written_function(code, &d.name) {
+            let written = match d.kind {
+                names::Kind::Value => Some(code),
+                // (from where the `let` binds it)
+                names::Kind::Let => d.span.0.checked_sub(start).and_then(|at| code.get(at..)),
+                _ => None,
+            };
+            if d.ty.is_none() && written.is_some_and(|code| written_function(code, &d.name)) {
                 d.ty = Some("_ -> _".into());
             }
         }
@@ -324,6 +330,8 @@ mod tests {
         assert!(got.contains(&("id".to_string(), "function")), "{got:?}");
         assert!(got.contains(&("Type".to_string(), "keyword")) || got.contains(&("Type".to_string(), "type")), "{got:?}");
         assert!(got.contains(&("x".to_string(), "parameter")), "{got:?}");
+        let got = of(&session, "four = let twice n = n * 2 in twice 2");
+        assert_eq!(got.iter().filter(|t| **t == ("twice".to_string(), "function")).count(), 2, "{got:?}");
         let got = of(&session, "Just (\\n -> id n + 1)");
         assert!(got.contains(&("Just".to_string(), "enumMember")), "{got:?}");
         assert!(got.contains(&("id".to_string(), "function")), "{got:?}");

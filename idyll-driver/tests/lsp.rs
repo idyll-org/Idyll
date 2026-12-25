@@ -1030,3 +1030,27 @@ size s = area 3";
     assert_eq!(unparsed[..parsed.len()], parsed[..]);
     s.stop();
 }
+
+#[test]
+fn it_colours_a_local_function_as_a_function() {
+    let text = "\
+plus : Int -> Int
+plus n = helper n
+  where
+    helper m = m + 1
+
+nine : Int
+nine =
+  let triple x = x * 3
+      start = 1
+  in triple (triple start)
+";
+    let mut s = Server::start("local-functions");
+    s.edit("Main", text);
+    let got = coloured(&mut s, text);
+    let of = |name: &str| -> Vec<&str> { got.iter().filter(|(t, _)| t == name).map(|(_, ty)| *ty).collect() };
+    assert_eq!(of("helper"), ["function"; 2]);
+    assert_eq!(of("triple"), ["function"; 3]);
+    assert_eq!(of("start"), ["variable"; 2]);
+    s.stop();
+}

@@ -601,12 +601,12 @@ module parses again.
   location where it is declared (Std's and the prelude's in their sources,
   written out as for a definition).
 - **Semantic tokens** (`full`): keywords, comments, strings, numbers,
-  `True` and `False` (`boolean`), operators and attributes (`decorator`)
-  from the tree. The keywords are the compiler's own list
+  `True` and `False` (`boolean`), operators, and attributes and
+  goals, `?name` (`decorator`), from the tree. The keywords are the compiler's own list
   (`compiler/idyllic-lexer/src/keyword.rs`): a reserved word anywhere, and a
   soft one (`record`, `return`, `auto`) where the parser reads it as a
   keyword. Each name by what it resolved to: `parameter`, `variable` (a
-  `let`, a pattern's, a value that is no function), `function`, `method`,
+  pattern's, a value or a `let` that is no function), `function`, `method`,
   `property` (a field), `enumMember` (a constructor), `event` (an effect's
   operation), `type`, `interface` (a trait, an effect), `macro` (a macro's
   name where it is declared, and with its `!` where it is called), and
