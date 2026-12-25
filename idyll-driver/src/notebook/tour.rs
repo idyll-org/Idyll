@@ -1,0 +1,166 @@
+//! **The tour** in the notebook: the line REPL's tour ([`crate::tour`]),
+//! a notebook a section. Each step is a `##` heading, its text as prose,
+//! and its examples as cells: one that declares something a code cell, an
+//! expression an `eval` cell, and one the checker turns down an `eval`
+//! cell after a line saying what it is turned down with, so that running
+//! it shows the error.
+//!
+//! A section's notebook is written into `Tour` in the notebooks folder the
+//! first time it is opened, as a lesson is into `Learn`, and is the
+//! reader's from then on.
+
+use crate::tour::{Example, Section, Step, STEPS};
+
+/// The file a section's notebook is written to: its number and its title,
+/// `1-basics.lidl`.
+pub fn file(section: Section) -> String {
+    let n = Section::ALL.iter().position(|&s| s == section).unwrap_or(0) + 1;
+    format!("{n}-{}.lidl", section.title().trim_start_matches("the ").replace(' ', "-"))
+}
+
+/// The steps of a section, with where each is in the tour.
+fn steps_of(section: Section) -> impl Iterator<Item = (usize, &'static Step)> {
+    STEPS.iter().enumerate().filter(move |(_, s)| s.section == section)
+}
+
+/// A section's notebook: a heading, how to take the tour, and each step.
+pub fn text(section: Section) -> String {
+    let title = format!("The tour: {}", section.title());
+    let mut out = format!("+++\ntitle = \"{title}\"\n+++\n# {title}\n\n");
+    out.push_str(INTRO);
+    for (_, step) in steps_of(section) {
+        out.push_str(&format!("\n## {}\n\n", step.title));
+        for line in step.text {
+            out.push_str(line);
+            out.push('\n');
+        }
+        for ex in step.examples {
+            out.push('\n');
+            match ex.rejected_with {
+                Some(headline) => out.push_str(&format!("The checker turns this down (`{headline}`):\n\n```idyll eval\n{}\n```\n", ex.source)),
+                None if is_run(ex) => out.push_str(&format!("```idyll eval\n{}\n```\n", ex.source)),
+                None => out.push_str(&format!("```idyll\n{}\n```\n", ex.source)),
+            }
+        }
+    }
+    out
+}
+
+/// Whether an example is an `eval` cell, rather than a code cell: an
+/// expression, one the checker turns down, or declarations that start
+/// with `@linear`, which makes `1` the default of the entry it starts
+/// (and would of the whole notebook, in its code).
+fn is_run(ex: &Example) -> bool {
+    ex.rejected_with.is_some() || !declares(ex.source) || ex.source.starts_with("@linear")
+}
+
+/// What each section's notebook says first, of how to take the tour.
+const INTRO: &str = "Each step is a heading, with code to read and run: `Space T n` goes on \
+to the next step, and `Space T p` back. `Space r` runs the `eval` cell the cursor \
+is in, and `Space R` every one. `Tab` goes to the try box at the bottom: type \
+anything there, and `Enter` runs it (`Space T t` puts the step's next example \
+in it).\n";
+
+/// Whether an example declares something, rather than being an expression
+/// to run: by what is written. Past its attributes (`@hint`), it starts
+/// with a word that declares (`data`, `use`), or it is a signature or an
+/// equation: a name, or an operator in brackets, then `:`, or the name and
+/// its parameters, then `=`.
+pub fn declares(source: &str) -> bool {
+    let first = source.lines().find(|l| !l.starts_with('@')).unwrap_or("");
+    let word = first.split_whitespace().next().unwrap_or("");
+    if matches!(word, "data" | "record" | "trait" | "instance" | "effect" | "use" | "infixl" | "infixr" | "infix") {
+        return true;
+    }
+    let is_name = |w: &str| w.starts_with(|c: char| c.is_lowercase() || c == '_') && w.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '\'') && !matches!(w, "let" | "if" | "case" | "handle" | "in" | "of");
+    let is_operator = |w: &str| w.len() > 2 && w.starts_with('(') && w.ends_with(')') && !w[1..w.len() - 1].chars().any(|c| c.is_alphanumeric() || c == ' ');
+    if let Some((left, _)) = first.split_once(" : ") {
+        let left = left.trim();
+        if is_name(left) || is_operator(left) {
+            return true;
+        }
+    }
+    // (an `=` in brackets is a record's field, not an equation's)
+    let mut depth = 0i32;
+    let bytes = first.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'{' | b'[' => depth += 1,
+            b')' | b'}' | b']' => depth -= 1,
+            b'=' if depth == 0 && first[..i].ends_with(' ') && first[i + 1..].starts_with(' ') => return first[..i].split_whitespace().next().is_some_and(is_name),
+            _ => {}
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use idyllic::pipeline::{Evaluation, Mode, Options, Session};
+    use idyllic_diagnostics::OutputStyle;
+
+    #[test]
+    fn a_section_is_a_notebook_with_a_heading_a_step_and_its_examples_as_cells() {
+        let text = text(Section::Basics);
+        assert!(text.starts_with("+++\ntitle = \"The tour: the basics\"\n+++\n# The tour: the basics\n"), "{text}");
+        assert!(text.contains("\n## Expressions\n"), "{text}");
+        assert!(text.contains("```idyll eval\n1 + 2 * 3\n```\n"), "an expression is an eval cell: {text}");
+        assert!(text.contains("```idyll\ninc : Int -> Int\ninc n = n + 1\n```\n"), "a declaration is a code cell: {text}");
+        assert!(!text.contains("## Grades"), "a section holds only its own steps");
+        assert_eq!(file(Section::Basics), "1-basics.lidl");
+        assert_eq!(file(Section::Dependent), "3-dependent-types.lidl");
+    }
+
+    #[test]
+    fn an_example_the_checker_turns_down_is_an_eval_cell_after_a_line_saying_so() {
+        let text = text(Section::Grades);
+        assert!(text.contains("The checker turns this down (`usage mismatch`):\n\n```idyll eval\n\\(x : [1] Int) -> x + x\n```\n"), "{text}");
+    }
+
+    /// What is written says whether an example declares something, as the
+    /// session would: each one that runs is held to it.
+    #[test]
+    fn an_example_declares_something_when_the_session_keeps_it() {
+        let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+        for section in Section::ALL {
+            let mut session = Session::default();
+            for ex in STEPS.iter().filter(|s| s.section == section).flat_map(|s| s.examples).filter(|ex| ex.rejected_with.is_none()) {
+                let out = session.enter_in(ex.source, &opts, Mode::Lower).output;
+                assert_eq!(declares(ex.source), out.body_type.is_none(), "`{}`", ex.source);
+            }
+        }
+    }
+
+    /// Every section's notebook, as the notebook takes it: its code cells
+    /// are a module, which checks, and its `eval` cells, run after it in
+    /// order, do what the tour says, each one that the checker turns down
+    /// turned down with what its line says.
+    #[test]
+    fn every_steps_code_checks_in_the_notebook() {
+        let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+        for section in Section::ALL {
+            let text = text(section);
+            let read = idyllic::literate::read(&text);
+            assert!(read.problems.is_empty(), "{}: {:?}", section.title(), read.problems);
+            let mut session = Session::default();
+            let entered = session.enter_in(&read.code, &opts, Mode::Lower);
+            assert!(!entered.output.has_errors(), "the code of {} does not check:\n{}", section.title(), entered.output.display("<tour>", &entered.source, OutputStyle::PLAIN));
+            let runs: Vec<&str> = read.runs().map(|c| read.text(&text, &c.body)).collect();
+            let wanted: Vec<&Example> = STEPS.iter().filter(|s| s.section == section).flat_map(|s| s.examples).filter(|ex| is_run(ex)).collect();
+            assert_eq!(runs.len(), wanted.len(), "{}: an eval cell for each expression", section.title());
+            for (run, ex) in runs.iter().zip(wanted) {
+                assert_eq!(run.trim_end(), ex.source);
+                let out = session.enter_in(run, &opts, Mode::Run).output;
+                let errors: Vec<&str> = out.diagnostics.iter().filter(|d| d.is_error()).map(|d| d.message.as_str()).collect();
+                match ex.rejected_with {
+                    None => {
+                        assert!(errors.is_empty(), "{}: `{run}` has errors: {errors:?}", section.title());
+                        assert!(!matches!(out.evaluation, Some(Evaluation::Failed(_))), "{}: `{run}` failed: {:?}", section.title(), out.evaluation);
+                    }
+                    Some(headline) => assert_eq!(errors, [headline], "{}: `{run}`", section.title()),
+                }
+            }
+        }
+    }
+}
