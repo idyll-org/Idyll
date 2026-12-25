@@ -37,7 +37,7 @@ use super::{BinderInfo, Checker, Ctx, MetaEntry, TypeErrorKind};
 use idyllic_ast::Lit;
 use idyllic_builtins::Builtin;
 use idyllic_hir as hir;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a reference to a definition is applied to first: the slots around
@@ -58,7 +58,7 @@ pub(super) struct Inner {
 }
 
 /// What a term goes by: the variables of the context it is in, through that
-/// context's definitions.
+/// context's definitions, and the constants.
 struct GoesBy<'a> {
     chk: &'a Checker,
     ctx: &'a Ctx,
@@ -67,6 +67,7 @@ struct GoesBy<'a> {
     /// is around them
     own: &'a [usize],
     vars: BTreeSet<Lvl>,
+    constants: BTreeMap<usize, String>,
     /// whether something in it is still to be found
     unknown: bool,
     seen: HashSet<Lvl>,
@@ -174,6 +175,17 @@ impl Checker {
         Some(around.iter().fold(given, |c, l| Rc::new(Core::Lam(inner.ctx.slot_name(*l).clone(), c))))
     }
 
+    /// The constants the recursive definition `u`, inside another or a type,
+    /// goes by, with their names; `None` if it is no such one of this
+    /// package's.
+    pub(super) fn names_in(&self, u: usize) -> Option<Vec<(usize, String)>> {
+        let inner = self.inner.get(&u)?;
+        let core = &self.rec_defs.iter().rev().find(|d| d.unique == u)?.core;
+        let mut by = GoesBy::new(self, inner, &[]);
+        by.term(core);
+        Some(by.constants.into_iter().collect())
+    }
+
     /// What one of a recursive group is, `core`, as the termination check
     /// looks at it: a call of one of the group given only what is written
     /// after it, which is what its parameters are.
@@ -239,7 +251,7 @@ impl Checker {
 impl<'a> GoesBy<'a> {
     /// Nothing yet, of terms where `at` is defined.
     fn new(chk: &'a Checker, at: &'a Inner, own: &'a [usize]) -> GoesBy<'a> {
-        GoesBy { chk, ctx: &at.ctx, from: at.from, own, vars: BTreeSet::new(), unknown: false, seen: HashSet::new(), metas: HashMap::new() }
+        GoesBy { chk, ctx: &at.ctx, from: at.from, own, vars: BTreeSet::new(), constants: BTreeMap::new(), unknown: false, seen: HashSet::new(), metas: HashMap::new() }
     }
 
     /// `c`, a term of the context.
@@ -268,6 +280,9 @@ impl<'a> GoesBy<'a> {
     fn go(&mut self, c: &Rc<Core>, lvl: Lvl) {
         match &**c {
             Core::Var(i, _) => self.slot(lvl - i - 1),
+            Core::Opaque(u, name) => {
+                self.constants.entry(*u).or_insert_with(|| name.clone());
+            }
             Core::Meta(_) | Core::App(..) => self.application(c, lvl),
             Core::Runtime(_, inner) => self.go(inner, lvl),
             Core::Pi { grade, in_type, dom, cod, .. } => {
