@@ -22,7 +22,8 @@ With nothing typed, `Delete` or `Backspace` (the Mac's delete key) on a
 notebook asks `Delete notes.lidl? y/n` on the line at the bottom. `y`
 deletes it; `n`, `Esc` and `Enter` keep it, and any other key that types
 keeps it and is typed at the prompt, so nothing typed is lost. A
-`Backspace` that empties the prompt, or is held down, does not ask. A
+`Backspace` that empties the prompt, or one held down after it, does not
+ask; one held on an empty prompt asks once. A
 deleted notebook goes to the system's trash, or, on a system with no trash,
 to the `.trash` folder in the notebooks folder; the line says which
 (`moved notes.lidl to the trash`), and the notebook leaves the list and the
