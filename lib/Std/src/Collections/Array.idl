@@ -62,7 +62,12 @@ boundsOf lo hi isLo isHi = Nothing
 -- in constant time, with no check.
 @pub
 @native
-arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
+arrayAt
+   : {a : Type}
+  -> (xs : [0..1] Array a)
+  -> (i : [1] Int)
+  -> (ok : [0] InBounds i (arrayLen xs))
+  -> a
 
 -- The proof that `i` is an index of `xs`, if it is one: what `arrayAt`
 -- takes. The test a program makes anyway, `i < arrayLen xs`, made this way

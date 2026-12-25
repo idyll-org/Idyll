@@ -58,7 +58,12 @@ FfiArg : Type
 
 @pub
 @native
-ffiArg : (kind : [1] Int) -> (whole : [1] Int) -> (real : [1] Float) -> (text : [1] String) -> FfiArg
+ffiArg
+   : (kind : [1] Int)
+  -> (whole : [1] Int)
+  -> (real : [1] Float)
+  -> (text : [1] String)
+  -> FfiArg
 
 @pub
 @native

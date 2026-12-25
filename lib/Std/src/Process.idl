@@ -80,19 +80,40 @@ effect Process where
   ffiAlloc : (bytes : [1] Int) -> Int
   ffiFree : (at : [1] Int) -> ()
   ffiWriteInts : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Int) -> Result String ()
-  ffiReadInts : (at : [1] Int) -> (width : [1] Int) -> (signed : [1] Bool) -> (count : [1] Int) -> Result String (Array Int)
-  ffiWriteFloats : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Float) -> Result String ()
-  ffiReadFloats : (at : [1] Int) -> (width : [1] Int) -> (count : [1] Int) -> Result String (Array Float)
+  ffiReadInts : (at : [1] Int)
+    -> (width : [1] Int)
+    -> (signed : [1] Bool)
+    -> (count : [1] Int)
+    -> Result String (Array Int)
+  ffiWriteFloats : (at : [1] Int)
+    -> (width : [1] Int)
+    -> (values : [1] Array Float)
+    -> Result String ()
+  ffiReadFloats : (at : [1] Int)
+    -> (width : [1] Int)
+    -> (count : [1] Int)
+    -> Result String (Array Float)
   ffiReadText : (at : [1] Int) -> (bytes : [1] Int) -> String
   ffiFailure : () -> String
-  ffiCall : (function : [1] Int) -> (answer : [1] Int) -> (arguments : [1] Array FfiArg) -> Result String FfiAnswer
+  ffiCall : (function : [1] Int)
+    -> (answer : [1] Int)
+    -> (arguments : [1] Array FfiArg)
+    -> Result String FfiAnswer
   -- Running another program, what `Std.Process.run` is written over: its
   -- name or path, its arguments, the directory it runs in (this one's if
   -- `Nothing`) and variables set for it on top of this one's environment.
   -- Each waits for it to end; `Err` if it could not be started. The one
   -- keeps what it wrote, the other lets it write where this program does.
-  spawnCaptured : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String ProcessOutput
-  spawnInherited : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String Int
+  spawnCaptured : (program : [1] String)
+    -> (arguments : [1] Array String)
+    -> (directory : [1] Maybe String)
+    -> (variables : [1] Array EnvVar)
+    -> Result String ProcessOutput
+  spawnInherited : (program : [1] String)
+    -> (arguments : [1] Array String)
+    -> (directory : [1] Maybe String)
+    -> (variables : [1] Array EnvVar)
+    -> Result String Int
 
 @pub
 args : () -> List String ! Process

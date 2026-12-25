@@ -54,8 +54,14 @@ effect Net where
   tcpTimeout : (socket : [1] Int) -> (millis : [1] Int) -> Result String ()
   tcpLocalPort : (socket : [1] Int) -> Result String Int
   netResolve : (host : [1] String) -> Result String (Array String)
-  tlsConnect : (socket : [1] Int) -> (server : [1] String) -> (authority : [1] String) -> Result String Int
-  tlsAccept : (socket : [1] Int) -> (certificate : [1] String) -> (key : [1] String) -> Result String Int
+  tlsConnect : (socket : [1] Int)
+    -> (server : [1] String)
+    -> (authority : [1] String)
+    -> Result String Int
+  tlsAccept : (socket : [1] Int)
+    -> (certificate : [1] String)
+    -> (key : [1] String)
+    -> Result String Int
 
 -- A socket that takes connections.
 @pub
