@@ -2553,22 +2553,22 @@ impl View {
         out
     }
 
-    /// Prose, each of its lines wrapped to `width`: a heading bold and
-    /// coloured, and code between backticks coloured, but for line `raw`
-    /// (the cursor's), drawn as it is written.
+    /// Prose, each of its lines wrapped to `width`, its indent kept: a
+    /// heading bold and coloured, and code between backticks coloured, but
+    /// for line `raw` (the cursor's), drawn as it is written.
     fn prose(&self, text: &str, width: usize, raw: Option<usize>) -> Vec<Vec<Line<'static>>> {
         let width = width.max(8);
         let mut out = Vec::new();
         for (n, line) in text.split('\n').enumerate() {
             let line = line.strip_suffix('\r').unwrap_or(line);
             if raw == Some(n) {
-                out.push(wrap(line, width).into_iter().map(|piece| Line::from(vec![Span::raw(" "), Span::raw(piece)])).collect());
+                out.push(wrap_at(line, width).into_iter().map(|(_, piece)| Line::from(vec![Span::raw(" "), Span::raw(piece)])).collect());
                 continue;
             }
             let heading = line.starts_with('#');
             let shown = if heading { line.trim_start_matches('#').trim_start() } else { line };
             let mut rows = Vec::new();
-            for piece in wrap(shown, width) {
+            for (_, piece) in wrap_at(shown, width) {
                 let mut spans = vec![Span::raw(" ")];
                 if heading {
                     spans.push(Span::styled(piece, self.style(Style::new().bold().fg(Color::Cyan)).add_modifier(Modifier::BOLD)));
@@ -2614,6 +2614,7 @@ impl View {
         let text = &self.notebook.text[self.prose_range.clone()];
         let above: usize = self.piece_rows(self.selected, &Piece::Prose(self.prose_range.clone()), width).iter().take(line).map(Vec::len).sum();
         let shown = text.split('\n').nth(line).unwrap_or("");
+        let shown = shown.strip_suffix('\r').unwrap_or(shown);
         let (row, into) = prose_place(shown, true, width.saturating_sub(2), col);
         Some((above + row, (1 + into).min(width.saturating_sub(1))))
     }
@@ -2697,7 +2698,7 @@ impl View {
         let Some((lo, hi)) = e.selection() else { return };
         let width = rect.width as usize;
         let text = &self.notebook.text[self.prose_range.clone()];
-        let lines: Vec<&str> = text.split('\n').collect();
+        let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
         let tops: Vec<usize> = self.piece_rows(self.selected, &Piece::Prose(self.prose_range.clone()), width).iter().scan(0, |y, rows| { let top = *y; *y += rows.len(); Some(top) }).collect();
         for at in lo..hi {
             let (line, col) = e.line_col(at);
@@ -2979,13 +2980,16 @@ fn first_declared(text: &str) -> Option<usize> {
 }
 
 /// `text` cut into lines of at most `width` characters, at spaces where it
-/// can be.
+/// can be, the spaces it starts with left out.
 fn wrap(text: &str, width: usize) -> Vec<String> {
-    wrap_at(text, width).into_iter().map(|(_, line)| line).collect()
+    wrap_at(text.trim_start_matches(' '), width).into_iter().map(|(_, line)| line).collect()
 }
 
-/// `text` cut as [`wrap`] cuts it, with the character of `text` each line
-/// starts at (the space a line is cut at is in neither line).
+/// `text` cut into lines of at most `width` characters, at spaces where it
+/// can be, with the character of `text` each line starts at (the space a
+/// line is cut at is in neither line). The spaces `text` starts with are
+/// kept, as part of its first word, so an indented line of prose is drawn
+/// as it is written.
 fn wrap_at(text: &str, width: usize) -> Vec<(usize, String)> {
     if text.is_empty() {
         return vec![(0, String::new())];
@@ -2996,7 +3000,9 @@ fn wrap_at(text: &str, width: usize) -> Vec<(usize, String)> {
     // where the line being made starts, and where the next word does
     let mut start = 0;
     let mut at = 0;
-    for word in text.split(' ') {
+    let indent = text.len() - text.trim_start_matches(' ').len();
+    for (n, word) in text[indent..].split(' ').enumerate() {
+        let word = if n == 0 { &text[..indent + word.len()] } else { word };
         let w = word.chars().count();
         if len > 0 && len + 1 + w > width {
             out.push((start, std::mem::take(&mut line)));
@@ -3040,7 +3046,7 @@ fn prose_place(line: &str, raw: bool, width: usize, col: usize) -> (usize, usize
     let rows = wrap_at(shown, width.max(8));
     let row = rows.iter().rposition(|(start, _)| *start <= col).unwrap_or(0);
     let (start, text) = &rows[row];
-    let mut into = col - start;
+    let mut into = col.saturating_sub(*start);
     if !raw && !heading {
         into -= text.chars().take(into).filter(|&c| c == '`').count();
     }
@@ -3296,6 +3302,10 @@ mod tests {
     fn a_long_line_of_prose_is_wrapped_at_spaces() {
         assert_eq!(wrap("one two three four", 9), ["one two", "three", "four"]);
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("  one two", 9), ["one two"]);
+        // kept where prose is drawn, with where each line starts
+        assert_eq!(wrap_at("  - one two", 9), [(0, "  - one".to_string()), (8, "two".to_string())]);
+        assert_eq!(wrap_at("   ", 9), [(0, "   ".to_string())]);
     }
 
     #[test]
@@ -4332,12 +4342,41 @@ mod tests {
         assert_eq!(cursor_at(&mut v, 30, 12), (1 + 21, 2), "at the end of the second row");
         // j goes on to the next line as written, below both rows
         press(&mut v, "⎋j");
-        assert_eq!(at(&v), (None, (1, 21.min(5))));
+        assert_eq!(at(&v), (None, (1, 5)));
         assert_eq!(cursor_at(&mut v, 30, 12).1, 3);
-        // the line it left is wrapped as prose is, and the cursor's own line
-        // as written
+        // the line it left is wrapped as prose is, on the same two rows
+        let s = screen(&mut v, 30, 12);
+        assert_eq!(&s[1..4], [" One two three four five six", " seven eight nine ten.", " Next."], "{}", s.join("\n"));
+        // and back on it, at its start, the cursor is on its first row
         press(&mut v, "kgh");
         assert_eq!(cursor_at(&mut v, 30, 12), (1, 1));
+    }
+
+    #[test]
+    fn an_indented_line_is_drawn_with_its_indent_and_the_cursor_on_it() {
+        let mut v = View::new(Notebook::new(Path::new("I.lidl"), "  - item\nNext.\n".to_string()), None).plain();
+        assert_eq!(at(&v), (None, (0, 0)));
+        let s = screen(&mut v, 30, 12);
+        assert_eq!(&s[1..3], ["   - item", " Next."], "the cursor's line as written, indent and all: {}", s.join("\n"));
+        assert_eq!(cursor_at(&mut v, 30, 12), (1, 1), "on the line's first character, a space");
+        press(&mut v, "ll");
+        assert_eq!(cursor_at(&mut v, 30, 12), (3, 1), "on the dash");
+        // shown as prose, off the cursor's line, it keeps its indent too
+        press(&mut v, "j");
+        let s = screen(&mut v, 30, 12);
+        assert_eq!(&s[1..3], ["   - item", " Next."], "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn a_line_ending_in_cr_lf_puts_the_cursor_where_it_is_drawn() {
+        // 28 columns for the text: the first line just fits, its `\r` left out
+        let book = "One two three four five sixx\r\nNext.\r\n";
+        let mut v = View::new(Notebook::new(Path::new("C.lidl"), book.to_string()), None).plain();
+        // (`A` puts the cursor after the `\r`, as the editor counts it)
+        press(&mut v, "A");
+        let s = screen(&mut v, 30, 12);
+        assert_eq!(&s[1..3], [" One two three four five sixx", " Next."], "{}", s.join("\n"));
+        assert_eq!(cursor_at(&mut v, 30, 12).1, 1, "on the one row the line is drawn in");
     }
 
     #[test]
