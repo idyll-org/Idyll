@@ -4,14 +4,14 @@ An editor that shows an Idyll file as more than text (Mira's Script panel is
 the first) asks `idyll` about it with the commands here; one that speaks the
 Language Server Protocol starts `idyll lsp` (section 4), which answers from
 the same; one that speaks the Debug Adapter Protocol starts `idyll dap`
-(section 5). Each reads one
-`.idl` file and writes what it found, as text or, with `--json`, as one JSON
-object. What is wrong with the file never makes a command fail: it is said in
-the output (`"errors"` in the JSON), and the rest is still written, as far as
-it can be. The exit status is non-zero only when the file cannot be read or
-the arguments are wrong, and then the reason is on stderr and nothing is on
-stdout (but for a refused `idyll rename --json`, which says why on stdout,
-as JSON).
+(section 5). `idyll tree`, `idyll names` and `idyll rename` read one `.idl`
+file, or the code cells of a literate `.lidl` one, and write what they found,
+as text or, with `--json`, as one JSON object. What is wrong with the file
+never makes a command fail: it is said in the output (`"errors"` in the JSON),
+and the rest is still written, as far as it can be. The exit status is
+non-zero only when the file cannot be read or the arguments are wrong, and
+then the reason is on stderr and nothing is on stdout (but for a refused
+`idyll rename --json`, which says why on stdout, as JSON).
 
 Places in a file are byte offsets into it as it is on disk (its UTF-8
 bytes), counted from 0, a span being `[start, end)`: the end not included.
@@ -27,11 +27,10 @@ Only the file is read: nothing is built or checked, no other file or package
 is looked at (the file need not be in a package, and the package it is in
 need not build), and nothing is fetched. A file that is not UTF-8 text
 cannot be read. It is quick: the largest file of Std
-takes about 30 milliseconds, start to end (see the end).
+takes about 40 milliseconds, start to end ([Speed](#speed)).
 
-The tree is the grammar's, rule for rule, as `idyll fmt` reads it
-(`idyllic-format`'s `tree`). Its nodes are those of front/, an earlier
-compiler, since removed, whose grammar is named below as front/'s.
+The tree is the one `idyll fmt` reads (`idyllic-format`'s `tree`): a node for
+each rule of the grammar.
 
 ```
 $ idyll tree src/Main.idl
@@ -114,7 +113,7 @@ the other control characters.
 
 ### Leaves
 
-A leaf's kind is its token's, as front/'s lexer named them:
+A leaf's kind is its token's:
 
 - names and operators: `LowerIdent`, `UpperIdent`, `QualLower` (`M.f`),
   `QualUpper` (`M.T`), `OpIdent`, `ConOpIdent` (`:+`), `BacktickIdent`,
@@ -127,8 +126,8 @@ A leaf's kind is its token's, as front/'s lexer named them:
 - keywords: `Mod`, `Module`, `Use`, `Data`, `Codata`, `TypeUpper` (`Type`), `Let`,
   `In`, `Where`, `Effect`, `Handle`, `With`, `Case`, `Cocase`, `And`, `Or`, `Of`,
   `If`, `Then`, `Else`, `Inf` (`inf`), `Infinity` (`∞`); `record`, `trait`,
-  `instance`, `infixl`, `infixr` and `infix` are keywords only where the
-  grammar says, and are `LowerIdent`s;
+  `instance`, `macro`, `infixl`, `infixr` and `infix` are keywords only
+  where the grammar says, and are `LowerIdent`s;
 - punctuation: `LParen`, `RParen`, `LBrace`, `RBrace`, `LBracket`,
   `RBracket`, `Bang`, `Hash`, `BackSlash`, `Colon`, `Semi`, `Comma`,
   `Period`, `Equals`, `LArrow`, `RArrow`, `RFatArrow`, `Bar`, `Underscore`,
@@ -145,19 +144,19 @@ A leaf's kind is its token's, as front/'s lexer named them:
   unterminated string, a `}` that closes nothing), each as it is.
 
 `trivia` is true of `Whitespace`, `Comment`, `VLBrace`, `VRBrace` and `VSemi`,
-and of nothing else. Trivia goes where front/'s parser, Lingua, put it: before
-a node opens, into the node around it; and otherwise into the node being
-read. So comments before a declaration are its parent's (the `File`'s, or its
-module's), not its own, and the spaces and comments at the start and end of
-the file are the `File`'s.
+and of nothing else. Trivia before a node opens goes into the node around it,
+and any other into the node being read. So comments before a declaration are
+its parent's (the `File`'s, or its module's), not its own, and the spaces and
+comments at the start and end of the file are the `File`'s.
 
 ### Nodes
 
-A node's kind is the rule of front/'s grammar it is: one for each rule that
-is not a choice between rules. These are all there are:
+A node's kind is the rule of the grammar it is: one for each rule that is not
+a choice between rules. These are all there are:
 
 `File`, `Item`, `ModuleDecl`, `AttrLine`, `AttrArgs`, `AttrArg`, `AttrValue`,
-`Line`, `WhereClause`, `Effects`, `Plain`, `Guards`, `Guard`, `WrittenSemi`,
+`Line`, `WhereClause`, `Effects`, `Plain`, `Guards`, `Guard`, `WithRhs`,
+`WithClause`, `WithPat`, `Ellipsis`, `MacroCall`, `MacroDecl`, `WrittenSemi`,
 `LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `CtorAttr`, `PlainCtor`, `ParenCtor`,
 `CtorSigs`, `CtorSig`, `RecordDecl`, `FieldDecl`, `TraitDecl`,
 `InstanceDecl`, `InstanceName`, `EffectDecl`, `OpBlock`, `OpSig`, `OpAttr`,
@@ -174,24 +173,31 @@ A few things a reader of the tree wants to know of them:
 
 - A file is `File`: its items, each an `Item`, and the `LaidSemi` (a `VSemi`)
   or `WrittenSemi` (a `;`) between them. An `Item` is its attributes, an
-  `AttrLine` each, then what it declares: a `ModuleDecl` (its items under
-  it), `DataDecl`, `RecordDecl`, `TraitDecl`, `InstanceDecl`, `EffectDecl`,
-  `UseDecl`, `FixityDecl`, or a `Line`. A `FieldDecl` or `OpSig` may start
-  with `AttrLine`s of its own (`@cfg(..)` on a line before it). A `Ctor` or
-  `CtorSig` starts with its attributes, `@cfg(..)` and those a derive reads
-  (`@token("+")`) in any order: each a `CtorAttr` where it is on the
-  constructor's line (`| @cfg(fast) Turbo`), or, in a block of signatures,
-  an `AttrLine` where it is on a line of its own. An `AttrArg` is a name or
-  a literal (`"+"`, `1`), then perhaps an `AttrValue` (`= Ctor` or
+  `AttrLine` each, then what it declares: a `ModuleDecl` (its items under it),
+  `DataDecl`, `RecordDecl`, `TraitDecl`, `InstanceDecl`, `EffectDecl`,
+  `UseDecl`, `FixityDecl`, `MacroDecl`, or a `Line`. A `DataDecl` is a
+  `codata` type's too, its destructors `Ctor`s or `CtorSig`s. A `FieldDecl` or
+  `OpSig` may start with `AttrLine`s of its own (`@cfg(..)` on a line before
+  it). A `Ctor` or `CtorSig` starts with its attributes, `@cfg(..)` and those
+  a derive reads (`@token("+")`) in any order: each a `CtorAttr` where it is
+  on the constructor's line (`| @cfg(fast) Turbo`), or, in a block of
+  signatures, an `AttrLine` where it is on a line of its own. An `AttrArg` is
+  a name or a literal (`"+"`, `1`), then perhaps an `AttrValue` (`= Ctor` or
   `= "text"`) or its own `AttrArgs` (`all(unix, not(test))`).
-- A `Line` is an equation, a signature, or the program's expression: front/'s
-  grammar reads them alike, a term (an `Op`) and then perhaps a `Plain`
-  (`= e`) or `Guards`, and perhaps a `WhereClause`. Which it is is told by
+- A `Line` is an equation, a signature, or the program's expression, read
+  alike: a term (an `Op`) and then perhaps a `Plain` (`= e`), `Guards` or a
+  `WithRhs`, and perhaps a `WhereClause`. Which it is is told by
   what is in it (the declarations below say it).
 - A term is an `Op`: a `Chain` of operands (`App`s, each atoms applied to each
   other) and the operators between them (`Link`), flat as written, `a + b *
   c` one chain; and then an `Annot` (`: t`), an `Arrow` (`-> t`) or a
   `Constraint` (`=> t`). A pattern is read as a term.
+- A `WithRhs` is `with e` and the equations under it ([VIEWS.md](VIEWS.md)),
+  a `WithClause` each, whose patterns after a `|` are `WithPat`s and whose
+  `...` is an `Ellipsis`.
+- A macro's call, `name!(..)`, is a `MacroCall`, and a pattern macro's
+  declaration a `MacroDecl` ([MACROS.md](MACROS.md)): their insides are
+  tokens, not terms.
 - `Error` is an item the grammar could not read, its tokens (and the trivia
   among them) as they are: from where the item starts to the `;` or the
   layout's `VSemi` after it, or the next line that starts at the column of
@@ -212,20 +218,23 @@ less than the one it is in), and what the parser says, in that order of the
 file, the parser's left out where it is about a token the lexer has already
 said is wrong. The parser stops at the first thing it cannot read, so a file
 has at most one of its errors. Each is where its first label points, and its
-message is the diagnostic's headline and that label's words, on one line:
+message is the diagnostic's headline and that label's words, on one line. Of
+`f = (x` with ` = 1` on the next line:
 
 ```
-error at 4: parse error: found '=' expected '.', atom, '{', '@', operator, ':', '->', '=>', ',', or ')'
+error at 8: parse error: found '=' expected '.', atom, '{', '@', operator, ':', '->', '=>', ',', ')', or identifier
 ```
 
-Should the parser read a file that the tree's grammar has no rule for (the
-two grammars are one in two places, and are compared on every program here),
-the item is an `Error` node and the error says so.
+Should the parser read something the tree's grammar has no rule for (the
+grammar is written twice, in the parser and in `idyllic-format`, and the two
+are compared on every program here), the item is an `Error` node and the error
+says so.
 
 ### Declarations
 
-Each declaration has an id, which outlasts edits elsewhere in the file (an
-editor keeps what it shows of a declaration by it), made as Mira makes it:
+Each declaration (but a pattern macro's) has an id, which outlasts edits
+elsewhere in the file (an editor keeps what it shows of a declaration by it),
+made as Mira makes it:
 
 - a value's signature and its equations share `value:<name>`, with the roles
   `signature` and `definition` (an operator's name is in parentheses,
@@ -234,9 +243,9 @@ editor keeps what it shows of a declaration by it), made as Mira makes it:
   too, `value:Player`, as `idyll names` has it);
   an equation goes with the signature of its name before it, or with the
   equation just before it, and is a declaration of its own otherwise;
-- a data type or a record is `type:<Name>`, each of its constructors
-  `type:<Name>/<Constructor>` (`type:V/(:::)` for an operator) and each of a
-  record's fields `type:<Name>/<field>`;
+- a data type, a codata type or a record is `type:<Name>`, each of its
+  constructors (or destructors) `type:<Name>/<Constructor>` (`type:V/(:::)`
+  for an operator) and each of a record's fields `type:<Name>/<field>`;
 - an effect is `effect:<Name>`, each of its operations `effect:<Name>/<op>`;
 - a trait is `trait:<Name>`, each of its methods `trait:<Name>/<method>`
   (its signature and its default sharing it, as a value's do);
@@ -251,13 +260,13 @@ editor keeps what it shows of a declaration by it), made as Mira makes it:
 
 Each entry of `declarations` is `{"id", "role", "kind", "name", "span"}`:
 `role` is `definition` or `signature`; `kind` is `value`, `type`, `effect`,
-`trait`, `instance`, `fixity` or `use`, or for a member `constructor`,
-`field`, `operation` or `method`; `name` is what the id names, without `#2`
-(`Inner.f`, `(<+>)`, `Circle`, `Show Int`). Its `span` is the whole
-declaration: its `Item`, with the attributes on it (`@pub`, `@native`)
-but not the comments before it, which are trivia of what it is in; or, for a
-member, the member's node (`y : Int`, `Circle Float`). An equation of a value
-with a signature is an entry of its own, with the same id.
+`trait`, `instance`, `fixity` or `use`, or for a member `constructor` (a
+codata type's destructor too), `field`, `operation` or `method`; `name` is
+what the id names, without `#2` (`Inner.f`, `(<+>)`, `Circle`, `Show Int`).
+Its `span` is the whole declaration: its `Item`, with the attributes on it
+(`@pub`, `@native`) but not the comments before it, which are trivia of what
+it is in; or, for a member, the member's node (`y : Int`, `Circle Float`). An
+equation of a value with a signature is an entry of its own, with the same id.
 
 ## 2. `idyll names FILE [--json]`
 
@@ -269,8 +278,8 @@ what it carries.
 The file is read as a module of its package: the package whose `Idyll.toml`
 is above it (or, with none, the directory its `src/` is in). The package's
 other modules are read with it, and the packages it depends on are compiled as
-a build compiles them, each read back from the build's cache (`target/`) when
-it has not changed. Nothing is fetched: a dependency that is not on disk
+a build compiles them, each read back from the build's cache when it has not
+changed. Nothing is fetched: a dependency that is not on disk
 already is said in `errors`, and the file is then read on its own. A file in
 no package, or one that is none of its package's modules, is read on its own,
 with Std, as `idyll run FILE` reads it. The package is renamed and type
@@ -283,7 +292,7 @@ $ idyll names Main.idl
 4:1 value double : (_ : [1] Int) -> Int  [value:double], 2 uses
 4:8 parameter n : Int, 1 use
 7:1 value all : List Int  [value:all], 1 use
-1:27 uses value Std.Collections.List.map : {e : Effect} -> {a : Type} -> {b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e
+1:27 uses value Std.Collections.List.map : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e
 3:10 uses type Prelude.Int
 ...
 ```
@@ -316,7 +325,7 @@ elsewhere.
   {"id": 1, "name": "n", "kind": "parameter", "span": [59, 60], "declaration": null, "type": "Int", "local": true},
   {"id": 2, "name": "all", "kind": "value", "span": [85, 88], "declaration": "value:all", "type": "List Int", "local": false}],
  "references": [
-  {"span": [26, 29], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e"}},
+  {"span": [26, 29], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e"}},
   {"span": [32, 38], "definition": 0},
   {"span": [41, 44], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": null}},
   {"span": [48, 51], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": null}},
@@ -325,7 +334,7 @@ elsewhere.
   {"span": [70, 73], "definition": 2},
   {"span": [76, 80], "external": {"module": "Prelude", "name": "List", "kind": "type", "type": "(a : Type) -> Type"}},
   {"span": [81, 84], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": null}},
-  {"span": [91, 94], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e"}},
+  {"span": [91, 94], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e"}},
   {"span": [95, 101], "definition": 0}]}
 ```
 
@@ -342,7 +351,9 @@ elsewhere.
     `constructor`, `field` (a record's), `effect`, `operation` (an effect's),
     `trait`, `method` (a trait's) or `instance`; inside a definition
     `parameter` (a lambda's, an equation's, a function type's, a handler
-    clause's), `let` or `pattern` (a variable a pattern binds).
+    clause's), `let` or `pattern` (a variable a pattern binds, which an
+    equation's own parameter is where the definition has guards or several
+    equations).
   - `span`: where the name is bound: a definition's first equation, a
     constructor's or a field's name in its type's declaration, a method's in
     its trait. A definition's signature and its other equations are among
@@ -532,13 +543,13 @@ module parses again.
   package, with its package's `[lint]` table. Each has `source` `idyll
   lint`, its rule as its `code`, and the style guide's rule as its
   `codeDescription`; a hint has severity 4, which an editor draws faintly.
-  A file not open is not linted.
+  A file not open is not linted, nor is a literate one.
 - **Code actions** (`quickfix` and `source.fixAll.idyll`): for each lint
   in the range asked about, a quick fix for each of its fixes, the safe
   one preferred and an unsafe one saying so in its title; and, if the file
   has any safe fix, "Fix all safe lints in the file", one edit of the
   whole file as `idyll lint --fix` would write it (but for the package
-  being checked again, which `--fix` does). Only the file's text is read.
+  being checked again, which `--fix` does).
 - **Hover**: on a name, its type as the checker worked it out (or as the
   package that gives it compiled it), what it is (`value`, `type`,
   `constructor`, ... as `idyll names` has kinds), the module it is from if
@@ -580,7 +591,8 @@ module parses again.
   - in a `use`'s path, the modules one segment under what is written (Std's,
     the package's, its dependencies'); in its `( )`, what that module gives;
   - after a module's path or its `use ... as` alias and a `.`, what that
-    module gives (another package's: what it declares `@pub`); after a type's name and a `.`, its constructors;
+    module gives (another package's: what it declares `@pub`); after a type's
+    name and a `.`, its constructors;
   - anywhere else, the locals of the definition the cursor is in, then the
     file's own definitions, then the names it uses from elsewhere (what it
     imports), then the prelude's, and the keywords, each with its type as
@@ -607,12 +619,12 @@ module parses again.
   trait, an effect), and a qualified name's path as `namespace`. Modifiers:
   `declaration` where the name is bound, `defaultLibrary` for Std's and the
   prelude's.
-- **Inlay hints**: after each parameter and `let` that has no type written
-  after it, the type the checker gave it, `: T` (cut at 60 characters, the
-  whole in its tooltip), as label parts: each type named in it that is
-  declared somewhere (in the package, the prelude or Std; not a builtin such
-  as `Int`) a part of its own with its declaration's `location`, which an
-  editor makes a link.
+- **Inlay hints**: after each `parameter` and `let` (as `idyll names` has
+  kinds) that has no type written after it and does not start with `_`, the
+  type the checker gave it, `: T` (cut at 60 characters, the whole in its
+  tooltip), as label parts: each type named in it that is declared somewhere
+  (in the package, the prelude or Std; not a builtin such as `Int`) a part of
+  its own with its declaration's `location`, which an editor makes a link.
 - **Code lenses**: "▶ Test" above the first line of the declaration after
   each `@test`, running the editor's command `idyll.testFunction` with
   `{uri, test}`, `test` the test's whole name as `idyll test --exact` takes
@@ -644,9 +656,9 @@ over its standard streams, and `editors/vscode/test/e2e` (`npm run
 test:e2e`) asks the real VS Code, through the extension, for each feature.
 
 The server watches nothing itself: the editor tells it (as the VS Code
-extension does) when a `.idl` or `.lidl` file, an `Idyll.toml` or a lock file changes
-on disk. A module not open is read again; a manifest, a lock, or a module
-made or removed has every package read again.
+extension does) when a `.idl` or `.lidl` file, an `Idyll.toml` or a lock file
+changes on disk. A module not open is read again; a manifest, a lock, or a
+module made or removed has every package read again.
 
 ## 5. `idyll dap`
 
@@ -695,24 +707,21 @@ stream, and the answer's message.
 ### `idyll tree`
 
 `idyll tree` reads the file, lexes it, lays it out, parses it once for its
-errors and reads it into the tree, and nothing else. Measured on a 4-core
-Linux VM with the release build, the whole command from start to exit, the
-mean of ten runs:
+errors and reads it into the tree, and nothing else. Measured on 2026-12-25 on
+a 4-core Linux VM shared with other work, the whole command from start to
+exit, the best of forty runs:
 
 | File | Size | Text | `--json` |
 |---|---|---|---|
-| `lib/Std/src/String/Parse.idl`, Std's largest | 32 KB | 34 ms | 31 ms |
-| `compiler/idyllic/src/prelude.idl` | 32 KB | 27 ms | 27 ms |
-| `IdyllBoot/src/Rename.idl` | 77 KB | 60 ms | 69 ms |
-| an empty file (starting `idyll`) | 0 | 3 ms | 3 ms |
-
-Of the 32 KB file's, the parser (for its errors) is 10 ms, the tree 4 ms,
-lexing and the layout 1.5 ms, and writing the text 2 ms (the JSON 3 ms).
+| `lib/Std/src/Http.idl`, Std's largest | 57 KB | 36 ms | 36 ms |
+| `compiler/idyllic/src/prelude.idl` | 41 KB | 36 ms | 37 ms |
+| `IdyllBoot/src/Rename.idl` | 107 KB | 93 ms | 97 ms |
+| an empty file (starting `idyll`) | 0 | 2 ms | 2 ms |
 
 ### `idyll names` and `idyll rename`
 
 Both take as long as checking the package does, less what is read back from
-the cache: about half a second for a module of `examples/MiniML` (200 lines,
-of five modules), in a debug build. The first run anywhere compiles Std,
-which takes some seconds, and keeps it (in `$IDYLL_HOME/cache`) for every
+the cache: about 0.4 seconds for `examples/MiniML/src/Main.idl` (a package of
+five modules, 780 lines), measured as above. The first run anywhere compiles
+Std, which takes some seconds, and keeps it (in `$IDYLL_HOME/cache`) for every
 run after it.
