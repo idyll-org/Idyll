@@ -23,9 +23,9 @@ listed among the files skipped.
 
 Each rule is one rule of section 2 of the style guide, and its help links
 back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path`,
-`ctor-prefix` and `unused-binder` are built. `codata-case` needs no check: the parser already
-refuses a lower-case destructor, so its name is known (an `@allow` of it is
-no mistake) and it finds nothing.
+`ctor-prefix` and `unused-binder` are built. `codata-case` needs no check: the
+parser already refuses a lower-case destructor, so its name is known (an
+`@allow` of it is no mistake) and it finds nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|

@@ -1070,10 +1070,10 @@ accepted when what it does fits within what resuming was found to.
 - [~] **The linter**, `idyll lint` (2026-12-24, `idyllic-lint`,
   docs/LINT.md): the rules of docs/STYLE.md that a formatter, which moves
   only space, can't make: guards, one `let` block, `use` for a path written
-  twice, constructors without prefixes. Each has a fix where one is safe to
-  make, on the command line (`--fix`) and in the editor. Left: rules for
-  pipes and for names a type never uses, and CI holding this repository to
-  the rules it has been swept for.
+  twice, constructors without prefixes, no name in a type that nothing uses.
+  Each has a fix where one is safe to make, on the command line (`--fix`) and
+  in the editor. Left: a rule for pipes, and CI holding this repository to the
+  rules it has been swept for.
 - [x] **The language server**, `idyll lsp` (2026-12-21,
   `idyll-driver/src/lsp/`; docs/EDITOR.md, section 4). It reads each file as a
   module of its package, and answers from the edited module's part of the
