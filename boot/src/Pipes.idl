@@ -1,0 +1,227 @@
+-- The prelude's pipes, `x |> f` and `f <| x`, lowered as the call `f x`
+-- they are (`compiler/idyllic-cut/src/lower/pipes.rs`). Each is checked as
+-- the prelude's function it is, but given all it takes, its four erased
+-- arguments and then `x` and `f`, it is made the application once the
+-- program is pruned (`Link.prepared`) and before it is lowered, which then
+-- prunes it again: `xs |> filter p` is the call `filter p xs`,
+-- and no object is made of `filter p`. Only the prelude's pipes are, by
+-- their uniques; a pipe given less is still its function.
+--
+-- `f <| x` computes `f` and then `x`, as `f x` does. `x |> f` computes `x`
+-- first: where both may do something, `x` is bound first, `let x = x in f
+-- x`. Where either only makes a value (a variable, a function, a
+-- definition given values, fewer than it takes), it is `f x`.
+
+use Core (Core, Note)
+use Core.Core (Var, Opaque, Pi, Lam, App, BoxTy, Let, Comp, Row)
+use Core.Note (Erased, Binds)
+use Core as C
+use State (Checks, CtorInfo, RecDef)
+use Packages (Checked)
+use Link (isPureValue, spineOf, nthL, prune)
+use OrdMap as M
+use OrdMap (Map)
+
+-- What the rewriting needs to know of the program: the levels of the
+-- prelude's `|>` and `<|`, where it has them; where the top-level
+-- definitions start; how many parameters each top-level definition takes,
+-- and each recursive one, by its unique; and the constructors.
+record Pipes = {
+  piForward : Maybe Int,
+  piBackward : Maybe Int,
+  piBase : Int,
+  piLets : List Int,
+  piRecs : Map Int Int,
+  piCtors : Map Int CtorInfo
+}
+
+-- The program, pruned (`Link.prepared`), with every application of the
+-- prelude's `|>` or `<|` to all it takes made the application it is, and
+-- the live recursive definitions so too; then pruned again, since what only
+-- the pipes used is used no more.
+@pub
+direct
+   : (ck : Checked)
+  -> (program : Core)
+  -> (live : Map Int Bool)
+  -> (Checked, Core, Map Int Bool) ! Checks
+direct ck program live =
+  let base = 25
+      forward = placeOf ck.ckSymbols "|>" ck.ckToplevel base
+      backward = placeOf ck.ckSymbols "<|" ck.ckToplevel base
+  in if isNothing forward and isNothing backward
+    then (ck, program, live)
+    else directWith ck program live (Pipes {
+      piForward = forward,
+      piBackward = backward,
+      piBase = base,
+      piLets = letParameters program ck.ckToplevel,
+      piRecs = recParameters ck.ckRecDefs M.empty,
+      piCtors = getRef ck.ckTc.ctors
+    })
+
+directWith
+   : (ck0 : Checked)
+  -> (program0 : Core)
+  -> (live : Map Int Bool)
+  -> (p : Pipes)
+  -> (Checked, Core, Map Int Bool) ! Checks
+directWith ck0 program0 live p =
+  let ck = { ck0 | ckRecDefs = recsRewritten p live ck0.ckRecDefs }
+      program = letsRewritten p program0 p.piBase ck0.ckToplevel
+  in case prune ck program of (pruned, liveAgain) -> (ck, pruned, liveAgain)
+
+isNothing : {a : Type} -> (m : Maybe a) -> Bool
+isNothing Nothing = True
+isNothing (Just x) = False
+
+-- The level of the prelude's definition `name` among the top-level ones,
+-- the first at `at`.
+placeOf
+   : (symbols : Map Int (String, String))
+  -> (name : String)
+  -> (us : List Int)
+  -> (at : Int)
+  -> Maybe Int
+placeOf symbols name Nil at = Nothing
+placeOf symbols name (u :: us) at
+  | M.lookup u symbols == Just ("Prelude", name) = Just at
+  | otherwise = placeOf symbols name us (at + 1)
+
+-- How many parameters each top-level definition takes, by its place.
+letParameters : (c : Core) -> (us : List Int) -> List Int
+letParameters (Let x rhs body) (u :: us) = parameters rhs :: letParameters body us
+letParameters c us = Nil
+
+recParameters : (ds : List RecDef) -> (acc : Map Int Int) -> Map Int Int
+recParameters Nil acc = acc
+recParameters (d :: rest) acc = recParameters rest (M.insert d.rdUnique (parameters d.rdCore) acc)
+
+-- How many lambdas `c` is, one inside the next, before anything else.
+parameters : (c : Core) -> Int
+parameters (Core.Runtime (Binds g t) inner) = parameters inner
+parameters (Lam x body) = 1 + parameters body
+parameters c = 0
+
+-- The top-level definitions from the `depth`th, and what comes after them,
+-- rewritten: each sees those before it, and what is after them sees them
+-- all.
+letsRewritten : (p : Pipes) -> (c : Core) -> (depth : Int) -> (us : List Int) -> Core ! Checks
+letsRewritten p (Let x rhs body) depth (u :: us) =
+  Let x (rewrite p rhs depth depth) (letsRewritten p body (depth + 1) us)
+letsRewritten p c depth us = rewrite p c depth depth
+
+-- The live recursive definitions rewritten, each in its context: what it
+-- sees of the top-level definitions is those before the one it is in.
+recsRewritten : (p : Pipes) -> (live : Map Int Bool) -> (ds : List RecDef) -> List RecDef ! Checks
+recsRewritten p live Nil = Nil
+recsRewritten p live (d :: rest)
+  | M.member d.rdUnique live =
+    { d | rdCore = rewrite p d.rdCore d.rdLvl (min d.rdFrom d.rdLvl) } :: recsRewritten p live rest
+  | otherwise = d :: recsRewritten p live rest
+
+min : (a : Int) -> (b : Int) -> Int
+min a b
+  | a < b = a
+  | otherwise = b
+
+-- `c`, in a context `depth` long whose first `top` levels are the builtins,
+-- the primitives and top-level definitions, with its pipes made
+-- applications.
+rewrite : (p : Pipes) -> (c : Core) -> (depth : Int) -> (top : Int) -> Core ! Checks
+rewrite p c depth top = C.transform (\(x : Core) (d : Int) -> visited p x d top) depth c
+
+-- What `rewrite` puts in place of `c`: a type, or what is erased, is never
+-- run, and is left as it is; of a note, only what it is on is rewritten,
+-- not the type it may hold.
+visited : (p : Pipes) -> (c : Core) -> (depth : Int) -> (top : Int) -> Maybe Core ! Checks
+visited p (Core.Runtime Erased a) depth top = Just (Core.Runtime Erased a)
+visited p (Pi x i g t dom cod) depth top = Just (Pi x i g t dom cod)
+visited p (BoxTy a b) depth top = Just (BoxTy a b)
+visited p (Comp a e) depth top = Just (Comp a e)
+visited p (Row ls ts) depth top = Just (Row ls ts)
+visited p (Core.Runtime n a) depth top = Just (Core.Runtime n (rewrite p a depth top))
+visited p c depth top = piped p c depth top
+
+-- The top-level definition `head` is, by its level, if it is one.
+topLevel : (head : Core) -> (depth : Int) -> (top : Int) -> Maybe Int
+topLevel (Var i x) depth top
+  | depth - i - 1 >= 0 and depth - i - 1 < top = Just (depth - i - 1)
+  | otherwise = Nothing
+topLevel head depth top = Nothing
+
+-- `c` made the application it is, if it is a pipe given all it takes, with
+-- what is in it rewritten too.
+piped : (p : Pipes) -> (c : Core) -> (depth : Int) -> (top : Int) -> Maybe Core ! Checks
+piped p (App f a) depth top =
+  case spineOf (App f a) Nil of
+    (head, args) ->
+      (case topLevel head depth top of
+        Just at
+          | lengthL args >= 6 and (Just at == p.piForward or Just at == p.piBackward) ->
+            Just (made p (Just at == p.piForward) (rewrites p args depth top) depth top)
+        _ -> Nothing)
+piped p c depth top = Nothing
+
+rewrites : (p : Pipes) -> (cs : List Core) -> (depth : Int) -> (top : Int) -> List Core ! Checks
+rewrites p Nil depth top = Nil
+rewrites p (c :: rest) depth top = rewrite p c depth top :: rewrites p rest depth top
+
+-- The application a pipe given `args` is: forward, `x |> f`, or backward.
+made
+   : (p : Pipes)
+  -> (forward : Bool)
+  -> (args : List Core)
+  -> (depth : Int)
+  -> (top : Int)
+  -> Core ! Checks
+made p forward (e :: a :: b :: r :: first :: second :: rest) depth top
+  | forward and (isPureValue p.piCtors first or onlyMakes p second depth top) =
+    applied (App second first) rest
+  | forward = Let "x" first (applied (App (shifted second 1) (Var 0 "x")) (shiftedAll rest 1))
+  | otherwise = applied (App first second) rest
+made p forward args depth top = Core.Error
+
+applied : (f : Core) -> (args : List Core) -> Core
+applied f Nil = f
+applied f (a :: rest) = applied (App f a) rest
+
+-- Whether computing `f` does nothing but make a value: it is one, or a
+-- definition given values, fewer than it takes before it computes.
+onlyMakes : (p : Pipes) -> (f : Core) -> (depth : Int) -> (top : Int) -> Bool ! Checks
+onlyMakes p f depth top
+  | isPureValue p.piCtors f = True
+  | otherwise =
+    case spineOf f Nil of
+      (head, args) ->
+        (case takes p head depth top of
+          Just n -> lengthL args < n and allValues p args
+          Nothing -> False)
+
+takes : (p : Pipes) -> (head : Core) -> (depth : Int) -> (top : Int) -> Maybe Int ! Checks
+takes p (Opaque u x) depth top = M.lookup u p.piRecs
+takes p head depth top =
+  case topLevel head depth top of
+    Just at -> nthL p.piLets (at - p.piBase)
+    Nothing -> Nothing
+
+allValues : (p : Pipes) -> (cs : List Core) -> Bool ! Checks
+allValues p Nil = True
+allValues p (c :: rest) = isPureValue p.piCtors c and allValues p rest
+
+lengthL : {a : Type} -> (xs : List a) -> Int
+lengthL Nil = 0
+lengthL (x :: rest) = 1 + lengthL rest
+
+-- `c`, made where `by` binders fewer are, put under them (`Lower.shifted`,
+-- which this cannot use, since `Lower` uses this).
+shifted : (c : Core) -> (by : Int) -> Core ! Checks
+shifted c by =
+  C.transform (\(x : Core) (d : Int) ->
+    (case x of
+      Var i n -> if i >= d then Just (Var (i + by) n) else Nothing
+      _ -> Nothing)) 0 c
+
+shiftedAll : (cs : List Core) -> (by : Int) -> List Core ! Checks
+shiftedAll Nil by = Nil
+shiftedAll (c :: rest) by = shifted c by :: shiftedAll rest by

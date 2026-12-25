@@ -1,0 +1,67 @@
++++
+title = "A well-typed language"
++++
+# A well-typed language
+
+All together: a little language whose expressions carry their type. `Ty`
+names the two types it has, `Ty.Int` and `Ty.Bool` (written with `Ty.` in
+front, since `Int` and `Bool` alone are Idyll's own types), and `Val` says
+what a value of each is when the program runs:
+
+```idyll skip
+data Ty = Int | Bool
+
+Val : Ty -> Type -- Ty.Int is Int, Ty.Bool is Bool
+
+data Expr : Ty -> Type where
+  Num : Int -> Expr Ty.Int
+  Truth : Bool -> Expr Ty.Bool
+  Add : Expr Ty.Int -> Expr Ty.Int -> Expr Ty.Int
+  Less : Expr Ty.Int -> Expr Ty.Int -> Expr Ty.Bool
+  If : Expr Ty.Bool -> Expr t -> Expr t -> Expr t
+```
+
+`Add (Num 1) (Truth True)` is refused, so no evaluator ever meets it.
+Matching on an `Expr t` teaches `t`: an `Add` makes it `Ty.Int`, and then
+the result, `Val t`, is an `Int`. (What the checker says writes the two
+without their `Ty.`, as `Expr Int`: there `Int` is `Ty.Int`, the language's
+type, since an `Expr` is indexed by a `Ty`.)
+
+An expression of the language:
+
+```idyll eval
+If (Less (Num 1) (Num 2)) (Num 3) (Num 4)
+```
+
+What this lesson uses:
+
+```idyll
+data Ty = Int | Bool
+
+Val : Ty -> Type
+Val Ty.Int = Int
+Val Ty.Bool = Bool
+
+data Expr : Ty -> Type where
+  Num : Int -> Expr Ty.Int
+  Truth : Bool -> Expr Ty.Bool
+  Add : Expr Ty.Int -> Expr Ty.Int -> Expr Ty.Int
+  Less : Expr Ty.Int -> Expr Ty.Int -> Expr Ty.Bool
+  If : {t : Ty} -> Expr Ty.Bool -> Expr t -> Expr t -> Expr t
+
+use Expr.*
+```
+
+## Your turn
+
+Define `eval : Expr t -> Val t`. Fill in the five goals: edit the cell
+below (`Enter`), then check it with `Space L k`.
+
+```idyll id=exercise
+eval : Expr t -> Val t
+eval (Num n) = ?num
+eval (Truth b) = ?truth
+eval (Add x y) = ?add
+eval (Less x y) = ?less
+eval (If c x y) = ?if
+```

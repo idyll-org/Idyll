@@ -14,6 +14,9 @@ use std::io::IsTerminal;
 pub enum Severity {
     Error,
     Warning,
+    /// Advice that never fails a build: an editor shows it faintly. Only
+    /// `idyll lint` gives these (docs/LINT.md).
+    Hint,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -29,6 +32,50 @@ pub struct Diagnostic {
     /// The first label is the primary one and decides where the report points.
     pub labels: Vec<Label>,
     pub help: Vec<String>,
+    /// The rule that gave it, for a lint: `guards`. A pass's own diagnostics
+    /// have none.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// Ways to fix it, each a set of edits to the source (docs/LINT.md).
+    #[serde(default)]
+    pub fixes: Vec<Fix>,
+}
+
+/// Whether a fix may be applied without a person looking at it. As clippy's
+/// applicability and ruff's fix safety: a fix is `Safe` only once it has been
+/// shown to compile to the same program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub enum Applicability {
+    /// The same program: `idyll lint --fix` applies it.
+    Safe,
+    /// Valid code, but it may change what the program does, or it chooses a
+    /// name: applied only with `--unsafe-fixes`.
+    Unsafe,
+}
+
+impl Applicability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Applicability::Safe => "safe",
+            Applicability::Unsafe => "unsafe",
+        }
+    }
+}
+
+/// Replace the bytes `span` covers with `text`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Edit {
+    pub span: Span,
+    pub text: String,
+}
+
+/// One way to fix a diagnostic: what an editor's quick fix says, and the
+/// edits it makes, none of them overlapping.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Fix {
+    pub title: String,
+    pub applicability: Applicability,
+    pub edits: Vec<Edit>,
 }
 
 impl Diagnostic {
@@ -38,6 +85,8 @@ impl Diagnostic {
             message: message.into(),
             labels: Vec::new(),
             help: Vec::new(),
+            code: None,
+            fixes: Vec::new(),
         }
     }
 
@@ -46,6 +95,24 @@ impl Diagnostic {
             severity: Severity::Warning,
             ..Diagnostic::error(message)
         }
+    }
+
+    pub fn hint(message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Hint,
+            ..Diagnostic::error(message)
+        }
+    }
+
+    /// Name the rule that gave it.
+    pub fn code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into());
+        self
+    }
+
+    pub fn fix(mut self, fix: Fix) -> Self {
+        self.fixes.push(fix);
+        self
     }
 
     pub fn label(mut self, span: Span, message: impl Into<String>) -> Self {
@@ -95,6 +162,15 @@ impl OutputStyle {
             tty && !dumb
         };
         OutputStyle { unicode: !dumb, color }
+    }
+}
+
+/// What a report opens with: the message, and the rule that gave it, if a
+/// rule did, as `[guards]`.
+fn headline(d: &Diagnostic) -> String {
+    match &d.code {
+        Some(code) => format!("{} [{code}]", d.message),
+        None => d.message.clone(),
     }
 }
 
@@ -198,10 +274,11 @@ pub fn render(diags: &[Diagnostic], file: &str, src: &str, style: OutputStyle) -
         let (kind, primary) = match d.severity {
             Severity::Error => (ReportKind::Error, Color::Red),
             Severity::Warning => (ReportKind::Warning, Color::Yellow),
+            Severity::Hint => (ReportKind::Advice, Color::Cyan),
         };
         let mut report = Report::build(kind, (file.clone(), shown.range(d.primary_span().range())))
             .with_config(config())
-            .with_message(printable(&d.message));
+            .with_message(printable(&headline(d)).into_owned());
         for (i, l) in d.labels.iter().enumerate() {
             let color = if i == 0 { primary } else { Color::Blue };
             report = report.with_label(
@@ -254,8 +331,9 @@ pub fn render_map(diags: &[Diagnostic], map: &SourceMap, style: OutputStyle) -> 
         let (kind, primary) = match d.severity {
             Severity::Error => (ReportKind::Error, Color::Red),
             Severity::Warning => (ReportKind::Warning, Color::Yellow),
+            Severity::Hint => (ReportKind::Advice, Color::Cyan),
         };
-        let mut report = Report::build(kind, place(d.primary_span())).with_config(config()).with_message(printable(&d.message));
+        let mut report = Report::build(kind, place(d.primary_span())).with_config(config()).with_message(printable(&headline(d)).into_owned());
         for (i, l) in d.labels.iter().enumerate() {
             let color = if i == 0 { primary } else { Color::Blue };
             report = report.with_label(ALabel::new(place(l.span)).with_message(printable(&l.message)).with_color(color));
@@ -278,6 +356,9 @@ impl Diagnostic {
     pub fn shifted(mut self, by: usize) -> Diagnostic {
         for l in &mut self.labels {
             l.span = Span::new(l.span.start + by, l.span.end + by);
+        }
+        for e in self.fixes.iter_mut().flat_map(|f| f.edits.iter_mut()) {
+            e.span = Span::new(e.span.start + by, e.span.end + by);
         }
         self
     }

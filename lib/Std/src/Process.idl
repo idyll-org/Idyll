@@ -113,8 +113,7 @@ withDir dir (Command { program = p, args = xs, dir = bd, env = vs }) =
 @pub
 withEnv : String -> String -> (c : [1] Command) -> Command
 withEnv name value (Command { program = p, args = xs, dir = d, env = bvs }) =
-  let
-    [vs] = bvs
+  let [vs] = bvs
   in Command { program = p, args = xs, dir = d, env = [L.append vs ((name, value) :: Nil)] }
 
 -- Run it to its end, keeping what it wrote: `Err` if it could not be
@@ -122,14 +121,10 @@ withEnv name value (Command { program = p, args = xs, dir = d, env = bvs }) =
 @pub
 runCommand : (c : [1] Command) -> Result String Output ! Process
 runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
-  let
-    [p] = bp
-  in let
-    [xs] = bxs
-  in let
-    [d] = bd
-  in let
-    [vs] = bvs
+  let [p] = bp
+  in let [xs] = bxs
+  in let [d] = bd
+  in let [vs] = bvs
   in case spawnCaptured p (arrayFromList xs) d (envOf vs) of
     Ok out ->
       Ok (Output {
@@ -144,10 +139,8 @@ runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
 @pub
 runCommandInherit : (c : [1] Command) -> Result String Int ! Process
 runCommandInherit (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
-  let
-    [p] = bp
-  in let
-    [xs] = bxs
+  let [p] = bp
+  in let [xs] = bxs
   in let [d] = bd in let [vs] = bvs in spawnInherited p (arrayFromList xs) d (envOf vs)
 
 -- Run `program` with `args` to its end, keeping what it wrote.

@@ -100,6 +100,26 @@ pub fn format_keeping(src: &str) -> Result<(String, Vec<usize>), Vec<Diagnostic>
     }
 }
 
+/// `src` as the lossless tree, or what is wrong with it: what `idyll lint`
+/// reads (`idyllic-lint`). Like [`format`], it reads only a program the
+/// parser accepts.
+pub fn tree_of(src: &str) -> Result<tree::Syntax, Vec<Diagnostic>> {
+    let lexed = idyllic_lexer::tokenize(src);
+    let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
+    let mut problems = lexed.diagnostics.clone();
+    problems.extend(laid.errors.iter().map(|e| e.to_diagnostic()));
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    idyllic_parser::parse(src.len(), &without_macros(&laid.tokens))?;
+    tree::read(src, &lexed, &laid).map_err(|at| {
+        vec![Diagnostic::error("this cannot be read as a tree").label(
+            Span::at(at),
+            "the parser reads this, but the formatter's grammar has no rule for it",
+        )]
+    })
+}
+
 /// Where each of the file's items starts.
 fn items_of(tree: &tree::Syntax) -> Vec<usize> {
     match tree {
@@ -270,8 +290,30 @@ mod tests {
     }
 
     #[test]
-    fn a_blocks_items_are_each_a_line_at_its_column() {
-        assert_eq!(once("x =\n  let a = 1\n      b = 2\n  in a + b\n"), "x =\n  let\n    a = 1\n    b = 2\n  in a + b\n");
+    fn a_lets_bindings_start_on_its_line_and_line_up() {
+        // the first binding on the `let`'s line, the rest under it, at its
+        // column, and the `in` under the `let`
+        let block = "x =\n  let a = 1\n      b = 2\n  in a + b\n";
+        assert_eq!(once(block), block);
+        assert_eq!(once("x =\n  let\n    a = 1\n    b = 2\n  in a + b\n"), block);
+        // one binding is one line
+        assert_eq!(once("x =\n  let\n    a = 1\n  in a + a + a\n"), "x = let a = 1 in a + a + a\n");
+        // wherever the `let` is
+        let inner = "f c =\n  if c\n    then let a = 1\n             b = 2\n         in a + b\n    else 0\n";
+        assert_eq!(once(inner), inner);
+        // a chain of them, which STYLE.md says to write as one: each `in`
+        // under the first
+        let chain = "j =\n  let a = someFunction 1 2 3\n  in let b = someFunction a a a\n  in someOtherFunction a b + someOtherFunction b a + more + evenMoreOfIt\n";
+        assert_eq!(once(chain), chain);
+    }
+
+    #[test]
+    fn a_case_s_alternatives_are_each_a_line_under_it() {
+        // only a `let` lines its block up after the keyword
+        assert_eq!(
+            once("f x = case x of\n  Just y -> y\n  Nothing -> 0\n"),
+            "f x =\n  case x of\n    Just y -> y\n    Nothing -> 0\n"
+        );
     }
 
     /// A byte order mark, as some editors begin a file with, is read past,
@@ -449,7 +491,7 @@ mod tests {
         assert_eq!(once(cond), "f : Maybe Bool -> Int\nf x =\n  if case x of Just y -> y\n    then 1\n    else 2\n");
         // a `let`'s `in` closes the `let`'s block, and not one inside it
         let bound = "f : Maybe Int -> Int\nf x = let y = case x of\n            Just z -> z\n  in y\n";
-        assert_eq!(once(bound), "f : Maybe Int -> Int\nf x =\n  let\n    y = case x of Just z -> z\n  in y\n");
+        assert_eq!(once(bound), "f : Maybe Int -> Int\nf x =\n  let y = case x of Just z -> z\n  in y\n");
         assert_eq!(once("f : Int -> Int\nf x = let y = x in y\n"), "f : Int -> Int\nf x = let y = x in y\n");
         // a bracket closing around it closes it, and a comma in one
         assert_eq!(once("f : Maybe Int -> Int\nf x = (case x of\n    Just y -> y) + 1\n"), "f : Maybe Int -> Int\nf x = (case x of Just y -> y) + 1\n");

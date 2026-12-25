@@ -93,9 +93,8 @@ spin n act
 -- Nanoseconds for `n` calls, the loop around them included.
 timeLoop : {b : Type} -> Int -> (() -> b ! {Time | e}) -> Int ! {Time | e}
 timeLoop n act =
-  let
-    start = monotonic ()
-    u = spin n act
+  let start = monotonic ()
+      u = spin n act
   in monotonic () - start
 
 -- The loop itself, with nothing in it, which every measurement has taken
@@ -141,13 +140,12 @@ benchUnitsWith
   -> (() -> b ! {Time | e})
   -> Report ! {Time | e}
 benchUnitsWith config name units act =
-  let
-    w = warmUp (monotonic () + config.warmupNanos) act
-    n = calibrate 1 act config.sampleNanos
-    overhead = loopOverhead n
-    raw = collect (BenchConfig.samples config) n act V.empty
-    perCall = sortVector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw)
-    mid = middle perCall
+  let w = warmUp (monotonic () + config.warmupNanos) act
+      n = calibrate 1 act config.sampleNanos
+      overhead = loopOverhead n
+      raw = collect (BenchConfig.samples config) n act V.empty
+      perCall = sortVector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw)
+      mid = middle perCall
   in Report {
     name = name,
     iterations = n,
@@ -240,9 +238,8 @@ header =
 @pub
 report : Vector Report -> () ! Console
 report reports =
-  let
-    a = println header
-    b = println (S.repeat "-" 78)
+  let a = println header
+      b = println (S.repeat "-" 78)
   in V.forEach (\(r : Report) -> println (formatReport r)) reports
 
 -- Nothing measured (the reports are made already): there so that the usual

@@ -25,10 +25,8 @@ node l key val r =
 -- A node of two subtrees whose heights differ by at most two, balanced.
 balance : {k v : Type} -> (l : Map k v) -> (key : k) -> (val : v) -> (r : Map k v) -> Map k v
 balance l key val r =
-  let
-    hl = height l
-  in let
-    hr = height r
+  let hl = height l
+  in let hr = height r
   in if hl > hr + 1
     then (case l of
       Node h ll lk lv lr ->

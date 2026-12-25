@@ -205,10 +205,9 @@ free p = ffiFree (address p)
 @pub
 withBuffer : {a : Type} -> Int -> (Ptr -> a ! {Process | e}) -> a ! {Process | e}
 withBuffer bytes body =
-  let
-    p = alloc bytes
-    answer = body p
-    u = free p
+  let p = alloc bytes
+      answer = body p
+      u = free p
   in answer
 
 -- Write `xs` from `p` on, each as an integer of `width` bytes: 1, 2, 4 or 8.
@@ -253,9 +252,8 @@ readText p bytes = ffiReadText (address p) bytes
 @pub
 withText : {a : Type} -> String -> (Ptr -> Int -> a ! {Process | e}) -> a ! {Process | e}
 withText text body =
-  let
-    bytes = L.map toInt (arrayToList (stringToBytes text))
-    n = L.length bytes
+  let bytes = L.map toInt (arrayToList (stringToBytes text))
+      n = L.length bytes
   in withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
 
 -- --- C's types, and where a struct's fields are -------------------------------

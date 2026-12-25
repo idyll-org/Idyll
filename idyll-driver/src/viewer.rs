@@ -7,11 +7,12 @@
 //! move between them, and `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` scroll.
 //!
 //! [`Viewer`] takes keys and draws frames and knows nothing of a terminal,
-//! as the finder's [`crate::finder::Picker`] does.
+//! as the finder's [`crate::finder::Picker`] does, so the notebook shows it
+//! in its side pane as well ([`Viewer::draw_in`]).
 
 use crate::finder::{popup, run_popup};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Tabs};
@@ -111,12 +112,30 @@ impl Viewer {
 
     pub fn draw(&mut self, frame: &mut Frame) {
         let area = popup(frame.area());
+        self.render(frame, area, true, false);
+    }
+
+    /// The viewer in `area` itself: a pane beside something else, as the
+    /// notebook's side pane is, or a pop-up. `on` says whether it has the
+    /// keys: while it has not, its border is dim and its keys are not shown.
+    pub fn draw_in(&mut self, frame: &mut Frame, area: Rect, on: bool) {
+        self.render(frame, area, on, true);
+    }
+
+    /// The viewer in `area`; `compact`, the stages not showing named by
+    /// their numbers alone when their names do not all fit.
+    fn render(&mut self, frame: &mut Frame, area: Rect, on: bool, compact: bool) {
         frame.render_widget(Clear, area);
         let dim = self.style(Style::new().dim());
-        let block = Block::bordered()
+        let title_w = if compact { (area.width as usize).saturating_sub(10).clamp(8, 60) } else { 60 };
+        let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
-            .title(Line::from(format!(" :ir {} ", crate::finder::truncate(&self.title, 60))).style(self.style(Style::new().bold())))
-            .title_bottom(Line::from(" ←→ stage · ↑↓ scroll · esc close ").style(dim));
+            .title(Line::from(format!(" :ir {} ", crate::finder::truncate(&self.title, title_w))).style(self.style(Style::new().bold())));
+        if on {
+            block = block.title_bottom(Line::from(" ←→ stage · ↑↓ scroll · esc close ").style(dim));
+        } else {
+            block = block.border_style(dim);
+        }
         let inner = block.inner(area);
         frame.render_widget(block, area);
         let [tabs, about, rule, body] = Layout::vertical([
@@ -126,7 +145,12 @@ impl Viewer {
             Constraint::Min(0),
         ])
         .areas(inner);
-        let titles: Vec<String> = self.tabs.iter().enumerate().map(|(i, t)| format!("{} {}", i + 1, t.name)).collect();
+        let mut titles: Vec<String> = self.tabs.iter().enumerate().map(|(i, t)| format!("{} {}", i + 1, t.name)).collect();
+        // in a pane too narrow for every stage's name, the others by number
+        let wide: usize = titles.iter().map(|t| t.chars().count() + 3).sum();
+        if compact && wide > tabs.width as usize {
+            titles = titles.into_iter().enumerate().map(|(i, t)| if i == self.at { t } else { (i + 1).to_string() }).collect();
+        }
         frame.render_widget(
             Tabs::new(titles)
                 .select(self.at)

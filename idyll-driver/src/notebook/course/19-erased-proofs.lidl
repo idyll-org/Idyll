@@ -1,0 +1,50 @@
++++
+title = "Erased proofs"
++++
+# Erased proofs
+
+A proof can be a precondition, an argument only the checker needs. Give it
+grade `[0]` and it is erased: it costs nothing at run time.
+
+```idyll skip
+data LTE : Nat -> Nat -> Type where
+  Zero : LTE Z n
+  Succ : LTE n m -> LTE (S n) (S m)
+```
+
+`LTE m n` proves that `m` is at most `n`, so a subtraction that never goes
+below zero can ask for one: `(p : [0] LTE m n)`. An erased argument never
+decides which equation runs, but it can be passed on where an erased one is
+wanted (`lteDown p : LTE m n`, from `LTE (S m) (S n)`), and its type still
+rules cases out: `Z` and `S m` are both good `Nat`s, but nothing has type
+`LTE (S m) Z`, so taking `S m` from `Z` can't happen. That case can be left
+out, as `Nil` was in `head`, or said to be `impossible`.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data LTE : Nat -> Nat -> Type where
+  Zero : {n : Nat} -> LTE Z n
+  Succ : {n m : Nat} -> LTE n m -> LTE (S n) (S m)
+
+use LTE.*
+
+lteDown : {m n : Nat} -> LTE (S m) (S n) -> LTE m n
+lteDown (Succ p) = p
+```
+
+## Your turn
+
+Define `minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat`, `n` take away
+`m`. Put equations that match `n` and `m` in place of the one there, with
+its goal `?minus`: edit the cell below (`Enter`), then check it with
+`Space L k`.
+
+```idyll id=exercise
+minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat
+minus n m p = ?minus
+```

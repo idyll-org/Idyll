@@ -7,7 +7,7 @@
 --
 --   Syntax.idl   the expression and type trees
 --   Parser.idl   source text to `Expr`, with `Std.String.Parse`
---   Infer.idl    Hindley-Milner, Algorithm J, with `Ref`s for type variables
+--   Infer.idl    Hindley-Milner, Algorithm J, type variables in a union-find
 --   Eval.idl     a tree-walking interpreter, with a `Ref` to tie `let rec`
 --
 -- The language: integers, booleans, `fun`, application, `let`, `let rec`,
@@ -76,8 +76,7 @@ demo =
 
 main : () -> () ! Eff
 main () =
-  let
-    _ = println "mini-ml. An expression a line, `:q` or Ctrl-D to stop."
+  let _ = println "mini-ml. An expression a line, `:q` or Ctrl-D to stop."
   in if demoAsked (args ()) then withInput demo loop else loop ()
 
 demoAsked : List String -> Bool
@@ -133,10 +132,9 @@ keywordsAreNotIdentifiers u =
 @test
 infersSimpleTypes : () -> () ! {Test, Mut, Div}
 infersSimpleTypes u =
-  let
-    _ = assertEq (typeOfSource "1 + 1") (Ok "Int") "a sum"
-    _ = assertEq (typeOfSource "1 < 2") (Ok "Bool") "a comparison"
-    _ = assertEq (typeOfSource "fun x -> x + 1") (Ok "(Int -> Int)") "a function"
+  let _ = assertEq (typeOfSource "1 + 1") (Ok "Int") "a sum"
+      _ = assertEq (typeOfSource "1 < 2") (Ok "Bool") "a comparison"
+      _ = assertEq (typeOfSource "fun x -> x + 1") (Ok "(Int -> Int)") "a function"
   in assertEq (typeOfSource "if true then 1 else 2") (Ok "Int") "an if"
 
 @test
@@ -178,10 +176,9 @@ recursiveFunctionsType u =
 @test
 evaluatesArithmetic : () -> () ! {Test, Mut, Div}
 evaluatesArithmetic u =
-  let
-    _ = assertEq (runSource "1 + 2 * 3") (Ok "7") "precedence"
-    _ = assertEq (runSource "(1 + 2) * 3") (Ok "9") "parentheses"
-    _ = assertEq (runSource "7 / 2") (Ok "3") "division"
+  let _ = assertEq (runSource "1 + 2 * 3") (Ok "7") "precedence"
+      _ = assertEq (runSource "(1 + 2) * 3") (Ok "9") "parentheses"
+      _ = assertEq (runSource "7 / 2") (Ok "3") "division"
   in assertEq (runSource "1 < 2") (Ok "true") "a comparison"
 
 @test
@@ -212,9 +209,8 @@ replReportsTypeAndValue u =
 @test
 replReportsEachKindOfFailure : () -> () ! {Test, Mut, Div}
 replReportsEachKindOfFailure u =
-  let
-    _ = assertTrue (S.contains ":" (replLine "1 +")) "a parse error"
-    _ = assertTrue (S.contains ":" (replLine "1 + true")) "a type error"
+  let _ = assertTrue (S.contains ":" (replLine "1 +")) "a parse error"
+      _ = assertTrue (S.contains ":" (replLine "1 + true")) "a type error"
   in assertTrue (S.contains ":" (replLine "1 / 0")) "a run-time error"
 
 -- `main`'s own loop, driven by the `Console` effect: no terminal involved.

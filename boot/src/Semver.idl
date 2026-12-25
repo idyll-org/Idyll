@@ -58,10 +58,8 @@ preByte b = P.isAlnum b or b == 46 or b == 45
 @pub
 parseVersion : (text0 : String) -> Maybe Version ! Div
 parseVersion text0 =
-  let
-    text1 = (case P.stripPrefix "v" text0 of { Just t -> t; Nothing -> text0 })
-  in let
-    text = (case P.splitOnce 43 text1 of { Just (a, b) -> a; Nothing -> text1 })
+  let text1 = (case P.stripPrefix "v" text0 of { Just t -> t; Nothing -> text0 })
+  in let text = (case P.splitOnce 43 text1 of { Just (a, b) -> a; Nothing -> text1 })
   in case P.splitOnce 45 text of
     Just (core, pre) -> if pre == "" then Nothing else versionOf core pre
     Nothing -> versionOf text ""
@@ -130,21 +128,20 @@ sameBreaking a b = case (breaking a, breaking b) of ((x, y), (z, w)) -> x == z a
 @pub
 compareVersions : (a : Version) -> (b : Version) -> Int ! Div
 compareVersions a b =
-  let
-    c = compareNumbers a.vMajor b.vMajor
+  let c = compareNumbers a.vMajor b.vMajor
   in if c != 0
     then c
-    else let
-      c2 = compareNumbers a.vMinor b.vMinor
-    in if c2 != 0
-      then c2
-      else let
-        c3 = compareNumbers a.vPatch b.vPatch
-      in if c3 != 0
-        then c3
-        else if a.vPre == ""
-          then (if b.vPre == "" then 0 else 1)
-          else if b.vPre == "" then -1 else comparePre (P.splitAt 46 a.vPre) (P.splitAt 46 b.vPre)
+    else let c2 = compareNumbers a.vMinor b.vMinor
+         in if c2 != 0
+           then c2
+           else let c3 = compareNumbers a.vPatch b.vPatch
+                in if c3 != 0
+                  then c3
+                  else if a.vPre == ""
+                    then (if b.vPre == "" then 0 else 1)
+                    else if b.vPre == ""
+                      then -1
+                      else comparePre (P.splitAt 46 a.vPre) (P.splitAt 46 b.vPre)
 
 -- Pre-release tails, field by field: numbers as numbers, below anything
 -- spelled out; fewer fields, all equal so far, first.
@@ -153,15 +150,12 @@ comparePre Nil Nil = 0
 comparePre Nil ys = -1
 comparePre xs Nil = 1
 comparePre (x :: xs) (y :: ys) =
-  let
-    nx = P.allBytes P.isDigit x
-  in let
-    ny = P.allBytes P.isDigit y
-  in let
-    c =
-      (if nx and ny
-        then compareNumbers (preNumber x) (preNumber y)
-        else if nx then -1 else if ny then 1 else P.compareBytes x y)
+  let nx = P.allBytes P.isDigit x
+  in let ny = P.allBytes P.isDigit y
+  in let c =
+           (if nx and ny
+             then compareNumbers (preNumber x) (preNumber y)
+             else if nx then -1 else if ny then 1 else P.compareBytes x y)
   in if c != 0 then c else comparePre xs ys
 
 -- A field of digits as the number `parse::<u64>().unwrap_or(0)` reads:
@@ -178,10 +172,8 @@ leadingZeros d i =
 @pub
 parseReq : (text : String) -> Maybe Req ! Div
 parseReq text =
-  let
-    t = P.trim text
-  in let
-    u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t })
+  let t = P.trim text
+  in let u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t })
   in case parseVersion u of
     Just v -> Just (Req { rLeast = v })
     Nothing -> Nothing
@@ -196,8 +188,7 @@ showReq r = showVersion r.rLeast
 @pub
 allows : (r : Req) -> (v : Version) -> Bool ! Div
 allows r v =
-  let
-    least = r.rLeast
+  let least = r.rLeast
   in if isPrerelease v and (if isPrerelease least then False else True)
     then False
     else if isPrerelease v and (if v.vMajor == least.vMajor and v.vMinor == least.vMinor and v.vPatch == least.vPatch

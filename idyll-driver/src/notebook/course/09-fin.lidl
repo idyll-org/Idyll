@@ -1,0 +1,51 @@
++++
+title = "Indices that are always in range"
++++
+# Indices that are always in range
+
+`Fin n` holds the numbers below `n`:
+
+```idyll skip
+data Fin : Nat -> Type where
+  FZ : Fin (S n)
+  FS : Fin n -> Fin (S n)
+```
+
+`FZ` is 0 and `FS` one more, and each is below a bound one bigger than
+itself, at least. So `Fin Z` is empty, and `Fin (S (S Z))` has just `FZ`
+and `FS FZ`.
+
+An index of type `Fin n` into a `Vec n a` is never out of range: no
+`Maybe` to return, and nothing to crash.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+
+data Fin : Nat -> Type where
+  FZ : {n : Nat} -> Fin (S n)
+  FS : {n : Nat} -> Fin n -> Fin (S n)
+
+use Fin.*
+```
+
+## Your turn
+
+Define `index : Fin n -> Vec n a -> a`: `index FZ` is the first element,
+`index (FS FZ)` the second. Put equations that match the index and the
+vector in place of the one there, with its goal `?index`: edit the cell
+below (`Enter`), then check it with `Space L k`.
+
+```idyll id=exercise
+index : Fin n -> Vec n a -> a
+index i v = ?index
+```

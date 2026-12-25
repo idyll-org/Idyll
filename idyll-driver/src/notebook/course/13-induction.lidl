@@ -1,0 +1,67 @@
++++
+title = "Proof by induction"
++++
+# Proof by induction
+
+`plus` is addition, and the checker knows sums: `Eq (plus n Z) n` is
+`Refl`, whatever `n` is. Other functions it only runs by their equations.
+Multiplication, `times`, matches on its first argument:
+
+```idyll skip
+times : Nat -> Nat -> Nat
+times Z m = Z
+times (S n) m = plus m (times n m)
+```
+
+So `times Z m` computes to `Z` by itself, but `times n Z` does not: `n` is
+not known, so `times` is stuck. To prove `Eq (times n Z) Z`, match on `n`:
+
+```idyll skip
+timesZero : (n : Nat) -> Eq (times n Z) Z
+timesZero Z = Refl
+timesZero (S k) = timesZero k
+```
+
+For `Z` both sides compute to `Z`. For `S k`, the goal computes to
+`Eq (times k Z) Z` (`plus Z` of it is itself), and the proof for `k` gives
+it. The recursive call is the induction hypothesis: the checker sees that
+`k` is smaller than `S k`, so the proof is sure to finish.
+
+When the goal has something around both sides, `cong` puts it there:
+`cong S` of a proof of `Eq x y` proves `Eq (S x) (S y)`.
+
+What this lesson uses:
+
+```idyll
+data Nat = Z | S Nat
+
+use Nat.*
+
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+
+times : Nat -> Nat -> Nat
+times Z m = Z
+times (S n) m = plus m (times n m)
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Refl = Refl
+```
+
+## Your turn
+
+Prove `timesOne : (n : Nat) -> Eq (times n (S Z)) n`. Fill in the goals
+`?zero` and `?succ`: edit the cell below (`Enter`), then check it with
+`Space L k`.
+
+```idyll id=exercise
+timesOne : (n : Nat) -> Eq (times n (S Z)) n
+timesOne Z = ?zero
+timesOne (S k) = ?succ
+```

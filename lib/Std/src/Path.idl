@@ -75,18 +75,16 @@ parent p
 @pub
 fileName : String -> String
 fileName p =
-  let
-    n = lastSeparator p
-    name = if n < 0 then p else S.drop p (n + 1)
+  let n = lastSeparator p
+      name = if n < 0 then p else S.drop p (n + 1)
   in if name == "." or name == ".." then "" else name
 
 -- The last component without its extension.
 @pub
 fileStem : String -> String
 fileStem p =
-  let
-    name = fileName p
-    d = lastDot name
+  let name = fileName p
+      d = lastDot name
   in if d <= 0 then name else S.slice name 0 d
 
 -- The extension, without its dot, or `""` if there is none. A leading dot
@@ -94,9 +92,8 @@ fileStem p =
 @pub
 extension : String -> String
 extension p =
-  let
-    name = fileName p
-    d = lastDot name
+  let name = fileName p
+      d = lastDot name
   in if d <= 0 then "" else S.drop name (d + 1)
 
 @pub

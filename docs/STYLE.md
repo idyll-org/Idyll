@@ -41,16 +41,19 @@ A line is at most 100 columns, and a level is two spaces.
 
 A block's items each start a line of their own: after what opens the block
 if the whole block fits there, and under it a level in if not. This holds
-for `let`, `case ... of`, `handle ... with`, `where`, and a `with`'s
-equations. A `let`'s `in` goes under the `let`.
+for `case ... of`, `handle ... with`, `where`, and a `with`'s equations.
+
+A `let` that fits on one line, `in` and all, stays on one. One that does
+not keeps its first binding on the `let`'s line and puts each binding after
+it on a line of its own, under the first, at its column. Its `in` goes
+under the `let`. (*Chris*, 2026-12-24.)
 
 ```idris
 x = let a = 1 in a
 
 y =
-  let
-    a = 1
-    b = 2
+  let a = 1
+      b = 2
   in a + b
 ```
 
@@ -195,12 +198,9 @@ Before:
 
 ```idris
 join f ri rj (Forest parents sizes values parts) =
-  let
-    si = V.getOr 1 sizes ri
-  in let
-    sj = V.getOr 1 sizes rj
-  in let
-    top = if si < sj then rj else ri
+  let si = V.getOr 1 sizes ri
+  in let sj = V.getOr 1 sizes rj
+  in let top = if si < sj then rj else ri
   in Forest (V.set parents top top) (V.set sizes top (si + sj)) values (parts - 1)
 ```
 
@@ -208,10 +208,9 @@ After:
 
 ```idris
 join f ri rj (Forest parents sizes values parts) =
-  let
-    si = V.getOr 1 sizes ri
-    sj = V.getOr 1 sizes rj
-    top = if si < sj then rj else ri
+  let si = V.getOr 1 sizes ri
+      sj = V.getOr 1 sizes rj
+      top = if si < sj then rj else ri
   in Forest (V.set parents top top) (V.set sizes top (si + sj)) values (parts - 1)
 ```
 

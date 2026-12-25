@@ -611,8 +611,7 @@ chunk want =
           then Done (next > off) got next V.empty
           else Failed False (Trivial off (Just (Tokens got)) (V.singleton (Tokens want)))
       Nothing ->
-        let
-          left = rest input off
+        let left = rest input off
         in Failed
           False
           (Trivial off (Just (if chunkEmpty left
@@ -842,11 +841,10 @@ orList xs
 parseErrorTextPretty : {s : Type} -> {auto st : Stream s} -> ParseError s -> String
 parseErrorTextPretty (Fancy o messages) = (messages |> dedupe |> V.toList |> S.join "\n") ++ "\n"
 parseErrorTextPretty (Trivial o unexpected expected) =
-  let
-    u = unexpectedLine unexpected
-    wants = dedupe (V.map (\(i : ErrorItem s) -> showItem i) expected)
-    x = if V.isEmpty wants then "" else "expecting " ++ orList wants ++ "\n"
-    text = u ++ x
+  let u = unexpectedLine unexpected
+      wants = dedupe (V.map (\(i : ErrorItem s) -> showItem i) expected)
+      x = if V.isEmpty wants then "" else "expecting " ++ orList wants ++ "\n"
+      text = u ++ x
   in if S.isEmpty text then "unknown parse error\n" else text
 
 unexpectedLine : {s : Type} -> {auto st : Stream s} -> Maybe (ErrorItem s) -> String

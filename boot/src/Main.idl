@@ -290,8 +290,7 @@ sccAll o prelude files =
     Ok src ->
       (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
         (Parsed p, Parsed none) ->
-          let
-            base = withPrelude p
+          let base = withPrelude p
           in (case renameModule (withPrelude none) p of
             Just own -> dumpAll (sccDump o base (preludeOrder base own)) files
             Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
@@ -315,11 +314,10 @@ typesDump o std dep0 base pre checked src =
   case parsedOf o.oCfg src of
     Refused -> "(error)"
     Parsed p ->
-      let
-        alone =
-          (if std
-            then renamePackage base "Std" ((Nil, p, o.oDir) :: Nil) Nil firstUser
-            else renameModuleIn base o.oDir p)
+      let alone =
+            (if std
+              then renamePackage base "Std" ((Nil, p, o.oDir) :: Nil) Nil firstUser
+              else renameModuleIn base o.oDir p)
       in (case (alone, dep0) of
         (Just m, _) -> checkOrdered checked Nil pre m
         (Nothing, Just dep) ->
@@ -370,31 +368,28 @@ typesAll o std manifestOf prelude files =
     Ok src ->
       (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
         (Parsed p, Parsed none) ->
-          let
-            base = withPrelude p
+          let base = withPrelude p
           in (case renameModule (asPrelude none) p of
             Just own ->
-              let
-                checked =
-                  checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own)
-              in let
-                _ =
-                  (case preludeErrors checked of {
-                    Nil -> (); es ->
-                      putErr ("the prelude checks with errors: " ++ S.join ", " es ++ "\n") })
-              in let
-                pre = preludeOrder base own
-              in let
-                dep =
-                  (case manifestOf of
-                    Just manifest ->
-                      (case packageOf o base pre checked manifest of
-                        Just (dump, pk) -> Just pk
-                        Nothing ->
-                          let
-                            _ = putErr ("the package " ++ manifest ++ " does not read\n")
-                          in Nothing)
-                    Nothing -> Nothing)
+              let checked =
+                    checkPrelude (sccModule (PreludeOrder {
+                      poGroups = 0,
+                      poGroupOf = M.empty
+                    }) own)
+              in let _ =
+                       (case preludeErrors checked of {
+                         Nil -> (); es ->
+                           putErr ("the prelude checks with errors: " ++ S.join ", " es ++ "\n") })
+              in let pre = preludeOrder base own
+              in let dep =
+                       (case manifestOf of
+                         Just manifest ->
+                           (case packageOf o base pre checked manifest of
+                             Just (dump, pk) -> Just pk
+                             Nothing ->
+                               let _ = putErr ("the package " ++ manifest ++ " does not read\n")
+                               in Nothing)
+                         Nothing -> Nothing)
               in dumpInputs o (typesDump o std dep base pre checked) base pre checked files
             Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
         _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
@@ -419,15 +414,15 @@ toRunAll o dump manifest prelude files =
     Ok src ->
       (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
         (Parsed p, Parsed none) ->
-          let
-            base = withPrelude p
+          let base = withPrelude p
           in (case renameModule (asPrelude none) p of
             Just own ->
-              let
-                checked =
-                  checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own)
-              in let
-                pre = preludeOrder base own
+              let checked =
+                    checkPrelude (sccModule (PreludeOrder {
+                      poGroups = 0,
+                      poGroupOf = M.empty
+                    }) own)
+              in let pre = preludeOrder base own
               in (case packageOf o base pre checked manifest of
                 Just (d, pk) ->
                   dumpInputs o (toRunDump o dump pk base pre checked) base pre checked (filesIn files)
@@ -469,13 +464,11 @@ checkedToRun
   -> (m : HModule)
   -> String ! {Mut, Div, Fs}
 checkedToRun dump checked deps pre m =
-  let
-    first = checkEntry checked deps (sccModule pre m) True
-  in let
-    again =
-      (case first of
-        (d, ck, Nil) -> first
-        (d, ck, ahead) -> checkEntry checked deps (sccModuleWith pre m ahead) True)
+  let first = checkEntry checked deps (sccModule pre m) True
+  in let again =
+           (case first of
+             (d, ck, Nil) -> first
+             (d, ck, ahead) -> checkEntry checked deps (sccModuleWith pre m ahead) True)
   in case again of
     (d, ck, ahead) ->
       if S.startsWith "(unsupported" d
@@ -531,9 +524,8 @@ cutReadDump text =
 -- and `copies.rs`'s `check`.
 findings : (p : K.Program) -> String ! {Mut, Div}
 findings p =
-  let
-    whole =
-      section "check" (checkCut p) ++ "\n" ++ section "each place" (eachPlace p) ++ "\n" ++ section "certain" (certain p) ++ "\n" ++ section "copies" (copiesCheck p)
+  let whole =
+        section "check" (checkCut p) ++ "\n" ++ section "each place" (eachPlace p) ++ "\n" ++ section "certain" (certain p) ++ "\n" ++ section "copies" (copiesCheck p)
   in whole
 
 section : (name : String) -> (found : List String) -> String
@@ -551,11 +543,10 @@ indented (x :: rest) = ("  " ++ x) :: indented rest
 -- compiled, once, after the prelude (`prelude`, or the compiler's own).
 cutAll : (prelude : Maybe String) -> (files : List String) -> () ! Eff
 cutAll prelude files =
-  let
-    text =
-      (case prelude of
-        Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
-        Nothing -> Nothing)
+  let text =
+        (case prelude of
+          Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
+          Nothing -> Nothing)
   in case ready text of
     Done rd -> dumpAll (cutCase rd.rdPrep rd.rdStd) files
     Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
@@ -564,11 +555,10 @@ cutAll prelude files =
 -- What each case's build comes to when it is run on Glade (`Run.runCase`).
 runAll : (prelude : Maybe String) -> (files : List String) -> () ! Eff
 runAll prelude files =
-  let
-    text =
-      (case prelude of
-        Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
-        Nothing -> Nothing)
+  let text =
+        (case prelude of
+          Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
+          Nothing -> Nothing)
   in case ready text of
     Done rd -> dumpAllEff (runCase rd) files
     Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
@@ -579,13 +569,11 @@ runAll prelude files =
 dumpAllEff : (dump : (src : String) -> String ! Eff) -> (files : List String) -> () ! Eff
 dumpAllEff dump Nil = ()
 dumpAllEff dump (f :: rest) =
-  let
-    _ = putStrLn ("== " ++ f)
-  in let
-    _ =
-      (case readToString f of
-        Ok src -> putStrLn (dump src)
-        Err e -> putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n"))
+  let _ = putStrLn ("== " ++ f)
+  in let _ =
+           (case readToString f of
+             Ok src -> putStrLn (dump src)
+             Err e -> putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n"))
   in dumpAllEff dump rest
 
 -- What checking the prelude leaves unavailable, and the errors it finds
@@ -599,9 +587,11 @@ preludeLogged o prelude =
         (Parsed p, Parsed none) ->
           (case renameModule (asPrelude none) p of
             Just own ->
-              let
-                checked =
-                  checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own)
+              let checked =
+                    checkPrelude (sccModule (PreludeOrder {
+                      poGroups = 0,
+                      poGroupOf = M.empty
+                    }) own)
               in putStrLn (S.join "\n" (preludeLog checked))
             Nothing -> exit 2)
         _ -> exit 2)
@@ -641,15 +631,13 @@ dumpInputs
   -> () ! Eff
 dumpInputs o dump base pre checked Nil = ()
 dumpInputs o dump base pre checked (File f :: rest) =
-  let
-    _ = putStrLn ("== " ++ f)
+  let _ = putStrLn ("== " ++ f)
   in let _ = dumpOne dump f (readToString f) in dumpInputs o dump base pre checked rest
 dumpInputs o dump base pre checked (Manifest f :: rest) =
-  let
-    _ = putStrLn ("== " ++ f)
-  in let
-    _ =
-      putStrLn (case packageOf o base pre checked f of { Just (d, pk) -> d; Nothing -> "(error)" })
+  let _ = putStrLn ("== " ++ f)
+  in let _ =
+           putStrLn (case packageOf o base pre checked f of {
+             Just (d, pk) -> d; Nothing -> "(error)" })
   in dumpInputs o dump base pre checked rest
 
 -- The package a manifest names, renamed and checked as one, after the

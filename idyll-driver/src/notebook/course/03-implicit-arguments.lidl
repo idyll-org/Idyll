@@ -1,0 +1,30 @@
++++
+title = "Implicit arguments"
++++
+# Implicit arguments
+
+Passing types by hand gets old. Put the binder in braces, `{a : Type}`, and
+the argument is implicit: the checker works it out from the other
+arguments. It is erased, too, as `[0]` would make it.
+
+```idyll skip
+id : {a : Type} -> a -> a
+id x = x
+```
+
+`id 3` finds `a = Int` from the 3. Where nothing says what an implicit
+argument is, give it in braces: `id {Bool} True`.
+
+A variable a signature uses but does not bind, like `a` and `b` in
+`swap : (a, b) -> (b, a)`, is bound for you, as an implicit argument.
+
+## Your turn
+
+Define `compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c`, which
+applies the second function, then the first. `?todo` is the goal to fill
+in. Edit the cell below (`Enter`), then check it with `Space L k`.
+
+```idyll id=exercise
+compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c
+compose f g x = ?todo
+```
