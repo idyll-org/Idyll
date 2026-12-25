@@ -21,8 +21,11 @@ The default is `.`.
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links
-back to it. `guards` and `let-chain` are built; the others are known by
-name (so `@allow` of one is no mistake) and find nothing yet. Each is built
+back to it. `guards`, `let-chain`, `compare-plus-one` and `repeated-path`
+are built.
+`codata-case` needs no check: the parser already refuses a lower-case
+destructor. The others are known by name (so `@allow` of one is no
+mistake) and find nothing yet. Each is built
 in its own step, with a sweep of Std and the ports so that turning it on
 breaks nothing.
 
@@ -61,6 +64,33 @@ There is no fix where a comment sits between the parts. A `where`
 equation of a definition whose signature binds a name gets an unsafe fix:
 there, the guarded local function can be lifted where the `if` was a
 closure, which runs the same but lowers to different Cut.
+
+### `compare-plus-one`
+
+Fires on `a < b + 1`, `a + 1 <= b`, `a <= b - 1` and `a > b - 1` where the
+checker says `a` is an `Int` and the comparison stands alone in its
+operator chain, or beside `and`, `or` or a pipe. Quiet on `Float`, where the
+two differ, and where the checker has nothing to say (a file being typed,
+a package with errors). `Int` wraps, so at the largest `Int` `b + 1` is the
+smallest and the two differ: the fix is safe only where what is given or
+taken the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and
+unsafe otherwise. Its safety is that arithmetic, not the corpus check,
+since the fix changes the sums the program does.
+
+### `repeated-path`
+
+Counts the names a file writes with their module's whole path in front,
+`Std.Collections.Array.all`, by the module the renamer resolved, not by
+text: `V.getOr` after `use Std.Collections.Vector as V` is short already,
+and `Term.Var` is a type's constructor. A path of one segment, `Net.read`
+inside Std, is as short as an alias, and is left alone. Two or more from one
+module fire, at the first. The fix adds a `use` after the file's last one
+(or at the top, after the module's own attributes) and shortens each: it
+brings the names into scope, `use M (a, b)`, where there are at most four
+and none is written elsewhere in the file; otherwise it gives the module an
+alias, its last segment or that segment's first letter or its segments'
+initials, the first that is free. Choosing a name is taste, so the fix is
+unsafe.
 
 ### `let-chain`
 
@@ -193,7 +223,10 @@ section 4).
 The rules are `compiler/idyllic-lint`, beside `idyllic-format`, whose
 lossless tree they read: the parser turns `if` into `case` and keeps no
 comments, so an `if` chain and a hand-written `case` look the same to it.
-A rule that needs names or types asks for them through `Facts`.
+A rule that needs names or types asks for them through `Facts`: `idyll
+lint` analyses a file's package only once a rule asks, and the language
+server answers from the package it has analysed, while the file is as it
+was then.
 `idyll-driver/src/lint.rs` is the command, and the language server calls
 the same crate.
 
