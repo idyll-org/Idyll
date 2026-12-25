@@ -1,0 +1,12 @@
+[package]
+name = "idyllic-lint"
+description = "`idyll lint`: the shapes `idyll fmt` can't fix, and their fixes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+idyllic-diagnostics.workspace = true
+idyllic-format.workspace = true
+idyllic-span.workspace = true

@@ -246,6 +246,33 @@ enum Cmd {
         #[arg(long)]
         stdout: bool,
     },
+    /// Point out the shapes `idyll fmt` can't fix: an `if` chain that should
+    /// be guards, a chained `let`, a full path written twice (docs/LINT.md).
+    ///
+    /// Each lint is a rule of docs/STYLE.md. A package's `[lint]` table turns
+    /// lints off (`allow`) or makes them errors (`deny`), and `@allow("rule")`
+    /// above a declaration turns one off there.
+    Lint {
+        /// Files or directories. A directory means every `.idl` under it, but
+        /// for what is built (`target`) and what is hidden.
+        #[arg(default_value = ".", value_name = "PATHS")]
+        paths: Vec<PathBuf>,
+        /// Make each finding's safe fix: one shown to give the same program.
+        /// A fix is kept only if the package still checks with it.
+        #[arg(long)]
+        fix: bool,
+        /// With `--fix`, make the unsafe fixes too: those that may change
+        /// what a program does, or choose a name.
+        #[arg(long, requires = "fix")]
+        unsafe_fixes: bool,
+        /// `warnings`, to fail on any warning (a hint never fails), or a lint
+        /// whose warnings are to be errors. Repeated, or comma-separated.
+        #[arg(long, value_name = "WHAT", value_delimiter = ',')]
+        deny: Vec<String>,
+        /// Write what was found as JSON (`idyll-lint/1`) on standard output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Bring a package's dependencies forward to what their branches and tags
     /// now name, rewriting `Idyll.lock`.
     ///
@@ -666,6 +693,46 @@ fn command() -> ExitCode {
             }
             for file in &out.changed {
                 status::status("Formatted", file.display().to_string());
+            }
+            if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Some(Cmd::Lint { paths, fix, unsafe_fixes, deny, json }) => {
+            let out = idyll::lint::run(&idyll::lint::Options { paths, fix, unsafe_fixes, deny, style: opts.style });
+            if json {
+                println!("{}", out.json());
+            } else {
+                for problem in &out.problems {
+                    status::error(problem);
+                }
+                for (file, why) in &out.failed {
+                    status::error(format!("{}: {why}", file.display()));
+                }
+                for f in &out.files {
+                    if !f.diagnostics.is_empty() {
+                        eprint!("{}", idyllic_diagnostics::render(&f.diagnostics, &f.file.display().to_string(), &f.text, opts.style));
+                    }
+                }
+                for (file, why) in &out.skipped {
+                    status::warning(format!("{}: not linted: {why}", file.display()));
+                }
+                for (file, why) in &out.unfixed {
+                    status::warning(format!("{}: not fixed: {why}", file.display()));
+                }
+                for (file, n) in &out.fixed {
+                    status::status("Fixed", format!("{} ({n} fix{})", file.display(), if *n == 1 { "" } else { "es" }));
+                }
+                let (errors, warnings, hints) = out.counts();
+                let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+                status::status(
+                    "Linted",
+                    format!(
+                        "{}: {}, {}, {}",
+                        plural(out.files.len(), "file", "files"),
+                        plural(errors, "error", "errors"),
+                        plural(warnings, "warning", "warnings"),
+                        plural(hints, "hint", "hints")
+                    ),
+                );
             }
             if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
