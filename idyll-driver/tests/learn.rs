@@ -139,6 +139,33 @@ fn the_answer_box_stays_neutral_on_the_way_to_a_typed_answer() {
 }
 
 #[test]
+fn a_finished_answer_that_is_no_type_is_wrong_rather_than_unfinished() {
+    let (to, from) = worker::start(OPTS);
+    let lesson = learn::course().lessons.iter().find(|l| l.id == "vectors").expect("the vectors lesson").clone();
+    let Some(Answer::Typed(want)) = lesson.answer.as_ref() else { panic!("the vectors lesson wants a type") };
+    let nb = Notebook::new(Path::new("Lesson.lidl"), learn::text_of(&lesson.file).expect("a notebook").to_string());
+    let mut wrongly = Vec::new();
+    // the arguments swapped, a number for a `Nat`, an argument too many, a
+    // name that is not in scope and starts none that is, and a bracket too
+    // many: each finished, and wrong
+    for answer in ["Vec Bool (S (S Z))", "Vec 2 Bool", "Vec (S (S Z)) Bool Bool", "Boolean", "Vec (S (S Z)) Bool)"] {
+        match live(&to, &from, &nb, answer, learn::live_typed_checks(answer, want)) {
+            Verdict::Wrong(_) => {}
+            v => wrongly.push(format!("`{answer}` is {v:?}")),
+        }
+    }
+    // and what is only on the way is not: a name begun, an argument still
+    // to come, a bracket still open, an arrow still to finish
+    for answer in ["Ve", "Vec (S (S Z)) Bo", "Vec (S (S Z))", "Vec (S (S", "Vec (S (S Z)) Bool ->", "Vec (S (S Z)) Bool -"] {
+        match live(&to, &from, &nb, answer, learn::live_typed_checks(answer, want)) {
+            Verdict::Unfinished(_) => {}
+            v => wrongly.push(format!("`{answer}` on the way is {v:?}")),
+        }
+    }
+    assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
+}
+
+#[test]
 fn the_exercise_box_is_neutral_as_a_lesson_starts_and_green_with_its_solution() {
     let (to, from) = worker::start(OPTS);
     let mut wrongly = Vec::new();

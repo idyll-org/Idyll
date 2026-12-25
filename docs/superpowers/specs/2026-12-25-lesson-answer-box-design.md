@@ -35,11 +35,18 @@ that `--plain` shows it without colour.
 ## When an answer is complete
 
 - **A type** (`Answer::Typed`): the worker first declares
-  `check0 : (A) -> (A)` with `check0 x = x`. If that fails (the text does not
-  parse, names something not in scope yet, such as `Ve` on the way to `Vec`,
-  or is not a type, such as `Vec (S Z)` with its element type still to come),
-  or leaves a goal, the answer is not complete and the box stays neutral,
-  with the checker's reason dim in its title. Otherwise the usual
+  `check0 : (A) -> (A)` with `check0 x = x`. The answer is not complete, and
+  the box stays neutral with the checker's reason dim in its title, when
+  that leaves a goal, or fails only in the ways text on the way to an answer
+  fails: the text stops in the middle (a bracket still open, an operator
+  with nothing after it, as `Nat ->`), a name is not in scope but begins one
+  that is (`Ve` on the way to `Vec`, `Bo` on the way to `Bool`; the built-in
+  types count), or a type mismatch is only a type still short of arguments
+  (expected `Type`, but it has type `Type -> Type`, as `Vec (S Z)` with its
+  element type still to come). Every other failure makes the answer
+  complete and wrong (red): `Vec Bool (S (S Z))`, `Vec 2 Bool`,
+  `Vec (S (S Z)) Bool Bool`, `Boolean`, a bracket too many. The checker has
+  no error kinds, so this reads its messages and labels. Otherwise the usual
   `typed_checks` decide red or green.
 - **Words** (`Answer::Said`): complete once a word or phrase of either list
   (the right ones or the wrong ones) or a number is in it; then `says`

@@ -257,7 +257,7 @@ pub fn typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
 /// it is a type at all (not half typed, nor naming what is not in scope
 /// yet, nor short of an argument), and then as [`typed_checks`] does.
 pub fn live_typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
-    let mut steps = vec![CheckStep::Complete { code: format!("check0 : ({answer}) -> ({answer})\ncheck0 x = x") }];
+    let mut steps = vec![CheckStep::Complete { answer: answer.to_string(), code: format!("check0 : ({answer}) -> ({answer})\ncheck0 x = x") }];
     steps.extend(typed_checks(answer, want));
     steps
 }

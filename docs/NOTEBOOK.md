@@ -352,11 +352,15 @@ its border is neutral while it is empty, half typed or being checked, red
 when it holds a whole answer that is wrong, and green when it is right,
 which marks the lesson done as `Space L k` does. Its title says the same
 in words (`✓ right`, `✗` and why), so that `--plain` shows it too. A type
-is a whole answer once it is a type at all: the worker first declares
-`check0 : (A) -> (A)`, and while that fails (the text does not parse yet,
-names what is not in scope yet, as `Ve` on the way to `Vec`, or is short of
-an argument, as `Vec (S Z)`) or holds a goal, the box stays neutral, with
-the checker's reason dim in its title. An answer in words is whole once a
+is checked as a type first: the worker declares `check0 : (A) -> (A)`. When
+that fails only as text on the way to an answer fails (a bracket still
+open or an arrow still to finish, a name not in scope that begins one that
+is, as `Ve` begins `Vec`, or a type still short of an argument, as
+`Vec (S Z)`), or holds a goal, the box stays neutral, with the checker's
+reason dim in its title. Any other failure is a whole answer, and wrong:
+`Vec Bool (S (S Z))` (its arguments swapped), `Vec 2 Bool` (an `Int` for a
+`Nat`), `Vec (S (S Z)) Bool Bool` (an argument too many) or `Boolean` (no
+name in scope begins so) turn the box red. An answer in words is whole once a
 word either way, or a number, is in it. The worker checks one answer at a
 time, tagged with the text it is for: keys never wait on it, and an answer
 about text since typed over is dropped and the box's text as it is then

@@ -128,9 +128,11 @@ pub enum CheckStep {
     Declares { code: String, fails: String },
     /// `expr`, run, says `want`, as the prompt says it
     Says { expr: String, want: String },
-    /// `code`, declarations, checks after it, with no goal in it; when it
-    /// does not, what is checked is not finished yet, rather than wrong
-    Complete { code: String },
+    /// `code`, declarations made of the answer `answer`, checks after it,
+    /// with no goal in it; when it does not, and what is wrong is what text
+    /// on the way to an answer has wrong (see [`half_typed`]), the answer is
+    /// not finished yet, and otherwise it is wrong
+    Complete { answer: String, code: String },
 }
 
 /// What a lesson's answer box says of what is in it.
@@ -501,10 +503,21 @@ impl State {
                         return Verdict::Unfinished(out.join("\n"));
                     }
                 }
-                CheckStep::Complete { code } => {
+                CheckStep::Complete { answer, code } => {
                     let out = session.enter_in(code, &self.opts, Mode::Lower).output;
-                    if let Some(why) = first_error(&out) {
-                        return Verdict::Unfinished(why);
+                    if out.has_errors() || runs_out(answer) {
+                        // (the names in scope are read only when a name is not)
+                        let mut names = None;
+                        let mut begun = |word: &str| {
+                            let names = names.get_or_insert_with(|| {
+                                let earlier = session.source();
+                                let checked = session.check(&self.opts);
+                                crate::complete::Names::new(&Decl::all(&checked.declarations, &|t| find::bare(&earlier, t)), &[])
+                            });
+                            // (the built-in types, `Bool` and `Int`, are no declarations)
+                            names.candidates("", word).iter().any(|n| n != word) || idyllic_builtins::Builtin::ALL.iter().any(|b| b.name() != word && b.name().starts_with(word))
+                        };
+                        return half_typed(answer, &out.diagnostics, &mut begun);
                     }
                     if !goals_in(&out).is_empty() {
                         return Verdict::Unfinished("a goal is no answer".into());
@@ -636,6 +649,64 @@ impl State {
         let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
+}
+
+/// What an answer, `answer`, is when checking it as a type said
+/// `diagnostics`: not finished yet when every error is one that text on the
+/// way to an answer has (a name not in scope that begins one in scope, as
+/// `Ve` begins `Vec`, as `begun` says, or a type still short of an argument,
+/// as `Vec (S Z)` is), or when the text runs out in the middle of something
+/// (see [`runs_out`]); and otherwise wrong, with the first error that says
+/// so.
+fn half_typed(answer: &str, diagnostics: &[idyllic_diagnostics::Diagnostic], begun: &mut dyn FnMut(&str) -> bool) -> Verdict {
+    let said = |d: &idyllic_diagnostics::Diagnostic| match d.labels.first() {
+        Some(l) if !l.message.is_empty() && l.message != "used here" => format!("{}: {}", d.message, l.message),
+        _ => d.message.clone(),
+    };
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    if runs_out(answer) {
+        return Verdict::Unfinished("it stops in the middle".into());
+    }
+    let on_the_way = |d: &idyllic_diagnostics::Diagnostic, begun: &mut dyn FnMut(&str) -> bool| {
+        if let Some(name) = d.message.strip_prefix("name not in scope: ") {
+            return begun(name.trim());
+        }
+        // `expected Type, but this has type Nat -> Type -> Type`: arguments
+        // still to come
+        d.message == "type mismatch" && d.labels.first().and_then(|l| l.message.strip_prefix("expected ")).and_then(|l| l.split_once(", but this has type ")).is_some_and(|(want, has)| result_of(has).is_some_and(|r| r == want.trim()))
+    };
+    match errors.iter().find(|d| !on_the_way(d, begun)) {
+        Some(d) => Verdict::Wrong(said(d)),
+        None => Verdict::Unfinished(errors.first().map_or_else(String::new, |d| d.message.clone())),
+    }
+}
+
+/// Whether `answer` stops in the middle of something: a bracket still open,
+/// or an operator with nothing after it (`Nat ->`, `Nat -`).
+fn runs_out(answer: &str) -> bool {
+    let open = answer.chars().fold(0i32, |n, c| match c {
+        '(' | '[' | '{' => n + 1,
+        ')' | ']' | '}' => n - 1,
+        _ => n,
+    });
+    open > 0 || answer.trim_end().ends_with(|c: char| "-=<>:|\\.,!&*+/@$%^~".contains(c))
+}
+
+/// What a function type finally gives, after its arrows at the top (`Type`
+/// of `Nat -> Type -> Type`); `None` when it is no function type.
+fn result_of(ty: &str) -> Option<&str> {
+    let bytes = ty.as_bytes();
+    let mut depth = 0i32;
+    let mut last = None;
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'-' if depth == 0 && bytes.get(i + 1) == Some(&b'>') => last = Some(i + 2),
+            _ => {}
+        }
+    }
+    last.map(|at| ty[at..].trim())
 }
 
 /// The line (one-based) of `code` that declares `name`: where a
