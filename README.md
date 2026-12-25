@@ -27,6 +27,10 @@ idyllup update      # bring Idyll, its runtimes and idyllup up to date
 idyllup uninstall   # remove them all, and the PATH entry
 ```
 
+A release build (`idyll build --release`) also needs `clang`, which Silo
+compiles and links with and which is not installed for you: on your `PATH`,
+or named by `SILO_CLANG`. The REPL and debug builds run on Glade and don't.
+
 [Getting started](#getting-started) has the rest, including how to build
 Idyll from source.
 
@@ -37,11 +41,15 @@ Effects are tracked in types as rows and handled by handlers. The syntax
 looks like Haskell, or like Agda wherever something is dependent:
 
 ```idris
-data Vec : Nat -> Type -> Type where
-  Nil : Vec Z a
-  Cons : a -> Vec n a -> Vec (S n) a
+use Std.Num.Nat (Nat)
 
-append : Vec n a -> Vec m a -> Vec (plus n m) a
+data Vec : Nat -> Type -> Type where
+  Nil : Vec 0 a
+  Cons : a -> Vec n a -> Vec (n + 1) a
+
+use Vec.*
+
+append : Vec n a -> Vec m a -> Vec (n + m) a
 append Nil ys = ys
 append (Cons x xs) ys = Cons x (append xs ys)
 ```
@@ -76,7 +84,7 @@ the language as it works today. Where it is going is in the
   held to it pass by pass. A CEK machine on Idyll's core language is the
   reference both are checked against.
 - **Interactive programming**: a REPL that type-checks and runs what you
-  type, with a guided tour that grows with the language.
+  type, with a guided tour that grows with the language, and notebooks.
 - **Fast builds**: packages compiled separately against each other's
   interfaces, and rebuilt only when they change.
 - **Tooling**: a test runner, a formatter, a language
@@ -89,7 +97,7 @@ runtime monitoring and reflection.
 ## Status
 
 Idyll is early, and it works. The Rust implementation type-checks and runs
-the whole tutorial:
+the whole tutorial, whose REPL examples are run as tests:
 - dependent pattern matching with termination checking, views (`with`)
   and definitions a pattern may name (`@match_pattern`, docs/VIEWS.md);
 - grades, including grade polymorphism and grades in types;
@@ -106,16 +114,50 @@ builds, and `silo`, native code, for release builds. `idyll` looks for each
 beside itself, then on `PATH` (`IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 The Rust implementation is the `idyll` you install: it builds, runs and
-tests packages, and has the REPL and its tour, a formatter, a
-language server (`idyll lsp`, which the VS Code extension in
+tests packages, and has the REPL and its tour, notebooks with a tactic mode
+and a course on dependent types ([docs/NOTEBOOK.md](docs/NOTEBOOK.md)), a
+formatter, a language server (`idyll lsp`, which the VS Code extension in
 `editors/vscode` starts), and a debugger (`idyll dap`, VS Code's F5, run
-by Glade's `glade dap`). Idyll's
-compiler is being written again in Idyll (`IdyllBoot/`), held to the Rust one
-pass by pass, so that Idyll builds itself. (An earlier compiler,
-`front/`, had the REPL's tactics and course; it has been removed, and those
-come back through IdyllBoot/.)
+by Glade's `glade dap`). Idyll's compiler is being written again in Idyll
+(`IdyllBoot/`), held to the Rust one pass by pass, so that Idyll builds itself.
+Every pass from tokens to Cut is written and agrees with the Rust one on the
+test programs, and it builds and runs packages; it does not build itself
+yet.
 
-The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
+**What you can rely on.** A version is released once, under a tag that is
+not moved, with the checksums of its files
+([docs/RELEASING.md](docs/RELEASING.md)). A package's `Idyll.lock` pins what
+it depends on. `idyll fmt` never changes what a program means.
+
+**What you can't.** Nothing here promises that a program written for one
+version compiles with the next: the language and `Std` are still changing.
+Every release has builds for x86_64 Linux and Windows; those for macOS,
+Linux on ARM and Android can come later or be missing, and Android's has not
+been run on a phone. The tutorial's
+[What's missing](TUTORIAL.md#whats-missing) lists what the language lacks,
+and the [roadmap](ROADMAP.md) what is still to come, phase by phase.
+
+### Known gaps
+
+**A linear value can be copied by a closure that captures it.** A linear
+value, such as a mutable array, may be used at most once, and the checker
+holds a variable to that. But a function given only some of its arguments
+can capture one, and may itself be called any number of times, each call
+giving the same array again:
+
+```idris
+use Std.Collections.MArray (MArray, new, write, freeze)
+
+hold : MArray Int -> () -> MArray Int
+hold m u = m
+
+let get = hold (new 2 0)
+in (freeze (write (get ()) 0 1), freeze (get ()))
+```
+
+The checker should refuse this and doesn't. It comes to
+`(#[1; 0], #[1; 0])`: the second array has what was written to the first.
+Until it is refused, call a function that holds a linear value once.
 
 ## The repository
 
@@ -123,8 +165,8 @@ The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 | -------------- | ----------------------------------------------------------------------------------- |
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
-| `idyll-driver/`| `idyll`: the REPL, its tour, the build system and the formatter                    |
-| `IdyllBoot/`   | The compiler in Idyll, the bootstrap, begun: tokens, layout, the parser and the renamer ([IdyllBoot/README.md](IdyllBoot/README.md)) |
+| `idyll-driver/`| `idyll`: the REPL, its tour, notebooks, the build system, the formatter, the language server |
+| `IdyllBoot/`   | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
@@ -152,10 +194,12 @@ Silo than any installed, idyllup fetches one beside the others. Idyll's own cach
 (compiled Std, fetched git dependencies) live in `~/.idyll`, or
 `$IDYLL_HOME`, shared by every toolchain.
 
-Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
-`idyll new Hello` makes a package, and `idyll run`, `test`, `build`,
-`check`, `add`, `clean`, `fmt` and `lint` work in it (docs/LINT.md).
-`idyll help` says the rest.
+Then `idyll` opens its start screen, with a prompt to type at: `:tour` is
+the guided tour. `idyll --plain` is the REPL alone, where `:help` lists what
+it knows. `idyll new Hello` makes a package, and `idyll run`, `test`,
+`build` (which checks it without running it), `add`, `clean`, `fmt` and
+`lint` (docs/LINT.md) work in it. `idyll run file.idl` runs a file on its
+own. `idyll help` says the rest.
 
 Each release also has the formatter on its own, `idyll-fmt FILES...
 [--check]`, for idyllup to install as a tool by itself. It is the same as
@@ -187,6 +231,11 @@ program becomes an executable; a package that exports functions to C
 (`@export`) becomes a library of them, `libName.so` for Android and a static
 `libName.a` for iOS, which an app carries. It goes in
 `target/release/<triple>/`, and its path is printed on standard output.
+An installed `silo` carries its runtime library for its own system only, so
+for any other the build stops at "no Silo runtime library" until you build
+one from a checkout of [Silo](https://github.com/idyll-org/Silo) at the
+installed `silo`'s commit (`cargo build --release -p silo --target
+<triple>`) and name it with `SILO_RUNTIME`; docs/MOBILE.md has the details.
 
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root

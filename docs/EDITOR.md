@@ -29,10 +29,9 @@ need not build), and nothing is fetched. A file that is not UTF-8 text
 cannot be read. It is quick: the largest file of Std
 takes about 30 milliseconds, start to end (see the end).
 
-The tree is front/'s: the grammar of front/'s `Syntax.mw`, rule for rule, as
-`idyll fmt` reads it (`idyllic-format`'s `tree`). Its nodes are what front/'s
-`idyll tree` wrote, and so its output is what that wrote, line for line: a
-reader of the one reads the other.
+The tree is the grammar's, rule for rule, as `idyll fmt` reads it
+(`idyllic-format`'s `tree`). Its nodes are those of front/, an earlier
+compiler, since removed, whose grammar is named below as front/'s.
 
 ```
 $ idyll tree src/Main.idl

@@ -49,6 +49,13 @@ pub trait Facts {
     fn module_of(&self, _span: Span) -> Option<String> {
         None
     }
+
+    /// Every place the name bound at `binder` is written, in this file (its
+    /// binding among them, each just the name, its path left out); `None`
+    /// if the package writes it anywhere else too.
+    fn uses_in_file(&self, _binder: Span) -> Option<Vec<Span>> {
+        None
+    }
 }
 
 /// No facts: only what the tree shows.

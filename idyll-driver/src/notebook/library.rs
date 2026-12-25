@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 /// How many notebooks the start screen remembers.
 const RECENT: usize = 10;
 
-fn recent_file() -> Option<PathBuf> {
+/// The file the notebooks opened lately are kept in.
+pub fn recent_file() -> Option<PathBuf> {
     user_dirs::data_dir().map(|d| d.join("recent-notebooks"))
 }
 
@@ -32,6 +33,89 @@ pub fn remember(path: &Path, instead: Option<&Path>) {
         let text: String = list.iter().map(|p| format!("{}\n", p.display())).collect();
         let _ = std::fs::write(file, text);
     }
+}
+
+/// Where a discarded notebook went.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gone {
+    /// the system's trash
+    Trash,
+    /// this folder, there being no system trash to put it in
+    Folder(PathBuf),
+}
+
+/// The folder a notebook is discarded to when the system has no trash:
+/// `.trash` in the notebooks folder, `library`, or else beside `path`.
+pub fn trash_folder(library: Option<&Path>, path: &Path) -> PathBuf {
+    library.or_else(|| path.parent()).unwrap_or(Path::new(".")).join(".trash")
+}
+
+/// Move the notebook at `path` out of the way, so that it can be brought
+/// back: into the system's trash, or, where there is none, into the trash
+/// folder of the notebooks folder `library` (see [`trash_folder`]).
+pub fn discard(path: &Path, library: Option<&Path>) -> std::io::Result<Gone> {
+    discard_with(path, library, |p| system_trash(p).is_ok())
+}
+
+/// [`discard`], with `system` for the system's trash: it says whether the
+/// system's trash took the file.
+pub fn discard_with(path: &Path, library: Option<&Path>, system: impl FnOnce(&Path) -> bool) -> std::io::Result<Gone> {
+    if system(path) {
+        return Ok(Gone::Trash);
+    }
+    let dir = trash_folder(library, path);
+    std::fs::create_dir_all(&dir)?;
+    let name = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let extension = path.extension().map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
+    let mut to = dir.join(format!("{name}{extension}"));
+    let mut n = 2;
+    while to.exists() {
+        to = dir.join(format!("{name} {n}{extension}"));
+        n += 1;
+    }
+    // a rename cannot cross from one file system to another
+    if std::fs::rename(path, &to).is_err() {
+        copy_over(path, &to, |p| std::fs::remove_file(p))?;
+    }
+    Ok(Gone::Folder(dir))
+}
+
+/// Copy `from` to `to`, then remove `from` with `remove`. Where either
+/// fails, the copy is removed again, so that the file is left in one place
+/// only.
+fn copy_over(from: &Path, to: &Path, remove: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let moved = std::fs::copy(from, to).and_then(|_| remove(from));
+    if moved.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    moved
+}
+
+/// Move `path` to the system's trash. On macOS that is asked of the file
+/// manager itself rather than of the Finder, which would first ask the user
+/// to let the terminal control it.
+fn system_trash(path: &Path) -> Result<(), trash::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut context = trash::TrashContext::default();
+        context.set_delete_method(DeleteMethod::NsFileManager);
+        context.delete(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    trash::delete(path)
+}
+
+/// Take `path` (as [`remember`] wrote it) out of the notebooks opened
+/// lately, kept in `file` (see [`recent_file`]), which is written again
+/// only if it was there.
+pub fn forget_in(file: &Path, path: &Path) {
+    let Ok(text) = std::fs::read_to_string(file) else { return };
+    if !text.lines().any(|l| Path::new(l) == path) {
+        return;
+    }
+    let kept: String = text.lines().filter(|l| Path::new(l) != path).map(|l| format!("{l}\n")).collect();
+    let _ = std::fs::write(file, kept);
 }
 
 /// The notebooks in `dir`, the one last changed first.
@@ -95,6 +179,68 @@ pub fn named_for(path: &Path, title: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new, empty scratch folder for `name`.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("idyll-library-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        dir
+    }
+
+    #[test]
+    fn without_a_system_trash_a_notebook_keeps_its_name_in_the_trash_folder_or_takes_the_next() {
+        let dir = scratch("discard");
+        let trash = dir.join(".trash");
+        for text in ["first", "second"] {
+            std::fs::write(dir.join("notes.lidl"), text).expect("written");
+            assert!(matches!(discard_with(&dir.join("notes.lidl"), Some(&dir), |_| false), Ok(Gone::Folder(d)) if d == trash));
+            assert!(!dir.join("notes.lidl").exists());
+        }
+        assert_eq!(std::fs::read_to_string(trash.join("notes.lidl")).ok().as_deref(), Some("first"));
+        assert_eq!(std::fs::read_to_string(trash.join("notes 2.lidl")).ok().as_deref(), Some("second"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_notebook_the_system_trash_takes_goes_nowhere_else() {
+        let dir = scratch("system");
+        std::fs::write(dir.join("notes.lidl"), "notes").expect("written");
+        let mut asked = None;
+        assert!(matches!(discard_with(&dir.join("notes.lidl"), Some(&dir), |p| { asked = Some(p.to_path_buf()); true }), Ok(Gone::Trash)));
+        assert_eq!(asked, Some(dir.join("notes.lidl")));
+        assert!(!dir.join(".trash").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_copy_whose_original_cannot_be_removed_is_removed_again() {
+        let dir = scratch("copy");
+        std::fs::write(dir.join("notes.lidl"), "notes").expect("written");
+        let to = dir.join("copy.lidl");
+        assert!(copy_over(&dir.join("notes.lidl"), &to, |_| Err(std::io::Error::other("read-only"))).is_err());
+        assert!(dir.join("notes.lidl").is_file(), "the original stays");
+        assert!(!to.exists(), "and no copy is left");
+        assert!(copy_over(&dir.join("notes.lidl"), &to, |p| std::fs::remove_file(p)).is_ok());
+        assert!(!dir.join("notes.lidl").exists() && to.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_system_trash_a_notebook_goes_to_the_librarys_trash_folder() {
+        assert_eq!(trash_folder(Some(Path::new("/lib")), Path::new("/else/a.lidl")), Path::new("/lib/.trash"));
+        assert_eq!(trash_folder(None, Path::new("/else/a.lidl")), Path::new("/else/.trash"));
+    }
+
+    #[test]
+    fn a_forgotten_notebook_leaves_the_recent_list() {
+        let dir = scratch("recent");
+        let file = dir.join("recent-notebooks");
+        std::fs::write(&file, "/a/one.lidl\n/a/two.lidl\n").expect("written");
+        forget_in(&file, Path::new("/a/one.lidl"));
+        assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), Some("/a/two.lidl\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_title_in_module_form() {
