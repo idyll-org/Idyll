@@ -666,7 +666,7 @@ impl View {
                 self.note = None;
                 self.answer = Some((entry, said, declares));
             }
-            Reply::TypeOf { input, said } => requests.extend(self.typed_box(input, said)),
+            Reply::TypeOf { input, said, tokens } => requests.extend(self.typed_box(input, said, tokens)),
             Reply::TriedOut { entry, said, failed, declares } => {
                 if declares {
                     self.known += 1;
@@ -1841,7 +1841,7 @@ impl View {
 
     /// What the worker said of the try box's text: kept if it is about the
     /// text as it is, and otherwise the box asked about again.
-    fn typed_box(&mut self, input: String, said: Option<String>) -> Option<Request> {
+    fn typed_box(&mut self, input: String, said: Option<String>, _tokens: Vec<Token>) -> Option<Request> {
         if self.box_asked.as_ref() == Some(&input) {
             self.box_asked = None;
         }
@@ -5655,9 +5655,9 @@ mod tests {
         let sent = typed(&mut v, "1 + 1");
         assert_eq!(type_ofs(&sent), vec!["1".to_string()], "one question at a time");
         // an answer about text since typed over: the box's text asked about
-        let more = v.reply(Reply::TypeOf { input: "1".into(), said: Some(": Int".into()) });
+        let more = v.reply(Reply::TypeOf { input: "1".into(), said: Some(": Int".into()), tokens: Vec::new() });
         assert_eq!(type_ofs(&more), vec!["1 + 1".to_string()]);
-        v.reply(Reply::TypeOf { input: "1 + 1".into(), said: Some(": Int".into()) });
+        v.reply(Reply::TypeOf { input: "1 + 1".into(), said: Some(": Int".into()), tokens: Vec::new() });
         let (y, top, colour) = answer_box(&mut v, "try");
         assert_eq!(y, 35);
         assert!(top.contains(": Int"), "the type, as it is typed: {top}");
@@ -5701,7 +5701,7 @@ mod tests {
         let mut v = tour_view(Section::Basics);
         tab(&mut v);
         typed(&mut v, "x");
-        v.reply(Reply::TypeOf { input: "x".into(), said: None });
+        v.reply(Reply::TypeOf { input: "x".into(), said: None, tokens: Vec::new() });
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
         let asked = v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
         assert_eq!(type_ofs(&asked), vec!["x".to_string()]);
@@ -5723,7 +5723,7 @@ mod tests {
         typed(&mut v, "1");
         press_key(&mut v, KeyCode::Enter);
         press_key(&mut v, KeyCode::Enter);
-        v.reply(Reply::TypeOf { input: "1".into(), said: Some(": Int".into()) });
+        v.reply(Reply::TypeOf { input: "1".into(), said: Some(": Int".into()), tokens: Vec::new() });
         v.reply(Reply::TriedOut { entry: "1".into(), said: "1 : Int".into(), failed: false, declares: false });
         assert!(answer_box(&mut v, "try").1.contains("running"), "the second is still out");
         assert!(v.busy());

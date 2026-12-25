@@ -192,8 +192,9 @@ pub enum Reply {
     /// declarations, kept by the prompt's session.
     Answered { entry: String, said: String, declares: bool },
     /// The type of `input`, from the try box (`: Int`), or what it
-    /// declares (`half : Int -> Int`), or nothing when it does not check.
-    TypeOf { input: String, said: Option<String> },
+    /// declares (`half : Int -> Int`), or nothing when it does not check;
+    /// and its tokens, as a cell's are, whether it checks or not.
+    TypeOf { input: String, said: Option<String>, tokens: Vec<Token> },
     /// What the try box's entry came to, whether it failed (did not check,
     /// or stopped as it ran), and whether it was declarations, kept.
     TriedOut { entry: String, said: String, failed: bool, declares: bool },
@@ -223,6 +224,9 @@ struct State {
     /// the prompt's session, and the entries it kept, made again on a load
     prompt: Session,
     kept: Vec<String>,
+    /// the prompt's names by spelling, and the session's code they are of:
+    /// made once the session changes, not once a key in the try box
+    spelled: Option<(String, Spelled)>,
     /// each data type in scope with its constructors, once tactic mode has
     /// asked, until the code changes
     datas: Option<Vec<(String, Vec<(String, usize)>)>>,
@@ -249,6 +253,7 @@ pub fn start(opts: Options) -> (Sender<Request>, Receiver<Reply>) {
                 package: None,
                 prompt: Session::default(),
                 kept: Vec::new(),
+                spelled: None,
                 datas: None,
                 last: None,
                 lsp: crate::lsp::state::State::default(),
@@ -287,7 +292,7 @@ fn instead(request: &Request) -> Vec<Reply> {
         // (a run is said to have stopped, and then over)
         Request::Run { generation, .. } => return vec![said(), Reply::Done { generation: *generation }],
         Request::Try { generation, .. } => Reply::Tried { generation: *generation, chosen: None, why: why.into() },
-        Request::TypeOf { input } => Reply::TypeOf { input: input.clone(), said: None },
+        Request::TypeOf { input } => Reply::TypeOf { input: input.clone(), said: None, tokens: Vec::new() },
         Request::TryOut { entry } => Reply::TriedOut { entry: entry.clone(), said: why.into(), failed: true, declares: false },
         _ => said(),
     };
@@ -311,8 +316,8 @@ impl State {
                         self.kept.push(entry);
                     }
                 }
-                let spelled = spelled(&self.prompt, &self.opts);
-                let tokens = cells.iter().map(|text| highlight::tokens(&self.prompt, &spelled, text)).collect();
+                let spelled = spelled_now(&mut self.spelled, &self.prompt, &self.opts);
+                let tokens = cells.iter().map(|text| highlight::tokens(&self.prompt, spelled, text)).collect();
                 let errors = checked.diagnostics.iter().filter(|d| d.is_error()).count();
                 let mut sources = checked.sources.clone();
                 if !sources.files().is_empty() {
@@ -401,7 +406,8 @@ impl State {
                 let mut entered = self.prompt.enter_in(&input, &self.opts, Mode::Check);
                 entered.output.printed.clear();
                 let said = if entered.output.has_errors() { None } else { entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN).lines().next().map(str::to_string).filter(|l| !l.is_empty()) };
-                let _ = replies.send(Reply::TypeOf { input, said });
+                let tokens = highlight::tokens(&self.prompt, spelled_now(&mut self.spelled, &self.prompt, &self.opts), &input);
+                let _ = replies.send(Reply::TypeOf { input, said, tokens });
             }
             Request::TryOut { entry } => {
                 self.last = Some((self.prompt.source(), entry.clone()));
@@ -774,6 +780,16 @@ fn line_of(code: &str, name: &str) -> Option<usize> {
 /// errors.
 fn keeps(output: &Output) -> bool {
     output.body_type.is_none() && !output.has_errors()
+}
+
+/// The prompt's names by spelling, as `kept` has them, made again only once
+/// its session has changed.
+fn spelled_now<'a>(kept: &'a mut Option<(String, Spelled)>, prompt: &Session, opts: &Options) -> &'a Spelled {
+    let source = prompt.source();
+    if kept.as_ref().is_none_or(|(of, _)| *of != source) {
+        *kept = Some((source, spelled(prompt, opts)));
+    }
+    &kept.as_ref().expect("made").1
 }
 
 /// What a session's names are, by spelling, as the REPL's prompt has them.
