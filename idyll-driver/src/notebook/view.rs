@@ -478,13 +478,23 @@ impl View {
         }
     }
 
-    /// Where something new goes after the chosen piece.
+    /// Where something new goes after the chosen piece: after a cell and
+    /// its output, and in text after the cursor's paragraph (its line and
+    /// those after it up to a blank line, or the end of the text there).
     fn after_chosen(&self) -> usize {
-        match self.piece() {
-            Some(Piece::Cell(i)) => self.notebook.cell_end(i),
-            Some(Piece::Prose(r)) => self.notebook.text[r.end..].find('\n').map_or(self.notebook.text.len(), |n| r.end + n + 1),
-            None => self.notebook.text.len(),
+        let text = &self.notebook.text;
+        let end = match self.piece() {
+            Some(Piece::Cell(i)) => return self.notebook.cell_end(i),
+            Some(Piece::Prose(r)) => text[r.end..].find('\n').map_or(text.len(), |n| r.end + n + 1),
+            None => return text.len(),
+        };
+        let Some(byte) = self.cursor_byte().filter(|_| self.prose_edit) else { return end };
+        let line_after = |at: usize| text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+        let mut at = line_after(byte.min(text.len()));
+        while at < end && !text[at..line_after(at)].trim().is_empty() {
+            at = line_after(at);
         }
+        at.min(end)
     }
 
     /// What the notebook is, for the worker: sent at the start and after
@@ -4514,6 +4524,22 @@ mod tests {
         let before = cursor_at(&mut v, 40, 20);
         press(&mut v, "iZ");
         assert_eq!(cursor_at(&mut v, 40, 20), (before.0 + 1, before.1), "the screen does not jump");
+    }
+
+    #[test]
+    fn space_c_t_and_space_c_k_go_after_the_cursors_paragraph() {
+        let book = "One.\nmore.\n\nTwo.\n\nThree.\n";
+        let mut v = View::new(Notebook::new(Path::new("P.lidl"), book.to_string()), None).plain();
+        press(&mut v, " ct");
+        assert_eq!(v.notebook.text, "One.\nmore.\n\nText.\n\nTwo.\n\nThree.\n");
+        let mut v = View::new(Notebook::new(Path::new("P.lidl"), book.to_string()), None).plain();
+        v.reply(Reply::Answered { entry: "x = 1".into(), said: "x : Int".into(), declares: true });
+        press(&mut v, " ck");
+        assert_eq!(v.notebook.text, "One.\nmore.\n\n```idyll\nx = 1\n```\n\nTwo.\n\nThree.\n");
+        // on the last paragraph, at the end of the text
+        let mut v = View::new(Notebook::new(Path::new("P.lidl"), book.to_string()), None).plain();
+        press(&mut v, "jjjjj ct");
+        assert_eq!(v.notebook.text, "One.\nmore.\n\nTwo.\n\nThree.\n\nText.\n");
     }
 
     #[test]
