@@ -808,6 +808,19 @@ fn a_lint_that_asks_for_types_has_the_checkers() {
     s.stop();
 }
 
+#[test]
+fn a_grade_that_says_nothing_is_a_lint() {
+    let mut s = Server::start("default-grade-lint");
+    // (`x` is used twice, and has `[]` anyway; `y` once, and needs it)
+    let text = format!("{MAIN}\ngraded : (x : [] Int) -> (y : [] Int) -> Int\ngraded x y = x + x + y\n");
+    s.edit("Main", &text);
+    let found: Vec<Value> = s.diagnostics("Main", |d| !d.is_empty()).into_iter().filter(|d| d["code"] == "default-grade").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let line = MAIN.matches('\n').count() as u32 + 1;
+    assert_eq!(found[0]["range"], range(line, 14, 16));
+    s.stop();
+}
+
 /// What the editor sent after a request it is not worth answering: a
 /// cancel, or a change to the file the request is about. Typed a key at a
 /// time, a file is analysed once for the last key, not once for each.

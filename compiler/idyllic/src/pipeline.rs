@@ -1131,6 +1131,19 @@ pub struct Analysis {
     pub imported: Vec<std::rc::Rc<CompiledPackage>>,
 }
 
+impl Analysis {
+    /// Whether the grade `[]` written at `span` (among [`Self::sources`])
+    /// could have been left out, its binder having the grade anyway. `None`
+    /// where the checker says nothing: there is no such grade there, or the
+    /// package was not checked.
+    pub fn grade_unneeded(&self, span: idyllic_span::Span) -> Option<bool> {
+        let judged = &self.checked.as_ref()?.unneeded_grades;
+        // (`(x y : [] a)` is two binders, whose grades are written once)
+        let here: Vec<bool> = judged.iter().filter(|(id, _)| self.spans.get(**id) == Some(span)).map(|(_, &unneeded)| unneeded).collect();
+        (!here.is_empty()).then(|| here.iter().all(|&u| u))
+    }
+}
+
 /// Read and rename a package whole, against `deps` and Std, and with
 /// `check`, type check it: see [`Analysis`]. Nothing is lowered or run.
 pub fn analyse_package(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
@@ -1205,7 +1218,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let node_count = renamed.spans.len();
     let (module, checked) = match check {
         true => {
-            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module(module, node_count, entry, deps.all));
+            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module_judged(module, node_count, entry, deps.all));
             diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
             (module, Some(checked))
         }
@@ -1330,7 +1343,7 @@ fn parted(
 ) -> Front {
     let programs: Vec<&idyllic_ast::Program> = asts.iter().collect();
     let visibility_mentioned = rename::package_mentions_visibility(&programs);
-    let inputs = PartInputs { package, asts, prelude, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info };
+    let inputs = PartInputs { package, asts, prelude, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info, judge: false };
     if deps.parallel_parts && parts.len() * PART_WINDOW <= PACKAGE_SLOT {
         let salts = PartSalts { fixity: &fixity_salts, debugged: debugged_salt(deps), store: deps.parts.map_or(0, |s| s.salt()) };
         if let Some(done) = parted_at_once(&inputs, deps, parts, &salts) {
@@ -1417,6 +1430,9 @@ pub(crate) struct PartInputs<'a> {
     pub(crate) visibility_mentioned: bool,
     pub(crate) entry: bool,
     pub(crate) debug_info: Option<&'a std::path::Path>,
+    /// whether to say which grades `[]` were not needed (see
+    /// [`Analysis::grade_unneeded`])
+    pub(crate) judge: bool,
 }
 
 /// A part of a package, checked.
@@ -1448,7 +1464,7 @@ pub(crate) fn check_part(
     imported: &[&CompiledPackage],
     first: usize,
 ) -> PartChecked {
-    let PartInputs { package, asts, prelude, sources, visibility_mentioned, entry, debug_info } = *inputs;
+    let PartInputs { package, asts, prelude, sources, visibility_mentioned, entry, debug_info, judge } = *inputs;
     let dirs: Vec<Option<std::path::PathBuf>> = part.modules.iter().map(|&i| package.module_dir(i)).collect();
     let modules: Vec<rename::ModuleSource<'_>> = part
         .modules
@@ -1465,7 +1481,10 @@ pub(crate) fn check_part(
     let node_count = renamed.spans.len();
     let placed = places(package, debug_info, sources, &renamed.spans);
     let (module, mut checked) = ordered_and_checked(renamed.module, |_| (), |module| {
-        typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone())
+        match judge {
+            true => typecheck::check_module_judged(module, node_count, entry && part.root, &all),
+            false => typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone()),
+        }
     });
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.embedded = renamed.embedded.clone();

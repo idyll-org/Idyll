@@ -339,6 +339,8 @@ impl<'r> Run<'r> {
             visibility_mentioned: self.read.visibility,
             entry: false,
             debug_info: None,
+            // (what an editor lints is the part asked about)
+            judge: fresh,
         };
         let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
         let imported_refs: Vec<&CompiledPackage> = imported.iter().map(|p| &**p).collect();

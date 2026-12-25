@@ -1447,6 +1447,9 @@ impl Checker {
         in_type: &Rc<Value>,
     ) -> Rc<Value> {
         let mut allowed = grade.clone();
+        let (ann, left_out) = self.as_written(ann);
+        self.note_came_to(left_out, grade);
+        self.note_written(ann, |c| c.constant(grade) == Some(Grade::ANY));
         let Some(ann) = ann else { return allowed };
         let mut written = vec![(&ann.subject, grade, true)];
         written.extend(ann.in_type.as_ref().map(|r| (r, in_type, false)));
@@ -2060,10 +2063,18 @@ impl Checker {
                 self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
                 self.div_parts = Default::default();
             }
-            let (next, p, w) = self.check_group(&ctx, g);
-            self.settle_rest(&outer);
-            // what had to wait for the rest of the definition to be known
-            self.retry_postponed(false);
+            let check = |c: &mut Self, ctx: &Ctx, g: &hir::BindGroup| {
+                let checked = c.check_group(ctx, g);
+                c.settle_rest(&outer);
+                // what had to wait for the rest of the definition to be known
+                c.retry_postponed(false);
+                checked
+            };
+            let before = (self.lets == 0 && self.unwritten.is_some()).then(|| self.clone());
+            let (next, p, w) = check(self, &ctx, g);
+            if let Some(before) = before {
+                self.judge_group(before, &ctx, g, check);
+            }
             ctx = next;
             // (a top-level definition's value, by its name: what a
             // dependency's exported right-hand side names the prelude's by)
@@ -2394,7 +2405,8 @@ impl Checker {
                     Icit::Auto => Grade::DEFAULT,
                     Icit::Explicit => self.default_grade(),
                 };
-                let ((grade, _), (in_type, in_type_v)) = self.binder_grades(ctx, ann.as_ref(), default);
+                let (ann, left_out) = self.as_written(ann.as_ref());
+                let ((grade, _), (in_type, in_type_v)) = self.binder_grades(ctx, ann, default);
                 // a parameter of a definition that says no grade, in a module
                 // that is not linear: its grade is worked out from the body
                 let (dom_c, dom_v, dom_level, dom_usage) = match &dom.kind {
@@ -2418,6 +2430,13 @@ impl Checker {
                 } else {
                     grade
                 };
+                if *icit != Icit::Implicit {
+                    self.note_written(ann, |c| *icit == Icit::Auto || (spine == 0 && !c.linear && !c.is_linear(&dom_v)));
+                }
+                if left_out.is_some() {
+                    let grade = self.eval(&ctx.env, &grade);
+                    self.note_came_to(left_out, &grade);
+                }
                 let ctx2 = ctx.bind(mx.as_ref(), &name, dom_v);
                 // an auto binder is what a search in the rest of the type may
                 // find: `{auto o : Ord k} -> Map k v` is `MapBy k o v`'s; and
@@ -2462,15 +2481,18 @@ impl Checker {
                         self.eval(&ctx.env, &c)
                     }
                 };
-                if ann.as_ref().is_some_and(|ann| ann.in_type.is_some()) {
+                let (ann, left_out) = self.as_written(ann.as_ref());
+                self.note_written(ann, |c| spine == 0 && !c.linear);
+                if ann.is_some_and(|ann| ann.in_type.is_some()) {
                     self.error(nid, TypeErrorKind::UncheckedInTypeGrade(name.clone()));
                 }
-                let ((_, grade), (_, in_type)) = self.binder_grades(ctx, ann.as_ref(), self.default_grade());
+                let ((_, grade), (_, in_type)) = self.binder_grades(ctx, ann, self.default_grade());
                 // a parameter of a definition with no signature, which says
                 // no grade: its uses will. (Not any lambda's: one whose type
                 // is inferred may then be what others must have exactly, as
                 // a handler's clauses must.)
                 let grade = if spine > 0 && ann.is_none() && !self.linear { self.inferred_grade(ctx, nid, &name).1 } else { grade };
+                self.note_came_to(left_out, &grade);
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&grade);
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
@@ -3132,6 +3154,7 @@ impl Checker {
                 }
                 (None, _) => {}
             }
+            self.judge_declared(d.linear);
             kinds.push((ks, indices));
         }
         let mut shapes = Vec::new();
@@ -3152,6 +3175,7 @@ impl Checker {
             let n = d.params.len();
             if d.codata {
                 ctx = self.declare_dtors(ctx, d, &params, ks, *indices, &mut shape);
+                self.judge_declared(d.linear);
                 shapes.push(shape);
                 continue;
             }
@@ -3166,6 +3190,7 @@ impl Checker {
                     }
                     hir::CtorShape::Sig(sig) => Some(self.ctor_sig(d, &params, c, sig, *indices, &mut shape)),
                 };
+                self.judge_declared(d.linear);
                 let Some((ty, implicit, fields)) = declared else {
                     ctx = self.declare_constant(&ctx, &c.name, Rc::new(Value::Error));
                     continue;
@@ -3218,6 +3243,8 @@ impl Checker {
             };
             let before = self.before_sig();
             let (sig_c, _) = self.check_type(&params, sig);
+            // (the value it observes is taken at `[0..1]`, not said)
+            self.keep_written(sig, 1);
             let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(&params, sig, sig_c, before);
             self.close_type(&params, true);
             let mut types = params.types();
@@ -3453,6 +3480,7 @@ impl Checker {
     ) -> (Rc<Core>, usize, usize) {
         let before = self.before_sig();
         let (sig_c, _) = self.check_type(params, sig);
+        self.keep_written(sig, usize::MAX);
         // the fields it gives no grade are linear, as a list of fields is
         let sig_c = linear_fields(sig, &sig_c);
         let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(params, sig, sig_c, before);

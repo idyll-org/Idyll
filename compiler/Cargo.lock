@@ -640,6 +640,7 @@ dependencies = [
  "idyllic-format",
  "idyllic-hir",
  "idyllic-span",
+ "idyllic-typecheck",
 ]
 
 [[package]]

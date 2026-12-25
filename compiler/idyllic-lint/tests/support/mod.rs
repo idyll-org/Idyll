@@ -59,6 +59,12 @@ impl Facts for Checked<'_> {
         std.names.exports.iter().find(|(_, _, u, _)| *u == o.unique).map(|(path, ..)| if path.is_empty() { name.to_string() } else { format!("{name}.{}", path.join(".")) })
     }
 
+    fn grade_unneeded(&self, span: Span) -> Option<bool> {
+        let analysis = self.analysed();
+        let base = analysis.sources.file(0).base;
+        analysis.grade_unneeded(Span::new(base + span.start, base + span.end))
+    }
+
     /// One file is the whole package, so every use is in it.
     fn uses_in_file(&self, binder: Span) -> Option<Vec<Span>> {
         let analysis = self.analysed();
