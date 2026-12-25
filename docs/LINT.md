@@ -50,9 +50,9 @@ It stays quiet where the style guide keeps the `if`:
 
 - the `if` is inside a larger expression;
 - the equation has guards or a `with` already, or no parameter;
-- the equation has a `where` that binds a value: the parser puts a `where`
-  around each guard (`with_where`), so the value would be worked out again
-  for each one;
+- the equation has a `where` that binds a value (`where_is_functions`). The
+  value is worked out once under guards that end in `otherwise`, so these
+  could be guards too: the rule is more careful than it has to be;
 - the body is `let ... in if ...`, which guards can't see;
 - a condition is a parameter the signature binds by name, as `b` in
   `choose : (b : Bool) -> Of b`: an `if` on it refines the type, and a guard

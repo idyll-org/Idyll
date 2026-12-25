@@ -63,7 +63,7 @@ it, a level in.
 
 ```idris
 effect Ask where
-  ask : Int
+  ask : () -> Int
 ```
 
 A `case` or `where` block that something else follows on its line ends
@@ -218,10 +218,12 @@ A later line of a block can use an earlier one: a block's declarations are
 one group, and a line that binds a pattern, `(a, b) = e`, is in scope for
 the lines after it (`let_lines` in `compiler/idyllic-parser/src/lib.rs`).
 
+A step on a value takes a new name: `x = ..` and then `x = f x` in one block
+is one name declared twice, and `f x` in a nested `let x = f x` is that same
+`x`, a recursion.
+
 Keep a separate `let` only where one block can't say it:
 
-- **Shadowing.** `x = ..` and then `x = f x` in one block would be one
-  name declared twice. Pick a new name if you can; if not, nest the `let`.
 - **Capture.** A block's declarations are one recursive group, so every
   line sees every name the block binds. If an earlier line uses an outer
   name (a parameter, or a type variable in its signature) and a later line
@@ -389,7 +391,7 @@ This is about explicit arguments, in parentheses. It doesn't touch:
 - a binder with a grade, `(x : [0] a)`: the grade needs the parentheses,
   and Idyll has no way to write one without a name.
 
-`idyll lint` has no rule for this yet.
+`idyll lint`'s `unused-binder` rule finds these and drops the names.
 
 ### Pipes for a chain of calls on one value
 
@@ -450,7 +452,8 @@ A function written to be piped takes the value it works on last, as Std's
 `map`, `filter` and `foldl` and `Std.Process`'s `with..` builders do.
 
 A pipe costs nothing at run time: `x |> f` is compiled as the call `f x`
-(idyll-org/idyll#219). `idyll lint` has no rule for this yet.
+(idyll-org/idyll#219). `idyll lint`'s rule `pipe` finds a chain of three or
+more nested calls and rewrites it (docs/LINT.md).
 
 ### Attributes on their own line
 

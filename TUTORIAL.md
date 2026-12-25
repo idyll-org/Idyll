@@ -5824,9 +5824,9 @@ parentheses: `handle (handle e with ..) with ..`.
 `type` and `do` are ordinary names: an alias is a definition, and one
 effect follows another with `let _ =`.
 `record`, `trait`, `instance`, `macro`, `auto`, `as` and `infixl` are names
-too, except where a declaration uses them, and `impossible` and
-`otherwise` mean something only where an equation's right-hand side or a
-guard would be.
+too, except where a declaration uses them, and `impossible` means something
+only where an equation's right-hand side would be. `otherwise` is the
+prelude's, a definition that is `True`.
 
 ## What's missing
 
@@ -5884,12 +5884,10 @@ These aren't implemented yet. This section shrinks as they land.
   argument ends up being filled with isn't counted towards any variable's
   usage.
 - **More of the standard library.** `Std`'s equality is for values in
-  `Type` only (two types can't
-  be said equal). Where one grade covers what a function hands on (the
-  elements `map` gives its function) it is generic in it; where none does
-  (what a fold gives back to its function), it takes `[]`, so there is no
-  fold of a linear accumulator: that wants the grade `s*` of [Working out
-  grades](#working-out-grades), which Idyll can't write.
+  `Type` only (two types can't be said equal). Its lists' `map` and folds
+  take a function that may use what it is given any number of times, so there
+  is no fold of a linear accumulator: that wants the grade `s*` of [Working
+  out grades](#working-out-grades), which Idyll can't write.
 - **Matching through a grade variable.** Matching a value looks at it,
   which is a use, so a function that matches on an argument of grade `r`
   needs `r` to allow one (Granule says so with a constraint, `1 <= r`).
