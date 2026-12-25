@@ -331,6 +331,13 @@ impl Server<'_> {
                     found.push((disk.clone(), Vec::new()));
                 }
             }
+            // (nothing is wrong with Std as another `idyll` has it, though
+            // this one may not make sense of it)
+            for (disk, list) in &mut found {
+                if crate::std_copy::of_another(disk) {
+                    list.clear();
+                }
+            }
             let mut now: HashSet<PathBuf> = HashSet::new();
             let mut messages = Vec::new();
             for (path, list) in found {

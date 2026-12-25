@@ -139,7 +139,7 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
     if !index.own.contains(&unique) {
         let whose = match index.external.get(&unique) {
             Some((module, ..)) => module.clone(),
-            None => "the prelude".to_string(),
+            None => "Idyll itself".to_string(),
         };
         return Err(format!("`{old}` is defined outside the package, in {whose}, and cannot be renamed here"));
     }

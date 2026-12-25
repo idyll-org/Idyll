@@ -524,9 +524,10 @@ fn a_package_with_a_version_is_named_with_it() {
     let out = pipeline::check_package_with(&source, pipeline::Deps::default(), &Options { debug: false, style: OutputStyle::PLAIN, live: false }, true);
     assert!(!out.has_errors(), "{:#?}", out.diagnostics);
     let mut checked = out.checked.expect("checked");
+    idyllic_typecheck::packages::link(&mut checked, &[&*idyllic::stdlib::compiled()]);
     let text = idyllic_cut::lower::lower(&mut checked, "Util@0.1.0").expect("lowers").to_string();
     has(&text, "def idyll:Util@0.1.0/double (");
-    // the prelude has none
+    // Std has none
     has(&text, "idyll:Prelude/showInt");
 }
 

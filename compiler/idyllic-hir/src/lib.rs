@@ -409,6 +409,28 @@ pub struct PackageNames {
     pub codatas: Vec<usize>,
 }
 
+impl PackageNames {
+    /// The module that declares each name given: what is under a type, an
+    /// effect or a record is where that is. A `@pub use` gives on what
+    /// another module declares, so the module a name is first given by is
+    /// its own; and Std's `Prelude`, which declares nothing, is no name's.
+    pub fn homes(&self) -> std::collections::HashMap<usize, &[String]> {
+        let mut homes: std::collections::HashMap<usize, &[String]> = std::collections::HashMap::new();
+        let (given_on, declared): (Vec<_>, Vec<_>) = self.exports.iter().partition(|(path, ..)| matches!(&path[..], [m] if m == "Prelude"));
+        for (path, _, u, _) in declared.into_iter().chain(given_on) {
+            homes.entry(*u).or_insert(path);
+        }
+        let members = self.types.iter().map(|(u, _, ms)| (u, ms)).chain(self.effect_ops.iter().chain(&self.fields).map(|(u, ms)| (u, ms)));
+        for (owner, ms) in members {
+            let Some(&home) = homes.get(owner) else { continue };
+            for (_, u) in ms {
+                homes.entry(*u).or_insert(home);
+            }
+        }
+        homes
+    }
+}
+
 /// A type's constructors, or an effect's operations: each name, with its
 /// unique.
 pub type Members = Vec<(String, usize)>;

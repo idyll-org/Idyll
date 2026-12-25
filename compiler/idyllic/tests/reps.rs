@@ -14,30 +14,18 @@ fn checked(src: &str) -> idyllic_typecheck::TypeCheckResult {
     out.checked.expect("checked")
 }
 
-/// Every binder of the program's own (not the prelude's), with its
+/// Every binder of the program's own (not Std's), with its
 /// representation, in the order they appear.
 fn binders(src: &str) -> Vec<(String, Rep)> {
     let mut tc = checked(src);
     let program = tc.program.clone().expect("a program");
-    let prelude = tc.prelude_lets.len();
     let mut out = Vec::new();
     let scope = tc.typer.scope();
     // the scope at each level the top-level `let`s reach, which is where
     // the recursive definitions are
     let mut scopes = vec![scope.clone()];
-    // the prelude's top-level `let`s, walked past without a look at them
-    let (mut s, mut c) = (scope, program);
-    while s.len() < prelude {
-        let Core::Let(x, rhs, body) = &*c.clone() else { break };
-        s = tc.typer.define(&s, x, rhs);
-        scopes.push(s.clone());
-        c = body.clone();
-    }
-    walk(&mut tc.typer, &s, &c, &mut out, &mut scopes);
+    walk(&mut tc.typer, &scope, &program, &mut out, &mut scopes);
     for d in tc.rec_defs.clone() {
-        if d.lvl < prelude {
-            continue;
-        }
         let Some(s) = scopes.iter().find(|s| s.len() == d.lvl).cloned() else { continue };
         walk(&mut tc.typer, &s, &d.core, &mut out, &mut Vec::new());
     }

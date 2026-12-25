@@ -106,6 +106,11 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
         std: idyllic::stdlib::compiled(),
         cfg: idyllic_parser::Cfg::default(),
     };
+    if let Some(mut modules) = crate::std_copy::modules(&disk) {
+        let this = modules.iter().position(|m| m.disk == disk).unwrap_or(0);
+        modules[this].text = text.clone();
+        return Ok(Read { package: idyllic::stdlib::NAME.into(), modules, this, ..alone(Vec::new()) });
+    }
     let Some(root) = crate::package::enclosing_root(&disk) else { return Ok(alone(Vec::new())) };
     let deps = match crate::pipeline::dependencies(&root, crate::Profile::Debug) {
         Ok(deps) => deps,
@@ -360,7 +365,7 @@ pub struct Occ {
 pub struct Index {
     /// in order of module, then of where they are
     pub occs: Vec<Occ>,
-    /// every name the package and the prelude bind, by unique
+    /// every name the package binds, by unique
     pub info: HashMap<usize, Info>,
     /// where each name is bound in the package: its first binding
     /// occurrence
@@ -478,7 +483,7 @@ pub fn short(text: &str) -> &str {
     if last.len() > 1 { last.trim_start_matches('#') } else { last }
 }
 
-/// What the HIR binds, the prelude's as well as the package's, with what
+/// What the HIR binds, with what
 /// each is and where its type is kept.
 fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, Info> {
     let mut info = HashMap::new();
@@ -742,8 +747,8 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
         let traits: HashSet<usize> = p.traits.iter().copied().collect();
         let effects: HashSet<usize> = p.names.effect_ops.iter().map(|(u, _)| *u).collect();
         let methods: HashSet<usize> = p.names.methods.iter().map(|(u, _)| *u).collect();
-        let mut home: HashMap<usize, String> = HashMap::new();
-        for (path, name, u, _) in &p.names.exports {
+        let homes = p.names.homes();
+        for (_, name, u, _) in &p.names.exports {
             let kind = if traits.contains(u) {
                 Kind::Trait
             } else if types.contains(u) {
@@ -755,17 +760,13 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
             } else {
                 Kind::Value
             };
-            // (a `@pub use` gives on what another module has: the first is
-            // where it is declared, which comes first)
-            if !out.contains_key(u) {
-                home.insert(*u, module(path));
-                out.insert(*u, (module(path), name.clone(), kind));
-            }
+            // (where it is declared, whichever module gives it on)
+            out.entry(*u).or_insert_with(|| (module(homes[u]), name.clone(), kind));
         }
         let members = [(&p.names.types.iter().map(|(u, _, m)| (*u, m.clone())).collect::<Vec<_>>(), Kind::Constructor), (&p.names.effect_ops, Kind::Operation), (&p.names.fields, Kind::Field)];
         for (owners, kind) in members {
             for (owner, ms) in owners {
-                let at = home.get(owner).cloned().unwrap_or_else(|| alias.to_string());
+                let at = homes.get(owner).map_or_else(|| alias.to_string(), |path| module(path));
                 for (name, u) in ms {
                     out.entry(*u).or_insert((at.clone(), name.clone(), kind));
                 }
@@ -966,7 +967,6 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
             None => {
                 let (module_name, name, kind) = match (index.external.get(&o.unique), index.info.get(&o.unique)) {
                     (Some((m, x, k)), _) => (m.clone(), x.clone(), *k),
-                    (None, Some(i)) if !index.own.contains(&o.unique) => ("Prelude".to_string(), short(&i.text).to_string(), i.kind),
                     // (bound nowhere it is written: the parser's)
                     (None, Some(_)) => continue,
                     (None, None) => match builtin(o.unique) {

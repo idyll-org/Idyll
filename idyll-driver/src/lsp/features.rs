@@ -9,6 +9,7 @@ use super::state::{guarded, Facts, Package};
 use super::text::{uri_of, Encoding, Lines, Shift};
 use crate::editor::names::{self, Index, Kind, Names, Occ, Target};
 use crate::editor::tree;
+use crate::std_copy;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -68,18 +69,14 @@ fn meaning(index: &Index, o: &Occ) -> usize {
 pub enum Home {
     /// in a module of the package
     Module(usize, (usize, usize)),
-    /// in a file on disk: Std's, or the prelude's, written out
+    /// in a file on disk: Std's, written out
     File(PathBuf, String, (usize, usize)),
 }
 
-/// The module and name another package (or the prelude) gives `u` as.
+/// The module that declares `u`, a name another package gives (or another
+/// part of this one), its name there, and what it is.
 fn external(at: &At, u: usize) -> Option<(String, String, Kind)> {
-    let index = &at.facts.index;
-    if let Some((m, x, k)) = index.external.get(&u) {
-        return Some((m.clone(), x.clone(), *k));
-    }
-    let info = index.info.get(&u)?;
-    (!index.own.contains(&u)).then(|| ("Prelude".to_string(), names::short(&info.text).to_string(), info.kind))
+    at.facts.index.external.get(&u).cloned()
 }
 
 /// Where the name `u` is defined.
@@ -97,7 +94,7 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
         // definition's first equation, rather than its signature)
         return Some(Home::Module(m, equation(text, span, &name).unwrap_or(span)));
     }
-    let (file, text) = source_of(&module)?;
+    let (file, text) = std_copy::file(&module)?;
     let span = declared(&text, &name, kind)?;
     Some(Home::File(file, text, span))
 }
@@ -108,64 +105,6 @@ fn own_module(at: &At, module: &str) -> Option<usize> {
     let read = &at.pkg.read;
     let path = if module == read.package { "" } else { module.strip_prefix(&format!("{}.", read.package))? };
     read.modules.iter().position(|m| m.path.join(".") == path)
-}
-
-/// The source of a module of Std, or of the prelude, as a file on disk (in
-/// a directory of the user's cache, made for these sources): where going
-/// to a definition Std gives lands.
-pub fn source_of(module: &str) -> Option<(PathBuf, String)> {
-    let (rel, text): (String, &str) = if module == "Prelude" {
-        ("prelude.idl".to_string(), idyllic::pipeline::PRELUDE)
-    } else {
-        let path = if module == idyllic::stdlib::NAME { "" } else { module.strip_prefix("Std.")? };
-        let (p, text) = idyllic::stdlib::MODULES.iter().find(|(p, _)| *p == path)?;
-        let rel = if p.is_empty() { "Lib.idl".to_string() } else { format!("{}.idl", p.replace('.', "/")) };
-        (rel, *text)
-    };
-    let dir = sources_dir()?;
-    let file = dir.join(&rel);
-    let is_file = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
-    if !is_file || std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
-        crate::user_dirs::ensure(file.parent()?).ok()?;
-        replace(&file, text).ok()?;
-    }
-    Some((file, text.to_string()))
-}
-
-/// Put `text` at `file` by writing it beside it and renaming it over: what
-/// was there, a link included, is replaced rather than written through.
-fn replace(file: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .and_then(|()| std::fs::rename(&tmp, file));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
-}
-
-/// The directory Std's sources are written out to: one for each set of
-/// them, so that a server of another `idyll` never reads this one's.
-fn sources_dir() -> Option<PathBuf> {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    let mut eat = |s: &str| {
-        for b in s.bytes() {
-            hash ^= b as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-    };
-    eat(idyllic::pipeline::PRELUDE);
-    for (p, t) in idyllic::stdlib::MODULES {
-        eat(p);
-        eat(t);
-    }
-    Some(crate::user_dirs::cache_dir()?.join(format!("std-{hash:016x}")))
 }
 
 /// Where `name`, a `kind`, is declared in `text`: the name itself, in the
@@ -431,7 +370,7 @@ pub fn prepare_rename(at: &At) -> Result<Value, String> {
     let o = occ_at(index, at.module, at.offset).ok_or("there is no name here to rename")?;
     let u = meaning(index, &o);
     if !index.own.contains(&u) {
-        let whose = external(at, u).map_or("the prelude".to_string(), |e| e.0);
+        let whose = external(at, u).map_or("Idyll itself".to_string(), |e| e.0);
         return Err(format!("`{}` is defined outside the package, in {whose}, and cannot be renamed here", &at.text[o.span.0..o.span.1]));
     }
     Ok(json!({ "range": at.lines().range(o.span), "placeholder": &at.text[o.span.0..o.span.1] }))
@@ -1032,17 +971,14 @@ pub fn document_symbols(text: &str, encoding: Encoding) -> Value {
 
 /// `workspace/symbol`: what the REPL's `Ctrl-F` finds for `query` (by name,
 /// fuzzily; or, for a type such as `Int -> String` or `: Bool`, by type),
-/// among the declarations of every package open, the prelude's, and those
-/// of Std and each dependency; the best 100, each where it is declared.
+/// among the declarations of every package open, and those of Std and each
+/// dependency; the best 100, each where it is declared.
 pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding: Encoding, docs: &HashMap<PathBuf, String>) -> Value {
     let mut all: Vec<idyllic::pipeline::Declaration> = Vec::new();
     let mut seen_packages: HashSet<String> = HashSet::new();
     for (pkg, facts) in packages {
         if let Some(checked) = facts.analysis.checked.as_ref() {
-            let own = idyllic::pipeline::declarations(checked, &facts.analysis.spans, &facts.analysis.sources);
-            // (the prelude once, whichever package is first)
-            let prelude_had = !seen_packages.insert("\u{0}prelude".to_string());
-            all.extend(own.into_iter().filter(|d| !(d.prelude && prelude_had)));
+            all.extend(idyllic::pipeline::declarations(checked, &facts.analysis.spans, &facts.analysis.sources));
         }
         for (name, p) in pkg.read.compiled() {
             if seen_packages.insert(name.to_string()) {
@@ -1053,8 +989,8 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
     let decls = crate::find::Decl::all(&all, &|_| false);
     let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !crate::find::hidden(&d.name)).collect();
     let index = crate::find::Index::new(decls);
-    // where each is: a file of a package open, or the prelude's or Std's
-    // source as written out, read once each
+    // where each is: a file of a package open, or Std's source as written
+    // out, read once each
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
     let mut out = Vec::new();
     for hit in index.search(query, 100) {
@@ -1063,7 +999,7 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
         let decl = kept.get(hit.decl).copied();
         let last = d.name.rsplit('.').next().unwrap_or(&d.name).to_string();
         let place: Option<(PathBuf, (usize, usize))> = match decl {
-            Some(x) if x.package.is_none() && !x.prelude => {
+            Some(x) if x.home.is_none() => {
                 let file = PathBuf::from(&x.file);
                 let text = texts.entry(file.clone()).or_insert_with(|| {
                     packages.iter().flat_map(|(p, _)| &p.read.modules).find(|m| m.disk == file).map_or_else(String::new, |m| m.text.clone())
@@ -1073,18 +1009,7 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
                 Some((file, name_in(text, (line_start, line_end), &last).unwrap_or((line_start, line_start))))
             }
             Some(x) => {
-                let module = if x.prelude {
-                    "Prelude".to_string()
-                } else {
-                    d.name.rsplit_once('.').map_or(d.name.clone(), |(m, _)| m.to_string())
-                };
-                // (a constructor is under its type, which is under its module)
-                let module = if matches!(d.kind, crate::find::Kind::Constructor) && source_of(&module).is_none() {
-                    module.rsplit_once('.').map_or(module.clone(), |(m, _)| m.to_string())
-                } else {
-                    module
-                };
-                source_of(&module).and_then(|(file, text)| {
+                x.home.as_deref().and_then(std_copy::file).and_then(|(file, text)| {
                     let kind = match d.kind {
                         crate::find::Kind::Constructor => Kind::Constructor,
                         crate::find::Kind::Operation => Kind::Operation,
@@ -1340,8 +1265,7 @@ pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, us
 }
 
 /// A hint's text as the parts of a label, each type named in it a part of
-/// its own that goes to the type's declaration: in the package, the
-/// prelude, or Std.
+/// its own that goes to the type's declaration: in the package, or Std.
 fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
     let mut parts: Vec<Value> = Vec::new();
@@ -1361,10 +1285,10 @@ fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>,
             homes
                 .entry(short.clone())
                 .or_insert_with(|| {
-                    // the package's own type of that name, else the prelude's, else
-                    // one another package gives
+                    // the package's own type of that name, else the one the
+                    // prelude gives, else one another package does
                     let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own.contains(u)).map(|(u, _)| *u).next();
-                    let prelude = || index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && !index.own.contains(u)).map(|(u, _)| *u).next();
+                    let prelude = || at.facts.analysis.module.prelude.get(&short).copied();
                     let other = || index.external.iter().filter(|(_, (_, x, k))| *k == Kind::Type && *x == short).map(|(u, _)| *u).next();
                     let u = own.or_else(prelude).or_else(other)?;
                     home_of(at, u).map(|h| location(at, &h, docs))

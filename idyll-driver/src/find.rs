@@ -101,6 +101,10 @@ impl Decl {
                     (Kind::Constructor, Some((ty, ctor))) if bare(ty) => operator(ctor),
                     _ => operator(&d.name),
                 };
+                // a library's declaration comes with neither its place nor
+                // its comment: Std's are read from its sources
+                let place = d.home.as_deref().and_then(|home| library::place(home, &d.name));
+                let own = (!d.prelude && d.package.is_none()).then(|| (d.file.clone(), d.line));
                 Decl {
                     name: d.name.clone(),
                     spelling,
@@ -112,21 +116,10 @@ impl Decl {
                     kind,
                     detail: d.shown.clone(),
                     shape: kind.is_value().then(|| shape::Sig::of_core(&d.ty)),
-                    doc: d.doc.clone(),
+                    doc: d.doc.clone().or_else(|| place.as_ref()?.doc.clone()),
                     prelude: d.prelude || d.package.is_some(),
-                    location: (!d.prelude && d.package.is_none()).then(|| (d.file.clone(), d.line)),
+                    location: own.or_else(|| place.map(|p| (p.file, p.line))),
                 }
-            })
-            .map(|mut d: Decl| {
-                // a library's declaration comes with neither its place nor
-                // its comment: Std's are read from its sources
-                if d.module == idyllic::stdlib::NAME {
-                    if let Some(place) = library::place(&d.name) {
-                        d.location = Some((place.file, place.line));
-                        d.doc = d.doc.or(place.doc);
-                    }
-                }
-                d
             })
             .collect()
     }
@@ -156,18 +149,14 @@ pub mod library {
         pub doc: Option<String>,
     }
 
-    /// `Std.Collections.Vector.len`'s place, and a constructor's
-    /// (`Std.Either.Either.Left`), if Std's sources have it.
-    pub fn place(name: &str) -> Option<Place> {
-        let rest = name.strip_prefix(idyllic::stdlib::NAME)?.strip_prefix('.')?;
-        let (module, word) = rest.rsplit_once('.').unwrap_or(("", rest));
-        let index = index();
-        if let Some(p) = index.get(&(module.to_string(), word.to_string())) {
-            return Some(p.clone());
-        }
-        // a constructor, under its type
-        let (module, ty) = module.rsplit_once('.').unwrap_or(("", module));
-        index.get(&(module.to_string(), format!("{ty}.{word}"))).cloned()
+    /// The place of `name`, which the module `home` of Std's declares, if
+    /// Std's sources have it: `Std.Collections.Vector.len`, written in full,
+    /// or as the prelude has it (`showInt`), and a constructor under its
+    /// type (`Std.Either.Either.Left`, `Maybe.Just`).
+    pub fn place(home: &str, name: &str) -> Option<Place> {
+        let module = home.strip_prefix(idyllic::stdlib::NAME)?.trim_start_matches('.');
+        let word = name.strip_prefix(home).map_or(name, |rest| rest.trim_start_matches('.'));
+        index().get(&(module.to_string(), word.to_string())).cloned()
     }
 
     /// Every module's top-level names, found once.

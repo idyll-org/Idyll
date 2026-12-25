@@ -16,7 +16,6 @@
 
 use crate::pipeline::{self, CompiledPackage, Deps, ModuleFile, Options, PackageSource};
 use std::cell::OnceCell;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -118,47 +117,6 @@ pub fn named(name: &str, dir: &std::path::Path, root: bool) -> Result<(), String
         return Ok(());
     }
     Err(format!("only the standard library is called `{NAME}`, and every package has it: call this package something else"))
-}
-
-/// What Std says of `name`, as the prelude gives it (`showInt`,
-/// `Maybe.Just`): the comment above where it is declared.
-pub fn doc(name: &str) -> Option<String> {
-    static DOCS: OnceLock<HashMap<&str, String>> = OnceLock::new();
-    let docs = DOCS.get_or_init(|| {
-        let given = MODULES.iter().find(|(m, _)| *m == idyllic_rename::PRELUDE).map_or("", |(_, text)| *text);
-        // `@pub use Std.Maybe (Maybe)`: the module, and what is taken from it
-        let mut docs = HashMap::new();
-        for line in given.split("@pub use ").skip(1) {
-            let module = line.split([' ', '\n']).next().unwrap_or("").trim_start_matches("Std.");
-            let Some((_, text)) = MODULES.iter().find(|(m, _)| *m == module) else { continue };
-            for (declared, doc) in declared(text) {
-                docs.entry(declared).or_insert(doc);
-            }
-        }
-        docs
-    });
-    docs.get(name).cloned()
-}
-
-/// Each name `text` declares at its top level, with the comment above it (or
-/// above the attributes it has).
-fn declared(text: &str) -> Vec<(&str, String)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let mut words = line.split(' ').map(|w| w.trim_start_matches('(').trim_end_matches(')'));
-        let name = match words.next() {
-            Some("data" | "record" | "effect") => words.next(),
-            Some("trait") => line.split(" (").next().and_then(|head| head.rsplit(' ').next()),
-            Some(first) if words.next() == Some(":") => Some(first),
-            _ => None,
-        };
-        let above = (0..i).rev().find(|&k| !lines[k].starts_with('@')).map_or(0, |k| k + 1);
-        if let (Some(name), Some(doc)) = (name, pipeline::doc_above(&lines, above)) {
-            out.push((name, doc));
-        }
-    }
-    out
 }
 
 /// The package to compile: its modules, as files of `lib/Std/src/`.

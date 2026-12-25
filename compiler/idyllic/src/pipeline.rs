@@ -80,8 +80,12 @@ pub struct Declaration {
     pub column: usize,
     /// the `--` comment on the lines just above it, if there is one
     pub doc: Option<String>,
-    /// the package it comes from, if a dependency (`Std`) declares it
+    /// the package it comes from, if a dependency (`Std`) declares it and a
+    /// program reaches it with a `use`
     pub package: Option<String>,
+    /// the module that declares it, in full (`Std.Num.Int`), if a
+    /// dependency's does: the prelude's names have one too
+    pub home: Option<String>,
 }
 
 /// What a package is compiled against: every package it depends on,
@@ -900,9 +904,11 @@ pub(crate) fn with_std<R>(package: &str, deps: Deps<'_>, f: impl FnOnce(Deps<'_>
 /// there is, or any other package, which may.
 pub(crate) fn to_link<'a>(checked: &typecheck::TypeCheckResult, deps: &[&'a CompiledPackage]) -> Vec<&'a CompiledPackage> {
     let others = deps.iter().any(|p| p.name != crate::stdlib::NAME);
+    // (an answer is shown with its `showInt`)
+    let shown = checked.program.is_some() && !checked.ran_main;
     deps.iter()
         .copied()
-        .filter(|p| p.name != crate::stdlib::NAME || others || typecheck::packages::uses(checked, p))
+        .filter(|p| p.name != crate::stdlib::NAME || others || shown || typecheck::packages::uses(checked, p))
         .collect()
 }
 
@@ -1756,6 +1762,7 @@ struct SentDeclaration {
     column: usize,
     doc: Option<String>,
     package: Option<String>,
+    home: Option<String>,
 }
 
 impl From<&Declaration> for SentDeclaration {
@@ -1772,15 +1779,16 @@ impl From<&Declaration> for SentDeclaration {
             column: d.column,
             doc: d.doc.clone(),
             package: d.package.clone(),
+            home: d.home.clone(),
         }
     }
 }
 
 impl SentDeclaration {
     fn into_declaration(self) -> Declaration {
-        let SentDeclaration { name, kind, ty, shown, prelude, span, file, line, column, doc, package } = self;
+        let SentDeclaration { name, kind, ty, shown, prelude, span, file, line, column, doc, package, home } = self;
         let ty = std::rc::Rc::new(postcard::from_bytes(&ty).expect("a type reads back"));
-        Declaration { name, kind, ty, shown, prelude, span, file, line, column, doc, package }
+        Declaration { name, kind, ty, shown, prelude, span, file, line, column, doc, package, home }
     }
 }
 
@@ -1812,6 +1820,7 @@ pub fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::S
                 column: column + 1,
                 doc: doc_above(lines, line),
                 package: None,
+                home: None,
             })
         })
         .collect()
@@ -1833,9 +1842,10 @@ fn own_lines_from(lines: &[&str], line: usize, name: &str) -> usize {
 }
 
 /// What a package depended on gives its dependents, as declarations: each
-/// public name, written in full (`Std.Collections.List.map`), with its type;
-/// and what Std's `Prelude` gives as every module has it, `showInt`, its
-/// constructors under their types as anywhere, `Maybe.Just`.
+/// public name, written in full (`Std.Collections.List.map`), with its type.
+/// What Std's `Prelude` gives is written as every module has it, `showInt`,
+/// a constructor under its type as anywhere, `Maybe.Just`, and not in full
+/// besides.
 pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
     use typecheck::DeclKind;
     let types: std::collections::HashMap<usize, &std::rc::Rc<typecheck::core::Core>> =
@@ -1859,14 +1869,17 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
     }
     let mut seen = std::collections::HashSet::new();
     public.retain(|(path, name, u)| seen.insert((path.clone(), name.clone(), *u)));
-    let prelude = |path: &[String]| package == rename::STD && path.first().is_some_and(|m| m == rename::PRELUDE);
+    let from_prelude = |path: &[String]| package == rename::STD && path.first().is_some_and(|m| m == rename::PRELUDE);
+    let given: std::collections::HashSet<usize> = public.iter().filter(|(path, ..)| from_prelude(path)).map(|(.., u)| *u).collect();
+    let homes = p.names.homes();
+    let dotted = |path: &[String]| std::iter::once(package).chain(path.iter().map(String::as_str)).collect::<Vec<_>>().join(".");
     let mut out = Vec::new();
     for (path, name, u) in &public {
         let Some(ty) = types.get(u) else { continue };
-        if prelude(path) {
-            if path.len() == 1 && ctors.contains(u) {
-                continue;
-            }
+        let prelude = from_prelude(path);
+        // (each once; and a constructor the prelude has bare, under its type)
+        if given.contains(u) && !prelude || prelude && path.len() == 1 && ctors.contains(u) {
+            continue;
         }
         let kind = if datas.contains(u) {
             DeclKind::Type
@@ -1879,27 +1892,20 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
         } else {
             DeclKind::Value
         };
-        if prelude(path) {
-            let name = path[1..].iter().chain(std::iter::once(name)).cloned().collect::<Vec<_>>().join(".");
-            let doc = crate::stdlib::doc(&name);
-            let shown = ty.to_string();
-            let (span, file) = (Span::new(0, 0), "<prelude>".to_string());
-            out.push(Declaration { name, kind, ty: (*ty).clone(), shown, prelude: true, span, file, line: 0, column: 0, doc, package: None });
-            continue;
-        }
-        let full = std::iter::once(package.to_string()).chain(path.iter().cloned()).chain(std::iter::once(name.clone()));
+        let within = if prelude { path[1..].join(".") } else { dotted(path) };
         out.push(Declaration {
-            name: full.collect::<Vec<_>>().join("."),
+            name: if within.is_empty() { name.clone() } else { format!("{within}.{name}") },
             kind,
             ty: (*ty).clone(),
             shown: ty.to_string(),
-            prelude: false,
+            prelude,
             span: Span::new(0, 0),
             file: format!("<{package}>"),
             line: 0,
             column: 0,
             doc: None,
-            package: Some(package.to_string()),
+            package: (!prelude).then(|| package.to_string()),
+            home: homes.get(u).map(|path| dotted(path)),
         });
     }
     out
@@ -1907,7 +1913,7 @@ pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
 
 /// The `--` comment on the lines just above line `line` (zero-based) of
 /// `lines`, without its dashes.
-pub(crate) fn doc_above(lines: &[&str], line: usize) -> Option<String> {
+fn doc_above(lines: &[&str], line: usize) -> Option<String> {
     let mut doc: Vec<&str> = lines[..line.min(lines.len())]
         .iter()
         .rev()

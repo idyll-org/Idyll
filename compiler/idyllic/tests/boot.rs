@@ -317,14 +317,12 @@ fn boot_parses_as_this_compiler_does() {
 
 #[test]
 fn boot_renames_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs(),
-        |src| renamed(&prelude, src),
+        |src| renamed(src),
         renumbered,
     );
 }
@@ -475,30 +473,26 @@ const RENAME_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_renames_the_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> =
         RENAME_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| renamed(&prelude, src),
+        |src| renamed(src),
         renumbered,
     );
 }
 
 #[test]
 fn boot_orders_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["scc", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs(),
-        |src| scced(&prelude, src),
+        |src| scced(src),
         renumbered,
     );
 }
@@ -569,8 +563,6 @@ const SCC_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_orders_the_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> = RENAME_CORNERS
         .iter()
         .chain(SCC_CORNERS)
@@ -579,41 +571,38 @@ fn boot_orders_the_corners_as_this_compiler_does() {
         .collect();
     agree_on(
         boot(),
-        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["scc", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| scced(&prelude, src),
+        |src| scced(src),
         renumbered,
     );
 }
 
-/// The files `types --with _Std.txt` reads, beside the programs: the
-/// prelude, and Std's manifest and modules (see `harness::manifest`), the
-/// package a program that does not rename after the prelude alone is
-/// checked with.
-fn prelude_and_std() -> Vec<(String, String)> {
+/// The files `--with _Std.txt` reads, beside the programs: Std's manifest
+/// and modules (see `harness::manifest`), the package every program depends
+/// on, whose `Prelude` says what is in its scope.
+fn std_files() -> Vec<(String, String)> {
     let (manifest, files) = manifest("Std", &std_modules());
-    let mut out = vec![("_prelude.txt".to_string(), idyllic::pipeline::PRELUDE.to_string()), ("_Std.txt".to_string(), manifest)];
+    let mut out = vec![("_Std.txt".to_string(), manifest)];
     out.extend(files);
     out
 }
 
-/// `prelude_and_std`, as `agree_on` takes them.
+/// [`std_files`], as `agree_on` takes them.
 fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
     files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect()
 }
 
 #[test]
 fn boot_checks_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs(),
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -622,16 +611,14 @@ fn boot_checks_as_this_compiler_does() {
 /// as the driver checks it (`harness::std_checked`).
 #[test]
 fn boot_checks_std_as_a_package_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let (manifest, _) = manifest("Std", &std_modules());
     agree_on(
         boot(),
-        &["package", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
+        &["package", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &[("Std".to_string(), manifest)],
-        |_| typed_std_package(&prelude),
+        |_| typed_std_package(),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1024,8 +1011,6 @@ const COMPACT_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_checks_linear_types_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let mut programs: Vec<(String, String)> =
         STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
     programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
@@ -1043,18 +1028,16 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     }
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--std", "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--cfg", cfg_key(), "--std", "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| typed_std(&prelude, src),
+        |src| typed_std(src),
         |d| renumbered_by(d, '?'),
     );
 }
 
 #[test]
 fn boot_checks_the_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> = TYPE_CORNERS
         .iter()
         .chain(VIEW_CORNERS)
@@ -1065,10 +1048,10 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         .collect();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1149,26 +1132,26 @@ fn shared_programs() -> Vec<(String, String)> {
 }
 
 /// Each of [`shared_programs`] checked by boot/ within a bound far above
-/// what it takes (a second or two, most of it the prelude) and far below
+/// what it takes (a second or two, most of it Std) and far below
 /// what it took when it spelled them out (minutes, or for ever), on its
 /// own, so that one that regresses is named and stopped; and then as this
 /// compiler checks it.
 #[test]
 fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs = shared_programs();
     if let Ok(exe) = boot() {
         let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory for the programs");
-        std::fs::write(dir.join("_prelude.txt"), source).expect("the prelude written");
+        for (file, text) in std_files() {
+            std::fs::write(dir.join(file), text).expect("Std written");
+        }
         let most = std::time::Duration::from_secs(60);
         for (name, src) in &programs {
             let file = format!("{name}.idl");
             std::fs::write(dir.join(&file), src).expect("a program written");
             let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
             let mut child = Command::new(&exe)
-                .args(["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", &file])
+                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt", &file])
                 .current_dir(&dir)
                 .stdout(out)
                 .spawn()
@@ -1193,10 +1176,10 @@ fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
     }
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1322,9 +1305,7 @@ const STD_VEC_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_checks_programs_with_std_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let programs: Vec<(String, String)> = PACKAGE_CORNERS
         .iter()
         .map(|src| src.to_string())
@@ -1334,10 +1315,10 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         .collect();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1361,21 +1342,20 @@ const MATCH_PATTERN_PROGRAMS: &[&str] = &[
 
 #[test]
 fn boot_matches_on_another_packages_match_patterns_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let modules = vec![(Vec::new(), MATCH_PATTERN_PACKAGE.to_string())];
-    let dep = package_compiled(&prelude, "Util", &modules).expect("the package checks");
+    let dep = package_compiled("Util", &modules).expect("the package checks");
     let (manifest, files) = manifest("Util", &modules);
-    let mut extra = vec![("_prelude.txt".to_string(), source.to_string()), ("_Util.txt".to_string(), manifest)];
+    let mut extra = std_files();
+    extra.push(("_Util.txt".to_string(), manifest));
     extra.extend(files);
     let programs: Vec<(String, String)> =
         MATCH_PATTERN_PROGRAMS.iter().enumerate().map(|(i, src)| (format!("match-pattern-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Util.txt"],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt", "--with", "_Util.txt"],
         &borrowed(&extra),
         &programs,
-        |src| typed_with(&prelude, "Util", &dep, src),
+        |src| typed_with("Util", &dep, src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1528,25 +1508,23 @@ fn boot_parses_the_cfg_corners_as_this_compiler_does() {
 
 #[test]
 fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
     for (_, cfg) in cfgs() {
-        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
         let from = Reading { cfg: cfg.clone(), dir: None };
         let key = cfg.key();
         agree_on(
             boot(),
-            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["rename", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &cfg_programs(),
-            |src| renamed_in(&from, &prelude, src),
+            |src| renamed_in(&from, src),
             renumbered,
         );
         agree_on(
             boot(),
-            &["scc", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["scc", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &cfg_programs(),
-            |src| scced_in(&from, &prelude, src),
+            |src| scced_in(&from, src),
             renumbered,
         );
     }
@@ -1554,46 +1532,55 @@ fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
 
 #[test]
 fn boot_checks_the_cfg_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
     for (_, cfg) in cfgs() {
-        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
         let from = Reading { cfg: cfg.clone(), dir: None };
         let key = cfg.key();
         agree_on(
             boot(),
-            &["types", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["types", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &cfg_programs(),
-            |src| typed_in(&from, &prelude, src),
+            |src| typed_in(&from, src),
             |d| renumbered_by(d, '?'),
         );
     }
 }
 
-/// The prelude is read with the platform alone (`Cfg::platform`): its
-/// `@cfg`s do not see a build's flags, its profile or whether it is a test.
-/// (The prelude has none; this one is given some.)
+/// A Std whose prelude gives on names that `@cfg` picks among: by a flag,
+/// by what a build is for, and by the platform.
+const FLAGGED_STD: [(&str, &str); 2] = [
+    ("Prelude", "@pub\nuse Flags.*\n"),
+    (
+        "Flags",
+        "@pub\n@cfg(fast)\nwhenFast = ()\n@pub\n@cfg(not(fast))\nnotFast = ()\n\
+         @pub\n@cfg(any(test, release, feature = \"gpu\"))\nwhenTested = ()\n@pub\n@cfg(not(any(test, release, feature = \"gpu\")))\nnotTested = ()\n\
+         @pub\n@cfg(windows)\nonWindows = ()\n@pub\n@cfg(not(windows))\nnotWindows = ()\n",
+    ),
+];
+
+/// Std is read with the platform alone (`Cfg::platform`): its `@cfg`s do
+/// not see a build's flags, its profile or whether it is a test, so the
+/// names in every program's scope are the same whatever the build.
 #[test]
-fn boot_reads_the_prelude_with_the_platform_as_this_compiler_does() {
-    let source = format!(
-        "{}\n@cfg(fast)\nwhenFast : Int\nwhenFast = 1\n@cfg(not(fast))\nnotFast : Int\nnotFast = 2\n@cfg(any(test, release, feature = \"gpu\"))\nwhenTested : Int\nwhenTested = 3\n@cfg(not(any(test, release, feature = \"gpu\")))\nnotTested : Int\nnotTested = 3\n@cfg(windows)\nonWindows : Int\nonWindows = 4\n@cfg(not(windows))\nnotWindows : Int\nnotWindows = 4\n",
-        idyllic::pipeline::PRELUDE
-    );
-    let programs: Vec<(String, String)> = ["whenFast", "notFast", "whenTested", "notTested", "onWindows", "notWindows"]
-        .iter()
-        .enumerate()
-        .map(|(i, x)| (format!("platform-{i:02}"), format!("x = {x}")))
-        .collect();
+fn boot_reads_std_with_the_platform_as_this_compiler_does() {
+    let modules: Vec<(Vec<String>, String)> = FLAGGED_STD.iter().map(|(path, text)| (vec![path.to_string()], text.to_string())).collect();
+    let (manifest, files) = manifest("Std", &modules);
+    let mut extra = vec![("_Std.txt".to_string(), manifest)];
+    extra.extend(files);
+    let names = ["whenFast", "notFast", "whenTested", "notTested", "onWindows", "notWindows"];
+    let programs: Vec<(String, String)> =
+        names.iter().enumerate().map(|(i, x)| (format!("platform-{i:02}"), format!("x = {x}"))).collect();
     for (_, cfg) in cfgs() {
-        let prelude = program_cfg(&source, &cfg.platform()).expect("the prelude parses");
-        let from = Reading { cfg: cfg.clone(), dir: None };
-        let key = cfg.key();
+        let std = package_names("Std", &modules, &cfg.platform());
+        // (here: one of each two is there, and never the one a build decides)
+        let given = |x: &str| renamed_after(&std, &cfg, &format!("x = {x}")) != "(error)";
+        assert_eq!(names.map(given), [false, true, false, true, cfg!(windows), !cfg!(windows)]);
         agree_on(
             boot(),
-            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", &source)],
+            &["rename", "--cfg", &cfg.key(), "--with", "_Std.txt"],
+            &borrowed(&extra),
             &programs,
-            |src| renamed_in(&from, &prelude, src),
+            |src| renamed_after(&std, &cfg, src),
             renumbered,
         );
     }
@@ -1671,8 +1658,6 @@ fn embed_programs(dir: &std::path::Path) -> Vec<(String, String)> {
 #[test]
 fn boot_embeds_as_this_compiler_does() {
     let dir = embedded_files("files");
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs = embed_programs(&dir);
     let dir_arg = dir.to_string_lossy().into_owned();
     // beside the files, and (absolute paths alone agreeing) with no directory
@@ -1680,26 +1665,26 @@ fn boot_embeds_as_this_compiler_does() {
         let key = from.cfg.key();
         agree_on(
             boot(),
-            &["rename", "--cfg", &key, "--dir", &dir_arg, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["rename", "--cfg", &key, "--dir", &dir_arg, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &programs,
-            |src| renamed_in(&from, &prelude, src),
+            |src| renamed_in(&from, src),
             renumbered,
         );
         agree_on(
             boot(),
-            &["scc", "--dir", &dir_arg, "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["scc", "--dir", &dir_arg, "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &programs,
-            |src| scced_in(&from, &prelude, src),
+            |src| scced_in(&from, src),
             renumbered,
         );
         agree_on(
             boot(),
-            &["types", "--cfg", &key, "--prelude", "_prelude.txt", "--dir", &dir_arg],
-            &[("_prelude.txt", source)],
+            &["types", "--cfg", &key, "--with", "_Std.txt", "--dir", &dir_arg],
+            &borrowed(&std_files()),
             &programs,
-            |src| typed_in(&from, &prelude, src),
+            |src| typed_in(&from, src),
             |d| renumbered_by(d, '?'),
         );
     }
@@ -1708,19 +1693,19 @@ fn boot_embeds_as_this_compiler_does() {
     let slashed = format!("{dir_arg}/");
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--dir", &slashed, "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--dir", &slashed, "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| renamed_in(&from, &prelude, src),
+        |src| renamed_in(&from, src),
         renumbered,
     );
     let absolute: Vec<(String, String)> = programs.iter().filter(|(_, src)| src.contains(&dir_arg) || !src.contains(".txt")).cloned().collect();
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &absolute,
-        |src| renamed(&prelude, src),
+        |src| renamed(src),
         renumbered,
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1749,16 +1734,14 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
         let shown = if path.is_empty() { "-".to_string() } else { path.join(".") };
         manifest.push_str(&format!("{shown} {}\n", file.display()));
     }
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     for cfg in [harness_cfg(), harness_cfg().with_flags("fast")] {
         let key = cfg.key();
         agree_on(
             boot(),
-            &["package", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["package", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &[("Main".to_string(), manifest.clone())],
-            |_| typed_package(&prelude, "Main", &modules, &cfg),
+            |_| typed_package("Main", &modules, &cfg),
             |d| renumbered_by(d, '?'),
         );
     }
@@ -1771,14 +1754,13 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
 /// left out, and written out as Core, whole.
 #[test]
 fn boot_links_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     agree_on(
         boot(),
-        &["link", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["link", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs(),
-        |src| linked_core(&prelude, src),
+        |src| linked_core(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1793,16 +1775,15 @@ fn boot_links_as_this_compiler_does() {
 /// Std, and this lowers with Std alone).
 #[test]
 fn boot_lowers_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
-        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["lower", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| lowered(&prelude, src),
+        |src| lowered(src),
         |d| d.to_string(),
     );
 }
@@ -1831,16 +1812,15 @@ const LOWER_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_lowers_the_corners_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let programs: Vec<(String, String)> =
         LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["lower", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| lowered(&prelude, src),
+        |src| lowered(src),
         |d| d.to_string(),
     );
 }
@@ -1854,17 +1834,16 @@ fn boot_lowers_the_corners_as_this_compiler_does() {
 /// something in.
 #[test]
 fn boot_holds_cut_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     programs.extend(LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
-        &["held", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["held", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| held(&prelude, src),
+        |src| held(src),
         |d| d.to_string(),
     );
 }
@@ -2322,11 +2301,10 @@ fn boot_holds_cut_written_out_as_this_compiler_does() {
 #[test]
 #[ignore]
 fn lowering_stats() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
     let dir = std::path::PathBuf::from(std::env::var("STATS_DIR").unwrap_or("/tmp/lowstats".into()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
-    for (name, text) in prelude_and_std() {
+    for (name, text) in std_files() {
         std::fs::write(dir.join(name), text).unwrap();
     }
     std::fs::write(dir.join("_cfg_key"), cfg_key()).unwrap();
@@ -2337,8 +2315,8 @@ fn lowering_stats() {
         }
         std::fs::write(dir.join(format!("{name}.idl")), &src).unwrap();
         let t = std::time::Instant::now();
-        let core = linked_core(&prelude, &src);
-        let cut = lowered(&prelude, &src);
+        let core = linked_core(&src);
+        let cut = lowered(&src);
         let kind = cut.lines().next().unwrap_or("").to_string();
         let kind = if kind.starts_with('(') { kind } else { "cut".to_string() };
         *counts.entry(kind).or_default() += 1;

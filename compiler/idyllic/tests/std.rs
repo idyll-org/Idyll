@@ -351,7 +351,7 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
         "arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void",
     ] {
         let src = format!("data Void\n\n@native\n{ty}\n\n1\n");
-        assert_eq!(rejected(&src), ["@native is for the prelude and Std"], "{src}");
+        assert_eq!(rejected(&src), ["@native is for Std"], "{src}");
     }
 }
 
