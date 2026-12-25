@@ -14,9 +14,11 @@
 //!   the lesson wants, as the prompt says it; and nothing it rests on may be
 //!   a goal still to fill, or a definition marked `@terminating`;
 //! - **fix**: the same, from a definition the checker refuses;
-//! - **predict**: say what the checker will do, with `:answer`, by a type
+//! - **predict**: say what the checker will do, in the answer box at the
+//!   bottom of the lesson (or with `:answer` at the prompt), by a type
 //!   (compared by the checker: each must be accepted where the other is
-//!   wanted) or by a word.
+//!   wanted) or by a word. The box is checked as it is typed: see
+//!   [`live_typed_checks`] and [`heard`].
 //!
 //! A lesson's notebook is written into `Learn` in the notebooks folder the
 //! first time it is opened, and is the learner's from then on; the lessons
@@ -190,20 +192,33 @@ pub fn lesson_at(path: &Path) -> Option<usize> {
     course().lessons.iter().position(|l| l.file == name)
 }
 
-fn progress_file() -> Option<PathBuf> {
+/// Where the lessons done are kept: `learn` in the user data folder.
+pub fn progress_file() -> Option<PathBuf> {
     user_dirs::data_dir().map(|d| d.join("learn"))
 }
 
 /// The ids of the lessons done.
 pub fn done() -> Vec<String> {
-    progress_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+    progress_file().map(|f| done_in(&f)).unwrap_or_default()
 }
 
-/// Keep lesson `id` as done. The file is read again first, so that two
-/// notebooks open at once keep each other's lessons.
+/// The ids of the lessons kept as done in `file`.
+pub fn done_in(file: &Path) -> Vec<String> {
+    std::fs::read_to_string(file).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// Keep lesson `id` as done.
 pub fn mark_done(id: &str) -> std::io::Result<()> {
-    let Some(file) = progress_file() else { return Ok(()) };
-    let mut ids = done();
+    match progress_file() {
+        Some(file) => mark_done_in(&file, id),
+        None => Ok(()),
+    }
+}
+
+/// Keep lesson `id` as done in `file`. The file is read again first, so
+/// that two notebooks open at once keep each other's lessons.
+pub fn mark_done_in(file: &Path, id: &str) -> std::io::Result<()> {
+    let mut ids = done_in(file);
     if !ids.iter().any(|i| i == id) {
         ids.push(id.to_string());
     }
