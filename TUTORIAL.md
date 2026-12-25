@@ -264,7 +264,10 @@ well-typed little language, twenty lessons in four parts. Each lesson is
 a notebook: the explanation in its text, what it uses in its code cells,
 and one exercise in a cell of its own, which the checker marks. Run `idyll`
 on a terminal and choose **Learn**, or type `:learn` (or `:learn 4`) at a
-notebook's prompt. In a lesson `Space L k` checks the exercise, `Space L h`
+notebook's prompt. A notebook is one document with one cursor in it: `j`
+and `k` move a line at a time through its text and cells alike, `i` types
+where the cursor is, `Esc` stops typing, `Tab` goes to the prompt, and
+`:q` there leaves. In a lesson `Space L k` checks the exercise, `Space L h`
 gives a hint, `Space L s` a solution, and `Space L n` goes on; a question
 about what the checker will do is answered at the prompt, `:answer Type 1`.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
@@ -272,10 +275,10 @@ and the lessons done are remembered (docs/NOTEBOOK.md).
 
 The course was first written for the REPL of `front/`, an earlier compiler,
 which has been removed. Its lesson on tactic mode is lesson 15: at a
-notebook's prompt `:tactic ?name` (or `Space g t` on a cell) fills a goal a
-step at a time, with `intro`, `exact`, `apply`, `cases`, `induction`,
-`search` and `undo`, each step written into the notebook in the goal's
-place (docs/NOTEBOOK.md).
+notebook's prompt `:tactic ?name` (or `Space g t` with the cursor in a
+cell) fills a goal a step at a time, with `intro`, `exact`, `apply`,
+`cases`, `induction`, `search` and `undo`, each step written into the
+notebook in the goal's place (docs/NOTEBOOK.md).
 
 ### Editing and history
 
