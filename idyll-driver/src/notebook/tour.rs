@@ -31,7 +31,8 @@ pub fn text(section: Section) -> String {
     out.push_str(INTRO);
     for (_, step) in steps_of(section) {
         out.push_str(&format!("\n## {}\n\n", step.title));
-        for line in step.text {
+        let words = IN_THE_NOTEBOOK.iter().find(|(title, _)| *title == step.title).map_or(step.text, |(_, words)| *words);
+        for line in words {
             out.push_str(line);
             out.push('\n');
         }
@@ -46,6 +47,57 @@ pub fn text(section: Section) -> String {
     }
     out
 }
+
+/// What a step whose words are about the line REPL says in the notebook
+/// instead, by its title: the same, the notebook's way.
+const IN_THE_NOTEBOOK: &[(&str, &[&str])] = &[
+    (
+        "Expressions",
+        &[
+            "An `eval` cell is run with `Space r`, and what it comes to is written under it, as `value : type`.",
+            "",
+            "The try box at the bottom (`Tab`) does the same with what you type in it, on `Enter`, and says the type as you type.",
+        ],
+    ),
+    (
+        "Asking the REPL",
+        &[
+            "`:t E`, at the prompt (`:`), checks an entry without running it; the try box says the type of what is in it as you type. `Space F` (or `Ctrl-f`) looks for a declaration by name, or by a type as Hoogle does: `Int -> String` finds `showInt`. `?` and a type there looks for a term of it, showing only what the checker accepts: `? {a : Type} -> a -> a` finds `\\x -> x`.",
+            "",
+            "`Space i` shows the cell the cursor is in at every stage of the compiler, from tokens to Cut, which Idyll's runtimes run, and `:ir E` at the prompt shows `E`. Run one of these, then try `Space i` on it.",
+        ],
+    ),
+    (
+        "Functions",
+        &[
+            "A function is written `\\x -> body`, with the parameter's type in parentheses. Application is juxtaposition: `f x`, no brackets.",
+            "",
+            "A function has no value worth printing, so its output is just its type.",
+        ],
+    ),
+    (
+        "Definitions",
+        &[
+            "At the top level, a definition is an equation with no keyword, as in Haskell, and its signature goes on a line of its own. A notebook's code cells are one module: a definition in one is in scope in every cell, those above it too, and at the prompt and in the try box.",
+        ],
+    ),
+    (
+        "Let and layout",
+        &["`let` binds local names. Layout is significant, as in Haskell: the bindings of a `let` line up in a column, and `in` ends them."],
+    ),
+    (
+        "Packages",
+        &[
+            "A package is a directory with `src/`: `src/Main.idl` is its root, and `src/Math.idl` is the module `Math`, which another module reaches with `use App.Math (double)`, `use Math as M` (then `M.double`), or `App.Math.double` written in full. A name is private to its module until it says `@pub(pkg)`, or `@pub` for other packages too. A notebook is one module, and sees the package it is in; `idyll run dir` builds and runs a package. Here, the prelude's own `List`, in full:",
+        ],
+    ),
+    (
+        "The standard library",
+        &[
+            "Every package has `Std`, the standard library, and needs no line in `Idyll.toml` for it; nothing of it is in scope until a `use` brings it. `Std.Collections` has lists, `Vec`s whose length is in their type, arrays, mutable arrays, an RRB `Vector`, and maps and sets, in order (`Map`, `Set`) or hashed (`HashMap`); `Std.Num` has integers, naturals with proofs about them, and `Fin` indices; and there are equality, `Maybe`, `Result`, `Either`, pairs and dependent pairs, sorting, strings, files, and effects for exceptions, state and generators. `Space F` and `Std.` lists it all.",
+        ],
+    ),
+];
 
 /// Whether an example is an `eval` cell, rather than a code cell: an
 /// expression, one the checker turns down, or declarations that start
@@ -207,6 +259,20 @@ mod tests {
                 assert_eq!(step_at(&text, section, at), Some(n), "{}", step.title);
             }
         }
+    }
+
+    /// A step whose words are about the line REPL says it the notebook's
+    /// way in the notebook, and each of those is still a step.
+    #[test]
+    fn what_is_said_of_the_line_repl_is_said_the_notebooks_way() {
+        for (title, _) in IN_THE_NOTEBOOK {
+            assert!(STEPS.iter().any(|s| s.title == *title), "no step is called {title:?}");
+        }
+        let all: String = Section::ALL.into_iter().map(text).collect();
+        for repl in ["empty line submits", ":reset", "continuation line", ":find", ":prove", "The REPL is one module", "Ctrl-F"] {
+            assert!(!all.contains(repl), "the notebook's tour says {repl:?}");
+        }
+        assert!(all.contains("try box"), "it says what the try box does");
     }
 
     /// What is written says whether an example declares something, as the
