@@ -2994,13 +2994,18 @@ impl View {
             let heading = line.starts_with('#');
             let shown = if heading { line.trim_start_matches('#').trim_start() } else { line };
             let mut rows = Vec::new();
+            // (code between backticks may be wrapped in the middle, and goes
+            // on on the next row)
+            let mut in_code = false;
             for (_, piece) in wrap_at(shown, width) {
                 let mut spans = vec![Span::raw(" ")];
                 if heading {
                     spans.push(Span::styled(piece, self.style(Style::new().bold().fg(Color::Cyan)).add_modifier(Modifier::BOLD)));
                 } else {
+                    let starts_in_code = in_code;
+                    in_code ^= piece.matches('`').count() % 2 == 1;
                     for (i, bit) in piece.split('`').enumerate() {
-                        if i % 2 == 1 {
+                        if (i % 2 == 1) != starts_in_code {
                             spans.push(Span::styled(bit.to_string(), self.style(Style::new().fg(Color::Yellow))));
                         } else {
                             spans.push(Span::raw(bit.to_string()));
@@ -5470,6 +5475,24 @@ mod tests {
         tab(&mut v);
         assert_eq!(v.focus, Focus::Prompt);
     }
+    /// Code between backticks that the window wraps in the middle is
+    /// coloured on both rows, and what follows it is not.
+    #[test]
+    fn code_between_backticks_wrapped_in_the_middle_stays_coloured() {
+        let book = "# W\n\nSay `Int -> String` finds `showInt` here.\n\nNext.\n";
+        let mut v = View::new(Notebook::new(Path::new("W.lidl"), book.to_string()), None);
+        v.plain = false;
+        // (the cursor off the line, which is then drawn styled)
+        v.open_near(book.find("Next").expect("next"), Mode::Normal);
+        let buf = drawn(&mut v, 18, 16);
+        let rows: Vec<String> = (0..16).map(|y| (0..18).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect::<String>()).collect();
+        let (y, x) = find(&rows, "String");
+        assert!(!rows[y].contains("Say"), "wrapped inside the code: {}", rows.join("\n"));
+        assert_eq!(buf.cell((x, y as u16)).map(|c| c.fg), Some(Color::Yellow), "the code goes on on the next row");
+        let (y, x) = find(&rows, "finds");
+        assert_ne!(buf.cell((x, y as u16)).map(|c| c.fg), Some(Color::Yellow), "and what follows it is not code");
+    }
+
     // ---------------------------------------------------------------- the tour
 
     /// A view of the tour's notebook for `section`, as it is first written.
