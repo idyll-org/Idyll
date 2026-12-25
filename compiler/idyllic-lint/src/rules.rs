@@ -8,6 +8,7 @@
 use crate::Context;
 use idyllic_diagnostics::Diagnostic;
 
+mod compare_plus_one;
 mod guards;
 mod let_chain;
 
@@ -64,6 +65,8 @@ pub const RULES: &[Rule] = &[
         anchor: "constructors-are-not-prefixed",
         check: None,
     },
+    // (no check: the parser already refuses a lower-case destructor, so a
+    // file with one is not read, and there is nothing left to find)
     Rule {
         name: "codata-case",
         summary: "codata destructors are upper case",
@@ -76,7 +79,7 @@ pub const RULES: &[Rule] = &[
         summary: "`x < y + 1` on `Int` is `x <= y`",
         style: "\"`x < y + 1` is `x <= y`\"",
         anchor: "x--y--1-is-x--y",
-        check: None,
+        check: Some(compare_plus_one::check),
     },
 ];
 
