@@ -3441,7 +3441,14 @@ impl View {
     fn draw_prompt(&self, frame: &mut Frame, area: Rect) {
         let on = self.focus == Focus::Prompt;
         let mark = if on { self.accent().bold() } else { self.dim() };
-        let placeholder = if self.proof.is_some() { "Tab, then a tactic: intro x · exact e · apply f · cases x · search · undo" } else { "Tab or : to type at the prompt" };
+        // (where Tab goes to the try box or the answer box, only `:`)
+        let placeholder = if self.proof.is_some() {
+            "Tab, then a tactic: intro x · exact e · apply f · cases x · search · undo"
+        } else if self.tour.is_some() || self.answered() {
+            ": to type at the prompt"
+        } else {
+            "Tab or : to type at the prompt"
+        };
         self.prompt.draw(frame, area, on, placeholder, mark, self.dim());
     }
 
@@ -3468,7 +3475,7 @@ impl View {
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
-                Mode::Normal if self.tour.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the try box · Space T n next step · :q quit".into(),
+                Mode::Normal if self.tour.is_some() => "NORMAL  i insert · Space menu · Space r run · Tab the try box · Space T n next · : prompt · :q quit".into(),
                 Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · : prompt · :q quit".into(),
                 Mode::Normal if self.lesson.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · Space L k check · :q quit".into(),
                 Mode::Normal => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · :q quit".into(),
@@ -5332,6 +5339,8 @@ mod tests {
         let (mut v, _) = lesson_view(1, "hints");
         let s = screen(&mut v, 110, 40);
         assert!(s[39].contains("Tab the answer box") && s[39].contains(": prompt"), "{}", s[39]);
+        // where Tab goes to the box, the prompt does not say Tab reaches it
+        assert!(s[38].contains(": to type at the prompt") && !s[38].contains("Tab"), "{}", s[38]);
     }
 
     #[test]
@@ -5530,7 +5539,8 @@ mod tests {
         let (y, _) = find(&s, "╭ try ");
         assert_eq!(y, 35, "at the bottom, right above the prompt and the hints");
         assert!(s[36].contains("Tab"), "says how to get to it: {}", s[36]);
-        assert!(s[39].contains("Tab the try box") && s[39].contains("Space T n"), "{}", s[39]);
+        assert!(s[39].contains("Tab the try box") && s[39].contains("Space T n") && s[39].contains(": prompt"), "{}", s[39]);
+        assert!(s[38].contains(": to type at the prompt") && !s[38].contains("Tab"), "Tab goes to the try box: {}", s[38]);
         // a notebook that is no tour has no try box
         let mut other = view();
         assert!(other.tour.is_none());
