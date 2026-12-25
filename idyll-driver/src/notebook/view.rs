@@ -632,6 +632,12 @@ impl View {
                 self.errors = errors;
                 self.loaded = true;
                 requests.extend(self.check_live());
+                // what the try box's type is may have changed with the
+                // notebook (a question out was asked after it was sent, and
+                // its answer is about it as read)
+                if self.tour.is_some() {
+                    requests.extend(self.type_of_box());
+                }
             }
             Reply::Running { generation, cell } if generation == self.generation => {
                 self.running = Some(cell);
@@ -5677,6 +5683,24 @@ mod tests {
         tab(&mut v);
         press_key(&mut v, KeyCode::Esc);
         assert_eq!(v.focus, Focus::Edit);
+    }
+
+    /// The notebook read again (a code cell changed) may change what is in
+    /// the try box's type, as `inc` declared in it would: it is asked again.
+    #[test]
+    fn the_try_box_is_asked_its_type_again_after_the_notebook_is_read() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        tab(&mut v);
+        typed(&mut v, "x");
+        v.reply(Reply::TypeOf { input: "x".into(), said: None });
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let asked = v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        assert_eq!(type_ofs(&asked), vec!["x".to_string()]);
+        // with a question out already, its answer is about the notebook as read
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        let asked = v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        assert!(type_ofs(&asked).is_empty(), "{:?}", type_ofs(&asked));
     }
 
     #[test]
