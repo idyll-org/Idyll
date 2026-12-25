@@ -90,9 +90,9 @@ the language as it works today. Where it is going is in the
 - **Tooling**: a test runner, a formatter, a language
   server and editor support, and a debugger.
 
-Further off: concurrency on the shared runtimes, hygienic macros, omniscient
-debugging, an IDE with multiple views of the code, visual programming, and
-runtime monitoring and reflection.
+Further off: notation a program adds to the syntax, omniscient debugging, an
+IDE with multiple views of the code, visual programming, and runtime
+monitoring and reflection.
 
 ## Status
 
@@ -102,11 +102,13 @@ the whole tutorial, whose REPL examples are run as tests:
   and definitions a pattern may name (`@match_pattern`, docs/VIEWS.md);
 - grades, including grade polymorphism and grades in types;
 - effects and handlers, with `@many` operations;
-- records, modules and packages;
-- derives written in Idyll: `@derive(Lexer)` runs an ordinary Idyll
-  function from a package it depends on while compiling, and checks what
-  it writes ([docs/ELAB.md](docs/ELAB.md));
-- a standard library (`lib/Std`).
+- records, traits, codata, modules and packages;
+- derives and macros written in Idyll: `@derive(Lexer)`, or a call
+  `syntax! { .. }`, runs an ordinary Idyll function from a package it depends
+  on while compiling, and checks what it writes ([docs/ELAB.md](docs/ELAB.md),
+  [docs/MACROS.md](docs/MACROS.md));
+- a standard library (`lib/Std`), with threads, channels and transactions
+  (`Std.Thread`, `Std.Stm`).
 
 It lowers every program to Cut and runs it on Idyll's runtimes, each a
 program of its own: `glade`, the bytecode VM, for the REPL and debug
@@ -166,7 +168,7 @@ Until it is refused, call a function that holds a linear value once.
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
 | `idyll-driver/`| `idyll`: the REPL, its tour, notebooks, the build system, the formatter, the language server |
-| `IdyllBoot/`        | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
+| `IdyllBoot/`   | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
@@ -190,8 +192,8 @@ Each build is a toolchain, named from its release:
 `install` keeps the builds already there, side by side, and
 `idyllup default <toolchain>` picks one; `update` replaces the default
 with the newest build of its channel. When a build needs a newer Glade or
-Silo than any installed, idyllup fetches one beside the others. Idyll's own caches
-(compiled Std, fetched git dependencies) live in `~/.idyll`, or
+Silo than any installed, idyllup fetches one beside the others. Idyll's own
+caches (compiled Std, fetched git dependencies) live in `~/.idyll`, or
 `$IDYLL_HOME`, shared by every toolchain.
 
 Then `idyll` opens its start screen, with a prompt to type at: `:tour` is
@@ -240,7 +242,8 @@ installed `silo`'s commit (`cargo build --release -p silo --target
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
 builds and tests all three (`make test`), and running programs needs
-`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them). IdyllBoot/, the compiler written in Idyll, is built by the Rust one;
+`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them).
+`IdyllBoot/`, the compiler written in Idyll, is built by the Rust one;
 [IdyllBoot/README.md](IdyllBoot/README.md) says how, and how it is checked.
 
 **Paths and `use`.** In the Idyll code here (lib/Std, examples, bench,
