@@ -44,9 +44,8 @@ server. With one running, it gives:
   left as it is.
 - **Testing**: a **▶ Test** link above each `@test` runs that one test with
   `idyll test --exact`, as a task, exactly as the command line would. **Idyll: Run Test** runs the one under the cursor.
-- **Debugging**: a **▶ Debug** link above each function, which runs that
-  function alone in a debugger, where one for Idyll is installed (the
-  server offers the links; they show only where something answers them).
+- **Debugging**: a **▶ Debug** link above each top-level function, which
+  runs that function alone in the debugger ([below](#debugging)).
 - **IRs**: **Idyll: Show IR** opens the definition under the cursor as HIR
   (names resolved), as Core (what the checker elaborated), as Cut (what
   Idyll's runtimes are handed) or as AxCut (what they lower it to; this one
@@ -67,8 +66,8 @@ and **▶ Test** links work in it too.
 ## Colour theme
 
 The extension comes with the Idyll colour scheme, as two themes: **Idyll
-Dark** and **Idyll Light**, chosen with **Preferences: Color Theme**. They
-are Meadow's colours, unchanged. Each kind of name has a colour of its own:
+Dark** and **Idyll Light**, chosen with **Preferences: Color Theme**. Each
+kind of name has a colour of its own:
 
 | What                          | Dark      | Light     |
 | ----------------------------- | --------- | --------- |

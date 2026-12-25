@@ -17,6 +17,22 @@ notebooks folder, the tour and the line REPL. The prompt at the bottom is
 ready at once, so an expression typed first runs as it did at the REPL;
 with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
 `:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
+
+With nothing typed, `Delete` or `Backspace` (the Mac's delete key) on a
+notebook asks `Delete notes.lidl? y/n` on the line at the bottom. `y`
+deletes it; `n`, `Esc` and `Enter` keep it, and any other key that types
+keeps it and is typed at the prompt, so nothing typed is lost. A
+`Backspace` that empties the prompt, or one held down after it, does not
+ask; one held on an empty prompt asks once. A
+deleted notebook goes to the system's trash, or, on a system with no trash,
+to the `.trash` folder in the notebooks folder; the line says which
+(`moved notes.lidl to the trash`), and the notebook leaves the list and the
+notebooks opened lately. On macOS it goes to the Trash, and is brought back
+by dragging it out (the Finder's "Put Back" isn't offered for it). Only a
+notebook (a `.lidl` file) can be deleted: not the new notebook, **Learn**,
+the course's lessons, the tour or the line REPL. (A lesson opened before is
+listed as its notebook in the `Learn` folder, and deleting that puts the
+work done in it in the trash; the lesson opens again as it ships.)
 `idyll --plain`, or `idyll` with no terminal (a script, a pipe), is the
 line REPL as before.
 
@@ -269,11 +285,11 @@ closes it.
 
 A goal, `?name`, is a part of the code not written yet: the checker says
 what type is wanted there and what is in scope, and the rest still checks.
-Tactic mode fills one a step at a time (`idyll-driver/src/notebook/tactic.rs`,
-after front/'s `Tactic.mw`). `:tactic ?name` at the prompt, or `Space g t` on
-a cell, begins it on code that checks but for its goals. The pane above the
-prompt then shows the goal worked on, under what is in scope there, and the
-prompt takes a tactic per line:
+Tactic mode fills one a step at a time
+(`idyll-driver/src/notebook/tactic.rs`). `:tactic ?name` at the prompt, or
+`Space g t` on a cell, begins it on code that checks but for its goals. The
+pane above the prompt then shows the goal worked on, under what is in scope
+there, and the prompt takes a tactic per line:
 
 | Tactic | What it puts in the goal's place |
 |---|---|
@@ -290,7 +306,7 @@ place in the notebook's code and checked, kept only if the checker takes
 it, and then written into the file. So the new goals, their types and what
 is in scope at each, are what the checker says of them. The goals a step
 makes are worked on before the others left. `:t E` still answers at the
-prompt. front/'s `rewrite` is not here yet. `tests/tactic.rs` builds a
+prompt. There is no `rewrite` yet. `tests/tactic.rs` builds a
 proof by induction and the course's lesson on tactics a step at a time.
 
 ## The course

@@ -6,9 +6,8 @@ types, and the effect handlers in force where it stopped. It can also debug
 one function, called with arguments typed in. Editors reach it through the
 Debug Adapter Protocol (DAP); VS Code's extension drives it with F5.
 
-Meadow had all of this (`meadow dap`, retired with Meadow). Idyll's is the
-same debugger, moved to where it now belongs: the part that runs and inspects
-a program is Glade's, and Idyll's part is saying where its code came from.
+The part that runs and inspects a program is Glade's, and Idyll's part is
+saying where its code came from.
 
 ## Three pieces
 
@@ -21,9 +20,9 @@ idyll dap ──builds──▶ program.cut (with positions and names) ──▶
    `source S = "path"` declares a file, `@S:a-b s` says the statement `s`
    was written at bytes `a..b` of it, `x: rep @"name" "type"` says what the
    source calls a binder and its type, and `def S @"name"` what a definition
-   is called. Idyll's lowering writes none of these yet. Building for the
-   debugger, it writes all of them; building otherwise, it writes what it
-   writes now, byte for byte.
+   is called. Building for the debugger (`--debug-info`), Idyll's lowering
+   writes all of these; building otherwise, it writes the same Cut without
+   them.
 2. **Glade debugs a program of Cut** (`glade dap`, a crate `glade-dap` in
    Glade). A debug adapter on standard input and output that takes a Cut
    file, builds it with `cut::lower::debuggable` and
@@ -68,8 +67,7 @@ Idyll name, `double` or `Std.List.map`.
 
 ## What `glade dap` does
 
-A port of Meadow's `dap/session.rs` and `dap/mod.rs` onto Glade (the same
-machine, renamed), reading Cut rather than Meadow's own IR:
+It reads a program's Cut, and gives an editor:
 
 - **Breakpoints** by line, moved to the first line at or after with code,
   set before or after launch; and **function breakpoints** by shown name.
@@ -115,9 +113,8 @@ for a position at each boundary above) are what IdyllBoot/'s should pass as well
 ## Order of work
 
 1. ✓ This design.
-2. ✓ Glade: `glade-dap` and `glade dap`, tested on Cut written by hand (as
-   Meadow's `dap_cut.rs` was) and with Meadow's protocol tests ported
-   (Glade #3).
+2. ✓ Glade: `glade-dap` and `glade dap`, tested on Cut written by hand and
+   over the protocol (Glade #3).
 3. ✓ Idyll: `Note::At` and the debug-info lowering, tested by the Cut it
    writes and by the same programs compiling to the same Cut without it
    (#117).

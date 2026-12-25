@@ -1,0 +1,10 @@
+data Vis = Pub | Priv
+
+use Vis.*
+
+shown : Vis -> String
+shown Pub = "public"
+shown Priv = "private"
+
+both : (Vis, Vis)
+both = (Pub, Vis.Priv)
