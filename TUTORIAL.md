@@ -1193,6 +1193,26 @@ Several named arguments can share parentheses, and a grade:
 : Type 1
 ```
 
+The result type can depend on an argument in more interesting ways. Here
+`b` is a *function* from values to types, so the type of `f y` depends on
+the value `y`:
+
+```idris
+> let apply (a : [0] Type) (b : [0] (x : [0] a) -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
+in apply Int (\n -> Int) (\n -> n) 3
+
+3 : Int
+```
+
+`b` is only used in types, so it has grade `0`; and since `b` only ever
+appears in types, the `x` it is applied to is never really used either,
+which is why its own parameter is `(x : [0] a)`.
+
+> **Naming convention.** As in Haskell, the names you bind, parameters and
+> type variables alike, are lower-case: `(a : [0] Type)`, not
+> `(A : [0] Type)`. Upper-case names are for types and constructors, and
+> for definitions that give a type, as `SortedBy` [below](#auto-arguments).
+
 ### Implicit arguments
 
 Passing `Int` by hand gets old. Write the binder in braces instead of
@@ -1208,9 +1228,19 @@ function type changes, except that an implicit argument is erased (grade
 : {a : Type} -> (_ : [1] a) -> a
 ```
 
+A lower-case name a signature mentions and doesn't bind is bound for it, as
+an implicit argument, so `{a : Type}` can be left out:
+
+```idris
+> swap : (a, b) -> (b, a)
+swap (x, y) = (y, x)
+
+swap : {a : Type} -> {b : Type} -> (_ : [1] (a, b)) -> (b, a)
+```
+
 An implicit argument is only filled in where there is something to fill
 it in *from*. Passed somewhere that doesn't care what it is, a polymorphic
-function stays polymorphic. Except where what it is passed to wants a type
+function stays polymorphic, except where what it is passed to wants a type
 in `Type`: `id id` would need `a` to be `{a : Type} -> a -> a`, and a type
 that quantifies over types is in `Type 1`. So there the inner `id` is
 instantiated after all, at a type nothing determines unless something
@@ -1294,8 +1324,8 @@ An *auto* argument, `{auto d : t}`, is implicit too, but it is not worked
 out from the types around it: it is *found*, by searching for something of
 type `t`, as Idris finds them. `t => ..` is one with no name. The search
 looks first at the auto binders in scope, innermost first, and then at the
-*hints*: the definitions marked `@hint`. This is what traits will be made
-of, a record of functions found by its type:
+*hints*: the definitions marked `@hint`. This is what [traits](#traits) are
+made of, a record of functions found by its type:
 
 ```idris
 record Describe (a : Type) = { describe : a -> String }
@@ -1359,6 +1389,34 @@ Sorted (1 :: 2 :: Nil) : Sorted Int (instance Ord Int)
 An instance with no name of its own is shown by what it is an instance of.
 Two `Sorted Int`s made with different orders have different types.
 
+A search is for any type, not only a record's, so it can find a proof. Here
+`LTE n m` says that `n` is no more than `m`, and a call of `minus` compiles
+only where the hints can build one. The proof is needed only for that, so
+it is erased, `[0]`:
+
+```idris
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+
+data LTE : Nat -> Nat -> Type where
+  Zero : LTE Z n
+  Succ : LTE n m -> LTE (S n) (S m)
+
+@hint
+zeroLTE : {n : Nat} -> LTE Z n
+zeroLTE = LTE.Zero
+
+@hint
+succLTE : {n m : Nat} -> {auto p : LTE n m} -> LTE (S n) (S m)
+succLTE = LTE.Succ p
+
+minus : (m : Nat) -> (n : Nat) -> {auto p : [0] LTE n m} -> Nat
+minus m Z = m
+minus (S m) (S n) @{LTE.Succ p} = minus m n @{p}
+
+minus 3 2      -- S Z; and `minus 2 3` is an error, nothing gives its proof
+```
+
 ### Traits
 
 A *trait* is that record written as what it means: a set of methods, some
@@ -1394,7 +1452,9 @@ trait's defaults for those it leaves out. So `describe` is found by the
 type it is used at, and the instance for lists, which wants its elements',
 finds itself for the rest of the list.
 
-A trait may have *superclasses*, written as constraints before its name.
+A trait may have several parameters: `trait Convert (a : Type) (b : Type)
+where ..`, and `instance Convert Int String where ..`. It may have
+*superclasses*, written as constraints before its name.
 They are fields of its record, found for each instance, and what wants the
 trait has them too:
 
@@ -1413,8 +1473,7 @@ An instance may be written anywhere in its module, before or after what
 wants it: one for a type whose fields are of a type written later finds
 that type's, and two types that mention each other may have instances that
 want each other's. And an instance is seen in its own module and in every
-module that uses its module, directly or through others, whatever the
-modules are called, under `idyll build`, `idyll run` and `idyll test` alike.
+module that uses its module, directly or through others.
 
 Instances are *coherent*: two of one trait whose types unify are an error,
 so a search never has two to choose from. And an instance lives with its
@@ -1437,8 +1496,8 @@ instance loud : Describe Int where
 
 Arithmetic is traits too, the prelude's: `+` is `Add`'s method, `-`
 `Sub`'s, `*` `Mul`'s, `/` `Divide`'s and `%` `Rem`'s, and `Int`'s
-instances are the primitives (a call at `Int` *is* the primitive, so it
-costs what it always did). Each takes its operands once, as the
+instances are the primitives (a call at `Int` *is* the primitive, and costs
+no more). Each takes its operands once, as the
 primitives do, which is how a grade counts `x + x` as two uses of `x`.
 Std gives `Nat` an `Add`, `plus`, so a length is written as it is said,
 and `Z + m` is `m` in a type:
@@ -1463,15 +1522,17 @@ append (Cons 1 Nil) (Cons 2 Nil)
 
 So are comparisons: `==` and `!=` are `PartialEq`'s, and `<`, `>`, `<=`
 and `>=` are `PartialOrd`'s (whose superclass is `PartialEq`), as Rust
-names them. The prelude gives them for `Int` (the primitives),
-`Char`, `String`, `Bool` and `()`, and for pairs, lists and `Maybe` of
-types that have them. A comparison looks at its operands as often as it
+names them. The prelude gives both for the numbers (the primitives),
+`Char` and `String`, and for a `Maybe` or a `Result` of types that have
+them; and `PartialEq` alone for `Bool`, `()`, pairs, lists and arrays. A
+comparison looks at its operands as often as it
 likes, as Rust's borrow theirs, so what it compares is unrestricted.
 Std's `Cmp` has `Ord`, for types whose every two values are ordered:
 `compare` says how (from `<`, unless an instance says better), and `min`,
 `max` and `clamp` want it. A type of your own needs only `==` and `<`; the
 rest are defaults, `x <= y` being `x < y` or `x == y`, so that two values
-that are neither (a `Float` and NaN) are not `<=` either way:
+that are neither (a `Float` and NaN) are not `<=` either way. With those,
+`instance Ord Size where`, and nothing under it, gives it Std's `Ord`:
 
 ```idris
 data Size = Small | Large
@@ -1491,6 +1552,14 @@ instance PartialOrd Size where
 (Small < Large, Large <= Small, Small != Large)
 -- (True, False, True)
 ```
+
+Nothing makes an `Ord` keep to the laws of an order. An order that is proved
+to has a trait of its own, Std's `LawfulOrd a o`, where `o` is the `Ord a`
+the proofs are of: a trait's parameter may be a value, an instance even.
+`Nat`'s order has one; `Int`'s, `Char`'s and `String`'s compare by
+primitives the checker can't see into, and have none. Code that only
+compares asks for `Ord a`, and code that needs the laws for both,
+`{auto o : Ord a} -> {auto l : LawfulOrd a o} -> ..`.
 
 An instance that only follows the type's shape can be written for you,
 with `@derive`. `Display` and `Debug` render a
@@ -1513,6 +1582,12 @@ use Shape.*
 -- ("Box(a, b)", "Box(\"a\", \"b\")", True, "Just(4)")
 ```
 
+The compiler writes only those four. Any other name is a derive written in
+Idyll: `@derive(Reflect)` runs `deriveReflect`, a function from the type's
+declaration to the declarations to add, which a `use` brings from a package
+this one depends on (this one from `Std.Macro`). docs/ELAB.md says how to
+write one.
+
 **Associated types.** A trait is a record, and a record's field may be a
 type: so a trait may have one, which each instance gives. That is how a
 type that is a function of another is said, rather than with functional
@@ -1532,9 +1607,10 @@ instance Container (List Int) where
   toList xs = xs
 
 firstOr : {c : Type} -> {auto d : Container c} -> Elem c -> c -> Elem c
-firstOr d xs = case toList xs of
-  Nil -> d
-  (x :: rest) -> x
+firstOr d xs =
+  case toList xs of
+    Nil -> d
+    (x :: rest) -> x
 
 firstOr 0 (insert 5 (empty : List Int))     -- 5
 ```
@@ -1545,30 +1621,12 @@ else would say which instance it is. A trait with a field that is a type
 lives in `Type 1`, as any record with one does, or with one that binds a
 type, `walk : {a : Type} -> Visitor a -> a`.
 
-The result type can depend on an argument in more interesting ways. Here
-`b` is a *function* from values to types, so the type of `f y` depends on
-the value `y`:
-
-```idris
-> let apply (a : [0] Type) (b : [0] (x : [0] a) -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
-    in apply Int (\n -> Int) (\n -> n) 3
-3 : Int
-```
-
-`b` is only used in types, so it has grade `0`; and since `b` only ever
-appears in types, the `x` it is applied to is never really used either,
-which is why its own parameter is `(x : [0] a)`.
-
-> **Naming convention.** As in Haskell, names you bind — parameters and
-> `let` names — are lower-case, including type parameters: write
-> `(a : [0] Type)`, not `(0 A : Type)`. Upper-case names are reserved for
-> things like `Int` and `Bool`.
-
 ## Declarations
 
-A program is a list of **declarations**, as in Granule or Haskell: a
-*signature* `name : type`, and an *equation* `name patterns = body`. It
-can end with an expression to check against them.
+A program is a list of **declarations**. A definition is two, as in Granule
+or Haskell: a *signature* `name : type`, and an *equation* `name patterns =
+body`. Types, effects, traits and instances are declarations too. The
+program can end with an expression, which is what running it works out.
 
 ```idris
 > id : {a : Type} -> a -> a
@@ -1614,8 +1672,10 @@ Things to know:
   a value of the same name, but in a type the name is still the type
   variable: in `Just m -> (\(acc : m) -> acc) m`, of a definition whose
   signature quantifies over `m`, `acc` is an `m` and is given the value.
-- A pattern is a name, `x`; a name with its type and maybe a grade,
-  `(x : [2] Int)`; or `[x]`, which [opens a box](#boxes).
+- The simplest pattern is a name, `x`. In a definition of one equation it
+  may have its type and maybe a grade, `(x : [2] Int)`, and `[x]` [opens a
+  box](#boxes). A definition may also have several equations, which take
+  their arguments apart: see [Pattern matching](#pattern-matching).
 - A signature needs an equation, and a name can only be defined once:
 
   ```idris
@@ -1624,12 +1684,36 @@ Things to know:
   Error: the signature for f has no definition
   ```
 
+### Attributes
+
+An **attribute** says something more about a declaration. It goes on a line
+of its own above it, above the signature where there is one, and a
+declaration may have several:
+
+| Attribute | On | What it says |
+| --- | --- | --- |
+| `@pub`, `@pub(pkg)`, `@pub(super)` | any | who outside its module may see it: [Visibility](#visibility) |
+| `@cfg(condition)` | any | compile it only where the condition holds: [`@cfg`](#conditional-compilation-cfg) |
+| `@derive(Debug, PartialEq)` | a data type, a record | write its instances: [Traits](#traits) |
+| `@seq(nil = Nil, cons = Cons)` | a data type | what `#[..]` builds it with: [Sequences](#sequences) |
+| `@hint` | a signature | a search may find it: [Auto arguments](#auto-arguments) |
+| `@terminating` | a signature | it ends, though the checker can't see why: [Div](#div) |
+| `@match_pattern` | a signature | a pattern may name it: [Patterns by name](#patterns-by-name-match_pattern) |
+| `@test` | a signature | `idyll test` runs it: [Tests](#tests-idyll-test) |
+| `@export`, `@export(c_name)` | a signature | C may call it: the package is built as a library |
+| `@extract`, `@extract(c_name)` | a signature | it is made into C of its own: docs/LOW.md |
+| `@allow("guards")` | any | `idyll lint` passes over it for that rule: docs/LINT.md |
+| `@linear` | a module, at its top | what says no grade is linear: [Linear modules](#linear-modules) |
+
+`@native` is only for the prelude and Std. Any other attribute is an error,
+except on a data type with a derive written in Idyll, which may read it.
+
 ### Doc comments
 
 A declaration's **doc comment** is the run of `--` lines directly above
 it. That works for a definition, a data type, a constructor, a field, an
-effect or an operation. The editor shows it on hover, and the REPL's
-finder shows it beside the declaration's type. It is Markdown. Attributes
+effect or an operation. The editor and the notebook show it on hover, and
+the REPL's finder beside the declaration's type. It is Markdown. Attributes
 (`@pub`) and a definition's signature, all of its lines, may come between
 the comment and the equation. A blank line ends it, so a comment separated
 from a declaration by one belongs to no declaration.
@@ -1640,21 +1724,22 @@ from a declaration by one belongs to no declaration.
 -- The area of a shape, rounded down.
 @pub
 area : Shape -> Int
-area s = case s of
-  Circle r -> 3 * r * r
-  Square w -> w * w
+area s =
+  case s of
+    Circle r -> 3 * r * r
+    Square w -> w * w
 
 -- A shape, measured in whole units.
 data Shape
   -- a circle, by its radius
   = Circle Int
   | Square Int
+
+use Shape.*
 ```
 
 A file's first comment, followed by a blank line, says what the module is
-for. The built-in types (`Int`, `Float`, `String`, `Char`, `Bool`, `Type`
-and the sized numbers) are not declared in any source file, so the editor
-has its own words for them.
+for.
 
 ## Let bindings
 
@@ -1704,18 +1789,23 @@ True : Bool
 ```idris
 > let x = 1
     y = 2
- in y
+in y
 
 2 : Int
 ```
 
-Bindings in one `let` can refer to each other, in any order. A signature
-can go on a line of its own, as at the top level:
+Bindings in one `let` can refer to each other, in any order, so one block
+does where another language would chain one `let` after another. It also
+means that a binding's own name in it is itself, not an earlier one:
+`let x = x + 1` is a recursion, and an error. Give the new value a name of
+its own.
+
+A signature can go on a line of its own, as at the top level:
 
 ```idris
 > let twice : {a : Type} -> (a -> a) -> a -> a
     twice f x = f (f x)
- in twice (\n -> n + 1) 0
+in twice (\n -> n + 1) 0
 
 2 : Int
 ```
@@ -1731,17 +1821,17 @@ the block there. A `where` clause takes values apart the same way.
 ```idris
 > let (q, r) = (17 / 5, 17 % 5) in q * 5 + r
 17 : Int
-> let
-    n = 10
+> let n = 10
     ((a, b), c) = ((n, 2), 3)
     m = a * b * c
- in m
+in m
 
 60 : Int
 ```
 
 As in a lambda, a pattern that can fail to match, `let (Just x) = e`,
-is refused: match it with a `case`.
+is refused: match it with a `case`. A `let` that [opens a box](#boxes),
+`let [x] = e in ..`, binds only that.
 
 ### One thing after another
 
@@ -1752,7 +1842,7 @@ effect is not a monad, so there is nothing to bind through.
 ```idris
 > let _ = putStrLn "one"
     _ = putStrLn "two"
- in putStrLn "three"
+in putStrLn "three"
 
 one
 two
@@ -1762,26 +1852,35 @@ three
 
 ## Layout
 
-Like Haskell, Idyll uses indentation to group things. After `let`, the
-column of the first binding sets the column for the whole block:
+Like Haskell, Idyll uses indentation to group things. After `let`, `where`,
+`of`, `with` and `cocase`, the column of the first item (a binding, an
+alternative, a constructor) sets the column for the whole block:
 
-- a line starting **in that column** begins a new binding;
-- a line starting **further right** continues the previous binding;
+- a line starting **in that column** begins a new item;
+- a line starting **further right** continues the previous one;
 - a line starting **further left** ends the block.
 
 ```idris
 let x = 1
     y = 2      -- same column as x: a new binding
- in y          -- further left: the block ends
+in y           -- further left: the block ends
 ```
 
-Unlike Haskell, `in` always closes the nearest open `let`, wherever it
-appears — so it can go on the same line as the bindings, on its own line,
-or even in column 1:
+`in` ends a `let`'s block too, so it can go on the same line as the
+bindings. It ends no other: a block opened inside the `let`, such as a
+`case`'s alternatives, has to be over first. Put the `in` on a line of its
+own, which ends both, or the `case` in parentheses. A closing `)` or `]`
+ends whatever blocks were opened inside it.
 
 ```idris
-let const (a b : [0] Type) (x : a) (y : [0] b) : a = x
-in const Int String 1 "one"
+> let x = case Just 1 of
+      Just n -> n
+      Nothing -> 0
+in x
+
+1 : Int
+> let x = (case () of () -> 1) in x
+1 : Int
 ```
 
 **Continuation lines need indenting.** A line that starts in column 1 is
@@ -1795,8 +1894,8 @@ let x = 1 in
 
 ### Explicit braces
 
-You can opt out of layout with braces and semicolons. Inside braces,
-indentation doesn't matter:
+You can opt out of layout with braces and semicolons. Inside braces, as
+inside parentheses and brackets, indentation doesn't matter:
 
 ```idris
 > let { x = 1; y = 2 } in x
@@ -1810,20 +1909,42 @@ type signature**, because its type can't be worked out from a definition
 that uses it:
 
 ```idris
-> fib : Int -> Int ! Div
-fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+> fib : Int -> Int
+fib n
+  | n < 2 = n
+  | otherwise = fib (n - 1) + fib (n - 2)
 
-fib : Int -> Int ! Div
+fib : Int -> Int
 > fib 20
 6765 : Int
 ```
 
-The `! Div` says that `fib`
-might never finish, as far as the checker can see: it recurs on an `Int`,
-and nothing takes an `Int` apart the way matching takes apart a data
-type. A recursion that goes on taking its argument apart is known to
-stop, needs no `Div`, and can even compute inside a type; see
-[Computing in types](#computing-in-types) and [Div](#div).
+The checker can see that `fib` ends: it counts down, and a test stops it. It
+sees that too of a recursion that goes on taking its argument apart by
+matching, which can even compute inside a type (see [Computing in
+types](#computing-in-types)). One it can't see ending says so in its type,
+with the effect `Div`; see [Div](#div) for which those are:
+
+```idris
+> collatz : Int -> Int
+collatz n
+  | n == 1 = 0
+  | n % 2 == 0 = 1 + collatz (n / 2)
+  | otherwise = 1 + collatz (3 * n + 1)
+
+Error: collatz may not terminate
+   │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
+collatz : Int -> Int
+> collatz : Int -> Int ! Div
+collatz n
+  | n == 1 = 0
+  | n % 2 == 0 = 1 + collatz (n / 2)
+  | otherwise = 1 + collatz (3 * n + 1)
+
+collatz : Int -> Int ! Div
+> collatz 27
+111 : Int
+```
 
 A recursion doesn't have to end to be run. The REPL stops one that
 hasn't ended after 20 seconds — which is also what happens to one that
@@ -1841,11 +1962,17 @@ Mutually recursive bindings work too, as long as each one has a
 signature:
 
 ```idris
-> let even : Int -> Bool ! Div = \n -> odd n
-    odd : Int -> Bool ! Div = \n -> even n
- in even 10
+> let even : Int -> Bool
+    even n
+      | n <= 0 = True
+      | otherwise = odd (n - 1)
+    odd : Int -> Bool
+    odd n
+      | n <= 0 = False
+      | otherwise = even (n - 1)
+in even 10
 
-: Bool
+True : Bool
 ```
 
 The checker works out which bindings actually depend on each other, so
