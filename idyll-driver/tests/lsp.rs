@@ -549,6 +549,41 @@ firstOf xs n = n
     s.stop();
 }
 
+/// `Std.Macro` gives a trait and a derive of one name, `Reflect`.
+#[test]
+fn a_derive_is_completed_and_gone_to() {
+    let mut s = Server::start("derives");
+    let labels = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    let text = "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(Reflect)\ndata Shape = Dot | Circle Int\n";
+    s.edit("Main", text);
+    // to the attribute that names the derive
+    let to = s.at("textDocument/definition", "Main", 3, 10, json!({}));
+    assert_eq!(to.as_array().unwrap().len(), 1, "{to}");
+    assert!(to[0]["uri"].as_str().unwrap().ends_with("/Macro.idl"), "{to}");
+    let line = |at: &Value| -> String {
+        let file = at["uri"].as_str().unwrap().strip_prefix("file://").unwrap().to_string();
+        std::fs::read_to_string(file).unwrap().lines().nth(at["range"]["start"]["line"].as_u64().unwrap() as usize).unwrap().to_string()
+    };
+    assert_eq!(line(&to[0]), "@derive_macro(Reflect)");
+    // from the `use`, to both that it brings
+    let both = s.at("textDocument/definition", "Main", 0, 16, json!({}));
+    let mut lines: Vec<String> = both.as_array().unwrap().iter().map(line).collect();
+    lines.sort();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0] == "@derive_macro(Reflect)" && lines[1].starts_with("trait Reflect"), "{lines:?}");
+    let hover = s.at("textDocument/hover", "Main", 3, 10, json!({}));
+    let said = hover["contents"]["value"].as_str().unwrap().to_string();
+    assert!(said.contains("*derive* in `Std.Macro`") && said.contains("a type's values as data a macro can leave behind"), "{said}");
+    // inside a `@derive`: the compiler's own, and those in scope
+    s.edit("Main", "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(PartialEq, Re)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 3, 21, json!({}))), ["Debug", "Display", "PartialEq", "PartialOrd", "Reflect"]);
+    s.edit("Main", "use Std.Macro as M\n\n@derive(M.R)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 2, 11, json!({}))), ["Reflect"]);
+    // and nowhere else
+    s.edit("Main", "use Std.Macro as M\n\nx : Int\nx = Ref\n");
+    assert!(!labels(&s.at("textDocument/completion", "Main", 3, 7, json!({}))).contains(&"Reflect".to_string()));
+}
+
 #[test]
 fn it_completes_after_a_pipe_a_use_and_a_type() {
     let mut s = Server::start("completion-kinds");

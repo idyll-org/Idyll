@@ -1449,6 +1449,12 @@ use Shape.*
 -- ("Box(a, b)", "Box(\"a\", \"b\")", True, "Just(4)")
 ```
 
+Those four are the compiler's, and always in scope. A package may have
+derives of its own, written in Idyll, and you import one by the name you
+write in `@derive`: `use Scythe (Lexer)`, then `@derive(Lexer)`. `use
+Std.Macro (Reflect)` brings both a trait and the derive that writes its
+instances ([docs/ELAB.md](docs/ELAB.md)).
+
 **Associated types.** A trait is a record, and a record's field may be a
 type: so a trait may have one, which each instance gives. That is how a
 type that is a function of another is said, rather than with functional

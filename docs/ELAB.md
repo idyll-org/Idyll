@@ -17,15 +17,18 @@ rest is where it goes next.
 use Std.Elab
 
 -- a derive: the declaration in, the declarations to add out
+@pub
+@derive_macro(Lexer)
 deriveLexer : Data -> List Decl ! Elab
 ```
 
-`@derive(Lexer)` on a data type names the derive `deriveLexer`. The name is
-looked up as an ordinary name in the scope of the module the data type is
-in, so a derive is brought in with a `use`, exactly like a function:
+`@derive_macro(Lexer)` makes the function the derive `Lexer`, as
+`#[proc_macro_derive(Lexer)]` does in Rust: `@derive(Lexer)` runs it. A
+derive is imported by that name, the one written in `@derive`, and not by
+its function's, which may be anything:
 
 ```idris
-use Scythe.Derive (deriveLexer)
+use Scythe (Lexer)
 
 @derive(Lexer, PartialEq, Debug)
 @pub data Token
@@ -34,9 +37,21 @@ use Scythe.Derive (deriveLexer)
   | @regex("[0-9]+") Number String
 ```
 
+**Its name.** Derives have a namespace of their own, as Rust's macros do, so
+a derive may have the name of a type or a trait beside it, and does where it
+writes that trait's instances. One `use` then brings both: `use Std.Macro
+(Reflect)` is the trait and the derive. In everything else a derive's name is
+a name like any other. It is as visible as its function; `use M`, `use M.*`
+and `use M.Lexer` bring it too; `@pub use` gives it on, so that a package may
+offer at its root a derive written in one of its modules, or another
+package's; and `@derive(Scythe.Lexer)`, with its path, needs no `use`.
+Importing the function, `use Scythe.Derive (deriveLexer)`, is importing a
+function: it can be called, in a test say, and brings no derive.
+
 `Display`, `Debug`, `PartialEq` and `PartialOrd` are written by the compiler
-itself, as they are today; any other name in `@derive(..)` is a derive
-function. **(v1)** The four built in ones move to `Std` as `Elab` derives once
+itself, as they are today, and are in scope everywhere; no package may give
+one of those names to a derive of its own. Any other name in `@derive(..)` is
+a derive function's. **(v1)** The four built in ones move to `Std` as `Elab` derives once
 compile-time evaluation is fast enough that every `@derive(PartialEq)` in Std
 can afford it.
 
@@ -203,11 +218,12 @@ All of it is in the pipeline's front, between parsing and renaming
    constructors' attributes.
 2. **Reflect the declaration.** The data type is written as an Idyll
    expression that builds its `Std.Elab.Data` value.
-3. **Check the call.** A small program is made of the module's `use`s of
-   other packages and the expression `Std.Elab.runDerive deriveLexer (..)`,
-   and checked against the package's dependencies. If `deriveLexer` is not
-   in scope, or does not have the type `Data -> List Decl ! Elab`, that is
-   reported at the `@derive`, in those words.
+3. **Check the call.** The derive is found as the renamer finds any name,
+   through the module's `use`s or by its path; one that is not in scope is
+   reported at the `@derive`, with the `use` that brings it. A small program
+   of one expression, `Std.Elab.runDerive f (..)`, is checked against the
+   package's dependencies, `f` being the derive's function; if that does not
+   have the type `Data -> List Decl ! Elab`, that is reported there too.
 4. **Run it.** The program is linked and run on the reference interpreter
    (`idyll-eval`, the CEK machine over Core), with a budget of steps and of
    memory, as a macro's (docs/MACROS.md). Its
@@ -262,8 +278,12 @@ capture are possible.
 * What a derive writes failing to parse: reported in the derived file, and
   at the `@derive` that wrote it. Failing to check: reported in the derived
   file, `<derived Lexer for Token>`.
-* No derive of that name in scope, or one of the wrong type: an error at the
-  `@derive`, saying what was looked for.
+* No derive of that name in scope: an error at the `@derive`, with the `use`
+  that would bring it in, if a package this one depends on has one. Two of
+  that name in scope, one that is private, one of the package's own, or one
+  whose function has another type: an error there, saying which.
+* `@derive_macro` on anything but a function's signature, with the name of a
+  derive of the compiler's own, or with one the module has given already.
 
 ## Bootstrap
 

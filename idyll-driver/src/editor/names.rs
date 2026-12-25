@@ -297,6 +297,8 @@ pub enum Kind {
     Effect,
     Type,
     Trait,
+    /// a derive, `@derive_macro(Lexer)`, which is in a namespace of its own
+    Derive,
 }
 
 impl Kind {
@@ -314,6 +316,7 @@ impl Kind {
             Kind::Effect => "effect",
             Kind::Type => "type",
             Kind::Trait => "trait",
+            Kind::Derive => "derive",
         }
     }
 
@@ -533,6 +536,11 @@ fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap
         };
         put(&mut info, &b.name, kind, TypeAt::Node(b.id), parent);
     }
+    // a derive, whose type is that of the function it runs
+    for (d, x, f) in module.names.derives.iter().filter(|(d, ..)| (module.uniques.0..module.uniques.1).contains(d)) {
+        let at = info.get(f).map_or(TypeAt::Nowhere, |i| i.at);
+        info.insert(*d, Info { kind: Kind::Derive, text: x.clone(), at, parent: None });
+    }
     // what is bound inside them
     let mut walker = Walker { info: &mut info };
     for d in &module.datas {
@@ -742,9 +750,16 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
         let traits: HashSet<usize> = p.traits.iter().copied().collect();
         let effects: HashSet<usize> = p.names.effect_ops.iter().map(|(u, _)| *u).collect();
         let methods: HashSet<usize> = p.names.methods.iter().map(|(u, _)| *u).collect();
+        let derives: HashMap<usize, &str> = p.names.derives.iter().map(|(d, x, _)| (*d, x.as_str())).collect();
         let mut home: HashMap<usize, String> = HashMap::new();
         for (path, name, u, _) in &p.names.exports {
-            let kind = if traits.contains(u) {
+            let (name, kind) = match derives.get(u) {
+                Some(x) => (*x, Some(Kind::Derive)),
+                None => (name.as_str(), None),
+            };
+            let kind = if let Some(derive) = kind {
+                derive
+            } else if traits.contains(u) {
                 Kind::Trait
             } else if types.contains(u) {
                 Kind::Type
@@ -759,7 +774,7 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
             // where it is declared, which comes first)
             if !out.contains_key(u) {
                 home.insert(*u, module(path));
-                out.insert(*u, (module(path), name.clone(), kind));
+                out.insert(*u, (module(path), name.to_string(), kind));
             }
         }
         let members = [(&p.names.types.iter().map(|(u, _, m)| (*u, m.clone())).collect::<Vec<_>>(), Kind::Constructor), (&p.names.effect_ops, Kind::Operation), (&p.names.fields, Kind::Field)];
@@ -792,6 +807,8 @@ fn shown(checked: &TypeCheckResult, at: TypeAt) -> Option<String> {
 
 /// The type of a name another package gives, from what it compiled.
 fn imported_type(compiled: &[(&str, &CompiledPackage)], u: usize) -> Option<String> {
+    // (a derive's is that of the function it runs)
+    let u = compiled.iter().flat_map(|(_, p)| &p.names.derives).find(|(d, ..)| *d == u).map_or(u, |(_, _, f)| *f);
     compiled.iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.to_string())
 }
 
@@ -934,6 +951,7 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
                 (Kind::Type, _) => format!("type:{}", under(u, &name)),
                 (Kind::Trait, _) => format!("trait:{}", under(u, &name)),
                 (Kind::Effect, _) => format!("effect:{}", under(u, &name)),
+                (Kind::Derive, _) => format!("derive:{}", under(u, &name)),
                 (Kind::Instance, _) => format!("instance:{}", under(u, &name)),
                 _ => format!("value:{}", under(u, &shown(&name))),
             };
@@ -996,7 +1014,10 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
 fn same(a: &Target, b: &Target) -> bool {
     match (a, b) {
         (Target::Here(x), Target::Here(y)) => x == y,
-        (Target::External { module: m, name: x, .. }, Target::External { module: n, name: y, .. }) => m == n && x == y,
+        (Target::External { module: m, name: x, kind: j, .. }, Target::External { module: n, name: y, kind: k, .. }) => {
+            // (a type and the derive of its name are two)
+            m == n && x == y && (*j == Kind::Derive) == (*k == Kind::Derive)
+        }
         _ => false,
     }
 }

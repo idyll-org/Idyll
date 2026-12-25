@@ -171,6 +171,9 @@ fn sources_dir() -> Option<PathBuf> {
 /// Where `name`, a `kind`, is declared in `text`: the name itself, in the
 /// first declaration of it.
 fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
+    if kind == Kind::Derive {
+        return derive_macro(text, name);
+    }
     let t = tree::read("", text);
     let wanted = if names::is_operator(name) { format!("({name})") } else { name.to_string() };
     let member = matches!(kind, Kind::Constructor | Kind::Field | Kind::Operation | Kind::Method);
@@ -180,6 +183,17 @@ fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
         (d.name == wanted || last == wanted) && is_member == member && !matches!(d.kind, "use" | "fixity")
     })?;
     name_in(text, d.span, name).or(Some(d.span))
+}
+
+/// Where `@derive_macro(name)` makes a function of `text` the derive
+/// `name`: the name in it.
+fn derive_macro(text: &str, name: &str) -> Option<(usize, usize)> {
+    use idyllic_lexer::token::Token;
+    let lexed = idyllic_lexer::tokenize(text);
+    lexed.tokens.windows(4).find_map(|w| match [&w[0].node, &w[1].node, &w[2].node, &w[3].node] {
+        [Token::At, Token::LowerIdent(a), Token::LParen, Token::UpperIdent(x)] if a == "derive_macro" && x == name => Some((w[3].span.start, w[3].span.end)),
+        _ => None,
+    })
 }
 
 /// Where the first equation of the definition whose name is at `span` of
@@ -387,11 +401,16 @@ pub fn definition_home(at: &At) -> Option<Home> {
 pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
     let Some(o) = occ_at(index, at.module, at.offset) else { return Value::Null };
-    let u = meaning(index, &o);
-    match home_of(at, u) {
-        Some(home) => json!([location(at, &home, docs)]),
-        None => Value::Null,
+    // (a `use` that brings a type and the derive of its name goes to both)
+    let mut meant = vec![meaning(index, &o)];
+    let derive = |u: usize| index.info.get(&u).map(|i| i.kind).or_else(|| external(at, u).map(|e| e.2)) == Some(Kind::Derive);
+    for other in index.in_module(at.module).filter(|x| !x.binds && x.span == o.span) {
+        if !meant.contains(&other.unique) && (derive(other.unique) || derive(meant[0])) {
+            meant.push(other.unique);
+        }
     }
+    let homes: Vec<Value> = meant.into_iter().filter_map(|u| home_of(at, u)).map(|home| location(at, &home, docs)).collect();
+    if homes.is_empty() { Value::Null } else { Value::Array(homes) }
 }
 
 pub fn references(at: &At, declaration: bool, docs: &HashMap<PathBuf, String>) -> Value {
@@ -463,7 +482,7 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
         Kind::Method => 2,
         Kind::Effect => 8,
         Kind::Type => 7,
-        Kind::Trait => 8,
+        Kind::Trait | Kind::Derive => 8,
     }
 }
 
@@ -487,6 +506,7 @@ const KEYWORDS: &[&str] = &[
 ///   what the module of its type gives (`V.map` after a `Vector`, under the
 ///   file's alias for that module), then what is nearer. After `x |> V.`,
 ///   what of `V` it can be piped into, ranked the same;
+/// - in `@derive( )`, the derives in scope, the compiler's own among them;
 /// - in a `use`'s path, the modules under what is written; in its `( )`,
 ///   what that module gives;
 /// - after `Q.`: what the module `Q` names (by its path or its alias)
@@ -526,6 +546,10 @@ pub fn completion(at: &At) -> Value {
         return finish(modules_under(at, &segments), false);
     }
     let before = &text[..start];
+    // a derive
+    if let Some(items) = derives(at, before) {
+        return finish(items, false);
+    }
     // a pipe
     if let Some(head) = before.trim_end().strip_suffix("|>") {
         let pipe_at = head.len();
@@ -549,6 +573,42 @@ pub fn completion(at: &At) -> Value {
     }
     let items = in_scope(at).into_iter().map(|c| c.item()).collect();
     finish(items, false)
+}
+
+/// What may be derived, where `before` ends in a `@derive(` that is still
+/// open: the compiler's own, and the derives the file's `use`s bring; after
+/// `D.`, those of the module `D`.
+fn derives(at: &At, before: &str) -> Option<Vec<Value>> {
+    let (_, written) = before.rsplit_once("@derive(")?;
+    if !written.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '.' | ',') || c.is_whitespace()) {
+        return None;
+    }
+    let index = &at.facts.index;
+    let item = |name: &str| json!({ "label": name, "kind": completion_kind(Kind::Derive, None) });
+    let public = names::public_externals(&at.pkg.read);
+    let given = |path: &str| -> Vec<String> {
+        index.external.iter().filter(|(u, (m, _, k))| *k == Kind::Derive && m == path && public.contains(u)).map(|(_, (_, x, _))| x.clone()).collect()
+    };
+    let last = written.rsplit([',', ' ', '\n']).next().unwrap_or("");
+    let mut found: Vec<String> = match last.strip_suffix('.') {
+        Some(q) => given(imports(at.text).get(q).map_or(q, String::as_str)),
+        None => {
+            let mut found: Vec<String> = idyllic_parser::BUILTIN_DERIVES.iter().map(|x| x.to_string()).collect();
+            // those a `use` lists, and all of a module used whole
+            for r in &at.names().references {
+                if let Target::External { name, kind: Kind::Derive, .. } = &r.target {
+                    found.push(name.clone());
+                }
+            }
+            for path in at.text.lines().filter_map(|l| l.trim().strip_prefix("use ")).filter(|p| !p.contains([' ', '('])) {
+                found.extend(given(path.trim_end_matches(".*")));
+            }
+            found
+        }
+    };
+    found.sort();
+    found.dedup();
+    Some(found.iter().map(|x| item(x)).collect())
 }
 
 /// A name that may be offered: what it is, and its type.
@@ -616,12 +676,14 @@ fn in_scope(at: &At) -> Vec<Offer> {
         }
     }
     // the file's own
-    for d in names.definitions.iter().filter(|d| !d.kind.local() && d.kind != Kind::Instance) {
+    for d in names.definitions.iter().filter(|d| !d.kind.local() && !matches!(d.kind, Kind::Instance | Kind::Derive)) {
         put(&d.name, completion_kind(d.kind, d.ty.as_deref()), d.ty.as_deref(), "1", unique_at(d.span));
     }
     // what it uses from elsewhere: what it imports
     for r in &names.references {
-        if let Target::External { name, kind, ty, .. } = &r.target {
+        if let Target::External { name, kind, ty, .. } = &r.target
+            && *kind != Kind::Derive
+        {
             let u = index.in_module(at.module).find(|o| o.span == r.span).map(|o| o.unique);
             put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "2", u);
         }
@@ -929,7 +991,10 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
     };
     // another package's module: what it gives anyone, not its own
     let public = names::public_externals(&at.pkg.read);
-    for (u, (module, name, kind)) in &index.external {
+    // (a derive after a type of its name, which is offered as it is)
+    let mut given: Vec<_> = index.external.iter().collect();
+    given.sort_by_key(|(u, (.., kind))| (*kind == Kind::Derive, **u));
+    for (u, (module, name, kind)) in given {
         if *module == path && public.contains(u) {
             put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
         }
@@ -1144,7 +1209,7 @@ fn kind_token(k: Kind, ty: Option<&str>) -> &'static str {
         Kind::Constructor => "enumMember",
         Kind::Field => "property",
         Kind::Method => "method",
-        Kind::Effect | Kind::Trait => "interface",
+        Kind::Effect | Kind::Trait | Kind::Derive => "interface",
         Kind::Type => "type",
     }
 }

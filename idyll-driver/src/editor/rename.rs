@@ -7,7 +7,8 @@
 //! Where several things are bound at one place they are renamed together:
 //! a trait's method with its record's projection and its default, a
 //! record's field with the projection that reads it, a data type with the
-//! constructor of the same name. A name is renamed only to another of its
+//! constructor of the same name, a derive with the type or trait of its name
+//! that one `use` brings with it. A name is renamed only to another of its
 //! class (lower case, upper case, an operator, a constructor operator),
 //! never to a keyword, and only if it is the package's own. And only if the
 //! package means the same after it as before: renamed again with the new
@@ -160,6 +161,16 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
                 twins.entry(t).or_default().push(c);
                 twins.entry(c).or_default().push(t);
             }
+        }
+    }
+    // a derive and what else one `use` brings by its name, `use Std.Macro
+    // (Reflect)`: one name is written there for both
+    let derive = |u: usize| index.info.get(&u).is_some_and(|i| i.kind == Kind::Derive);
+    for (i, d) in index.occs.iter().enumerate().filter(|(_, o)| !o.binds && derive(o.unique)) {
+        let here = |o: &&super::names::Occ| (o.module, o.span) == (d.module, d.span) && o.unique != d.unique;
+        for o in index.occs[..i].iter().rev().take_while(|o| (o.module, o.span) == (d.module, d.span)).chain(index.occs[i..].iter().take_while(|o| (o.module, o.span) == (d.module, d.span))).filter(here) {
+            twins.entry(d.unique).or_default().push(o.unique);
+            twins.entry(o.unique).or_default().push(d.unique);
         }
     }
     let mut group: BTreeSet<usize> = BTreeSet::from([unique]);
