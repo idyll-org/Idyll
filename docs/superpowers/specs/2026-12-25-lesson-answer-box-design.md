@@ -19,14 +19,24 @@ always, titled `answer`. What is typed in it is checked as it is typed:
 - **green** when it is right. The lesson is then marked done exactly as a
   right `:answer` marks it, with the same `done ✓` note above the box.
 
+Red and green show, and a right answer marks the lesson done, only once the
+box's text has stayed as it is for 350 ms (`BOX_SETTLE`), or the box is
+left. Until then the box is neutral, so that an answer met on the way to
+another does not flash: `y` on the way to `yes` (lesson 11 takes `y`), `2`
+on the way to `20`, `Type` on the way to `Type 1`.
+
 The box's state is also said in words in its title (`✓ right`, `✗ …`), so
 that `--plain` shows it without colour.
 
 ## Keys
 
 - `Tab` from the document goes to the box in a predict lesson (elsewhere it
-  still goes to the prompt); `Tab` in the box goes on to the prompt.
-- `Space L a` goes to the box from the document or the tree.
+  still goes to the prompt); `Tab` in the box goes on to the prompt. The
+  predict lesson's normal-mode status line shows `: prompt` beside
+  `Tab the answer box`.
+- `Space L a` goes to the box from the document or the tree. A define or
+  fix lesson's `Space L` menu leaves it out, as there is nothing to type in
+  that box.
 - `Esc` and `Enter` in the box go back to the document. Nothing needs
   entering: the answer is checked as it is typed.
 - `:` from the document still goes to the prompt, and `:answer TEXT` still
@@ -69,5 +79,7 @@ it: after each load of the notebook (a moment after an edit) the exercise is
 checked as `Space L k` checks it, and the box shows neutral while the code
 does not check yet or has goals left, red when it checks but fails the
 lesson's check, green when it passes (marking the lesson done, as `Space L k`
-would). `Space L k` still shows the whole verdict. This keeps every kind of
+would). While an edit is unsaved, loading, or its exercise being checked,
+the box shows neutral `checking…` rather than its last verdict, which is
+about the code before the edit. `Space L k` still shows the whole verdict. This keeps every kind of
 lesson live in the same way, for the cost of one check per load.
