@@ -1820,7 +1820,8 @@ Error: usage mismatch
 
 ## Data types
 
-`if c then a else b` chooses on a `Bool`, and `<` and `==` compare `Int`s:
+`if c then a else b` chooses on a `Bool`, and `<` and `==` give one, for
+`Int`s and for any type with an instance of their [traits](#traits):
 
 ```idris
 > if 1 < 2 then "yes" else "no"
@@ -1885,8 +1886,8 @@ own `use Maybe.*` puts its own `Maybe`'s ahead of them.)
 
 A constructor takes the type's parameters implicitly, and its fields as a
 binder that says nothing takes its argument (see [Fields keep their
-grade](#fields-keep-their-grade)). Take a value apart with `case`, one alternative per constructor,
-each naming the fields:
+grade](#fields-keep-their-grade)). Take a value apart with `case`, one
+alternative per constructor, each naming the fields:
 
 ```idris
 > data Maybe a = Nothing | Just a
@@ -1896,9 +1897,10 @@ Maybe : (a : Type) -> Type
 Maybe.Nothing : {a : Type} -> Maybe a
 Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a
 > fromMaybe : {a : Type} -> a [0..1] -> Maybe a -> a
-fromMaybe [d] m = case m of
-  Nothing -> d
-  Just x -> x
+fromMaybe [d] m =
+  case m of
+    Nothing -> d
+    Just x -> x
 
 fromMaybe : {a : Type} -> (_ : [1] a [0..1]) -> Maybe a -> a
 > fromMaybe [1] (Just 100)
@@ -1921,15 +1923,35 @@ alternative and not the other, so it has to be allowed to go unused —
 
 ### What a data type may hold
 
-A data type lives in `Type`, so its fields have to be types in `Type` as
-well. A type with a field of type `Type` would be a type of all types —
-the same paradox as `Type : Type`:
+A data type lives in `Type` unless its kind says otherwise, so its fields
+have to be types in `Type` as well. A type with a field of type `Type` would
+be a type of all types — the same paradox as `Type : Type`:
 
 ```idris
 > data U = U Type
 Error: field too large for its data type
    │ ╰── this field's type lives in Type 1, but U lives in Type
 ```
+
+One that says it lives higher may hold a type: `data U : Type 1 = U Type`.
+So a value can hide what type it was made of, and keep what works on it:
+
+```idris
+> data Shown : Type 1 where
+  Shown : {a : Type} -> a -> (a -> String) -> Shown
+use Shown.*
+
+Shown : Type 1
+Shown.Shown : {a : Type} -> a -> (_ : [1] a -> String) -> Shown
+> render : Shown -> String
+render (Shown x f) = f x
+
+render : (_ : [1] Shown) -> String
+> render (Shown 3 showInt) ++ render (Shown "!" (\s -> s))
+"3!" : String
+```
+
+A `Shown` can't go in a `List`, which holds types in `Type` only.
 
 And a type may appear in its own fields only to the right of every arrow.
 This is called being *strictly positive*:
@@ -1942,9 +1964,9 @@ Error: Bad is not strictly positive
 
 With that `Bad` you could write a function that takes a `Bad` apart and
 applies what it finds to the `Bad` itself. Hand it itself, wrapped in
-the constructor `Bad`, and it runs forever with no recursion anywhere. To the right of
-an arrow is fine, and so is inside another type that is itself positive in its
-parameter, as `List` is:
+the constructor `Bad`, and it runs forever with no recursion anywhere. To
+the right of an arrow is fine, and so is inside another type that is itself
+positive in its parameter, as `List` is:
 
 ```idris
 > data Rose a = Node a (List (Rose a))
@@ -1969,9 +1991,10 @@ and pairs, `data Pair a b = Pair a b`, which are written as
 > 1 :: 2 :: 3 :: Nil
 1 :: 2 :: 3 :: Nil : List Int
 > sum : List Int -> Int
-sum xs = case xs of
-  Nil -> 0
-  y :: ys -> y + sum ys
+sum xs =
+  case xs of
+    Nil -> 0
+    y :: ys -> y + sum ys
 
 sum : (_ : [1] List Int) -> Int
 > sum (1 :: 2 :: 3 :: Nil)
@@ -2078,11 +2101,14 @@ first : (p : [0..1] Point) -> Int
 Each field is a function under the type, as the constructor is:
 `Point.x p` is what `p.x` means. Reading one field drops the others, so the
 record is taken with `[0..1]`, and `norm`, which reads two, takes it as a
-binder that says nothing does, with `[]`. A field is found by its name among the records in scope,
-or, if none of them has it, among every record the module may see (as
-another module's `@pub` one), even one whose type it writes only with a
-path, `Geometry.Point`, or does not name at all. A field not named in a pattern is
-matched by anything.
+binder that says nothing does, with `[]`. A field is found by its name among
+the records in scope, or, if none of them has it, among every record the
+module may see (as another module's `@pub` one), even one whose type it
+writes only with a path, `Geometry.Point`, or does not name at all. A field
+not named in a pattern is matched by anything.
+
+A record takes parameters as a data type does, `record Box a = { item : a }`,
+and one with a field that is a type, or that binds one, lives in `Type 1`.
 
 Two records may have fields of the same name. Building and matching say
 which with the constructor, `Cat { name = "Tom" }`; reading and updating
@@ -2095,7 +2121,8 @@ written in full, `Cat.name c`.
 
 `{ p | x = v }` is `p` with `x` replaced: a new record, and `p` as it was.
 The old `x` is dropped, so `p` has to be something that may be: `[0..1]` or
-`[]`, as `moved`'s is.
+`[]`, as `moved`'s is. The new `x` may change what a parameter is:
+`{ b | item = "one" }` makes a `Box String` of a `Box Int`.
 
 ```idris
 > record Point = { x : Int, y : Int }
@@ -2192,9 +2219,10 @@ anyway, `0 <= i` and `i < arrayLen xs`, and gives that proof (an
 
 ```idris
 > get : Array Int -> Int -> Int
-get xs i = case arrayIndex xs i of
-  Just ok -> arrayAt xs i ok
-  Nothing -> 0
+get xs i =
+  case arrayIndex xs i of
+    Just ok -> arrayAt xs i ok
+    Nothing -> 0
 
 get : Array Int -> Int -> Int
 > (get #[10; 20; 30] 2, get #[10; 20; 30] 5)
@@ -2288,8 +2316,8 @@ greeting : String -> String
 ```
 
 Looking at an argument is a use of it, so `fact` uses `n` once to see
-whether it is `0` and then twice more, which `n`, saying nothing, allows. (And it recurs on an
-`Int`, hence `! Div`: see [Div](#div).)
+whether it is `0` and then twice more, which `n`, saying nothing, allows.
+(And no test keeps `n` above `0`, hence `! Div`: see [Div](#div).)
 
 Constructor patterns nest as deep as you like, and `::` works in patterns
 as it does in expressions:
@@ -2326,33 +2354,36 @@ instance of the trait `Add` instead: see [Traits](#traits).)
 ### Guards
 
 `| condition = result` picks the first condition that holds, and
-`otherwise` always holds. If none does, matching goes on to the next
-equation:
+`otherwise`, the prelude's other name for `True`, always does. If none
+does, matching goes on to the next equation:
 
 ```idris
 > sign : Int -> Int
 sign n
-  | n < 0 = 0 - 1
+  | n < 0 = -1
   | n == 0 = 0
   | otherwise = 1
 
 sign : Int -> Int
-> sign (0 - 5) + 10 * sign 7
+> sign (-5) + 10 * sign 7
 9 : Int
 ```
 
-A `case` takes the same patterns, and guards written with `->`:
+A `case` takes the same patterns, and guards written with `->`, as many to
+an alternative as it needs. If none holds, the next alternative is tried:
 
 ```idris
-> classify : List Int -> Int
-classify xs = case xs of
-  Nil -> 0
-  x :: _ | x < 0 -> 1
-  _ -> 2
+> classify : List Int -> String
+classify xs =
+  case xs of
+    x :: _
+      | x < 0 -> "negative"
+      | x == 0 -> "zero"
+    _ -> "something else"
 
-classify : List Int -> Int
-> classify (0 - 1 :: Nil)
-1 : Int
+classify : List Int -> String
+> (classify #[-1, 2], classify #[0], classify #[7])
+("negative", "zero", "something else") : (String, String, String)
 ```
 
 ### `where`
@@ -2369,13 +2400,14 @@ computed again in each guard that is tried.)
 ```idris
 > sign : Int -> Int
 sign n
-  | m < 0 = 0 - 1
+  | m < 0 = -1
   | m == 0 = 0
   | otherwise = 1
-  where m = n * 3
+  where
+    m = n * 3
 
 sign : Int -> Int
-> sign (0 - 2) + 10 * sign 5
+> sign (-2) + 10 * sign 5
 9 : Int
 ```
 
@@ -2427,8 +2459,10 @@ isZero : (m : [0..1] Nat) -> Bool
 ```
 
 Given as `[0..1]`, `m` may go unused, and so may its field. A value of
-grade `0` can't be matched on at all: it isn't there at run time to be
-looked at.
+grade `0` isn't there at run time to be looked at, so it can be matched on
+only where there is nothing to look for, one constructor being all it could
+be: a pair, a record, a [proof](#proofs) by `Refl`. Its fields have grade
+`0` too.
 
 ### Indexed families
 
@@ -2476,11 +2510,12 @@ So is a type that is left open anywhere else, the one of `Nil`'s elements in
 What is bound this way needn't be a type. Given `Q : {n : Nat} -> {a : Type}
 -> Vec n a -> Type`, the signature `f : Q v -> Int` leaves both the `a` and
 the `n` of `v`'s type open, and is `{a : Type} -> {n : Nat} -> {v : Vec n a}
--> Q v -> Int`. A grade or a row of effects in `v`'s type would be bound too. The types come first, then the values, each after whatever its
-own type mentions, and then the variables you named, in the order you first
-mention them. That is the order to give them in by position: `sym {Int} {1}
-{2}` gives the type and then `x` and `y`, and `f {Int} {Z} {Nil}` the type,
-the length and then `v`.
+-> Q v -> Int`. A grade or a row of effects in `v`'s type would be bound too.
+The types come first, then the values, each after whatever its own type
+mentions, and then the variables you named, in the order you first mention
+them. That is the order to give them in by position: `sym {Int} {1} {2}`
+gives the type and then `x` and `y`, and `f {Int} {Z} {Nil}` the type, the
+length and then `v`.
 
 Nothing in such a signature is left for its body to settle. If it hides a
 value or a grade that isn't in the type of one of your variables, it has to say
@@ -2498,10 +2533,11 @@ binder x`, even if every use of it is at an `Int`. Give it a signature, or the
 binder a type. Inside one definition, a local one may still be settled by how
 the rest uses it.
 
-A constructor's implicit arguments come first, and are erased. One of
-them may be a type — too large for a data type in `Type` to hold — only if
-it is *forced*: one of the indices, so that the type says what it is.
-`Nil`'s `a` is; a type hidden in the value would not be.
+A constructor's implicit arguments come first, and are erased. In a data
+type in `Type`, one of them may be a type — too large for it to hold — only
+if it is *forced*: one of the indices, so that the type says what it is.
+`Nil`'s `a` is; a type hidden in the value is not, and takes a data type in
+`Type 1` (see [What a data type may hold](#what-a-data-type-may-hold)).
 
 ### Sequences
 
@@ -2644,12 +2680,13 @@ Cons 1 (Cons 2 (Cons 3 Nil)) : Vec (S (S (S Z))) Int
 ```
 
 The check is Agda's: every loop of calls, however roundabout, must make
-some argument smaller, where smaller means taken out of it by matching.
+some argument smaller, where smaller means taken out of it by matching or,
+for an `Int`, counted towards a bound that a test sets (see [Div](#div)).
 That covers ordinary structural recursion, mutual recursion, and
 Ackermann's function, which is smaller in one argument or else the same
 in it and smaller in the other. A function it can't see finishing has to
 say so, with the effect `Div`; it still runs, but it can't be used in a
-type at all (see [Effects](#effects)).
+type at all.
 
 ### Proofs
 
@@ -2701,11 +2738,16 @@ constructor with no fields and one whose only field is the type itself,
 is a type of natural numbers, and a function that is seen to add them,
 as `plus` is, adds in a type: each side is a number and a sum of what is
 unknown in it, so `plus n Z` is `n`, `plus n (S Z)` is `S n`, and `plus n
-m` is `plus m n`, with nothing to prove. A number is one too, so `Vec
-1000 Int` is no thousand `S`s. Matching still sees `Z` and `S`: a
+m` is `plus m n`, with nothing to prove. Matching still sees `Z` and `S`: a
 constructor whose type ends in `plus n (S Z)` matches `S k`, with `k`
 being `n`. Only addition is: `times n m` and `times m n` still need a
 proof.
+
+The standard library has these types ready made: `Std.Num.Nat`,
+`Std.Collections.Vec`, `Std.Num.Fin`, and `Std.Eq` with `sym`, `trans`,
+`cong` and `subst`. Its `Nat` can be written as numbers and sums, `Vec 3 Int`
+and `Vec (n + 1) a`, and is compared as one: checking a `Vec 1000 Int` counts
+no thousand `S`s. In a pattern, write `Z` and `S n`.
 
 ### Impossible cases and dot patterns
 
@@ -2842,53 +2884,97 @@ arguments, each argument once at most. A lower-case name in a pattern is
 such a definition where that is what the name means, and a new variable
 otherwise: a variable of the same name in scope hides it.
 
+(A macro may be called in a pattern as well, `plusTwo!(n)`, and is replaced
+by the pattern it writes: [docs/MACROS.md](docs/MACROS.md).)
+
 ### Codata and copatterns
 
 A `data` type says how its values are built, and a `case` takes one apart.
 A `codata` type turns that around: it says how its values are *observed*,
-by its destructors, and a value is defined by what each observation gives.
-The declaration lists the destructors with their types, and each one's
-first explicit argument is the value observed: `codata Stream (a : Type)
-where Head : Stream a -> a; Tail : Stream a -> Stream a`, with one
-destructor to a line under the `where` as constructors are. Destructors
+by its *destructors*, and a value is defined by what each observation gives:
+
+```idris
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+nats : Int -> Stream Int
+(nats n).Head = n
+(nats n).Tail = nats (n + 1)
+
+ones : Stream Int
+ones =
+  cocase
+    Head -> 1
+    Tail -> ones
+
+take : Int -> Stream a -> List a
+take n s
+  | n <= 0 = Nil
+  | otherwise = s.Head :: take (n - 1) s.Tail
+
+take 3 (nats 5)          -- 5 :: 6 :: 7 :: Nil
+(nats 3).Tail.Tail.Head  -- 5
+```
+
+A destructor's first explicit argument is the value observed. Destructors
 are upper case, like constructors, and live under their type in the same
-way: `Stream.Head` names one, and `use Stream.*` brings them all in.
+way: `Stream.Head` names one, and `use Stream.*` brings them all in. One is
+applied with a dot, as a field is: `s.Head`, `s.Tail.Head`, `(f x).Tail`. It
+is a function too, `Stream.Head s`, and can be passed on by name. The
+observed value is used at most once by default, `[0..1]`; a destructor whose
+type is `(s : [g] Stream a) -> ..` says otherwise, and a later destructor's
+type may mention an earlier one, `Snd : (p : Sigma a b) -> b p.Fst`.
 
-A destructor is applied with a dot, as a field is: `s.Head`, `s.Tail.Head`,
-`(f x).Tail`. It is a function too, `Stream.Head s`, and can be passed on
-by name. The observed value is used at most once by default, `[0..1]`; a
-destructor whose type is `(s : [g] Stream a) -> ..` says otherwise, and a
-later destructor's type may mention an earlier one, `Snd : (p : Sigma a b)
--> b p.Fst`.
-
-A value of a codata type is written with `cocase`, an alternative for each
-destructor, laid out as a `case`'s are: `cocase` then, in a column, `Head
--> n` and `Tail -> nats (n + 1)`. A destructor that takes more arguments
-binds them in its alternative, `Walk v -> ..`. A definition can say the
-same by *copatterns*: an equation whose left-hand side is projected,
-`(nats n).Head = n` and `(nats n).Tail = nats (n + 1)`, one equation for
-each destructor, which may still match on the arguments, `(f (S n)).Tail =
-..`. A destructor that takes arguments takes them after its name,
-`(leaf x).Walk v = v.VisitLeaf x`, and projections nest, `(f p).Tail.Head =
-..`. A value with no arguments is projected by name alone: `ones.Head = 1`.
+A value is written with `cocase`, an alternative for each destructor, or by
+*copatterns*, equations whose left-hand side is projected, one for each
+destructor. They may still match on the arguments, `(f (S n)).Tail = ..`,
+have guards and a `where` (but no `with`), and nest, `(f p).Tail.Head = ..`.
+A destructor that takes more arguments binds them after its name, in either
+form: `Walk v -> ..`, `(leaf x).Walk v = ..`. A value with no arguments is
+projected by name alone: `ones.Head = 1`.
 
 Coverage is checked as it is for `case`: every destructor needs an
 alternative or an equation, and a missing one is named. A codata type with
-no destructors has one value, the empty `cocase`. Because only one
+no destructors has one value, `cocase {}`. Because only one
 destructor is ever observed at a time, a linear variable may be used once
 in *each* alternative, as it may in each branch of a `case`, where a
 record of functions would count every use against it.
 
-A destructor that binds a type, `Walk : Tree -> {a : Type} -> TreeVisitor
-a -> a`, makes its codata type large: `Tree : Type 1`, as a type with such a
-constructor would be, so a `Tree` can't go in a `List`. Idyll infers this
-when the declaration gives no kind.
+A destructor that binds a type makes its codata type large, as a constructor
+that hides one does. Here a tree is given by how it is walked:
+
+```idris
+codata Visitor (a : Type) where
+  VisitLeaf : Visitor a -> Int -> a
+  VisitBranch : Visitor a -> a -> a -> a
+
+codata Tree : Type 1 where
+  Walk : Tree -> {a : Type} -> Visitor a -> a
+
+leaf : Int -> Tree
+(leaf x).Walk v = v.VisitLeaf x
+
+branch : Tree -> Tree -> Tree
+(branch l r).Walk v = v.VisitBranch (l.Walk v) (r.Walk v)
+
+summing : Visitor Int
+summing =
+  cocase
+    VisitLeaf x -> x
+    VisitBranch l r -> l + r
+
+(branch (leaf 1) (branch (leaf 2) (leaf 3))).Walk summing  -- 6
+```
+
+`: Type 1` could be left out, since Idyll infers it when the declaration
+gives no kind. A `Tree` can't go in a `List`.
 
 Corecursion has to be *productive*: each observation of what a
 definition gives must be answered in finitely many steps. A call of the
 definition under a destructor that does not observe it is: `(nats n).Tail
 = nats (n + 1)` answers `Tail` before it calls `nats` again, and so does
-`Tail -> ones` in `ones`'s `cocase`. So these need nothing said, though
+`Tail -> ones`. So these need nothing said, though
 no argument gets smaller. A call observed as often as it is under
 destructors, `bad.Head = bad.Head`, would go on for ever, and is refused
 as a recursion that may not terminate; so is one observed more often,
@@ -2897,11 +2983,11 @@ a call is under where what it gives is what the definition gives, a
 method's answer, or a constructor's field; a call given to some other
 function, `Tail -> smap f nats`, may be observed there as often as that
 function likes, and counts for nothing. Rounds that observe and rounds that
-make an argument smaller mix, as they do for arguments alone. What is
-not productive can still say so: `@terminating`, or `Div` on the
-destructor its recursion goes round (`Tail : Lazy a -> Lazy a ! Div`, and
-then observing the tail may not end, but the head is still a value), or
-on its own type, as for any recursion the checker can't see the end of.
+make an argument smaller mix, as they do for arguments alone.
+
+What is not productive can still say so: with `@terminating`, or with `Div`
+on the destructor its recursion goes round. With `Tail : Lazy a -> Lazy a !
+Div`, observing the tail may not end, but the head is still a value.
 
 Two values of a codata type are the same when every observation of them
 is: a `cocase` compares with anything destructor by destructor. A
@@ -2911,9 +2997,11 @@ and `ones.Tail` is `ones`, but `nats n` itself is never unfolded into an
 infinite object, and two definitions of the same stream are not the same
 (that they agree on every observation is a proof to write, not something
 the checker sees). One the checker does not see is productive, taken at
-its word by `@terminating` or let off by a `Div`, does not unfold at all. At run time, a codata value is one Cut object
-with a method for each destructor, and a projection calls one. [docs/CODATA.md](docs/CODATA.md) has the design and
-a larger example, a tree given by how it is walked.
+its word by `@terminating` or let off by a `Div`, does not unfold at all.
+
+At run time, a codata value is one Cut object with a method for each
+destructor, and a projection calls one. [docs/CODATA.md](docs/CODATA.md) has
+the design.
 
 ## Effects
 
