@@ -155,7 +155,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space l h`, `Space l d`, `Space l f` | Hover, as `K`; go to the definition, as `gd`; set out the cursor's code cell with `idyll fmt`. |
 | `Space L` | The lesson's menu, in a lesson (below, under The course). |
 | `Space T` | The tour's menu, in the tour (below, under The tour). |
-| `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and `:` still to the prompt. |
+| `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and in the tour to its try box (under The tour); `:` still goes to the prompt. |
 | `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
