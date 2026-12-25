@@ -276,7 +276,7 @@ impl Checker {
     /// more than once: an effect of kind `Effect []`, or a row variable of
     /// that kind.  `types` are the types of the variables in scope.
     pub(super) fn row_is_many(&self, types: &super::Types, row: &Rc<Value>) -> bool {
-        let neutral = |this: &Self, mut ty: Rc<Value>, sp: &super::value::Spine| {
+        let neutral = |this: &Self, mut ty: Rc<Value>, sp: &[super::value::Elim]| {
             for elim in sp {
                 let forced = this.force(ty);
                 ty = match (elim, &*forced) {
@@ -288,7 +288,7 @@ impl Checker {
         };
         match &*self.force(row.clone()) {
             Value::Row(r) => r.labels.iter().chain(&r.tails).any(|(_, v)| self.row_is_many(types, v)),
-            Value::Opaque(u, _, sp) => self.constants.get(u).is_some_and(|ty| neutral(self, ty.clone(), sp)),
+            Value::Opaque(u, _, sp) => self.constant_at(*u, sp).is_some_and(|(ty, sp)| neutral(self, ty, sp)),
             Value::Rigid(k, _, sp) => types.get(*k).is_some_and(|(_, ty)| neutral(self, ty.clone(), sp)),
             Value::Flex(m, _) => match &self.metas[*m] {
                 super::MetaEntry::Unsolved(info) | super::MetaEntry::Solved(_, info) => {
