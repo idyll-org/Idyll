@@ -330,7 +330,7 @@ impl Checker {
         // it may be exponentially many times over, and each call of one
         // made once of the same arguments (see the module docs)
         let bodies: Vec<Rc<Core>> = self.judging(|| {
-            self.sharing(|| self.consing(|| members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect()))
+            self.sharing(|| self.consing(|| members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, &self.by_own_arguments(members, core)))).collect()))
         });
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =

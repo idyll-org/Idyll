@@ -63,7 +63,10 @@
 //!   for parameters that `D` itself uses strictly positively, so a rose tree
 //!   `Node a (List (Rose a))` is fine, and positivity is compositional;
 //! * anywhere else, under a type variable, `f (T a)`, where `f` could be
-//!   anything, they are rejected.
+//!   anything, they are rejected; and so they are in what a type waits on: a
+//!   `case`, or a recursion, `f n` with an `f Z = T a -> Int`, which is
+//!   looked for them where it is defined ([`Checker::made_of`]) and in what
+//!   is around it there, which it is applied to (see [`super::around`]).
 //!
 //! And what a constructor makes mentions what its *indices* do, badly. `IsA :
 //! Is (Ask X)` is an equation, `e = Ask X`, that whoever matches on it has. It
@@ -401,8 +404,22 @@ impl Checker {
             Value::Row(r) => r.labels.iter().chain(&r.tails).find_map(|(_, a)| self.mentions(l, a, target)),
             Value::Rigid(k, name, _) if target.is_param(*k) => Some((*k, name.clone())),
             Value::Opaque(u, name, _) if target.is_type(*u) => Some((*u, name.clone())),
-            Value::Flex(_, sp) | Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) => self.spine_mentions(l, sp, target),
+            Value::Opaque(u, _, sp) => self.spine_mentions(l, sp, target).or_else(|| self.made_of(*u, target, &mut HashSet::new())),
+            Value::Flex(_, sp) | Value::Rigid(_, _, sp) => self.spine_mentions(l, sp, target),
         }
+    }
+
+    /// The same of what the constant `u` is, where it is a recursion written
+    /// inside a type: `let { f : Nat -> Type; f Z = Bad -> Void; .. } in f n
+    /// -> Bad` has `Bad` in it, though `f` is all there is of it while `n` is
+    /// a variable. (What is around it is what it is applied to; and one that
+    /// is not inside a type of the group's comes before them, or is of a
+    /// definition after them, which no type of theirs names.)
+    fn made_of(&self, u: usize, target: &Target, seen: &mut HashSet<usize>) -> Option<Found> {
+        let (Target::Types(types), true) = (target, seen.insert(u)) else { return None };
+        let constants = self.names_in(u)?;
+        let of = |c: &(usize, String)| if types.contains(&c.0) { Some(c.clone()) } else { self.made_of(c.0, target, seen) };
+        constants.iter().find_map(of)
     }
 
     /// The same of what is stuck, read back.
@@ -411,6 +428,7 @@ impl Checker {
         self.quote(l, v.clone()).transform(0, &|c, d| {
             let here = match &**c {
                 Core::Opaque(u, name) if target.is_type(*u) => Some((*u, name.clone())),
+                Core::Opaque(u, _) => self.made_of(*u, target, &mut HashSet::new()),
                 Core::Var(i, name) if *i >= d && target.is_param(l + d - i - 1) => Some((l + d - i - 1, name.clone())),
                 _ => None,
             };

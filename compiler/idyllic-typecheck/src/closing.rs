@@ -227,7 +227,7 @@ impl Checker {
         let lifted: Vec<(usize, Rc<Core>)> = defs
             .iter()
             .map(|(u, lvl, core)| {
-                let given = self.zonk(core).transform(0, &|c, d| {
+                let given = self.without_around(&self.zonk(core)).transform(0, &|c, d| {
                     let Core::Opaque(v, _) = &**c else { return None };
                     let around = *at.get(v)?;
                     Some((base..around).fold(c.clone(), |f, l| Rc::new(Core::App(f, Rc::new(Core::Var(lvl + d - l - 1, "_".into()))))))
@@ -329,7 +329,7 @@ impl Checker {
 
     /// `core` with what each metavariable in it was solved with in its
     /// place.
-    fn zonk(&self, core: &Rc<Core>) -> Rc<Core> {
+    pub(super) fn zonk(&self, core: &Rc<Core>) -> Rc<Core> {
         core.transform(0, &|c, _| match &**c {
             Core::Meta(m) => match &self.metas[*m] {
                 MetaEntry::Solved(v, info) => Some(self.zonk(&self.solution(v, info))),

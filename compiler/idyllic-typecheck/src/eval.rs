@@ -635,8 +635,8 @@ impl Checker {
         match &*v {
             Value::Lam(_, body) => return format!("\\{}", self.effect_key_under(&self.apply(body, x()), depth + 1)),
             Value::Opaque(u, _, sp) if depth > 0 || self.transparent.contains_key(u) => {
-                let mut kind = self.constants.get(u).cloned();
-                for e in sp.iter() {
+                let (mut kind, sp) = self.constant_at(*u, sp).map_or((None, &sp[..]), |(kind, sp)| (Some(kind), sp));
+                for e in sp {
                     let Elim::App(a) = e else { break };
                     kind = kind.and_then(|k| match &*self.force(k) {
                         Value::Pi { cod, .. } => Some(self.apply(cod, a.clone())),
