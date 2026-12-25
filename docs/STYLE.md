@@ -302,6 +302,35 @@ use Std.Collections.Vector as V
 
 A path written once may stay a full path.
 
+### Import a derive by its own name
+
+*Chris*, 2026-12-25: derives import as they do in Rust.
+
+`use` the name written in `@derive`, not the function that writes the code.
+A package gives its derives at its root, with `@pub use` if they are written
+in another of its modules.
+
+Before:
+
+```idris
+use Scythe.Derive (deriveLexer)
+
+@derive(Lexer)
+data Token = @token("+") Plus
+```
+
+After:
+
+```idris
+use Scythe (Lexer)
+
+@derive(Lexer)
+data Token = @token("+") Plus
+```
+
+The function is marked with the name: `@derive_macro(Lexer)` over
+`deriveLexer : Data -> List Decl ! Elab` ([ELAB.md](ELAB.md)).
+
 ### Constructors are not prefixed
 
 *Chris*, 2026-10-02 and 2026-10-16 (ROADMAP's principles), and again

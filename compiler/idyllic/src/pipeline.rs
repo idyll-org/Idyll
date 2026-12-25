@@ -2203,7 +2203,10 @@ fn opened(mut compiled: CompiledPackage) -> CompiledPackage {
 /// not the checker's own (instances, defaults), which come with any `use`.
 fn names_of(compiled: &CompiledPackage) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for (path, name, ..) in &compiled.names.exports {
+    for (path, name, u, _) in &compiled.names.exports {
+        // (a derive by the name a `use` brings it by)
+        let derive = compiled.names.derives.iter().find(|(d, ..)| d == u).map(|(_, x, _)| x);
+        let name = derive.unwrap_or(name);
         if path.is_empty() && !name.starts_with('#') && !name.starts_with("__") && !names.contains(name) {
             names.push(name.clone());
         }
@@ -2230,7 +2233,7 @@ fn body_start(text: &str, cfg: &parser::Cfg) -> Option<usize> {
 }
 
 /// The names an entry defines, as far as reading it tells: its
-/// definitions', data types' and effects'.
+/// definitions', data types', effects' and derives'.
 fn defined_in(program: &idyllic_ast::Program) -> Vec<String> {
     use idyllic_ast::Decl;
     let mut names: Vec<String> = Vec::new();
@@ -2249,6 +2252,9 @@ fn defined_in(program: &idyllic_ast::Program) -> Vec<String> {
         match &d.node {
             Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => add(&x.node),
         }
+    }
+    for (_, x) in &program.derive_macros {
+        add(&x.node);
     }
     names
 }

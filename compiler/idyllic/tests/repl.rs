@@ -148,3 +148,16 @@ fn an_instance_may_be_given_at_the_prompt_of_a_trait_given_earlier() {
     define(&mut s, "instance Measure Int where\n  measure n = n");
     assert_eq!(type_of(&mut s, "measure 3"), "Int");
 }
+
+#[test]
+fn a_derive_entered_is_used_by_the_entries_after_it() {
+    let mut s = Session::default();
+    define(&mut s, "use Std.Elab (Data, Decl, Elab)");
+    define(&mut s, "@derive_macro(Named)\nnamed : Data -> List Decl ! Elab\nnamed d = Std.Elab.Decl.Source (\"nameOf\" ++ Std.Elab.dataName d ++ \" = 7\") :: Nil");
+    define(&mut s, "@derive(Named)\ndata Shape = Dot");
+    assert_eq!(type_of(&mut s, "nameOfShape"), "Int");
+    // and one of another package's
+    define(&mut s, "use Std.Macro (Reflect)");
+    define(&mut s, "@derive(Reflect)\ndata Size = Small | Large");
+    assert_eq!(type_of(&mut s, "Std.Macro.datumOf Size.Small"), "Datum");
+}
