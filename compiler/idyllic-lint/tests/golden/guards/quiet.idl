@@ -1,0 +1,31 @@
+-- inside a larger expression
+twice : Int -> Int
+twice n = 2 * (if n < 0 then 0 else n)
+
+-- guards already
+abs : Int -> Int
+abs n
+  | n < 0 = 0 - n
+  | otherwise = n
+
+-- no parameter
+limit : Int
+limit = if True then 1 else 2
+
+-- a `where` that binds a value, worked out again for each guard
+scaled : Int -> Int
+scaled n = if n < 0 then big else if n == 0 then 0 else big + n
+  where
+    big = n * 1000
+
+-- a `let` before it: guards can't see it
+shifted : Int -> Int
+shifted n = let m = n - 1 in if m < 0 then 0 else if m > 9 then 9 else m
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+-- a test of a parameter a type depends on, which an `if` refines
+choose : (b : Bool) -> Of b
+choose b = if b then 3 else "no"

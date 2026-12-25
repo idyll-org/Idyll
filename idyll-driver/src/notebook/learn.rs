@@ -50,6 +50,7 @@ const FILES: &[(&str, &str)] = &[
     ("18-decidable.lidl", include_str!("course/18-decidable.lidl")),
     ("19-erased-proofs.lidl", include_str!("course/19-erased-proofs.lidl")),
     ("20-typed-language.lidl", include_str!("course/20-typed-language.lidl")),
+    ("21-why-dependent-types.lidl", include_str!("course/21-why-dependent-types.lidl")),
 ];
 
 const COURSE: &str = include_str!("course/course.json");

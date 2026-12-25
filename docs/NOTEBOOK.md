@@ -296,7 +296,7 @@ proof by induction and the course's lesson on tactics a step at a time.
 ## The course
 
 `:learn`, a course on dependent types, is a collection of notebooks
-(`idyll-driver/src/notebook/course/`): twenty lessons in four parts,
+(`idyll-driver/src/notebook/course/`): twenty-one lessons in four parts,
 each explaining one thing in its text, declaring what it uses in its code
 cells, and asking one thing in the cell called `exercise`. What checks the
 exercise, the hints, a model solution and why it works are kept apart, in

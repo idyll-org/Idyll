@@ -1,0 +1,4 @@
+make : Int -> Int -> List Int
+make n x
+  | n < 1 = Nil
+  | otherwise = x :: make (n - 1) x
