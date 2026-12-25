@@ -353,6 +353,19 @@ mod tests {
     }
 
     #[test]
+    fn no_lesson_answered_in_words_turns_red_on_the_way_to_its_answer() {
+        for l in &course().lessons {
+            let Some(Answer::Said(yes, no)) = &l.answer else { continue };
+            assert!(matches!(heard(&l.solution, yes, no), Verdict::Right(_)), "{}: its solution", l.id);
+            assert!(matches!(heard(&l.wrong, yes, no), Verdict::Wrong(_)), "{}: its wrong answer", l.id);
+            for cut in (1..l.solution.len()).filter(|&n| l.solution.is_char_boundary(n)) {
+                let part = &l.solution[..cut];
+                assert!(!matches!(heard(part, yes, no), Verdict::Wrong(_)), "{}: `{part}` on the way is wrong", l.id);
+            }
+        }
+    }
+
+    #[test]
     fn a_typed_answer_is_first_checked_to_be_a_type_at_all() {
         let steps = live_typed_checks("Vec (S Z)", "Vec (S Z) Bool");
         assert!(matches!(steps.first(), Some(CheckStep::Complete { code, .. }) if code.contains("check0 : (Vec (S Z)) -> (Vec (S Z))")));
