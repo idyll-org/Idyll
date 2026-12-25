@@ -260,16 +260,18 @@ language does: each feature gets a step when it lands.
 ### The course
 
 `:learn` is a course on dependent types, from types as values to a
-well-typed little language, twenty lessons in four parts. Each lesson is
-a notebook: the explanation in its text, what it uses in its code cells,
-and one exercise in a cell of its own, which the checker marks. Run `idyll`
-on a terminal and choose **Learn**, or type `:learn` (or `:learn 4`) at a
-notebook's prompt. A notebook is one document with one cursor in it: `j`
-and `k` move a line at a time through its text and cells alike, `i` types
-where the cursor is, `Esc` stops typing, `Tab` goes to the prompt, and
-`:q` there leaves. In a lesson `Space L k` checks the exercise, `Space L h`
-gives a hint, `Space L s` a solution, and `Space L n` goes on; a question
-about what the checker will do is answered at the prompt, `:answer Type 1`.
+well-typed little language, twenty-one lessons in four parts. The last, "Why
+dependent types?", shows what they buy in an ordinary program: a check made
+once, when data is loaded, and never again. Each lesson is a notebook: the
+explanation in its text, what it uses in its code cells, and one exercise in
+a cell of its own, which the checker marks. Run `idyll` on a terminal and
+choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt. A
+notebook is one document with one cursor in it: `j` and `k` move a line at a
+time through its text and cells alike, `i` types where the cursor is, `Esc`
+stops typing, `Tab` goes to the prompt, and `:q` there leaves. In a lesson
+`Space L k` checks the exercise, `Space L h` gives a hint, `Space L s` a
+solution, and `Space L n` goes on; a question about what the checker will do
+is answered at the prompt, `:answer Type 1`.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
@@ -4079,6 +4081,9 @@ nothing and fails if one is not set out, which is what CI wants). It never
 changes what a program means: a string, holes and all, and a macro's call
 are kept as they were written, and what it writes is read again and has to
 be the same tokens; an item it could not set out so is kept as it is.
+`idyll lint` points out what the formatter can't change, the shapes the
+style guide (docs/STYLE.md) asks you to write another way, and `--fix`
+fixes what it safely can (docs/LINT.md).
 
 ### Embedding a file: `includeStr`
 

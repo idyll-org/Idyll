@@ -508,6 +508,7 @@ dependencies = [
  "idyllic-hir",
  "idyllic-layout",
  "idyllic-lexer",
+ "idyllic-lint",
  "idyllic-parser",
  "idyllic-rename",
  "idyllic-span",
@@ -636,6 +637,15 @@ dependencies = [
  "idyllic-span",
  "logos",
  "num-bigint",
+]
+
+[[package]]
+name = "idyllic-lint"
+version = "0.1.0-alpha"
+dependencies = [
+ "idyllic-diagnostics",
+ "idyllic-format",
+ "idyllic-span",
 ]
 
 [[package]]
