@@ -891,6 +891,26 @@ impl View {
     /// A new cell after the chosen one, edited at once.
     fn new_cell(&mut self, kind: Kind, body: &str) {
         let at = self.after_chosen();
+        self.new_cell_at(at, kind, body);
+    }
+
+    /// `Space c c`, `Space c e` and `Space c s`: a new, empty cell of `kind`
+    /// after the cursor's line, in insert mode at its first line. In text
+    /// it goes after that line, splitting the paragraph there; in a cell it
+    /// goes after the cell (and its output).
+    pub fn new_cell_here(&mut self, kind: Kind) {
+        let text = &self.notebook.text;
+        let at = match (self.prose_edit, self.cursor_byte()) {
+            (true, Some(byte)) => text[byte..].find('\n').map_or(text.len(), |n| byte + n + 1),
+            (false, Some(_)) => self.editor.as_ref().map_or(text.len(), |e| self.notebook.cell_end(e.cell)),
+            (_, None) => self.after_chosen(),
+        };
+        self.new_cell_at(at, kind, "");
+    }
+
+    /// A new cell of `kind` saying `body` at `at`, the end of a line, edited
+    /// at once with the cursor at the end of what it says.
+    fn new_cell_at(&mut self, at: usize, kind: Kind, body: &str) {
         let cell = self.notebook.insert_cell_at(at, kind, body);
         self.tokens.clear();
         self.changed();
@@ -1980,9 +2000,9 @@ impl View {
                 _ => {}
             },
             Some('c') => match key.code {
-                KeyCode::Char('c') => self.new_cell(Kind::Code, ""),
-                KeyCode::Char('e') => self.new_cell(Kind::Run, ""),
-                KeyCode::Char('s') => self.new_cell(Kind::Sketch, ""),
+                KeyCode::Char('c') => self.new_cell_here(Kind::Code),
+                KeyCode::Char('e') => self.new_cell_here(Kind::Run),
+                KeyCode::Char('s') => self.new_cell_here(Kind::Sketch),
                 KeyCode::Char('t') => self.new_prose(),
                 KeyCode::Char('k') => match self.answer.clone() {
                     Some((entry, _, declares)) if !entry.starts_with(':') => {
@@ -4044,6 +4064,52 @@ mod tests {
         assert_eq!(at(&v), (Some(1), (0, 8)), "`steps 27` is shorter");
         press(&mut v, "k");
         assert_eq!(at(&v), (None, (0, 10)), "the column kept");
+    }
+
+    #[test]
+    fn space_c_c_splits_the_paragraph_at_the_cursor() {
+        let mut v = View::new(Notebook::new(Path::new("Two.lidl"), "One.\nTwo.\n".to_string()), None).plain();
+        v.open_piece(0, Where::First(0));
+        press(&mut v, " cc");
+        assert_eq!(v.notebook.text, "One.\n\n```idyll\n```\n\nTwo.\n");
+        assert!(matches!(v.pieces().as_slice(), [Piece::Prose(_), Piece::Cell(0), Piece::Prose(_)]), "{:?}", v.pieces());
+        assert_eq!(at(&v), (Some(0), (0, 0)));
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Insert));
+        press(&mut v, "x = 1");
+        assert_eq!(v.notebook.cell_text(0), "x = 1\n");
+        assert_eq!(v.notebook.text, "One.\n\n```idyll\nx = 1\n```\n\nTwo.\n");
+    }
+
+    #[test]
+    fn space_c_e_makes_an_eval_cell_here() {
+        // in text, on the heading's line: between it and the line after
+        let mut v = view();
+        v.open_piece(0, Where::First(0));
+        press(&mut v, " ce");
+        assert!(v.notebook.text.starts_with("# Collatz\n\n```idyll eval\n```\n\nHow many steps it takes:\n"), "{}", v.notebook.text);
+        assert_eq!(v.notebook.cells()[0].kind, Kind::Run);
+        assert_eq!(at(&v), (Some(0), (0, 0)));
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Insert));
+        // in a cell, on its first line: after the whole cell
+        let mut v = view();
+        v.open_piece(1, Where::First(0));
+        press(&mut v, " ce");
+        assert!(v.notebook.text.contains("steps n = n\n```\n\n```idyll eval\n```\n\n27 is the slow one."), "{}", v.notebook.text);
+        assert_eq!(v.notebook.cells()[1].kind, Kind::Run);
+        assert_eq!(at(&v), (Some(1), (0, 0)));
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Insert));
+    }
+
+    #[test]
+    fn o_opens_a_line_in_text() {
+        let mut v = View::new(Notebook::new(Path::new("Two.lidl"), "One.\nTwo.\n".to_string()), None).plain();
+        v.open_piece(0, Where::First(0));
+        press(&mut v, "o");
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Insert));
+        press(&mut v, "x");
+        assert_eq!(v.notebook.text, "One.\nx\nTwo.\n");
+        assert!(v.notebook.cells().is_empty(), "no new cell");
+        assert_eq!(at(&v), (None, (1, 1)));
     }
 
     #[test]
