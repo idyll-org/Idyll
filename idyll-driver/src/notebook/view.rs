@@ -214,9 +214,10 @@ pub struct View {
     /// of
     try_type: Option<(String, Option<String>)>,
     /// what was last run from the try box, whether it failed, and the first
-    /// line of why; and what is running from it now
+    /// line of why; and how many runs from it are out (each answered in
+    /// turn, so the box runs until the last is)
     try_ran: Option<(String, bool, String)>,
-    try_running: Option<String>,
+    try_running: usize,
     /// whether the cursor's line is to be scrolled to the top at the next
     /// frame (a step of the tour gone to)
     to_top: bool,
@@ -393,7 +394,7 @@ impl View {
             tried: (None, 0),
             try_type: None,
             try_ran: None,
-            try_running: None,
+            try_running: 0,
             to_top: false,
             note: None,
             goals: Vec::new(),
@@ -670,7 +671,7 @@ impl View {
                 if declares {
                     self.known += 1;
                 }
-                self.try_running = None;
+                self.try_running = self.try_running.saturating_sub(1);
                 let first = said.lines().next().unwrap_or("");
                 let why = first.rsplit_once("error: ").map_or(first, |(_, w)| w).to_string();
                 self.try_ran = Some((entry.clone(), failed, why));
@@ -722,7 +723,7 @@ impl View {
     }
 
     pub fn busy(&self) -> bool {
-        self.running.is_some() || !self.queued.is_empty() || !self.loaded || self.dirty.is_some() || self.box_asked.is_some() || self.box_typed.is_some() || self.try_running.is_some()
+        self.running.is_some() || !self.queued.is_empty() || !self.loaded || self.dirty.is_some() || self.box_asked.is_some() || self.box_typed.is_some() || self.try_running > 0
     }
 
     /// Whether the notebook has changes not saved yet.
@@ -1815,7 +1816,7 @@ impl View {
                         } else if entry.starts_with(':') {
                             self.message = "the try box takes code (and :t E): Tab goes to the prompt, for the rest".into();
                         } else {
-                            self.try_running = Some(entry.clone());
+                            self.try_running += 1;
                             step.requests.push(Request::TryOut { entry });
                         }
                     }
@@ -3415,7 +3416,7 @@ impl View {
         let key = text.trim();
         let room = (area.width as usize).saturating_sub(16).max(8);
         let (state, colour) = match self.try_ran.as_ref().filter(|(t, _, _)| t == key) {
-            _ if self.try_running.is_some() => ("running…".to_string(), None),
+            _ if self.try_running > 0 => ("running…".to_string(), None),
             Some((_, false, _)) => ("✓ ran".to_string(), Some(Color::Green)),
             Some((_, true, why)) => (format!("✗ {why}"), Some(Color::Red)),
             None => match self.try_type.as_ref().filter(|(t, _)| t == key) {
@@ -5701,6 +5702,28 @@ mod tests {
         let Request::Load { generation, .. } = v.load() else { panic!("a load") };
         let asked = v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
         assert!(type_ofs(&asked).is_empty(), "{:?}", type_ofs(&asked));
+    }
+
+    /// Run twice before the first is answered, the box is still running
+    /// once the first is: only the last answer ends it.
+    #[test]
+    fn the_try_box_runs_until_every_run_is_answered() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics);
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        tab(&mut v);
+        typed(&mut v, "1");
+        press_key(&mut v, KeyCode::Enter);
+        press_key(&mut v, KeyCode::Enter);
+        v.reply(Reply::TypeOf { input: "1".into(), said: Some(": Int".into()) });
+        v.reply(Reply::TriedOut { entry: "1".into(), said: "1 : Int".into(), failed: false, declares: false });
+        assert!(answer_box(&mut v, "try").1.contains("running"), "the second is still out");
+        assert!(v.busy());
+        v.reply(Reply::TriedOut { entry: "1".into(), said: "1 : Int".into(), failed: false, declares: false });
+        let (_, top, colour) = answer_box(&mut v, "try");
+        assert_eq!(colour, Some(Color::Green), "{top}");
+        assert!(!v.busy());
     }
 
     #[test]
