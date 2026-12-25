@@ -3214,39 +3214,46 @@ goes round:
 
 ```idris
 > count : Int -> Int
-count n = if n == 0 then 0 else count (n - 1)
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
 
 Error: count may not terminate
    │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
 count : Int -> Int
 > count : Int -> Int ! Div
-count n = if n == 0 then 0 else count (n - 1)
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
 
 count : Int -> Int ! Div
 > count 3
 0 : Int
 ```
 
-`count (0 - 1)` goes on for ever: a negative `n` is never `0`. An `Int`
-has no constructor a match could take apart, so a recursion on one is
-seen to end where a test bounds what it counts. Counting down, a call on
-`n - 1` (or `n` less any number) ends where a test says `n` is above a
-number, as `n <= 0` does for the branch after it; counting up, a call on
-`i + 1` ends where a test says `i` is below a number, or below another
-parameter passed on as it is. An `Int` wraps, one past the largest being
-the smallest, so the step may not take it past the end before the test
-stops it: a number in the test must be at least the step from the end,
-and up to a parameter, which may be the largest `Int`, the step is `1`
-and the test is `i < n` (`i <= n` lets `i` reach the largest, and the
-next is the smallest):
+`count (0 - 1)` goes on for ever: a negative `n` is never `0`. An `Int` has
+no constructor a match could take apart, so a recursion on one is seen to
+end where a test bounds what it counts. Counting down, a call on `n - 1` (or
+`n` less any number) ends where a test says `n` is above a number, as the
+guard `n <= 0` does for the one after it; counting up, a call on `i + 1`
+ends where a test says `i` is below a number, or below another parameter
+passed on as it is. An `Int` wraps, one past the largest being the smallest,
+so the step may not take it past the end before the test stops it: a number
+in the test must be at least the step from the end, and up to a parameter,
+which may be the largest `Int`, the step is `1` and the test is `i < n` (`i
+<= n` lets `i` reach the largest, and the next is the smallest):
 
 ```idris
 > countdown : Int -> Int
-countdown n = if n <= 0 then 0 else countdown (n - 1)
+countdown n
+  | n <= 0 = 0
+  | otherwise = countdown (n - 1)
 
 countdown : Int -> Int
 > up : Int -> Int -> Int
-up i n = if i < n then up (i + 1) n else i
+up i n
+  | i < n = up (i + 1) n
+  | otherwise = i
 
 up : Int -> Int -> Int
 > (countdown 3, up 0 5)
@@ -3257,12 +3264,13 @@ Calling a function with `Div` has `Div` too, so it spreads to whatever
 uses one, and a program may have it at the top: that is what running it
 might do.
 
-So a recursion that goes round only inside a lambda whose own type says
+A recursion that goes round only inside a lambda whose own type says
 `! Div` needs no `Div` of its own: `nats n = Stream { head = n, tail = \u
 -> nats (n + 1) }`, with a `tail : () -> Stream ! Div`, gives its stream
 at once, and the call runs only where something applies a tail, which has
 `Div`. Such a definition is not unfolded in a type, though, as one seen to
-end otherwise is.
+end otherwise is. A stream that is [codata](#codata-and-copatterns) needs
+no `Div` at all.
 
 A definition that isn't a function says it with its type,
 `total : Int ! Div`. It is worked out once, before whatever uses it, and
@@ -3327,7 +3335,9 @@ attribute `@terminating` says so, on the line before its signature:
 ```idris
 > @terminating
 halve : Int -> Int
-halve n = if n <= 1 then 0 else 1 + halve (n / 2)
+halve n
+  | n <= 1 = 0
+  | otherwise = 1 + halve (n / 2)
 
 halve : Int -> Int
 > halve 8
@@ -3346,7 +3356,9 @@ type with any other effect would not be the same type twice:
 
 ```idris
 > count : Int -> Int ! Div
-count n = if n == 0 then 0 else count (n - 1)
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
 
 count : Int -> Int ! Div
 > data IEq : Int -> Int -> Type where
@@ -3552,7 +3564,9 @@ value when the computation finishes instead:
 Fail : Effect
 fail : () -> Int ! Fail
 > safeDiv : Int -> Int -> Int ! Fail
-safeDiv a b = if b == 0 then fail () else a / b
+safeDiv a b
+  | b == 0 = fail ()
+  | otherwise = a / b
 
 safeDiv : (_ : [0..1] Int) -> Int -> Int ! Fail
 > handle safeDiv 7 0 with
@@ -3562,7 +3576,11 @@ safeDiv : (_ : [0..1] Int) -> Int -> Int ! Fail
 0 : Int
 ```
 
-Or it can be called more than once, if the operation allows it. Here it
+`Std.Exn` has this ready made: `throw`, whose type `{a : Type} -> e -> a`
+fits wherever it is written, since it never comes back, and `toResult` and
+`catch` to handle it.
+
+Or `k` can be called more than once, if the operation allows it. Here it
 tries both answers:
 
 ```idris
@@ -3613,7 +3631,7 @@ heap.
 An effect can have parameters, as a data type can: `effect State (s :
 Type) where get : () -> s; put : s -> ()`. A handler that returns a
 function threads the state through, calling `k` with the state still to
-come.
+come; `Std.State` is that effect and its handlers.
 
 A row has one of each effect, whatever its parameters: an operation is
 told apart by its name, so a handler of `State String` around a
@@ -3627,9 +3645,9 @@ So a row variable beside an effect, `{State s | e}`, stands for effects
 with no other `State` in them, and the signature that binds it is what
 says so: every use of a function gives `e` such a row. A handler of
 `State` around something whose row ends in a variable is fine where the
-signature puts `State` beside that variable, as `Std.State`'s `threaded`
-does with `(body : () -> a ! {State s | e})`, and an error where it says
-nothing of it, as `(f : () -> Int ! e) -> Int ! e` says nothing: a caller
+signature puts `State` beside that variable, as `Std.State`'s `runState`
+does, `s -> (() -> a ! {State s | e}) -> (a, s) ! e`, and an error where it
+says nothing of it, as `(() -> Int ! e) -> Int ! e` says nothing: a caller
 could give that `e` a `State String`, whose `get`s the handler would answer
 with its own state.
 
@@ -3719,13 +3737,13 @@ addAsk n = n + ask ()
 
 addAsk : (_ : [1] Int) -> Int ! Ask
 > logged : Int -> Int ! Log
-logged n = let u = log n in n
+logged n = let _ = log n in n
 
 logged : Int -> Int ! Log
-> compose : (f : b -> c ! e) -> (g : a -> b ! e) -> (x : a) -> c ! e
+> compose : (b -> c ! e) -> (a -> b ! e) -> a -> c ! e
 compose f g x = f (g x)
 
-compose : {b : Type} -> {c : Type} -> {e : Effect} -> {a : Type} -> (f : [1] b -> c ! e) -> (g : a -> b ! e) -> (x : a) -> c ! e
+compose : {b : Type} -> {c : Type} -> {e : Effect} -> {a : Type} -> (_ : [1] b -> c ! e) -> (a -> b ! e) -> a -> c ! e
 > both n = compose logged addAsk n
 
 both : (n : Int) -> Int ! {Ask, Log}
@@ -3778,8 +3796,9 @@ runtime handles itself: everything in `Eff`, which the prelude declares as
 effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
-with these operations (and `Maybe` and `Result` declared alongside,
-`data Maybe a = Nothing | Just a` and `data Result e a = Err e | Ok a`):
+with these operations (`Div` has none; `Maybe` and `Result` are declared
+alongside, `data Maybe a = Nothing | Just a` and `data Result e a = Err e |
+Ok a`):
 
 | Effect | Operations |
 | --- | --- |
@@ -3787,8 +3806,8 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
 | `Terminal` | `rawMode : Bool -> Bool` (raw mode on or off; whether the terminal took it), `readKey : () -> TerminalEvent` (the next key, paste, change of size or end of input, as numbers: `Std.Terminal` reads them), `terminalSize : () -> (Int, Int)` (columns and rows, `(0, 0)` with no terminal) |
 | `Fs` | `readToString : String -> Result String String`; `readBytes : String -> Result String (Array UInt8)` and `writeBytes : String -> Array UInt8 -> Result String ()`, a file's bytes whatever they are; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool`; `metadata : String -> Result String FileMeta`, a record of `isFile`, `isDir`, `len` (in bytes), `readonly` and `modified` (milliseconds since 1970). Each takes its strings and bytes at `[]`, so a handler may look at a path as often as it likes before passing the operation on |
-| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `currentExe : () -> String` (the executable running: the program Silo built, or Glade), `currentDir : () -> String`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
-| `Net` | TCP sockets and TLS sessions by the runtime's handles, `Int`s, each operation `Result String _`: `tcpListen`, `tcpConnect : String -> Int -> ..` (a host and a port), `tcpAccept`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpTimeout`, `tcpLocalPort`, `netResolve`, `tlsConnect`, `tlsAccept` (`Std.Net` and `Std.Tls` are written over them) |
+| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `currentExe : () -> String` (the executable running: the program Silo built, or Glade), `currentDir : () -> String`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them); and `ffiOpen`, `ffiCall` and the others that `Std.Ffi` calls C with |
+| `Net` | TCP sockets and TLS sessions by the runtime's handles, `Int`s, each operation but `tcpClose` giving a `Result String _`: `tcpListen`, `tcpConnect : String -> Int -> ..` (a host and a port), `tcpAccept`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpTimeout`, `tcpLocalPort`, `netResolve`, `tlsConnect`, `tlsAccept` (`Std.Net` and `Std.Tls` are written over them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
 | `Entropy` | `secureBytes : Int -> Array UInt8`, that many bytes from the operating system's secure generator, for keys, nonces and tokens: never seeded, so no handler of `Random` answers it (`Std.Random` has `secureToken`, `secureInt` and `secureBetween` over it; see [Secure randomness](#secure-randomness)) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
@@ -3809,13 +3828,13 @@ arrays:
 putStrLn : String -> () ! Console
 putStrLn s = putStr (s ++ "\n")
 
-printInt : (n : [] Int) -> () ! Console
+printInt : Int -> () ! Console
 printInt n = putStrLn (showInt n)
 ```
 
-`printInt`'s argument has the grade `[]`, because writing a number out
-looks at it more than once. An `Int` you pass it has to be one you can
-use that freely: a literal, or a variable graded `[]` itself.
+`putStrLn` takes its string at `[1]`, and `printInt` its number at `[]`,
+because writing a number out looks at it more than once: a linear `Int`
+can't be passed to it.
 
 An operation of one of them that no handler of the program's own takes
 is done by the runtime:
@@ -3833,7 +3852,8 @@ True : Bool
 
 They are effects like any other, so a handler of your own can take one
 instead: to test code that rolls dice, say, with dice that always land
-in the middle.
+in the middle. (`Std.Random`'s `withSeed` and `Std.Console`'s `withInput`
+and `withOutput` are handlers of this kind.)
 
 ```idris
 > dice : () -> Int ! Random
@@ -3850,23 +3870,23 @@ dice : () -> Int ! Random
 
 `abort` is how a program gives up, with a message. It is an effect, so a
 function that may give up says so in its type, and code that would rather
-carry on can handle it. Its message is a `String`, and so linear: a
-handler does something with it.
+carry on can handle it. The prelude declares its message at `[1]`, so a
+handler has to do something with it.
 
 ```idris
 > half : Int -> Int ! Abort
-half n = if n % 2 == 0 then n / 2 else abort "odd"
+half n
+  | n % 2 == 0 = n / 2
+  | otherwise = abort "odd"
 
 half : Int -> Int ! Abort
 > handle half 7 with
-  abort m k -> let u = putErr m in 0
+  abort m k -> let _ = putErr m in 0
 
 0 : Int
 ```
 
-Unhandled, it writes its message to standard error and exits with status
-1. (On the shared back end the runtime has no such operation: Idyll handles
-`Abort` itself there, with `putErr` and `exit`.)
+Unhandled, it writes its message to standard error and exits with status 1.
 
 A program with a `main` and no expression of its own runs `main ()`.
 `main` takes `()` and gives `()`, and may have at most the effects in
@@ -3899,9 +3919,10 @@ does, and prints nothing more.
 
 ```idris
 main : () -> () ! Eff
-main () = case readLine () of
-  Just name -> let u = putStr "hello, " in putStrLn name
-  Nothing -> putStrLn "hello, whoever you are"
+main () =
+  case readLine () of
+    Just name -> let _ = putStr "hello, " in putStrLn name
+    Nothing -> putStrLn "hello, whoever you are"
 ```
 
 In the REPL, defining `main` doesn't run it; `main ()` does.
@@ -3924,9 +3945,7 @@ not including `hi`, every one equally likely) over it:
 use Std.Random (secureToken)
 
 main : () -> () ! Eff
-main () =
-  let salt = secureBytes 16 in
-  putStrLn (secureToken 32)
+main () = putStrLn (secureToken 32)
 ```
 
 `Entropy` is in `Eff` and in `Runtime`, so `main` and a thread may
@@ -3945,33 +3964,32 @@ use Std.Bytes (stringToBytes)
 
 -- "4142", every time
 fixed : () -> String
-fixed () = handle secureToken 2 with
-  return t -> t
-  secureBytes n k -> k (stringToBytes "AB")
+fixed () = handle secureToken 2 with secureBytes n k -> k (stringToBytes "AB")
 ```
 
 ### Threads
 
 `Std.Thread` has the runtimes' green threads, and `Std.Stm` their
-transactions.
-A thread is cheap, a small heap of its own, and the runtime runs them on
-every core:
+transactions. A thread is cheap, a small heap of its own, and the runtime
+runs them on every core:
 
 ```idris
 use Std.Thread as Thread
 use Std.Stm as Stm
 
 produce : Channel Int -> Int -> Int -> () ! Thread
-produce ch i n = if i >= n then () else let u = Thread.send ch i in produce ch (i + 1) n
+produce ch i n
+  | i >= n = ()
+  | otherwise = let _ = Thread.send ch i in produce ch (i + 1) n
 
 main : () -> () ! Eff
 main () =
-  let ch = Thread.newChannel () in
-  let p = Thread.spawn (\u -> produce ch 0 10) in
-  let total = Stm.newTVarIO 0 in
-  let ws = Thread.parMap (\i -> Stm.atomically (\u -> Stm.modifyTVar total (\x -> x + i))) (1 :: 2 :: 3 :: Nil) in
-  let first = Thread.receive ch in
-  printInt (first + Stm.readTVarIO total)
+  let ch = Thread.newChannel ()
+      _ = Thread.spawn (\u -> produce ch 0 10)
+      total = Stm.newTVarIO 0
+      add i = Stm.atomically (\u -> Stm.modifyTVar total (\x -> x + i))
+      _ = Thread.parMap add #[1, 2, 3]
+  in printInt (Thread.receive ch + Stm.readTVarIO total)
 ```
 
 Threads share nothing mutable: what reaches another thread (the function
@@ -4007,13 +4025,17 @@ other, and `timeout ms act` gives up on `act` after `ms` milliseconds:
 use Std.Thread as Thread
 
 -- the log file is removed however the work ends: done, failed or cancelled
-work : (path : [] String) -> Int ! Runtime
-work path = Thread.bracket (\u -> writeString path "started") (\r -> let x = removeFile path in ()) (\r -> 6 * 7)
+work : String -> Int ! Runtime
+work path =
+  Thread.bracket
+    (\u -> writeString path "started")
+    (\r -> let _ = removeFile path in ())
+    (\r -> 6 * 7)
 
 main : () -> () ! Eff
 main () =
-  let t = Thread.spawn (\u -> work "work.log") in
-  case Thread.timeout 1000 (\u -> Thread.await t) of
+  let t = Thread.spawn (\u -> work "work.log")
+  in case Thread.timeout 1000 (\u -> Thread.await t) of
     Just n -> printInt n
     Nothing -> putStrLn "too slow"
 ```
@@ -4033,52 +4055,45 @@ effect of your own is a clause per operation:
 
 ```idris
 use Std.Thread as Thread
-use Std.Thread (Remote, With)
+use Std.Thread (Remote)
 use Std.Log as Log
 use Std.Collections.List (sum, length)
 
 effect Ask where
   ask : () -> Int
 
-forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}
-forwardAsk p body = handle body () with
-  ask u k -> k (Thread.remote p (\v -> ask ()))
+forwardAsk : Remote {Ask | e} -> (() -> a ! {Ask | r}) -> a ! {Thread | r}
+forwardAsk p body = handle body () with ask _ k -> k (Thread.remote p ask)
 
 work : Int -> Int ! {Ask, Log}
-work n = let u = Log.info ("asked for " ++ showInt n) in n * ask ()
+work n = let _ = Log.info ("asked for " ++ showInt n) in n * ask ()
 
 -- each element on a guest of this thread, which answers its asks and
 -- says its lines
 asked : () -> List Int ! {Log, Thread}
-asked u = handle Thread.parMapHosted (\p n -> Log.forward p (\v -> forwardAsk p (\w -> work n))) (1 :: 2 :: 3 :: Nil) with
-  ask v k -> k 2
+asked () =
+  let guest = \p n -> Log.forward p (\u -> forwardAsk p (\v -> work n))
+  in handle Thread.parMapHosted guest #[1, 2, 3] with ask _ k -> k 2
 
 main : () -> () ! Eff
-main () = case Log.captured asked of
-  (xs, said) -> printInt (sum xs + length said)
+main () = case Log.captured asked of (xs, said) -> printInt (sum xs + length said)
 ```
 
-`Remote (With Ask e)` is what may perform `Ask`, and maybe more (a row in
-braces is written only after `!`, so `With` names one where a type takes
-it as an argument), so forwarders for different effects are used together
-on one guest. A host performs requests one at a time, in the order they
-come, and a guest waits for each answer, so its own operations happen in
-its order. A state is the host's, one for every guest; a `get` and a `put`
-are two requests, and another guest's may come between them, so a change
-that must not be split is asked for whole: `Thread.remote p (\u -> State.modify f)`.
-What is asked and answered crosses threads, so it is unrestricted, as
-anything sent is: an operation whose handler may use its argument only
-once, as the prelude's are (`putStr`'s string), is not forwarded (`Log`'s
-message is unrestricted, so that it can be). A guest goes on once from
-where it asked, so an effect with an `@many` operation, kind `Effect []`,
-has no host. If the host's handler does not resume, as an exception's does
-not, the guest waits for good: handle such an effect in the guest. A guest
-that fails, an `abort` in it too, fails `awaitHosted` with the same
-message.
-
-Threads run only on Idyll's runtimes, Glade and Silo. The reference
-interpreter stops at a thread's first operation, saying it runs no
-threads.
+`Remote {Ask | e}` is what may perform `Ask`, and maybe more, so forwarders
+for different effects are used together on one guest. A host performs
+requests one at a time, in the order they come, and a guest waits for each
+answer, so its own operations happen in its order. A state is the host's,
+one for every guest; a `get` and a `put` are two requests, and another
+guest's may come between them, so a change that must not be split is asked
+for whole: `Thread.remote p (\u -> State.modify f)`. What is asked and
+answered crosses threads, so it is unrestricted, as anything sent is: an
+operation that takes its argument at `[1]`, as `putStr` does its string, is
+not forwarded (`Log`'s message is unrestricted, so that it can be). A guest
+goes on once from where it asked, so an effect with an `@many` operation,
+kind `Effect []`, has no host. If the host's handler does not resume, as an
+exception's does not, the guest waits for good: handle such an effect in the
+guest. A guest that fails, an `abort` in it too, fails `awaitHosted` with
+the same message.
 
 ## Modules and packages
 
@@ -5069,16 +5084,20 @@ such questions to an SMT solver; Idyll doesn't.
 
 ## Working out grades
 
-Idyll checks the grades you write; it doesn't find them for you. A
-first-order function's can be read off by counting, but a higher-order or
-recursive one takes a little algebra: some grades are *given* — what the
+A parameter that says no grade gets `1`, `0..1` or `[]` (see [Worked-out
+grades](#worked-out-grades)), and a function given to another takes its
+argument at `[]` unless its type says otherwise. Any other grade, one that
+depends on a grade variable above all, is yours to write, and Idyll checks
+it. A first-order function's can be read off by counting, but a higher-order
+or recursive one takes a little algebra: some grades are *given* — what the
 functions it is handed do with their arguments — and the rest follow from
 them. Five rules are enough, and they are the ones the checker counts by:
 
 1. A variable written once is used once, and uses add up.
 2. An argument handed to a parameter of grade `s` is used `s` times over:
    everything in it is used `s` times as often.
-3. Only one alternative of an `if`, a `case` or a set of equations runs,
+3. Only one alternative of an `if`, a `case`, or a set of equations or
+   guards runs,
    so a variable is used *either* way: the range that covers each.
 4. A field has the grade of the value it came out of.
 5. A recursive call is a call like any other: it uses what it is given at
@@ -5146,7 +5165,8 @@ twice f x = f (f x)
 twice : {a : Type} -> {r : Grade} -> (f : [1 + r] (x : [r] a) -> a) -> (x : [r * r] a) -> a
 ```
 
-`Std.Function` has both, so.
+`Std.Function` has both with no grades written: they take any function,
+and use `x` at `[]`.
 
 ### `foldr`
 
@@ -5222,27 +5242,33 @@ it, and then everything is `[]`.
 
 ```idris
 all p Nil = True
-all p (x :: xs) = if p x then all p xs else False
+all p (x :: xs)
+  | p x = all p xs
+  | otherwise = False
 ```
 
 Given: `p` uses its argument `r` times. Wanted: the list's grade, `h`.
 `x` is handed to `p`, so used `r` times. (What `p x` gives is a `Bool`,
-which the `if` looks at once.) The rest of the list is handed to `all`
-(`h`) in one branch and dropped in the other (`0`): `all` stops at the
+which the guard looks at once.) The rest of the list is handed to `all`
+(`h`) under one guard and dropped under the other (`0`): `all` stops at the
 first element that fails. So `h` must allow `r`, `h` and `0`, and the
 smallest that does is `(0..1) * r`, anything from none up to `r`.
 
 ```idris
 > all : {a : Type} -> {r : Grade} -> (p : [] ((x : [r] a) -> Bool)) -> (xs : [(0..1) * r] List a) -> Bool
 all p Nil = True
-all p (x :: xs) = if p x then all p xs else False
+all p (x :: xs)
+  | p x = all p xs
+  | otherwise = False
 
 all : {a : Type} -> {r : Grade} -> (p : (x : [r] a) -> Bool) -> (xs : [(0..1) * r] List a) -> Bool
 > all (\x -> 0 < x) #[1, 2, 3]
 True : Bool
 > allOf : {a : Type} -> {r : Grade} -> (p : [] ((x : [r] a) -> Bool)) -> (xs : [r] List a) -> Bool
 allOf p Nil = True
-allOf p (x :: xs) = if p x then allOf p xs else False
+allOf p (x :: xs)
+  | p x = allOf p xs
+  | otherwise = False
 
 Error: usage mismatch
 allOf : {a : Type} -> {r : Grade} -> (p : (x : [r] a) -> Bool) -> (xs : [r] List a) -> Bool
