@@ -37,7 +37,7 @@ sortOn key cmp xs = sortBy (comparing key cmp) xs
 
 @pub
 sortArrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
-sortArrayBy cmp xs = arrayFromList (sortBy cmp (arrayToList xs))
+sortArrayBy cmp xs = xs |> arrayToList |> sortBy cmp |> arrayFromList
 
 @pub
 sortArray : Array Int -> Array Int
@@ -45,7 +45,7 @@ sortArray xs = sortArrayBy I.compare xs
 
 @pub
 sortVectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
-sortVectorBy cmp v = V.fromList (sortBy cmp (V.toList v))
+sortVectorBy cmp v = v |> V.toList |> sortBy cmp |> V.fromList
 
 @pub
 sortVector : Vector Int -> Vector Int
