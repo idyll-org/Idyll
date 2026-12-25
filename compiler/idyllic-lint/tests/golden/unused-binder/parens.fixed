@@ -1,0 +1,5 @@
+apply : {a b : Type} -> (a -> b) -> a -> b
+apply f x = f x
+
+run : {a : Type} -> (() -> a ! e) -> a ! e
+run go = go ()
