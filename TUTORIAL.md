@@ -3845,10 +3845,12 @@ package to rename it after; the top of a checkout, whatever `git clone`
 called it, is left alone. The one name it
 can't have is `Std`, the standard library's, which every package has.
 A package has one root: one with both `Main.idl` and `Lib.idl` is an
-error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`
-builds and runs a package (its root's `main`), as `idyll run hello.idl`
-does a single file, which is a package of one module (see
-[Building and running](#building-and-running-idyll)).
+error, so a library with a command line keeps its `main` in `Lib.idl`.
+`idyll run App` builds and runs a package (its root's `main`), as `idyll
+run hello.idl` does a single file, which is a package of one module (see
+[Building and running](#building-and-running-idyll)). Any of these files
+may be a Markdown one with its code in cells, `Syntax.lidl` (see
+[Literate modules](#literate-modules-and-notebooks)).
 
 ### Modules are namespaces
 
@@ -3969,11 +3971,8 @@ unbox : Box -> Int
 unbox (Just n) = n
 unbox Empty = 0
 
-main : () -> () ! Eff
-main () =
-  let u = printInt (unbox (Just 3)) in              -- Box.Just
-  let v = printInt (length (1 :: 2 :: Nil)) in      -- a list's length
-  printInt (length #[4; 5; 6])                      -- an array's
+-- Box's `Just`, a list's length and an array's: (3, 2, 3)
+(unbox (Just 3), length #[1, 2], length #[4; 5; 6])
 ```
 
 A name is chosen by the type wanted where it is used, a constructor in a
@@ -3987,7 +3986,9 @@ whatever uses `v` later, until its signature says which.
 If no meaning fits, or more than one still does once the definition is
 checked, the error lists them all, with their types and where each is
 from. Say which with a type annotation, or write the name in full, as
-`Box.Just` or `Std.Collections.Array.length`.
+`Box.Just` or `Std.Collections.Array.length`. Inside a function, two
+meanings that are both polymorphic, as the two `length`s are, are not told
+apart yet: there, write the name in full.
 
 A local name shadows rather than overloads, and so does a name of your own
 the prelude also has: defining your own `map` doesn't make every `map` a
@@ -4004,12 +4005,12 @@ Nothing is visible outside its module until it says so:
 | `@pub(pkg)` | and every module of the package |
 | `@pub` | and anyone who depends on the package |
 
-The attribute goes on the line before the declaration: a data type, an
-effect, a signature (or the first equation, for a definition without
-one). (It may share the declaration's line, `@pub data T = ..`, but its
-own line is the style.) A type's
-constructors are exactly as visible as the type, and an effect's
-operations as the effect.
+The attribute goes on the line before the declaration: a data type, a
+record, a trait, an effect, a signature (or the first equation, for a
+definition without one). (It may share the declaration's line, `@pub data
+T = ..`, but its own line is the style.) A type's constructors and fields
+are exactly as visible as the type, a trait's methods as the trait, and an
+effect's operations as the effect.
 
 A package that never mentions visibility has none: every module sees all
 of every other, which keeps small programs free of annotations. The
@@ -4037,15 +4038,15 @@ A plain `use` keeps what it brings to itself.
 The `idyll` command builds packages the way cargo builds crates:
 
 ```sh
-idyll init hello          # Idyll.toml and src/Main.idl, which runs
-cd hello
+idyll new Hello           # Idyll.toml and src/Main.idl, which runs
+cd Hello
 idyll run                 # build it, then run its main
 idyll build               # just build it
 idyll run -- a b          # with arguments, for args ()
 ```
 
 ```
-   Compiling Hello v0.1.0 (/home/me/hello)
+   Compiling Hello v0.1.0 (/home/me/Hello)
     Lowering Hello to Cut
     Finished `debug` profile [glade] in 0.02s
      Running `Hello`
@@ -4053,16 +4054,19 @@ Hello, world!
 ```
 
 `idyll run` runs the root module's `main`, or prints the value of its
-trailing expression, as the REPL would. A package that compiled with no
-errors is kept, compiled, under `target/` (with its warnings, which are said again when it is read back);
-the next build reads it back instead of compiling it again, as
-long as nothing it was compiled from has changed (its sources, the files
-it embeds, the packages it depends on, the compiler). Editing a dependency recompiles it
-and what depends on it, and nothing else. So is the program, lowered to
-Cut, and so is what Glade compiles that to: a run of a program nothing of
-which has changed lowers and compiles nothing, and starts at once.
+trailing expression, as the REPL would. (`idyll init` makes the package in
+a directory that is there already.)
+
+A package that compiled with no errors is kept, compiled, under `target/`
+(with its warnings, which are said again when it is read back); the next
+build reads it back instead of compiling it again, as long as nothing it
+was compiled from has changed (its sources, the files it embeds, the
+packages it depends on, the compiler). Editing a dependency recompiles it
+and what depends on it, and nothing else. The program lowered to Cut is
+kept too, and so is what Glade compiles that to: a run of a program nothing
+of which has changed lowers and compiles nothing, and starts at once.
 `IDYLL_INCREMENTAL=0` keeps nothing, for ruling all of this out when
-something looks wrong.
+something looks wrong, and `idyll clean` removes `target/`.
 
 Packages that do not depend on each other compile at the same time, one per
 core: a package is handed to a thread as soon as everything it depends on
@@ -4089,15 +4093,90 @@ it took and how long each package it compiled did, the slowest first:
                 1.08s  Scythe v0.3.0
                 0.89s  Nettle v0.2.1
                 ...
-``` `idyll clean` removes `target/`,
-and `idyll fmt` sets a package's sources out, in place (`--check` changes
+```
+
+### Formatting and linting
+
+`idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants). It never
 changes what a program means: a string, holes and all, and a macro's call
 are kept as they were written, and what it writes is read again and has to
 be the same tokens; an item it could not set out so is kept as it is.
+
 `idyll lint` points out what the formatter can't change, the shapes the
-style guide (docs/STYLE.md) asks you to write another way, and `--fix`
-fixes what it safely can (docs/LINT.md).
+[style guide](docs/STYLE.md) asks you to write another way. Given
+
+```idris
+sign : Int -> Int
+sign n = if n < 0 then -1 else if n == 0 then 0 else 1
+```
+
+it says ``this `if` chain reads better as guards [guards]``, and `idyll
+lint --fix` makes the fixes that can't change what the program does:
+
+```idris
+sign : Int -> Int
+sign n
+  | n < 0 = -1
+  | n == 0 = 0
+  | otherwise = 1
+```
+
+A rule is turned off for a package in its `Idyll.toml` (`[lint]`, `allow =
+["guards"]`) and for one declaration with `@allow("guards")` above it.
+[docs/LINT.md](docs/LINT.md) has the rules.
+
+### Editors and the debugger
+
+`idyll lsp` is a language server, and `idyll dap` a debugger, for any editor
+that speaks their protocols. The VS Code extension
+([editors/vscode](editors/vscode/README.md)) starts both: errors and lints
+as you type, the type of what is under the cursor, completion (after `x
+|>`, of what `x` can be piped into), definitions, uses and renames across a
+package, `idyll fmt` on save, and a **▶ Test** link above each test. F5
+debugs the open file's package, with breakpoints, steps, the call stack and
+each local with its Idyll type, and the **▶ Debug** link above a function
+debugs that function alone, with arguments typed in.
+
+The same answers come at a shell: `idyll names FILE` lists every name in a
+file with its type and how often it is used, and `idyll rename` renames the
+one at a byte of it, `--write` making the edits:
+
+```sh
+idyll rename src/Main.idl --at 0 --to signum --write
+```
+
+[docs/EDITOR.md](docs/EDITOR.md) says what each answers, and
+[docs/DEBUGGER.md](docs/DEBUGGER.md) how the debugger works.
+
+### Literate modules and notebooks
+
+A module may be a Markdown document, `Doubles.lidl`, with its code in cells
+fenced as `idyll`. The rest is prose, which the compiler skips. It is built,
+run, formatted and edited as an `.idl` file is (`idyll lint` doesn't read
+one yet):
+
+````markdown
+# Doubles
+
+Twice any number:
+
+```idyll
+double : Int -> Int
+double n = n * 2
+```
+
+```idyll eval
+double 21
+```
+````
+
+`idyll notebook Doubles.lidl` opens it full-screen in the terminal as a
+notebook, where an `idyll eval` cell is run (`Space r`) and what it came to
+is written under it; anywhere else that cell is only text. `idyll` alone
+opens the notebooks' start screen. See
+[docs/LITERATE.md](docs/LITERATE.md) and
+[docs/NOTEBOOK.md](docs/NOTEBOOK.md).
 
 ### Embedding a file: `includeStr`
 
@@ -4116,8 +4195,9 @@ grammar = includeStr "grammar/idyll.ebnf"
 The path is taken **beside the file that wrote it**, as an editor would
 read it: `src/Main.idl` saying `"note.txt"` means `src/note.txt`, whatever
 directory the build was started in (an entry of the REPL's, which has no
-file, means the directory the REPL was started in). An absolute path is
-taken as it is.
+file, means the directory the REPL was started in). It has to be a file of
+the module's git repository, or, outside one, of its package: a package you
+depend on can't read your other files.
 
 It is read before the program exists, so the path has to be written out:
 a name, however constant it looks, is a value the program computes, and
@@ -4149,14 +4229,6 @@ backend = "glade"        # or "silo"
 ```
 
 `idyll build --emit cut` writes the program as Cut under `target/`.
-
-A debug build can also be debugged: `idyll dap` is a debugger for an
-editor, which builds the package with `--debug-info` (each step's place in
-its source, and its names) and runs it on Glade's debugger. In VS Code, F5
-debugs the open file's package, with breakpoints, steps, the call stack and
-each local with its Idyll type, and the **▶ Debug** link above a function
-debugs that function alone, with arguments typed in
-(`editors/vscode/README.md`).
 
 ### Profiling: where a program spends itself
 
@@ -4209,7 +4281,7 @@ A package names what it depends on in `[dependencies]`, by the name its
 
 ```toml
 [dependencies]
-Util = { path = "../util" }
+Util = { path = "../Util" }
 Json = { git = "https://github.com/someone/idyll-json", version = "1.2.0" }
 Text = { git = "https://github.com/someone/text", tag = "v0.3.0" }
 Edge = { git = "https://github.com/someone/edge", branch = "main" }
@@ -4241,13 +4313,14 @@ package's function computes in your types as your own would.
 
 The first build resolves each git dependency to a commit and writes it to
 `Idyll.lock`, beside the manifest (a package with none has no lockfile,
-there being nothing to pin; an `idyll.lock` from before is read, and
-renamed the next time it is written). Every build after that uses those
-commits, whatever the branch or tag has moved to since, and needs no
-network for them; commit the file, and a build on another machine is the
-build you tested. `idyll update` moves dependencies forward to what their
-references name now (`idyll update Json` just that one, `--dry-run` to see
-what would change). Fetched repositories are kept in `~/.idyll/git`
+there being nothing to pin). Every build after that uses those commits,
+whatever the branch or tag has moved to since; commit the file, and a build
+on another machine is the build you tested. It fetches nothing for a
+`branch`, a `tag` or a `rev` once it is pinned; for a `version` it still
+asks the repository which releases there are, unless given `--offline`.
+`idyll update` moves dependencies forward to what their references name now
+(`idyll update Json` just that one, `--dry-run` to see what would change).
+Fetched repositories are kept in `~/.idyll/git`
 (`IDYLL_HOME` moves it), and the standard library, checked once, in
 `~/.idyll/cache`. `--offline` never fetches; `--locked` refuses any
 build that would change the lockfile, which is what CI wants.
@@ -4259,7 +4332,7 @@ and one set of profiles:
 
 ```toml
 [workspace]
-members = ["app", "libs/*"]
+members = ["App", "libs/*"]
 
 [workspace.package]
 version = "0.3.0"
@@ -4287,27 +4360,33 @@ use Std.Test (assertEq)
 
 @test
 addsUp : () -> () ! Test
-addsUp u = assertEq (1 + 2) 3 "sums"
+addsUp () = assertEq (1 + 2) 3 "sums"
 ```
 
 `idyll test` builds the package and runs every test in it, in every
-module, in the order they were written, one failing not stopping the
-others; and fails if any did:
+module, each in a process of its own and several at a time, so that one
+stopped by an error (a division by zero) fails alone. What a test printed
+is shown only if it failed, and `idyll test` fails if any did:
 
 ```
 $ idyll test
 running 3 tests
 test addsUp ... ok
 test breaks ... FAILED
-    doubling: expected 5, got 4
 test Maths.doubles ... ok
+
+failures:
+
+---- breaks ----
+doubling: expected 5, got 4
 
 test result: FAILED. 2 passed; 1 failed
 ```
 
 A test is named `Module.test` (a bare `test` in the root module), and
 `idyll test doubl` runs those whose name contains `doubl`; `--exact` only
-the one named so. `idyll build` and `idyll run` leave the tests alone.
+the one named so. `idyll test --release` runs them as native code. `idyll
+build` and `idyll run` leave the tests alone.
 
 ### Conditional compilation: `@cfg`
 
@@ -4345,9 +4424,7 @@ log : String -> () ! Console
 log msg = ()
 
 main : () -> () ! Console
-main () =
-  let u = log "starting" in
-  putStr (greet "Ann" ++ newline)
+main () = let _ = log "starting" in putStr (greet "Ann" ++ newline)
 ```
 
 `idyll run` prints `[debug] starting` and then `Hello, Ann.`; `idyll run
@@ -4408,7 +4485,7 @@ idyll run --all-features            # every one the package has
 
 ```toml
 [dependencies]
-Shapes = { path = "../shapes", features = ["fancy"], default-features = false }
+Shapes = { path = "../Shapes", features = ["fancy"], default-features = false }
 ```
 
 A feature is on for a package when anything in the build asks for it: two
@@ -4445,7 +4522,7 @@ module Tests where
 
   @test
   doubles : () -> () ! Test
-  doubles u = assertEq (2 * 21) 42 "forty-two"
+  doubles () = assertEq (2 * 21) 42 "forty-two"
 ```
 
 `test` holds only for the package `idyll test` is testing, not for what it
@@ -4458,6 +4535,55 @@ left out takes them with it. Macros (docs/MACROS.md) are expanded before
 any condition is read: what a macro writes may carry `@cfg`s, but a `@cfg`
 on a `macro name where` is an error, and a macro called inside a
 declaration that is left out still runs.
+
+### Macros
+
+A macro is called with a `!` right after its name and a bracketed run of
+tokens, `maxOf!(3, 5)`, and what it writes takes the call's place before
+anything is parsed. The simplest is declared by its rules, tried in order,
+in the package that uses it:
+
+```idris
+use Std.Num.Int (max)
+
+macro maxOf where
+  ($x:term) => $x
+  ($x:term, $($rest:term),*) => max ($x) maxOf!($($rest),*)
+
+maxOf!(3, 1 + 6, 5)
+```
+
+is `7`. What stands for a piece is put in as it was written, so `$x` is in
+parentheses here. A macro can also be a function in Idyll from tokens to
+tokens, in a package yours depends on, and so read a language of its own;
+and a function in Idyll can be a `@derive`. See
+[docs/MACROS.md](docs/MACROS.md) and [docs/ELAB.md](docs/ELAB.md). What
+either writes is checked like code written by hand.
+
+### Calling C, and being called
+
+`Std.Ffi` opens a C library and calls its functions (`open`, `function`,
+`callInt`, `callFloat`, ...). Nothing checks that a call fits the function.
+The other way round, `@export` makes a function one that C can call, by its
+own name or the one given:
+
+```idris
+-- src/Lib.idl
+@export
+twice : Int32 -> Int32
+twice n = n * 2
+
+@export(sum_of_squares)
+squares : Float -> Float -> Float
+squares x y = x * x + y * y
+```
+
+What it takes and answers are numbers, `Bool`, `Char` or `()`. A package
+with exports is built into a library, not an executable: `idyll build
+--release --target x86_64-unknown-linux-gnu` writes `libName.so` under
+`target/release/` and prints its path. `--target` also names other systems,
+phones among them, for an app to carry; [docs/MOBILE.md](docs/MOBILE.md)
+says what that needs.
 
 ## The standard library
 
@@ -4483,7 +4609,7 @@ is nothing to install.
 | `Std.Eq` | `Eq x y` with its one proof `Refl`; `sym`, `trans`, `cong`, `cong2`, `subst` |
 | `Std.Void` | `Void`, `absurd`, and `neg p`, which is `p -> Void` |
 | `Std.Dec` | `Dec p`: `Yes` with a proof of `p`, or `No` with a proof there is none |
-| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `forEach`, `toList`, `toResult`, `toMaybe`, ... |
+| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault` of each; `Std.Maybe`'s `orElse`, `forEach`, `toList`, `toResult`, ...; `Std.Result`'s `mapErr`, `fold`, `isOk`, `toMaybe`, ... |
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
 | `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
 | `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
@@ -4518,9 +4644,13 @@ is nothing to install.
 | `Std.Ref` | shared mutable cells: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
 | `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.Compact` | compact regions: `Compact a`, a value copied into memory the collector treats as one object, for data built once and read for long: `make`, `get`, `add` (into the same region, sharing what is there), `size`; and `==` and `hash` by what it holds. What could hold a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function is refused where its type is known, and at run time otherwise |
+| `Std.Thread` | the runtimes' green threads: `spawn`, `await`, `cancel`, `both`, `awaitAll`, `parMap`, `race`, `timeout`; channels, `newChannel`, `send`, `receive`; `bracket`, `finally`, `defer`; and guests that use this thread's handlers, `spawnHosted`, `remote` (see [Threads](#threads)) |
+| `Std.Stm` | transactions: `TVar a`, `newTVar`, `readTVar`, `writeTVar`, `modifyTVar`, run by `atomically`; `retry`, `check`, `orElse` |
 | `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
+| `Std.Low.Host` | `CBuffer a`, a buffer in C's own memory, to hand to the C made from `Std.Low` functions: `new`, `fromList`, `toList`, `write`, `release` |
+| `Std.Ffi` | calling C (see [Calling C, and being called](#calling-c-and-being-called)): `open`, `function`, `Arg`, `callInt`, `callFloat`, `callString`, `callUnit`, ..., and C's memory by `Ptr`: `alloc`, `free`, `readInts`, `writeInts`, `sizeOf`, ... |
 | `Std.Stream` | consumers and transformers of what is yielded: `toVec`, `toList`, `forEach`, `fold`, `sum`, `count`, `take`, `takeWhile`, `first`, `any`, `all`, `find`, `map`, `filter`; and producers, `range`, `repeat`, `iterate`, `ofList`, `ofVec` |
 | `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the prelude's `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
 | `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
@@ -4528,6 +4658,7 @@ is nothing to install.
 | `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
 | `Std.Test.Property` | properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
 | `Std.Test.Fuzz` | a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
+| `Std.Macro`, `Std.Elab` | for [macros](#macros) and derives written in Idyll: tokens (`TokenTree`), `quote!`, the effect `Expand`; a declaration as data (`Data`, `Ctor`, `Term`, `Decl`), the effect `Elab` |
 
 A module and its type share a name, so its constructors are
 `Std.Num.Nat.Nat.Z`, or bare after `use Std.Num.Nat.Nat.*`.
@@ -5139,17 +5270,18 @@ computed before the call, and a `let`'s value before its body. Pass
 This is `double n = n * 2`:
 
 ```
-def idyll:Main/double (n_1: i64; k_2: ptr) =
+def idyll:Main/double (n_1: i64; k_2: ptr) ! {} =
   prim mul(n_1, 2; k_2)
 ```
 
 There are no expressions in Cut, only statements. A function takes its
-arguments and a continuation, `k`, where to send its result, and a
-statement cuts a value against a continuation (`<v | k>`), calls a
-definition, or does a primitive. `μ̃ x. s` is a continuation that names the
-value it is given `x` and goes on with `s`. Every value says how it is
-represented — an `i64`, a `str`, a `ptr` to something on the heap — and a
-box, whose grade has done its work by then, is only a heap object.
+arguments and a continuation, `k`, where to send its result, and says after
+the `!` which effects it may perform. A statement cuts a value against a
+continuation (`<v | k>`), calls a definition, or does a primitive.
+`μ̃ x. s` is a continuation that names the value it is given `x` and goes on
+with `s`. Every value says how it is represented — an `i64`, a `str`, a
+`ptr` to something on the heap — and a box, whose grade has done its work by
+then, is only a heap object.
 
 A top-level definition with no parameters is a `val`, computed once,
 before the program starts; one with parameters is a `def`. A program's
@@ -5204,9 +5336,10 @@ idyll build --release
 A program run for its `main` prints what `main` prints and no answer at
 all.
 
-`bench/run.sh` compares Idyll with other languages on three small
-programs; `bench/README.md` has the numbers, measured when Idyll still had
-a native back end of its own, and what they do and don't mean.
+`bench/run.sh` times a few small programs in Idyll against the same in
+other languages; [bench/README.md](bench/README.md) has the numbers and
+what they do and don't mean, and [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
+those of a suite of larger ones.
 
 ## Reading error messages
 
@@ -5218,6 +5351,7 @@ carries on after an error, so one input can report several problems.
 | `parse error` | the input isn't valid syntax; the message says what was expected |
 | `name not in scope: x` | `x` isn't defined here; for a constructor, it says the type it lives under |
 | `x is private to M`, `M has no x`, `no module or type P`, `P is a module` | a name from another module that isn't there, or isn't yours to see; see [Modules and packages](#modules-and-packages) |
+| ``ambiguous `x` `` | several things are called `x`, and the types don't say which is meant; the candidates are listed. See [One name, several meanings](#one-name-several-meanings) |
 | `duplicate binding of x` | `x` is defined (or given a signature) twice in one block; both places are marked |
 | `the signature for f has no definition` | `f : t` with no equation for `f`; to annotate an expression, parenthesise it |
 | `type mismatch` | a term has a different type from the one needed |
@@ -5227,14 +5361,17 @@ carries on after an error, so one input can report several problems.
 | `unsolved metavariable` | a type, an implicit argument or a box's grade couldn't be inferred; add an annotation |
 | `found hole` (warning) | a `_` the checker filled in, and what it filled it with |
 | `unsolved hole` | a `_` nothing determines |
+| `goal ?x` (warning) | the type of a part not written yet, and what is in scope there; see [Goals](#goals) |
+| `nothing in scope gives a C t`, `more than one hint gives a C t` | no instance of the trait `C` for `t` (a `+` or `==` on a type without one says this too), or two |
+| `cannot tell what to look for` | an instance is wanted before the types say of what; add an annotation |
 | `usage mismatch` | a variable is used a different number of times than its grade allows; see [Grades](#grades) |
 | `binder grade does not match the expected function type` | a lambda's `(x : [2] t)` disagrees with the grade in the type it's being checked against |
 | `a type-level grade needs a function type to check it against` | `\(x : (s, r) t) -> ..` with no signature; see [Grades in types](#grades-in-types) |
 | `empty grade range` | `lo..hi` with `lo` greater than `hi` |
-| `grade is too large` | a grade that doesn't fit a machine word |
-| `this cannot be matched on` | a pattern for something that isn't a data type, a `Bool` or an `Int`, or isn't a variable |
+| `300 does not fit in a UInt8`, `-1 is negative, and a T cannot be` | a literal outside its type; a grade can't be negative either |
+| `this cannot be matched on` | matching on something whose value an earlier pattern already worked out, or whose type isn't data |
 | `the patterns do not cover every case` | the missing cases are listed, as patterns |
-| `unreachable` (warning) | an equation or alternative the ones before it leave nothing for |
+| `unreachable`, `impossible case` (warnings) | an equation or alternative the ones before it leave nothing for, or that no value can match; write `impossible` for the second |
 | `C is not a constructor`, `C is not a constructor of this type`, `C has 2 fields, not 1` | a pattern that can't be right |
 | `equations with different numbers of arguments`, `too many patterns` | a definition whose equations disagree, or take more arguments than its type has |
 | `cannot tell whether this pattern applies` | matching needs two indices to be equal, and they neither compute to the same thing nor to different constructors |
@@ -5247,9 +5384,14 @@ carries on after an error, so one input can report several problems.
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
 | `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq` and no `Sequence` instance (or, as a pattern, no `@seq`), or an `@seq` that names the wrong constructors |
 | `the handler does not handle every operation`, `one handler, one effect`, `f is not an operation`, `op is handled twice` | a handler that can't be right |
+| `op is resumed more than once` | a handler's clause uses its `k` twice, for an operation not declared `@many` |
+| `not every destructor is defined` | a codata value with no equation for one of its type's destructors |
 | `universe too large` | an implicit argument (or hole) filled with a type from a larger universe than it allows |
+| `T is not strictly positive` | a data type with a constructor that takes a function from the type itself |
+| `field too large for its data type` | a field that is a type, or holds one, in a data type that lives in `Type`; say `data T : Type 1 where` |
 | `C does not build a T`, `unsupported implicit argument of C`, `a data type's kind ends in Type`, `T has indices, so its constructors need types` | a `data .. where` declaration that isn't well-formed |
 | `this is not a box` | `let [x] = e` or a `[x]` pattern where `e` isn't an `a [r]` |
+| `C cannot call this` | an `@export` whose type C has no counterpart for |
 | `unterminated string literal`, `unknown escape sequence`, `unexpected character` | problems in the text itself |
 
 When a subterm has an error, its type is shown as `?!` so the rest of the
@@ -5260,17 +5402,20 @@ input can still be checked.
 | Form | Meaning |
 | --- | --- |
 | `42`, `0xFF`, `0b1010`, `0o755` | `Int` literals |
-| `"text"` | `String` literal |
+| `1.5` | `Float` literal, with digits on both sides of the point |
+| `"text"`, `'c'` | `String` and `Char` literals; the escapes are `\n`, `\t`, `\"`, `\\`, `\x41`, `\u{1F600}`, ... |
+| `"a ${x} b ${y:?}"` | a string with holes, each `display`ed, or, with `:?`, `debug`ged |
 | `True`, `False` | `Bool` literals |
 | `()` | the unit value, and its type (also called `Unit`) |
-| `Int`, `String`, `Bool`, `()`, `Grade` | built-in types |
+| `Int`, `Float`, `Char`, `String`, `Bool`, `()`, `Grade` | built-in types; and the integers of a width, `Int8` ... `Int32`, `UInt8` ... `UInt64` |
 | `Type`, `Type 1`, … | universes: `Type` (`Type 0`) is the type of `Int`, `Type : Type 1`, and so on |
 | `x` | a variable |
 | `f x` | application |
-| `a + b`, `a - b`, `a * b` | `Int` arithmetic (`+` and `*` also on grades, where a grade is expected) |
-| `a / b`, `a % b` | `Int` division and remainder, rounding toward zero |
+| `a + b`, `a - b`, `a * b` | arithmetic on numbers, or any type with an instance (`+` and `*` also on grades, where a grade is expected) |
+| `a / b`, `a % b` | division and remainder, on integers rounding toward zero |
 | `(+)` | an operator on its own, as a function |
-| `a < b`, `a == b` | `Int` comparison, giving a `Bool` |
+| `a < b`, `a <= b`, `a > b`, `a >= b`, `a == b`, `a != b` | comparison, giving a `Bool` |
+| `a ++ b` | two strings joined |
 | `if c then a else b` | choose on a `Bool` |
 | `data T a = C a | D` | a data type and its constructors |
 | `data T a : k where C : t` | a data type whose constructors give their types, and so can choose its indices |
@@ -5283,10 +5428,18 @@ input can still be checked.
 | `x : Int ! Div` | a definition whose computation has effects |
 | `effect E (a : Type) where op : a -> b` | an effect and its operations |
 | `handle e with return x -> r; op x k -> e` | a handler: what the value becomes, and what each operation does; a parameter may be annotated, `op (x : [1] a) k`, with what its operation gives it |
+| `@many op : a -> b` | an operation a handler may resume more than once |
 | `effect App = {Log, Ask}`, `effect St s = {State s, Div}` | a name for a row |
 | `T.K`, `M.x`, `App.Syntax.Expr.Lit` | a constructor under its type; a name from another module |
 | `use M`, `use M as C`, `use M (a, b)`, `use T.*`, `use T (K)` | names from elsewhere; see [`use`](#use) |
+| `module M where` | a module inside a file, its declarations under it |
 | `@pub`, `@pub(pkg)`, `@pub(super)` | who outside its module may see a declaration |
+| `@cfg(condition)` | compiled only where the condition holds; see [Conditional compilation](#conditional-compilation-cfg) |
+| `@test`, `@export`, `@export(name)` | before a signature: a test, a function C may call |
+| `@extract`, `@extract(name)` | before a signature: a `Std.Low` function `idyllic --extract` writes as C ([docs/LOW.md](docs/LOW.md)) |
+| `@linear` | at the top of a file, before a blank line: every parameter in it is used once unless it says otherwise |
+| `@allow("rule")` | turns a lint of `idyll lint` off for what is under it |
+| `macro m where` and rules, `m!(..)`, `m![..]`, `m!{..}` | a macro and its calls; see [Macros](#macros) |
 | `main : () -> () ! Eff` | what a program with no expression of its own runs |
 | `includeStr "path"` | a file's text, read while the program is compiled, beside the file that says it; see [Embedding a file](#embedding-a-file-includestr) |
 | `Console`, `Fs`, `Process`, `Random`, `Entropy`, `Time`, `Test`, `Abort` | the world's effects, which the runtime handles; see [The world and `main`](#the-world-and-main) |
@@ -5295,6 +5448,12 @@ input can still be checked.
 | `record P = { x : Int, y : Int }` | a record: a type of one constructor with named fields, each of which may mention those before it |
 | `P { x = 1, y = 2 }`, `p.x`, `{ p \| x = 3 }`, `P { x = a }` | a record built, read, updated, and matched |
 | `P { x, y }`, `{ p \| x, y = 2 }` | a field alone is `x = x` |
+| `trait C (a : Type) where`, `trait D a => C (a : Type) where` | a trait: its methods' signatures, and equations for the defaults |
+| `instance C Int where`, `instance C a => C (List a) where` | a trait's methods for a type |
+| `instance x : C Int where`, `f @{x}` | an instance with a name, used only where it is given by hand |
+| `C a => t`, `{auto d : C a} -> t` | a type that wants an instance, found where it is used |
+| `@hint` | before a signature: a definition that search may use as an instance |
+| `@derive(Debug, PartialEq)` | before a `data` or a `record`: instances written for it |
 | `case e of C x -> a; D -> b` | take a value apart; alternatives in a column, or in braces |
 | `case e of p \| g -> a` | an alternative with a guard |
 | `f (C x) 0 = e` <br> `f _ n = e` | a definition by equations, tried in order |
@@ -5303,6 +5462,7 @@ input can still be checked.
 | `\(a, b) -> e`, `let (a, b) = e in ..`, `\P { x } -> e` | a tuple or a record taken apart by a lambda, a `let` or a `where` |
 | `-1`, `-1.5`, `f -1` | a negative number: a `-` right before a digit, and not right after an operand; `x-1` subtracts |
 | `C p q`, `x :: xs`, `_`, `3`, `x@p`, `.e` | patterns: constructor, list cell, anything, literal, as-pattern, dot pattern |
+| `f {p} @{q} x = e`, `\{a} x -> e` | patterns for an implicit argument and an `auto` one |
 | `f n with e` and `... \| p = ..` under it | matching on what `e` is: see [Views and `with`](#views-and-with) |
 | `@match_pattern f : a` | a definition a pattern may name, unfolded by matching |
 | `f p impossible` | an equation for a case that can't happen |
@@ -5318,7 +5478,7 @@ input can still be checked.
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
 | `@terminating` | before a signature: the definition ends, though the checker can't see why |
-| `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
+| `\x -> e`, `\_ -> e`, `\() -> e` | lambda; `_` for a parameter it doesn't name, `()` for one of type `()` |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |
 | `a -> b` | function type |
@@ -5329,6 +5489,7 @@ input can still be checked.
 | `(x : [0..1] a) -> b`, `(x : [1..∞] a) -> b` | …at most once, …at least once (`inf` also means `∞`) |
 | `(x : (s, r) a) -> b` | …`s` times, and `b` mentions `x` `r` times |
 | `{a : Type} -> t`, `{a b : Type} {r : Grade} -> t` | implicit arguments, erased unless graded: `{a : [1] Type}` |
+| `f {Int}` | an implicit argument given by hand |
 | `\(x : [2] t) -> e` | lambda with a graded parameter |
 | `a [r]`, `a []` | an `a` usable `r` times; …any number of times |
 | `[e]` | make a box |
@@ -5339,6 +5500,7 @@ input can still be checked.
 | `f x (y : t) [z] = e` | defining equation, with patterns |
 | `e : t` | type annotation |
 | `_` | hole |
+| `?name` | goal: a part to write later |
 | `let x = e in body` | local binding |
 | `let x : t = e in body` | binding with a signature |
 | `let f (x : a) : b = e in body` | function definition |
@@ -5348,12 +5510,13 @@ input can still be checked.
 | `-- ...` | comment, to the end of the line |
 
 **Names.** Variables start with a lower-case letter or `_`, followed by
-letters, digits, `_` or `'` (so `x'` and `go_2` are fine). Names you bind
-must be lower-case.
+letters, digits, `_` or `'` (so `x'` and `go_2` are fine). A parameter's
+name must be lower-case; a definition's may be upper-case, for a type
+(`Matrix r c = Vec r (Vec c Int)`).
 
 **Reserved words.** `let`, `in`, `data`, `codata`, `where`, `case`, `cocase`, `if`,
 `then`, `else`, `effect`, `with`, `use`, `module`, `and`, `or`,
-`inf` and `Type` are used today. `mod` is reserved and can't be used as a name.
+`inf` and `Type`. `mod` is reserved, though nothing uses it yet.
 `of` and `handle` are keywords only where they do a keyword's work, and
 names everywhere else (a function `handle`, a field `of`): `of` where it
 ends a `case`'s scrutinee, and `handle` where it starts a handler,
@@ -5364,15 +5527,18 @@ A handler written directly inside another's expression goes in
 parentheses: `handle (handle e with ..) with ..`.
 `type` and `do` are ordinary names: an alias is a definition, and one
 effect follows another with `let _ =`.
-`impossible` and `otherwise` mean something only where an equation's
-right-hand side or a guard would be.
+`record`, `trait`, `instance`, `macro`, `auto`, `as` and `infixl` are names
+too, except where a declaration uses them, and `impossible` and
+`otherwise` mean something only where an equation's right-hand side or a
+guard would be.
 
 ## What's missing
 
 These aren't implemented yet. This section shrinks as they land.
 
-- **Grades that aren't constants** don't help at run time: an argument to
-  a parameter of grade `r` is computed even where `r` turns out to be `0`.
+- **Grades that aren't constants** don't help at run time: in a function
+  for any grade `r`, an argument to a parameter of grade `r` is computed even
+  when the function is used at `r = 0`.
 - **Fast big integers.** `Std.Num.BigInt`'s integers are written in Idyll,
   over arrays of limbs, not the runtimes' own, and multiply and divide in
   quadratic time.
@@ -5385,7 +5551,9 @@ These aren't implemented yet. This section shrinks as they land.
 - **More of pattern matching.** A definition of several equations can't
   annotate or grade its patterns, or open a box with `[x]` (a single
   equation of variables can). A `case` with no annotation to check it
-  against has a result type that doesn't depend on what it matched.
+  against has a result type that doesn't depend on what it matched. An
+  operator of your own that starts with a colon can be a constructor, `(:+)`,
+  but only `::` can be written in a pattern.
 - **More of sequences.** A sequence literal builds a type with `@seq`
   constructors, or one with a `Sequence` instance (Std's `Vector`), but only
   the first can be matched: there are no vector patterns, and no array
@@ -5433,5 +5601,6 @@ These aren't implemented yet. This section shrinks as they land.
   can't be matched, but not yet when it is a variable: given `r = 0` such
   a function would look at a value that isn't there.
 - **Universe polymorphism.** Levels are numbers; there are no level
-  variables. So a data type always lives in `Type`, and `List`, for one,
-  only holds types in `Type`.
+  variables. So one data type can't serve at every level: `List` lives in
+  `Type` and holds only types in `Type`, and a list of types is a data type
+  of its own, declared `data Types : Type 1 where`.
