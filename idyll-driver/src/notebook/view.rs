@@ -5525,7 +5525,9 @@ mod tests {
     /// A view of the tour's notebook for `section`, as it is first written.
     fn tour_view(section: crate::tour::Section) -> View {
         let path = Path::new("/nowhere/Tour").join(super::super::tour::file(section));
-        let v = View::new(Notebook::new(&path, super::super::tour::text(section)), None);
+        let mut v = View::new(Notebook::new(&path, super::super::tour::text(section)), None);
+        // (as it would be in the tour's own folder)
+        v.tour = super::super::tour::section_in(&path, Some(Path::new("/nowhere/Tour")));
         assert_eq!(v.tour, Some(section));
         v
     }

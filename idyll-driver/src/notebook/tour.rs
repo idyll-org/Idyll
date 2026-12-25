@@ -156,11 +156,18 @@ pub fn open_in(folder: &Path, section: Section) -> std::io::Result<PathBuf> {
 }
 
 /// Which section the notebook at `path` is, if it is one: a section's
-/// file, in a folder called `Tour`.
+/// file, in the tour's folder ([`folder`]).
 pub fn section_at(path: &Path) -> Option<Section> {
+    section_in(path, folder().as_deref())
+}
+
+/// The same, with the tour's folder `folder`: a folder elsewhere that is
+/// also called `Tour` is not it.
+pub fn section_in(path: &Path, folder: Option<&Path>) -> Option<Section> {
     let name = path.file_name()?.to_str()?;
-    let in_tour = path.parent().and_then(Path::file_name).is_some_and(|d| d == "Tour");
-    Section::ALL.into_iter().find(|&s| in_tour && file(s) == name)
+    let (parent, folder) = (path.parent()?, folder?);
+    let same = parent == folder || parent.canonicalize().is_ok_and(|p| folder.canonicalize().is_ok_and(|f| p == f));
+    Section::ALL.into_iter().find(|&s| same && file(s) == name)
 }
 
 /// Where step `n`'s heading is in `text`, a section's notebook, if it is
@@ -255,9 +262,11 @@ mod tests {
         std::fs::write(&path, "# mine\n").expect("written");
         open_in(&folder, Section::Grades).expect("opened");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "# mine\n");
-        assert_eq!(section_at(&path), Some(Section::Grades));
-        assert_eq!(section_at(Path::new("/elsewhere/2-grades.lidl")), None, "only in a folder called Tour");
-        assert_eq!(section_at(&folder.join("Notes.lidl")), None);
+        assert_eq!(section_in(&path, Some(&folder)), Some(Section::Grades));
+        assert_eq!(section_in(Path::new("/elsewhere/2-grades.lidl"), Some(&folder)), None, "only in the tour's folder");
+        assert_eq!(section_in(Path::new("/elsewhere/Tour/2-grades.lidl"), Some(&folder)), None, "not another folder called Tour");
+        assert_eq!(section_in(&folder.join("Notes.lidl"), Some(&folder)), None);
+        assert_eq!(section_in(&path, None), None, "with no folder for notebooks, none");
         let _ = std::fs::remove_dir_all(folder.parent().expect("a parent"));
     }
 
