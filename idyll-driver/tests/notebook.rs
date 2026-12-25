@@ -207,3 +207,30 @@ fn proof_search_offers_every_term_the_checker_takes() {
         _ => panic!("found"),
     }
 }
+
+/// The tour's try box: what is typed in it has its type said as it is
+/// typed, with nothing run, and is run on `Enter` as the prompt runs an
+/// entry, saying whether it failed.
+#[test]
+fn the_try_box_is_typed_as_it_is_typed_and_run_on_enter() {
+    let nb = Notebook::new(Path::new("Collatz.lidl"), BOOK.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    assert!(matches!(next(&from), Reply::Loaded { generation: 1, .. }));
+    to.send(Request::TypeOf { input: "steps 6".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::TypeOf { input, said: Some(t) } if input == "steps 6" && t == ": Int"), "the type of an expression");
+    to.send(Request::TypeOf { input: "half n = n / 2".into() }).expect("sent");
+    let r = next(&from);
+    assert!(matches!(&r, Reply::TypeOf { said: Some(t), .. } if t.starts_with("half : ") && t.ends_with("-> Int")), "what a declaration declares: {:?}", if let Reply::TypeOf { said, .. } = &r { said.clone() } else { None });
+    to.send(Request::TypeOf { input: "steps (".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::TypeOf { said: None, .. }), "nothing, for what does not check");
+    // (asking the type kept nothing)
+    to.send(Request::TryOut { entry: "half 9".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::TriedOut { failed: true, .. }), "half was not declared by asking its type");
+    to.send(Request::TryOut { entry: "steps 6".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::TriedOut { entry, said, failed: false, declares: false } if entry == "steps 6" && said == "8 : Int"));
+    to.send(Request::TryOut { entry: "half n = n / 2".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::TriedOut { failed: false, declares: true, .. }));
+    to.send(Request::TryOut { entry: "half 9".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::TriedOut { said, failed: false, .. } if said == "4 : Int"), "what was tried is kept, as at the prompt");
+}

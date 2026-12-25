@@ -40,6 +40,12 @@ pub enum Request {
     Run { generation: u64, cells: Vec<RunCell> },
     /// An entry at the prompt.
     Prompt { entry: String },
+    /// What is in the tour's try box, as it is typed: its type, or what it
+    /// declares, after the prompt's session, with nothing run or kept.
+    TypeOf { input: String },
+    /// What is in the tour's try box, entered: run as an entry at the
+    /// prompt is, in the prompt's session, which keeps what it declares.
+    TryOut { entry: String },
     /// Check a lesson's exercise (see [`super::learn`]): each step after the
     /// notebook's code, in order, until one fails.
     Check { generation: u64, steps: Vec<CheckStep> },
@@ -185,6 +191,12 @@ pub enum Reply {
     /// What an entry at the prompt came to, and whether it was
     /// declarations, kept by the prompt's session.
     Answered { entry: String, said: String, declares: bool },
+    /// The type of `input`, from the try box (`: Int`), or what it
+    /// declares (`half : Int -> Int`), or nothing when it does not check.
+    TypeOf { input: String, said: Option<String> },
+    /// What the try box's entry came to, whether it failed (did not check,
+    /// or stopped as it ran), and whether it was declarations, kept.
+    TriedOut { entry: String, said: String, failed: bool, declares: bool },
     /// What the finder searches, made for the request with `stamp`.
     Catalog { stamp: u64, catalog: Box<Catalog> },
     /// What `:ir` came to: the code's first line, a tab for each stage, and
@@ -275,6 +287,8 @@ fn instead(request: &Request) -> Vec<Reply> {
         // (a run is said to have stopped, and then over)
         Request::Run { generation, .. } => return vec![said(), Reply::Done { generation: *generation }],
         Request::Try { generation, .. } => Reply::Tried { generation: *generation, chosen: None, why: why.into() },
+        Request::TypeOf { input } => Reply::TypeOf { input: input.clone(), said: None },
+        Request::TryOut { entry } => Reply::TriedOut { entry: entry.clone(), said: why.into(), failed: true, declares: false },
         _ => said(),
     };
     vec![one]
@@ -380,6 +394,25 @@ impl State {
             Request::Search { generation, code, goal } => {
                 let (terms, why) = self.search(&code, &goal);
                 let _ = replies.send(Reply::Found { generation, goal: goal.name, terms, why });
+            }
+            Request::TypeOf { input } => {
+                // (as `:t` says it, its first line: `: Int`, or the first
+                // name declared, `half : Int -> Int`)
+                let mut entered = self.prompt.enter_in(&input, &self.opts, Mode::Check);
+                entered.output.printed.clear();
+                let said = if entered.output.has_errors() { None } else { entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN).lines().next().map(str::to_string).filter(|l| !l.is_empty()) };
+                let _ = replies.send(Reply::TypeOf { input, said });
+            }
+            Request::TryOut { entry } => {
+                self.last = Some((self.prompt.source(), entry.clone()));
+                let entered = self.prompt.enter_in(&entry, &self.opts, Mode::Run);
+                let declares = keeps(&entered.output);
+                if declares {
+                    self.kept.push(entry.clone());
+                }
+                let failed = entered.output.has_errors() || matches!(entered.output.evaluation, Some(idyllic::pipeline::Evaluation::Failed(_)));
+                let said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
+                let _ = replies.send(Reply::TriedOut { entry, said, failed, declares });
             }
             Request::Prompt { entry } => {
                 self.last = Some((self.prompt.source(), entry.clone()));
