@@ -108,7 +108,10 @@ the tree hands it to `$EDITOR`.
 - The REPL's prompt, and a line of the keys that work now. In the
   document it starts with the mode, `NORMAL` or `INSERT`, which the
   terminal's cursor shows too: a block in normal mode, a bar in insert
-  mode; in a lesson, normal mode's line has `Space L k check` too.
+  mode; in a lesson, normal mode's line has `Space L k check` too (or, in
+  a lesson answered in its box, `Tab the answer box`).
+- In a lesson, its answer box, right above the prompt (below, under The
+  course).
 
 ## Keys
 
@@ -335,12 +338,32 @@ from then on; the lessons done are kept in the user data folder (`learn`).
 
 | Keys | What they do |
 |---|---|
+| `Tab`, `Space L a` | Go to the answer box, in a lesson that asks what the checker will do. In the box `Tab` goes on to the prompt, and `Esc` or `Enter` back to the document. |
 | `Space L k`, `:check` | Check the exercise. |
 | `Space L h`, `:hint` | A hint; again, the next one, each telling more. |
 | `Space L s`, `:solution` | A solution, and why it works. |
 | `Space L n`, `Space L p`, `:next`, `:back` | The next lesson, or the last one. |
 | `Space L c`, `:learn` | The lessons. |
-| `:answer TEXT` | Answer a lesson that asks what the checker will do. |
+| `:answer TEXT` | Answer a lesson that asks what the checker will do, at the prompt, as the box does. |
+
+**The answer box.** A lesson that asks what the checker will do has a box
+at the bottom, above the prompt, for the answer, checked as it is typed:
+its border is neutral while it is empty, half typed or being checked, red
+when it holds a whole answer that is wrong, and green when it is right,
+which marks the lesson done as `Space L k` does. Its title says the same
+in words (`✓ right`, `✗` and why), so that `--plain` shows it too. A type
+is a whole answer once it is a type at all: the worker first declares
+`check0 : (A) -> (A)`, and while that fails (the text does not parse yet,
+names what is not in scope yet, as `Ve` on the way to `Vec`, or is short of
+an argument, as `Vec (S Z)`) or holds a goal, the box stays neutral, with
+the checker's reason dim in its title. An answer in words is whole once a
+word either way, or a number, is in it. The worker checks one answer at a
+time, tagged with the text it is for: keys never wait on it, and an answer
+about text since typed over is dropped and the box's text as it is then
+checked. A lesson with an exercise has the same box, titled `exercise`,
+with nothing to type in it: a moment after each change, once the code
+checks with no goals left, the exercise is checked as `Space L k` checks
+it, and the box turns red or green.
 
 A lesson asks for a declaration to write (`define`), one the checker
 refuses to put right (`fix`), or what the checker will do (`predict`). A

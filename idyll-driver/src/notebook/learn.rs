@@ -317,6 +317,17 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_asking_for_a_prediction_points_to_the_answer_box() {
+        for l in &course().lessons {
+            let text = text_of(&l.file).unwrap_or_default();
+            assert!(!text.contains(":answer"), "{} still says :answer", l.id);
+            if l.kind == Kind::Predict {
+                assert!(text.contains("answer box"), "{} does not say where to answer", l.id);
+            }
+        }
+    }
+
+    #[test]
     fn a_word_answer_is_found_whatever_is_around_it() {
         let yes = vec!["two equations".to_string(), "2".to_string()];
         let no = vec!["three".to_string()];

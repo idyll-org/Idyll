@@ -270,8 +270,11 @@ notebook is one document with one cursor in it: `j` and `k` move a line at a
 time through its text and cells alike, `i` types where the cursor is, `Esc`
 stops typing, `Tab` goes to the prompt, and `:q` there leaves. In a lesson
 `Space L k` checks the exercise, `Space L h` gives a hint, `Space L s` a
-solution, and `Space L n` goes on; a question about what the checker will do
-is answered at the prompt, `:answer Type 1`.
+solution, and `Space L n` goes on. A question about what the checker will do
+is answered in the box at the bottom of the lesson (`Tab` goes to it): it is
+checked as you type, staying neutral while the answer is half typed, red
+when it is wrong and green when it is right. A lesson with an exercise has
+the same box, following the exercise cell a moment after each change.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
