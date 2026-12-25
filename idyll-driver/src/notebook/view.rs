@@ -47,7 +47,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Widget};
 use ratatui::Frame;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -3102,7 +3102,7 @@ impl View {
             None => self.dim(),
         };
         let state_style = if colour.is_some() { border } else { self.dim() };
-        let mut block = Block::bordered().border_type(BorderType::Rounded).border_style(border).title(Line::styled(if predict { " answer " } else { " exercise " }, if on { border.bold() } else { border }));
+        let mut block = Block::bordered().border_type(BorderType::Rounded).border_style(border).padding(Padding::horizontal(1)).title(Line::styled(if predict { " answer " } else { " exercise " }, if on { border.bold() } else { border }));
         if !state.is_empty() {
             block = block.title_top(Line::styled(format!(" {} ", finder::truncate(&state, room)), state_style).right_aligned());
         }
@@ -4862,6 +4862,8 @@ mod tests {
         assert_eq!(lives(&sent), vec!["T".to_string()], "checked as it is typed");
         let s = screen(&mut v, 100, 40);
         assert!(s[39].starts_with(" ANSWER"), "{}", s[39]);
+        assert!(s[36].starts_with("│ T"), "a space in from the border, as in a cell: {}", s[36]);
+        assert_eq!(cursor_at(&mut v, 100, 40), (3, 36), "after what is typed");
         // half typed: neutral, and no `done`
         v.reply(Reply::Live { generation: v.generation, input: "T".into(), verdict: Verdict::Unfinished("`T` is not in scope".into()) });
         let (_, top, colour) = answer_box(&mut v, "answer");
