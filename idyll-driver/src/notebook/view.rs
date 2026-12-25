@@ -2550,6 +2550,10 @@ impl View {
                 ":back" if self.tour.is_some() => self.tour_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE), step),
                 ":try" if self.tour.is_some() => step.requests.extend(self.offer_example()),
                 ":tour" => self.go_to_step(0, step),
+                // (the line REPL's way out of its tour: here the tour is its
+                // notebooks, left as any notebook is)
+                ":tour off" | ":tour end" | ":tour stop" if self.tour.is_some() => self.message = "the tour is these notebooks: leave it with :q, or open another notebook with Space f".into(),
+                ":tour off" | ":tour end" | ":tour stop" => self.message = "this notebook is not in the tour: :tour opens it".into(),
                 _ if entry.starts_with(":tour ") => {
                     let what = entry[6..].trim();
                     match (Section::named(what).and_then(Section::first), what.parse::<usize>()) {
@@ -5795,6 +5799,13 @@ mod tests {
         entry(&mut t, ":try");
         assert_eq!(t.focus, Focus::Answer);
         assert!(!t.answer_box.text().is_empty());
+        // the line REPL's `:tour off`: the tour is its notebooks
+        for off in [":tour off", ":tour end", ":tour stop"] {
+            assert_eq!(entry(&mut t, off).tour, None);
+            assert!(t.message.contains(":q") && t.message.contains("another notebook"), "{off}: {}", t.message);
+            assert_eq!(entry(&mut v, off).tour, None);
+            assert!(v.message.contains("not in the tour"), "{off}: {}", v.message);
+        }
     }
 
     #[test]
