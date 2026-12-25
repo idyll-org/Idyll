@@ -8,10 +8,13 @@
     { "include": "#string" },
     { "include": "#char" },
     { "include": "#number" },
+    { "include": "#macro" },
+    { "include": "#module" },
     { "include": "#keyword" },
-    { "include": "#grade" },
+    { "include": "#constant" },
     { "include": "#signature" },
     { "include": "#type" },
+    { "include": "#name" },
     { "include": "#operator" }
   ],
   "repository": {
@@ -53,28 +56,67 @@
         { "name": "constant.numeric.decimal.idyll", "match": "\\b[0-9][0-9_]*\\b" }
       ]
     },
-    "keyword": {
+    "module": {
+      "comment": "What a `use` or a `module` names is a module, as the language server says of it.",
       "patterns": [
-        { "name": "keyword.control.idyll", "match": "\\b(case|cocase|of|if|then|else|let|in|where|handle|with|do)\\b" },
-        { "name": "keyword.other.declaration.idyll", "match": "\\b(data|codata|record|trait|instance|effect|type|module|mod|use|as)\\b" },
-        { "name": "constant.language.idyll", "match": "\\b(Type|inf|infinity|True|False)\\b" },
-        { "name": "keyword.operator.logical.idyll", "match": "\\b(and|or)\\b" },
-        { "comment": "`auto` is a keyword only first in braces: `{auto o : Ord a}`", "match": "(?<=\\{)\\s*(auto)\\b", "captures": { "1": { "name": "keyword.other.idyll" } } },
-        { "comment": "`infixl 6 <+>`: a keyword only before a number", "match": "^\\s*(infixl|infixr|infix)\\b(?=\\s+[0-9])", "captures": { "1": { "name": "keyword.other.declaration.idyll" } } }
+        {
+          "match": "\\b(use)\\s+([A-Z][A-Za-z0-9_']*(?:\\.[A-Z][A-Za-z0-9_']*)*)(?:\\s+(as)\\s+([A-Z][A-Za-z0-9_']*))?",
+          "captures": {
+            "1": { "name": "keyword.other.declaration.idyll" },
+            "2": { "name": "entity.name.namespace.idyll" },
+            "3": { "name": "keyword.other.declaration.idyll" },
+            "4": { "name": "entity.name.namespace.idyll" }
+          }
+        },
+        {
+          "match": "\\b(module)\\s+([A-Z][A-Za-z0-9_']*)",
+          "captures": { "1": { "name": "keyword.other.declaration.idyll" }, "2": { "name": "entity.name.namespace.idyll" } }
+        },
+        { "name": "entity.name.namespace.idyll", "match": "\\b[A-Z][A-Za-z0-9_']*(?:\\.[A-Z][A-Za-z0-9_']*)*(?=\\.[a-z_])" }
       ]
     },
-    "grade": {
-      "name": "meta.grade.idyll",
-      "match": "\\[\\s*(?:[0-9]+|inf|infinity|[a-z][A-Za-z0-9_']*)?(?:\\s*\\.\\.\\s*(?:[0-9]+|inf|infinity))?\\s*\\]",
-      "captures": { "0": { "name": "storage.modifier.grade.idyll" } }
+    "keyword": {
+      "comment": "The words of compiler/idyllic-lexer/src/keyword.rs, and no others (idyll-driver/src/lsp/colours.rs tests that): the reserved ones anywhere, and each soft one where the parser reads it as a keyword.",
+      "patterns": [
+        { "name": "keyword.control.idyll", "match": "\\b(case|cocase|of|if|then|else|let|in|where|handle|with)\\b" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(data|codata|effect|module|mod|use)\\b" },
+        { "name": "keyword.other.idyll", "match": "\\b(Type|inf)\\b|(∞)" },
+        { "name": "keyword.operator.logical.idyll", "match": "\\b(and|or)\\b" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(record|trait)\\b(?=\\s+[A-Z])" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(instance)\\b(?=\\s+(?:[A-Z]|[a-z_][A-Za-z0-9_']*\\s*:))" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(macro)\\b(?=\\s+[a-z_][A-Za-z0-9_']*\\s+where\\b)" },
+        { "name": "keyword.other.declaration.idyll", "match": "\\b(infixl|infixr|infix)\\b(?=\\s+[0-9])" },
+        { "name": "keyword.other.idyll", "match": "(?<=\\{)\\s*(auto)\\b(?=\\s+[A-Za-z_])" },
+        { "name": "keyword.control.idyll", "match": "\\b(return)\\b(?=\\s+[^=|;]*->)" },
+        { "name": "keyword.control.idyll", "match": "\\b(impossible)\\b(?=\\s*(?:$|--|[;}]))" }
+      ]
+    },
+    "constant": {
+      "name": "constant.language.idyll",
+      "match": "\\b(?:True|False)\\b"
+    },
+    "macro": {
+      "patterns": [
+        { "name": "entity.name.function.macro.idyll", "match": "\\b[a-z_][A-Za-z0-9_']*!(?=\\s*[(\\[{])" },
+        { "name": "entity.name.function.macro.idyll", "match": "(?<=\\bmacro\\s)[a-z_][A-Za-z0-9_']*" },
+        {
+          "match": "(\\$[a-z_][A-Za-z0-9_']*)(?::([a-z]+))?",
+          "captures": { "1": { "name": "variable.parameter.idyll" }, "2": { "name": "entity.name.type.idyll" } }
+        }
+      ]
     },
     "signature": {
-      "match": "^\\s*([a-z_][A-Za-z0-9_']*)\\s*(?=:(?![:=]))",
+      "match": "^\\s*([a-z_][A-Za-z0-9_']*)\\s*(?=:(?![:=]).*->)",
       "captures": { "1": { "name": "entity.name.function.idyll" } }
     },
     "type": {
       "name": "entity.name.type.idyll",
       "match": "\\b[A-Z][A-Za-z0-9_']*\\b"
+    },
+    "name": {
+      "comment": "Any other name: the language server says what it is.",
+      "name": "variable.other.idyll",
+      "match": "\\b(?!_\\b)[a-z_][A-Za-z0-9_']*"
     },
     "operator": {
       "patterns": [

@@ -12,6 +12,7 @@
 //! (`idyll lsp`). Of its own, beside the protocol, it answers `idyll/ir`:
 //! the definition under the cursor in one of the compiler's IRs.
 
+pub mod colours;
 pub mod features;
 pub mod state;
 pub mod text;
@@ -138,7 +139,7 @@ fn capabilities(encoding: Encoding) -> Value {
         "codeLensProvider": { "resolveProvider": false },
         "codeActionProvider": { "codeActionKinds": ["quickfix", FIX_ALL] },
         "semanticTokensProvider": {
-            "legend": { "tokenTypes": features::TOKEN_TYPES, "tokenModifiers": features::TOKEN_MODIFIERS },
+            "legend": { "tokenTypes": colours::TOKEN_TYPES, "tokenModifiers": colours::TOKEN_MODIFIERS },
             "full": true,
         },
     })
@@ -477,6 +478,9 @@ impl Server<'_> {
         let old_lines = Lines::new(&old_text, encoding);
         // from here on, what the requests read is Idyll: the same text for a
         // `.idl` file, and for a literate one its code at the same offsets
+        // (the cells of a literate file that are no part of its module, a run
+        // cell's and a sketch's, are coloured as code all the same)
+        let beside = if literate && req.method == "textDocument/semanticTokens/full" { colours::cells_beside(&text) } else { Vec::new() };
         let (text, old_text) = (code(&text), code(&old_text));
         // the cursor in the text analysed
         let old_offset = match &shift {
@@ -526,7 +530,7 @@ impl Server<'_> {
                 });
                 features::inlay_hints(&at_old(0), &text, shift.as_ref(), range, &open)
             }
-            "textDocument/semanticTokens/full" => features::semantic_tokens(pkg, &facts, module, &text, shift.as_ref(), encoding),
+            "textDocument/semanticTokens/full" => colours::semantic_tokens(pkg, &facts, module, &text, shift.as_ref(), &beside, encoding),
             "idyll/ir" => {
                 let ir = p.get("ir").and_then(Value::as_str).unwrap_or("cut");
                 features::ir(pkg, module, &text, offset, ir, encoding)
