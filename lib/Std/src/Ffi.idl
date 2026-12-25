@@ -127,7 +127,7 @@ wire (Arg.Float32 x) = ffiArg 3 0 x ""
 -- A call, answered as the kind `answer` says: 0 nothing, 1 an integer, 2 a
 -- `double`, 3 a string, 4 a `float`.
 invoke : Function -> Int -> List Arg -> Result String FfiAnswer ! Process
-invoke (Function.Function at) answer args = ffiCall at answer (arrayFromList (L.map wire args))
+invoke (Function.Function at) answer args = args |> L.map wire |> arrayFromList |> ffiCall at answer
 
 -- Call a function that answers nothing.
 @pub
