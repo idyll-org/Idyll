@@ -123,3 +123,22 @@ fn fix_makes_the_safe_fixes_and_says_what_is_left() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_rule_that_asks_for_names_has_the_renamers() {
+    let dir = scratch("names");
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Demo\"\n").unwrap();
+    let file = dir.join("src/Main.idl");
+    let src = "allPositive : Array Int -> Bool\nallPositive xs = Std.Collections.Array.all (\\x -> x > 0) xs\n\nanyNegative : Array Int -> Bool\nanyNegative xs = Std.Collections.Array.any (\\x -> x < 0) xs\n\nmain : () -> ()\nmain u = ()\n";
+    std::fs::write(&file, src).unwrap();
+    let out = lint(&[&dir], &[]);
+    assert_eq!(out.files[0].diagnostics.len(), 1, "{out:?}");
+    assert_eq!(out.files[0].diagnostics[0].code.as_deref(), Some("repeated-path"));
+    // the fix is unsafe: `--fix` alone leaves it, `--unsafe-fixes` makes it
+    let safe = run(&Options { paths: vec![dir.clone()], fix: true, unsafe_fixes: false, deny: vec![], style: OutputStyle::PLAIN });
+    assert!(safe.fixed.is_empty());
+    let all = run(&Options { paths: vec![dir.clone()], fix: true, unsafe_fixes: true, deny: vec![], style: OutputStyle::PLAIN });
+    assert_eq!(all.fixed.len(), 1, "{all:?}");
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("use Std.Collections.Array (all, any)\n\nallPositive : Array Int -> Bool\nallPositive xs = all (\\x -> x > 0) xs\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
