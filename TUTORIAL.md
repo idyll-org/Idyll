@@ -1,15 +1,46 @@
 # Idyll Tutorial
 
-This tutorial covers the language **as it works today**. Idyll is still
-early: right now it is a small dependently typed core — roughly the
-Calculus of Constructions with a few built-in types — with *graded*
-types in the style of [Granule](https://granule-project.github.io), whose
-syntax it borrows: every variable has a **grade**, how many times it is
-used, which is any number of times unless its type says otherwise, or
-exactly once (**linear**) in a module that asks for that. The REPL type-checks your program, runs it, and
-prints its value and type. This tutorial is kept up to date as features
-land, and anything not covered here isn't implemented yet (see
-[What's missing](#whats-missing)).
+Idyll is a functional language with a syntax close to Haskell's. Three
+things set it apart:
+
+- **Dependent types.** A type can mention values, so it can say how long a
+  vector is or that an index is inside an array, and the checker works with
+  what it says.
+- **Grades.** Every variable has a grade, how many times it is used, in the
+  style of [Granule](https://granule-project.github.io): any number of times
+  unless its type says otherwise, or exactly once (**linear**) for something
+  like a mutable array.
+- **Effects.** What a function does besides give a result (print, read a
+  file, perhaps never finish) is in its type, and a program can declare and
+  handle effects of its own.
+
+Around these are data types, records and traits, modules and packages, a
+standard library, and one command, `idyll`, that builds, runs, tests and
+formats programs. They run on a bytecode VM while you work on them, and
+compile to native code for a release.
+
+This tutorial covers the language **as it works today**. Its examples are
+entries at the REPL, which checks what you type, runs it, and prints its
+value and type. All those with a `>` prompt are run as tests, so what they
+show is what you will see. Idyll is still early and still changing, and
+[What's missing](#whats-missing) lists what it can't do yet. Notebooks,
+derives, macros, the debugger and a few more have pages of their own in
+[docs](docs).
+
+**How to read it.** Sections 1 to 14 go in order, and are what most programs
+need. Three of them can be read in part the first time:
+
+- [Grades](#grades): no grade has to be written in an ordinary program, so
+  its first page is enough.
+- [Dependent types](#dependent-types): implicit arguments and traits are
+  used everywhere, but auto arguments, which traits are made of, can wait.
+- [Pattern matching](#pattern-matching): from
+  [Indexed families](#indexed-families) on, it is about types that mention
+  values.
+
+Come back to sections 16 to 19, on grades in depth, when you write code that
+handles linear values or is generic in how often it uses something. The rest
+is to look things up in.
 
 ## Contents
 
@@ -51,12 +82,12 @@ idyll                 # the start screen, with a prompt to type at
 idyll --plain         # the REPL alone, which this tutorial describes
 idyll run file.idl    # check a file and run it
 idyll build file.idl  # only check it
+idyll notebook a.lidl # open a notebook, or start one
 ```
 
-The exit status of the last two is non-zero if any error was reported. A
-program of several files, or with dependencies, is a package, which
-`idyll run` builds and runs (see
-[Building and running](#building-and-running-idyll)).
+The exit status of `run` and `build` is non-zero if any error was reported. A
+program of several files, or with dependencies, is a package, which `idyll run`
+builds and runs (see [Building and running](#building-and-running-idyll)).
 
 An entry of one line is submitted by **Enter** as soon as it is whole, so
 `1 + 2` needs one Enter. One that isn't whole yet keeps reading: a
@@ -67,22 +98,26 @@ indented, two further in after a `where` or an `=`. An entry of several
 lines is submitted by an **empty line**. **Alt-Enter**, **Shift-Enter** (on
 terminals that report it) and **Ctrl-J** always start a new line: that is
 how to begin a definition of several equations without a signature, since
-its first equation is whole on its own.
+its first equation is whole on its own. Two signatures are taken for whole
+entries as well, and need one of these keys after them: one of a name with a
+capital letter (`Point : Type` could be an expression with its type), and one
+with a `=>` in it.
 
 ```idris
 > let x = 1
     y = 2
- in y
+in y
 
 2 : Int
 ```
 
-Only the first line shows the `>` prompt, so continuation lines appear two
-columns to the left of where they sit in your source: above, `y` is typed
-four spaces in, directly under the `x` of `let x`. The result is printed as
-`<value> : <type>` — or just `: <type>` when the value is a function or a
-type, which have nothing to show — and any problems are printed above it.
-Only a program with no errors is run.
+Only the first line shows the `>` prompt. This tutorial writes the lines
+after it as a file would have them: `y` above is four spaces in, which in a
+file puts it under `x`. The REPL's own indentation puts them two further in,
+under the first line as the screen shows it, and reads them the same. The
+result is printed as `<value> : <type>`, or just `: <type>` for a function or
+a type, which have nothing to show. Any problems are printed above it, and
+only a program with no errors is run.
 
 An entry can also be [declarations](#declarations). Those are remembered:
 later entries can use them, until you `:reset` or leave. Each entry is
@@ -94,31 +129,31 @@ is one entry, so give it a signature (or start it with **Alt-Enter**):
 equations entered one at a time are each a definition of their own.
 
 ```idris
-> double : Int [2] -> Int
-double [n] = n + n
+> double : Int -> Int
+double n = n + n
 
-double : (_ : [1] Int [2]) -> Int
-> double [21]
+double : Int -> Int
+> double 21
 42 : Int
 ```
 
 | Input                | Effect                                           |
 | -------------------- | ------------------------------------------------ |
-| *empty line*         | check the entry typed so far                     |
+| *empty line*         | submit an entry of several lines                 |
 | `:t <expr>`          | check an entry without running it (`:type`)      |
 | `:module`            | list what is defined so far (`:browse`)          |
 | `:module <name>`     | what a module of the package declares            |
 | `:reload` / `:r`     | read the package again (see below)               |
+| `:goals`             | the [goals](#goals), `?name`, left in what is defined so far |
 | `:find <query>`      | search, by name or by type (see below)           |
 | `:prove <type>`      | look for a term of a type (see below)            |
 | `:ir [stages] <code>` | the code at each stage of the compiler (see below) |
 | `:time` / `:time <expr>` | time every entry from now on, or just this one |
 | `:tour`              | a guided tour of the language (see below)        |
-| `:learn`             | in the notebook: a course on dependent types (see below) |
-| `:help`              | list the commands                                |
+| `:help` / `:h`       | list the commands                                |
 | `:quit` / `:q`       | exit (commands run as soon as you press Enter)   |
 | `:reset`             | forget the declarations made so far              |
-| **Tab**              | complete a name, a command, or an `:ir` stage    |
+| **Tab**              | complete a name, a keyword, a command, or an `:ir` stage |
 | **Ctrl-F**           | find a declaration (see below)                   |
 | **Ctrl-C**           | discard the current entry; on an empty one, exit |
 | **Ctrl-\\**, and **Ctrl-Z** on Windows | the same as Ctrl-C              |
@@ -126,13 +161,12 @@ double : (_ : [1] Int [2]) -> Int
 
 **Inside a package.** `idyll repl --plain`, run in a package (or `idyll
 repl --plain <path>`, a directory or file inside one), starts the REPL with
-the package loaded (without `--plain`, on a terminal, it opens the package
-as a project, below): entries are compiled against it, with what it depends
-on, and see what its root module sees. Its root's definitions are in scope, every one of
-them and not only what it makes `@pub`, and so are its modules, by name
-(`Syntax.Expr`), and whatever the root `use`s. `:module Syntax` lists what a
-module declares. An entry may define a name the package defines again, to
-try a change before making it in the file. A root that ends in an
+the package loaded: entries are compiled against it, with what it depends
+on, and see what its root module sees. Its root's definitions are in scope,
+every one of them and not only what it makes `@pub`, and so are its modules,
+by name (`Syntax.Expr`), and whatever the root `use`s. `:module Syntax`
+lists what a module declares. An entry may define a name the package defines
+again, to try a change before making it in the file. A root that ends in an
 expression is loaded without it.
 
 When you save a file of the package, the next entry reads the package again
@@ -141,20 +175,21 @@ entered again into the new package, and one that no longer checks is
 dropped, with what is wrong with it. If the package itself has errors, they
 are shown and the REPL carries on with the version that last checked.
 Nothing is fetched: run `idyll build` once to fetch the package's
-dependencies. `idyll --plain` starts the REPL outside any package, and
-`idyll` alone, on a terminal, opens the notebooks' start screen, from which
-the REPL is one choice. On a terminal `idyll repl` opens the package as a
-project, a notebook with the package's file tree beside it (`Space e` hides
-and shows it, `Space f` finds a file by name; docs/NOTEBOOK.md), and
-`idyll repl --plain` is the line REPL this section describes.
+dependencies.
+
+Without `--plain`, on a terminal, `idyll repl` opens the package as a project
+instead: a notebook with the package's file tree beside it (`Space e` hides and
+shows it, `Space f` finds a file by name;
+[docs/NOTEBOOK.md](docs/NOTEBOOK.md)).
 
 ### Finding things, and proving them
 
 **Ctrl-F** opens a finder over the prompt, in the manner of Helix's
 pickers: type to narrow the list, **Up**/**Down** to move, **Enter** to put
 the name on the prompt where the cursor was, **Esc** to close it. On the
-right is everything known about the one selected: its type, where it was
-written, and the `--` comment above it. `:find` prints the same answers.
+right, if the window is wide enough, is everything known about the one
+selected: its type, where it was written, and the `--` comment above it.
+`:find` prints the best twelve of the same answers.
 
 A query is a name, matched fuzzily (`shwint` finds `showInt`), or, if it
 has an arrow or a `=>` in it or starts with `:`, a type, matched the way
@@ -162,15 +197,17 @@ has an arrow or a `=>` in it or starts with `:`, a type, matched the way
 space in it is matched against the whole path, so `Vector.len` and `vec len`
 find `Std.Collections.Vector.len` and not `FileMeta.len`. A type's result
 has to fit; arguments in another order, an argument more, or a type more
-general than asked for still match, just further down:
+general than asked for still match, just further down. The first two answers
+of twelve:
 
 ```idris
-:find Int -> String
-fun    showInt : (n : Int) -> String  (prelude)
+:find List a -> Int
+fun    Std.Collections.List.length : {a : Type} -> (_ : [0..1] List a) -> Int  (use Std.Collections.List (length))
+fun    floor : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Int  (prelude)
 ```
 
 Grades, implicit binders and effects are left out of the comparison, so
-`Int -> String` finds `showInt`, whose argument is graded `[]`. An
+`List a -> Int` finds `length`, whose argument is graded `[0..1]`. An
 interface named with `=>` (or `{auto d : ...}`) counts: `Display a => a ->
 String` finds `display` before `debug`. A type typed only partway is read
 as on its way somewhere too, so `(a -> b) -> List a` already finds
@@ -188,21 +225,21 @@ written on, and their `--` comment.
 
 A query starting with `?` is a type to find a *term* of, which is a
 proof, if you read the type as a proposition. **Enter** searches, and
-**Enter** again puts the term selected on the prompt; `:prove` prints what
-it finds:
+**Enter** again puts the term selected on the prompt. `:prove` prints up to
+eight, beginning with the smallest:
 
 ```idris
 :prove {a : Type} -> a -> a
 \x -> x
+Std.Function.id
 ```
 
-The search builds terms from the goal's shape, smallest first: lambdas for
-a function's arguments, variables and literals, and functions and
-constructors applied to terms of what they take, three deep. Each one is
-then checked by the type checker, and only what it accepts is shown, so
-grades count: `{a : Type} -> {b : Type} -> a -> (y : [1] b) -> a` has
-no proof, since `\x y -> x` doesn't use `y`, which is linear. A goal that needs a
-`case` is beyond the search.
+The search builds terms from the goal's shape, smallest first: lambdas for a
+function's arguments, variables and literals, and functions and constructors
+applied to terms of what they take, three deep. Each one is then checked by the
+type checker, and only what it accepts is shown, so grades count:
+`{a b : Type} -> a -> (y : [1] b) -> a` has no proof, since `\x y -> x` doesn't
+use `y`, which is linear. A goal that needs a `case` is beyond the search.
 
 ### Looking inside: `:ir`
 
@@ -224,12 +261,12 @@ scroll, and **Esc** closes it. The stages are:
 
 `:ir <code>` shows every stage, `:ir core,cut <code>` just those, and `:ir`
 alone the last entry. The code can take several lines: start them with
-**Alt-Enter**, and end with an empty line. The declarations made so far
-are in scope, and the stages from Cut on show what the block makes
-together with whatever of the session and the prelude it uses. The stages
-after Cut are the runtimes': `glade emit` and `silo emit` make them. A block of
-declarations alone is shown lowered with its definitions kept, though
-nothing calls them yet. When the output isn't a terminal, the stages are
+**Alt-Enter**, and end with an empty line. The declarations made so far are in
+scope (but not a package the REPL is inside), and the stages from Cut on show
+what the block makes together with whatever of the session and the prelude it
+uses. The stages after Cut are the runtimes': `glade emit` and `silo emit` make
+them. A block of declarations alone is shown lowered with its definitions kept,
+though nothing calls them yet. When the output isn't a terminal, the stages are
 printed one after another instead.
 
 ### Where entries run
@@ -256,8 +293,9 @@ prompt in between is the ordinary one, so try anything you like.
 | `:tour off`              | leave the tour; your definitions stay         |
 
 The examples define names; `:reset` forgets them before you take the tour
-again. The tour grows as the language does: each feature gets a step when it
-lands.
+again. The steps are in six sections: `basics`, `grades`, `dependent`,
+`matching`, `effects` and `modules`. After the last step, `:next` ends the
+tour.
 
 ### The course
 
@@ -265,28 +303,33 @@ lands.
 well-typed little language, twenty-one lessons in four parts. The last, "Why
 dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
-explanation in its text, what it uses in its code cells, and one exercise in
-a cell of its own, which the checker marks. Run `idyll` on a terminal and
-choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt. A
-notebook is one document with one cursor in it: `j` and `k` move a line at a
+explanation in its text, what it uses in its code cells, and one exercise,
+which the checker marks. Run `idyll` on a terminal and choose **Learn**, or
+type `:learn` (or `:learn 4`) at the prompt there or in a notebook. (It isn't
+in `idyll --plain`.)
+
+A notebook is one document with one cursor in it: `j` and `k` move a line at a
 time through its text and cells alike, `i` types where the cursor is, `Esc`
-stops typing, `:` goes to the prompt (as `Tab` does, but in a lesson that
-asks a question), and `:q` there leaves. In a lesson `Space L k` checks the
+stops typing, `:` goes to the prompt (as `Tab` does, but in a lesson that asks
+a question), and `:q` there leaves. In a lesson `Space L k` checks the
 exercise, `Space L h` gives a hint, `Space L s` a solution, and `Space L n`
-goes on. A question about what the checker will do is answered in the box
-at the bottom of the lesson (in such a lesson `Tab` goes to the box, and
-`Tab` again on to the prompt): it is checked as you type, staying neutral
-while the answer is half typed, red when it is a whole answer and wrong,
-and green when it is right, once you stop typing for a moment. A lesson
-with an exercise has the same box, following the exercise cell a moment
-after each change.
-Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
-and the lessons done are remembered (docs/NOTEBOOK.md).
+goes on.
+
+Most lessons ask for a declaration, written or put right in a cell of its own.
+A question about what the checker will do is answered in the box at the bottom
+of the lesson (in such a lesson `Tab` goes to the box, and `Tab` again on to
+the prompt): it is checked as you type, staying neutral while the answer is
+half typed, red when it is a whole answer and wrong, and green when it is
+right, once you stop typing for a moment. A lesson with an exercise has the
+same box, following the exercise cell a moment after each change. Your
+notebooks for the lessons are kept in `Learn` in your notebooks folder, and the
+lessons done are remembered.
 
 Lesson 15 is on tactic mode: at a notebook's prompt `:tactic ?name` (or
-`Space g t` with the cursor in a cell) fills a goal a step at a time, with `intro`, `exact`,
-`apply`, `cases`, `induction`, `search` and `undo`, each step written into
-the notebook in the goal's place (docs/NOTEBOOK.md).
+`Space g t` with the cursor in a cell) fills a goal a step at a time, with
+`intro`, `exact`, `apply`, `cases`, `induction`, `search` and `undo`, each step
+written into the notebook in the goal's place
+([docs/NOTEBOOK.md](docs/NOTEBOOK.md)).
 
 ### Editing and history
 
@@ -308,19 +351,20 @@ with its own indentation is read as it was written.
 What you type is coloured as you type it, as an editor colours Idyll:
 keywords, types, constructors, functions, other names, literals and
 comments, each in Idyll Dark's colour (the VS Code theme's). A name is
-coloured by what it means where it is used. `id` is a function if the
-session defines it as one, and a parameter is coloured as one. The colours are 24-bit where the terminal says it has
-them (`COLORTERM=truecolor`), the nearest of 256 otherwise, and Idyll
-Light's where it says its background is light (`COLORFGBG`).
+coloured by what it means where it is used: `id` is a function if the
+session defines it as one, and a parameter is coloured as one. The colours
+are 24-bit where the terminal says it has them (`COLORTERM=truecolor`), the
+nearest of 256 otherwise, and Idyll Light's where it says its background is
+light (`COLORFGBG`).
 
 Submitted entries are kept in `repl_history` in your own data directory
 (`~/.local/share/idyll` on Linux, `~/Library/Application Support/idyll` on
-macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started in.
-**Up** recalls the previous entry *as a whole*, with the cursor at its end.
-Pressing **Up** again moves the cursor up through that entry's lines, and
-once it reaches the first line the next **Up** recalls the entry before it.
-**Down** works the same way in the other direction and finally returns to
-what you were typing.
+macOS, `%APPDATA%\idyll` on Windows), whichever directory the REPL is started
+in. **Up** recalls the previous entry *as a whole*, with the cursor at its end.
+Pressing **Up** again moves the cursor up through that entry's lines, and once
+it reaches the first line the next **Up** recalls the entry before it. **Down**
+works the same way in the other direction and finally returns to what you were
+typing.
 
 Other useful keys:
 
@@ -336,12 +380,12 @@ Other useful keys:
 | Ctrl-P / Ctrl-N            | previous / next entry, skipping line movement |
 | Ctrl-L                     | clear the screen                              |
 
-When input isn't a terminal (for example `idyll < file`), each
-entry is read up to an empty line, and no line editing is done.
+When input isn't a terminal (for example `idyll < file`), entries end where
+they do at the prompt, and no line editing is done.
 
 To keep them short, the examples in the rest of this tutorial leave out
-the blank line that submits each input, and trim error messages down to
-their key lines.
+the empty line that submits an entry of several lines, and trim error
+messages down to their key lines.
 
 Diagnostics use colour and Unicode box-drawing when your terminal
 supports them. Set `NO_COLOR=1` to turn colour off, or `FORCE_COLOR=1` to
@@ -413,13 +457,11 @@ as ever. There is no `-` before anything but a number: `0 - x` negates
 
 Addition is *computed* while type checking, which matters because types
 can mention values (see [Dependent types](#dependent-types)). Here `x` is
-accepted at type `f 4` because `f (2 + 2)` is the same type. (The `0`
-marks `f` as used only in types; see
-[Grades](#grades).)
+accepted at type `f 4` because `f (2 + 2)` is the same type.
 
 ```idris
-> \(f : [0] Int -> Type) (x : f (2 + 2)) -> (x : f 4)
-: (f : [0] Int -> Type) -> (x : f 4) -> f 4
+> \(f : Int -> Type) (x : f (2 + 2)) -> (x : f 4)
+: (f : Int -> Type) -> (x : f 4) -> f 4
 ```
 
 A sum only computes once both sides are known numbers. `n + 1` stays as
@@ -427,7 +469,7 @@ it is, and sums are compared as written — no laws of arithmetic are
 applied, so `f (n + 1)` and `f (1 + n)` are different types:
 
 ```idris
-> \(f : [0] Int -> Type) (n : [0] Int) (x : f (n + 1)) -> (x : f (1 + n))
+> \(f : Int -> Type) (n : Int) (x : f (n + 1)) -> (x : f (1 + n))
 Error: type mismatch
    │ ╰── expected f (1 + n), but this has type f (n + 1)
 ```
@@ -463,12 +505,12 @@ What is wanted can come after the literal: in `1 + x`, the `1` waits for
 
 `+`, `-`, `*` and `/` work on each (`%` on the integers), and so do the
 comparisons; division of an integer rounds toward zero, and dividing one
-by zero stops the program, as an `Int`'s does. (`+` is a trait's
-method, and a float has an instance of it.) Two types never mix: a conversion says which is meant.
-`toInt` and `toFloat` take any integer, `toInt8` … `toUInt64` (and
-`toInt64`) any integer too, keeping the low bits of what they narrow;
-`toFloat64` and `toFloat32` take a float, and `floor` rounds one down to
-an `Int`.
+by zero stops the program, as an `Int`'s does. (Each of these operators is
+a method of a [trait](#traits), so a type of your own can have it too.) Two
+types never mix: a conversion says which is meant. `toInt` and `toFloat`
+take any integer, `toInt8` … `toUInt64` (and `toInt64`) any integer too,
+keeping the low bits of what they narrow; `toFloat64` and `toFloat32` take a
+float, and `floor` rounds one down to an `Int`.
 
 ```idris
 > (1 : Int8) + (2 : Int16)
@@ -488,8 +530,9 @@ Error: -1 does not fit in a UInt8
    │ ╰── a UInt8 is from 0 to 255
 ```
 
-A float is shown with a fraction, always, `2.0`, the same in the REPL and
-on every runtime.
+A float is shown with a fraction, `2.0`, the same in the REPL and on every
+runtime. One divided by zero doesn't stop the program: it is `inf`, `-inf`
+or `NaN`, as IEEE says.
 
 ### Strings
 
@@ -569,12 +612,13 @@ quote.
 'λ' : Char
 ```
 
-A string is UTF-8, and the prelude takes it apart two ways. By its *bytes*, in constant time: `stringByteLength`,
-`stringByteAt` (a byte, as an `Int`), `stringSlice` (the bytes from one
-index up to another), `stringIndexOf` (where one string is found in
-another, from a byte on, or `-1`) and `stringCompare` (`-1`, `0` or `1`).
-And by its *characters*: `stringToChars` gives them as an array, and
-`charsToString` makes a string of some.
+A string is UTF-8, and the prelude takes it apart two ways. By its *bytes*:
+`stringByteLength` and `stringByteAt` (a byte, as an `Int`), in constant
+time, `stringSlice` (the bytes from one index up to another),
+`stringIndexOf` (where one string is found in another, from a byte on, or
+`-1`) and `stringCompare` (`-1`, `0` or `1`). And by its *characters*:
+`stringToChars` gives them as an array, and `charsToString` makes a string
+of some.
 
 ```idris
 > stringByteLength "héllo"
@@ -602,6 +646,10 @@ kind : (_ : [1] Char) -> String
 "the first letter" : String
 ```
 
+The `[1]` in the answer is a [grade](#grades): it says `kind` uses its
+argument exactly once. The checker worked it out, and you can read past it
+for now: `kind` has the type it was given, `Char -> String`.
+
 ### Booleans and unit
 
 ```idris
@@ -618,13 +666,16 @@ type is written the same way: `()`. (It is also called `Unit`.)
 then b else False`, and `a or b` is `if a then True else b`, so the right
 one is computed only if it has to be. `and` binds tighter than `or`, and
 both looser than a comparison. `not` is an ordinary function, in
-`Std.Bool`.
+`Std.Bool`. `if c then a else b` chooses by a `Bool`, and always has both
+sides.
 
 ```idris
 > 1 < 2 and 2 < 3
 True : Bool
 > True or False and False
 True : Bool
+> if 1 < 2 then "yes" else "no"
+"yes" : String
 ```
 
 ### Types are values too
@@ -705,9 +756,8 @@ the pattern, where nothing else says it.
 A pattern that can fail to match, `\(Just x) -> x`, is refused as a
 `case` that leaves a value out is.
 
-A parameter must be **used exactly once** in the body — that example uses
-both `x` and `y`. [Grades](#grades) explains
-why, and how to say otherwise.
+A parameter may be used any number of times in the body, or not at all,
+unless its type says how often: see [Grades](#grades).
 
 ### Application
 
@@ -796,8 +846,9 @@ twice, or a builder that may leave it unused (`{ o | width = w }`), goes
 through them as a linear one does:
 
 ```idris
-> 3 |> (\(n : Int) -> n * 2) |> (\(n : Int) -> n + 1)
-7 : Int
+> use Std.Collections.List (filter, map, sum)
+> #[1, 2, 3, 4] |> filter (\n -> n % 2 == 0) |> map (\n -> n * n) |> sum
+20 : Int
 ```
 
 A **section** is an operator waiting for one of its operands: `(+ 1)` is
@@ -942,33 +993,34 @@ double n = n + n
 double : Int -> Int
 ```
 
-The grade is part of the type, so a caller sees it, and the tighter it is
-the more a caller may pass: something it may use only once can go where
-`inc` takes its argument, and not where `double` takes its. A function
-whose grades are tighter than another's fits where that one is wanted,
-as `inc` does where `Int -> Int` is; so does one with fewer effects than
-are allowed. It fits inside a data type too, where the type holds what
-it is made of (uses its parameter only to the right of every arrow of a
-field): `Just inc` is a `Maybe (Int -> Int)`, and a list or an array of
-functions may hold some whose grades are tighter or rows smaller than
-its type says. Not inside a `Ref`, which may be written to, nor a
-mutable array, nor a data type with one in it (`data Cell a = Cell (Ref a)`). Recursion is worked out too: a
-parameter used in one equation and handed on unchanged to the recursion
-in another is used once, so `plus` below takes both its arguments
-linearly. A function of functions, like `twice f x = f (f x)`, uses `x`
-as often as `f` uses its argument, which a type `Int -> Int` leaves at
-`[]`.
+The grade is part of the type, so a caller sees it, and the tighter it is the
+more a caller may pass: something it may use only once can go where `inc` takes
+its argument, and not where `double` takes its. A function whose grades are
+tighter than another's fits where that one is wanted, as `inc` does where
+`Int -> Int` is; so does one with fewer effects than are allowed. It fits
+inside a data type too, where the type holds what it is made of (uses its
+parameter only to the right of every arrow of a field): `Just inc` is a
+`Maybe (Int -> Int)`, and a list or an array of functions may hold some whose
+grades are tighter or rows smaller than its type says. Not inside a `Ref`,
+which may be written to, nor a mutable array, nor a data type with one in it
+(`data Cell a = Cell (Ref a)`). Recursion is worked out too: a parameter used
+in one equation and handed on unchanged to the recursion in another is used
+once, so `plus` on `Nat`s ([Computing in types](#computing-in-types)) takes
+both its arguments linearly. A function of functions, like
+`twice f x = f (f x)`, uses `x` as often as `f` uses its argument, which a type
+`Int -> Int` leaves at `[]`.
 
 A lambda on its own keeps `[]`, as its type may then be what another must
 have exactly (a handler's clauses each give one), and so does a parameter
-of type `()`, which may be used as often as wanted whatever its grade
-says.
+of type `()`. (A `()` may also be left unused whatever its grade says, since
+there is nothing in it to lose.)
 
 ### Linear modules
 
 A module that is mostly about resources can make `1` the default instead:
 `@linear`, on a line of its own at the top, makes every binder in it that
-says nothing linear. In the REPL, an entry may start with it:
+says nothing linear. In the REPL, an entry may start with it, and if the
+entry is of declarations, those after it are linear too, until `:reset`:
 
 ```idris
 > @linear
@@ -983,12 +1035,12 @@ Error: usage mismatch
 A type is printed as the module it is in reads it: there, `(x : Int)` is
 linear, and an unrestricted binder is written `(x : [] Int)`. Nothing is
 worked out in a linear module: a parameter that says nothing is linear.
-The prelude is a linear module, so that the data types it declares
-(`List`, `Maybe`, `Result`, pairs) can hold anything, resources too. The
-standard library is not: its parameters' grades are worked out as any
-definition's are, and `Std.Collections.MArray`, whose arrays are changed
-in place, is the one linear module of it (see [The standard
-library](#the-standard-library)).
+Nearly all of the standard library is in modules that aren't linear, its
+parameters' grades worked out as any definition's are. The two that are
+linear are `Std.Collections.MArray`, whose arrays are changed in place, and
+`Std.St`, which threads one through a computation (see [The standard
+library](#the-standard-library)). A constructor's field is linear in every
+module, so a `List`, a `Maybe` or a pair can hold anything, resources too.
 
 ### Literals at a type variable
 
@@ -998,10 +1050,12 @@ instance, `fromInt` (`Floating`'s `fromFloat`, for one with a point), so
 code written once for every integer type may still say `0`:
 
 ```idris
-> factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n ! Div
-factorial k = if k == 0 then 1 else k * factorial (k - 1)
+> factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n ! Div
+factorial k
+  | k == 0 = 1
+  | otherwise = k * factorial (k - 1)
 
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : n) -> n ! Div
+factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n ! Div
 > (factorial 20, factorial (toUInt8 5))
 (2432902008176640000, 120) : (Int, UInt8)
 ```
@@ -1013,7 +1067,8 @@ up to the value. Some values must never be shared whatever binder holds
 them: a mutable array, written in place, would be seen changing through
 any other name for it. So a type can be linear itself. `MArray` is, and so
 is a data type with a field of a linear type, or applied to one (`Pair
-(Int []) (MArray Int)`), and an `Array` of them. In every module, linear or not:
+(Int []) (MArray Int)`), and an `Array` of them. In every module, linear or
+not:
 
 - a variable of a linear type is used at most once, whatever its grade;
 - a binder of one that says no grade is `[1]`, so a constructor's field
@@ -1038,7 +1093,7 @@ types; the rest of them, an `Int` beside an array, as often as wanted.
 
 ```idris
 > use Std.Collections.MArray (MArray, new, write, freeze)
-> twice : (m : MArray Int) -> (Array Int, Array Int)
+> twice : MArray Int -> (Array Int, Array Int)
 twice m = (freeze (write m 0 1), freeze m)
 
 Error: a linear value used more than once
