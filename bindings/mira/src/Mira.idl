@@ -92,17 +92,15 @@ lastSlot = 84
 @pub
 load : Int -> Int -> (Plugin -> Int ! Process) -> Int32 ! Process
 load apiAt appAt body =
-  let
-    api = Ptr.Ptr apiAt
+  let api = Ptr.Ptr apiAt
   in -- (an engine older than these bindings has a shorter table: calling past
   -- its end would jump anywhere, so such an engine is refused)
   if ok (Ffi.readInt (Ffi.offset api 4) CType.U32) < 8 + 8 * (lastSlot + 1)
     then fromInt (0 - 1)
-    else let
-      mine = Ffi.alloc (Ffi.sizeOf (CType.StructOf block))
-      u1 = Ffi.writePtr (Ffi.field mine block 0) api
-      u2 = Ffi.writePtr (Ffi.field mine block 1) Ffi.null
-    in fromInt (body (Plugin.Plugin api appAt mine))
+    else let mine = Ffi.alloc (Ffi.sizeOf (CType.StructOf block))
+             u1 = Ffi.writePtr (Ffi.field mine block 0) api
+             u2 = Ffi.writePtr (Ffi.field mine block 1) Ffi.null
+         in fromInt (body (Plugin.Plugin api appAt mine))
 
 -- The run of a system, from what mira called the system's function with.
 @pub
@@ -115,10 +113,9 @@ system s user =
 @pub
 keep : Plugin -> List Int -> () ! Process
 keep (Plugin.Plugin api app mine) numbers =
-  let
-    room = Ffi.alloc (8 * I.max 1 (L.length numbers))
-    u1 = Ffi.writeInts room 8 numbers
-    u2 = Ffi.writePtr (Ffi.field mine block 1) room
+  let room = Ffi.alloc (8 * I.max 1 (L.length numbers))
+      u1 = Ffi.writeInts room 8 numbers
+      u2 = Ffi.writePtr (Ffi.field mine block 1) room
   in ()
 
 -- The number kept at a place.
@@ -169,9 +166,8 @@ callUnit sys i args = let r = Ffi.callUnit (slot (apiOf sys) i) (runOf sys :: ar
 lasting : String -> (Ptr, Int) ! Process
 lasting text =
   Ffi.withText text (\p n ->
-    let
-      q = Ffi.alloc (n + 1)
-      u = Ffi.writeInts q 1 (unsigned (Ffi.readUnsigned p 1 n))
+    let q = Ffi.alloc (n + 1)
+        u = Ffi.writeInts q 1 (unsigned (Ffi.readUnsigned p 1 n))
     in (q, n))
 
 unsigned : Result String (List Int) -> List Int
@@ -297,23 +293,21 @@ addSystem (Plugin.Plugin api app mine) name stage run terms =
 
 describedSystem : Ptr -> Int -> Ptr -> Ptr -> Int -> Stage -> String -> List Term -> Int ! Process
 describedSystem api app mine text n stage run terms =
-  let
-    count = L.length terms
-    listed = Ffi.alloc (8 * I.max 1 count)
-    u0 = Ffi.writeInts listed 4 (termsWritten terms)
+  let count = L.length terms
+      listed = Ffi.alloc (8 * I.max 1 count)
+      u0 = Ffi.writeInts listed 4 (termsWritten terms)
   in Ffi.withBuffer (Ffi.sizeOf (CType.StructOf systemDesc)) (\d ->
-    let
-      u1 = Ffi.writePtr (Ffi.field d systemDesc 0) text
-      u2 = Ffi.writeInt (Ffi.field d systemDesc 1) CType.Usize n
-      u3 = Ffi.writeInt (Ffi.field d systemDesc 2) CType.U32 (stageNumber stage)
-      u4 = Ffi.writeInt (Ffi.field d systemDesc 3) CType.U32 0
-      one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running))
-      v1 = Ffi.writePtr (Ffi.field one running 0) mine
-      v2 = Ffi.writePtr (Ffi.field one running 1) (ownFunction run)
-      u5 = Ffi.writePtr (Ffi.field d systemDesc 4) (ownFunction "mira_idyll_run")
-      u6 = Ffi.writePtr (Ffi.field d systemDesc 5) one
-      u7 = Ffi.writePtr (Ffi.field d systemDesc 6) (if count == 0 then Ffi.null else listed)
-      u8 = Ffi.writeInt (Ffi.field d systemDesc 7) CType.Usize count
+    let u1 = Ffi.writePtr (Ffi.field d systemDesc 0) text
+        u2 = Ffi.writeInt (Ffi.field d systemDesc 1) CType.Usize n
+        u3 = Ffi.writeInt (Ffi.field d systemDesc 2) CType.U32 (stageNumber stage)
+        u4 = Ffi.writeInt (Ffi.field d systemDesc 3) CType.U32 0
+        one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running))
+        v1 = Ffi.writePtr (Ffi.field one running 0) mine
+        v2 = Ffi.writePtr (Ffi.field one running 1) (ownFunction run)
+        u5 = Ffi.writePtr (Ffi.field d systemDesc 4) (ownFunction "mira_idyll_run")
+        u6 = Ffi.writePtr (Ffi.field d systemDesc 5) one
+        u7 = Ffi.writePtr (Ffi.field d systemDesc 6) (if count == 0 then Ffi.null else listed)
+        u8 = Ffi.writeInt (Ffi.field d systemDesc 7) CType.Usize count
     in ok (Ffi.callInt (slot api 4) (Arg.Int app :: Arg.Ptr d :: Nil)))
 
 -- Adds a system with more than one query: the first is query 0, the next 1,
@@ -322,8 +316,7 @@ describedSystem api app mine text n stage run terms =
 addSystemWith : Plugin -> String -> Stage -> String -> List (List Term) -> Int ! Process
 addSystemWith p name stage run Nil = addSystem p name stage run Nil
 addSystemWith p name stage run (first :: rest) =
-  let
-    status = addSystem p name stage run first
+  let status = addSystem p name stage run first
   in if status != 0 then status else addQueries p name rest
 
 addQueries : Plugin -> String -> List (List Term) -> Int ! Process
@@ -334,13 +327,12 @@ addQueries p name (terms :: rest) =
 -- Another query for the system of that name, added above.
 addQuery : Plugin -> String -> List Term -> Int ! Process
 addQuery (Plugin.Plugin api app mine) name terms =
-  let
-    count = L.length terms
-    listed = Ffi.alloc (8 * I.max 1 count)
-    u = Ffi.writeInts listed 4 (termsWritten terms)
-    q =
-      Ffi.withText name (\t n ->
-        ok (Ffi.callInt (slot api 13) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr listed :: Arg.Int count :: Nil)) % 4294967296)
+  let count = L.length terms
+      listed = Ffi.alloc (8 * I.max 1 count)
+      u = Ffi.writeInts listed 4 (termsWritten terms)
+      q =
+        Ffi.withText name (\t n ->
+          ok (Ffi.callInt (slot api 13) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr listed :: Arg.Int count :: Nil)) % 4294967296)
   in if q > 0 then (if q < 2147483648 then 0 else 0 - 4) else 0 - 4
 
 -- Runs one system for the engine: calls the function that is the system, with
@@ -349,11 +341,10 @@ addQuery (Plugin.Plugin api app mine) name terms =
 @export
 mira_idyll_run : Int -> Int -> () ! Process
 mira_idyll_run s user =
-  let
-    one = Ptr.Ptr user
-    mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
-    body = Ffi.field one running 1 |> Ffi.readPtr |> okPtr |> Ffi.functionAt
-    r = Ffi.callUnit body (Arg.Int s :: Arg.Int (Ffi.address mine) :: Nil)
+  let one = Ptr.Ptr user
+      mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
+      body = Ffi.field one running 1 |> Ffi.readPtr |> okPtr |> Ffi.functionAt
+      r = Ffi.callUnit body (Arg.Int s :: Arg.Int (Ffi.address mine) :: Nil)
   in told s mine
 
 -- Tells the engine, with `system_fail`, why the call just made failed, if it
@@ -362,12 +353,10 @@ told : Int -> Ptr -> () ! Process
 told s mine =
   case Ffi.failure () of
     Just why ->
-      let
-        api = okPtr (Ffi.readPtr (Ffi.field mine block 0))
+      let api = okPtr (Ffi.readPtr (Ffi.field mine block 0))
       in Ffi.withText why (\t n ->
-        let
-          f =
-            Ffi.callUnit (slot api 47) (Arg.Int s :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr Ffi.null :: Arg.Int 0 :: Nil)
+        let f =
+              Ffi.callUnit (slot api 47) (Arg.Int s :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr Ffi.null :: Arg.Int 0 :: Nil)
         in ())
     Nothing -> ()
 
@@ -391,25 +380,22 @@ onRemove p component run = addHook p component 1 run
 
 addHook : Plugin -> Component -> Int -> String -> Int ! Process
 addHook (Plugin.Plugin api app mine) component moment run =
-  let
-    body = ownFunction run
+  let body = ownFunction run
   in if Ffi.address body == 0
     then 0 - 1
-    else let
-      one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running))
-      v1 = Ffi.writePtr (Ffi.field one running 0) mine
-      v2 = Ffi.writePtr (Ffi.field one running 1) body
-    in signed32 (ok (Ffi.callInt (slot api 84) (Arg.Int app :: Arg.Int (componentId component) :: Arg.Int moment :: Arg.Ptr (ownFunction "mira_idyll_hook") :: Arg.Ptr one :: Nil)))
+    else let one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running))
+             v1 = Ffi.writePtr (Ffi.field one running 0) mine
+             v2 = Ffi.writePtr (Ffi.field one running 1) body
+         in signed32 (ok (Ffi.callInt (slot api 84) (Arg.Int app :: Arg.Int (componentId component) :: Arg.Int moment :: Arg.Ptr (ownFunction "mira_idyll_hook") :: Arg.Ptr one :: Nil)))
 
 -- Runs one hook for the engine, as `mira_idyll_run` runs a system.
 @export
 mira_idyll_hook : Int -> Int -> Int -> () ! Process
 mira_idyll_hook s entity user =
-  let
-    one = Ptr.Ptr user
-    mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
-    body = Ffi.field one running 1 |> Ffi.readPtr |> okPtr |> Ffi.functionAt
-    r = Ffi.callUnit body (Arg.Int s :: Arg.Int entity :: Arg.Int (Ffi.address mine) :: Nil)
+  let one = Ptr.Ptr user
+      mine = okPtr (Ffi.readPtr (Ffi.field one running 0))
+      body = Ffi.field one running 1 |> Ffi.readPtr |> okPtr |> Ffi.functionAt
+      r = Ffi.callUnit body (Arg.Int s :: Arg.Int entity :: Arg.Int (Ffi.address mine) :: Nil)
   in told s mine
 
 -- --- inside a system: time, entities and queries -----------------------------------
@@ -551,8 +537,7 @@ folding
   -> (a -> Entity -> Ptr -> a ! Process)
   -> a ! Process
 folding sys q count start body =
-  let
-    u = callUnit sys 16 (Arg.Int q :: Nil)
+  let u = callUnit sys 16 (Arg.Int q :: Nil)
   in Ffi.withBuffer 8 (\e ->
     Ffi.withBuffer (pointerRoom count) (\found -> foldVisit sys q e found start body))
 
@@ -615,9 +600,8 @@ translation t = Vec3.Vec3 (readFloat32 t 0) (readFloat32 t 1) (readFloat32 t 2)
 @pub
 setTranslation : Ptr -> Vec3 -> () ! Process
 setTranslation t (Vec3.Vec3 x y z) =
-  let
-    u1 = writeFloat32 t 0 x
-    u2 = writeFloat32 t 1 y
+  let u1 = writeFloat32 t 0 x
+      u2 = writeFloat32 t 1 y
   in writeFloat32 t 2 z
 
 @pub
@@ -627,10 +611,9 @@ rotation t = Quat.Quat (readFloat32 t 4) (readFloat32 t 5) (readFloat32 t 6) (re
 @pub
 setRotation : Ptr -> Quat -> () ! Process
 setRotation t (Quat.Quat x y z w) =
-  let
-    u1 = writeFloat32 t 4 x
-    u2 = writeFloat32 t 5 y
-    u3 = writeFloat32 t 6 z
+  let u1 = writeFloat32 t 4 x
+      u2 = writeFloat32 t 5 y
+      u3 = writeFloat32 t 6 z
   in writeFloat32 t 7 w
 
 @pub
@@ -640,9 +623,8 @@ scale t = Vec3.Vec3 (readFloat32 t 8) (readFloat32 t 9) (readFloat32 t 10)
 @pub
 setScale : Ptr -> Vec3 -> () ! Process
 setScale t (Vec3.Vec3 x y z) =
-  let
-    u1 = writeFloat32 t 8 x
-    u2 = writeFloat32 t 9 y
+  let u1 = writeFloat32 t 8 x
+      u2 = writeFloat32 t 9 y
   in writeFloat32 t 10 z
 
 -- No rotation.
@@ -655,10 +637,9 @@ unturned = Quat.Quat 0.0 0.0 0.0 1.0
 insertTransform : System -> Entity -> Component -> Vec3 -> Quat -> Vec3 -> () ! Process
 insertTransform sys entity transform at turned scaled =
   Ffi.withBuffer transformSize (\t ->
-    let
-      u1 = setTranslation t at
-      u2 = setRotation t turned
-      u3 = setScale t scaled
+    let u1 = setTranslation t at
+        u2 = setRotation t turned
+        u3 = setScale t scaled
     in insert sys entity transform t)
 
 -- Puts a transform on an entity at a point, unturned and of its own size.
@@ -725,9 +706,8 @@ times (Quat.Quat ax ay az aw) (Quat.Quat bx by bz bw) =
 @pub
 rotating : Quat -> Vec3 -> Vec3
 rotating (Quat.Quat x y z w) v =
-  let
-    u = Vec3.Vec3 x y z
-    t = scaled 2.0 (cross u v)
+  let u = Vec3.Vec3 x y z
+      t = scaled 2.0 (cross u v)
   in plus (plus v (scaled w t)) (cross u t)
 
 -- --- logging and the window -----------------------------------------------------

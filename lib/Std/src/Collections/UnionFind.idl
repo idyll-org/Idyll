@@ -65,8 +65,7 @@ make n x
 @pub
 add : {a : Type} -> a -> UnionFind a -> (Int, UnionFind a)
 add x (Forest parents sizes values parts) =
-  let
-    i = V.len parents
+  let i = V.len parents
   in (i, Forest (V.pushBack parents i) (V.pushBack sizes 1) (V.pushBack values x) (parts + 1))
 
 -- How many elements there are.
@@ -148,12 +147,11 @@ unionWith f i j uf
 -- On a tie, `ri`'s stays on top.
 join : {a : Type} -> (a -> a -> a) -> Int -> Int -> UnionFind a -> UnionFind a
 join f ri rj (Forest parents sizes values parts) =
-  let
-    si = V.getOr 1 sizes ri
-    sj = V.getOr 1 sizes rj
-    top = if si < sj then rj else ri
-    under = if si < sj then ri else rj
-    held = both f (V.get values ri) (V.get values rj)
+  let si = V.getOr 1 sizes ri
+      sj = V.getOr 1 sizes rj
+      top = if si < sj then rj else ri
+      under = if si < sj then ri else rj
+      held = both f (V.get values ri) (V.get values rj)
   in Forest
     (V.set parents under top)
     (V.set sizes top (si + sj))
@@ -175,11 +173,10 @@ setTo v i Nothing = v
 @pub
 groups : {a : Type} -> UnionFind a -> List (List Int)
 groups uf =
-  let
-    start = (V.replicate (size uf) (0 - 1), V.empty)
-    gathered =
-      V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) ->
-        place uf acc i) start (V.range 0 (size uf))
+  let start = (V.replicate (size uf) (0 - 1), V.empty)
+      gathered =
+        V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) ->
+          place uf acc i) start (V.range 0 (size uf))
   in gathered |> snd |> V.map (\(g : Vector Int) -> V.toList g) |> V.toList
 
 -- `i` put in its group's list: a new one, the first time its
@@ -192,9 +189,8 @@ place
   -> Int
   -> (Vector Int, Vector (Vector Int))
 place uf (slot, out) i =
-  let
-    r = find i uf
-    k = V.getOr (0 - 1) slot r
+  let r = find i uf
+      k = V.getOr (0 - 1) slot r
   in if k < 0
     then (V.set slot r (V.len out), V.pushBack out (V.pushBack V.empty i))
     else (slot, V.updateAt out k (\(g : Vector Int) -> V.pushBack g i))

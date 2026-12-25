@@ -60,8 +60,7 @@ fuzzWith
   -> () ! {Test | e}
 fuzzWith c corpus words prop =
   checkWith c (\(u : ()) ->
-    let
-      input = mutated corpus words
+    let input = mutated corpus words
     in case failure (\(v : ()) -> prop input) of
       (True, why) -> failWith "${why}\n  for ${input:?}"
       (False, why) -> ())
@@ -71,8 +70,7 @@ fuzzWith c corpus words prop =
 @pub
 mutated : Vector String -> Vector String -> String ! Gen
 mutated corpus words =
-  let
-    start = corpus |> element |> M.withDefault "" |> charsOf
+  let start = corpus |> element |> M.withDefault "" |> charsOf
   in S.fromChars (V.toList (changes corpus words start (pick 9)))
 
 charsOf : String -> Vector Char
@@ -97,9 +95,8 @@ changed corpus words cs
   | kind == 2 =
     V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
   | kind == 3 =
-    let
-      other = corpus |> element |> M.withDefault "" |> charsOf
-      from = pick (V.len other + 1)
+    let other = corpus |> element |> M.withDefault "" |> charsOf
+        from = pick (V.len other + 1)
     in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
   | kind == 4 =
     V.concat (V.fromList (V.take cs at :: V.fromList (anyChar () :: Nil) :: V.drop cs at :: Nil))
