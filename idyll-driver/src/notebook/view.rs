@@ -738,10 +738,14 @@ impl View {
             Piece::Cell(i) => (self.notebook.cells()[*i].body.start, self.notebook.cell_text(*i)),
             Piece::Prose(r) => (r.start, &self.notebook.text[r.clone()]),
         };
+        // (what was copied goes on with the cursor; undo stays with the
+        // piece it was done in)
+        let register = self.editor.as_mut().map(CellEditor::take_register).unwrap_or_default();
         let mut e = match piece {
             Piece::Cell(i) => CellEditor::new(i, text, mode),
             Piece::Prose(_) => CellEditor::new(usize::MAX, text, mode).prose(),
-        };
+        }
+        .with_register(register);
         match at {
             Where::First(column) => e.put_line_col(0, column),
             Where::Last(column) => e.put_line_col(usize::MAX, column),
@@ -1264,7 +1268,7 @@ impl View {
                 // the editor, if it is on the cell, has the text set out
                 if let Some(e) = self.editor.as_mut().filter(|e| e.cell == cell && !self.prose_edit) {
                     let (at, mode) = (e.cursor(), e.mode);
-                    let mut fresh = CellEditor::new(i, &out, mode);
+                    let mut fresh = CellEditor::new(i, &out, mode).with_register(e.take_register());
                     fresh.put_cursor(at);
                     *e = fresh;
                 }
@@ -4540,6 +4544,16 @@ mod tests {
         let mut v = View::new(Notebook::new(Path::new("P.lidl"), book.to_string()), None).plain();
         press(&mut v, "jjjjj ct");
         assert_eq!(v.notebook.text, "One.\nmore.\n\nTwo.\n\nThree.\n\nText.\n");
+    }
+
+    #[test]
+    fn what_is_copied_in_text_is_pasted_in_a_cell() {
+        let mut v = View::new(Notebook::new(Path::new("R.lidl"), "Hello world.\n\n```idyll\nx = 1\n```\n".to_string()), None).plain();
+        press(&mut v, "ey");
+        press(&mut v, "jgh");
+        assert_eq!(at(&v), (Some(0), (0, 0)));
+        press(&mut v, "p");
+        assert_eq!(v.notebook.cell_text(0), "xHello = 1\n");
     }
 
     #[test]

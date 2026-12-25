@@ -98,6 +98,19 @@ impl CellEditor {
         self
     }
 
+    /// The editor with `register` as what `p` pastes, carried over from
+    /// the editor before it.
+    pub fn with_register(mut self, register: String) -> Self {
+        self.register = register;
+        self
+    }
+
+    /// What `y` and `d` copied, taken out of the editor to hand on to the
+    /// next one.
+    pub fn take_register(&mut self) -> String {
+        std::mem::take(&mut self.register)
+    }
+
     /// Everything selected, as `%` does in Helix.
     pub fn select_all(&mut self) {
         let n = self.text.len_chars();

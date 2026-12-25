@@ -225,14 +225,16 @@ below or above, `K` says what the name at the cursor is, `gd` goes to its
 definition, `Space l` is the language menu, and `Esc` drops what is
 selected. In insert mode keys type, the arrows move (and cross into the
 text or cell next to it, as `j` `k` do), `Enter` starts a line indented as
-the last one (two more after `=`, `where`, `of` or `let`), `Tab` is two
+the last one (in a cell, two more after `=` or the word `where`, `of` or
+`let`), `Tab` is two
 spaces, and `Esc` goes back to normal mode. `Esc` never leaves the
 document: `Tab` or `:` goes to the prompt.
 
 Typing a fence (```` ``` ````) in text makes a cell of what follows it, and
 changing a cell's fence changes where it ends: the notebook is read again,
-the cursor where it was. Deleting all of a stretch of text takes it away,
-and the cursor goes to the text or cell nearest.
+the cursor where it was. Deleting all of a stretch of text leaves the
+cursor where it was, in the emptied place, to type in; once the cursor
+moves on, the empty stretch is gone.
 
 The notebook is saved half a second after each change, and its code is
 checked again then. It also watches its file and reads it again when
@@ -367,9 +369,8 @@ of the language features, references and rename (`Space l r`, `Space l n`),
 completion while typing, inlay hints, signature help, formatting a cell
 when it is left, and the code actions the design lists; then MCP, the
 debugger, packaging and the GUI. The cursor edits one cell or stretch of
-text at a time, and what `y` copied and what `u` would undo are forgotten
-when it moves into another (coming back too): `p` there has nothing to
-paste. Hover and go to definition read a notebook in a package's folder
+text at a time, and what `u` would undo is forgotten when it moves into
+another (coming back too); what `y` copied goes with it. Hover and go to definition read a notebook in a package's folder
 on its own, with Std, as the language server reads a file that is none
 of the package's modules, so a name of the package's own is not found
 there yet; and going to a definition in another notebook
