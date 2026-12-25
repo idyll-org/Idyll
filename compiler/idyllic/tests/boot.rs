@@ -193,6 +193,12 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Show)\ndata T = A",
     "@derive(Display)\ndata T where\n  A : T",
     "@derive(Display)\nf : Int",
+    // a derive has its own name, and one with a path is another package's
+    "@pub\n@derive_macro(Lexer)\nf : Int\nf = 1\n@derive(Kit.Lexer, Debug)\ndata T = @token(\"+\") A",
+    "@derive_macro(Lexer)\ndata T = A",
+    "@derive_macro(Debug)\nf : Int\nf = 1",
+    "@derive_macro(Lexer)\n@derive_macro(Parser)\nf : Int\nf = 1",
+    "@derive_macro(lexer)\nf : Int\nf = 1",
     // a parameter no field mentions wants nothing; a record is derived by
     // its constructor, after its projections, and a trait is not
     "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",
