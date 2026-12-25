@@ -32,10 +32,10 @@ extension highlights and starts no server. With one running, it gives:
   several equations); each type named in it is a link to its declaration.
 - **Completion**: the names in scope, with their types (the definition's
   locals first); after `x |>`, what `x` can be piped into (a function taking
-  it last, then one taking it first of several); after a module's name or alias and a
-  `.`, what it gives, and after a type's, its constructors; in a `use`, the
-  modules under the path, and in its `( )` what that module gives. A
-  definition half written, which does not parse, is completed from the file
+  it last, then one taking it first of several); after a module's name or
+  alias and a `.`, what it gives, and after a type's, its constructors; in a
+  `use`, the modules under the path, and in its `( )` what that module gives.
+  A definition half written, which does not parse, is completed from the file
   as it last parsed, and from what it binds as written.
 - **Outline and symbols**: a file's declarations, and **Go to Symbol in
   Workspace** (Ctrl+T) over every declaration of the package, the prelude,
@@ -65,10 +65,10 @@ A `.lidl` file is a literate module: Markdown, with Idyll in fenced cells
 (```` ```idyll ````, ```` ```idyll eval ```` for an entry run against the
 module, ```` ```idyll skip ```` for a sketch). It is highlighted as Markdown
 with Idyll inside each cell, and the server serves it as it does a `.idl`
-file: semantic highlighting, diagnostics, hover and the rest work in its
-code cells, at the file's own lines and columns, and formatting sets out
-the code cells and leaves the prose alone. Lints are not given in it. Breakpoints and the **▶ Debug**
-and **▶ Test** links work in it too.
+file: semantic highlighting, diagnostics, hover and the rest work in its code
+cells, at the file's own lines and columns, and formatting sets out the code
+cells and leaves the prose alone. Lints are not given in it. Breakpoints and
+the **▶ Debug** and **▶ Test** links work in it too.
 
 ## Colour theme
 
@@ -116,8 +116,8 @@ with positions and names and hands it to Glade's debugger, `glade dap`, with
 - **▶ Debug**, the language server's link above each top-level function, asks
   for its arguments, written as Idyll writes them (`42 "text" True`), and
   debugs that function alone, stopping as it is entered; what it answers is
-  printed when it returns. **Idyll: Debug Function…** does the same for the one under the
-  cursor.
+  printed when it returns. **Idyll: Debug Function…** does the same for the
+  one under the cursor.
 - A program that does not compile is not launched: what the compiler said is
   on the debug console.
 
@@ -152,11 +152,10 @@ shown by name, with no source).
 | `idyll.debug.codeLens`     | show a "Debug" link above each function               |
 | `idyll.trace.server`       | log the traffic with the server, for debugging        |
 
-Format on save and semantic highlighting are on for Idyll files (`[idyll]` and
-`[literate-idyll]`) through VS
-Code's own settings, and this extension is the default formatter for them, so
-that another formatter set as the default for every language (Prettier, say)
-does not take Idyll files. They are turned off as any other setting is:
+Format on save and semantic highlighting are on for Idyll files (`[idyll]`
+and `[literate-idyll]`) through VS Code's own settings, and this extension is
+the default formatter for them, so that another formatter set as the default
+for every language (Prettier, say) does not take Idyll files. They are turned off as any other setting is:
 
 ```json
 "[idyll]": { "editor.formatOnSave": false, "editor.semanticHighlighting.enabled": false }
