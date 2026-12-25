@@ -901,7 +901,7 @@ impl View {
     pub fn new_cell_here(&mut self, kind: Kind) {
         let text = &self.notebook.text;
         let at = match (self.prose_edit, self.cursor_byte()) {
-            (true, Some(byte)) => text[byte..].find('\n').map_or(text.len(), |n| byte + n + 1),
+            (true, Some(byte)) => text.get(byte..).and_then(|t| t.find('\n')).map_or(text.len(), |n| byte + n + 1),
             (false, Some(_)) => self.editor.as_ref().map_or(text.len(), |e| self.notebook.cell_end(e.cell)),
             (_, None) => self.after_chosen(),
         };
