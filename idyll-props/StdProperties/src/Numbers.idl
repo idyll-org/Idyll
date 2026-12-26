@@ -170,11 +170,7 @@ bigIntsHaveBits u =
 -- Arithmetic at a width is an `Int`'s, its low bits kept: `at` keeps them.
 wraps
    : {w : Type}
-  -> Add w
-  => Sub w
-  => Mul w
-  => PartialEq w
-  => Debug w
+  -> (Add w, Sub w, Mul w, PartialEq w, Debug w)
   => String
   -> (Int -> w)
   -> Int
