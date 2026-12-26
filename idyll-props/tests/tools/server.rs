@@ -103,8 +103,15 @@ impl Editor {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
-    fn next(&mut self) -> Value {
-        let m = self.from.recv_timeout(Duration::from_secs(120)).expect("the server answers");
+    /// The next thing the server says, while we wait for `what`. One that
+    /// says nothing for two minutes is stuck, and the cases after this one
+    /// are asked of another.
+    fn next(&mut self, what: &str) -> Value {
+        let m = self.from.recv_timeout(Duration::from_secs(120)).unwrap_or_else(|why| {
+            let status = self.child.try_wait();
+            *self = Editor::start();
+            panic!("no {what} from the server: {why} ({status:?})")
+        });
         if m["method"] == "textDocument/publishDiagnostics" {
             let uri = m["params"]["uri"].as_str().expect("a file").to_string();
             self.published.retain(|(u, _)| *u != uri);
@@ -118,7 +125,7 @@ impl Editor {
         let id = self.asked;
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         loop {
-            let m = self.next();
+            let m = self.next(method);
             if m["id"] == id {
                 return m.get("result").cloned().unwrap_or_else(|| json!({ "error": m["error"]["message"] }));
             }
@@ -167,7 +174,7 @@ impl Editor {
         self.published.clear();
         files.iter().for_each(|(f, text)| self.change(f, text));
         while !files.iter().all(|(f, _)| self.published.iter().any(|(u, _)| u == f)) {
-            self.next();
+            self.next("diagnostics");
         }
         files.iter().map(|(f, _)| self.published.iter().find(|(u, _)| u == f).expect("published").1.clone()).collect()
     }
