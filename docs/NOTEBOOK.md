@@ -12,9 +12,10 @@ The code is in `idyll-driver/src/notebook/`.
 ## The start screen
 
 Bare `idyll`, when both its input and output are a terminal, opens a list
-to choose from: a new notebook, the course (**Learn**), the notebooks opened lately, those in the
-notebooks folder, the tour (**The tour**, below) and the line REPL. The prompt at the bottom is
-ready at once, so an expression typed first runs as it did at the REPL;
+to choose from: a new notebook, the course (**Learn Dependent Types**), the
+notebooks opened lately, those in the notebooks folder, the tour (**The
+tour**, below) and the line REPL. The prompt at the bottom is ready at once,
+so an expression typed first runs as it did at the REPL;
 with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
 `:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
 
@@ -29,8 +30,8 @@ to the `.trash` folder in the notebooks folder; the line says which
 (`moved notes.lidl to the trash`), and the notebook leaves the list and the
 notebooks opened lately. On macOS it goes to the Trash, and is brought back
 by dragging it out (the Finder's "Put Back" isn't offered for it). Only a
-notebook (a `.lidl` file) can be deleted: not the new notebook, **Learn**,
-the course's lessons, the tour or the line REPL. (A lesson opened before is
+notebook (a `.lidl` file) can be deleted: not the new notebook,
+**Learn Dependent Types**, the course's lessons, the tour or the line REPL. (A lesson opened before is
 listed as its notebook in the `Learn` folder, and deleting that puts the
 work done in it in the trash; the lesson opens again as it ships.)
 `idyll --plain`, or `idyll` with no terminal (a script, a pipe), is the
@@ -344,13 +345,13 @@ proof by induction and the course's lesson on tactics a step at a time.
 
 ## The course
 
-`:learn`, a course on dependent types, is a collection of notebooks
-(`idyll-driver/src/notebook/course/`): twenty-one lessons in four parts,
+**Learn Dependent Types**, the course `:learn` opens, is a collection of
+notebooks (`idyll-driver/src/notebook/course/`): twenty-one lessons in four parts,
 each explaining one thing in its text, declaring what it uses in its code
 cells, and asking one thing in the cell called `exercise`. What checks the
 exercise, the hints, a model solution and why it works are kept apart, in
-`course.json`, so that the page gives nothing away. **Learn** on the start
-screen lists the lessons, the first not done chosen; `:learn` and
+`course.json`, so that the page gives nothing away. **Learn Dependent Types**
+on the start screen lists the lessons, the first not done chosen; `:learn` and
 `:learn N` at a prompt do the same. A lesson's notebook is written into
 `Learn` in the notebooks folder the first time it is opened, and is yours
 from then on; the lessons done are kept in the user data folder (`learn`).
@@ -434,7 +435,7 @@ says which step the cursor is in, `tour · step 7 of 68`.
 |---|---|
 | `Space T n`, `Space T p`, `:next`, `:back` | The next or the last step: the cursor on its heading, at the top of the screen; past a section's end, the next section's notebook. A step whose heading is not in your copy any more is gone past. |
 | `Space T t`, `:try` | The step's next example of one line in the try box, to read, change and run, as the line REPL's `:try` puts it on the prompt: one of its `eval` cells (an example of more lines, or one that declares something, is in the step's cells already). The try box does not see `eval` cells, so an example that uses a name one of them declares (`app`, in Grade polymorphism) is left to its cell, and the step says so. |
-| `Space T c` | The sections, and their steps. |
+| `Space T c` | The sections, each with its steps, in a pane over the whole notebook, on the one the cursor is in. `↑` `↓` or `j` `k` choose (`g` and `G` the first and the last), `Enter` goes to the section's first step, and `Esc` or `q` closes the pane and leaves the notebook as it was. |
 | `:tour off` | Says how to leave the tour: it is its notebooks, so `:q`, or another notebook (`Space f`). |
 | `:tour`, `:tour N`, `:tour grades` | The tour's first step, step `N`, or where a section starts (`basics`, `grades`, `dependent`, `matching`, `effects`, `modules`). |
 | `Tab` | Go to the try box; in it `Tab` goes on to the prompt, and `Esc` back to the document. |

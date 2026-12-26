@@ -295,7 +295,7 @@ impl Start {
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled(" Idyll ", self.style(Style::new().bold().fg(Color::Cyan))),
-                Span::styled(if self.contents { "· learn: dependent types, a lesson at a time" } else { "· notebooks" }, self.dim()),
+                Span::styled(if self.contents { format!("· {}, a lesson at a time", super::learn::NAME) } else { "· notebooks".to_string() }, self.dim()),
             ])),
             header,
         );
@@ -341,8 +341,8 @@ impl Start {
                     p.parent().map_or_else(String::new, Self::shown),
                 ),
                 Item::Learn => (
-                    "Learn".to_string(),
-                    format!("dependent types, {} lessons, each a notebook", course.lessons.len()),
+                    super::learn::NAME.to_string(),
+                    format!("{} lessons, each a notebook", course.lessons.len()),
                 ),
                 Item::Lesson(n) => {
                     let l = &course.lessons[*n];
@@ -592,6 +592,22 @@ mod tests {
         assert!(other.is_file());
         assert!(!dir.join(".trash").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_course_is_called_learn_dependent_types() {
+        let row = |s: &mut Start| drawn(s).into_iter().find(|r| r.contains("Learn Dependent Types")).expect("the course, by its name");
+        let lessons = crate::notebook::learn::course().lessons.len();
+        let start = row(&mut Start::new(None, Vec::new()).plain());
+        assert!(start.contains(&format!("Learn Dependent Types       {lessons} lessons, each a notebook")), "{start}");
+        // and over its contents
+        assert!(row(&mut Start::contents(Vec::new()).plain()).starts_with(" Idyll · Learn Dependent Types"));
+        // the command is what it was
+        let mut s = Start::new(None, Vec::new());
+        for c in ":learn".chars() {
+            s.key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(Item::Learn));
     }
 
     #[test]
