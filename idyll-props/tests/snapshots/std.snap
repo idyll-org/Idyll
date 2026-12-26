@@ -514,7 +514,7 @@ instance PartialOrd Int
 instance PartialOrd String
 instance {a : Type} -> PartialEq a => PartialEq (Array a)
 instance {a : Type} -> PartialEq a => PartialEq (List a)
-instance {a : Type} -> {b : Type} -> PartialEq a => PartialEq b => PartialEq (a, b)
+instance {a : Type} -> {b : Type} -> (PartialEq a, PartialEq b) => PartialEq (a, b)
 lessBy : {a : Type} -> (_ : [1] a -> a -> Ordering) -> a -> a -> Bool
 lexicographic : {a : Type} -> (a -> a -> Ordering) -> List a -> List a -> Ordering
 max : {a : Type} -> Ord a => a -> a -> a
@@ -631,9 +631,9 @@ fromVec : {k : Type} -> {v : Type} -> {auto h : Hash k} -> Vector (k, v) -> Hash
 getOr : {k : Type} -> {v : Type} -> {auto h : Hash k} -> (_ : [0..1] v) -> k -> HashMapBy k h v -> v
 insert : {k : Type} -> {v : Type} -> {auto h : Hash k} -> k -> (_ : [0..1] v) -> HashMapBy k h v -> HashMapBy k h v
 insertWith : {e : Effect} -> {k : Type} -> {v : Type} -> {auto h : Hash k} -> (_ : [0..1] v -> v -> v ! e) -> k -> v -> HashMapBy k h v -> HashMapBy k h v ! e
-instance {k : Type} -> {v : Type} -> {h : Hash k} -> Debug k => Debug v => Debug (HashMapBy k h v)
-instance {k : Type} -> {v : Type} -> {h : Hash k} -> PartialEq k => Hash v => Hash (HashMapBy k h v)
-instance {k : Type} -> {v : Type} -> {h : Hash k} -> PartialEq k => PartialEq v => PartialEq (HashMapBy k h v)
+instance {k : Type} -> {v : Type} -> {h : Hash k} -> (Debug k, Debug v) => Debug (HashMapBy k h v)
+instance {k : Type} -> {v : Type} -> {h : Hash k} -> (PartialEq k, Hash v) => Hash (HashMapBy k h v)
+instance {k : Type} -> {v : Type} -> {h : Hash k} -> (PartialEq k, PartialEq v) => PartialEq (HashMapBy k h v)
 isEmpty : {k : Type} -> {v : Type} -> {auto h : Hash k} -> HashMapBy k h v -> Bool
 keys : {k : Type} -> {v : Type} -> {auto h : Hash k} -> HashMapBy k h v -> Vector k
 lookup : {k : Type} -> {v : Type} -> {auto h : Hash k} -> k -> HashMapBy k h v -> Maybe v
@@ -703,9 +703,9 @@ fromVec : {k : Type} -> {v : Type} -> {auto o : Ord k} -> Vector (k, v) -> MapBy
 getOr : {k : Type} -> {v : Type} -> {auto o : Ord k} -> (_ : [0..1] v) -> k -> MapBy k o v -> v
 insert : {k : Type} -> {v : Type} -> {auto o : Ord k} -> k -> (_ : [1] v) -> MapBy k o v -> MapBy k o v
 insertWith : {e : Effect} -> {k : Type} -> {v : Type} -> {auto o : Ord k} -> (_ : [0..1] v -> v -> v ! e) -> k -> v -> MapBy k o v -> MapBy k o v ! e
-instance {k : Type} -> {v : Type} -> {o : Ord k} -> Debug k => Debug v => Debug (MapBy k o v)
-instance {k : Type} -> {v : Type} -> {o : Ord k} -> Hash k => Hash v => Hash (MapBy k o v)
-instance {k : Type} -> {v : Type} -> {o : Ord k} -> PartialEq k => PartialEq v => PartialEq (MapBy k o v)
+instance {k : Type} -> {v : Type} -> {o : Ord k} -> (Debug k, Debug v) => Debug (MapBy k o v)
+instance {k : Type} -> {v : Type} -> {o : Ord k} -> (Hash k, Hash v) => Hash (MapBy k o v)
+instance {k : Type} -> {v : Type} -> {o : Ord k} -> (PartialEq k, PartialEq v) => PartialEq (MapBy k o v)
 keys : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> Vector k
 lookup : {k : Type} -> {v : Type} -> {auto o : Ord k} -> k -> MapBy k o v -> Maybe v
 map : {e : Effect} -> {k : Type} -> {a : Type} -> {b : Type} -> {auto o : Ord k} -> (a -> b ! e) -> MapBy k o a -> MapBy k o b ! e
@@ -920,10 +920,8 @@ append : {a : Type} -> Vector a -> Vector a -> Vector a
 compareBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a -> Ordering
 concat : {a : Type} -> Vector (Vector a) -> Vector a
 concatMap : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> Vector b ! e) -> Vector a -> Vector b ! e
-constructor VNode.Branch : {a : Type} -> (_ : [1] Maybe (Array Int)) -> (_ : [1] Array (VNode a)) -> VNode a
-constructor VNode.Leaf : {a : Type} -> (_ : [1] Array a) -> VNode a
 constructor Vector.Empty : {a : Type} -> Vector a
-constructor Vector.Full : {a : Type} -> (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Array a) -> (_ : [1] Array a) -> (_ : [1] VNode a) -> (_ : [1] Array a) -> (_ : [1] Array a) -> Vector a
+constructor Vector.Full : {a : Type} -> (_ : [1] Int) -> (h : [1] Nat) -> (_ : [1] Array a) -> (_ : [1] Array a) -> (_ : [1] VNode a (S h)) -> (_ : [1] Array a) -> (_ : [1] Array a) -> Vector a
 constructor Vector.Single : {a : Type} -> (_ : [1] Array a) -> Vector a
 drop : {a : Type} -> Vector a -> Int -> Vector a
 dropWhile : {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> Vector a -> Vector a ! e
@@ -980,7 +978,6 @@ take : {a : Type} -> Vector a -> Int -> Vector a
 takeWhile : {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> Vector a -> Vector a ! e
 toArray : {a : Type} -> Vector a -> Array a
 toList : {a : Type} -> Vector a -> List a
-type VNode : (a : Type) -> Type
 type Vector : (a : Type) -> Type
 unzip : {a : Type} -> {b : Type} -> Vector (a, b) -> (Vector a, Vector b)
 updateAt : {e : Effect} -> {a : Type} -> Vector a -> Int -> (_ : [0..1] a -> a ! e) -> Vector a ! e
@@ -1005,7 +1002,7 @@ printLines : (_ : [1] List String) -> () ! Console
 printList : {a : Type} -> (a -> String) -> List a -> () ! Console
 println : {a : Type} -> Display a => a -> () ! Console
 prompt : {a : Type} -> Display a => a -> Maybe String ! Console
-promptUntil : {a : Type} -> {b : Type} -> {c : Type} -> Display a => Display b => a -> b -> (String -> Maybe c ! Console) -> Maybe c ! {Div, Console}
+promptUntil : {a : Type} -> {b : Type} -> {c : Type} -> (Display a, Display b) => a -> b -> (String -> Maybe c ! Console) -> Maybe c ! {Div, Console}
 readAll : () -> Vector String ! {Div, Console}
 readLineOr : (_ : [0..1] String) -> String ! Console
 readLines : () -> List String ! {Div, Console}
@@ -1024,7 +1021,7 @@ instance Debug Int
 instance Debug String
 instance {a : Type} -> Debug a => Debug (Array a)
 instance {a : Type} -> Debug a => Debug (List a)
-instance {a : Type} -> {b : Type} -> Debug a => Debug b => Debug (a, b)
+instance {a : Type} -> {b : Type} -> (Debug a, Debug b) => Debug (a, b)
 
 # Std.Dec
 constructor Dec.No : {p : Type} -> (_ : [1] p -> Void) -> Dec p
@@ -1041,7 +1038,7 @@ instance Display Bool
 instance Display Char
 instance Display Int
 instance Display String
-instance {a : Type} -> {b : Type} -> Display a => Display b => Display (a, b)
+instance {a : Type} -> {b : Type} -> (Display a, Display b) => Display (a, b)
 
 # Std.Either
 andThen : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] b -> Either a c ! e) -> Either a b -> Either a c ! e
@@ -1053,11 +1050,11 @@ fromLeft : {a : Type} -> {b : Type} -> (_ : [0..1] a) -> (_ : [0..1] Either a b)
 fromMaybe : {a : Type} -> {b : Type} -> (_ : [0..1] a) -> (_ : [1] Maybe b) -> Either a b
 fromResult : {a : Type} -> {b : Type} -> (_ : [1] Result a b) -> Either a b
 fromRight : {a : Type} -> {b : Type} -> (_ : [0..1] b) -> (_ : [0..1] Either a b) -> b
-instance {a : Type} -> {b : Type} -> Debug a => Debug b => Debug (Either a b)
-instance {a : Type} -> {b : Type} -> Display a => Display b => Display (Either a b)
-instance {a : Type} -> {b : Type} -> Hash a => Hash b => Hash (Either a b)
-instance {a : Type} -> {b : Type} -> PartialEq a => PartialEq b => PartialEq (Either a b)
-instance {a : Type} -> {b : Type} -> PartialOrd a => PartialOrd b => PartialOrd (Either a b)
+instance {a : Type} -> {b : Type} -> (Debug a, Debug b) => Debug (Either a b)
+instance {a : Type} -> {b : Type} -> (Display a, Display b) => Display (Either a b)
+instance {a : Type} -> {b : Type} -> (Hash a, Hash b) => Hash (Either a b)
+instance {a : Type} -> {b : Type} -> (PartialEq a, PartialEq b) => PartialEq (Either a b)
+instance {a : Type} -> {b : Type} -> (PartialOrd a, PartialOrd b) => PartialOrd (Either a b)
 isLeft : {a : Type} -> {b : Type} -> (_ : [0..1] Either a b) -> Bool
 isRight : {a : Type} -> {b : Type} -> (_ : [0..1] Either a b) -> Bool
 leftToMaybe : {a : Type} -> {b : Type} -> (_ : [0..1] Either a b) -> Maybe a
@@ -1312,8 +1309,8 @@ instance Hash UInt8
 instance {a : Type} -> Hash a => Hash (Array a)
 instance {a : Type} -> Hash a => Hash (List a)
 instance {a : Type} -> Hash a => Hash (Maybe a)
-instance {a : Type} -> {b : Type} -> Hash a => Hash b => Hash (a, b)
-instance {e : Type} -> {a : Type} -> Hash e => Hash a => Hash (Result e a)
+instance {a : Type} -> {b : Type} -> (Hash a, Hash b) => Hash (a, b)
+instance {e : Type} -> {a : Type} -> (Hash e, Hash a) => Hash (Result e a)
 type Hash : (a : Type) -> Type
 
 # Std.Http
@@ -2057,10 +2054,10 @@ swap : {a : Type} -> Ref a -> a -> a ! Mut
 # Std.Result
 andThen : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] b -> Result a c ! e) -> Result a b -> Result a c ! e
 fold : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] a -> c ! e) -> (_ : [0..1] b -> c ! e) -> Result a b -> c ! e
-instance {e : Type} -> {a : Type} -> Debug e => Debug a => Debug (Result e a)
-instance {e : Type} -> {a : Type} -> Display e => Display a => Display (Result e a)
-instance {e : Type} -> {a : Type} -> PartialEq e => PartialEq a => PartialEq (Result e a)
-instance {e : Type} -> {a : Type} -> PartialOrd e => PartialOrd a => PartialOrd (Result e a)
+instance {e : Type} -> {a : Type} -> (Debug e, Debug a) => Debug (Result e a)
+instance {e : Type} -> {a : Type} -> (Display e, Display a) => Display (Result e a)
+instance {e : Type} -> {a : Type} -> (PartialEq e, PartialEq a) => PartialEq (Result e a)
+instance {e : Type} -> {a : Type} -> (PartialOrd e, PartialOrd a) => PartialOrd (Result e a)
 isErr : {a : Type} -> {b : Type} -> (_ : [0..1] Result a b) -> Bool
 isOk : {a : Type} -> {b : Type} -> (_ : [0..1] Result a b) -> Bool
 map : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] b -> c ! e) -> Result a b -> Result a c ! e

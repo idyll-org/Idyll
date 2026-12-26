@@ -1600,8 +1600,8 @@ error: a linear value used more than once
 | half x = x / 2.0
 |
 | (factorial 20, factorial (toUInt8 5), factorial (toInt16 7), half 3.0, half (toFloat32 1.0))
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : n) -> n
-half : {f : Type} -> Floating f => Divide f => (x : f) -> f
+factorial : {n : Type} -> (Integer n, PartialEq n, Sub n, Mul n) => (k : n) -> n
+half : {f : Type} -> (Floating f, Divide f) => (x : f) -> f
 : (Int, UInt8, Int16, Float, Float32)
 
 | -- a literal at a type variable is read through the prelude's fromInt, whatever other fromInt Std has (Std.String's, Std.Num.Nat's)
@@ -1611,7 +1611,7 @@ half : {f : Type} -> Floating f => Divide f => (x : f) -> f
 | triple k = 3 * k
 |
 | (triple 14, triple (toUInt8 100), S.fromInt 7)
-triple : {n : Type} -> Integer n => Mul n => (k : n) -> n
+triple : {n : Type} -> (Integer n, Mul n) => (k : n) -> n
 : (Int, UInt8, String)
 
 | -- handlers that take part of the console and pass the rest on: what is read given by withInput, what is written kept by withOutput

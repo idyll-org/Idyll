@@ -947,7 +947,7 @@ add : {r : Type} -> {auto self : Sym r} -> r -> r -> r
 #instance@Main/Sym-Float : Sym Float
 P : (a : Type) -> (b : Type) -> Type
 P.P : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> P a b
-#instance@Main/Sym-Main/P _0 _1 : {a : Type} -> {b : Type} -> Sym a => Sym b => Sym (P a b)
+#instance@Main/Sym-Main/P _0 _1 : {a : Type} -> {b : Type} -> (Sym a, Sym b) => Sym (P a b)
 t : {r : Type} -> Sym r => r
 a1 : Int
 a2 : String
