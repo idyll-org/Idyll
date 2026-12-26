@@ -1795,8 +1795,10 @@ fn boot_lowers_as_this_compiler_does() {
 
 /// What the corpus has none of, lowered: the natives with no primitive
 /// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
-/// `make_ffi`), the runtime's tuples made and taken apart; and a nested
-/// type indexed by a sum, shown (`typer.rs`'s `apart`).
+/// `make_ffi`), the runtime's tuples made and taken apart; a nested type
+/// indexed by a sum, shown (`typer.rs`'s `apart`); Std's pipes; and small
+/// functions of a trait at a known instance, made the calls they make and
+/// not (`lower/wrappers.rs`).
 const LOWER_CORNERS: &[&str] = &[
     // a nested type indexed by a natural number written with an addition:
     // only `Zero` at the depth its index says (`nats_apart`)
@@ -1813,6 +1815,19 @@ const LOWER_CORNERS: &[&str] = &[
     // and where what is piped and what it is piped to both do something:
     // `x |> f` computes `x` first, `f <| x` computes `f` first
     "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
+    // a small function of a trait at a known instance, the call it makes
+    // (`lower/wrappers.rs`): `toUInt8` at `Int`, through another such, a
+    // superclass and a method the instance writes out, and given only what
+    // computes nothing
+    "trait Num a => Twice (a : Type) where\n  half : a -> a\n\ninstance Twice Int where\n  half n = n / 2\n\nback : {a : Type} -> Twice a => a -> a\nback x = half (x + x)\n\nagain : {a : Type} -> Twice a => a -> a\nagain x = half (back x)\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nf : Int -> UInt8\nf k = toUInt8 (k + 1)\n\ng : Int -> Int\ng n = again n + none n\n\n(f 3, g 3)\n",
+    // and where it stays the call it is: a body that does more than apply
+    // things, a method that is a function defined inside its instance, an
+    // instance with a field that computes, more than a few calls
+    "clamp : {a : Type} -> Integer a => a -> a\nclamp x = if x < 0 then 0 else x\n\ntrait Desc (a : Type) where\n  desc : a -> Int\n\ninstance Desc Int where\n  desc = go where\n    go : Int -> Int\n    go n = if n <= 0 then 5 else go (n - 1)\n\ndesc2 : {a : Type} -> Desc a => a -> Int\ndesc2 x = desc x\n\ntrait Unit (a : Type) where\n  one : a\n  plus3 : a -> a -> a -> a\n\ninstance Unit Int where\n  one = 6 / 6\n  plus3 x y z = x + y + z\n\nthree : {a : Type} -> Unit a => a -> a\nthree x = plus3 one one one\n\nd0 : {n : Type} -> Num n => n -> n\nd0 x = x + x\n\nd1 : {n : Type} -> Num n => n -> n\nd1 x = d0 x + d0 x\n\nd2 : {n : Type} -> Num n => n -> n\nd2 x = d1 x + d1 x\n\nd3 : {n : Type} -> Num n => n -> n\nd3 x = d2 x + d2 x\n\nd4 : {n : Type} -> Num n => n -> n\nd4 x = d3 x + d3 x\n\n(clamp (3 : Int), desc2 (3 : Int), three (0 : Int), d4 (1 : Int))\n",
+    // and where what it is given would be computed at another time, or
+    // twice, or never: a method that does something before it is given all
+    // its arguments, an argument it drops
+    "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2) + none (say 3)))\n",
 ];
 
 #[test]
