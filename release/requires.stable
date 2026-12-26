@@ -4,4 +4,4 @@
 # runtimes here are not released. Edge and nightly builds take
 # release/requires instead.
 glade 0.1.0
-silo 0.1.0
+silo 0.1.1

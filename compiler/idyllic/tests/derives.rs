@@ -151,6 +151,25 @@ data Tag = Tag Int
 tagged : Data -> List Decl ! Elab
 tagged d = Source ("@pub\ntagOf" ++ E.dataName d ++ " : Derives.Tag\ntagOf" ++ E.dataName d ++ " = Derives.Tag.Tag " ++ showInt (len (E.dataCtors d))) :: Nil
 
+-- two that each write an instance, at the same place in their text
+@pub
+trait Size a where
+  size : a -> Int
+
+@pub
+@derive_macro(Size)
+deriveSize : Data -> List Decl ! Elab
+deriveSize d = Source ("instance Derives.Size " ++ E.dataName d ++ " where\n  size x = " ++ showInt (len (E.dataCtors d))) :: Nil
+
+@pub
+trait Label a where
+  labelled : a -> String
+
+@pub
+@derive_macro(Label)
+deriveLabel : Data -> List Decl ! Elab
+deriveLabel d = Source ("instance Derives.Label " ++ E.dataName d ++ " where\n  labelled x = " ++ E.renderLit (E.Lit.Str (E.dataName d))) :: Nil
+
 -- one nobody else may have
 @derive_macro(Hidden)
 hidden : Data -> List Decl ! Elab
@@ -433,6 +452,36 @@ fn allow_is_the_linters_and_the_compiler_passes_it_over() {
     assert!(number[0].contains("@allow takes the names of lints"), "{number:#?}");
     let bare = errors("@allow\nf : Int\nf = 1\n\n1\n");
     assert!(bare[0].contains("@allow takes the names of lints"), "{bare:#?}");
+}
+
+#[test]
+fn types_of_one_module_share_a_derive_that_writes_an_instance() {
+    let src = "use Derives (Size, size)\n\n\
+               @derive(Size)\n\
+               data Light = Red | Green\n\n\
+               @derive(Size)\n\
+               data Coin = Heads | Tails | Edge\n\n\
+               (size Light.Red, size Coin.Edge)\n";
+    assert_eq!(value(src), "(2, 3)");
+}
+
+#[test]
+fn derives_of_one_type_each_write_an_instance() {
+    let src = "use Derives (Size, size, Label, labelled)\n\n\
+               @derive(Size, Label)\n\
+               data Light = Red | Green\n\n\
+               (size Light.Red, labelled Light.Red)\n";
+    assert_eq!(value(src), "(2, \"Light\")");
+}
+
+#[test]
+fn a_derives_instance_stands_beside_one_the_module_writes() {
+    // whose text starts where the derive's does: at the first byte
+    let src = "instance Derives.Label Light where\n  labelled x = \"mine\"\n\n\
+               @derive(Derives.Size)\n\
+               data Light = Red | Green\n\n\
+               (Derives.labelled Light.Red, Derives.size Light.Red)\n";
+    assert_eq!(value(src), "(\"mine\", 2)");
 }
 
 #[test]

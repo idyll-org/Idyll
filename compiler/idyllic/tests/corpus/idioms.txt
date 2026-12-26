@@ -2804,7 +2804,7 @@ all r x = (toResult (th r x), (case toResult (tl r x) of { Ok n -> n; Err ys -> 
 (all RI 4, all RF 2.5, all RS "abc", all (RL RI) (1 :: Nil))
 %%%
 -- natives-at-every-kind
-use Std.Collections.MArray (MArray, new, write, freeze)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
 filled : (n : Int) -> MArray Int
 filled n = write (new n 1) 0 7
 gt : Int -> Array Int -> Int

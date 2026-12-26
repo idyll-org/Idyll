@@ -373,7 +373,7 @@ fn a_term_put_off_has_the_effects_it_has() {
 #[test]
 fn a_linear_value_given_to_a_term_put_off_is_used() {
     let src = format!(
-        "use Std.Collections.MArray (MArray, new, write, freeze)\n\n{}\
+        "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n{}\
          go : () -> (Array Int, Array Int)\ngo u =\n  let m = new 2 0\n      a = Wrap m\n  \
          in (freeze (write (unA a) 0 1), freeze (write m 1 2))\n\ngo ()\n",
         wraps("MArray Int")
