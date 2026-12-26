@@ -318,9 +318,9 @@ A goal, `?name`, is a part of the code not written yet: the checker says
 what type is wanted there and what is in scope, and the rest still checks.
 Tactic mode fills one a step at a time
 (`idyll-driver/src/notebook/tactic.rs`). `:tactic ?name` at the prompt, or
-`Space g t` with the cursor in a cell, begins it on code that checks but for its goals. The
-pane above the prompt then shows the goal worked on, under what is in scope
-there, and the prompt takes a tactic per line:
+`Space g t` with the cursor in a cell, begins it on code that checks but for
+its goals. The pane above the prompt then shows the goal worked on, under
+what is in scope there, and the prompt takes a tactic per line:
 
 | Tactic | What it puts in the goal's place |
 |---|---|

@@ -82,15 +82,17 @@ kind of name has a colour of its own:
 | Types                         | `#FFB07A` | `#B4541A` |
 | Modules and paths             | `#E0A3F5` | `#9A3FB8` |
 | Constructors                  | `#889FEC` | `#3F5BC4` |
-| Functions and operations      | `#FFE08A` | `#9A6A0E` |
+| Functions and operators       | `#FFE08A` | `#9A6A0E` |
 | Variables and parameters      | `#A5B7F2` | `#4A67D6` |
 | Numbers                       | `#FFD866` | `#8A5D08` |
 | Strings                       | `#A9DC76` | `#1E7A4F` |
-| Attributes                    | `#E6B66C` | `#8A6A2A` |
+| Attributes and goals          | `#E6B66C` | `#8A6A2A` |
 | Comments                      | `#8C898D` | `#5C6576` |
 
-Operators and punctuation are left the colour of the text. The window and the
-terminal's sixteen colours follow the same palette, with a royal blue accent.
+An effect's operations and macros are coloured as functions, and so is a
+local function. Punctuation, arrows and the operators built into the language
+are left the colour of the text. The window and the terminal's sixteen colours
+follow the same palette, with a royal blue accent.
 
 A type, a constructor and a module are all capitalised, and only the
 language server knows which is which, so those three are told apart by

@@ -33,12 +33,12 @@ use Attempt.*
 
 -- A new `TVar`, inside a transaction.
 @pub
-newTVar : {a : Type} -> (x : [] a) -> TVar a ! Stm
+newTVar : {a : Type} -> a -> TVar a ! Stm
 newTVar x = stmNew x
 
 -- A new `TVar`, outside one.
 @pub
-newTVarIO : {a : Type} -> (x : [] a) -> TVar a ! Thread
+newTVarIO : {a : Type} -> a -> TVar a ! Thread
 newTVarIO x = stmNewIO x
 
 -- What `tv` holds, as this transaction sees it.
@@ -51,11 +51,11 @@ readTVar tv =
 
 -- Make `tv` hold `x` when this transaction commits.
 @pub
-writeTVar : {a : Type} -> (tv : [] TVar a) -> (x : [] a) -> () ! Stm
+writeTVar : {a : Type} -> (tv : [] TVar a) -> a -> () ! Stm
 writeTVar tv x = stmWrite tv x
 
 @pub
-modifyTVar : {a : Type} -> (tv : [] TVar a) -> (f : [] (a -> a ! Stm)) -> () ! Stm
+modifyTVar : {a : Type} -> TVar a -> (a -> a ! Stm) -> () ! Stm
 modifyTVar tv f = writeTVar tv (f (readTVar tv))
 
 -- Give up for now: wait until something this transaction read changes,
@@ -83,7 +83,7 @@ attempt body =
 -- `first`, or `second` if `first` retries. What `first` wrote is dropped
 -- if it retries; what it read still counts.
 @pub
-orElse : {a : Type} -> (first : [] (() -> a ! Stm)) -> (second : [] (() -> a ! Stm)) -> a ! Stm
+orElse : {a : Type} -> (() -> a ! Stm) -> (second : [] (() -> a ! Stm)) -> a ! Stm
 orElse first second =
   let n = stmNest ()
   in case attempt first of
@@ -93,7 +93,7 @@ orElse first second =
 
 -- Run `body` as one transaction, as many times as it takes.
 @pub
-atomically : {a : Type} -> (body : [] (() -> a ! Stm)) -> a ! {Thread, Div}
+atomically : {a : Type} -> (() -> a ! Stm) -> a ! {Thread, Div}
 atomically body =
   let b = stmBegin ()
   in case attempt body of
@@ -103,5 +103,5 @@ atomically body =
 
 -- What `tv` holds now, as a transaction of its own.
 @pub
-readTVarIO : {a : Type} -> (tv : [] TVar a) -> a ! {Thread, Div}
+readTVarIO : {a : Type} -> TVar a -> a ! {Thread, Div}
 readTVarIO tv = atomically (\u -> readTVar tv)
