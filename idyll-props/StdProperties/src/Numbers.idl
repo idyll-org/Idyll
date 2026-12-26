@@ -1,0 +1,244 @@
+-- `BigInt` against `Int` where a number fits one, and against the laws of
+-- arithmetic where it does not; the sized integers against the low bits of an
+-- `Int`; `Std.Num.Int`, `Bits` and `Float` against what they are said to be.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use StdProperties.Strings (integer)
+use Std.Bool (not)
+use Std.Cmp as O
+use Std.Maybe (withDefault)
+use Std.Num.BigInt (BigInt)
+use Std.Num.BigInt as B
+use Std.Num.Bits as T
+use Std.Num.Float as F
+use Std.Num.Int as I
+use Std.Num.Nat as N
+use Std.Ordering (Ordering, isEqual, isLess, show)
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, between, bool, element, vector)
+use Std.Collections.Vector as V
+
+-- --- making them -------------------------------------------------------------------
+
+-- What a limb of 31 bits is when a carry, or a guessed digit of a quotient,
+-- goes wrong: nothing, all ones, the top bit alone, and next to each.
+edges : V.Vector Int
+edges = V.fromList #[0, 2147483647, 1, 1073741824, 1073741823, 2147483646, 1073741825]
+
+limb : () -> Int ! Gen
+limb u
+  | bool () = withDefault 0 (element edges)
+  | otherwise = between 0 2147483648
+
+big : () -> BigInt ! Gen
+big u =
+  let limbs = vector 7 limb
+      size = V.foldl (\acc x -> B.add (B.mul acc (B.fromInt 2147483648)) (B.fromInt x)) B.zero limbs
+  in if bool () then B.negate size else size
+
+-- One that is not zero.
+divisor : () -> BigInt ! Gen
+divisor u = let n = big () in if B.isZero n then B.one else n
+
+-- --- against an `Int` ----------------------------------------------------------------
+
+@test
+bigIntIsAnInt : () -> () ! {Test, Process}
+bigIntIsAnInt u =
+  forEvery 500 (\v -> (integer (), integer (), between 0 80)) (\(a, b, k) ->
+    let x = B.fromInt a
+        y = B.fromInt b
+        low = B.toIntWrapping
+        _ = assertEq (B.toString x) (showInt a) "`toString`"
+        _ = assertEq (B.toIntExact x) (Just a) "`toIntExact` of `fromInt`"
+        -- a sum or a product past an `Int` wraps round to the same low bits
+        _ = assertEq (low (x + y), low (x - y), low (x * y)) (a + b, a - b, a * b) "`+`, `-` and `*`, their low 64 bits"
+        _ = assertEq (show (B.compare x y), x == y) (show (O.compare a b), a == b) "`compare` and `==`"
+        _ = assertEq (B.sign x, B.isEven x, B.isOdd x) (I.signum a, I.isEven a, I.isOdd a) "`sign`, `isEven` and `isOdd`"
+        _ = assertEq (low (B.andBits x y), low (B.orBits x y), low (B.xorBits x y)) (T.bitAnd a b, T.bitOr a b, T.bitXor a b)
+              "`andBits`, `orBits` and `xorBits`"
+        _ = assertEq (low (B.notBits x)) (T.bitNot a) "`notBits`"
+        _ = assertEq (B.testBit x k) (if k < 64 then T.testBit a k else a < 0) "`testBit`, the sign going on for ever"
+        _ = assertEq (low (B.shiftRight x k)) (T.shr a (I.min k 63)) "`shiftRight`"
+        _ = assertEq (low (B.shiftLeft x k)) (if k < 64 then T.shl a k else 0) "`shiftLeft`"
+    in if b == 0 or (b == 0 - 1 and a == leastInt)
+      then ()
+      else assertEq (B.toIntExact (x / y), B.toIntExact (x % y)) (Just (a / b), Just (a % b)) "`/` and `%`")
+
+-- (its opposite is no `Int`, so dividing it by -1 is where the two part)
+leastInt : Int
+leastInt = 0 - 9223372036854775807 - 1
+
+-- --- laws ------------------------------------------------------------------------------
+
+@test
+bigIntsAddAndMultiply : () -> () ! {Test, Process}
+bigIntsAddAndMultiply u =
+  forEvery 400 (\v -> (big (), big (), big ())) (\(x, y, z) ->
+    let _ = assertEq (x + y - y) x "`x + y - y`"
+        _ = assertEq (x + y) (y + x) "`+`, either way round"
+        _ = assertEq ((x + y) + z) (x + (y + z)) "`+`, either two first"
+        _ = assertEq (x - y) (B.negate (y - x)) "`-`, the other way round"
+        _ = assertEq (x * y) (y * x) "`*`, either way round"
+        _ = assertEq ((x * y) * z) (x * (y * z)) "`*`, either two first"
+        _ = assertEq (x * (y + z)) (x * y + x * z) "`*` over `+`"
+        _ = assertEq (B.sign (x * y)) (B.sign x * B.sign y) "the sign of a product"
+        _ = assertEq (B.sign (x - y)) (signOf (B.compare x y)) "`compare`, against the sign of the difference"
+        _ = assertEq (B.max x y + B.min x y) (x + y) "`max` and `min`"
+    in assertEq (B.abs x) (if B.isNegative x then B.negate x else x) "`abs`")
+
+signOf : Ordering -> Int
+signOf o
+  | isLess o = 0 - 1
+  | isEqual o = 0
+  | otherwise = 1
+
+@test
+bigIntsDivide : () -> () ! {Test, Process}
+bigIntsDivide u =
+  forEvery 600 (\v -> (big () * (if bool () then big () else B.one), divisor ())) (\(x, y) ->
+    let (q, r) = B.quotRem x y
+        (d, m) = B.divMod x y
+        _ = assertEq (q * y + r) x "the quotient times the divisor, and the remainder"
+        _ = assertEq (B.lessThan (B.abs r) (B.abs y)) True "a remainder smaller than the divisor"
+        _ = assertEq (B.isZero r or B.sign r == B.sign x) True "the remainder's sign, the dividend's"
+        _ = assertEq (x / y, x % y) (q, r) "`/` and `%`, against `quotRem`"
+        _ = assertEq (d * y + m) x "`divMod`'s, together"
+        _ = assertEq (B.isZero m or B.sign m == B.sign y) True "`divMod`'s remainder's sign, the divisor's"
+        _ = assertEq (B.lessThan (B.abs m) (B.abs y)) True "`divMod`'s remainder, smaller than the divisor"
+        _ = assertEq (B.floorDiv x y, B.floorMod x y) (d, m) "`floorDiv` and `floorMod`"
+    in assertEq (B.quotRem (x * y) y) (x, B.zero) "a product divided by what made it")
+
+@test
+bigIntsShareDivisors : () -> () ! {Test, Process}
+bigIntsShareDivisors u =
+  forEvery 200 (\v -> (divisor (), divisor (), divisor ())) (\(x, y, z) ->
+    let g = B.gcd x y
+        root = B.sqrt (B.abs x)
+        _ = assertEq (B.sign g) 1 "`gcd`, above zero"
+        _ = assertEq (x % g, y % g) (B.zero, B.zero) "`gcd` divides both"
+        _ = assertEq (B.gcd (x / g) (y / g)) B.one "nothing is left to divide both"
+        _ = assertEq (B.gcd (x * z) (y * z)) (g * B.abs z) "`gcd` of multiples"
+        _ = assertEq (g * B.lcm x y) (B.abs (x * y)) "`gcd` times `lcm`"
+        _ = assertEq (B.lessThan (B.abs x) (root * root)) False "`sqrt`, not too large"
+    in assertEq (B.lessThan (B.abs x) (B.pow (root + B.one) 2)) True "`sqrt`, not too small")
+
+@test
+bigIntsAreWritten : () -> () ! {Test, Process}
+bigIntsAreWritten u =
+  forEvery 300 (\v -> (big (), between 2 37)) (\(x, radix) ->
+    let _ = assertEq (B.fromString (B.toString x)) (Just x) "`fromString` of `toString`"
+        _ = assertEq (B.fromStringRadix radix (B.toStringRadix radix x)) (Just x) "read back in the base it was written in"
+        _ = assertEq (B.fromHex (B.toHex x)) (Just x) "`fromHex` of `toHex`"
+        _ = assertEq (B.fromStringRadix 2 (B.toStringRadix 2 x)) (Just x) "in base 2"
+        written = B.toStringRadix 2 (B.abs x)
+    in assertEq (B.bitLength x) (if B.isZero x then 0 else stringByteLength written) "`bitLength`, against the digits of base 2")
+
+@test
+bigIntsHaveBits : () -> () ! {Test, Process}
+bigIntsHaveBits u =
+  forEvery 300 (\v -> (big (), big (), between 0 130)) (\(x, y, k) ->
+    let power = B.pow (B.fromInt 2) k
+        _ = assertEq (B.shiftLeft x k) (x * power) "`shiftLeft`, against a power of two"
+        _ = assertEq (B.shiftRight x k) (B.floorDiv x power) "`shiftRight`, against a power of two"
+        _ = assertEq (B.andBits x y + B.orBits x y) (x + y) "`andBits` and `orBits`"
+        _ = assertEq (B.orBits x y - B.andBits x y) (B.xorBits x y) "`xorBits`, against the two"
+        _ = assertEq (B.notBits x) (B.negate x - B.one) "`notBits`"
+        _ = assertEq (B.testBit x k) (B.isOdd (B.shiftRight x k)) "`testBit`"
+        size = B.abs x
+    in assertEq (B.popCount size) (M.count 0 (B.bitLength x) |> M.keep (B.testBit size) |> M.size) "`popCount`")
+
+-- --- the sized integers -----------------------------------------------------------------
+
+-- Arithmetic at a width is an `Int`'s, its low bits kept: `at` keeps them.
+wraps : {w : Type} -> Add w => Sub w => Mul w => PartialEq w => Debug w => String -> (Int -> w) -> Int -> Int -> () ! Test
+wraps name at a b =
+  let _ = assertEq (at a + at b) (at (a + b)) "`+` at ${name}"
+      _ = assertEq (at a - at b) (at (a - b)) "`-` at ${name}"
+  in assertEq (at a * at b) (at (a * b)) "`*` at ${name}"
+
+-- The low `width` bits of `n`, read with a sign or without.
+lowBits : Int -> Bool -> Int -> Int
+lowBits width signed n
+  | signed = T.shr (T.shl n (64 - width)) (64 - width)
+  | otherwise = T.ushr (T.shl n (64 - width)) (64 - width)
+
+@test
+sizedIntegersWrap : () -> () ! {Test, Process}
+sizedIntegersWrap u =
+  forEvery 400 (\v -> (integer (), integer ())) (\(a, b) ->
+    let _ = wraps "Int8" toInt8 a b
+        _ = wraps "Int16" toInt16 a b
+        _ = wraps "Int32" toInt32 a b
+        _ = wraps "UInt8" toUInt8 a b
+        _ = wraps "UInt16" toUInt16 a b
+        _ = wraps "UInt32" toUInt32 a b
+        _ = wraps "UInt64" toUInt64 a b
+        _ = assertEq (toInt (toInt8 a), toInt (toInt16 a), toInt (toInt32 a)) (lowBits 8 True a, lowBits 16 True a, lowBits 32 True a)
+              "an `Int` of a signed one"
+        _ = assertEq (toInt (toUInt8 a), toInt (toUInt16 a), toInt (toUInt32 a)) (lowBits 8 False a, lowBits 16 False a, lowBits 32 False a)
+              "an `Int` of an unsigned one"
+        _ = assertEq (toInt (toUInt64 a)) a "an `Int` of a `UInt64`"
+        x = lowBits 32 False a
+        y = I.max 1 (lowBits 32 False b)
+    in assertEq (toInt (toUInt32 x / toUInt32 y), toInt (toUInt32 x % toUInt32 y)) (x / y, x % y) "`/` and `%` at UInt32")
+
+-- --- `Std.Num.Int`, `Bits`, `Nat` ----------------------------------------------------------
+
+@test
+intsKeepTheirLaws : () -> () ! {Test, Process}
+intsKeepTheirLaws u =
+  forEvery 400 (\v -> (integer (), between (0 - 300) 300, between (0 - 300) 300, between 0 64)) (\(n, a, b, k) ->
+    let g = I.gcd a b
+        _ = assertEq (B.toIntExact (B.gcd (B.fromInt a) (B.fromInt b)), B.toIntExact (B.lcm (B.fromInt a) (B.fromInt b))) (Just g, Just (I.lcm a b))
+              "`gcd` and `lcm`, against BigInt's"
+        _ = assertEq (I.signum n * I.abs n) n "`signum` times `abs`"
+        _ = assertEq (I.max a b + I.min a b, a <= I.max a b) (a + b, True) "`max` and `min`"
+        _ = assertEq (I.clamp a (a + 9) b) (if b < a then a else if b > a + 9 then a + 9 else b) "`clamp`"
+        _ = assertEq (I.pow a (N.fromInt 5)) (a * a * a * a * a) "`pow`"
+        _ = assertEq (T.testBit (T.setBit n k) k, T.testBit (T.clearBit n k) k, T.testBit (T.flipBit n k) k) (True, False, not (T.testBit n k))
+              "`setBit`, `clearBit` and `flipBit`"
+        _ = assertEq (T.popCount n) (M.count 0 64 |> M.keep (T.testBit n) |> M.size) "`popCount`"
+        x = I.abs a
+        y = I.abs b
+        (p, q) = (N.fromInt x, N.fromInt y)
+        _ = assertEq (N.toInt (N.plus p q), N.toInt (N.times p q), N.toInt (N.minus p q)) (x + y, x * y, I.max 0 (x - y)) "`Nat`'s `plus`, `times` and `minus`"
+    in assertEq (show (N.compare p q), N.toInt (N.max p q)) (show (I.compare x y), I.max x y) "`Nat`'s `compare` and `max`")
+
+-- --- floats --------------------------------------------------------------------------------
+
+-- Eighths are exact, so what is said of them is exact too.
+@test
+floatsRound : () -> () ! {Test, Process}
+floatsRound u =
+  forEvery 400 (\v -> between 0 160000 - 80000) (\n ->
+    let x = toFloat n / 8.0
+        down = B.toIntExact (B.floorDiv (B.fromInt n) (B.fromInt 8)) |> withDefault 0
+        whole = n % 8 == 0
+        half = I.abs n + 4
+        _ = assertEq (floor x) down "`floor`"
+        _ = assertEq (F.ceil x) (if whole then down else down + 1) "`ceil`"
+        _ = assertEq (F.round x) (I.signum n * (half / 8)) "`round`, a half away from zero"
+        _ = assertEq (F.abs x) (toFloat (I.abs n) / 8.0) "`abs`"
+    in assertEq (F.sqrt (x * x)) (F.abs x) "`sqrt` of a square")
+
+-- Where a function is only near its answer, how far off it may be.
+near : Float -> Float -> String -> () ! Test
+near got want what =
+  assertEq (F.abs (got - want) <= 0.000000000001 * F.max 1.0 (F.abs want)) True "${what}: ${got} for ${want}"
+
+@test
+floatsKeepTheirLaws : () -> () ! {Test, Process}
+floatsKeepTheirLaws u =
+  forEvery 200 (\v -> (between 0 200000 - 100000, 1 + between 0 100000)) (\(n, m) ->
+    let x = toFloat n / 10000.0
+        y = toFloat m / 1000.0
+        _ = near (F.sin x * F.sin x + F.cos x * F.cos x) 1.0 "`sin` squared and `cos` squared"
+        _ = near (F.sin (x + F.pi)) (0.0 - F.sin x) "`sin`, half a turn on"
+        _ = near (F.ln (F.exp x)) x "`ln` of `exp`"
+        _ = near (F.exp (F.ln y)) y "`exp` of `ln`"
+        _ = near (F.sqrt y * F.sqrt y) y "`sqrt`, squared"
+        _ = near (F.pow y 3.0) (y * y * y) "`pow`"
+        _ = near (F.tan (F.atan x)) x "`tan` of `atan`"
+    in near (F.hypot x y) (F.sqrt (x * x + y * y)) "`hypot`")

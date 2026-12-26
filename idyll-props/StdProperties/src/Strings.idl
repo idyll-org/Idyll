@@ -193,6 +193,7 @@ stringsAreBuilt u =
     in assertEq (S.unlines #[s, t]) (s ++ "\n" ++ t ++ "\n") "`unlines`")
 
 -- An `Int` near where one ends, near 0, or anywhere between.
+@pub
 integer : () -> Int ! Gen
 integer u
   | kind == 0 = between 0 100
