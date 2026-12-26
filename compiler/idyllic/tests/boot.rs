@@ -665,6 +665,9 @@ const TYPE_CORNERS: &[&str] = &[
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
     "pair : {a : Type} -> a -> (a, a)\npair x = (x, x)\nfirst : {a b : Type} -> (a, b) -> a\nfirst p = case p of\n  (x, y) -> x",
+    // ...and a recursion handed to a function whose parameter's grade is a
+    // variable, which the grade being worked out solves
+    "app : {r : Grade} -> (f : (y : [r] Int) -> Int) -> (x : [r] Int) -> Int\napp f x = f x\nc1 : Int -> Int\nc1 n = if n <= 0 then 0 else n + (n - 1 |> c1)\nc2 : Int -> Int\nc2 n = if n <= 0 then 0 else n + (c2 <| n - 1)\nc3 : Int -> Int\nc3 n = if n <= 0 then 0 else n + app c3 (n - 1)",
     // signatures generalised over what they leave out
     "data Vec : Int -> Type -> Type where\n  VNil : Vec 0 a\nlen : Vec n a -> Int\nlen v = 0",
     "id2 : a -> a\nid2 x = x\nk : a -> b -> a\nk x y = x",
