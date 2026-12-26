@@ -704,8 +704,9 @@ lifted, the rounds that learn what a part made a `def` of its own wants,
 given two values at once, partial applications, constructors, `case`,
 handlers and the resumptions of operations with types of their own, values
 put in and taken out of `any`, the natives that are the runtime's
-primitives, the answer shown (data, tuples, strings escaped, arrays), and
-the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+primitives, the answer shown (data, tuples, strings escaped, arrays, each
+known by its type written out with a metavariable in it as `_`,
+`Typer.shownKey`), and the table. Sized integer and `Float32` literals are an `Int` or a `Float`
 converted: a `Float32`'s the shortest text of the `f32`, widened to the
 `f64` it is (`float32ToFloat`) and printed as one. `Pipes.idl` is `lower/pipes.rs`: once
 the program is pruned, Std's `x |> f` and `f <| x` given all they
