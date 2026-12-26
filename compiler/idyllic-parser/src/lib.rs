@@ -2780,6 +2780,31 @@ fn tuple_term(mut items: Vec<LTerm>, span: Span) -> LTerm {
     })
 }
 
+/// `wanted => body`: an auto binder with no name for the trait `wanted` is,
+/// or one for each of a list of them, `(C a, D b)`, in order. A list was
+/// read as the tuple it would be anywhere else; an auto argument that is a
+/// tuple is written `{auto p : (a, b)}`.
+fn constrained(wanted: &LTerm, body: LTerm, span: Span) -> LTerm {
+    fn traits<'t>(t: &'t LTerm, out: &mut Vec<&'t LTerm>) {
+        if let Term::App(f, rest) = &t.node {
+            if let Term::App(tuple, first) = &f.node {
+                if matches!(&tuple.node, Term::Var(x) if x.node == idyllic_ast::TUPLE) {
+                    traits(first, out);
+                    return traits(rest, out);
+                }
+            }
+        }
+        out.push(t);
+    }
+    let mut each = Vec::new();
+    traits(wanted, &mut each);
+    // (the first's from the parenthesis the list starts with)
+    each.iter().enumerate().rev().fold(body, |body, (i, &t)| {
+        let from = if i == 0 { span.start } else { t.span.start };
+        Spanned::new(Term::Pi(None, Icit::Auto, None, Box::new(t.clone()), Box::new(body)), Span::new(from, span.end))
+    })
+}
+
 /// The same, as a pattern.
 fn tuple_pattern(mut items: Vec<LPat>, span: Span) -> LPat {
     let last = items.pop().expect("at least one");
@@ -3021,12 +3046,14 @@ where
             });
 
         // `a -> b`; and `C a => b`, a constraint, which is an auto binder
-        // with no name: `{auto _ : C a} -> b`
+        // with no name: `{auto _ : C a} -> b`; and `(C a, D b) => t`,
+        // several, which is `C a => D b => t`
         let arrow = ann
             .then(choice((just(Token::RArrow).to(Icit::Explicit), just(Token::RFatArrow).to(Icit::Auto))).then(comp(term.clone())).or_not())
             .map_with(|(lhs, rhs), e| match rhs {
                 None => lhs,
                 // (from a parenthesis it starts with to one it ends with)
+                Some((Icit::Auto, rhs)) => constrained(&lhs, rhs, span_of(e.span())),
                 Some((icit, rhs)) => {
                     let span = span_of(e.span());
                     Spanned::new(Term::Pi(None, icit, None, Box::new(lhs), Box::new(rhs)), span)

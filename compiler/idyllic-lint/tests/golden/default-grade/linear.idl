@@ -1,0 +1,18 @@
+@linear
+
+dup : (x : [] Int) -> (Int, Int)
+dup x = (x, x)
+
+apply : ((x : [] Int) -> Int) -> Int
+apply f = f 1
+
+data Handler = On ((x : [] Int) -> Int)
+
+effect Ask where
+  ask : (key : [] String) -> Int
+
+trait Scale (a : Type) where
+  scale : (by : [] Int) -> a -> a
+
+twice : Int
+twice = (\(x : [] Int) -> x + x) 1

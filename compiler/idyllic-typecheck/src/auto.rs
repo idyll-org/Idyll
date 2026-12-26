@@ -18,6 +18,7 @@
 //! chosen overload is, and an auto argument found at once goes straight
 //! into the term.
 
+use super::unwritten::Unwritten;
 use super::*;
 use crate::value::Elim;
 
@@ -573,6 +574,7 @@ impl Checker {
             ahead_uses: self.ahead_uses.len(),
             linear_wants: self.linear_wants.len(),
             row_wants: self.row_wants.len(),
+            unwritten: self.unwritten.as_ref().map_or((0, 0), Unwritten::mark),
         }
     }
 
@@ -592,6 +594,9 @@ impl Checker {
         self.ahead_uses.truncate(mark.ahead_uses);
         self.linear_wants.truncate(mark.linear_wants);
         self.row_wants.truncate(mark.row_wants);
+        if let Some(u) = &mut self.unwritten {
+            u.roll_back(mark.unwritten);
+        }
         // (what those left were waiting on, if it was made since, is
         // forgotten, its number to be another's: they are looked at again)
         self.autos_waiting.removed(mark.deferred_autos);
@@ -1017,6 +1022,8 @@ pub(super) struct Mark {
     ahead_uses: usize,
     linear_wants: usize,
     row_wants: usize,
+    /// what was noted of the grades written (see [`unwritten`])
+    unwritten: (usize, usize),
 }
 
 /// Whether a hint whose type comes to `hint` could give what comes to

@@ -1063,3 +1063,13 @@ mod json {
         }
     }
 }
+
+/// A trait is named past what it wants, one superclass or a list of them.
+#[test]
+fn a_trait_with_superclasses_has_its_own_name() {
+    let src = "trait Eq a => Ord a where\n  le : a -> a -> Bool\n\ntrait (Eq a, Show a) => Key a where\n  key : a -> Int\n";
+    let tree = read("Supers.idl", src);
+    assert_eq!(tree.errors, vec![]);
+    let ids: Vec<&str> = tree.declarations.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["trait:Ord", "trait:Ord/le", "trait:Key", "trait:Key/key"]);
+}
