@@ -72,9 +72,9 @@ In an application, the head is met, then each argument; and something is
 called once as many arguments are met as the head takes before it does
 anything (its lambdas, or a native's parameters, arity and proofs, or a
 primitive's arity), and again at each after that. A head that is not known is
-called at each argument, any other at its last if it is given fewer than it
-takes, and a constructor is never called until its last. A constant that
-computes, where it is met, is a call too.
+called at each argument, and any other at its last, if it is given fewer than
+it takes; so is a constructor. A constant that computes, where it is met, is a
+call too.
 
 What computes nothing: a variable, a literal, a primitive, a type or something
 erased, an instance, a constant that is no recursive definition, and a
