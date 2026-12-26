@@ -1111,6 +1111,14 @@ const SOUNDNESS_CORNERS: &[&str] = &[
     "trait Show (a : Type) where\n  show : a -> String\n\ninstance Show Int where\n  show n = showInt n\n\ninstance Show a => Show (List a) where\n  show Nil = \"\"\n  show (x :: xs) = show x ++ show xs\n\ndata A = A (List B)\n\ndata B = B (List A)\n\ninstance Show A where\n  show (A.A bs) = show bs\n\ninstance Show B where\n  show b = show (A.A (b :: Nil) :: Nil)\n",
     "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (b, b)\n",
     "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (a, b)\n",
+    // a call thrown away by an equation a match chooses (`soundness_ends.rs`)
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = g True (f (x :: xs))\n",
+    "data P = P Int Int\n\nfirst : P -> Int\nfirst (P.P a b) = a\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = first (P.P 3 (f (x :: xs)))\n",
+    "later : Bool -> Int -> Int\nlater True = \\x -> 3\nlater False = \\x -> x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = later True (f (x :: xs))\n",
+    "orElse : Int -> Maybe Int -> Int\norElse d Nothing = d\norElse d (Just x) = x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = orElse (f (x :: xs)) (Just 3)\n",
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = g True (g False (f (x :: xs)))\n",
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nrecord R = { yes : Bool }\n\nr : Bool -> R\nr b = R { yes = b }\n\npick : R -> Int -> Int\npick r x = g r.yes x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = pick (r True) (f (x :: xs))\n",
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nh : (Int -> Int) -> Int\nh k = 3\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = h (\\y -> g True (f xs))\n",
     // a recursion inside another, known by what is around it (`soundness_nested.rs`)
     "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata T = A | B | C\n\nuse T.*\n\ntrait Num2 (a : Type) where\n  num : Nat2\n\ninstance ia : Num2 Int where\n  num = Z\n\ninstance ib : Num2 Int where\n  num = S Z\n\ntrait Tr (a : Type) where\n  base : a -> Nat2\n  f : a -> Nat2 -> Nat2\n  f x m = let { g : Nat2 -> Nat2; g Z = base x; g (S k) = g k } in g m\n\ninstance Tr T where\n  base _ = Z\n\ninstance Tr Nat2 where\n  base _ = S Z\n\ne : (m : Nat2) -> Same (f A m) (f Z m)\ne m = Same.Refl\n",
     "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\nap : (Nat2 -> Void) -> Nat2 -> Void\nap k n = go n\n  where\n    go : Nat2 -> Void\n    go Z = k n\n    go (S m) = go m\n\nf : Nat2 -> Void\nf n = ap f n\n",
