@@ -93,6 +93,14 @@ pub struct CompiledPackage {
     pub symbols: Vec<(usize, String, String)>,
     /// what its metavariables were solved with, which its code may mention
     pub meta_solutions: Vec<Option<Rc<Core>>>,
+    /// its recursive definitions inside others that a type names applied to
+    /// what is around them, and to how much (see [`super::around`])
+    #[serde(default)]
+    pub around: Vec<(usize, usize)>,
+    /// the types of those inside others that give types, as functions of
+    /// what is around them
+    #[serde(default)]
+    pub families: Vec<(usize, Rc<Core>)>,
     /// its definitions offered to the search for an auto argument
     #[serde(default)]
     pub hints: Vec<usize>,
@@ -162,7 +170,13 @@ impl Checker {
             self.effects.extend(p.effects.iter().cloned());
             self.ops.extend(p.ops.iter().cloned());
             self.natives.extend(p.natives.iter().cloned());
+            self.around.extend(p.around.iter().copied());
+            for (u, family) in &p.families {
+                let family = self.eval(&empty, family);
+                self.families.insert(*u, family);
+            }
         }
+        self.recursions = Rc::new(deps.iter().map(|p| super::judging::Recursions::of(p, &ctx)).collect());
         ctx
     }
 
@@ -264,7 +278,7 @@ impl Checker {
                 }
             }
             if let (hir::BindGroup::NonRec(b), Some((name, rhs))) = (group, wrap) {
-                code.extend(b.name.unique.map(|u| (u, name.clone(), rhs.clone())));
+                code.extend(b.name.unique.map(|u| (u, name.clone(), self.without_around(rhs))));
             }
         }
         let first_own = ctx.binders.iter().position(|b| own(&b.key));
@@ -288,6 +302,8 @@ impl Checker {
             natives: self.natives.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, n)| (*u, *n)).collect(),
             base,
             lets: code,
+            // (its code as it runs; what the types see of it says what is
+            // around a definition inside another)
             rec_defs: rec_defs
                 .iter()
                 .filter(|d| own_set.contains(&d.unique))
@@ -295,13 +311,23 @@ impl Checker {
                     // (a top-level one's type is its constant's)
                     let ty = self.constants.get(&d.unique).filter(|_| d.local);
                     let ty = ty.map(|ty| self.close_at(ctx, d.lvl, d.from, &self.quote(d.lvl, ty.clone())));
-                    RecDef { ty, ..d.clone() }
+                    let ty = ty.map(|ty| self.without_around(&ty));
+                    RecDef { ty, core: self.without_around(&d.core), ..d.clone() }
                 })
                 .collect(),
-            body,
+            body: body.map(|(core, ty)| (self.without_around(&core), self.without_around(&ty))),
             main: false,
             symbols: Vec::new(),
-            meta_solutions,
+            meta_solutions: meta_solutions.iter().map(|c| c.as_ref().map(|c| self.without_around(c))).collect(),
+            around: {
+                let mut around: Vec<(usize, usize)> = self.around.iter().filter(|(u, _)| own_set.contains(u)).map(|(u, n)| (*u, *n)).collect();
+                around.sort_unstable();
+                around
+            },
+            families: {
+                let inner = rec_defs.iter().filter(|d| d.local && own_set.contains(&d.unique));
+                inner.filter_map(|d| Some((d.unique, self.family(ctx, d.unique)?))).collect()
+            },
             hints: {
                 let mut hints: Vec<usize> = self.hints.iter().copied().filter(|u| own_set.contains(u)).collect();
                 hints.sort_unstable();
@@ -514,6 +540,8 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             rec_defs: _, // relocated above
             body: _, // relocated above
             instance_fields: _, // zonked above
+            around,
+            families,
             uniques,
             names,
             constants,
@@ -559,6 +587,8 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.effects.extend(effects.iter().cloned());
         out.ops.extend(ops.iter().cloned());
         out.natives.extend(natives.iter().cloned());
+        out.around.extend(around.iter().copied());
+        out.families.extend(families.iter().cloned());
         out.lets.extend(lets);
         out.rec_defs.extend(rec_defs);
         out.body = body;

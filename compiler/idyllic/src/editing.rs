@@ -232,6 +232,7 @@ fn nothing() -> Program {
         uses: Vec::new(),
         visibility: Vec::new(),
         terminating: Vec::new(),
+        judged: Vec::new(),
         tests: Vec::new(),
         exports: Vec::new(),
         extracts: Vec::new(),
