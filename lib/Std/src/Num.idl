@@ -28,7 +28,7 @@ Float64 = Float
 -- as functions cannot. And no literal is read through it: an integer is
 -- `Integer`'s and a number with a point `Floating`'s.
 @pub
-trait Add a => Sub a => Mul a => Num (a : Type) where
+trait (Add a, Sub a, Mul a) => Num (a : Type) where
 
 -- An integer type, a `Num` in order, so code for any integer type asks for
 -- this alone. It is what its conversions go through; and what an integer
@@ -37,7 +37,7 @@ trait Add a => Sub a => Mul a => Num (a : Type) where
 -- number of times, as counting one out takes (`Nat`'s does), and a literal
 -- is a constant.
 @pub
-trait Num a => PartialOrd a => Integer (a : Type) where
+trait (Num a, PartialOrd a) => Integer (a : Type) where
   toInt : a -> Int
   toFloat : a -> Float
   fromInt : (n : [] Int) -> a
