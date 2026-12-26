@@ -275,6 +275,11 @@ fn well_placed(text: &str, code: &str, tokens: &Value) -> Result<(), String> {
         if (line, col) < last {
             return Err(format!("two coloured tokens overlap\nline {line}, column {col}, {written:?}"));
         }
+        let wordy = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let cuts = |at: usize| wordy(text[..at].chars().next_back()) && wordy(text[at..].chars().next());
+        if cuts(from) || cuts(to) {
+            return Err(format!("a coloured token is a piece of a word\nline {line}, column {col}, {written:?}"));
+        }
         last = (line, col + len);
         if code.get(from..to) != Some(written) {
             return Err(format!("a coloured token is not in the code\nline {line}, column {col}, {written:?}"));

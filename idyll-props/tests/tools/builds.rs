@@ -2,7 +2,7 @@
 //! the rest: it says and makes what compiling everything would have.
 
 use crate::{scratch, write};
-use idyll::pipeline::{self, BuildOutput};
+use idyll::pipeline;
 use idyll::Profile;
 use idyll_props::check::holds;
 use idyll_props::read::first_difference;
@@ -20,26 +20,33 @@ const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live
 /// not check, or checks only with one text of another file.
 const FILES: &[(&str, &[&str])] = &[
     ("App/src/Main.idl", &[
-        "use Text (label)\nuse Util (double)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (double 21))\n",
+        "use Text (label)\nuse Util (Shape, area)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (area (Shape.Square 4)))\n",
         // a comment: everything after it is elsewhere
-        "-- é\nuse Text (label)\nuse Util (double)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (double 21))\n",
-        "use Text (label)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label 5)\n",
+        "-- é\nuse Text (label)\nuse Util (Shape, area)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (area (Shape.Square 4)))\n",
+        "use Text (label)\nuse Util (double)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (double 21))\n",
         "use App.Extra (extra)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label extra)\n",
         "use Text (label)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label \"five\")\n",
         "main : () -> () ! Eff\nmain () = putStrLn (label 5\n",
     ]),
     ("App/src/Extra.idl", &["", "@pub(pkg)\nextra : Int\nextra = 7\n", "@pub(pkg)\nextra : Int\nextra = 1 + 1\n", "extra : Int\nextra = 7\n"]),
     ("Text/src/Lib.idl", &[
-        "use Util (Shape, area)\n\n@pub\nlabel : Int -> String\nlabel n = \"<${n + area (Shape.Circle n)}>\"\n",
+        "use Text.Words (word)\n\n@pub\nlabel : Int -> String\nlabel n = \"${word} ${n}\"\n",
         "use Util (Shape, area)\n\n@pub\nlabel : Int -> String\nlabel n = \"(${area (Shape.Circle n)})\"\n",
         // the type another package uses it at
         "@pub\nlabel : String -> String\nlabel s = s\n",
         // a warning, said again when the package is read back
         "@pub\nlabel : Int -> String\nlabel n = case n of\n  _ -> \"any\"\n  0 -> \"none\"\n",
-        "use Text.Words (word)\n\n@pub\nlabel : Int -> String\nlabel n = \"${word} ${n}\"\n",
+        "use Util (Shape, area)\n\n@pub\nlabel : Int -> String\nlabel n = \"<${n + area (Shape.Circle n)}>\"\n",
         "@pub\nlabel : Int -> String\nlabel n = n\n",
     ]),
-    ("Text/src/Words.idl", &["", "@pub(pkg)\nword : String\nword = \"one\"\n", "@pub(pkg)\nword : String\nword = \"two\"\n"]),
+    // (a part of its package, kept by itself, and compiled again for a
+    // change to another package it uses)
+    ("Text/src/Words.idl", &[
+        "use Util (double)\n\n@pub(pkg)\nword : String\nword = \"${double 1}\"\n",
+        "@pub(pkg)\nword : String\nword = \"one\"\n",
+        "use Util (area, Shape)\n\n@pub(pkg)\nword : String\nword = \"${area (Shape.Square 2)}\"\n",
+        "",
+    ]),
     ("Util/src/Lib.idl", &[
         "@pub\ndouble : Int -> Int\ndouble x = x * 2\n\n@pub\ndata Shape = Circle Int | Square Int\n\n@pub\narea : Shape -> Int\narea (Shape.Circle r) = r * 3\narea (Shape.Square n) = n * n\n",
         // the constructors the other way round, and a body
@@ -48,6 +55,8 @@ const FILES: &[(&str, &[&str])] = &[
         "helper : Int -> Int\nhelper n = n + 1\n\n@pub\ndouble : Int -> Int\ndouble x = helper x + x\n\n@pub\ndata Shape = Circle Int | Square Int\n\n@pub\narea : Shape -> Int\narea s = 4\n",
         // `double` gone, and `Shape` there
         "@pub\ndata Shape = Circle Int | Square Int\n\n@pub\narea : Shape -> Int\narea s = 4\n",
+        // `double` of another type, which what embeds it in a string takes too
+        "@pub\ndouble : Int -> String\ndouble x = \"twice ${x}\"\n\n@pub\ndata Shape = Circle Int | Square Int\n\n@pub\narea : Shape -> Int\narea s = 4\n",
         "@pub\ndouble : Int -> Int\ndouble x = x *\n",
     ]),
     ("Util/Idyll.toml", &["[package]\nname = \"Util\"\n", "[package]\nname = \"Util\"\nversion = \"0.2.0\"\n", "[package]\nname = \"Utility\"\n"]),
@@ -59,10 +68,23 @@ const REST: &[(&str, &str)] = &[
     ("Text/Idyll.toml", "[package]\nname = \"Text\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n"),
 ];
 
-/// One change: a file, and which of its texts it has now. More often than
-/// not it is the first, so that what one change broke another mends.
+/// A change: a file, and a number for which of its other texts it has next
+/// ([`next`]). The libraries more often than the rest, as what they say is
+/// what another package has to be compiled again for.
 fn change() -> impl Strategy<Value = (usize, usize)> {
-    (0..FILES.len()).prop_flat_map(|f| (Just(f), prop_oneof![1 => Just(0), 1 => 1..FILES[f].1.len()]))
+    let file = prop_oneof![2 => Just(0usize), 1 => Just(1), 4 => Just(2), 2 => Just(3), 6 => Just(4), 1 => Just(5)];
+    (file, 0..60usize)
+}
+
+/// Which text file `f` has after the one numbered `now`: every other time
+/// the first, if it has another, so that what one change broke another
+/// mends.
+fn next(f: usize, now: usize, n: usize) -> usize {
+    if now != 0 && n % 2 == 0 {
+        return 0;
+    }
+    let others: Vec<usize> = (1..FILES[f].1.len()).filter(|i| *i != now).collect();
+    others[n / 2 % others.len()]
 }
 
 /// The file `f` of the workspace at `root`, saying its text `n`.
@@ -99,15 +121,69 @@ fn as_tables(package: &CompiledPackage) -> CompiledPackage {
     p
 }
 
-/// What a build says, whole, its directory named `<root>`; and the Cut it
-/// comes to, if it is a program.
-fn said_and_made(root: &Path, out: &BuildOutput) -> (String, Option<String>) {
-    let mut said: String = out.problem.iter().map(|p| format!("{}: {}\n", p.filename, p.msg)).collect();
-    for r in &out.reported {
-        said += &idyllic_diagnostics::render_map(&r.diagnostics, &r.sources, OutputStyle::PLAIN);
+/// A build, as text that can be compared: its directory named `<root>`.
+struct Built {
+    said: String,
+    errors: usize,
+    /// the packages compiled, rather than read back
+    compiled: Vec<String>,
+    /// every package of it, whole
+    packages: String,
+    /// what it is linked and lowered to, if it is a program
+    cut: Option<String>,
+}
+
+/// The workspace at `root` built; and lowered, if `lowered`, which takes as
+/// long as compiling it.
+fn build(root: &Path, lowered: bool) -> Built {
+    let out = pipeline::build(&root.join("App"), Profile::Debug, &OPTIONS);
+    let unnamed = |text: String| text.replace(&*root.to_string_lossy(), "<root>");
+    let problem = out.problem.iter().map(|p| format!("{}: {}\n", p.filename, p.msg));
+    let said = problem.chain(out.reported.iter().map(|r| idyllic_diagnostics::render_map(&r.diagnostics, &r.sources, OutputStyle::PLAIN))).collect();
+    let program = lowered && out.errors() == 0 && out.runnable();
+    Built {
+        said: unnamed(said),
+        errors: out.errors(),
+        compiled: out.compiled.clone(),
+        packages: unnamed(out.program.iter().map(|p| format!("{:#?}\n", as_tables(p))).collect()),
+        cut: program.then(|| lower_compiled(&out.packages(), &OPTIONS, false).cut.expect("a program has its Cut")),
     }
-    let made = (out.errors() == 0 && out.runnable()).then(|| lower_compiled(&out.packages(), &OPTIONS, false).cut.expect("a program has its Cut"));
-    (said.replace(&*root.to_string_lossy(), "<root>"), made)
+}
+
+/// What `f` and `g` come to, each on a thread with the stack the compiler
+/// runs on.
+fn at_once<A: Send, B: Send>(f: impl FnOnce() -> A + Send, g: impl FnOnce() -> B + Send) -> (A, B) {
+    let on = || std::thread::Builder::new().stack_size(256 << 20);
+    std::thread::scope(|s| {
+        let (f, g) = (on().spawn_scoped(s, f).expect("a thread"), on().spawn_scoped(s, g).expect("a thread"));
+        (f.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), g.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+    })
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("a directory");
+    for f in std::fs::read_dir(from).expect("a directory").map(|f| f.expect("a file").path()) {
+        let to = to.join(f.file_name().expect("a name"));
+        if f.is_dir() {
+            copy(&f, &to);
+        } else {
+            std::fs::copy(&f, &to).expect("copied");
+        }
+    }
+}
+
+/// `changes` as the texts the files have, in turn. A file's last text, which
+/// is a mistake in most, is mended before anything else is done: nothing
+/// that depends on it is compiled until it is.
+fn turns(changes: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut state = vec![0; FILES.len()];
+    let one = |&(f, n): &(usize, usize)| {
+        let mistake = (0..FILES.len()).find(|&f| state[f] + 1 == FILES[f].1.len());
+        let (f, to) = mistake.map_or_else(|| (f, next(f, state[f], n)), |f| (f, 0));
+        state[f] = to;
+        (f, to)
+    };
+    changes.iter().map(one).collect()
 }
 
 /// The same workspace, built after each change on top of what the build
@@ -119,64 +195,55 @@ fn a_build_that_reuses_is_the_build_that_does_not() {
     let test = "a_build_that_reuses_is_the_build_that_does_not";
     let dir = scratch("builds");
     let (kept, clean) = (dir.join("kept/ws"), dir.join("clean/ws"));
-    let build = |root: &Path| pipeline::build(&root.join("App"), Profile::Debug, &OPTIONS);
     let show = |changes: &Vec<(usize, usize)>| {
         let one = |&(f, n): &(usize, usize)| match FILES[f].1[n] {
             "" => format!("{} is deleted", FILES[f].0),
             text => format!("{} says\n{}", FILES[f].0, text.lines().map(|l| format!("    {l}\n")).collect::<String>()),
         };
         let first: String = FILES.iter().enumerate().filter(|(_, (_, texts))| !texts[0].is_empty()).map(|(f, _)| one(&(f, 0))).collect::<Vec<_>>().join("\n");
-        format!("first:\n{first}\nthen, a build after each:\n{}", changes.iter().map(one).collect::<Vec<_>>().join("\n"))
+        format!("first:\n{first}\nthen, a build after each:\n{}", turns(changes).iter().map(one).collect::<Vec<_>>().join("\n"))
     };
-    let (builds, reused, programs, wrong) = (Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0));
-    holds(test, 12, prop::collection::vec(change(), 1..5), show, |changes| {
+    // the workspace as it is to begin with, built: where each case starts
+    workspace(&kept, &[0; FILES.len()]);
+    let first = build(&kept, true);
+    assert!(first.said.is_empty() && first.cut.is_some(), "the workspace is no program to begin with:\n{}", first.said);
+    copy(&kept, &dir.join("first"));
+    let (builds, reused, wrong) = (Cell::new(0), Cell::new(0), Cell::new(0));
+    holds(test, 11, prop::collection::vec(change(), 3..7), show, |changes| {
         let _ = std::fs::remove_dir_all(&kept);
-        let mut state = vec![0; FILES.len()];
-        workspace(&kept, &state);
-        let first = said_and_made(&kept, &build(&kept));
-        if !first.0.is_empty() || first.1.is_none() {
-            return Err(format!("the workspace is not a program to begin with\n{}", first.0));
-        }
-        for &(f, n) in changes {
-            // (nothing changes: nothing to say of it that the build before did not)
-            if state[f] == n {
-                continue;
-            }
+        copy(&dir.join("first"), &kept);
+        let mut state = [0; FILES.len()];
+        let turns = turns(changes);
+        for (i, &(f, n)) in turns.iter().enumerate() {
             state[f] = n;
             put(&kept, f, n);
-            let after = build(&kept);
             let _ = std::fs::remove_dir_all(&clean);
             workspace(&clean, &state);
-            let fresh = build(&clean);
-            let ((said, made), (want_said, want_made)) = (said_and_made(&kept, &after), said_and_made(&clean, &fresh));
+            let last = i + 1 == turns.len();
+            let (after, fresh) = at_once(|| build(&kept, last), || build(&clean, last));
             builds.set(builds.get() + 1);
             reused.set(reused.get() + usize::from(after.compiled.len() < fresh.compiled.len()));
-            programs.set(programs.get() + usize::from(made.is_some()));
-            wrong.set(wrong.get() + usize::from(!want_said.is_empty()));
-            if said != want_said {
-                return Err(format!("the build that reuses says something else\nit says:\n{said}\nand a clean one:\n{want_said}"));
+            wrong.set(wrong.get() + usize::from(!fresh.said.is_empty()));
+            if after.said != fresh.said {
+                return Err(format!("the build that reuses says something else\nit says:\n{}\nand a clean one:\n{}", after.said, fresh.said));
             }
-            let table = |out: &BuildOutput| out.program.iter().map(|p| format!("{:#?}\n", as_tables(p))).collect::<String>();
-            let (a, b) = (table(&after), table(&fresh));
-            let root = |t: &str, r: &Path| t.replace(&*r.to_string_lossy(), "<root>");
-            let (a, b) = (root(&a, &kept), root(&b, &clean));
-            if a != b {
-                return Err(format!("the build that reuses keeps other packages\n{}", first_difference(&a, &b)));
+            if after.packages != fresh.packages {
+                return Err(format!("the build that reuses keeps other packages\n{}", first_difference(&after.packages, &fresh.packages)));
             }
-            if made != want_made {
-                return Err(format!("the build that reuses comes to other Cut\n{}", first_difference(&made.unwrap_or_default(), &want_made.unwrap_or_default())));
+            if after.cut != fresh.cut {
+                return Err(format!("the build that reuses comes to other Cut\n{}", first_difference(&after.cut.unwrap_or_default(), &fresh.cut.unwrap_or_default())));
             }
-            let again = build(&kept);
-            if fresh.errors() == 0 && !again.compiled.is_empty() {
+            let again = build(&kept, false);
+            if fresh.errors == 0 && !again.compiled.is_empty() {
                 return Err(format!("built again, nothing changed, it compiles {:?}", again.compiled));
             }
-            if said_and_made(&kept, &again).0 != want_said {
-                return Err(format!("built again, nothing changed, it says something else\n{}", said_and_made(&kept, &again).0));
+            if again.said != fresh.said {
+                return Err(format!("built again, nothing changed, it says something else\n{}", again.said));
             }
         }
         Ok(())
     });
-    let (builds, reused, programs, wrong) = (builds.get(), reused.get(), programs.get(), wrong.get());
-    assert!(builds >= 12 && reused * 5 >= builds && programs * 5 >= builds && wrong * 5 >= builds, "{test}: of {builds} builds, {reused} reused a package, {programs} made a program, {wrong} had something to say");
+    let (builds, reused, wrong) = (builds.get(), reused.get(), wrong.get());
+    assert!(builds >= 33 && reused * 4 >= builds && wrong * 4 >= builds && wrong * 4 <= builds * 3, "{test}: of {builds} builds, {reused} reused a package, {wrong} had something to say");
     let _ = std::fs::remove_dir_all(&dir);
 }

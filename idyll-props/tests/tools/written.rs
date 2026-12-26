@@ -62,7 +62,12 @@ fn shown<T: std::fmt::Display>(versions: &[T]) -> String {
 /// and two are equal in it only if they are the same.
 #[test]
 fn versions_are_in_one_order() {
-    holds("versions_are_in_one_order", 20_000, [version(), version(), version()], |v| shown(v), |[a, b, c]| {
+    // (mostly three of one release, which differ in what is before it)
+    let of = ([version(), version(), version()], prop::bool::weighted(0.75)).prop_map(|([a, b, c], one)| {
+        let near = |v: Version| if one { Version { pre: v.pre, ..a.clone() } } else { v };
+        [a.clone(), near(b), near(c)]
+    });
+    holds("versions_are_in_one_order", 20_000, of, |v| shown(v), |[a, b, c]| {
         want(a.cmp(b) == b.cmp(a).reverse(), || format!("{a} is {:?} than {b}, and {b} {:?} than {a}", a.cmp(b), b.cmp(a)))?;
         want((a.cmp(b) == Ordering::Equal) == (a == b), || format!("{a} and {b} are {:?} in order, and `==` says {}", a.cmp(b), a == b))?;
         want(!(a <= b && b <= c) || a <= c, || format!("{a} <= {b} <= {c}, but not {a} <= {c}"))
