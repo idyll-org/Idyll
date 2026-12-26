@@ -49,7 +49,8 @@
 //! : (n : Nat) -> Vec n Int` is not. `|>` takes `a` and `b` in `Type`, as
 //! type parameters that may be shared: so no step takes or gives a type,
 //! one the file declares above `Type`, or a linear one (`MArray`, `StArray`,
-//! `HashTable`, and what the file declares to hold one). With no types (a
+//! what the file uses of `Std.Collections.Mut`, and what it declares to
+//! hold one). With no types (a
 //! file being typed, a package with errors), the rule is quiet.
 //!
 //! The fix is safe where it gives the same Cut, which with the pipes
@@ -139,11 +140,16 @@ struct Rule<'a> {
 /// The types known to be linear, whose values are never shared: `|>` takes
 /// its `a` and `b` as type parameters that may be, and the checker refuses
 /// a linear type for one (`MArray`, the one native linear type, and Std's
-/// `StArray` and `HashTable`, which are or hold one), and the data types
-/// and type synonyms the file declares that hold one. One declared so in
-/// another package is not seen here.
+/// `StArray` and `Std.Collections.Mut`'s, which are or hold one), and the
+/// data types and type synonyms the file declares that hold one. One
+/// declared so in another package is not seen here.
+///
+/// The mutable collections are named as the persistent ones are, and a type
+/// is read here as it is written, so `HashMap` is taken for a linear one
+/// wherever the file names `Std.Collections.Mut.HashMap`, both or not.
 fn linear_types(src: &str, tree: &Syntax) -> HashSet<String> {
-    let mut linear: HashSet<String> = ["MArray", "StArray", "HashTable"].into_iter().map(String::from).collect();
+    let mut linear: HashSet<String> = ["MArray", "StArray"].into_iter().map(String::from).collect();
+    linear.extend(src.split("Std.Collections.Mut.").skip(1).map(|rest| rest.chars().take_while(|c| c.is_alphanumeric()).collect::<String>()).filter(|name| !name.is_empty()));
     let mut decls = Vec::new();
     fn find<'t>(s: &'t Syntax, out: &mut Vec<&'t Branch>) {
         let Syntax::Branch(b) = s else { return };

@@ -684,6 +684,104 @@ fn everything_that_can_share_a_release_shares_one() {
     assert_eq!(copies, 1, "one release serves both");
 }
 
+/// The releases of `repo` that a build of `libs` takes, or why there is no
+/// build; and whether it wrote a lockfile.
+fn shared(what: &str, repo: &Path, libs: [(&str, &str, &str); 2]) -> (Result<Vec<String>, String>, bool) {
+    let dir = libraries_wanting(&format!("{what}-app"), repo, libs);
+    let taken = pipeline::discover_with(&[&dir], &mut resolver_in(&dir, &scratch(&format!("cache-{what}"))))
+        .map(|g| versions_of(&g, "Widget"))
+        .map_err(|d| d.msg);
+    (taken, dir.join("Idyll.lock").exists())
+}
+
+/// The version of every copy of `package` in a build.
+fn versions_of(graph: &PackageGraph, package: &str) -> Vec<String> {
+    graph.packages.iter().filter(|p| p.name == package).filter_map(|p| p.version.clone()).collect()
+}
+
+/// A pre-release is only for whoever asks for one: beside a requirement that
+/// does not, only the release after it will do, and where there is none the
+/// build stops and says who asks for what -- whichever is come to first.
+#[test]
+fn a_pre_release_one_asks_for_is_not_given_to_another() {
+    let Some(repo) = released_repo("rel-pre", &["1.0.0", "1.1.0-rc.1"]) else {
+        return;
+    };
+    let stable = ("one", "One", "1.0.0");
+    let candidate = ("two", "Two", "1.1.0-rc.1");
+    for (what, libs) in [("rel-pre-stable-first", [stable, candidate]), ("rel-pre-last", [candidate, stable])] {
+        let (taken, locked) = shared(what, &repo, libs);
+        let said = taken.expect_err("no release is both");
+        for want in ["`One` asks for 1.0.0", "`Two` asks for 1.1.0-rc.1", "it has 1.1.0-rc.1, 1.0.0"] {
+            assert!(said.contains(want), "{what}: no {want:?} in {said}");
+        }
+        assert!(!locked, "{what}: a lockfile of a build there is not");
+    }
+
+    release(&repo, "1.1.0");
+    for (what, libs) in [("rel-pre-released", [stable, candidate]), ("rel-pre-released-last", [candidate, stable])] {
+        assert_eq!(shared(what, &repo, libs), (Ok(vec!["1.1.0".to_string()]), true), "{what}");
+    }
+}
+
+/// What a release asked for does not count once a later one is built with
+/// instead: it does not stop the build, and nothing of it is in the lockfile.
+#[test]
+fn a_release_passed_over_asks_for_nothing() {
+    let (Some(widget), Some(gadget)) = (released_repo("rel-over-widget", &["1.0.0", "1.1.0-rc.1"]), released_repo("rel-over-gadget", &[]))
+    else {
+        return;
+    };
+    // each release of Gadget wants a Widget the other cannot be built with
+    let gadgets = |release: &str, wants: &str| {
+        let d = gadget.display().to_string();
+        std::fs::write(
+            gadget.join("Idyll.toml"),
+            format!(
+                "[package]\nname = \"Gadget\"\nversion = \"{release}\"\n\n\
+                 [dependencies]\nWidget = {{ git = \"{}\", version = \"{wants}\" }}\n",
+                widget.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(gadget.join("src/Lib.idl"), "@pub use Widget (label)\n").unwrap();
+        assert!(commit(&d, release) && git(&["-C", &d, "tag", &format!("v{release}")]));
+    };
+    gadgets("1.0.0", "1.0.0");
+    let app = libraries_wanting("rel-over-app", &gadget, [("one", "One", "1.0.0"), ("two", "Two", "1.0")]);
+    for lib in ["one", "two"] {
+        let manifest = app.join(lib).join("Idyll.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text.replace("Widget =", "Gadget =")).unwrap();
+    }
+    let cache = scratch("cache-rel-over");
+    let graph = || pipeline::discover_with(&[&app], &mut resolver_in(&app, &cache)).unwrap_or_else(|d| panic!("{}", d.msg));
+    assert_eq!(versions_of(&graph(), "Widget"), ["1.0.0"]);
+
+    gadgets("1.1.0", "1.1.0-rc.1");
+    let two = app.join("two/Idyll.toml");
+    let text = std::fs::read_to_string(&two).unwrap();
+    std::fs::write(&two, text.replace("version = \"1.0\"", "version = \"1.1.0\"")).unwrap();
+    // (come to first, the pre-release cannot be met beside what Gadget 1.0.0
+    // asks for, until a later library passes that over)
+    let manifest = app.join("Idyll.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let first = format!("[dependencies]\nWidget = {{ git = \"{}\", version = \"1.1.0-rc.1\" }}\n", widget.display());
+    let lock_file = app.join("Idyll.lock");
+    let before = std::fs::read_to_string(&lock_file).unwrap();
+    std::fs::write(&manifest, text.replace("[dependencies]\n", &first)).unwrap();
+    assert_eq!(versions_of(&graph(), "Widget"), ["1.1.0-rc.1"]);
+    std::fs::write(&manifest, text).unwrap();
+    std::fs::write(&lock_file, before).unwrap();
+
+    let graph = graph();
+    assert_eq!((versions_of(&graph, "Gadget"), versions_of(&graph, "Widget")), (vec!["1.1.0".into()], vec!["1.1.0-rc.1".into()]));
+    let mut locked: Vec<(String, Option<String>)> = Lock::load(&app).packages.into_iter().map(|p| (p.name, p.version)).collect();
+    locked.sort();
+    locked.dedup();
+    assert_eq!(locked, [("Gadget".into(), Some("1.1.0".into())), ("Widget".into(), Some("1.1.0-rc.1".into()))]);
+}
+
 #[test]
 fn requirements_that_cannot_meet_take_a_copy_each() {
     let Some(repo) = released_repo("rel-two", &["0.1.0", "0.2.0"]) else {

@@ -73,7 +73,7 @@ fn a_recursion_through_a_local_definition_is_seen() {
 /// value used twice is linear, and how large a type is.
 #[test]
 fn what_a_type_turned_out_to_be_is_judged() {
-    let dup = "use Std.Collections.MArray (MArray, new, write, freeze)\n\nf : Int -> (Array Int, Array Int)\nf n =\n  let dup = \\x -> (x, x)\n   in case dup (new 2 0) of\n        (a, b) -> (freeze a, freeze b)\n";
+    let dup = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\nf : Int -> (Array Int, Array Int)\nf n =\n  let dup = \\x -> (x, x)\n   in case dup (new 2 0) of\n        (a, b) -> (freeze a, freeze b)\n";
     let used: Vec<String> = errors(dup);
     assert!(used.iter().any(|e| e.starts_with("a linear value used more than once: x is of type MArray Int")), "{used:#?}");
     says("f : Int -> (Int, Int)\nf n = let dup = \\x -> (x, x) in dup n\n", &[]);

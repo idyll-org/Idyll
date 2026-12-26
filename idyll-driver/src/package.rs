@@ -380,19 +380,38 @@ impl PackageGraph {
         entries: &[&Path],
         resolver: &mut Resolver,
     ) -> Result<PackageGraph, Diagnostic> {
-        // Resolving a version requirement can raise a release something
+        // Resolving a version requirement can change a release something
         // earlier in the walk already resolved against. When it does, the walk
-        // is made again, now that the decision is known -- so that one copy of
-        // the package serves everything that can share it. Each pass raises at
-        // least one release, so this settles.
-        for _ in 0..8 {
+        // is made again from the start, now that the decision is known -- so
+        // that one copy of the package serves everything that can share it,
+        // and what only a release passed over asked for counts for nothing:
+        // not in the lockfile, and not as a reason to stop.
+        let locked = resolver.lock.clone();
+        let mut tried = Vec::new();
+        loop {
+            tried.push(resolver.releases.clone());
             resolver.reresolve = false;
-            let graph = PackageGraph::walk(entries, resolver)?;
+            resolver.asks.clear();
+            resolver.seen.clear();
+            resolver.lock = locked.clone();
+            let walked = PackageGraph::walk(entries, resolver);
             if !resolver.reresolve {
-                return Ok(graph);
+                return walked;
+            }
+            // (there are only so many releases, so either the decisions
+            // settle or they come round again)
+            if tried.contains(&resolver.releases) {
+                return walked.and_then(|_| {
+                    Err(Diagnostic {
+                        msg: "the releases this build's dependencies ask for do not settle: \
+                              each choice of them changes what is asked for"
+                            .to_string(),
+                        filename: entries.first().map(|e| crate::workspace::shown(e)).unwrap_or_default(),
+                        label: String::new(),
+                    })
+                });
             }
         }
-        PackageGraph::walk(entries, resolver)
     }
 
     fn walk(entries: &[&Path], resolver: &mut Resolver) -> Result<PackageGraph, Diagnostic> {
@@ -403,19 +422,23 @@ impl PackageGraph {
             order: Vec::new(),
             stack: Vec::new(),
             warnings: Vec::new(),
+            unmet: None,
         };
         let mut roots = Vec::new();
+        let mut failed = None;
         for entry in entries {
-            let id = match builder.visit(entry) {
-                Ok(id) => id,
+            match builder.visit(entry) {
+                Ok(id) if roots.contains(&id) => {}
+                Ok(id) => roots.push(id),
                 Err(d) => {
-                    builder.resolver.warnings = builder.warnings;
-                    return Err(d);
+                    failed = Some(d);
+                    break;
                 }
-            };
-            if !roots.contains(&id) {
-                roots.push(id);
             }
+        }
+        if let Some(d) = builder.unmet.take().or(failed) {
+            builder.resolver.warnings = builder.warnings;
+            return Err(d);
         }
         assert!(!roots.is_empty(), "a package graph needs a package");
         Ok(PackageGraph {
@@ -462,8 +485,15 @@ pub struct Resolver {
     /// *cannot* be met alongside another -- `2.0` beside `1.4` -- becomes a
     /// second copy.
     pub releases: HashMap<(String, (u64, u64)), crate::semver::Version>,
-    /// Set when a decision already made had to be raised, so that whatever the
-    /// earlier requirement resolved to is resolved again.
+    /// Every requirement this walk of the graph has come to, with the package
+    /// it is written in: a release is built with only if it meets them all.
+    pub asks: HashMap<(String, (u64, u64)), Vec<(String, crate::semver::Req)>>,
+    /// Why no one release meets everything asked of a package, when that was
+    /// found resolving the last dependency. The walk goes on, since a release
+    /// that asks for it may yet be passed over.
+    pub unmet: Option<String>,
+    /// Set when a decision already made had to be changed, so that whatever
+    /// the earlier requirement resolved to is resolved again.
     pub reresolve: bool,
     /// What the manifests had to say, when the graph could not be built:
     /// [`PackageGraph::warnings`] otherwise. A misspelt key is often why.
@@ -512,6 +542,8 @@ impl Resolver {
             cache: crate::git::default_cache().unwrap_or_default(),
             origins: HashMap::new(),
             releases: HashMap::new(),
+            asks: HashMap::new(),
+            unmet: None,
             reresolve: false,
             warnings: Vec::new(),
         }
@@ -525,16 +557,15 @@ impl Resolver {
         self
     }
 
-    /// Where `dep`, written in the manifest in `from`, can be read.
-    /// Which release of `url` meets `req`, given what the rest of the build
-    /// already settled on.
+    /// Which release of `url` meets `req`, which package `by` asks for, given
+    /// what the rest of the build asks for and already settled on.
     ///
     /// What the lockfile says stays, for as long as it meets the requirement:
     /// a release made since is for `idyll update` to take. `refresh` is that
     /// update, which reads past the lockfile.
     ///
     /// Otherwise the newest release that meets every requirement in its
-    /// compatibility group wins. Raising a group's release after something
+    /// compatibility group wins. Changing a group's release after something
     /// resolved against the old one asks for the graph to be built again, so
     /// that everything ends up on the one copy.
     fn release_for(
@@ -542,49 +573,57 @@ impl Resolver {
         name: &str,
         url: &str,
         req: &crate::semver::Req,
+        by: &str,
         refresh: bool,
     ) -> Result<(String, crate::semver::Version), String> {
         let group = (url.to_string(), req.least.breaking());
+        let asks = self.asks.entry(group.clone()).or_default();
+        let ask = (by.to_string(), req.clone());
+        if !asks.contains(&ask) {
+            asks.push(ask);
+        }
+        let asks = asks.clone();
         if let Some(chosen) = self.releases.get(&group)
             && req.allows(chosen)
         {
             let chosen = chosen.clone();
             return Ok((self.tag_of(url, &chosen), chosen));
         }
-        // A group's requirements are met together or not at all: the newest
-        // release that meets this one must also meet what was decided before.
-        let want = match self.releases.get(&group) {
-            Some(earlier) => req.strictest(&crate::semver::Req {
-                least: earlier.clone(),
-            }),
-            None => req.clone(),
-        };
-        if !refresh && let Some(locked) = self.locked_release(url, &want) {
+        // A group's requirements are met together or not at all.
+        let meets = |v: &crate::semver::Version| asks.iter().all(|(_, r)| r.allows(v));
+        if !refresh && let Some(locked) = self.locked_release(url, meets) {
             return Ok(self.settle(group, url, locked));
         }
         let have = crate::git::releases(&self.cache, url, self.net)?;
-        let versions: Vec<crate::semver::Version> = have.iter().map(|(v, _)| v.clone()).collect();
-        let Some(best) = want.best(&versions) else {
+        let Some(best) = have.iter().map(|(v, _)| v).filter(|v| meets(v)).max() else {
             let listed: Vec<String> = have
                 .iter()
                 .rev()
                 .take(5)
                 .map(|(v, _)| v.to_string())
                 .collect();
-            return Err(if listed.is_empty() {
-                format!(
+            if listed.is_empty() {
+                return Err(format!(
                     "`{name}` at {url} has no releases: nothing there is tagged `v1.2.3`.\n\
                      Depend on a branch instead -- `{{ git = \"{url}\" }}` -- or tag a release."
-                )
-            } else {
-                format!(
-                    "no release of `{name}` at {url} is {want}; it has {}",
-                    listed.join(", ")
-                )
-            });
+                ));
+            }
+            let Some(alone) = have.iter().map(|(v, _)| v).filter(|v| req.allows(v)).max() else {
+                return Err(format!("no release of `{name}` at {url} is {req}; it has {}", listed.join(", ")));
+            };
+            // Each can be met, and the newest release meets them all unless one
+            // of them is for a pre-release. This goes on with one for itself,
+            // to see what else is asked.
+            let asked: Vec<String> = asks.iter().map(|(by, r)| format!("`{by}` asks for {r}")).collect();
+            self.unmet = Some(format!(
+                "no release of `{name}` at {url} is what everything here asks for: {}; it has {}.\n\
+                 A pre-release is taken only by what asks for one of the same version.",
+                asked.join(", "),
+                listed.join(", ")
+            ));
+            return Ok((self.tag_of(url, alone), alone.clone()));
         };
-        let best = best.clone();
-        Ok(self.settle(group, url, best))
+        Ok(self.settle(group, url, best.clone()))
     }
 
     /// Build with `version` whatever in the build can share it, and the tag it
@@ -601,15 +640,15 @@ impl Resolver {
         (self.tag_of(url, &version), version)
     }
 
-    /// The newest release of `url` in the lockfile that meets `want`.
-    fn locked_release(&self, url: &str, want: &crate::semver::Req) -> Option<crate::semver::Version> {
+    /// The newest release of `url` in the lockfile that `meets` what is asked.
+    fn locked_release(&self, url: &str, meets: impl Fn(&crate::semver::Version) -> bool) -> Option<crate::semver::Version> {
         let source = format!("git+{url}?version=");
         self.lock
             .packages
             .iter()
             .filter(|p| p.source.starts_with(&source))
             .filter_map(|p| crate::semver::Version::parse(p.version.as_deref()?))
-            .filter(|v| want.allows(v))
+            .filter(meets)
             .max()
     }
 
@@ -626,7 +665,9 @@ impl Resolver {
             .unwrap_or_else(|| format!("v{version}"))
     }
 
-    fn resolve(&mut self, dep: &Dependency, from: &Path) -> Result<PathBuf, String> {
+    /// Where `dep` can be read, written in the manifest in `from`, package
+    /// `by`'s.
+    fn resolve(&mut self, dep: &Dependency, from: &Path, by: &str) -> Result<PathBuf, String> {
         let DepSource::Git { url, reference } = &dep.source else {
             let DepSource::Path(rel) = &dep.source else {
                 unreachable!("a dependency is a path or a git repository")
@@ -660,7 +701,7 @@ impl Resolver {
         let mut resolved_version = None;
         let reference = match reference {
             GitRef::Version(req) => {
-                let (tag, version) = self.release_for(&dep.name, url, req, refresh)?;
+                let (tag, version) = self.release_for(&dep.name, url, req, by, refresh)?;
                 resolved_version = Some(version.to_string());
                 resolved = GitRef::Tag(tag);
                 &resolved
@@ -727,6 +768,9 @@ struct Builder<'r> {
     /// Roots currently being visited, for cycle reporting.
     stack: Vec<(PathBuf, String)>,
     warnings: Vec<String>,
+    /// The first dependency no one release will do for ([`Resolver::unmet`]):
+    /// why there is no build, unless the walk is made again.
+    unmet: Option<Diagnostic>,
 }
 
 impl Builder<'_> {
@@ -810,15 +854,20 @@ impl Builder<'_> {
                         label: "declared here".to_string(),
                     });
                 }
-                let dep_path = match self.resolver.resolve(dep, &canon) {
+                let refused = |msg: String| Diagnostic {
+                    msg: format!("dependency `{}` of `{name}`: {msg}", dep.name),
+                    filename: crate::workspace::shown(&canon.join("Idyll.toml")),
+                    label: "declared here".to_string(),
+                };
+                let resolved = self.resolver.resolve(dep, &canon, &name);
+                if let Some(msg) = self.resolver.unmet.take() {
+                    self.unmet.get_or_insert_with(|| refused(msg));
+                }
+                let dep_path = match resolved {
                     Ok(p) => p,
                     Err(msg) => {
                         self.stack.pop();
-                        return Err(Diagnostic {
-                            msg: format!("dependency `{}` of `{name}`: {msg}", dep.name),
-                            filename: crate::workspace::shown(&canon.join("Idyll.toml")),
-                            label: "declared here".to_string(),
-                        });
+                        return Err(refused(msg));
                     }
                 };
                 if !dep_path.exists() {

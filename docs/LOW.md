@@ -564,7 +564,7 @@ A `UInt32` is never below `0`, so for `Std.Low`'s `index` and `update` one
 `So` is the whole bound. `Mem`'s operations stay at the model's level, and
 the model still checks; with the proof, its `OutOfBounds` is never reached.
 
-`Std.Collections.MArray` is where this did not reach: a mutable array's
+`Std.Collections.Mut.Array` is where this did not reach: a mutable array's
 length is not in its type, nor any term a proof could mention, so its
 read checks every index (`tryRead`, `readOr`, and `read`, which aborts),
 and the runtime's read is the module's own. `Buffer a len` has its length

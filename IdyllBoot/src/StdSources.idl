@@ -14,10 +14,12 @@ stdSources =
     ("Cmp", includeStr "../../lib/Std/src/Cmp.idl") ::
     ("Collections.Array", includeStr "../../lib/Std/src/Collections/Array.idl") ::
     ("Collections.HashMap", includeStr "../../lib/Std/src/Collections/HashMap.idl") ::
-    ("Collections.HashTable", includeStr "../../lib/Std/src/Collections/HashTable.idl") ::
     ("Collections.List", includeStr "../../lib/Std/src/Collections/List.idl") ::
     ("Collections.Map", includeStr "../../lib/Std/src/Collections/Map.idl") ::
-    ("Collections.MArray", includeStr "../../lib/Std/src/Collections/MArray.idl") ::
+    ("Collections.Mut.Array", includeStr "../../lib/Std/src/Collections/Mut/Array.idl") ::
+    ("Collections.Mut.HashMap", includeStr "../../lib/Std/src/Collections/Mut/HashMap.idl") ::
+    ("Collections.Mut.UnionFind", includeStr "../../lib/Std/src/Collections/Mut/UnionFind.idl") ::
+    ("Collections.Mut.Vector", includeStr "../../lib/Std/src/Collections/Mut/Vector.idl") ::
     ("Collections.Sequence", includeStr "../../lib/Std/src/Collections/Sequence.idl") ::
     ("Collections.Set", includeStr "../../lib/Std/src/Collections/Set.idl") ::
     ("Collections.Tree", includeStr "../../lib/Std/src/Collections/Tree.idl") ::
