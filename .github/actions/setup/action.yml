@@ -23,6 +23,7 @@ runs:
           compiler -> ../target
           idyll-driver -> ../target
           idyll-eval -> ../target
+          idyll-props -> ../target
 
     - name: Install the runtimes (nightly)
       if: inputs.runtimes == 'true'

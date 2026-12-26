@@ -3,7 +3,8 @@
 # Rust compiler (boot/, the compiler written in Idyll, built by the Rust
 # compiler), every program of the Cut corpus, as this commit lowers it, on
 # each of Idyll's runtimes, and on the back end's reference machines (the
-# reference interpreter's job, idyll-eval/tests/machines.rs).
+# reference interpreter's job, idyll-eval/tests/machines.rs); and the
+# properties of idyll-props/, in that job too.
 #
 # It runs on every pull request, and on the merge queue's own commit -- the
 # branch as it will be once it is on `master` -- so nothing reaches `master`
@@ -75,6 +76,13 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - working-directory: idyll-eval
+        run: cargo test --locked --release --no-fail-fast
+      # What holds of every program (docs/TESTING.md): here, and not in a job of its own, as this one is
+      # short, and a runner is what a pull request waits for longest. The
+      # same cases every time; properties.yml runs others each night.
+      - name: Properties
+        if: ${{ !cancelled() }}
+        working-directory: idyll-props
         run: cargo test --locked --release --no-fail-fast
 
   cut-corpus:

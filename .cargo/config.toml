@@ -1,6 +1,7 @@
 # Everything builds into one target/ at the root, whichever workspace it
 # belongs to: the compiler's (compiler/), the reference interpreter's
-# (idyll-eval/) or the driver's (idyll-driver/); the last two depend on
+# (idyll-eval/), the properties' (idyll-props/) or the driver's
+# (idyll-driver/); the last three depend on
 # the compiler's crates.
 [build]
 target-dir = "target"

@@ -1,0 +1,100 @@
+//! Running a property.
+//!
+//! The same cases every run, unless asked otherwise: what a pull request is
+//! told does not depend on luck, and a failure is there the next time it is
+//! run. The nightly run asks otherwise, with a seed of its own and more
+//! cases, and what it finds is run again with the seed it says.
+//!
+//! | variable | what it says |
+//! |---|---|
+//! | `PROPTEST_RNG_SEED` | the seed: a number, 1 if it is not set |
+//! | `IDYLL_PROPS_TIMES` | how many times as many cases as a pull request runs |
+
+use crate::mutate::{self, Mutant};
+use proptest::strategy::Strategy;
+use proptest::test_runner::{Config, RngSeed, TestCaseError, TestError, TestRunner};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+fn number(name: &str) -> Option<u64> {
+    std::env::var(name).ok().map(|v| v.parse().unwrap_or_else(|_| panic!("{name}={v} is not a number")))
+}
+
+/// The seed this run draws from.
+pub fn seed() -> u64 {
+    number("PROPTEST_RNG_SEED").unwrap_or(1)
+}
+
+/// How many times as many cases as a pull request's run.
+pub fn times() -> u64 {
+    number("IDYLL_PROPS_TIMES").unwrap_or(1).max(1)
+}
+
+fn config(cases: u32) -> Config {
+    Config {
+        cases: cases.saturating_mul(u32::try_from(times()).unwrap_or(u32::MAX)),
+        rng_seed: RngSeed::Fixed(seed()),
+        // a failure says its seed, and is minimized; nothing is written
+        failure_persistence: None,
+        max_shrink_iters: 2_000,
+        max_shrink_time: 30_000,
+        max_global_rejects: 1_000_000,
+        ..Config::default()
+    }
+}
+
+/// How to run this case again.
+fn again(test: &str) -> String {
+    let times = if times() == 1 { String::new() } else { format!(" IDYLL_PROPS_TIMES={}", times()) };
+    format!("run it again, in idyll-props/:\n  PROPTEST_RNG_SEED={}{times} cargo test --release {test}", seed())
+}
+
+/// What `property` says of a value, a panic among what it can say.
+fn said<T>(property: &impl Fn(T) -> Result<(), String>, value: T) -> Result<(), String> {
+    catch_unwind(AssertUnwindSafe(|| property(value))).unwrap_or_else(|why| {
+        let text = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|s| s.to_string()));
+        Err(format!("panicked: {}", text.unwrap_or_default()))
+    })
+}
+
+/// Hold `property` to `cases` values `values` makes. The test fails with the
+/// smallest value it finds that it does not hold of, shown by `show`, and with
+/// how to run it again.
+pub fn holds<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::Value) -> String, property: impl Fn(&S::Value) -> Result<(), String>) {
+    let mut runner = TestRunner::new(config(cases));
+    let result = runner.run(&values, |v| said(&|v: &S::Value| property(v), &v).map_err(TestCaseError::fail));
+    match result {
+        Ok(()) => {}
+        Err(TestError::Fail(why, value)) => panic!("{test}: {why}\n\n{}\n\n{}", show(&value), again(test)),
+        Err(TestError::Abort(why)) => panic!("{test}: stopped: {why}"),
+    }
+}
+
+/// Hold `property` to the text of `cases` programs, each with at most `edits`
+/// changes made to it ([`mutate`]). What it fails with is made smaller a line
+/// and a token at a time, while it still fails in the same way: with the same
+/// first line.
+pub fn holds_of_text(test: &str, cases: u32, edits: usize, property: impl Fn(&str) -> Result<(), String>) {
+    let kind = |r: &Result<(), String>| r.as_ref().err().map(|why| why.lines().next().unwrap_or("").to_string());
+    let show = |m: &Mutant| {
+        let text = m.text();
+        let first = kind(&said(&property, text.as_str()));
+        let small = mutate::minimized(&text, |t| kind(&said(&property, t)) == first);
+        format!("on this, made smaller:\n--------\n{small}\n--------\n{small:?}\n(from {}, {} edits)", m.seed().name, m.edits.len())
+    };
+    holds(test, cases, mutate::mutant(edits), show, |m| property(&m.text()));
+}
+
+/// Hold `property` to every one of `items`, and say how many it does not
+/// hold of and the first few.
+pub fn each<'a, T: 'a>(test: &str, items: impl IntoIterator<Item = &'a T>, name: impl Fn(&T) -> &str, property: impl Fn(&T) -> Result<(), String>) {
+    let mut total = 0;
+    let mut wrong = Vec::new();
+    for item in items {
+        total += 1;
+        if let Err(why) = said(&|v: &T| property(v), item) {
+            wrong.push(format!("{}: {why}", name(item)));
+        }
+    }
+    assert!(total > 0, "{test}: nothing to check");
+    assert!(wrong.is_empty(), "{test}: {} of {total}:\n\n{}", wrong.len(), wrong.iter().take(10).cloned().collect::<Vec<_>>().join("\n\n"));
+}
