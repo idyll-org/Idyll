@@ -34,23 +34,25 @@ program wrote, then the `answer str` exactly as it is.
 The answers are the reference interpreter's, Idyll's specification
 (`idyll-eval/`), so that no runtime is checked against itself.
 
-A program that does not lower yet is listed in `not-lowered.txt`, with why.
-Today there are none.
+A program that does not lower is listed in `not-lowered.txt`, with why:
+today those of the type families' corpus that the compiler refuses, each of
+which says so in its first line (`-- refused`).
 
 Generated; don't edit by hand. CI writes it again before it runs it, so
 Glade and Silo are held to the Cut the compiler writes today; what is
 checked in is the copy Glade's repository takes (its `scripts/corpus.sh`),
-and the back end's reference machines run the same programs, compiled
-afresh, in `idyll-eval/tests/machines.rs`. To regenerate, from
-`idyll-eval/`:
+as it was when it was last written, and may have fewer programs. The back
+end's reference machines run the same programs, compiled afresh, in
+`idyll-eval/tests/machines.rs`. To regenerate, from `idyll-eval/`:
 
 ```sh
 cargo run --release --example cut_corpus -- ../cut-corpus
 ```
 
-To run every program on a runtime and hold it to its `.expect` (CI does, on
-both), from the repository's root with `glade` and `silo` on the path (or
-`IDYLL_GLADE` and `IDYLL_SILO` naming them):
+To run every program on a runtime, as many at once as there are cores, and
+hold it to its `.expect` (CI does, on both), from the repository's root with
+`glade` and `silo` on the path (or `IDYLL_GLADE` and `IDYLL_SILO` naming
+them):
 
 ```sh
 python scripts/cut-corpus.py cut-corpus glade
