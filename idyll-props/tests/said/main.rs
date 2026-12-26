@@ -6,11 +6,13 @@
 //! | `corpus-*` | every program of the corpora, and what is said of it ([`corpus`]) |
 //! | `check-*` | a program for each error of the type checker's ([`check`]) |
 //! | `read-*` | and for each of the lexer's, the layout's, the parser's and the renamer's ([`read`]) |
+//! | `std` | the prelude's names and Std's public ones, each with its type ([`std_names`]) |
 
 mod check;
 mod corpus;
 mod messages;
 mod read;
+mod std_names;
 
 use idyllic::pipeline::{Options, Output};
 use idyllic_diagnostics::OutputStyle;
@@ -22,7 +24,7 @@ const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live
 
 /// Every snapshot there is a test for.
 fn names() -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
+    let mut names = vec![std_names::SNAPSHOT.to_string()];
     names.extend(corpus::names());
     names.extend(check::names());
     names.extend(read::names());
