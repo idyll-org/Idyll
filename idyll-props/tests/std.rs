@@ -3,7 +3,7 @@
 //! known to be wrong and is not fixed yet.
 
 use idyll_props::check;
-use idyllic::pipeline::{self, Deps, Options, TestSelection};
+use idyllic::pipeline::{self, Deps, Evaluation, Options, TestSelection};
 use idyllic::runtime::{self, Running, Runtime};
 use idyllic_diagnostics::OutputStyle;
 use std::path::PathBuf;
@@ -85,4 +85,70 @@ fn std_is_its_models_as_native_code() {
             ran(&cut, written, Runtime::Silo).unwrap_or_else(|why| panic!("{why}"));
         });
     }
+}
+
+// --- known bugs --------------------------------------------------------------
+
+/// What `src` comes to, on Glade.
+fn value(src: &str) -> String {
+    let src = src.to_string();
+    on_big_stack(move || {
+        let out = pipeline::run(&src, &OPTS);
+        let said: Vec<&str> = out.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(said.is_empty(), "{src}\n{said:?}");
+        match out.evaluation {
+            Some(Evaluation::Value(v)) => v,
+            other => panic!("{src}\nran to {other:?}"),
+        }
+    })
+}
+
+/// "Any number of `p` with `sep` between, and maybe one after": the one after
+/// is refused, since what looks for another `p` past it has consumed it.
+#[test]
+#[ignore = "known bug: Std.String.Parse's sepEndBy refuses a separator at the end"]
+fn known_bug_sep_end_by_refuses_one_at_the_end() {
+    let src = "use Std.String.Parse as P\nuse Std.String.Parse.Char as C\n\n\
+               P.runParser (P.sepEndBy (C.char 'a') (C.char ',')) \"a,a,\" |> Std.Result.toMaybe\n";
+    assert_eq!(value(src), "Just #['a', 'a']");
+}
+
+/// `round` adds a half and rounds down, and the sum is itself rounded: up to 1
+/// just below a half, and to an even number where floats are whole numbers.
+#[test]
+#[ignore = "known bug: Std.Num.Float.round is one off just below a half, and from 2^52 on"]
+fn known_bug_round_is_not_always_the_nearest() {
+    let src = "use Std.Num.Float (round)\n\n(round 0.49999999999999994, round 4503599627370497.0, round (0.0 - 4503599627370497.0))\n";
+    assert_eq!(value(src), "(0, 4503599627370497, -4503599627370497)");
+}
+
+/// `0.0 - x` where `x` is below zero, and `x` itself otherwise, which `-0.0`
+/// is not: it is its own answer, and 1 divided by that is below zero.
+#[test]
+#[ignore = "known bug: Std.Num.Float.abs leaves -0.0 as it is"]
+fn known_bug_abs_keeps_the_sign_of_zero() {
+    assert_eq!(value("1.0 / Std.Num.Float.abs (0.0 * (0.0 - 1.0))\n"), "inf");
+}
+
+/// White space in JSON is a space, a tab and the two line ends (RFC 8259,
+/// section 2); the parser's `space1` takes a form feed and a vertical tab too.
+#[test]
+#[ignore = "known bug: Std.Json reads a form feed and a vertical tab as white space"]
+fn known_bug_json_takes_a_form_feed_for_a_space() {
+    let src = "use Std.Json (parse)\nuse Std.Result (isErr)\n\n(isErr (parse \"\\u{c}1\"), isErr (parse \"[1,\\u{b}2]\"))\n";
+    assert_eq!(value(src), "(True, True)");
+}
+
+/// The least `Int` has no opposite, so `abs` of it is below zero.
+#[test]
+#[ignore = "known bug: formatDuration of the least Int has a minus in every part"]
+fn known_bug_the_longest_duration_is_written_as_one() {
+    assert_eq!(value("Std.Time.formatDuration (0 - 9223372036854775807 - 1)\n"), r#""-2562047788015:12:55.808""#);
+}
+
+/// The same, in `gcd`: `BigInt`'s says 2.
+#[test]
+#[ignore = "known bug: Std.Num.Int.gcd of the least Int is below zero"]
+fn known_bug_a_divisor_of_the_least_int_is_above_zero() {
+    assert_eq!(value("Std.Num.Int.gcd (0 - 9223372036854775807 - 1) 6\n"), "2");
 }

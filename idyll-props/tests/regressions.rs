@@ -1,5 +1,6 @@
 //! The exact programs of bugs that were fixed with no test of their own, each
-//! with the commit that fixed it.
+//! with the commit that fixed it; and, at the end, bugs found on the way that
+//! are not fixed.
 
 use idyll_props::read::{first_difference, syntax};
 use idyllic::pipeline::{self, CompiledPackage, Deps, Evaluation, Options, Output, PackageSource};
@@ -209,4 +210,29 @@ fn codata_runs_as_native_code() {
                from : Int -> Stream Int\n(from n).Head = n\n(from n).Tail = from (n + 1)\n\n\
                third : Stream Int -> Int\nthird s = s.Tail.Tail.Head\n\nthird (from 5)\n";
     runs(src, "", "7");
+}
+
+// --- known bugs -------------------------------------------------------------------------
+
+/// The runner tells a program's answer from what it printed by a U+001E in
+/// front of it, and shows nothing past the first: a program that prints one
+/// (it is what separates JSON texts, RFC 7464) loses the rest of its output.
+#[test]
+#[ignore = "known bug: what a program prints after a U+001E is lost"]
+fn known_bug_what_follows_a_record_separator_is_printed() {
+    let src = "main : () -> () ! Eff\nmain u =\n  let _ = putStrLn \"one\\x1Etwo\"\n  in putStrLn \"three\"\n";
+    let out = pipeline::run(src, &OPTS);
+    assert_eq!(said(&out), [""; 0]);
+    assert_eq!(out.printed.replace("\r\n", "\n"), "one\u{1e}two\nthree\n");
+}
+
+/// A destructor whose type is refused (here it does not say what it is given)
+/// is not one of the type's, and a copattern that names it looks it up and
+/// panics.
+#[test]
+#[ignore = "known bug: a copattern of a refused destructor stops the compiler"]
+fn known_bug_a_refused_destructor_is_only_said() {
+    let src = "codata Stream where\n  Head : Int\n\nones : Stream\nones.Head = 1\n";
+    let said = said(&pipeline::check(src, &OPTS));
+    assert!(!said.is_empty(), "`Head : Int` is no destructor's type");
 }
