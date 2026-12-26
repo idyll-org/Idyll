@@ -37,6 +37,15 @@ a bug in something new wants that thing in the generator. What they go
 without, as it is a known bug, is said where they do, with the bug's test:
 once it is fixed, let them have it.
 
+`tests/verdicts/` holds the checker to one verdict however a program is
+written: put in a `let`, a `case` or a local function, called through
+another, renamed, in another order, in two modules or two packages. The
+programs of `refused.txt` stay refused, and those of the corpora, of
+`accepted.txt` and made up keep their types and their answer. **A hole in the
+checker that is closed gets its program in `refused.txt`**: the first line
+names it and the kinds of error it has. What a change may not be made to, as
+the verdict may then be another, is said where `edit.rs` leaves it out.
+
 The same cases are run every time, so that a pull request never fails, or
 passes, by luck. A failure says the smallest program it found, and the
 command that runs that case again:
