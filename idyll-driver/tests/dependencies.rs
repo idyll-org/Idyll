@@ -544,6 +544,87 @@ fn the_release_a_version_resolved_to_is_written_to_the_lockfile() {
     assert!(entry.source.ends_with("?version=1.0.0"), "{}", entry.source);
 }
 
+/// Tag a further `release` of a repository [`released_repo`] made.
+fn release(repo: &Path, release: &str) {
+    let d = repo.display().to_string();
+    std::fs::write(repo.join("Idyll.toml"), format!("[package]\nname = \"Widget\"\nversion = \"{release}\"\n")).unwrap();
+    std::fs::write(
+        repo.join("src/Lib.idl"),
+        format!("@pub label : String\nlabel = \"{release}\"\n\n@pub data Tag = Tag Int\n"),
+    )
+    .unwrap();
+    assert!(commit(&d, release) && git(&["-C", &d, "tag", &format!("v{release}")]));
+}
+
+/// What is locked stays as it is until `idyll update`, whatever is released
+/// since: here, on another machine that has fetched nothing yet, and where
+/// `--locked` refuses any change.
+#[test]
+fn a_release_after_the_lock_changes_nothing() {
+    let Some(repo) = released_repo("rel-after", &["1.0.0"]) else {
+        return;
+    };
+    let app = app_wanting("rel-after-app", &repo, "1.0.0");
+    let here = scratch("cache-rel-after");
+    let build = |cache: &Path, set: fn(&mut Resolver)| {
+        let mut r = Resolver::for_entry(&app);
+        r.cache = cache.to_path_buf();
+        set(&mut r);
+        let out = pipeline::build_resolved(&app, Profile::Debug, &common::OPTS, &mut r);
+        assert!(said(&out).is_empty(), "{:?}", said(&out));
+        value(&out)
+    };
+    assert_eq!(build(&here, |_| {}), "\"1.0.0\"");
+    let written = || std::fs::read_to_string(app.join("Idyll.lock")).unwrap();
+    let locked = written();
+
+    release(&repo, "1.1.0");
+    assert_eq!(build(&here, |_| {}), "\"1.0.0\"");
+    assert_eq!(written(), locked, "in the same cache");
+    assert_eq!(build(&scratch("cache-rel-after-elsewhere"), |_| {}), "\"1.0.0\"");
+    assert_eq!(written(), locked, "in a cache of its own");
+    assert_eq!(build(&scratch("cache-rel-after-locked"), |r| r.locked = true), "\"1.0.0\"");
+
+    // and an update takes it, the version and the commit both
+    assert_eq!(build(&here, |r| r.update = true), "\"1.1.0\"");
+    let entry = &Lock::load(&app).packages[0];
+    assert_eq!(entry.version.as_deref(), Some("1.1.0"));
+    assert!(!locked.contains(&entry.rev), "{entry:?}");
+}
+
+/// A library that comes to want a later release takes the other library with
+/// it: both are built against one copy, and the lock says one commit of both.
+#[test]
+fn a_locked_release_too_old_for_one_moves_for_all() {
+    let Some(repo) = released_repo("rel-raise", &["1.0.0"]) else {
+        return;
+    };
+    let app = libraries_wanting("rel-raise-app", &repo, [("one", "One", "1.0.0"), ("two", "Two", "1.0")]);
+    let cache = scratch("cache-rel-raise");
+    let build = || {
+        let mut r = Resolver::for_entry(&app);
+        r.cache = cache.clone();
+        let out = pipeline::build_resolved(&app, Profile::Debug, &common::OPTS, &mut r);
+        assert!(said(&out).is_empty(), "{:?}", said(&out));
+    };
+    let entries = || -> Vec<(Option<String>, String)> {
+        Lock::load(&app).packages.into_iter().map(|p| (p.version, p.rev)).collect()
+    };
+    build();
+    let first = entries();
+    assert!(first.iter().all(|(v, _)| v.as_deref() == Some("1.0.0")), "{first:?}");
+
+    release(&repo, "1.1.0");
+    release(&repo, "1.2.0");
+    let two = app.join("two/Idyll.toml");
+    let text = std::fs::read_to_string(&two).unwrap();
+    std::fs::write(&two, text.replace("version = \"1.0\"", "version = \"1.1.0\"")).unwrap();
+    build();
+    let then = entries();
+    assert!(then.iter().all(|(v, _)| v.as_deref() == Some("1.2.0")), "{then:?}");
+    assert!(then.iter().all(|(_, rev)| *rev == then[0].1 && *rev != first[0].1), "{first:?} {then:?}");
+}
+
 #[test]
 fn a_version_with_no_release_to_meet_it_says_what_there_is() {
     let Some(repo) = released_repo("rel-none", &["0.1.0", "0.2.0"]) else {
