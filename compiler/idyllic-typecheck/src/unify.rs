@@ -245,6 +245,19 @@ impl Checker {
                 let (args, args2) = (args.clone(), args2.clone());
                 args.iter().zip(&args2).all(|(x, y)| self.unify(l, x.clone(), y.clone()))
             }
+            // A grade being worked out from a definition's uses (a parameter
+            // whose signature says none) is settled from those uses alone:
+            // another meta met with it, as `|>`'s `r` is when the definition
+            // hands itself to `|>`, is solved by it, not it by that one,
+            // which nothing would settle. (The other way round, the left one
+            // is solved below anyway.) Only if that one cannot be solved, its
+            // spine not a pattern, as before.
+            (Value::Flex(m, sp), Value::Flex(m2, sp2))
+                if self.inferred.contains_key(m) && !self.inferred.contains_key(m2) =>
+            {
+                let (m, sp, m2, sp2) = (*m, sp.clone(), *m2, sp2.clone());
+                self.solve(l, m2, &sp2, given_t) || self.solve(l, m, &sp, given_u)
+            }
             (Value::Flex(m, sp), _) => {
                 let (m, sp) = (*m, sp.clone());
                 self.solve(l, m, &sp, given_u)

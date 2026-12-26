@@ -270,10 +270,16 @@ a cell of its own, which the checker marks. Run `idyll` on a terminal and
 choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt. A
 notebook is one document with one cursor in it: `j` and `k` move a line at a
 time through its text and cells alike, `i` types where the cursor is, `Esc`
-stops typing, `Tab` goes to the prompt, and `:q` there leaves. In a lesson
-`Space L k` checks the exercise, `Space L h` gives a hint, `Space L s` a
-solution, and `Space L n` goes on; a question about what the checker will do
-is answered at the prompt, `:answer Type 1`.
+stops typing, `:` goes to the prompt (as `Tab` does, but in a lesson that
+asks a question), and `:q` there leaves. In a lesson `Space L k` checks the
+exercise, `Space L h` gives a hint, `Space L s` a solution, and `Space L n`
+goes on. A question about what the checker will do is answered in the box
+at the bottom of the lesson (in such a lesson `Tab` goes to the box, and
+`Tab` again on to the prompt): it is checked as you type, staying neutral
+while the answer is half typed, red when it is a whole answer and wrong,
+and green when it is right, once you stop typing for a moment. A lesson
+with an exercise has the same box, following the exercise cell a moment
+after each change.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
@@ -3840,7 +3846,11 @@ every other file is a module named by its path: `src/Syntax.idl` is
 `Syntax`, and `src/Geometry/Shapes.idl` is `Geometry.Shapes`. Each is a
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
-`Idyll.toml`, the package is named after its directory. The one name it
+`Idyll.toml`, the package is named after its directory. Inside a git
+repository the package's directory is PascalCase as well (`examples/MiniML`,
+not `examples/miniml`), and a lower-case one is an error that names the
+package to rename it after; the top of a checkout, whatever `git clone`
+called it, is left alone. The one name it
 can't have is `Std`, the standard library's, which every package has.
 A package has one root: one with both `Main.idl` and `Lib.idl` is an
 error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`

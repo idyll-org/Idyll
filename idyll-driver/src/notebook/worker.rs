@@ -43,6 +43,11 @@ pub enum Request {
     /// Check a lesson's exercise (see [`super::learn`]): each step after the
     /// notebook's code, in order, until one fails.
     Check { generation: u64, steps: Vec<CheckStep> },
+    /// Check what is in a lesson's answer box as it is typed, or its
+    /// exercise as it is edited: as `Check` does, but saying whether what
+    /// failed was only not finished yet. `input` comes back with the
+    /// answer, to tell an answer about text since typed over.
+    Live { generation: u64, input: String, steps: Vec<CheckStep> },
     /// Tactic mode's step (see [`super::tactic`]): what `plan` says put in
     /// the place of `goal` in `code`, each in turn, and the first the code
     /// checks with kept.
@@ -123,6 +128,22 @@ pub enum CheckStep {
     Declares { code: String, fails: String },
     /// `expr`, run, says `want`, as the prompt says it
     Says { expr: String, want: String },
+    /// `code`, declarations made of the answer `answer`, checks after it,
+    /// with no goal in it; when it does not, and what is wrong is what text
+    /// on the way to an answer has wrong (see [`half_typed`]), the answer is
+    /// not finished yet, and otherwise it is wrong
+    Complete { answer: String, code: String },
+}
+
+/// What a lesson's answer box says of what is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// not an answer yet (half typed, or with goals left), and why
+    Unfinished(String),
+    /// an answer, and wrong, and why
+    Wrong(String),
+    /// right, and what to say of it
+    Right(Vec<String>),
 }
 
 pub struct RunCell {
@@ -159,6 +180,8 @@ pub enum Reply {
     /// What checking an exercise came to: whether it passed, and what to
     /// say of it.
     Checked { generation: u64, passed: bool, said: Vec<String> },
+    /// What the live check of `input` came to.
+    Live { generation: u64, input: String, verdict: Verdict },
     /// What an entry at the prompt came to, and whether it was
     /// declarations, kept by the prompt's session.
     Answered { entry: String, said: String, declares: bool },
@@ -219,28 +242,42 @@ pub fn start(opts: Options) -> (Sender<Request>, Receiver<Reply>) {
                 lsp: crate::lsp::state::State::default(),
             };
             for request in requests {
-                // (what waits on an answer is answered even so)
-                let why = "the compiler stopped with an error of its own (a bug: please report it)";
-                let instead = match &request {
-                    Request::Catalog { stamp } => Reply::Catalog { stamp: *stamp, catalog: Box::default() },
-                    Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
-                    Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
-                    Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
-                    Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
-                    _ => Reply::Answered { entry: String::new(), said: why.into(), declares: false },
-                };
+                let instead = instead(&request);
                 // a compiler that gives up says so, and the notebook stays
                 let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.handle(request, &replies)));
                 if answered.is_err() {
                     // (the language server's state may be half changed: it is
                     // read again)
                     state.lsp = crate::lsp::state::State::default();
-                    let _ = replies.send(instead);
+                    for reply in instead {
+                        let _ = replies.send(reply);
+                    }
                 }
             }
         })
         .expect("the notebook's worker starts");
     (to_worker, from_worker)
+}
+
+/// What answers `request` when the compiler panics on it: what waits on
+/// an answer is answered even so, saying what happened.
+fn instead(request: &Request) -> Vec<Reply> {
+    let why = "the compiler stopped with an error of its own (a bug: please report it)";
+    let said = || Reply::Answered { entry: String::new(), said: why.into(), declares: false };
+    let one = match request {
+        Request::Catalog { stamp } => Reply::Catalog { stamp: *stamp, catalog: Box::default() },
+        Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
+        Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
+        Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
+        Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
+        Request::Live { generation, input, .. } => Reply::Live { generation: *generation, input: input.clone(), verdict: Verdict::Unfinished(why.into()) },
+        Request::Check { generation, .. } => Reply::Checked { generation: *generation, passed: false, said: vec![why.into()] },
+        // (a run is said to have stopped, and then over)
+        Request::Run { generation, .. } => return vec![said(), Reply::Done { generation: *generation }],
+        Request::Try { generation, .. } => Reply::Tried { generation: *generation, chosen: None, why: why.into() },
+        _ => said(),
+    };
+    vec![one]
 }
 
 impl State {
@@ -292,8 +329,15 @@ impl State {
                 let _ = replies.send(Reply::Tried { generation, chosen, why });
             }
             Request::Check { generation, steps } => {
-                let (passed, said) = self.check(&steps);
+                let (passed, said) = match self.check(&steps) {
+                    Verdict::Right(said) => (true, said),
+                    Verdict::Unfinished(why) | Verdict::Wrong(why) => (false, why.lines().map(str::to_string).collect()),
+                };
                 let _ = replies.send(Reply::Checked { generation, passed, said });
+            }
+            Request::Live { generation, input, steps } => {
+                let verdict = self.check(&steps);
+                let _ = replies.send(Reply::Live { generation, input, verdict });
             }
             Request::Prompt { entry } if entry.starts_with(":t ") => {
                 let mut entered = self.prompt.enter_in(&entry[3..], &self.opts, Mode::Check);
@@ -452,34 +496,51 @@ impl State {
         Reply::Ir { ask, title, tabs, errors: inspection.errors.map(|e| e.trim_end().to_string()) }
     }
 
-    /// Check an exercise: whether it passed, and what to say of it.
-    fn check(&self, steps: &[CheckStep]) -> (bool, Vec<String>) {
+    /// Check an exercise, or an answer: whether it passed, and what to say
+    /// of it, or whether it is not finished yet, and why.
+    fn check(&self, steps: &[CheckStep]) -> Verdict {
         let (mut session, checked) = self.module();
         let first_error = |out: &Output| out.diagnostics.iter().find(|d| d.is_error()).map(|d| d.message.clone());
+        // each goal with the type it wants, as its label says it
+        let goals_in = |out: &Output| -> Vec<String> { out.diagnostics.iter().filter(|d| d.message.starts_with("goal ?")).map(|d| d.labels.first().map_or_else(|| d.message.clone(), |l| l.message.clone())).collect() };
         let mut said = Vec::new();
         for step in steps {
             match step {
                 CheckStep::NoGoals => {
                     if let Some(why) = first_error(&checked) {
-                        return (false, vec![format!("the code does not check yet: {why}")]);
+                        return Verdict::Unfinished(format!("the code does not check yet: {why}"));
                     }
-                    // each with the type it wants, as its label says it
-                    let goals: Vec<String> = checked
-                        .diagnostics
-                        .iter()
-                        .filter(|d| d.message.starts_with("goal ?"))
-                        .map(|d| d.labels.first().map_or_else(|| d.message.clone(), |l| l.message.clone()))
-                        .collect();
+                    let goals = goals_in(&checked);
                     if !goals.is_empty() {
                         let mut out = vec!["there are goals still to fill:".to_string()];
                         out.extend(goals.into_iter().map(|g| format!("  {g}")));
-                        return (false, out);
+                        return Verdict::Unfinished(out.join("\n"));
+                    }
+                }
+                CheckStep::Complete { answer, code } => {
+                    let out = session.enter_in(code, &self.opts, Mode::Lower).output;
+                    if out.has_errors() || runs_out(answer) {
+                        // (the names in scope are read only when a name is not)
+                        let mut names = None;
+                        let mut begun = |word: &str| {
+                            let names = names.get_or_insert_with(|| {
+                                let earlier = session.source();
+                                let checked = session.check(&self.opts);
+                                crate::complete::Names::new(&Decl::all(&checked.declarations, &|t| find::bare(&earlier, t)), &[])
+                            });
+                            // (the built-in types, `Bool` and `Int`, are no declarations)
+                            names.candidates("", word).iter().any(|n| n != word) || idyllic_builtins::Builtin::ALL.iter().any(|b| b.name() != word && b.name().starts_with(word))
+                        };
+                        return half_typed(answer, &out.diagnostics, &mut begun);
+                    }
+                    if !goals_in(&out).is_empty() {
+                        return Verdict::Unfinished("a goal is no answer".into());
                     }
                 }
                 CheckStep::Declares { code, fails } => {
                     let out = session.enter_in(code, &self.opts, Mode::Lower).output;
                     if let Some(why) = first_error(&out) {
-                        return (false, vec![fails.clone(), format!("  ({why})")]);
+                        return Verdict::Wrong(format!("{fails}\n  ({why})"));
                     }
                 }
                 CheckStep::Says { expr, want } => {
@@ -487,13 +548,13 @@ impl State {
                     let got = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
                     if got.trim() != want.trim() {
                         let got = got.trim().lines().next().unwrap_or("nothing").to_string();
-                        return (false, vec![format!("`{expr}` says {got}, and the lesson wants {}", want.trim())]);
+                        return Verdict::Wrong(format!("`{expr}` says {got}, and the lesson wants {}", want.trim()));
                     }
                     said.push(format!("`{expr}` is {}", want.trim()));
                 }
             }
         }
-        (true, said)
+        Verdict::Right(said)
     }
 
     /// What a tactic's plan comes to in the place of `goal`: the text the
@@ -602,6 +663,64 @@ impl State {
         let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
+}
+
+/// What an answer, `answer`, is when checking it as a type said
+/// `diagnostics`: not finished yet when every error is one that text on the
+/// way to an answer has (a name not in scope that begins one in scope, as
+/// `Ve` begins `Vec`, as `begun` says, or a type still short of an argument,
+/// as `Vec (S Z)` is), or when the text runs out in the middle of something
+/// (see [`runs_out`]); and otherwise wrong, with the first error that says
+/// so.
+fn half_typed(answer: &str, diagnostics: &[idyllic_diagnostics::Diagnostic], begun: &mut dyn FnMut(&str) -> bool) -> Verdict {
+    let said = |d: &idyllic_diagnostics::Diagnostic| match d.labels.first() {
+        Some(l) if !l.message.is_empty() && l.message != "used here" => format!("{}: {}", d.message, l.message),
+        _ => d.message.clone(),
+    };
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    if runs_out(answer) {
+        return Verdict::Unfinished("it stops in the middle".into());
+    }
+    let on_the_way = |d: &idyllic_diagnostics::Diagnostic, begun: &mut dyn FnMut(&str) -> bool| {
+        if let Some(name) = d.message.strip_prefix("name not in scope: ") {
+            return begun(name.trim());
+        }
+        // `expected Type, but this has type Nat -> Type -> Type`: arguments
+        // still to come
+        d.message == "type mismatch" && d.labels.first().and_then(|l| l.message.strip_prefix("expected ")).and_then(|l| l.split_once(", but this has type ")).is_some_and(|(want, has)| result_of(has).is_some_and(|r| r == want.trim()))
+    };
+    match errors.iter().find(|d| !on_the_way(d, begun)) {
+        Some(d) => Verdict::Wrong(said(d)),
+        None => Verdict::Unfinished(errors.first().map_or_else(String::new, |d| d.message.clone())),
+    }
+}
+
+/// Whether `answer` stops in the middle of something: a bracket still open,
+/// or an operator with nothing after it (`Nat ->`, `Nat -`).
+fn runs_out(answer: &str) -> bool {
+    let open = answer.chars().fold(0i32, |n, c| match c {
+        '(' | '[' | '{' => n + 1,
+        ')' | ']' | '}' => n - 1,
+        _ => n,
+    });
+    open > 0 || answer.trim_end().ends_with(|c: char| "-=<>:|\\.,!&*+/@$%^~".contains(c))
+}
+
+/// What a function type finally gives, after its arrows at the top (`Type`
+/// of `Nat -> Type -> Type`); `None` when it is no function type.
+fn result_of(ty: &str) -> Option<&str> {
+    let bytes = ty.as_bytes();
+    let mut depth = 0i32;
+    let mut last = None;
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'-' if depth == 0 && bytes.get(i + 1) == Some(&b'>') => last = Some(i + 2),
+            _ => {}
+        }
+    }
+    last.map(|at| ty[at..].trim())
 }
 
 /// The line (one-based) of `code` that declares `name`: where a
@@ -743,4 +862,36 @@ pub fn explicit_arrows(ty: &str) -> usize {
         i += 1;
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_the_compiler_panics_on_is_answered_as_a_check() {
+        // the answer box waits on a `Live` answer, and `Space L k` on a
+        // `Checked` one: either would wait for good on an `Answered`
+        let live = Request::Live { generation: 7, input: "Vec (S Z)".into(), steps: Vec::new() };
+        assert!(matches!(&instead(&live)[..], [Reply::Live { generation: 7, input, verdict: Verdict::Unfinished(why) } ] if input == "Vec (S Z)" && why.contains("compiler stopped")));
+        let check = Request::Check { generation: 8, steps: Vec::new() };
+        assert!(matches!(&instead(&check)[..], [Reply::Checked { generation: 8, passed: false, said }] if said.iter().any(|s| s.contains("compiler stopped"))));
+        // and a run, and a tactic's step, end too
+        assert!(matches!(&instead(&Request::Run { generation: 9, cells: Vec::new() })[..], [Reply::Answered { .. }, Reply::Done { generation: 9 }]));
+        let goal = Goal { name: "g".into(), ty: "Nat".into(), context: Vec::new(), span: (0, 2) };
+        assert!(matches!(&instead(&Request::Try { generation: 10, code: "?g".into(), goal, plan: Plan::Try { attempts: Vec::new(), search: false } })[..], [Reply::Tried { generation: 10, chosen: None, why }] if why.contains("compiler stopped")));
+    }
+
+    #[test]
+    fn what_stops_in_the_middle_and_what_still_wants_an_argument() {
+        assert!(runs_out("Vec (S (S"));
+        assert!(runs_out("Nat ->"));
+        assert!(runs_out("Nat - "));
+        assert!(!runs_out("Vec (S (S Z)) Bool"));
+        assert!(!runs_out("Vec (S (S Z)) Bool)"));
+        assert_eq!(result_of("Nat -> Type -> Type"), Some("Type"));
+        assert_eq!(result_of("(a : Type) -> Type"), Some("Type"));
+        assert_eq!(result_of("(f : Nat -> Nat) -> Nat"), Some("Nat"));
+        assert_eq!(result_of("Vec (S Z) Bool"), None);
+    }
 }

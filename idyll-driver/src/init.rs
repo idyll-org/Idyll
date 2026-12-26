@@ -77,6 +77,14 @@ pub fn run(opts: &Options) -> Result<Created, String> {
         None => directory_name(root)?,
     };
     check_name(&name)?;
+    // Inside a repository the directory is held to the package's rule too
+    // (`package::check_directory_name`): say so now rather than at the first
+    // build. Asked of the absolute path, which need not exist yet.
+    if let Ok(dir) = std::path::absolute(root)
+        && let Some(msg) = crate::package::misnamed_directory(&normalised(&dir), &name)
+    {
+        return Err(msg);
+    }
     if let Some(ws) = &workspace
         && let Some(m) = ws.member_named(&name)
     {
@@ -237,6 +245,23 @@ fn ignore_target(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
         &format!("{existing}{separator}{IGNORE_TARGET}\n"),
         files,
     )
+}
+
+/// `dir` with its `.` and `..` taken out, as written: `std::path::absolute`
+/// keeps them, and `idyll init .` would otherwise ask about a directory
+/// called `.`.
+fn normalised(dir: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in dir.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn manifest(name: &str) -> String {

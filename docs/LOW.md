@@ -254,7 +254,7 @@ end.
 
 `lib/Std/src/Low.idl` is the vocabulary and its model. Nothing is proved
 yet: the model catches what later steps will prove away, as the program
-runs. `examples/buffers/` is the worked program: the sum above, held to
+runs. `examples/Buffers/` is the worked program: the sum above, held to
 `spec`, a reverse through scratch space in a frame, and the faults caught.
 It runs on the reference machine and on Glade, with no C compiler.
 
