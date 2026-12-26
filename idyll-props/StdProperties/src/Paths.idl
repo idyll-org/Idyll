@@ -11,7 +11,7 @@ use Std.Test (assert, assertEq)
 use Std.Test.Property (Gen, bool, element, vector)
 
 part : () -> String ! Gen
-part u = withDefault "a" (element #["a", "b.c", ".", "..", ".git", "d.tar.gz", "é", "e."])
+part u = withDefault "a" (element #["a", "b.c", "..", ".", "..", ".git", "d.tar.gz", "é", "e."])
 
 separator : () -> String ! Gen
 separator u = withDefault "/" (element #["/", "/", "//", "\\"])

@@ -14,7 +14,7 @@ use Std.Collections.Map as K
 use Std.Collections.Set (Set)
 use Std.Collections.Set as S
 use Std.Collections.Vector as V
-use Std.Hash (hash)
+use Std.Hash (Hash, hash)
 use Std.Test (assertEq)
 use Std.Test.Property (Gen, between, vector)
 
@@ -114,18 +114,44 @@ onMap rows m s =
     InsertRun k n -> M.count k n |> foldInto (\acc i -> K.insert i (i * i) acc) m
     DeleteRun k n -> M.count k n |> foldInto (\acc i -> K.delete i acc) m
 
-onHashMap : List (Int, Int) -> HashMap Int Int -> Step -> HashMap Int Int
-onHashMap rows m s =
+-- A key whose hash is one of four, so that most are alike: what a `HashMap`
+-- does with those is a part of it that numbers never come to.
+@derive(Debug, PartialEq)
+data Clash = Clash Int
+
+use Clash.*
+
+instance Hash Clash where
+  hash (Clash n) = n % 4 * 1000003
+
+number : Clash -> Int
+number (Clash n) = n
+
+onHashMap
+   : {k : Type}
+  -> Hash k
+  => (Int -> k)
+  -> List (Int, Int)
+  -> HashMap k Int
+  -> Step
+  -> HashMap k Int
+onHashMap named rows m s =
   case s of
-    Insert k v -> H.insert k v m
-    InsertWith k v -> H.insertWith (\new old -> new * 10 - old) k v m
-    Adjust k -> H.adjust k (\v -> v * 2 + 1) m
-    Delete k -> H.delete k m
-    DeleteLeast -> H.delete (least rows) m
-    InsertRun k n -> M.count k n |> foldInto (\acc i -> H.insert i (i * i) acc) m
-    DeleteRun k n -> M.count k n |> foldInto (\acc i -> H.delete i acc) m
+    Insert k v -> H.insert (named k) v m
+    InsertWith k v -> H.insertWith (\new old -> new * 10 - old) (named k) v m
+    Adjust k -> H.adjust (named k) (\v -> v * 2 + 1) m
+    Delete k -> H.delete (named k) m
+    DeleteLeast -> H.delete (named (least rows)) m
+    InsertRun k n -> M.count k n |> foldInto (\acc i -> H.insert (named i) (i * i) acc) m
+    DeleteRun k n -> M.count k n |> foldInto (\acc i -> H.delete (named i) acc) m
 
 -- --- the properties --------------------------------------------------------------
+
+-- The keys for which `look` does not find what `rows` holds, with what it
+-- finds; among those asked for are some that are never put in.
+misread : List (Int, Int) -> (Int -> Maybe Int) -> List (Int, Maybe Int)
+misread rows look =
+  M.count (0 - 32) 110 |> M.keep (\k -> look k != found k rows) |> M.each (\k -> (k, look k))
 
 endOf : List (Int, Int) -> Maybe (Int, Int)
 endOf rows = M.at rows (M.size rows - 1)
@@ -137,8 +163,7 @@ mapSays rows m after =
       _ = assertEq (K.size m) (M.size rows) "the size ${after}"
       _ = assertEq (K.null m) (M.size rows == 0) "`null` ${after}"
       _ =
-        assertEq (M.each (\k -> K.lookup k m) every) (M.each (\k -> found k rows) every)
-              "each `lookup` ${after}"
+        assertEq (misread rows (\k -> K.lookup k m)) Nil "the keys whose `lookup` is wrong ${after}"
       _ = assertEq (M.keep (\k -> K.member k m) every) (keysOf rows) "`member` ${after}"
       _ = assertEq (K.minEntry m) (M.at rows 0) "`minEntry` ${after}"
       _ = assertEq (K.maxEntry m) (endOf rows) "`maxEntry` ${after}"
@@ -175,36 +200,65 @@ sorted : List (Int, Int) -> List (Int, Int)
 sorted Nil = Nil
 sorted ((k, v) :: rest) = altered (\old -> Just v) k (sorted rest)
 
-hashMapSays : List (Int, Int) -> HashMap Int Int -> String -> () ! Test
-hashMapSays rows m after =
-  let every = M.count (0 - 32) 110
+-- The entries as numbers, whatever the keys are.
+listed : {k : Type} -> Hash k => (k -> Int) -> HashMap k Int -> List (Int, Int)
+listed unnamed m = M.each (\p -> case p of (k, v) -> (unnamed k, v)) (H.toList m)
+
+-- (`named` makes a key of a number, and `unnamed` the number of a key)
+hashMapSays
+   : {k : Type}
+  -> Hash k
+  => (Int -> k)
+  -> (k -> Int)
+  -> List (Int, Int)
+  -> HashMap k Int
+  -> String
+  -> () ! Test
+hashMapSays named unnamed rows m after =
+  let held = listed unnamed m
       _ = assertEq (H.size m) (M.size rows) "the size ${after}"
-      _ = assertEq (M.size (H.toList m)) (M.size rows) "how many it lists ${after}"
-      _ = assertEq (sorted (H.toList m)) rows "the entries ${after}"
+      _ = assertEq (M.size held) (M.size rows) "how many it lists ${after}"
+      _ = assertEq (sorted held) rows "the entries ${after}"
       _ = assertEq (H.isEmpty m) (M.size rows == 0) "`isEmpty` ${after}"
       _ =
-        assertEq (M.each (\k -> H.lookup k m) every) (M.each (\k -> found k rows) every)
-              "each `lookup` ${after}"
+        assertEq (misread rows (\k ->
+          H.lookup (named k) m)) Nil "the keys whose `lookup` is wrong ${after}"
       _ =
-        assertEq (V.toList (H.keys m)) (keysOf (H.toList m)) "`keys` in the entries' order ${after}"
-      _ = assertEq (V.toList (H.values m)) (valuesOf (H.toList m)) "`values` in it too ${after}"
-      again = H.fromList (M.backward rows)
-      _ = assertEq m again "made by steps, against made at once, ${after}"
+        assertEq (V.toList (H.keys m) |> M.each unnamed) (keysOf held) "`keys`, in the entries' order, ${after}"
+      _ = assertEq (V.toList (H.values m)) (valuesOf held) "`values`, in it too, ${after}"
+      again = M.backward rows |> M.each (\p -> case p of (k, v) -> (named k, v)) |> H.fromList
+      _ = assertEq (m == again, again == m) (True, True) "equal to one made at once ${after}"
   in assertEq (hash m) (hash again) "equal maps hash alike ${after}"
 
-hashMapFollows : List (Int, Int) -> HashMap Int Int -> List Step -> () ! Test
-hashMapFollows rows m Nil = ()
-hashMapFollows rows m (s :: rest) =
+hashMapFollows
+   : {k : Type}
+  -> Hash k
+  => (Int -> k)
+  -> (k -> Int)
+  -> List (Int, Int)
+  -> HashMap k Int
+  -> List Step
+  -> () ! Test
+hashMapFollows named unnamed rows m Nil = ()
+hashMapFollows named unnamed rows m (s :: rest) =
   let rows2 = onRows rows s
-      m2 = onHashMap rows m s
-      _ = hashMapSays rows2 m2 "after ${s:?}"
-      _ = assertEq (sorted (H.toList m)) rows "the map before ${s:?}, which it does not change"
-  in hashMapFollows rows2 m2 rest
+      m2 = onHashMap named rows m s
+      _ = hashMapSays named unnamed rows2 m2 "after ${s:?}"
+      _ =
+        assertEq (sorted (listed unnamed m)) rows "the map before ${s:?}, which it does not change"
+  in hashMapFollows named unnamed rows2 m2 rest
 
 @test
 hashMapIsPairs : () -> () ! {Test, Process}
 hashMapIsPairs u =
-  forEvery 100 (\v -> V.toList (vector 25 step)) (\steps -> hashMapFollows Nil H.empty steps)
+  forEvery 100 (\v -> V.toList (vector 25 step)) (\steps ->
+    hashMapFollows (\n -> n) (\n -> n) Nil H.empty steps)
+
+@test
+hashMapKeepsKeysThatClash : () -> () ! {Test, Process}
+hashMapKeepsKeysThatClash u =
+  forEvery 100 (\v -> V.toList (vector 25 step)) (\steps ->
+    hashMapFollows Clash number Nil H.empty steps)
 
 -- --- the table written in place --------------------------------------------------
 
@@ -235,17 +289,17 @@ answers
   -> List Step
   -> List Int
   -> T.HashTable Int Int
-  -> (List (Maybe Int), (Int, List (Int, Int)))
+  -> (List (Int, Maybe Int), (Int, List (Int, Int)))
 answers rows (s :: rest) keys t = answers (onRows rows s) rest keys (onTable rows t s)
 answers rows Nil keys t = asked keys Nil t
 
 asked
    : List Int
-  -> List (Maybe Int)
+  -> List (Int, Maybe Int)
   -> T.HashTable Int Int
-  -> (List (Maybe Int), (Int, List (Int, Int)))
+  -> (List (Int, Maybe Int), (Int, List (Int, Int)))
 asked (k :: rest) acc t =
-  case T.lookup k t of (b, t2) -> let [answer] = b in asked rest (answer :: acc) t2
+  case T.lookup k t of (b, t2) -> let [answer] = b in asked rest ((k, answer) :: acc) t2
 asked Nil acc t =
   case T.size t of (b, t2) -> let [n] = b in let [all] = T.entries t2 in (acc, (n, V.toList all))
 
@@ -261,7 +315,10 @@ hashTableIsPairs u =
         every = M.count (0 - 32) 110
     in case answers Nil steps every (T.new ()) of
       (looked, (n, all)) ->
-        let _ = assertEq looked (M.backward (M.each (\k -> found k rows) every)) "each `lookup`"
+        let _ =
+              assertEq (M.keep (\p ->
+                case p of
+                  (k, v) -> v != found k rows) looked) Nil "the keys whose `lookup` is wrong"
             _ = assertEq n (M.size rows) "the size"
             _ = assertEq (M.size all) n "how many it lists"
         in assertEq (sorted all) rows "the entries")

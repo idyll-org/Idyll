@@ -6,7 +6,7 @@ use StdProperties.Strings (integer)
 use Std.Num.Int (abs)
 use Std.String as S
 use Std.Test (assertEq)
-use Std.Test.Property (between)
+use Std.Test.Property (Gen, between, bool)
 use Std.Time as T
 
 leap : Int -> Bool
@@ -31,13 +31,19 @@ monthsBefore year month
   | month < 1 = 0
   | otherwise = daysIn year month + monthsBefore year (month - 1)
 
+-- A date, often of a year that ends a century, and often the last day of its
+-- month: a leap year that is counted wrong is wrong on one day.
+date : () -> (Int, (Int, Int)) ! Gen
+date u =
+  let year = if bool () then 100 * between 1 30 else between 1 3000
+      month = 1 + (between 0 12 + 1) % 12
+      last = daysIn year month
+  in (year, (month, if bool () then last else 1 + between 0 last))
+
 @test
 datesAreTheCalendars : () -> () ! {Test, Process}
 datesAreTheCalendars u =
-  forEvery 1000 (\v ->
-    let year = 1 + between 0 3000
-        month = 1 + between 0 12
-    in ((year, (month, 1 + between 0 (daysIn year month))), between 0 T.millisPerDay)) (\((year, (month, day)), inDay) ->
+  forEvery 1000 (\v -> (date (), between 0 T.millisPerDay)) (\((year, (month, day)), inDay) ->
     let ms = daysTo year month day * T.millisPerDay + inDay
         t = T.utc ms
         clock = ((t.hour * 60 + t.minute) * 60 + t.second) * 1000 + t.millis

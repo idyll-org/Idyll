@@ -143,6 +143,11 @@ floatsHashAsTheyEqual u =
 few : () -> List Int ! Gen
 few u = V.toList (vector 3 little)
 
+-- Three lists, the second half the time the first the other way round: the same
+-- elements, which a collection is to make the same of.
+lists : () -> (List Int, List Int, List Int) ! Gen
+lists u = let xs = few () in (xs, if bool () then M.backward xs else few (), few ())
+
 holds
    : {a : Type}
   -> Hash a
@@ -160,7 +165,7 @@ pairs xs = M.each (\x -> (x, x / 2)) xs
 @test
 whatHoldsOthersHashesAlike : () -> () ! {Test, Process}
 whatHoldsOthersHashesAlike u =
-  forEvery 400 (\v -> (few (), few (), few ())) (\xyz ->
+  forEvery 400 lists (\xyz ->
     let head = \xs -> M.at xs 0
         _ = holds "List" (\xs -> xs) xyz
         _ = holds "Array" (\xs -> arrayFromList xs) xyz
