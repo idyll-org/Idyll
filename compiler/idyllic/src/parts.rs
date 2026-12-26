@@ -67,12 +67,11 @@ pub(crate) type Known = HashMap<usize, (u64, BTreeSet<usize>)>;
 /// rather than one, so that an edit to one is not an edit to them all. A
 /// part without `Prelude` in it or behind it is renamed with what the
 /// prelude gives of the modules it does have
-/// ([`idyllic_rename::PartOf::prelude`]).
-pub(crate) fn parts_by_name(package: &str, paths: &[Vec<String>], texts: &[&str], tokens: &[&[Spanned<Token>]], known: &mut Known) -> Vec<Part> {
+/// ([`idyllic_rename::PartOf::prelude`]). `homes` is what [`given`] says.
+pub(crate) fn parts_by_name(package: &str, paths: &[Vec<String>], texts: &[&str], tokens: &[&[Spanned<Token>]], homes: &Homes, known: &mut Known) -> Vec<Part> {
     let prelude = prelude(package, paths);
-    let homes = prelude.map(|p| given(paths, tokens, p)).unwrap_or_default();
     let mut whole = DefaultHasher::new();
-    (package, paths, &homes).hash(&mut whole);
+    (package, paths, homes).hash(&mut whole);
     let mut edges: Vec<BTreeSet<usize>> = (0..paths.len())
         .map(|i| {
             let mut h = whole.clone();
@@ -113,10 +112,13 @@ pub(crate) fn prelude(package: &str, paths: &[Vec<String>]) -> Option<usize> {
     paths.iter().position(|p| *p == [idyllic_rename::PRELUDE])
 }
 
+/// The names the prelude gives, each with the module it takes it from.
+pub(crate) type Homes = Vec<(String, usize)>;
+
 /// The names the prelude, module `p`, gives, each with the module it takes
 /// it from: those its `use`s list, and for a `use` of all of a type's
 /// constructors (`Std.Maybe.Maybe.*`), what that type's declaration writes.
-fn given(paths: &[Vec<String>], tokens: &[&[Spanned<Token>]], p: usize) -> Vec<(String, usize)> {
+pub(crate) fn given(paths: &[Vec<String>], tokens: &[&[Spanned<Token>]], p: usize) -> Homes {
     let mut out = Vec::new();
     for (i, w) in tokens[p].windows(2).enumerate() {
         let (Token::Use, Token::UpperIdent(x) | Token::QualUpper(x)) = (&w[0].node, &w[1].node) else { continue };
@@ -139,7 +141,16 @@ fn given(paths: &[Vec<String>], tokens: &[&[Spanned<Token>]], p: usize) -> Vec<(
 fn constructors<'a>(tokens: &'a [Spanned<Token>], ty: &str) -> impl Iterator<Item = &'a str> {
     let named = |t: &Token| matches!(t, Token::UpperIdent(x) if x == ty);
     let at = tokens.windows(2).position(|w| w[0].node == Token::Data && named(&w[1].node)).unwrap_or(tokens.len());
-    let declaration = tokens[at..].iter().take_while(|t| t.node != Token::VSemi);
+    // (to the end of its line, or of the block of them after its `where`)
+    let mut depth = 0;
+    let declaration = tokens[at..].iter().take_while(move |t| {
+        match t.node {
+            Token::VLBrace => depth += 1,
+            Token::VRBrace => depth -= 1,
+            _ => {}
+        }
+        depth >= 0 && (depth > 0 || t.node != Token::VSemi)
+    });
     declaration.filter(|t| !matches!(t.node, Token::LowerIdent(_))).filter_map(|t| spelled(&t.node))
 }
 

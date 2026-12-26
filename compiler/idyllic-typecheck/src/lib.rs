@@ -2676,15 +2676,16 @@ impl Checker {
             self.unify(ctx.lvl, tail, none);
         }
         // (a part of Std that an editor reads without `Eff` does not know
-        // what the runtime handles)
-        if !self.prelude.is_empty() && !self.prelude.contains_key("Eff") {
-            return;
-        }
+        // what the runtime handles, but for its being the prelude's)
+        let unsaid = |v: &Rc<Value>| {
+            let the_preludes = |u: &usize| self.prelude.values().any(|p| p == u);
+            !self.prelude.contains_key("Eff") && matches!(&*self.force(v.clone()), Value::Opaque(head, ..) if the_preludes(head))
+        };
         let parts = self.row_parts(&effects);
         let left: Vec<Rc<Value>> = parts
             .labels
             .iter()
-            .filter(|(k, _)| !handled.labels.iter().any(|(k2, _)| k2 == k))
+            .filter(|(k, v)| !handled.labels.iter().any(|(k2, _)| k2 == k) && !unsaid(v))
             .chain(&parts.tails)
             .map(|(_, v)| v.clone())
             .collect();

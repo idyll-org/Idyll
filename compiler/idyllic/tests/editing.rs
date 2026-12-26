@@ -219,3 +219,75 @@ fn a_module_of_std_has_what_the_prelude_gives_as_it_is_now() {
     let now = said(&std, &mut memory);
     assert!(now.iter().any(|m| m.contains("Maybe")), "{now:?}");
 }
+
+/// An order found before is not what makes itself look right: `leafy`, no
+/// longer needing the instance that calls it, is not checked in one group
+/// with it, where a definition needs a signature and does not unfold.
+#[test]
+fn an_order_found_before_does_not_hold_a_definition_in_a_group() {
+    let tree = "@pub\ndata Tree = Leaf | Node Tree Tree\n\ninstance PartialEq Tree where\n  Tree.Leaf == Tree.Leaf = True\n  Tree.Node a b == Tree.Node c d = a == c and leafy b == leafy d\n  _ == _ = False\n\n@pub\n";
+    let unsigned = "leafy t = case t of\n  Tree.Leaf -> True\n  Tree.Node _ _ -> False\n";
+    let same = "leafy : Tree -> Bool\nleafy t = True\n\ndata Same : Bool -> Bool -> Type where\n  Refl : {b : Bool} -> Same b b\n\np : Same (leafy Tree.Leaf) True\np = Same.Refl\n";
+    let mut memory = Memory::default();
+    for leafy in ["leafy : Tree -> Bool\nleafy t = t == Tree.Leaf\n", unsigned, &format!("{unsigned}\nx = 1\n"), same] {
+        let text = format!("{tree}{leafy}");
+        let said = |memory: &mut Memory| {
+            let a = editing::focus(&package(&[("", "use Tree (leafy)\n"), ("Tree", &text)]), Deps::default(), memory, 1).part();
+            a.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(said(&mut memory), said(&mut Memory::default()), "{leafy}");
+    }
+}
+
+/// What `focus` says of module `at` of Std.
+fn said_of(std: &PackageSource, memory: &mut Memory, at: usize) -> Vec<String> {
+    editing::focus(std, Deps::default(), memory, at).part().diagnostics.iter().map(|d| d.message.clone()).collect()
+}
+
+/// While `Prelude` is half written, the rest of Std has what it last gave.
+#[test]
+fn a_module_of_std_is_still_read_while_the_prelude_is_half_written() {
+    let mut std = idyllic::stdlib::source();
+    let at = |path: &str| std.modules.iter().position(|m| m.path.join(".") == path).expect("a module of Std");
+    let (json, prelude) = (at("Json"), at("Prelude"));
+    let mut memory = Memory::default();
+    assert_eq!(said_of(&std, &mut memory, json), Vec::<String>::new());
+    std.modules[prelude].text.push_str("\n@pub use Std.Maybe (\n");
+    std.modules[json].text.push_str("\nedited : Maybe Int\nedited = nope\n");
+    // (the first is `Prelude`'s own)
+    assert_eq!(said_of(&std, &mut memory, json), ["parse error", "name not in scope: nope"]);
+}
+
+/// A module of Std read without `Eff` still says which effects nothing
+/// handles: those that are not the prelude's, which the runtime does.
+#[test]
+fn an_effect_nothing_handles_is_said_in_a_module_of_std() {
+    let mut std = idyllic::stdlib::source();
+    let at = |path: &str| std.modules.iter().position(|m| m.path.join(".") == path).expect("a module of Std");
+    let (maybe, bytes) = (at("Maybe"), at("Bytes"));
+    std.modules[maybe].text.push_str("\neffect Foo where\n  foo : () -> Int\n\nedited = foo ()\n");
+    std.modules[bytes].text.push_str("\nedited = newRef 0\n");
+    let mut memory = Memory::default();
+    assert_eq!(said_of(&std, &mut memory, bytes), Vec::<String>::new());
+    assert_eq!(said_of(&std, &mut memory, maybe).len(), 1);
+}
+
+/// What the parts kept compiled to is of the package's parts as they are:
+/// an edit that puts its modules in other parts leaves none of the old.
+#[test]
+fn what_is_kept_is_of_the_parts_there_are() {
+    let mut std = idyllic::stdlib::source();
+    let void = std.modules.iter().position(|m| m.path.join(".") == "Void").expect("a module of Std");
+    let text = std.modules[void].text.clone();
+    let mut memory = Memory::default();
+    for more in ["", "yy : Int\nyy = 1\n", "yy = threadSpawn\n", "yy = display\n"] {
+        std.modules[void].text = format!("{text}\n{more}");
+        editing::diagnose(&std, Deps::default(), &mut memory, &mut || false).expect("read in parts").expect("not stopped");
+        let kept = memory.compiled();
+        let modules: usize = kept.iter().map(|p| p.names.modules.len()).sum();
+        assert_eq!(modules, std.modules.len(), "after {more:?}");
+        let mut spans: Vec<(usize, usize)> = kept.iter().map(|p| (p.uniques.start, p.uniques.end)).collect();
+        spans.sort_unstable();
+        assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "after {more:?}: {spans:?}");
+    }
+}

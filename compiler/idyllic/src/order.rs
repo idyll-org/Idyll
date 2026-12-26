@@ -10,7 +10,7 @@
 use idyllic_hir::{BindGroup, Module};
 use idyllic_scc as scc;
 use idyllic_typecheck::TypeCheckResult;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Definitions and the instances that searches in them took, each by its
 /// name ([`names`]), which an edit elsewhere leaves as it is.
@@ -45,6 +45,9 @@ pub struct Checked {
 /// is put in order with that at once. That check stands if it is as if
 /// this module had said so itself: no hint was taken before it was checked,
 /// and each dependency it was given is one that a search in it did find.
+/// (What a search finds is said of every definition of its group. So an
+/// order that puts definitions in a group which would not be in one without
+/// it is never started from: it would find what it was given.)
 pub fn ordered_and_checked(
     renamed: Module,
     prepare: impl Fn(&mut Module),
@@ -60,11 +63,13 @@ pub fn ordered_and_checked(
     let mut times = 1;
     if let Some(found) = before {
         let needs = uniques(&renamed, found);
-        let (module, checked) = in_order(renamed.clone(), &needs);
-        if checked.ahead.is_empty() && taken(&checked, &needs) {
-            return Checked { module, checked, found: Some(found.clone()), times };
+        if together(&scc::scc_module_with(renamed.clone(), &needs)) == together(&scc::scc_module(renamed.clone())) {
+            let (module, checked) = in_order(renamed.clone(), &needs);
+            if checked.ahead.is_empty() && taken(&checked, &needs) {
+                return Checked { module, checked, found: Some(found.clone()), times };
+            }
+            times += 1;
         }
-        times += 1;
     }
     let (module, checked) = in_order(renamed.clone(), &[]);
     if checked.ahead.is_empty() {
@@ -72,8 +77,10 @@ pub fn ordered_and_checked(
     }
     let needs = checked.ahead;
     let names = names(&renamed);
+    let apart = together(&module);
     let (module, checked) = in_order(renamed, &needs);
-    let found = taken(&checked, &needs)
+    let holds = checked.ahead.is_empty() && taken(&checked, &needs) && together(&module) == apart;
+    let found = holds
         .then(|| Found(needs.iter().filter_map(|(user, hint)| Some((names.get(user)?.clone(), names.get(hint)?.clone()))).collect()));
     Checked { module, checked, found, times: times + 1 }
 }
@@ -82,6 +89,16 @@ pub fn ordered_and_checked(
 fn taken(checked: &TypeCheckResult, needs: &[(usize, usize)]) -> bool {
     let taken: HashSet<&(usize, usize)> = checked.hints_taken.iter().collect();
     needs.iter().all(|need| taken.contains(need))
+}
+
+/// The definitions checked together, as they mention each other.
+fn together(m: &Module) -> BTreeSet<Vec<usize>> {
+    let groups = m.groups.iter().map(|g| {
+        let mut group: Vec<usize> = g.binds().iter().filter_map(|b| b.name.unique).collect();
+        group.sort_unstable();
+        group
+    });
+    groups.filter(|g| g.len() > 1).collect()
 }
 
 /// The name of each definition at the top of a module.
