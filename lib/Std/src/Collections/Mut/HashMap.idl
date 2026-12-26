@@ -1,9 +1,9 @@
 -- A hash table written in place, made linear as `Std.St` is:
 --
---   use Std.Collections.HashTable as HT
+--   use Std.Collections.Mut.HashMap as MH
 --
 --   counts : (words : [] Vector String) -> Vector (String, Int) []
---   counts words = HT.entries (V.foldl (\(t : HT.HashTable String Int) (w : [] String) -> HT.insertWith (\(a : [] Int) (b : [] Int) -> a + b) w 1 t) (HT.new ()) words)
+--   counts words = MH.entries (V.foldl (\(t : MH.HashMap String Int) (w : [] String) -> MH.insertWith (\(a : [] Int) (b : [] Int) -> a + b) w 1 t) (MH.new ()) words)
 --
 -- Where `Std.Collections.HashMap` is a value (every insert answers a new map
 -- and leaves the old one as it was), this is a place: `insert` writes into
@@ -11,7 +11,7 @@
 -- copying a path of the trie per insert and writing one slot. A table is
 -- linear, as `St`'s cells and arrays are: each operation takes the one
 -- there is and gives it back, a read beside what it read, boxed (`case
--- HT.lookup k t of (b, t2) -> let [found] = b in ..`), and `entries`,
+-- MH.lookup k t of (b, t2) -> let [found] = b in ..`), and `entries`,
 -- `keys`, `values` or `done` end it. A table is linear by its type, since
 -- it holds a mutable array: the module need not say `@linear` for that.
 --
@@ -29,8 +29,7 @@
 
 use Std.Hash (Hash, hash)
 use Std.Num.Bits (bitAnd)
-use Std.Collections.MArray as M
-use Std.Collections.MArray (MArray)
+use Std.Collections.Mut.Array as M
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 
@@ -41,20 +40,20 @@ data Slot (k : Type) (v : Type) = Empty | Tomb | Full Int k v
 
 -- The slots, how many hold an entry, and how many hold a tombstone.
 @pub
-data HashTable (k : Type) (v : Type) = Table (MArray (Slot k v)) Int Int
+data HashMap (k : Type) (v : Type) = Table (M.Array (Slot k v)) Int Int
 
 initialCapacity : Int
 initialCapacity = 16
 
 -- A new, empty table.
 @pub
-new : {k v : Type} -> () -> HashTable k v
+new : {k v : Type} -> () -> HashMap k v
 new u = withCapacity initialCapacity
 
 -- A table with room for `n` entries before it first grows.
 @pub
-withCapacity : {k v : Type} -> Int -> HashTable k v
-withCapacity n = HashTable.Table (M.new (capacityFor n) Slot.Empty) 0 0
+withCapacity : {k v : Type} -> Int -> HashMap k v
+withCapacity n = HashMap.Table (M.new (capacityFor n) Slot.Empty) 0 0
 
 -- The smallest power of two that holds `n` entries under three quarters
 -- full.
@@ -69,19 +68,19 @@ capacityUp c want
 
 -- How many entries, and the table back.
 @pub
-size : {k v : Type} -> HashTable k v -> (Int [], HashTable k v)
-size (HashTable.Table slots n tombs) = ([n], HashTable.Table slots n tombs)
+size : {k v : Type} -> HashMap k v -> (Int [], HashMap k v)
+size (HashMap.Table slots n tombs) = ([n], HashMap.Table slots n tombs)
 
 @pub
-isEmpty : {k v : Type} -> HashTable k v -> (Bool [], HashTable k v)
-isEmpty (HashTable.Table slots n tombs) = ([n == 0], HashTable.Table slots n tombs)
+isEmpty : {k v : Type} -> HashMap k v -> (Bool [], HashMap k v)
+isEmpty (HashMap.Table slots n tombs) = ([n == 0], HashMap.Table slots n tombs)
 
 -- ---------------------------------------------------------------------------
 -- Probing
 -- ---------------------------------------------------------------------------
 
 -- The slots' mask (their count, less one), and the slots back.
-maskOf : {k v : Type} -> MArray (Slot k v) -> (Int [], MArray (Slot k v))
+maskOf : {k v : Type} -> M.Array (Slot k v) -> (Int [], M.Array (Slot k v))
 maskOf slots = case M.length slots of (bn, s2) -> let [n] = bn in ([n - 1], s2)
 
 -- The slot holding `key`, whose hash is `h`, from the `i`th probe on; or -1
@@ -90,12 +89,12 @@ maskOf slots = case M.length slots of (bn, s2) -> let [n] = bn in ([n - 1], s2)
 find
    : {k v : Type}
   -> {auto hk : Hash k}
-  -> MArray (Slot k v)
+  -> M.Array (Slot k v)
   -> Int
   -> Int
   -> k
   -> Int
-  -> (Int [], MArray (Slot k v))
+  -> (Int [], M.Array (Slot k v))
 find slots mask h key i =
   let idx = bitAnd (h + i) mask
   in case M.readOr Slot.Empty slots idx of
@@ -115,13 +114,13 @@ find slots mask h key i =
 place
    : {k v : Type}
   -> {auto hk : Hash k}
-  -> MArray (Slot k v)
+  -> M.Array (Slot k v)
   -> Int
   -> Int
   -> k
   -> Int
   -> Int
-  -> ((Int, Bool) [], MArray (Slot k v))
+  -> ((Int, Bool) [], M.Array (Slot k v))
 place slots mask h key i free =
   let idx = bitAnd (h + i) mask
   in case M.readOr Slot.Empty slots idx of
@@ -139,9 +138,9 @@ place slots mask h key i free =
 located
    : {k v : Type}
   -> {auto hk : Hash k}
-  -> MArray (Slot k v)
+  -> M.Array (Slot k v)
   -> k
-  -> (Int [], MArray (Slot k v))
+  -> (Int [], M.Array (Slot k v))
 located slots key =
   case maskOf slots of (bm, s2) -> let [mask] = bm in find s2 mask (hash key) key 0
 
@@ -151,23 +150,23 @@ located slots key =
 
 -- What `key` holds, if anything, and the table back.
 @pub
-lookup : {k v : Type} -> {auto hk : Hash k} -> k -> HashTable k v -> (Maybe v [], HashTable k v)
-lookup key (HashTable.Table slots n tombs) =
+lookup : {k v : Type} -> {auto hk : Hash k} -> k -> HashMap k v -> (Maybe v [], HashMap k v)
+lookup key (HashMap.Table slots n tombs) =
   case located slots key of
     (bi, s2) ->
       let [idx] = bi
       in if idx < 0
-        then ([Nothing], HashTable.Table s2 n tombs)
+        then ([Nothing], HashMap.Table s2 n tombs)
         else case M.readOr Slot.Empty s2 idx of
           (b, s3) ->
             let [slot] = b
             in case slot of
-              Slot.Full h2 k2 v -> ([Just v], HashTable.Table s3 n tombs)
-              Slot.Empty -> ([Nothing], HashTable.Table s3 n tombs)
-              Slot.Tomb -> ([Nothing], HashTable.Table s3 n tombs)
+              Slot.Full h2 k2 v -> ([Just v], HashMap.Table s3 n tombs)
+              Slot.Empty -> ([Nothing], HashMap.Table s3 n tombs)
+              Slot.Tomb -> ([Nothing], HashMap.Table s3 n tombs)
 
 @pub
-member : {k v : Type} -> {auto hk : Hash k} -> k -> HashTable k v -> (Bool [], HashTable k v)
+member : {k v : Type} -> {auto hk : Hash k} -> k -> HashMap k v -> (Bool [], HashMap k v)
 member key t =
   case lookup key t of
     (b, t2) ->
@@ -177,7 +176,7 @@ member key t =
         Nothing -> ([False], t2)
 
 @pub
-getOr : {k v : Type} -> {auto hk : Hash k} -> v -> k -> HashTable k v -> (v [], HashTable k v)
+getOr : {k v : Type} -> {auto hk : Hash k} -> v -> k -> HashMap k v -> (v [], HashMap k v)
 getOr default key t =
   case lookup key t of
     (b, t2) ->
@@ -192,7 +191,7 @@ getOr default key t =
 
 -- `value` put at `key`, in place of what was there.
 @pub
-insert : {k v : Type} -> {auto hk : Hash k} -> k -> v -> HashTable k v -> HashTable k v
+insert : {k v : Type} -> {auto hk : Hash k} -> k -> v -> HashMap k v -> HashMap k v
 insert key value t = insertWith (\(new : v) (old : v) -> new) key value t
 
 -- `value` put at `key`; or, if `key` already holds `old`, `f value old`.
@@ -205,9 +204,9 @@ insertWith
   -> (v -> v -> v)
   -> k
   -> v
-  -> HashTable k v
-  -> HashTable k v
-insertWith f key value (HashTable.Table slots n tombs) =
+  -> HashMap k v
+  -> HashMap k v
+insertWith f key value (HashMap.Table slots n tombs) =
   let h = hash key
   in case maskOf slots of
     (bm, s1) ->
@@ -222,9 +221,9 @@ insertWith f key value (HashTable.Table slots n tombs) =
                   let [slot] = b
                   in case slot of
                     Slot.Full h2 k2 old ->
-                      HashTable.Table (M.write s3 idx (Slot.Full h key (f value old))) n tombs
-                    Slot.Empty -> HashTable.Table s3 n tombs
-                    Slot.Tomb -> HashTable.Table s3 n tombs
+                      HashMap.Table (M.write s3 idx (Slot.Full h key (f value old))) n tombs
+                    Slot.Empty -> HashMap.Table s3 n tombs
+                    Slot.Tomb -> HashMap.Table s3 n tombs
             (idx, False) ->
               case M.readOr Slot.Empty s2 idx of
                 (b, s3) ->
@@ -234,47 +233,47 @@ insertWith f key value (HashTable.Table slots n tombs) =
                              Slot.Tomb -> True
                              Slot.Empty -> False
                              Slot.Full h2 k2 v -> False)
-                  in grow (HashTable.Table (M.write s3 idx (Slot.Full h key value)) (n + 1) (if wasTomb
+                  in grow (HashMap.Table (M.write s3 idx (Slot.Full h key value)) (n + 1) (if wasTomb
                     then tombs - 1
                     else tombs))
 
 -- `f` of what `key` holds, if it holds anything.
 @pub
-adjust : {k v : Type} -> {auto hk : Hash k} -> k -> (v -> v) -> HashTable k v -> HashTable k v
-adjust key f (HashTable.Table slots n tombs) =
+adjust : {k v : Type} -> {auto hk : Hash k} -> k -> (v -> v) -> HashMap k v -> HashMap k v
+adjust key f (HashMap.Table slots n tombs) =
   case located slots key of
     (bi, s2) ->
       let [idx] = bi
       in if idx < 0
-        then HashTable.Table s2 n tombs
+        then HashMap.Table s2 n tombs
         else case M.readOr Slot.Empty s2 idx of
           (b, s3) ->
             let [slot] = b
             in case slot of
               Slot.Full h k2 old ->
-                HashTable.Table (M.write s3 idx (Slot.Full h k2 (f old))) n tombs
-              Slot.Empty -> HashTable.Table s3 n tombs
-              Slot.Tomb -> HashTable.Table s3 n tombs
+                HashMap.Table (M.write s3 idx (Slot.Full h k2 (f old))) n tombs
+              Slot.Empty -> HashMap.Table s3 n tombs
+              Slot.Tomb -> HashMap.Table s3 n tombs
 
 -- `key` taken out, if it is there.
 @pub
-delete : {k v : Type} -> {auto hk : Hash k} -> k -> HashTable k v -> HashTable k v
-delete key (HashTable.Table slots n tombs) =
+delete : {k v : Type} -> {auto hk : Hash k} -> k -> HashMap k v -> HashMap k v
+delete key (HashMap.Table slots n tombs) =
   case located slots key of
     (bi, s2) ->
       let [idx] = bi
       in if idx < 0
-        then HashTable.Table s2 n tombs
-        else HashTable.Table (M.write s2 idx Slot.Tomb) (n - 1) (tombs + 1)
+        then HashMap.Table s2 n tombs
+        else HashMap.Table (M.write s2 idx Slot.Tomb) (n - 1) (tombs + 1)
 
 -- Everything taken out, the room kept.
 @pub
-clear : {k v : Type} -> HashTable k v -> HashTable k v
-clear (HashTable.Table slots n tombs) =
-  case M.length slots of (bc, s2) -> let [cap] = bc in HashTable.Table (emptied s2 0 cap) 0 0
+clear : {k v : Type} -> HashMap k v -> HashMap k v
+clear (HashMap.Table slots n tombs) =
+  case M.length slots of (bc, s2) -> let [cap] = bc in HashMap.Table (emptied s2 0 cap) 0 0
 
 @terminating
-emptied : {k v : Type} -> MArray (Slot k v) -> Int -> Int -> MArray (Slot k v)
+emptied : {k v : Type} -> M.Array (Slot k v) -> Int -> Int -> M.Array (Slot k v)
 emptied slots i cap
   | i >= cap = slots
   | otherwise = emptied (M.write slots i Slot.Empty) (i + 1) cap
@@ -282,26 +281,26 @@ emptied slots i cap
 -- The table rebuilt once three quarters of its slots are entries or
 -- tombstones: twice the size if it is the entries that fill it, the same
 -- size, without the tombstones, if it is not.
-grow : {k v : Type} -> HashTable k v -> HashTable k v
-grow (HashTable.Table slots n tombs) =
+grow : {k v : Type} -> HashMap k v -> HashMap k v
+grow (HashMap.Table slots n tombs) =
   case M.length slots of
     (bc, s2) ->
       let [cap] = bc
       in if (n + tombs) * 4 < cap * 3
-        then HashTable.Table s2 n tombs
+        then HashMap.Table s2 n tombs
         else let newCap = if n * 2 >= cap then cap * 2 else cap
-             in HashTable.Table (moved s2 (M.new newCap Slot.Empty) (newCap - 1) 0 cap) n 0
+             in HashMap.Table (moved s2 (M.new newCap Slot.Empty) (newCap - 1) 0 cap) n 0
 
 -- Every entry of `old` from `i` on put in `fresh`, `old` done with.
 @terminating
 moved
    : {k v : Type}
-  -> MArray (Slot k v)
-  -> MArray (Slot k v)
+  -> M.Array (Slot k v)
+  -> M.Array (Slot k v)
   -> Int
   -> Int
   -> Int
-  -> MArray (Slot k v)
+  -> M.Array (Slot k v)
 moved old fresh mask i cap
   | i >= cap = let ignored = M.freeze old in fresh
   | otherwise =
@@ -316,7 +315,7 @@ moved old fresh mask i cap
 -- Into a table with no tombstones and room to spare, so the probe ends at
 -- an empty slot.
 @terminating
-reinsert : {k v : Type} -> MArray (Slot k v) -> Int -> Int -> k -> v -> Int -> MArray (Slot k v)
+reinsert : {k v : Type} -> M.Array (Slot k v) -> Int -> Int -> k -> v -> Int -> M.Array (Slot k v)
 reinsert slots mask h key value i =
   let idx = bitAnd (h + i) mask
   in case M.readOr Slot.Empty slots idx of
@@ -334,12 +333,12 @@ reinsert slots mask h key value i =
 -- A fold over every entry, as `f acc key value`, in slot order, which is no
 -- order anyone should rely on; the table done with.
 @pub
-foldl : {k v a : Type} -> (a -> k -> v -> a) -> a -> HashTable k v -> a []
-foldl f acc (HashTable.Table slots n tombs) =
+foldl : {k v a : Type} -> (a -> k -> v -> a) -> a -> HashMap k v -> a []
+foldl f acc (HashMap.Table slots n tombs) =
   case M.length slots of (bc, s2) -> let [cap] = bc in foldSlots f acc s2 0 cap
 
 @terminating
-foldSlots : {k v a : Type} -> (a -> k -> v -> a) -> a -> MArray (Slot k v) -> Int -> Int -> a []
+foldSlots : {k v a : Type} -> (a -> k -> v -> a) -> a -> M.Array (Slot k v) -> Int -> Int -> a []
 foldSlots f acc slots i cap
   | i >= cap = let ignored = M.freeze slots in [acc]
   | otherwise =
@@ -353,27 +352,27 @@ foldSlots f acc slots i cap
 
 -- Every entry, the table done with.
 @pub
-entries : {k v : Type} -> HashTable k v -> Vector (k, v) []
+entries : {k v : Type} -> HashMap k v -> Vector (k, v) []
 entries t =
   foldl (\(acc : Vector (k, v)) (key : k) (value : v) -> V.pushBack acc (key, value)) V.empty t
 
 @pub
-keys : {k v : Type} -> HashTable k v -> Vector k []
+keys : {k v : Type} -> HashMap k v -> Vector k []
 keys t = foldl (\(acc : Vector k) (key : k) (value : v) -> V.pushBack acc key) V.empty t
 
 @pub
-values : {k v : Type} -> HashTable k v -> Vector v []
+values : {k v : Type} -> HashMap k v -> Vector v []
 values t = foldl (\(acc : Vector v) (key : k) (value : v) -> V.pushBack acc value) V.empty t
 
 -- The table, done with, and nothing read from it.
 @pub
-done : {k v : Type} -> HashTable k v -> ()
-done (HashTable.Table slots n tombs) = let ignored = M.freeze slots in ()
+done : {k v : Type} -> HashMap k v -> ()
+done (HashMap.Table slots n tombs) = let ignored = M.freeze slots in ()
 
 -- A table of every pair of `pairs`: a key given twice holds the later
 -- value.
 @pub
-fromVec : {k v : Type} -> {auto hk : Hash k} -> Vector (k, v) -> HashTable k v
+fromVec : {k v : Type} -> {auto hk : Hash k} -> Vector (k, v) -> HashMap k v
 fromVec pairs = insertedFrom pairs 0 (withCapacity (V.len pairs))
 
 -- Every pair of `pairs` from `i` on, put in `t`. (Not `V.foldl`: what that
@@ -384,8 +383,8 @@ insertedFrom
   -> {auto hk : Hash k}
   -> Vector (k, v)
   -> Int
-  -> HashTable k v
-  -> HashTable k v
+  -> HashMap k v
+  -> HashMap k v
 insertedFrom pairs i t =
   case V.get pairs i of
     Nothing -> t

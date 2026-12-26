@@ -1,0 +1,252 @@
+-- Disjoint sets, changed in place: a union-find whose `find` shortens the
+-- path it takes, so that the next one hardly has one. It keeps the integers
+-- `0` to `size - 1` split into groups, and answers two questions: which
+-- group is this element in (`find`), and what is left when these two groups
+-- are joined into one (`union`).
+--
+--   use Std.Collections.Mut.UnionFind as MU
+--
+--   case MU.count (MU.union 0 1 (MU.union 2 3 (MU.make 5 ()))) of
+--     (b, uf) -> let ignored = MU.done uf in let [n] = b in n    -- 3
+--
+-- It does what `Std.Collections.UnionFind` does, whose names it has, and
+-- which says what a representative is and what a group's value is for. That
+-- one is a value: every older one is still there, for a solver that backs
+-- out of what it tried, and so its `find` may not change what it reads, and
+-- takes up to the logarithm of the group's size. This one is linear, as
+-- everything in `Std.Collections.Mut` is: each operation takes the one there
+-- is and gives it back, a `find` beside what it found, boxed, and `groups`
+-- or `done` ends it.
+--
+-- Underneath is a forest, one tree a group, each element pointing at its
+-- parent. `union` hangs the smaller tree under the larger (union by size),
+-- and `find` points every other element it passes at its grandparent (path
+-- halving, which is path compression in one pass up). Together they make a
+-- run of operations take, for each, a number of steps that is under 5 for
+-- any number of elements there is memory for.
+--
+-- Something that is not an element, a number below 0 or not below `size`,
+-- is in no group: `find` gives it back, `value` has nothing for it, and a
+-- `union` with it changes nothing.
+
+use Std.Collections.Mut.Vector as MV
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+
+-- The parent of each element, or, for a representative, the size of its
+-- group below 0 (`0 - size`); the value of each group, read at its
+-- representative; and how many groups there are.
+@pub
+data UnionFind (a : Type) = Forest (MV.Vector Int) (MV.Vector a) Int
+
+use UnionFind.*
+
+-- A union-find with no elements.
+@pub
+new : {a : Type} -> () -> UnionFind a
+new u = Forest (MV.new ()) (MV.new ()) 0
+
+-- The elements `0` to `n - 1`, each in a group of its own holding `x`.
+@pub
+make : {a : Type} -> Int -> a -> UnionFind a
+make n x
+  | n < 1 = new ()
+  | otherwise = Forest (MV.replicate n (0 - 1)) (MV.replicate n x) n
+
+-- A new element, in a group of its own holding `x`: it is the number `size`
+-- was, given beside the union-find that has it.
+@pub
+add : {a : Type} -> a -> UnionFind a -> (Int [], UnionFind a)
+add x (Forest parents values parts) =
+  case MV.len parents of
+    (b, ps) ->
+      let [i] = b in ([i], Forest (MV.pushBack ps (0 - 1)) (MV.pushBack values x) (parts + 1))
+
+-- How many elements there are.
+@pub
+size : {a : Type} -> UnionFind a -> (Int [], UnionFind a)
+size (Forest parents values parts) =
+  case MV.len parents of (b, ps) -> let [n] = b in ([n], Forest ps values parts)
+
+-- How many groups there are: `size` to begin with, one fewer for each
+-- `union` that joined two.
+@pub
+count : {a : Type} -> UnionFind a -> (Int [], UnionFind a)
+count (Forest parents values parts) = ([parts], Forest parents values parts)
+
+-- Whether `i` is an element.
+@pub
+member : {a : Type} -> Int -> UnionFind a -> (Bool [], UnionFind a)
+member i uf =
+  case size uf of (b, uf2) -> let [n] = b in ([if i < 0 then False else i < n], uf2)
+
+-- ---------------------------------------------------------------------------
+-- Finding
+-- ---------------------------------------------------------------------------
+
+-- The representative of `i`'s group.
+@pub
+find : {a : Type} -> Int -> UnionFind a -> (Int [], UnionFind a)
+find i (Forest parents values parts) =
+  case root parents i of (b, ps) -> let [r] = b in ([r], Forest ps values parts)
+
+-- Up the parents to a representative, pointing each element it stops at to
+-- its grandparent, and going on from there. Every step is one up a tree,
+-- which the checker doesn't see: `@terminating` says so. (A number that is
+-- no element is read as a representative.)
+@terminating
+root : MV.Vector Int -> Int -> (Int [], MV.Vector Int)
+root parents i =
+  case MV.getOr (0 - 1) parents i of
+    (bp, ps) ->
+      let [p] = bp
+      in if p < 0
+        then ([i], ps)
+        else case MV.getOr (0 - 1) ps p of
+          (bg, ps2) -> let [g] = bg in if g < 0 then ([p], ps2) else root (MV.set ps2 i g) g
+
+-- Whether `i` and `j` are in one group. Something that is not an element is
+-- in a group with nothing, itself included.
+@pub
+same : {a : Type} -> Int -> Int -> UnionFind a -> (Bool [], UnionFind a)
+same i j uf =
+  case pairOf i j uf of
+    (b, uf2) ->
+      let [found] = b
+      in case found of
+        Just (ri, rj) -> ([ri == rj], uf2)
+        Nothing -> ([False], uf2)
+
+-- The representatives of `i`'s group and `j`'s, if both are elements.
+pairOf : {a : Type} -> Int -> Int -> UnionFind a -> (Maybe (Int, Int) [], UnionFind a)
+pairOf i j uf =
+  case (member i uf) of
+    (bi, u1) ->
+      let [hasI] = bi
+      in case member j u1 of
+        (bj, u2) ->
+          let [hasJ] = bj
+          in if hasI and hasJ
+            then (case find i u2 of
+              (bri, u3) ->
+                let [ri] = bri in case find j u3 of (brj, u4) -> let [rj] = brj in ([Just (ri, rj)], u4))
+            else ([Nothing], u2)
+
+-- How many elements are in `i`'s group, `i` among them; 0 if `i` is not an
+-- element.
+@pub
+sizeOf : {a : Type} -> Int -> UnionFind a -> (Int [], UnionFind a)
+sizeOf i (Forest parents values parts) =
+  case root parents i of
+    (br, ps) ->
+      let [r] = br
+      in case MV.getOr 0 ps r of (bs, ps2) -> let [s] = bs in ([0 - s], Forest ps2 values parts)
+
+-- What `i`'s group holds, if `i` is an element.
+@pub
+value : {a : Type} -> Int -> UnionFind a -> (Maybe a [], UnionFind a)
+value i (Forest parents values parts) =
+  case root parents i of
+    (br, ps) ->
+      let [r] = br
+      in case MV.get values r of (bx, vs) -> let [found] = bx in ([found], Forest ps vs parts)
+
+-- `i`'s group, holding `x` instead.
+@pub
+setValue : {a : Type} -> Int -> a -> UnionFind a -> UnionFind a
+setValue i x (Forest parents values parts) =
+  case root parents i of (br, ps) -> let [r] = br in Forest ps (MV.set values r x) parts
+
+-- ---------------------------------------------------------------------------
+-- Joining
+-- ---------------------------------------------------------------------------
+
+-- `i`'s group and `j`'s, joined into one, holding what `i`'s held. If they
+-- were one already, or either is not an element, nothing changes.
+@pub
+union : {a : Type} -> Int -> Int -> UnionFind a -> UnionFind a
+union i j uf = unionWith (\(x : a) (y : a) -> x) i j uf
+
+-- `union`, where the joined group holds `f` of what `i`'s group held and
+-- what `j`'s did. `f` is not called if nothing is joined.
+@pub
+unionWith : {a : Type} -> (a -> a -> a) -> Int -> Int -> UnionFind a -> UnionFind a
+unionWith f i j uf =
+  case pairOf i j uf of
+    (b, uf2) ->
+      let [found] = b
+      in case found of
+        Just (ri, rj) -> if ri == rj then uf2 else join f ri rj uf2
+        Nothing -> uf2
+
+-- Two representatives' groups, joined: the smaller tree goes under the
+-- larger. On a tie, `ri`'s stays on top.
+join : {a : Type} -> (a -> a -> a) -> Int -> Int -> UnionFind a -> UnionFind a
+join f ri rj (Forest parents values parts) =
+  case MV.getOr (0 - 1) parents ri of
+    (bi, p1) ->
+      let [si] = bi
+      in case MV.getOr (0 - 1) p1 rj of
+        (bj, p2) ->
+          let [sj] = bj
+          in let top = if sj < si then rj else ri
+                 under = if sj < si then ri else rj
+          in Forest (MV.set (MV.set p2 under top) top (si + sj)) (merged f ri rj top values) (parts - 1)
+
+-- `f` of what is at `ri` and at `rj`, put at `top`.
+merged : {a : Type} -> (a -> a -> a) -> Int -> Int -> Int -> MV.Vector a -> MV.Vector a
+merged f ri rj top values =
+  case MV.get values ri of
+    (bx, v1) ->
+      let [fx] = bx
+      in case MV.get v1 rj of
+        (by, v2) ->
+          let [fy] = by
+          in case (fx, fy) of
+            (Just x, Just y) -> MV.set v2 top (f x y)
+            other -> v2
+
+-- ---------------------------------------------------------------------------
+-- The whole
+-- ---------------------------------------------------------------------------
+
+-- Every group, as its elements in increasing order, and the groups in order
+-- of their smallest elements: the union-find done with.
+@pub
+groups : {a : Type} -> UnionFind a -> List (List Int) []
+groups uf =
+  case size uf of
+    (b, uf2) -> let [n] = b in groupsFrom 0 n uf2 (V.replicate n (0 - 1)) V.empty
+
+-- Each element from `i` up to `n` put in its group's list: a new one, the
+-- first time its representative is seen (`slot` says where each
+-- representative's list is, or -1).
+@terminating
+groupsFrom
+   : {a : Type}
+  -> Int
+  -> Int
+  -> UnionFind a
+  -> Vector Int
+  -> Vector (Vector Int)
+  -> List (List Int) []
+groupsFrom i n uf slot out
+  | i >= n =
+    let ignored = done uf
+    in [out |> V.map (\(g : Vector Int) -> V.toList g) |> V.toList]
+  | otherwise =
+    case find i uf of
+      (b, uf2) ->
+        let [r] = b
+        in let k = V.getOr (0 - 1) slot r
+        in if k < 0
+          then groupsFrom (i + 1) n uf2 (V.set slot r (V.len out)) (V.pushBack out (V.singleton i))
+          else groupsFrom (i + 1) n uf2 slot (V.updateAt out k (\(g : Vector Int) -> V.pushBack g i))
+
+-- The union-find, done with, and nothing read from it.
+@pub
+done : {a : Type} -> UnionFind a -> ()
+done (Forest parents values parts) =
+  let u = MV.done parents
+      v = MV.done values
+  in ()

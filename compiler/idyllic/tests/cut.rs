@@ -566,7 +566,7 @@ fn a_native_with_no_primitive_is_a_def_of_the_programs_own() {
     assert!(!text.contains("prim arrayPush("), "{text}");
     // a mutable array is the runtime's mutable one, written in place -- not
     // a persistent array, which a write copies -- and given back by a write
-    let text = lowered("Std.Collections.MArray.freeze (Std.Collections.MArray.write (Std.Collections.MArray.new 2 0) 1 5)\n");
+    let text = lowered("Std.Collections.Mut.Array.freeze (Std.Collections.Mut.Array.write (Std.Collections.Mut.Array.new 2 0) 1 5)\n");
     has(&text, "prim stNewArray(n_N, x_N; k_N)");
     has(&text, "prim stSetArray(m_N, i_N, x_N; μ̃ u_N: unit.\n    <m_N | k_N>)");
     has(&text, "prim stFreeze(m_N; k_N)");

@@ -1,0 +1,269 @@
+-- Mutable vectors: elements side by side in one block of memory, changed in
+-- place, with room at the end for more, as Rust's `Vec` has. A push writes
+-- one slot, and only one that finds no room left copies: into a block twice
+-- the size, so that pushes come to a constant each.
+--
+--   use Std.Collections.Mut.Vector as MV
+--
+--   @terminating
+--   evens : Int -> Int -> MV.Vector Int -> MV.Vector Int
+--   evens i n v
+--     | i >= n = v
+--     | otherwise = evens (i + 2) n (MV.pushBack v i)
+--
+--   MV.freeze (evens 0 10 (MV.new ()))    -- #[0; 2; 4; 6; 8]
+--
+-- Where `Std.Collections.Vector` is a value (a push answers a new vector
+-- and leaves the old one as it was), this is a place, and it is linear, as
+-- everything in `Std.Collections.Mut` is: each operation takes the vector
+-- there is and gives it back, a read beside what it read, boxed (`case
+-- MV.getOr 0 v i of (b, v2) -> let [x] = b in ..`), and `freeze`, `toVec`,
+-- `foldl` or `done` end it. The two take their arguments in one order.
+--
+-- An element takes one word of the block: an `Int`, a `Float`, a `Char` or
+-- a `Bool` is there itself, and a tuple, a string or a value of a data type
+-- is a reference to where it is. (Rust would have a struct's fields in the
+-- block too.)
+--
+-- An index is checked against the elements, not the room: outside them a
+-- read finds nothing and a write changes nothing, as with the persistent
+-- `Vector`, and nothing here fails.
+
+use Std.Collections.Mut.Array as M
+use Std.Collections.Vector as V
+
+-- The slots; how many of them, from the first, hold elements; and how many
+-- there are to be, at least, the next time there are too few (`reserve`
+-- has no element to fill new ones with, so they are made by the next push).
+--
+-- A slot must hold something, so those past the elements all hold one
+-- same element, some earlier one of the vector's: whatever a vector grows
+-- or shrinks through, it holds on to at most one element not in it.
+@pub
+data Vector (a : Type) = Buffer (M.Array a) Int Int
+
+use Vector.*
+
+-- A vector with no elements, and no room yet.
+@pub
+new : {a : Type} -> () -> Vector a
+new u = withCapacity 0
+
+-- A vector with no elements, which has room for `n` once it has one.
+@pub
+withCapacity : {a : Type} -> Int -> Vector a
+withCapacity n = Buffer (M.thaw #[; ]) 0 n
+
+-- `n` copies of `x`.
+@pub
+replicate : {a : Type} -> Int -> a -> Vector a
+replicate n x
+  | n < 1 = new ()
+  | otherwise = Buffer (M.new n x) n 0
+
+-- The elements of an array, copied.
+@pub
+fromArray : {a : Type} -> Array a -> Vector a
+fromArray xs = Buffer (M.thaw xs) (arrayLen xs) 0
+
+@pub
+fromList : {a : Type} -> List a -> Vector a
+fromList xs = fromArray (arrayFromList xs)
+
+-- The elements of a persistent vector, copied.
+@pub
+fromVec : {a : Type} -> V.Vector a -> Vector a
+fromVec v = fromArray (V.toArray v)
+
+-- ---------------------------------------------------------------------------
+-- Its length and its room
+-- ---------------------------------------------------------------------------
+
+-- How many elements, and the vector back.
+@pub
+len : {a : Type} -> Vector a -> (Int [], Vector a)
+len (Buffer slots n room) = ([n], Buffer slots n room)
+
+@pub
+isEmpty : {a : Type} -> Vector a -> (Bool [], Vector a)
+isEmpty (Buffer slots n room) = ([n == 0], Buffer slots n room)
+
+-- How many elements it can hold before it next grows, and the vector back.
+@pub
+capacity : {a : Type} -> Vector a -> (Int [], Vector a)
+capacity (Buffer slots n room) =
+  case M.length slots of (b, s2) -> let [cap] = b in ([larger cap room], Buffer s2 n room)
+
+-- The vector with room for `k` more elements than it has, at least.
+@pub
+reserve : {a : Type} -> Vector a -> Int -> Vector a
+reserve (Buffer slots n room) k = Buffer slots n (larger room (n + k))
+
+larger : Int -> Int -> Int
+larger a b
+  | a < b = b
+  | otherwise = a
+
+-- Whether `i` is an index of `n` elements.
+inRange : Int -> Int -> Bool
+inRange i n
+  | i < 0 = False
+  | otherwise = i < n
+
+-- ---------------------------------------------------------------------------
+-- Reading
+-- ---------------------------------------------------------------------------
+
+-- The element at `i`, if `i` is an index of the vector; and the vector
+-- back.
+@pub
+get : {a : Type} -> Vector a -> Int -> (Maybe a [], Vector a)
+get (Buffer slots n room) i
+  | inRange i n =
+    case M.tryRead slots i of
+      (found, s2) ->
+        case found of
+          Just b -> let [x] = b in ([Just x], Buffer s2 n room)
+          Nothing -> ([Nothing], Buffer s2 n room)
+  | otherwise = ([Nothing], Buffer slots n room)
+
+-- The element at `i`, or `d` if `i` is not an index of the vector; and the
+-- vector back. It makes no `Maybe`, so it is the read for a loop.
+@pub
+getOr : {a : Type} -> a -> Vector a -> Int -> (a [], Vector a)
+getOr d (Buffer slots n room) i
+  | i < n = case M.readOr d slots i of (b, s2) -> let [x] = b in ([x], Buffer s2 n room)
+  | otherwise = ([d], Buffer slots n room)
+
+-- The last element, if there is one, and the vector back.
+@pub
+last : {a : Type} -> Vector a -> (Maybe a [], Vector a)
+last (Buffer slots n room) = get (Buffer slots n room) (n - 1)
+
+-- ---------------------------------------------------------------------------
+-- Writing
+-- ---------------------------------------------------------------------------
+
+-- The vector with `x` at `i`; as it was, if `i` is not an index of it.
+@pub
+set : {a : Type} -> Vector a -> Int -> a -> Vector a
+set (Buffer slots n room) i x
+  | inRange i n = Buffer (M.write slots i x) n room
+  | otherwise = Buffer slots n room
+
+-- What is at `i`, replaced by `f` of it.
+@pub
+updateAt : {a : Type} -> Vector a -> Int -> (a -> a) -> Vector a
+updateAt (Buffer slots n room) i f
+  | inRange i n = Buffer (M.modify slots i f) n room
+  | otherwise = Buffer slots n room
+
+-- What is at `i` and what is at `j`, the other way round; the vector as it
+-- was, if either is not an index of it.
+@pub
+swap : {a : Type} -> Vector a -> Int -> Int -> Vector a
+swap (Buffer slots n room) i j
+  | inRange i n and inRange j n = Buffer (M.swap slots i j) n room
+  | otherwise = Buffer slots n room
+
+-- ---------------------------------------------------------------------------
+-- Growing and shrinking
+-- ---------------------------------------------------------------------------
+
+-- `x` put after the last element.
+@pub
+pushBack : {a : Type} -> Vector a -> a -> Vector a
+pushBack (Buffer slots n room) x =
+  case M.length slots of
+    (b, s2) ->
+      let [cap] = b
+      in if n < cap
+        then Buffer (M.write s2 n x) (n + 1) room
+        else Buffer (moved x s2 (M.new (larger room (grownFrom cap)) x) 0 n) (n + 1) room
+
+-- How many slots come after `cap` of them.
+grownFrom : Int -> Int
+grownFrom cap
+  | cap < 4 = 4
+  | otherwise = cap * 2
+
+-- The elements of `old` from `i` up to `n` put in `fresh`, `old` done with.
+-- (Every index is one of `old`'s, so `d` is never what is read.)
+@terminating
+moved : {a : Type} -> a -> M.Array a -> M.Array a -> Int -> Int -> M.Array a
+moved d old fresh i n
+  | i >= n = let ignored = M.freeze old in fresh
+  | otherwise =
+    case M.readOr d old i of (b, o2) -> let [x] = b in moved d o2 (M.write fresh i x) (i + 1) n
+
+-- The last element taken off, and given beside the vector without it, if
+-- there is one.
+@pub
+popBack : {a : Type} -> Vector a -> (Maybe a [], Vector a)
+popBack v =
+  case last v of
+    (b, v2) -> let [found] = b in case v2 of Buffer slots n room -> ([found], truncate (Buffer slots n room) (n - 1))
+
+-- Only the first `k` elements, if there are more, the room kept.
+@pub
+truncate : {a : Type} -> Vector a -> Int -> Vector a
+truncate (Buffer slots n room) k
+  | k >= n = Buffer slots n room
+  | otherwise =
+    case M.length slots of
+      (bc, s2) ->
+        let [cap] = bc
+        in case M.tryRead s2 (cap - 1) of
+          (found, s3) ->
+            case found of
+              Just b -> let [x] = b in Buffer (filled x s3 (larger k 0) n) (larger k 0) room
+              Nothing -> Buffer s3 (larger k 0) room
+
+-- `x`, which the slots past the elements hold, put from `i` up to `n` too.
+@terminating
+filled : {a : Type} -> a -> M.Array a -> Int -> Int -> M.Array a
+filled x slots i n
+  | i >= n = slots
+  | otherwise = filled x (M.write slots i x) (i + 1) n
+
+-- Everything taken out, the room kept.
+@pub
+clear : {a : Type} -> Vector a -> Vector a
+clear v = truncate v 0
+
+-- ---------------------------------------------------------------------------
+-- Whole vectors
+-- ---------------------------------------------------------------------------
+
+-- `f` of what came before and each element in turn, the vector done with.
+@pub
+foldl : {a b : Type} -> (b -> a -> b) -> b -> Vector a -> b []
+foldl f acc (Buffer slots n room) =
+  case M.tryRead slots 0 of
+    (found, s2) ->
+      case found of
+        Just b -> let [x] = b in foldFrom x f acc s2 0 n
+        Nothing -> let ignored = M.freeze s2 in [acc]
+
+@terminating
+foldFrom : {a b : Type} -> a -> (b -> a -> b) -> b -> M.Array a -> Int -> Int -> b []
+foldFrom d f acc slots i n
+  | i >= n = let ignored = M.freeze slots in [acc]
+  | otherwise =
+    case M.readOr d slots i of (b, s2) -> let [x] = b in foldFrom d f (f acc x) s2 (i + 1) n
+
+-- The elements, as a persistent array: the vector done with.
+@pub
+freeze : {a : Type} -> Vector a -> Array a
+freeze (Buffer slots n room) = let xs = M.freeze slots in arraySlice xs 0 n
+
+-- The elements, as a persistent vector to use as often as wanted, boxed as
+-- `St.toVec`'s is: the vector done with.
+@pub
+toVec : {a : Type} -> Vector a -> V.Vector a []
+toVec v = foldl (\(acc : V.Vector a) (x : a) -> V.pushBack acc x) V.empty v
+
+-- The vector, done with, and nothing read from it.
+@pub
+done : {a : Type} -> Vector a -> ()
+done (Buffer slots n room) = let ignored = M.freeze slots in ()
