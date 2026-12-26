@@ -1,12 +1,14 @@
-//! The start screen: what bare `idyll` opens on a terminal. A new
-//! notebook, the ones opened lately and the ones in the notebooks folder,
-//! the tour and the line REPL, to choose from; and the prompt, ready
-//! at once, so that typing an expression first works as it always has.
+//! The start screen: what bare `idyll` opens on a terminal. A box each for
+//! a new notebook, the line REPL, the tour and the course, and beside them
+//! the notebooks opened lately and the ones in the notebooks folder, to
+//! choose from with the keyboard or the mouse; and the prompt, ready at
+//! once, so that typing an expression first works as it always has.
 
+use super::places::{Look, Places, BOXES};
 use super::prompt::{Prompt, Said};
 use super::worker::{Reply, Request};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
@@ -42,11 +44,32 @@ pub struct StartStep {
     pub chosen: Option<Chosen>,
 }
 
+/// A way the arrows go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
 pub struct Start {
     /// where new notebooks go
     pub folder: Option<PathBuf>,
+    /// the main options, one a box, and after them the notebooks; or the
+    /// course's contents
     items: Vec<Item>,
     selected: usize,
+    /// the box last chosen, and the notebook, to go back to from the other
+    was: (usize, usize),
+    /// where everything was drawn last
+    places: Places,
+    /// the rows of the list, as drawn last, and the first item on them
+    rows: Rect,
+    top: usize,
+    /// whether letters are typed at the prompt; if not (after Esc), `h`
+    /// `j` `k` `l` choose, as the arrows do
+    typing: bool,
     prompt: Prompt,
     answer: Option<(String, String)>,
     message: String,
@@ -72,7 +95,7 @@ pub struct Start {
 impl Start {
     /// The start screen, with `recent` notebooks and what is in `folder`.
     pub fn new(folder: Option<PathBuf>, recent: Vec<PathBuf>) -> Start {
-        let mut items = vec![Item::New, Item::Learn];
+        let mut items = vec![Item::New, Item::LineRepl, Item::Tour, Item::Learn];
         let mut seen: Vec<PathBuf> = Vec::new();
         let in_folder = folder.as_deref().map(super::library::in_folder).unwrap_or_default();
         for p in recent.into_iter().chain(in_folder) {
@@ -82,12 +105,15 @@ impl Start {
                 items.push(Item::Open(p));
             }
         }
-        items.push(Item::Tour);
-        items.push(Item::LineRepl);
         Start {
             folder,
             items,
             selected: 0,
+            was: (0, BOXES),
+            places: Places::new(Rect::new(0, 0, 80, 20), 0),
+            rows: Rect::default(),
+            top: 0,
+            typing: true,
             prompt: Prompt::default(),
             answer: None,
             message: String::new(),
@@ -130,6 +156,111 @@ impl Start {
         &self.items
     }
 
+    /// The first item of the list, after those with a box.
+    fn first(&self) -> usize {
+        if self.contents { 0 } else { BOXES }
+    }
+
+    /// Choose item `i`.
+    fn choose(&mut self, i: usize) {
+        self.selected = i.min(self.items.len() - 1);
+        if self.selected < self.first() {
+            self.was.0 = self.selected;
+        } else {
+            self.was.1 = self.selected;
+        }
+    }
+
+    /// Go from the boxes to the list, if it has any notebook, or back.
+    fn cross(&mut self) {
+        if self.selected >= BOXES {
+            self.choose(self.was.0);
+        } else if self.items.len() > BOXES {
+            self.choose(self.was.1.max(BOXES));
+        }
+    }
+
+    /// Go `way` from what is chosen, as things are on the screen: round from
+    /// the end of the boxes or of the list to its start, or, where the list
+    /// is under the boxes, on into the other.
+    fn go(&mut self, way: Way) {
+        let n = self.items.len();
+        let at = self.selected;
+        let Places { columns, beside, .. } = self.places;
+        if self.contents {
+            match way {
+                Way::Up => self.choose((at + n - 1) % n),
+                Way::Down => self.choose((at + 1) % n),
+                Way::Left | Way::Right => {}
+            }
+        } else if at < BOXES {
+            let under = !beside && n > BOXES;
+            match way {
+                Way::Up if at >= columns => self.choose(at - columns),
+                Way::Up if under => self.choose(n - 1),
+                Way::Up => self.choose(at + BOXES - columns),
+                Way::Down if at + columns < BOXES => self.choose(at + columns),
+                Way::Down if under => self.choose(BOXES),
+                Way::Down => self.choose(at % columns),
+                Way::Left if at % columns > 0 => self.choose(at - 1),
+                Way::Right if at % columns + 1 < columns => self.choose(at + 1),
+                Way::Right if beside => self.cross(),
+                Way::Left | Way::Right => {}
+            }
+        } else {
+            match way {
+                Way::Up if at > BOXES => self.choose(at - 1),
+                Way::Up if beside => self.choose(n - 1),
+                Way::Up => self.choose(BOXES - columns),
+                Way::Down if at + 1 < n => self.choose(at + 1),
+                Way::Down if beside => self.choose(BOXES),
+                Way::Down => self.choose(0),
+                Way::Left if beside => self.cross(),
+                Way::Left | Way::Right => {}
+            }
+        }
+    }
+
+    /// The item drawn at `at`, if any.
+    fn item_at(&self, at: Position) -> Option<usize> {
+        if self.rows.contains(at) {
+            let i = self.top + usize::from(at.y - self.rows.y);
+            return (i < self.items.len()).then_some(i);
+        }
+        self.places.boxes.iter().position(|b| b.contains(at)).filter(|_| !self.contents)
+    }
+
+    /// What the mouse does: what it is over is chosen, a click opens it, and
+    /// the wheel moves the list under it.
+    pub fn mouse(&mut self, mouse: MouseEvent) -> StartStep {
+        let mut step = StartStep::default();
+        let at = Position::new(mouse.column, mouse.row);
+        let click = mouse.kind == MouseEventKind::Down(MouseButton::Left);
+        if let Some(path) = &self.deleting {
+            // (a click is an answer, and not `y`)
+            if click {
+                self.message = format!("kept {}", Self::file_name(path));
+                self.deleting = None;
+            }
+            return step;
+        }
+        let last = self.items.len().saturating_sub(usize::from(self.rows.height)).max(self.first());
+        match mouse.kind {
+            MouseEventKind::ScrollDown if self.rows.contains(at) => self.top = (self.top + 1).min(last),
+            MouseEventKind::ScrollUp if self.rows.contains(at) => self.top = self.top.saturating_sub(1).max(self.first()),
+            MouseEventKind::Moved => {}
+            _ if click => self.message.clear(),
+            _ => return step,
+        }
+        if let Some(i) = self.item_at(at) {
+            self.choose(i);
+            if click {
+                step.chosen = Some(self.items[i].clone());
+            }
+        }
+        step
+    }
+
     /// What the worker needs for the prompt: a session over no code.
     pub fn load(&self) -> Request {
         Request::Load { generation: GENERATION, file: String::new(), code: String::new(), cells: Vec::new(), package: None }
@@ -159,7 +290,6 @@ impl Start {
         self.message.clear();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let empty = self.prompt.text().is_empty();
-        let n = self.items.len();
         if let Some(path) = self.deleting.take() {
             // only `y` deletes, and anything else keeps it; `n`, Esc, Enter
             // and the keys that type nothing are only the answer, and any
@@ -178,6 +308,21 @@ impl Start {
                 }
             }
         }
+        if let KeyCode::Char(c) = key.code
+            && !self.typing
+            && !ctrl
+        {
+            match c {
+                'h' => self.go(Way::Left),
+                'j' => self.go(Way::Down),
+                'k' => self.go(Way::Up),
+                'l' => self.go(Way::Right),
+                _ => self.typing = true,
+            }
+            if matches!(c, 'h' | 'i' | 'j' | 'k' | 'l') {
+                return step;
+            }
+        }
         match key.code {
             // with nothing typed, Delete (or Backspace, the Mac's delete
             // key, but not one held down or emptying the prompt) asks to
@@ -193,9 +338,13 @@ impl Start {
                 _ => {}
             },
             KeyCode::Esc if self.contents && empty => step.chosen = Some(Item::Back),
-            // with nothing typed, the arrows and Enter are the list's
-            KeyCode::Down | KeyCode::Tab if empty => self.selected = (self.selected + 1) % n,
-            KeyCode::Up | KeyCode::BackTab if empty => self.selected = (self.selected + n - 1) % n,
+            KeyCode::Esc if empty => self.typing = false,
+            // with nothing typed, the arrows, Tab and Enter choose
+            KeyCode::Tab | KeyCode::BackTab if empty && !self.contents => self.cross(),
+            KeyCode::Down | KeyCode::Tab if empty => self.go(Way::Down),
+            KeyCode::Up | KeyCode::BackTab if empty => self.go(Way::Up),
+            KeyCode::Left if empty => self.go(Way::Left),
+            KeyCode::Right if empty => self.go(Way::Right),
             KeyCode::Enter if empty => step.chosen = Some(self.items[self.selected].clone()),
             KeyCode::Char('c' | 'd') if ctrl && empty => step.quit = true,
             _ => match self.prompt.key(key) {
@@ -235,7 +384,7 @@ impl Start {
                     super::library::forget_in(file, &key);
                 }
                 self.items.retain(|i| *i != Item::Open(path.to_path_buf()));
-                self.selected = self.selected.min(self.items.len() - 1);
+                self.choose(self.selected);
                 self.message = match gone {
                     super::library::Gone::Trash => format!("moved {name} to the trash"),
                     super::library::Gone::Folder(dir) => format!("moved {name} to {}", Self::shown(&dir)),
@@ -274,6 +423,10 @@ impl Start {
         }
     }
 
+    fn accent(&self) -> Style {
+        self.style(Style::new().fg(Color::Cyan).bold())
+    }
+
     pub fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         let below: Vec<Line<'static>> = match &self.answer {
@@ -284,8 +437,8 @@ impl Start {
             }
             None => Vec::new(),
         };
-        let [header, list, answer, prompt, hints] = Layout::vertical([
-            Constraint::Length(2),
+        let [header, body, answer, prompt, hints] = Layout::vertical([
+            Constraint::Length(if area.height < 14 { 1 } else { 2 }),
             Constraint::Min(4),
             Constraint::Length(below.len() as u16),
             Constraint::Length(1),
@@ -294,70 +447,219 @@ impl Start {
         .areas(area);
         frame.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled(" Idyll ", self.style(Style::new().bold().fg(Color::Cyan))),
+                Span::styled(" Idyll ", self.accent()),
                 Span::styled(if self.contents { "· learn: dependent types, a lesson at a time" } else { "· notebooks" }, self.dim()),
             ])),
             header,
         );
-        self.draw_list(frame, list);
-        frame.render_widget(Paragraph::new(below), answer);
-        self.prompt.draw(frame, prompt, true, "", self.style(Style::new().fg(Color::Cyan).bold()), self.dim());
-        let hint = if let Some(path) = &self.deleting {
-            format!("Delete {}? y/n", Self::file_name(path))
-        } else if self.message.is_empty() {
-            if self.contents {
-                "↑↓ choose · Enter open the lesson · Esc back · Ctrl-c leave".to_string()
-            } else if matches!(&self.items[self.selected], Item::Open(path) if Self::deletable(path)) {
-                "↑↓ choose · Enter open · ⌫ delete · or type an entry at the prompt · Ctrl-c leave".to_string()
-            } else {
-                "↑↓ choose · Enter open · or type an entry at the prompt · :tour the tour · Ctrl-c leave".to_string()
+        if self.contents {
+            self.draw_lessons(frame, body);
+        } else {
+            self.places = Places::new(body, self.items.len() - BOXES);
+            for i in 0..BOXES {
+                self.draw_box(frame, i);
             }
+            self.draw_notebooks(frame, self.places.list);
+        }
+        frame.render_widget(Paragraph::new(below), answer);
+        let mark = if self.typing { self.accent() } else { self.dim() };
+        self.prompt.draw(frame, prompt, self.typing, "i to type at the prompt", mark, self.dim());
+        let width = usize::from(area.width).saturating_sub(1);
+        let hint = if let Some(path) = &self.deleting {
+            let (ask, answer) = ("Delete ", "? y/n");
+            format!("{ask}{}{answer}", cut(&Self::file_name(path), width.saturating_sub(ask.len() + answer.len())))
+        } else if self.message.is_empty() {
+            self.hints(width)
         } else {
             self.message.clone()
         };
         frame.render_widget(Paragraph::new(Line::styled(format!(" {hint}"), self.dim())), hints);
     }
 
-    fn draw_list(&self, frame: &mut Frame, area: Rect) {
-        let title = if self.contents { " Lessons " } else { " Notebooks " };
-        let block = Block::bordered().border_type(BorderType::Rounded).border_style(self.dim()).title(Line::styled(title, self.style(Style::new().bold())));
-        let course = super::learn::course();
+    /// The keys, the ones wanted most first: as many as fit in `width`.
+    fn hints(&self, width: usize) -> String {
+        let deletes = matches!(&self.items[self.selected], Item::Open(path) if Self::deletable(path));
+        let keys: Vec<&str> = if self.contents {
+            vec!["↑↓ choose", "Enter open the lesson", "Esc back", "Ctrl-c leave"]
+        } else {
+            let mut keys = vec![if self.typing { "arrows choose" } else { "h j k l choose" }, "Enter open"];
+            if self.selected >= BOXES {
+                keys.push("Tab options");
+            } else if self.items.len() > BOXES {
+                keys.push("Tab notebooks");
+            }
+            if deletes {
+                keys.push("⌫ delete");
+            }
+            keys.push(if self.typing { "or type code to run" } else { "i type" });
+            keys.push("Ctrl-c leave");
+            if self.typing {
+                keys.push("Esc then h j k l");
+            }
+            keys
+        };
+        let mut out = String::new();
+        for key in keys {
+            let next = if out.is_empty() { key.to_string() } else { format!("{out} · {key}") };
+            if wide(&next) > width {
+                break;
+            }
+            out = next;
+        }
+        out
+    }
+
+    /// The name of a main option, and what it opens.
+    fn main(&self, item: &Item) -> (&'static str, String) {
+        match item {
+            Item::New => ("New Notebook", self.folder.as_deref().map_or_else(String::new, |f| format!("in {}", Self::shown(f)))),
+            Item::LineRepl => ("REPL", "the prompt on its own".into()),
+            Item::Tour => ("Tour", "Idyll, a step at a time".into()),
+            _ => (super::learn::NAME, format!("{} lessons in notebooks", super::learn::course().lessons.len())),
+        }
+    }
+
+    /// The mark before an item, chosen or not.
+    fn mark(&self, chosen: bool) -> Span<'static> {
+        if chosen { Span::styled(" › ", self.accent()) } else { Span::raw("   ") }
+    }
+
+    /// Main option `i` in its box.
+    fn draw_box(&self, frame: &mut Frame, i: usize) {
+        let Places { boxes, look, .. } = self.places;
+        let chosen = i == self.selected;
+        let (name, about) = self.main(&self.items[i]);
+        let title = if chosen { self.accent() } else { self.style(Style::new().bold()) };
+        let mut inner = boxes[i];
+        if look != Look::Row {
+            let block = Block::bordered().border_type(BorderType::Rounded).border_style(if chosen { self.accent() } else { self.dim() });
+            inner = block.inner(boxes[i]);
+            frame.render_widget(block, boxes[i]);
+        }
+        // (what it opens leaves a column before the right border)
+        let room = usize::from(inner.width).saturating_sub(4);
+        let mut lines = vec![Line::from(vec![self.mark(chosen), Span::styled(cut(name, room + 1), title)])];
+        match look {
+            Look::Full if about.starts_with("in ") => {
+                lines.push(Line::styled(format!("   in {}", cut_path(&about[3..], room.saturating_sub(3))), self.dim()));
+            }
+            Look::Full => lines.push(Line::styled(format!("   {}", cut(&about, room)), self.dim())),
+            Look::Name | Look::Row => {}
+        }
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    /// The notebooks in `area`, those opened last first.
+    fn draw_notebooks(&mut self, frame: &mut Frame, area: Rect) {
+        let border = if self.selected >= BOXES { self.accent() } else { self.dim() };
+        let n = self.items.len() - BOXES;
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(border)
+            .title(Line::styled(" Recent notebooks ", self.style(Style::new().bold())));
+        let inner = block.inner(area);
+        self.scroll_to(inner);
+        let shown = usize::from(inner.height).min(n);
+        if shown < n && shown > 0 {
+            let from = self.top - BOXES + 1;
+            block = block.title_bottom(Line::styled(format!(" {from}–{} of {n} ", from + shown - 1), self.dim()).right_aligned());
+        }
+        frame.render_widget(block, area);
+        let room = usize::from(inner.width).saturating_sub(4);
+        if n == 0 {
+            let lines = ["No notebooks yet.", "New Notebook makes one."].map(|l| Line::styled(format!("   {}", cut(l, room)), self.dim()));
+            frame.render_widget(Paragraph::new(lines.to_vec()), inner);
+            return;
+        }
+        let notebooks: Vec<(String, String)> = self.items[BOXES..]
+            .iter()
+            .filter_map(|i| if let Item::Open(p) = i { Some(p) } else { None })
+            .map(|p| (p.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned()), p.parent().map_or_else(String::new, Self::shown)))
+            .collect();
+        // the folders in a column of their own, where there is room for one
+        let longest = notebooks.iter().map(|(name, _)| wide(name)).max().unwrap_or(0);
+        let folders = room >= 30;
+        let names = if folders { longest.min(room * 3 / 5) } else { room };
+        let mut lines = Vec::new();
+        for (i, (name, folder)) in notebooks.iter().enumerate().skip(self.top - BOXES).take(shown) {
+            let chosen = i + BOXES == self.selected;
+            let name = cut(name, names);
+            let gap = " ".repeat(names - wide(&name) + 2);
+            let mut line = vec![self.mark(chosen), Span::styled(name, if chosen { self.accent() } else { Style::default() })];
+            if folders {
+                line.push(Span::styled(format!("{gap}{}", cut_path(folder, room - names - 2)), self.dim()));
+            }
+            lines.push(Line::from(line));
+        }
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    /// The list is on `rows`: what is chosen in it is on one of them, and no
+    /// row is left empty while there are items above.
+    fn scroll_to(&mut self, rows: Rect) {
+        self.rows = rows;
+        let (first, height) = (self.first(), usize::from(rows.height).max(1));
+        self.top = self.top.min(self.items.len().saturating_sub(height)).max(first);
+        if self.selected >= first {
+            self.top = self.top.clamp((self.selected + 1).saturating_sub(height).max(first), self.selected);
+        }
+    }
+
+    /// The course's contents, a lesson a row.
+    fn draw_lessons(&mut self, frame: &mut Frame, area: Rect) {
+        let title = Line::styled(" Lessons ", self.style(Style::new().bold()));
+        let block = Block::bordered().border_type(BorderType::Rounded).border_style(self.dim()).title(title);
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let rows = inner.height as usize;
-        let first = self.selected.saturating_sub(rows.saturating_sub(1));
+        self.scroll_to(inner);
+        let course = super::learn::course();
         let mut lines = Vec::new();
-        for (i, item) in self.items.iter().enumerate().skip(first).take(rows) {
+        for (i, item) in self.items.iter().enumerate().skip(self.top).take(usize::from(inner.height)) {
             let chosen = i == self.selected;
-            let mark = if chosen { Span::styled("› ", self.style(Style::new().fg(Color::Cyan).bold())) } else { Span::raw("  ") };
-            let name_style = if chosen { self.style(Style::new().bold()) } else { Style::default() };
             let (name, about) = match item {
-                Item::New => (
-                    "New notebook".to_string(),
-                    self.folder.as_deref().map_or_else(String::new, |f| format!("in {}", Self::shown(f))),
-                ),
-                Item::Open(p) => (
-                    p.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
-                    p.parent().map_or_else(String::new, Self::shown),
-                ),
-                Item::Learn => (
-                    "Learn".to_string(),
-                    format!("dependent types, {} lessons, each a notebook", course.lessons.len()),
-                ),
                 Item::Lesson(n) => {
                     let l = &course.lessons[*n];
                     let done = if self.done.contains(&l.id) { "done ✓ · " } else { "" };
                     (format!("{:>2}. {}", n + 1, l.title), format!("{done}{}", course.parts.get(l.part).map_or("", String::as_str)))
                 }
-                Item::Back => ("Back".to_string(), "to the start screen".to_string()),
-                Item::Tour => ("The tour".to_string(), "Idyll a step at a time, in notebooks: read it, run it, try it".to_string()),
-                Item::LineRepl => ("The line REPL".to_string(), "the prompt alone, as `idyll --plain` opens it".to_string()),
+                _ => ("Back".to_string(), "to the start screen".to_string()),
             };
-            let width = if self.contents { 44 } else { 28 };
-            lines.push(Line::from(vec![mark, Span::styled(format!("{name:<width$}"), name_style), Span::styled(about, self.dim())]));
+            let name_style = if chosen { self.style(Style::new().bold()) } else { Style::default() };
+            lines.push(Line::from(vec![self.mark(chosen), Span::styled(format!("{name:<44}"), name_style), Span::styled(about, self.dim())]));
         }
-        frame.render_widget(Paragraph::new(lines), Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner });
+        frame.render_widget(Paragraph::new(lines), inner);
     }
+}
+
+/// How many columns `text` takes.
+fn wide(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// `text` in at most `width` columns, its end cut for a `…` if it has more.
+fn cut(text: &str, width: usize) -> String {
+    if wide(text) <= width {
+        return text.to_string();
+    }
+    let mut out = text.to_string();
+    while !out.is_empty() && wide(&out) + 1 > width {
+        out.pop();
+    }
+    if width > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// The folder `path` in at most `width` columns: its last folders whole, as
+/// many as fit, after a `…` for the others (`…/Idyll/Learn`).
+fn cut_path(path: &str, width: usize) -> String {
+    if wide(path) <= width {
+        return path.to_string();
+    }
+    let separator = |c: char| c == '/' || c == std::path::MAIN_SEPARATOR;
+    let ends = path.match_indices(separator).map(|(i, _)| &path[i..]);
+    ends.clone().find(|end| wide(end) < width).map_or_else(|| cut(path.rsplit(separator).next().unwrap_or(path), width), |end| format!("…{end}"))
 }
 
 #[cfg(test)]
@@ -370,27 +672,283 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
-    #[test]
-    fn the_list_is_new_then_recent_then_the_line_repl_and_typing_goes_to_the_prompt() {
-        let mut s = Start::new(None, vec![PathBuf::from("/nowhere/Collatz.lidl")]).plain();
-        assert_eq!(s.items(), [Item::New, Item::Learn, Item::Open(PathBuf::from("/nowhere/Collatz.lidl")), Item::Tour, Item::LineRepl]);
-        s.key(key(KeyCode::Down));
-        s.key(key(KeyCode::Down));
-        assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(Item::Open(PathBuf::from("/nowhere/Collatz.lidl"))));
-        for c in "1 + 1".chars() {
-            s.key(key(KeyCode::Char(c)));
-        }
-        let step = s.key(key(KeyCode::Enter));
-        assert!(step.chosen.is_none());
-        assert!(matches!(step.requests.as_slice(), [Request::Prompt { entry }] if entry == "1 + 1"));
-        s.reply(Reply::Answered { entry: "1 + 1".into(), said: "2 : Int".into(), declares: false });
-        let mut t = Terminal::new(TestBackend::new(70, 16)).expect("a test terminal");
+    /// The start screen over `n` notebooks, `Book1` opened last.
+    fn over(n: usize) -> Start {
+        Start::new(None, (1..=n).map(|i| PathBuf::from(format!("/nowhere/books/Book{i}.lidl"))).collect()).plain()
+    }
+
+    /// The screen as drawn at `width` by `height`, a row a string.
+    fn at(s: &mut Start, width: u16, height: u16) -> Vec<String> {
+        let mut t = Terminal::new(TestBackend::new(width, height)).expect("a test terminal");
         t.draw(|f| s.draw(f)).expect("drawn");
         let buf = t.backend().buffer().clone();
-        let rows: Vec<String> = (0..16).map(|y| (0..70).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect()).collect();
-        assert!(rows.iter().any(|r| r.contains("New notebook")), "{}", rows.join("\n"));
-        assert!(rows.iter().any(|r| r.contains("Collatz") && r.contains("/nowhere")));
-        assert!(rows.iter().any(|r| r.starts_with(" 2 : Int")));
+        (0..height).map(|y| (0..width).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect()).collect()
+    }
+
+    /// What is chosen, by the name it is shown by.
+    fn chosen(s: &Start) -> String {
+        match &s.items[s.selected] {
+            Item::Open(p) => p.file_stem().expect("a name").to_string_lossy().into_owned(),
+            other => s.main(other).0.to_string(),
+        }
+    }
+
+    /// What is chosen after each of `codes`.
+    fn after(s: &mut Start, codes: &[KeyCode]) -> Vec<String> {
+        codes
+            .iter()
+            .map(|&c| {
+                s.key(key(c));
+                chosen(s)
+            })
+            .collect()
+    }
+
+    /// The mouse doing `kind` where `text` is on the screen, `width` by `height`.
+    fn mouse_on(s: &mut Start, (width, height): (u16, u16), text: &str, kind: MouseEventKind) -> StartStep {
+        let rows = at(s, width, height);
+        let (row, line) = rows.iter().enumerate().find(|(_, r)| r.contains(text)).unwrap_or_else(|| panic!("no {text:?} in\n{}", rows.join("\n")));
+        let column = line[..line.find(text).expect("there")].chars().count() as u16;
+        s.mouse(MouseEvent { kind, column, row: row as u16, modifiers: KeyModifiers::NONE })
+    }
+
+    const CLICK: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+
+    #[test]
+    fn a_box_for_each_main_option_and_the_recent_notebooks_beside_them() {
+        let mut s = over(3);
+        let rows = at(&mut s, 100, 26);
+        let all = rows.join("\n");
+        let row = |text: &str| rows.iter().position(|r| r.contains(text)).unwrap_or_else(|| panic!("no {text:?} in\n{all}"));
+        let names = ["New Notebook", "REPL", "Tour", "Learn Dependent Types"].map(row);
+        for pair in names.windows(2) {
+            assert_eq!(pair[1] - pair[0], 5, "even boxes, in order:\n{all}");
+        }
+        for name in names {
+            let edges = |r: &str| r.chars().take(42).filter(|&c| c != ' ' && c != '─').collect::<String>();
+            assert_eq!(edges(&rows[name - 1]), "╭╮".to_string() + if name == names[0] { "╭" } else { "│" }, "{all}");
+            assert!(edges(&rows[name + 2]).starts_with("╰╯"), "{all}");
+        }
+        // the list, its top and bottom in line with the boxes', latest first
+        assert!(rows[names[0] - 1].contains("╭ Recent notebooks ─"), "{all}");
+        assert!(rows[names[3] + 2].contains("╰╯") || rows[names[3] + 2].matches('╰').count() == 2, "{all}");
+        assert_eq!([row("Book1"), row("Book2"), row("Book3")], [names[0], names[0] + 1, names[0] + 2], "{all}");
+        assert!(rows[row("Book1")].contains("Book1  /nowhere/books"), "{all}");
+    }
+
+    #[test]
+    fn typing_goes_to_the_prompt_whatever_it_begins_with() {
+        for entry in ["1 + 1", "length [1]", "h", "k 2", "join a"] {
+            let mut s = over(1);
+            for c in entry.chars() {
+                s.key(key(KeyCode::Char(c)));
+            }
+            assert_eq!(chosen(&s), "New Notebook", "nothing else is chosen");
+            let step = s.key(key(KeyCode::Enter));
+            assert!(step.chosen.is_none());
+            assert!(matches!(step.requests.as_slice(), [Request::Prompt { entry: e }] if e == entry));
+        }
+        let mut s = over(1);
+        s.reply(Reply::Answered { entry: "1 + 1".into(), said: "2 : Int".into(), declares: false });
+        let rows = at(&mut s, 70, 16);
+        assert!(rows.iter().any(|r| r.starts_with(" 2 : Int")), "{}", rows.join("\n"));
+        assert!(rows.iter().any(|r| r.contains("New Notebook")) && rows.iter().any(|r| r.contains("Book1")), "{}", rows.join("\n"));
+    }
+
+    #[test]
+    fn enter_opens_what_is_chosen() {
+        let mut s = over(2);
+        at(&mut s, 100, 26);
+        for item in [Item::New, Item::LineRepl, Item::Tour, Item::Learn] {
+            assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(item));
+            s.key(key(KeyCode::Down));
+        }
+        s.key(key(KeyCode::Tab));
+        assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(Item::Open(PathBuf::from("/nowhere/books/Book1.lidl"))));
+    }
+
+    #[test]
+    fn the_arrows_and_tab_move_in_the_boxes_and_the_list_and_between_them() {
+        use KeyCode::{BackTab, Down, Left, Right, Tab, Up};
+        let mut s = over(3);
+        at(&mut s, 100, 26);
+        assert_eq!(after(&mut s, &[Down, Down, Down, Down, Up, Left]), ["REPL", "Tour", "Learn Dependent Types", "New Notebook", "Learn Dependent Types", "Learn Dependent Types"]);
+        assert_eq!(after(&mut s, &[Right, Down, Down, Down, Up, Right]), ["Book1", "Book2", "Book3", "Book1", "Book3", "Book3"]);
+        // each side is come back to where it was left
+        assert_eq!(after(&mut s, &[Left, Up, Right, Tab, BackTab]), ["Learn Dependent Types", "Tour", "Book3", "Tour", "Book3"]);
+    }
+
+    #[test]
+    fn with_the_list_under_the_boxes_down_goes_on_into_it() {
+        use KeyCode::{Down, Left, Right, Tab, Up};
+        let mut s = over(2);
+        at(&mut s, 60, 26);
+        assert_eq!(after(&mut s, &[Right, Down, Left, Down, Down, Down]), ["REPL", "Learn Dependent Types", "Tour", "Book1", "Book2", "New Notebook"]);
+        assert_eq!(after(&mut s, &[Up, Up, Up, Left, Tab]), ["Book2", "Book1", "Tour", "Tour", "Book1"]);
+    }
+
+    #[test]
+    fn after_esc_h_j_k_l_choose_until_something_else_is_typed() {
+        let mut s = over(2);
+        at(&mut s, 100, 26);
+        s.key(key(KeyCode::Esc));
+        assert!(at(&mut s, 100, 26).iter().any(|r| r.starts_with("> i to type at the prompt")));
+        assert_eq!(after(&mut s, &"jjlkjh".chars().map(KeyCode::Char).collect::<Vec<_>>()), ["REPL", "Tour", "Book1", "Book2", "Book1", "Tour"]);
+        assert!(s.prompt.text().is_empty());
+        s.key(key(KeyCode::Char('i')));
+        assert!(s.prompt.text().is_empty(), "i only goes to the prompt");
+        s.key(key(KeyCode::Char('j')));
+        assert_eq!(s.prompt.text(), "j");
+        s.key(key(KeyCode::Backspace));
+        s.key(key(KeyCode::Esc));
+        s.key(key(KeyCode::Char('1')));
+        s.key(key(KeyCode::Char('j')));
+        assert_eq!(s.prompt.text(), "1j", "anything else is typed at once");
+    }
+
+    #[test]
+    fn with_no_notebooks_the_list_says_so_and_is_not_gone_to() {
+        let mut s = over(0);
+        for (width, height) in [(100, 26), (60, 26), (40, 26)] {
+            let rows = at(&mut s, width, height);
+            assert!(rows.iter().any(|r| r.contains("No notebooks yet.")), "{}", rows.join("\n"));
+            assert!(!rows.iter().any(|r| r.contains("Tab")), "{}", rows.join("\n"));
+            for code in [KeyCode::Tab, KeyCode::Right, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Up] {
+                s.key(key(code));
+                assert!(s.selected < BOXES);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_what_is_chosen_and_says_where_it_is() {
+        let mut s = over(40);
+        let rows = at(&mut s, 100, 26);
+        assert!(rows.iter().any(|r| r.contains(" of 40 ")), "{}", rows.join("\n"));
+        assert!(rows.iter().any(|r| r.contains("Book1 ")) && !rows.iter().any(|r| r.contains("Book40")));
+        s.key(key(KeyCode::Tab));
+        s.key(key(KeyCode::Up));
+        assert_eq!(chosen(&s), "Book40");
+        let rows = at(&mut s, 100, 26);
+        assert!(rows.iter().any(|r| r.contains("› Book40")) && !rows.iter().any(|r| r.contains("Book1 ")), "{}", rows.join("\n"));
+        assert!(rows.iter().any(|r| r.contains("–40 of 40 ")), "{}", rows.join("\n"));
+        // back at the boxes, it stays where it was
+        s.key(key(KeyCode::Left));
+        assert!(at(&mut s, 100, 26).iter().any(|r| r.contains("Book40")));
+        // and a taller window shows more, none of them past the end
+        assert!(at(&mut s, 100, 60).iter().any(|r| r.contains("Book1 ")));
+    }
+
+    #[test]
+    fn at_every_size_what_is_chosen_shows() {
+        for (width, height) in [(30, 12), (40, 14), (60, 12), (60, 40), (72, 8), (80, 10), (80, 24), (100, 14), (200, 60)] {
+            let mut s = over(30);
+            at(&mut s, width, height);
+            for _ in 0..BOXES {
+                let name = chosen(&s);
+                let rows = at(&mut s, width, height);
+                assert!(rows.iter().any(|r| r.contains(&format!("› {name}"))), "{width}x{height}: {name}\n{}", rows.join("\n"));
+                s.choose(s.selected + 1);
+            }
+            for i in [BOXES, BOXES + 15, BOXES + 29] {
+                s.choose(i);
+                let rows = at(&mut s, width, height);
+                assert!(rows.iter().any(|r| r.contains(&format!("› {}", chosen(&s)))), "{width}x{height}: {}\n{}", chosen(&s), rows.join("\n"));
+            }
+        }
+        // and at any size at all it draws
+        for (width, height) in (1..50).flat_map(|w| (1..30).map(move |h| (w, h))) {
+            at(&mut over(5), width, height);
+            at(&mut Start::contents(Vec::new()), width, height);
+        }
+    }
+
+    #[test]
+    fn a_long_folder_or_name_is_cut_cleanly() {
+        assert_eq!(cut_path("~/Documents/Idyll/Learn", 30), "~/Documents/Idyll/Learn");
+        assert_eq!(cut_path("~/Documents/Idyll/Learn", 22), "…/Idyll/Learn");
+        assert_eq!(cut_path("~/Documents/Idyll/Learn", 12), "…/Learn");
+        assert_eq!(cut_path("~/Documents/Idyll/Learn", 4), "Lea…");
+        assert_eq!(cut("06-computing-in-types", 21), "06-computing-in-types");
+        assert_eq!(cut("06-computing-in-types", 10), "06-comput…");
+        assert_eq!(cut("数学ノート", 6), "数学…", "by the columns taken, not the letters");
+        let long = "a-very-long-name-for-a-notebook-that-goes-on-and-on";
+        let mut s = Start::new(None, vec![PathBuf::from(format!("/some/quite/deep/folder/of/notebooks/{long}.lidl")), PathBuf::from("/b/Short.lidl")]).plain();
+        for (width, height) in [(100, 26), (80, 24), (60, 24), (40, 24)] {
+            let rows = at(&mut s, width, height);
+            let row = rows.iter().find(|r| r.contains("a-very-long")).expect("listed");
+            assert!(row.ends_with(" │") || row.trim_end().ends_with(" │"), "a column left before the border: {row}");
+        }
+    }
+
+    #[test]
+    fn the_mouse_chooses_what_it_is_over_and_a_click_opens_it() {
+        for size in [(100, 26), (60, 26), (40, 26), (80, 10)] {
+            let mut s = over(3);
+            assert!(mouse_on(&mut s, size, "Tour", MouseEventKind::Moved).chosen.is_none());
+            assert_eq!(chosen(&s), "Tour", "{size:?}");
+            assert_eq!(mouse_on(&mut s, size, "Learn Dependent Types", CLICK).chosen, Some(Item::Learn), "{size:?}");
+            assert_eq!(mouse_on(&mut s, size, "Book2", CLICK).chosen, Some(Item::Open(PathBuf::from("/nowhere/books/Book2.lidl"))), "{size:?}");
+            // the title is on nothing
+            assert!(mouse_on(&mut s, size, "notebooks", CLICK).chosen.is_none());
+            assert_eq!(chosen(&s), "Book2");
+        }
+        let mut c = Start::contents(Vec::new()).plain();
+        let second = &crate::notebook::learn::course().lessons[1].title;
+        assert_eq!(mouse_on(&mut c, (100, 30), second, CLICK).chosen, Some(Item::Lesson(1)));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_list_it_is_over() {
+        let mut s = over(40);
+        for _ in 0..3 {
+            mouse_on(&mut s, (100, 26), "nowhere", MouseEventKind::ScrollDown);
+        }
+        let rows = at(&mut s, 100, 26);
+        assert!(rows.iter().any(|r| r.contains("› Book4 ")) && !rows.iter().any(|r| r.contains("Book3 ")), "{}", rows.join("\n"));
+        for _ in 0..100 {
+            mouse_on(&mut s, (100, 26), "nowhere", MouseEventKind::ScrollDown);
+        }
+        assert!(at(&mut s, 100, 26).iter().any(|r| r.contains("–40 of 40 ")));
+        for _ in 0..100 {
+            mouse_on(&mut s, (100, 26), "nowhere", MouseEventKind::ScrollUp);
+        }
+        assert!(at(&mut s, 100, 26).iter().any(|r| r.contains("› Book1 ")));
+        let before = s.top;
+        mouse_on(&mut s, (100, 26), "Tour", MouseEventKind::ScrollDown);
+        assert_eq!(s.top, before, "not from over the boxes");
+    }
+
+    #[test]
+    fn a_click_while_asked_about_deleting_only_keeps_the_notebook() {
+        let (dir, notes, mut s) = scratch("click");
+        s.key(key(KeyCode::Delete));
+        mouse_on(&mut s, (90, 16), "Tour", MouseEventKind::Moved);
+        assert!(asked(&mut s), "moving the mouse is no answer");
+        assert!(mouse_on(&mut s, (90, 16), "Tour", CLICK).chosen.is_none());
+        assert!(!asked(&mut s));
+        assert!(notes.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_question_about_deleting_a_long_name_still_shows_its_answers() {
+        let mut s = Start::new(None, vec![PathBuf::from(format!("/b/{}.lidl", "long".repeat(20)))]).plain();
+        s.key(key(KeyCode::Tab));
+        s.key(key(KeyCode::Delete));
+        let rows = at(&mut s, 40, 20);
+        assert!(rows.last().is_some_and(|r| r.starts_with(" Delete longlong") && r.trim_end().ends_with("…? y/n")), "{}", rows.join("\n"));
+    }
+
+    #[test]
+    fn colon_learn_goes_to_the_course_and_its_name_is_on_its_box() {
+        let mut s = over(0);
+        for c in ":learn".chars() {
+            s.key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(Item::Learn));
+        let lessons = crate::notebook::learn::course().lessons.len();
+        assert!(at(&mut s, 100, 26).iter().any(|r| r.contains(&format!("{lessons} lessons in notebooks"))));
     }
 
     #[test]
@@ -403,10 +961,7 @@ mod tests {
 
     /// The screen as drawn, a row a string.
     fn drawn(s: &mut Start) -> Vec<String> {
-        let mut t = Terminal::new(TestBackend::new(90, 16)).expect("a test terminal");
-        t.draw(|f| s.draw(f)).expect("drawn");
-        let buf = t.backend().buffer().clone();
-        (0..16).map(|y| (0..90).map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol())).collect()).collect()
+        at(s, 90, 16)
     }
 
     /// A scratch folder with `notes.lidl` in it, and the start screen over
@@ -419,8 +974,7 @@ mod tests {
         let notes = dir.join("notes.lidl");
         std::fs::write(&notes, "# Notes\n").expect("written");
         let mut s = Start::new(Some(dir.clone()), vec![notes.clone()]).plain().recent_in(dir.join("recent"));
-        s.key(key(KeyCode::Down));
-        s.key(key(KeyCode::Down));
+        s.key(key(KeyCode::Tab));
         assert_eq!(s.items()[s.selected], Item::Open(notes.clone()));
         (dir, notes, s)
     }
@@ -524,7 +1078,7 @@ mod tests {
         // with no system trash (as in tests), into `.trash` in the notebooks folder
         assert!(dir.join(".trash/notes.lidl").is_file(), "into the trash");
         assert!(!s.items().contains(&Item::Open(notes.clone())));
-        assert_eq!(s.items()[s.selected], Item::Tour, "the next item is chosen");
+        assert_eq!(s.items()[s.selected], Item::Learn, "a box, there being no other notebook");
         assert_eq!(std::fs::read_to_string(dir.join("recent")).ok().as_deref(), Some("/else/other.lidl\n"));
         let rows = drawn(&mut s);
         let said = format!(" moved notes.lidl to {}", Start::shown(&dir.join(".trash")));
@@ -546,8 +1100,8 @@ mod tests {
     #[test]
     fn only_a_notebook_can_be_deleted() {
         let (dir, notes, mut s) = scratch("only");
-        for _ in 0..s.items().len() {
-            s.key(key(KeyCode::Down));
+        for i in 0..s.items().len() {
+            s.choose(i);
             if matches!(s.items()[s.selected], Item::Open(_)) {
                 continue;
             }
@@ -581,8 +1135,7 @@ mod tests {
         std::fs::write(&other, "notes").expect("written");
         // a recent list edited by hand may name any file
         let mut s = Start::new(None, vec![other.clone()]).plain();
-        s.key(key(KeyCode::Down));
-        s.key(key(KeyCode::Down));
+        s.key(key(KeyCode::Tab));
         assert_eq!(s.items()[s.selected], Item::Open(other.clone()));
         assert!(!drawn(&mut s).iter().any(|r| r.contains("delete")), "no ⌫ delete in the hint");
         s.key(key(KeyCode::Delete));

@@ -307,7 +307,8 @@ well-typed little language, twenty-one lessons in four parts. The last, "Why
 dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
 explanation in its text, what it uses in its code cells, and one exercise,
-which the checker marks. Run `idyll` on a terminal and choose **Learn**, or
+which the checker marks. Run `idyll` on a terminal and choose
+**Learn Dependent Types**, or
 type `:learn` (or `:learn 4`) at the prompt there or in a notebook. (It isn't
 in `idyll --plain`.)
 
