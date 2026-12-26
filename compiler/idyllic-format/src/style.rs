@@ -234,6 +234,8 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
             Child(&[Kind::Semi, Kind::LaidSep], false),
             NEWLINE,
         ],
+        // and a `use`'s `@pub` is in front of it
+        Kind::UseAttr => &[Tok("@"), TIGHT, Child(&[Kind::Lower], false), TIGHT, Child(&[Kind::AttrArgs], false), TIGHT, Child(&[Kind::Semi, Kind::LaidSep], false)],
         // a sequence on one line, or an item a line under what opens it
         Kind::SeqA => &[Tok("#"), TIGHT, Tok("["), IndentBy(UNIT, &[CUT, WHOLE, Child(&[Kind::SeqRest], true)]), CUT, Tok("]")],
         Kind::SeqRest => &[NoGroup, TIGHT, Child(&[Kind::Comma, Kind::Semi], false), LINE, WHOLE],
@@ -648,8 +650,12 @@ impl<'s> Style<'s> {
             shown: false,
             begun: false,
         };
+        // after a `use`'s `@pub`, whose line the `use` goes on
+        let mut joins = false;
         for c in &all[first..=last] {
+            let joined = std::mem::replace(&mut joins, c.kind() == Kind::UseAttr);
             match c {
+                _ if joined && blank(c) => w.gap = " ".to_string(),
                 _ if c.is_trivia() => {
                     let t = c.text(self.src);
                     if !t.trim().is_empty() {

@@ -4,15 +4,6 @@
 -- order where each comes after what it uses (Tarjan's), a binding alone
 -- that does not use itself made non-recursive, and puts the program's data
 -- types in order among them.
---
--- `scc_module` is given the whole module, the prelude's part with the
--- program's; boot/'s renamer gives the program's alone (`HModule`). What
--- the program's order wants of the prelude's is little: where each of the
--- prelude's groups is, for a data type of the program's that mentions one
--- of its definitions (`data T = T (Ref Int)`). That is worked out once,
--- from the prelude renamed as a program of its own (`preludeOrder`), and
--- the rest is the Rust pass on the program's part, with the prelude's
--- groups standing in a row before the program's, as they come there.
 
 use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, HGroup)
 use Hir.Id.*
@@ -28,7 +19,6 @@ use Hir.HCtor.*
 use Hir.HOp.*
 use Hir.HEffect.*
 use Hir.HGroup.*
-use Rename (Rn, Renames, Scope)
 use OrdMap as M
 use OrdMap (Map)
 use Std.Sort (sort)
@@ -685,11 +675,6 @@ datasAt byPlace (i :: rest) =
 -- Data types among the groups: `interleave`
 -- ---------------------------------------------------------------------------
 
--- What the program's order wants of the prelude's: how many groups it has,
--- and the group of each of its definitions.
-@pub
-record PreludeOrder = { poGroups : Int, poGroupOf : Map Int Int }
-
 groupBindsOf : (g : HGroup HBind) -> List HBind
 groupBindsOf (NonRec b) = b :: Nil
 groupBindsOf (Rec bs) = bs
@@ -751,59 +736,37 @@ uniquesOfGroup : (bs : List HBind) -> Uniques ! Div
 uniquesOfGroup bs = freeBinds False bs M.empty
 
 -- The program's data types and groups in one order, each after what it
--- mentions, with the prelude's groups in a row before the program's:
--- the data types in their new order, with how many of the program's
--- groups come before each, the groups, and how many of the prelude's
--- groups come before each data type.
+-- mentions: the data types in their new order, with how many of the
+-- groups come before each, and the groups.
 interleave
-   : (pre : PreludeOrder)
-  -> (ds : List HData)
+   : (ds : List HData)
   -> (gs : List (HGroup (HBind, Bool, Bool)))
-  -> (List HData, List Int, List (HGroup (HBind, Bool, Bool)), List Int) ! {Mut, Div}
-interleave pre ds gs =
-  let k = pre.poGroups
-  in let nd = lengthL ds
+  -> (List HData, List Int, List (HGroup (HBind, Bool, Bool))) ! {Mut, Div}
+interleave ds gs =
+  let nd = lengthL ds
   in let ng = lengthL gs
   in let plain = mapL plainGroup gs
-  in let groupOf = groupPlaces plain k pre.poGroupOf
+  in let groupOf = groupPlaces plain 0 M.empty
   in -- (of an overloaded name, only the meaning it was renamed to, here and in
   -- the groups' needs: `scc_module_with` clears `MEANINGS` before it)
   let mentions = mapL (\(d : HData) -> dataUniques False d) ds
   in if anyMentioned groupOf mentions
     then let dataOf = ownersOf ds 0 M.empty
-         in -- nodes: the data types, the prelude's groups, the program's groups
+         in -- nodes: the data types, then the groups
          let groupNode = \(g : Int) -> nd + g
-         in let n = nd + k + ng
+         in let n = nd + ng
          in let dataNeedsL = dataNodeNeeds groupOf groupNode dataOf mentions 0
-         in let groupNeedsL = groupNodeNeeds groupOf groupNode dataOf plain k
-         in let chainNeeds =
-                  mapL (\(j : Int) ->
-                    if j == 0
-                      then (M.empty : Uniques)
-                      else M.insert (nd + j - 1) True M.empty) (upTo k)
-         in let needs = indexed (appendL dataNeedsL (appendL chainNeeds groupNeedsL))
+         in let groupNeedsL = groupNodeNeeds groupOf groupNode dataOf plain 0
+         in let needs = indexed (appendL dataNeedsL groupNeedsL)
          in let places =
                   indexed (appendL (mapL (\(m : Uniques) -> maxPlace groupOf m) mentions) (mapL (\(g
                      : Int) ->
-                    2 * g + 1) (upTo (k + ng))))
+                    2 * g + 1) (upTo ng)))
          in let done = newRef (M.empty : Map Int Bool)
          in let order = kahn n needs places done Nil
          in let byData = indexed ds
-         in let byGroup = indexed gs
-         in (case placed nd k byData byGroup order 0 Nil Nil Nil of
-           (ds2, after, gs2) -> (ds2, after, gs2, preludeBefore nd k order 0))
-    else (ds, mapL (\(d : HData) -> 0) ds, gs, mapL (\(d : HData) -> 0) ds)
-
--- For each data type, in the order, how many of the prelude's groups come
--- before it: which of the prelude's definitions the Rust checker, whose
--- module the prelude's groups are in, has declared when it declares it,
--- and whether it declares it before every group (`data_after` 0).
-preludeBefore : (nd : Int) -> (k : Int) -> (order : List Int) -> (seen : Int) -> List Int
-preludeBefore nd k Nil seen = Nil
-preludeBefore nd k (v :: rest) seen =
-  if v < nd
-    then seen :: preludeBefore nd k rest seen
-    else if v < nd + k then preludeBefore nd k rest (seen + 1) else preludeBefore nd k rest seen
+         in let byGroup = indexed gs in placed nd byData byGroup order 0 Nil Nil Nil
+    else (ds, mapL (\(d : HData) -> 0) ds, gs)
 
 plainGroup : (g : HGroup (HBind, Bool, Bool)) -> HGroup HBind ! {Mut, Div}
 plainGroup (NonRec (b, v, h)) = NonRec b
@@ -866,11 +829,10 @@ best places (v :: rest) =
     Nothing -> Just v
     Just w -> if at places w 0 < at places v 0 then Just w else Just v
 
--- The order taken apart: the data types, how many of the program's groups
--- before each, and the program's groups.
+-- The order taken apart: the data types, how many of the groups before
+-- each, and the groups.
 placed
    : (nd : Int)
-  -> (k : Int)
   -> (byData : Map Int HData)
   -> (byGroup : Map Int (HGroup (HBind, Bool, Bool)))
   -> (order : List Int)
@@ -879,17 +841,15 @@ placed
   -> (after : List Int)
   -> (gs : List (HGroup (HBind, Bool, Bool)))
   -> (List HData, List Int, List (HGroup (HBind, Bool, Bool)))
-placed nd k byData byGroup Nil seen ds after gs = (reverseL ds, reverseL after, reverseL gs)
-placed nd k byData byGroup (v :: rest) seen ds after gs =
+placed nd byData byGroup Nil seen ds after gs = (reverseL ds, reverseL after, reverseL gs)
+placed nd byData byGroup (v :: rest) seen ds after gs =
   if v < nd
     then (case M.lookup v byData of
-      Just d -> placed nd k byData byGroup rest seen (d :: ds) (seen :: after) gs
-      Nothing -> placed nd k byData byGroup rest seen ds after gs)
-    else if v < nd + k
-      then placed nd k byData byGroup rest seen ds after gs
-      else (case M.lookup (v - nd - k) byGroup of
-        Just g -> placed nd k byData byGroup rest (seen + 1) ds after (g :: gs)
-        Nothing -> placed nd k byData byGroup rest seen ds after gs)
+      Just d -> placed nd byData byGroup rest seen (d :: ds) (seen :: after) gs
+      Nothing -> placed nd byData byGroup rest seen ds after gs)
+    else (case M.lookup (v - nd) byGroup of
+      Just g -> placed nd byData byGroup rest (seen + 1) ds after (g :: gs)
+      Nothing -> placed nd byData byGroup rest seen ds after gs)
 
 -- ---------------------------------------------------------------------------
 -- The module: `scc_module`
@@ -897,17 +857,12 @@ placed nd k byData byGroup (v :: rest) seen ds after gs =
 
 -- A program in dependency order: its module (data types, and traits, in
 -- their new order), how many of its groups come before each data type, and
--- its groups, each binding with whether `@terminating` and `@hint`; and how
--- many of the prelude's groups come before each data type, with the group
--- of each of the prelude's definitions (where the Rust checker, whose
--- module the prelude's groups are in, declares the data type).
+-- its groups, each binding with whether `@terminating` and `@hint`.
 @pub
 record Ordered = {
   oModule : HModule,
   oAfter : List Int,
-  oGroups : List (HGroup (HBind, Bool, Bool)),
-  oPreludeBefore : List Int,
-  oPreludeGroupOf : Map Int Int
+  oGroups : List (HGroup (HBind, Bool, Bool))
 }
 
 hintsOf : (bs : List (HBind, Bool, Bool)) -> (acc : Uniques) -> Uniques
@@ -939,11 +894,20 @@ firstOf : (b : (HBind, Bool, Bool)) -> HBind
 firstOf (b, v, h) = b
 
 -- The program's bindings, put in order as one group of the Rust module's.
+-- What every group that does not lead to it comes after: the hints, the
+-- traits' superclass projections, and in Std, what a literal is read
+-- through at a type of a program's own, `Nat`'s `0` (`early`).
 topGroups : (m : HModule) -> (needs : Map Int (List Int)) -> List (HGroup HBind) ! {Mut, Div}
 topGroups m needs =
   let hints = hintsOf m.mbinds M.empty
-  in let early = supersOf m.mtraits hints
+  in let early =
+           readThrough m.mprelude ("fromInt" :: "fromFloat" :: "fromList" :: Nil) (supersOf m.mtraits hints)
   in sccBinds hints early needs (mapL (\(b : (HBind, Bool, Bool)) -> sccBind (firstOf b)) m.mbinds)
+
+readThrough : (prelude : Map String Int) -> (xs : List String) -> (acc : Uniques) -> Uniques
+readThrough prelude Nil acc = acc
+readThrough prelude (x :: rest) acc =
+  readThrough prelude rest (case M.lookup x prelude of { Just u -> addU u acc; Nothing -> acc })
 
 -- The traits, in the order of their data types.
 traitsIn
@@ -965,63 +929,27 @@ traitNamed u ((Id x v, ps, ms) :: rest) =
   if u == v then Just (Id x v, ps, ms) else traitNamed u rest
 
 @pub
-sccModule : (pre : PreludeOrder) -> (m : HModule) -> Ordered ! {Mut, Div}
-sccModule pre m = sccModuleWith pre m Nil
+sccModule : (m : HModule) -> Ordered ! {Mut, Div}
+sccModule m = sccModuleWith m Nil
 
 -- The same, with each of `extra`, a definition and a hint it needs, as a
 -- dependency of the one on the other, as if it named it: what the checker
 -- found a search to need that nothing names (`scc_module_with`).
 @pub
-sccModuleWith
-   : (pre : PreludeOrder)
-  -> (m : HModule)
-  -> (extra : List (Int, Int))
-  -> Ordered ! {Mut, Div}
-sccModuleWith pre m extra =
+sccModuleWith : (m : HModule) -> (extra : List (Int, Int)) -> Ordered ! {Mut, Div}
+sccModuleWith m extra =
   let marks = marksOf m.mbinds M.empty
   in let groups = mapL (markGroup marks) (topGroups m (needsOf extra M.empty))
   in let datas = orderDatas (mapL sccData m.mdatas)
   in let effects = mapL sccEffect m.meffects
   in let natives = mapL sccNative m.mnatives
   in let body = sccOpt m.mbody
-  in case interleave pre datas groups of
-    (ds, after, gs, pbefore) ->
+  in case interleave datas groups of
+    (ds, after, gs) ->
       let m2 =
             { m | mdatas = ds, mtraits = traitsIn ds m.mtraits, meffects = effects, mnatives = natives, mbody = body }
-      in Ordered {
-        oModule = m2,
-        oAfter = after,
-        oGroups = gs,
-        oPreludeBefore = pbefore,
-        oPreludeGroupOf = pre.poGroupOf
-      }
+      in Ordered { oModule = m2, oAfter = after, oGroups = gs }
 
 needsOf : (extra : List (Int, Int)) -> (acc : Map Int (List Int)) -> Map Int (List Int)
 needsOf Nil acc = acc
 needsOf ((user, hint) :: rest) acc = needsOf rest (M.insert user (hint :: at acc user Nil) acc)
-
--- What the program's order wants of the prelude's, from the prelude
--- renamed as a program (`own`) and the renamer the prelude left
--- (`base`), whose outermost scope of its own has the uniques the
--- program's uses of its names have.
-@pub
-preludeOrder : (base : Rn) -> (own : HModule) -> PreludeOrder ! {Mut, Div}
-preludeOrder base own =
-  let gs = topGroups own M.empty
-  in let names = (case getRef base.rOuter of { s :: rest -> s; Nil -> M.empty })
-  in PreludeOrder { poGroups = lengthL gs, poGroupOf = realPlaces names gs 0 M.empty }
-
-realPlaces
-   : (names : Scope)
-  -> (gs : List (HGroup HBind))
-  -> (g : Int)
-  -> (acc : Map Int Int)
-  -> Map Int Int
-realPlaces names Nil g acc = acc
-realPlaces names (grp :: rest) g acc =
-  realPlaces names rest (g + 1) (realBinds names (groupBindsOf grp) g acc)
-
-realBinds : (names : Scope) -> (bs : List HBind) -> (g : Int) -> (acc : Map Int Int) -> Map Int Int
-realBinds names Nil g acc = acc
-realBinds names (HBind (Id x u) ty r linear :: rest) g acc =
-  realBinds names rest g (case M.lookup x names of { Just v -> M.insert v g acc; Nothing -> acc })

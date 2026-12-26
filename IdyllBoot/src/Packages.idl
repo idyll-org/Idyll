@@ -84,7 +84,7 @@ record Package = {
 
 -- A package's code, for linking (the Rust `CompiledPackage`'s second
 -- half): where its own definitions start in its context (after the
--- builtins and the prelude's), those definitions in order (each with its
+-- builtins), those definitions in order (each with its
 -- unique and name), its recursive ones (a local one with its type, closed
 -- over what is before its top-level definition), its trailing expression
 -- with its type, whether that is `main ()`, its names by unique with their
@@ -116,8 +116,8 @@ noCode =
 -- A program checked, for whoever lowers it (the Rust `TypeCheckResult`,
 -- what of it a lowering reads): the checker and its top-level context,
 -- kept to work out the types of the program's terms again; the program,
--- its trailing expression under the top-level definitions as `let`s (the
--- prelude's first), with its type and whether it is `main ()`; the
+-- its trailing expression under the top-level definitions as `let`s, with
+-- its type and whether it is `main ()`; the
 -- recursive definitions; the unique of each top-level `let`; those whose
 -- values compute with no effects; those kept used or not; every name by
 -- unique, with its package and path; what the metavariables were solved
@@ -131,7 +131,6 @@ record Checked = {
   ckRanMain : Bool,
   ckRecDefs : List RecDef,
   ckToplevel : List Int,
-  ckPreludeLets : List (String, Core),
   ckPure : Map Int Bool,
   ckRoots : Map Int Bool,
   ckSymbols : Map Int (String, String),
@@ -159,18 +158,11 @@ record Tables = {
 
 -- Declare what the packages depended on give (`Checker::import`): each
 -- constant with its type, a transparent one with its value, and everything
--- known about their data types and effects. The values a dependency's
--- terms name the prelude's definitions by are not among the globals while
--- its types are read, as they are not in the Rust checker, which checks
--- the prelude after: they are put back after.
+-- known about their data types and effects.
 @pub
 importPackages : (t : Tc) -> (ctx : Ctx) -> (deps : List Package) -> Ctx ! Checks
-importPackages t ctx Nil = ctx
 importPackages t ctx deps =
-  let kept = T.globals t
-  in let _ = T.setGlobals t (builtinGlobals (M.toList kept) M.empty)
-  in let ctx2 = importEach t ctx deps
-  in let _ = T.setGlobals t (unionOld (M.toList kept) (T.globals t))
+  let ctx2 = importEach t ctx deps
   in let _ = T.setRecursions t (recursionsAll ctx2 deps M.empty) in ctx2
 
 -- The recursive definitions of each package depended on, as it compiled
@@ -224,18 +216,6 @@ closedEach sols top (d :: rest) acc =
 nthTop : (top : List (Maybe (Int, String))) -> (i : Int) -> Maybe (Int, String)
 nthTop Nil i = Nothing
 nthTop (x :: rest) i = if i == 0 then x else nthTop rest (i - 1)
-
--- Of the globals, the builtins' and the primitives' (whose uniques come
--- before the first a program's renamer gives): what the context starts
--- with.
-builtinGlobals : (gs : List (Int, Value)) -> (acc : Map Int Value) -> Map Int Value
-builtinGlobals Nil acc = acc
-builtinGlobals ((k, v) :: rest) acc = builtinGlobals rest (if k < 25 then M.insert k v acc else acc)
-
--- `new` with what `old` has that it has not.
-unionOld : (old : List (Int, Value)) -> (new : Map Int Value) -> Map Int Value
-unionOld Nil new = new
-unionOld ((k, v) :: rest) new = unionOld rest (if M.member k new then new else M.insert k v new)
 
 importEach : (t : Tc) -> (ctx : Ctx) -> (deps : List Package) -> Ctx ! Checks
 importEach t ctx Nil = ctx
@@ -816,8 +796,8 @@ emptyPackage =
 -- Linking
 -- ---------------------------------------------------------------------------
 
--- A program put together from a root package (checked, with its own code
--- and the prelude's) and the compiled packages it depends on, directly or
+-- A program put together from a root package (checked, with its own code)
+-- and the compiled packages it depends on, directly or
 -- not, in an order where each comes after those it depends on (`link`):
 -- the root's program, recursive definitions and tables replaced with the
 -- whole program's, its metavariables solved away.
@@ -832,14 +812,13 @@ link ck deps =
   case slotsOf packages base M.empty Nil of
     (slots, offsets) ->
       let lets = linkedLets packages offsets slots
-      in let prelude = preludeRecDefs packages ck.ckRecDefs
-      in let recs = V.appendL prelude (linkedRecDefs packages offsets slots)
+      in let recs = linkedRecDefs packages offsets slots
       in (case own.pkCode.cdBody of
         Nothing -> ck
         Just (body0, ty) ->
           let at = base + V.lengthL own.pkCode.cdLets
           in let body = relocate own (lastOf offsets base) slots at body0
-          in let program = wrapAll body (V.appendL ck.ckPreludeLets lets)
+          in let program = wrapAll body lets
           in -- a recursive definition inside another has a type that may
           -- mention the variables of the one it is in, which have moved as
           -- its body's have
@@ -850,11 +829,11 @@ link ck deps =
           let known = (if anyUnknown t own.pkConstants then V.snoc deps own else deps)
           in let _ = importPackages t ck.ckCtx known
           in let _ = declareLocals t packages offsets
-          in let preludeCount = V.lengthL ck.ckPreludeLets
           in { ck |
             ckProgram = Just program,
               ckRecDefs = recs,
-              ckToplevel = V.appendL (takeL preludeCount ck.ckToplevel) (letUniques packages),
+            -- the top-level `let`s: each package's in order
+              ckToplevel = letUniques packages,
               ckPure = pureOf packages ck.ckPure,
               ckSymbols = symbolsOf packages ck.ckSymbols,
               ckBodyType = Just (zonked own.pkCode.cdSolutions ty),
@@ -893,10 +872,6 @@ lastOf : (xs : List Int) -> (d : Int) -> Int
 lastOf Nil d = d
 lastOf (x :: Nil) d = x
 lastOf (x :: rest) d = lastOf rest d
-
-takeL : {a : Type} -> (n : Int) -> (xs : List a) -> List a ! Div
-takeL n xs =
-  if n <= 0 then Nil else (case xs of { Nil -> Nil; x :: rest -> x :: takeL (n - 1) rest })
 
 -- A level of package `p`'s, where its definitions are now.
 moved : (p : Package) -> (offset : Int) -> (l : Int) -> Int
@@ -956,17 +931,6 @@ letsOf p offset slots k Nil = Nil
 letsOf p offset slots k ((u, name, rhs) :: rest) =
   (name, relocate p offset slots (p.pkCode.cdBase + k) rhs) :: letsOf p offset slots (k + 1) rest
 
--- The prelude's recursive definitions, which are the same in every
--- package and no package's own: the root's, as its prelude `let`s are.
-preludeRecDefs : (ps : List Package) -> (ds : List RecDef) -> List RecDef
-preludeRecDefs ps Nil = Nil
-preludeRecDefs ps (d :: rest) =
-  if anyHas ps d.rdUnique then preludeRecDefs ps rest else d :: preludeRecDefs ps rest
-
-anyHas : (ps : List Package) -> (u : Int) -> Bool
-anyHas Nil u = False
-anyHas (p :: rest) u = (u >= p.pkFirst and u < p.pkNext) or anyHas rest u
-
 linkedRecDefs
    : (ps : List Package)
   -> (offsets : List Int)
@@ -984,7 +948,10 @@ recDefsOf
   -> List RecDef ! Checks
 recDefsOf p offset slots Nil = Nil
 recDefsOf p offset slots (d :: rest) =
-  { d | rdLvl = moved p offset d.rdLvl, rdCore = relocate p offset slots d.rdLvl d.rdCore } :: recDefsOf p offset slots rest
+  { d |
+    rdLvl = moved p offset d.rdLvl,
+      rdFrom = moved p offset d.rdFrom,
+      rdCore = relocate p offset slots d.rdLvl d.rdCore } :: recDefsOf p offset slots rest
 
 wrapAll : (body : Core) -> (lets : List (String, Core)) -> Core
 wrapAll body Nil = body

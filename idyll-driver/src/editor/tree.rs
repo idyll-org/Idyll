@@ -479,7 +479,7 @@ fn declare_items(items: &mut [Node], within: &str, names: &mut Names, source: &s
             }
             continue;
         }
-        let Some(body) = item.children.iter_mut().rev().find(|child| !child.trivia && child.kind != "AttrLine") else {
+        let Some(body) = item.children.iter_mut().rev().find(|child| !child.trivia && !matches!(child.kind.as_str(), "AttrLine" | "UseAttr")) else {
             continue;
         };
         let (id, role) = match body.kind.as_str() {

@@ -1,5 +1,5 @@
 -- Strings: UTF-8 text. Offsets and lengths are counted in *bytes*, not
--- characters: exact for ASCII, byte-oriented above U+007F. The prelude's
+-- characters: exact for ASCII, byte-oriented above U+007F. The
 -- natives underneath, `stringByteLength`, `stringByteAt`, `stringSlice`,
 -- `stringIndexOf` and `stringCompare`, read a string where it is, so a length
 -- or a byte costs nothing and a slice what it takes. A slice through the
@@ -18,6 +18,54 @@ use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Collections.List as L
 use Std.Char as C
+
+@pub
+@native
+stringByteLength : (s : [0..1] String) -> Int
+
+@pub
+@native
+stringByteAt : (s : [0..1] String) -> (i : [1] Int) -> Int
+
+@pub
+@native
+stringSlice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
+
+@pub
+@native
+stringCompare : (a : [0..1] String) -> (b : [0..1] String) -> Int
+
+@pub
+@native
+stringIndexOf : (s : [0..1] String) -> (needle : [0..1] String) -> (from : [1] Int) -> Int
+
+@pub
+@native
+stringToChars : (s : [0..1] String) -> Array Char
+
+@pub
+@native
+charsToString : (cs : [0..1] Array Char) -> String
+
+@pub
+charString : (c : [] Char) -> String
+charString c = charsToString (arrayFromList (c :: Nil))
+
+@pub
+stringLt : (x : [] String) -> (y : [] String) -> Bool
+stringLt x y = intLt (stringCompare x y) 0
+
+@pub
+stringGt : (x : [] String) -> (y : [] String) -> Bool
+stringGt x y = intLt 0 (stringCompare x y)
+
+@pub
+stringLe : (x : [] String) -> (y : [] String) -> Bool
+stringLe x y = intLt (stringCompare x y) 1
+
+@pub
+stringGe : (x : [] String) -> (y : [] String) -> Bool
+stringGe x y = intLt (intSub 0 1) (stringCompare x y)
 
 -- ---------------------------------------------------------------------------
 -- Measuring

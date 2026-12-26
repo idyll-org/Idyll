@@ -97,7 +97,7 @@ stdNamed : (name : String) -> (dir : String) -> (root : Bool) -> Maybe String ! 
 stdNamed name dir root =
   if name != "Std"
     then Nothing
-    else if root and isFile (P.join dir "../../compiler/idyllic/src/prelude.idl")
+    else if root and isFile (P.join dir "../../compiler/idyllic/src/stdlib.rs")
       then Nothing
       else Just "only the standard library is called `Std`, and every package has it: call this package something else"
 
@@ -244,10 +244,30 @@ collectEach dir (n :: rest) acc =
       else collectEach dir rest acc
 
 -- `s` in PascalCase, for suggesting a name: each run of letters and
--- digits, its first capitalised.
-pascalCase : (s : String) -> String ! Div
+-- digits, its first capitalised (`naming::pascal_case`). None where that
+-- would leave out part of it, `Ünï`'s letters, or is no module's name
+-- still, `9`.
+pascalCase : (s : String) -> Maybe String ! Div
 pascalCase s =
-  S.concatAll (L.map capitalised (L.filter (\(w : String) -> w != "") (wordsOf s 0 0 Nil)))
+  let name =
+        S.concatAll (L.map capitalised (L.filter (\(w : String) -> w != "") (wordsOf s 0 0 Nil)))
+  in if P.allBytes (\(b : Int) -> b < 128) s and isPackageName name then Just name else Nothing
+
+-- Why `file`, given on its own rather than as one of a package's modules,
+-- is refused, if it is a `.idl` file not named as a module is
+-- (`naming::refused`). (A literate file, `.lidl`, that is in no package is
+-- a document, called what its writer likes.)
+refused : (file : String) -> Maybe String ! Div
+refused file =
+  case (P.fileStem file, P.extension file) of
+    (Just stem, Just "idl") ->
+      if isPackageName stem
+        then Nothing
+        else let fixed =
+                   (case pascalCase stem of {
+                     Just name -> name ++ ".idl"; Nothing -> "a name such as Main.idl" })
+             in Just ("a file of Idyll is a module, and a module's name is PascalCase: rename it to " ++ fixed)
+    _ -> Nothing
 
 capitalised : (w : String) -> String
 capitalised w = P.byteString (P.upperByte (stringByteAt w 0)) ++ S.drop w 1
@@ -271,11 +291,13 @@ checkModuleNames srcRoot files =
     Nil -> Nothing
     (first, f) :: more ->
       let list =
-            S.join ", " (L.map (\(r : (String, String)) ->
-              (case r of { (a, b) -> "`" ++ a ++ "` to `" ++ b ++ "`" })) renames)
+            S.join ", " (L.map (\(r : (String, Maybe String)) ->
+              (case r of {
+                (a, Just b) -> "`" ++ a ++ "` to `" ++ b ++ "`"; (a, Nothing) ->
+                  "`" ++ a ++ "` to a name such as `Main.idl`" })) renames)
       in Just (diag ("module files and directories must be PascalCase, since each is a name in a `use` path — rename " ++ list) (P.join srcRoot first) "not PascalCase")
 
-renameOf : (rel : String) -> Maybe (String, String) ! Div
+renameOf : (rel : String) -> Maybe (String, Maybe String) ! Div
 renameOf rel =
   let parts = P.components rel
   in let n = L.length parts
@@ -289,14 +311,19 @@ renameOf rel =
                             then (case P.stripSuffix ".idl" part of {
                               Just s -> s; Nothing -> part })
                             else part)
-                 in let good = (if isPackageName name then name else pascalCase name)
-                 in (isPackageName name, if last
-                   then good ++ ".idl"
-                   else good))) (L.zip (countUp 0 n) parts)
-  in if L.all (\(f : (Bool, String)) -> (case f of { (ok, g) -> ok })) fixed
+                 in let good = (if isPackageName name then Just name else pascalCase name)
+                 in (isPackageName name, (case good of
+                   Just g -> Just (if last then g ++ ".idl" else g)
+                   Nothing -> Nothing)))) (L.zip (countUp 0 n) parts)
+  in if L.all (\(f : (Bool, Maybe String)) -> (case f of { (ok, g) -> ok })) fixed
     then Nothing
-    else Just (rel, P.fromComponents (L.map (\(f : (Bool, String)) ->
-      (case f of { (ok, g) -> g })) fixed))
+    else Just (rel, (case allGood fixed Nil of {
+      Just gs -> Just (P.fromComponents gs); Nothing -> Nothing }))
+
+allGood : (fs : List (Bool, Maybe String)) -> (acc : List String) -> Maybe (List String)
+allGood Nil acc = Just (L.reverse acc)
+allGood ((ok, Just g) :: rest) acc = allGood rest (g :: acc)
+allGood ((ok, Nothing) :: rest) acc = Nothing
 
 countUp : (lo : Int) -> (hi : Int) -> List Int ! Div
 countUp lo hi = if lo >= hi then Nil else lo :: countUp (lo + 1) hi
@@ -306,10 +333,18 @@ countUp lo hi = if lo >= hi then Nil else lo :: countUp (lo + 1) hi
 discoverModules : (root : String) -> (pkgName : String) -> Outcome (List ModuleSource) ! {Fs, Div}
 discoverModules root pkgName =
   if isFile root
-    then (case readToString root of
-      Ok text ->
-        Done (ModuleSource { msPath = Nil, msName = pkgName, msFile = root, msText = text } :: Nil)
-      Err e -> Stopped (ioDiag root e))
+    then (case refused root of
+      Just msg -> Stopped (diag msg root "not PascalCase")
+      Nothing ->
+        (case readToString root of
+          Ok text ->
+            Done (ModuleSource {
+              msPath = Nil,
+              msName = pkgName,
+              msFile = root,
+              msText = text
+            } :: Nil)
+          Err e -> Stopped (ioDiag root e)))
     else let srcRoot = (let s = P.join root "src" in if isDir s then s else root)
          in (case collectIdl srcRoot of
            Err e -> Stopped (ioDiag root e)

@@ -46,9 +46,9 @@ fn the_local_functions_of_packages_are_linked_with_their_types() {
     let dir = scratch("locals");
     let (util, app) = (dir.join("Two/Util"), dir.join("Two/App"));
     common::write(&util.join("Idyll.toml"), "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n");
-    common::write(&util.join("src/Lib.idl"), include_str!("../../compiler/idyllic/tests/support/two_packages_util.idl"));
+    common::write(&util.join("src/Lib.idl"), include_str!("../../compiler/idyllic/tests/support/TwoPackagesUtil.idl"));
     common::write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
-    common::write(&app.join("src/Main.idl"), include_str!("../../compiler/idyllic/tests/support/two_packages_app.idl"));
+    common::write(&app.join("src/Main.idl"), include_str!("../../compiler/idyllic/tests/support/TwoPackagesApp.idl"));
     for _ in 0..2 {
         let out = pipeline::build(&app, Profile::Debug, &common::OPTS);
         assert!(said(&out).is_empty(), "{:?}", said(&out));
@@ -451,4 +451,18 @@ fn a_type_of_the_package_itself_shadows_one_of_the_same_name_elsewhere() {
          main : () -> () ! Eff\nmain () = let u = printInt (f Shape.Dot) in printInt (g (Maybe.Maybe 2))\n",
     );
     assert_eq!(run_app(&local), "7\n2\n");
+}
+
+#[test]
+fn a_file_alone_is_named_as_a_module_too() {
+    let dir = std::env::temp_dir().join(format!("idyll-lone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    common::write(&dir.join("hello.idl"), "1 + 1\n");
+    common::write(&dir.join("Sum.idl"), "1 + 1\n");
+    let refused = pipeline::build(&dir.join("hello.idl"), Profile::Debug, &common::OPTS);
+    let got = common::said(&refused);
+    assert!(got.len() == 1 && got[0].contains("is a module, and a module's name is PascalCase: rename it to Hello.idl"), "{got:?}");
+    let out = pipeline::build(&dir.join("Sum.idl"), Profile::Debug, &common::OPTS);
+    assert_eq!(common::value(&out), "2");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -322,7 +322,7 @@ fn a_string_a_macro_writes_keeps_its_dollar_signs() {
 fn said(who: &str, src: &str, env: &[(&str, &str)]) -> String {
     let dir = std::env::temp_dir().join(format!("idyllic-macros-{who}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.idl");
+    let file = dir.join("Main.idl");
     std::fs::write(&file, src).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_idyllic")).arg("--no-color").arg(&file).envs(env.iter().copied()).output().unwrap();
     std::fs::remove_dir_all(&dir).ok();
@@ -338,7 +338,7 @@ fn a_package_may_make_so_many_macro_calls() {
     let src = "macro dup where\n  ($x:tt) => (dup!($x) + dup!($x))\n\n(dup!(1) : Int)\n";
     let out = said("calls", src, &[("IDYLL_MACRO_CALLS", "20")]);
     assert!(out.contains("Error: expanding dup! made more than 20 macro calls"), "{out}");
-    assert!(out.contains("main.idl:4:2"), "{out}");
+    assert!(out.contains("Main.idl:4:2"), "{out}");
 }
 
 /// A macro whose answer doubles what it is given: the package's macros

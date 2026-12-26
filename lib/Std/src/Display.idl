@@ -1,0 +1,27 @@
+-- `Display`: a value as text for whoever reads it, `"hi"` as `hi`. It is
+-- what a string's holes are written with, `"${x}"`. (`Std.Debug` writes one
+-- as a program would.)
+
+@linear
+
+@pub
+trait Display (a : Type) where
+  display : (x : [] a) -> String
+
+instance Display Int where
+  display n = showInt n
+
+instance Display String where
+  display s = s
+
+instance Display Char where
+  display c = charString c
+
+instance Display Bool where
+  display b = if b then "True" else "False"
+
+instance Display () where
+  display u = "()"
+
+instance Display a => Display b => Display (a, b) where
+  display p = case p of (x, y) -> "(" ++ display x ++ ", " ++ display y ++ ")"

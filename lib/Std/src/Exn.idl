@@ -9,10 +9,14 @@
 -- `throw` gives whatever type is wanted, so it goes anywhere a value
 -- does: `if b == 0 then throw "divide by zero" else a / b` (it is what
 -- other languages call `raise`). For a failure nothing should recover
--- from, a broken invariant, there is the prelude's `abort`, of the effect
--- `Abort`: unhandled, it stops the program with its message.
+-- from, a broken invariant, there is `abort`, of the effect `Abort`:
+-- unhandled, it stops the program with its message.
 
 use Std.Result as R
+
+@pub
+effect Abort where
+  abort : {a : Type} -> (message : [1] String) -> a
 
 @pub
 effect Exn (e : Type) where

@@ -246,8 +246,6 @@ record Tc = {
   seqs : Ref (Map Int (Int, Int)),
   -- what the signatures found not to say were said to leave out
   unsaidWhat : Ref (Map String Bool),
-  -- whether the prelude is being checked
-  inPrelude : Ref Bool,
   -- the traits' methods, by unique (`+` among them)
   methodNames : Ref (Map Int String),
   -- which of each data type's parameters it uses strictly positively
@@ -273,7 +271,6 @@ record Tc = {
   autoGiven : Ref Bool,
   -- the instances being unfolded (see `Eval.opened`)
   opening : Ref (List Int),
-  -- what checking the prelude found, for whoever is debugging this checker;
   -- the top-level definitions' values; and the hints declared by their
   -- signatures before anything is checked, not checked yet, the top-level
   -- group being checked, and each time a search took one of them, the
@@ -293,8 +290,7 @@ record Tc = {
   linears : Ref Linears
 }
 
--- What checking the prelude found, latest first; and the values of the
--- top-level definitions, by unique (the Rust `globals`): the
+-- The values of the top-level definitions, by unique (the Rust `globals`): the
 -- builtins' and the primitives', each top-level definition's as it is
 -- entered, and the transparent definitions of the packages depended on, by
 -- which a dependency's closed terms name them (`Core.Opaque`).
@@ -310,18 +306,13 @@ record Tc = {
 -- never another's. And what constants are to natural numbers, as far as
 -- that is known, and each type of natural numbers' addition, by its unique
 -- and name, as they are found (`Eval.natRole`, the Rust `nat_roles` and
--- `nat_plus`), which a trial's copy carries and puts back. And, while a
--- data type is declared, the prelude's literal methods (`fromInt`,
--- `fromFloat`) not declared yet where the Rust checker declares it, the
--- prelude's groups being in its module (`Check.declareDatasAt`), which a
--- trial's copy carries and puts back too. And how many
+-- `nat_plus`), which a trial's copy carries and puts back. And how many
 -- terms put off have had their meaning chosen (the Rust
 -- `Checker::settled_overloads`), which a copy carries and puts back: a
 -- top-level definition in which one has is checked again
 -- (`Elab.checkedAgain`).
 @pub
 record Aside = {
-  aLog : List String,
   aGlobals : Map Int Value,
   aAheads : Aheads,
   aConsing : Maybe Consing,
@@ -331,7 +322,6 @@ record Aside = {
   aNatRoles : Map Int NatRole,
   aNatPlus : Map Int (Int, String),
   aSettled : Int,
-  aNotYet : List String,
   aLeft : List LeftOut,
   aAround : Map Int Int,
   aInner : Map Int Inner,
@@ -498,14 +488,6 @@ natPlusOf t = (getRef t.aside).aNatPlus
 setNatPlus : (t : Tc) -> (m : Map Int (Int, String)) -> () ! Checks
 setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
 
-@pub
-notYetOf : (t : Tc) -> List String ! Checks
-notYetOf t = (getRef t.aside).aNotYet
-
-@pub
-setNotYet : (t : Tc) -> (xs : List String) -> () ! Checks
-setNotYet t xs = let a = getRef t.aside in setRef t.aside { a | aNotYet = xs }
-
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
 nextDelayed : (t : Tc) -> Int ! Checks
@@ -522,14 +504,6 @@ settledOf t = (getRef t.aside).aSettled
 @pub
 settledOne : (t : Tc) -> () ! Checks
 settledOne t = let a = getRef t.aside in setRef t.aside { a | aSettled = a.aSettled + 1 }
-
-@pub
-logLine : (t : Tc) -> (line : String) -> () ! Checks
-logLine t line = let a = getRef t.aside in setRef t.aside { a | aLog = line :: a.aLog }
-
-@pub
-logOf : (t : Tc) -> List String ! Checks
-logOf t = (getRef t.aside).aLog
 
 @pub
 globals : (t : Tc) -> Map Int Value ! Checks
@@ -739,7 +713,6 @@ newTc prelude firstUnique =
     natives = newRef M.empty,
     seqs = newRef M.empty,
     unsaidWhat = newRef M.empty,
-    inPrelude = newRef False,
     methodNames = newRef M.empty,
     positiveParams = newRef M.empty,
     effectInfos = newRef M.empty,
@@ -753,7 +726,6 @@ newTc prelude firstUnique =
     autoGiven = newRef False,
     opening = newRef Nil,
     aside = newRef (Aside {
-      aLog = Nil,
       aGlobals = M.empty,
       aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil, aDivParts = Nil },
       aConsing = Nothing,
@@ -763,7 +735,6 @@ newTc prelude firstUnique =
       aNatRoles = M.empty,
       aNatPlus = M.empty,
       aSettled = 0,
-      aNotYet = Nil,
       aLeft = Nil,
       aAround = M.empty,
       aInner = M.empty,
@@ -827,7 +798,6 @@ copyTc t =
     natives = newRef (getRef t.natives),
     seqs = newRef (getRef t.seqs),
     unsaidWhat = newRef (getRef t.unsaidWhat),
-    inPrelude = newRef (getRef t.inPrelude),
     methodNames = newRef (getRef t.methodNames),
     positiveParams = newRef (getRef t.positiveParams),
     effectInfos = newRef (getRef t.effectInfos),
@@ -841,7 +811,6 @@ copyTc t =
     autoGiven = newRef (getRef t.autoGiven),
     opening = newRef (getRef t.opening),
     aside = newRef (Aside {
-      aLog = Nil,
       aGlobals = globals t,
       aAheads = (getRef t.aside).aAheads,
       aConsing = consingOf t,
@@ -851,7 +820,6 @@ copyTc t =
       aNatRoles = natRolesOf t,
       aNatPlus = natPlusOf t,
       aSettled = (getRef t.aside).aSettled,
-      aNotYet = notYetOf t,
       aLeft = leftOf t,
       aAround = aroundOf t,
       aInner = innerOf t,
@@ -910,7 +878,6 @@ restoreTc t s =
   in let _ = setRef t.natives (getRef s.natives)
   in let _ = setRef t.seqs (getRef s.seqs)
   in let _ = setRef t.unsaidWhat (getRef s.unsaidWhat)
-  in let _ = setRef t.inPrelude (getRef s.inPrelude)
   in let _ = setRef t.methodNames (getRef s.methodNames)
   in let _ = setRef t.positiveParams (getRef s.positiveParams)
   in let _ = setRef t.effectInfos (getRef s.effectInfos)
@@ -930,7 +897,6 @@ restoreTc t s =
   in let _ = setRef t.linears (getRef s.linears)
   in let _ =
            setRef t.aside (Aside {
-             aLog = logOf t,
              aGlobals = globals s,
              aAheads = (getRef s.aside).aAheads,
              aConsing = consingOf s,
@@ -940,7 +906,6 @@ restoreTc t s =
              aNatRoles = natRolesOf s,
              aNatPlus = natPlusOf s,
              aSettled = (getRef s.aside).aSettled,
-             aNotYet = notYetOf s,
              aLeft = leftOf s,
              aAround = aroundOf s,
              aInner = innerOf s,
