@@ -1,0 +1,4242 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| -- evaluator
+| data Ex : Type -> Type 1 where
+|   IntE : Int -> Ex Int
+|   FloatE : Float -> Ex Float
+|   StrE : String -> Ex String
+|   BoolE : Bool -> Ex Bool
+|   Add : Ex Int -> Ex Int -> Ex Int
+|   AddF : Ex Float -> Ex Float -> Ex Float
+|   Cat : Ex String -> Ex String -> Ex String
+|   Len : Ex String -> Ex Int
+|   Eq : Ex Int -> Ex Int -> Ex Bool
+|   If : {a : Type} -> Ex Bool -> Ex a -> Ex a -> Ex a
+|   Pair : {a b : Type} -> Ex a -> Ex b -> Ex (a, b)
+|   Fst : {a b : Type} -> Ex (a, b) -> Ex a
+|   Snd : {a b : Type} -> Ex (a, b) -> Ex b
+| use Ex.*
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| eval : {a : Type} -> Ex a -> a
+| eval (IntE n) = n
+| eval (FloatE x) = x
+| eval (StrE s) = s
+| eval (BoolE b) = b
+| eval (Add x y) = eval x + eval y
+| eval (AddF x y) = eval x + eval y
+| eval (Cat x y) = eval x ++ eval y
+| eval (Len s) = stringByteLength (eval s)
+| eval (Eq x y) = eval x == eval y
+| eval (If c t e) = if eval c then eval t else eval e
+| eval (Pair x y) = (eval x, eval y)
+| eval (Fst p) = fs (eval p)
+| eval (Snd p) = sn (eval p)
+| (eval (If (Eq (Len (StrE "abc")) (IntE 3)) (Cat (StrE "y") (StrE "es")) (StrE "no")), eval (Snd (Pair (IntE 1) (AddF (FloatE 1.5) (FloatE 2.0)))), eval (Fst (Pair (Add (IntE 40) (IntE 2)) (BoolE True))))
+Ex : Type -> Type 1
+Ex.IntE : (_ : [1] Int) -> Ex Int
+Ex.FloatE : (_ : [1] Float) -> Ex Float
+Ex.StrE : (_ : [1] String) -> Ex String
+Ex.BoolE : (_ : [1] Bool) -> Ex Bool
+Ex.Add : (_ : [1] Ex Int) -> (_ : [1] Ex Int) -> Ex Int
+Ex.AddF : (_ : [1] Ex Float) -> (_ : [1] Ex Float) -> Ex Float
+Ex.Cat : (_ : [1] Ex String) -> (_ : [1] Ex String) -> Ex String
+Ex.Len : (_ : [1] Ex String) -> Ex Int
+Ex.Eq : (_ : [1] Ex Int) -> (_ : [1] Ex Int) -> Ex Bool
+Ex.If : {a : Type} -> (_ : [1] Ex Bool) -> (_ : [1] Ex a) -> (_ : [1] Ex a) -> Ex a
+Ex.Pair : {a : Type} -> {b : Type} -> (_ : [1] Ex a) -> (_ : [1] Ex b) -> Ex (a, b)
+Ex.Fst : {a : Type} -> {b : Type} -> Ex (a, b) -> Ex a
+Ex.Snd : {a : Type} -> {b : Type} -> Ex (a, b) -> Ex b
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+eval : {a : Type} -> Ex a -> a
+: (String, Float, Int)
+
+| -- optimise
+| data Ex : Type -> Type where
+|   I : Int -> Ex Int
+|   B : Bool -> Ex Bool
+|   Add : Ex Int -> Ex Int -> Ex Int
+|   Not : Ex Bool -> Ex Bool
+|   If : {a : Type} -> Ex Bool -> Ex a -> Ex a -> Ex a
+|   IsZ : Ex Int -> Ex Bool
+| addO : {a : Type} -> Ex a -> Ex Int -> Ex Int
+| addO (Ex.I 0) y = y
+| addO (Ex.I n) y = Ex.Add (Ex.I n) y
+| addO x y = y
+| notO : Ex Bool -> {a : Type} -> Ex a -> Ex Bool
+| notO x (Ex.B b) = Ex.B (if b then False else True)
+| notO x o = Ex.Not x
+| ifO : {a b : Type} -> Ex Bool -> Ex b -> Ex a -> Ex a -> Ex a
+| ifO c (Ex.B b) t e = if b then t else e
+| ifO c o t e = Ex.If c t e
+| izO : {a : Type} -> Ex Int -> Ex a -> Ex Bool
+| izO x (Ex.I n) = Ex.B (n == 0)
+| izO x o = Ex.IsZ x
+| opt : {a : Type} -> Ex a -> Ex a
+| opt (Ex.I n) = Ex.I n
+| opt (Ex.B b) = Ex.B b
+| opt (Ex.Add x y) = addO (opt x) (opt y)
+| opt (Ex.Not x) = (let y = opt x in notO y y)
+| opt (Ex.If c t e) = (let c2 = opt c in ifO c2 c2 (opt t) (opt e))
+| opt (Ex.IsZ x) = (let y = opt x in izO y y)
+| size : {a : Type} -> Ex a -> Int
+| size (Ex.I n) = 1
+| size (Ex.B b) = 1
+| size (Ex.Add x y) = 1 + size x + size y
+| size (Ex.Not x) = 1 + size x
+| size (Ex.If c t e) = 1 + size c + size t + size e
+| size (Ex.IsZ x) = 1 + size x
+| ev : {a : Type} -> Ex a -> a
+| ev (Ex.I n) = n
+| ev (Ex.B b) = b
+| ev (Ex.Add x y) = ev x + ev y
+| ev (Ex.Not x) = if ev x then False else True
+| ev (Ex.If c t e) = if ev c then ev t else ev e
+| ev (Ex.IsZ x) = ev x == 0
+| t : Ex Int
+| t = Ex.If (Ex.Not (Ex.IsZ (Ex.I 0))) (Ex.I 1) (Ex.Add (Ex.I 0) (Ex.If (Ex.B True) (Ex.I 7) (Ex.I 8)))
+| (size t, size (opt t), ev t, ev (opt t), ev (opt (Ex.IsZ t)))
+Ex : Type -> Type
+Ex.I : (_ : [1] Int) -> Ex Int
+Ex.B : (_ : [1] Bool) -> Ex Bool
+Ex.Add : (_ : [1] Ex Int) -> (_ : [1] Ex Int) -> Ex Int
+Ex.Not : (_ : [1] Ex Bool) -> Ex Bool
+Ex.If : {a : Type} -> (_ : [1] Ex Bool) -> (_ : [1] Ex a) -> (_ : [1] Ex a) -> Ex a
+Ex.IsZ : (_ : [1] Ex Int) -> Ex Bool
+addO : {a : Type} -> Ex a -> (_ : [1] Ex Int) -> Ex Int
+notO : (_ : [0..1] Ex Bool) -> {a : Type} -> (_ : [0..1] Ex a) -> Ex Bool
+ifO : {a : Type} -> {b : Type} -> (_ : [0..1] Ex Bool) -> (_ : [0..1] Ex b) -> (_ : [0..1] Ex a) -> (_ : [0..1] Ex a) -> Ex a
+izO : {a : Type} -> (_ : [0..1] Ex Int) -> Ex a -> Ex Bool
+opt : {a : Type} -> Ex a -> Ex a
+size : {a : Type} -> (_ : [0..1] Ex a) -> Int
+ev : {a : Type} -> Ex a -> a
+t : Ex Int
+: (Int, Int, Int, Int, Bool)
+
+| -- typecheck-existential
+| data Ty : Type -> Type 1 where
+|   TInt : Ty Int
+|   TStr : Ty String
+|   TFun : {a b : Type} -> Ty a -> Ty b -> Ty (a -> b)
+| use Ty.*
+| data Same : Type -> Type -> Type 1 where
+|   Refl : {a : Type} -> Same a a
+| data UE = ULit Int | UStr String | UAdd UE UE | ULen UE | UCat UE UE
+| data TE : Type 1 where
+|   TE : {a : Type} -> Ty a -> a -> TE
+| data Mb (a : Type 1) : Type 1 where
+|   No : Mb a
+|   Ok : a -> Mb a
+| tc : UE -> Mb TE
+| tc (UE.ULit n) = Mb.Ok (TE.TE TInt n)
+| tc (UE.UStr s) = Mb.Ok (TE.TE TStr s)
+| tc (UE.UAdd x y) = case tc x of
+|   Mb.Ok (TE.TE TInt a) -> case tc y of
+|     Mb.Ok (TE.TE TInt b) -> Mb.Ok (TE.TE TInt (a + b))
+|     o -> Mb.No
+|   o -> Mb.No
+| tc (UE.ULen x) = case tc x of
+|   Mb.Ok (TE.TE TStr s) -> Mb.Ok (TE.TE TInt (stringByteLength s))
+|   o -> Mb.No
+| tc (UE.UCat x y) = case tc x of
+|   Mb.Ok (TE.TE TStr a) -> case tc y of
+|     Mb.Ok (TE.TE TStr b) -> Mb.Ok (TE.TE TStr (a ++ b))
+|     o -> Mb.No
+|   o -> Mb.No
+| sh : Mb TE -> String
+| sh Mb.No = "ill typed"
+| sh (Mb.Ok (TE.TE TInt n)) = "Int ${n}"
+| sh (Mb.Ok (TE.TE TStr s)) = "String " ++ s
+| sh (Mb.Ok (TE.TE (TFun a b) f)) = "fun"
+| (sh (tc (UE.UAdd (UE.ULit 3) (UE.ULen (UE.UCat (UE.UStr "ab") (UE.UStr "c"))))), sh (tc (UE.UAdd (UE.ULit 3) (UE.UStr "x"))), sh (tc (UE.UCat (UE.UStr "a") (UE.UStr "b"))))
+Ty : Type -> Type 1
+Ty.TInt : Ty Int
+Ty.TStr : Ty String
+Ty.TFun : {a : Type} -> {b : Type} -> Ty a -> Ty b -> Ty (a -> b)
+Same : Type -> Type -> Type 1
+Same.Refl : {a : Type} -> Same a a
+UE : Type
+UE.ULit : (_ : [1] Int) -> UE
+UE.UStr : (_ : [1] String) -> UE
+UE.UAdd : (_ : [1] UE) -> (_ : [1] UE) -> UE
+UE.ULen : (_ : [1] UE) -> UE
+UE.UCat : (_ : [1] UE) -> (_ : [1] UE) -> UE
+TE : Type 1
+TE.TE : {a : Type} -> Ty a -> a -> TE
+Mb : (a : Type 1) -> Type 1
+Mb.No : {a : Type 1} -> Mb a
+Mb.Ok : {a : Type 1} -> (_ : [1] a) -> Mb a
+tc : UE -> Mb TE
+sh : (_ : [1] Mb TE) -> String
+: (String, String, String)
+
+| -- lambda-debruijn
+| data Ctx : Type 1 where
+|   E : Ctx
+|   Sn : Ctx -> Type -> Ctx
+| data El : Ctx -> Type -> Type 1 where
+|   Z : {g : Ctx} -> {a : Type} -> El (Ctx.Sn g a) a
+|   S : {g : Ctx} -> {a b : Type} -> El g a -> El (Ctx.Sn g b) a
+| data Env : Ctx -> Type 1 where
+|   Nil : Env Ctx.E
+|   Cons : {g : Ctx} -> {a : Type} -> Env g -> a -> Env (Ctx.Sn g a)
+| data Tm : Ctx -> Type -> Type 1 where
+|   Var : {g : Ctx} -> {a : Type} -> El g a -> Tm g a
+|   Lam : {g : Ctx} -> {a b : Type} -> Tm (Ctx.Sn g a) b -> Tm g (a -> b)
+|   App : {g : Ctx} -> {a b : Type} -> Tm g (a -> b) -> Tm g a -> Tm g b
+|   Con : {g : Ctx} -> {a : Type} -> a -> Tm g a
+|   Add : {g : Ctx} -> Tm g Int -> Tm g Int -> Tm g Int
+| lk : {g : Ctx} -> {a : Type} -> El g a -> Env g -> a
+| lk El.Z (Env.Cons e x) = x
+| lk (El.S n) (Env.Cons e x) = lk n e
+| ev : {g : Ctx} -> {a : Type} -> Tm g a -> (e : [] Env g) -> a
+| ev (Tm.Var v) e = lk v e
+| ev (Tm.Lam b) e = \x -> ev b (Env.Cons e x)
+| ev (Tm.App f x) e = (ev f e) (ev x e)
+| ev (Tm.Con c) e = c
+| ev (Tm.Add x y) e = ev x e + ev y e
+| k : Tm Ctx.E (Int -> String -> Int)
+| k = Tm.Lam (Tm.Lam (Tm.Var (El.S El.Z)))
+| twice : Tm Ctx.E ((Int -> Int) -> Int -> Int)
+| twice = Tm.Lam (Tm.Lam (Tm.App (Tm.Var (El.S El.Z)) (Tm.App (Tm.Var (El.S El.Z)) (Tm.Var El.Z))))
+| (ev (Tm.App (Tm.App k (Tm.Con 5)) (Tm.Con "x")) Env.Nil, ev (Tm.App (Tm.App twice (Tm.Lam (Tm.Add (Tm.Var El.Z) (Tm.Con 3)))) (Tm.Con 10)) Env.Nil, ev (Tm.App (Tm.Con (\x -> x + 0.5)) (Tm.Con 1.0)) Env.Nil)
+Ctx : Type 1
+Ctx.E : Ctx
+Ctx.Sn : (_ : [1] Ctx) -> (_ : [1] Type) -> Ctx
+El : Ctx -> Type -> Type 1
+El.Z : {g : Ctx} -> {a : Type} -> El (Sn g a) a
+El.S : {g : Ctx} -> {a : Type} -> {b : Type} -> (_ : [1] El g a) -> El (Sn g b) a
+Env : Ctx -> Type 1
+Env.Nil : Env E
+Env.Cons : {g : Ctx} -> {a : Type} -> (_ : [1] Env g) -> a -> Env (Sn g a)
+Tm : Ctx -> Type -> Type 1
+Tm.Var : {g : Ctx} -> {a : Type} -> (_ : [1] El g a) -> Tm g a
+Tm.Lam : {g : Ctx} -> {a : Type} -> {b : Type} -> Tm (Sn g a) b -> Tm g (a -> b)
+Tm.App : {g : Ctx} -> {a : Type} -> {b : Type} -> (_ : [1] Tm g (a -> b)) -> Tm g a -> Tm g b
+Tm.Con : {g : Ctx} -> {a : Type} -> (_ : [1] a) -> Tm g a
+Tm.Add : {g : Ctx} -> (_ : [1] Tm g Int) -> (_ : [1] Tm g Int) -> Tm g Int
+lk : {g : Ctx} -> {a : Type} -> (_ : [1] El g a) -> (_ : [0..1] Env g) -> a
+ev : {g : Ctx} -> {a : Type} -> (_ : [1] Tm g a) -> (e : Env g) -> a
+k : Tm E (Int -> String -> Int)
+twice : Tm E ((Int -> Int) -> Int -> Int)
+: (Int, Int, Float)
+
+| -- hoas
+| data Tm : Type -> Type 1 where
+|   Lift : {a : Type} -> a -> Tm a
+|   Plus : Tm Int -> Tm Int -> Tm Int
+|   Pr : {a b : Type} -> Tm a -> Tm b -> Tm (a, b)
+|   Ap : {a b : Type} -> (a -> Tm b) -> Tm a -> Tm b
+| ev : {a : Type} -> Tm a -> a ! Div
+| ev (Tm.Lift x) = x
+| ev (Tm.Plus a b) = ev a + ev b
+| ev (Tm.Pr a b) = (ev a, ev b)
+| ev (Tm.Ap f x) = ev (f (ev x))
+| (ev (Tm.Ap (\n -> Tm.Pr (Tm.Lift n) (Tm.Plus (Tm.Lift n) (Tm.Lift 1))) (Tm.Lift 4)), ev (Tm.Ap (\s -> Tm.Lift (s ++ "!")) (Tm.Lift "hi")), ev (Tm.Ap (\x -> Tm.Lift (x * 2.0)) (Tm.Lift 1.25)))
+Tm : Type -> Type 1
+Tm.Lift : {a : Type} -> (_ : [1] a) -> Tm a
+Tm.Plus : (_ : [1] Tm Int) -> (_ : [1] Tm Int) -> Tm Int
+Tm.Pr : {a : Type} -> {b : Type} -> (_ : [1] Tm a) -> (_ : [1] Tm b) -> Tm (a, b)
+Tm.Ap : {a : Type} -> {b : Type} -> (_ : [1] a -> Tm b) -> Tm a -> Tm b
+ev : {a : Type} -> (_ : [1] Tm a) -> a ! Div
+: ((Int, Int), String, Float)
+
+| -- printf-gadt
+| data Fm : Type -> Type 1 where
+|   End : Fm String
+|   Lit : {r : Type} -> String -> Fm r -> Fm r
+|   I : {r : Type} -> Fm r -> Fm (Int -> r)
+|   S : {r : Type} -> Fm r -> Fm (String -> r)
+|   B : {r : Type} -> Fm r -> Fm (Bool -> r)
+| pr : {r : Type} -> Fm r -> String -> r
+| pr Fm.End acc = acc
+| pr (Fm.Lit s k) acc = pr k (acc ++ s)
+| pr (Fm.I k) acc = \n -> pr k (acc ++ "${n}")
+| pr (Fm.S k) acc = \s -> pr k (acc ++ s)
+| pr (Fm.B k) acc = \b -> pr k (acc ++ (if b then "yes" else "no"))
+| (pr (Fm.S (Fm.Lit " is " (Fm.I (Fm.Lit " years, " (Fm.B Fm.End))))) "" "Ann" 41 True, pr Fm.End "x", pr (Fm.I Fm.End) "n=" 5)
+Fm : Type -> Type 1
+Fm.End : Fm String
+Fm.Lit : {r : Type} -> (_ : [1] String) -> (_ : [1] Fm r) -> Fm r
+Fm.I : {r : Type} -> Fm r -> Fm (Int -> r)
+Fm.S : {r : Type} -> Fm r -> Fm (String -> r)
+Fm.B : {r : Type} -> Fm r -> Fm (Bool -> r)
+pr : {r : Type} -> (_ : [1] Fm r) -> (_ : [1] String) -> r
+: (String, String, String)
+
+| -- printf-computed
+| data Fm = End | FI Fm | FS Fm | FL String Fm
+| Pf : Fm -> Type
+| Pf Fm.End = String
+| Pf (Fm.FI k) = Int -> Pf k
+| Pf (Fm.FS k) = String -> Pf k
+| Pf (Fm.FL s k) = Pf k
+| go : (f : Fm) -> String -> Pf f
+| go Fm.End acc = acc
+| go (Fm.FI k) acc = \n -> go k (acc ++ "${n}")
+| go (Fm.FS k) acc = \s -> go k (acc ++ s)
+| go (Fm.FL s k) acc = go k (acc ++ s)
+| printf : (f : Fm) -> Pf f
+| printf f = go f ""
+| (printf (Fm.FS (Fm.FL " = " (Fm.FI Fm.End))) "x" 3, printf (Fm.FL "hi" Fm.End))
+Fm : Type
+Fm.End : Fm
+Fm.FI : (_ : [1] Fm) -> Fm
+Fm.FS : (_ : [1] Fm) -> Fm
+Fm.FL : (_ : [1] String) -> (_ : [1] Fm) -> Fm
+Pf : (_ : [0..1] Fm) -> Type
+go : (f : [1] Fm) -> (_ : [1] String) -> Pf f
+printf : (f : [1] Fm) -> Pf f
+: (String, String)
+
+| -- typerep-cast
+| data Rep : Type -> Type 1 where
+|   RInt : Rep Int
+|   RStr : Rep String
+|   RFl : Rep Float
+|   RList : {a : Type} -> Rep a -> Rep (List a)
+|   RPair : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RFun : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Same : Type -> Type -> Type 1 where
+|   Refl : {a : Type} -> Same a a
+| data Dec : Type -> Type -> Type 1 where
+|   Yes : {a : Type} -> Dec a a
+|   No : {a b : Type} -> Dec a b
+| same : {a b : Type} -> Rep a -> Rep b -> Dec a b
+| same RInt RInt = Dec.Yes
+| same RStr RStr = Dec.Yes
+| same RFl RFl = Dec.Yes
+| same (RList a) (RList b) = case same a b of { Dec.Yes -> Dec.Yes; Dec.No -> Dec.No }
+| same (RPair a b) (RPair c d) = case same a c of
+|   Dec.Yes -> case same b d of { Dec.Yes -> Dec.Yes; Dec.No -> Dec.No }
+|   Dec.No -> Dec.No
+| same (RFun a b) (RFun c d) = case same a c of
+|   Dec.Yes -> case same b d of { Dec.Yes -> Dec.Yes; Dec.No -> Dec.No }
+|   Dec.No -> Dec.No
+| same x y = Dec.No
+| to : {a b : Type} -> Same a b -> a -> b
+| to Same.Refl x = x
+| cast : {a b : Type} -> Rep a -> Rep b -> a -> Maybe b
+| cast r s x = case same r s of { Dec.Yes -> Just (to Same.Refl x); Dec.No -> Nothing }
+| (cast RInt RInt 3, cast RInt RStr 3, cast RFl RFl 2.5, cast (RList RStr) (RList RStr) ("a" :: Nil), cast (RPair RInt RFl) (RPair RInt RFl) (1, 0.5), case cast (RFun RInt RInt) (RFun RInt RInt) (\n -> n + 1) of { Just f -> f 4; Nothing -> 0 })
+Rep : Type -> Type 1
+Rep.RInt : Rep Int
+Rep.RStr : Rep String
+Rep.RFl : Rep Float
+Rep.RList : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RPair : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RFun : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Same : Type -> Type -> Type 1
+Same.Refl : {a : Type} -> Same a a
+Dec : Type -> Type -> Type 1
+Dec.Yes : {a : Type} -> Dec a a
+Dec.No : {a : Type} -> {b : Type} -> Dec a b
+same : {a : Type} -> {b : Type} -> (_ : [0..1] Rep a) -> (_ : [0..1] Rep b) -> Dec a b
+to : {a : Type} -> {b : Type} -> (_ : [1] Same a b) -> (_ : [1] a) -> b
+cast : {a : Type} -> {b : Type} -> (_ : [0..1] Rep a) -> (_ : [0..1] Rep b) -> (_ : [0..1] a) -> Maybe b
+: (Maybe Int, Maybe String, Maybe Float, Maybe (List String), Maybe (Int, Float), Int)
+
+| -- dynamic
+| data Rep : Type -> Type 1 where
+|   RInt : Rep Int
+|   RStr : Rep String
+|   RBool : Rep Bool
+|   RFun : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Ls : Type 1 where
+|   Nl : Ls
+|   Cn : Dyn -> Ls -> Ls
+| ints : Ls -> List Int
+| ints Ls.Nl = Nil
+| ints (Ls.Cn (Dyn.Dyn RInt n) r) = n :: ints r
+| ints (Ls.Cn d r) = ints r
+| fn2 : {a b : Type} -> Rep a -> Rep b -> (a -> b) -> String
+| fn2 RInt RStr f = f 7
+| fn2 r s f = ""
+| strs : Ls -> String
+| strs Ls.Nl = ""
+| strs (Ls.Cn (Dyn.Dyn RStr s) r) = s ++ strs r
+| strs (Ls.Cn (Dyn.Dyn (RFun q s) f) r) = fn2 q s f ++ strs r
+| strs (Ls.Cn d r) = strs r
+| ap2 : {a b c : Type} -> Rep a -> Rep b -> (a -> b) -> Rep c -> c -> Dyn
+| ap2 RInt b f RInt x = Dyn.Dyn b (f x)
+| ap2 RStr b f RStr x = Dyn.Dyn b (f x)
+| ap2 a b f r x = Dyn.Dyn RStr "type error"
+| app : Dyn -> Dyn -> Dyn
+| app (Dyn.Dyn (RFun a b) f) (Dyn.Dyn r x) = ap2 a b f r x
+| app f x = Dyn.Dyn RStr "type error"
+| xs : Ls
+| xs = Ls.Cn (Dyn.Dyn RInt 3) (Ls.Cn (Dyn.Dyn RStr "a") (Ls.Cn (Dyn.Dyn (RFun RInt RStr) (\n -> "${n}")) (Ls.Cn (Dyn.Dyn RBool True) (Ls.Cn (Dyn.Dyn RInt 4) Ls.Nl))))
+| (ints xs, strs xs, strs (Ls.Cn (app (Dyn.Dyn (RFun RInt RStr) (\n -> "<${n}>")) (Dyn.Dyn RInt 9)) (Ls.Cn (app (Dyn.Dyn RInt 1) (Dyn.Dyn RInt 2)) Ls.Nl)), ints (Ls.Cn (app (Dyn.Dyn (RFun RStr RInt) (\s -> stringByteLength s)) (Dyn.Dyn RStr "four")) Ls.Nl))
+Rep : Type -> Type 1
+Rep.RInt : Rep Int
+Rep.RStr : Rep String
+Rep.RBool : Rep Bool
+Rep.RFun : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Ls : Type 1
+Ls.Nl : Ls
+Ls.Cn : (_ : [1] Dyn) -> (_ : [1] Ls) -> Ls
+ints : (_ : [1] Ls) -> List Int
+fn2 : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [0..1] Rep b) -> (_ : [0..1] a -> b) -> String
+strs : (_ : [1] Ls) -> String
+ap2 : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] Rep a) -> Rep b -> (a -> b) -> (_ : [0..1] Rep c) -> c -> Dyn
+app : (_ : [1] Dyn) -> (_ : [0..1] Dyn) -> Dyn
+xs : Ls
+: (List Int, String, String, List Int)
+
+| -- generic-show-eq
+| data Rep : Type -> Type 1 where
+|   RUnit : Rep ()
+|   RInt : Rep Int
+|   RStr : Rep String
+|   RBool : Rep Bool
+|   RList : {a : Type} -> Rep a -> Rep (List a)
+|   RPair : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RMaybe : {a : Type} -> Rep a -> Rep (Maybe a)
+| use Rep.*
+| show : {a : Type} -> (r : [] Rep a) -> a -> String
+| showL : {a : Type} -> (r : [] Rep a) -> List a -> String
+| show RUnit x = "()"
+| show RInt n = "${n}"
+| show RStr s = s
+| show RBool b = if b then "T" else "F"
+| show (RList r) xs = "[" ++ showL r xs ++ "]"
+| show (RPair r s) (x, y) = "(" ++ show r x ++ ", " ++ show s y ++ ")"
+| show (RMaybe r) m = case m of { Just x -> "Just " ++ show r x; Nothing -> "Nothing" }
+| showL r Nil = ""
+| showL r (x :: xs) = show r x ++ ";" ++ showL r xs
+| eq : {a : Type} -> (r : [] Rep a) -> a -> a -> Bool
+| eqL : {a : Type} -> (r : [] Rep a) -> List a -> List a -> Bool
+| eq RUnit x y = True
+| eq RInt x y = x == y
+| eq RStr x y = x == y
+| eq RBool x y = if x then y else (if y then False else True)
+| eq (RList r) xs ys = eqL r xs ys
+| eq (RPair r s) (a, b) (c, d) = if eq r a c then eq s b d else False
+| eq (RMaybe r) (Just x) (Just y) = eq r x y
+| eq (RMaybe r) Nothing Nothing = True
+| eq (RMaybe r) x y = False
+| eqL r Nil Nil = True
+| eqL r (x :: xs) (y :: ys) = if eq r x y then eqL r xs ys else False
+| eqL r xs ys = False
+| t : Rep (List (Int, Maybe String))
+| t = RList (RPair RInt (RMaybe RStr))
+| (show t ((1, Just "a") :: (2, Nothing) :: Nil), eq t ((1, Just "a") :: Nil) ((1, Just "a") :: Nil), eq t ((1, Just "a") :: Nil) ((1, Nothing) :: Nil), show (RPair RUnit RBool) ((), False))
+Rep : Type -> Type 1
+Rep.RUnit : Rep ()
+Rep.RInt : Rep Int
+Rep.RStr : Rep String
+Rep.RBool : Rep Bool
+Rep.RList : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RPair : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RMaybe : {a : Type} -> (_ : [1] Rep a) -> Rep (Maybe a)
+show : {a : Type} -> (r : Rep a) -> a -> String
+showL : {a : Type} -> (r : Rep a) -> List a -> String
+eq : {a : Type} -> (r : Rep a) -> a -> a -> Bool
+eqL : {a : Type} -> (r : Rep a) -> List a -> List a -> Bool
+t : Rep (List (Int, Maybe String))
+: (String, Bool, Bool, String)
+
+| -- hlist
+| data Ts : Type 1 where
+|   N : Ts
+|   C : Type -> Ts -> Ts
+| data HL : Ts -> Type 1 where
+|   Nil : HL Ts.N
+|   Cons : {a : Type} -> {ts : Ts} -> a -> HL ts -> HL (Ts.C a ts)
+| data El : Type -> Ts -> Type 1 where
+|   H : {a : Type} -> {ts : Ts} -> El a (Ts.C a ts)
+|   T : {a b : Type} -> {ts : Ts} -> El a ts -> El a (Ts.C b ts)
+| get : {a : Type} -> {ts : Ts} -> El a ts -> HL ts -> a
+| get El.H (HL.Cons x r) = x
+| get (El.T i) (HL.Cons x r) = get i r
+| set : {a : Type} -> {ts : Ts} -> El a ts -> a -> HL ts -> HL ts
+| set El.H y (HL.Cons x r) = HL.Cons y r
+| set (El.T i) y (HL.Cons x r) = HL.Cons x (set i y r)
+| len : {ts : Ts} -> HL ts -> Int
+| len HL.Nil = 0
+| len (HL.Cons x r) = 1 + len r
+| row : HL (Ts.C Int (Ts.C String (Ts.C Float (Ts.C (Int -> Int) Ts.N))))
+| row = HL.Cons 3 (HL.Cons "a" (HL.Cons 2.5 (HL.Cons (\n -> n * 2) HL.Nil)))
+| (get El.H row, get (El.T El.H) row, get (El.T (El.T El.H)) row, get (El.T (El.T (El.T El.H))) row 21, get (El.T El.H) (set (El.T El.H) "new" row), len row)
+Ts : Type 1
+Ts.N : Ts
+Ts.C : (_ : [1] Type) -> (_ : [1] Ts) -> Ts
+HL : Ts -> Type 1
+HL.Nil : HL N
+HL.Cons : {a : Type} -> {ts : Ts} -> a -> (_ : [1] HL ts) -> HL (C a ts)
+El : Type -> Ts -> Type 1
+El.H : {a : Type} -> {ts : Ts} -> El a (C a ts)
+El.T : {a : Type} -> {b : Type} -> {ts : Ts} -> (_ : [1] El a ts) -> El a (C b ts)
+get : {a : Type} -> {ts : Ts} -> (_ : [1] El a ts) -> (_ : [0..1] HL ts) -> a
+set : {a : Type} -> {ts : Ts} -> (_ : [1] El a ts) -> a -> (_ : [1] HL ts) -> HL ts
+len : {ts : Ts} -> (_ : [1] HL ts) -> Int
+row : HL (C Int (C String (C Float (C (Int -> Int) N))))
+: (Int, String, Float, Int, String, Int)
+
+| -- hmap-typed-keys
+| data Key : Type -> Type where
+|   KAge : Key Int
+|   KName : Key String
+|   KRatio : Key Float
+|   KTags : Key (List String)
+| use Key.*
+| data Teq : Type -> Type -> Type 1 where
+|   Y : {a : Type} -> Teq a a
+|   N : {a b : Type} -> Teq a b
+| same : {a b : Type} -> Key a -> Key b -> Teq a b
+| same KAge KAge = Teq.Y
+| same KName KName = Teq.Y
+| same KRatio KRatio = Teq.Y
+| same KTags KTags = Teq.Y
+| same x y = Teq.N
+| data HM : Type 1 where
+|   Emp : HM
+|   Put : {a : Type} -> Key a -> a -> HM -> HM
+| cast : {a b : Type} -> Teq a b -> a -> Maybe b
+| cast Teq.Y x = Just x
+| cast Teq.N x = Nothing
+| look : {b : Type} -> (k : [] Key b) -> HM -> Maybe b
+| look k HM.Emp = Nothing
+| look k (HM.Put j x r) = case cast (same j k) x of { Just y -> Just y; Nothing -> look k r }
+| size : HM -> Int
+| size HM.Emp = 0
+| size (HM.Put j x r) = 1 + size r
+| m : HM
+| m = HM.Put KAge 41 (HM.Put KName "Ann" (HM.Put KRatio 0.75 (HM.Put KAge 1 HM.Emp)))
+| (look KAge m, look KName m, look KRatio m, look KTags m, look KTags (HM.Put KTags ("x" :: Nil) m), size m)
+Key : Type -> Type
+Key.KAge : Key Int
+Key.KName : Key String
+Key.KRatio : Key Float
+Key.KTags : Key (List String)
+Teq : Type -> Type -> Type 1
+Teq.Y : {a : Type} -> Teq a a
+Teq.N : {a : Type} -> {b : Type} -> Teq a b
+same : {a : Type} -> {b : Type} -> (_ : [1] Key a) -> (_ : [1] Key b) -> Teq a b
+HM : Type 1
+HM.Emp : HM
+HM.Put : {a : Type} -> Key a -> a -> (_ : [1] HM) -> HM
+cast : {a : Type} -> {b : Type} -> (_ : [1] Teq a b) -> (_ : [0..1] a) -> Maybe b
+look : {b : Type} -> (k : Key b) -> (_ : [0..1] HM) -> Maybe b
+size : (_ : [1] HM) -> Int
+m : HM
+: (Maybe Int, Maybe String, Maybe Float, Maybe (List String), Maybe (List String), Int)
+
+| -- state-machine-door
+| data DS = Opened | Closed | Locked
+| data Door : DS -> Type where
+|   DO : Int -> Door DS.Opened
+|   DC : Int -> Door DS.Closed
+|   DL : String -> Int -> Door DS.Locked
+| data Cmd : DS -> DS -> Type where
+|   Close : Cmd DS.Opened DS.Closed
+|   Open : Cmd DS.Closed DS.Opened
+|   Lock : String -> Cmd DS.Closed DS.Locked
+|   Unlock : String -> Cmd DS.Locked DS.Closed
+| data Seq : DS -> DS -> Type where
+|   Done : {s : DS} -> Seq s s
+|   Then : {s t u : DS} -> Cmd s t -> Seq t u -> Seq s u
+| step : {s t : DS} -> Cmd s t -> Door s -> Door t
+| step Cmd.Close (Door.DO n) = Door.DC (n + 1)
+| step Cmd.Open (Door.DC n) = Door.DO (n + 1)
+| step (Cmd.Lock p) (Door.DC n) = Door.DL p n
+| step (Cmd.Unlock p) (Door.DL q n) = Door.DC (if p == q then n else 0 - 1)
+| run : {s t : DS} -> Seq s t -> Door s -> Door t
+| run Seq.Done d = d
+| run (Seq.Then c r) d = run r (step c d)
+| count : {s : DS} -> Door s -> Int
+| count (Door.DO n) = n
+| count (Door.DC n) = n
+| count (Door.DL p n) = n + stringByteLength p
+| (count (run (Seq.Then Cmd.Close (Seq.Then (Cmd.Lock "pw") (Seq.Then (Cmd.Unlock "pw") (Seq.Then Cmd.Open Seq.Done)))) (Door.DO 0)), count (run (Seq.Then Cmd.Close (Seq.Then (Cmd.Lock "pw") Seq.Done)) (Door.DO 5)))
+DS : Type
+DS.Opened : DS
+DS.Closed : DS
+DS.Locked : DS
+Door : DS -> Type
+Door.DO : (_ : [1] Int) -> Door Opened
+Door.DC : (_ : [1] Int) -> Door Closed
+Door.DL : (_ : [1] String) -> (_ : [1] Int) -> Door Locked
+Cmd : DS -> DS -> Type
+Cmd.Close : Cmd Opened Closed
+Cmd.Open : Cmd Closed Opened
+Cmd.Lock : (_ : [1] String) -> Cmd Closed Locked
+Cmd.Unlock : (_ : [1] String) -> Cmd Locked Closed
+Seq : DS -> DS -> Type
+Seq.Done : {s : DS} -> Seq s s
+Seq.Then : {s : DS} -> {t : DS} -> {u : DS} -> (_ : [1] Cmd s t) -> (_ : [1] Seq t u) -> Seq s u
+step : {s : DS} -> {t : DS} -> Cmd s t -> Door s -> Door t
+run : {s : DS} -> {t : DS} -> Seq s t -> Door s -> Door t
+count : {s : DS} -> (_ : [0..1] Door s) -> Int
+: (Int, Int)
+
+| -- state-data-by-state
+| data St = Idle | Busy | Failed
+| Held : St -> Type
+| Held St.Idle = ()
+| Held St.Busy = Int
+| Held St.Failed = String
+| data Mac : Type where
+|   Mac : (s : St) -> Held s -> Mac
+| step : Mac -> Mac
+| step (Mac.Mac St.Idle u) = Mac.Mac St.Busy 3
+| step (Mac.Mac St.Busy n) = if n == 0 then Mac.Mac St.Failed "out" else Mac.Mac St.Busy (n - 1)
+| step (Mac.Mac St.Failed s) = Mac.Mac St.Failed (s ++ "!")
+| sh : Mac -> String
+| sh (Mac.Mac St.Idle u) = "idle"
+| sh (Mac.Mac St.Busy n) = "busy ${n}"
+| sh (Mac.Mac St.Failed s) = "failed " ++ s
+| it : Int -> Mac -> Mac
+| it n m = if n <= 0 then m else it (n - 1) (step m)
+| m0 : Mac
+| m0 = Mac.Mac St.Idle ()
+| (sh m0, sh (it 2 m0), sh (it 5 m0), sh (it 7 m0))
+St : Type
+St.Idle : St
+St.Busy : St
+St.Failed : St
+Held : (_ : [1] St) -> Type
+Mac : Type
+Mac.Mac : (s : [1] St) -> (_ : [1] Held s) -> Mac
+step : Mac -> Mac
+sh : Mac -> String
+it : Int -> Mac -> Mac
+m0 : Mac
+: (String, String, String, String)
+
+| -- stack-machine
+| data Ins : Type -> Type -> Type 1 where
+|   Push : {s a : Type} -> a -> Ins s (a, s)
+|   Pop : {s a : Type} -> Ins (a, s) s
+|   Dup : {s a : Type} -> Ins (a, s) (a, (a, s))
+|   Swap : {s a b : Type} -> Ins (a, (b, s)) (b, (a, s))
+|   AddI : {s : Type} -> Ins (Int, (Int, s)) (Int, s)
+|   CatS : {s : Type} -> Ins (String, (String, s)) (String, s)
+|   App : {s a b : Type} -> Ins (a -> b, (a, s)) (b, s)
+|   Seq : {s t u : Type} -> Ins s t -> Ins t u -> Ins s u
+| run : {s t : Type} -> Ins s t -> s -> t
+| run (Ins.Push x) s = (x, s)
+| run Ins.Pop (x, s) = s
+| run Ins.Dup (x, s) = dp x s
+| run Ins.Swap (a, (b, s)) = (b, (a, s))
+| run Ins.AddI (a, (b, s)) = (a + b, s)
+| run Ins.CatS (a, (b, s)) = (b ++ a, s)
+| run Ins.App (f, (x, s)) = (f x, s)
+| run (Ins.Seq p q) s = run q (run p s)
+| dp : {a s : Type} -> (x : [] a) -> s -> (a, (a, s))
+| dp x s = (x, (x, s))
+| top : {a s : Type} -> (a, s) -> a
+| top (x, s) = x
+| p1 : Ins () (Int, ())
+| p1 = Ins.Seq (Ins.Push 3) (Ins.Seq Ins.Dup (Ins.Seq Ins.AddI (Ins.Seq (Ins.Push "x") Ins.Pop)))
+| p2 : {s : Type} -> Ins s (String, s)
+| p2 = Ins.Seq (Ins.Push "a") (Ins.Seq (Ins.Push "b") (Ins.Seq Ins.Swap Ins.CatS))
+| p3 : Ins () (Float, ())
+| p3 = Ins.Seq (Ins.Push 1.5) (Ins.Seq (Ins.Push (\x -> x + 1.0)) Ins.App)
+| (top (run p1 ()), top (run p2 ()), top (run p3 ()), top (run p2 (4, ())))
+Ins : Type -> Type -> Type 1
+Ins.Push : {s : Type} -> {a : Type} -> (_ : [1] a) -> Ins s (a, s)
+Ins.Pop : {s : Type} -> {a : Type} -> Ins (a, s) s
+Ins.Dup : {s : Type} -> {a : Type} -> Ins (a, s) (a, a, s)
+Ins.Swap : {s : Type} -> {a : Type} -> {b : Type} -> Ins (a, b, s) (b, a, s)
+Ins.AddI : {s : Type} -> Ins (Int, Int, s) (Int, s)
+Ins.CatS : {s : Type} -> Ins (String, String, s) (String, s)
+Ins.App : {s : Type} -> {a : Type} -> {b : Type} -> Ins (a -> b, a, s) (b, s)
+Ins.Seq : {s : Type} -> {t : Type} -> {u : Type} -> Ins s t -> Ins t u -> Ins s u
+run : {s : Type} -> {t : Type} -> (_ : [1] Ins s t) -> s -> t
+dp : {a : Type} -> {s : Type} -> (x : a) -> (_ : [1] s) -> (a, a, s)
+top : {a : Type} -> {s : Type} -> (_ : [0..1] (a, s)) -> a
+p1 : Ins () (Int, ())
+p2 : {s : Type} -> Ins s (String, s)
+p3 : Ins () (Float, ())
+: (Int, String, Float, String)
+
+| -- compiler-to-stack
+| data Ex : Type -> Type where
+|   I : Int -> Ex Int
+|   B : Bool -> Ex Bool
+|   Add : Ex Int -> Ex Int -> Ex Int
+|   If : {a : Type} -> Ex Bool -> Ex a -> Ex a -> Ex a
+|   Z : Ex Int -> Ex Bool
+| data Co : Type -> Type -> Type 1 where
+|   Nop : {s : Type} -> Co s s
+|   PI : {s t : Type} -> Int -> Co (Int, s) t -> Co s t
+|   PB : {s t : Type} -> Bool -> Co (Bool, s) t -> Co s t
+|   AD : {s t : Type} -> Co (Int, s) t -> Co (Int, (Int, s)) t
+|   ZE : {s t : Type} -> Co (Bool, s) t -> Co (Int, s) t
+|   BR : {s t : Type} -> Co s t -> Co s t -> Co (Bool, s) t
+| comp : {a s t : Type} -> Ex a -> (k : [] Co (a, s) t) -> Co s t
+| comp (Ex.I n) k = Co.PI n k
+| comp (Ex.B b) k = Co.PB b k
+| comp (Ex.Add x y) k = comp x (comp y (Co.AD k))
+| comp (Ex.If c t e) k = comp c (Co.BR (comp t k) (comp e k))
+| comp (Ex.Z x) k = comp x (Co.ZE k)
+| ex : {s t : Type} -> Co s t -> s -> t
+| ex Co.Nop s = s
+| ex (Co.PI n k) s = ex k (n, s)
+| ex (Co.PB b k) s = ex k (b, s)
+| ex (Co.AD k) (a, (b, s)) = ex k (a + b, s)
+| ex (Co.ZE k) (a, s) = ex k (a == 0, s)
+| ex (Co.BR x y) (b, s) = if b then ex x s else ex y s
+| ev : {a : Type} -> Ex a -> a
+| ev (Ex.I n) = n
+| ev (Ex.B b) = b
+| ev (Ex.Add x y) = ev x + ev y
+| ev (Ex.If c t e) = if ev c then ev t else ev e
+| ev (Ex.Z x) = ev x == 0
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| t : Ex Int
+| t = Ex.If (Ex.Z (Ex.Add (Ex.I 1) (Ex.I (0 - 1)))) (Ex.Add (Ex.I 20) (Ex.I 22)) (Ex.I 0)
+| (ev t, fs (ex (comp t Co.Nop) ()), fs (ex (comp (Ex.Z t) Co.Nop) ()))
+Ex : Type -> Type
+Ex.I : (_ : [1] Int) -> Ex Int
+Ex.B : (_ : [1] Bool) -> Ex Bool
+Ex.Add : (_ : [1] Ex Int) -> (_ : [1] Ex Int) -> Ex Int
+Ex.If : {a : Type} -> (_ : [1] Ex Bool) -> (_ : [1] Ex a) -> (_ : [1] Ex a) -> Ex a
+Ex.Z : (_ : [1] Ex Int) -> Ex Bool
+Co : Type -> Type -> Type 1
+Co.Nop : {s : Type} -> Co s s
+Co.PI : {s : Type} -> {t : Type} -> (_ : [1] Int) -> (_ : [1] Co (Int, s) t) -> Co s t
+Co.PB : {s : Type} -> {t : Type} -> (_ : [1] Bool) -> (_ : [1] Co (Bool, s) t) -> Co s t
+Co.AD : {s : Type} -> {t : Type} -> (_ : [1] Co (Int, s) t) -> Co (Int, Int, s) t
+Co.ZE : {s : Type} -> {t : Type} -> (_ : [1] Co (Bool, s) t) -> Co (Int, s) t
+Co.BR : {s : Type} -> {t : Type} -> (_ : [1] Co s t) -> (_ : [1] Co s t) -> Co (Bool, s) t
+comp : {a : Type} -> {s : Type} -> {t : Type} -> Ex a -> (k : Co (a, s) t) -> Co s t
+ex : {s : Type} -> {t : Type} -> Co s t -> s -> t
+ev : {a : Type} -> Ex a -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+t : Ex Int
+: (Int, Int, Bool)
+
+| -- iso
+| data Iso (a : Type) (b : Type) = Iso (a -> b) (b -> a)
+| to : {a b : Type} -> Iso a b -> a -> b
+| to (Iso.Iso f g) = f
+| fr : {a b : Type} -> Iso a b -> b -> a
+| fr (Iso.Iso f g) = g
+| cmp : {a b c : Type} -> (p : [] Iso a b) -> (q : [] Iso b c) -> Iso a c
+| cmp p q = Iso.Iso (\x -> to q (to p x)) (\y -> fr p (fr q y))
+| sym : {a b : Type} -> Iso a b -> Iso b a
+| sym (Iso.Iso f g) = Iso.Iso g f
+| bi : Iso Bool Int
+| bi = Iso.Iso (\b -> if b then 1 else 0) (\n -> n == 1)
+| is : Iso Int Float
+| is = Iso.Iso (\n -> if n == 1 then 1.5 else 0.5) (\x -> if x > 1.0 then 1 else 0)
+| curry : {a b c : Type} -> Iso ((a, b) -> c) (a -> b -> c)
+| curry = Iso.Iso (\f -> \x -> \y -> f (x, y)) (\g -> \p -> case p of (x, y) -> g x y)
+| ad : (Int, Int) -> Int
+| ad (a, b) = a + b
+| (to (cmp bi is) True, fr (cmp bi is) 0.5, to (sym (cmp bi is)) 1.5, to curry ad 3 4, fr curry (\a b -> a ++ b) ("x", "y"))
+Iso : (a : Type) -> (b : Type) -> Type
+Iso.Iso : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> (_ : [1] b -> a) -> Iso a b
+to : {a : Type} -> {b : Type} -> (_ : [0..1] Iso a b) -> a -> b
+fr : {a : Type} -> {b : Type} -> (_ : [0..1] Iso a b) -> b -> a
+cmp : {a : Type} -> {b : Type} -> {c : Type} -> (p : Iso a b) -> (q : Iso b c) -> Iso a c
+sym : {a : Type} -> {b : Type} -> (_ : [1] Iso a b) -> Iso b a
+bi : Iso Bool Int
+is : Iso Int Float
+curry : {a : Type} -> {b : Type} -> {c : Type} -> Iso ((a, b) -> c) (a -> b -> c)
+ad : (_ : [1] (Int, Int)) -> Int
+: (Float, Bool, Bool, Int, String)
+
+| -- equality-cast
+| data Eq : {a : Type 1} -> a -> a -> Type 1 where
+|   Refl : {a : Type 1} -> {x : a} -> Eq x x
+| sym : {a b : Type} -> Eq a b -> Eq b a
+| sym Eq.Refl = Eq.Refl
+| trans : {a b c : Type} -> Eq a b -> Eq b c -> Eq a c
+| trans Eq.Refl Eq.Refl = Eq.Refl
+| cast : {a b : Type} -> Eq a b -> a -> b
+| cast Eq.Refl x = x
+| conL : {a b : Type} -> Eq a b -> List a -> List b
+| conL Eq.Refl xs = xs
+| conF : {a b : Type} -> Eq a b -> (a -> Int) -> b -> Int
+| conF Eq.Refl f = f
+| Of : Bool -> Type
+| Of True = Int
+| Of False = String
+| p : Eq (Of True) Int
+| p = Eq.Refl
+| q : Eq String (Of False)
+| q = Eq.Refl
+| (cast p 3, cast (sym q) "s", cast (trans p Eq.Refl) 4, conL (sym p) (1 :: 2 :: Nil), conF p (\n -> n + 1) 8, cast Eq.Refl 2.5)
+Eq : {a : Type 1} -> a -> a -> Type 1
+Eq.Refl : {a : Type 1} -> {x : a} -> Eq a x x
+sym : {a : Type} -> {b : Type} -> (_ : [1] Eq Type a b) -> Eq Type b a
+trans : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] Eq Type a b) -> (_ : [1] Eq Type b c) -> Eq Type a c
+cast : {a : Type} -> {b : Type} -> (_ : [1] Eq Type a b) -> (_ : [1] a) -> b
+conL : {a : Type} -> {b : Type} -> (_ : [1] Eq Type a b) -> (_ : [1] List a) -> List b
+conF : {a : Type} -> {b : Type} -> (_ : [1] Eq Type a b) -> (_ : [1] a -> Int) -> b -> Int
+Of : (_ : [1] Bool) -> Type
+p : Eq Type Int Int
+q : Eq Type String String
+: (Int, String, Int, List Int, Int, Float)
+
+| -- leibniz
+| Lz : Type -> Type -> Type 1
+| Lz a b = (f : Type -> Type) -> f a -> f b
+| refl : {a : Type} -> Lz a a
+| refl = \f x -> x
+| Id : Type -> Type
+| Id a = a
+| cast : {a b : Type} -> Lz a b -> a -> b
+| cast p x = p Id x
+| Fl : Type -> Type -> Type
+| Fl a c = Lz2 c a
+| data Lz2 (a : Type) (b : Type) = L2 (a -> b)
+| sy : {a : [] Type} -> {b : Type} -> Lz a b -> b -> a
+| sy {a} p = case p (\c -> Lz2 c a) (Lz2.L2 (\x -> x)) of Lz2.L2 g -> g
+| ls : {a b : Type} -> Lz a b -> List a -> List b
+| ls p xs = p List xs
+| (cast refl 3, cast refl "a", sy refl 2.5, ls refl (1 :: Nil))
+Lz : Type -> Type -> Type 1
+refl : {a : Type} -> (f : Type -> Type) -> f a -> f a
+Id : (_ : [1] Type) -> Type
+cast : {a : Type} -> {b : Type} -> (_ : [1] (f : Type -> Type) -> f a -> f b) -> a -> b
+Fl : Type -> Type -> Type
+Lz2 : (a : Type) -> (b : Type) -> Type
+Lz2.L2 : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> Lz2 a b
+sy : {a : [] Type} -> {b : Type} -> (_ : [1] (f : Type -> Type) -> f a -> f b) -> b -> a
+ls : {a : Type} -> {b : Type} -> (_ : [1] (f : Type -> Type) -> f a -> f b) -> List a -> List b
+: (Int, String, Float, List Int)
+
+| -- free-monad
+| data Free : Type -> Type 1 where
+|   Pu : {a : Type} -> a -> Free a
+|   Ask : Free Int
+|   Say : String -> Free ()
+|   Bi : {x a : Type} -> Free x -> (x -> Free a) -> Free a
+| run : {a : Type} -> Free a -> (n : [] Int) -> (String, a) ! Div
+| run (Free.Pu x) n = ("", x)
+| run Free.Ask n = ("", n)
+| run (Free.Say s) n = (s, ())
+| run (Free.Bi m k) n = case run m n of (s, x) -> case run (k x) (n + 1) of (t, y) -> (s ++ t, y)
+| pr : Free Float
+| pr = Free.Bi Free.Ask (\n -> Free.Bi (Free.Say "got ${n} ") (\u -> Free.Bi Free.Ask (\m -> Free.Pu (if m > 5 then 2.5 else 0.5))))
+| (run pr 3, run (Free.Bi pr (\x -> Free.Pu (x > 1.0))) 1)
+Free : Type -> Type 1
+Free.Pu : {a : Type} -> (_ : [1] a) -> Free a
+Free.Ask : Free Int
+Free.Say : (_ : [1] String) -> Free ()
+Free.Bi : {x : Type} -> {a : Type} -> Free x -> (_ : [1] x -> Free a) -> Free a
+run : {a : Type} -> (_ : [1] Free a) -> (n : Int) -> (String, a) ! Div
+pr : Free Float
+: ((String, Float), String, Bool)
+
+| -- freer-operational
+| data St : Type -> Type where
+|   Get : St Int
+|   Put : Int -> St ()
+|   Name : St String
+| data Pg (i : Type -> Type) (a : Type) : Type 1 where
+|   Ret : a -> Pg i a
+|   Do : {x : Type} -> i x -> (x -> Pg i a) -> Pg i a
+| one : {i : Type -> Type} -> {a : Type} -> i a -> Pg i a
+| one c = Pg.Do c (\x -> Pg.Ret x)
+| run : {a : Type} -> Pg St a -> (n : [] Int) -> (a, Int) ! Div
+| run (Pg.Ret x) n = (x, n)
+| run (Pg.Do St.Get g) n = run (g n) n
+| run (Pg.Do (St.Put m) g) n = run (g ()) m
+| run (Pg.Do St.Name g) n = run (g "st") n
+| p : Pg St (Int, String)
+| p = Pg.Do St.Get (\a -> Pg.Do (St.Put (a + a)) (\u -> Pg.Do St.Get (\b -> Pg.Do St.Name (\s -> Pg.Ret (b, s)))))
+| (run p 10, run (one St.Name) 1, run (Pg.Do St.Name (\s -> Pg.Ret 2.5)) 4)
+St : Type -> Type
+St.Get : St Int
+St.Put : (_ : [1] Int) -> St ()
+St.Name : St String
+Pg : (i : Type -> Type) -> (a : Type) -> Type 1
+Pg.Ret : {i : Type -> Type} -> {a : Type} -> (_ : [1] a) -> Pg i a
+Pg.Do : {i : Type -> Type} -> {a : Type} -> {x : Type} -> i x -> (_ : [1] x -> Pg i a) -> Pg i a
+one : {i : Type -> Type} -> {a : Type} -> i a -> Pg i a
+run : {a : Type} -> (_ : [1] Pg St a) -> (n : Int) -> (a, Int) ! Div
+p : Pg St (Int, String)
+: (((Int, String), Int), (String, Int), Float, Int)
+
+| -- final-tagless-record
+| data Alg (r : Type -> Type) : Type 1 where
+|   Alg : (int : [] (Int -> r Int)) -> (str : [] (String -> r String)) -> (add : [] (r Int -> r Int -> r Int)) -> (len : [] (r String -> r Int)) -> Alg r
+| Id : Type -> Type
+| Id a = a
+| Sh : Type -> Type
+| Sh a = String
+| data K (a : Type) = K Int
+| t : {r : Type -> Type} -> (d : [] Alg r) -> Int -> r Int
+| t (Alg.Alg int str add len) n = add (int n) (len (str "abc"))
+| ev : Alg Id
+| ev = Alg.Alg (\n -> n) (\s -> s) (\a b -> a + b) (\s -> stringByteLength s)
+| sh : Alg Sh
+| sh = Alg.Alg (\n -> "${n}") (\s -> s) (\a b -> "(" ++ a ++ " + " ++ b ++ ")") (\s -> "|" ++ s ++ "|")
+| k2 : K Int -> K Int -> K Int
+| k2 (K.K x) (K.K y) = K.K (x + y + 1)
+| k1 : K String -> K Int
+| k1 (K.K n) = K.K (n + 1)
+| sz : Alg K
+| sz = Alg.Alg (\n -> K.K 1) (\s -> K.K 1) k2 k1
+| un : {a : Type} -> K a -> Int
+| un (K.K n) = n
+| (t ev 4, t sh 4, un (t sz 4))
+Alg : (r : Type -> Type) -> Type 1
+Alg.Alg : {r : Type -> Type} -> (int : Int -> r Int) -> (str : String -> r String) -> (add : r Int -> r Int -> r Int) -> (len : r String -> r Int) -> Alg r
+Id : (_ : [1] Type) -> Type
+Sh : (_ : [0..1] Type) -> Type
+K : (a : Type) -> Type
+K.K : {a : Type} -> (_ : [1] Int) -> K a
+t : {r : Type -> Type} -> (d : Alg r) -> Int -> r Int
+ev : Alg (\a -> a)
+sh : Alg (\a -> String)
+k2 : (_ : [1] K Int) -> (_ : [1] K Int) -> K Int
+k1 : (_ : [1] K String) -> K Int
+sz : Alg K
+un : {a : Type} -> (_ : [1] K a) -> Int
+: (Int, String, Int)
+
+| -- tagless-trait
+| trait Sym (r : Type) where
+|   lit : Int -> r
+|   neg : r -> r
+|   add : r -> r -> r
+| instance Sym Int where
+|   lit n = n
+|   neg n = 0 - n
+|   add a b = a + b
+| instance Sym String where
+|   lit n = "${n}"
+|   neg s = "-" ++ s
+|   add a b = "(" ++ a ++ "+" ++ b ++ ")"
+| instance Sym Float where
+|   lit n = if n > 5 then 8.0 else 1.5
+|   neg x = 0.0 - x
+|   add a b = a + b
+| data P (a : Type) (b : Type) = P a b
+| instance Sym a => Sym b => Sym (P a b) where
+|   lit n = P.P (lit n) (lit n)
+|   neg p = case p of P.P x y -> P.P (neg x) (neg y)
+|   add p q = case p of P.P x y -> case q of P.P u v -> P.P (add x u) (add y v)
+| t : {r : Type} -> Sym r => r
+| t = add (lit 8) (neg (add (lit 1) (lit 2)))
+| a1 : Int
+| a1 = t
+| a2 : String
+| a2 = t
+| a3 : P Float (P Int String)
+| a3 = t
+| (a1, a2, a3)
+Sym : (r : Type) -> Type
+Sym.Sym : {r : Type} -> (lit : [1] Int -> r) -> (neg : [1] r -> r) -> (add : [1] r -> r -> r) -> Sym r
+Sym.lit : {r : Type} -> (self : [0..1] Sym r) -> Int -> r
+lit : {r : Type} -> {auto self : Sym r} -> Int -> r
+Sym.neg : {r : Type} -> (self : [0..1] Sym r) -> r -> r
+neg : {r : Type} -> {auto self : Sym r} -> r -> r
+Sym.add : {r : Type} -> (self : [0..1] Sym r) -> r -> r -> r
+add : {r : Type} -> {auto self : Sym r} -> r -> r -> r
+#instance@ : Sym Int
+#instance@ : Sym String
+#instance@ : Sym Float
+P : (a : Type) -> (b : Type) -> Type
+P.P : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> P a b
+#instance@ : {a : Type} -> {b : Type} -> Sym a => Sym b => Sym (P a b)
+t : {r : Type} -> Sym r => r
+a1 : Int
+a2 : String
+a3 : P Float (P Int String)
+: (Int, String, P Float (P Int String))
+
+| -- vectors
+| data Nat = Z | S Nat
+| data Vec : Nat -> Type -> Type where
+|   Nil : {a : Type} -> Vec Nat.Z a
+|   Cons : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (Nat.S n) a
+| data Fin : Nat -> Type where
+|   FZ : {n : Nat} -> Fin (Nat.S n)
+|   FS : {n : Nat} -> Fin n -> Fin (Nat.S n)
+| zip : {n : Nat} -> {a b : Type} -> Vec n a -> Vec n b -> Vec n (a, b)
+| zip Vec.Nil Vec.Nil = Vec.Nil
+| zip (Vec.Cons x xs) (Vec.Cons y ys) = Vec.Cons (x, y) (zip xs ys)
+| map : {n : Nat} -> {a b : Type} -> (f : [] (a -> b)) -> Vec n a -> Vec n b
+| map f Vec.Nil = Vec.Nil
+| map f (Vec.Cons x xs) = Vec.Cons (f x) (map f xs)
+| at : {n : Nat} -> {a : Type} -> Vec n a -> Fin n -> a
+| at (Vec.Cons x xs) Fin.FZ = x
+| at (Vec.Cons x xs) (Fin.FS i) = at xs i
+| hd : {n : Nat} -> {a : Type} -> Vec (Nat.S n) a -> a
+| hd (Vec.Cons x xs) = x
+| app : {n : Nat} -> {a b : Type} -> Vec n (a -> b) -> Vec n a -> Vec n b
+| app Vec.Nil Vec.Nil = Vec.Nil
+| app (Vec.Cons f fs) (Vec.Cons x xs) = Vec.Cons (f x) (app fs xs)
+| rep : (n : Nat) -> {a : Type} -> (x : [] a) -> Vec n a
+| rep Nat.Z x = Vec.Nil
+| rep (Nat.S n) x = Vec.Cons x (rep n x)
+| fold : {n : Nat} -> {a b : Type} -> (f : [] (a -> b -> b)) -> b -> Vec n a -> b
+| fold f z Vec.Nil = z
+| fold f z (Vec.Cons x xs) = f x (fold f z xs)
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| two : Nat
+| two = Nat.S (Nat.S Nat.Z)
+| xs : Vec two Int
+| xs = Vec.Cons 3 (Vec.Cons 4 Vec.Nil)
+| ys : Vec two Float
+| ys = Vec.Cons 0.5 (Vec.Cons 2.5 Vec.Nil)
+| (at (zip xs ys) (Fin.FS Fin.FZ), hd (map sn (zip xs ys)), fold (\a b -> a + b) 0 (app (rep two (\n -> n + 1)) xs), at (rep two "s") Fin.FZ)
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Vec : Nat -> Type -> Type
+Vec.Nil : {a : Type} -> Vec Z a
+Vec.Cons : {n : Nat} -> {a : Type} -> (_ : [1] a) -> (_ : [1] Vec n a) -> Vec (S n) a
+Fin : Nat -> Type
+Fin.FZ : {n : Nat} -> Fin (S n)
+Fin.FS : {n : Nat} -> (_ : [1] Fin n) -> Fin (S n)
+zip : {n : Nat} -> {a : Type} -> {b : Type} -> (_ : [1] Vec n a) -> (_ : [1] Vec n b) -> Vec n (a, b)
+map : {n : Nat} -> {a : Type} -> {b : Type} -> (f : a -> b) -> Vec n a -> Vec n b
+at : {n : Nat} -> {a : Type} -> (_ : [0..1] Vec n a) -> (_ : [1] Fin n) -> a
+hd : {n : Nat} -> {a : Type} -> (_ : [0..1] Vec (S n) a) -> a
+app : {n : Nat} -> {a : Type} -> {b : Type} -> (_ : [1] Vec n (a -> b)) -> Vec n a -> Vec n b
+rep : (n : [1] Nat) -> {a : Type} -> (x : a) -> Vec n a
+fold : {n : Nat} -> {a : Type} -> {b : Type} -> (f : a -> b -> b) -> b -> Vec n a -> b
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+two : Nat
+xs : Vec (S (S Z)) Int
+ys : Vec (S (S Z)) Float
+: ((Int, Float), Float, Int, String)
+
+| -- vector-of-computed
+| data Nat = Z | S Nat
+| Vec : Nat -> Type -> Type
+| Vec Nat.Z a = ()
+| Vec (Nat.S n) a = (a, Vec n a)
+| rep : (n : Nat) -> {a : Type} -> (x : [] a) -> Vec n a
+| rep Nat.Z x = ()
+| rep (Nat.S n) x = (x, rep n x)
+| map : (n : Nat) -> {a b : Type} -> (f : [] (a -> b)) -> Vec n a -> Vec n b
+| map Nat.Z f v = ()
+| map (Nat.S n) f (x, v) = (f x, map n f v)
+| sum : (n : Nat) -> Vec n Int -> Int
+| sum Nat.Z v = 0
+| sum (Nat.S n) (x, v) = x + sum n v
+| hd : (n : Nat) -> {a : Type} -> Vec (Nat.S n) a -> a
+| hd n (x, v) = x
+| two : Nat
+| two = Nat.S (Nat.S Nat.Z)
+| (sum two (map two (\s -> stringByteLength s) (rep two "abc")), hd (Nat.S Nat.Z) (rep two 2.5), hd (Nat.S Nat.Z) (map two (\x -> x > 1.0) (rep two 2.5)))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Vec : Nat -> Type -> Type
+rep : (n : [1] Nat) -> {a : Type} -> (x : a) -> Vec n a
+map : (n : [1] Nat) -> {a : Type} -> {b : Type} -> (f : a -> b) -> Vec n a -> Vec n b
+sum : (n : [1] Nat) -> (_ : [0..1] Vec n Int) -> Int
+hd : (n : [0..1] Nat) -> {a : Type} -> (_ : [0..1] (a, Vec n a)) -> a
+two : Nat
+: (Int, Float, Bool)
+
+| -- unfold-stream
+| data Stream (a : Type) : Type 1 where
+|   Un : {s : Type} -> (st : [] s) -> (next : [] (s -> (a, s))) -> Stream a
+| take : {a : Type} -> Int -> Stream a -> List a
+| take n (Stream.Un s f) = if n <= 0 then Nil else (case f s of (x, t) -> x :: take (n - 1) (Stream.Un t f))
+| map : {a b : Type} -> (g : [] (a -> b)) -> Stream a -> Stream b
+| map g (Stream.Un s f) = Stream.Un s (\t -> case f t of (x, u) -> (g x, u))
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| zip : {a b : Type} -> Stream a -> Stream b -> Stream (a, b)
+| zip (Stream.Un s f) (Stream.Un t g) = Stream.Un (s, t) (\p -> case p of (u, v) -> case f u of (x, u2) -> case g v of (y, v2) -> ((x, y), (u2, v2)))
+| iter : {a : Type} -> (f : [] (a -> a)) -> (x : [] a) -> Stream a
+| iter f x = Stream.Un x (\y -> dup f y)
+| dup : {a : Type} -> (a -> a) -> (y : [] a) -> (a, a)
+| dup f y = (y, f y)
+| fib : Stream Int
+| fib = Stream.Un (0, 1) (\p -> case p of (a, b) -> fb a b)
+| fb : (a : [] Int) -> (b : [] Int) -> (Int, (Int, Int))
+| fb a b = (a, (b, a + b))
+| (take 8 fib, take 3 (iter (\x -> x * 2.0) 0.5), take 2 (zip (map (\n -> "${n}") fib) (iter (\s -> s ++ "a") "")))
+Stream : (a : Type) -> Type 1
+Stream.Un : {a : Type} -> {s : Type} -> (st : s) -> (next : s -> (a, s)) -> Stream a
+take : {a : Type} -> Int -> (_ : [1] Stream a) -> List a
+map : {a : Type} -> {b : Type} -> (g : a -> b) -> (_ : [1] Stream a) -> Stream b
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+zip : {a : Type} -> {b : Type} -> (_ : [1] Stream a) -> (_ : [1] Stream b) -> Stream (a, b)
+iter : {a : Type} -> (f : a -> a) -> (x : a) -> Stream a
+dup : {a : Type} -> (_ : [1] a -> a) -> (y : a) -> (a, a)
+fib : Stream Int
+fb : (a : Int) -> (b : Int) -> (Int, Int, Int)
+: (List Int, List Float, List (String, String))
+
+| -- church
+| Nt : Type 1
+| Nt = (a : Type) -> (f : [] (a -> a)) -> a -> a
+| zero : Nt
+| zero = \a f x -> x
+| suc : Nt -> Nt
+| suc n = \a f x -> f (n a f x)
+| add : Nt -> Nt -> Nt
+| add m n = \a f x -> m a f (n a f x)
+| three : Nt
+| three = suc (suc (suc zero))
+| Bl : Type 1
+| Bl = (a : Type) -> a -> a -> a
+| tr : Bl
+| tr = \a x y -> x
+| fl : Bl
+| fl = \a x y -> y
+| Pr : Type -> Type -> Type 1
+| Pr a b = (c : Type) -> (a -> b -> c) -> c
+| pr : {a b : Type} -> a -> b -> Pr a b
+| pr x y = \c k -> k x y
+| Ls : Type -> Type 1
+| Ls a = (r : Type) -> (c : [] (a -> r -> r)) -> r -> r
+| nil : {a : Type} -> Ls a
+| nil = \r c n -> n
+| cons : {a : Type} -> a -> Ls a -> Ls a
+| cons x xs = \r c n -> c x (xs r c n)
+| toL : {a : [] Type} -> Ls a -> List a
+| toL {a} xs = xs (List a) (\x ys -> x :: ys) Nil
+| (add three three Int (\n -> n + 1) 0, three String (\s -> s ++ "a") "", three Float (\x -> x * 2.0) 0.5, tr Int 1 2, fl String "a" "b", pr 3 "x" Int (\n s -> n + stringByteLength s), toL (cons 2.5 (cons 0.5 nil)), cons 1 (cons 2 nil) Int (\a b -> a + b) 0)
+Nt : Type 1
+zero : (a : Type) -> (f : a -> a) -> a -> a
+suc : ((a : Type) -> (f : a -> a) -> a -> a) -> (a : Type) -> (f : a -> a) -> a -> a
+add : (_ : [1] (a : Type) -> (f : a -> a) -> a -> a) -> ((a : Type) -> (f : a -> a) -> a -> a) -> (a : Type) -> (f : a -> a) -> a -> a
+three : (a : Type) -> (f : a -> a) -> a -> a
+Bl : Type 1
+tr : (a : Type) -> a -> a -> a
+fl : (a : Type) -> a -> a -> a
+Pr : (_ : [1] Type) -> (_ : [1] Type) -> Type 1
+pr : {a : Type} -> {b : Type} -> a -> b -> (c : Type) -> (a -> b -> c) -> c
+Ls : (_ : [1] Type) -> Type 1
+nil : {a : Type} -> (r : Type) -> (c : a -> r -> r) -> r -> r
+cons : {a : Type} -> a -> ((r : Type) -> (c : a -> r -> r) -> r -> r) -> (r : Type) -> (c : a -> r -> r) -> r -> r
+toL : {a : [] Type} -> (_ : [1] (r : Type) -> (c : a -> r -> r) -> r -> r) -> List a
+: (Int, String, Float, Int, String, Int, List Float, Int)
+
+| -- church-data-elim
+| Ei : Type -> Type -> Type 1
+| Ei a b = (c : Type) -> (a -> c) -> (b -> c) -> c
+| inl : {a b : Type} -> a -> Ei a b
+| inl x = \c f g -> f x
+| inr : {a b : Type} -> b -> Ei a b
+| inr y = \c f g -> g y
+| data Ex (f : Type -> Type) : Type 1 where
+|   Ex : (a : Type) -> f a -> Ex f
+| open : {f : Type -> Type} -> {c : Type} -> ((a : Type) -> f a -> c) -> Ex f -> c
+| open k (Ex.Ex a x) = k a x
+| data Obj (a : Type) = Obj a (a -> Int)
+| go : (a : Type) -> Obj a -> Int
+| go a (Obj.Obj x f) = f x
+| (inl {Int} {String} 3 Int (\n -> n + 1) (\s -> stringByteLength s), inr {Int} {String} "ab" Int (\n -> n + 1) (\s -> stringByteLength s), inr {String} {Float} 2.5 Float (\s -> 0.0) (\x -> x), open go (Ex.Ex Float (Obj.Obj 2.5 (\x -> if x > 1.0 then 9 else 0))), open go (Ex.Ex String (Obj.Obj "abc" (\s -> stringByteLength s))))
+Ei : (_ : [1] Type) -> (_ : [1] Type) -> Type 1
+inl : {a : Type} -> {b : Type} -> a -> (c : Type) -> (a -> c) -> (b -> c) -> c
+inr : {a : Type} -> {b : Type} -> b -> (c : Type) -> (a -> c) -> (b -> c) -> c
+Ex : (f : Type -> Type) -> Type 1
+Ex.Ex : {f : Type -> Type} -> (a : [1] Type) -> f a -> Ex f
+open : {f : Type -> Type} -> {c : Type} -> (_ : [1] (a : Type) -> f a -> c) -> (_ : [1] Ex f) -> c
+Obj : (a : Type) -> Type
+Obj.Obj : {a : Type} -> (_ : [1] a) -> (_ : [1] a -> Int) -> Obj a
+go : (a : [0..1] Type) -> Obj a -> Int
+: (Int, Int, Float, Int, Int)
+
+| -- red-black
+| data Nat = Z | S Nat
+| data Cl = R | B
+| data Tr : Cl -> Nat -> Type -> Type where
+|   Lf : {a : Type} -> Tr Cl.B Nat.Z a
+|   Re : {n : Nat} -> {a : Type} -> Tr Cl.B n a -> (x : [] a) -> Tr Cl.B n a -> Tr Cl.R n a
+|   Bl : {l r : Cl} -> {n : Nat} -> {a : Type} -> Tr l n a -> (x : [] a) -> Tr r n a -> Tr Cl.B (Nat.S n) a
+| data Hid : Nat -> Type -> Type where
+|   HR : {n : Nat} -> {a : Type} -> Tr Cl.R n a -> Hid n a
+|   HB : {n : Nat} -> {a : Type} -> Tr Cl.B n a -> Hid n a
+| app : {a : Type} -> List a -> List a -> List a
+| app Nil ys = ys
+| app (x :: xs) ys = x :: app xs ys
+| toL : {c : Cl} -> {n : Nat} -> {a : Type} -> Tr c n a -> List a
+| toL Tr.Lf = Nil
+| toL (Tr.Re l x r) = app (toL l) (x :: toL r)
+| toL (Tr.Bl l x r) = app (toL l) (x :: toL r)
+| mem : {c : Cl} -> {n : Nat} -> {a : Type} -> (lt : [] (a -> a -> Bool)) -> (x : [] a) -> Tr c n a -> Bool
+| mem lt x Tr.Lf = False
+| mem lt x (Tr.Re l y r) = if lt x y then mem lt x l else (if lt y x then mem lt x r else True)
+| mem lt x (Tr.Bl l y r) = if lt x y then mem lt x l else (if lt y x then mem lt x r else True)
+| black : {n : Nat} -> {a : Type} -> Hid n a -> List a
+| black (Hid.HR t) = toL t
+| black (Hid.HB t) = toL t
+| t1 : Tr Cl.B (Nat.S (Nat.S Nat.Z)) Int
+| t1 = Tr.Bl (Tr.Bl Tr.Lf 1 Tr.Lf) 2 (Tr.Re (Tr.Bl Tr.Lf 3 Tr.Lf) 4 (Tr.Bl (Tr.Re Tr.Lf 5 Tr.Lf) 6 Tr.Lf))
+| t2 : Tr Cl.R Nat.Z Float
+| t2 = Tr.Re Tr.Lf 2.5 Tr.Lf
+| (toL t1, mem (\a b -> a < b) 5 t1, mem (\a b -> a < b) 9 t1, black (Hid.HR t2), mem (\a b -> a < b) 2.5 t2)
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Cl : Type
+Cl.R : Cl
+Cl.B : Cl
+Tr : Cl -> Nat -> Type -> Type
+Tr.Lf : {a : Type} -> Tr B Z a
+Tr.Re : {n : Nat} -> {a : Type} -> (_ : [1] Tr B n a) -> (x : a) -> (_ : [1] Tr B n a) -> Tr R n a
+Tr.Bl : {l : Cl} -> {r : Cl} -> {n : Nat} -> {a : Type} -> (_ : [1] Tr l n a) -> (x : a) -> (_ : [1] Tr r n a) -> Tr B (S n) a
+Hid : Nat -> Type -> Type
+Hid.HR : {n : Nat} -> {a : Type} -> (_ : [1] Tr R n a) -> Hid n a
+Hid.HB : {n : Nat} -> {a : Type} -> (_ : [1] Tr B n a) -> Hid n a
+app : {a : Type} -> (_ : [1] List a) -> (_ : [1] List a) -> List a
+toL : {c : Cl} -> {n : Nat} -> {a : Type} -> (_ : [1] Tr c n a) -> List a
+mem : {c : Cl} -> {n : Nat} -> {a : Type} -> (lt : a -> a -> Bool) -> (x : a) -> (_ : [0..1] Tr c n a) -> Bool
+black : {n : Nat} -> {a : Type} -> (_ : [1] Hid n a) -> List a
+t1 : Tr B (S (S Z)) Int
+t2 : Tr R Z Float
+: (List Int, Bool, Bool, List Float, Bool)
+
+| -- rep-fold
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| zero : {a : Type} -> (r : [] Rep a) -> a
+| zero RI = 0
+| zero RF = 0.5
+| zero RS = "z"
+| zero (RL r) = zero r :: Nil
+| zero (RP r s) = (zero r, zero s)
+| zero (RA r s) = \x -> zero s
+| size : {a : Type} -> (r : [] Rep a) -> a -> Int
+| sizeL : {a : Type} -> (r : [] Rep a) -> List a -> Int
+| size RI n = n
+| size RF x = if x > 0.0 then 1 else 0
+| size RS s = stringByteLength s
+| size (RL r) xs = sizeL r xs
+| size (RP r s) (x, y) = size r x + size s y
+| size (RA r s) f = size s (f (zero r))
+| sizeL r Nil = 0
+| sizeL r (x :: xs) = size r x + sizeL r xs
+| inc : {a : Type} -> (r : [] Rep a) -> a -> a
+| inc RI n = n + 1
+| inc RF x = x + 1.0
+| inc RS s = s ++ "+"
+| inc (RL r) xs = case xs of { Nil -> Nil; y :: ys -> inc r y :: ys }
+| inc (RP r s) (x, y) = (inc r x, inc s y)
+| inc (RA r s) f = \x -> inc s (f x)
+| (zero (RP RI (RL RS)), size (RA RI (RP RS RF)) (\n -> ("abc", 2.5)), inc (RP RF (RL RI)) (2.5, 3 :: 4 :: Nil), inc (RA RI RS) (\n -> "${n}") 5, zero (RA RS RF) "q")
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+zero : {a : Type} -> (r : Rep a) -> a
+size : {a : Type} -> (r : Rep a) -> a -> Int
+sizeL : {a : Type} -> (r : Rep a) -> List a -> Int
+inc : {a : Type} -> (r : Rep a) -> (_ : [1] a) -> a
+: ((Int, List String), Int, (Float, List Int), String, Float)
+
+| -- function-of-a-known-type: a call that never happens
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 1
+| mk RS = "x"
+| mk RF = 0.5
+| mk RB = True
+| mk (RL r) = Nil
+| mk (RP a b) = (mk a, mk b)
+| mk (RA a b) = \x -> mk b
+| ap : {a : Type} -> Rep a -> (a -> Int) -> Int
+| ap RI f = f 41
+| ap RF f = f 2.5
+| ap RS f = f "abc"
+| ap (RL r) f = f Nil
+| ap (RP a b) f = f (mk a, mk b)
+| ap (RA r s) f = 0
+| ap o f = 7
+| two : {a b : Type} -> Rep a -> Rep b -> (a -> b -> String) -> String
+| two RI RS f = f 3 "z"
+| two RS RI f = f "z" 3
+| two RF b f = case b of { RF -> f 1.5 2.5; RB -> f 0.5 True; o -> "-" }
+| two a b f = "?"
+| (ap RI (\n -> n + 1), ap RF (\x -> if x > 2.0 then 1 else 0), ap RS (\s -> stringByteLength s), ap (RP RI RS) (\p -> case p of (a, b) -> a + stringByteLength b), two RI RS (\n s -> s ++ "${n}"), two RS RI (\s n -> "${n}" ++ s), two RF RB (\x b -> if b then "yes" else "no"))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+mk : {a : Type} -> (_ : [0..1] Rep a) -> a
+ap : {a : Type} -> Rep a -> (_ : [0..1] a -> Int) -> Int
+two : {a : Type} -> {b : Type} -> (_ : [0..1] Rep a) -> (_ : [0..1] Rep b) -> (_ : [0..1] a -> b -> String) -> String
+: (Int, Int, Int, Int, String, String, String)
+
+| -- case-form-and-lets
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| f : {a : Type} -> Rep a -> a -> String
+| f r x =
+|   let s = case r of
+|         RI -> "${x}"
+|         RS -> x
+|         RF -> if x > 1.0 then "big" else "small"
+|         o -> "other"
+|       n = stringByteLength s
+|   in s ++ "/${n}"
+| g : {a : Type} -> Rep a -> a -> a
+| g r x = case r of
+|   RI -> let y = x + 1 in y * 2
+|   RS -> let y = x ++ "!" in y ++ y
+|   RF -> x * 2.0
+|   RP p q -> (case x of (a, b) -> (g p a, g q b))
+|   o -> x
+| h : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (String, a, String)
+| h r x = (f r x, g r x, f r (g r x))
+| (h RI 3, h RS "ab", h RF 0.75, case h (RP RI RF) (1, 2.5) of (a, b, c) -> b)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+f : {a : Type} -> Rep a -> a -> String
+g : {a : Type} -> (_ : [0..1] Rep a) -> a -> a
+h : {a : Type} -> (r : Rep a) -> (x : a) -> (String, a, String)
+: ((String, Int, String), (String, String, String), (String, Float, String), Int, Float)
+
+| -- local-functions
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| rp : {a : Type} -> Rep a -> (n : [] Int) -> (x : [] a) -> a
+| rp RI n x = go n 0
+|   where go : Int -> Int -> Int
+|         go i acc = if i <= 0 then acc else go (i - 1) (acc + x)
+| rp RS n x = go n
+|   where go : Int -> String
+|         go i = if i <= 0 then "" else x ++ go (i - 1)
+| rp RF n x = let go : Int -> Float
+|                 go i = if i <= 0 then 0.0 else x + go (i - 1)
+|             in go n
+| rp o n x = x
+| cnt : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| cnt r x = go 3
+|   where go : Int -> Int
+|         go i = if i <= 0 then w r x else 1 + go (i - 1)
+|         w : {b : Type} -> Rep b -> b -> Int
+|         w RI n = n
+|         w RS s = stringByteLength s
+|         w o b = 0
+| (rp RI 3 5, rp RS 3 "ab", rp RF 2 1.25, rp RB 9 True, cnt RI 4, cnt RS "four", cnt RF 2.5)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+rp : {a : Type} -> (_ : [0..1] Rep a) -> (n : Int) -> (x : a) -> a
+cnt : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+: (Int, String, Float, Bool, Int, Int, Int)
+
+| -- results-by-rep
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 3
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| read : {a : Type} -> Rep a -> String -> Maybe a
+| read RI s = Just (stringByteLength s)
+| read RS s = Just s
+| read RB s = if s == "true" then Just True else (if s == "false" then Just False else Nothing)
+| read o s = Nothing
+| (mk RI + 1, mk RS ++ "t", mk (RP RF (RL RB)), mk (RA RI RF) 4, len (mk (RL (RL RI))), read RI "four", read RB "true", read RF "1")
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+read : {a : Type} -> (_ : [0..1] Rep a) -> String -> Maybe a
+: (Int, String, (Float, List Bool), Float, Int, Maybe Int, Maybe Bool, Maybe Float)
+
+| -- rep-operation
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| effect Io where
+|   ask : {a : Type} -> Rep a -> a
+|   tell : {a : Type} -> Rep a -> a -> ()
+| p : () -> String ! Io
+| p u =
+|   let n = ask RI
+|       s = ask RS
+|       x = ask RF
+|   in case (tell RI (n + 1), tell RS (s ++ "."), tell RF x) of (a, b, c) -> s ++ "${n}"
+| run : (() -> String ! Io) -> (String, String)
+| run f = handle f () with
+|   return r -> (r, "")
+|   ask r k -> case r of { RI -> k 7; RS -> k "seven"; RF -> k 7.5; o -> ("no", "no") }
+|   tell r x k -> case r of
+|     RI -> case k () of (a, l) -> (a, "${x}," ++ l)
+|     RS -> case k () of (a, l) -> (a, x ++ "," ++ l)
+|     RF -> case k () of (a, l) -> (a, (if x > 7.0 then "f," else "g,") ++ l)
+|     o -> k ()
+| run p
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Io : Effect
+ask : {a : Type} -> Rep a -> a ! Io
+tell : {a : Type} -> Rep a -> a -> () ! Io
+p : () -> String ! Io
+run : (_ : [1] () -> String ! Io) -> (String, String)
+: (String, String)
+
+| -- records-of-reps
+| data Rep : Type -> Type where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+| use Rep.*
+| trait Ty (a : Type) where
+|   rep : Rep a
+| instance Ty Int where
+|   rep = RI
+| instance Ty String where
+|   rep = RS
+| instance Ty Float where
+|   rep = RF
+| sh : {a : Type} -> (r : [] Rep a) -> a -> String
+| sl : {a : Type} -> (r : [] Rep a) -> List a -> String
+| sh RI n = "${n}"
+| sh RS s = s
+| sh RF x = if x > 1.0 then ">1" else "<=1"
+| sh RB b = if b then "T" else "F"
+| sl r Nil = ""
+| sl r (x :: xs) = sh r x ++ " " ++ sl r xs
+| show : {a : Type} -> Ty a => a -> String
+| show x = sh rep x
+| shows : {a : Type} -> Ty a => List a -> String
+| shows xs = sl rep xs
+| (show 3, show "a", shows (2.5 :: 0.5 :: Nil), shows ("a" :: "b" :: Nil))
+Rep : Type -> Type
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Ty : (a : Type) -> Type
+Ty.Ty : {a : Type} -> (rep : [1] Rep a) -> Ty a
+Ty.rep : {a : Type} -> (self : [0..1] Ty a) -> Rep a
+rep : {a : Type} -> {auto self : Ty a} -> Rep a
+#instance@ : Ty Int
+#instance@ : Ty String
+#instance@ : Ty Float
+sh : {a : Type} -> (r : Rep a) -> a -> String
+sl : {a : Type} -> (r : Rep a) -> List a -> String
+show : {a : Type} -> Ty a => a -> String
+shows : {a : Type} -> Ty a => List a -> String
+: (String, String, String, String)
+
+| -- typed-query
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Col : Type -> Type where
+|   Id : Col Int
+|   Name : Col String
+|   Score : Col Float
+| data Q : Type -> Type 1 where
+|   Sel : {a : Type} -> Col a -> Q a
+|   Both : {a b : Type} -> Q a -> Q b -> Q (a, b)
+|   Map : {a b : Type} -> (a -> b) -> Q a -> Q b
+| data Pd : Type 1 where
+|   All : Pd
+|   Eq : {a : Type} -> Rep a -> Col a -> a -> Pd
+|   And : Pd -> Pd -> Pd
+| record Row = { id : Int, name : String, score : Float }
+| col : {a : Type} -> Col a -> Row -> a
+| col Col.Id r = r.id
+| col Col.Name r = r.name
+| col Col.Score r = r.score
+| q1 : {a : Type} -> Q a -> (r : [] Row) -> a
+| q1 (Q.Sel c) r = col c r
+| q1 (Q.Both p q) r = (q1 p r, q1 q r)
+| q1 (Q.Map f q) r = f (q1 q r)
+| eq : {a : Type} -> Rep a -> a -> a -> Bool
+| eq RI x y = x == y
+| eq RS x y = x == y
+| eq RF x y = x == y
+| eq r x y = False
+| ok : Pd -> (r : [] Row) -> Bool
+| ok Pd.All r = True
+| ok (Pd.Eq t c v) r = eq t (col c r) v
+| ok (Pd.And p q) r = if ok p r then ok q r else False
+| one : {a : Type} -> Q a -> Pd -> (r : [] Row) -> List a -> List a
+| one q p r rest = if ok p r then q1 q r :: rest else rest
+| sel : {a : Type} -> (q : [] Q a) -> (p : [] Pd) -> List Row -> List a
+| sel q p Nil = Nil
+| sel q p (r :: rs) = one q p r (sel q p rs)
+| db : List Row
+| db = Row { id = 1, name = "a", score = 0.5 } :: Row { id = 2, name = "b", score = 2.5 } :: Row { id = 3, name = "b", score = 3.5 } :: Nil
+| (sel (Q.Both (Q.Sel Col.Id) (Q.Map (\x -> x * 2.0) (Q.Sel Col.Score))) (Pd.Eq RS Col.Name "b") db, sel (Q.Sel Col.Name) (Pd.And (Pd.Eq RI Col.Id 1) (Pd.Eq RF Col.Score 0.5)) db)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Col : Type -> Type
+Col.Id : Col Int
+Col.Name : Col String
+Col.Score : Col Float
+Q : Type -> Type 1
+Q.Sel : {a : Type} -> (_ : [1] Col a) -> Q a
+Q.Both : {a : Type} -> {b : Type} -> (_ : [1] Q a) -> (_ : [1] Q b) -> Q (a, b)
+Q.Map : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> Q a -> Q b
+Pd : Type 1
+Pd.All : Pd
+Pd.Eq : {a : Type} -> Rep a -> Col a -> a -> Pd
+Pd.And : (_ : [1] Pd) -> (_ : [1] Pd) -> Pd
+Row : Type
+Row.Row : (id : [1] Int) -> (name : [1] String) -> (score : [1] Float) -> Row
+Row.id : (self : [0..1] Row) -> Int
+Row.name : (self : [0..1] Row) -> String
+Row.score : (self : [0..1] Row) -> Float
+col : {a : Type} -> (_ : [1] Col a) -> (_ : [0..1] Row) -> a
+q1 : {a : Type} -> (_ : [1] Q a) -> (r : Row) -> a
+eq : {a : Type} -> (_ : [0..1] Rep a) -> a -> a -> Bool
+ok : (_ : [0..1] Pd) -> (r : Row) -> Bool
+one : {a : Type} -> (_ : [0..1] Q a) -> (_ : [0..1] Pd) -> (r : Row) -> (_ : [1] List a) -> List a
+sel : {a : Type} -> (q : Q a) -> (p : Pd) -> List Row -> List a
+db : List Row
+: (List (Int, Float), List String)
+
+| -- units
+| data U = Metre | Second
+| data Qt : U -> Type where
+|   M : Float -> Qt U.Metre
+|   S : Float -> Qt U.Second
+| data Un : U -> Type where
+|   UM : Un U.Metre
+|   US : Un U.Second
+| add : {u : U} -> Qt u -> Qt u -> Qt u
+| add (Qt.M a) (Qt.M b) = Qt.M (a + b)
+| add (Qt.S a) (Qt.S b) = Qt.S (a + b)
+| mk : {u : U} -> Un u -> Float -> Qt u
+| mk Un.UM x = Qt.M x
+| mk Un.US x = Qt.S x
+| val : {u : U} -> Qt u -> Float
+| val (Qt.M x) = x
+| val (Qt.S x) = x
+| In : U -> Type
+| In U.Metre = Float
+| In U.Second = Int
+| raw : {u : U} -> Un u -> In u -> Float
+| raw Un.UM x = x
+| raw Un.US n = if n == 60 then 60.0 else 0.0
+| (val (add (mk Un.UM 1.5) (Qt.M 2.0)), val (mk Un.US 3.0), raw Un.UM 2.5, raw Un.US 60)
+U : Type
+U.Metre : U
+U.Second : U
+Qt : U -> Type
+Qt.M : (_ : [1] Float) -> Qt Metre
+Qt.S : (_ : [1] Float) -> Qt Second
+Un : U -> Type
+Un.UM : Un Metre
+Un.US : Un Second
+add : {u : U} -> (_ : [1] Qt u) -> (_ : [1] Qt u) -> Qt u
+mk : {u : U} -> (_ : [1] Un u) -> (_ : [1] Float) -> Qt u
+val : {u : U} -> (_ : [1] Qt u) -> Float
+In : (_ : [1] U) -> Type
+raw : {u : U} -> (_ : [1] Un u) -> In u -> Float
+: (Float, Float, Float, Float)
+
+| -- cps-typed
+| data Ex : Type -> Type 1 where
+|   V : {a : Type} -> a -> Ex a
+|   Add : Ex Int -> Ex Int -> Ex Int
+|   Mk : {a b : Type} -> Ex a -> Ex b -> Ex (a, b)
+|   If : {a : Type} -> Ex Bool -> Ex a -> Ex a -> Ex a
+|   Lt : Ex Int -> Ex Int -> Ex Bool
+| ev : {a r : Type} -> Ex a -> (k : [] (a -> r)) -> r
+| ev (Ex.V x) k = k x
+| ev (Ex.Add x y) k = ev x (\a -> ev y (\b -> k (a + b)))
+| ev (Ex.Mk x y) k = ev x (\a -> ev y (\b -> k (a, b)))
+| ev (Ex.If c t e) k = ev c (\b -> if b then ev t k else ev e k)
+| ev (Ex.Lt x y) k = ev x (\a -> ev y (\b -> k (a < b)))
+| (ev (Ex.Add (Ex.V 1) (Ex.V 2)) (\n -> "${n}"), ev (Ex.Mk (Ex.V "a") (Ex.V 2.5)) (\p -> p), ev (Ex.If (Ex.Lt (Ex.V 1) (Ex.V 2)) (Ex.V 0.5) (Ex.V 1.5)) (\x -> x * 3.0), ev (Ex.V (\n -> n + 1)) (\f -> f 1))
+Ex : Type -> Type 1
+Ex.V : {a : Type} -> (_ : [1] a) -> Ex a
+Ex.Add : (_ : [1] Ex Int) -> (_ : [1] Ex Int) -> Ex Int
+Ex.Mk : {a : Type} -> {b : Type} -> (_ : [1] Ex a) -> (_ : [1] Ex b) -> Ex (a, b)
+Ex.If : {a : Type} -> (_ : [1] Ex Bool) -> (_ : [1] Ex a) -> (_ : [1] Ex a) -> Ex a
+Ex.Lt : (_ : [1] Ex Int) -> (_ : [1] Ex Int) -> Ex Bool
+ev : {a : Type} -> {r : Type} -> Ex a -> (k : a -> r) -> r
+: (String, (String, Float), Float, Int)
+
+| -- commands-with-effects
+| data Ex : Type -> Type 1 where
+|   Get : Ex Int
+|   Set : Int -> Ex ()
+|   Try : {a : Type} -> Ex a -> Ex (Maybe a)
+|   Pair : {a b : Type} -> Ex a -> Ex b -> Ex (a, b)
+|   Map : {a b : Type} -> (a -> b) -> Ex a -> Ex b
+| effect S where
+|   get : () -> Int
+|   set : Int -> ()
+| ev : {a : Type} -> Ex a -> a ! S
+| ev Ex.Get = get ()
+| ev (Ex.Set n) = set n
+| ev (Ex.Try x) = Just (ev x)
+| ev (Ex.Pair x y) = let a = ev x in (a, ev y)
+| ev (Ex.Map f x) = f (ev x)
+| st : {a : Type} -> (() -> a ! S) -> Int -> (a, Int)
+| st f = handle f () with
+|   return r -> \n -> (r, n)
+|   get u k -> \n -> dup k n
+|   set m k -> \n -> k () m
+| dup : {a : Type} -> (Int -> Int -> a) -> (n : [] Int) -> a
+| dup k n = k n n
+| st (\u -> ev (Ex.Pair (Ex.Map (\n -> n * 2) Ex.Get) (Ex.Pair (Ex.Set 9) (Ex.Try (Ex.Map (\n -> "${n}") Ex.Get))))) 5
+Ex : Type -> Type 1
+Ex.Get : Ex Int
+Ex.Set : (_ : [1] Int) -> Ex ()
+Ex.Try : {a : Type} -> (_ : [1] Ex a) -> Ex (Maybe a)
+Ex.Pair : {a : Type} -> {b : Type} -> (_ : [1] Ex a) -> (_ : [1] Ex b) -> Ex (a, b)
+Ex.Map : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> Ex a -> Ex b
+S : Effect
+get : () -> Int ! S
+set : Int -> () ! S
+ev : {a : Type} -> Ex a -> a ! S
+st : {a : Type} -> (_ : [1] () -> a ! S) -> Int -> (a, Int)
+dup : {a : Type} -> (_ : [1] Int -> Int -> a) -> (n : Int) -> a
+: ((Int, (), Maybe String), Int)
+
+| -- partial-and-map
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| si : {a : Type} -> Rep a -> a -> Int
+| si RI n = n
+| si RS s = stringByteLength s
+| si RF x = if x > 1.0 then 2 else 1
+| si o x = 0
+| map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+| map f Nil = Nil
+| map f (x :: xs) = f x :: map f xs
+| each : {a : Type} -> (r : [] Rep a) -> List a -> List Int
+| each r xs = map (si r) xs
+| fn : {a : Type} -> Rep a -> a -> a -> a
+| fn RI = \x y -> x + y
+| fn RS = \x y -> x ++ y
+| fn RF = \x y -> x * y
+| fn o = \x y -> y
+| fold : {a b : Type} -> (f : [] (a -> b -> b)) -> b -> List a -> b
+| fold f z Nil = z
+| fold f z (x :: xs) = f x (fold f z xs)
+| tot : {a : Type} -> Rep a -> a -> List a -> a
+| tot r z xs = fold (fn r) z xs
+| (map (si RS) ("a" :: "bcd" :: Nil), each RF (0.5 :: 1.5 :: Nil), tot RI 0 (1 :: 2 :: 3 :: Nil), tot RS "." ("a" :: "b" :: Nil), tot RF 1.0 (2.0 :: 2.5 :: Nil), fn RB True False)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+si : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+map : {a : Type} -> {b : Type} -> (f : a -> b) -> List a -> List b
+each : {a : Type} -> (r : Rep a) -> List a -> List Int
+fn : {a : Type} -> (_ : [0..1] Rep a) -> a -> a -> a
+fold : {a : Type} -> {b : Type} -> (f : a -> b -> b) -> b -> List a -> b
+tot : {a : Type} -> Rep a -> a -> List a -> a
+: (List Int, List Int, Int, String, Float, Bool)
+
+| -- captured-then-known
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| cl : {a : Type} -> (x : [] a) -> (r : [] Rep a) -> (Int -> String)
+| cl x r = \n -> case r of
+|   RI -> "${x + n}"
+|   RS -> if n > 0 then x ++ "+" else x
+|   RF -> if x > 2.0 then "big" else "small"
+|   o -> "?"
+| lo : {a : Type} -> (x : [] a) -> (r : [] Rep a) -> (n : [] Int) -> a
+| lo x r n = case r of
+|   RI -> let go : Int -> Int
+|             go i = if i <= 0 then x else go (i - 1) + x
+|         in go n
+|   RS -> let go : Int -> a
+|             go i = if i <= 0 then x else go (i - 1) ++ x
+|         in go n
+|   RF -> let go : Int -> a
+|             go i = if i <= 0 then x else go (i - 1) + w
+|             w : Float
+|             w = x * 2.0
+|         in go n
+|   o -> x
+| pr : {a b : Type} -> (p : [] (a, b)) -> Rep a -> Rep b -> String
+| pr (x, y) RI RS = y ++ "${x}"
+| pr (x, y) RS RI = x ++ "${y}"
+| pr (x, y) RF s = case s of { RF -> if x > y then "gt" else "le"; RI -> "${y}"; o -> "o" }
+| pr p r s = "none"
+| (cl 3 RI 4, cl "a" RS 1, cl 2.5 RF 0, lo 5 RI 3, lo "ab" RS 3, lo 1.5 RF 3, pr (1, "a") RI RS, pr ("b", 2) RS RI, pr (2.5, 1.5) RF RF, pr (0.5, 9) RF RI)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+cl : {a : Type} -> (x : a) -> (r : Rep a) -> Int -> String
+lo : {a : Type} -> (x : a) -> (r : Rep a) -> (n : Int) -> a
+pr : {a : Type} -> {b : Type} -> (p : (a, b)) -> (_ : [0..1] Rep a) -> (_ : [0..1] Rep b) -> String
+: (String, String, String, Int, String, Float, String, String, String, String)
+
+| -- arrays-and-cells
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| sum : {a : Type} -> Rep a -> (xs : [] Array a) -> a -> a
+| sum RI xs z = arrayGetOr 0 xs 0 + arrayGetOr 0 xs 1 + z
+| sum RF xs z = arrayGetOr 0.0 xs 0 * 2.0 + z
+| sum RS xs z = arrayGetOr "-" xs 5 ++ arrayGetOr "-" xs 0 ++ z
+| sum o xs z = z
+| put : {a : Type} -> Rep a -> Array a -> a -> Array a
+| put RI xs x = arrayPush xs (x + 1)
+| put RS xs x = arrayPush xs (x ++ "!")
+| put o xs x = arrayPush xs x
+| data Cell (a : Type) = Cell a (Array a)
+| up : {a : Type} -> Rep a -> Cell a -> Cell a
+| up RI (Cell.Cell x xs) = Cell.Cell (x * 10) (arrayPush xs x)
+| up RF (Cell.Cell x xs) = Cell.Cell (x * 10.0) (arrayPush xs x)
+| up r (Cell.Cell x xs) = Cell.Cell x (arrayPush xs x)
+| (sum RI #[1; 2] 3, sum RF #[1.5;] 0.5, sum RS #["a";] "z", put RI #[1;] 5, put RS #["q";] "r", put RF #[0.5;] 1.5, up RI (Cell.Cell 4 #[1;]), up RF (Cell.Cell 0.5 #[2.5;]), up RS (Cell.Cell "s" #["t";]))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+sum : {a : Type} -> (_ : [0..1] Rep a) -> (xs : Array a) -> (_ : [1] a) -> a
+put : {a : Type} -> (_ : [0..1] Rep a) -> (_ : [1] Array a) -> (_ : [1] a) -> Array a
+Cell : (a : Type) -> Type
+Cell.Cell : {a : Type} -> (_ : [1] a) -> (_ : [1] Array a) -> Cell a
+up : {a : Type} -> (_ : [0..1] Rep a) -> Cell a -> Cell a
+: (Int, Float, String, Array Int, Array String, Array Float, Cell Int, Cell Float, Cell String)
+
+| -- equal-variables
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| via : {a b c : Type} -> Eq a b -> Eq b c -> (a -> c -> Int) -> a -> b -> Int
+| via Eq.Re Eq.Re f x y = f y x
+| th : {a b : Type} -> Eq a b -> Rep b -> a -> Int
+| th Eq.Re RI x = x + 1
+| th Eq.Re RS x = stringByteLength x
+| th Eq.Re RF x = if x > 1.0 then 1 else 0
+| th Eq.Re o x = 0 - 1
+| li : {a b : Type} -> Eq a b -> (x : [] a) -> (y : [] b) -> List b
+| li Eq.Re x y = x :: y :: x :: Nil
+| pa : {a b c d : Type} -> Eq a c -> Eq b d -> (a, b) -> (c, d)
+| pa Eq.Re Eq.Re p = p
+| fu : {a b c : Type} -> Eq a b -> (b -> c) -> a -> c
+| fu Eq.Re f = \x -> f x
+| (via Eq.Re Eq.Re (\a b -> a - b) 3 10, th Eq.Re RI 4, th Eq.Re RS "abc", th Eq.Re RF 2.5, li Eq.Re 0.5 1.5, pa Eq.Re Eq.Re ("a", 2), fu Eq.Re (\s -> stringByteLength s) "abcd")
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+via : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] Eq a b) -> (_ : [1] Eq b c) -> (_ : [1] a -> c -> Int) -> a -> b -> Int
+th : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [0..1] Rep b) -> a -> Int
+li : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (x : a) -> (y : b) -> List b
+pa : {a : Type} -> {b : Type} -> {c : Type} -> {d : Type} -> (_ : [1] Eq a c) -> (_ : [1] Eq b d) -> (_ : [1] (a, b)) -> (c, d)
+fu : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] Eq a b) -> (_ : [1] b -> c) -> a -> c
+: (Int, Int, Int, Int, List Float, (String, Int), Int)
+
+| -- families-and-reps
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| Of : Bool -> Type
+| Of True = Int
+| Of False = String
+| rep : (b : Bool) -> Rep (Of b)
+| rep True = RI
+| rep False = RS
+| pick : (b : Bool) -> Of b
+| pick True = 3
+| pick False = "no"
+| sh : {a : Type} -> Rep a -> a -> String
+| sh RI n = "${n}"
+| sh RS s = s
+| sh o x = "?"
+| go : (b : [] Bool) -> String
+| go b = sh (rep b) (pick b)
+| bo : (b : [] Bool) -> {a : Type} -> Rep a -> a -> Of b -> String
+| bo True RI x y = "${x + y}"
+| bo True RS x y = x ++ "${y}"
+| bo False RI x y = y ++ "${x}"
+| bo False RF x y = if x > 1.0 then y else ""
+| bo b r x y = "-"
+| mk : (b : [] Bool) -> {a : Type} -> Rep a -> (a -> Of b) -> Of b
+| mk b RI f = f 5
+| mk b RS f = f "five"
+| mk b o f = pick b
+| (go True, go False, bo True RI 1 2, bo True RS "a" 2, bo False RI 1 "b", bo False RF 2.5 "c", bo True RF 1.0 2, mk True RS (\s -> stringByteLength s), mk False RI (\n -> "${n}"), mk True RF (\x -> 0))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Of : (_ : [1] Bool) -> Type
+rep : (b : [1] Bool) -> Rep (Of b)
+pick : (b : [1] Bool) -> Of b
+sh : {a : Type} -> (_ : [0..1] Rep a) -> a -> String
+go : (b : Bool) -> String
+bo : (b : Bool) -> {a : Type} -> (_ : [0..1] Rep a) -> a -> Of b -> String
+mk : (b : Bool) -> {a : Type} -> (_ : [0..1] Rep a) -> (_ : [0..1] a -> Of b) -> Of b
+: (String, String, String, String, String, String, String, Int, String, Int)
+
+| -- json-like
+| data Ty : Type -> Type 1 where
+|   Nm : Ty Int
+|   St : Ty String
+|   Ls : {a : Type} -> Ty a -> Ty (List a)
+|   Ob : {a b : Type} -> String -> Ty a -> Ty b -> Ty (a, b)
+|   En : Ty ()
+| data Js = N Int | S String | A (List Js) | O (List (String, Js))
+| enc : {a : Type} -> (t : [] Ty a) -> a -> Js
+| encL : {a : Type} -> (t : [] Ty a) -> List a -> List Js
+| flds : {a : Type} -> (t : [] Ty a) -> a -> List (String, Js)
+| enc Ty.Nm n = Js.N n
+| enc Ty.St s = Js.S s
+| enc (Ty.Ls t) xs = Js.A (encL t xs)
+| enc (Ty.Ob k t u) (x, y) = Js.O ((k, enc t x) :: flds u y)
+| enc Ty.En u = Js.O Nil
+| encL t Nil = Nil
+| encL t (x :: xs) = enc t x :: encL t xs
+| flds (Ty.Ob k t u) (x, y) = (k, enc t x) :: flds u y
+| flds t x = Nil
+| txt : Js -> String
+| txtL : List Js -> String
+| txtO : List (String, Js) -> String
+| txt (Js.N n) = "${n}"
+| txt (Js.S s) = "'" ++ s ++ "'"
+| txt (Js.A xs) = "[" ++ txtL xs ++ "]"
+| txt (Js.O fs) = "{" ++ txtO fs ++ "}"
+| txtL Nil = ""
+| txtL (x :: xs) = txt x ++ "," ++ txtL xs
+| txtO Nil = ""
+| txtO ((k, v) :: r) = k ++ ":" ++ txt v ++ "," ++ txtO r
+| dec : {a : Type} -> Ty a -> Js -> Maybe a
+| decL : {a : Type} -> (t : [] Ty a) -> List Js -> Maybe (List a)
+| dec Ty.Nm (Js.N n) = Just n
+| dec Ty.St (Js.S s) = Just s
+| dec (Ty.Ls t) (Js.A xs) = decL t xs
+| dec Ty.En j = Just ()
+| dec t j = Nothing
+| decL t Nil = Just Nil
+| decL t (x :: xs) = case dec t x of
+|   Just y -> case decL t xs of { Just ys -> Just (y :: ys); Nothing -> Nothing }
+|   Nothing -> Nothing
+| person : Ty (String, (Int, (List Int, ())))
+| person = Ty.Ob "name" Ty.St (Ty.Ob "age" Ty.Nm (Ty.Ob "xs" (Ty.Ls Ty.Nm) Ty.En))
+| (txt (enc person ("Ann", (41, (1 :: 2 :: Nil, ())))), dec (Ty.Ls Ty.St) (Js.A (Js.S "a" :: Js.S "b" :: Nil)), dec (Ty.Ls Ty.Nm) (Js.A (Js.N 1 :: Js.S "b" :: Nil)), dec Ty.Nm (Js.N 4))
+Ty : Type -> Type 1
+Ty.Nm : Ty Int
+Ty.St : Ty String
+Ty.Ls : {a : Type} -> (_ : [1] Ty a) -> Ty (List a)
+Ty.Ob : {a : Type} -> {b : Type} -> (_ : [1] String) -> (_ : [1] Ty a) -> (_ : [1] Ty b) -> Ty (a, b)
+Ty.En : Ty ()
+Js : Type
+Js.N : (_ : [1] Int) -> Js
+Js.S : (_ : [1] String) -> Js
+Js.A : (_ : [1] List Js) -> Js
+Js.O : (_ : [1] List (String, Js)) -> Js
+enc : {a : Type} -> (t : Ty a) -> a -> Js
+encL : {a : Type} -> (t : Ty a) -> List a -> List Js
+flds : {a : Type} -> (t : Ty a) -> a -> List (String, Js)
+txt : Js -> String
+txtL : List Js -> String
+txtO : List (String, Js) -> String
+dec : {a : Type} -> Ty a -> Js -> Maybe a
+decL : {a : Type} -> (t : Ty a) -> List Js -> Maybe (List a)
+person : Ty (String, Int, List Int, ())
+: (String, Maybe (List String), Maybe (List Int), Maybe Int)
+
+| -- zipper-typed-path
+| data Path : Type -> Type -> Type 1 where
+|   Here : {a : Type} -> Path a a
+|   Left : {a b c : Type} -> Path a (b, c) -> Path a b
+|   Right : {a b c : Type} -> Path a (b, c) -> Path a c
+| get : {a b : Type} -> Path a b -> a -> b
+| get Path.Here x = x
+| get (Path.Left p) x = case get p x of (u, v) -> u
+| get (Path.Right p) x = case get p x of (u, v) -> v
+| upd : {a b : Type} -> Path a b -> (b -> b) -> a -> a
+| upd Path.Here f x = f x
+| upd (Path.Left p) f x = upd p (\q -> case q of (u, v) -> (f u, v)) x
+| upd (Path.Right p) f x = upd p (\q -> case q of (u, v) -> (u, f v)) x
+| t : ((Int, String), (Float, Bool))
+| t = ((1, "a"), (2.5, True))
+| (get (Path.Right (Path.Left Path.Here)) t, get (Path.Left (Path.Right Path.Here)) t, upd (Path.Left (Path.Left Path.Here)) (\n -> n + 1) t, upd (Path.Left (Path.Right Path.Here)) (\x -> x * 2.0) t)
+Path : Type -> Type -> Type 1
+Path.Here : {a : Type} -> Path a a
+Path.Left : {a : Type} -> {b : Type} -> {c : Type} -> Path a (b, c) -> Path a b
+Path.Right : {a : Type} -> {b : Type} -> {c : Type} -> Path a (b, c) -> Path a c
+get : {a : Type} -> {b : Type} -> (_ : [1] Path a b) -> (_ : [0..1] a) -> b
+upd : {a : Type} -> {b : Type} -> (_ : [1] Path a b) -> (_ : [1] b -> b) -> a -> a
+t : ((Int, String), Float, Bool)
+: (String, Float, ((Int, String), Float, Bool), (Int, String), Float, Bool)
+
+| -- typed-regex-parser
+| data Re : Type -> Type 1 where
+|   Ch : Char -> Re Char
+|   Eps : {a : Type} -> a -> Re a
+|   Sq : {a b : Type} -> Re a -> Re b -> Re (a, b)
+|   Al : {a : Type} -> Re a -> Re a -> Re a
+|   Mp : {a b : Type} -> (a -> b) -> Re a -> Re b
+|   Op : {a : Type} -> Re a -> Re (Maybe a)
+| pa : {a : Type} -> Re a -> (cs : [] List Char) -> Maybe (a, List Char)
+| pa (Re.Ch c) Nil = Nothing
+| pa (Re.Ch c) (d :: ds) = if c == d then Just (d, ds) else Nothing
+| pa (Re.Eps x) cs = Just (x, cs)
+| pa (Re.Sq p q) cs = case pa p cs of
+|   Just (x, r) -> case pa q r of { Just (y, s) -> Just ((x, y), s); Nothing -> Nothing }
+|   Nothing -> Nothing
+| pa (Re.Al p q) cs = case pa p cs of { Just r -> Just r; Nothing -> pa q cs }
+| pa (Re.Mp f p) cs = case pa p cs of { Just (x, r) -> Just (f x, r); Nothing -> Nothing }
+| pa (Re.Op p) cs = case pa p cs of { Just (x, r) -> Just (Just x, r); Nothing -> Just (Nothing, cs) }
+| dig : Re Int
+| dig = Re.Al (Re.Mp (\c -> 1) (Re.Ch '1')) (Re.Mp (\c -> 2) (Re.Ch '2'))
+| h : (Int, Maybe Char) -> Float
+| h (a, b) = if a == 1 then 1.5 else 2.5
+| nu : Re Float
+| nu = Re.Mp h (Re.Sq dig (Re.Op (Re.Ch 'x')))
+| (pa (Re.Sq dig (Re.Op (Re.Ch 'x'))) ('2' :: 'x' :: 'y' :: Nil), pa nu ('1' :: Nil), pa nu ('x' :: Nil))
+Re : Type -> Type 1
+Re.Ch : (_ : [1] Char) -> Re Char
+Re.Eps : {a : Type} -> (_ : [1] a) -> Re a
+Re.Sq : {a : Type} -> {b : Type} -> (_ : [1] Re a) -> (_ : [1] Re b) -> Re (a, b)
+Re.Al : {a : Type} -> (_ : [1] Re a) -> (_ : [1] Re a) -> Re a
+Re.Mp : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> Re a -> Re b
+Re.Op : {a : Type} -> (_ : [1] Re a) -> Re (Maybe a)
+pa : {a : Type} -> Re a -> (cs : List Char) -> Maybe (a, List Char)
+dig : Re Int
+h : (Int, Maybe Char) -> Float
+nu : Re Float
+: (Maybe ((Int, Maybe Char), List Char), Maybe (Float, List Char), Maybe (Float, List Char))
+
+| -- optional-function-never-given: a call that never happens
+| -- 1 no generics at all
+| f : Maybe (Int -> Int) -> Int
+| f Nothing = 0
+| f (Just g) = g 1
+| h : Maybe (String -> Int) -> Int
+| h Nothing = 0
+| h (Just g) = g "ab"
+| (f Nothing, h (Just (\s -> stringByteLength s)))
+f : (_ : [1] Maybe (Int -> Int)) -> Int
+h : (_ : [1] Maybe (String -> Int)) -> Int
+: (Int, Int)
+
+| -- generic-optional-callback: a call that never happens
+| -- 3 with Maybe, one caller has no callback
+| run : {a : Type} -> (x : a) -> Maybe (a -> Int) -> Int
+| run x Nothing = 0
+| run x (Just g) = g x
+| two : Maybe (Float -> Int) -> Int
+| two m = case m of { Just g -> g 2.5; Nothing -> 1 }
+| (run 3 Nothing, two (Just (\x -> floor x)))
+run : {a : Type} -> (x : a) -> (_ : [1] Maybe (a -> Int)) -> Int
+two : (_ : [1] Maybe (Float -> Int)) -> Int
+: (Int, Int)
+
+| -- event-bus: a call that never happens
+| -- 13 an event bus with optional typed listeners in a record per event type
+| data Ev = Key Char | Click Int Int | Quit
+| record Ls = { key : List (Char -> String), click : List (Int -> Int -> String) }
+| fireK : List (Char -> String) -> (c : [] Char) -> String
+| fireK Nil c = ""
+| fireK (f :: fs) c = f c ++ fireK fs c
+| fireC : List (Int -> Int -> String) -> (x y : [] Int) -> String
+| fireC Nil x y = ""
+| fireC (f :: fs) x y = f x y ++ fireC fs x y
+| go : (l : [] Ls) -> Ev -> String
+| go l (Ev.Key c) = fireK l.key c
+| go l (Ev.Click x y) = fireC l.click x y
+| go l Ev.Quit = "bye"
+| ls : Ls
+| ls = Ls { key = Nil, click = (\x y -> "(${x},${y})") :: Nil }
+| (go ls (Ev.Key 'a'), go ls (Ev.Click 3 4), go ls Ev.Quit)
+Ev : Type
+Ev.Key : (_ : [1] Char) -> Ev
+Ev.Click : (_ : [1] Int) -> (_ : [1] Int) -> Ev
+Ev.Quit : Ev
+Ls : Type
+Ls.Ls : (key : [1] List (Char -> String)) -> (click : [1] List (Int -> Int -> String)) -> Ls
+Ls.key : (self : [0..1] Ls) -> List (Char -> String)
+Ls.click : (self : [0..1] Ls) -> List (Int -> Int -> String)
+fireK : (_ : [1] List (Char -> String)) -> (c : Char) -> String
+fireC : (_ : [1] List (Int -> Int -> String)) -> (x : Int) -> (y : Int) -> String
+go : (l : Ls) -> Ev -> String
+ls : Ls
+: (String, String, String)
+
+| -- command-table-std-map: a call that never happens
+| -- 1 a command table: names to actions, some with none of a kind
+| use Std.Collections.Map (Map)
+| tab : Map String (Int -> Int)
+| tab = Std.Collections.Map.fromList (("inc", \n -> n + 1) :: ("dbl", \n -> n * 2) :: Nil)
+| tbs : Map String (String -> String)
+| tbs = Std.Collections.Map.empty
+| r1 : String -> Int -> Int
+| r1 k n = case Std.Collections.Map.lookup k tab of { Nothing -> n; Just f -> f n }
+| r2 : String -> String -> String
+| r2 k n = case Std.Collections.Map.lookup k tbs of { Nothing -> n; Just f -> f n }
+| (r1 "inc" 3, r1 "zz" 3, r2 "a" "b")
+tab : MapBy String (instance Ord String) (Int -> Int)
+tbs : MapBy String (instance Ord String) (String -> String)
+r1 : String -> Int -> Int
+r2 : String -> String -> String
+: (Int, Int, String)
+
+| -- list-of-functions-empty: a call that never happens
+| -- 5 two lists, separately used
+| run : {a : Type} -> (x : [] a) -> List (a -> a) -> a
+| run x Nil = x
+| run x (g :: gs) = run (g x) gs
+| go : List (String -> String) -> String
+| go Nil = ""
+| go (g :: gs) = g "a" ++ go gs
+| (run 3 Nil, go ((\s -> s ++ "b") :: Nil))
+run : {a : Type} -> (x : a) -> List (a -> a) -> a
+go : (_ : [1] List (String -> String)) -> String
+: (Int, String)
+
+| -- menu: a call that never happens
+| -- 3 a menu with actions, of which none is of one kind
+| data Item = Label String | Button String (Maybe (Int -> String)) | Field String (Maybe (String -> String))
+| show1 : Item -> String
+| show1 (Item.Label s) = s
+| show1 (Item.Button s a) = case a of { Nothing -> s; Just g -> g 3 }
+| show1 (Item.Field s a) = case a of { Nothing -> s; Just g -> g s }
+| (show1 (Item.Label "x"), show1 (Item.Button "b" Nothing), show1 (Item.Field "f" (Just (\s -> s ++ "!"))))
+Item : Type
+Item.Label : (_ : [1] String) -> Item
+Item.Button : (_ : [1] String) -> (_ : [1] Maybe (Int -> String)) -> Item
+Item.Field : (_ : [1] String) -> (_ : [1] Maybe (String -> String)) -> Item
+show1 : Item -> String
+: (String, String, String)
+
+| -- middleware: a call that never happens
+| -- 14 a pipeline of optional middleware
+| Mw : Type
+| Mw = (String -> String) -> String -> String
+| comp : List Mw -> (String -> String) -> String -> String
+| comp Nil h = h
+| comp (m :: ms) h = m (comp ms h)
+| after : List (Int -> Int) -> Int -> Int
+| after Nil n = n
+| after (f :: fs) n = after fs (f n)
+| (comp ((\h s -> "<" ++ h s ++ ">") :: Nil) (\s -> s ++ "!") "x", after Nil 200)
+Mw : Type
+comp : List ((String -> String) -> String -> String) -> (String -> String) -> String -> String
+after : List (Int -> Int) -> Int -> Int
+: (String, Int)
+
+| -- typed-command
+| data Rep : Type -> Type where
+|   RI : Rep Int
+|   RS : Rep String
+| si : {a : Type} -> Rep a -> a -> Int
+| si Rep.RI n = n
+| si Rep.RS s = stringByteLength s
+| (si Rep.RI 3, si Rep.RS "ab")
+Rep : Type -> Type
+Rep.RI : Rep Int
+Rep.RS : Rep String
+si : {a : Type} -> (_ : [1] Rep a) -> (_ : [0..1] a) -> Int
+: (Int, Int)
+
+| -- typed-keys-setter
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+|
+| -- 7 typed keys for a store, a setter
+| data Key : Type -> Type where
+|   Age : Key Int
+|   Name : Key String
+| record St = { age : Int, name : String }
+| gt : {a : Type} -> Key a -> St -> a
+| gt Key.Age s = s.age
+| gt Key.Name s = s.name
+| st : {a : Type} -> Key a -> a -> St -> St
+| st Key.Age n (St {age, name}) = St { age = n, name = name }
+| st Key.Name n (St {age, name}) = St { age = age, name = n }
+| s0 : St
+| s0 = St { age = 3, name = "a" }
+| (gt Key.Age s0, gt Key.Name s0, gt Key.Age (st Key.Age 5 s0), gt Key.Name (st Key.Name "b" s0))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+Key : Type -> Type
+Key.Age : Key Int
+Key.Name : Key String
+St : Type
+St.St : (age : [1] Int) -> (name : [1] String) -> St
+St.age : (self : [0..1] St) -> Int
+St.name : (self : [0..1] St) -> String
+gt : {a : Type} -> (_ : [1] Key a) -> (_ : [0..1] St) -> a
+st : {a : Type} -> (_ : [1] Key a) -> (_ : [1] a) -> (_ : [0..1] St) -> St
+s0 : St
+: (Int, String, Int, String)
+
+| -- typed-lambda-calculus
+| -- 1 expression language with variables, env typed by de Bruijn index
+| data Var : Type -> Type -> Type 1 where
+|   Vz : {g a : Type} -> Var (g, a) a
+|   Vs : {g a b : Type} -> Var g a -> Var (g, b) a
+| data Tm : Type -> Type -> Type 1 where
+|   V : {g a : Type} -> Var g a -> Tm g a
+|   Lam : {g a b : Type} -> Tm (g, a) b -> Tm g (a -> b)
+|   App : {g a b : Type} -> Tm g (a -> b) -> Tm g a -> Tm g b
+|   Lit : {g : Type} -> Int -> Tm g Int
+|   Add : {g : Type} -> Tm g Int -> Tm g Int -> Tm g Int
+| use Tm.*
+| lk : {g a : Type} -> Var g a -> g -> a
+| lk Var.Vz (e, x) = x
+| lk (Var.Vs v) (e, x) = lk v e
+| ev : {g a : Type} -> Tm g a -> (e : [] g) -> a
+| ev (V v) e = lk v e
+| ev (Lam b) e = \x -> ev b (e, x)
+| ev (App f x) e = (ev f e) (ev x e)
+| ev (Lit n) e = n
+| ev (Add x y) e = ev x e + ev y e
+| ev (App (Lam (Add (V Var.Vz) (Lit 3))) (App (App (Lam (Lam (V (Var.Vs Var.Vz)))) (Lit 4)) (Lit 5))) ()
+Var : Type -> Type -> Type 1
+Var.Vz : {g : Type} -> {a : Type} -> Var (g, a) a
+Var.Vs : {g : Type} -> {a : Type} -> {b : Type} -> (_ : [1] Var g a) -> Var (g, b) a
+Tm : Type -> Type -> Type 1
+Tm.V : {g : Type} -> {a : Type} -> (_ : [1] Var g a) -> Tm g a
+Tm.Lam : {g : Type} -> {a : Type} -> {b : Type} -> Tm (g, a) b -> Tm g (a -> b)
+Tm.App : {g : Type} -> {a : Type} -> {b : Type} -> (_ : [1] Tm g (a -> b)) -> Tm g a -> Tm g b
+Tm.Lit : {g : Type} -> (_ : [1] Int) -> Tm g Int
+Tm.Add : {g : Type} -> (_ : [1] Tm g Int) -> (_ : [1] Tm g Int) -> Tm g Int
+lk : {g : Type} -> {a : Type} -> (_ : [1] Var g a) -> (_ : [0..1] g) -> a
+ev : {g : Type} -> {a : Type} -> (_ : [1] Tm g a) -> (e : g) -> a
+: Int
+
+| -- isomorphisms
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+|
+| -- 10 isomorphisms / lenses as GADT
+| data Iso : Type -> Type -> Type 1 where
+|   Idn : {a : Type} -> Iso a a
+|   Swp : {a b : Type} -> Iso (a, b) (b, a)
+|   Cmp : {a b c : Type} -> Iso a b -> Iso b c -> Iso a c
+| fw : {a b : Type} -> Iso a b -> a -> b
+| bw : {a b : Type} -> Iso a b -> b -> a
+| fw Iso.Idn x = x
+| fw Iso.Swp (x, y) = (y, x)
+| fw (Iso.Cmp f g) x = fw g (fw f x)
+| bw Iso.Idn x = x
+| bw Iso.Swp (x, y) = (y, x)
+| bw (Iso.Cmp f g) x = bw f (bw g x)
+| (fw (Iso.Cmp Iso.Swp Iso.Swp) (1, "a"), bw (Iso.Cmp Iso.Idn Iso.Swp) (2.5, 'c'))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+Iso : Type -> Type -> Type 1
+Iso.Idn : {a : Type} -> Iso a a
+Iso.Swp : {a : Type} -> {b : Type} -> Iso (a, b) (b, a)
+Iso.Cmp : {a : Type} -> {b : Type} -> {c : Type} -> Iso a b -> Iso b c -> Iso a c
+fw : {a : Type} -> {b : Type} -> (_ : [1] Iso a b) -> (_ : [1] a) -> b
+bw : {a : Type} -> {b : Type} -> (_ : [1] Iso a b) -> (_ : [1] b) -> a
+: ((Int, String), Char, Float)
+
+| -- typed-transitions
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+|
+| -- 9 a typed state machine with data for states
+| data Lk = Lk Int
+| data Op = Op String
+| data Tr : Type -> Type -> Type where
+|   Un : Int -> Tr Lk Op
+|   Lc : Tr Op Lk
+| go : {a b : Type} -> Tr a b -> a -> b
+| go (Tr.Un n) (Lk.Lk m) = Op.Op "${n == m}"
+| go Tr.Lc (Op.Op s) = Lk.Lk (stringByteLength s)
+| sh : Op -> String
+| sh (Op.Op s) = s
+| sh (go (Tr.Un 4) (go Tr.Lc (go (Tr.Un 3) (Lk.Lk 3))))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+Lk : Type
+Lk.Lk : (_ : [1] Int) -> Lk
+Op : Type
+Op.Op : (_ : [1] String) -> Op
+Tr : Type -> Type -> Type
+Tr.Un : (_ : [1] Int) -> Tr Lk Op
+Tr.Lc : Tr Op Lk
+go : {a : Type} -> {b : Type} -> Tr a b -> a -> b
+sh : (_ : [1] Op) -> String
+: String
+
+| -- type-representations
+| data Nat = Z | S Nat
+| use Nat.*
+| Of : Bool -> Type
+| Of True = Int
+| Of False = String
+| pick : (b : Bool) -> Of b
+| pick True = 3
+| pick False = "no"
+| get : (b : Bool) -> Of b -> Int
+| get True n = n + 1
+| get False s = 7
+| idf : {a : Type} -> a -> a
+| idf x = x
+| app : {a b : Type} -> (a -> b) -> a -> b
+| app f x = f x
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+| map f Nil = Nil
+| map f (x :: xs) = f x :: map f xs
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| Id : Type -> Type
+| Id a = a
+| Cst : Type -> Type -> Type
+| Cst a b = a
+|
+| -- 9 GADT equations: the type told by another field
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| si : {a : Type} -> Rep a -> a -> Int
+| si RI n = n
+| si RS s = stringByteLength s
+| si RF x = if x > 1.0 then 1 else 0
+| si (RL r) Nil = 0
+| si (RL r) (x :: xs) = si r x + si (RL r) xs
+| si (RP r s) (x, y) = si r x * 10 + si s y
+| dy : Dyn -> Int
+| dy (Dyn r x) = si r x
+| toL : Dyn -> Dyn
+| toL (Dyn r x) = Dyn (RL r) (x :: Nil)
+| (dy (Dyn RI 3), dy (Dyn RF 2.5), dy (Dyn (RL RS) ("a" :: "bc" :: Nil)), dy (toL (Dyn (RP RI RF) (4, 2.5))), dy (toL (toL (Dyn RF 3.5))))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Of : (_ : [1] Bool) -> Type
+pick : (b : [1] Bool) -> Of b
+get : (b : [1] Bool) -> (_ : [0..1] Of b) -> Int
+idf : {a : Type} -> (_ : [1] a) -> a
+app : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+map : {a : Type} -> {b : Type} -> (f : a -> b) -> List a -> List b
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+Id : (_ : [1] Type) -> Type
+Cst : (_ : [1] Type) -> (_ : [0..1] Type) -> Type
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+si : {a : Type} -> Rep a -> a -> Int
+dy : (_ : [1] Dyn) -> Int
+toL : (_ : [1] Dyn) -> Dyn
+: (Int, Int, Int, Int, Int)
+
+| -- the-same-in-a-case
+| data Rep : Type -> Type where
+|   RI : Rep Int
+|   RS : Rep String
+| si : {a : Type} -> Rep a -> a -> Int
+| si r n = case r of { Rep.RI -> n; Rep.RS -> stringByteLength n }
+| (si Rep.RI 3, si Rep.RS "ab")
+Rep : Type -> Type
+Rep.RI : Rep Int
+Rep.RS : Rep String
+si : {a : Type} -> (_ : [1] Rep a) -> (_ : [0..1] a) -> Int
+: (Int, Int)
+
+| -- stack-machine-of-numbers
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+|
+| -- 8 a well-typed stack machine
+| data Ins : Type -> Type -> Type 1 where
+|   Push : {s : Type} -> Int -> Ins s (Int, s)
+|   Add : {s : Type} -> Ins (Int, (Int, s)) (Int, s)
+|   Pop : {s : Type} -> Ins (Int, s) s
+|   Seq : {s t u : Type} -> Ins s t -> Ins t u -> Ins s u
+| run : {s t : Type} -> Ins s t -> s -> t
+| run (Ins.Push n) s = (n, s)
+| run Ins.Add (a, (b, s)) = (a + b, s)
+| run Ins.Pop (a, s) = s
+| run (Ins.Seq f g) s = run g (run f s)
+| run (Ins.Seq (Ins.Push 3) (Ins.Seq (Ins.Push 4) (Ins.Seq Ins.Add (Ins.Seq (Ins.Push 9) Ins.Pop)))) ()
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+Ins : Type -> Type -> Type 1
+Ins.Push : {s : Type} -> (_ : [1] Int) -> Ins s (Int, s)
+Ins.Add : {s : Type} -> Ins (Int, Int, s) (Int, s)
+Ins.Pop : {s : Type} -> Ins (Int, s) s
+Ins.Seq : {s : Type} -> {t : Type} -> {u : Type} -> Ins s t -> Ins t u -> Ins s u
+run : {s : Type} -> {t : Type} -> (_ : [1] Ins s t) -> (_ : [0..1] s) -> t
+: (Int, ())
+
+| -- dynamic-values
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| data Bx a = Bx a
+| use Bx.*
+| idf : {a : Type} -> a -> a
+| idf x = x
+|
+| -- 1 nested: the type told by another field
+| dy : Dyn -> Int
+| dy (Dyn RI n) = n
+| dy (Dyn RS s) = stringByteLength s
+| dy o = 0
+| (dy (Dyn RI 3), dy (Dyn RS "ab"), dy (Dyn RF 2.5))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> Bx a
+idf : {a : Type} -> (_ : [1] a) -> a
+dy : (_ : [1] Dyn) -> Int
+: (Int, Int, Int)
+
+| -- dynamic-list
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+|
+| -- 3 a list
+| dy : Dyn -> Int
+| dy (Dyn (RL r) xs) = len xs
+| dy o = 0
+| dy (Dyn (RL RI) (3 :: 4 :: Nil))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+dy : (_ : [1] Dyn) -> Int
+: Int
+
+| -- dynamic-sum
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| data Bx a = Bx a
+| use Bx.*
+| idf : {a : Type} -> a -> a
+| idf x = x
+|
+| -- 14 existential with rep kept as function
+| wd : Int -> Dyn
+| wd n = if n > 3 then Dyn RI n else Dyn RF 2.5
+| ad : Dyn -> Dyn -> Dyn
+| ad (Dyn RI a) (Dyn RI b) = Dyn RI (a + b)
+| ad (Dyn RS a) (Dyn RS b) = Dyn RS (a ++ b)
+| ad (Dyn RF a) (Dyn RF b) = Dyn RF (a + b)
+| ad a b = a
+| sh : Dyn -> String
+| sh (Dyn RI n) = "${n}"
+| sh (Dyn RS s) = s
+| sh (Dyn RF x) = if x > 4.0 then "big" else "small"
+| sh o = "?"
+| (sh (ad (wd 4) (wd 5)), sh (ad (wd 1) (wd 2)), sh (ad (wd 1) (wd 5)), sh (ad (Dyn RS "a") (Dyn RS "b")))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> Bx a
+idf : {a : Type} -> (_ : [1] a) -> a
+wd : Int -> Dyn
+ad : Dyn -> (_ : [0..1] Dyn) -> Dyn
+sh : (_ : [1] Dyn) -> String
+: (String, String, String, String)
+
+| -- operation-with-a-type-representation
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+| use Rep.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| use Dyn.*
+| data Bx a = Bx a
+| use Bx.*
+| idf : {a : Type} -> a -> a
+| idf x = x
+|
+| -- 13 state in an effect clause
+| effect Dy where
+|   dd : {a : Type} -> Rep a -> a -> a
+| p : () -> (Int, String) ! Dy
+| p u = (dd RI 3, dd RS "a")
+| handle p () with
+|   return r -> r
+|   dd r x k -> case r of { RI -> k (x + 1); RS -> k (x ++ "!"); o -> k x }
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> Bx a
+idf : {a : Type} -> (_ : [1] a) -> a
+Dy : Effect
+dd : {a : Type} -> Rep a -> a -> a ! Dy
+p : () -> (Int, String) ! Dy
+: (Int, String)
+
+| -- equal-to-what-is-erased
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| f : {a : [0] Type} -> {b : Type} -> Eq b a -> (x : [] b) -> List b
+| f Eq.Re x = x :: Nil
+| g : {b : Type} -> {a : [0] Type} -> Eq a b -> (x : [] b) -> (b, b)
+| g Eq.Re x = (x, x)
+| h : {a : [0] Type} -> {b : Type} -> Eq a b -> Rep b -> (x : [] b) -> Int
+| h Eq.Re RI x = x + 1
+| h Eq.Re r x = 0
+| (f Eq.Re 3, g Eq.Re "a", h Eq.Re RI 4, f Eq.Re 2.5)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+f : {a : Type} -> {b : Type} -> (_ : [1] Eq b a) -> (x : b) -> List b
+g : {b : Type} -> {a : Type} -> (_ : [1] Eq a b) -> (x : b) -> (b, b)
+h : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [0..1] Rep b) -> (x : b) -> Int
+: (List Int, (String, String), Int, List Float)
+
+| -- equal-to-what-computes
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| Of : Bool -> Type
+| Of True = Int
+| Of False = String
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| pick : (b : Bool) -> Of b
+| pick True = 3
+| pick False = "no"
+| wr : {a : Type} -> (b : [] Bool) -> Eq a (Of b) -> a -> List a -> List (Of b)
+| wr b Eq.Re x xs = pick b :: x :: xs
+| fl : {a : Type} -> (b : [] Bool) -> Eq a (Of b) -> (Of b -> Int) -> a -> Int
+| fl b Eq.Re f x = f x
+| (wr True Eq.Re 4 Nil, wr False Eq.Re "x" Nil, fl True Eq.Re (\n -> n + 1) 5, fl False Eq.Re (\s -> stringByteLength s) "five")
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Of : (_ : [1] Bool) -> Type
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+pick : (b : [1] Bool) -> Of b
+wr : {a : Type} -> (b : Bool) -> (_ : [1] Eq a (Of b)) -> (_ : [1] a) -> (_ : [1] List a) -> List (Of b)
+fl : {a : Type} -> (b : Bool) -> (_ : [1] Eq a (Of b)) -> (_ : [1] Of b -> Int) -> a -> Int
+: (List Int, List String, Int, Int)
+
+| -- three-hidden-things: a call that never happens
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Some : Type 1 where
+|   Some : {a b : Type} -> Rep a -> Rep b -> (a -> b) -> a -> Some
+| go : Some -> String
+| go (Some.Some RI RS f x) = f (x + 1)
+| go (Some.Some RS s f x) = case s of { RS -> f (x ++ "?"); RI -> "${f x}"; RF -> if f x > 1.0 then "big" else "small"; o -> "o" }
+| go (Some.Some r RB f x) = if f x then "t" else "f"
+| go (Some.Some r s f x) = "-"
+| cmp : Some -> Some -> Int
+| cmp (Some.Some a b f x) (Some.Some c d g y) = case b of { RI -> (case c of { RI -> f x + y; o -> 0 }); RS -> (case c of { RS -> stringByteLength (f x ++ y); o -> 0 }); o -> 0 }
+| (go (Some.Some RI RS (\n -> "${n}") 4), go (Some.Some RS RF (\s -> 2.5) "a"), go (Some.Some RF RB (\x -> x > 1.0) 2.5), go (Some.Some RS RI (\s -> stringByteLength s) "abc"), cmp (Some.Some RF RI (\x -> 4) 2.5) (Some.Some RI RS (\n -> "a") 5), cmp (Some.Some RF RS (\x -> "ab") 2.5) (Some.Some RS RS (\n -> "a") "c"))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Some : Type 1
+Some.Some : {a : Type} -> {b : Type} -> Rep a -> Rep b -> (_ : [1] a -> b) -> a -> Some
+go : Some -> String
+cmp : (_ : [0..1] Some) -> (_ : [0..1] Some) -> Int
+: (String, String, String, String, Int, Int)
+
+| -- mixed-1
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Bx (a : Type) = Bx a Int
+| use Bx.*
+| effect Ef where
+|   op : {a : Type} -> Rep a -> a -> a
+|   mo : {a : Type} -> Rep a -> a
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| idd : {a : Type} -> a -> a
+| idd x = x
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| ub : {a : Type} -> Bx a -> a
+| ub (Bx x n) = x
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 140698833649664
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sz : {a : Type} -> Rep a -> a -> Int
+| sz RI n = n
+| sz RF x = if x > 1.0 then 2 else 1
+| sz RS s = stringByteLength s
+| sz RB b = if b then 5 else 6
+| sz (RL r) xs = len xs
+| sz (RP r s) (x, y) = sz r x + sz s y
+| sz (RA r s) f = 9
+| via : {a b : Type} -> Eq a b -> a -> b
+| via Eq.Re x = x
+| g0t : {a b : Type} -> (r : [] Rep a) -> (q : [] Rep b) -> (x : [] a) -> (y : [] b) -> (f : [] (a -> b -> Int)) -> a
+| g0t RB RF x y f = (sn (3, True))
+| g0t RF RB x y f = (x + 0.25)
+| g0t r q x y f = x
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g0 r x = g0t r RS x "a" (\u v -> sz r u + sz RS v)
+| g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g1 r x = case r of { RB -> x; RS -> (ap (\z -> z) x); RF -> (ap (\z -> z) x); o -> (idd x) }
+| (g0 RB False, g0 RF 2.5, g1 RF 0.5, g1 RS "a", g1 (RP RI RS) (3, "q"))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> (_ : [1] Int) -> Bx a
+Ef : Effect
+op : {a : Type} -> Rep a -> a -> a ! Ef
+mo : {a : Type} -> Rep a -> a ! Ef
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+idd : {a : Type} -> (_ : [1] a) -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+ub : {a : Type} -> (_ : [0..1] Bx a) -> a
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+twice : {a : Type} -> (x : a) -> (a, a)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+sz : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+via : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [1] a) -> b
+g0t : {a : Type} -> {b : Type} -> (r : Rep a) -> (q : Rep b) -> (x : a) -> (y : b) -> (f : a -> b -> Int) -> a
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+g1 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+: (Bool, Float, Float, String, Int, String)
+
+| -- mixed-2: a call that never happens
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Bx (a : Type) = Bx a Int
+| use Bx.*
+| effect Ef where
+|   op : {a : Type} -> Rep a -> a -> a
+|   mo : {a : Type} -> Rep a -> a
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| idd : {a : Type} -> a -> a
+| idd x = x
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| ub : {a : Type} -> Bx a -> a
+| ub (Bx x n) = x
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 140698833649664
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sz : {a : Type} -> Rep a -> a -> Int
+| sz RI n = n
+| sz RF x = if x > 1.0 then 2 else 1
+| sz RS s = stringByteLength s
+| sz RB b = if b then 5 else 6
+| sz (RL r) xs = len xs
+| sz (RP r s) (x, y) = sz r x + sz s y
+| sz (RA r s) f = 9
+| via : {a b : Type} -> Eq a b -> a -> b
+| via Eq.Re x = x
+| g0t : {a b : Type} -> (r : [] Rep a) -> (q : [] Rep b) -> (x : [] a) -> (y : [] b) -> (f : [] (a -> b -> Int)) -> Int
+| g0t RF RS x y f = (let f = (\z -> 6) in f x) + (ap (sz RS) "no") + f (ub (Bx x 2)) (fs (twice "a"))
+| g0t RS RI x y f = 0 + (y) + f (sn (3, x)) (let y = 3 in y)
+| g0t r q x y f = f x y + f (mk r) (mk q)
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g0 r x = g0t r RS x "a" (\u v -> sz r u + sz RS v)
+| g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g1 r x = case r of { RB -> (let f = (\z -> 1) in f x); RF -> 3; RI -> (let f = (\z -> 6) in f x); o -> (sz r x) }
+| (g0 RF 0.5, g0 RS "a", g1 RI 3, g1 RS "no")
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> (_ : [1] Int) -> Bx a
+Ef : Effect
+op : {a : Type} -> Rep a -> a -> a ! Ef
+mo : {a : Type} -> Rep a -> a ! Ef
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+idd : {a : Type} -> (_ : [1] a) -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+ub : {a : Type} -> (_ : [0..1] Bx a) -> a
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+twice : {a : Type} -> (x : a) -> (a, a)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+sz : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+via : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [1] a) -> b
+g0t : {a : Type} -> {b : Type} -> (r : Rep a) -> (q : Rep b) -> (x : a) -> (y : b) -> (f : a -> b -> Int) -> Int
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g1 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+: (Int, Int, Int, Int)
+
+| -- mixed-3
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Bx (a : Type) = Bx a Int
+| use Bx.*
+| effect Ef where
+|   op : {a : Type} -> Rep a -> a -> a
+|   mo : {a : Type} -> Rep a -> a
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| idd : {a : Type} -> a -> a
+| idd x = x
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| ub : {a : Type} -> Bx a -> a
+| ub (Bx x n) = x
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 140698833649664
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sz : {a : Type} -> Rep a -> a -> Int
+| sz RI n = n
+| sz RF x = if x > 1.0 then 2 else 1
+| sz RS s = stringByteLength s
+| sz RB b = if b then 5 else 6
+| sz (RL r) xs = len xs
+| sz (RP r s) (x, y) = sz r x + sz s y
+| sz (RA r s) f = 9
+| via : {a b : Type} -> Eq a b -> a -> b
+| via Eq.Re x = x
+| g0t : {a b : Type} -> (r : [] Rep a) -> (q : [] Rep b) -> (x : [] a) -> (y : [] b) -> (f : [] (a -> b -> Int)) -> a
+| g0t RS RS x y f = (hd x (x :: Nil))
+| g0t RF RB x y f = (idd x)
+| g0t r q x y f = x
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g0 r x = g0t r RF x 2.5 (\u v -> sz r u + sz RF v)
+| g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g1 RF x = ((let f = (\z -> (if 2.5 > 1.0 then 3 else 4)) in f x) + (ap (sz RF) x))
+| g1 RS x = 7
+| g1 RI x = (let f = (\z -> 2) in f x)
+| g1 RB x = (let f = (\z -> (if False then 7 else 8)) in f x)
+| g1 (RP p q) (x, y) = sz p x + sz q y
+| g1 r x = (let { lp : Int -> Int; lp i = if i <= 0 then 4 else lp (i - 1) } in lp 2)
+| (g0 RB True, g0 RF 0.5, g0 (RL RF) (1.5 :: Nil), g1 RB False, g1 RS "no", g1 (RP RI RS) (3, "q"))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> (_ : [1] Int) -> Bx a
+Ef : Effect
+op : {a : Type} -> Rep a -> a -> a ! Ef
+mo : {a : Type} -> Rep a -> a ! Ef
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+idd : {a : Type} -> (_ : [1] a) -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+ub : {a : Type} -> (_ : [0..1] Bx a) -> a
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+twice : {a : Type} -> (x : a) -> (a, a)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+sz : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+via : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [1] a) -> b
+g0t : {a : Type} -> {b : Type} -> (r : Rep a) -> (q : Rep b) -> (x : a) -> (y : b) -> (f : a -> b -> Int) -> a
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+g1 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+: (Bool, Float, List Float, Int, Int, Int)
+
+| -- mixed-4: a call that never happens
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Bx (a : Type) = Bx a Int
+| use Bx.*
+| effect Ef where
+|   op : {a : Type} -> Rep a -> a -> a
+|   mo : {a : Type} -> Rep a -> a
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| idd : {a : Type} -> a -> a
+| idd x = x
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| ub : {a : Type} -> Bx a -> a
+| ub (Bx x n) = x
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 140698833649664
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sz : {a : Type} -> Rep a -> a -> Int
+| sz RI n = n
+| sz RF x = if x > 1.0 then 2 else 1
+| sz RS s = stringByteLength s
+| sz RB b = if b then 5 else 6
+| sz (RL r) xs = len xs
+| sz (RP r s) (x, y) = sz r x + sz s y
+| sz (RA r s) f = 9
+| via : {a b : Type} -> Eq a b -> a -> b
+| via Eq.Re x = x
+| g0q : {a b : Type} -> Eq a b -> (r : [] Rep b) -> (x : [] a) -> (f : [] (b -> Int)) -> Int
+| g0q Eq.Re RB x f = f (ap (\z -> z) x) + 1
+| g0q Eq.Re r x f = f x
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g0 r x = g0q Eq.Re r x (sz r)
+| g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g1 RS x = ((idd "no") ++ "!")
+| g1 r x = (mk r)
+| g2 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g2 r x = go 2
+|   where go : Int -> a
+|         go i = if i <= 0 then (case r of { RB -> False; RI -> (ub (Bx x 2)); o -> (mk r) }) else go (i - 1)
+| g3q : {a b : Type} -> Eq a b -> (r : [] Rep b) -> (x : [] a) -> (f : [] (b -> Int)) -> Int
+| g3q Eq.Re RF x f = f (via Eq.Re x) + (4 + (if x > 1.0 then 3 else 4))
+| g3q Eq.Re r x f = f x
+| g3 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g3 r x = g3q Eq.Re r x (sz r)
+| (g1 RF 0.5, g1 RB False, g1 (RP RI RS) (3, "q"), g2 RB False, g2 RS "a", g2 (RP RI RS) (3, "q"), g3 RB False, g3 RF 2.5)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> (_ : [1] Int) -> Bx a
+Ef : Effect
+op : {a : Type} -> Rep a -> a -> a ! Ef
+mo : {a : Type} -> Rep a -> a ! Ef
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+idd : {a : Type} -> (_ : [1] a) -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+ub : {a : Type} -> (_ : [0..1] Bx a) -> a
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+twice : {a : Type} -> (x : a) -> (a, a)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+sz : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+via : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [1] a) -> b
+g0q : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (r : Rep b) -> (x : a) -> (f : b -> Int) -> Int
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g1 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+g2 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+g3q : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (r : Rep b) -> (x : a) -> (f : b -> Int) -> Int
+g3 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+: (Float, Bool, (Int, String), Bool, String, (Int, String), Int, Int)
+
+| -- mixed-5: a call that never happens
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Bx (a : Type) = Bx a Int
+| use Bx.*
+| effect Ef where
+|   op : {a : Type} -> Rep a -> a -> a
+|   mo : {a : Type} -> Rep a -> a
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| idd : {a : Type} -> a -> a
+| idd x = x
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| ub : {a : Type} -> Bx a -> a
+| ub (Bx x n) = x
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 140698833649664
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sz : {a : Type} -> Rep a -> a -> Int
+| sz RI n = n
+| sz RF x = if x > 1.0 then 2 else 1
+| sz RS s = stringByteLength s
+| sz RB b = if b then 5 else 6
+| sz (RL r) xs = len xs
+| sz (RP r s) (x, y) = sz r x + sz s y
+| sz (RA r s) f = 9
+| via : {a b : Type} -> Eq a b -> a -> b
+| via Eq.Re x = x
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g0 RB x = (idd (via Eq.Re x))
+| g0 RF x = (ap (\z -> (sn (3, 0.5))) x)
+| g0 RI x = (if (ap (\z -> z) x) == 3 then 4 else (ap (\z -> z) x))
+| g0 RS x = (fs (twice (via Eq.Re x)))
+| g0 (RP p q) (x, y) = (x, y)
+| g0 r x = (idd (via Eq.Re x))
+| g1q : {a b : Type} -> Eq a b -> (r : [] Rep b) -> (x : [] a) -> (f : [] (b -> Int)) -> Int
+| g1q Eq.Re RI x f = f 140698833649664 + ((3 + 1) + (x))
+| g1q Eq.Re RB x f = f x + (if True then 7 else 8)
+| g1q Eq.Re r x f = f x
+| g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g1 r x = g1q Eq.Re r x (sz r)
+| g2 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g2 RI x = 3
+| g2 r x = (hd x ((g0 r x) :: Nil))
+| g3d : (d : [] Dyn) -> {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g3d (Dyn.Dyn RB y) r x = 9 + sz r x
+| g3d (Dyn.Dyn RI y) r x = 2 + sz r x
+| g3d (Dyn.Dyn q y) r x = sz q y
+| g3 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g3 r x = g3d (Dyn.Dyn r x) r x
+| (g1 RB False, g1 RS "no", g1 (RP RI RS) (3, "q"), g2 RS "a", g2 RB False, g3 RI 140698833649664, g3 RS "no", g3 (RP RI RS) (3, "q"))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> (_ : [1] Int) -> Bx a
+Ef : Effect
+op : {a : Type} -> Rep a -> a -> a ! Ef
+mo : {a : Type} -> Rep a -> a ! Ef
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+idd : {a : Type} -> (_ : [1] a) -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+ub : {a : Type} -> (_ : [0..1] Bx a) -> a
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+twice : {a : Type} -> (x : a) -> (a, a)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+sz : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+via : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [1] a) -> b
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+g1q : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (r : Rep b) -> (x : a) -> (f : b -> Int) -> Int
+g1 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g2 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+g3d : (d : Dyn) -> {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g3 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+: (Int, Int, Int, String, Bool, Int, Int, Int)
+
+| -- mixed-6
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| data Eq : Type -> Type -> Type 1 where
+|   Re : {a : Type} -> Eq a a
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+| data Bx (a : Type) = Bx a Int
+| use Bx.*
+| effect Ef where
+|   op : {a : Type} -> Rep a -> a -> a
+|   mo : {a : Type} -> Rep a -> a
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| idd : {a : Type} -> a -> a
+| idd x = x
+| fs : {a b : Type} -> (a, b) -> a
+| fs (x, y) = x
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| ub : {a : Type} -> Bx a -> a
+| ub (Bx x n) = x
+| hd : {a : Type} -> a -> List a -> a
+| hd d Nil = d
+| hd d (x :: xs) = x
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 140698833649664
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = mk r :: Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sz : {a : Type} -> Rep a -> a -> Int
+| sz RI n = n
+| sz RF x = if x > 1.0 then 2 else 1
+| sz RS s = stringByteLength s
+| sz RB b = if b then 5 else 6
+| sz (RL r) xs = len xs
+| sz (RP r s) (x, y) = sz r x + sz s y
+| sz (RA r s) f = 9
+| via : {a b : Type} -> Eq a b -> a -> b
+| via Eq.Re x = x
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g0 r x = let { v : Int; v = case r of { RB -> (let { lp : Int -> Int; lp i = if i <= 0 then (if False then 7 else 8) else lp (i - 1) } in lp 2); o -> ((sz r x) + (sz r x)) } } in v + 1
+| g1d : (d : [] Dyn) -> {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g1d (Dyn.Dyn RB y) r x = (g0 RB y) + sz r x
+| g1d (Dyn.Dyn RS y) r x = (g0 RS y) + sz r x
+| g1d (Dyn.Dyn q y) r x = sz q y
+| g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g1 r x = g1d (Dyn.Dyn RS "no") r x
+| g2 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+| g2 r x = case r of { RF -> (len (0.5 :: Nil)); RI -> (len ((via Eq.Re x) :: Nil)); RB -> 5; o -> (g1 r x) }
+| g3p : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a ! Ef
+| g3p r x = idd (op r (mk r))
+| g3 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g3 r x = handle g3p r x with
+|   return z -> z
+|   op r x k -> case r of { RI -> (let j = k in j) (let y = 3 in y); RF -> k (hd x (x :: Nil)); RS -> k (let y = "a" in y); o -> k x }
+|   mo r k -> case r of { RB -> k False; RI -> k 140698833649664; o -> k (mk r) }
+| (g1 RB False, g1 RI 3, g1 (RP RI RS) (3, "q"), g2 RS "a", g2 RB True, g2 (RP RI RS) (3, "q"), g2 (RL RF) (1.5 :: Nil), g3 RS "no", g3 RF 2.5, g3 (RP RI RS) (3, "q"))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+Eq : Type -> Type -> Type 1
+Eq.Re : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+Bx : (a : Type) -> Type
+Bx.Bx : {a : Type} -> (_ : [1] a) -> (_ : [1] Int) -> Bx a
+Ef : Effect
+op : {a : Type} -> Rep a -> a -> a ! Ef
+mo : {a : Type} -> Rep a -> a ! Ef
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+idd : {a : Type} -> (_ : [1] a) -> a
+fs : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+ub : {a : Type} -> (_ : [0..1] Bx a) -> a
+hd : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] List a) -> a
+twice : {a : Type} -> (x : a) -> (a, a)
+mk : {a : Type} -> (_ : [1] Rep a) -> a
+sz : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+via : {a : Type} -> {b : Type} -> (_ : [1] Eq a b) -> (_ : [1] a) -> b
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g1d : (d : Dyn) -> {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g1 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g2 : {a : Type} -> (r : Rep a) -> (x : a) -> Int
+g3p : {a : Type} -> (r : Rep a) -> (x : a) -> a ! Ef
+g3 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+: (Int, Int, Int, Int, Int, Int, Int, String, Float, Int, String)
+
+| -- universe-of-codes
+| data U = UI | UF | US | UL U | UP U U | UA U U
+| use U.*
+| El : U -> Type
+| El UI = Int
+| El UF = Float
+| El US = String
+| El (UL u) = List (El u)
+| El (UP u v) = (El u, El v)
+| El (UA u v) = El u -> El v
+| show : (u : U) -> El u -> String
+| showL : (u : [] U) -> List (El u) -> String
+| show UI n = "${n}"
+| show UF x = if x > 1.0 then "big" else "small"
+| show US s = s
+| show (UL u) xs = "[" ++ showL u xs ++ "]"
+| show (UP u v) (x, y) = "(" ++ show u x ++ "," ++ show v y ++ ")"
+| show (UA u v) f = "fun"
+| showL u Nil = ""
+| showL u (x :: xs) = show u x ++ ";" ++ showL u xs
+| dflt : (u : U) -> El u
+| dflt UI = 7
+| dflt UF = 2.5
+| dflt US = "d"
+| dflt (UL u) = dflt u :: Nil
+| dflt (UP u v) = (dflt u, dflt v)
+| dflt (UA u v) = \x -> dflt v
+| eq : (u : U) -> El u -> El u -> Bool
+| eq UI a b = a == b
+| eq US a b = a == b
+| eq (UP u v) (a, b) (c, d) = if eq u a c then eq v b d else False
+| eq u a b = False
+| app : (u v : U) -> El (UA u v) -> El u -> El v
+| app u v f x = f x
+| (show (UP UI (UL US)) (3, "a" :: "b" :: Nil), show (UL (UP UF UI)) (dflt (UL (UP UF UI))), dflt (UA UI US) 3, app UI UF (\n -> if n > 2 then 1.5 else 0.5) 3, eq (UP UI US) (1, "a") (1, "a"), eq (UP UI US) (1, "a") (1, "b"))
+U : Type
+U.UI : U
+U.UF : U
+U.US : U
+U.UL : (_ : [1] U) -> U
+U.UP : (_ : [1] U) -> (_ : [1] U) -> U
+U.UA : (_ : [1] U) -> (_ : [1] U) -> U
+El : U -> Type
+show : (u : U) -> El u -> String
+showL : (u : U) -> List (El u) -> String
+dflt : (u : [0..1] U) -> El u
+eq : (u : [0..1] U) -> El u -> El u -> Bool
+app : (u : [0..1] U) -> (v : [0..1] U) -> (_ : [1] El u -> El v) -> El u -> El v
+: (String, String, String, Float, Bool, Bool)
+
+| -- schema-rows
+| data Ty = TI | TS | TF
+| use Ty.*
+| El : Ty -> Type
+| El TI = Int
+| El TS = String
+| El TF = Float
+| Row : List Ty -> Type
+| Row Nil = ()
+| Row (t :: ts) = (El t, Row ts)
+| sh1 : (t : Ty) -> El t -> String
+| sh1 TI n = "${n}"
+| sh1 TS s = s
+| sh1 TF x = if x > 1.0 then "hi" else "lo"
+| sh : (ts : List Ty) -> Row ts -> String
+| sh Nil r = ""
+| sh (t :: ts) (x, r) = sh1 t x ++ "|" ++ sh ts r
+| parse1 : (t : Ty) -> String -> Maybe (El t)
+| parse1 TI s = Just (stringByteLength s)
+| parse1 TS s = Just s
+| parse1 TF s = if s == "" then Nothing else Just 1.5
+| parse : (ts : List Ty) -> List String -> Maybe (Row ts)
+| parse Nil Nil = Just ()
+| parse (t :: ts) (s :: ss) = case parse1 t s of
+|   Just x -> case parse ts ss of { Just r -> Just (x, r); Nothing -> Nothing }
+|   Nothing -> Nothing
+| parse ts ss = Nothing
+| sc : List Ty
+| sc = TI :: TS :: TF :: Nil
+| hd : (t : Ty) -> (ts : List Ty) -> Row (t :: ts) -> El t
+| hd t ts (x, r) = x
+| (sh sc (3, "ab", 2.5, ()), case parse sc ("abc" :: "q" :: "z" :: Nil) of { Just r -> sh sc r; Nothing -> "bad" }, case parse sc ("abc" :: "q" :: "" :: Nil) of { Just r -> sh sc r; Nothing -> "bad" }, hd TF Nil (2.5, ()))
+Ty : Type
+Ty.TI : Ty
+Ty.TS : Ty
+Ty.TF : Ty
+El : (_ : [1] Ty) -> Type
+Row : List Ty -> Type
+sh1 : (t : [1] Ty) -> El t -> String
+sh : (ts : [1] List Ty) -> Row ts -> String
+parse1 : (t : [1] Ty) -> String -> Maybe (El t)
+parse : (ts : [0..1] List Ty) -> List String -> Maybe (Row ts)
+sc : List Ty
+hd : (t : [0..1] Ty) -> (ts : [0..1] List Ty) -> (_ : [0..1] (El t, Row ts)) -> El t
+: (String, String, String, Float)
+
+| -- computed-by-tag
+| data Op = Add | Neg | Cmp
+| Ty : Op -> Type
+| Ty Op.Add = Int -> Int -> Int
+| Ty Op.Neg = Int -> Int
+| Ty Op.Cmp = Float -> Float -> Bool
+| den : (o : Op) -> Ty o
+| den Op.Add = \a b -> a + b
+| den Op.Neg = \a -> 0 - a
+| den Op.Cmp = \a b -> a < b
+| Arg : Op -> Type
+| Arg Op.Add = (Int, Int)
+| Arg Op.Neg = Int
+| Arg Op.Cmp = (Float, Float)
+| Res : Op -> Type
+| Res Op.Cmp = Bool
+| Res o = Int
+| run : (o : Op) -> Arg o -> Res o
+| run Op.Add (a, b) = den Op.Add a b
+| run Op.Neg a = den Op.Neg a
+| run Op.Cmp (a, b) = den Op.Cmp a b
+| data Call : Type where
+|   Call : (o : Op) -> Arg o -> Call
+| sh : Call -> String
+| sh (Call.Call o a) = case o of { Op.Cmp -> (if run Op.Cmp a then "T" else "F"); Op.Add -> "${run Op.Add a}"; Op.Neg -> "${run Op.Neg a}" }
+| (run Op.Add (3, 4), run Op.Neg 5, run Op.Cmp (1.5, 2.5), sh (Call.Call Op.Add (1, 2)), sh (Call.Call Op.Cmp (2.5, 1.5)), den Op.Neg 4)
+Op : Type
+Op.Add : Op
+Op.Neg : Op
+Op.Cmp : Op
+Ty : (_ : [1] Op) -> Type
+den : (o : [1] Op) -> Ty o
+Arg : (_ : [1] Op) -> Type
+Res : (_ : [1] Op) -> Type
+run : (o : [1] Op) -> Arg o -> Res o
+Call : Type
+Call.Call : (o : [1] Op) -> (_ : [1] Arg o) -> Call
+sh : Call -> String
+: (Int, Int, Bool, String, String, Int)
+
+| -- read-and-write-by-tag
+| data Tag : Type -> Type where
+|   TI : Tag Int
+|   TS : Tag String
+| data Cell : Type 1 where
+|   Cell : {a : Type} -> Tag a -> a -> Cell
+| data Sheet = Sheet (Int -> Int) (Int -> String)
+| read : {a : Type} -> Tag a -> Sheet -> Int -> a
+| read Tag.TI (Sheet.Sheet f g) i = f i
+| read Tag.TS (Sheet.Sheet f g) i = g i
+| write : {a : Type} -> Tag a -> Sheet -> (i : [] Int) -> (v : [] a) -> Sheet
+| write Tag.TI (Sheet.Sheet f g) i v = Sheet.Sheet (\j -> if i == j then v else f j) g
+| write Tag.TS (Sheet.Sheet f g) i v = Sheet.Sheet f (\j -> if i == j then v else g j)
+| modify : {a : Type} -> (t : [] Tag a) -> (s : [] Sheet) -> (i : [] Int) -> (a -> a) -> Sheet
+| modify t s i f = write t s i (f (read t s i))
+| put : Sheet -> Int -> Cell -> Sheet
+| put s i (Cell.Cell t v) = write t s i v
+| s0 : Sheet
+| s0 = put (put (Sheet.Sheet (\i -> i) (\i -> "e")) 1 (Cell.Cell Tag.TI 40)) 1 (Cell.Cell Tag.TS "x")
+| (read Tag.TI s0 1, read Tag.TS s0 1, read Tag.TI s0 2, read Tag.TI (modify Tag.TI s0 1 (\n -> n + 2)) 1, read Tag.TS (modify Tag.TS s0 2 (\s -> s ++ "!")) 2)
+Tag : Type -> Type
+Tag.TI : Tag Int
+Tag.TS : Tag String
+Cell : Type 1
+Cell.Cell : {a : Type} -> Tag a -> a -> Cell
+Sheet : Type
+Sheet.Sheet : (_ : [1] Int -> Int) -> (_ : [1] Int -> String) -> Sheet
+read : {a : Type} -> (_ : [1] Tag a) -> (_ : [0..1] Sheet) -> Int -> a
+write : {a : Type} -> (_ : [1] Tag a) -> (_ : [0..1] Sheet) -> (i : Int) -> (v : a) -> Sheet
+modify : {a : Type} -> (t : Tag a) -> (s : Sheet) -> (i : Int) -> (a -> a) -> Sheet
+put : (_ : [0..1] Sheet) -> Int -> (_ : [1] Cell) -> Sheet
+s0 : Sheet
+: (Int, String, Int, Int, String)
+
+| -- existential-plugins
+| record Vt (s : Type) = { start : s, step : Int -> s -> s, show : s -> String }
+| data Pl : Type 1 where
+|   Pl : {s : Type} -> (name : String) -> (vt : [] Vt s) -> (st : [] s) -> Pl
+| mk : {s : Type} -> String -> (v : [] Vt s) -> Pl
+| mk n v = Pl.Pl n v v.start
+| tick : Int -> Pl -> Pl
+| tick n (Pl.Pl nm v s) = Pl.Pl nm v (v.step n s)
+| pr : Pl -> String
+| pr (Pl.Pl nm v s) = nm ++ "=" ++ v.show s
+| many : (n : [] Int) -> Pl -> Pl
+| many n p = if n <= 0 then p else many (n - 1) (tick n p)
+| cnt : Vt Int
+| cnt = Vt { start = 0, step = \n s -> n + s, show = \s -> "${s}" }
+| sa : Int -> (Float, Int) -> (Float, Int)
+| sa n (a, b) = (a + 1.5, b + n)
+| ha : (Float, Int) -> String
+| ha (a, b) = (if a > 4.0 then "gt" else "le") ++ "${b}"
+| avg : Vt (Float, Int)
+| avg = Vt { start = (0.0, 0), step = sa, show = ha }
+| log : Vt String
+| log = Vt { start = "", step = \n s -> s ++ "${n}", show = \s -> s }
+| (pr (many 3 (mk "cnt" cnt)), pr (many 3 (mk "avg" avg)), pr (many 3 (mk "log" log)))
+Vt : (s : Type) -> Type
+Vt.Vt : {s : Type} -> (start : [1] s) -> (step : [1] Int -> s -> s) -> (show : [1] s -> String) -> Vt s
+Vt.start : {s : Type} -> (self : [0..1] Vt s) -> s
+Vt.step : {s : Type} -> (self : [0..1] Vt s) -> Int -> s -> s
+Vt.show : {s : Type} -> (self : [0..1] Vt s) -> s -> String
+Pl : Type 1
+Pl.Pl : {s : Type} -> (name : [1] String) -> (vt : Vt s) -> (st : s) -> Pl
+mk : {s : Type} -> (_ : [1] String) -> (v : Vt s) -> Pl
+tick : Int -> (_ : [1] Pl) -> Pl
+pr : (_ : [1] Pl) -> String
+many : (n : Int) -> (_ : [1] Pl) -> Pl
+cnt : Vt Int
+sa : (_ : [1] Int) -> (_ : [1] (Float, Int)) -> (Float, Int)
+ha : (Float, Int) -> String
+avg : Vt (Float, Int)
+log : Vt String
+: (String, String, String)
+
+| -- all-predicate
+| data All : (p : Type -> Type) -> List2 -> Type 1 where
+|   Nl : {p : Type -> Type} -> All p List2.N
+|   Cn : {p : Type -> Type} -> {a : Type} -> {ts : List2} -> p a -> All p ts -> All p (List2.C a ts)
+| data List2 : Type 1 where
+|   N : List2
+|   C : Type -> List2 -> List2
+| data HL : List2 -> Type 1 where
+|   E : HL List2.N
+|   H : {a : Type} -> {ts : List2} -> a -> HL ts -> HL (List2.C a ts)
+| data Sh (a : Type) = Sh (a -> String)
+| shAll : {ts : List2} -> All Sh ts -> HL ts -> String
+| shAll All.Nl HL.E = "."
+| shAll (All.Cn (Sh.Sh f) ds) (HL.H x r) = f x ++ "," ++ shAll ds r
+| map : {ts : List2} -> {p q : Type -> Type} -> (f : [] ({a : Type} -> p a -> q a)) -> All p ts -> All q ts
+| map f All.Nl = All.Nl
+| map f (All.Cn x r) = All.Cn (f x) (map f r)
+| si : Sh Int
+| si = Sh.Sh (\n -> "${n}")
+| sf : Sh Float
+| sf = Sh.Sh (\x -> if x > 1.0 then "b" else "s")
+| ds : All Sh (List2.C Int (List2.C Float (List2.C String List2.N)))
+| ds = All.Cn si (All.Cn sf (All.Cn (Sh.Sh (\s -> s)) All.Nl))
+| wr : {a : Type} -> Sh a -> Sh a
+| wr (Sh.Sh f) = Sh.Sh (\x -> "<" ++ f x ++ ">")
+| (shAll ds (HL.H 3 (HL.H 2.5 (HL.H "z" HL.E))), shAll (map (\x -> wr x) ds) (HL.H 4 (HL.H 0.5 (HL.H "y" HL.E))))
+All : (p : Type -> Type) -> List2 -> Type 1
+All.Nl : {p : Type -> Type} -> All p N
+All.Cn : {p : Type -> Type} -> {a : Type} -> {ts : List2} -> p a -> (_ : [1] All p ts) -> All p (C a ts)
+List2 : Type 1
+List2.N : List2
+List2.C : (_ : [1] Type) -> (_ : [1] List2) -> List2
+HL : List2 -> Type 1
+HL.E : HL N
+HL.H : {a : Type} -> {ts : List2} -> a -> (_ : [1] HL ts) -> HL (C a ts)
+Sh : (a : Type) -> Type
+Sh.Sh : {a : Type} -> (_ : [1] a -> String) -> Sh a
+shAll : {ts : List2} -> (_ : [1] All Sh ts) -> (_ : [1] HL ts) -> String
+map : {ts : List2} -> {p : Type -> Type} -> {q : Type -> Type} -> (f : {a : Type} -> p a -> q a) -> (_ : [1] All p ts) -> All q ts
+si : Sh Int
+sf : Sh Float
+ds : All Sh (C Int (C Float (C String N)))
+wr : {a : Type} -> (_ : [1] Sh a) -> Sh a
+: (String, String)
+
+| -- sigma-filter
+| data Nat = Z | S Nat
+| data Vec : Nat -> Type -> Type where
+|   Nil : {a : Type} -> Vec Nat.Z a
+|   Cons : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (Nat.S n) a
+| data Sg : (a : Type) -> (a -> Type) -> Type where
+|   Sg : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sg a b
+| filter : {n : Nat} -> {a : Type} -> (p : [] (a -> Bool)) -> Vec n a -> Sg Nat (\m -> Vec m a)
+| filter p Vec.Nil = Sg.Sg Nat.Z Vec.Nil
+| filter p (Vec.Cons x xs) = keep p x (filter p xs)
+| keep : {a : Type} -> (a -> Bool) -> (x : [] a) -> Sg Nat (\m -> Vec m a) -> Sg Nat (\m -> Vec m a)
+| keep p x (Sg.Sg m ys) = if p x then Sg.Sg (Nat.S m) (Vec.Cons x ys) else Sg.Sg m ys
+| toI : Nat -> Int
+| toI Nat.Z = 0
+| toI (Nat.S n) = 1 + toI n
+| ls : {n : Nat} -> {a : Type} -> Vec n a -> List a
+| ls Vec.Nil = Nil
+| ls (Vec.Cons x xs) = x :: ls xs
+| out : {a : Type} -> Sg Nat (\m -> Vec m a) -> (Int, List a)
+| out (Sg.Sg m v) = (toI m, ls v)
+| fromL : {a : Type} -> List a -> Sg Nat (\m -> Vec m a)
+| fromL Nil = Sg.Sg Nat.Z Vec.Nil
+| fromL (x :: xs) = case fromL xs of Sg.Sg m v -> Sg.Sg (Nat.S m) (Vec.Cons x v)
+| (out (filter (\n -> n > 1) (Vec.Cons 1 (Vec.Cons 2 (Vec.Cons 3 Vec.Nil)))), out (filter (\x -> x > 1.0) (Vec.Cons 0.5 (Vec.Cons 2.5 Vec.Nil))), out (fromL ("a" :: "b" :: Nil)))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Vec : Nat -> Type -> Type
+Vec.Nil : {a : Type} -> Vec Z a
+Vec.Cons : {n : Nat} -> {a : Type} -> (_ : [1] a) -> (_ : [1] Vec n a) -> Vec (S n) a
+Sg : (a : Type) -> (a -> Type) -> Type
+Sg.Sg : {a : Type} -> {b : a -> Type} -> (x : [1] a) -> (_ : [1] b x) -> Sg a b
+filter : {n : Nat} -> {a : Type} -> (p : a -> Bool) -> Vec n a -> Sg Nat (\m -> Vec m a)
+keep : {a : Type} -> (_ : [1] a -> Bool) -> (x : a) -> (_ : [1] Sg Nat (\m -> Vec m a)) -> Sg Nat (\m -> Vec m a)
+toI : (_ : [1] Nat) -> Int
+ls : {n : Nat} -> {a : Type} -> (_ : [1] Vec n a) -> List a
+out : {a : Type} -> (_ : [1] Sg Nat (\m -> Vec m a)) -> (Int, List a)
+fromL : {a : Type} -> (_ : [1] List a) -> Sg Nat (\m -> Vec m a)
+: ((Int, List Int), (Int, List Float), Int, List String)
+
+| -- proofs-as-values
+| data Nat = Z | S Nat
+| data Eq : Nat -> Nat -> Type where
+|   Refl : {n : Nat} -> Eq n n
+| data Le : Nat -> Nat -> Type where
+|   LZ : {n : Nat} -> Le Nat.Z n
+|   LS : {m n : Nat} -> Le m n -> Le (Nat.S m) (Nat.S n)
+| data Dec (p : Type) = Yes p | No
+| le : (m n : Nat) -> Dec (Le m n)
+| le Nat.Z n = Dec.Yes Le.LZ
+| le (Nat.S m) Nat.Z = Dec.No
+| le (Nat.S m) (Nat.S n) = case le m n of { Dec.Yes p -> Dec.Yes (Le.LS p); Dec.No -> Dec.No }
+| data Vec : Nat -> Type -> Type where
+|   Nil : {a : Type} -> Vec Nat.Z a
+|   Cons : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (Nat.S n) a
+| take : {m n : Nat} -> {a : Type} -> Le m n -> Vec n a -> Vec m a
+| take Le.LZ v = Vec.Nil
+| take (Le.LS p) (Vec.Cons x v) = Vec.Cons x (take p v)
+| cong : {m n : Nat} -> Eq m n -> Eq (Nat.S m) (Nat.S n)
+| cong Eq.Refl = Eq.Refl
+| plus : Nat -> Nat -> Nat
+| plus Nat.Z n = n
+| plus (Nat.S m) n = Nat.S (plus m n)
+| pz : (n : Nat) -> Eq (plus n Nat.Z) n
+| pz Nat.Z = Eq.Refl
+| pz (Nat.S n) = cong (pz n)
+| castV : {m n : Nat} -> {a : Type} -> Eq m n -> Vec m a -> Vec n a
+| castV Eq.Refl v = v
+| app : {m n : Nat} -> {a : Type} -> Vec m a -> Vec n a -> Vec (plus m n) a
+| app Vec.Nil w = w
+| app (Vec.Cons x v) w = Vec.Cons x (app v w)
+| ls : {n : Nat} -> {a : Type} -> Vec n a -> List a
+| ls Vec.Nil = Nil
+| ls (Vec.Cons x v) = x :: ls v
+| two : Nat
+| two = Nat.S (Nat.S Nat.Z)
+| v2 : Vec two Float
+| v2 = Vec.Cons 1.5 (Vec.Cons 2.5 Vec.Nil)
+| v3 : Vec two Float
+| v3 = castV (pz two) (app v2 Vec.Nil)
+| (ls v3, case le (Nat.S Nat.Z) two of { Dec.Yes p -> ls (take p v2); Dec.No -> Nil }, case le (Nat.S two) two of { Dec.Yes p -> 1; Dec.No -> 0 })
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Eq : Nat -> Nat -> Type
+Eq.Refl : {n : Nat} -> Eq n n
+Le : Nat -> Nat -> Type
+Le.LZ : {n : Nat} -> Le Z n
+Le.LS : {m : Nat} -> {n : Nat} -> (_ : [1] Le m n) -> Le (S m) (S n)
+Dec : (p : Type) -> Type
+Dec.Yes : {p : Type} -> (_ : [1] p) -> Dec p
+Dec.No : {p : Type} -> Dec p
+le : (m : [0..1] Nat) -> (n : [0..1] Nat) -> Dec (Le m n)
+Vec : Nat -> Type -> Type
+Vec.Nil : {a : Type} -> Vec Z a
+Vec.Cons : {n : Nat} -> {a : Type} -> (_ : [1] a) -> (_ : [1] Vec n a) -> Vec (S n) a
+take : {m : Nat} -> {n : Nat} -> {a : Type} -> (_ : [1] Le m n) -> (_ : [0..1] Vec n a) -> Vec m a
+cong : {m : Nat} -> {n : Nat} -> (_ : [1] Eq m n) -> Eq (S m) (S n)
+plus : (_ : [1] Nat) -> (_ : [1] Nat) -> Nat
+pz : (n : [1] Nat) -> Eq n n
+castV : {m : Nat} -> {n : Nat} -> {a : Type} -> (_ : [1] Eq m n) -> (_ : [1] Vec m a) -> Vec n a
+app : {m : Nat} -> {n : Nat} -> {a : Type} -> (_ : [1] Vec m a) -> (_ : [1] Vec n a) -> Vec (plus m n) a
+ls : {n : Nat} -> {a : Type} -> (_ : [1] Vec n a) -> List a
+two : Nat
+v2 : Vec (S (S Z)) Float
+v3 : Vec (S (S Z)) Float
+: (List Float, List Float, Int)
+
+| -- each-alternative-tells
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 1
+| mk RF = 2.5
+| mk RS = "s"
+| mk RB = True
+| mk (RL r) = Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RA r s) = \x -> mk s
+| sn : {a b : Type} -> (a, b) -> b
+| sn (x, y) = y
+| g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| g0 r x = go 2
+|   where go : Int -> a
+|         go i = if i <= 0 then (case r of { RB -> sn (3, False); RF -> 0.5; o -> mk r }) else go (i - 1)
+| g0 RB True
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RA : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+mk : {a : Type} -> (_ : [0..1] Rep a) -> a
+sn : {a : Type} -> {b : Type} -> (_ : [0..1] (a, b)) -> b
+g0 : {a : Type} -> (r : Rep a) -> (x : a) -> a
+: Bool
+
+| -- an-erased-equality
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+| use Rep.*
+| data Eq (a : Type) : Type -> Type where
+|   Refl : Eq a a
+| use Eq.*
+| data Dyn : Type 1 where
+|   Dyn : {a : Type} -> Rep a -> a -> Dyn
+|
+| -- 1 an erased equality, the type hidden
+| f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> Int
+| f Refl RI x y = x + y
+| f Refl RS x y = stringByteLength (x ++ y)
+| f Refl RF x y = if x + y > 2.0 then 1 else 0
+| g : (d : [] Dyn) -> Int
+| g (Dyn.Dyn r x) = f Refl r x x
+| (g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Eq : (a : Type) -> Type -> Type
+Eq.Refl : {a : Type} -> Eq a a
+Dyn : Type 1
+Dyn.Dyn : {a : Type} -> Rep a -> a -> Dyn
+f : {a : Type} -> {b : Type} -> (p : [0] Eq a b) -> (r : Rep a) -> (x : a) -> (y : b) -> Int
+g : (d : Dyn) -> Int
+: (Int, Int, Int)
+
+| -- thrown-by-a-rep
+| use Std.Exn (Exn, throw, toResult)
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+| use Rep.*
+| f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+| f RS x u = throw x
+| f RI x u = x
+| toResult (f RI 4)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+f : {a : Type} -> (_ : [1] Rep a) -> (x : a) -> () -> Int ! Exn String
+: Result String Int
+
+| -- put-by-a-rep
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+| use Rep.*
+| effect Op where
+|   op : {a : Type} -> Rep a -> a -> a
+| run : {b : Type} -> (() -> b ! Op) -> b
+| run f = handle f () with
+|   return x -> x
+|   op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+|
+| -- 8 std state
+| use Std.State (State, get, put, runState)
+| f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! State String
+| f r x u = case r of { RS -> let _ = put x in 1; RI -> let _ = put "n" in x; RF -> 0 }
+| (runState "s" (f RI 4), runState "s" (f RS "abcd"), runState "s" (f RF 3.0))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Op : Effect
+op : {a : Type} -> Rep a -> a -> a ! Op
+run : {b : Type} -> (_ : [1] () -> b ! Op) -> b
+f : {a : Type} -> (r : Rep a) -> (x : a) -> () -> Int ! State String
+: ((Int, String), (Int, String), Int, String)
+
+| -- yielded-by-a-rep
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+|
+| -- 2 yield of a list known
+| use Std.Yield (Yield, yield, collect)
+| f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Yield String
+| f RS x u = let _ = yield x in yield (x ++ "!")
+| f RI x u = yield "${x}"
+| f r x u = ()
+| (collect (f RI 4), collect (f RS "a"), collect (f RF 2.5))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+f : {a : Type} -> (r : Rep a) -> (x : a) -> () -> () ! Yield String
+: (List String, List String, List String)
+
+| -- thrown-by-an-equality
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+|
+| -- 9 equality
+| use Std.Exn (Exn, throw, toResult)
+| data Eq (a : Type) : Type -> Type where
+|   Refl : Eq a a
+| use Eq.*
+| f : {a : Type} -> Maybe (Eq a String) -> (x : [] a) -> () -> Int ! Exn String
+| f (Just Refl) x u = throw x
+| f Nothing x u = 1
+| (toResult (f Nothing 4), toResult (f (Just Refl) "s"), toResult (f Nothing 2.5))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Eq : (a : Type) -> Type -> Type
+Eq.Refl : {a : Type} -> Eq a a
+f : {a : Type} -> (_ : [1] Maybe (Eq a String)) -> (x : a) -> () -> Int ! Exn String
+: (Result String Int, Result String Int, Result String Int)
+
+| -- said-by-a-rep
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+| use Rep.*
+| effect Op where
+|   op : {a : Type} -> Rep a -> a -> a
+| run : {b : Type} -> (() -> b ! Op) -> b
+| run f = handle f () with
+|   return x -> x
+|   op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+|
+| -- 5 a plain program: an effect of one type, with a string
+| effect Say (t : Type) where
+|   say : t -> ()
+| h : (() -> () ! Say String) -> String
+| h f = handle (let _ = f () in "") with
+|   return s -> s
+|   say s k -> s ++ k ()
+| f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Say String
+| f r x u = case r of { RS -> say x; RI -> say "${x}"; RF -> say "f" }
+| (h (f RI 4), h (f RS "abcd"), h (f RF 3.0))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Op : Effect
+op : {a : Type} -> Rep a -> a -> a ! Op
+run : {b : Type} -> (_ : [1] () -> b ! Op) -> b
+Say : (t : Type) -> Effect
+say : {t : Type} -> t -> () ! Say t
+h : (_ : [1] () -> () ! Say String) -> String
+f : {a : Type} -> (r : Rep a) -> (x : a) -> () -> () ! Say String
+: (String, String, String)
+
+| -- given-to-an-operation-by-a-rep
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+| use Rep.*
+| effect Op where
+|   op : {a : Type} -> Rep a -> a -> a
+| run : {b : Type} -> (() -> b ! Op) -> b
+| run f = handle f () with
+|   return x -> x
+|   op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+|
+| -- 1
+| f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+| f r x = case r of { RS -> run (\(w : ()) -> op RS x); RI -> x; RF -> x }
+| (f RI 4, f RS "abcd", f RF 3.0)
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Op : Effect
+op : {a : Type} -> Rep a -> a -> a ! Op
+run : {b : Type} -> (_ : [1] () -> b ! Op) -> b
+f : {a : Type} -> (r : Rep a) -> (x : a) -> a
+: (Int, String, Float)
+
+| -- state-run-in-an-alternative
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+|
+| -- 4 the state's own type, matched
+| use Std.State (State, get, put, runState)
+| up : {a : Type} -> Rep a -> a -> String -> (String, String)
+| up RS x s = runState s (\u -> let _ = put x in let t = get () in t ++ x)
+| up RI n s = runState s (\u -> let _ = put "${n}" in get ())
+| up r x s = (s, s)
+| (up RS "a" "b", up RI 4 "b", up RF 2.5 "c")
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+up : {a : Type} -> (_ : [0..1] Rep a) -> a -> String -> (String, String)
+: ((String, String), (String, String), String, String)
+
+| -- in-a-dependent-pair-by-a-rep
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+| use Rep.*
+| effect Op where
+|   op : {a : Type} -> Rep a -> a -> a
+| run : {b : Type} -> (() -> b ! Op) -> b
+| run f = handle f () with
+|   return x -> x
+|   op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+|
+| -- 7 a dependent pair made in the alternative
+| Of : Bool -> Type
+| Of True = Int
+| Of False = String
+| data Sg where
+|   Sg : (b : Bool) -> Of b -> Sg
+| f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Sg
+| f r x = case r of { RS -> Sg.Sg False x; RI -> Sg.Sg True x; RF -> Sg.Sg True 1 }
+| g : Sg -> String
+| g (Sg.Sg True n) = "${n}"
+| g (Sg.Sg False s) = s
+| (g (f RI 4), g (f RS "abcd"), g (f RF 3.0))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+Op : Effect
+op : {a : Type} -> Rep a -> a -> a ! Op
+run : {b : Type} -> (_ : [1] () -> b ! Op) -> b
+Of : (_ : [1] Bool) -> Type
+Sg : Type
+Sg.Sg : (b : [1] Bool) -> (_ : [1] Of b) -> Sg
+f : {a : Type} -> (r : Rep a) -> (x : a) -> Sg
+g : Sg -> String
+: (String, String, String)
+
+| -- fields-yielded
+| -- 79 the same, yielding the string as it is
+| use Std.Yield (Yield, yield, collect)
+| data Fd : Type -> Type 1 where
+|   FI : Fd Int
+|   FS : Fd String
+|   FL : {a : Type} -> Fd a -> Fd (List a)
+| use Fd.*
+| out : {a : Type} -> (f : [] Fd a) -> (x : [] a) -> () ! Yield String
+| out FI n = yield "${n}"
+| out FS s = yield s
+| out (FL f) Nil = ()
+| out (FL f) (x :: xs) = let _ = out f x in out (FL f) xs
+| collect (\u -> let _ = out FI 3 in let _ = out FS "a" in out (FL (FL FI)) ((1 :: 2 :: Nil) :: Nil :: Nil))
+Fd : Type -> Type 1
+Fd.FI : Fd Int
+Fd.FS : Fd String
+Fd.FL : {a : Type} -> (_ : [1] Fd a) -> Fd (List a)
+out : {a : Type} -> (f : Fd a) -> (x : a) -> () ! Yield String
+: List String
+
+| -- yielded-in-a-catch-all
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RS : Rep String
+|   RF : Rep Float
+| use Rep.*
+|
+| -- 3 inside one
+| use Std.Yield (Yield, yield, collect)
+| ls : {a : Type} -> Rep a -> (x : [] a) -> List a
+| ls RI x = collect (\u -> yield (x + 1))
+| ls r x = collect (\u -> let _ = yield x in yield x)
+| ls RF 2.5
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RS : Rep String
+Rep.RF : Rep Float
+ls : {a : Type} -> (_ : [1] Rep a) -> (x : a) -> List a
+: List Float
+
+| -- matched-at-every-kind
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RB : Rep Bool
+|   RC : Rep Char
+|   RU : Rep ()
+|   RW : Rep Int8
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+|   RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+|   RM : {a : Type} -> Rep a -> Rep (Maybe a)
+|   RA : {a : Type} -> Rep a -> Rep (Array a)
+|   RN : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+| use Rep.*
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| code : Char -> Int
+| code 'a' = 1
+| code c = 2
+| mk : {a : Type} -> Rep a -> a
+| mk RI = 1
+| mk RF = 0.5
+| mk RS = "s"
+| mk RB = True
+| mk RC = 'b'
+| mk RU = ()
+| mk RW = 1
+| mk (RL r) = Nil
+| mk (RP r s) = (mk r, mk s)
+| mk (RM r) = Nothing
+| mk (RA r) = #[mk r;]
+| mk (RN r s) = \x -> mk s
+| f : {a : Type} -> Rep a -> (x : [] a) -> Int
+| f (RI) x = x % 5 + x * 2
+| f (RF) x = if x * 2.0 > 1.0 then 1 else 2
+| f (RS) x = stringByteLength (x ++ "!")
+| f (RB) x = if x then 3 else 4
+| f (RC) x = code x
+| f (RU) x = case x of () -> 5
+| f (RW) x = if x + x == x then 6 else 7
+| f (RL r) x = len x + (case x of { Nil -> 0; y :: ys -> len ys })
+| f (RP r s) x = case x of (u, v) -> len (u :: Nil) + len (v :: Nil)
+| f (RM r) x = case x of { Just y -> len (y :: Nil); Nothing -> 0 }
+| f (RA r) x = arrayLen x + (case arrayIndex x 0 of { Just p -> len (arrayAt x 0 p :: Nil); Nothing -> 0 })
+| f (RN r s) x = len (x (mk r) :: Nil)
+| (f RI 4, f RF 2.5, f RS "ab", f RB True, f RC 'a', f RU (), f RW (3 : Int8), f (RL RI) (1 :: 2 :: Nil), f (RP RI RS) (1, "a"), f (RM RF) (Just 2.5), f (RA RI) #[1; 2], f (RN RI RI) (\n -> n + 1))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RB : Rep Bool
+Rep.RC : Rep Char
+Rep.RU : Rep ()
+Rep.RW : Rep Int8
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Rep.RP : {a : Type} -> {b : Type} -> (_ : [1] Rep a) -> (_ : [1] Rep b) -> Rep (a, b)
+Rep.RM : {a : Type} -> (_ : [1] Rep a) -> Rep (Maybe a)
+Rep.RA : {a : Type} -> (_ : [1] Rep a) -> Rep (Array a)
+Rep.RN : {a : Type} -> {b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+code : (_ : [1] Char) -> Int
+mk : {a : Type} -> (_ : [0..1] Rep a) -> a
+f : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> Int
+: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int)
+
+| -- given-to-any-at-every-kind
+| use Std.Exn (Exn, throw, toResult)
+| use Std.State (State, get, put, runState)
+| use Std.Yield (Yield, yield, collect)
+| data Rep : Type -> Type 1 where
+|   RI : Rep Int
+|   RF : Rep Float
+|   RS : Rep String
+|   RL : {a : Type} -> Rep a -> Rep (List a)
+| use Rep.*
+| data Some : Type 1 where
+|   Some : {a : Type} -> Rep a -> a -> Some
+| Of : Bool -> Type
+| Of True = String
+| Of False = Int
+| data Sg where
+|   Sg : (b : Bool) -> Of b -> Sg
+| len : {a : Type} -> List a -> Int
+| len Nil = 0
+| len (x :: xs) = 1 + len xs
+| fail : String -> Int ! Exn String
+| fail s = throw s
+| th : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+| th RS x u = let y = x in fail y
+| th RI x u = x
+| th r x u = 0
+| tl : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn (List a)
+| tl r x u = throw (x :: x :: Nil)
+| st : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! State String
+| st RS x u = let _ = put x in stringByteLength (get ())
+| st RF x u = let _ = put "f" in if x > 1.0 then 1 else 0
+| st r x u = 2
+| ye : {a : Type} -> Rep a -> (x : [] a) -> List a
+| ye RS x = collect (\u -> let _ = yield x in yield (x ++ "!"))
+| ye r x = collect (\u -> yield x)
+| sg : {a : Type} -> Rep a -> a -> Sg
+| sg RS x = Sg.Sg True x
+| sg RI x = Sg.Sg False x
+| sg r x = Sg.Sg False 9
+| un : Sg -> Int
+| un (Sg.Sg True s) = stringByteLength s
+| un (Sg.Sg False n) = n
+| so : {a : Type} -> Rep a -> a -> Some
+| so RS x = Some.Some RS x
+| so r x = Some.Some (RL r) (x :: Nil)
+| os : Some -> Int
+| os (Some.Some RS s) = stringByteLength s
+| os (Some.Some (RL r) xs) = 10 + len xs
+| os s = 0
+| app : {f : Bool -> Type} -> (b : Bool) -> (h : f b -> Int) -> f b -> Int
+| app b h x = h x
+| fa : {a : Type} -> Rep a -> a -> Int
+| fa RS x = app {Of} True (\s -> stringByteLength s) x
+| fa RI x = app {Of} False (\n -> n + 1) x
+| fa r x = 3
+| all : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Result String Int, Int, (Int, String), List a, Int, Int, Int)
+| all r x = (toResult (th r x), (case toResult (tl r x) of { Ok n -> n; Err ys -> len ys }), runState "s" (st r x), ye r x, un (sg r x), os (so r x), fa r x)
+| (all RI 4, all RF 2.5, all RS "abc", all (RL RI) (1 :: Nil))
+Rep : Type -> Type 1
+Rep.RI : Rep Int
+Rep.RF : Rep Float
+Rep.RS : Rep String
+Rep.RL : {a : Type} -> (_ : [1] Rep a) -> Rep (List a)
+Some : Type 1
+Some.Some : {a : Type} -> Rep a -> a -> Some
+Of : (_ : [1] Bool) -> Type
+Sg : Type
+Sg.Sg : (b : [1] Bool) -> (_ : [1] Of b) -> Sg
+len : {a : Type} -> (_ : [0..1] List a) -> Int
+fail : String -> Int ! Exn String
+th : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> () -> Int ! Exn String
+tl : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> () -> Int ! Exn (List a)
+st : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> () -> Int ! State String
+ye : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> List a
+sg : {a : Type} -> (_ : [0..1] Rep a) -> (_ : [0..1] a) -> Sg
+un : (_ : [0..1] Sg) -> Int
+so : {a : Type} -> Rep a -> a -> Some
+os : (_ : [1] Some) -> Int
+app : {f : Bool -> Type} -> (b : [0..1] Bool) -> (h : [1] f b -> Int) -> f b -> Int
+fa : {a : Type} -> (_ : [0..1] Rep a) -> a -> Int
+all : {a : Type} -> (r : Rep a) -> (x : a) -> (Result String Int, Int, (Int, String), List a, Int, Int, Int)
+: ((Result String Int, Int, (Int, String), List Int, Int, Int, Int), (Result String Int, Int, (Int, String), List Float, Int, Int, Int), (Result String Int, Int, (Int, String), List String, Int, Int, Int), Result String Int, Int, (Int, String), List (List Int), Int, Int, Int)
+
+| -- natives-at-every-kind
+| use Std.Collections.MArray (MArray, new, write, freeze)
+| filled : (n : Int) -> MArray Int
+| filled n = write (new n 1) 0 7
+| gt : Int -> Array Int -> Int
+| gt i xs = arrayGetOr 9 xs i
+| pu : {a : Type} -> Array a -> (a -> Array a)
+| pu xs = arrayPush xs
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| ga : {a : Type} -> a -> (Array a -> Int -> a)
+| ga d = arrayGetOr d
+| st : {a : Type} -> Array a -> (Int -> a -> Array a)
+| st xs = arraySet xs
+| (arrayGet (freeze (filled 3)) 0 + arrayLen (freeze (filled 3)), ap (pu #[1; 2]) 3, ga 5 #[1; 2] 7, ap (ap (st #[1; 2]) 1) 8, ap (pu #["a";]) "b", freeze (write (new 2 2.5) 1 0.5), freeze (write (new 2 "x") 1 "y"))
+filled : (n : [1] Int) -> MArray Int
+gt : (_ : [1] Int) -> (_ : [0..1] Array Int) -> Int
+pu : {a : Type} -> (_ : [1] Array a) -> a -> Array a
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+ga : {a : Type} -> (_ : [0..1] a) -> Array a -> Int -> a
+st : {a : Type} -> (_ : [0..1] Array a) -> Int -> a -> Array a
+: (Int, Array Int, Int, Array Int, Array String, Array Float, Array String)

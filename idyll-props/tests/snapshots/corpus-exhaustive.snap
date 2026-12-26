@@ -1,0 +1,3780 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  1:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| in
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| do
+error: name not in scope: do
+  1:1-3 used here
+
+| where
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| of
+error: name not in scope: of
+  1:1-3 used here
+
+| x
+error: name not in scope: x
+  1:1-2 used here
+
+| {
+error: not inside a layout context at end of input
+  1:1-2 not inside a layout context at end of input
+error: parse error
+  1:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| }
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  1:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:6-6 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   in
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   do
+error: name not in scope: do
+  1:3-5 used here
+
+|   where
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   of
+error: name not in scope: of
+  1:3-5 used here
+
+|   x
+error: name not in scope: x
+  1:3-4 used here
+
+|   {
+error: not inside a layout context at end of input
+  1:3-4 not inside a layout context at end of input
+error: parse error
+  1:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   }
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  1:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:8-8 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     in
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     do
+error: name not in scope: do
+  1:5-7 used here
+
+|     where
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     of
+error: name not in scope: of
+  1:5-7 used here
+
+|     x
+error: name not in scope: x
+  1:5-6 used here
+
+|     {
+error: not inside a layout context at end of input
+  1:5-6 not inside a layout context at end of input
+error: parse error
+  1:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     }
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+
+| let
+| let
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-4 found 'let' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| let
+| in
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-3 found 'in' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| let
+| do
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:3-3 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+| where
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-6 found 'where' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| let
+| of
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:3-3 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+| x
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:2-2 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+| {
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', or declaration
+
+| let
+| }
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:1-4 nested layout context: expected indentation greater than 1, but got 1
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  2:2-2 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| let
+|   let
+error: nested layout context: expected indentation greater than 3, but got 0
+  2:3-6 nested layout context: expected indentation greater than 3, but got 0
+error: parse error
+  2:3-6 found 'let' expected '(', something else, '[', or declaration
+
+| let
+|   in
+error: parse error
+  2:3-5 found '} (virtual)' expected '(', something else, '[', or declaration
+
+| let
+|   do
+error: parse error
+  2:3-5 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+|   where
+error: parse error
+  2:3-8 found 'where' expected '(', something else, '[', or declaration
+
+| let
+|   of
+error: parse error
+  2:3-5 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+|   x
+error: parse error
+  2:3-4 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', or '('
+
+| let
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  2:3-4 found '} (virtual)' expected '(', something else, '[', or declaration
+
+| let
+|     let
+error: nested layout context: expected indentation greater than 5, but got 0
+  2:5-8 nested layout context: expected indentation greater than 5, but got 0
+error: parse error
+  2:5-8 found 'let' expected '(', something else, '[', or declaration
+
+| let
+|     in
+error: parse error
+  2:5-7 found '} (virtual)' expected '(', something else, '[', or declaration
+
+| let
+|     do
+error: parse error
+  2:5-7 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+|     where
+error: parse error
+  2:5-10 found 'where' expected '(', something else, '[', or declaration
+
+| let
+|     of
+error: parse error
+  2:5-7 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+|     x
+error: parse error
+  2:5-6 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+| let
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', or '('
+
+| let
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  2:5-6 found '} (virtual)' expected '(', something else, '[', or declaration
+
+| in
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| in
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| do
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| where
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| of
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| x
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   in
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   do
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   where
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   of
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   x
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     in
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     do
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     where
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     of
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     x
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| in
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  1:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| do
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| do
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| do
+| do
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| do
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| do
+| of
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| do
+| x
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| do
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| do
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: do
+  1:1-3 used here
+
+| do
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| do
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| do
+|   do
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: do
+  2:3-5 used here
+
+| do
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| do
+|   of
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: of
+  2:3-5 used here
+
+| do
+|   x
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: x
+  2:3-4 used here
+
+| do
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+| do
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: do
+  1:1-3 used here
+
+| do
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| do
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| do
+|     do
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: do
+  2:5-7 used here
+
+| do
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| do
+|     of
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: of
+  2:5-7 used here
+
+| do
+|     x
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: x
+  2:5-6 used here
+
+| do
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+| do
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: do
+  1:1-3 used here
+
+| where
+| let
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| in
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| do
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| where
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| of
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| x
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   let
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   in
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   do
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   where
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   of
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   x
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     let
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     in
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     do
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     where
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     of
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     x
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| where
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  1:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| of
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| of
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| of
+| do
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| of
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| of
+| of
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| of
+| x
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| of
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| of
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: of
+  1:1-3 used here
+
+| of
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| of
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| of
+|   do
+error: name not in scope: of
+  1:1-3 used here
+error: name not in scope: do
+  2:3-5 used here
+
+| of
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| of
+|   of
+error: name not in scope: of
+  1:1-3 used here
+error: name not in scope: of
+  2:3-5 used here
+
+| of
+|   x
+error: name not in scope: of
+  1:1-3 used here
+error: name not in scope: x
+  2:3-4 used here
+
+| of
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+| of
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: of
+  1:1-3 used here
+
+| of
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| of
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| of
+|     do
+error: name not in scope: of
+  1:1-3 used here
+error: name not in scope: do
+  2:5-7 used here
+
+| of
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| of
+|     of
+error: name not in scope: of
+  1:1-3 used here
+error: name not in scope: of
+  2:5-7 used here
+
+| of
+|     x
+error: name not in scope: of
+  1:1-3 used here
+error: name not in scope: x
+  2:5-6 used here
+
+| of
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+| of
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: of
+  1:1-3 used here
+
+| x
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| x
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| x
+| do
+error: parse error
+  1:1-2 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| x
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| x
+| of
+error: parse error
+  1:1-2 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| x
+| x
+error: parse error
+  1:1-2 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| x
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| x
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: x
+  1:1-2 used here
+
+| x
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| x
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| x
+|   do
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: do
+  2:3-5 used here
+
+| x
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| x
+|   of
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: of
+  2:3-5 used here
+
+| x
+|   x
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: x
+  2:3-4 used here
+
+| x
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+| x
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: x
+  1:1-2 used here
+
+| x
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| x
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| x
+|     do
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: do
+  2:5-7 used here
+
+| x
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+| x
+|     of
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: of
+  2:5-7 used here
+
+| x
+|     x
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: x
+  2:5-6 used here
+
+| x
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+| x
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: x
+  1:1-2 used here
+
+| {
+| let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:1-4 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:1-4 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| {
+| in
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:1-3 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+| do
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:3-3 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+| where
+error: not inside a layout context at end of input
+  2:1-6 not inside a layout context at end of input
+error: parse error
+  2:1-6 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+| of
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:3-3 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+| x
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+| {
+| }
+error: parse error
+  2:1-2 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+|   let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:3-6 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:3-6 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| {
+|   in
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:3-5 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+|   do
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:5-5 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+|   where
+error: not inside a layout context at end of input
+  2:3-8 not inside a layout context at end of input
+error: parse error
+  2:3-8 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+|   of
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:5-5 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+|   x
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+| {
+|   }
+error: parse error
+  2:3-4 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+|     let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:5-8 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:5-8 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| {
+|     in
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:5-7 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+|     do
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:7-7 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+|     where
+error: not inside a layout context at end of input
+  2:5-10 not inside a layout context at end of input
+error: parse error
+  2:5-10 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| {
+|     of
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:7-7 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+|     x
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+| {
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+| {
+|     }
+error: parse error
+  2:5-6 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| }
+| let
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| }
+| in
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: parse error
+  2:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| }
+| do
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: do
+  2:1-3 used here
+
+| }
+| where
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: parse error
+  2:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| }
+| of
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: of
+  2:1-3 used here
+
+| }
+| x
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: x
+  2:1-2 used here
+
+| }
+| {
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| }
+| }
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+
+| }
+|   let
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:6-6 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| }
+|   in
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: parse error
+  2:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| }
+|   do
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: do
+  2:3-5 used here
+
+| }
+|   where
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: parse error
+  2:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| }
+|   of
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: of
+  2:3-5 used here
+
+| }
+|   x
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: x
+  2:3-4 used here
+
+| }
+|   {
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| }
+|   }
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+
+| }
+|     let
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:8-8 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+| }
+|     in
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: parse error
+  2:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| }
+|     do
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: do
+  2:5-7 used here
+
+| }
+|     where
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: parse error
+  2:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+| }
+|     of
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: of
+  2:5-7 used here
+
+| }
+|     x
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: x
+  2:5-6 used here
+
+| }
+|     {
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+| }
+|     }
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+
+|   let
+| let
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-4 found 'let' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   let
+| in
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-3 found 'in' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   let
+| do
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:3-3 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+| where
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-6 found 'where' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   let
+| of
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:3-3 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+| x
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:2-2 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+| {
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', or declaration
+
+|   let
+| }
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:3-6 nested layout context: expected indentation greater than 1, but got 1
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  2:2-2 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   let
+|   let
+error: nested layout context: expected indentation greater than 3, but got 0
+  2:3-6 nested layout context: expected indentation greater than 3, but got 0
+error: parse error
+  2:3-6 found 'let' expected '(', something else, '[', or declaration
+
+|   let
+|   in
+error: parse error
+  2:3-5 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|   let
+|   do
+error: parse error
+  2:3-5 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+|   where
+error: parse error
+  2:3-8 found 'where' expected '(', something else, '[', or declaration
+
+|   let
+|   of
+error: parse error
+  2:3-5 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+|   x
+error: parse error
+  2:3-4 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', or '('
+
+|   let
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  2:3-4 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|   let
+|     let
+error: nested layout context: expected indentation greater than 5, but got 0
+  2:5-8 nested layout context: expected indentation greater than 5, but got 0
+error: parse error
+  2:5-8 found 'let' expected '(', something else, '[', or declaration
+
+|   let
+|     in
+error: parse error
+  2:5-7 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|   let
+|     do
+error: parse error
+  2:5-7 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+|     where
+error: parse error
+  2:5-10 found 'where' expected '(', something else, '[', or declaration
+
+|   let
+|     of
+error: parse error
+  2:5-7 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+|     x
+error: parse error
+  2:5-6 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|   let
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', or '('
+
+|   let
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  2:5-6 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|   in
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| in
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| do
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| where
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| of
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| x
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   in
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   do
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   where
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   of
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   x
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     in
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     do
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     where
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     of
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     x
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   in
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  1:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   do
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   do
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   do
+| do
+error: parse error
+  1:3-5 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   do
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   do
+| of
+error: parse error
+  1:3-5 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   do
+| x
+error: parse error
+  1:3-5 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   do
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   do
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: do
+  1:3-5 used here
+
+|   do
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   do
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   do
+|   do
+error: name not in scope: do
+  1:3-5 used here
+error: name not in scope: do
+  2:3-5 used here
+
+|   do
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   do
+|   of
+error: name not in scope: do
+  1:3-5 used here
+error: name not in scope: of
+  2:3-5 used here
+
+|   do
+|   x
+error: name not in scope: do
+  1:3-5 used here
+error: name not in scope: x
+  2:3-4 used here
+
+|   do
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|   do
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: do
+  1:3-5 used here
+
+|   do
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   do
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   do
+|     do
+error: name not in scope: do
+  1:3-5 used here
+error: name not in scope: do
+  2:5-7 used here
+
+|   do
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   do
+|     of
+error: name not in scope: do
+  1:3-5 used here
+error: name not in scope: of
+  2:5-7 used here
+
+|   do
+|     x
+error: name not in scope: do
+  1:3-5 used here
+error: name not in scope: x
+  2:5-6 used here
+
+|   do
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|   do
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: do
+  1:3-5 used here
+
+|   where
+| let
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| in
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| do
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| where
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| of
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| x
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   let
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   in
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   do
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   where
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   of
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   x
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     let
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     in
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     do
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     where
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     of
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     x
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   where
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  1:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   of
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   of
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   of
+| do
+error: parse error
+  1:3-5 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   of
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   of
+| of
+error: parse error
+  1:3-5 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   of
+| x
+error: parse error
+  1:3-5 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   of
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   of
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: of
+  1:3-5 used here
+
+|   of
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   of
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   of
+|   do
+error: name not in scope: of
+  1:3-5 used here
+error: name not in scope: do
+  2:3-5 used here
+
+|   of
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   of
+|   of
+error: name not in scope: of
+  1:3-5 used here
+error: name not in scope: of
+  2:3-5 used here
+
+|   of
+|   x
+error: name not in scope: of
+  1:3-5 used here
+error: name not in scope: x
+  2:3-4 used here
+
+|   of
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|   of
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: of
+  1:3-5 used here
+
+|   of
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   of
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   of
+|     do
+error: name not in scope: of
+  1:3-5 used here
+error: name not in scope: do
+  2:5-7 used here
+
+|   of
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   of
+|     of
+error: name not in scope: of
+  1:3-5 used here
+error: name not in scope: of
+  2:5-7 used here
+
+|   of
+|     x
+error: name not in scope: of
+  1:3-5 used here
+error: name not in scope: x
+  2:5-6 used here
+
+|   of
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|   of
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: of
+  1:3-5 used here
+
+|   x
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   x
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   x
+| do
+error: parse error
+  1:3-4 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   x
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   x
+| of
+error: parse error
+  1:3-4 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   x
+| x
+error: parse error
+  1:3-4 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|   x
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   x
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: x
+  1:3-4 used here
+
+|   x
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   x
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   x
+|   do
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: do
+  2:3-5 used here
+
+|   x
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   x
+|   of
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: of
+  2:3-5 used here
+
+|   x
+|   x
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: x
+  2:3-4 used here
+
+|   x
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|   x
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: x
+  1:3-4 used here
+
+|   x
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   x
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   x
+|     do
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: do
+  2:5-7 used here
+
+|   x
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|   x
+|     of
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: of
+  2:5-7 used here
+
+|   x
+|     x
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: x
+  2:5-6 used here
+
+|   x
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|   x
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: x
+  1:3-4 used here
+
+|   {
+| let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:1-4 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:1-4 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   {
+| in
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:1-3 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+| do
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:3-3 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+| where
+error: not inside a layout context at end of input
+  2:1-6 not inside a layout context at end of input
+error: parse error
+  2:1-6 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+| of
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:3-3 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+| x
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+|   {
+| }
+error: parse error
+  2:1-2 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+|   let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:3-6 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:3-6 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   {
+|   in
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:3-5 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+|   do
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:5-5 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+|   where
+error: not inside a layout context at end of input
+  2:3-8 not inside a layout context at end of input
+error: parse error
+  2:3-8 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+|   of
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:5-5 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+|   x
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+|   {
+|   }
+error: parse error
+  2:3-4 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+|     let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:5-8 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:5-8 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   {
+|     in
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:5-7 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+|     do
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:7-7 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+|     where
+error: not inside a layout context at end of input
+  2:5-10 not inside a layout context at end of input
+error: parse error
+  2:5-10 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   {
+|     of
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:7-7 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+|     x
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|   {
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+|   {
+|     }
+error: parse error
+  2:5-6 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   }
+| let
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   }
+| in
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: parse error
+  2:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   }
+| do
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: do
+  2:1-3 used here
+
+|   }
+| where
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: parse error
+  2:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   }
+| of
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: of
+  2:1-3 used here
+
+|   }
+| x
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: x
+  2:1-2 used here
+
+|   }
+| {
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   }
+| }
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+
+|   }
+|   let
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:6-6 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   }
+|   in
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: parse error
+  2:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   }
+|   do
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: do
+  2:3-5 used here
+
+|   }
+|   where
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: parse error
+  2:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   }
+|   of
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: of
+  2:3-5 used here
+
+|   }
+|   x
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: x
+  2:3-4 used here
+
+|   }
+|   {
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   }
+|   }
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+
+|   }
+|     let
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:8-8 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|   }
+|     in
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: parse error
+  2:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   }
+|     do
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: do
+  2:5-7 used here
+
+|   }
+|     where
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: parse error
+  2:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|   }
+|     of
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: of
+  2:5-7 used here
+
+|   }
+|     x
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: x
+  2:5-6 used here
+
+|   }
+|     {
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|   }
+|     }
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+
+|     let
+| let
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-4 found 'let' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     let
+| in
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-3 found 'in' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     let
+| do
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:3-3 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+| where
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:1-6 found 'where' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     let
+| of
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:3-3 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+| x
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: parse error
+  2:2-2 found end of input expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+| {
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', or declaration
+
+|     let
+| }
+error: nested layout context: expected indentation greater than 1, but got 1
+  1:5-8 nested layout context: expected indentation greater than 1, but got 1
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  2:2-2 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     let
+|   let
+error: nested layout context: expected indentation greater than 3, but got 0
+  2:3-6 nested layout context: expected indentation greater than 3, but got 0
+error: parse error
+  2:3-6 found 'let' expected '(', something else, '[', or declaration
+
+|     let
+|   in
+error: parse error
+  2:3-5 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|     let
+|   do
+error: parse error
+  2:3-5 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+|   where
+error: parse error
+  2:3-8 found 'where' expected '(', something else, '[', or declaration
+
+|     let
+|   of
+error: parse error
+  2:3-5 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+|   x
+error: parse error
+  2:3-4 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', or '('
+
+|     let
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  2:3-4 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|     let
+|     let
+error: nested layout context: expected indentation greater than 5, but got 0
+  2:5-8 nested layout context: expected indentation greater than 5, but got 0
+error: parse error
+  2:5-8 found 'let' expected '(', something else, '[', or declaration
+
+|     let
+|     in
+error: parse error
+  2:5-7 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|     let
+|     do
+error: parse error
+  2:5-7 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+|     where
+error: parse error
+  2:5-10 found 'where' expected '(', something else, '[', or declaration
+
+|     let
+|     of
+error: parse error
+  2:5-7 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+|     x
+error: parse error
+  2:5-6 found '} (virtual)' expected '.', pattern, '@', operator, something else, or ':'
+
+|     let
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', or '('
+
+|     let
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  2:5-6 found '} (virtual)' expected '(', something else, '[', or declaration
+
+|     in
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| in
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| do
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| where
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| of
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| x
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   in
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   do
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   where
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   of
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   x
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     in
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     do
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     where
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     of
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     x
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     in
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  1:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     do
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     do
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     do
+| do
+error: parse error
+  1:5-7 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     do
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     do
+| of
+error: parse error
+  1:5-7 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     do
+| x
+error: parse error
+  1:5-7 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     do
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     do
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: do
+  1:5-7 used here
+
+|     do
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     do
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     do
+|   do
+error: name not in scope: do
+  1:5-7 used here
+error: name not in scope: do
+  2:3-5 used here
+
+|     do
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     do
+|   of
+error: name not in scope: do
+  1:5-7 used here
+error: name not in scope: of
+  2:3-5 used here
+
+|     do
+|   x
+error: name not in scope: do
+  1:5-7 used here
+error: name not in scope: x
+  2:3-4 used here
+
+|     do
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|     do
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: do
+  1:5-7 used here
+
+|     do
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     do
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     do
+|     do
+error: name not in scope: do
+  1:5-7 used here
+error: name not in scope: do
+  2:5-7 used here
+
+|     do
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     do
+|     of
+error: name not in scope: do
+  1:5-7 used here
+error: name not in scope: of
+  2:5-7 used here
+
+|     do
+|     x
+error: name not in scope: do
+  1:5-7 used here
+error: name not in scope: x
+  2:5-6 used here
+
+|     do
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|     do
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: do
+  1:5-7 used here
+
+|     where
+| let
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| in
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| do
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| where
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| of
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| x
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   let
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   in
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   do
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   where
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   of
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   x
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     let
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     in
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     do
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     where
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     of
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     x
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     where
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: parse error
+  1:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     of
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     of
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     of
+| do
+error: parse error
+  1:5-7 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     of
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     of
+| of
+error: parse error
+  1:5-7 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     of
+| x
+error: parse error
+  1:5-7 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     of
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     of
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: of
+  1:5-7 used here
+
+|     of
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     of
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     of
+|   do
+error: name not in scope: of
+  1:5-7 used here
+error: name not in scope: do
+  2:3-5 used here
+
+|     of
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     of
+|   of
+error: name not in scope: of
+  1:5-7 used here
+error: name not in scope: of
+  2:3-5 used here
+
+|     of
+|   x
+error: name not in scope: of
+  1:5-7 used here
+error: name not in scope: x
+  2:3-4 used here
+
+|     of
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|     of
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: of
+  1:5-7 used here
+
+|     of
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     of
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     of
+|     do
+error: name not in scope: of
+  1:5-7 used here
+error: name not in scope: do
+  2:5-7 used here
+
+|     of
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     of
+|     of
+error: name not in scope: of
+  1:5-7 used here
+error: name not in scope: of
+  2:5-7 used here
+
+|     of
+|     x
+error: name not in scope: of
+  1:5-7 used here
+error: name not in scope: x
+  2:5-6 used here
+
+|     of
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|     of
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: of
+  1:5-7 used here
+
+|     x
+| let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     x
+| in
+error: parse error
+  2:1-3 found 'in' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     x
+| do
+error: parse error
+  1:5-6 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     x
+| where
+error: parse error
+  2:1-6 found 'where' expected @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     x
+| of
+error: parse error
+  1:5-6 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     x
+| x
+error: parse error
+  1:5-6 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+|     x
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     x
+| }
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+error: name not in scope: x
+  1:5-6 used here
+
+|     x
+|   let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     x
+|   in
+error: parse error
+  2:3-5 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     x
+|   do
+error: name not in scope: x
+  1:5-6 used here
+error: name not in scope: do
+  2:3-5 used here
+
+|     x
+|   where
+error: parse error
+  2:3-8 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     x
+|   of
+error: name not in scope: x
+  1:5-6 used here
+error: name not in scope: of
+  2:3-5 used here
+
+|     x
+|   x
+error: name not in scope: x
+  1:5-6 used here
+error: name not in scope: x
+  2:3-4 used here
+
+|     x
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|     x
+|   }
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+error: name not in scope: x
+  1:5-6 used here
+
+|     x
+|     let
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:5-8 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     x
+|     in
+error: parse error
+  2:5-7 found 'in' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     x
+|     do
+error: name not in scope: x
+  1:5-6 used here
+error: name not in scope: do
+  2:5-7 used here
+
+|     x
+|     where
+error: parse error
+  2:5-10 found 'where' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+
+|     x
+|     of
+error: name not in scope: x
+  1:5-6 used here
+error: name not in scope: of
+  2:5-7 used here
+
+|     x
+|     x
+error: name not in scope: x
+  1:5-6 used here
+error: name not in scope: x
+  2:5-6 used here
+
+|     x
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', atom, '|', or '}'
+
+|     x
+|     }
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
+error: name not in scope: x
+  1:5-6 used here
+
+|     {
+| let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:1-4 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:1-4 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     {
+| in
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:1-3 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+| do
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:3-3 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+| where
+error: not inside a layout context at end of input
+  2:1-6 not inside a layout context at end of input
+error: parse error
+  2:1-6 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+| of
+error: not inside a layout context at end of input
+  2:1-3 not inside a layout context at end of input
+error: parse error
+  2:3-3 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+| x
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+| {
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+|     {
+| }
+error: parse error
+  2:1-2 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+|   let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:3-6 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:3-6 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     {
+|   in
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:3-5 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+|   do
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:5-5 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+|   where
+error: not inside a layout context at end of input
+  2:3-8 not inside a layout context at end of input
+error: parse error
+  2:3-8 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+|   of
+error: not inside a layout context at end of input
+  2:3-5 not inside a layout context at end of input
+error: parse error
+  2:5-5 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+|   x
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+|   {
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+|     {
+|   }
+error: parse error
+  2:3-4 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+|     let
+error: nested layout context: expected indentation greater than 0, but got 0
+  2:5-8 nested layout context: expected indentation greater than 0, but got 0
+error: parse error
+  2:5-8 found '} (virtual)' expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     {
+|     in
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:5-7 found 'in' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+|     do
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:7-7 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+|     where
+error: not inside a layout context at end of input
+  2:5-10 not inside a layout context at end of input
+error: parse error
+  2:5-10 found 'where' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     {
+|     of
+error: not inside a layout context at end of input
+  2:5-7 not inside a layout context at end of input
+error: parse error
+  2:7-7 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+|     x
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+
+|     {
+|     {
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, something else, identifier, '@', literal, '_', '.', '[', or '#'
+
+|     {
+|     }
+error: parse error
+  2:5-6 found '}' expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     }
+| let
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:1-4 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:4-4 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     }
+| in
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: parse error
+  2:1-3 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     }
+| do
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: do
+  2:1-3 used here
+
+|     }
+| where
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: parse error
+  2:1-6 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     }
+| of
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: of
+  2:1-3 used here
+
+|     }
+| x
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: x
+  2:1-2 used here
+
+|     }
+| {
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: not inside a layout context at end of input
+  2:1-2 not inside a layout context at end of input
+error: parse error
+  2:2-2 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     }
+| }
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: unexpected closing brace
+  2:1-2 unexpected closing brace
+
+|     }
+|   let
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:3-6 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:6-6 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     }
+|   in
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: parse error
+  2:3-5 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     }
+|   do
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: do
+  2:3-5 used here
+
+|     }
+|   where
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: parse error
+  2:3-8 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     }
+|   of
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: of
+  2:3-5 used here
+
+|     }
+|   x
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: x
+  2:3-4 used here
+
+|     }
+|   {
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: not inside a layout context at end of input
+  2:3-4 not inside a layout context at end of input
+error: parse error
+  2:4-4 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     }
+|   }
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: unexpected closing brace
+  2:3-4 unexpected closing brace
+
+|     }
+|     let
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: nested layout context: expected indentation greater than 1, but got 0
+  2:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  2:8-8 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+
+|     }
+|     in
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: parse error
+  2:5-7 found 'in' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     }
+|     do
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: do
+  2:5-7 used here
+
+|     }
+|     where
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: parse error
+  2:5-10 found 'where' expected '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', atom, or '} (virtual)'
+
+|     }
+|     of
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: of
+  2:5-7 used here
+
+|     }
+|     x
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: name not in scope: x
+  2:5-6 used here
+
+|     }
+|     {
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: not inside a layout context at end of input
+  2:5-6 not inside a layout context at end of input
+error: parse error
+  2:6-6 found end of input expected something else, identifier, '{', '@', literal, '_', '.', '[', '#', '(', '\', 'let', 'case', 'cocase', 'if', 'handle', or atom
+
+|     }
+|     }
+error: unexpected closing brace
+  1:5-6 unexpected closing brace
+error: unexpected closing brace
+  2:5-6 unexpected closing brace
