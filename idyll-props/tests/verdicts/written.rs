@@ -196,8 +196,25 @@ impl Written {
         // (what the parser made twice of one thing written is one)
         out.sort_by_key(|s| (s.span, s.at.is_none()));
         out.dedup_by_key(|s| s.span);
-        out.retain(|s| s.span.start < s.span.end && self.stands(s.span));
+        let additions = self.additions();
+        out.retain(|s| s.span.start < s.span.end && self.stands(s.span) && !additions.iter().any(|a| a.start <= s.span.start && s.span.end <= a.end));
         out
+    }
+
+    /// Where the program's functions of two of its own data that give one
+    /// more are, in case one is an addition: the checker knows that by how
+    /// it is written (idyllic-typecheck's nats.rs), and a type that goes by
+    /// it is another where it is written otherwise.
+    fn additions(&self) -> Vec<Span> {
+        let items = self.items();
+        let own = |t: &LTerm| matches!(&t.node, Term::Var(x) if self.program.datas.iter().any(|d| d.node.name.node == x.node)).then(|| self.at(t.span));
+        let adds = |ty: &LTerm| {
+            let Term::Pi(_, _, _, a, rest) = &ty.node else { return false };
+            let Term::Pi(_, _, _, b, c) = &rest.node else { return false };
+            own(a).is_some_and(|a| own(b) == Some(a) && own(c) == Some(a))
+        };
+        let is = |i: &&Item| i.defines.as_ref().and_then(|x| self.signature(x)).is_some_and(adds);
+        items.iter().filter(is).map(|i| i.span).collect()
     }
 
     /// Each expression of the program something can be put around, with the
@@ -218,17 +235,20 @@ impl Written {
         }
     }
 
-    /// `span`, and the bracket it is short of, if it is one: a tuple is where
-    /// its first part starts, and a function type ends where what it gives
-    /// does.
+    /// `span`, and the brackets it is short of, if there are any: a tuple is
+    /// where its first part starts, and a function type ends where what it
+    /// gives does.
     pub fn whole(&self, span: Span) -> Span {
-        let Some(text) = self.text.get(span.range()) else { return span };
-        let (opened, closed) = (text.matches('(').count(), text.matches(')').count());
-        if closed > opened && self.text[..span.start].ends_with('(') {
-            return Span::new(span.start - 1, span.end);
-        }
-        if opened > closed && self.text[span.end..].starts_with(')') {
-            return Span::new(span.start, span.end + 1);
+        let mut span = span;
+        while let Some(text) = self.text.get(span.range()) {
+            let (opened, closed) = (text.matches('(').count(), text.matches(')').count());
+            if closed > opened && self.text[..span.start].ends_with('(') {
+                span.start -= 1;
+            } else if opened > closed && self.text[span.end..].starts_with(')') {
+                span.end += 1;
+            } else {
+                break;
+            }
         }
         span
     }
@@ -379,6 +399,8 @@ impl Written {
         });
         out.sort();
         out.dedup();
+        let additions = self.additions();
+        out.retain(|(e, ..)| !additions.iter().any(|a| a.start <= e.start && e.end <= a.end));
         out.retain(|(e, f, a)| self.stands(*e) && self.stands(*f) && self.stands(*a));
         out
     }

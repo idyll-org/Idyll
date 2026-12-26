@@ -121,10 +121,10 @@ pub fn of(program: &Housed, answered: bool) -> Verdict {
 /// value used twice by what it is given to.
 pub fn family(kind: &str) -> &str {
     match kind {
-        "EffectNotAllowed" | "EffectEscapes" | "UnhandledEffects" => "effects that are not allowed",
+        // (one in a type is not allowed in what the type is worked out by)
+        "EffectNotAllowed" | "EffectEscapes" | "UnhandledEffects" | "ImpureArgument" | "ImpureType" | "EffectfulLetEscapes" => "effects that are not allowed",
         "LinearUsage" | "UsageMismatch" | "LinearBox" | "FieldUsage" | "LinearInstance" => "uses that are not allowed",
         "MayNotTerminate" | "InstanceMayNotTerminate" => "what may not terminate",
-        "ImpureArgument" | "ImpureType" | "EffectfulLetEscapes" => "a type that goes by an effect",
         _ => kind,
     }
 }

@@ -708,6 +708,18 @@ use Std.Collections.MArray (MArray, new, write, read)
 m : MArray Int
 m = new 1 0
 %%%
+-- linear, said to be used freely: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : (m : [] MArray Int) -> (MArray Int, MArray Int)
+f m = (m, m)
+%%%
+-- linear, in a pair said to be used freely: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : (p : [] (MArray Int, Int)) -> ((MArray Int, Int), (MArray Int, Int))
+f p = (p, p)
+%%%
 -- linear, used twice by a let: LinearUsage
 use Std.Collections.MArray (MArray, new, write, read)
 

@@ -96,8 +96,9 @@ pub struct Edit {
 /// What a change comes to.
 pub enum Done {
     Text(String),
-    /// with something called `new` that is shown as `old` without it
-    Renamed { text: String, new: String, old: String },
+    /// with things called something else: that, and what each is shown as
+    /// without it
+    Renamed { text: String, called: Vec<(String, String)> },
     Housed(Housed),
 }
 
@@ -158,11 +159,7 @@ impl Edit {
             }
             Overloaded => overloaded(w, at)?,
             Moved => moved(w, at)?,
-            Signed => {
-                // (shown again, it has the names it was given)
-                let new = w.fresh("a");
-                return Some(Done::Renamed { text: signed(w, at)?, new, old: "_".to_string() });
-            }
+            Signed => return signed(w, at),
             InModule | InFile | InPackage => return housed(self.how, w, at).map(Done::Housed),
             SetOut => idyllic_format::format(&w.text).ok().filter(|t| *t != w.text)?,
         };
@@ -370,7 +367,7 @@ fn moved(w: &Written, at: usize) -> Option<String> {
 
 /// A definition given the type the checker shows for it, for its signature
 /// if it has one.
-fn signed(w: &Written, at: usize) -> Option<String> {
+fn signed(w: &Written, at: usize) -> Option<Done> {
     let items: Vec<Item> = w.items().into_iter().filter(|i| i.defines.is_some()).collect();
     let types = crate::verdict::of(&Housed::One(w.text.clone()), false).types;
     let typed = |i: Item| {
@@ -379,14 +376,24 @@ fn signed(w: &Written, at: usize) -> Option<String> {
         // (what is unknown yet or has no name a program could use, and what
         // is given to what takes it implicitly, which is shown with no braces)
         let said = !ty.contains(['?', '#', '\n', '\\']) && !ty.contains("(instance ") && !words(&ty).any(|x| x == "_" && !ty.contains("(_ : ") || implicit(w, x));
-        // (`(_ : [1] a)` is not read as it is meant:
-        // `known_bug_a_type_is_shown_as_it_is_written`)
-        said.then(|| (i, ty.replace("(_ : ", &format!("({} : ", w.fresh("a")))))
+        // (nor a constructor by its bare name, where that is not in scope)
+        let bare = |d: &idyllic_ast::Data| !w.text.contains(&format!("use {}.*", d.name.node)) && d.ctors.iter().any(|(c, _)| words(&ty).any(|x| x == c.node) && c.node != d.name.node);
+        (said && !w.program.datas.iter().any(|d| bare(&d.node))).then_some((i, ty))
     };
-    let (item, ty) = pick(items.into_iter().filter_map(typed).collect(), at)?;
+    let (item, mut ty) = pick(items.into_iter().filter_map(typed).collect(), at)?;
+    // (`(_ : [1] a)` is not read as it is meant, and so each is given a name:
+    // `known_bug_a_type_is_shown_as_it_is_written`)
+    let a = w.fresh("a");
+    let mut called = Vec::new();
+    while ty.contains("(_ : ") {
+        let name = format!("{a}{}", called.len());
+        ty = ty.replacen("(_ : ", &format!("({name} : "), 1);
+        called.push((name, "_".to_string()));
+    }
+    let done = |text| Some(Done::Renamed { text, called });
     let name = item.defines?;
     if let Some(old) = w.signature(&name) {
-        return Some(w.put(w.whole(old.span), &ty));
+        return done(w.put(w.whole(old.span), &ty));
     }
     if item.is != Is::Unsigned {
         return None;
@@ -394,7 +401,7 @@ fn signed(w: &Written, at: usize) -> Option<String> {
     let name = if name.starts_with(|c: char| c.is_alphabetic() || c == '_') { name } else { format!("({name})") };
     // (an attribute goes before both)
     let before = w.at(item.span).split_inclusive('\n').take_while(|l| l.starts_with('@')).map(str::len).sum::<usize>();
-    Some(w.put(Span::at(item.span.start + before), &format!("{name} : {ty}\n")))
+    done(w.put(Span::at(item.span.start + before), &format!("{name} : {ty}\n")))
 }
 
 /// Whether something of the program's own called `x` takes what is not
@@ -480,7 +487,7 @@ fn renamed(how: How, w: &Written, at: usize) -> Option<Done> {
     let first = idyllic_builtins::FIRST_USER_UNIQUE;
     let own = |u: usize| u >= first.max(idyllic::stdlib::compiled().uniques.end);
     // the same names mean the same things
-    (resolved(&occurrences(&text)?, own) == resolved(&all, own)).then_some(if how == Renamed { Done::Renamed { text, new, old } } else { Done::Text(text) })
+    (resolved(&occurrences(&text)?, own) == resolved(&all, own)).then_some(if how == Renamed { Done::Renamed { text, called: vec![(new, old)] } } else { Done::Text(text) })
 }
 
 /// The names something declares, and those it is part of the program's by.

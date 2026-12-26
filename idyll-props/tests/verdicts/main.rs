@@ -79,8 +79,8 @@ fn changed(text: &str, edits: &[Edit], hows: &[How]) -> Result<Changed, String> 
         let Some((e, done)) = next.filter(|e| !last(&e)).find_map(|e| Some((e, e.apply(&at)?))) else { continue };
         let text = match done {
             Done::Text(text) => text,
-            Done::Renamed { text, new, old } => {
-                out.called.push((new, old));
+            Done::Renamed { text, called } => {
+                out.called.extend(called);
                 text
             }
             Done::Housed(_) => continue,
