@@ -75,6 +75,7 @@ it, its folders opened.
 | `Enter`, `l` | Open a folder, or the file; `Enter` on an open folder closes it, `l` goes into it. |
 | `h` | Close the folder, or go up to the one the row is in. |
 | `o` | Edit the file, as it is, in `$VISUAL` or `$EDITOR`. |
+| `Delete`, `Backspace` | Delete the notebook chosen, once `y` answers `Delete notes.lidl? y/n`; any other key keeps it. |
 | `Esc`, `Ctrl-w l` | Back to the notebook. |
 | `Space`, `Tab`, `:` | As in the notebook. |
 | `q`, `Ctrl-c` | Leave. |
@@ -93,6 +94,14 @@ A notebook opened from the tree or the picker opens in place of the one
 open, which is saved first, and the tree stays as it was. Only notebooks
 open here for now: anything else is said so on the status line, and `o` in
 the tree hands it to `$EDITOR`.
+
+A notebook deleted from the tree goes where one deleted from the start
+screen does: the system's trash, or the notebooks folder's `.trash` where
+there is none. Only a notebook can be deleted, not a folder or another file.
+Deleting the notebook open says so in the question (`Delete notes.lidl, the
+notebook open? y/n`); it is saved first, so that the trash has all of it,
+and the start screen takes its place. If it cannot be saved, or the trash
+will not take it, it is kept, and the status line says why.
 
 ## What is on the screen
 
