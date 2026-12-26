@@ -465,7 +465,7 @@ impl Start {
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled(" Idyll ", self.accent()),
-                Span::styled(if self.contents { "· learn: dependent types, a lesson at a time" } else { "· notebooks" }, self.dim()),
+                Span::styled(if self.contents { format!("· {}, a lesson at a time", super::learn::NAME) } else { "· notebooks".to_string() }, self.dim()),
             ])),
             header,
         );
@@ -581,10 +581,10 @@ impl Start {
             .title(Line::styled(" Recent notebooks ", self.style(Style::new().bold())));
         let inner = block.inner(area);
         self.scroll_to(inner);
-        let shown = usize::from(inner.height).min(n);
-        if shown < n && shown > 0 {
+        let visible = usize::from(inner.height).min(n);
+        if visible < n && visible > 0 {
             let from = self.top - BOXES + 1;
-            block = block.title_bottom(Line::styled(format!(" {from}–{} of {n} ", from + shown - 1), self.dim()).right_aligned());
+            block = block.title_bottom(Line::styled(format!(" {from}–{} of {n} ", from + visible - 1), self.dim()).right_aligned());
         }
         frame.render_widget(block, area);
         let room = usize::from(inner.width).saturating_sub(4);
@@ -603,7 +603,7 @@ impl Start {
         let folders = room >= 30;
         let names = if folders { longest.min(room * 3 / 5) } else { room };
         let mut lines = Vec::new();
-        for (i, (name, folder)) in notebooks.iter().enumerate().skip(self.top - BOXES).take(shown) {
+        for (i, (name, folder)) in notebooks.iter().enumerate().skip(self.top - BOXES).take(visible) {
             let chosen = i + BOXES == self.selected;
             let name = cut(name, names);
             let gap = " ".repeat(names - wide(&name) + 2);
@@ -1209,6 +1209,21 @@ mod tests {
         assert!(other.is_file());
         assert!(!dir.join(".trash").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_course_is_called_learn_dependent_types() {
+        let row = |s: &mut Start| drawn(s).into_iter().find(|r| r.contains("Learn Dependent Types")).expect("the course, by its name");
+        let start = row(&mut Start::new(None, Vec::new()).plain());
+        assert!(start.contains("  Learn Dependent Types  "), "{start}");
+        // and over its contents
+        assert!(row(&mut Start::contents(Vec::new()).plain()).starts_with(" Idyll · Learn Dependent Types"));
+        // the command is what it was
+        let mut s = Start::new(None, Vec::new());
+        for c in ":learn".chars() {
+            s.key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(s.key(key(KeyCode::Enter)).chosen, Some(Item::Learn));
     }
 
     #[test]

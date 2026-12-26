@@ -237,6 +237,8 @@ pub struct View {
     tree_shown: bool,
     /// the file picker, while it is open
     picker: Option<Picker>,
+    /// the tour's sections, while their pane is open
+    sections: Option<tour::Sections>,
     /// `Ctrl-w` was pressed, and the next key says which pane to go to
     window: bool,
     /// the declaration finder, while it is open
@@ -407,6 +409,7 @@ impl View {
             tree: None,
             tree_shown: false,
             picker: None,
+            sections: None,
             window: false,
             finder: None,
             catalog: None,
@@ -745,7 +748,7 @@ impl View {
     /// terminal's cursor to take its shape from: a block in normal mode, a
     /// bar in insert mode.
     pub fn cursor_style(&self) -> Option<Mode> {
-        let over = self.picker.is_some() || self.finder.is_some() || self.found.is_some();
+        let over = self.picker.is_some() || self.finder.is_some() || self.found.is_some() || self.sections.is_some();
         self.editor.as_ref().filter(|_| self.focus == Focus::Edit && !over).map(|e| e.mode)
     }
 
@@ -1565,7 +1568,7 @@ impl View {
                 entries.retain(|(k, _)| *k != "a" || self.answered());
                 ("Space L · the lesson", entries)
             }
-            'T' => ("Space T · the tour", vec![("n", "the next step"), ("p", "the last one"), ("t", "an example in the try box"), ("c", "the sections")]),
+            'T' => ("Space T · the tour", vec![("n", "the next step"), ("p", "the last one"), ("t", "an example in the try box"), ("c", "the sections…")]),
             'l' => ("Space l · language", vec![("h", "what the name is (hover)"), ("d", "go to its definition"), ("f", "set out the cell (idyll fmt)")]),
             'g' => ("Space g · goals", vec![("g", "the goals pane"), ("p", "proof search on a goal"), ("t", "tactic mode on a goal")]),
             _ => {
@@ -1767,17 +1770,7 @@ impl View {
                 None => self.message = "that is the first step".into(),
             },
             KeyCode::Char('t') => step.requests.extend(self.offer_example()),
-            KeyCode::Char('c') => {
-                let mut said = Vec::new();
-                for (k, section) in Section::ALL.into_iter().enumerate() {
-                    let steps: Vec<usize> = (0..STEPS.len()).filter(|&n| STEPS[n].section == section).collect();
-                    if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
-                        said.push(format!("{}. {}: steps {} to {}", k + 1, section.title(), first + 1, last + 1));
-                    }
-                }
-                said.push("`:tour N` goes to step N, and `:tour grades` to where a section starts.".into());
-                self.note = Some(("the tour".into(), said.join("\n")));
-            }
+            KeyCode::Char('c') => self.sections = self.tour.map(tour::Sections::new),
             _ => {}
         }
     }
@@ -1868,7 +1861,7 @@ impl View {
     /// Check the lesson's exercise.
     fn check_lesson(&mut self, step: &mut Step) {
         let Some(lesson) = self.the_lesson() else {
-            self.message = "this notebook is not a lesson: :learn opens the course".into();
+            self.message = format!("this notebook is not a lesson: :learn opens {}", learn::NAME);
             return;
         };
         if lesson.kind == learn::Kind::Predict {
@@ -1891,7 +1884,7 @@ impl View {
     /// `:answer` to a lesson that asks for a prediction.
     fn answer_lesson(&mut self, said: &str, step: &mut Step) {
         let Some(lesson) = self.the_lesson() else {
-            self.message = "this notebook is not a lesson: :learn opens the course".into();
+            self.message = format!("this notebook is not a lesson: :learn opens {}", learn::NAME);
             return;
         };
         match &lesson.answer {
@@ -2321,6 +2314,17 @@ impl View {
             }
             return step;
         }
+        if let Some(sections) = self.sections.as_mut() {
+            match sections.key(key) {
+                tour::Picked::Nothing => {}
+                tour::Picked::Close => self.sections = None,
+                tour::Picked::Step(n) => {
+                    self.sections = None;
+                    self.go_to_step(n, &mut step);
+                }
+            }
+            return step;
+        }
         let ctrl_w = key.code == KeyCode::Char('w') && key.modifiers.contains(KeyModifiers::CONTROL);
         if std::mem::take(&mut self.window) {
             self.window_key(key);
@@ -2665,6 +2669,10 @@ impl View {
         self.draw_found(frame, over);
         if let Some(picker) = self.picker.as_mut() {
             picker.draw(frame, over, self.plain);
+        }
+        if let Some(sections) = &self.sections {
+            // over everything but the hints, which say its keys
+            sections.draw(frame, Rect { height: area.height.saturating_sub(1), ..area }, self.plain);
         }
         match self.finder.take() {
             Some(Finder::Open { catalog, held }) => {
@@ -3509,6 +3517,8 @@ impl View {
             "FILES  type to narrow · ↑↓ choose · Enter open · Esc close".into()
         } else if self.finder.is_some() {
             "FIND  a name, a type like Int -> String, or ? and a type · ↑↓ choose · Enter onto the prompt · Esc close".into()
+        } else if self.sections.is_some() {
+            "SECTIONS  ↑↓ or j/k choose · Enter go to its first step · Esc close · at the prompt, :tour N goes to step N".into()
         } else if self.window && self.side.is_some() {
             "Ctrl-w  h the pane to the left · l the pane to the right · w the next".into()
         } else if self.window {
@@ -5931,5 +5941,112 @@ mod tests {
         press(&mut v, "c");
         let s = screen(&mut v, 100, 40);
         assert!(s.iter().any(|l| l.contains("pattern matching")), "the sections: {}", s.join("\n"));
+    }
+
+    /// The row of the sections' pane that is marked as chosen.
+    fn marked(s: &[String]) -> String {
+        s.iter().find(|l| l.contains('▸')).unwrap_or_else(|| panic!("nothing chosen: {}", s.join("\n"))).trim_matches(['│', ' ']).to_string()
+    }
+
+    #[test]
+    fn space_t_c_opens_the_sections_in_a_pane_over_the_notebook_on_the_one_the_reader_is_in() {
+        use crate::tour::{Section, STEPS};
+        let mut v = tour_view(Section::Dependent).plain();
+        press(&mut v, " Tc");
+        let s = screen(&mut v, 100, 40);
+        assert!(s[0].starts_with("╭ The tour's sections ") && s[0].ends_with('╮'), "over the whole notebook: {}", s[0]);
+        assert!(s[38].starts_with('╰') && s[38].ends_with('╯'), "down to the hints: {}", s[38]);
+        assert!(!s.iter().any(|l| l.contains("╭ try ") || l.contains("─ the tour ─")), "nothing of the notebook shows: {}", s.join("\n"));
+        for (k, section) in Section::ALL.into_iter().enumerate() {
+            let first = first_of(section);
+            let last = STEPS.iter().rposition(|s| s.section == section).expect("steps");
+            let row = s.iter().find(|l| l.contains(&format!("{}. {}", k + 1, section.title()))).unwrap_or_else(|| panic!("no {section:?}: {}", s.join("\n")));
+            assert!(row.contains(&format!("steps {} to {}", first + 1, last + 1)), "{row}");
+        }
+        assert!(marked(&s).contains("3. dependent types"), "{}", marked(&s));
+        assert!(s[39].contains("Enter") && s[39].contains("Esc"), "the keys: {}", s[39]);
+        assert_eq!(v.cursor_style(), None, "the pane has the keys, not the document");
+        assert_eq!(cursor_at(&mut v, 100, 40), (1, 3), "the terminal's cursor is on the section chosen, not in the document under it");
+    }
+
+    #[test]
+    fn the_arrows_and_j_k_move_through_the_sections_and_stop_at_the_ends() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics).plain();
+        press(&mut v, " Tc");
+        let at = |v: &mut View, code: KeyCode, wanted: &str| {
+            press_key(v, code);
+            let row = marked(&screen(v, 100, 40));
+            assert!(row.contains(wanted), "{code:?} goes to {wanted}: {row}");
+        };
+        at(&mut v, KeyCode::Up, "1. the basics");
+        at(&mut v, KeyCode::Char('j'), "2. grades");
+        at(&mut v, KeyCode::Down, "3. dependent types");
+        at(&mut v, KeyCode::Char('k'), "2. grades");
+        at(&mut v, KeyCode::Up, "1. the basics");
+        at(&mut v, KeyCode::Char('G'), "6. modules");
+        at(&mut v, KeyCode::Down, "6. modules");
+        at(&mut v, KeyCode::Char('g'), "1. the basics");
+        at(&mut v, KeyCode::End, "6. modules");
+        at(&mut v, KeyCode::Home, "1. the basics");
+    }
+
+    #[test]
+    fn enter_goes_to_the_first_step_of_the_section_chosen() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics).plain();
+        screen(&mut v, 100, 40);
+        press(&mut v, " Tn Tn Tc");
+        // the section the reader is in: its first step, in place
+        let step = press_key(&mut v, KeyCode::Enter);
+        assert_eq!(step.tour, None);
+        assert_eq!(v.cursor_byte(), super::super::tour::heading_in(&v.notebook.text, 0));
+        assert_eq!(Some(v.was_at), v.cursor_byte(), "where the cursor goes back to, if the text changes under it");
+        assert!(!screen(&mut v, 100, 40)[0].contains("The tour's sections"), "closed");
+        // another: its notebook
+        press(&mut v, " Tcjj");
+        let step = press_key(&mut v, KeyCode::Enter);
+        assert_eq!(step.tour, Some(first_of(Section::Dependent)));
+    }
+
+    #[test]
+    fn leaving_the_sections_leaves_the_notebook_as_it_was() {
+        use crate::tour::Section;
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for close in [KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), key('q'), ctrl_c] {
+            let mut v = tour_view(Section::Basics).plain();
+            screen(&mut v, 100, 40);
+            press(&mut v, " Tn");
+            let (before, text, at) = (screen(&mut v, 100, 40), v.notebook.text.clone(), v.cursor_byte());
+            press(&mut v, " Tcjj");
+            let step = v.key(close);
+            assert!(step.tour.is_none() && !step.quit, "{close:?} only closes the pane");
+            assert_eq!(screen(&mut v, 100, 40), before, "{close:?}");
+            assert_eq!((v.notebook.text.clone(), v.cursor_byte(), v.focus), (text, at, Focus::Edit), "{close:?}");
+        }
+    }
+
+    /// In a small terminal the section chosen is always one that shows, and
+    /// the pane follows the terminal as it changes size.
+    #[test]
+    fn the_sections_fit_a_small_terminal_and_follow_a_resize() {
+        use crate::tour::Section;
+        let mut v = tour_view(Section::Basics).plain();
+        press(&mut v, " TcG");
+        let s = screen(&mut v, 24, 7);
+        assert!(s[0].starts_with('╭') && s[5].starts_with('╰'), "{}", s.join("\n"));
+        assert!(marked(&s).contains("6. modules"), "{}", s.join("\n"));
+        press(&mut v, "g");
+        assert!(marked(&screen(&mut v, 24, 7)).contains("1. the basics"));
+        press(&mut v, "G");
+        let s = screen(&mut v, 100, 40);
+        assert!(s.iter().any(|l| l.contains("1. the basics")) && marked(&s).contains("6. modules"), "all of them again: {}", s.join("\n"));
+        // with no room for the words, the steps are still said
+        let s = screen(&mut v, 30, 12);
+        assert!(s.iter().any(|l| l.contains("1. the basics") && l.contains(" 1-")) && marked(&s).ends_with(&format!("-{}", crate::tour::STEPS.len())), "{}", s.join("\n"));
+        for (w, h) in [(24, 5), (10, 4), (3, 3), (1, 1)] {
+            screen(&mut v, w, h);
+        }
+        assert!(marked(&screen(&mut v, 24, 5)).contains("6. modules"));
     }
 }

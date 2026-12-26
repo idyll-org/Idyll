@@ -360,13 +360,13 @@ proof by induction and the course's lesson on tactics a step at a time.
 
 ## The course
 
-`:learn`, a course on dependent types, is a collection of notebooks
-(`idyll-driver/src/notebook/course/`): twenty-one lessons in four parts,
+**Learn Dependent Types**, the course `:learn` opens, is a collection of
+notebooks (`idyll-driver/src/notebook/course/`): twenty-one lessons in four parts,
 each explaining one thing in its text, declaring what it uses in its code
 cells, and asking one thing in the cell called `exercise`. What checks the
 exercise, the hints, a model solution and why it works are kept apart, in
-`course.json`, so that the page gives nothing away. **Learn Dependent Types** on the start
-screen lists the lessons, the first not done chosen; `:learn` and
+`course.json`, so that the page gives nothing away. **Learn Dependent Types**
+on the start screen lists the lessons, the first not done chosen; `:learn` and
 `:learn N` at a prompt do the same. A lesson's notebook is written into
 `Learn` in the notebooks folder the first time it is opened, and is yours
 from then on; the lessons done are kept in the user data folder (`learn`).
@@ -450,7 +450,7 @@ says which step the cursor is in, `tour · step 7 of 68`.
 |---|---|
 | `Space T n`, `Space T p`, `:next`, `:back` | The next or the last step: the cursor on its heading, at the top of the screen; past a section's end, the next section's notebook. A step whose heading is not in your copy any more is gone past. |
 | `Space T t`, `:try` | The step's next example of one line in the try box, to read, change and run, as the line REPL's `:try` puts it on the prompt: one of its `eval` cells (an example of more lines, or one that declares something, is in the step's cells already). The try box does not see `eval` cells, so an example that uses a name one of them declares (`app`, in Grade polymorphism) is left to its cell, and the step says so. |
-| `Space T c` | The sections, and their steps. |
+| `Space T c` | The sections, each with its steps, in a pane over the whole notebook, on the one the cursor is in. `↑` `↓` or `j` `k` choose (`g` and `G` the first and the last), `Enter` goes to the section's first step, and `Esc` or `q` closes the pane and leaves the notebook as it was. |
 | `:tour off` | Says how to leave the tour: it is its notebooks, so `:q`, or another notebook (`Space f`). |
 | `:tour`, `:tour N`, `:tour grades` | The tour's first step, step `N`, or where a section starts (`basics`, `grades`, `dependent`, `matching`, `effects`, `modules`). |
 | `Tab` | Go to the try box; in it `Tab` goes on to the prompt, and `Esc` back to the document. |
