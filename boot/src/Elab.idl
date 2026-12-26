@@ -40,8 +40,9 @@ use Value (Value, Elim, Closure, Poly, Row, NatSum)
 use Value.Value (Universe, LitTy, Pi, BoxTy, Flex, Rigid, Opaque, Unsup, Delayed)
 use Value.Closure.*
 use Value as V
-use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided)
+use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided, LeftOut, Inner)
 use State.Want.*
+use State.LeftOut.*
 use State.Entry.*
 use State.Info.*
 use State.MetaEntry.*
@@ -55,9 +56,12 @@ use State.Hole.*
 use State as T
 use Eval (force, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, splitComp, comp, renormalise, secondsOf, blocked)
 use Eval as E
-use Unify (subtype, unify, effectsFit, oneOfEach, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows)
-use Termination (Ends, checkTermination, lambdasOf, ends, allEnd, normalBodies)
+use Unify (subtype, unify, effectsFit, oneOfEach, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows, rowIsMany)
+use Termination (Ends, checkTermination, lambdasOf, ends, allEnd, normalBodies, groupOf, follow, isInside)
 use Positivity (stronglyConnected)
+use Around (zonk, solution, knownBy)
+use Eval (withoutAround, withoutAroundOf)
+use Around as A
 use Termination.Ends.*
 use OrdMap as M
 use OrdMap (Map)
@@ -200,24 +204,55 @@ freshMeta t ctx desc = freshMetaWith t ctx (Inferred desc) Nothing
 declareConstant : (t : Tc) -> (ctx : Ctx) -> (u : Int) -> (ty : Value) -> Ctx ! Checks
 declareConstant t ctx u ty =
   let _ = (if u >= 0 then setRef t.constants (M.insert u ty (getRef t.constants)) else ())
-  in T.declareOpaque ctx u (if u < 0 then 4611686018427387903 else u) ty
+  in T.declareOpaque ctx u (if u < 0 then 4611686018427387903 else u) ty Nil
 
 -- A member of a recursive group about to be checked: its own unique, or a
--- copy's in a `let` checked again.
+-- copy's in a `let` checked again. One inside another definition is known
+-- by what is around it too (see `declareInner`).
 declareRecursive : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (ty : Value) -> (Ctx, Maybe Int) ! Checks
 declareRecursive t ctx x ty =
   let u = idUnique x
-  in if u >= 0 and getRef t.lets > 0 and M.member u (getRef t.constants)
-    then let copy = getRef t.nextUnique
-         in let _ = setRef t.nextUnique (copy + 1)
-         in let _ =
-                  (if M.member u (getRef t.terminating)
-                    then setRef t.terminating (M.insert copy True (getRef t.terminating))
-                    else ())
-         in let _ = setRef t.constants (M.insert copy ty (getRef t.constants))
-         in let _ = setRef t.nodeOfCopy (M.insert copy u (getRef t.nodeOfCopy))
-         in (T.declareOpaque ctx u copy ty, Just copy)
-    else (declareConstant t ctx u ty, maybeU u)
+  in if u < 0 or getRef t.lets == 0
+    then (declareConstant t ctx u ty, maybeU u)
+    else if M.member u (getRef t.constants)
+      then let copy = getRef t.nextUnique
+           in let _ = setRef t.nextUnique (copy + 1)
+           in let _ =
+                    (if M.member u (getRef t.terminating)
+                      then setRef t.terminating (M.insert copy True (getRef t.terminating))
+                      else ())
+           in let _ = setRef t.nodeOfCopy (M.insert copy u (getRef t.nodeOfCopy))
+           in (declareInner t ctx u copy ty, Just copy)
+      else (declareInner t ctx u u ty, Just u)
+
+-- Declare `x` (its unique `u`), of a recursive group inside another
+-- definition or a type, the constant `unique` of type `ty` (`around.rs`):
+-- a reference to it is applied to what is around it, the slots past the
+-- top level that the types know nothing of, if there are any. Core has a
+-- recursive definition as a constant, which says nothing of the variables
+-- it is defined under; and with one constant for every `t`, `go n` in
+-- `k t n = go n where go : Nat -> Sigma t` would be the same of `k Z n` and
+-- `k (S Z) n`, from which `Z = S Z`.
+declareInner : (t : Tc) -> (ctx : Ctx) -> (u : Int) -> (unique : Int) -> (ty : Value) -> Ctx ! Checks
+declareInner t ctx u unique ty =
+  let from = getRef t.localFrom
+  in let around = levelsFrom (T.boundLevels ctx) from
+  in let _ = setRef t.constants (M.insert unique ty (getRef t.constants))
+  in let _ =
+           (case around of
+             Nil -> ()
+             l :: more -> T.setAround t (M.insert unique (V.lengthL around) (T.aroundOf t)))
+  in let inner = Inner { inCtx = ctx, inFrom = from, inAround = around, inTy = ty }
+  in let _ = T.setInner t (M.insert unique inner (T.innerOf t))
+  in T.declareOpaque ctx u unique ty (justsOf around)
+
+levelsFrom : (ls : List Int) -> (from : Int) -> List Int
+levelsFrom Nil from = Nil
+levelsFrom (l :: rest) from = if l >= from then l :: levelsFrom rest from else levelsFrom rest from
+
+justsOf : (ls : List Int) -> List (Maybe Int)
+justsOf Nil = Nil
+justsOf (l :: rest) = Just l :: justsOf rest
 
 elabGoal : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ty : Value) -> Core ! Checks
 elabGoal t ctx name ty =
@@ -894,12 +929,99 @@ pure t ctx u =
 @pub
 closeEffects : (t : Tc) -> (ctx : Ctx) -> (u : Usage) -> (allowed : Value) -> Usage ! Checks
 closeEffects t ctx u allowed =
-  let effects = row t u.effects
+  let _ = heldIn t ctx u
+  in let effects = row t u.effects
   in let _ = oneOfEachIn t ctx u effects
   in let u2 = { u | effects = Nil, calls = False }
   in if u.unknown or effectsFit t ctx.lvl effects allowed
     then u2
     else let _ = err t "EffectNotAllowed" in u2
+
+-- Leaving `part` of a term, checked in `ctx`, for the context it is in, of
+-- `outer` variables (`elab.rs`'s `leave_effects`): what it does is said
+-- where those bound in it (a constructor's arguments, a handler's clause's)
+-- are not there, so it may be told by none of them. An `Exn t` with such a
+-- `t`, kept as it is, would be read as whatever is bound in `t`'s place
+-- next. What is still to be found there may not come to depend on them,
+-- where that can be said now (`narrowIn`); where it can't, it is looked at
+-- again once the definition is closed (`T.LeftOut`).
+@pub
+leaveEffects : (t : Tc) -> (ctx : Ctx) -> (outer : Int) -> (part : String) -> (u : Usage) -> Usage ! Checks
+leaveEffects t ctx outer part u =
+  if u.unknown or (case u.effects of { Nil -> True; e :: more -> False }) or ctx.lvl == outer
+    then u
+    else -- (not all its usage's effects taken: it still calls what it does; and
+    -- read back far from every level there is: what is still to be found may
+    -- be applied to a part of what an inner match bound)
+    let effects = row t u.effects
+         in let u0 = { u | effects = Nil }
+         in let inside = (\(l : Int) -> l >= outer and l < far)
+         in let core = quote t far effects
+         in if mentionsLevel core far inside or unknownIn core
+           then (let _ = narrowIn t far effects (boundBelow ctx.bound outer)
+                 in case checkLeft t part effects outer of
+                   (left, sound) ->
+                     let u1 = (if sound then u0 else addEffect u0 Value.Error)
+                     in let leftCore = quote t far left
+                     in -- (a search is made with all there is in `ctx`, applied to
+                     -- none of it)
+                     let open = mentionsLevel leftCore far inside or anyPlaceholder t leftCore
+                     in let _ = (if open then T.setLeft t (LeftOut part left outer :: T.leftOf t) else ())
+                     in addEffect u1 left)
+           else addEffect u0 effects
+
+boundBelow : (ls : List Int) -> (outer : Int) -> List Int
+boundBelow Nil outer = Nil
+boundBelow (l :: rest) outer = if l < outer then l :: boundBelow rest outer else boundBelow rest outer
+
+anyPlaceholder : (t : Tc) -> (c : Core) -> Bool ! Checks
+anyPlaceholder t c =
+  let found = newRef False
+  in let _ =
+           C.transform (\(x : Core) (d : Int) ->
+             (case x of
+               Meta m ->
+                 let _ = (if M.member m (getRef t.placeholders) then setRef found True else ())
+                 in Nothing
+               _ -> Nothing)) 0 c
+  in getRef found
+
+-- What of `effects` is told by nothing bound in the part they are left
+-- from, and whether that is all of them; the rest is reported.
+checkLeft : (t : Tc) -> (part : String) -> (effects : Value) -> (outer : Int) -> (Value, Bool) ! Checks
+checkLeft t part effects outer =
+  let parts = rowParts t effects
+  in let all = V.appendL (secondsOf (V.rowLabels parts)) (secondsOf (V.rowTails parts))
+  in let lost = toldAll t all outer True
+  in let left = toldAll t all outer False
+  in case lost of
+    Nil -> (row t left, True)
+    _ -> let _ = err t "EffectEscapes" in (row t left, False)
+
+toldAll : (t : Tc) -> (vs : List Value) -> (outer : Int) -> (want : Bool) -> List Value ! Checks
+toldAll t Nil outer want = Nil
+toldAll t (v :: rest) outer want =
+  if toldBy (quote t far v) outer == want
+    then v :: toldAll t rest outer want
+    else toldAll t rest outer want
+
+-- Whether `c`, read at `far`, mentions a variable bound outside it from the
+-- level `outer` on, other than as what something still to be found is
+-- applied to, which need not depend on it.
+toldBy : (c : Core) -> (outer : Int) -> Bool ! Checks
+toldBy c outer =
+  let known = C.transform (\(x : Core) (d : Int) -> (case metaHead x of { Just m -> Just Error; Nothing -> Nothing })) 0 c
+  in mentionsLevel known far (\(l : Int) -> l >= outer and l < far)
+
+-- The effects left while something in them was still to be found, looked
+-- at again now that the definition is closed.
+checkLeftOut : (t : Tc) -> () ! Checks
+checkLeftOut t = let ls = T.leftOf t in let _ = T.setLeft t Nil in leftEach t (V.reverseL ls)
+
+leftEach : (t : Tc) -> (ls : List LeftOut) -> () ! Checks
+leftEach t Nil = ()
+leftEach t (LeftOut part effects outer :: rest) =
+  let _ = checkLeft t part effects outer in leftEach t rest
 
 -- One effect of each head in a row, unless what it was worked out from is
 -- not known; two that cannot be one reported.
@@ -1361,6 +1483,11 @@ leaveKey t ctx key name allowed u0 inType =
             (case key of
               Just k -> binderTyByKey ctx k (ctx.lvl - 1)
               Nothing -> Nothing)
+      in -- (and is not held where an operation may be resumed again)
+      let _ =
+            (case slotTy of
+              Just ty -> if inType or u.unknown then () else noteHeld t ctx ty u
+              Nothing -> ())
       in -- a value of a linear type is used at most once, whatever its
       -- binder's grade (`linear.rs`)
       let wrong =
@@ -1503,14 +1630,21 @@ settleDefinition t =
 -- The same, the rest reported, and the definition judged.
 @pub
 closeDefinition : (t : Tc) -> (ctx : Ctx) -> () ! Checks
-closeDefinition t ctx = let _ = closeDefinitionOf t ctx Nil in ()
+closeDefinition t ctx = let _ = closeDefinitionOf t ctx Nil Nil in ()
 
 -- The same, `top` its recursive group (each member's unique, and type):
 -- whether that is seen to end, as far as what is inside it is concerned.
-closeDefinitionOf : (t : Tc) -> (ctx : Ctx) -> (top : List (Int, Value)) -> Bool ! Checks
-closeDefinitionOf t ctx top =
+-- `views` are those of its instances that have a part left out (see
+-- `withoutDivParts`), without it.
+closeDefinitionOf
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (top : List (Int, Value))
+  -> (views : List (Int, Core))
+  -> Bool ! Checks
+closeDefinitionOf t ctx top views =
   let _ = settleDefinition t
-  in let _ = reportUnsolvedMetas t in let _ = judgeClosed t in judgeNested t ctx top
+  in let _ = reportUnsolvedMetas t in let _ = judgeClosed t in judgeNested t ctx top views
 
 -- The end of a type nothing follows: a signature's, a field's, a kind.
 @pub
@@ -1524,7 +1658,7 @@ closeType t ctx binds =
   in let _ = closeOpened t
   in let _ = closeRows t
   in let _ = reportUnsaid t (unsolvedFrom t (getRef t.closed) (getRef t.metaCount)) binds
-  in let _ = reportHoles t in let _ = judgeClosed t in let _ = judgeNested t ctx Nil in ()
+  in let _ = reportHoles t in let _ = judgeClosed t in let _ = judgeNested t ctx Nil Nil in ()
 
 @pub
 unsolvedFrom : (t : Tc) -> (m : Int) -> (end : Int) -> List Int ! Checks
@@ -1545,7 +1679,9 @@ unknownIn c = case applications c 0 of { Nil -> False; _ -> True }
 judgeClosed : (t : Tc) -> () ! Checks
 judgeClosed t =
   let _ = checkSolutions t (getRef t.closed) (getRef t.metaCount)
-  in let _ = checkLinearWants t in let _ = checkUndecided t in setRef t.closed (getRef t.metaCount)
+  in let _ = checkLinearWants t
+  in let _ = checkLeftOut t
+  in let _ = checkHeld t in let _ = checkUndecided t in setRef t.closed (getRef t.metaCount)
 
 -- What each meta since the last declaration was solved with, held to the
 -- universe and the kind of row it was to be in.
@@ -1926,7 +2062,11 @@ narrowTo t m keep0 =
                then False
                else let kept = keptLevels spine keep
                     in let _ = narrowIn t (T.typesCount types) ty kept
-                    in if within t (T.typesCount types) ty kept and keptWithin t types kept kept
+                    in -- (matching may have said the type of a variable is of one
+                    -- bound after it: the `x : a` of `f (RL r) x` a `List t`,
+                    -- with `RL`'s `t`)
+                    let lvl = T.typesCount types
+                    in if within t lvl ty kept and keptWithin t types lvl kept kept
                       then (let _ = pruneTo t m keep in True)
                       else False
     _ -> False
@@ -1945,12 +2085,18 @@ within t l ty kept =
     then False
     else True
 
-keptWithin : (t : Tc) -> (types : T.Types) -> (ls : List Int) -> (kept : List Int) -> Bool ! Checks
-keptWithin t types Nil kept = True
-keptWithin t types (l :: rest) kept =
+keptWithin
+   : (t : Tc)
+  -> (types : T.Types)
+  -> (lvl : Int)
+  -> (ls : List Int)
+  -> (kept : List Int)
+  -> Bool ! Checks
+keptWithin t types lvl Nil kept = True
+keptWithin t types lvl (l :: rest) kept =
   (case T.typeAt types l of
-    Just (x, ty) -> within t l ty kept
-    Nothing -> True) and keptWithin t types rest kept
+    Just (x, ty) -> within t lvl ty kept
+    Nothing -> True) and keptWithin t types lvl rest kept
 
 -- Whether `c`, read at `lvl`, mentions a variable bound outside it whose
 -- level `p` picks.
@@ -2015,10 +2161,19 @@ lookup t ctx (Id text u) =
     Just (Local l) ->
       let b = T.binderAt ctx l
       in Found (Var (ctx.lvl - l - 1) text) b.bTy (case b.bKey of { Just k -> k; Nothing -> u })
-    Just (Const c ty) -> Found (Core.Opaque c text) ty u
+    Just (Const c ty around) -> Found (aroundApplied ctx (Core.Opaque c text) around) ty u
     Just (Unavailable why) ->
       let _ = T.unsupported t (why ++ " (" ++ text ++ "@" ++ showInt u ++ ")") in NotKnown
     Nothing -> NotFound
+
+-- A reference to a recursive definition inside another, applied to what is
+-- around it (see `declareInner`): each slot it goes by, and `()` for each
+-- it does not.
+aroundApplied : (ctx : Ctx) -> (f : Core) -> (around : List (Maybe Int)) -> Core ! Div
+aroundApplied ctx f Nil = f
+aroundApplied ctx f (Just l :: rest) =
+  aroundApplied ctx (App f (Var (ctx.lvl - l - 1) (T.binderAt ctx l).bName)) rest
+aroundApplied ctx f (Nothing :: rest) = aroundApplied ctx (App f (Core.Lit Lit.Unit)) rest
 
 -- ---------------------------------------------------------------------------
 -- Inference
@@ -2162,20 +2317,17 @@ inferPlain t ctx e =
         Just (ctx2, grade, unboxed, bu) ->
           (case infer t ctx2 body of
             (bc, ty, u) ->
-              (Let (idText x) unboxed bc, ty, uAdd bu (leaveBinder t ctx2 x grade u False)))
+              let ty2 = leaveType t ctx2 ctx.lvl ty
+              in let u2 = leaveEffects t ctx2 ctx.lvl letPart u
+              in (Let (idText x) unboxed bc, ty2, uAdd bu (leaveBinder t ctx2 x grade u2 False)))
         Nothing -> failed)
     Lets groups body ->
       (case enterLet t ctx groups of
         (ctx2, pending, wraps) ->
           (case infer t ctx2 body of
             (bc, ty, u) ->
-              let quoted = quote t ctx2.lvl ty
-              in let ty2 =
-                       (case escapedAt ctx2 ctx.lvl quoted of
-                         Just k -> let _ = err t "EffectfulLetEscapes" in Value.Error
-                         Nothing -> ty)
-              in let _ = linearLets t ctx2 ctx.lvl u pending
-              in (wrapLets bc wraps, ty2, leaveGroups u pending)))
+              let ty2 = leaveType t ctx2 ctx.lvl ty
+              in (wrapLets bc wraps, ty2, leaveLet t ctx2 ctx.lvl u pending)))
     HTerm.Let bs body -> beyond t "a let not in dependency order"
     HTerm.Case s cs -> caseOf t ctx s cs Nothing
     Match cs -> inferMatch t ctx cs
@@ -2204,6 +2356,35 @@ rowParts1 t ctx Nil many = Nil
 rowParts1 t ctx (x :: rest) many =
   case rowPart t ctx x of
     (c, m) -> let _ = (if m then setRef many True else ()) in c :: rowParts1 t ctx rest many
+
+-- The type `ty` of the body of a `let`, checked in `ctx`, where the `let`
+-- is, of `outer` variables: it may not mention what only has a value at
+-- run time.
+leaveType : (t : Tc) -> (ctx : Ctx) -> (outer : Int) -> (ty : Value) -> Value ! Checks
+leaveType t ctx outer ty =
+  case escapedAt ctx outer (quote t ctx.lvl ty) of
+    Just k -> let _ = err t "EffectfulLetEscapes" in Value.Error
+    Nothing -> ty
+
+-- Leaving a `let` for the context it is in, of `outer` variables: what all
+-- of it uses, and does, from its body's usage `u` and its definitions',
+-- each of which sees those before it.
+leaveLet : (t : Tc) -> (ctx : Ctx) -> (outer : Int) -> (u : Usage) -> (pending : List Pending) -> Usage ! Checks
+leaveLet t ctx outer u pending =
+  let _ = linearLets t ctx outer u pending in leaveEffects t ctx outer letPart (leaveGroups u pending)
+
+-- What `leaveEffects` calls a `let`, a case's alternative, a handler's
+-- clause.
+letPart : String
+letPart = "this"
+
+@pub
+alternativePart : String
+alternativePart = "an alternative of this"
+
+@pub
+clausePart : String
+clausePart = "this clause"
 
 -- The first slot from `from` on that is a definition with effects and
 -- that `quoted` mentions.
@@ -2414,7 +2595,10 @@ inferLam t ctx spine x ann tyAnn body =
       in let _ = setRef t.inferSpine (if spine > 0 then spine - 1 else 0)
       in (case infer t ctx2 body of
         (bodyC, bodyTy0, u0) ->
-          let effects = row t u0.effects
+          -- (held while the body runs, whose effects are taken next)
+          let _ = noteHeld t ctx2 dom u0
+          in let _ = heldIn t ctx2 u0
+          in let effects = row t u0.effects
           in let _ = oneOfEachIn t ctx2 u0 effects
           in let u1 = { u0 | effects = Nil, calls = False }
           in let bodyTy = comp t bodyTy0 effects
@@ -2459,8 +2643,13 @@ unbox t ctx x boxed =
             Just (Just (g, a)) ->
               let unboxed =
                     Core.Runtime (Binds (constantOf t g) (Just (quote t ctx.lvl a))) (Unbox bc)
-              in -- (worked out if a type asks for it, as a `let`'s is)
-              Just (T.define ctx (idUnique x) (idText x) a (E.delayed t ctx.env unboxed), g, unboxed, bu)))
+              in -- (worked out if a type asks for it, as a `let`'s is; and as with a
+              -- `let`, one with effects has a value only at run time)
+              let inside =
+                    (case effectsOf t bu of
+                      Just e -> T.defineOpaque ctx (idUnique x) (idText x) a
+                      Nothing -> T.define ctx (idUnique x) (idText x) a (E.delayed t ctx.env unboxed))
+              in Just (inside, g, unboxed, bu)))
 
 -- ---------------------------------------------------------------------------
 -- Checking
@@ -2558,15 +2747,15 @@ checkIn t ctx e expected =
       (case unbox t ctx x boxed of
         Just (ctx2, grade, unboxed, bu) ->
           (case check t ctx2 body expected of
-            (bc, u) -> (Let (idText x) unboxed bc, uAdd bu (leaveBinder t ctx2 x grade u False)))
+            (bc, u) ->
+              let u2 = leaveEffects t ctx2 ctx.lvl letPart u
+              in (Let (idText x) unboxed bc, uAdd bu (leaveBinder t ctx2 x grade u2 False)))
         Nothing -> (Error, uUnknown))
     (Lets groups body, _) ->
       (case enterLet t ctx groups of
         (ctx2, pending, wraps) ->
           (case check t ctx2 body expected of
-            (bc, u) ->
-              let _ = linearLets t ctx2 ctx.lvl u pending
-              in (wrapLets bc wraps, leaveGroups u pending)))
+            (bc, u) -> (wrapLets bc wraps, leaveLet t ctx2 ctx.lvl u pending)))
     _ -> fallback t ctx e expected
 
 checkLit
@@ -2621,8 +2810,15 @@ checkLam t ctx x ann tyAnn body pgrade pinType dom cod =
     (codV, effects) ->
       (case check t ctx2 body codV of
         (bodyC, u0) ->
-          let u1 = closeEffects t ctx2 u0 effects
-          in let l = lam t ctx name allowed dom bodyC in (l, leaveBinder t ctx2 x allowed u1 False))
+          -- (held while the body runs, whose effects are taken next)
+          let _ = noteHeld t ctx2 dom u0
+          in -- (whether what it does may not end, which only running it with
+          -- `Div` allowed does: see `withoutDivParts`)
+          let div = saysDiv t effects
+          in let u1 = closeEffects t ctx2 u0 effects
+          in let l = lam t ctx name allowed dom bodyC
+          in let _ = (if div then noteDivPart t l else ())
+          in (l, leaveBinder t ctx2 x allowed u1 False))
 
 -- The type written on a binder, `(x : a)`, against the one it is given (a
 -- lambda's, by the function type wanted; a handler clause's, by its
@@ -2943,6 +3139,9 @@ checkRec t ctx bs =
       case checkMembers t ctxRec bs sigs own Nil uNone of
         (members0, rhs) ->
           let top = getRef t.lets == 0
+          in -- (and each as the termination check may also see it, with what
+          -- only its lambdas that say `! Div` do left out)
+          let views0 = viewsOf t members0
           in let members =
                    (if top
                      then (let _ = settleDeferred t
@@ -2950,24 +3149,43 @@ checkRec t ctx bs =
                            in let _ = specializeRecDefs t ctxRec mark
                            in resolveMembers t ctxRec members0)
                      else members0)
-          in let sound = (if top then closeDefinitionOf t ctxRec (namedMembers own sigs) else True)
+          in let views = (if top then resolveMembers t ctxRec views0 else views0)
+          in let named = namedMembers own sigs
+          in let sound =
+                   (if top then closeDefinitionOf t ctxRec named (instanceViews t ctxRec named views) else True)
           in let _ = (if top then noteInstances t ctxRec members else ())
           in let vouched = allVouched t own
           in let silent = allSilent t ctxRec members bs sigs own
           in -- (nor of one found wrong already)
           let wrong = V.lengthL (getRef t.errors) > errors
-          in let ended = judgeEnded t ctxRec members (vouched or silent or wrong) sound
+          in let ended0 = judgeEnded t ctxRec members (vouched or silent or wrong) sound
+          in -- What is called only inside a lambda whose type says `! Div` is
+          -- called only where `Div` is allowed: the group may still be seen
+          -- to end without it. (Not to unfold, though.)
+          let viewed = viewedMembers members views
+          in let ended =
+                   (case (ended0, views) of
+                     (Just (Ends False unknown followed), v :: more) -> Just (ends t ctxRec viewed)
+                     _ -> ended0)
           in let _ =
                    (case ended of
-                     Just (Ends e unknown) -> if e then () else mayNotEnd t ctxRec members own sigs
+                     Just (Ends e unknown followed) -> if e then () else mayNotEnd t ctxRec members own sigs
                      Nothing -> ())
           in let _ = unfoldInstances t ctxRec members
           in let judged =
                    (case ended of {
-                     Just (Ends e unknown) -> (if e and unknown then False else True); Nothing ->
+                     Just (Ends e unknown followed) -> (if e and unknown then False else True); Nothing ->
                        True })
-          in let _ = (if top then () else pushNested t ctxRec members own sigs bs judged)
-          in let _ = recordSigs t ctxRec bs sigs in (ctxRec, Rec (idsOf bs) rhs, Nothing)
+          in let _ = (if top then () else pushNested t ctxRec viewed own sigs bs judged)
+          in let _ = recordSigs t ctxRec bs sigs
+          in let known = (if top then ctxRec else knownBy t ctxRec (groupNames bs own) members)
+          in (known, Rec (idsOf bs) rhs, Nothing)
+
+-- Each member's name's unique, with its constant.
+groupNames : (bs : List HBind) -> (own : List (Maybe Int)) -> List (Int, Int)
+groupNames (b :: bs) (Just u :: os) = (idUnique (bindName b), u) :: groupNames bs os
+groupNames (b :: bs) (Nothing :: os) = groupNames bs os
+groupNames bs os = Nil
 
 judgeEnded
    : (t : Tc)
@@ -2980,6 +3198,43 @@ judgeEnded t ctx members quiet sound =
   if quiet
     then Nothing
     else if sound then Just (checkTermination t ctx members) else Just (ends t ctx members)
+
+-- Each member that has a part that runs only where something says `! Div`,
+-- without it.
+viewsOf : (t : Tc) -> (ms : List (Int, Core)) -> List (Int, Core) ! Checks
+viewsOf t Nil = Nil
+viewsOf t ((u, core) :: rest) =
+  case withoutDivParts t core of
+    Just v -> (u, v) :: viewsOf t rest
+    Nothing -> viewsOf t rest
+
+-- The members, each as its view has it if it has one.
+viewedMembers : (ms : List (Int, Core)) -> (views : List (Int, Core)) -> List (Int, Core)
+viewedMembers Nil views = Nil
+viewedMembers ((u, core) :: rest) views =
+  (case findMember u views of
+    Just v -> (u, v)
+    Nothing -> (u, core)) :: viewedMembers rest views
+
+-- The views of those of the members that are instances.
+instanceViews
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (named : List (Int, Value))
+  -> (views : List (Int, Core))
+  -> List (Int, Core) ! Checks
+instanceViews t ctx named Nil = Nil
+instanceViews t ctx named ((u, v) :: rest) =
+  case findTy u named of
+    Just ty ->
+      if instanceSaid t ctx.lvl ty
+        then (u, v) :: instanceViews t ctx named rest
+        else instanceViews t ctx named rest
+    Nothing -> instanceViews t ctx named rest
+
+findTy : (u : Int) -> (named : List (Int, Value)) -> Maybe Value
+findTy u Nil = Nothing
+findTy u ((v, ty) :: rest) = if u == v then Just ty else findTy u rest
 
 namedMembers : (own : List (Maybe Int)) -> (sigs : List Signature) -> List (Int, Value)
 namedMembers (Just u :: os) (s :: ss) = (u, sigValue s) :: namedMembers os ss
@@ -3051,7 +3306,7 @@ unfoldInstances t ctx ((u, core) :: rest) =
   let _ =
         (if M.member u (getRef t.hints) and (if M.member u (getRef t.transparent)
           then False
-          else True) and (if T.anyBound ctx then False else True)
+          else True) and (if isInside t ctx then False else True)
           then (case lambdasOf core of {
             (n, body) ->
               setRef t.transparent (M.insert u (State.Unfold.Unfold ctx.env n body True) (getRef t.transparent)) })
@@ -3099,7 +3354,10 @@ declareAll t ctx (b :: bs) (s :: ss) own =
       -- (a hint declared ahead is now being checked)
       let _ =
             (if getRef t.lets == 0
-              then T.setAheadSigns t (M.delete (idUnique (bindName b)) (T.aheadSigns t))
+              then (let u = idUnique (bindName b)
+                    in if M.member u (T.aheadSigns t)
+                      then T.setAheadSigns t (M.insert u False (T.aheadSigns t))
+                      else ())
               else ())
       in declareAll t next bs ss (V.snoc own u)
 declareAll t ctx bs ss own = (ctx, own)
@@ -3198,6 +3456,58 @@ divAfter t lvl ty n i =
             else divAfter t lvl ty2 n (i + 1))
     _ -> False
 
+-- Whether a row has `Div` in it.
+@pub
+saysDiv : (t : Tc) -> (r : Value) -> Bool ! Checks
+saysDiv t r = hasDiv (V.rowLabels (rowParts t r))
+
+-- Note a lambda of the top-level definition being checked whose own type
+-- says `! Div`: its body runs only where it is applied, and applying it has
+-- the effect `Div`, which whatever applies it has to say, all the way out to
+-- where a signature allows it. So a call there is made only where something
+-- says it may not end.
+noteDivPart : (t : Tc) -> (c : Core) -> () ! Checks
+noteDivPart t c = T.setDivParts t (c :: T.divParts t)
+
+-- `core` as the termination check sees it, if it has a part that runs only
+-- where something says `! Div` (`elab.rs`'s `without_div_parts`): with what
+-- each such part does left out, its binder kept, as how many arguments a
+-- definition takes is counted by its lambdas. `Nothing` if there is no such
+-- part in it. (A part is found by what it is: there are no addresses here,
+-- and one the same as a part is left out as well.)
+withoutDivParts : (t : Tc) -> (core : Core) -> Maybe Core ! Checks
+withoutDivParts t core =
+  case T.divParts t of
+    Nil -> Nothing
+    parts ->
+      let any = newRef False
+      in let emptied =
+               C.transform (\(c : Core) (d : Int) ->
+                 (case c of
+                   Core.Runtime n inner ->
+                     if anySame c parts
+                       then (let _ = setRef any True in Just (emptiedUnder c 1))
+                       else Nothing
+                   Lam x b ->
+                     if anySame c parts
+                       then (let _ = setRef any True in Just (emptiedUnder c 1))
+                       else Nothing
+                   _ -> Nothing)) 0 core
+      in if getRef any then Just emptied else Nothing
+
+-- `c` with what it does after its first `lambdas` lambdas left out: those
+-- lambdas kept, with the notes on them.
+emptiedUnder : (c : Core) -> (lambdas : Int) -> Core ! Div
+emptiedUnder c lambdas =
+  case c of
+    Core.Runtime n inner -> Core.Runtime n (emptiedUnder inner lambdas)
+    Lam x body -> if lambdas > 0 then Lam x (emptiedUnder body (lambdas - 1)) else Core.Lit Lit.Unit
+    _ -> Core.Lit Lit.Unit
+
+anySame : (c : Core) -> (cs : List Core) -> Bool ! Div
+anySame c Nil = False
+anySame c (x :: rest) = C.same c x or anySame c rest
+
 hasDiv : (ls : List (String, Value)) -> Bool
 hasDiv Nil = False
 hasDiv ((k, LitTy b) :: rest) = b == C.bDiv or hasDiv rest
@@ -3236,7 +3546,10 @@ enterFrom
 enterFrom t ctx Nil ps ws = (ctx, V.reverseL ps, V.reverseL ws)
 enterFrom t ctx (g :: rest) ps ws =
   let outer = keySet (M.toList (getRef t.inferred)) M.empty
-  in let _ = (if getRef t.lets == 0 then T.setTopGroup t (groupUniques g) else ())
+  in let _ =
+           (if getRef t.lets == 0
+             then (let _ = T.setTopGroup t (groupUniques g) in T.setDivParts t Nil)
+             else ())
   in case checkGroup t ctx g of
     (next, p, w) ->
       let _ = settleRest t outer
@@ -3723,8 +4036,9 @@ caseOn t ctx scrutinee clauses aside sc sty su goal =
         (grade, meta) ->
           let ctx2 = T.bindKeyed ctx key "_" sty grade
           in (case runMatch t ctx2 clauses (caseProblems clauses aside ctx.lvl 0) goal (ctx.lvl :: Nil) failed of
-            (core, u0) ->
-              case uTake u0 (Just key) of
+            (core, u00) ->
+              let u0 = leaveEffects t ctx2 ctx.lvl alternativePart u00
+              in case uTake u0 (Just key) of
                 (u1, n0) ->
                   let n =
                         (if meta >= 0
@@ -3915,9 +4229,13 @@ intro t m ctx problems goal0 =
           (case tree t m ctx2 ps cod2 of
             (body, u0) ->
               let u1 = (if getRef m.mFailed then uUnknown else u0)
+              in let _ = (if getRef m.mFailed then () else noteHeld t ctx2 dom u1)
+              in let div = saysDiv t effects
               in let u2 = closeEffects t ctx2 u1 effects
               in let u3 = leaveKey t ctx2 (Just key) hint grade u2 False
-              in (lam t ctx hint grade dom body, u3)))
+              in let l = lam t ctx hint grade dom body
+              in let _ = (if div then noteDivPart t l else ())
+              in (l, u3)))
     Flex fm sp ->
       let domC = freshMeta t ctx "the type of this argument"
       in let dom = eval t ctx.env domC
@@ -4320,8 +4638,9 @@ withOf t ctx parent tops args scrutinee clauses0 goal =
                               (case runMatch t ctx2 clauses problems goal2 (V.snoc args w) (if anyTrue aside
                                 then True
                                 else failed) of
-                                (core, u0) ->
-                                  (case uTake u0 (Just key) of -- what `e` uses, as often as `w` is used
+                                (core, u00) ->
+                                  let u0 = leaveEffects t ctx2 ctx.lvl alternativePart u00
+                                  in (case uTake u0 (Just key) of -- what `e` uses, as often as `w` is used
                                     (u1, n0) ->
                                       let n =
                                             (if meta >= 0
@@ -4961,7 +5280,7 @@ splitCons t m ctx problems goal k ((c, (inner, delta, unified)) :: rest) alts pa
         (body, u0) ->
           let absurd = getRef m.mAbsurd
           in let _ = setRef m.mAbsurd False
-          in let u1 = (if getRef m.mFailed then uUnknown else u0)
+          in let u1 = leaveEffects t ctx2 ctx.lvl alternativePart (if getRef m.mFailed then uUnknown else u0)
           in let whole =
                    (if M.member k (getRef m.mUnnamed)
                      then Nothing
@@ -5002,7 +5321,12 @@ leaveField
 leaveField t ctx key name allowed u0 whole =
   case uTake u0 (Just key) of
     (u, used) ->
-      if u.unknown or fitsOrWaits t ctx name used allowed (Just whole)
+      -- (not held where an operation may be resumed again: see `noteHeld`)
+      let _ =
+            (case binderTyByKey ctx key (ctx.lvl - 1) of
+              Just ty -> if u.unknown then () else noteHeld t ctx ty u
+              Nothing -> ())
+      in if u.unknown or fitsOrWaits t ctx name used allowed (Just whole)
         then u
         else let _ = err t "FieldUsage" in u
 
@@ -6068,19 +6392,23 @@ findOwed t ctx ((m, dom) :: rest) depth core =
       in findOwed t ctx rest depth core
     Left kind -> Nothing
 
--- A search took the hint `u`: if it is one declared ahead and not yet
--- checked, the top-level definitions being checked need it
--- (`note_ahead`).
+-- A search took the hint `u`: if it is one declared ahead, the top-level
+-- definitions being checked need it (`note_ahead`).
 noteAhead : (t : Tc) -> (u : Int) -> () ! Checks
 noteAhead t u =
-  if M.member u (T.aheadSigns t)
-    then T.setAheadUses t (usersOf (T.topGroup t) u (T.aheadUses t))
-    else ()
+  case M.lookup u (T.aheadSigns t) of
+    Just unchecked -> T.setAheadUses t (usersOf (T.topGroup t) u unchecked (T.aheadUses t))
+    Nothing -> ()
 
 -- Each of `users` with `u`, onto `acc` (latest first) in their order.
-usersOf : (users : List Int) -> (u : Int) -> (acc : List (Int, Int)) -> List (Int, Int)
-usersOf Nil u acc = acc
-usersOf (user :: rest) u acc = usersOf rest u ((user, u) :: acc)
+usersOf
+   : (users : List Int)
+  -> (u : Int)
+  -> (unchecked : Bool)
+  -> (acc : List (Int, Int, Bool))
+  -> List (Int, Int, Bool)
+usersOf Nil u unchecked acc = acc
+usersOf (user :: rest) u unchecked acc = usersOf rest u unchecked ((user, u, unchecked) :: acc)
 
 -- The hint `u`, named as a type shows it: its own name, or for an
 -- instance with none, `instance Ord Int`.
@@ -6349,7 +6677,7 @@ namedAt ctx kept base depth =
     Core.Opaque u x ->
       (case M.lookup u ctx.names of
         Just (Local l) -> if l < base then Just (Var (base + depth - l - 1) x) else Nothing
-        Just (Const c ty) -> Just kept
+        Just (Const c ty around) -> Just kept
         _ -> Nothing)
     _ -> Just kept
 
@@ -6568,8 +6896,13 @@ instanceArg t ctx dom cod =
 -- yet, and then every recursion that goes through more than one group.
 -- ---------------------------------------------------------------------------
 
-judgeNested : (t : Tc) -> (ctx : Ctx) -> (top : List (Int, Value)) -> Bool ! Checks
-judgeNested t ctx top =
+judgeNested
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (top : List (Int, Value))
+  -> (views : List (Int, Core))
+  -> Bool ! Checks
+judgeNested t ctx top views =
   let nested = getRef t.nested
   in let _ = setRef t.nested Nil
   in let mark = getRef t.recClosed
@@ -6578,7 +6911,7 @@ judgeNested t ctx top =
     Nil -> True
     _ ->
       let failed = judgeEach t nested M.empty
-      in let defs = E.dropL mark (getRef t.recDefs)
+      in let defs = seenDefs (E.dropL mark (getRef t.recDefs)) views
       in let all = V.appendL (nestedAll nested) (topAll ctx top)
       in if allQuiet t defs all
         then let _ = forgetUnfolding t nested in allTerminating t top
@@ -6590,11 +6923,20 @@ judgeEach t (n :: rest) failed =
   if n.nJudged or M.member n.nUnique failed or M.member n.nUnique (getRef t.terminating)
     then judgeEach t rest failed
     else (case ends t n.nCtx n.nGroup of
-      Ends e unknown ->
+      Ends e unknown followed ->
         if e
           then judgeEach t rest failed
           else let _ = mayNotEndOne t n.nCtx.lvl n.nUnique n.nNode n.nTy n.nGroup
                in judgeEach t rest (insertUniques n.nGroup failed))
+
+-- Each definition as closing sees it: an instance with a part left out,
+-- without it.
+seenDefs : (defs : List RecDef) -> (views : List (Int, Core)) -> List RecDef
+seenDefs Nil views = Nil
+seenDefs (d :: rest) views =
+  (case findMember d.rdUnique views of
+    Just v -> { d | rdCore = v }
+    Nothing -> d) :: seenDefs rest views
 
 insertUniques : (g : List (Int, Core)) -> (acc : Map Int Bool) -> Map Int Bool
 insertUniques Nil acc = acc
@@ -6616,11 +6958,24 @@ mayNotEndOne t lvl u node ty members =
     then ()
     else (case findMember u members of
       Just core ->
-        if declaresDiv t lvl ty (arity core)
-          then ()
-          else (let _ = setRef t.reportedEnd (M.insert node True (getRef t.reportedEnd))
-                in err t "MayNotTerminate")
+        if instanceSaid t lvl ty
+          then err t "InstanceMayNotTerminate"
+          else if declaresDiv t lvl ty (arity core)
+            then ()
+            else (let _ = setRef t.reportedEnd (M.insert node True (getRef t.reportedEnd))
+                  in err t "MayNotTerminate")
       Nothing -> ())
+
+-- Whether a type is an instance's, `Show (List a)` after what it takes
+-- implicitly (`closing.rs`'s `instance_said`).
+@pub
+instanceSaid : (t : Tc) -> (lvl : Int) -> (ty : Value) -> Bool ! Checks
+instanceSaid t lvl ty =
+  case force t ty of
+    Pi name Implicit g it dom cod -> instanceSaid t (lvl + 1) (apply t cod (V.vvar lvl name))
+    Pi name Auto g it dom cod -> instanceSaid t (lvl + 1) (apply t cod (V.vvar lvl name))
+    Opaque u n sp -> M.member u (getRef t.traits)
+    _ -> False
 
 findMember : (u : Int) -> (ms : List (Int, Core)) -> Maybe Core
 findMember u Nil = Nothing
@@ -6675,7 +7030,10 @@ judgeAcross t ctx top nested defs all failed =
   in let unfolding = takeUnfolding t lifted
   in let place = placesOf lifted 0 M.empty
   in let bodies = liftedBodies t ctx base lifted
-  in let calls = callsOf place bodies 0 M.empty (V.lengthL lifted)
+  in -- (what is vouched for ends, whatever it calls, and vouches for nothing it
+  -- goes round with)
+  let vouched = vouchedPlaces t lifted 0 M.empty
+  in let calls = unvouched vouched (callsOf place bodies 0 M.empty (V.lengthL lifted))
   in let rounds = stronglyConnected calls (V.lengthL lifted)
   in let opaque = roundsEach t ctx base top nested defs all failed lifted bodies rounds M.empty
   in let _ = restoreUnfolding t unfolding opaque in noneOpaque top opaque
@@ -6693,7 +7051,8 @@ liftDefs
 liftDefs t base at Nil = Nil
 liftDefs t base at (d :: rest) =
   let given =
-        C.transform (\(c : Core) (dd : Int) -> liftCall base at d.rdLvl c dd) 0 (zonk t d.rdCore)
+        C.transform (\(c : Core) (dd : Int) ->
+          liftCall base at d.rdLvl c dd) 0 (withoutAroundOf t (zonk t d.rdCore) (\(v : Int) -> M.member v at))
   in (d.rdUnique, lamsN (d.rdLvl - base) given) :: liftDefs t base at rest
 
 liftCall
@@ -6714,63 +7073,6 @@ liftCall base at lvl c d =
 applyLevels : (f : Core) -> (l : Int) -> (around : Int) -> (lvl : Int) -> (d : Int) -> Core ! Div
 applyLevels f l around lvl d =
   if l >= around then f else applyLevels (App f (Var (lvl + d - l - 1) "_")) (l + 1) around lvl d
-
--- `core` with what each metavariable in it was solved with in its place.
-zonk : (t : Tc) -> (core : Core) -> Core ! Checks
-zonk t core =
-  C.transform (\(c : Core) (d : Int) ->
-    (case c of
-      Meta m ->
-        (case T.metaEntry t m of
-          Solved v info -> Just (zonk t (solution t v info))
-          Unsolved info -> Nothing)
-      _ -> Nothing)) 0 core
-
--- A metavariable's solution as a closed term: a function of the variables
--- it was applied to where it was made.
-@pub
-solution : (t : Tc) -> (v : Value) -> (info : MetaInfo) -> Core ! Checks
-solution t v (MetaInfo origin mty spine) =
-  let deep = 1073741824
-  in case peelSolution t v spine Nil of
-    (names, body) ->
-      let params = takeL (V.lengthL names) spine
-      in let read =
-               C.transform (\(c : Core) (d : Int) ->
-                 readParam deep params c d) 0 (quote t deep body)
-      in lamsNamed (V.reverseL names) read
-
-peelSolution
-   : (t : Tc)
-  -> (body : Value)
-  -> (spine : List Int)
-  -> (names : List String)
-  -> (List String, Value) ! Checks
-peelSolution t body Nil names = (V.reverseL names, body)
-peelSolution t body (k :: rest) names =
-  case force t body of
-    Value.Lam x b -> peelSolution t (apply t b (Rigid k x Nil)) rest (x :: names)
-    _ -> (V.reverseL names, body)
-
-readParam : (deep : Int) -> (params : List Int) -> (c : Core) -> (d : Int) -> Maybe Core
-readParam deep params c d =
-  case c of
-    Var i x ->
-      (if i >= d
-        then let level = deep - 1 - (i - d)
-             in (case lastPosition level params 0 (0 - 1) of
-               p -> if p < 0 then Just Error else Just (Var (d + V.lengthL params - 1 - p) x))
-        else Nothing)
-    _ -> Nothing
-
-lastPosition : (x : Int) -> (xs : List Int) -> (i : Int) -> (found : Int) -> Int
-lastPosition x Nil i found = found
-lastPosition x (y :: rest) i found = lastPosition x rest (i + 1) (if x == y then i else found)
-
--- (outermost first)
-lamsNamed : (names : List String) -> (body : Core) -> Core
-lamsNamed Nil body = body
-lamsNamed (x :: rest) body = lamsNamed rest (Lam x body)
 
 takeUnfolding : (t : Tc) -> (lifted : List (Int, Core)) -> List (Int, T.Unfold) ! Checks
 takeUnfolding t Nil = Nil
@@ -6800,7 +7102,25 @@ liftedBodies
   -> (base : Int)
   -> (lifted : List (Int, Core))
   -> List Core ! Checks
-liftedBodies t ctx base lifted = normalBodies t ctx base (liftedCores lifted)
+liftedBodies t ctx base lifted = normalBodies t ctx (groupOf ctx lifted lifted) base (liftedCores lifted)
+
+vouchedPlaces : (t : Tc) -> (lifted : List (Int, Core)) -> (i : Int) -> (acc : Map Int Bool) -> Map Int Bool ! Checks
+vouchedPlaces t Nil i acc = acc
+vouchedPlaces t ((u, c) :: rest) i acc =
+  vouchedPlaces t rest (i + 1) (if M.member u (getRef t.terminating) then M.insert i True acc else acc)
+
+unvouched : (vouched : Map Int Bool) -> (calls : Map Int (List Int)) -> Map Int (List Int)
+unvouched vouched calls = M.fromList (unvouchedEach vouched (M.toList calls))
+
+unvouchedEach : (vouched : Map Int Bool) -> (ps : List (Int, List Int)) -> List (Int, List Int)
+unvouchedEach vouched Nil = Nil
+unvouchedEach vouched ((i, tos) :: rest) =
+  (i, (if M.member i vouched then Nil else notVouched vouched tos)) :: unvouchedEach vouched rest
+
+notVouched : (vouched : Map Int Bool) -> (tos : List Int) -> List Int
+notVouched vouched Nil = Nil
+notVouched vouched (to :: rest) =
+  if M.member to vouched then notVouched vouched rest else to :: notVouched vouched rest
 
 liftedCores : (lifted : List (Int, Core)) -> List Core
 liftedCores Nil = Nil
@@ -6901,14 +7221,14 @@ roundsEach t ctx base top nested defs all failed lifted bodies (round :: rest) o
   let members = memberUniques lifted round
   in let first = (case members of { u :: more -> homeOf nested u; Nil -> 0 - 1 })
   in let across = anyHomeOther nested members first
-  in let vouched = anyVouched t failed members
+  in let vouched = anyFailed failed members
   in if (if across then False else True) or vouched
     then roundsEach t ctx base top nested defs all failed lifted bodies rest opaque
     else let silent = allSilentU t defs all members
          in let endsHere =
                   (if silent
                     then False
-                    else allEnd t base (roundGroup lifted round) (roundBodies bodies round))
+                    else allEnd t base (roundGroup lifted round) (roundBodies bodies round) or follow t ctx (groupOf ctx (roundGroup lifted round) lifted) lifted)
          in if endsHere
            then roundsEach t ctx base top nested defs all failed lifted bodies rest opaque
            else let opaque2 = insertUs members opaque
@@ -6932,10 +7252,9 @@ anyHomeOther : (nested : List Nested) -> (us : List Int) -> (first : Int) -> Boo
 anyHomeOther nested Nil first = False
 anyHomeOther nested (u :: rest) first = homeOf nested u != first or anyHomeOther nested rest first
 
-anyVouched : (t : Tc) -> (failed : Map Int Bool) -> (us : List Int) -> Bool ! Checks
-anyVouched t failed Nil = False
-anyVouched t failed (u :: rest) =
-  M.member u (getRef t.terminating) or M.member u failed or anyVouched t failed rest
+anyFailed : (failed : Map Int Bool) -> (us : List Int) -> Bool
+anyFailed failed Nil = False
+anyFailed failed (u :: rest) = M.member u failed or anyFailed failed rest
 
 allSilentU
    : (t : Tc)
@@ -7527,6 +7846,10 @@ freshEffectParams t ctx name (k :: rest) =
   let m = eval t ctx.env (freshMeta t ctx ("a parameter of " ++ name))
   in m :: freshEffectParams t ctx name rest
 
+errorsFor : (ks : List Core) -> List Value
+errorsFor Nil = Nil
+errorsFor (k :: rest) = Value.Error :: errorsFor rest
+
 notKey : (ks : List String) -> (ls : List (String, Value)) -> List Value
 notKey ks Nil = Nil
 notKey ks ((k, v) :: rest) = if memberS k ks then notKey ks rest else v :: notKey ks rest
@@ -7566,7 +7889,11 @@ handleBody t ctx body clauses expected eff info =
                        (case force t label of
                          Opaque u n sp -> Just (appArgsOf sp)
                          _ -> Just Nil)
-                     Nil -> Just (freshEffectParams t ctx info.eiName info.eiKinds)
+                     -- (what the body does has been reported already)
+                     Nil ->
+                       Just (if rowHasError t r
+                         then errorsFor info.eiKinds
+                         else freshEffectParams t ctx info.eiName info.eiKinds)
                      _ -> Nothing)
           in (case argsM of
             Nothing -> let _ = err t "AmbiguousHandler" in failed
@@ -7582,9 +7909,20 @@ handleBody t ctx body clauses expected eff info =
               let resumed = eval t ctx.env (freshMeta t ctx "the effects of resuming")
               in (case returnClause t ctx clauses bty result body of
                 (retCore, retU) ->
-                  (case opClauses t ctx clauses info.eiOps info args result resumed Nil uNone of
+                  (case opClauses t ctx clauses info.eiOps info args result resumed Nil uNone False of
                     Nothing -> failed
-                    Just (ops, opsU) ->
+                    Just (ops, opsU, again) ->
+                      -- What the body and the `return` clause use of what is
+                      -- around the handler is held while the body runs, and an
+                      -- operation resumed again runs what is after it, and the
+                      -- `return` clause, again. (The clauses of the operations
+                      -- use what they do any number of times.)
+                      let _ =
+                            (case (ours, again) of
+                              ((k, label) :: Nil, True) ->
+                                heldIn t ctx (addEffect { (uAdd bu retU) | effects = Nil } (row t (label :: Nil)))
+                              _ -> ())
+                      in
                       -- what the handle expression does: the body's other
                       -- effects, and what the clauses do
                       let resumedKey = V.atomKey (force t resumed)
@@ -7619,7 +7957,8 @@ returnClause t ctx cs bty result body =
       in let inner = T.graded (T.bind ctx (idUnique x) (idText x) bty) one
       in (case check t inner rhs result of
         (cb, u0) ->
-          let u = leaveBinder t inner x one u0 False in (lam t ctx (idText x) one bty cb, u))
+          let u1 = leaveEffects t inner ctx.lvl clausePart u0
+          in let u = leaveBinder t inner x one u1 False in (lam t ctx (idText x) one bty cb, u))
     Nothing ->
       let _ = (if subtype t ctx.lvl bty result then () else err t "Mismatch")
       in (lam t ctx "x" oneV bty (Var 0 "x"), uNone)
@@ -7641,14 +7980,15 @@ opClauses
   -> (resumed : Value)
   -> (acc : List OpClause)
   -> (usage : Usage)
-  -> Maybe (List OpClause, Usage) ! Checks
-opClauses t ctx cs Nil info args result resumed acc usage = Just (V.reverseL acc, usage)
-opClauses t ctx cs (op :: rest) info args result resumed acc usage =
+  -> (again : Bool)
+  -> Maybe (List OpClause, Usage, Bool) ! Checks
+opClauses t ctx cs Nil info args result resumed acc usage again = Just (V.reverseL acc, usage, again)
+opClauses t ctx cs (op :: rest) info args result resumed acc usage again =
   case (clausesFor cs op, M.lookup op (getRef t.opInfos), M.lookup op (getRef t.constants)) of
     (HHandler o ps rhs :: more, Just opInfo, Just opTy) ->
       (case opClause t ctx op opInfo info ps rhs opTy args result resumed of
-        Just (clause, u) ->
-          opClauses t ctx cs rest info args result resumed (clause :: acc) (uAdd usage (uScale u (V.polyConstant G.any)))
+        Just (clause, u, resumes) ->
+          opClauses t ctx cs rest info args result resumed (clause :: acc) (uAdd usage (uScale u (V.polyConstant G.any))) (again or resumes)
         Nothing -> Nothing)
     _ -> Nothing
 
@@ -7731,7 +8071,7 @@ opClause
   -> (args : List Value)
   -> (result : Value)
   -> (resumed : Value)
-  -> Maybe (OpClause, Usage) ! Checks
+  -> Maybe (OpClause, Usage, Bool) ! Checks
 opClause t ctx op opInfo info ps rhs opTy args result resumed =
   case splitAtL opInfo.oiArity ps of
     (xs, HParam k kAnn kTyAnn :: more) ->
@@ -7767,19 +8107,20 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
                           -- how often it resumes is how often it uses `k`, which
                           -- is at most once unless the operation says otherwise
                           let unknown = u0.unknown
-                          in let u1 = leaveBinder t innerK k kGrade u0 False
-                          in let _ =
-                                   (if opInfo.oiMany or unknown
-                                     then ()
+                          in let u1 = leaveBinder t innerK k kGrade (leaveEffects t innerK ctx.lvl clausePart u0) False
+                          in -- (whether it may resume its operation again)
+                          let again =
+                                   (if unknown
+                                     then False
                                      else (case constantOf t kGrade of
-                                       Just g ->
-                                         if G.fits g G.affine then () else err t "ResumesTooOften"
-                                       Nothing -> err t "ResumesTooOften"))
+                                       Just g -> if G.fits g G.affine then False else True
+                                       Nothing -> True))
+                          in let _ = (if again then (if opInfo.oiMany then () else err t "ResumesTooOften") else ())
                           in let u2 = leaveXs t innerX bound u1
                           in let b1 = lam t innerX (idText k) kGrade kTy cb
                           in let b2 = lamXs t (V.reverseL bound) b1
                           in let b3 = lamErased t (V.reverseL erased) b2
-                          in Just (OpClause op opInfo.oiName (V.lengthL erased) b3, u2))))))
+                          in Just (OpClause op opInfo.oiName (V.lengthL erased) b3, u2, again))))))
     _ -> Nothing
 
 -- ---------------------------------------------------------------------------
@@ -7799,6 +8140,47 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
 -- `sharedFields`), and with a grade written that keeps it to a use it makes
 -- the data type linear; and no top-level definition is of a linear type.
 -- ---------------------------------------------------------------------------
+
+-- A value of type `ty` held while what `u` is of runs (`note_held`): if
+-- that may resume an operation more than once, it is to be of no linear
+-- type, which is seen once both are known (`checkHeld`).
+noteHeld : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (u : Usage) -> () ! Checks
+noteHeld t ctx ty u =
+  case effectsOf t u of
+    Just effects -> T.setHeld t ((ctx, ty, effects) :: T.heldOf t)
+    Nothing -> ()
+
+-- What a function's body, or what a `handle` handles, uses of what is
+-- around it in `ctx` is held while it runs, as what is bound in it is
+-- (`held_in`): a function made of one is called where the effects are
+-- another's to handle, and what is around it is not.
+heldIn : (t : Tc) -> (ctx : Ctx) -> (u : Usage) -> () ! Checks
+heldIn t ctx u =
+  case effectsOf t u of
+    Just effects -> heldAround t ctx u 0
+    Nothing -> ()
+
+heldAround : (t : Tc) -> (ctx : Ctx) -> (u : Usage) -> (l : Int) -> () ! Checks
+heldAround t ctx u l =
+  if l >= ctx.lvl
+    then ()
+    else let b = T.binderAt ctx l
+         in let _ =
+                  (case b.bKey of
+                    Just key -> if M.member key u.counts then noteHeld t ctx b.bTy u else ()
+                    Nothing -> ())
+         in heldAround t ctx u (l + 1)
+
+-- Each value held where what follows may resume an operation more than
+-- once, of a linear type, reported (`LinearAcrossMany`).
+checkHeld : (t : Tc) -> () ! Checks
+checkHeld t = let hs = T.heldOf t in let _ = T.setHeld t Nil in heldAll t (V.reverseL hs)
+
+heldAll : (t : Tc) -> (hs : List (Ctx, Value, Value)) -> () ! Checks
+heldAll t Nil = ()
+heldAll t ((ctx, ty, effects) :: rest) =
+  let _ = (if rowIsMany t (T.typesOf ctx) effects and isLinear t ty then err t "LinearAcrossMany" else ())
+  in heldAll t rest
 
 -- `[0..1]`: at most once.
 atMostOnce : Grade
@@ -8122,7 +8504,26 @@ linearLets
   -> (pending : List Pending)
   -> () ! Checks
 linearLets t ctx from usage pending =
-  if usage.unknown then () else linearLetsBack t ctx from usage (V.reverseL pending)
+  if usage.unknown
+    then ()
+    else -- each binder is held while the body runs
+    let _ = heldLets t ctx from usage pending in linearLetsBack t ctx from usage (V.reverseL pending)
+
+heldLets : (t : Tc) -> (ctx : Ctx) -> (l : Int) -> (usage : Usage) -> (pending : List Pending) -> () ! Checks
+heldLets t ctx l usage pending =
+  if l >= ctx.lvl
+    then ()
+    else let b = T.binderAt ctx l
+         in let _ =
+                  (case b.bKey of
+                    Just key -> if pendingNonRec key pending then noteHeld t ctx b.bTy usage else ()
+                    Nothing -> ())
+         in heldLets t ctx (l + 1) usage pending
+
+pendingNonRec : (key : Int) -> (ps : List Pending) -> Bool
+pendingNonRec key Nil = False
+pendingNonRec key (Pending.NonRec (Just u) rhs :: rest) = u == key or pendingNonRec key rest
+pendingNonRec key (p :: rest) = pendingNonRec key rest
 
 linearLetsBack
    : (t : Tc)
@@ -8220,7 +8621,7 @@ lookupTy : (ctx : Ctx) -> (x : Id) -> Maybe Value ! Div
 lookupTy ctx (Id text u) =
   case M.lookup u ctx.names of
     Just (Local l) -> Just (T.binderAt ctx l).bTy
-    Just (Const c ty) -> Just ty
+    Just (Const c ty around) -> Just ty
     _ -> Nothing
 
 -- A value of type `ty` boxed, `[e]`: no linear type may be.

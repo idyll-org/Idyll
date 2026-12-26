@@ -116,6 +116,8 @@ record Rn = {
   -- projection
   rFields : Ref (Map Int (List (String, Int))),
   rVouched : Ref (Map Int Bool),
+  -- the instances of those that nothing vouches for
+  rJudged : Ref (Map Int Bool),
   rHinted : Ref (Map Int Bool),
   -- the definitions `@match_pattern` lets a pattern name, this package's
   -- and those of the packages it depends on
@@ -335,6 +337,7 @@ newRn u =
     rTwinOf = newRef M.empty,
     rFields = newRef M.empty,
     rVouched = newRef M.empty,
+    rJudged = newRef M.empty,
     rHinted = newRef M.empty,
     rMatchPatterns = newRef M.empty,
     rDefaults = newRef M.empty,
@@ -377,6 +380,7 @@ copyRn r =
     rTwinOf = newRef (getRef r.rTwinOf),
     rFields = newRef (getRef r.rFields),
     rVouched = newRef (getRef r.rVouched),
+    rJudged = newRef (getRef r.rJudged),
     rHinted = newRef (getRef r.rHinted),
     rMatchPatterns = newRef (getRef r.rMatchPatterns),
     rDefaults = newRef (getRef r.rDefaults),
@@ -2122,6 +2126,10 @@ noteMarks r p (Def eqs (Id x u) sig :: rest) =
         (if elemS x p.terminating
           then setRef r.rVouched (M.insert u True (getRef r.rVouched))
           else ())
+  in let _ =
+           (if elemS x p.judged
+             then setRef r.rJudged (M.insert u True (getRef r.rJudged))
+             else ())
   in let _ = (if elemS x p.hints then setRef r.rHinted (M.insert u True (getRef r.rHinted)) else ())
   in let _ =
            (if elemS x p.matchPatterns
@@ -2554,7 +2562,8 @@ renamePart base name modules deps first root visMentioned siblings =
       mnames = namesGiven r ms own w.wDatas w.wEffects,
       mexports = getRef r.rExports,
       membedded = getRef r.rEmbedded,
-      mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns))
+      mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)),
+      mjudged = ownKeys 0 (M.toList (getRef r.rJudged))
     })
 
 -- The modules of the package's earlier parts, its own: each with what it
@@ -2577,6 +2586,7 @@ emptyProgram =
     decls = Nil,
     vis = Nil,
     terminating = Nil,
+    judged = Nil,
     hints = Nil,
     matchPatterns = Nil,
     body = Nothing,
