@@ -13,11 +13,11 @@
 //! The graph is of files: a module written inside another's file (`module M
 //! where ..`) is in that file's part. Every module of Std imports its
 //! `Prelude`, whose names it has in scope as every module does, so the
-//! prelude and the modules it takes those names from are one part. An
-//! import is a `use` whose path starts
-//! with a module's, or a qualified name that does (`Collections.List.map`),
-//! read from the text: more edges than there are uses at worst, which only
-//! puts more modules in one part.
+//! prelude and the modules it takes those names from are one part (an
+//! editor reads them in smaller ones: see [`parts_by_name`]). An import is
+//! a `use` whose path starts with a module's, or a qualified name that does
+//! (`Collections.List.map`), read from the text: more edges than there are
+//! uses at worst, which only puts more modules in one part.
 //!
 //! The root module's part is last: every part that imports it is in it, so
 //! that its body, which runs after every definition, is the last thing the
@@ -27,7 +27,11 @@
 //! the module it is in, and to its own: as in Haskell, it is seen where its
 //! module is.
 
-use std::collections::BTreeSet;
+use idyllic_lexer::token::Token;
+use idyllic_span::Spanned;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 
 /// One part: its modules, by their index in the package, the root's first
 /// if it is here; the earlier parts it imports, directly or not; and whether
@@ -43,22 +47,149 @@ pub struct Part {
 /// root's empty, first) with these texts. A module is named by its path, or
 /// by its path under the package's name (`Std.Bool`).
 pub fn parts(package: &str, paths: &[Vec<String>], texts: &[&str]) -> Vec<Part> {
-    let n = paths.len();
-    let names = |j: usize| [paths[j].join("."), format!("{package}.{}", paths[j].join("."))];
-    let modules: Vec<String> = paths.iter().filter(|p| !p.is_empty()).map(|p| p.join(".")).collect();
-    let edges: Vec<Vec<usize>> = (0..n)
+    let mut edges: Vec<BTreeSet<usize>> = texts.iter().enumerate().map(|(i, text)| imported(package, paths, text, i)).collect();
+    if let Some(p) = prelude(package, paths) {
+        for (_, imports) in edges.iter_mut().enumerate().filter(|(i, _)| *i != p) {
+            imports.insert(p);
+        }
+    }
+    in_parts(paths, edges)
+}
+
+/// What each module of a package imports, by the module's index, as an
+/// analysis found it, with the fingerprint of what it was found from: what
+/// saves the next reading every module again for one that was edited.
+pub(crate) type Known = HashMap<usize, (u64, BTreeSet<usize>)>;
+
+/// [`parts`], as an editor reads a package: a module of Std imports, not
+/// `Prelude`, but the modules that the prelude takes from the names that
+/// module writes. The modules the prelude is made of are then in many parts
+/// rather than one, so that an edit to one is not an edit to them all. A
+/// part without `Prelude` in it or behind it is renamed with what the
+/// prelude gives of the modules it does have
+/// ([`idyllic_rename::PartOf::prelude`]).
+pub(crate) fn parts_by_name(package: &str, paths: &[Vec<String>], texts: &[&str], tokens: &[&[Spanned<Token>]], known: &mut Known) -> Vec<Part> {
+    let prelude = prelude(package, paths);
+    let homes = prelude.map(|p| given(paths, tokens, p)).unwrap_or_default();
+    let mut whole = DefaultHasher::new();
+    (package, paths, &homes).hash(&mut whole);
+    let mut edges: Vec<BTreeSet<usize>> = (0..paths.len())
         .map(|i| {
-            (0..n)
-                .filter(|&j| j != i)
-                .filter(|&j| match paths[j].is_empty() {
-                    _ if package == idyllic_rename::STD && paths[j] == [idyllic_rename::PRELUDE] => true,
-                    // the root, by the package's name alone
-                    true => names_root(texts[i], package, &modules),
-                    false => names(j).iter().any(|p| imports(texts[i], p)),
-                })
-                .collect()
+            let mut h = whole.clone();
+            texts[i].hash(&mut h);
+            let key = h.finish();
+            if let Some((_, imports)) = known.get(&i).filter(|(k, _)| *k == key) {
+                return imports.clone();
+            }
+            let mut imports = imported(package, paths, texts[i], i);
+            if Some(i) != prelude {
+                for name in tokens[i].iter().flat_map(|t| written(&t.node)) {
+                    imports.extend(homes.iter().filter(|(x, home)| x == name && *home != i).map(|(_, home)| *home));
+                }
+            }
+            known.insert(i, (key, imports.clone()));
+            imports
         })
         .collect();
+    // (`Fin : Nat -> Type` adds in its constructors' types. A data type is
+    // checked before the instances of its part, but for one that names a
+    // definition of the part, which comes after it: `+` has to be one)
+    if let (Some(ops), Some(nat), Some(_)) = (module(paths, &["Ops"]), module(paths, &["Num", "Nat"]), prelude) {
+        edges[ops].insert(nat);
+    }
+    in_parts(paths, edges)
+}
+
+/// The module whose path is `path`.
+fn module(paths: &[Vec<String>], path: &[&str]) -> Option<usize> {
+    paths.iter().position(|q| !q.is_empty() && q.iter().eq(path.iter()))
+}
+
+/// Std's `Prelude`, if this is Std.
+pub(crate) fn prelude(package: &str, paths: &[Vec<String>]) -> Option<usize> {
+    if package != idyllic_rename::STD {
+        return None;
+    }
+    paths.iter().position(|p| *p == [idyllic_rename::PRELUDE])
+}
+
+/// The names the prelude, module `p`, gives, each with the module it takes
+/// it from: those its `use`s list, and for a `use` of all of a type's
+/// constructors (`Std.Maybe.Maybe.*`), what that type's declaration writes.
+fn given(paths: &[Vec<String>], tokens: &[&[Spanned<Token>]], p: usize) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for (i, w) in tokens[p].windows(2).enumerate() {
+        let (Token::Use, Token::UpperIdent(x) | Token::QualUpper(x)) = (&w[0].node, &w[1].node) else { continue };
+        // (`Std.Maybe`, by its path in the package)
+        let path: Vec<&str> = x.split('.').skip(1).collect();
+        if let Some(home) = module(paths, &path) {
+            let listed = tokens[p][i + 2..].iter().take_while(|t| !matches!(t.node, Token::VSemi | Token::VRBrace));
+            out.extend(listed.filter_map(|t| spelled(&t.node)).map(|x| (x.to_string(), home)));
+        } else if let Some((ty, path)) = path.split_last() {
+            if let Some(home) = module(paths, path) {
+                out.extend(constructors(tokens[home], ty).map(|x| (x.to_string(), home)));
+            }
+        }
+    }
+    out
+}
+
+/// The constructors of the data type `ty`, and the types its declaration
+/// writes.
+fn constructors<'a>(tokens: &'a [Spanned<Token>], ty: &str) -> impl Iterator<Item = &'a str> {
+    let named = |t: &Token| matches!(t, Token::UpperIdent(x) if x == ty);
+    let at = tokens.windows(2).position(|w| w[0].node == Token::Data && named(&w[1].node)).unwrap_or(tokens.len());
+    let declaration = tokens[at..].iter().take_while(|t| t.node != Token::VSemi);
+    declaration.filter(|t| !matches!(t.node, Token::LowerIdent(_))).filter_map(|t| spelled(&t.node))
+}
+
+/// The name a token is, if it is one.
+fn spelled(t: &Token) -> Option<&str> {
+    match t {
+        Token::UpperIdent(x) | Token::LowerIdent(x) | Token::OpIdent(x) | Token::ConOpIdent(x) | Token::BacktickIdent(x) => Some(x),
+        _ => None,
+    }
+}
+
+/// The names of the prelude's that writing a token uses: the one it is, or
+/// starts with (`Maybe.Just`), and those that what it is part of means.
+fn written(t: &Token) -> Vec<&str> {
+    match t {
+        Token::QualUpper(x) | Token::QualLower(x) => x.split('.').next().into_iter().collect(),
+        // a number is read with `fromInt` or `fromFloat`, and a literal in a
+        // pattern compared with `==`
+        Token::Int(_) => vec!["fromInt", "=="],
+        Token::Float(_) => vec!["fromFloat", "=="],
+        Token::Str(_) | Token::Char(_) => vec!["=="],
+        // (a string's holes, `${x}` and `${x:?}`)
+        Token::InterpStart(_) => vec!["display"],
+        Token::ConOpIdent(x) if x == ":?" => vec!["debug"],
+        Token::Comma => vec!["Pair"],
+        // `#[1, 2]`
+        Token::Hash => vec!["List", "Sequence"],
+        t => spelled(t).into_iter().collect(),
+    }
+}
+
+/// What module `i` of a package, with this text, imports: each module it
+/// names, but for the prelude every module of Std has.
+fn imported(package: &str, paths: &[Vec<String>], text: &str, i: usize) -> BTreeSet<usize> {
+    let names = |j: usize| [paths[j].join("."), format!("{package}.{}", paths[j].join("."))];
+    let modules: Vec<String> = paths.iter().filter(|p| !p.is_empty()).map(|p| p.join(".")).collect();
+    (0..paths.len())
+        .filter(|&j| j != i)
+        .filter(|&j| match paths[j].is_empty() {
+            // the root, by the package's name alone
+            true => names_root(text, package, &modules),
+            false => names(j).iter().any(|p| imports(text, p)),
+        })
+        .collect()
+}
+
+/// The parts of a package whose modules import each other so.
+fn in_parts(paths: &[Vec<String>], edges: Vec<BTreeSet<usize>>) -> Vec<Part> {
+    let n = paths.len();
+    let edges: Vec<Vec<usize>> = edges.into_iter().map(|imports| imports.into_iter().collect()).collect();
     let mut comps = tarjan(&edges);
     // each module's place in an order where it comes after those it imports,
     // which is how a part's modules are checked: the root first, then each

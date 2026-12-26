@@ -50,6 +50,8 @@ pub struct Memory {
     /// each module's program, by the module's index, with the fingerprint
     /// of what it was parsed from (see [`parse_key`])
     programs: HashMap<usize, (u64, Rc<Program>, bool)>,
+    /// what each module imports (see [`crate::parts::parts_by_name`])
+    imports: crate::parts::Known,
     /// each part checked, by its modules' paths (see [`pipeline::part_key`])
     parts: HashMap<String, Kept>,
     /// what the package was read against: its dependencies, by where they are
@@ -57,6 +59,9 @@ pub struct Memory {
     /// how many parts have been checked, in all: what shows which were
     /// read back
     checked: usize,
+    /// how many times, in all, one was: a part may be checked twice to find
+    /// the order it is checked in (see [`crate::order`])
+    times: usize,
 }
 
 impl Memory {
@@ -70,10 +75,21 @@ impl Memory {
         self.parts.len()
     }
 
+    /// What each part kept compiled to.
+    pub fn compiled(&self) -> Vec<Rc<CompiledPackage>> {
+        self.parts.values().filter_map(|kept| kept.compiled.clone()).collect()
+    }
+
     /// How many parts the analyses that kept this memory have checked, in
     /// all (rather than read back).
     pub fn parts_checked(&self) -> usize {
         self.checked
+    }
+
+    /// How many times they have checked one: more than [`Self::parts_checked`]
+    /// where the order a part is checked in had to be found.
+    pub fn times_checked(&self) -> usize {
+        self.times
     }
 }
 
@@ -89,6 +105,9 @@ struct Kept {
     compiled: Option<Rc<CompiledPackage>>,
     /// what checking it (and running its derives) said
     said: Vec<Diagnostic>,
+    /// what was found of the order it is checked in, which stands for the
+    /// next check of it whatever its key
+    order: Option<crate::order::Found>,
     /// its tests (see [`Diagnosed::tests`])
     tests: Vec<(idyllic_span::Span, Rc<idyllic_typecheck::core::Core>)>,
 }
@@ -118,6 +137,10 @@ struct Read {
     visibility: bool,
     parts: Vec<crate::parts::Part>,
     fixity_salts: Vec<u64>,
+    /// Std's `Prelude`, if this is Std, which most parts are read with what
+    /// it gives of rather than after (see [`crate::parts::parts_by_name`]),
+    /// and the fingerprint of what it was parsed from
+    prelude: Option<(usize, u64)>,
 }
 
 /// Read `package` for an analysis, `memory` taken where it holds. `None`
@@ -151,7 +174,8 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
     crate::macros::expand(package, deps, &pipeline::MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
     let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
-    let parts = crate::parts::parts(&package.name, &paths, &texts);
+    let tokens: Vec<&[idyllic_span::Spanned<idyllic_lexer::token::Token>]> = files.iter().map(|f| &f.tokens[..]).collect();
+    let parts = crate::parts::parts_by_name(&package.name, &paths, &texts, &tokens, &mut memory.imports);
     if parts.len() < 2 || parts.len() * PART_WINDOW > pipeline::PACKAGE_SLOT {
         return None;
     }
@@ -165,6 +189,7 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
     let cfg = package.cfg.key();
     let mut programs = Vec::with_capacity(files.len());
     let mut visibility = false;
+    let prelude = crate::parts::prelude(&package.name, &paths).map(|p| (p, parse_key(&files[p], 0, &cfg)));
     for (i, f) in files.iter().enumerate() {
         let key = parse_key(f, fixity_salts[part_of[i]], &cfg);
         let program = match memory.programs.get(&i) {
@@ -183,7 +208,7 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
     if asts.len() == programs.len() && crate::parts::clash(&paths, &asts) {
         return None;
     }
-    Some(Read { sources, diagnostics, programs, whole: fixity.whole, visibility, parts, fixity_salts })
+    Some(Read { sources, diagnostics, programs, whole: fixity.whole, visibility, parts, fixity_salts, prelude })
 }
 
 /// What a module is parsed from: its tokens (where they are, which its
@@ -277,7 +302,15 @@ impl<'r> Run<'r> {
     /// The part `k`'s id and key: what it is kept by. Every part it imports
     /// has been taken already.
     fn key(&self, k: usize) -> (String, u64) {
-        pipeline::part_key(self.package, &self.read.parts[k], self.first(k), self.read.visibility, &self.keys, self.read.fixity_salts[k])
+        let salt = self.read.fixity_salts[k] ^ self.prelude(k).map_or(0, |(_, key)| key);
+        pipeline::part_key(self.package, &self.read.parts[k], self.first(k), self.read.visibility, &self.keys, salt)
+    }
+
+    /// Std's `Prelude`, if part `k` is read without it.
+    fn prelude(&self, k: usize) -> Option<(usize, u64)> {
+        let part = &self.read.parts[k];
+        let has = |p: &usize| part.modules.contains(p) || part.imports.iter().any(|&j| self.read.parts[j].modules.contains(p));
+        self.read.prelude.filter(|(p, _)| !has(p))
     }
 
     /// Part `k`'s modules' programs, as it is checked: what its derives
@@ -320,7 +353,8 @@ impl<'r> Run<'r> {
         }
         // (a part with a module that does not parse is not checked: what
         // was last kept of it stands, for those that import it)
-        if self.read.parts[k].modules.iter().any(|&m| self.read.programs[m].is_none()) {
+        let prelude = self.prelude(k).map(|(p, _)| p);
+        if self.read.parts[k].modules.iter().chain(&prelude).any(|&m| self.read.programs[m].is_none()) {
             self.keys[k] = key;
             return Some(Took::Unread);
         }
@@ -336,6 +370,8 @@ impl<'r> Run<'r> {
             debug_info: None,
             // (what an editor lints is the part asked about)
             judge: fresh,
+            prelude: prelude.and_then(|p| self.read.programs[p].as_deref()),
+            order: memory.parts.get(&id).and_then(|kept| kept.order.as_ref()),
         };
         let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
         let imported_refs: Vec<&CompiledPackage> = imported.iter().map(|p| &**p).collect();
@@ -356,9 +392,10 @@ impl<'r> Run<'r> {
                 Some((at, ty))
             })
             .collect();
-        let kept = Kept { key, embedded_key, compiled: done.checked.compiled.clone().map(Rc::new), said: done.said.clone(), tests };
+        let kept = Kept { key, embedded_key, compiled: done.checked.compiled.clone().map(Rc::new), said: done.said.clone(), order: done.found.take(), tests };
         memory.parts.insert(id, kept);
         memory.checked += 1;
+        memory.times += done.times;
         Some(Took::Checked(Box::new(done)))
     }
 

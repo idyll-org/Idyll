@@ -143,3 +143,79 @@ fn a_part_that_does_not_check_is_still_what_those_that_import_it_see() {
     // what is wrong in Shapes, and nothing of it again where it is used
     assert_eq!(errors.len(), 1, "{errors:#?}");
 }
+
+/// Every module of Std has the prelude's names in scope, and the prelude
+/// takes them from thirty of Std's modules. An edit to one of those is not
+/// an edit to all: a module is read with those it uses, by a `use` or by a
+/// name the prelude gives, and not with each one that only uses the prelude
+/// too. (What a hover after an edit waits for is what is checked here: 48
+/// modules at once, it took two seconds.)
+#[test]
+fn a_module_of_std_is_read_without_those_that_only_share_the_prelude() {
+    let std = idyllic::stdlib::source();
+    let at = |path: &str| std.modules.iter().position(|m| m.path.join(".") == path).expect("a module of Std");
+    let mut memory = Memory::default();
+    for (path, most) in [("Maybe", 24), ("Num.Int", 24), ("Console", 16), ("Prelude", 1), ("Json", 1)] {
+        let Focused::Part { analysis, modules } = editing::focus(&std, Deps::default(), &mut memory, at(path)) else {
+            panic!("{path} is not read in parts");
+        };
+        assert!(modules.len() <= most, "{path} is read with {} modules", modules.len());
+        assert!(analysis.diagnostics.is_empty(), "{path}: {:?}", analysis.diagnostics);
+    }
+    // after an edit, its part alone is checked
+    let mut edited = idyllic::stdlib::source();
+    edited.modules[at("Maybe")].text.push_str("\nedited : Int\nedited = 1\n");
+    let before = memory.parts_checked();
+    editing::focus(&edited, Deps::default(), &mut memory, at("Maybe"));
+    assert_eq!(memory.parts_checked() - before, 1);
+}
+
+/// An instance written after what needs it is found by checking the part
+/// once to see that it is needed, and again in an order that has it first.
+/// An edit that leaves that as it is starts from the order found before;
+/// one that does not is checked as if for the first time.
+#[test]
+fn the_order_a_part_is_checked_in_is_found_once() {
+    // (`Paint`'s instance takes `Colour`'s, which a later module has)
+    let colour = "use Main.Shade (dark)\n\n@pub\ndata Colour = Red | Blue\n\n@pub\ndata Paint = Paint Colour\n\ninstance PartialEq Paint where\n  Paint.Paint a == Paint.Paint b = a == b\n\n@pub\nnight : Paint -> Bool\nnight p = dark p\n";
+    let shade = "use Main.Colour (Colour, Paint)\nuse Main.Colour.Colour.*\n\ninstance PartialEq Colour where\n  Red == Red = True\n  Blue == Blue = True\n  _ == _ = False\n\n@pub\ndark : Paint -> Bool\ndark p = p == Paint.Paint Blue\n";
+    let with = |colour: &str, shade: &str| PackageSource { name: "Main".into(), ..package(&[("", "use Main.Colour (night)\n"), ("Colour", colour), ("Shade", shade)]) };
+    let mut memory = Memory::default();
+    let mut check = |colour: &str, shade: &str| {
+        let before = memory.times_checked();
+        let a = editing::focus(&with(colour, shade), Deps::default(), &mut memory, 1).part();
+        let fresh = editing::focus(&with(colour, shade), Deps::default(), &mut Memory::default(), 1).part();
+        let said = |a: &idyllic::pipeline::Analysis| format!("{:?} {:?}", a.diagnostics, type_of(a, "Colour.night"));
+        assert_eq!(said(&a), said(&fresh));
+        (memory.times_checked() - before, a.diagnostics.len())
+    };
+    assert_eq!(check(colour, shade), (2, 0));
+    assert_eq!(check(&format!("-- moved down\n\n{colour}"), shade), (1, 0));
+    assert_eq!(check(colour, &format!("-- so is the instance\n\n{shade}")), (1, 0));
+    // `Paint`'s needs no other now: nothing takes what was taken
+    let named = colour.replace("= a == b", "= True");
+    assert_eq!(check(&named, shade), (2, 0));
+    assert_eq!(check(&named, shade), (1, 0));
+    // and one that is wrong is still wrong
+    let gone = shade.replace("instance PartialEq Colour where\n  Red == Red = True\n  Blue == Blue = True\n  _ == _ = False\n", "");
+    assert!(check(colour, &gone).1 > 0);
+}
+
+/// A name the prelude gives is there in each module of Std that writes it,
+/// and one it stops giving is not.
+#[test]
+fn a_module_of_std_has_what_the_prelude_gives_as_it_is_now() {
+    let mut std = idyllic::stdlib::source();
+    let at = |path: &str| std.modules.iter().position(|m| m.path.join(".") == path).expect("a module of Std");
+    let (void, prelude) = (at("Void"), at("Prelude"));
+    std.modules[void].text.push_str("\nedited : Maybe (List Int)\nedited = Just #[1, 2] |> forget\n\nforget : Maybe (List Int) -> Maybe (List Int)\nforget _ = Nothing\n");
+    let mut memory = Memory::default();
+    let said = |std: &PackageSource, memory: &mut Memory| match editing::focus(std, Deps::default(), memory, void) {
+        Focused::Part { analysis, .. } => analysis.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>(),
+        _ => panic!("not read in parts"),
+    };
+    assert_eq!(said(&std, &mut memory), Vec::<String>::new());
+    std.modules[prelude].text = std.modules[prelude].text.replace("@pub use Std.Maybe (Maybe)\n", "");
+    let now = said(&std, &mut memory);
+    assert!(now.iter().any(|m| m.contains("Maybe")), "{now:?}");
+}

@@ -2046,6 +2046,9 @@ pub struct TypeCheckResult {
     /// and a hint and what needs each other in one recursive group, and
     /// checked again: see `idyllic::pipeline`.
     pub ahead: Vec<(usize, usize)>,
+    /// Each search that took one of the package's hints, checked by then or
+    /// not, as [`Self::ahead`] has them.
+    pub hints_taken: Vec<(usize, usize)>,
     /// The grades `[]` that need not have been written, each by the node of
     /// the grade, with whether it is so: the binder has the grade without
     /// it, and every type stays as it is. Empty unless
@@ -2552,6 +2555,7 @@ fn check_module_as(
         }
         tc.show_as_written(&mut e.kind);
     }
+    let hints_taken: Vec<(usize, usize)> = tc.ahead_uses.iter().map(|(user, hint, _)| (*user, *hint)).collect();
     TypeCheckResult {
         body_type,
         compiled,
@@ -2576,10 +2580,11 @@ fn check_module_as(
         extracts: m.extracts.clone(),
         pure,
         catalog,
-        ahead: match std::mem::take(&mut tc.ahead_uses) {
-            uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
-            _ => Vec::new(),
+        ahead: match tc.ahead_uses.iter().any(|(.., unchecked)| *unchecked) {
+            true => hints_taken.clone(),
+            false => Vec::new(),
         },
+        hints_taken,
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }
@@ -2669,6 +2674,11 @@ impl Checker {
         for tail in open {
             let none = value::empty_row();
             self.unify(ctx.lvl, tail, none);
+        }
+        // (a part of Std that an editor reads without `Eff` does not know
+        // what the runtime handles)
+        if !self.prelude.is_empty() && !self.prelude.contains_key("Eff") {
+            return;
         }
         let parts = self.row_parts(&effects);
         let left: Vec<Rc<Value>> = parts
