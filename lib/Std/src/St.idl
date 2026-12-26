@@ -8,7 +8,7 @@
 -- `sumTo` changes a cell, and its type says nothing about it. Here each
 -- operation takes the cell or array there is and gives back the one to go
 -- on with. An array (`StArray`, the mutable array of
--- `Std.Collections.MArray`) is linear: nothing else ever holds it, so it is
+-- `Std.Collections.Mut.Array`) is linear: nothing else ever holds it, so it is
 -- written in place, nobody can see it change, and there is no `runSt` to
 -- say where it ends. A cell (`StRef`) is a value like any other, and
 -- `setRef` gives a new one: whoever still has the old one has what it held.
@@ -20,8 +20,7 @@
 
 @linear
 
-use Std.Collections.MArray as M
-use Std.Collections.MArray (MArray)
+use Std.Collections.Mut.Array as M
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 
@@ -64,7 +63,7 @@ value (StRef.StRef b) = let [x] = b in x
 -- copying, unlike `Array`'s `arraySet`.
 @pub
 StArray : Type -> Type
-StArray a = MArray a
+StArray a = M.Array a
 
 -- `n` copies of `x`.
 @pub

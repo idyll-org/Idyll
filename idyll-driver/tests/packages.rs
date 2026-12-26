@@ -115,7 +115,7 @@ fn a_native_type_crosses_package_boundaries() {
     // Std's compiled package has to give it, as it gives its data types
     let dir = scratch("native");
     let app = common::fixture(&dir, "App");
-    common::write(&app.join("src/Main.idl"), "use Std.Collections.MArray (MArray, new, write, freeze)
+    common::write(&app.join("src/Main.idl"), "use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 filled : (n : Int) -> MArray Int
 filled n = write (new n 1) 0 7

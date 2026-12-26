@@ -1,7 +1,22 @@
 -- Mutable arrays: arrays changed in place, always. Every operation takes
 -- the array and gives it back, and the array is linear, used once each
 -- time: so nothing else ever holds it, and nothing ever needs a copy. Build
--- one up with `write`s in a loop, then `freeze` it into an `Array`.
+-- one up with `write`s in a loop, then `freeze` it into the prelude's
+-- `Array`:
+--
+--   use Std.Collections.Mut.Array as M
+--
+--   squares : Int -> Array Int
+--   squares n = M.freeze (fill 0 n (M.new n 0))
+--
+--   @terminating
+--   fill : Int -> Int -> M.Array Int -> M.Array Int
+--   fill i n m = if i >= n then m else fill (i + 1) n (M.write m i (i * i))
+--
+-- Its elements lie side by side, a word to each: an `Int`, a `Float`, a
+-- `Char` or a `Bool` is there in the array, and anything bigger is a
+-- reference to where it is. Its length is fixed; an array that grows is
+-- `Std.Collections.Mut.Vector`.
 --
 -- An element goes in unrestricted (`[]`), since reading it leaves it there
 -- too; and comes out in a box, `a []`, to be used as often as wanted: a
@@ -9,17 +24,26 @@
 -- given back to use again.
 --
 -- A read must not fail and be pure, or a proof of anything could be made
--- of one (an empty `MArray Void`, read). An `Array`'s index can be proved
--- in range, against `arrayLen`; a mutable array's length is not in its
--- type, nor any term a proof could mention, so each read here checks it:
--- `tryRead` gives a `Maybe`, `readOr` a default, and `read` aborts. The
+-- of one (an empty array of `Void`, read). A persistent array's index can
+-- be proved in range, against `arrayLen`; a mutable array's length is not
+-- in its type, nor any term a proof could mention, so each read here checks
+-- it: `tryRead` gives a `Maybe`, `readOr` a default, and `read` aborts. The
 -- runtime's read, `marrayGet`, which does not check, is this module's own.
 
 @linear
 
+use Std.Collections.Array as P
+
+-- The runtime's name for a mutable array, and so the one a type error
+-- shows, where `Array` would be taken for the prelude's.
 @native
 @pub
 MArray : Type -> Type
+
+-- A mutable array.
+@pub
+Array : Type -> Type
+Array a = MArray a
 
 -- `n` copies of `x`.
 @native
@@ -47,28 +71,27 @@ marrayGetOr : {a : Type} -> (d : [] a) -> MArray a -> Int -> (a [], MArray a)
 @pub
 marraySet : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a
 
--- The array, done with: an `Array`, which may be shared.
+-- The array, done with: a persistent one of the same elements, copied.
 @native
 @pub
-marrayFreeze : {a : Type} -> MArray a -> Array a
+marrayFreeze : {a : Type} -> MArray a -> P.Array a
 
--- An array to change. One that is shared is copied the first time it is
--- written to.
+-- A mutable array of the elements of a persistent one, copied.
 @native
 @pub
-marrayThaw : {a : Type} -> (xs : [] Array a) -> MArray a
+marrayThaw : {a : Type} -> (xs : [] P.Array a) -> MArray a
 
 @pub
-new : {a : Type} -> Int -> (x : [] a) -> MArray a
+new : {a : Type} -> Int -> (x : [] a) -> Array a
 new n x = marrayNew n x
 
 @pub
-length : {a : Type} -> MArray a -> (Int [], MArray a)
+length : {a : Type} -> Array a -> (Int [], Array a)
 length m = marrayLen m
 
 -- The element at `i`, if `i` is an index of the array; and the array back.
 @pub
-tryRead : {a : Type} -> MArray a -> (i : [] Int) -> (Maybe (a []), MArray a)
+tryRead : {a : Type} -> Array a -> (i : [] Int) -> (Maybe (a []), Array a)
 tryRead m i =
   case marrayLen m of
     (bn, m2) ->
@@ -80,12 +103,12 @@ tryRead m i =
 -- The element at `i`, or `d` if `i` is not an index of the array; and the
 -- array back.
 @pub
-readOr : {a : Type} -> (d : [] a) -> MArray a -> (i : [] Int) -> (a [], MArray a)
+readOr : {a : Type} -> (d : [] a) -> Array a -> (i : [] Int) -> (a [], Array a)
 readOr d m i = marrayGetOr d m i
 
 -- The element at `i`, and the array back: an index outside it aborts.
 @pub
-read : {a : Type} -> MArray a -> (i : [] Int) -> (a [], MArray a) ! Abort
+read : {a : Type} -> Array a -> (i : [] Int) -> (a [], Array a) ! Abort
 read m i =
   case tryRead m i of
     (found, m2) ->
@@ -93,24 +116,24 @@ read m i =
         Just b -> (b, m2)
         Nothing ->
           let ignored = marrayFreeze m2
-          in abort ("MArray.read: index " ++ showInt i ++ " out of bounds")
+          in abort ("Mut.Array.read: index " ++ showInt i ++ " out of bounds")
 
 @pub
-write : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a
+write : {a : Type} -> Array a -> Int -> (x : [] a) -> Array a
 write m i x = marraySet m i x
 
 @pub
-freeze : {a : Type} -> MArray a -> Array a
+freeze : {a : Type} -> Array a -> P.Array a
 freeze m = marrayFreeze m
 
 @pub
-thaw : {a : Type} -> (xs : [] Array a) -> MArray a
+thaw : {a : Type} -> (xs : [] P.Array a) -> Array a
 thaw xs = marrayThaw xs
 
 -- What is at `i`, replaced by `f` of it; the array as it was, if `i` is
 -- not an index of it.
 @pub
-modify : {a : Type} -> MArray a -> (i : [] Int) -> (f : [] ((x : [] a) -> a)) -> MArray a
+modify : {a : Type} -> Array a -> (i : [] Int) -> (f : [] ((x : [] a) -> a)) -> Array a
 modify m i f =
   case tryRead m i of
     (found, m2) ->
@@ -121,17 +144,17 @@ modify m i f =
 -- What is at `i` and what is at `j`, the other way round; the array as it
 -- was, if either is not an index of it.
 @pub
-swap : {a : Type} -> MArray a -> (i : [] Int) -> (j : [] Int) -> MArray a
+swap : {a : Type} -> Array a -> (i : [] Int) -> (j : [] Int) -> Array a
 swap m i j = case tryRead m i of (fi, m2) -> case tryRead m2 j of (fj, m3) -> swapFound m3 i j fi fj
 
 swapFound
    : {a : Type}
-  -> MArray a
+  -> Array a
   -> (i : [] Int)
   -> (j : [] Int)
   -> Maybe (a [])
   -> Maybe (a [])
-  -> MArray a
+  -> Array a
 swapFound m i j (Just bx) (Just by) =
   let [x] = bx in let [y] = by in marraySet (marraySet m i y) j x
 swapFound m i j (Just bx) Nothing = let [x] = bx in m
@@ -141,17 +164,17 @@ swapFound m i j Nothing Nothing = m
 -- `f` of each index, from `0` up to `n`, written there: an array made in
 -- place, and frozen.
 @pub
-generate : {a : Type} -> (n : [] Int) -> (fill : [] a) -> (f : [] ((i : [] Int) -> a)) -> Array a
+generate : {a : Type} -> (n : [] Int) -> (fill : [] a) -> (f : [] ((i : [] Int) -> a)) -> P.Array a
 generate n fill f = marrayFreeze (generateFrom (marrayNew n fill) n f 0)
 
 @terminating
 generateFrom
    : {a : Type}
-  -> MArray a
+  -> Array a
   -> (n : [] Int)
   -> (f : [] ((i : [] Int) -> a))
   -> (i : [] Int)
-  -> MArray a
+  -> Array a
 generateFrom m n f i
   | i < n = generateFrom (marraySet m i (f i)) n f (i + 1)
   | otherwise = m

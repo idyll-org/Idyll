@@ -193,7 +193,7 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   (`idyllic-typecheck/src/natives.rs`). The prelude declares `Array` and
   `arrayLen`, `arrayGet`, `arrayGetOr`, `arraySet`, `arrayPush`,
   `arrayPop`, `arraySlice`, `arrayConcat`, `arrayFromList`,
-  `arrayToList`; `Std.Collections.MArray` the mutable ones. Arrays are
+  `arrayToList`; `Std.Collections.Mut.Array` the mutable ones. Arrays are
   persistent and changed in place when unique: a native consumes its
   arguments, so a count of `0` makes it the native's. In Cut, `arrayGet` and
   the rest are the runtime's prims, and a literal is a Cut array. An index
@@ -208,7 +208,7 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   index is in range; `arrayGet` is Idyll, checks, and has `Abort`. A
   native's proofs come after what it takes at run time and are erased in
   both compilers (`Native::proofs`, `Decl.proofsOf`). `MArray`'s read is
-  private to `Std.Collections.MArray`, whose `tryRead`, `readOr` and
+  private to `Std.Collections.Mut.Array`, whose `tryRead`, `readOr` and
   `read` (`Abort`) check; Std's arrays, vectors and maps read by proofs,
   and stay pure. An audit found what else a proof could lean on, fixed with it: a
   top-level definition with effects has them in its type, so that a pure
@@ -943,9 +943,15 @@ one `Ord` is rejected when used with another (`std.rs`).
   are done as well (2026-10-29), each with tests of it (`std.rs`);
   of `Test.Fuzz`, `fuzz` only, since `fuzzGuided` steers by the runtime's
   `Process.covered`, which Idyll does not bind yet.
-  So are `Bench` and `Collections.HashTable`, the table written in place:
+  So are `Bench` and `Collections.Mut.HashMap`, the table written in place:
   linear, as `St` is, each operation
   taking the table and giving it back.
+  The collections changed in place have a module of their own,
+  `Std.Collections.Mut` (Chris, 2026-12-26), so that each has its persistent
+  twin's name: `Mut.Array` (which was `Collections.MArray`), `Mut.HashMap`
+  (which was `Collections.HashTable`), `Mut.Vector`, contiguous and growing
+  by doubling as Rust's `Vec` does, and `Mut.UnionFind`, whose `find`
+  compresses paths. `MArray` stays the native's name.
   On the runtimes' larger natives there are `Terminal` (raw mode, keys and
   size), `Net`, `Tls` and `Http`, `Ffi`, which calls C, with `@export` for C
   to call Idyll (2026-12-16), `Compact` (below), and `Thread` and `Stm` (phase
@@ -1422,7 +1428,7 @@ table that is full grows, and how a function that threads is used from one
 that doesn't:
 
 ```idris
-insert : {k v : Type} -> Hash k => k -> v -> &mut HashTable k v -> ()
+insert : {k v : Type} -> Hash k => k -> v -> &mut HashMap k v -> ()
 insert key x t = let t := threadedInsert key x t in ()
 ```
 
@@ -1634,7 +1640,7 @@ next write, once the read no longer hands the array on.
    operation that one of its own clauses resumes twice: only the effects
    left over are looked at, and the handler has taken that one away.
 2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
-   uses. `Std.Collections.MArray`, `Std.Collections.HashTable` and `Std.St`
+   uses. `Std.Collections.Mut.Array`, `Std.Collections.Mut.HashMap` and `Std.St`
    read through it, and their reads that hand the array back go. *Done
    when* `examples/Linear`'s sort reads without threading.
 3. [ ] **Functions that are called, not kept**: `&(a -> b)`, local functions
