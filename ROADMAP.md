@@ -1431,15 +1431,16 @@ shows a type.
   buffers only, is proposed in [Proposal: scoped
   borrows](#proposal-scoped-borrows), below.
 - [ ] **Scoped borrows**: lending a linear value to a call, to look at
-  (`&`) or to change in place (`&mut`), with no lifetimes. A proposal, with
-  its syntax still to be chosen (Chris, 2026-12-25): [Proposal: scoped
-  borrows](#proposal-scoped-borrows), below. After 0.1.0.
+  (`&`) or to change in place (`&mut`), with no lifetimes, marked in the
+  type and at the call, `f &m` (Chris, 2026-12-25). Still a proposal:
+  [Proposal: scoped borrows](#proposal-scoped-borrows), below. After 0.1.0.
 
 ### Proposal: scoped borrows
 
 *A design to decide on, not built: none of the syntax here is accepted
 today. Asked for by Chris, 2026-12-25, after the discussions of 2026-09-30
-and 2026-10-16. What it says of Idyll as it is was checked by running it on
+and 2026-10-16. He chose its syntax the same day, marks in the type and at
+the call. What it says of Idyll as it is was checked by running it on
 that day's master. The questions for Chris are at the end.*
 
 A mutable array is linear: it is used once, so whatever looks at it has to
@@ -1564,12 +1565,11 @@ generic function may say `&a` and be used at any type.
 
 #### Syntax
 
-Three ways to write it, on the same program.
-
-**A. Marks on the type and at the call** (suggested). `&` and `&mut`, as in
-Rust, before the parameter's type and before what is lent, as above. A
-block that lends one value under another name opens it as `let [x] = b`
-opens a box:
+**Marks on the type and at the call** (Chris, 2026-12-25). `&` and `&mut`,
+as in Rust, before the parameter's type and before what is lent, as above.
+Reads are marked as well as changes, so an unmarked array is always *given
+away*. A block that lends one value under another name opens it as
+`let [x] = b` opens a box:
 
 ```idris
 let &slots = table.slots in greatest &slots
@@ -1578,46 +1578,7 @@ let &slots = table.slots in greatest &slots
 A lambda's binder takes its mode from the function type wanted, as it takes
 its grade.
 
-**B. A mode where grades go, and nothing at the call.** The bracket already
-says how a function uses its argument:
-
-```idris
-tally : List Int -> (m : [&mut] MArray Int) -> ()
-greatest : (m : [&] MArray Int) -> Int
-
-counts xs =
-  let m = new 10 0
-      _ = tally xs m
-      top = greatest m
-  in (top, freeze m)
-```
-
-**C. A block that lends, and gives the owner back.** Only the block lends;
-a parameter says so with a word:
-
-```idris
-greatest : borrow MArray Int -> Int
-
-counts xs =
-  let (_, m) = borrow mut (new 10 0) as b in tally xs b
-      (top, done) = borrow m as b in greatest b
-  in (top, freeze done)
-```
-
-| | A: `&m` | B: `[&]` | C: `borrow .. as` |
-| --- | --- | --- | --- |
-| At a call, a reader sees | given, lent or changed | nothing | nothing, but the block says so |
-| A signature | short: no name needed | names every lent parameter, since a bracket needs a binder | short |
-| Fits with | Rust, Hylo | Idyll's grades | `handle .. with` |
-| New in the grammar | a prefix `&` | `&` in a bracket | two words that are keywords only there |
-| New in the checker | the scope rule, and the order of uses | the same | the scope rule: a block uses its owner once |
-| New names for one array | none | none | one a block, as today |
-
-A is suggested because the call is where a reader needs it: `tally xs m`
-in B may give the array away, read it or change it. C asks least of the
-checker, and keeps most of what makes today's code long.
-
-**A in today's grammar.** `&` is an ordinary operator character, so `f &m`
+**In today's grammar.** `&` is an ordinary operator character, so `f &m`
 reads today as `f & m`, and `(&m)` as a section. A `-` had the same trouble
 and its rule serves: a `&` with its operand right after it, and not itself
 right after an operand, is the prefix. `x & y` and `x&y` stay an operator
@@ -1634,6 +1595,31 @@ negative number. Four things to know:
   and `\&x` don't read as they look: write a space, and a lambda's binder
   as `\x` or `\(x : &T)`.
 - `@&`, which Lean writes, would look like an attribute here.
+
+**Considered instead**, on the same program:
+
+*A mode where grades go, and nothing at the call.* The bracket already says
+how a function uses its argument, so this fits Idyll's grades best. But
+`tally xs m` may then give the array away, read it or change it, and the
+call is where a reader needs to know. A signature also has to name every
+lent parameter, since a bracket needs a binder.
+
+```idris
+greatest : (m : [&] MArray Int) -> Int
+
+top = greatest m
+```
+
+*A block that lends, and gives the owner back.* It asks least of the
+checker, since a block uses its owner once and no order has to be followed.
+But each block gives the same array a new name, which is most of what makes
+today's code long.
+
+```idris
+greatest : borrow MArray Int -> Int
+
+(top, done) = borrow m as b in greatest b
+```
 
 #### How it meets the rest of the language
 
@@ -1795,18 +1781,14 @@ as they are.
 
 #### Questions for Chris
 
-1. **Which syntax?** A is suggested.
-2. **Should a read be marked at the call too?** With `&m` for reads and
-   `&mut m` for changes, an unmarked `m` always means *given away*. Hylo
-   marks only changes. Suggested: mark both.
-3. **`&mut` as well, or only `&`?** Suggested: decide after step 3, when Std
+1. **`&mut` as well, or only `&`?** Suggested: decide after step 3, when Std
    shows how much threading is left.
-4. **Should `Buffer` become linear?** Without it `Std.Low` gains nothing
+2. **Should `Buffer` become linear?** Without it `Std.Low` gains nothing
    from this. With it, `Std.Low`'s signatures and `examples/buffers` change.
    Suggested: yes, in step 5.
-5. **Should Std's threading reads go, or stay beside the new ones?**
+3. **Should Std's threading reads go, or stay beside the new ones?**
    Suggested: go. Two ways to read an array is one too many.
-6. **Should a function parameter's mode be worked out where it says
+4. **Should a function parameter's mode be worked out where it says
    nothing?** Suggested: yes, for functions only. For a linear type it
    would change what a caller has to write without the signature saying so.
 
