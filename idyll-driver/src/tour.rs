@@ -1,6 +1,7 @@
-//! A guided tour of the language, taken at the prompt.
+//! A guided tour of the language: its steps, taken at the line REPL's prompt
+//! (`:tour`) or in the notebook (see [`crate::notebook::tour`]).
 //!
-//! `:tour` shows a step and then gets out of the way: the prompt afterwards
+//! At the line REPL, `:tour` shows a step and then gets out of the way: the prompt afterwards
 //! is the ordinary one, so anything can be typed, run and changed before
 //! `:next` moves on.  A tutorial you read teaches you what someone else
 //! typed; this is the thing itself, with the explanation beside it.
@@ -713,7 +714,7 @@ both False _ = 0",
             "once, `[0..1]`, gives fields you need not use.",
         ],
         examples: &[
-            rejected("isZero : Nat -> Bool
+            rejected("isZero : (m : [1] Nat) -> Bool
 isZero Z = True
 isZero (S n) = False", "usage mismatch"),
             ok("isZero : (m : [0..1] Nat) -> Bool
@@ -1300,23 +1301,30 @@ mod tests {
     }
 
     /// `:tour grades` starts a section in whatever session you have, perhaps
-    /// a fresh one, so a section may use only what it defines itself.
+    /// a fresh one, and the notebook's tour is a notebook a section, so a
+    /// section may use only what it defines itself: what it runs works,
+    /// and what it turns down is turned down, from a fresh session. (A
+    /// `@linear` entry makes the session's later entries linear too, so a
+    /// step may be turned down after one only by chance.)
     #[test]
     fn each_section_stands_alone() {
         let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };
         for section in Section::ALL {
             let mut session = Session::default();
             for step in STEPS.iter().filter(|s| s.section == section) {
-                for ex in step.examples.iter().filter(|ex| ex.rejected_with.is_none()) {
+                for ex in step.examples {
                     let out = session.enter(ex.source, &opts).output;
                     let errors: Vec<&str> =
                         out.diagnostics.iter().filter(|d| d.is_error()).map(|d| d.message.as_str()).collect();
-                    assert!(
-                        errors.is_empty(),
-                        "`:tour {}`, then `{}`: {errors:?} (does it use a name from another section?)",
-                        section.title(),
-                        ex.source
-                    );
+                    match ex.rejected_with {
+                        None => assert!(
+                            errors.is_empty(),
+                            "`:tour {}`, then `{}`: {errors:?} (does it use a name from another section?)",
+                            section.title(),
+                            ex.source
+                        ),
+                        Some(headline) => assert_eq!(errors, [headline], "`:tour {}`, then `{}`", section.title(), ex.source),
+                    }
                 }
             }
         }
