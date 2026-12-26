@@ -8,12 +8,10 @@
 -- type, the expression's type, and each error by its kind, a line each,
 -- sorted.
 --
--- The prelude is checked once, as a program of its own (renamed after an
--- empty one, as `Scc.preludeOrder` has it), and each program from a copy of
--- the checker and the context it leaves. What of the prelude this checker
--- cannot check yet it leaves unavailable: a program that uses it is
--- `(unsupported ..)`. (Nothing is left so now; `IdyllBoot prelude-log`
--- says.)
+-- What the prelude gives (Std's `Prelude`) is a package's like any other:
+-- Std's own, in Std, and otherwise a dependency's. Each module is checked
+-- from a copy of a checker made once, with the context of the builtins and
+-- primitives (`Base`).
 
 use Syntax (Lit, Icit)
 use Syntax.Lit (Str, Word)
@@ -226,15 +224,7 @@ declareNatives t ctx ((x, ty) :: rest) types =
                   (if native.nkType
                     then setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
                     else ())
-            in -- (one of the prelude's whose type this checker cannot check is
-            -- unavailable)
-            (case getRef t.unsup of
-              Just why ->
-                if getRef t.inPrelude
-                  then (let _ = setRef t.unsup Nothing
-                        in declareNatives t (T.declareUnavailable ctx2 (idUnique x) ("the prelude's " ++ idText x ++ ", " ++ why)) rest types)
-                  else declareNatives t ctx2 rest types
-              Nothing -> declareNatives t ctx2 rest types))
+            in declareNatives t ctx2 rest types)
 
 -- How many binders a native's type has after the implicit ones it starts
 -- with (`shape`'s second).
@@ -287,93 +277,48 @@ foreignNatives t ctx ((x, ty) :: rest) =
   in foreignNatives t (declareConstant t ctx (idUnique x) Error) rest
 
 -- Data types, and their strict positivity.
-datasIn
-   : (t : Tc)
-  -> (lits : List (String, Int))
-  -> (ctx : Ctx)
-  -> (ds : List (HData, Int, Int))
-  -> Ctx ! Checks
-datasIn t lits ctx Nil = ctx
-datasIn t lits ctx ds =
-  case declareDatasAt t lits ctx ds of (ctx2, shapes) -> let _ = checkPositivity t shapes in ctx2
-
--- A batch of data types declared, where the Rust checker declares them:
--- with the prelude's groups in its module, after as many of them as come
--- before the first (all of the batch's alike), and so with the prelude's
--- literal methods whose groups come later not declared yet. A literal in a
--- data type's declaration is then its constructors (`Elab.literalThrough`).
-declareDatasAt
-   : (t : Tc)
-  -> (lits : List (String, Int))
-  -> (ctx : Ctx)
-  -> (ds : List (HData, Int, Int))
-  -> (Ctx, List DataShape) ! Checks
-declareDatasAt t lits ctx ds =
-  let saved = T.notYetOf t
-  in let _ = T.setNotYet t (notYetAt lits (preludeAt ds))
-  in let r = declareDatas t ctx (firstsD ds) in let _ = T.setNotYet t saved in r
-
-preludeAt : (ds : List (HData, Int, Int)) -> Int
-preludeAt Nil = 0
-preludeAt ((d, a, p) :: rest) = p
-
-notYetAt : (lits : List (String, Int)) -> (p : Int) -> List String
-notYetAt Nil p = Nil
-notYetAt ((x, g) :: rest) p = if g >= p then x :: notYetAt rest p else notYetAt rest p
-
--- The prelude's literal methods, each with its group in the prelude's
--- order (of a program; the prelude's own has none).
-literalGroups : (t : Tc) -> (groupOf : Map Int Int) -> (names : List String) -> List (String, Int)
-literalGroups t groupOf Nil = Nil
-literalGroups t groupOf (x :: rest) =
-  case M.lookup x t.prelude of
-    Just u ->
-      (case M.lookup u groupOf of
-        Just g -> (x, g) :: literalGroups t groupOf rest
-        Nothing -> literalGroups t groupOf rest)
-    Nothing -> literalGroups t groupOf rest
+datasIn : (t : Tc) -> (ctx : Ctx) -> (ds : List HData) -> Ctx ! Checks
+datasIn t ctx Nil = ctx
+datasIn t ctx ds =
+  case declareDatas t ctx ds of (ctx2, shapes) -> let _ = checkPositivity t shapes in ctx2
 
 -- The groups of a module, each data type that comes after some of them
--- declared where it does (`after`: how many groups come before it; and
--- how many of the prelude's, a batch's alike, as the Rust checker's are).
+-- declared where it does (`after`: how many groups come before it).
 groupsAndDatas
    : (t : Tc)
-  -> (lits : List (String, Int))
   -> (ctx : Ctx)
-  -> (prelude : Bool)
   -> (gs : List (HGroup (HBind, Bool, Bool)))
-  -> (ds : List (HData, Int, Int))
+  -> (ds : List (HData, Int))
   -> (g : Int)
   -> (pending : (List Pending, List Wrap))
   -> (Ctx, (List Pending, List Wrap)) ! Checks
-groupsAndDatas t lits ctx prelude gs ds g pending =
+groupsAndDatas t ctx gs ds g pending =
   case (gs, ds) of
     (Nil, Nil) -> (ctx, pending)
     _ ->
-      let upto = (case ds of { (d, a, p) :: more -> a; Nil -> g + V.lengthL gs })
+      let upto = (case ds of { (d, a) :: more -> a; Nil -> g + V.lengthL gs })
       in let k = (if upto > g then upto - g else 0)
       in let here = takeG k gs
-      in (case groupsIn t ctx prelude here pending of
+      in (case groupsIn t ctx here pending of
         (ctx2, pending2) ->
           let g2 = g + V.lengthL here
           in let gs2 = dropG k gs
-          in let ready = readyDatas ds g2 (preludeAt ds)
+          in let ready = readyDatas ds g2
           in let rest = dropG (V.lengthL ready) ds
           in (case ready of
             Nil ->
               (case gs2 of
-                Nil -> (datasIn t lits ctx2 ds, pending2)
-                _ -> groupsAndDatas t lits ctx2 prelude gs2 rest g2 pending2)
-            _ -> groupsAndDatas t lits (datasIn t lits ctx2 ready) prelude gs2 rest g2 pending2))
+                Nil -> (datasIn t ctx2 (firstsD ds), pending2)
+                _ -> groupsAndDatas t ctx2 gs2 rest g2 pending2)
+            _ -> groupsAndDatas t (datasIn t ctx2 (firstsD ready)) gs2 rest g2 pending2))
 
-readyDatas : (ds : List (HData, Int, Int)) -> (g : Int) -> (p : Int) -> List (HData, Int, Int)
-readyDatas Nil g p = Nil
-readyDatas ((d, a, q) :: rest) g p =
-  if a <= g and q == p then (d, a, q) :: readyDatas rest g p else Nil
+readyDatas : (ds : List (HData, Int)) -> (g : Int) -> List (HData, Int)
+readyDatas Nil g = Nil
+readyDatas ((d, a) :: rest) g = if a <= g then (d, a) :: readyDatas rest g else Nil
 
-firstsD : (ds : List (HData, Int, Int)) -> List HData
+firstsD : (ds : List (HData, Int)) -> List HData
 firstsD Nil = Nil
-firstsD ((d, a, p) :: rest) = d :: firstsD rest
+firstsD ((d, a) :: rest) = d :: firstsD rest
 
 takeG : {a : Type} -> (k : Int) -> (xs : List a) -> List a ! Div
 takeG k xs =
@@ -382,37 +327,17 @@ takeG k xs =
 dropG : {a : Type} -> (k : Int) -> (xs : List a) -> List a ! Div
 dropG k xs = if k <= 0 then xs else (case xs of { Nil -> Nil; x :: rest -> dropG (k - 1) rest })
 
--- The groups, one at a time, as `enter_groups` checks them. Of the
--- prelude, a group this checker cannot check is left unavailable, and
--- what it said of it forgotten.
+-- The groups, one at a time, as `enter_groups` checks them.
 groupsIn
    : (t : Tc)
   -> (ctx : Ctx)
-  -> (prelude : Bool)
   -> (gs : List (HGroup (HBind, Bool, Bool)))
   -> (pending : (List Pending, List Wrap))
   -> (Ctx, (List Pending, List Wrap)) ! Checks
-groupsIn t ctx prelude Nil pending = (ctx, pending)
-groupsIn t ctx prelude (g :: rest) pending0 =
-  let errors = getRef t.errors
-  in case enterGroups t ctx (plainGroup g :: Nil) of
-    (ctx2, ps0, ws) ->
-      let ps = (ps0, ws)
-      in let pending = pending0
-      in (if prelude
-        then (case getRef t.unsup of
-          Just why ->
-            let _ = T.logLine t ("unavailable " ++ S.join " " (namesIn (bindsOf g)) ++ ": " ++ why)
-            in let _ = setRef t.unsup Nothing
-            in let _ = setRef t.errors errors
-            in groupsIn t (unavailableAll ctx2 (bindsOf g) why) prelude rest (appendBoth pending ps)
-          Nothing ->
-            let _ =
-                  (if V.lengthL (getRef t.errors) != V.lengthL errors
-                    then T.logLine t ("errors in " ++ S.join " " (namesIn (bindsOf g)) ++ ": " ++ S.join " " (getRef t.errors))
-                    else ())
-            in groupsIn t ctx2 prelude rest (appendBoth pending ps))
-        else groupsIn t ctx2 prelude rest (appendBoth pending ps))
+groupsIn t ctx Nil pending = (ctx, pending)
+groupsIn t ctx (g :: rest) pending =
+  case enterGroups t ctx (plainGroup g :: Nil) of
+    (ctx2, ps, ws) -> groupsIn t ctx2 rest (appendBoth pending (ps, ws))
 
 -- A group's re-binding of its definitions (the Rust `LetWrap`).
 Wrap : Type
@@ -424,20 +349,10 @@ appendBoth
   -> (List Pending, List Wrap)
 appendBoth (ps, ws) (qs, vs) = (V.appendL ps qs, V.appendL ws vs)
 
-namesIn : (bs : List (HBind, Bool, Bool)) -> List String
-namesIn Nil = Nil
-namesIn ((b, v, h) :: rest) = bindText b :: namesIn rest
-
-unavailableAll : (ctx : Ctx) -> (bs : List (HBind, Bool, Bool)) -> (why : String) -> Ctx
-unavailableAll ctx Nil why = ctx
-unavailableAll ctx ((b, v, h) :: rest) why =
-  unavailableAll (T.declareUnavailable ctx (bindUnique b) ("the prelude's " ++ bindText b ++ ", " ++ why)) rest why
-
--- Each data type with how many of the program's groups and of the
--- prelude's come before it.
-zipAfter : (ds : List HData) -> (after : List Int) -> (pre : List Int) -> List (HData, Int, Int)
-zipAfter (d :: ds) as ps = (d, headOr as, headOr ps) :: zipAfter ds (tailOf as) (tailOf ps)
-zipAfter Nil as ps = Nil
+-- Each data type with how many of the groups come before it.
+zipAfter : (ds : List HData) -> (after : List Int) -> List (HData, Int)
+zipAfter (d :: ds) as = (d, headOr as) :: zipAfter ds (tailOf as)
+zipAfter Nil as = Nil
 
 headOr : (xs : List Int) -> Int
 headOr Nil = 0
@@ -447,15 +362,14 @@ tailOf : (xs : List Int) -> List Int
 tailOf Nil = Nil
 tailOf (x :: rest) = rest
 
--- The datas that come before every group, the prelude's too (the Rust
--- checker's `data_after` 0, of a module the prelude's groups are in), and
--- the rest.
-splitFirst : (ds : List (HData, Int, Int)) -> (List (HData, Int, Int), List (HData, Int, Int))
+-- The datas that come before every group (the Rust checker's `data_after`
+-- 0), and the rest.
+splitFirst : (ds : List (HData, Int)) -> (List (HData, Int), List (HData, Int))
 splitFirst Nil = (Nil, Nil)
-splitFirst ((d, a, p) :: rest) =
-  if a == 0 and p == 0
-    then (case splitFirst rest of { (fs, more) -> ((d, a, p) :: fs, more) })
-    else (Nil, (d, a, p) :: rest)
+splitFirst ((d, a) :: rest) =
+  if a == 0
+    then (case splitFirst rest of { (fs, more) -> ((d, a) :: fs, more) })
+    else (Nil, (d, a) :: rest)
 
 -- The declarations of a module: as `check_module` has them, up to the
 -- groups. What is left of the program's to check is `finish`'s.
@@ -463,30 +377,29 @@ declarations
    : (t : Tc)
   -> (ctx0 : Ctx)
   -> (o : Ordered)
-  -> (prelude : Bool)
   -> (trusted : Bool)
   -> (Ctx, (List Pending, List Wrap)) ! Checks
-declarations t ctx0 o prelude trusted =
+declarations t ctx0 o trusted =
   let m = o.oModule
   in let names = namesOf (allBinds o.oGroups) M.empty
   in let _ = noteFlags t (allBinds o.oGroups)
   in let _ = noteMethods t names m.mtraits
   in let _ = noteMethodTables t m.mtraits
   in let _ = noteHintNames t m.mqualifiers (allBinds o.oGroups)
-  in -- (only the prelude and Std may declare natives: what one is, its type
-  -- included, is taken at its word)
+  in -- (only Std may declare natives: what one is, its type included, is
+  -- taken at its word)
   let ctx1 =
         (if trusted
           then declareNatives t ctx0 m.mnatives True
           else foreignNatives t ctx0 m.mnatives)
   in let ctx2 = declareEffects t ctx1 m.meffects
-  in let lits = literalGroups t o.oPreludeGroupOf ("fromInt" :: "fromFloat" :: Nil)
-  in case splitFirst (zipAfter m.mdatas o.oAfter o.oPreludeBefore) of
+  in case splitFirst (zipAfter m.mdatas o.oAfter) of
     (first, rest) ->
       -- the data types that mention no definition, then the operations,
       -- which may mention them (and a data type may mention an effect,
       -- whose operations mention it)
-      let declared = (case first of { Nil -> (ctx2, Nil); _ -> declareDatasAt t lits ctx2 first })
+      let declared =
+            (case first of { Nil -> (ctx2, Nil); _ -> declareDatas t ctx2 (firstsD first) })
       in (case declared of
         (ctx3, shapes) ->
           let ctx4 = declareOps t ctx3 m.meffects
@@ -495,88 +408,30 @@ declarations t ctx0 o prelude trusted =
           in -- the hints, by their signatures, for a search to find whatever
           -- order they are checked in
           let ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups))
-          in groupsAndDatas t lits ctx6 prelude o.oGroups rest 0 (Nil, Nil))
+          in groupsAndDatas t ctx6 o.oGroups rest 0 (Nil, Nil))
 
 hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
 hintMarks Nil = Nil
 hintMarks ((b, v, h) :: rest) = (b, h) :: hintMarks rest
 
 -- ---------------------------------------------------------------------------
--- The prelude
+-- What every module starts from
 -- ---------------------------------------------------------------------------
 
--- The prelude checked, as a program of its own: the checker and the
--- context a program starts from.
+-- A checker and the context of the builtins and primitives, made once, for
+-- each module to be checked from a copy of.
 @pub
-data Base = Base Tc Ctx PreludeCode
-
--- The prelude's code, which every program has first: its top-level
--- definitions as `let`s, the unique of each, and every name it declares,
--- by unique, with its path (`Prelude` its package).
-@pub
-record PreludeCode = {
-  pcLets : List (String, Core),
-  pcToplevel : List Int,
-  pcSymbols : List (Int, (String, String))
-}
+data Base = Base Tc Ctx
 
 @pub
-checkPrelude : (o : Ordered) -> Base ! Checks
-checkPrelude o =
-  let t = T.newTc (preludeNames o) 1099511627776
-  in let _ = setRef t.inPrelude True
-  in let ctx0 = initial t
-  in case declarations t ctx0 o True True of
-    (ctx, (pending, wraps)) ->
-      let world = worldOf t ctx
-      in let _ = unhandledGroups t ctx world o.oGroups pending
-      in let _ =
-               (case getRef t.unsup of {
-                 Just why -> T.logLine t ("unsupported at the end: " ++ why); Nothing -> () })
-      in let _ = closeDefinition t ctx
-      in let _ = setRef t.inPrelude False
-      in let _ = setRef t.recorded M.empty
-      in Base
-        t
-        ctx
-        (PreludeCode {
-          pcLets = justs wraps,
-          pcToplevel = toplevelOf (plainGroups o.oGroups) wraps,
-          pcSymbols = symbolsIn "Prelude" o.oModule (allBinds o.oGroups)
-        })
-
--- What the prelude's errors were, which there should be none of: for
--- whoever wants to know that this checker agrees with itself there.
-@pub
-preludeErrors : (b : Base) -> List String ! Checks
-preludeErrors (Base t ctx pc) = getRef t.errors
-
--- What checking the prelude left unavailable, and where it found errors.
-@pub
-preludeLog : (b : Base) -> List String ! Checks
-preludeLog (Base t ctx pc) = V.reverseL (T.logOf t)
-
-preludeNames : (o : Ordered) -> Map String Int
-preludeNames o =
-  dataNamesTo o.oModule.mdatas (nativeNamesTo o.oModule.mnatives (namesTo (allBinds o.oGroups) M.empty))
-
-dataNamesTo : (ds : List HData) -> (acc : Map String Int) -> Map String Int
-dataNamesTo Nil acc = acc
-dataNamesTo (d :: rest) acc = dataNamesTo rest (M.insert (idText d.hname) (idUnique d.hname) acc)
-
-nativeNamesTo : (ns : List (Id, HTerm)) -> (acc : Map String Int) -> Map String Int
-nativeNamesTo Nil acc = acc
-nativeNamesTo ((x, ty) :: rest) acc = nativeNamesTo rest (M.insert (idText x) (idUnique x) acc)
-
-namesTo : (bs : List (HBind, Bool, Bool)) -> (acc : Map String Int) -> Map String Int
-namesTo Nil acc = acc
-namesTo ((b, v, h) :: rest) acc = namesTo rest (M.insert (bindText b) (bindUnique b) acc)
+newBase : () -> Base ! Checks
+newBase u = let t = T.newTc M.empty 0 in Base t (initial t)
 
 -- ---------------------------------------------------------------------------
 -- A program
 -- ---------------------------------------------------------------------------
 
--- A program checked after the prelude, written out as the tests compare it;
+-- A program checked, written out as the tests compare it;
 -- with each search that took a hint before it was checked, the
 -- definition it was made in and the hint (the Rust checker's
 -- `TypeCheckResult::ahead`), for the program to be put in order again with
@@ -589,7 +444,7 @@ checkProgram
   -> (String, List (Int, Int)) ! Checks
 checkProgram b deps o = case checkPackage b deps o of (dump, p, ahead) -> (dump, ahead)
 
--- A package checked after the prelude, against the packages it depends on
+-- A package checked against the packages it depends on
 -- (`check_module`): written out as the tests compare it, and compiled, for
 -- the packages that depend on it; and each time a search took a hint
 -- before it was checked, that hint and the group it was taken in.
@@ -612,20 +467,22 @@ checkEntry
   -> (o : Ordered)
   -> (entry : Bool)
   -> (String, Checked, List (Int, Int)) ! Checks
-checkEntry (Base base ctx00 pc) deps o entry =
-  let t = T.copyTc base
+checkEntry (Base base ctx00) deps o entry =
+  let m = o.oModule
+  in -- (what the prelude gives, by its names: what `List`, `fromInt` and
+  -- `Eff` are found by)
+  let t = { T.copyTc base | prelude = m.mprelude }
   in let _ = setRef t.errors Nil
   in -- (what this checker names afresh, a local definition's copy, it names
-  -- after the program's own uniques, as the Rust checker does, which checks
-  -- the prelude with each program: after what the prelude named so)
-  let _ = setRef t.nextUnique (o.oModule.mnext + (getRef base.nextUnique - 1099511627776))
-  in let _ = setRef t.mainUnique (case o.oModule.mmain of { Just u -> u; Nothing -> 0 - 1 })
-  in let m = o.oModule
+  -- after the program's own uniques, as the Rust checker does)
+  let _ = setRef t.nextUnique m.mnext
+  in let _ = setRef t.mainUnique (case m.mmain of { Just u -> u; Nothing -> 0 - 1 })
   in let _ = T.setMatchPatterns t m.mmatchPatterns
   in let ctx0 = importPackages t ctx00 deps
-  in -- (only the prelude and Std may declare natives: what one is, its type
-  -- included, is taken at its word)
-  case declarations t ctx0 o False (m.mpackage == "Std") of
+  in -- (only Std may declare natives: what one is, its type included, is
+  -- taken at its word. What reads packages lets nothing but Std be called
+  -- Std: `Graph.stdNamed`)
+  case declarations t ctx0 o (m.mpackage == "Std") of
     (ctx, (pending, wraps)) ->
       -- what is left over at the top is run there, where the runtime
       -- handles the effects in the prelude's `Eff`, and nothing else
@@ -684,24 +541,20 @@ checkEntry (Base base ctx00 pc) deps o entry =
       in let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses)
       in let _ = closeDefinition t ctx
       in let ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False })
-      in let symbols = V.appendL pc.pcSymbols (symbolsIn (packageLabel m) m (allBinds o.oGroups))
-      in let compiled =
-               compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn (packageLabel m) m (allBinds o.oGroups))
+      in let symbols = symbolsIn (packageLabel m) m (allBinds o.oGroups)
+      in let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain symbols
       in let ahead = V.reverseL (T.aheadUses t)
-      in let toplevel = V.appendL pc.pcToplevel (toplevelOf (plainGroups o.oGroups) wraps)
+      in let toplevel = toplevelOf (plainGroups o.oGroups) wraps
       in let ck =
                Checked {
                  ckTc = t,
                  ckCtx = ctx,
                  ckProgram = (case body of {
-                   Just (c, q) ->
-                     Just (wrapAllLets c (V.appendL pc.pcLets (justs wraps))); Nothing ->
-                     Nothing }),
+                   Just (c, q) -> Just (wrapAllLets c (justs wraps)); Nothing -> Nothing }),
                  ckBodyType = (case body of { Just (c, q) -> Just q; Nothing -> Nothing }),
                  ckRanMain = ranMain,
                  ckRecDefs = getRef t.recDefs,
                  ckToplevel = toplevel,
-                 ckPreludeLets = pc.pcLets,
                  ckPure = pureIn ctx toplevel M.empty,
                  ckRoots = rootsOf exports M.empty,
                  ckSymbols = P.insertAll symbols M.empty,
@@ -754,15 +607,27 @@ rootsOf Nil acc = acc
 rootsOf (u :: rest) acc = rootsOf rest (M.insert u True acc)
 
 -- Every name a module declares, by unique, with its package and its path
--- there: `Math.double`, `Nat.Z`, `Console.putStr` (`symbols`).
+-- there: `Math.double`, `Nat.Z` (`symbols`). What the prelude gives is
+-- `Prelude`'s, by the name every program has it by (`List.Nil`,
+-- `Console.putStr`), whichever module of Std defines it: the runtimes and
+-- the lowering know it so.
 symbolsIn
    : (package : String)
   -> (m : HModule)
   -> (bs : List (HBind, Bool, Bool))
   -> List (Int, (String, String))
 symbolsIn package m bs =
-  let q = m.mqualifiers
-  in V.appendL (dataSymbols package q m.mdatas) (V.appendL (effectSymbols package q m.meffects) (bindSymbols package q bs))
+  let given = (if m.mpackage == "Std" then givenSet (M.toList m.mprelude) M.empty else M.empty)
+  in let home =
+           \(x : Id) ->
+             if M.member (idUnique x) given
+               then ("Prelude", idText x)
+               else (package, qualified m.mqualifiers x)
+  in V.appendL (dataSymbols home m.mdatas) (V.appendL (effectSymbols home m.meffects) (bindSymbols home bs))
+
+givenSet : (xs : List (String, Int)) -> (acc : Map Int Bool) -> Map Int Bool
+givenSet Nil acc = acc
+givenSet ((x, u) :: rest) acc = givenSet rest (M.insert u True acc)
 
 -- What a package is known by in its symbols: its name, and its version
 -- if it has one (`Util@0.1.0`).
@@ -772,55 +637,47 @@ packageLabel m =
     Just v -> m.mpackage ++ "@" ++ v
     Nothing -> m.mpackage
 
-symbolOf : (package : String) -> (x : Id) -> (path : String) -> List (Int, (String, String))
-symbolOf package x path = if idUnique x >= 0 then (idUnique x, (package, path)) :: Nil else Nil
+symbolOf : (x : Id) -> (at : (String, String)) -> List (Int, (String, String))
+symbolOf x at = if idUnique x >= 0 then (idUnique x, at) :: Nil else Nil
+
+-- `x`'s, or what is in it (a type's constructor, an effect's operation)
+-- under it.
+inside : (at : (String, String)) -> (inner : Id) -> (String, String)
+inside (package, path) inner = (package, path ++ "." ++ idText inner)
 
 dataSymbols
-   : (package : String)
-  -> (q : Map Int String)
+   : (home : (x : Id) -> (String, String))
   -> (ds : List HData)
   -> List (Int, (String, String))
-dataSymbols package q Nil = Nil
-dataSymbols package q (d :: rest) =
-  let name = qualified q d.hname
-  in V.appendL (symbolOf package d.hname name) (V.appendL (ctorSymbols package name d.hctors) (dataSymbols package q rest))
+dataSymbols home Nil = Nil
+dataSymbols home (d :: rest) =
+  let at = home d.hname
+  in V.appendL (symbolOf d.hname at) (V.appendL (ctorSymbols at d.hctors) (dataSymbols home rest))
 
-ctorSymbols
-   : (package : String)
-  -> (dname : String)
-  -> (cs : List (Id, HCtor))
-  -> List (Int, (String, String))
-ctorSymbols package dname Nil = Nil
-ctorSymbols package dname ((c, shape) :: rest) =
-  V.appendL (symbolOf package c (dname ++ "." ++ idText c)) (ctorSymbols package dname rest)
+ctorSymbols : (at : (String, String)) -> (cs : List (Id, HCtor)) -> List (Int, (String, String))
+ctorSymbols at Nil = Nil
+ctorSymbols at ((c, shape) :: rest) = V.appendL (symbolOf c (inside at c)) (ctorSymbols at rest)
 
 effectSymbols
-   : (package : String)
-  -> (q : Map Int String)
+   : (home : (x : Id) -> (String, String))
   -> (es : List HEffect)
   -> List (Int, (String, String))
-effectSymbols package q Nil = Nil
-effectSymbols package q (HEffect x ps ops :: rest) =
-  let name = qualified q x
-  in V.appendL (symbolOf package x name) (V.appendL (opSymbols package name ops) (effectSymbols package q rest))
+effectSymbols home Nil = Nil
+effectSymbols home (HEffect x ps ops :: rest) =
+  let at = home x
+  in V.appendL (symbolOf x at) (V.appendL (opSymbols at ops) (effectSymbols home rest))
 
-opSymbols
-   : (package : String)
-  -> (ename : String)
-  -> (ops : List HOp)
-  -> List (Int, (String, String))
-opSymbols package ename Nil = Nil
-opSymbols package ename (HOp x many ty :: rest) =
-  V.appendL (symbolOf package x (ename ++ "." ++ idText x)) (opSymbols package ename rest)
+opSymbols : (at : (String, String)) -> (ops : List HOp) -> List (Int, (String, String))
+opSymbols at Nil = Nil
+opSymbols at (HOp x many ty :: rest) = V.appendL (symbolOf x (inside at x)) (opSymbols at rest)
 
 bindSymbols
-   : (package : String)
-  -> (q : Map Int String)
+   : (home : (x : Id) -> (String, String))
   -> (bs : List (HBind, Bool, Bool))
   -> List (Int, (String, String))
-bindSymbols package q Nil = Nil
-bindSymbols package q ((b, v, h) :: rest) =
-  V.appendL (symbolOf package (bindId b) (qualified q (bindId b))) (bindSymbols package q rest)
+bindSymbols home Nil = Nil
+bindSymbols home ((b, v, h) :: rest) =
+  V.appendL (symbolOf (bindId b) (home (bindId b))) (bindSymbols home rest)
 
 usedToo : (u : Usage) -> (xs : List Int) -> Usage
 usedToo u Nil = u
