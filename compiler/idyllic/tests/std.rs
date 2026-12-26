@@ -1601,6 +1601,35 @@ fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
     );
 }
 
+// The same where the handler that resumes it twice is inside what holds the
+// value: the handler has taken the effect away, and the array is written
+// twice all the same.
+#[test]
+fn a_handler_that_resumes_twice_uses_no_linear_value_from_around_it() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+             effect Choose where\n  @many flip : () -> Bool\n\n\
+             data Tree = Leaf (Array Int) | Node Tree Tree\n\n";
+    let held = |src: &str| rejected(src).iter().filter(|e| e.contains("held where an operation may be resumed more than once")).count();
+    let twice = "flip _ k -> Tree.Node (k True) (k False)";
+    let f = |body: &str, clauses: &str| format!("{m}f : (m : MArray Int) -> Tree\nf m = handle {body} with\n  {clauses}\n\nf (new 2 0)\n");
+    // in what is handled, after the operation
+    assert_eq!(held(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {twice}"))), 1);
+    // in the `return` clause, which each resumption ends with
+    assert_eq!(held(&f("(if flip () then 1 else 2)", &format!("return x -> Tree.Leaf (freeze (write m 0 x))\n  {twice}"))), 1);
+    // and so with one bound by a `let` around it
+    let bound = format!("{m}g : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  {twice}\n\ng ()\n");
+    assert_eq!(held(&bound), 1);
+    // resumed once, it is used once
+    let once = "flip _ k -> k True";
+    assert_eq!(value(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {once}"))), "Leaf #[1; 0]");
+    // and nothing is said of one that is made inside, or is not linear
+    let inside = format!("return x -> Tree.Leaf (freeze (write (new 2 0) 0 x))\n  {twice}");
+    assert_eq!(
+        value(&format!("{m}f : (n : [] Int) -> Tree\nf n = handle (if flip () then n else n + 1) with\n  {inside}\n\nf 5\n")),
+        "Node (Leaf #[5; 0]) (Leaf #[6; 0])"
+    );
+}
+
 #[test]
 fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
     // a function or constructor generic in the type of what it erases,

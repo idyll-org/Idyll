@@ -36,7 +36,8 @@
 //!   the rest of the computation twice, each time with the same value, so
 //!   a variable of a linear type is not bound around such an operation, and
 //!   no argument of one is given before another that performs one
-//!   ([`Checker::note_held`]).
+//!   ([`Checker::note_held`]). Nor does a `handle` whose own clause resumes
+//!   one again use a variable of a linear type from around it.
 
 use super::value::{Elim, VTy, Value};
 use super::elab::Pending;

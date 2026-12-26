@@ -558,6 +558,8 @@ impl Checker {
         // `op x k -> ..`, for each operation in turn
         let mut ops = Vec::new();
         let mut ops_usage = Usage::none();
+        // whether a clause may resume its operation again
+        let mut resumes_again = false;
         for &op in &info.ops {
             let c = clause_for(op).next().expect("checked above");
             let op_info = self.ops[&op].clone();
@@ -640,9 +642,10 @@ impl Checker {
             let unknown = usage.is_unknown();
             self.leave_effects(&inner_k, ctx.lvl, c.id, CLAUSE, &mut usage);
             self.leave_binder(&inner_k, c.id, k, k_grade.clone(), &mut usage, false);
-            if !op_info.many && !unknown {
-                let resumes = self.to_poly(self.force(k_grade.clone())).as_constant();
-                if !resumes.is_some_and(|g| g.fits(Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"))) {
+            let resumes = self.to_poly(self.force(k_grade.clone())).as_constant();
+            if !unknown && !resumes.is_some_and(|g| g.fits(Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"))) {
+                resumes_again = true;
+                if !op_info.many {
                     let effect = info.name.clone();
                     self.error(c.id, TypeErrorKind::ResumesTooOften { op: op_info.name.clone(), effect });
                 }
@@ -663,6 +666,21 @@ impl Checker {
             ops.push(OpClause { op, name: op_info.name.clone(), erased: erased.len(), body });
             // a clause runs as often as its operation is performed
             ops_usage = ops_usage + usage.scale(&super::value::Poly::constant(Grade::ANY));
+        }
+
+        // What the body and the `return` clause use of what is around the
+        // handler is held while the body runs, and an operation resumed
+        // again runs what is after it, and the `return` clause, again. (The
+        // clauses of the operations use what they do any number of times.)
+        if let ([(_, label)], true) = (ours.as_slice(), resumes_again && !body_usage.is_unknown() && !ret_usage.is_unknown()) {
+            for l in 0..ctx.lvl {
+                let used = |usage: &Usage| ctx.binders[l].key.is_some_and(|key| usage.counts.contains_key(&key));
+                if used(&body_usage) || used(&ret_usage) {
+                    let (name, ty) = ctx.types[l].clone();
+                    let held = Usage::effect(self.row(std::iter::once(label.clone())));
+                    self.note_held(ctx, nid, Some(&name), &ty, &held);
+                }
+            }
         }
 
         // What the handle expression does: the body's other effects, and
