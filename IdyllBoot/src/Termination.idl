@@ -137,16 +137,25 @@ ends t ctx members =
   in Ends (ended or followed) unknown followed
 
 -- Each member as the termination check looks at it (`Around.byOwnArguments`).
-ownArguments : (t : Tc) -> (group : List (Int, Core)) -> (ms : List (Int, Core)) -> List (Int, Core) ! Checks
+ownArguments
+   : (t : Tc)
+  -> (group : List (Int, Core))
+  -> (ms : List (Int, Core))
+  -> List (Int, Core) ! Checks
 ownArguments t group Nil = Nil
-ownArguments t group ((u, core) :: rest) = (u, byOwnArguments t group core) :: ownArguments t group rest
+ownArguments t group ((u, core) :: rest) =
+  (u, byOwnArguments t group core) :: ownArguments t group rest
 
 -- The members of `group`, defined in `ctx`, those of `written` having been
 -- given what is around them (`judging.rs`'s `Group::of`).
 @pub
 groupOf : (ctx : Ctx) -> (group : List (Int, Core)) -> (written : List (Int, Core)) -> Group
 groupOf ctx group written =
-  Group { gArities = aritiesBy group M.empty, gWritten = writtenBy written M.empty, gBase = ctx.lvl }
+  Group {
+    gArities = aritiesBy group M.empty,
+    gWritten = writtenBy written M.empty,
+    gBase = ctx.lvl
+  }
 
 aritiesBy : (ms : List (Int, Core)) -> (acc : Map Int Int) -> Map Int Int
 aritiesBy Nil acc = acc
@@ -419,7 +428,12 @@ originOf w c lvl =
 -- Data made of pieces of one parameter, and of constants, is no deeper than
 -- that was: `(a, b)`, out of `Node a b`. (How deep a constructor is, is one
 -- more than the deepest of what it has.)
-madeOfPieces : (w : Walk) -> (u : Int) -> (args : List Core) -> (lvl : Int) -> Maybe (Int, Int) ! Checks
+madeOfPieces
+   : (w : Walk)
+  -> (u : Int)
+  -> (args : List Core)
+  -> (lvl : Int)
+  -> Maybe (Int, Int) ! Checks
 madeOfPieces w u args lvl =
   case M.lookup u (getRef w.wT.ctors) of
     Just info ->
@@ -427,7 +441,8 @@ madeOfPieces w u args lvl =
         then (case piecesOf w (E.dropL info.ciParams args) lvl of
           Just (o :: rest) ->
             (case o of
-              Just (p, rel) -> if rel == 2 and allSame (Just (p, rel)) rest then Just (p, 1) else Nothing
+              Just (p, rel) ->
+                if rel == 2 and allSame (Just (p, rel)) rest then Just (p, 1) else Nothing
               Nothing -> Nothing)
           _ -> Nothing)
         else Nothing
@@ -1171,7 +1186,8 @@ wayKey f g = f * 65536 + g
 
 closure : (calls : List Call) -> (judged : (i : Int) -> Bool ! {Mut, Div}) -> Bool ! {Mut, Div}
 closure calls judged =
-  let c = Closure { cWays = newRef M.empty, cFresh = newRef Nil, cNext = newRef 0, cJudged = judged }
+  let c =
+        Closure { cWays = newRef M.empty, cFresh = newRef Nil, cNext = newRef 0, cJudged = judged }
   in if foundAll c calls then drain c calls else False
 
 foundAll : (c : Closure) -> (calls : List Call) -> Bool ! {Mut, Div}
@@ -1289,19 +1305,11 @@ data Given = Parameter | Fixed Core Int (List Int) String
 
 use Given.*
 
-record Node = {
-  ndTarget : Target,
-  ndGiven : List Given,
-  ndParams : Int
-}
+record Node = { ndTarget : Target, ndGiven : List Given, ndParams : Int }
 
 -- A call of something that can be gone into, and how many arguments it
 -- takes before it does anything.
-record FCall = {
-  fcTarget : Target,
-  fcArgs : List Core,
-  fcTakes : Int
-}
+record FCall = { fcTarget : Target, fcArgs : List Core, fcTakes : Int }
 
 -- What a term does, if it is known: a call, or what a method of an
 -- instance that is written out does.
@@ -1584,7 +1592,7 @@ bound next = let l = getRef next in let _ = setRef next (l + 1) in V.vvar l "_"
 
 fixedEnv
    : (env : List Value)
-   -> (l : Int)
+  -> (l : Int)
   -> (lvl : Int)
   -> (free : List Int)
   -> (inner : Ref Int)
@@ -1592,7 +1600,9 @@ fixedEnv
 fixedEnv env l lvl free inner =
   if l >= lvl
     then env
-    else fixedEnv ((if T.member l free then bound inner else Value.Error) :: env) (l + 1) lvl free inner
+    else fixedEnv ((if T.member l free
+      then bound inner
+      else Value.Error) :: env) (l + 1) lvl free inner
 
 -- How many arguments the definition `u` takes, what is around it first.
 graphTakes : (g : Graph) -> (u : Int) -> Maybe Int ! Checks
@@ -1613,13 +1623,24 @@ findMemberCore u ((v, c) :: rest) = if u == v then Just c else findMemberCore u 
 
 -- The field `k` of an instance given that, with what else is worked out
 -- as the instance is made.
-methodOf : (g : Graph) -> (fields : List Value) -> (k : Int) -> (args : List Value) -> Maybe Value ! Checks
+methodOf
+   : (g : Graph)
+  -> (fields : List Value)
+  -> (k : Int)
+  -> (args : List Value)
+  -> Maybe Value ! Checks
 methodOf g fields k args =
   case nthV fields k of
     Just f -> Just (madeFirst g fields k 0 (E.vappAll g.fgT f args))
     Nothing -> Nothing
 
-madeFirst : (g : Graph) -> (fields : List Value) -> (k : Int) -> (j : Int) -> (th : Value) -> Value ! Checks
+madeFirst
+   : (g : Graph)
+  -> (fields : List Value)
+  -> (k : Int)
+  -> (j : Int)
+  -> (th : Value)
+  -> Value ! Checks
 madeFirst g Nil k j th = th
 madeFirst g (f :: rest) k j th =
   madeFirst g rest k (j + 1) (if j != k and E.runs g.fgT f then E.firstThen f th else th)
@@ -1630,7 +1651,12 @@ nthV (v :: rest) k = if k == 0 then Just v else nthV rest (k - 1)
 
 -- The definition `u` given that, and gone into, with what is around it
 -- first.
-applied : (g : Graph) -> (env : List Value) -> (u : Int) -> (args : List Value) -> Maybe Value ! Checks
+applied
+   : (g : Graph)
+  -> (env : List Value)
+  -> (u : Int)
+  -> (args : List Value)
+  -> Maybe Value ! Checks
 applied g env u args =
   case bodyOf g u of
     Just core -> Just (E.vappAll g.fgT (eval g.fgT env core) args)
@@ -1663,7 +1689,12 @@ aroundEnv env at local around given =
          in aroundEnv (v :: env) (at + 1) local around given
 
 -- The fields of the instance `u` given that.
-record : (g : Graph) -> (env : List Value) -> (u : Int) -> (args : List Value) -> Maybe (List Value) ! Checks
+record
+   : (g : Graph)
+  -> (env : List Value)
+  -> (u : Int)
+  -> (args : List Value)
+  -> Maybe (List Value) ! Checks
 record g env u args =
   case applied g env u args of
     Nothing -> Nothing
@@ -1718,7 +1749,12 @@ does g c lvl =
           (case instanceOf g o lvl of
             Just (Named u given) ->
               (case methodTakes g u k of
-                Just n -> Just (Calls (FCall { fcTarget = Field u k, fcArgs = V.appendL given args, fcTakes = n }))
+                Just n ->
+                  Just (Calls (FCall {
+                    fcTarget = Field u k,
+                    fcArgs = V.appendL given args,
+                    fcTakes = n
+                  }))
                 Nothing -> Nothing)
             Just (Written fields) ->
               (case evaluated g (\(env : List Value) ->
@@ -1775,7 +1811,8 @@ aroundFirst g u args =
           if not (E.saysAround g.fgT u d)
             then Just args
             else (case args of
-              a :: rest -> if isAround a then Just (V.appendL (E.pairSnd (E.spineC a)) rest) else Nothing
+              a :: rest ->
+                if isAround a then Just (V.appendL (E.pairSnd (E.spineC a)) rest) else Nothing
               Nil -> Nothing))
 
 -- Whether a term is what is around a definition (see `E.caught`).
@@ -1859,7 +1896,12 @@ instanceStep g c lvl =
 known : (g : Graph) -> (env : List Value) -> (c : Core) -> (lvl : Int) -> Value ! Checks
 known g env c lvl = eval g.fgT (varsOnto env g.fgCtx.lvl lvl) c
 
-knownAll : (g : Graph) -> (env : List Value) -> (cs : List Core) -> (lvl : Int) -> List Value ! Checks
+knownAll
+   : (g : Graph)
+  -> (env : List Value)
+  -> (cs : List Core)
+  -> (lvl : Int)
+  -> List Value ! Checks
 knownAll g env Nil lvl = Nil
 knownAll g env (c :: rest) lvl = known g env c lvl :: knownAll g env rest lvl
 
@@ -1991,7 +2033,8 @@ followed w g c lvl =
     Just (Same m) -> let _ = term w m lvl in True
     Just (Calls call) ->
       let u = targetOf call.fcTarget
-      in let instance = (case call.fcTarget of { Whole v -> E.givesInstance w.wT u; Field v k -> False })
+      in let instance =
+               (case call.fcTarget of { Whole v -> E.givesInstance w.wT u; Field v k -> False })
       in if instance
         then -- (an instance given to what is not gone into, that may use any of it)
         (case (if isMember g u then fieldsOf g u else Nothing) of
@@ -2029,7 +2072,13 @@ makingAll w g (c :: rest) lvl = let _ = making w g c lvl in makingAll w g rest l
 
 -- The same, but for those, which go in `made`: if it is of nothing that has
 -- to do with the group, nothing is done.
-callOf : (w : Walk) -> (g : Graph) -> (call : FCall) -> (lvl : Int) -> (made : Ref (List Core)) -> Bool ! Checks
+callOf
+   : (w : Walk)
+  -> (g : Graph)
+  -> (call : FCall)
+  -> (lvl : Int)
+  -> (made : Ref (List Core))
+  -> Bool ! Checks
 callOf w g call lvl made =
   let n = (if call.fcTakes > V.lengthL call.fcArgs then call.fcTakes else V.lengthL call.fcArgs)
   in let given = givenOf w g call.fcArgs 0 n lvl made
@@ -2049,8 +2098,7 @@ callOf w g call lvl made =
                        Just to -> Just (to, parameters n)
                        Nothing -> Nothing)
                      else Nothing)
-         in (case found of
-           -- (a member with too many nodes: not seen to end)
+         in (case found of -- (a member with too many nodes: not seen to end)
            Nothing -> let _ = (if member then setRef w.wLost True else ()) in member
            Just (to, given2) ->
              let own = ownArgs w call.fcArgs given2 0 lvl
@@ -2110,7 +2158,13 @@ varsOf (l :: rest) lvl = Just (Var (lvl - l - 1) "_") :: varsOf rest lvl
 -- Whether a term is a value, or has to do with none of the group. The
 -- instances in it that work something out as they are made (see
 -- `E.madeWith`) go in `made`: that may call it.
-isValue : (w : Walk) -> (g : Graph) -> (c : Core) -> (lvl : Int) -> (made : Ref (List Core)) -> Bool ! Checks
+isValue
+   : (w : Walk)
+  -> (g : Graph)
+  -> (c : Core)
+  -> (lvl : Int)
+  -> (made : Ref (List Core))
+  -> Bool ! Checks
 isValue w g c lvl made =
   if not (mentionsMember w c)
     then True
@@ -2127,7 +2181,8 @@ isValue w g c lvl made =
                         then True
                         else let instance = E.givesInstance w.wT u
                              in let _ =
-                                      (if instance and (case E.madeWith w.wT u of { Nil -> False; k :: more -> True })
+                                      (if instance and (case E.madeWith w.wT u of {
+                                        Nil -> False; k :: more -> True })
                                         then setRef made (c :: getRef made)
                                         else ())
                              in instance or M.member u (getRef w.wT.ctors) or waits g c lvl or (case (aroundFirst g u args, graphTakes g u) of {
@@ -2140,7 +2195,13 @@ isValue w g c lvl made =
                     _ -> False)
             in still and allValues w g args lvl made))
 
-allValues : (w : Walk) -> (g : Graph) -> (cs : List Core) -> (lvl : Int) -> (made : Ref (List Core)) -> Bool ! Checks
+allValues
+   : (w : Walk)
+  -> (g : Graph)
+  -> (cs : List Core)
+  -> (lvl : Int)
+  -> (made : Ref (List Core))
+  -> Bool ! Checks
 allValues w g Nil lvl made = True
 allValues w g (c :: rest) lvl made = isValue w g c lvl made and allValues w g rest lvl made
 
@@ -2170,5 +2231,6 @@ makingEach
   -> () ! Checks
 makingEach w g u Nil args takes lvl = ()
 makingEach w g u (k :: rest) args takes lvl =
-  let _ = callOf w g (FCall { fcTarget = Field u k, fcArgs = args, fcTakes = takes }) lvl (newRef Nil)
+  let _ =
+        callOf w g (FCall { fcTarget = Field u k, fcArgs = args, fcTakes = takes }) lvl (newRef Nil)
   in makingEach w g u rest args takes lvl

@@ -220,9 +220,7 @@ eval t env c =
       Pi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
     Core.Lam x b -> Lam x (Closure env b)
     Core.App f a ->
-      if judgingNow t
-        then evalApps t env c
-        else (let fv = eval t env f in vapp t fv (eval t env a))
+      if judgingNow t then evalApps t env c else (let fv = eval t env f in vapp t fv (eval t env a))
     Core.BoxTy g a -> BoxTy (eval t env g) (eval t env a)
     GradeLit g -> V.polyValue (V.polyConstant g)
     GradeAdd a b -> V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
@@ -251,20 +249,25 @@ evalApps : (t : Tc) -> (env : List Value) -> (c : Core) -> Value ! Checks
 evalApps t env c =
   case aroundTaken t (calledWith c Nil) of
     (head, args) ->
-      let f = (case (head, args) of
-                -- (given what is around it already)
-                (Core.Opaque u n, a :: more) -> if coreIsAround a then Opaque u n Nil else eval t env head
-                _ -> eval t env head)
+      let f =
+            (case (head, args) of -- (given what is around it already)
+              (Core.Opaque u n, a :: more) ->
+                if coreIsAround a then Opaque u n Nil else eval t env head
+              _ -> eval t env head)
       in if mayDiscard t f and anyMayRun t env args
         then let given = evalAll t env args
              in let v = vappAll t f given
-             in if waitsOn f v (V.lengthL given) then v else keptRan t env (V.reverseL (zipVC given args)) v
+             in if waitsOn f v (V.lengthL given)
+               then v
+               else keptRan t env (V.reverseL (zipVC given args)) v
         else vappAll t f (evalAll t env args)
 
 -- (what a definition is given for the types' sake is left out)
 aroundTaken : (t : Tc) -> (called : (Core, List Core)) -> (Core, List Core) ! Checks
 aroundTaken t (Core.Opaque u n, a :: more) =
-  if coreIsAround a then (Core.Opaque u n, a :: more) else (Core.Opaque u n, dropN (givenAround t u) (a :: more))
+  if coreIsAround a
+    then (Core.Opaque u n, a :: more)
+    else (Core.Opaque u n, dropN (givenAround t u) (a :: more))
 aroundTaken t called = called
 
 calledWith : (c : Core) -> (args : List Core) -> (Core, List Core)
@@ -284,9 +287,15 @@ zipVC : (vs : List Value) -> (cs : List Core) -> List (Value, Core)
 zipVC (v :: vs) (c :: cs) = (v, c) :: zipVC vs cs
 zipVC vs cs = Nil
 
-keptRan : (t : Tc) -> (env : List Value) -> (ran : List (Value, Core)) -> (v : Value) -> Value ! Checks
+keptRan
+   : (t : Tc)
+  -> (env : List Value)
+  -> (ran : List (Value, Core))
+  -> (v : Value)
+  -> Value ! Checks
 keptRan t env Nil v = v
-keptRan t env ((g, a) :: rest) v = keptRan t env rest (if mayRun t env a then keptFirst t g v else v)
+keptRan t env ((g, a) :: rest) v =
+  keptRan t env rest (if mayRun t env a then keptFirst t g v else v)
 
 -- What an environment holds for a `let` of `e`: its value, worked out
 -- when it is asked for (`delayed`); but at once while instances are opened
@@ -1743,8 +1752,7 @@ judgingFrom t ctx group from go =
            }))
   in let out = go (numbered t ctx)
   in let next = (case T.consingOf t of { Just c -> c.cNext; Nothing -> from })
-  in let _ = T.setConsing t around
-  in (out, next)
+  in let _ = T.setConsing t around in (out, next)
 
 -- What is judged, if a group is.
 judgingOf : (t : Tc) -> Maybe Consing ! Checks
@@ -1792,7 +1800,8 @@ afterTerm c =
 firstThen : (v : Value) -> (th : Value) -> Value
 firstThen v th =
   case (v, th) of
-    (Shared i a, Shared j b) -> if i == j then th else Opaque firstU "first" (App v :: App th :: Nil)
+    (Shared i a, Shared j b) ->
+      if i == j then th else Opaque firstU "first" (App v :: App th :: Nil)
     _ -> Opaque firstU "first" (App v :: App th :: Nil)
 
 -- `th`, with `v` run before it beside it, if that calls the group judged.
@@ -1860,7 +1869,8 @@ remembered t key go =
           let b = go ()
           in let _ =
                    (case T.consingOf t of
-                     Just c2 -> T.setConsing t (Just { c2 | cMentions = M.insert key b c2.cMentions })
+                     Just c2 ->
+                       T.setConsing t (Just { c2 | cMentions = M.insert key b c2.cMentions })
                      Nothing -> ())
           in b)
 
@@ -1907,7 +1917,13 @@ altsMention t env (CaseAlt h name vs body :: rest) =
 termMentions : (t : Tc) -> (env : List Value) -> (c : Core) -> (n : Int) -> Bool ! Checks
 termMentions t env c n = coreMentions t env (V.lengthL env) c n
 
-coreMentions : (t : Tc) -> (env : List Value) -> (len : Int) -> (c : Core) -> (d : Int) -> Bool ! Checks
+coreMentions
+   : (t : Tc)
+  -> (env : List Value)
+  -> (len : Int)
+  -> (c : Core)
+  -> (d : Int)
+  -> Bool ! Checks
 coreMentions t env len c d =
   case c of
     Var i x -> if i >= d then slotMentions t env len (i - d) else False
@@ -1941,7 +1957,8 @@ anyCoreMentions
   -> (d : Int)
   -> Bool ! Checks
 anyCoreMentions t env len Nil d = False
-anyCoreMentions t env len (c :: rest) d = coreMentions t env len c d or anyCoreMentions t env len rest d
+anyCoreMentions t env len (c :: rest) d =
+  coreMentions t env len c d or anyCoreMentions t env len rest d
 
 slotMentions : (t : Tc) -> (env : List Value) -> (len : Int) -> (i : Int) -> Bool ! Checks
 slotMentions t env len i =
@@ -2015,12 +2032,13 @@ isCalled t u sp =
     then False
     else if givesInstance t u
       then -- (a method taken out of it is one, until it is given something)
-      (case dropL given sp of { Nil -> False; Case e a :: Nil -> False; _ -> True }) or worksWhenMade t u
-      else (case methodField t u of
-        -- (nor is a method, by itself, but for making what it is of)
+      (case dropL given sp of {
+        Nil -> False; Case e a :: Nil -> False; _ -> True }) or worksWhenMade t u
+      else (case methodField t u of -- (nor is a method, by itself, but for making what it is of)
         Just k -> given < V.lengthL sp or given > orZero (takes t u) or ofMade t sp
         Nothing ->
-          given < V.lengthL sp or (case (case groupArity t u of { Just n -> Just n; Nothing -> takes t u }) of {
+          given < V.lengthL sp or (case (case groupArity t u of {
+            Just n -> Just n; Nothing -> takes t u }) of {
             Just n -> given >= n; Nothing -> True }))
 
 leadingApps : (sp : List Elim) -> Int
@@ -2070,7 +2088,8 @@ isChosen t v =
     Value.Lit l -> True
     Value.Nat s -> True
     Opaque u n sp ->
-      M.member u (getRef t.ctors) or (case afterV w of { Just (a, b) -> isChosen t b; Nothing -> False })
+      M.member u (getRef t.ctors) or (case afterV w of {
+        Just (a, b) -> isChosen t b; Nothing -> False })
     _ -> False
 
 -- Whether `v`, a function given `n` more, waits on what it was given, and so
@@ -2136,7 +2155,12 @@ caught t u env =
               else Nil
           Nothing -> Nil)
 
-caughtEach : (t : Tc) -> (env : List Value) -> (from : Int) -> (ats : List Int) -> List Elim ! Checks
+caughtEach
+   : (t : Tc)
+  -> (env : List Value)
+  -> (from : Int)
+  -> (ats : List Int)
+  -> List Elim ! Checks
 caughtEach t env from Nil = Nil
 caughtEach t env from (at :: rest) =
   let i = V.lengthL env - (from + at + 1)
@@ -2227,15 +2251,12 @@ pairSnd (x, y) = y
 notStill : (t : Tc) -> (fs : List Core) -> (k : Int) -> (around : List Int) -> List Int ! Checks
 notStill t Nil k around = Nil
 notStill t (f :: rest) k around =
-  if isStill t f around
-    then notStill t rest (k + 1) around
-    else k :: notStill t rest (k + 1) around
+  if isStill t f around then notStill t rest (k + 1) around else k :: notStill t rest (k + 1) around
 
 -- Whether a term is a value as it is written, whatever its variables are.
 isStill : (t : Tc) -> (c : Core) -> (around : List Int) -> Bool ! Checks
 isStill t c around =
-  case c of
-    -- (a type is not run)
+  case c of -- (a type is not run)
     Core.Runtime Erased inner -> True
     _ ->
       (case spineC c of
@@ -2251,9 +2272,13 @@ isStill t c around =
                         -- made; and what is no recursive definition, before anything
                         -- here)
                         let method = (case methodField t u of { Just k -> 1; Nothing -> 0 })
-                        in (case args of { Nil -> lacksJ (definition t u); a :: more -> False }) or (case takes t u of {
+                        in (case args of {
+                          Nil -> lacksJ (definition t u); a :: more ->
+                            False }) or (case takes t u of {
                           Just n -> V.lengthL args < n + method; Nothing -> False })
-                  _ -> (case args of { Nil -> if computes head then False else True; a :: more -> False }))
+                  _ ->
+                    (case args of {
+                      Nil -> if computes head then False else True; a :: more -> False }))
           in still and allStill t args around)
 
 lacksJ : {a : Type} -> (m : Maybe a) -> Bool
@@ -2339,9 +2364,7 @@ findRecDef (d :: rest) u = if d.rdUnique == u then Just d else findRecDef rest u
 -- reference to one is applied to for the types: see `withoutAround`.)
 aroundOf : (t : Tc) -> (ds : List RecDef) -> (d : RecDef) -> List Int ! Checks
 aroundOf t ds d =
-  if d.rdLocal
-    then sortUnique (aroundFrom t ds d (d :: Nil) (d.rdUnique :: Nil) Nil)
-    else Nil
+  if d.rdLocal then sortUnique (aroundFrom t ds d (d :: Nil) (d.rdUnique :: Nil) Nil) else Nil
 
 aroundFrom
    : (t : Tc)
@@ -2375,8 +2398,7 @@ aroundLevels next d (i :: rest) found =
 
 unseen : (us : List Int) -> (seen : List Int) -> List Int
 unseen Nil seen = Nil
-unseen (u :: rest) seen =
-  if T.member u seen then unseen rest seen else u :: unseen rest (u :: seen)
+unseen (u :: rest) seen = if T.member u seen then unseen rest seen else u :: unseen rest (u :: seen)
 
 localDefs : (ds : List RecDef) -> (us : List Int) -> List RecDef
 localDefs ds Nil = Nil
@@ -2405,7 +2427,8 @@ freeOf c d =
     Core.Opaque u x -> (Nil, u :: Nil)
     Core.Lam x b -> freeOf b (d + 1)
     Let x e b -> both (freeOf e d) (freeOf b (d + 1))
-    Core.Pi x i g it dom cod -> both (freeOf g d) (both (freeOf it d) (both (freeOf dom d) (freeOf cod (d + 1))))
+    Core.Pi x i g it dom cod ->
+      both (freeOf g d) (both (freeOf it d) (both (freeOf dom d) (freeOf cod (d + 1))))
     Core.Case s alts -> both (freeOf s d) (freeOfAlts alts d)
     Core.Runtime n inner -> freeOf inner d
     _ -> freeOfAll (kidsOf c) d
@@ -2415,7 +2438,8 @@ both (v1, c1) (v2, c2) = (V.appendL v1 v2, V.appendL c1 c2)
 
 freeOfAlts : (alts : List CaseAlt) -> (d : Int) -> (List Int, List Int) ! Div
 freeOfAlts Nil d = (Nil, Nil)
-freeOfAlts (CaseAlt h name vs body :: rest) d = both (freeOf body (d + V.lengthL vs)) (freeOfAlts rest d)
+freeOfAlts (CaseAlt h name vs body :: rest) d =
+  both (freeOf body (d + V.lengthL vs)) (freeOfAlts rest d)
 
 freeOfAll : (cs : List Core) -> (d : Int) -> (List Int, List Int) ! Div
 freeOfAll Nil d = (Nil, Nil)
@@ -2450,7 +2474,11 @@ plainConstant t u sp =
     Just ty -> Just (ty, sp)
     Nothing -> Nothing
 
-splitAround : (n : Int) -> (sp : List Elim) -> (acc : List Elim) -> Maybe (List Elim, List Elim) ! Div
+splitAround
+   : (n : Int)
+  -> (sp : List Elim)
+  -> (acc : List Elim)
+  -> Maybe (List Elim, List Elim) ! Div
 splitAround n sp acc =
   if n <= 0
     then Just (V.reverseL acc, sp)
@@ -2480,7 +2508,9 @@ envAround ctx around given l env =
           then envAround ctx ats gs (l + 1) (a :: env)
           else envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
       (at :: ats, g :: gs) ->
-        if at == l then Nothing else envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
+        if at == l
+          then Nothing
+          else envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
       _ -> envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env))
 
 -- A term as it runs: with no reference to a recursive definition applied
@@ -2523,7 +2553,8 @@ namesAround t c =
          in let _ =
                   C.transform (\(x : Core) (d : Int) ->
                     (case x of
-                      Core.Opaque u n -> let _ = (if M.member u around then setRef found True else ()) in Nothing
+                      Core.Opaque u n ->
+                        let _ = (if M.member u around then setRef found True else ()) in Nothing
                       _ -> Nothing)) 0 c
          in getRef found
 

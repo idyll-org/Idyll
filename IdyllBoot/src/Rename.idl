@@ -2127,9 +2127,7 @@ noteMarks r p (Def eqs (Id x u) sig :: rest) =
           then setRef r.rVouched (M.insert u True (getRef r.rVouched))
           else ())
   in let _ =
-           (if elemS x p.judged
-             then setRef r.rJudged (M.insert u True (getRef r.rJudged))
-             else ())
+           (if elemS x p.judged then setRef r.rJudged (M.insert u True (getRef r.rJudged)) else ())
   in let _ = (if elemS x p.hints then setRef r.rHinted (M.insert u True (getRef r.rHinted)) else ())
   in let _ =
            (if elemS x p.matchPatterns

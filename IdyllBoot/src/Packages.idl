@@ -176,7 +176,11 @@ importPackages t ctx deps =
 -- The recursive definitions of each package depended on, as it compiled
 -- them, each closed but for the variables around it: a variable of a
 -- top-level definition before it made that definition's constant.
-recursionsAll : (ctx : Ctx) -> (deps : List Package) -> (acc : Map Int RecDef) -> Map Int RecDef ! Checks
+recursionsAll
+   : (ctx : Ctx)
+  -> (deps : List Package)
+  -> (acc : Map Int RecDef)
+  -> Map Int RecDef ! Checks
 recursionsAll ctx Nil acc = acc
 recursionsAll ctx (p :: rest) acc =
   let top = V.appendL (topBefore ctx 0 p.pkCode.cdBase) (letNames p.pkCode.cdLets)
@@ -187,7 +191,8 @@ topBefore ctx l base =
   if l >= base or l >= ctx.lvl
     then Nil
     else (let b = T.binderAt ctx l
-          in (case b.bKey of { Just k -> Just (k, b.bName); Nothing -> Nothing }) :: topBefore ctx (l + 1) base)
+          in (case b.bKey of {
+            Just k -> Just (k, b.bName); Nothing -> Nothing }) :: topBefore ctx (l + 1) base)
 
 letNames : (ls : List (Int, String, Core)) -> List (Maybe (Int, String))
 letNames Nil = Nil
@@ -421,7 +426,9 @@ compilePackage t m ctx groups wraps0 body0 main symbols =
   -- definition inside another: see `Around`)
   let sols = metaSolutions t
   in let wraps = withoutAroundWraps t wraps0
-  in let body = (case body0 of { Just (c, ty) -> Just (withoutAround t c, withoutAround t ty); Nothing -> Nothing })
+  in let body =
+           (case body0 of {
+             Just (c, ty) -> Just (withoutAround t c, withoutAround t ty); Nothing -> Nothing })
   in let first = m.mfirst
   in let next = getRef t.nextUnique
   in let code =
@@ -438,9 +445,13 @@ compilePackage t m ctx groups wraps0 body0 main symbols =
            }
   in { (compileInterface t m ctx groups wraps sols) | pkCode = code }
 
-withoutAroundWraps : (t : Tc) -> (ws : List (Maybe (String, Core))) -> List (Maybe (String, Core)) ! Checks
+withoutAroundWraps
+   : (t : Tc)
+  -> (ws : List (Maybe (String, Core)))
+  -> List (Maybe (String, Core)) ! Checks
 withoutAroundWraps t Nil = Nil
-withoutAroundWraps t (Just (x, c) :: rest) = Just (x, withoutAround t c) :: withoutAroundWraps t rest
+withoutAroundWraps t (Just (x, c) :: rest) =
+  Just (x, withoutAround t c) :: withoutAroundWraps t rest
 withoutAroundWraps t (Nothing :: rest) = Nothing :: withoutAroundWraps t rest
 
 -- Where a package's own definitions start: the first slot of one of them.
@@ -506,7 +517,8 @@ ownRecDefs t ctx first next (d :: rest) =
     then let ty =
                (if d.rdLocal
                  then (case M.lookup d.rdUnique (getRef t.constants) of
-                   Just v -> Just (withoutAround t (closeAt ctx d.rdLvl d.rdFrom (quote t d.rdLvl v)))
+                   Just v ->
+                     Just (withoutAround t (closeAt ctx d.rdLvl d.rdFrom (quote t d.rdLvl v)))
                    Nothing -> Nothing)
                  else Nothing)
          in { d | rdTy = ty, rdCore = withoutAround t d.rdCore } :: ownRecDefs t ctx first next rest

@@ -184,7 +184,12 @@ keptAround : (around : List Int) -> (vars : Map Int Bool) -> List (Maybe Int)
 keptAround Nil vars = Nil
 keptAround (l :: rest) vars = (if M.member l vars then Just l else Nothing) :: keptAround rest vars
 
-redeclare : (t : Tc) -> (ctx : Ctx) -> (group : List (Int, Int)) -> (around : List (Maybe Int)) -> Ctx ! Checks
+redeclare
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (group : List (Int, Int))
+  -> (around : List (Maybe Int))
+  -> Ctx ! Checks
 redeclare t ctx Nil around = ctx
 redeclare t ctx ((x, u) :: rest) around =
   case M.lookup u (getRef t.constants) of
@@ -198,8 +203,7 @@ namesIn : (t : Tc) -> (u : Int) -> Maybe (List Int) ! Checks
 namesIn t u =
   case (M.lookup u (T.innerOf t), lastDef u (getRef t.recDefs) Nothing) of
     (Just inner, Just core) ->
-      let by = goesBy inner Nil
-      in let _ = term t by core in Just (M.keys (getRef by.gbConstants))
+      let by = goesBy inner Nil in let _ = term t by core in Just (M.keys (getRef by.gbConstants))
     _ -> Nothing
 
 lastDef : (u : Int) -> (ds : List RecDef) -> (found : Maybe Core) -> Maybe Core
@@ -256,7 +260,8 @@ slot t by l =
            then setRef by.gbVars (M.insert l True (getRef by.gbVars))
            else (case b.bDef of
              Just def -> go t by def l
-             Nothing -> term t by (quote t by.gbCtx.lvl (V.envGet by.gbCtx.env (by.gbCtx.lvl - l - 1))))
+             Nothing ->
+               term t by (quote t by.gbCtx.lvl (V.envGet by.gbCtx.env (by.gbCtx.lvl - l - 1))))
 
 -- `c`, under `lvl` variables. (Its notes are for what runs, and say nothing
 -- of what it is.)
@@ -321,7 +326,8 @@ instantiateVar : (body : Core) -> (j : Int) -> (x : String) -> Core ! Checks
 instantiateVar body j x =
   C.transform (\(c : Core) (d : Int) ->
     (case c of
-      Var i n -> if i == d then Just (Var (j + d) x) else if i > d then Just (Var (i - 1) n) else Nothing
+      Var i n ->
+        if i == d then Just (Var (j + d) x) else if i > d then Just (Var (i - 1) n) else Nothing
       _ -> Nothing)) 0 body
 
 -- What a metavariable was solved with, a closed term; or the term that was
@@ -337,7 +343,9 @@ metaSolution t by m =
               Nothing ->
                 (case T.metaEntry t m of
                   Solved v info ->
-                    if M.member m (getRef t.placeholders) then Nothing else Just (solution t v info, Nothing)
+                    if M.member m (getRef t.placeholders)
+                      then Nothing
+                      else Just (solution t v info, Nothing)
                   Unsolved info -> Nothing))
       in let _ = (case found of { Nothing -> setRef by.gbUnknown True; Just f -> () })
       in let _ = setRef by.gbMetas (M.insert m found (getRef by.gbMetas)) in found

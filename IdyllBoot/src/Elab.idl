@@ -233,7 +233,13 @@ declareRecursive t ctx x ty =
 -- it is defined under; and with one constant for every `t`, `go n` in
 -- `k t n = go n where go : Nat -> Sigma t` would be the same of `k Z n` and
 -- `k (S Z) n`, from which `Z = S Z`.
-declareInner : (t : Tc) -> (ctx : Ctx) -> (u : Int) -> (unique : Int) -> (ty : Value) -> Ctx ! Checks
+declareInner
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (u : Int)
+  -> (unique : Int)
+  -> (ty : Value)
+  -> Ctx ! Checks
 declareInner t ctx u unique ty =
   let from = getRef t.localFrom
   in let around = levelsFrom (T.boundLevels ctx) from
@@ -946,7 +952,13 @@ closeEffects t ctx u allowed =
 -- where that can be said now (`narrowIn`); where it can't, it is looked at
 -- again once the definition is closed (`T.LeftOut`).
 @pub
-leaveEffects : (t : Tc) -> (ctx : Ctx) -> (outer : Int) -> (part : String) -> (u : Usage) -> Usage ! Checks
+leaveEffects
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (outer : Int)
+  -> (part : String)
+  -> (u : Usage)
+  -> Usage ! Checks
 leaveEffects t ctx outer part u =
   if u.unknown or (case u.effects of { Nil -> True; e :: more -> False }) or ctx.lvl == outer
     then u
@@ -954,25 +966,27 @@ leaveEffects t ctx outer part u =
     -- read back far from every level there is: what is still to be found may
     -- be applied to a part of what an inner match bound)
     let effects = row t u.effects
-         in let u0 = { u | effects = Nil }
-         in let inside = (\(l : Int) -> l >= outer and l < far)
-         in let core = quote t far effects
-         in if mentionsLevel core far inside or unknownIn core
-           then (let _ = narrowIn t far effects (boundBelow ctx.bound outer)
-                 in case checkLeft t part effects outer of
-                   (left, sound) ->
-                     let u1 = (if sound then u0 else addEffect u0 Value.Error)
-                     in let leftCore = quote t far left
-                     in -- (a search is made with all there is in `ctx`, applied to
-                     -- none of it)
-                     let open = mentionsLevel leftCore far inside or anyPlaceholder t leftCore
-                     in let _ = (if open then T.setLeft t (LeftOut part left outer :: T.leftOf t) else ())
-                     in addEffect u1 left)
-           else addEffect u0 effects
+    in let u0 = { u | effects = Nil }
+    in let inside = (\(l : Int) -> l >= outer and l < far)
+    in let core = quote t far effects
+    in if mentionsLevel core far inside or unknownIn core
+      then (let _ = narrowIn t far effects (boundBelow ctx.bound outer)
+            in case checkLeft t part effects outer of
+              (left, sound) ->
+                let u1 = (if sound then u0 else addEffect u0 Value.Error)
+                in let leftCore = quote t far left
+                in -- (a search is made with all there is in `ctx`, applied to
+                -- none of it)
+                let open = mentionsLevel leftCore far inside or anyPlaceholder t leftCore
+                in let _ =
+                         (if open then T.setLeft t (LeftOut part left outer :: T.leftOf t) else ())
+                in addEffect u1 left)
+      else addEffect u0 effects
 
 boundBelow : (ls : List Int) -> (outer : Int) -> List Int
 boundBelow Nil outer = Nil
-boundBelow (l :: rest) outer = if l < outer then l :: boundBelow rest outer else boundBelow rest outer
+boundBelow (l :: rest) outer =
+  if l < outer then l :: boundBelow rest outer else boundBelow rest outer
 
 anyPlaceholder : (t : Tc) -> (c : Core) -> Bool ! Checks
 anyPlaceholder t c =
@@ -988,7 +1002,12 @@ anyPlaceholder t c =
 
 -- What of `effects` is told by nothing bound in the part they are left
 -- from, and whether that is all of them; the rest is reported.
-checkLeft : (t : Tc) -> (part : String) -> (effects : Value) -> (outer : Int) -> (Value, Bool) ! Checks
+checkLeft
+   : (t : Tc)
+  -> (part : String)
+  -> (effects : Value)
+  -> (outer : Int)
+  -> (Value, Bool) ! Checks
 checkLeft t part effects outer =
   let parts = rowParts t effects
   in let all = V.appendL (secondsOf (V.rowLabels parts)) (secondsOf (V.rowTails parts))
@@ -1010,7 +1029,9 @@ toldAll t (v :: rest) outer want =
 -- applied to, which need not depend on it.
 toldBy : (c : Core) -> (outer : Int) -> Bool ! Checks
 toldBy c outer =
-  let known = C.transform (\(x : Core) (d : Int) -> (case metaHead x of { Just m -> Just Error; Nothing -> Nothing })) 0 c
+  let known =
+        C.transform (\(x : Core) (d : Int) ->
+          (case metaHead x of { Just m -> Just Error; Nothing -> Nothing })) 0 c
   in mentionsLevel known far (\(l : Int) -> l >= outer and l < far)
 
 -- The effects left while something in them was still to be found, looked
@@ -2369,9 +2390,16 @@ leaveType t ctx outer ty =
 -- Leaving a `let` for the context it is in, of `outer` variables: what all
 -- of it uses, and does, from its body's usage `u` and its definitions',
 -- each of which sees those before it.
-leaveLet : (t : Tc) -> (ctx : Ctx) -> (outer : Int) -> (u : Usage) -> (pending : List Pending) -> Usage ! Checks
+leaveLet
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (outer : Int)
+  -> (u : Usage)
+  -> (pending : List Pending)
+  -> Usage ! Checks
 leaveLet t ctx outer u pending =
-  let _ = linearLets t ctx outer u pending in leaveEffects t ctx outer letPart (leaveGroups u pending)
+  let _ = linearLets t ctx outer u pending
+  in leaveEffects t ctx outer letPart (leaveGroups u pending)
 
 -- What `leaveEffects` calls a `let`, a case's alternative, a handler's
 -- clause.
@@ -2648,7 +2676,8 @@ unbox t ctx x boxed =
               let inside =
                     (case effectsOf t bu of
                       Just e -> T.defineOpaque ctx (idUnique x) (idText x) a
-                      Nothing -> T.define ctx (idUnique x) (idText x) a (E.delayed t ctx.env unboxed))
+                      Nothing ->
+                        T.define ctx (idUnique x) (idText x) a (E.delayed t ctx.env unboxed))
               in Just (inside, g, unboxed, bu)))
 
 -- ---------------------------------------------------------------------------
@@ -3152,7 +3181,9 @@ checkRec t ctx bs =
           in let views = (if top then resolveMembers t ctxRec views0 else views0)
           in let named = namedMembers own sigs
           in let sound =
-                   (if top then closeDefinitionOf t ctxRec named (instanceViews t ctxRec named views) else True)
+                   (if top
+                     then closeDefinitionOf t ctxRec named (instanceViews t ctxRec named views)
+                     else True)
           in let _ = (if top then noteInstances t ctxRec members else ())
           in let vouched = allVouched t own
           in let silent = allSilent t ctxRec members bs sigs own
@@ -3169,13 +3200,14 @@ checkRec t ctx bs =
                      _ -> ended0)
           in let _ =
                    (case ended of
-                     Just (Ends e unknown followed) -> if e then () else mayNotEnd t ctxRec members own sigs
+                     Just (Ends e unknown followed) ->
+                       if e then () else mayNotEnd t ctxRec members own sigs
                      Nothing -> ())
           in let _ = unfoldInstances t ctxRec members
           in let judged =
                    (case ended of {
-                     Just (Ends e unknown followed) -> (if e and unknown then False else True); Nothing ->
-                       True })
+                     Just (Ends e unknown followed) ->
+                       (if e and unknown then False else True); Nothing -> True })
           in let _ = (if top then () else pushNested t ctxRec viewed own sigs bs judged)
           in let _ = recordSigs t ctxRec bs sigs
           in let known = (if top then ctxRec else knownBy t ctxRec (groupNames bs own) members)
@@ -4234,8 +4266,7 @@ intro t m ctx problems goal0 =
               in let u2 = closeEffects t ctx2 u1 effects
               in let u3 = leaveKey t ctx2 (Just key) hint grade u2 False
               in let l = lam t ctx hint grade dom body
-              in let _ = (if div then noteDivPart t l else ())
-              in (l, u3)))
+              in let _ = (if div then noteDivPart t l else ()) in (l, u3)))
     Flex fm sp ->
       let domC = freshMeta t ctx "the type of this argument"
       in let dom = eval t ctx.env domC
@@ -5280,7 +5311,10 @@ splitCons t m ctx problems goal k ((c, (inner, delta, unified)) :: rest) alts pa
         (body, u0) ->
           let absurd = getRef m.mAbsurd
           in let _ = setRef m.mAbsurd False
-          in let u1 = leaveEffects t ctx2 ctx.lvl alternativePart (if getRef m.mFailed then uUnknown else u0)
+          in let u1 =
+                   leaveEffects t ctx2 ctx.lvl alternativePart (if getRef m.mFailed
+                     then uUnknown
+                     else u0)
           in let whole =
                    (if M.member k (getRef m.mUnnamed)
                      then Nothing
@@ -7052,7 +7086,8 @@ liftDefs t base at Nil = Nil
 liftDefs t base at (d :: rest) =
   let given =
         C.transform (\(c : Core) (dd : Int) ->
-          liftCall base at d.rdLvl c dd) 0 (withoutAroundOf t (zonk t d.rdCore) (\(v : Int) -> M.member v at))
+          liftCall base at d.rdLvl c dd) 0 (withoutAroundOf t (zonk t d.rdCore) (\(v : Int) ->
+          M.member v at))
   in (d.rdUnique, lamsN (d.rdLvl - base) given) :: liftDefs t base at rest
 
 liftCall
@@ -7102,12 +7137,20 @@ liftedBodies
   -> (base : Int)
   -> (lifted : List (Int, Core))
   -> List Core ! Checks
-liftedBodies t ctx base lifted = normalBodies t ctx (groupOf ctx lifted lifted) base (liftedCores lifted)
+liftedBodies t ctx base lifted =
+  normalBodies t ctx (groupOf ctx lifted lifted) base (liftedCores lifted)
 
-vouchedPlaces : (t : Tc) -> (lifted : List (Int, Core)) -> (i : Int) -> (acc : Map Int Bool) -> Map Int Bool ! Checks
+vouchedPlaces
+   : (t : Tc)
+  -> (lifted : List (Int, Core))
+  -> (i : Int)
+  -> (acc : Map Int Bool)
+  -> Map Int Bool ! Checks
 vouchedPlaces t Nil i acc = acc
 vouchedPlaces t ((u, c) :: rest) i acc =
-  vouchedPlaces t rest (i + 1) (if M.member u (getRef t.terminating) then M.insert i True acc else acc)
+  vouchedPlaces t rest (i + 1) (if M.member u (getRef t.terminating)
+    then M.insert i True acc
+    else acc)
 
 unvouched : (vouched : Map Int Bool) -> (calls : Map Int (List Int)) -> Map Int (List Int)
 unvouched vouched calls = M.fromList (unvouchedEach vouched (M.toList calls))
@@ -7922,8 +7965,7 @@ handleBody t ctx body clauses expected eff info =
                               ((k, label) :: Nil, True) ->
                                 heldIn t ctx (addEffect { (uAdd bu retU) | effects = Nil } (row t (label :: Nil)))
                               _ -> ())
-                      in
-                      -- what the handle expression does: the body's other
+                      in -- what the handle expression does: the body's other
                       -- effects, and what the clauses do
                       let resumedKey = V.atomKey (force t resumed)
                       in let clauseParts = rowParts t (row t (V.appendL retU.effects opsU.effects))
@@ -7982,7 +8024,8 @@ opClauses
   -> (usage : Usage)
   -> (again : Bool)
   -> Maybe (List OpClause, Usage, Bool) ! Checks
-opClauses t ctx cs Nil info args result resumed acc usage again = Just (V.reverseL acc, usage, again)
+opClauses t ctx cs Nil info args result resumed acc usage again =
+  Just (V.reverseL acc, usage, again)
 opClauses t ctx cs (op :: rest) info args result resumed acc usage again =
   case (clausesFor cs op, M.lookup op (getRef t.opInfos), M.lookup op (getRef t.constants)) of
     (HHandler o ps rhs :: more, Just opInfo, Just opTy) ->
@@ -8107,15 +8150,19 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
                           -- how often it resumes is how often it uses `k`, which
                           -- is at most once unless the operation says otherwise
                           let unknown = u0.unknown
-                          in let u1 = leaveBinder t innerK k kGrade (leaveEffects t innerK ctx.lvl clausePart u0) False
+                          in let u1 =
+                                   leaveBinder t innerK k kGrade (leaveEffects t innerK ctx.lvl clausePart u0) False
                           in -- (whether it may resume its operation again)
                           let again =
-                                   (if unknown
-                                     then False
-                                     else (case constantOf t kGrade of
-                                       Just g -> if G.fits g G.affine then False else True
-                                       Nothing -> True))
-                          in let _ = (if again then (if opInfo.oiMany then () else err t "ResumesTooOften") else ())
+                                (if unknown
+                                  then False
+                                  else (case constantOf t kGrade of
+                                    Just g -> if G.fits g G.affine then False else True
+                                    Nothing -> True))
+                          in let _ =
+                                   (if again
+                                     then (if opInfo.oiMany then () else err t "ResumesTooOften")
+                                     else ())
                           in let u2 = leaveXs t innerX bound u1
                           in let b1 = lam t innerX (idText k) kGrade kTy cb
                           in let b2 = lamXs t (V.reverseL bound) b1
@@ -8179,7 +8226,10 @@ checkHeld t = let hs = T.heldOf t in let _ = T.setHeld t Nil in heldAll t (V.rev
 heldAll : (t : Tc) -> (hs : List (Ctx, Value, Value)) -> () ! Checks
 heldAll t Nil = ()
 heldAll t ((ctx, ty, effects) :: rest) =
-  let _ = (if rowIsMany t (T.typesOf ctx) effects and isLinear t ty then err t "LinearAcrossMany" else ())
+  let _ =
+        (if rowIsMany t (T.typesOf ctx) effects and isLinear t ty
+          then err t "LinearAcrossMany"
+          else ())
   in heldAll t rest
 
 -- `[0..1]`: at most once.
@@ -8507,9 +8557,16 @@ linearLets t ctx from usage pending =
   if usage.unknown
     then ()
     else -- each binder is held while the body runs
-    let _ = heldLets t ctx from usage pending in linearLetsBack t ctx from usage (V.reverseL pending)
+    let _ = heldLets t ctx from usage pending
+    in linearLetsBack t ctx from usage (V.reverseL pending)
 
-heldLets : (t : Tc) -> (ctx : Ctx) -> (l : Int) -> (usage : Usage) -> (pending : List Pending) -> () ! Checks
+heldLets
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (l : Int)
+  -> (usage : Usage)
+  -> (pending : List Pending)
+  -> () ! Checks
 heldLets t ctx l usage pending =
   if l >= ctx.lvl
     then ()

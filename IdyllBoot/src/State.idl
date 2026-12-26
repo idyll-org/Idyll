@@ -442,11 +442,7 @@ record Consing = {
 -- those that have been already), and how many slots were defined before
 -- it.
 @pub
-record Group = {
-  gArities : Map Int Int,
-  gWritten : Map Int Bool,
-  gBase : Int
-}
+record Group = { gArities : Map Int Int, gWritten : Map Int Bool, gBase : Int }
 
 -- A recursive definition, for what calls it to be looked for in
 -- (`judging.rs`'s `Definition`): its body, under the top-level definitions
@@ -697,7 +693,8 @@ divParts t = (getRef t.aside).aAheads.aDivParts
 @pub
 setDivParts : (t : Tc) -> (cs : List Core) -> () ! Checks
 setDivParts t cs =
-  let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aDivParts = cs } }
+  let s = getRef t.aside
+  in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aDivParts = cs } }
 
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks

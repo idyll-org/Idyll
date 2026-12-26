@@ -351,7 +351,12 @@ madeOf t u target seen =
           Nothing -> Nothing
           Just constants -> madeOfAny t constants target (M.insert u True seen))
 
-madeOfAny : (t : Tc) -> (cs : List Int) -> (target : Target) -> (seen : Map Int Bool) -> Maybe Int ! Checks
+madeOfAny
+   : (t : Tc)
+  -> (cs : List Int)
+  -> (target : Target)
+  -> (seen : Map Int Bool)
+  -> Maybe Int ! Checks
 madeOfAny t Nil target seen = Nothing
 madeOfAny t (c :: rest) target seen =
   if isType target c
@@ -480,7 +485,8 @@ written t l v target =
            C.transform (\(c : Core) (d : Int) ->
              let here =
                    (case c of
-                     Core.Opaque u n -> if isType target u then Just u else madeOf t u target M.empty
+                     Core.Opaque u n ->
+                       if isType target u then Just u else madeOf t u target M.empty
                      Var i n ->
                        if i >= d and isParam target (l + d - i - 1)
                          then Just (l + d - i - 1)
