@@ -1761,11 +1761,11 @@ impl Checker {
         ctx
     }
 
-    /// A search took the hint `u`: if it is one declared ahead, the
+    /// A search at `node` took the hint `u`: if it is one declared ahead, the
     /// top-level definitions being checked need it.
-    pub(super) fn note_ahead(&mut self, u: usize) {
+    pub(super) fn note_ahead(&mut self, node: NodeId, u: usize) {
         if let Some(&unchecked) = self.ahead.get(&u) {
-            let users: Vec<(usize, usize, bool)> = self.top_group.iter().map(|&user| (user, u, unchecked)).collect();
+            let users: Vec<super::HintUse> = self.top_group.iter().map(|&user| super::HintUse { user, hint: u, unchecked, node }).collect();
             self.ahead_uses.extend(users);
         }
     }

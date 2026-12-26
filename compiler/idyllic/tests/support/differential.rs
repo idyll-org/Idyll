@@ -719,7 +719,7 @@ fn checked_after(
     }
     let node_count = renamed.spans.len();
     let check = |module: &idyllic_hir::Module| idyllic_typecheck::check_module(module, node_count, entry, deps);
-    Some(idyllic::pipeline::ordered_and_checked(renamed.module, |_| (), check).1)
+    Some(idyllic::pipeline::ordered_and_checked(renamed.module, |_| (), check, None).checked)
 }
 
 /// The first unique a program that depends on `deps` may take.

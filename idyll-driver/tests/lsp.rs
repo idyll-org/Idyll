@@ -1284,6 +1284,26 @@ fn nothing_is_wrong_with_std_opened_in_the_repository() {
     s.stop();
 }
 
+/// The prelude is in scope in each module of Std, though a module is read
+/// with what it uses of the prelude alone.
+#[test]
+fn a_module_of_std_completes_the_preludes_names() {
+    let mut s = Server::start("std-complete");
+    let void = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src/Void.idl").canonicalize().unwrap();
+    // (which is all of Std read once)
+    assert_eq!(s.opened(&void), Vec::<Value>::new());
+    let text = std::fs::read_to_string(&void).unwrap();
+    let at = json!({ "line": text.lines().count() + 1, "character": 8 });
+    let doc = json!({ "uri": uri(&void), "languageId": "idyll", "version": 2, "text": format!("{text}\nzz = put") });
+    s.tell("textDocument/didOpen", json!({ "textDocument": doc }));
+    let c = s.ask("textDocument/completion", json!({ "textDocument": { "uri": uri(&void) }, "position": at }));
+    let item = |name: &str| c["items"].as_array().unwrap().iter().filter(|i| i["label"] == name).collect::<Vec<_>>();
+    assert_eq!(item("putStrLn").len(), 1, "{c}");
+    assert!(item("putStrLn")[0]["detail"].as_str().is_some_and(|t| t.contains("String")), "{c}");
+    assert_eq!((item("Just").len(), item("Terminal").len()), (1, 1));
+    s.stop();
+}
+
 /// Going to what Std defines lands in a copy of Std's source, which is one
 /// of Std's modules as much as the original is: read as a program of its
 /// own, each `@native` in it was an error.
