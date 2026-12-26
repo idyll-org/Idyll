@@ -544,6 +544,20 @@ fn the_release_a_version_resolved_to_is_written_to_the_lockfile() {
     assert!(entry.source.ends_with("?version=1.0.0"), "{}", entry.source);
 }
 
+/// A tag that is no version, though it begins as one, is no release.
+#[test]
+fn a_malformed_tag_is_not_a_release() {
+    let Some(repo) = released_repo("rel-malformed", &["1.2.0"]) else {
+        return;
+    };
+    for tag in ["v1.9.0+", "v1.9.0+bad_extra"] {
+        assert!(git(&["-C", &repo.display().to_string(), "tag", tag]), "{tag}");
+    }
+    let app = app_wanting("rel-malformed-app", &repo, "1.2");
+    pipeline::discover_with(&[&app], &mut resolver_in(&app, &scratch("cache-rel-malformed"))).unwrap_or_else(|d| panic!("{}", d.msg));
+    assert_eq!(Lock::load(&app).packages[0].version.as_deref(), Some("1.2.0"));
+}
+
 /// Tag a further `release` of a repository [`released_repo`] made.
 fn release(repo: &Path, release: &str) {
     let d = repo.display().to_string();
