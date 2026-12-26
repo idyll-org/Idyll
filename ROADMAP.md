@@ -1646,14 +1646,14 @@ next write, once the read no longer hands the array on.
    left over are looked at, and the handler has taken that one away.
 2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
    uses. `Std.Collections.MArray`, `Std.Collections.HashTable` and `Std.St`
-   read through it. *Done when* `examples/linear`'s sort reads without
+   read through it. *Done when* `examples/Linear`'s sort reads without
    threading.
 3. [ ] **Functions that are called, not kept**: `&(a -> b)`, local functions
    that use a borrow, `k` in a handler, `let &x = ..`.
 4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`. *Done when* the
    sort is written with it and its indices are proved.
 5. [ ] **`Std.Low`**: `withBuffer`, a linear `Buffer`, and the C it makes
-   unchanged for `examples/buffers`.
+   unchanged for `examples/Buffers`.
 
 Steps 2 and 3 are useful without 4: reads stop threading, and writes go on
 as they are.
@@ -1667,7 +1667,7 @@ as they are.
 3. **`&mut` as well, or only `&`?** Suggested: decide after step 3, when Std
    shows how much threading is left.
 4. **Should `Buffer` become linear?** Without it `Std.Low` gains nothing
-   from this. With it, `Std.Low`'s signatures and `examples/buffers` change.
+   from this. With it, `Std.Low`'s signatures and `examples/Buffers` change.
    Suggested: yes, in step 5.
 5. **Should Std's threading reads go, or stay beside the new ones?**
    Suggested: go. Two ways to read an array is one too many.
