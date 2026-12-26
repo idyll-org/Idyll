@@ -1,0 +1,57 @@
+-- What the number types have in common: `Integer`, which every integer type
+-- is, and `Floating`, which both float types are. Each type has a module of
+-- its own (`Std.Num.Int`, `Std.Num.Float`, `Std.Num.Sized`, ...).
+
+@linear
+
+-- An integer wraps at its width, and a float is IEEE 754's. The operations
+-- of each are natives (one for each type: `int8Add`), which its instances
+-- are made of, here and beside its operations. A number literal is read
+-- at the type wanted, an `Int` or a `Float` if nothing says which. Mixing
+-- two types is a type error: a conversion says which is meant, `toInt x`,
+-- `toFloat n`, `toInt8 n`, `floor f`. A conversion to a sized integer keeps
+-- the low bits. `floor` of a float past `Int`'s range is the nearest `Int`,
+-- the least or the greatest; of a NaN or an infinity, it stops the program.
+
+@pub
+Int64 : Type
+Int64 = Int
+
+@pub
+Float64 : Type
+Float64 = Float
+
+-- An integer type: what its conversions go through; and what an integer
+-- literal is read through at a type variable, or at a type of a program's
+-- own with an instance, Std's `Nat` (`fromInt`). Its `Int` may be used any
+-- number of times, as counting one out takes (`Nat`'s does), and a literal
+-- is a constant.
+@pub
+trait Integer (a : Type) where
+  toInt : a -> Int
+  toFloat : a -> Float
+  fromInt : (n : [] Int) -> a
+
+-- A float type; and what a literal with a point is read through at a type
+-- variable (`fromFloat`).
+@pub
+trait Floating (a : Type) where
+  toFloat64 : a -> Float
+  toFloat32 : a -> Float32
+  floor : a -> Int
+  fromFloat : Float -> a
+
+instance Integer Int where
+  toInt n = n
+  toFloat = intToFloat
+  fromInt n = n
+
+instance Floating Float where
+  toFloat64 x = x
+  toFloat32 = floatToFloat32
+  floor = floatFloor
+  fromFloat x = x
+
+@pub
+toInt64 : {a : Type} -> Integer a => a -> Int64
+toInt64 x = toInt x

@@ -1,0 +1,63 @@
+-- `Debug`: a value as text for whoever writes the program, as its literal
+-- is, `"hi"` with its quotes. It is what a hole of `"${x:?}"` is written
+-- with, and what `@derive(Debug)` makes. (`Std.Display` writes one to be
+-- read.)
+
+@linear
+
+@pub
+trait Debug (a : Type) where
+  debug : (x : [] a) -> String
+
+instance Debug Int where
+  debug n = showInt n
+
+instance Debug String where
+  debug s = "\"" ++ (s |> stringToChars |> arrayToList |> escapedChars) ++ "\""
+
+instance Debug Char where
+  debug c = "'" ++ escaped c ++ "'"
+
+instance Debug Bool where
+  debug b = if b then "True" else "False"
+
+instance Debug () where
+  debug u = "()"
+
+instance Debug a => Debug b => Debug (a, b) where
+  debug p = case p of (x, y) -> "(" ++ debug x ++ ", " ++ debug y ++ ")"
+
+-- a list as its literal is written, `#[1, 2]`
+instance Debug a => Debug (List a) where
+  debug xs = "#[" ++ debugItems xs ++ "]"
+
+-- and an array as its literal is written, `#[1; 2]`
+instance Debug a => Debug (Array a) where
+  debug xs = "#[" ++ debugElements (arrayToList xs) ++ "]"
+
+debugElements : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
+debugElements Nil = ""
+debugElements (x :: Nil) = debug x
+debugElements (x :: rest@(y :: more)) = debug x ++ "; " ++ debugElements rest
+
+debugItems : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
+debugItems Nil = ""
+debugItems (x :: Nil) = debug x
+debugItems (x :: rest@(y :: more)) = debug x ++ ", " ++ debugItems rest
+
+escapedChars : (cs : [] List Char) -> String
+escapedChars Nil = ""
+escapedChars (c :: rest) = escaped c ++ escapedChars rest
+
+escaped : (c : [] Char) -> String
+escaped c =
+  if charCode c == 34
+    then backslashed 34
+    else if charCode c == 92
+      then backslashed 92
+      else if charCode c == 10
+        then backslashed 110
+        else if charCode c == 9 then backslashed 116 else charString c
+
+backslashed : (k : [] Int) -> String
+backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k :: Nil))

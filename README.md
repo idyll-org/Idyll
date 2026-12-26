@@ -201,7 +201,7 @@ Then `idyll` opens its start screen, with a prompt to type at: `:tour` is
 the guided tour. `idyll --plain` is the REPL alone, where `:help` lists what
 it knows. `idyll new Hello` makes a package, and `idyll run`, `test`,
 `build` (which checks it without running it), `add`, `clean`, `fmt` and
-`lint` (docs/LINT.md) work in it. `idyll run file.idl` runs a file on its
+`lint` (docs/LINT.md) work in it. `idyll run File.idl` runs a file on its
 own. `idyll help` says the rest.
 
 Each release also has the formatter on its own, `idyll-fmt FILES...

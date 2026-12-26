@@ -1,4 +1,4 @@
--- Lists, which the prelude declares: `Nil`, and `x :: xs`.
+-- Lists: `Nil`, and `x :: xs`.
 --
 -- A list, and what a function is given of it, may be used as often as
 -- wanted, as anything in Std may: these say nothing about grades.
@@ -9,6 +9,13 @@ use Std.Num.Fin (Fin)
 use Std.Num.Fin.Fin.*
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
+
+-- A list: `Nil`, the empty one, or `x :: xs`, an `x` in front of the list
+-- `xs`. `::` is infix and associates to the right: `1 :: 2 :: Nil`.
+-- `Std.Collections.List` has what works on one.
+@pub
+@seq(nil = Nil, cons = (::))
+data List a = Nil | (::) a (List a)
 
 -- How many elements, as an `Int`.
 @pub

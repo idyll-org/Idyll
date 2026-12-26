@@ -253,11 +253,13 @@ impl State {
             use idyllic::editing::Focused;
             let (read, memory) = (&pkg.read, &pkg.memory);
             match guarded(|| read.focus(&mut memory.borrow_mut(), m, None)) {
-                Ok(Focused::Part(analysis)) => {
+                Ok(Focused::Part { analysis, modules }) => {
                     let facts = Rc::new(guarded(|| Facts::of(read, analysis)).ok()?);
                     // (every module of the part parses: it was checked)
-                    pkg.parsed.insert(m, facts.clone());
-                    pkg.focused.insert(m, facts.clone());
+                    for m in modules {
+                        pkg.parsed.insert(m, facts.clone());
+                        pkg.focused.insert(m, facts.clone());
+                    }
                     return Some((self.packages[p].as_ref()?, facts));
                 }
                 // (a module of its part half written: what it last was,
@@ -284,7 +286,7 @@ impl State {
 /// it was in the last analysis it parsed in parses still, and is not read
 /// again: after an edit, that is all but the module edited. The rest (all
 /// of them, the first time) are read on as many threads as there are
-/// cores, since Std alone is 68 modules and reading them one by one took
+/// cores, since Std alone is 76 modules and reading them one by one took
 /// most of a second.
 fn parsing(pkg: &Package) -> Vec<usize> {
     let modules = &pkg.read.modules;

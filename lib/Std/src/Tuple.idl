@@ -1,7 +1,11 @@
--- Pairs: Idyll's tuples. The prelude declares `Pair a b`, made by `Pair`,
--- and a tuple is one: `(x, y)` is `Pair x y`, and `(Int, Bool)` is `Pair Int
+-- Pairs: Idyll's tuples. A tuple is a `Pair a b`, made by `Pair`: `(x, y)` is `Pair x y`, and `(Int, Bool)` is `Pair Int
 -- Bool`, in a term, a pattern or a type. A longer tuple nests to the
 -- right, `(x, y, z)` being `(x, (y, z))`, so these work on any of them.
+
+-- A pair, written as a tuple in a term, a pattern and a type alike:
+-- `(1, "one") : (Int, String)`. A longer tuple is pairs nested to the right.
+@pub
+data Pair a b = Pair a b
 
 -- The two, as a pair: `Pair` as a function, for passing on.
 @pub

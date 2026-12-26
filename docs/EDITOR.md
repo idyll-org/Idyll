@@ -154,7 +154,7 @@ comments at the start and end of the file are the `File`'s.
 A node's kind is the rule of the grammar it is: one for each rule that is not
 a choice between rules. These are all there are:
 
-`File`, `Item`, `ModuleDecl`, `AttrLine`, `AttrArgs`, `AttrArg`, `AttrValue`,
+`File`, `Item`, `ModuleDecl`, `AttrLine`, `UseAttr`, `AttrArgs`, `AttrArg`, `AttrValue`,
 `Line`, `WhereClause`, `Effects`, `Plain`, `Guards`, `Guard`, `WithRhs`,
 `WithClause`, `WithPat`, `Ellipsis`, `MacroCall`, `MacroDecl`, `WrittenSemi`,
 `LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `CtorAttr`, `PlainCtor`, `ParenCtor`,
@@ -173,7 +173,8 @@ A few things a reader of the tree wants to know of them:
 
 - A file is `File`: its items, each an `Item`, and the `LaidSemi` (a `VSemi`)
   or `WrittenSemi` (a `;`) between them. An `Item` is its attributes, an
-  `AttrLine` each, then what it declares: a `ModuleDecl` (its items under it),
+  `AttrLine` each (but a `UseAttr` for the `@pub` of a `use`, which goes on
+  its line), then what it declares: a `ModuleDecl` (its items under it),
   `DataDecl`, `RecordDecl`, `TraitDecl`, `InstanceDecl`, `EffectDecl`,
   `UseDecl`, `FixityDecl`, `MacroDecl`, or a `Line`. A `DataDecl` is a
   `codata` type's too, its destructors `Ctor`s or `CtorSig`s. A `FieldDecl` or
@@ -730,7 +731,6 @@ exit, the best of forty runs:
 | File | Size | Text | `--json` |
 |---|---|---|---|
 | `lib/Std/src/Http.idl`, Std's largest | 57 KB | 36 ms | 36 ms |
-| `compiler/idyllic/src/prelude.idl` | 41 KB | 36 ms | 37 ms |
 | `IdyllBoot/src/Rename.idl` | 107 KB | 93 ms | 97 ms |
 | an empty file (starting `idyll`) | 0 | 2 ms | 2 ms |
 

@@ -473,12 +473,11 @@ fn a_native_is_declared_with_its_type_and_must_be_one() {
     // taken at its word, so one of a false type would prove anything
     rejects(
         "data Void\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void\n\n1",
-        &["@native is for the prelude and Std: a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything"],
+        &["@native is for Std: a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything"],
     );
-    // the prelude and Std do, and each declaration must be of a native, and
-    // of its shape
+    // Std does, and each declaration must be of a native, and of its shape
     let in_std = |src: &str, expected: &str| {
-        let package = pipeline::PackageSource::single("Std", "Lib.idl", src);
+        let package = pipeline::PackageSource::single("Std", "Lib.idl", &format!("@native\nArray : Type -> Type\n\n{src}"));
         let out = pipeline::check_package_with(&package, pipeline::Deps::default(), &OPTS, false);
         assert_eq!(diags(&out), [expected], "{src}");
     };

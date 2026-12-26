@@ -2,17 +2,25 @@
 --
 -- Every package has it, as `Std`, with no `[dependencies]` line, and none
 -- of it is in scope until a `use` brings it: `use Std.Collections.List
--- (map, foldr)`, or `Std.Num.Nat.plus` written out in full. Its modules:
+-- (map, foldr)`, or `Std.Num.Nat.plus` written out in full. (But for what
+-- `Prelude` gives on, which is in scope everywhere.) Its modules:
 --
+--   Prelude           what every module has with no `use`: nothing of its
+--                     own, each name given on from the module it is in
 --   Function          id, const, flip, compose, ...
 --   Bool              not, and, or, xor, implies
 --   Ordering          Less, Equal, Greater, and comparing in turn
 --   Cmp               Ord, min, max and clamp (Int, Char, String and each
 --                     integer width); and comparing by a function passed
 --                     along: minBy, maxBy, comparing, lexicographic, ...
+--   Ops               a trait for each arithmetic operator: Add, Sub, Mul,
+--                     Divide, Rem
+--   Display, Debug    a value as text: for its reader, and for its writer
+--   Num               Integer and Floating, what the number types share
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
 --   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
 --                     in Idyll, from the four operations
+--   Num.Sized         Int8 to UInt64, and Float32
 --   Num.BigInt        integers as large as memory allows, which never wrap
 --   Num.Nat           the natural numbers, which types compute with, and
 --                     proofs about them
@@ -21,10 +29,10 @@
 --   Void              the empty type, absurd, neg
 --   Dec               decidable propositions: a proof, or a proof there is
 --                     none
---   Maybe             what the prelude's Maybe needs
---   Result            and its Result
+--   Maybe             Maybe a: Nothing, or Just an `a`
+--   Result            Result e a: Err an `e`, or Ok an `a`
 --   Either            one of two: Left or Right
---   Tuple             on tuples, (a, b): the prelude's Pair a b
+--   Tuple             Pair a b, which a tuple (a, b) is, and what works on one
 --   Sigma             dependent pairs: a value, and something whose type
 --                     depends on it
 --   Collections.List  lists, and indexing them safely with a Fin
@@ -32,8 +40,10 @@
 --   Collections.Tree  an unbalanced binary search tree, by `<`
 --   Collections.UnionFind
 --                     disjoint sets, persistent: find, union, groups
---   Collections.Array arrays, the rest of what the prelude declares; and
---                     indices whose type says they are in range
+--   Collections.Array arrays, and indices whose type says they are in
+--                     range
+--   Collections.Sequence
+--                     what a `#[..]` can build besides a list
 --   Collections.HashTable
 --                     a hash table written in place, linear, as `St` is
 --   Collections.MArray
@@ -49,8 +59,9 @@
 --                     comparing, parsing a number, and their characters
 --   Char              characters: codes, ASCII classes and case, digits
 --   Console           printing more than a line, and reading by the byte
---   Fs, Process       files, arguments and the environment, beyond the
---                     prelude's effects; other programs run
+--   Eff               the effects the runtime does itself, named together
+--   Fs, Process       files, arguments and the environment; other programs
+--                     run
 --   Bench             timing code: calibrated, warmed up,
 --                     sampled, and reported as a table
 --   Terminal          the terminal a key at a time: raw mode, keys, pastes,
@@ -58,8 +69,8 @@
 --   Net, Tls          TCP sockets, and TLS sessions over them
 --   Http              HTTP/1.1, a server and a client
 --   Path              paths as strings: joining, splitting, normalising
---   Log               what a program says it is doing, at a level: the
---                     prelude's `Log`, captured, silenced or filtered
+--   Log               what a program says it is doing, at a level:
+--                     `Log`, captured, silenced or filtered
 --   Test.Property     properties checked on generated values, `Gen`, and
 --                     failing cases shrunk by their draws
 --   Test.Fuzz         a function run on text close to examples, changed
@@ -76,10 +87,11 @@
 --                     their types, alloca, malloc and free, run on a model
 --                     of the heap (docs/LOW.md)
 --
--- Std is not a linear module, and its signatures say little about grades:
+-- Std's modules are not linear, but for a few, and its signatures say little about grades:
 -- each parameter's grade is worked out from its definition, as anywhere,
 -- the tightest of 1, 0..1 and [] its body allows (`length` takes its list
 -- with [0..1], `sum` with 1). Proofs take what only the types need with
--- [0], and `Collections.MArray`, whose arrays are changed in place, is
--- linear, and takes an array once. (Std was linear until 2026-10-17, then
+-- [0]. The few that are linear are `Collections.MArray` and `St`, whose
+-- arrays are changed in place and taken once, and those of the traits the
+-- operators and literals are (`Ops`, `Num`, `Display`, `Debug`). (Std was linear until 2026-10-17, then
 -- unrestricted; ROADMAP.md says why.)

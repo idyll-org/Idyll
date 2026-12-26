@@ -162,8 +162,10 @@ A sequence literal, `#[a, b, c]`, fits on its line or is an item a line.
 ### Attributes
 
 An attribute goes on a line of its own, above what it is on (*Chris*,
-ROADMAP's principles). The exception is an attribute on a constructor that
-a derive reads, like `@token("+") Plus`, which stays in front of it.
+ROADMAP's principles). There are two exceptions. An attribute on a
+constructor that a derive reads, like `@token("+") Plus`, stays in front of
+it, and a `use` that is given on is written `@pub use M (x)`, on one line
+(*Chris*).
 
 ```idris
 @pub
@@ -522,7 +524,8 @@ more nested calls and rewrites it (docs/LINT.md).
 ### Attributes on their own line
 
 As in section 1: `@pub` above the declaration, not in front of it on its
-line. The formatter moves it, but write it that way to begin with.
+line, but for `@pub use`. The formatter moves it, but write it that way to
+begin with.
 
 ## For agents
 

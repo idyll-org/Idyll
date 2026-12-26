@@ -1,8 +1,49 @@
--- The file system, beyond the prelude's `Fs` effect (`readToString`,
--- `writeString`, `readBytes`, `writeBytes`, `listDir`, `readDir`, `exists`,
--- `metadata`, ...): the shapes a program usually wants.
+-- The file system: the `Fs` effect (`readToString`, `writeString`,
+-- `readBytes`, `writeBytes`, `listDir`, `readDir`, `exists`, `metadata`,
+-- ...), which is in scope everywhere, and the shapes a program usually
+-- wants, which a `use` brings.
 
 use Std.Result (withDefault)
+
+-- What `metadata` says of a path: whether it is a file, or a directory,
+-- its length in bytes, whether it may not be written, and when it was last
+-- written, in milliseconds since the Unix epoch (0 where the system cannot
+-- say). A symbolic link is followed.
+@pub
+record FileMeta = { isFile : Bool, isDir : Bool, len : Int, readonly : Bool, modified : Int }
+
+-- The file system. What an operation takes is a path, a text or bytes,
+-- plain data, so a handler may look at it as often as it likes, or not at
+-- all: one that checks a path before passing the operation on,
+-- `readToString p k -> k (if allowed p then readToString p else Err p)`,
+-- uses `p` twice.
+@pub
+effect Fs where
+  readToString : (path : [] String) -> Result String String
+  -- A file's bytes, whatever they are, and bytes written as they are.
+  readBytes : (path : [] String) -> Result String (Array UInt8)
+  writeString : (path : [] String) -> (text : [] String) -> Result String ()
+  writeBytes : (path : [] String) -> (bytes : [] Array UInt8) -> Result String ()
+  appendString : (path : [] String) -> (text : [] String) -> Result String ()
+  removeFile : (path : [] String) -> Result String ()
+  createDir : (path : [] String) -> Result String ()
+  createDirAll : (path : [] String) -> Result String ()
+  removeDir : (path : [] String) -> Result String ()
+  removeDirAll : (path : [] String) -> Result String ()
+  rename : (from : [] String) -> (to : [] String) -> Result String ()
+  copy : (from : [] String) -> (to : [] String) -> Result String Int
+  listDir : (path : [] String) -> Result String (Array String)
+  exists : (path : [] String) -> Bool
+  isFile : (path : [] String) -> Bool
+  isDir : (path : [] String) -> Bool
+  metadata : (path : [] String) -> Result String FileMeta
+
+@pub
+readDir : (path : [] String) -> Result String (List String) ! Fs
+readDir path =
+  case listDir path of
+    Err e -> Err e
+    Ok names -> Ok (arrayToList names)
 
 -- The file's text, or `fallback` if it cannot be read.
 @pub

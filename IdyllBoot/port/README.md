@@ -134,8 +134,8 @@ ticked when IdyllBoot/ has it and agrees, or said what it waits on.
 **`@cfg` and `[features]`** (PR 122) **and `includeStr`** (PR 126)
 - [x] `@cfg(..)` in the parser (`Cfg.idl`, `Parse.idl`, `Items.idl`):
   items, constructors, fields and operations; the equations of a
-  definition left out with it; `--cfg KEY`, the prelude and Std read with
-  the platform alone (`idyllic-parser/src/cfg.rs`; `tests/boot.rs`'s
+  definition left out with it; `--cfg KEY`, Std read with the platform
+  alone (`idyllic-parser/src/cfg.rs`; `tests/boot.rs`'s
   `CFG_CORNERS`, under six configurations).
 - [x] Other attributes (PR 93's) on items and constructors, kept for a
   derive (an error where no derive but the built-in ones would read them),
@@ -146,8 +146,8 @@ ticked when IdyllBoot/ has it and agrees, or said what it waits on.
 - [ ] The files embedded, recorded with their paths canonical and a digest
   of each (FNV-1a, 64 bits), the build's cache invalidated by them (the
   driver; IdyllBoot/ keeps the path as read and the text, `membedded`, and has
-  no `canonicalize` yet, which is an operation of `Fs` to add to the
-  prelude and the runtimes).
+  no `canonicalize` yet, which is an operation of `Fs` to add to
+  Std and the runtimes).
 - [ ] Features and flags: `[features]`, `default`, `--features`,
   `--no-default-features`, `--all-features`, `--cfg`, a profile's `cfg`,
   a dependency's `features` and `default-features`, `--target`'s os and

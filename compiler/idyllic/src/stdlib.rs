@@ -5,9 +5,10 @@
 //! find. [`compiled`] checks them once, as a package called `Std`, and
 //! [`crate::pipeline`] gives it to every package it compiles as an implicit
 //! dependency: `use Std.Collections.List (map)` works with no `[dependencies]` line, in
-//! a package, a lone file and the REPL alike. Nothing of it is in scope
-//! unqualified until a `use` brings it, so a program's own `Nat` or `map`
-//! never clashes with Std's.
+//! a package, a lone file and the REPL alike. What is in scope with no `use`
+//! is what its module `Prelude` gives on, and what a program declares shadows
+//! that; nothing else of it is until a `use` brings it, so a program's own
+//! `Nat` or `map` never clashes with Std's.
 //!
 //! It is compiled once a process, and kept as bytes (a compiled package is
 //! made of `Rc`s, which cannot be shared between threads); each thread
@@ -21,7 +22,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 /// What a package calls it, and what it calls itself.
-pub const NAME: &str = "Std";
+pub const NAME: &str = idyllic_rename::STD;
 
 /// Its modules, by their paths in it (`Collections.List` is the file
 /// `src/Collections/List.idl`), the root first.
@@ -38,6 +39,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Collections.List", include_str!("../../../lib/Std/src/Collections/List.idl")),
     ("Collections.Map", include_str!("../../../lib/Std/src/Collections/Map.idl")),
     ("Collections.MArray", include_str!("../../../lib/Std/src/Collections/MArray.idl")),
+    ("Collections.Sequence", include_str!("../../../lib/Std/src/Collections/Sequence.idl")),
     ("Collections.Set", include_str!("../../../lib/Std/src/Collections/Set.idl")),
     ("Collections.Tree", include_str!("../../../lib/Std/src/Collections/Tree.idl")),
     ("Collections.UnionFind", include_str!("../../../lib/Std/src/Collections/UnionFind.idl")),
@@ -45,7 +47,10 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Collections.Vector", include_str!("../../../lib/Std/src/Collections/Vector.idl")),
     ("Compact", include_str!("../../../lib/Std/src/Compact.idl")),
     ("Console", include_str!("../../../lib/Std/src/Console.idl")),
+    ("Debug", include_str!("../../../lib/Std/src/Debug.idl")),
     ("Dec", include_str!("../../../lib/Std/src/Dec.idl")),
+    ("Display", include_str!("../../../lib/Std/src/Display.idl")),
+    ("Eff", include_str!("../../../lib/Std/src/Eff.idl")),
     ("Either", include_str!("../../../lib/Std/src/Either.idl")),
     ("Elab", include_str!("../../../lib/Std/src/Elab.idl")),
     ("Eq", include_str!("../../../lib/Std/src/Eq.idl")),
@@ -61,6 +66,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Low.Host", include_str!("../../../lib/Std/src/Low/Host.idl")),
     ("Ffi", include_str!("../../../lib/Std/src/Ffi.idl")),
     ("Maybe", include_str!("../../../lib/Std/src/Maybe.idl")),
+    ("Num", include_str!("../../../lib/Std/src/Num.idl")),
     ("Num.BigInt", include_str!("../../../lib/Std/src/Num/BigInt.idl")),
     ("Net", include_str!("../../../lib/Std/src/Net.idl")),
     ("Num.Bits", include_str!("../../../lib/Std/src/Num/Bits.idl")),
@@ -68,8 +74,11 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Num.Float", include_str!("../../../lib/Std/src/Num/Float.idl")),
     ("Num.Int", include_str!("../../../lib/Std/src/Num/Int.idl")),
     ("Num.Nat", include_str!("../../../lib/Std/src/Num/Nat.idl")),
+    ("Num.Sized", include_str!("../../../lib/Std/src/Num/Sized.idl")),
+    ("Ops", include_str!("../../../lib/Std/src/Ops.idl")),
     ("Ordering", include_str!("../../../lib/Std/src/Ordering.idl")),
     ("Path", include_str!("../../../lib/Std/src/Path.idl")),
+    ("Prelude", include_str!("../../../lib/Std/src/Prelude.idl")),
     ("Process", include_str!("../../../lib/Std/src/Process.idl")),
     ("Random", include_str!("../../../lib/Std/src/Random.idl")),
     ("Ref", include_str!("../../../lib/Std/src/Ref.idl")),
@@ -103,7 +112,7 @@ pub const MODULES: &[(&str, &str)] = &[
 /// its own repository, built or tested there as the `root` of a build
 /// (never what something depends on, which nobody asked for by name).
 pub fn named(name: &str, dir: &std::path::Path, root: bool) -> Result<(), String> {
-    let ours = || root && dir.join("../../compiler/idyllic/src/prelude.idl").is_file();
+    let ours = || root && dir.join("../../compiler/idyllic/src/stdlib.rs").is_file();
     if name != NAME || ours() {
         return Ok(());
     }
@@ -187,7 +196,7 @@ pub fn home() -> Option<PathBuf> {
 const MAGIC: &[u8; 8] = b"IDLSTD\x00\x01";
 
 /// This binary, by version, size and when it was built: what a kept Std was
-/// compiled by, Std's sources and the prelude being in it.
+/// compiled by, Std's sources being in it.
 fn binary() -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     env!("CARGO_PKG_VERSION").hash(&mut h);

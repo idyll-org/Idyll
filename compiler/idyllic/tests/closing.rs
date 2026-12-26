@@ -269,7 +269,7 @@ fn what_an_unknown_function_does_in_a_type_is_said() {
 #[test]
 fn an_operations_and_a_natives_unknown_is_their_own() {
     says("effect E where\n  op : (x : _) -> Int\n\nt : () -> Int ! E\nt u = op 3\n", &["the signature leaves something out: nothing in it says what `_` is, of type `Type`"]);
-    let native = "@native\narrayLen : {a : Type} -> (xs : [0..1] _) -> Int\n\nn : Array Int -> Int\nn xs = arrayLen {Int} xs\n";
+    let native = "@native\nArray : Type -> Type\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] _) -> Int\n\nn : Array Int -> Int\nn xs = arrayLen {Int} xs\n";
     let package = pipeline::PackageSource::single("Std", "Lib.idl", native);
     let out = pipeline::check_package_with(&package, pipeline::Deps::default(), &Options { debug: false, style: OutputStyle::PLAIN, live: false }, false);
     let said: Vec<&str> = out.diagnostics.iter().map(|d| d.message.as_str()).collect();
@@ -337,26 +337,19 @@ fn advice_is_of_what_is_wrong_and_can_be_written() {
 /// (The checker says so itself as it goes; this asks from outside.)
 #[test]
 fn nothing_in_the_corpora_outlives_its_declaration() {
-    let prelude = harness::program(pipeline::PRELUDE).expect("the prelude parses");
     let std = idyllic::stdlib::compiled();
     let mut checked = 0;
     for (name, src) in harness::corpus() {
         let Some(p) = harness::program(&src) else { continue };
-        let uses_std = src.contains("Std");
-        let renamed = if uses_std {
-            let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None }];
-            let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
-            idyllic_rename::rename_package("Main", &modules, &prelude, &[("Std", &std.names)], first, false)
-        } else {
-            idyllic_rename::rename_module(&p, &prelude)
-        };
+        let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None }];
+        let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
+        let renamed = idyllic_rename::rename_package("Main", &modules, &[("Std", &std.names)], first, false);
         if !renamed.errors.is_empty() {
             continue;
         }
         let spans = renamed.spans.clone();
         let module = idyllic_scc::scc_module(renamed.module);
-        let deps: Vec<&idyllic_typecheck::packages::CompiledPackage> = if uses_std { vec![&*std] } else { Vec::new() };
-        let result = idyllic_typecheck::check_module(&module, spans.len(), false, &deps);
+        let result = idyllic_typecheck::check_module(&module, spans.len(), false, &[&*std]);
         let open = result.metas.iter().filter(|m| matches!(m, idyllic_typecheck::MetaEntry::Unsolved(_))).count();
         assert_eq!(open, 0, "{name} leaves {open} unknown");
         let internal = result.errors.iter().map(|e| e.to_diagnostic(&spans).message).find(|m| m.starts_with("internal error"));
