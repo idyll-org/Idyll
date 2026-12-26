@@ -202,7 +202,7 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 pub fn declares(source: &str) -> bool {
     let first = source.lines().find(|l| !l.starts_with('@')).unwrap_or("");
     let word = first.split_whitespace().next().unwrap_or("");
-    if matches!(word, "data" | "record" | "trait" | "instance" | "effect" | "use" | "infixl" | "infixr" | "infix") {
+    if matches!(word, "data" | "codata" | "record" | "trait" | "instance" | "effect" | "use" | "infixl" | "infixr" | "infix") {
         return true;
     }
     let is_name = |w: &str| w.starts_with(|c: char| c.is_lowercase() || c == '_') && w.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '\'') && !matches!(w, "let" | "if" | "case" | "handle" | "in" | "of");
