@@ -121,15 +121,15 @@ There a continuation lived on the machine stack, calls were `call` and
 
 ## The suite
 
-`suite/` holds eight larger cross-language tasks, in Idyll (`fib`,
-`binarytrees`, `matmul`, `rbtree`, `wordfreq`, `mandelbrot`, `pipeline`,
-`contention`). Its `run.sh` builds each ahead of time for Glade and for
+`suite/` holds eight larger cross-language tasks, in Idyll (`Fib`,
+`BinaryTrees`, `MatMul`, `RbTree`, `WordFreq`, `Mandelbrot`, `Pipeline`,
+`Contention`). Its `run.sh` builds each ahead of time for Glade and for
 Silo, and times it. `docs/BENCHMARKS.md` gives the results, and what in
 Idyll's Cut makes it slow where it is slow.
 
 ## The language server
 
-`lsp/std.py` times `idyll lsp` on a file of Std, which is a package of 68
+`lsp/std.py` times `idyll lsp` on a file of Std, which is a package of 76
 modules, analysed whole each time one changes:
 
     python3 bench/lsp/std.py target/release/idyll lib/Std/src/Collections/Vector.idl 140 11 3

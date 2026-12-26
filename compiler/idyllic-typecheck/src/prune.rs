@@ -1,7 +1,7 @@
 //! Leaving out what a program never uses.
 //!
-//! Every program carries the prelude's definitions, and a linked one every
-//! package's, most of which it never calls.  A top-level definition whose
+//! A program is linked with every definition of the packages it uses, Std
+//! among them, most of which it never calls.  A top-level definition whose
 //! value is pure (a function, a literal, a constructor applied to such) and
 //! that nothing live refers to can be left out without changing what the
 //! program does; so can a recursive definition nothing live calls.  What is

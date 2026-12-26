@@ -35,11 +35,10 @@ effect Random where
 -- Bytes no one can predict, from the operating system's secure generator
 -- (`getrandom` on Linux and Android, `getentropy` on macOS,
 -- `BCryptGenRandom` on Windows): an effect of its own, so that no handler
--- of `Random` -- `Std.Random.withSeed` among them -- ever answers it.
+-- of `Random` -- `withSeed` among them -- ever answers it.
 -- `secureBytes n` is `n` of them; the runtime stops the program for a
 -- negative `n`, more than a mebibyte (1048576), or a system that cannot
--- answer. `Std.Random` has `secureToken`, `secureInt` and `secureBetween`
--- over it.
+-- answer. `secureToken`, `secureInt` and `secureBetween` are over it.
 @pub
 effect Entropy where
   secureBytes : (n : [] Int) -> Array UInt8

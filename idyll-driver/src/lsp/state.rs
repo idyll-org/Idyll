@@ -286,7 +286,7 @@ impl State {
 /// it was in the last analysis it parsed in parses still, and is not read
 /// again: after an edit, that is all but the module edited. The rest (all
 /// of them, the first time) are read on as many threads as there are
-/// cores, since Std alone is 68 modules and reading them one by one took
+/// cores, since Std alone is 76 modules and reading them one by one took
 /// most of a second.
 fn parsing(pkg: &Package) -> Vec<usize> {
     let modules = &pkg.read.modules;

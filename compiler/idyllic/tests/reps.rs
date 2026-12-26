@@ -24,8 +24,24 @@ fn binders(src: &str) -> Vec<(String, Rep)> {
     // the scope at each level the top-level `let`s reach, which is where
     // the recursive definitions are
     let mut scopes = vec![scope.clone()];
-    walk(&mut tc.typer, &scope, &program, &mut out, &mut scopes);
+    // Std's top-level `let`s, which it is linked with, walked past without a
+    // look at them
+    let stds = |tc: &idyllic_typecheck::TypeCheckResult, u: usize| tc.symbols.get(&u).is_some_and(|(package, _)| matches!(package.as_str(), "Prelude" | "Std"));
+    let (mut s, mut c) = (scope, program);
+    for u in tc.toplevel.clone() {
+        let Core::Let(x, rhs, body) = &*c.clone() else { break };
+        if !stds(&tc, u) {
+            break;
+        }
+        s = tc.typer.define(&s, x, rhs);
+        scopes.push(s.clone());
+        c = body.clone();
+    }
+    walk(&mut tc.typer, &s, &c, &mut out, &mut scopes);
     for d in tc.rec_defs.clone() {
+        if stds(&tc, d.unique) {
+            continue;
+        }
         let Some(s) = scopes.iter().find(|s| s.len() == d.lvl).cloned() else { continue };
         walk(&mut tc.typer, &s, &d.core, &mut out, &mut Vec::new());
     }

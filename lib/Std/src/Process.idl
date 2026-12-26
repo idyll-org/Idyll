@@ -32,7 +32,8 @@ use Std.Collections.List as L
 
 -- A variable set for a program `Process` runs, and what one run with its
 -- output kept answered, as the runtime has them (`Process`'s
--- `spawnCaptured`): `Std.Process` makes the one and reads the other.
+-- `spawnCaptured`): a `Command` is made into the one, and an `Output` is
+-- read from the other.
 @pub
 @native
 EnvVar : Type
@@ -99,7 +100,7 @@ effect Process where
     -> (answer : [1] Int)
     -> (arguments : [1] Array FfiArg)
     -> Result String FfiAnswer
-  -- Running another program, what `Std.Process.run` is written over: its
+  -- Running another program, what `run` is written over: its
   -- name or path, its arguments, the directory it runs in (this one's if
   -- `Nothing`) and variables set for it on top of this one's environment.
   -- Each waits for it to end; `Err` if it could not be started. The one

@@ -319,7 +319,7 @@ fn collect_modules(
         if crate::naming::is_module_name(name) {
             return Ok(());
         }
-        let fixed = crate::naming::pascal_case(name);
+        let fixed = crate::naming::pascal_case(name).unwrap_or_else(|| "a name such as Main".to_string());
         Err(format!("{} is a {what}, and so a name in a use path, which is PascalCase: rename it to {fixed}", file.display()))
     };
     for entry in entries {
@@ -839,8 +839,7 @@ fn linked_keeping(packages: &[&CompiledPackage], opts: &Options, stage: Stage, k
     }
     with_std.extend(deps.iter().copied());
     let deps = &with_std[..];
-    // the prelude, as every package has it: its definitions are the
-    // outermost of the program, and its tables are everyone's
+    // a program of nothing, for the packages to be linked into
     let mut out = build(&PackageSource::single("Main", "<link>", ""), Deps::default(), opts, false, Stage::Check);
     let Some(mut checked) = out.checked.take() else { return out };
     checked.compiled = Some((*root).clone());

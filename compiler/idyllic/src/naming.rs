@@ -12,15 +12,19 @@ pub fn is_module_name(s: &str) -> bool {
 }
 
 /// The PascalCase spelling of a name, for suggesting a rename: `main` ->
-/// `Main`, `my-mod` -> `MyMod`, `httpServer` -> `HttpServer`.
-pub fn pascal_case(s: &str) -> String {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
+/// `Main`, `my-mod` -> `MyMod`, `httpServer` -> `HttpServer`. None where
+/// that would leave out part of it, `Ünï`'s letters, or is no module's name
+/// still, `9`.
+pub fn pascal_case(s: &str) -> Option<String> {
+    let name: String = s
+        .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|part| !part.is_empty())
         .map(|part| {
             let mut cs = part.chars();
             cs.next().map_or_else(String::new, |c| c.to_ascii_uppercase().to_string() + cs.as_str())
         })
-        .collect()
+        .collect();
+    (s.is_ascii() && is_module_name(&name)).then_some(name)
 }
 
 /// Why `file`, given on its own rather than as one of a package's modules,
@@ -32,9 +36,8 @@ pub fn refused(file: &Path) -> Option<String> {
     if file.extension().is_none_or(|e| e != "idl") || is_module_name(&stem) {
         return None;
     }
-    let fixed = Some(pascal_case(&stem)).filter(|name| is_module_name(name));
-    let fixed = fixed.map_or_else(|| "a name such as Main.idl".to_string(), |name| format!("{name}.idl"));
-    Some(format!("{} is a module, and a module's name is PascalCase: rename it to {fixed}", file.display()))
+    let fixed = pascal_case(&stem).map_or_else(|| "a name such as Main.idl".to_string(), |name| format!("{name}.idl"));
+    Some(format!("a file of Idyll is a module, and a module's name is PascalCase: rename it to {fixed}"))
 }
 
 #[cfg(test)]
@@ -55,10 +58,13 @@ mod tests {
 
     #[test]
     fn the_suggested_name_is_what_someone_would_have_meant() {
-        assert_eq!(pascal_case("main"), "Main");
-        assert_eq!(pascal_case("p5"), "P5");
-        assert_eq!(pascal_case("my-mod"), "MyMod");
-        assert_eq!(pascal_case("my_mod"), "MyMod");
-        assert_eq!(pascal_case("httpServer"), "HttpServer");
+        assert_eq!(pascal_case("main").as_deref(), Some("Main"));
+        assert_eq!(pascal_case("p5").as_deref(), Some("P5"));
+        assert_eq!(pascal_case("my-mod").as_deref(), Some("MyMod"));
+        assert_eq!(pascal_case("my_mod").as_deref(), Some("MyMod"));
+        assert_eq!(pascal_case("httpServer").as_deref(), Some("HttpServer"));
+        for none in ["Ünï", "é", "9", "-", ""] {
+            assert_eq!(pascal_case(none), None, "{none}");
+        }
     }
 }

@@ -1786,10 +1786,10 @@ const ROOT_STEMS: &[&str] = &["Main", "Lib", "Mod"];
 /// `main.idl` was the root — so the message names every offender and what to
 /// call it, rather than the first one found.
 fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnostic> {
-    let mut renames: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut renames: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     for file in files {
         let rel = file.strip_prefix(src_root).unwrap_or(file);
-        let mut fixed = PathBuf::new();
+        let mut fixed = Some(PathBuf::new());
         let mut bad = false;
         let parts: Vec<_> = rel
             .components()
@@ -1802,12 +1802,13 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
                 _ => (*part, ""),
             };
             let good = if naming::is_module_name(name) {
-                name.to_string()
+                Some(name.to_string())
             } else {
                 bad = true;
                 naming::pascal_case(name)
             };
-            fixed.push(if last { format!("{good}.{extension}") } else { good });
+            let good = good.map(|good| if last { format!("{good}.{extension}") } else { good });
+            fixed = fixed.zip(good).map(|(path, good)| path.join(good));
         }
         if bad {
             renames.push((rel.to_path_buf(), fixed));
@@ -1822,7 +1823,10 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
     renames.dedup();
     let list = renames
         .iter()
-        .map(|(from, to)| format!("`{}` to `{}`", from.display(), to.display()))
+        .map(|(from, to)| match to {
+            Some(to) => format!("`{}` to `{}`", from.display(), to.display()),
+            None => format!("`{}` to a name such as `Main.idl`", from.display()),
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let (first, _) = &renames[0];

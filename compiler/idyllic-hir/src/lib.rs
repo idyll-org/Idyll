@@ -390,7 +390,9 @@ pub struct PackageNames {
     pub methods: Vec<(usize, (usize, usize, usize))>,
     /// its modules' paths, the root's empty
     pub modules: Vec<Vec<String>>,
-    /// each module's names: module, name, unique, and how visible it is
+    /// each module's names: module, name, unique, and how visible it is.
+    /// Those a module declares are before those one gives on with `@pub
+    /// use`, so a name's first is where it is declared
     pub exports: Vec<(Vec<String>, String, usize, idyllic_ast::Visibility)>,
     /// its data types, by unique, with their names and constructors
     pub types: Vec<(usize, String, Members)>,
@@ -410,21 +412,19 @@ pub struct PackageNames {
 }
 
 impl PackageNames {
-    /// The module that declares each name given: what is under a type, an
-    /// effect or a record is where that is. A `@pub use` gives on what
-    /// another module declares, so the module a name is first given by is
-    /// its own; and Std's `Prelude`, which declares nothing, is no name's.
+    /// The module that declares each name given: the first that gives it
+    /// (see `exports`), and, for what is under a type, an effect or a
+    /// record, the one that is in.
     pub fn homes(&self) -> std::collections::HashMap<usize, &[String]> {
         let mut homes: std::collections::HashMap<usize, &[String]> = std::collections::HashMap::new();
-        let (given_on, declared): (Vec<_>, Vec<_>) = self.exports.iter().partition(|(path, ..)| matches!(&path[..], [m] if m == "Prelude"));
-        for (path, _, u, _) in declared.into_iter().chain(given_on) {
+        for (path, _, u, _) in &self.exports {
             homes.entry(*u).or_insert(path);
         }
         let members = self.types.iter().map(|(u, _, ms)| (u, ms)).chain(self.effect_ops.iter().chain(&self.fields).map(|(u, ms)| (u, ms)));
         for (owner, ms) in members {
             let Some(&home) = homes.get(owner) else { continue };
             for (_, u) in ms {
-                homes.entry(*u).or_insert(home);
+                homes.insert(*u, home);
             }
         }
         homes

@@ -1715,8 +1715,8 @@ do yet `(unsupported)`, and the tests count those apart.
 - [x] front/'s own driver (2026-10-21): `Idyll build`, `run` (`--release`
   for Silo) and `check` on a package, a Lingua `cli!` over a `make!` with
   each package a unit (path dependencies; Std and the prelude embedded with
-  `includeStr`, the prelude now one file, `compiler/idyllic/src/
-  prelude.idl`, that the Rust compiler includes too). A unit is compiled
+  `includeStr`, the prelude then one file that the Rust compiler included
+  too; since 2026-12-26 it is a module of Std, `Prelude`, of re-exports). A unit is compiled
   again only when its sources or a dependency's changed; the link lowers the
   root to Cut and `run` hands it to Glade or Silo. Every example runs through
   it as the Rust driver runs it. Since 2026-10-21 a package is built a part

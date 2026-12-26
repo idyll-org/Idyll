@@ -1061,3 +1061,24 @@ fn a_module_with_a_lower_case_name_is_said_to_have_one() {
     let _ = std::fs::remove_dir_all(&alone);
     s.stop();
 }
+
+#[test]
+fn going_to_a_name_given_on_lands_where_it_is_declared() {
+    // whatever the modules are called and whichever comes first: a package's
+    // own `Prelude` declares what it gives, as only Std's does not
+    let prelude = "@pub\nshowIt : Int -> String\nshowIt n = display n\n\n@pub\ndata Colour = Red | Blue\n";
+    let facade = "@pub use Prelude (showIt, Colour)\n@pub use Prelude.Colour.*\n\n@pub\none : Int\none = 1\n";
+    let zoo = "use Facade (showIt, Colour, Red)\n\nshown : String\nshown = showIt 1\n\nred : Colour\nred = Red\n";
+    // `Facade` in no cycle with `Prelude`, and then in one, which is
+    // compiled as one
+    for (who, prelude) in [("given-on", prelude.to_string()), ("given-on-cycle", format!("use Facade (one)\n{prelude}\n@pub\ntwo : Int\ntwo = one + one\n"))] {
+        let mut s = Server::start_files(who, &[], &[("Prelude.idl", &prelude), ("Facade.idl", facade), ("Zoo.idl", zoo)]);
+        let line = |text: &str| prelude.lines().position(|l| l.starts_with(text)).unwrap() as u64;
+        for (at, declared) in [((3, 9), "showIt n"), ((5, 6), "data Colour"), ((6, 6), "data Colour")] {
+            let d = s.at("textDocument/definition", "Zoo", at.0, at.1, json!({}));
+            assert_eq!(d[0]["uri"], json!(s.uri("Prelude")), "{who} {declared}: {d}");
+            assert_eq!(d[0]["range"]["start"]["line"], json!(line(declared)), "{who}: {d}");
+        }
+        s.stop();
+    }
+}

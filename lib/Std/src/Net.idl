@@ -40,8 +40,8 @@
 use Std.Collections.Vector (Vector, fromArray)
 use Std.Bytes (stringToBytes, bytesToString)
 
--- TCP sockets and TLS sessions, what `Std.Net` and `Std.Tls` are written
--- over (look there for how to use them): a socket is the runtime's handle,
+-- TCP sockets and TLS sessions, what the functions here and in `Std.Tls`
+-- are written over: a socket is the runtime's handle,
 -- an `Int`, and an operation that fails answers why.
 @pub
 effect Net where

@@ -291,6 +291,8 @@ struct ModuleState {
     /// what other modules may take from it: its declarations, each with how
     /// visible it is, and what it gives on with `@pub use`
     exports: HashMap<String, (usize, Visibility)>,
+    /// which of those it only gives on, another module declaring them
+    given_on: HashSet<usize>,
     /// every meaning its `use`s bring each name, in order: `imports` keeps
     /// the last, and two or more make the name an overload
     brought: HashMap<String, Vec<usize>>,
@@ -416,12 +418,6 @@ enum Target {
     /// package)
     Namespace(usize, Vec<String>),
     Name(usize),
-}
-
-/// Rename a whole program, one module: its declarations become the
-/// top-level bindings and its trailing expression, if any, the body.
-pub fn rename_module(prog: &ast::Program) -> RenameResult {
-    rename_package("Main", &[ModuleSource { path: Vec::new(), program: prog, dir: None }], &[], FIRST_USER_UNIQUE, false)
 }
 
 /// What the standard library is called, and the module of it that says what
@@ -600,14 +596,15 @@ pub fn rename_part(
     let groups = [binds].into_iter().filter(|bs| !bs.is_empty()).map(hir::BindGroup::Rec).collect();
     // what it gives other packages
     let own = |u: &Option<usize>| u.is_some_and(|u| u >= first);
+    let exports_of = |on: bool| {
+        r.modules.iter().take(modules.len()).flat_map(move |m| {
+            let given = m.exports.iter().filter(move |(_, (u, _))| m.given_on.contains(u) == on);
+            given.map(|(x, &(u, vis))| (m.path.clone(), x.clone(), u, vis))
+        })
+    };
     let names_given = hir::PackageNames {
         modules: modules.iter().map(|m| m.path.clone()).collect(),
-        exports: r
-            .modules
-            .iter()
-            .take(modules.len())
-            .flat_map(|m| m.exports.iter().map(|(x, &(u, vis))| (m.path.clone(), x.clone(), u, vis)))
-            .collect(),
+        exports: exports_of(false).chain(exports_of(true)).collect(),
         types: datas
             .iter()
             .filter(|d: &&hir::DataDecl| own(&d.name.unique))
@@ -1440,6 +1437,7 @@ impl Renamer {
             if let Some(c) = self.current {
                 if public {
                     self.modules[c].exports.insert(x.clone(), (u, Visibility::Public));
+                    self.modules[c].given_on.insert(u);
                 }
                 let brought = self.modules[c].brought.entry(x.clone()).or_default();
                 if !brought.contains(&u) {

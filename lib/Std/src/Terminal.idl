@@ -42,9 +42,9 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Num.Bits (testBit)
 
--- The terminal a key at a time, what `Std.Terminal` is written over (look
--- there for how to use them): raw mode on or off, whether it took; the next
--- event, as its code, its text and what was held; and the columns and rows.
+-- What the functions here are written over: raw mode on or off, whether it
+-- took; the next event, as its code, its text and what was held; and the
+-- columns and rows.
 -- The runtime's `Console` does them; an effect of their own, so that a
 -- handler of `Console` need not take them.
 @pub
@@ -53,7 +53,7 @@ effect Terminal where
   readKey : (u : [1] ()) -> TerminalEvent
   terminalSize : (u : [1] ()) -> (Int, Int)
 
--- An event as the runtime gives it to `Std.Terminal`: a code, the text
+-- An event as the runtime gives it: a code, the text
 -- with it, and the keys held, as bits.
 @pub
 data TerminalEvent = TerminalEvent Int String Int

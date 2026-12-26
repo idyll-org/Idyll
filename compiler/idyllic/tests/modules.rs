@@ -373,7 +373,7 @@ fn a_file_alone_is_named_as_a_module_too() {
     };
     for (file, fixed) in [("hello.idl", "Hello.idl"), ("my-tool.idl", "MyTool.idl"), ("x_y.idl", "XY.idl"), ("9lives.idl", "a name such as Main.idl")] {
         let (ok, said) = run(file);
-        assert!(!ok && said.contains(&format!("{file} is a module, and a module's name is PascalCase: rename it to {fixed}")), "{said}");
+        assert!(!ok && said.contains(&format!("{file}: a file of Idyll is a module, and a module's name is PascalCase: rename it to {fixed}")), "{said}");
     }
     let (ok, said) = run("Sum.idl");
     assert!(ok, "{said}");
