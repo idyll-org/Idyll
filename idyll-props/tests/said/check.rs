@@ -322,6 +322,24 @@ data T : Int -> Type where
 n : () -> Int ! Div
 n u = n u
 let x = n () in T.A x"#],
+        EffectEscapes: [
+            r#"
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+f : Pack -> Int
+f p = handle (case p of Pack.Mk x -> throw x) with
+  throw e k -> 1"#,
+        ],
+        InstanceMayNotTerminate: [
+            r#"
+data Void
+trait T (a : Type) where
+  t : Int -> a
+instance T Void where
+  t n = t n"#,
+        ],
         MayNotTerminate: [
             "f : Bool -> Bool\nf b = f b",
             "f : Int -> Int\nf 0 = 0\nf n = f (n - 1)",
