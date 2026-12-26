@@ -451,7 +451,7 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   one package growing changes no other; the program lowered to Cut is kept
   under `target/<profile>/cut`, by the fingerprint of the package it is
   of, and Glade keeps the bytecode it compiles it to beside it (2026-12-21:
-  a second run of `boot/` went from two minutes, nearly all of it lowering
+  a second run of `IdyllBoot/` went from two minutes, nearly all of it lowering
   and Glade compiling, to a quarter of a second). Profiles choose the back end: debug
   runs on Glade, release builds an executable with Silo into
   `target/release/native/` (falling back to Glade where there is no
@@ -614,8 +614,9 @@ from what `idyll.lock` pinned.
   function per method reading it off the record found for it (`describe :
   {a : Type} -> {auto self : Describe a} -> a -> String`), and a definition
   per default, `Describe.#twice`, of the method's type. `instance C a => T
-  (List a) where` and equations is a `@hint`, `@terminating` recursive
-  definition (it finds itself, for recursion at its own type) whose body
+  (List a) where` and equations is a `@hint` recursive definition (it
+  finds itself, for recursion at its own type, and is judged to end as any
+  other is, or vouched for by `@terminating`) whose body
   is the record with the trait's arguments given, so that its fields are
   checked against known types: each method's equations one lambda over a
   `case`, a method left out the default applied to the instance itself
@@ -948,7 +949,7 @@ one `Ord` is rejected when used with another (`std.rs`).
   `secureInt` and `secureBetween` over it, which `withSeed` leaves alone.
   Meadow's check of a handler of `Entropy` outside a test (a warning in
   the package being built, an error in a dependency, `@handlesEntropy` to
-  say it is meant) is not ported: it wants a new attribute, which boot/'s
+  say it is meant) is not ported: it wants a new attribute, which IdyllBoot/'s
   parser and renamer would have to match, and a package's place in its
   workspace in the checker.
   The operator traits and `effect Eff` are the prelude's own, not Std
@@ -1425,10 +1426,403 @@ shows a type.
   - [ ] **128-bit products and overflow-checked arithmetic**, for big
     integers and hashing.
 
-  Rust-like borrowing in the core language (second-class `&` and `&mut`,
-  lifetimes as terms, permission tokens; discussed 2026-09-30 and
-  2026-10-16) is shelved behind this. It is still possible later, for
-  memory control in high-level code, if this proves not to be enough.
+  Rust-like borrowing in the core language (discussed 2026-09-30 and
+  2026-10-16) was shelved behind this, as it stood then: lifetimes as terms,
+  permission tokens. A smaller form with neither, for linear values and
+  buffers only, is proposed in [Proposal: scoped
+  borrows](#proposal-scoped-borrows), below.
+- [ ] **Scoped borrows**: lending a linear value to a call, to look at
+  (`&`) or to change in place (`&mut`), with no lifetimes, marked in the
+  type and at the call, `f &m` (Chris, 2026-12-25). Still a proposal:
+  [Proposal: scoped borrows](#proposal-scoped-borrows), below. After 0.1.0.
+
+### Proposal: scoped borrows
+
+*A design, not built: none of the syntax here is accepted today. Asked for
+by Chris, 2026-12-25, after the discussions of 2026-09-30 and 2026-10-16.
+He settled its syntax and the other choices it left the same day
+([Decided](#decided), at the end). What it says of Idyll as it is was
+checked by running it on that day's master.*
+
+A mutable array is linear: it is used once, so whatever looks at it has to
+give it back. Reading one is a `case`, a new name for the same array and a
+box to open, and a function that only reads must return the array too. This
+tallies some numbers and finds the greatest count:
+
+```idris
+tally : List Int -> MArray Int -> MArray Int
+tally Nil m = m
+tally (x :: xs) m =
+  case readOr 0 m x of
+    (b, m2) -> let [n] = b in tally xs (write m2 x (n + 1))
+
+greatest : MArray Int -> (Int [], MArray Int)     -- a loop, much the same
+
+counts : List Int -> (Int, Array Int)
+counts xs =
+  case greatest (tally xs (new 10 0)) of
+    (b, m) -> let [top] = b in (top, freeze m)
+```
+
+With borrows, a function says that it only needs the array for the length
+of the call, and the caller still has it afterwards:
+
+```idris
+tally : List Int -> &mut MArray Int -> ()
+tally Nil m = ()
+tally (x :: xs) m =
+  let _ = write &mut m x (readOr 0 &m x + 1)
+  in tally xs &mut m
+
+greatest : &MArray Int -> Int
+
+counts : List Int -> (Int, Array Int)
+counts xs =
+  let m = new 10 0
+      _ = tally xs &mut m
+      top = greatest &m
+  in (top, freeze m)
+```
+
+It is for clearer code and for safety, not for speed: threading costs
+little already (a hundred million threaded reads took about 0.3 s on Silo).
+
+#### What a borrow is
+
+**A borrow is a way of passing an argument, and it ends when the call
+does.** It is said on a parameter, where a grade would be, and it is not a
+type of its own. So there is no lifetime to write, and none to infer.
+
+| The parameter | The caller writes | What the function may do | Afterwards |
+| --- | --- | --- | --- |
+| `MArray a`, as now | `f m` | anything, once: it is given away | `m` is gone |
+| `&MArray a` | `f &m` | look at it, as often as it likes | `m` as it was |
+| `&mut MArray a` | `f &mut m` | look at it, and change it in place | `m`, changed |
+
+Neither kind adds anything to what a program means:
+
+- `&m` is the value of `m`. Lending it is not a use of it.
+- `&mut m` is the threading written by hand today. `f : &mut a -> b -> c`
+  means `a -> b -> (c, a)`, and a `let` line with `f &mut m x` in it splits
+  the block there, as a line that binds a pattern does. In the lines after
+  it, `m` is the array that came back. So a function with a `&mut`
+  parameter is as pure as one that threads.
+
+**The rule that keeps a borrow in its scope.** Inside the function, what
+was lent may be
+
+- lent on, `g &m`;
+- taken apart by a `case` or a pattern. What comes out is lent too, unless
+  its type is known not to be linear (so an element of type `a` is lent);
+- mentioned in a type or a proof.
+
+It may not be returned, given away, put in a constructor or a box, or given
+to an effect's operation. A function that uses it holds it, and is held to
+the same rule (*Closures*, below).
+
+**What the caller must keep to.** Today a linear variable's uses are only
+counted, and a count can't tell `freeze` then `length` from `length` then
+`freeze`. So the checker needs one new thing: to follow a function in the
+order it runs (arguments left to right, then the call; a `let`'s lines
+after those they depend on), and to know how long `m` is lent:
+
+- **for a call,** `f &m`, from when it starts, its arguments worked out,
+  until it returns;
+- **for a name that holds it,** until that name's last use: a local
+  function that uses `&m`, or the `x` of `let &x = m`;
+- **for a handler,** until the whole `handle` ends, where its body uses
+  `&m`.
+
+While `m` is lent, it may be lent again as `&m`, and not given away or
+changed. While it is lent as `&mut m`, it may not be mentioned at all. And
+nothing may use it once it is given away. So `both &m (write m 0 9)` is
+refused, `m` being gone when `both` starts, and
+`write &mut m x (readOr 0 &m x + 1)` is fine, the read having returned
+before the write starts.
+
+Two rules keep that simple to check:
+
+- A `&mut m` is written in a `let` line, in what a `case` or an `if` looks
+  at, or in the function's answer, and never inside another argument. So
+  the order of changes is the order of lines.
+- A call that is lent something may not answer with a function, whether
+  because an argument is missing or because a type variable stands for
+  one. What is left would hold the borrow, and its type wouldn't say so.
+
+**Putting a new value there.** A function lent `&mut t` can also replace
+it, using up the old value: a line `t := e` in a `let`. It is how a hash
+table that is full grows, and how a function that threads is used from one
+that doesn't:
+
+```idris
+insert : {k v : Type} -> Hash k => k -> v -> &mut HashTable k v -> ()
+insert key x t = let t := threadedInsert key x t in ()
+```
+
+**Only linear values.** Ordinary data is garbage-collected and shared
+freely, and stays as it is: `first : (a, b) -> a` returns what it finds. At
+a type that isn't linear, `&a` means what `a` at grade `[]` does, so a
+generic function may say `&a` and be used at any type.
+
+#### Syntax
+
+**Marks on the type and at the call** (Chris, 2026-12-25). `&` and `&mut`,
+as in Rust, before the parameter's type and before what is lent, as above.
+Reads are marked as well as changes, so an unmarked array is always *given
+away*. A block that lends one value under another name opens it as
+`let [x] = b` opens a box:
+
+```idris
+let &slots = table.slots in greatest &slots
+```
+
+A lambda's binder takes its mode from the function type wanted, as it takes
+its grade.
+
+**In today's grammar.** `&` is an ordinary operator character, so `f &m`
+reads today as `f & m`, and `(&m)` as a section. A `-` had the same trouble
+and its rule serves: a `&` with its operand right after it, and not itself
+right after an operand, is the prefix. `x & y` and `x&y` stay an operator
+that a program may define, and `(& m)` a section. No Idyll file in this
+repository uses `&` as an operator. `&` where a type or a term starts, and
+`let &x = ..`, are parse errors today, as `t := e` is, so they are free.
+The formatter must read the prefix as the parser does, as it does a
+negative number. Four things to know:
+
+- Before a whole type, `&` covers all of it, `&MArray Int`; before an
+  argument, the next atom, as in `f &m i` and `f &p.items i`.
+- `mut` stays a name, and is a keyword only right after `&`.
+- An operator takes all the operator characters it can, so `m :&T`, `=&m`
+  and `\&x` don't read as they look: write a space, and a lambda's binder
+  as `\x` or `\(x : &T)`.
+- `@&`, which Lean writes, would look like an attribute here.
+
+**Considered instead**, on the same program:
+
+*A mode where grades go, and nothing at the call.* The bracket already says
+how a function uses its argument, so this fits Idyll's grades best. But
+`tally xs m` may then give the array away, read it or change it, and the
+call is where a reader needs to know. A signature also has to name every
+lent parameter, since a bracket needs a binder.
+
+```idris
+greatest : (m : [&] MArray Int) -> Int
+
+top = greatest m
+```
+
+*A block that lends, and gives the owner back.* It asks least of the
+checker, since a block uses its owner once and no order has to be followed.
+But each block gives the same array a new name, which is most of what makes
+today's code long.
+
+```idris
+greatest : borrow MArray Int -> Int
+
+(top, done) = borrow m as b in greatest b
+```
+
+#### How it meets the rest of the language
+
+**Grades.** A parameter has a grade or is borrowed, not both. Lending is
+not a use, so `counts` above uses `m` once, in `freeze`. A variable of
+grade `0` can't be lent: there is nothing there when the program runs. A
+function type with `&` fits where one that takes the value is wanted, as
+one with a tighter grade does. The other way round is refused, and `&mut`
+fits only `&mut`, since it answers with more.
+
+**Dependent types.** Since `&m` is the value of `m`, a type may mention it.
+That gives a mutable array what `docs/LOW.md` says it lacks, a length that
+a proof can be about:
+
+```idris
+length : {a : Type} -> &MArray a -> Int
+
+readAt
+   : {a : Type}
+  -> (m : &MArray a)
+  -> (i : Int)
+  -> (ok : [0] InBounds i (length &m))
+  -> a
+```
+
+After a `&mut m`, `m` is a new value, and a proof about the old one is
+still about the old one: it does not fit `readAt &m i` any more, though the
+length is the same. So test again, or, better for loops, have an array
+whose length is in its type, `SizedArray a n`. A `&mut SizedArray a n`
+can't come back with another `n`, so proofs `i < n` last through any number
+of writes, and `push` takes the array and returns a `SizedArray a (n + 1)`.
+The type of a function's answer may mention what it was lent with `&`, but
+not with `&mut`, where it could mean the array before or after.
+
+**Effects and handlers.** This is where a borrow could get out, in a
+continuation. Four cases:
+
+- *The handler is outside the owner's scope, and resumes at most once.*
+  Nothing to do. The continuation holds the owner as well as the borrow, so
+  they move together, and however late it is resumed the owner is still
+  there. If it never is, both are gone.
+- *The same, for an `@many` operation.* Refused already, where the owner is:
+  a linear value may not be held where the rest may run twice, and `m` is
+  held for the whole of a call it is lent to. The function it is lent to
+  may perform one.
+- *The handler is inside the owner's scope, and the handled body looks at
+  the array.* Allowed, for `@many` too: a search that backtracks over a
+  board it only reads is safe. The array is lent until the `handle` ends, so
+  no clause, `return` included, may change it or give it away. And `k` holds
+  it, so a clause may only call `k`, not keep it, return it, or return a
+  function that calls it. A handler that threads its state by returning a
+  function, as `Std.State`'s does, is one of those, so a body given to
+  `runState` can't use an array lent from outside it.
+- *The same, and the body changes it.* Refused. If an operation is never
+  resumed, there is no array to give back. Give the array to the body, and
+  take it back from its answer, as now.
+
+An operation takes no borrowed argument, since its clause may look at the
+argument after resuming, when the owner may be gone.
+
+**Closures.** A function that uses a borrow holds it. So it may be called,
+or given directly to a parameter that is itself lent, `&(a -> b)`, which
+means *called, not kept*. It may be called any number of times, so whatever
+else it uses, it uses at grade `[]`.
+
+```idris
+forEach : &(a -> () ! e) -> List a -> () ! e
+```
+
+Marking every such parameter by hand would be a chore, so the mode of a
+*function* parameter that says nothing is worked out from the body, as
+grades are: `map` only calls its function. No function may hold a `&mut`
+from outside it: calling it twice would have to thread the array through
+whoever calls it. `spawn` keeps its function, so nothing lent crosses to a
+thread.
+
+**`Std.Low`.** `docs/LOW.md` puts C's memory in a fragment of its own
+rather than borrowing in the core language, because lifetimes and
+permissions would be met by every user. This design has neither, and only
+code that names a linear type ever sees it. It doesn't replace the
+fragment. It removes a hole in it, and much of what its proofs were for.
+
+The hole: nothing stops a buffer outliving its frame.
+
+```idris
+scratch : UInt32 -> Buffer UInt32 4 ! Mem
+scratch x = withFrame (\(u : ()) -> alloca x 4)
+```
+
+This type-checks. The model stops at `Popped` when the buffer is read, but
+`idyllic --extract` makes C that returns the address of a local array.
+Instead, `Buffer` would be a linear type, and one on the stack would only
+ever be lent:
+
+```idris
+withBuffer
+   : {a b : Type}
+  -> Integer a
+  => a
+  -> (len : UInt32)
+  -> (&mut Buffer a len -> b ! {Mem | e})
+  -> b ! {Mem | e}
+
+peek : UInt32 -> UInt32 ! Mem
+peek x = withBuffer x 4 (\b -> read &b 0)
+
+scratch x = withBuffer x 4 (\b -> b)        -- refused: b is only lent
+```
+
+On the heap, `malloc` gives an owner, `free` takes it, `index` takes a
+`&Buffer` and `update` a `&mut Buffer`. Then a use after a `free`
+and a second `free` are refused by the checker, and two buffers given to
+one call, one of them `&mut`, are known to be disjoint. LOW.md left the
+handle unthreaded because every read would have to give it back, which is
+what a borrow avoids. The solver is left with bounds and contents.
+
+#### What it can't do, and what to write instead
+
+| Not possible | Instead |
+| --- | --- |
+| Return a borrow: an element or a slice by reference | return an index or a copy, or take a function to run on it: `withRow m i (\row -> ..)` |
+| Keep one in a data type: an iterator over a mutable array, a view with a cursor in it | give the owner to the data type; or a loop over an index beside `&m`, or a function like `forEach` |
+| Change an array from inside a function given to `forEach` | a recursion, as `tally` is, or a fold that threads it |
+| Two `&mut`s into one array | `swap m i j`; later, a `splitAt` that lends two halves to a function |
+| Lend an array to a body that `runState` handles | read what is needed first, or make the array inside the body |
+| Lend to a thread that is still running | `freeze` it, and share the `Array` |
+
+The first two are what Rust has lifetimes for. They cost Idyll less than
+they would cost Rust, since an ordinary `Array`, `Vector` or `Map` can be
+returned and stored as it is.
+
+#### Order of work
+
+After 0.1.0. Each step is in the Rust compiler and in the compiler in Idyll,
+with a step in the tour. Glade and Silo should need no change, but that is
+to be checked first: that neither moves a read of a mutable array past the
+next write, once the read no longer hands the array on.
+
+1. [ ] **Close the ways round linear types.** Both let one array be changed
+   through two names today, and a borrow rests on that being impossible.
+   A function given some of its arguments can hold a linear value and be
+   called twice (README, *Known gaps*). And a `handle` can use an array from
+   outside it, in its body or its `return` clause, after an `@many`
+   operation that one of its own clauses resumes twice: only the effects
+   left over are looked at, and the handler has taken that one away.
+2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
+   uses. `Std.Collections.MArray`, `Std.Collections.HashTable` and `Std.St`
+   read through it, and their reads that hand the array back go. *Done
+   when* `examples/linear`'s sort reads without threading.
+3. [ ] **Functions that are called, not kept**: `&(a -> b)`, local functions
+   that use a borrow, `k` in a handler, `let &x = ..`; and the mode of a
+   function parameter worked out where it says nothing.
+4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`, once step 3 has
+   shown whether they are worth it. *Done when* the sort is written with
+   them and its indices are proved.
+5. [ ] **`Std.Low`**: `withBuffer`, a linear `Buffer`, and the C it makes
+   unchanged for `examples/buffers`.
+
+Steps 2 and 3 are useful without 4: reads stop threading, and writes go on
+as they are.
+
+#### Decided
+
+Chris, 2026-12-25:
+
+- **The syntax** is marks in the type and at the call, for reads as well as
+  changes.
+- **`&` is built first.** Whether `&mut` follows is decided after step 3,
+  when Std shows how much threading is left. Step 5 counts for it, since
+  writing to a buffer that is lent needs `&mut`.
+- **`Buffer` becomes a linear type**, in step 5. `Std.Low`'s signatures and
+  `examples/buffers` change with it.
+- **Std's threading reads go** once `&` reads replace them, so that there is
+  one way to read an array.
+- **A function parameter's mode is worked out** where it says nothing. A
+  linear type's never is: that would change what a caller has to write
+  without the signature saying so.
+
+#### Prior art
+
+- Wadler's `let!` (*Linear types can change the world!*, 1990) let a linear
+  value be read inside a scope. Odersky's *Observers for Linear Types*
+  (ESOP 1992) gave the reader a mode of its own, which may not leave that
+  scope: the nearest thing to `&` here.
+- **Hylo** passes a parameter as `let`, `inout` or `sink`, and marks what a
+  call changes with `&`. Its `inout` is this design's `&mut`.
+- **Granule** has borrowing with fractions of permission over graded types
+  (Marshall and Orchard, *Functional Ownership through Fractional
+  Uniqueness*, OOPSLA 2024). Its borrows are types, split and joined by
+  hand; here they are not values, so there is nothing to join.
+- **Linear Haskell** has a library of Rust-like borrows, with lifetimes in
+  types (Matsushita and Ishii, *Pure Borrow*, PLDI 2026). There a
+  borrow can be returned and stored, at the price of the lifetimes this
+  leaves out.
+- **OxCaml** gets borrowing from two modes, unique and local, and makes a
+  closure that captures a borrow local too (Lorenzen et al., *Oxidizing
+  OCaml with Modal Memory Management*, ICFP 2024).
+- **Effekt** makes functions second-class so that effects stay in scope
+  (Brachthäuser et al., *Effects as Capabilities*, OOPSLA 2020), with the
+  consequence met above, that a handler can't return a function.
+- Graydon Hoare has written that `&` in Rust was meant to be second-class,
+  a way of passing a parameter (*The Rust I Wanted Had No Future*, 2023).
 
 ## Back ends: Glade and Silo
 
@@ -1585,12 +1979,12 @@ same answers as the back end's reference interpreter (`cut-corpus/`,
 
 **Removed 2026-12-21** (Chris): front/ is gone from
 the repository, the Rust driver (`idyll-driver/`) is the `idyll` released
-and installed, and the compiler written in Idyll (`boot/`, below) takes
+and installed, and the compiler written in Idyll (`IdyllBoot/`, below) takes
 over from front/ as the second compiler held to the Rust one. What front/
 had and the Rust compiler has not (the language server, the agent server,
-tactic mode, the course, a few REPL commands) is listed in boot/'s section,
-to be ported there, from front/'s source, moved unbuilt to `boot/port/front/`
-(`boot/port/README.md`). What follows is the record of front/ as it was.
+tactic mode, the course, a few REPL commands) is listed in IdyllBoot/'s section,
+to be ported there, from front/'s source, moved unbuilt to `IdyllBoot/port/front/`
+(`IdyllBoot/port/README.md`). What follows is the record of front/ as it was.
 
 **Decided 2026-10-15** (Chris): Idyll's compiler is written again, with
 [Lingua](https://github.com/idyll-org/Lingua), as the package `front/`. It
@@ -1787,20 +2181,20 @@ and Silo run with the answers the CEK machine gives. Done 2026-10-21, and
 whole packages too, Std's users among them. What is left is front/'s own
 driver (`idyll run` as front/), its REPL, and error messages compared.
 
-## The compiler in Idyll: `boot/`
+## The compiler in Idyll: `IdyllBoot/`
 
 **Begun 2026-12-16** (Chris: eventually Idyll and both runtimes
 written in Idyll, the runtimes matching the Rust ones exactly in the
 low-level fragment). Idyll's compiler written again in Idyll, so that Idyll
-builds itself: the package `boot/` (`IdyllBoot`), ported from the Rust
+builds itself: the package `IdyllBoot/` (`IdyllBoot`), ported from the Rust
 compiler pass by pass and held to it by `compiler/idyllic/tests/boot.rs`,
-on the corpus front/ was held to, with boot/ built by the Rust compiler as
-native code. `boot/README.md` has it pass by pass.
+on the corpus front/ was held to, with IdyllBoot/ built by the Rust compiler as
+native code. `IdyllBoot/README.md` has it pass by pass.
 
 - [x] **Tokens and layout** (`Lex.idl`, `Layout.idl`): logos's longest
   match and priorities written out by hand, strings with holes as the Rust
   lexer reads them, and `idyllic-layout` as it is. Every program agrees,
-  token for token: the corpus, boot/'s own sources and the corners of the
+  token for token: the corpus, IdyllBoot/'s own sources and the corners of the
   lexical grammar (1893).
 - [x] **Parsing** (`Parse.idl`, `Items.idl`; 2026-12-19): chumsky's
   combinators written again with the same meaning (backtracking
@@ -1811,15 +2205,15 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
-- [x] `@cfg(..)` (2026-12-21; in boot/ 2026-12-22): read and evaluated
+- [x] `@cfg(..)` (2026-12-21; in IdyllBoot/ 2026-12-22): read and evaluated
   as `idyllic-parser` does (`src/cfg.rs`, `Cfg.idl`), against a
-  configuration given to boot/ (`--cfg KEY`; the harness gives both sides
+  configuration given to IdyllBoot/ (`--cfg KEY`; the harness gives both sides
   a fixed one, not the machine's), with the attributes for a derive
   (#93's) on items and constructors. No corpus program and no REPL
   example of TUTORIAL.md has one (the tutorial's are file listings, which
   the harness does not read): 83 corners are compared under six
   configurations. What it waits on in the driver (features, `--target`,
-  fingerprints) is boot/port/README.md's.
+  fingerprints) is IdyllBoot/port/README.md's.
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with
@@ -1830,7 +2224,7 @@ native code. `boot/README.md` has it pass by pass.
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
 - [x] **`includeStr`** in the renamer (the Rust one's since 2026-12-21;
-  boot/'s since 2026-12-22, `--dir` naming the files' directory, 31
+  IdyllBoot/'s since 2026-12-22, `--dir` naming the files' directory, 31
   corners and a package compared; what is recorded of the files embedded,
   for the cache, waits on the driver):
   `includeStr "path"`, with nothing of that name in scope, is the text of
@@ -1850,8 +2244,8 @@ native code. `boot/README.md` has it pass by pass.
   93 corners (the renamer's, and 22 of grouping, hints, superclasses and
   data types among definitions).
 - [x] **Views, `with` and `@match_pattern`** (the Rust compiler's since
-  2026-12-22, #139; boot/'s since 2026-12-22): every pass as
-  docs/VIEWS.md's *For boot/* lists it, the equation `with` in the layout
+  2026-12-22, #139; IdyllBoot/'s since 2026-12-22): every pass as
+  docs/VIEWS.md's *For IdyllBoot/* lists it, the equation `with` in the layout
   to `abstract_over` and the unfolding of match patterns in the matcher,
   across packages too. No corpus program uses them yet: 13 corners of
   layout, 25 of parsing, 10 of renaming, 3 of dependency order, 35 checked
@@ -1876,7 +2270,7 @@ native code. `boot/README.md` has it pass by pass.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
 - [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had
   and the Rust compiler has not, ported from front/'s source (moved to
-  `boot/port/front/`, `boot/port/README.md`) once the passes they stand on
+  `IdyllBoot/port/front/`, `IdyllBoot/port/README.md`) once the passes they stand on
   are here; what stands on none, first:
   - [ ] the language server, `idyll lsp`, which the VS Code extension
     starts wherever an `idyll` serves it (it highlights until then): its
@@ -1893,8 +2287,8 @@ native code. `boot/README.md` has it pass by pass.
   - [ ] `:prove ?goal`, `:declarations`, `:theme`, the session checked as
     one program, entries run on the CEK machine where no runtime is;
   - [ ] `check` and `replay`.
-- [ ] **Self-hosting**: boot/ built by the Rust compiler (stage 1) builds
-  boot/ (stage 2), and stage 2's Cut of boot/ is stage 1's, byte for byte.
+- [ ] **Self-hosting**: IdyllBoot/ built by the Rust compiler (stage 1) builds
+  IdyllBoot/ (stage 2), and stage 2's Cut of IdyllBoot/ is stage 1's, byte for byte.
   The Rust compiler stays stage 0 until a release built without it has
   passed everything once.
 

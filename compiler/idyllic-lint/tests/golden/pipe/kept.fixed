@@ -1,0 +1,53 @@
+use Std.Collections.Vector as V
+
+shout : String -> String
+shout s = s ++ "!"
+
+inc : Int -> Int
+inc n = n + 1
+
+data Point = Point Int Int
+
+place : Point -> String -> String
+place p s = s
+
+describe : (Int -> Int) -> String
+describe f = showInt (f 0)
+
+twice : (Int -> Int) -> Int -> Int
+twice f n = f (f n)
+
+run : (Int -> Int) -> Int
+run f = f 0
+
+joinTwo : String -> String -> String
+joinTwo a b = a ++ b
+
+-- the calls work on a vector: the element pushed onto it is no data they
+-- work on
+pushed : Vector String -> String -> List String
+pushed acc s = V.toList (V.reverse (V.pushBack acc (shout s)))
+
+-- a count given beside another argument is an index range's bound, not data
+ranged : Vector String -> List Int
+ranged xs = V.toList (V.reverse (V.range 0 (V.len xs)))
+
+-- the second input of a call of two of a kind: the call is the value
+joined : String -> String -> Int
+joined a b = joinTwo a b |> shout |> shout |> stringByteLength
+
+-- what the call is given beside the value is data too: the call is the
+-- value
+named : Point -> String -> Int
+named p s = place p s |> shout |> shout |> stringByteLength
+
+-- a function is no data
+described : (Int -> Int) -> Int
+described f = stringByteLength (shout (describe f))
+
+wrapped : (Int -> Int) -> String
+wrapped f = showInt (run (twice (twice f)))
+
+-- the data the calls work on
+kept : Vector String -> List String
+kept xs = xs |> V.reverse |> V.reverse |> V.toList

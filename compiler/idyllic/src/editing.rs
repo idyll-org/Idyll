@@ -3,7 +3,7 @@
 //! An editor asks about the module it has open, again after every edit to
 //! it. Analysed whole ([`crate::pipeline::analyse_package`]), every edit is
 //! the whole package renamed and checked again: seconds for Std, tens of
-//! seconds for a package the size of `boot/`. So here a package is read as
+//! seconds for a package the size of `IdyllBoot/`. So here a package is read as
 //! it is compiled, in parts (see [`crate::parts`]), and what is asked about
 //! one module is answered from its part alone, checked against the parts it
 //! imports as they were compiled, which [`Memory`] keeps from one analysis
@@ -232,6 +232,7 @@ fn nothing() -> Program {
         uses: Vec::new(),
         visibility: Vec::new(),
         terminating: Vec::new(),
+        judged: Vec::new(),
         tests: Vec::new(),
         exports: Vec::new(),
         extracts: Vec::new(),

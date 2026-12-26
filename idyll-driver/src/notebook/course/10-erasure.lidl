@@ -34,8 +34,8 @@ use Vec.*
 
 ## Your turn
 
-This `len` would give the length without walking the vector, but the
-checker refuses it. Fix its type: edit the cell below (`Enter`), then check
+This `len` would give the length without walking the vector, but the checker
+refuses it. Fix its type: move into the cell below and press `i`, then check
 it with `Space L k`.
 
 ```idyll id=exercise

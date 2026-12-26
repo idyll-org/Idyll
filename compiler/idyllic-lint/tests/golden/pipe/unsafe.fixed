@@ -1,0 +1,26 @@
+use Std.Collections.List as L
+
+inc : Int -> Int
+inc n = n + 1
+
+-- a step given a call: it would be made after the value, not before
+dropped : List Int -> List Int
+dropped xs = xs |> L.reverse |> L.reverse |> L.drop (inc 1)
+
+-- a literal of a type other than `Int` or `Float` is `fromInt` called
+firstThree : List Int -> List Int
+firstThree xs = xs |> L.reverse |> L.reverse |> L.take 3
+
+-- a polymorphic name is given its type, which is a call
+none : {a : Type} -> Maybe a
+none = Nothing
+
+orFirst : Maybe Int -> List Int -> List Int
+orFirst m ys = ys
+
+prefixed : List Int -> List Int
+prefixed xs = xs |> L.reverse |> orFirst none |> L.reverse
+
+-- a method is given its instance, which is a call
+shownTwice : Int -> String
+shownTwice n = n |> inc |> inc |> display
