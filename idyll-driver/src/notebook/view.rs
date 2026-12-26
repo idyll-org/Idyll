@@ -782,6 +782,8 @@ impl View {
     pub fn save_now(&mut self) -> Option<Request> {
         self.dirty.take()?;
         if let Err(e) = self.notebook.save() {
+            // (it is still to be saved: tried again, and never read over)
+            self.dirty = Some(Instant::now());
             self.message = format!("could not save {}: {e}", self.notebook.path.display());
             return None;
         }
@@ -2306,6 +2308,17 @@ impl View {
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let mut step = Step::default();
         self.message.clear();
+        // the answer to the question about deleting, before anything else
+        // takes the key: only `y` deletes, and any other key keeps it, and
+        // is only the answer
+        if let Some(path) = self.deleting.take() {
+            if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
+                self.delete(&path, &mut step);
+            } else {
+                self.message = format!("kept {}", file_name(&path));
+            }
+            return step;
+        }
         // the hover card goes at the next key, which does what it does
         // (but Esc, which only closes it)
         if self.card.take().is_some() && key.code == KeyCode::Esc {
@@ -2379,16 +2392,6 @@ impl View {
 
     fn tree_key(&mut self, key: KeyEvent, step: &mut Step) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if let Some(path) = self.deleting.take() {
-            // only `y` deletes, and any other key keeps it, and is only the
-            // answer
-            if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
-                self.delete(&path, step);
-            } else {
-                self.message = format!("kept {}", file_name(&path));
-            }
-            return;
-        }
         // the Space menu works from the tree as from the notebook
         if self.space.is_some() || key.code == KeyCode::Char(' ') {
             self.space_key(key, step);
@@ -2430,26 +2433,35 @@ impl View {
         same(path) == same(&self.notebook.path)
     }
 
+    /// Whether deleting `path` deletes the notebook open: not when it is
+    /// only a link to it, which goes to the trash itself.
+    fn deletes_open(&self, path: &Path) -> bool {
+        path == self.notebook.path || (self.is_open(path) && !path.is_symlink())
+    }
+
     /// Delete the notebook at `path`, chosen in the file tree: move it to
     /// the trash. The notebook open is saved first, so that the trash has
     /// all that was typed in it, and is left if it was deleted.
     fn delete(&mut self, path: &Path, step: &mut Step) {
-        let open = self.is_open(path);
+        let open = self.deletes_open(path);
+        let mut path = path.to_path_buf();
         if open {
-            let _ = self.save_now();
+            let before = self.notebook.path.clone();
+            step.requests.extend(self.save_now());
             if std::fs::read_to_string(&self.notebook.path).ok().as_deref() != Some(&self.notebook.text) {
-                self.message = format!("kept {}: what is open here could not be saved to it first", file_name(path));
+                self.message = format!("kept {}: what is open here could not be saved to it first", file_name(&path));
                 return;
             }
+            // (saving it may have named it from its heading)
+            if self.notebook.path != before {
+                path = self.notebook.path.clone();
+            }
         }
-        // (saving it may have named it from its heading)
-        let path = if open { self.notebook.path.clone() } else { path.to_path_buf() };
         // a test's goes to a trash folder beside it, never in the real one
         let library = if cfg!(test) { None } else { crate::user_dirs::notebooks_dir() };
         match self.bin.delete(&path, library.as_deref()) {
             Ok(said) if open => step.deleted = Some(said),
-            Ok(said) => self.message = said,
-            Err(said) => self.message = said,
+            Ok(said) | Err(said) => self.message = said,
         }
         if let Some(tree) = self.tree.as_mut() {
             tree.refresh();
@@ -3560,7 +3572,7 @@ impl View {
 
     fn draw_hints(&self, frame: &mut Frame, area: Rect) {
         let hints = if let Some(path) = &self.deleting {
-            format!("Delete {}{}? y/n", file_name(path), if self.is_open(path) { ", the notebook open" } else { "" })
+            format!("Delete {}{}? y/n", file_name(path), if self.deletes_open(path) { ", the notebook open" } else { "" })
         } else if !self.message.is_empty() {
             self.message.clone()
         } else if self.picker.is_some() {
@@ -4208,9 +4220,14 @@ mod tests {
             assert_eq!(status(&mut v), "kept Primes.lidl", "{answer:?}");
             assert_eq!(v.focus, Focus::Tree);
         }
-        press_key(&mut v, KeyCode::Delete);
-        v.key(ctrl('y'));
-        assert!(dir.join("Primes.lidl").is_file(), "Ctrl-y is not y");
+        for answer in ['y', 'w'] {
+            press_key(&mut v, KeyCode::Delete);
+            v.key(ctrl(answer));
+            assert!(dir.join("Primes.lidl").is_file(), "Ctrl-{answer} is not y");
+            assert_eq!(status(&mut v), "kept Primes.lidl", "Ctrl-{answer}");
+        }
+        v.key(key('j'));
+        assert_eq!(v.focus, Focus::Tree, "Ctrl-w was only the answer");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4261,6 +4278,35 @@ mod tests {
     }
 
     #[test]
+    fn the_notebook_open_kept_after_all_is_loaded_as_it_was_saved() {
+        let (dir, mut v) = project_view("kept-open");
+        v.bin.discard = |_, _| Err(std::io::Error::other("no room"));
+        press(&mut v, "ggOjust typed");
+        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        press(&mut v, " e");
+        press_key(&mut v, KeyCode::Delete);
+        let step = v.key(key('y'));
+        assert!(matches!(step.requests.as_slice(), [Request::Load { .. }]), "the worker is sent what was saved");
+        assert!(std::fs::read_to_string(dir.join("Collatz.lidl")).is_ok_and(|t| t.contains("just typed")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_notebook_open_is_deleted_and_not_the_notebook() {
+        let (dir, _) = project_view("link");
+        std::os::unix::fs::symlink(dir.join("Collatz.lidl"), dir.join("Link.lidl")).expect("linked");
+        let mut v = View::new(Notebook::open(&dir.join("Collatz.lidl")).expect("read"), None).plain();
+        press(&mut v, " ej");
+        press_key(&mut v, KeyCode::Delete);
+        assert_eq!(status(&mut v), "Delete Link.lidl? y/n");
+        assert!(v.key(key('y')).deleted.is_none());
+        assert!(dir.join("Collatz.lidl").is_file());
+        assert!(!dir.join("Link.lidl").is_symlink());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_notebook_open_that_cannot_be_saved_is_not_deleted() {
         let (dir, mut v) = project_view("unsaved");
         press(&mut v, "ggOjust typed");
@@ -4277,6 +4323,7 @@ mod tests {
             assert_eq!(status(&mut v), "kept Collatz.lidl: what is open here could not be saved to it first");
         }
         assert!(v.notebook.text.contains("just typed"));
+        assert!(v.unsaved(), "still to be saved");
         assert!(!dir.join(".trash").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
