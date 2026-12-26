@@ -35,8 +35,9 @@ use Eq.*
 
 ## Your turn
 
-Is `(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))` accepted? Answer at the
-prompt: `:answer yes` or `:answer no`.
+Is `(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))` accepted? Answer `yes` or
+`no` in the answer box at the bottom (`Tab` goes to it): it turns green when
+you have it.
 
 Once you have answered, enter `(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))` at
 the prompt and see.

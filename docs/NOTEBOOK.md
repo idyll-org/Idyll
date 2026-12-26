@@ -124,7 +124,10 @@ the tree hands it to `$EDITOR`.
 - The REPL's prompt, and a line of the keys that work now. In the
   document it starts with the mode, `NORMAL` or `INSERT`, which the
   terminal's cursor shows too: a block in normal mode, a bar in insert
-  mode; in a lesson, normal mode's line has `Space L k check` too.
+  mode; in a lesson, normal mode's line has `Space L k check` too (or, in
+  a lesson answered in its box, `Tab the answer box` and `: prompt`).
+- In a lesson, its answer box, right above the prompt (below, under The
+  course).
 
 ## Keys
 
@@ -166,7 +169,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space g t` | Tactic mode, on that goal. |
 | `Space l h`, `Space l d`, `Space l f` | Hover, as `K`; go to the definition, as `gd`; set out the cursor's code cell with `idyll fmt`. |
 | `Space L` | The lesson's menu, in a lesson (below, under The course). |
-| `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. |
+| `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and `:` still to the prompt. |
 | `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
@@ -244,7 +247,8 @@ text or cell next to it, as `j` `k` do), `Enter` starts a line indented as
 the last one (in a cell, two more after `=` or the word `where`, `of` or
 `let`), `Tab` is two
 spaces, and `Esc` goes back to normal mode. `Esc` never leaves the
-document: `Tab` or `:` goes to the prompt.
+document: `:` goes to the prompt, and so does `Tab`, but in a lesson that
+asks what the checker will do, where `Tab` goes to its answer box.
 
 Typing a fence (```` ``` ````) in text makes a cell of what follows it, and
 changing a cell's fence changes where it ends: the notebook is read again,
@@ -351,12 +355,42 @@ from then on; the lessons done are kept in the user data folder (`learn`).
 
 | Keys | What they do |
 |---|---|
+| `Tab`, `Space L a` | Go to the answer box, in a lesson that asks what the checker will do (`:` still goes to the prompt). In the box `Tab` goes on to the prompt, and `Esc` or `Enter` back to the document. A lesson with an exercise has nothing to type in its box, so `Space L a` is not in its menu, and `Tab` goes to the prompt. |
 | `Space L k`, `:check` | Check the exercise. |
 | `Space L h`, `:hint` | A hint; again, the next one, each telling more. |
 | `Space L s`, `:solution` | A solution, and why it works. |
 | `Space L n`, `Space L p`, `:next`, `:back` | The next lesson, or the last one. |
 | `Space L c`, `:learn` | The lessons. |
-| `:answer TEXT` | Answer a lesson that asks what the checker will do. |
+| `:answer TEXT` | Answer a lesson that asks what the checker will do, at the prompt, as the box does. |
+
+**The answer box.** A lesson that asks what the checker will do has a box
+at the bottom, above the prompt, for the answer, checked as it is typed:
+its border is neutral while it is empty, half typed or being checked, red
+when it holds a whole answer that is wrong, and green when it is right,
+which marks the lesson done as `Space L k` does. Red and green show, and
+a right answer marks the lesson done, only once the box's text has stayed
+as it is for a moment (350 ms) or the box is left, so that an answer met
+on the way to another (`y` on the way to `yes`, `Type` on the way to
+`Type 1`) does not flash. Its title says the same
+in words (`✓ right`, `✗` and why), so that `--plain` shows it too. A type
+is checked as a type first: the worker declares `check0 : (A) -> (A)`. When
+that fails only as text on the way to an answer fails (a bracket still
+open or an arrow still to finish, a name not in scope that begins one that
+is, as `Ve` begins `Vec`, or a type still short of an argument, as
+`Vec (S Z)`), or holds a goal, the box stays neutral, with the checker's
+reason dim in its title. Any other failure is a whole answer, and wrong:
+`Vec Bool (S (S Z))` (its arguments swapped), `Vec 2 Bool` (an `Int` for a
+`Nat`), `Vec (S (S Z)) Bool Bool` (an argument too many) or `Boolean` (no
+name in scope begins so) turn the box red. An answer in words is whole once a
+word either way, or a number, is in it. The worker checks one answer at a
+time, tagged with the text it is for: keys never wait on it, and an answer
+about text since typed over is dropped and the box's text as it is then
+checked. A lesson with an exercise has the same box, titled `exercise`,
+with nothing to type in it: a moment after each change, once the code
+checks with no goals left, the exercise is checked as `Space L k` checks
+it, and the box turns red or green. While a change is not saved yet, or is
+being read or checked, the box says `checking…` and is neutral; with goals
+left it says `not finished yet: a goal is still to fill`.
 
 A lesson asks for a declaration to write (`define`), one the checker
 refuses to put right (`fix`), or what the checker will do (`predict`). A

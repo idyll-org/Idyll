@@ -14,15 +14,17 @@
 //!   the lesson wants, as the prompt says it; and nothing it rests on may be
 //!   a goal still to fill, or a definition marked `@terminating`;
 //! - **fix**: the same, from a definition the checker refuses;
-//! - **predict**: say what the checker will do, with `:answer`, by a type
+//! - **predict**: say what the checker will do, in the answer box at the
+//!   bottom of the lesson (or with `:answer` at the prompt), by a type
 //!   (compared by the checker: each must be accepted where the other is
-//!   wanted) or by a word.
+//!   wanted) or by a word. The box is checked as it is typed: see
+//!   [`live_typed_checks`] and [`heard`].
 //!
 //! A lesson's notebook is written into `Learn` in the notebooks folder the
 //! first time it is opened, and is the learner's from then on; the lessons
 //! done are kept in the user data folder (`learn`), an id a line.
 
-use super::worker::CheckStep;
+use super::worker::{CheckStep, Verdict};
 use crate::user_dirs;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -190,20 +192,33 @@ pub fn lesson_at(path: &Path) -> Option<usize> {
     course().lessons.iter().position(|l| l.file == name)
 }
 
-fn progress_file() -> Option<PathBuf> {
+/// Where the lessons done are kept: `learn` in the user data folder.
+pub fn progress_file() -> Option<PathBuf> {
     user_dirs::data_dir().map(|d| d.join("learn"))
 }
 
 /// The ids of the lessons done.
 pub fn done() -> Vec<String> {
-    progress_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+    progress_file().map(|f| done_in(&f)).unwrap_or_default()
 }
 
-/// Keep lesson `id` as done. The file is read again first, so that two
-/// notebooks open at once keep each other's lessons.
+/// The ids of the lessons kept as done in `file`.
+pub fn done_in(file: &Path) -> Vec<String> {
+    std::fs::read_to_string(file).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// Keep lesson `id` as done.
 pub fn mark_done(id: &str) -> std::io::Result<()> {
-    let Some(file) = progress_file() else { return Ok(()) };
-    let mut ids = done();
+    match progress_file() {
+        Some(file) => mark_done_in(&file, id),
+        None => Ok(()),
+    }
+}
+
+/// Keep lesson `id` as done in `file`. The file is read again first, so
+/// that two notebooks open at once keep each other's lessons.
+pub fn mark_done_in(file: &Path, id: &str) -> std::io::Result<()> {
+    let mut ids = done_in(file);
     if !ids.iter().any(|i| i == id) {
         ids.push(id.to_string());
     }
@@ -236,6 +251,30 @@ pub fn typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
         code: format!("check1 : ({want}) -> ({answer})\ncheck1 x = x\n\ncheck2 : ({answer}) -> ({want})\ncheck2 x = x"),
         fails: format!("`{answer}` is not the type wanted"),
     }]
+}
+
+/// What checks a typed answer as it is typed in the answer box: first that
+/// it is a type at all (not half typed, nor naming what is not in scope
+/// yet, nor short of an argument), and then as [`typed_checks`] does.
+pub fn live_typed_checks(answer: &str, want: &str) -> Vec<CheckStep> {
+    let mut steps = vec![CheckStep::Complete { answer: answer.to_string(), code: format!("check0 : ({answer}) -> ({answer})\ncheck0 x = x") }];
+    steps.extend(typed_checks(answer, want));
+    steps
+}
+
+/// What the answer box says of `said`, for a prediction made of words: not
+/// an answer yet until a word or phrase of either list, or a number, is in
+/// it, and then whether [`says`] takes it.
+pub fn heard(said: &str, yes: &[String], no: &[String]) -> Verdict {
+    let number = said.split(|c: char| !c.is_alphanumeric()).any(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()));
+    let either = says(said, yes, &[]) || says(said, no, &[]);
+    if !number && !either {
+        Verdict::Unfinished(String::new())
+    } else if says(said, yes, no) {
+        Verdict::Right(Vec::new())
+    } else {
+        Verdict::Wrong(format!("not \"{}\"", said.trim()))
+    }
 }
 
 /// Whether `said` answers a prediction made of words: one of `yes` is in
@@ -278,6 +317,17 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_asking_for_a_prediction_points_to_the_answer_box() {
+        for l in &course().lessons {
+            let text = text_of(&l.file).unwrap_or_default();
+            assert!(!text.contains(":answer"), "{} still says :answer", l.id);
+            if l.kind == Kind::Predict {
+                assert!(text.contains("answer box"), "{} does not say where to answer", l.id);
+            }
+        }
+    }
+
+    #[test]
     fn a_word_answer_is_found_whatever_is_around_it() {
         let yes = vec!["two equations".to_string(), "2".to_string()];
         let no = vec!["three".to_string()];
@@ -285,5 +335,41 @@ mod tests {
         assert!(says("two equations, I think", &yes, &no));
         assert!(!says("2 or three", &yes, &no));
         assert!(!says("twenty", &yes, &no));
+    }
+
+    #[test]
+    fn a_word_answer_is_unfinished_until_a_word_either_way_or_a_number_is_in_it() {
+        let yes = vec!["2".to_string(), "two".to_string()];
+        let no = vec!["three".to_string(), "not".to_string()];
+        assert!(matches!(heard("", &yes, &no), Verdict::Unfinished(_)));
+        assert!(matches!(heard("tw", &yes, &no), Verdict::Unfinished(_)));
+        assert!(matches!(heard("I think", &yes, &no), Verdict::Unfinished(_)));
+        assert!(matches!(heard("two", &yes, &no), Verdict::Right(_)));
+        assert!(matches!(heard("I think 2", &yes, &no), Verdict::Right(_)));
+        assert!(matches!(heard("three", &yes, &no), Verdict::Wrong(_)));
+        assert!(matches!(heard("not two", &yes, &no), Verdict::Wrong(_)));
+        // a number neither list has is still an answer, and wrong
+        assert!(matches!(heard("4", &yes, &no), Verdict::Wrong(_)));
+    }
+
+    #[test]
+    fn no_lesson_answered_in_words_turns_red_on_the_way_to_its_answer() {
+        for l in &course().lessons {
+            let Some(Answer::Said(yes, no)) = &l.answer else { continue };
+            assert!(matches!(heard(&l.solution, yes, no), Verdict::Right(_)), "{}: its solution", l.id);
+            assert!(matches!(heard(&l.wrong, yes, no), Verdict::Wrong(_)), "{}: its wrong answer", l.id);
+            for cut in (1..l.solution.len()).filter(|&n| l.solution.is_char_boundary(n)) {
+                let part = &l.solution[..cut];
+                assert!(!matches!(heard(part, yes, no), Verdict::Wrong(_)), "{}: `{part}` on the way is wrong", l.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_typed_answer_is_first_checked_to_be_a_type_at_all() {
+        let steps = live_typed_checks("Vec (S Z)", "Vec (S Z) Bool");
+        assert!(matches!(steps.first(), Some(CheckStep::Complete { code, .. }) if code.contains("check0 : (Vec (S Z)) -> (Vec (S Z))")));
+        // and then as `:answer` checks it
+        assert_eq!(steps.len(), 1 + typed_checks("Vec (S Z)", "Vec (S Z) Bool").len());
     }
 }
