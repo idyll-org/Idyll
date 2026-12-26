@@ -73,10 +73,12 @@ impl Checker {
     /// before anything after it has it in scope. `top` is its recursive
     /// group, if it is in one, in `ctx`: whether that is seen to end, as far
     /// as what is inside it is concerned.
-    pub(super) fn close_definition(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
+    /// `views` are those of its instances that have a part left out (see
+    /// [`Checker::without_div_parts`]), without it.
+    pub(super) fn close_definition(&mut self, ctx: &Ctx, top: &[Member], views: &[(usize, Rc<Core>)]) -> bool {
         self.settle_definition();
         self.report_unsolved_metas();
-        self.judge_closed(ctx, top)
+        self.judge_closed(ctx, top, views)
     }
 
     /// The end of a type in `ctx` that nothing follows, a signature's (which
@@ -94,7 +96,7 @@ impl Checker {
         self.report_unsaid(open, binds);
         // (a `_` something in it filled in)
         self.report_holes();
-        self.judge_closed(ctx, &[]);
+        self.judge_closed(ctx, &[], &[]);
     }
 
     /// A type just closed, `core`, with what was found of it in its place:
@@ -106,7 +108,7 @@ impl Checker {
     /// What every declaration comes to, once what it left open is settled:
     /// what was decided of something not known then, decided again; and then
     /// nothing is unknown, and what is defined inside it is judged.
-    fn judge_closed(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
+    fn judge_closed(&mut self, ctx: &Ctx, top: &[Member], views: &[(usize, Rc<Core>)]) -> bool {
         self.check_solutions();
         self.check_linear_wants();
         self.check_row_wants();
@@ -117,7 +119,7 @@ impl Checker {
             debug_assert!(false, "{what} outlived its declaration");
             self.error(NodeId(0), TypeErrorKind::Outlived(what));
         }
-        self.judge_nested(ctx, top)
+        self.judge_nested(ctx, top, views)
     }
 
     /// Something left open in what has been closed, if anything is: nothing
@@ -189,7 +191,7 @@ impl Checker {
     ///
     /// A type has terms in it, and so may have any of this, as a definition
     /// does: a constructor's, an operation's, a native's.
-    fn judge_nested(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
+    fn judge_nested(&mut self, ctx: &Ctx, top: &[Member], views: &[(usize, Rc<Core>)]) -> bool {
         let nested = std::mem::take(&mut self.nested);
         let mark = std::mem::replace(&mut self.rec_closed, self.rec_defs.len());
         if nested.is_empty() {
@@ -223,7 +225,8 @@ impl Checker {
         // for what is at the top level, and so every call of it given that
         let base = ctx.lvl;
         let at: HashMap<usize, Lvl> = nested.iter().map(|n| (n.unique, n.ctx.lvl)).collect();
-        let defs: Vec<(usize, Lvl, Rc<Core>)> = self.rec_defs[mark..].iter().map(|d| (d.unique, d.lvl, d.core.clone())).collect();
+        let seen = |d: &super::RecDef| views.iter().find(|(u, _)| *u == d.unique).map_or(&d.core, |(_, v)| v).clone();
+        let defs: Vec<(usize, Lvl, Rc<Core>)> = self.rec_defs[mark..].iter().map(|d| (d.unique, d.lvl, seen(d))).collect();
         let lifted: Vec<(usize, Rc<Core>)> = defs
             .iter()
             .map(|(u, lvl, core)| {
@@ -257,7 +260,8 @@ impl Checker {
         let mut calls = vec![Vec::new(); lifted.len()];
         // (with what is shared kept so, and no data of literals computed:
         // see `Checker::judging`)
-        let bodies: Vec<Rc<Core>> = self.judging(|| {
+        let judged = |group: &[(usize, Rc<Core>)]| super::judging::Group::of(ctx, group, &lifted);
+        let bodies: Vec<Rc<Core>> = self.judging(judged(&lifted), || {
             self.sharing(|| self.consing(|| lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect()))
         });
         for (i, body) in bodies.iter().enumerate() {
@@ -272,12 +276,17 @@ impl Checker {
                 }
             });
         }
+        // (what is vouched for ends, whatever it calls, and vouches for
+        // nothing it goes round with)
+        let vouched: Vec<bool> = lifted.iter().map(|(u, _)| self.terminating.contains(u)).collect();
+        for (i, of) in calls.iter_mut().enumerate() {
+            of.retain(|&to| !vouched[i] && !vouched[to]);
+        }
         let mut opaque: HashSet<usize> = HashSet::new();
         for round in super::positivity::strongly_connected(&calls) {
             let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();
             let across = members.iter().any(|u| home(*u) != home(members[0]));
-            let vouched = members.iter().any(|u| self.terminating.contains(u) || failed.contains(u));
-            if !across || vouched {
+            if !across || members.iter().any(|u| failed.contains(u)) {
                 continue;
             }
             let silent = members.iter().all(|u| {
@@ -290,6 +299,10 @@ impl Checker {
                     round.iter().map(|&i| (lifted[i].0, &bodies[i], super::termination::arity(&lifted[i].1))).collect();
                 let ended = self.all_end(base, &group);
                 if ended.ends {
+                    continue;
+                }
+                let members: Vec<(usize, Rc<Core>)> = round.iter().map(|&i| lifted[i].clone()).collect();
+                if self.follow(ctx, judged(&members), &lifted) {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
@@ -314,6 +327,17 @@ impl Checker {
         !top.iter().any(|(u, ..)| opaque.contains(u))
     }
 
+    /// What an instance's type says it is of, `Show (List a)`; `None` if it
+    /// is no instance's.
+    pub(super) fn instance_said(&self, mut lvl: Lvl, ty: &VTy) -> Option<Rc<Core>> {
+        let mut ty = self.force(ty.clone());
+        while let Value::Pi { name, icit: idyllic_ast::Icit::Auto | idyllic_ast::Icit::Implicit, cod, .. } = &*ty.clone() {
+            ty = self.force(self.apply(cod, vvar(lvl, name.clone())));
+            lvl += 1;
+        }
+        matches!(&*ty, Value::Opaque(t, ..) if self.traits.contains(t)).then(|| self.quote(lvl, ty))
+    }
+
     /// A definition not seen to end reported, unless its type says so or it
     /// is vouched for, or it has been.
     pub(super) fn may_not_end(&mut self, lvl: Lvl, (unique, name, node): (usize, &str, NodeId), ty: &VTy, members: &[(usize, Rc<Core>)], counted: Counted) {
@@ -322,7 +346,9 @@ impl Checker {
             return;
         }
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
-        if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
+        if let Some(of) = self.instance_said(lvl, ty) {
+            self.error(node, TypeErrorKind::InstanceMayNotTerminate(of));
+        } else if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
             self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted));
         }
     }

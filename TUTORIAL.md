@@ -3059,6 +3059,14 @@ That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
 isn't computed inside a type, which only a recursion seen to end is.
 
+An instance is held to the same: a method that calls itself, or is called
+by what it calls, must give it something smaller each time round. `show
+(Rose x kids) = show x ++ show kids` does, through the instance for lists,
+which calls it with pieces of `kids`. What a function gives, as in `show
+(reverse kids)`, is not known to be made of such pieces. A method that may
+not end says `! Div` in the trait, and `@terminating`, on the line before
+`instance`, vouches for one that does. What `@derive` writes needs neither.
+
 ### Types are total
 
 Nothing with effects gets into a type. A type is checked by computing
@@ -5304,7 +5312,7 @@ input can still be checked.
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
-| `@terminating` | before a signature: the definition ends, though the checker can't see why |
+| `@terminating` | before a signature or an instance: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |

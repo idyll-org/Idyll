@@ -1688,16 +1688,16 @@ impl Checker {
                 continue;
             }
             ctx = self.declare_constant(&ctx, &b.name, signature.value);
-            self.ahead.insert(u);
+            self.ahead.insert(u, true);
         }
         ctx
     }
 
-    /// A search took the hint `u`: if it is one declared ahead and not yet
-    /// checked, the top-level definitions being checked need it.
+    /// A search took the hint `u`: if it is one declared ahead, the
+    /// top-level definitions being checked need it.
     pub(super) fn note_ahead(&mut self, u: usize) {
-        if self.ahead.contains(&u) {
-            let users: Vec<(usize, usize)> = self.top_group.iter().map(|&user| (user, u)).collect();
+        if let Some(&unchecked) = self.ahead.get(&u) {
+            let users: Vec<(usize, usize, bool)> = self.top_group.iter().map(|&user| (user, u, unchecked)).collect();
             self.ahead_uses.extend(users);
         }
     }
@@ -1789,7 +1789,7 @@ impl Checker {
                 self.record(b.id, quoted);
                 // and nothing after it sees it with anything unknown in it
                 if self.lets == 0 {
-                    self.close_definition(ctx, &[]);
+                    self.close_definition(ctx, &[], &[]);
                 }
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
@@ -1837,7 +1837,7 @@ impl Checker {
                     // (a hint declared ahead is now being checked)
                     if self.lets == 0 {
                         if let Some(u) = b.name.unique {
-                            self.ahead.remove(&u);
+                            self.ahead.entry(u).and_modify(|unchecked| *unchecked = false);
                         }
                     }
                 }
@@ -1886,7 +1886,11 @@ impl Checker {
                     members = members.into_iter().map(|(u, core)| (u, self.resolve(&core, ctx_rec.lvl))).collect();
                     members = members.into_iter().map(|(u, core)| (u, self.specialize(&ctx_rec, &core, ctx_rec.lvl))).collect();
                     views = views.into_iter().map(|v| v.map(|v| self.specialize(&ctx_rec, &self.resolve(&v, ctx_rec.lvl), ctx_rec.lvl))).collect();
-                    sound = self.close_definition(&ctx_rec, &named);
+                    let traits = named.iter().filter(|(_, _, _, ty)| self.instance_said(ctx_rec.lvl, ty).is_some()).map(|(u, ..)| *u);
+                    let traits: HashSet<usize> = traits.collect();
+                    let seen: Vec<(usize, Rc<Core>)> =
+                        members.iter().zip(&views).filter(|((u, _), _)| traits.contains(u)).filter_map(|((u, _), v)| Some((*u, v.clone()?))).collect();
+                    sound = self.close_definition(&ctx_rec, &named, &seen);
                     // an instance with no parameters: what of it a method
                     // call can be made into
                     for (u, core) in &members {
@@ -1902,7 +1906,8 @@ impl Checker {
                 //    opaque. (Checking it normalises each body, which for
                 //    `Std.Json`'s parsers, combinators unfolded into
                 //    combinators, took most of the time Std took to check.)
-                //    An instance is vouched for too, and is checked as ever.
+                //    An instance that is vouched for, or derived, is checked,
+                //    and nothing is said of it.
                 let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)
@@ -2016,6 +2021,11 @@ impl Checker {
         }
     }
 
+    /// Whether a row has `Div` in it.
+    pub(super) fn says_div(&self, row: &Rc<Value>) -> bool {
+        self.row_parts(row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
+    }
+
     /// Whether a type says `! Div` where a call with `arity` arguments gets
     /// to, or one with more: on the function type those arguments use up
     /// last, or on one it gives. A definition by `arity` lambdas may be
@@ -2036,7 +2046,7 @@ impl Checker {
             let row;
             (ty, row) = self.split_comp(self.apply(cod, vvar(lvl + given, name.clone())));
             given += 1;
-            if given >= arity && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div))) {
+            if given >= arity && self.says_div(&row) {
                 return true;
             }
         }
@@ -2835,7 +2845,7 @@ impl Checker {
                 self.note_held(&ctx2, nid, Some(&name), dom, &usage);
                 // (whether what it does may not end, which only running it
                 // with `Div` allowed does: see `without_div_parts`)
-                let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
+                let div = self.says_div(&effects);
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
                 if div {

@@ -109,7 +109,9 @@ pub mod grade;
 mod elab;
 mod eval;
 mod exports;
+mod follow;
 pub mod handlers;
+mod judging;
 mod linear;
 mod literals;
 mod nats;
@@ -554,6 +556,8 @@ pub enum TypeErrorKind {
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
     MayNotTerminate(String, termination::Counted),
+    /// an instance, of this, a method of which is not seen to end
+    InstanceMayNotTerminate(Rc<Core>),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -1056,6 +1060,9 @@ impl TypeError {
                     termination::Counted::Up | termination::Counted::No => div,
                 })
             }
+            TypeErrorKind::InstanceMayNotTerminate(of) => Diagnostic::error(format!("instance {of} may not terminate"))
+                .label(here, "a method of it calls itself, or may, and no argument gets smaller on every round")
+                .help("a method that may not end says so in the trait, with ! Div on its type; @terminating before the instance says that this one does end, though it cannot be seen to"),
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))
@@ -1523,6 +1530,13 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: persistent::Shared<Vec<RecDef>>,
+    /// where each is in that, as far as was looked; those of the packages
+    /// depended on; and what was found of them (see [`judging`])
+    rec_index: std::cell::RefCell<(usize, HashMap<usize, usize>)>,
+    recursions: Rc<Vec<judging::Recursions>>,
+    definitions: std::cell::RefCell<HashMap<usize, Rc<judging::Definition>>>,
+    /// whether a group's calls are being looked for now
+    judged: std::cell::Cell<bool>,
     /// the next of the module's uniques, for what checking makes more of (see
     /// [`Checker::declare_recursive`])
     next_unique: usize,
@@ -1699,13 +1713,13 @@ pub struct Checker {
     hint_heads: Rc<std::cell::RefCell<auto::HintHeads>>,
     deferred_autos: Vec<auto::DeferredAuto>,
     /// The package's hints declared by their signatures before any
-    /// definition is checked, and not yet checked themselves; the
-    /// top-level group being checked; and each time a search there took
-    /// one of them, the group's definitions with it (see
-    /// [`TypeCheckResult::ahead`]).
-    ahead: HashSet<usize>,
+    /// definition is checked, and whether each is still to be checked
+    /// itself; the top-level group being checked; and each time a search
+    /// there took one of them, the group's definitions with it, and whether
+    /// it was (see [`TypeCheckResult::ahead`]).
+    ahead: HashMap<usize, bool>,
     top_group: Vec<usize>,
-    ahead_uses: Vec<(usize, usize)>,
+    ahead_uses: Vec<(usize, usize, bool)>,
     /// how many of those at the front are known to wait still (see
     /// [`auto::Waiting`])
     autos_waiting: auto::Waiting,
@@ -1944,9 +1958,9 @@ pub struct TypeCheckResult {
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
-    /// Each search that took one of the package's hints before that hint
-    /// was checked, as the definition it was made in and the hint: a
-    /// definition and the hint it needs, which the dependency order did not
+    /// Each search that took one of the package's hints, as the definition
+    /// it was made in and the hint, if one took a hint before that hint was
+    /// checked: a definition and the hint it needs, which the dependency order did not
     /// see, as a search finds what nothing names. Hints are declared by
     /// their signatures before anything is checked, so that what wants one
     /// finds it whatever order they are written in; but what uses a hint
@@ -2018,6 +2032,10 @@ pub fn check_module_placed(
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new().into(),
+        rec_index: Default::default(),
+        recursions: Default::default(),
+        definitions: Default::default(),
+        judged: Default::default(),
         next_unique: m.uniques.1,
         ctors: HashMap::new().into(),
         dtors: HashMap::new().into(),
@@ -2026,7 +2044,7 @@ pub fn check_module_placed(
         positive_params: HashMap::new().into(),
         covariant_params: HashMap::new().into(),
         natives: HashMap::new(),
-        terminating: m.terminating.clone(),
+        terminating: m.terminating.difference(&m.judged).copied().collect(),
         linear: false,
         constants: HashMap::new().into(),
         linear_datas: HashMap::new(),
@@ -2076,7 +2094,7 @@ pub fn check_module_placed(
         match_patterns: m.match_patterns.clone(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
-        ahead: HashSet::new(),
+        ahead: HashMap::new(),
         top_group: Vec::new(),
         ahead_uses: Vec::new(),
         autos_waiting: Default::default(),
@@ -2232,7 +2250,7 @@ pub fn check_module_placed(
             // (its type shown with what is not known of it as unknown)
             tc.settle_definition();
             let ty = tc.quote(ctx.lvl, ty);
-            tc.close_definition(&ctx, &[]);
+            tc.close_definition(&ctx, &[], &[]);
             Some((core, ty))
         }
         // `main ()`
@@ -2261,7 +2279,7 @@ pub fn check_module_placed(
     // instances of traits: where they live, and that no two overlap
     tc.check_instances(&ctx, m);
     tc.linear_top_level(&ctx, &m.groups, &owed, uses);
-    tc.close_definition(&ctx, &[]);
+    tc.close_definition(&ctx, &[], &[]);
     // the prelude's own definitions, which come first
     let prelude_lets: Vec<(String, Rc<Core>)> = m
         .groups
@@ -2425,7 +2443,10 @@ pub fn check_module_placed(
         extracts: m.extracts.clone(),
         pure,
         catalog,
-        ahead: std::mem::take(&mut tc.ahead_uses),
+        ahead: match std::mem::take(&mut tc.ahead_uses) {
+            uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
+            _ => Vec::new(),
+        },
         typer: typer::Typer::new(tc),
     }
 }

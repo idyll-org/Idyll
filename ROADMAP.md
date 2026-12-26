@@ -614,8 +614,9 @@ from what `idyll.lock` pinned.
   function per method reading it off the record found for it (`describe :
   {a : Type} -> {auto self : Describe a} -> a -> String`), and a definition
   per default, `Describe.#twice`, of the method's type. `instance C a => T
-  (List a) where` and equations is a `@hint`, `@terminating` recursive
-  definition (it finds itself, for recursion at its own type) whose body
+  (List a) where` and equations is a `@hint` recursive definition (it
+  finds itself, for recursion at its own type, and is judged to end as any
+  other is, or vouched for by `@terminating`) whose body
   is the record with the trait's arguments given, so that its fields are
   checked against known types: each method's equations one lambda over a
   `case`, a method left out the default applied to the instance itself

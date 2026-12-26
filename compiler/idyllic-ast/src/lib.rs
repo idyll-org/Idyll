@@ -317,8 +317,11 @@ pub struct Program {
     /// attribute says (a data type's or an effect's is on it)
     pub visibility: Vec<(Ident, Visibility)>,
     /// the definitions `@terminating` says end, though the checker cannot
-    /// see why
+    /// see why; and every instance
     pub terminating: Vec<Ident>,
+    /// the instances of those that nothing says end: written by hand, with
+    /// no `@terminating`, and judged as any definition is
+    pub judged: Vec<Ident>,
     /// the definitions `@test` makes tests, which `idyll test` runs
     pub tests: Vec<Ident>,
     /// the functions `@export` makes C's to call, each with the name C
