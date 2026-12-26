@@ -627,8 +627,8 @@ pub mod shape {
     /// anything.  Implicit binders (`{a : Type} ->`), named ones (`(n : Int)
     /// ->`) and grades (`[] Int`, `a [2]`) are read and left out; an
     /// effect's `!` is where comparing stops.  An auto binder (`{auto d :
-    /// Display a} ->`, `Display a =>`) names an interface the query asks
-    /// for.
+    /// Display a} ->`, `Display a =>`, or several, `(Display a, Debug a) =>`)
+    /// names an interface the query asks for.
     pub fn parse(query: &str) -> Sig {
         let mut p = Parser { tokens: lex(query), at: 0, vars: HashMap::new(), context: Vec::new() };
         let (args, result) = match p.arrow() {
@@ -640,6 +640,9 @@ pub mod shape {
         context.dedup();
         Sig { context, args, result }
     }
+
+    /// What a tuple's type is, in the prelude.
+    const PAIR: &str = "Pair";
 
     #[derive(Debug, Clone, PartialEq)]
     enum Tok {
@@ -653,6 +656,7 @@ pub mod shape {
         OpenBrace,
         CloseBrace,
         Colon,
+        Comma,
         Bang,
         Upper(String),
         Lower(String),
@@ -676,7 +680,7 @@ pub mod shape {
                     out.push(Tok::FatArrow);
                     i += 2;
                 }
-                '(' | ')' | '[' | ']' | '{' | '}' | ':' | '!' => {
+                '(' | ')' | '[' | ']' | '{' | '}' | ':' | ',' | '!' => {
                     out.push(match c {
                         '(' => Tok::Open,
                         ')' => Tok::Close,
@@ -685,6 +689,7 @@ pub mod shape {
                         '{' => Tok::OpenBrace,
                         '}' => Tok::CloseBrace,
                         ':' => Tok::Colon,
+                        ',' => Tok::Comma,
                         _ => Tok::Bang,
                     });
                     i += 1;
@@ -772,9 +777,7 @@ pub mod shape {
             let first = self.binder().unwrap_or_else(|| self.app());
             // `Display a =>`: the same, unnamed
             if self.eat(&Tok::FatArrow) {
-                if let Ty::Con(name, _) = first {
-                    self.context.push(name);
-                }
+                self.asked_for(first);
                 return if self.starts_type() { self.arrow() } else { Ty::Any };
             }
             if !self.eat(&Tok::Arrow) {
@@ -788,6 +791,15 @@ pub mod shape {
                     Ty::Fun(args, result)
                 }
                 result => Ty::Fun(vec![first], Box::new(result)),
+            }
+        }
+
+        /// The interface before a `=>`, or each of a list of them.
+        fn asked_for(&mut self, t: Ty) {
+            match t {
+                Ty::Con(name, args) if name == PAIR => args.into_iter().for_each(|a| self.asked_for(a)),
+                Ty::Con(name, _) => self.context.push(name),
+                _ => {}
             }
         }
 
@@ -864,9 +876,14 @@ pub mod shape {
                     if self.eat(&Tok::Close) {
                         return Ty::Con("()".into(), Vec::new());
                     }
-                    let inner = self.arrow();
+                    // `(a, b, c)` is `(a, (b, c))`
+                    let mut items = vec![self.arrow()];
+                    while self.eat(&Tok::Comma) {
+                        items.push(self.arrow());
+                    }
                     self.eat(&Tok::Close);
-                    inner
+                    let last = items.pop().unwrap_or(Ty::Any);
+                    items.into_iter().rev().fold(last, |rest, a| Ty::Con(PAIR.into(), vec![a, rest]))
                 }
                 // punctuation where a type should be: `!` starts an effect,
                 // which is the end of what is compared; anything else is a
@@ -1197,6 +1214,26 @@ pub mod shape {
             assert_eq!(s.result, Ty::Con("String".into(), vec![]));
             // nothing after the `=>` yet is anything
             assert_eq!(sig("Display a =>").result, Ty::Any);
+        }
+
+        #[test]
+        fn a_list_of_interfaces_asks_for_each() {
+            let both = vec!["Debug".to_string(), "Display".to_string()];
+            let s = sig("{a : Type} -> (Display a, Debug a) => a -> String");
+            assert_eq!(s, sig("{a : Type} -> Display a => Debug a => a -> String"));
+            assert_eq!(s.context, both);
+            assert_eq!(sig("((Display a, Debug a), Eq (a, b)) => a").context, ["Debug", "Display", "Eq"]);
+            // one in parentheses, and a list not typed to its end
+            assert_eq!(sig("(Display a) => a -> String"), sig("Display a => a -> String"));
+            assert_eq!(sig("(Display a, Debug a) =>").context, both);
+        }
+
+        #[test]
+        fn a_tuple_is_the_pair_it_is() {
+            let int = || Ty::Con("Int".into(), vec![]);
+            let pair = |a, b| Ty::Con("Pair".into(), vec![a, b]);
+            assert_eq!(sig("(Int, Int) -> Int").args, vec![pair(int(), int())]);
+            assert_eq!(sig("Int -> (Int, Int, Int)").result, pair(int(), pair(int(), int())));
         }
 
         #[test]
