@@ -1,11 +1,7 @@
--- The standard library's sources and the prelude, as the compiler has them
+-- The standard library's sources, as the compiler has them
 -- (`idyllic/src/stdlib.rs`'s `MODULES`, read in with `includeStr`): what
 -- every build compiles first, with no file to find. Each module with its
 -- path in `Std`, the root's empty, in `MODULES`' order.
-
-@pub
-preludeSource : String
-preludeSource = includeStr "../../compiler/idyllic/src/prelude.idl"
 
 @pub
 stdSources : List (String, String)
@@ -22,6 +18,7 @@ stdSources =
     ("Collections.List", includeStr "../../lib/Std/src/Collections/List.idl") ::
     ("Collections.Map", includeStr "../../lib/Std/src/Collections/Map.idl") ::
     ("Collections.MArray", includeStr "../../lib/Std/src/Collections/MArray.idl") ::
+    ("Collections.Sequence", includeStr "../../lib/Std/src/Collections/Sequence.idl") ::
     ("Collections.Set", includeStr "../../lib/Std/src/Collections/Set.idl") ::
     ("Collections.Tree", includeStr "../../lib/Std/src/Collections/Tree.idl") ::
     ("Collections.UnionFind", includeStr "../../lib/Std/src/Collections/UnionFind.idl") ::
@@ -29,7 +26,10 @@ stdSources =
     ("Collections.Vector", includeStr "../../lib/Std/src/Collections/Vector.idl") ::
     ("Compact", includeStr "../../lib/Std/src/Compact.idl") ::
     ("Console", includeStr "../../lib/Std/src/Console.idl") ::
+    ("Debug", includeStr "../../lib/Std/src/Debug.idl") ::
     ("Dec", includeStr "../../lib/Std/src/Dec.idl") ::
+    ("Display", includeStr "../../lib/Std/src/Display.idl") ::
+    ("Eff", includeStr "../../lib/Std/src/Eff.idl") ::
     ("Either", includeStr "../../lib/Std/src/Either.idl") ::
     ("Elab", includeStr "../../lib/Std/src/Elab.idl") ::
     ("Eq", includeStr "../../lib/Std/src/Eq.idl") ::
@@ -45,6 +45,7 @@ stdSources =
     ("Low.Host", includeStr "../../lib/Std/src/Low/Host.idl") ::
     ("Ffi", includeStr "../../lib/Std/src/Ffi.idl") ::
     ("Maybe", includeStr "../../lib/Std/src/Maybe.idl") ::
+    ("Num", includeStr "../../lib/Std/src/Num.idl") ::
     ("Num.BigInt", includeStr "../../lib/Std/src/Num/BigInt.idl") ::
     ("Net", includeStr "../../lib/Std/src/Net.idl") ::
     ("Num.Bits", includeStr "../../lib/Std/src/Num/Bits.idl") ::
@@ -52,8 +53,11 @@ stdSources =
     ("Num.Float", includeStr "../../lib/Std/src/Num/Float.idl") ::
     ("Num.Int", includeStr "../../lib/Std/src/Num/Int.idl") ::
     ("Num.Nat", includeStr "../../lib/Std/src/Num/Nat.idl") ::
+    ("Num.Sized", includeStr "../../lib/Std/src/Num/Sized.idl") ::
+    ("Ops", includeStr "../../lib/Std/src/Ops.idl") ::
     ("Ordering", includeStr "../../lib/Std/src/Ordering.idl") ::
     ("Path", includeStr "../../lib/Std/src/Path.idl") ::
+    ("Prelude", includeStr "../../lib/Std/src/Prelude.idl") ::
     ("Process", includeStr "../../lib/Std/src/Process.idl") ::
     ("Random", includeStr "../../lib/Std/src/Random.idl") ::
     ("Ref", includeStr "../../lib/Std/src/Ref.idl") ::
