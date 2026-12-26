@@ -451,7 +451,7 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   one package growing changes no other; the program lowered to Cut is kept
   under `target/<profile>/cut`, by the fingerprint of the package it is
   of, and Glade keeps the bytecode it compiles it to beside it (2026-12-21:
-  a second run of `boot/` went from two minutes, nearly all of it lowering
+  a second run of `IdyllBoot/` went from two minutes, nearly all of it lowering
   and Glade compiling, to a quarter of a second). Profiles choose the back end: debug
   runs on Glade, release builds an executable with Silo into
   `target/release/native/` (falling back to Glade where there is no
@@ -948,7 +948,7 @@ one `Ord` is rejected when used with another (`std.rs`).
   `secureInt` and `secureBetween` over it, which `withSeed` leaves alone.
   Meadow's check of a handler of `Entropy` outside a test (a warning in
   the package being built, an error in a dependency, `@handlesEntropy` to
-  say it is meant) is not ported: it wants a new attribute, which boot/'s
+  say it is meant) is not ported: it wants a new attribute, which IdyllBoot/'s
   parser and renamer would have to match, and a package's place in its
   workspace in the checker.
   The operator traits and `effect Eff` are the prelude's own, not Std
@@ -1990,12 +1990,12 @@ same answers as the back end's reference interpreter (`cut-corpus/`,
 
 **Removed 2026-12-21** (Chris): front/ is gone from
 the repository, the Rust driver (`idyll-driver/`) is the `idyll` released
-and installed, and the compiler written in Idyll (`boot/`, below) takes
+and installed, and the compiler written in Idyll (`IdyllBoot/`, below) takes
 over from front/ as the second compiler held to the Rust one. What front/
 had and the Rust compiler has not (the language server, the agent server,
-tactic mode, the course, a few REPL commands) is listed in boot/'s section,
-to be ported there, from front/'s source, moved unbuilt to `boot/port/front/`
-(`boot/port/README.md`). What follows is the record of front/ as it was.
+tactic mode, the course, a few REPL commands) is listed in IdyllBoot/'s section,
+to be ported there, from front/'s source, moved unbuilt to `IdyllBoot/port/front/`
+(`IdyllBoot/port/README.md`). What follows is the record of front/ as it was.
 
 **Decided 2026-10-15** (Chris): Idyll's compiler is written again, with
 [Lingua](https://github.com/idyll-org/Lingua), as the package `front/`. It
@@ -2192,20 +2192,20 @@ and Silo run with the answers the CEK machine gives. Done 2026-10-21, and
 whole packages too, Std's users among them. What is left is front/'s own
 driver (`idyll run` as front/), its REPL, and error messages compared.
 
-## The compiler in Idyll: `boot/`
+## The compiler in Idyll: `IdyllBoot/`
 
 **Begun 2026-12-16** (Chris: eventually Idyll and both runtimes
 written in Idyll, the runtimes matching the Rust ones exactly in the
 low-level fragment). Idyll's compiler written again in Idyll, so that Idyll
-builds itself: the package `boot/` (`IdyllBoot`), ported from the Rust
+builds itself: the package `IdyllBoot/` (`IdyllBoot`), ported from the Rust
 compiler pass by pass and held to it by `compiler/idyllic/tests/boot.rs`,
-on the corpus front/ was held to, with boot/ built by the Rust compiler as
-native code. `boot/README.md` has it pass by pass.
+on the corpus front/ was held to, with IdyllBoot/ built by the Rust compiler as
+native code. `IdyllBoot/README.md` has it pass by pass.
 
 - [x] **Tokens and layout** (`Lex.idl`, `Layout.idl`): logos's longest
   match and priorities written out by hand, strings with holes as the Rust
   lexer reads them, and `idyllic-layout` as it is. Every program agrees,
-  token for token: the corpus, boot/'s own sources and the corners of the
+  token for token: the corpus, IdyllBoot/'s own sources and the corners of the
   lexical grammar (1893).
 - [x] **Parsing** (`Parse.idl`, `Items.idl`; 2026-12-19): chumsky's
   combinators written again with the same meaning (backtracking
@@ -2216,15 +2216,15 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
-- [x] `@cfg(..)` (2026-12-21; in boot/ 2026-12-22): read and evaluated
+- [x] `@cfg(..)` (2026-12-21; in IdyllBoot/ 2026-12-22): read and evaluated
   as `idyllic-parser` does (`src/cfg.rs`, `Cfg.idl`), against a
-  configuration given to boot/ (`--cfg KEY`; the harness gives both sides
+  configuration given to IdyllBoot/ (`--cfg KEY`; the harness gives both sides
   a fixed one, not the machine's), with the attributes for a derive
   (#93's) on items and constructors. No corpus program and no REPL
   example of TUTORIAL.md has one (the tutorial's are file listings, which
   the harness does not read): 83 corners are compared under six
   configurations. What it waits on in the driver (features, `--target`,
-  fingerprints) is boot/port/README.md's.
+  fingerprints) is IdyllBoot/port/README.md's.
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with
@@ -2235,7 +2235,7 @@ native code. `boot/README.md` has it pass by pass.
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
 - [x] **`includeStr`** in the renamer (the Rust one's since 2026-12-21;
-  boot/'s since 2026-12-22, `--dir` naming the files' directory, 31
+  IdyllBoot/'s since 2026-12-22, `--dir` naming the files' directory, 31
   corners and a package compared; what is recorded of the files embedded,
   for the cache, waits on the driver):
   `includeStr "path"`, with nothing of that name in scope, is the text of
@@ -2255,8 +2255,8 @@ native code. `boot/README.md` has it pass by pass.
   93 corners (the renamer's, and 22 of grouping, hints, superclasses and
   data types among definitions).
 - [x] **Views, `with` and `@match_pattern`** (the Rust compiler's since
-  2026-12-22, #139; boot/'s since 2026-12-22): every pass as
-  docs/VIEWS.md's *For boot/* lists it, the equation `with` in the layout
+  2026-12-22, #139; IdyllBoot/'s since 2026-12-22): every pass as
+  docs/VIEWS.md's *For IdyllBoot/* lists it, the equation `with` in the layout
   to `abstract_over` and the unfolding of match patterns in the matcher,
   across packages too. No corpus program uses them yet: 13 corners of
   layout, 25 of parsing, 10 of renaming, 3 of dependency order, 35 checked
@@ -2281,7 +2281,7 @@ native code. `boot/README.md` has it pass by pass.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
 - [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had
   and the Rust compiler has not, ported from front/'s source (moved to
-  `boot/port/front/`, `boot/port/README.md`) once the passes they stand on
+  `IdyllBoot/port/front/`, `IdyllBoot/port/README.md`) once the passes they stand on
   are here; what stands on none, first:
   - [ ] the language server, `idyll lsp`, which the VS Code extension
     starts wherever an `idyll` serves it (it highlights until then): its
@@ -2298,8 +2298,8 @@ native code. `boot/README.md` has it pass by pass.
   - [ ] `:prove ?goal`, `:declarations`, `:theme`, the session checked as
     one program, entries run on the CEK machine where no runtime is;
   - [ ] `check` and `replay`.
-- [ ] **Self-hosting**: boot/ built by the Rust compiler (stage 1) builds
-  boot/ (stage 2), and stage 2's Cut of boot/ is stage 1's, byte for byte.
+- [ ] **Self-hosting**: IdyllBoot/ built by the Rust compiler (stage 1) builds
+  IdyllBoot/ (stage 2), and stage 2's Cut of IdyllBoot/ is stage 1's, byte for byte.
   The Rust compiler stays stage 0 until a release built without it has
   passed everything once.
 
