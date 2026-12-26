@@ -10,7 +10,7 @@ installed.
 | --- | --- |
 | [`tour/`](tour) | A tour of the language: data types, records and matching in a module of their own, generic arithmetic over any integer type, a sieve in a linear mutable array (`Std.St`), vectors and hash maps |
 | [`rps/`](rps) | Rock paper scissors: `Console` reads your moves and `Random` picks the machine's, both effects, so `idyll run -- --demo` plays a whole game with the moves given by `withInput` and the machine seeded |
-| [`miniml/`](miniml) | A toy ML parsed with `Std.String.Parse`, typed by Hindley-Milner (Algorithm J, type variables as shared `Ref` cells, levels for generalizing) and run by a tree-walking interpreter that ties `let rec` through a cell; `idyll run` is its REPL, `-- --demo` a session |
+| [`miniml/`](miniml) | A toy ML parsed with `Std.String.Parse`, typed by Hindley-Milner (Algorithm J, type variables kept in a `Std.Collections.UnionFind`, levels for generalizing) and run by a tree-walking interpreter that ties `let rec` through a cell; `idyll run` is its REPL, `-- --demo` a session |
 | [`hello/`](hello) | `main`, the console, command-line arguments (`idyll run -- Ada Grace`), and `Div` |
 | [`euler/`](euler) | Project Euler's first ten problems, one module each, `P1` to `P10`. Problem 10 sieves in a mutable array |
 | [`effects/`](effects) | Effects you declare yourself, and their handlers: a log kept, printed or thrown away, and backtracking search with an operation resumed many times (`@many`); also Std's `State`, `Exn` and `Yield` |
@@ -24,5 +24,6 @@ millions of writes to an array of two million, so even a plain `idyll run`
 builds it into native code.
 
 `idyll-driver/tests/examples.rs` builds every package here and checks what
-each prints. The front/ differentials (`compiler/idyllic/tests/front.rs`)
-take every `.idl` file here as a program as well.
+each prints. The tests that hold `IdyllBoot/` to the Rust compiler
+(`compiler/idyllic/tests/boot.rs`) take every `.idl` file here as a program
+as well.

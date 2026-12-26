@@ -246,6 +246,19 @@ fn attributes_are_kept_only_for_a_derive() {
 }
 
 #[test]
+fn allow_is_the_linters_and_the_compiler_passes_it_over() {
+    let allowed = errors("@allow(\"guards\", \"let-chain\")\nf : Int -> Int\nf n = if n < 0 then 0 else n\n\nf 1\n");
+    assert!(allowed.is_empty(), "{allowed:#?}");
+    // on a data type with a derive it is not the derive's
+    let data = errors("@allow(\"ctor-prefix\")\n@derive(PartialEq)\ndata T = TA | TB\n\n1\n");
+    assert!(data.is_empty(), "{data:#?}");
+    let number = errors("@allow(1)\nf : Int\nf = 1\n\n1\n");
+    assert!(number[0].contains("@allow takes the names of lints"), "{number:#?}");
+    let bare = errors("@allow\nf : Int\nf = 1\n\n1\n");
+    assert!(bare[0].contains("@allow takes the names of lints"), "{bare:#?}");
+}
+
+#[test]
 fn reflect_is_a_derive_of_the_standard_library() {
     let src = "use Std.Macro (deriveReflect)\nuse Std.Macro as M\n\n\
                @derive(Reflect, PartialEq)\n\

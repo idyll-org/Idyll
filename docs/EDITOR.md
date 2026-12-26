@@ -29,10 +29,9 @@ need not build), and nothing is fetched. A file that is not UTF-8 text
 cannot be read. It is quick: the largest file of Std
 takes about 30 milliseconds, start to end (see the end).
 
-The tree is front/'s: the grammar of front/'s `Syntax.mw`, rule for rule, as
-`idyll fmt` reads it (`idyllic-format`'s `tree`). Its nodes are what front/'s
-`idyll tree` wrote, and so its output is what that wrote, line for line: a
-reader of the one reads the other.
+The tree is the grammar's, rule for rule, as `idyll fmt` reads it
+(`idyllic-format`'s `tree`). Its nodes are those of front/, an earlier
+compiler, since removed, whose grammar is named below as front/'s.
 
 ```
 $ idyll tree src/Main.idl
@@ -528,6 +527,18 @@ module parses again.
   the prelude alone is not said. Each module of the package is told, open
   or not, and each open file is told, if only that nothing is wrong. An
   error in one module is never drawn in another.
+- **Lints** (in the same `publishDiagnostics`): what `idyll lint` finds
+  in each open file (docs/LINT.md), once the checker is done with its
+  package, with its package's `[lint]` table. Each has `source` `idyll
+  lint`, its rule as its `code`, and the style guide's rule as its
+  `codeDescription`; a hint has severity 4, which an editor draws faintly.
+  A file not open is not linted.
+- **Code actions** (`quickfix` and `source.fixAll.idyll`): for each lint
+  in the range asked about, a quick fix for each of its fixes, the safe
+  one preferred and an unsafe one saying so in its title; and, if the file
+  has any safe fix, "Fix all safe lints in the file", one edit of the
+  whole file as `idyll lint --fix` would write it (but for the package
+  being checked again, which `--fix` does). Only the file's text is read.
 - **Hover**: on a name, its type as the checker worked it out (or as the
   package that gives it compiled it), what it is (`value`, `type`,
   `constructor`, ... as `idyll names` has kinds), the module it is from if
@@ -589,13 +600,24 @@ module parses again.
   location where it is declared (Std's and the prelude's in their sources,
   written out as for a definition).
 - **Semantic tokens** (`full`): keywords, comments, strings, numbers,
-  operators and attributes (`decorator`) from the tree; each name by what it
-  resolved to: `parameter`, `variable` (a `let`, a pattern's, a value that is
-  no function), `function`, `method`, `property` (a field), `enumMember` (a
-  constructor), `event` (an effect's operation), `type`, `interface` (a
-  trait, an effect), and a qualified name's path as `namespace`. Modifiers:
-  `declaration` where the name is bound, `defaultLibrary` for Std's and the
-  prelude's.
+  `True` and `False` (`boolean`), operators, and attributes and
+  goals, `?name` (`decorator`), from the tree. The keywords are the compiler's own list
+  (`compiler/idyllic-lexer/src/keyword.rs`): a reserved word anywhere, and a
+  soft one (`record`, `return`, `auto`) where the parser reads it as a
+  keyword. Each name by what it resolved to: `parameter`, `variable` (a
+  pattern's, a value or a `let` that is no function), `function`, `method`,
+  `property` (a field), `enumMember` (a constructor), `event` (an effect's
+  operation), `type`, `interface` (a trait, an effect), `macro` (a macro's
+  name where it is declared, and with its `!` where it is called), and
+  `namespace` (a module, where it is declared, used, or before a name; the
+  type a constructor is written under, `Shape.Circle`, is a `type`). A name
+  nothing resolved, as in a file that does not parse, is what the module
+  last knew it as, or what the file itself declares, or else a `variable` or
+  a `type` by its first letter, so that no name is without a token. A
+  literate file's run cells and sketches are coloured the same way.
+  Modifiers: `declaration` where the name is bound, `defaultLibrary` for
+  Std's and the prelude's. The VS Code grammar colours a file until the
+  first answer, with the same keywords.
 - **Inlay hints**: after each parameter and `let` that has no type written
   after it, the type the checker gave it, `: T` (cut at 60 characters, the
   whole in its tooltip), as label parts: each type named in it that is
@@ -692,7 +714,7 @@ mean of ten runs:
 |---|---|---|---|
 | `lib/Std/src/String/Parse.idl`, Std's largest | 32 KB | 34 ms | 31 ms |
 | `compiler/idyllic/src/prelude.idl` | 32 KB | 27 ms | 27 ms |
-| `boot/src/Rename.idl` | 77 KB | 60 ms | 69 ms |
+| `IdyllBoot/src/Rename.idl` | 77 KB | 60 ms | 69 ms |
 | an empty file (starting `idyll`) | 0 | 3 ms | 3 ms |
 
 Of the 32 KB file's, the parser (for its errors) is 10 ms, the tree 4 ms,

@@ -45,6 +45,7 @@ mod style;
 pub mod tree;
 
 use idyllic_diagnostics::Diagnostic;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use idyllic_span::{LineIndex, Span, Spanned};
 use std::collections::HashSet;
@@ -98,6 +99,26 @@ pub fn format_keeping(src: &str) -> Result<(String, Vec<usize>), Vec<Diagnostic>
             )]);
         }
     }
+}
+
+/// `src` as the lossless tree, or what is wrong with it: what `idyll lint`
+/// reads (`idyllic-lint`). Like [`format`], it reads only a program the
+/// parser accepts.
+pub fn tree_of(src: &str) -> Result<tree::Syntax, Vec<Diagnostic>> {
+    let lexed = idyllic_lexer::tokenize(src);
+    let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
+    let mut problems = lexed.diagnostics.clone();
+    problems.extend(laid.errors.iter().map(|e| e.to_diagnostic()));
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    idyllic_parser::parse(src.len(), &without_macros(&laid.tokens))?;
+    tree::read(src, &lexed, &laid).map_err(|at| {
+        vec![Diagnostic::error("this cannot be read as a tree").label(
+            Span::at(at),
+            "the parser reads this, but the formatter's grammar has no rule for it",
+        )]
+    })
 }
 
 /// Where each of the file's items starts.
@@ -188,7 +209,7 @@ fn without_macros(tokens: &[Spanned<Token>]) -> Vec<Spanned<Token>> {
     let mut i = 0;
     while i < tokens.len() {
         let starts = out.last().is_none_or(|t| matches!(t.node, Token::VSemi | Token::Semi | Token::VLBrace));
-        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == "macro");
+        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == Soft::Macro.word());
         let declared = is_macro
             && lower(tokens.get(i + 1))
             && tokens.get(i + 2).is_some_and(|t| t.node == Token::Where)

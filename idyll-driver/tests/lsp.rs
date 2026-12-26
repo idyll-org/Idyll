@@ -721,6 +721,15 @@ biggest x y = x
 
 both : Bool -> Bool -> Bool
 both p q = p and q
+
+effect Log where
+  log : String -> ()
+
+quiet : {a : Type} -> (() -> a ! {Log}) -> a
+quiet body =
+  handle body () with
+    return x -> x
+    log m k -> k ()
 ";
     s.edit("Main", text);
     let main = s.uri("Main");
@@ -736,9 +745,75 @@ both p q = p and q
         seen.push((lines[line][col..col + t[2] as usize].to_string(), t[3]));
     }
     let keyword = 10;
-    for word in ["use", "as", "auto", "and"] {
+    for word in ["use", "as", "auto", "and", "handle", "with", "return"] {
         assert!(seen.contains(&(word.to_string(), keyword)), "`{word}` is a keyword: {seen:?}");
     }
+    s.stop();
+}
+
+#[test]
+fn it_says_what_idyll_lint_finds_and_answers_for_code_actions() {
+    let mut s = Server::start("lint");
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"gaurds\")\n"));
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    let d = &found[0];
+    assert_eq!(d["source"], "idyll lint");
+    assert_eq!(d["code"], "unknown-lint");
+    assert_eq!(d["severity"], 2);
+    assert_eq!(d["range"], range(4, 7, 15));
+    assert!(d["message"].as_str().unwrap().starts_with("no lint is called `gaurds`"), "{d}");
+    // nothing to fix, and an answer that says so
+    let main = s.uri("Main");
+    let actions = s.ask(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": main }, "range": range(4, 0, 16), "context": { "diagnostics": found } }),
+    );
+    assert_eq!(actions, json!([]));
+    // and once the name is right, nothing to say
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"guards\")\n"));
+    assert_eq!(s.diagnostics("Main", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+}
+
+#[test]
+fn a_lint_with_a_fix_is_a_quick_fix() {
+    let mut s = Server::start("quickfix");
+    let text = format!("{MAIN}\nclamp : Int -> Int\nclamp n = if n < 0 then 0 else if n > 9 then 9 else n\n");
+    s.edit("Main", &text);
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "guards");
+    assert_eq!(found[0]["codeDescription"]["href"], "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md#guards-over-if-and-case");
+    let main = s.uri("Main");
+    let actions = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(18, 10, 12), "context": { "diagnostics": found } }));
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 2, "{actions:?}");
+    assert_eq!(actions[0]["kind"], "quickfix");
+    assert_eq!(actions[0]["isPreferred"], true);
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], "\n  | n < 0 = 0\n  | n > 9 = 9\n  | otherwise = n");
+    assert_eq!(actions[1]["kind"], "source.fixAll.idyll");
+    // asked only for what fixes the whole file
+    let all = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(0, 0, 0), "context": { "diagnostics": [], "only": ["source.fixAll"] } }));
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert!(all[0]["edit"]["changes"][&main][0]["newText"].as_str().unwrap().contains("  | otherwise = n\n"), "{all}");
+    s.stop();
+}
+
+#[test]
+fn a_lint_that_asks_for_types_has_the_checkers() {
+    let mut s = Server::start("typed-lint");
+    let text = format!("{MAIN}\nnear : Int -> Int -> Bool\nnear a b = a < b + 1\n\nnearly : Float -> Float -> Bool\nnearly a b = a < b + 1.0\n");
+    s.edit("Main", &text);
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "compare-plus-one");
+    assert_eq!(found[0]["range"], range(18, 11, 20));
+    let main = s.uri("Main");
+    let actions = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(18, 11, 12), "context": { "diagnostics": found } }));
+    assert_eq!(actions[0]["title"], "Write `a <= b` (unsafe: check what it does)", "{actions}");
+    assert_eq!(actions[0]["isPreferred"], false);
     s.stop();
 }
 
@@ -829,14 +904,15 @@ fn it_answers_about_a_literate_module_where_its_code_is() {
     let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["twiceArea"]);
 
-    // every coloured token is in the code cell, lines 5 to 9
+    // every coloured token is in a cell: the code, lines 5 to 9, or the
+    // sketch, line 15
     let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": notes } }));
     let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
     assert!(!data.is_empty());
     let mut line = 0;
     for t in data.chunks(5) {
         line += t[0];
-        assert!((5..=9).contains(&line), "a token on line {line}: {data:?}");
+        assert!((5..=9).contains(&line) || line == 15, "a token on line {line}: {data:?}");
     }
 
     // a mistake, where it is
@@ -903,5 +979,78 @@ pick n
     assert!(prelude.contains(&(4, "otherwise".to_string(), variable, default_library)), "{prelude:?}");
     let own = seen(&mut s, defined);
     assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
+    s.stop();
+}
+
+/// The tokens of `Main`, each its text and its type's name.
+fn coloured(s: &mut Server, text: &str) -> Vec<(String, &'static str)> {
+    let main = s.uri("Main");
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+    let data: Vec<usize> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut line, mut col) = (0, 0);
+    let mut out = Vec::new();
+    for t in data.chunks(5) {
+        line += t[0];
+        col = if t[0] == 0 { col + t[1] } else { t[1] };
+        out.push((lines[line][col..col + t[2]].to_string(), idyll::lsp::colours::TOKEN_TYPES[t[3]]));
+    }
+    out
+}
+
+#[test]
+fn it_colours_a_file_that_never_parsed_as_it_would_one_that_does() {
+    let start = "\
+use Std.Collections.List as L
+use Geometry (area)
+
+data Shape = Circle Int | Square Int
+
+all : List Int
+all = L.map area #[1, 2]
+
+size : Shape -> Int
+size s = area 3";
+    // (a parameter is a variable where nothing says it is one)
+    let plain = |tokens: Vec<(String, &'static str)>| -> Vec<(String, &'static str)> {
+        tokens.into_iter().map(|(t, ty)| (t, if ty == "parameter" { "variable" } else { ty })).collect()
+    };
+    let mut s = Server::start("never-parsed");
+    let whole = format!("{start}\n");
+    s.edit("Main", &whole);
+    let parsed = plain(coloured(&mut s, &whole));
+    for (name, ty) in [("L", "namespace"), ("map", "function"), ("area", "function"), ("Circle", "enumMember"), ("all", "variable")] {
+        assert!(parsed.contains(&(name.to_string(), ty)), "{name}: {parsed:?}");
+    }
+    s.stop();
+    let broken = format!("{start} + (\n");
+    let mut s = Server::start_files("never-parsed-2", &[], &[]);
+    s.edit("Main", &broken);
+    let unparsed = plain(coloured(&mut s, &broken));
+    assert_eq!(unparsed[..parsed.len()], parsed[..]);
+    s.stop();
+}
+
+#[test]
+fn it_colours_a_local_function_as_a_function() {
+    let text = "\
+plus : Int -> Int
+plus n = helper n
+  where
+    helper m = m + 1
+
+nine : Int
+nine =
+  let triple x = x * 3
+      start = 1
+  in triple (triple start)
+";
+    let mut s = Server::start("local-functions");
+    s.edit("Main", text);
+    let got = coloured(&mut s, text);
+    let of = |name: &str| -> Vec<&str> { got.iter().filter(|(t, _)| t == name).map(|(_, ty)| *ty).collect() };
+    assert_eq!(of("helper"), ["function"; 2]);
+    assert_eq!(of("triple"), ["function"; 3]);
+    assert_eq!(of("start"), ["variable"; 2]);
     s.stop();
 }

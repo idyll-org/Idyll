@@ -27,7 +27,7 @@ use std::path::PathBuf;
 const STACK: usize = 256 << 20;
 
 /// A token: where it is in a cell's text, and its token type (see
-/// [`crate::lsp::features::TOKEN_TYPES`]).
+/// [`crate::lsp::colours::TOKEN_TYPES`]).
 pub type Token = ((usize, usize), &'static str);
 
 pub enum Request {
@@ -435,7 +435,7 @@ impl State {
         let (earlier, code) = match (earlier, code) {
             (_, None) => match &self.last {
                 Some(last) => last.clone(),
-                None => return Reply::Ir { ask, title: String::new(), tabs: Vec::new(), errors: Some("nothing has been entered at the prompt yet: :ir CODE shows CODE, and Space i the chosen cell".into()) },
+                None => return Reply::Ir { ask, title: String::new(), tabs: Vec::new(), errors: Some("nothing has been entered at the prompt yet: :ir CODE shows CODE, and Space i the cursor's cell".into()) },
             },
             (Some(earlier), Some(code)) => (earlier, code),
             (None, Some(code)) => (self.prompt.source(), code),

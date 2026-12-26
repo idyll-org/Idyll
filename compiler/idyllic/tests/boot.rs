@@ -1,10 +1,10 @@
-//! The compiler written in Idyll, `boot/`, checked against this one, pass by
-//! pass (the harness is `support/differential.rs`): each pass of `boot/`
+//! The compiler written in Idyll, `IdyllBoot/`, checked against this one, pass by
+//! pass (the harness is `support/differential.rs`): each pass of `IdyllBoot/`
 //! writes what it made as text, a dump after a line `== <file>`, and the same pass here
 //! is written the same way, over every program of the corpora and
-//! `boot/`'s own sources.
+//! `IdyllBoot/`'s own sources.
 //!
-//! `boot/` is built once a run, as native code, by this compiler
+//! `IdyllBoot/` is built once a run, as native code, by this compiler
 //! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
 //! none, the tests say so and pass, except on CI (`CI` set), where they fail.
 //! `IDYLL_BOOT_SKIP` says not to try.
@@ -26,22 +26,22 @@ use harness::*;
 #[allow(dead_code)]
 mod driver;
 
-/// `boot/`, built natively by this compiler, once: its executable, or why
+/// `IdyllBoot/`, built natively by this compiler, once: its executable, or why
 /// there is none.
 fn boot() -> Result<PathBuf, String> {
     static BUILT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILT
         .get_or_init(|| {
             if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
-                return Err("no runtime wanted here (IDYLL_BOOT_SKIP): boot/ was not built".to_string());
+                return Err("no runtime wanted here (IDYLL_BOOT_SKIP): IdyllBoot/ was not built".to_string());
             }
             Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Silo))
                 .arg("--version")
                 .output()
-                .map_err(|e| format!("no runtime to build boot/ with: no `silo` ({e})"))?;
-            let dir = repo().join("boot");
+                .map_err(|e| format!("no runtime to build IdyllBoot/ with: no `silo` ({e})"))?;
+            let dir = repo().join("IdyllBoot");
             let target = dir.join("target");
-            std::fs::create_dir_all(&target).map_err(|e| format!("no {} for boot/ ({e})", target.display()))?;
+            std::fs::create_dir_all(&target).map_err(|e| format!("no {} for IdyllBoot/ ({e})", target.display()))?;
             let exe = target.join(format!("IdyllBoot{}", std::env::consts::EXE_SUFFIX));
             let out = Command::new(env!("CARGO_BIN_EXE_idyllic"))
                 .arg(&dir)
@@ -51,7 +51,7 @@ fn boot() -> Result<PathBuf, String> {
                 .map_err(|e| format!("idyllic did not start ({e})"))?;
             if !out.status.success() {
                 return Err(format!(
-                    "boot/ did not build:\n{}{}",
+                    "IdyllBoot/ did not build:\n{}{}",
                     String::from_utf8_lossy(&out.stdout),
                     String::from_utf8_lossy(&out.stderr)
                 ));
@@ -61,21 +61,21 @@ fn boot() -> Result<PathBuf, String> {
         .clone()
 }
 
-/// The harness's `@cfg` configuration (`harness_cfg`), as boot/ is told
+/// The harness's `@cfg` configuration (`harness_cfg`), as IdyllBoot/ is told
 /// it: `--cfg` and its key, after the pass.
 fn cfg_key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| harness_cfg().key())
 }
 
-/// Every program of the corpora, and `boot/`'s own sources.
+/// Every program of the corpora, and `IdyllBoot/`'s own sources.
 fn programs() -> Vec<(String, String)> {
     let mut out = corpus();
     let repo = repo();
     let mut files = Vec::new();
-    idl_files(&repo.join("boot"), &mut files);
+    idl_files(&repo.join("IdyllBoot"), &mut files);
     // (but `StdSources.idl`, which is Std's sources and the prelude read in
-    // with `includeStr`, by paths from boot/src: read anywhere else, as each
+    // with `includeStr`, by paths from IdyllBoot/src: read anywhere else, as each
     // side reads a program, they are other files or none)
     files.retain(|f| !f.ends_with("StdSources.idl"));
     files.sort();
@@ -636,7 +636,7 @@ fn boot_checks_std_as_a_package_as_this_compiler_does() {
     );
 }
 
-/// What the corpus has few of, of what boot/'s checker does so far: grades
+/// What the corpus has few of, of what IdyllBoot/'s checker does so far: grades
 /// worked out from uses, generalised signatures, holes and goals, implicit
 /// and auto arguments, matching and its errors, termination, positivity,
 /// literals at their types, a local lambda's row; effects and handlers,
@@ -1076,7 +1076,7 @@ fn boot_checks_the_corners_as_this_compiler_does() {
     );
 }
 
-/// Programs Rust's checker handles in a fraction of a second, which boot/'s
+/// Programs Rust's checker handles in a fraction of a second, which IdyllBoot/'s
 /// took exponentially long over, or for ever, before it shared what it
 /// works out as Rust's does: each a name, and the program.
 ///
@@ -1151,7 +1151,7 @@ fn shared_programs() -> Vec<(String, String)> {
     ]
 }
 
-/// Each of [`shared_programs`] checked by boot/ within a bound far above
+/// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
 /// what it takes (a second or two, most of it the prelude) and far below
 /// what it took when it spelled them out (minutes, or for ever), on its
 /// own, so that one that regresses is named and stopped; and then as this
@@ -1175,21 +1175,21 @@ fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
                 .current_dir(&dir)
                 .stdout(out)
                 .spawn()
-                .expect("boot/ starts");
+                .expect("IdyllBoot/ starts");
             let start = std::time::Instant::now();
             let status = loop {
-                if let Some(status) = child.try_wait().expect("boot/ is waited for") {
+                if let Some(status) = child.try_wait().expect("IdyllBoot/ is waited for") {
                     break status;
                 }
                 if start.elapsed() > most {
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = std::fs::remove_dir_all(&dir);
-                    panic!("boot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
+                    panic!("IdyllBoot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             };
-            assert!(status.success(), "boot/ failed ({status}) on {name}");
+            assert!(status.success(), "IdyllBoot/ failed ({status}) on {name}");
             eprintln!("{name}: {:.2?}", start.elapsed());
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1789,8 +1789,8 @@ fn boot_links_as_this_compiler_does() {
 /// What each program is lowered to, as Cut's text (`harness::lowered`):
 /// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
 /// as `pipeline` lowers a program it runs, unmarked, and printed. What
-/// boot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
-/// corpus is); where this compiler refuses one, boot/ refuses it in the
+/// IdyllBoot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
+/// corpus is); where this compiler refuses one, IdyllBoot/ refuses it in the
 /// same words. With them, [`VIEW_CORNERS`], which the corpus has none of
 /// yet ([`MATCH_PATTERN_PROGRAMS`] are not: they need a package besides
 /// Std, and this lowers with Std alone).
@@ -1822,6 +1822,14 @@ const LOWER_CORNERS: &[&str] = &[
     "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
     // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`
     "use Std.Ffi as F\n\nmain : () -> () ! Process\nmain _ = case F.own () of\n  Ok lib -> (case F.function lib \"labs\" of\n    Ok f -> (case F.callInt f (F.Arg.Int 3 :: F.Arg.Float 1.5 :: F.Arg.String \"x\" :: Nil) of\n      Ok n -> (case F.callString f Nil of\n        Ok s -> (case F.callFloat f Nil of { Ok x -> (); Err e -> () })\n        Err e -> ())\n      Err e -> ())\n    Err e -> ())\n  Err e -> ()\n",
+    // the prelude's pipes given all they take, the calls they make
+    // (`lower/pipes.rs`): forward and backward, given more, inside a
+    // recursive definition; a section and a pipe given less, the prelude's
+    // functions
+    "scale : Int -> List Int -> List Int\nscale k Nil = Nil\nscale k (x :: xs) = x * k :: scale k xs\n\ntotal : List Int -> Int\ntotal Nil = 0\ntotal (x :: xs) = x + total xs\n\nadd : Int -> Int -> Int\nadd a b = a + b\n\ncount : Int -> Int\ncount n = if n <= 0 then 0 else (n |> add 1) + count (n - 1)\n\nf : List Int -> Int\nf xs = xs |> scale 2 |> scale 3 |> total\n\ng : List Int -> Int\ng xs = total <| scale 3 <| scale 2 xs\n\nlet h = (|> total) in let k = (|>) (1 :: Nil) in (f (1 :: 2 :: Nil), g (3 :: Nil), (5 |> add) 6, (add <| 1) 2, h (4 :: Nil), k total, count 3)\n",
+    // and where what is piped and what it is piped to both do something:
+    // `x |> f` computes `x` first, `f <| x` computes `f` first
+    "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
 ];
 
 #[test]
@@ -2294,7 +2302,7 @@ fn cut_programs() -> Vec<(String, String)> {
 }
 
 /// What the checks of Cut find of Cut written out (`harness::cut_held`):
-/// boot/ reads it back (`CutRead.idl`, `parse.rs`) and checks it. Each
+/// IdyllBoot/ reads it back (`CutRead.idl`, `parse.rs`) and checks it. Each
 /// check finds something in some of them, `certain` among them, and every
 /// one of [`CUT_CORNERS`] has something found in it, or is no Cut.
 #[test]
@@ -2377,9 +2385,9 @@ impl Drop for DriverTree {
     }
 }
 
-/// A dump without what ends it (boot/ writes a lockfile's last line break,
+/// A dump without what ends it (IdyllBoot/ writes a lockfile's last line break,
 /// and the line after it, as its own), its line breaks as the harness
-/// reads boot/'s (`\r\n` as `\n`: a manifest with them, a member added).
+/// reads IdyllBoot/'s (`\r\n` as `\n`: a manifest with them, a member added).
 fn trimmed(d: &str) -> String {
     d.replace("\r\n", "\n").trim_end().to_string()
 }
@@ -2421,7 +2429,7 @@ fn boot_finds_workspaces_as_the_driver_does() {
 /// which features each package is built with (`configure`): every package
 /// of the tree and of the repository, lone files, and builds asked for
 /// several packages, features and flags. A build that reaches a git
-/// dependency is fetched, which boot/ does not do yet: those are counted,
+/// dependency is fetched, which IdyllBoot/ does not do yet: those are counted,
 /// `(unsupported ..)`.
 #[test]
 fn boot_resolves_packages_as_the_driver_does() {
@@ -2435,7 +2443,7 @@ fn boot_resolves_packages_as_the_driver_does() {
 /// build of every package of the driver's tests' tree, every example of
 /// the repository and every benchmark. Std is compiled once, with the
 /// platform alone, every package after it against what its dependencies
-/// compiled to, a package of several parts a part at a time. What boot/
+/// compiled to, a package of several parts a part at a time. What IdyllBoot/
 /// does not do yet (a git dependency, a macro or derive written in Idyll,
 /// `@export`) is counted, `(unsupported ..)`.
 #[test]
@@ -2455,14 +2463,14 @@ fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
     let mut cases = driver::tree_run_cases(&t.dir);
     cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
-    // (what the harness reads of boot/'s dump starts at its first line that
+    // (what the harness reads of IdyllBoot/'s dump starts at its first line that
     // says something: a program that prints a line break first is read so)
     agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
 
 /// The driver's cases and what the driver makes of each, written to
 /// `$DRIVER_DIR/<pass>/` (`NAME.idl`, the case, and `NAME.want`), to run
-/// boot/ on by hand: `IdyllBoot <pass> *.idl`.
+/// IdyllBoot/ on by hand: `IdyllBoot <pass> *.idl`.
 #[test]
 #[ignore]
 fn driver_cases_written() {

@@ -5,7 +5,7 @@
 //! the hints and the model solution, are kept apart from the notebook
 //! (`course/course.json`), so that the page gives nothing away.
 //!
-//! The lessons came from front/'s REPL (`boot/port/front/src/Course.mw`),
+//! The lessons came from front/'s REPL (`IdyllBoot/port/front/src/Course.mw`),
 //! where `:learn` was before front/ was removed. A lesson asks one thing:
 //!
 //! - **define**: write a declaration, `name : want`. It is checked by the
@@ -50,6 +50,7 @@ const FILES: &[(&str, &str)] = &[
     ("18-decidable.lidl", include_str!("course/18-decidable.lidl")),
     ("19-erased-proofs.lidl", include_str!("course/19-erased-proofs.lidl")),
     ("20-typed-language.lidl", include_str!("course/20-typed-language.lidl")),
+    ("21-why-dependent-types.lidl", include_str!("course/21-why-dependent-types.lidl")),
 ];
 
 const COURSE: &str = include_str!("course/course.json");

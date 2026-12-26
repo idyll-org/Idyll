@@ -9,9 +9,11 @@
 # <commit>)`. The release is named `nightly <day> <commit>`, as `idyllup` tells one build of a
 # moving tag from the next by a name of that shape.
 #
-# When no macOS arm64 runner takes release.yml's Apple-silicon build, the
-# release is published without it, its notes say so, and apple.yml attaches
-# it once a runner is free and while `edge` is still at that commit.
+# When no runner takes release.yml's Apple-silicon build, the release is
+# published without it, its notes say so, and apple.yml attaches it once a
+# runner is free and while `edge` is still at that commit. Until then, the
+# newest one from before it is kept under `edge-aarch64-apple-darwin`
+# (.github/release/keep-apple.sh), which idyllup installs instead.
 
 name: edge
 
@@ -65,7 +67,7 @@ jobs:
       commit: ${{ needs.which.outputs.commit }}
 
   # Published when release.yml's `assets` was: with every required target,
-  # and with Apple silicon's too unless no macOS arm64 runner took it, when
+  # and with Apple silicon's too unless no runner took it, when
   # apple.yml attaches it later. `build`, as a whole, then ends cancelled or
   # failed, so this says when it runs; with no `assets` to download it fails.
   # Not in a run that was cancelled.
@@ -101,7 +103,12 @@ jobs:
           if [ ! -f artifacts/idyll-aarch64-apple-darwin.tar.gz ]; then
             notes="$notes
 
-          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a macOS arm64 runner has built it."
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a runner has built it."
+            # One that cannot be kept does not hold this release up.
+            .github/release/keep-apple.sh edge | tee kept.txt || true
+            if [ "$(tail -n 1 kept.txt)" = kept ]; then
+              notes="$notes Until then \`idyllup install edge\` installs the newest one from before it."
+            fi
           fi
           git tag -f edge
           git push -f origin refs/tags/edge

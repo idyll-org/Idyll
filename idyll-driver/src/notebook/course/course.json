@@ -323,6 +323,22 @@
       "solution": "eval : Expr t -> Val t\neval (Num n) = n\neval (Truth b) = b\neval (Add x y) = eval x + eval y\neval (Less x y) = eval x < eval y\neval (If c x y) = if eval c then eval x else eval y\n",
       "wrong": "eval : Expr t -> Val t\neval (Num n) = n\neval (Truth b) = b\neval (Add x y) = eval x + eval y\neval (Less x y) = eval y < eval x\neval (If c x y) = if eval c then eval x else eval y\n",
       "why": "Each pattern fixes `t`, so `Val t` computes to the type of that equation's answer: no tags to check, and no case where they could disagree."
+    },
+    {
+      "id": "why-dependent-types",
+      "file": "21-why-dependent-types.lidl",
+      "part": 3,
+      "kind": "define",
+      "name": "total",
+      "want": "(prices : Array Int) -> Orders (arrayLen prices) -> Int",
+      "tests": [["bill prices #[(0, 2), (2, 1)]", "Just 625 : Maybe Int"], ["bill prices #[(1, 3)]", "Just 1200 : Maybe Int"], ["bill prices #[]", "Just 0 : Maybe Int"], ["bill prices #[(0, 2), (7, 1)]", "Nothing : Maybe Int"]],
+      "hints": [
+        "Two equations: `total prices None = ..` and `total prices (Order item count ok rest) = ..`. No orders come to 0.",
+        "`arrayAt prices item ok` is the price: `ok` is the proof it asks for, and matching the `Order` gave it to you. Multiply it by `count`, and add the `total` of `rest`."
+      ],
+      "solution": "total : (prices : Array Int) -> Orders (arrayLen prices) -> Int\ntotal prices None = 0\ntotal prices (Order item count ok rest) = count * arrayAt prices item ok + total prices rest\n",
+      "wrong": "total : (prices : Array Int) -> Orders (arrayLen prices) -> Int\ntotal prices None = 0\ntotal prices (Order item count ok rest) = arrayAt prices item ok + total prices rest\n",
+      "why": "Matching an `Order` hands over the proof that `item` is a row of `prices`, so the read needs no check, and `total` has no way to fail: its type is `Int`, not `Maybe Int`."
     }
   ]
 }

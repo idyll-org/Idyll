@@ -1,0 +1,1072 @@
+# IdyllBoot/: Idyll's compiler, in Idyll
+
+The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
+builds itself. It is the same compiler as the Rust one (`compiler/`),
+written a pass at a time, and each pass is held to the Rust compiler's on
+the same programs before the next is begun. It takes over from front/,
+the compiler that shipped as `idyll` before it, which was removed from
+the repository; what front/ had and the Rust compiler has not is to
+come here (*front/'s features, to port*, below).
+
+## Where it is
+
+| Pass | Module | Status |
+| --- | --- | --- |
+| Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
+| Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
+| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 138 corners |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 156 corners (36 of them views and match patterns, 21 natural numbers in types), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 49 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
+| Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
+| Cut | `Typer.idl`, `Lower.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum and 2 of the prelude's pipes, shown (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
+| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 386 directories' manifests (the driver's tests' packages, 35 corners of the reader, manifests by other names, and the repository's 15), 12 cases of versions and requirements, 12 lockfiles, 384 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 220 builds' package graphs and features, words of every message included; 6 builds that reach a git dependency are `(unsupported ..)` |
+| The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 229 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 6 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
+
+"Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
+prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
+tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
+grammar, of the parser, of the renamer, of dependency order and of the
+checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
+with it), 153 corners of lexing and parsing, 110 of renaming, those 110
+with 28 more of dependency order, and 156 of checking; 29 of checking as
+Std, with Std's 64 modules; Std, as a package; 49 of checking with Std;
+and 6 of checking with a package of match patterns. The corpus has no
+views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
+each pass's (`VIEW_CORNERS` the checker's).
+The corpus has no `@cfg` and no `includeStr`: 83 corners of `@cfg` are
+lexed, and parsed, renamed, put in order and checked under each of 6
+configurations (`tests/boot.rs`'s `cfgs`); 6 of a prelude with `@cfg`s,
+read with the platform alone; 31 of `includeStr`, renamed, put in order
+and checked beside a directory of files made for them (text with every
+kind of character, a file below, an empty one, one that is not UTF-8, a
+directory), with two configurations, with the directory written with a
+`/` after it, and, those whose paths are absolute, with no directory; and
+a package of two files, each reading beside its own, under two.
+A program that does not rename after the prelude alone (it `use`s Std) is
+checked with Std as its dependency, as the driver checks every program.
+And 11 programs that Rust's checker checks in a fraction of a second by
+sharing what it works out (`tests/boot.rs`'s `shared_programs`, see *What
+is shared*), each checked alone within a minute, and then compared.
+
+## How it is checked
+
+`IdyllBoot <pass> FILES...` writes each file's dump after a line
+`== <file>`. `compiler/idyllic/tests/boot.rs`
+builds IdyllBoot/ with the Rust compiler, as native code on Silo (`idyllic boot
+-o ..`, which needs `silo` on the `PATH`), runs it over every program,
+and compares each dump with what the Rust pass makes of the same program,
+written the same way, with the harness in `tests/support/differential.rs`.
+
+```sh
+cd compiler && cargo test --release --test boot   # the comparisons
+cd IdyllBoot && idyll run -- tokens ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- parse ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd IdyllBoot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd IdyllBoot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
+cd IdyllBoot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast' $PWD/f.idl
+cd IdyllBoot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd IdyllBoot && idyll run -- link --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- held --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- cutheld $PWD/f.cut
+cd IdyllBoot && idyll run -- cutread $PWD/f.cut
+cd IdyllBoot && idyll run -- manifest $PWD/case.txt      # case.txt names a directory
+cd IdyllBoot && idyll run -- semver $PWD/versions.txt   # a version or requirement a line
+cd IdyllBoot && idyll run -- lock $PWD/Idyll.lock
+cd IdyllBoot && idyll run -- workspace $PWD/case.txt     # find|load|select PATH .., add-member FILE M
+cd IdyllBoot && idyll run -- resolve $PWD/case.txt       # entry PATH, feature F, release, cfg F, ..
+cd IdyllBoot && idyll run -- cut $PWD/case.txt           # the same case: the Cut of the build
+cd IdyllBoot && idyll run -- runcase $PWD/case.txt       # the same, run on Glade
+cd IdyllBoot && idyll run -- build --emit cut $PWD/../examples/hello
+cd IdyllBoot && idyll run -- run $PWD/../examples/hello -- Ada Grace
+```
+
+A package is named by a manifest: its name on the first line, then each
+module's path in it (`-` for the root, first) and its file, a line each
+(`tests/support/differential.rs`'s `manifest` writes Std's).
+
+The options come after the pass, in any order. `--cfg KEY` is what `@cfg`
+conditions are tested against, written as `Cfg::key()` writes it
+(`os=..;arch=..;profile=..;backend=..;test=..;flags=a,b`); without it, IdyllBoot/
+takes a fixed one (`Cfg.fixed`: Linux on x86_64, a debug build on Glade, not
+a test, no flags), which is what the tests give the Rust compiler too
+(`harness_cfg`), not the machine's, since IdyllBoot/ cannot ask the machine yet.
+The prelude, and a package named `Std`, are read with its platform alone
+(`Cfg::platform`). `--dir DIR` is where the files are, which `includeStr`
+reads beside; without it a path is taken as it is. A package's modules are
+each read beside their file, as the manifest names it.
+
+(`idyll run` runs it where it builds it, so `types` wants its paths whole.)
+
+Each pass ports the Rust pass: the Rust compiler is the reference.
+
+## The lexer
+
+The Rust lexer is logos: at each place the longest match wins, and of two
+as long, the one of higher priority. `Lex.idl` writes that machine out by
+hand, a rule a byte at a time, each taking what its pattern would take
+(`Lex.idl`'s header lists them). Strings with holes, `"a ${x} b"`, are
+read by hand in the Rust lexer too, and ported as it has them: the text of
+each hole lexed again on its own.
+
+A token is its kind and its span (`Tok`); what a literal holds is read
+from the source when it is wanted. What went wrong is not said yet, only
+gone past as the Rust lexer goes past it: an error token, and lexing goes
+on.
+
+## The layout
+
+`idyllic-layout` as it is: a marking stage (where blocks open, where lines
+begin, at what columns) and a stack of open blocks that reads the marks,
+the state threaded through as a record (`St`) rather than changed in place.
+
+## The parser
+
+`idyllic-parser` is chumsky's combinators, and what it accepts is what they
+do, so `Parse.idl` writes them again with the same meaning: an alternative
+that fails gives way to the next from where it started, however far it got;
+a repetition stops at the first element that fails; and what chumsky's
+`validate` reports (an integer past 64 bits, an array written with commas,
+an attribute where it does not go) does not stop the parse, but makes it an
+error at the end, unless it was found in an alternative given up. A parser
+is a function of the tokens, where it starts and how many such errors there
+are so far (`P a`), so giving an alternative up gives its errors up too.
+
+The grammar is the Rust parser's, rule for rule and in its order: terms,
+patterns and declarations in `Parse.idl`, a program's items in `Items.idl`,
+records, traits, instances and `@derive` desugared there as the Rust parser
+desugars them. Operator chains are grouped by fixity as they are read, the
+fixities read off the file's tokens first (`declared`). The tree
+(`Syntax.idl`) is written out as `tests/support/differential.rs`'s
+`w::program` writes the
+Rust one (`Dump.idl`).
+
+What the lexer or the layout reports makes the dump `(error)`, as the
+Rust side's does, so both now count what is wrong: error tokens, a string's
+hole never closed, a layout block nested no further right, a `}` that
+closes nothing; and `Literal.idl` checks each literal's escapes as the Rust
+lexer does. A float is printed from the double it reads as, read to the
+last bit however many digits it has by Std's `Num.Float.fromDecimal` (as
+Rust's `str::parse` reads it) and printed by the runtime's `floatShow`,
+which prints a double as Rust does.
+
+`@cfg(..)` (`Cfg.idl`, `idyllic-parser/src/cfg.rs`) is read where the Rust
+parser reads it: before an item, among its other attributes, and before a
+constructor (either form, among the attributes for a derive, in any
+order), a record's field and an effect's operation (before `@many`). A
+part's is evaluated as it is parsed, so one that cannot be read is an
+error even in a module left out, and a constructor left out takes its
+other attributes with it. An item's is evaluated when the program is
+built (`build`), after the whole parse: a definition's equations after one
+left out go with it, `@linear` on an item left out is still the module's,
+and a module left out is not built, so what is wrong with an item's
+`@cfg` inside it is not found. Several on one item must all hold; a
+condition that cannot be read is an error. The one difference from the
+Rust parser: there, what is wrong with a `@cfg` is kept even when the
+alternative it was read in is given up, and here it is given up with it,
+as `validate`'s errors are. No program tells them apart (a part is read in
+an item that, given up, leaves nothing else to read it); the corners pin
+the nearest ones. Attributes Idyll does not read (`@token("+")`, #93's)
+are read, before an item and a constructor, and are an error unless the
+data type has a derive that is not built in, as the Rust parser has them.
+
+## The renamer
+
+`idyllic-rename`'s `rename_module`, as the tests call it: the prelude
+renamed first, into scopes of its own under the program's, then the
+program, a package of one module and the modules written inside it
+(`module M where`), each a namespace of its own with `use`, aliases, `@pub
+use` and visibility as `rename_package` has them. Its three passes over the
+modules are the Rust ones: every module's names bound, then what their
+`use`s bring (twice, the first time quietly), then what each says.
+Signatures are paired with their equations, a signature's free names bound
+in front of it, records built, read, updated and matched as constructors and
+`case`s, sequences taken apart; a name that two `use`s (or a `use` and the
+module itself) give keeps every meaning, for the checker to choose by type,
+as a field that several records have does (and an update of one, as
+`HTerm.Update`, the update for each record).
+
+The tree it makes is `Hir.idl`, `idyllic-hir`'s, with what the Rust one
+keeps in tables by node beside it (a name's several meanings) kept on the
+node instead, and nothing of where anything was written, which no pass here
+has wanted yet. It is written out as the tests' `h::module` writes the Rust
+one: the program's own data types, traits, effects, natives and bindings, a
+line each, and the uniques numbered by where they first appear on both
+sides, so that what is compared is which use is of which binder.
+
+`rename_module` leaves a program's bindings, and each `let`'s, as one
+recursive group, in the order written; splitting them into dependency order
+is `idyllic-scc`'s, the next pass, and the dump shows them so.
+
+## Dependency order
+
+`idyllic-scc`'s `scc_module` (`Scc.idl`): each group the renamer left, the
+program's and every `let`'s wherever it is (in a type, a pattern's dot, a
+guard, a handler), split into its strongly connected components by
+Tarjan's algorithm over each binding's free uniques, its edges in order, so
+the components come out as the Rust ones do, dependencies first; a binding
+alone is non-recursive unless it uses itself, is defined by matching with a
+signature, or is a hint with one. Superclass projections, then hints, and
+what they need are moved as far forward as they go (`early_first`).
+`sccModuleWith` is `scc_module_with`: the same, with dependencies the
+checker found that nothing names (a definition and the hint a search in it
+took before that hint was checked), each an edge as a name would be. Data
+types are put after those their kinds mention, and, when one mentions a
+definition (`Span = (Int, Int)`, `data T = T Span`), among the groups:
+each after what it mentions, the order `interleave` takes. A name with
+several meanings mentions each of them where groups are split, but only
+the one it was renamed to in `interleave` (the Rust pass's `MEANINGS` are
+cleared by then): Std's `Attr (List Lit)` does not wait for `Term`, though
+`Lit` is one of `Term`'s constructors too.
+
+The Rust pass orders the whole module, the prelude's group with the
+program's; IdyllBoot/'s renamer gives the program's part alone. All the
+program's order wants of the prelude's is where its groups are, for a data
+type that mentions one of its definitions (`So (intNe 1 2)`): that is
+worked out once, from the prelude renamed as a program of its own after an
+empty one (`preludeOrder`), its definitions found again by name in the
+scope the prelude left. The prelude's data types mention none of its
+definitions and none of each other in a cycle, so they all come first, and
+its groups in a row, as the order shows them standing in for them.
+
+The dump is the rename dump with what the pass decides: a `let`'s groups
+`(nonrec ..)` and `(rec ..)` in their order, the program's bindings a line
+per group in their order, and each data type with how many of the
+program's groups come before it (`(after n)`); `h::ordered` writes the
+Rust module so, and `rename`'s dump is as it was.
+
+The renamer's tables are cells (`Ref`s) in a record (`Rn`), changed as the
+Rust renamer changes its fields, so that each function is the Rust one's;
+the prelude is renamed once, and each program starts from a copy of the
+cells it leaves (the maps in them are persistent, so a copy is a cell
+each). What is wrong is counted, not said: a program with anything wrong
+is `(error)`, as on the Rust side.
+
+`includeStr "path"`, where nothing of that name is in scope, is the
+file's text, read while renaming (so renaming has `Fs` among its effects,
+`Renames`), a string literal from then on: the path taken beside the
+directory of the module's file (`moDir`, which a module written inside a
+file has too), an absolute one as it is. What it read is kept
+(`membedded`: the path as read, and the text), for the driver to come,
+which is to record it as the Rust one does, its path made canonical and its
+text a digest, and rebuild what embedded a file that changed.
+
+## The checker
+
+`idyllic-typecheck`'s `check_module`, ported in slices: what a slice
+cannot check yet makes the program `(unsupported <what>)`, which the tests
+count apart, and every program it does check must come out as the Rust
+checker's, errors and all. The dump (`tests/support/differential.rs`'s
+`typed`, front/'s as it was) is each of the program's declarations with
+its type, the type of its expression, and each error by its kind, a line
+each, sorted; metavariables numbered by where they first appear
+(`renumbered_by(d, '?')`).
+
+The modules are the Rust checker's: Core and its printing (`Core.idl`,
+`core.rs`), grades (`Grades.idl`), values (`Value.idl`), normalisation by
+evaluation and unfolding (`Eval.idl`, `eval.rs` with `termination.rs`'s
+`unfold`), unification with pattern unification and pruning
+(`Unify.idl`), the elaborator with grades worked out from uses, generalised
+signatures, closing a declaration, number literals, dependent matching
+after Cockx & Abel, auto arguments and instances, and what is local and
+recursive (`Elab.idl`: `elab.rs`, `closing.rs`, `literals.rs`,
+`matching.rs`, `auto.rs`, `overloads.rs`, `sequences.rs`, and
+`handlers.rs`'s `handle`), data types (`Datas.idl`), effects and their operations declared
+(`Handlers.idl`, `handlers.rs`), strict positivity (`Positivity.idl`), the
+size-change termination checker (`Termination.idl`), and the module
+(`Check.idl`).
+The state is a record of `Ref`s (`State.idl`'s `Tc`), changed in place as
+the Rust `Checker`'s fields are; a trial on a copy (`*self = saved`) is
+`copyTc` and `restoreTc`.
+
+Hints are declared by their signatures before any definition is checked
+(`declareHintsAhead`, `declare_hints_ahead`), so that a search finds an
+instance written after what wants it; a search that takes one before it
+is checked is noted (`aheadUses`), and the program is then put in order
+again with those as dependencies and checked again (`Main.checkOrdered`,
+as `idyllic::pipeline::ordered_and_checked` does), so that what is
+checked never relies on a hint not yet checked.
+
+The prelude is checked on its own, before the program, where the Rust
+checker has the prelude's groups in the program's module; so a data type
+is declared where it would be there. One that mentions a definition of the
+prelude only (Std's `Vec`, written with `+`) has no group of the program
+before it, but is declared after the hints all the same (`Scc.interleave`
+counts the prelude's groups before each data type, `Ordered.oPreludeBefore`),
+with the data types that have as many before them; and while it is, the
+prelude's `fromInt` and `fromFloat` whose groups come later are not
+declared yet (`State.Aside`'s `aNotYet`), so that a literal in it is its
+constructors (`Elab.literalThrough`, `literal_through`'s `nat_literal`).
+
+What a value is that the Rust checker keeps by address (an atom of a grade
+under a binder, a stuck `case` in a key) is written with a `\u{1}` here,
+and makes the program unsupported if it is ever compared or printed.
+
+**Natural numbers in types** (`nats.rs`) are `Eval.idl`'s section of that
+name: a value of a type made like Std's `Nat` is `Value.Nat`, a number and
+a sum of atoms (`Value.idl`'s `NatSum`), compared as such by `Unify.unifyNat`
+and by matching's index unification (`Elab.natIndices`), told apart by the
+shower (`Typer.apart`, `Eval.natsApart`), and read back as constructors
+and calls of the addition found (`Eval.natCore`). What constants are to
+natural numbers, and each type's addition, are kept in `State.Aside`
+(`aNatRoles`, `aNatPlus`; `Tc` has as many cells as Glade builds a record
+of), and a trial's copy puts them back, as the Rust one's clone does: the
+first addition found names a sum of several atoms. Where they differ, which
+none of the tests meets:
+
+- The Rust number is a `u128` that saturates, this one an `Int`: a number
+  or a count past `2^63 - 1` makes the program `(unsupported a natural
+  number past Int)` rather than wrap.
+- Two atoms are told apart by a key; where the Rust key has an address (a
+  stuck `case` in an atom), this one has `\u{1}`, and two atoms taken to be
+  the same by such a key make the program `(unsupported a natural number's
+  atom keyed by an address)`.
+- The Rust checker makes a sum afresh where forcing an atom gives back
+  another value, by its address (`nat_is_stale`); this one where it gives
+  one of another head (`Eval.natIsStale`): a solved metavariable, a
+  constructor or a definition that unfolds, a primitive or a `case` that
+  computes. An atom whose own arguments had a metavariable solved since is
+  kept, its key with it, by both.
+
+**What is shared.** A few places work out much more than Rust's checker
+would, unless they keep what it keeps, and two of its fixes are the same
+here. An argument is evaluated only where something looks at it, where it
+is a type or the result's type depends on it (`Elab.applyTo`,
+`elab.rs`'s `apply_to`): `hk x = h(k-1) x + h(k-1) (x + 1)` was
+evaluated into a tree of `2^k` leaves at every definition of the chain.
+An application keeps no empty row of effects, and says that it calls
+something in `Usage.calls` (`lib.rs`'s `Usage`): a list literal of
+thousands carried a row for each of its elements into each. A stuck
+primitive forces its arguments up to the first that is no literal
+(`Eval.reducePrim`), as Rust's does.
+
+And the termination check (`Termination.ends`, and `Elab.judgeAcross`
+for what is local) makes a recursive group's bodies normal, each
+definition they call put in place, to find the calls in them, as Rust's
+does within its `judging`, `sharing` and `consing`
+(`termination.rs`, `eval.rs`): a recursion calling the chain above is a
+graph of `k^2` parts there, a tree of `2^k` spelled out; and a count to a
+billion inside one is not computed, nor a picture a pixel at a time. Here
+that is `Termination.normalBodies` with a `Consing` (`State.Aside`): the
+context's definitions numbered by level, a top-level function's closure
+made of the numbered context below it (`Eval.numbered`, the functions
+noted by `aTops` as they are defined), each value made of numbered parts
+numbered by its shape (`Eval.canonical`), a numbered function applied to a
+numbered argument worked out once (`appShared`), each numbered value
+forced once (`forceShared`) and read back once at each level, its parts
+noted `Note.Shared` in what it reads back to (`quoteShared`); and the walk
+over the bodies (`Termination.term`, `hasMeta`, `closedAt`,
+`mentionsMember`, `Elab.namedIn`) going into a noted part once for what
+is known there, and not into one that names no member. A recursion that
+ends is not unfolded on data of literals alone while that runs
+(`Eval.mayUnfold`, `isData`), and where a bound, a step or a `case` of
+the walk is such data, it is worked out then (`Termination.number`,
+`chosen`). What is decided is the same: the bodies are the same terms,
+only shared.
+
+A local `let`'s value is worked out only when something asks for it, as
+Rust's is (`Env::push_delayed`): a type that mentions it, matching on it,
+a closure made where it is applied. Its slot holds the right-hand side and
+the environment it is in (`Value.Delayed`), and the checker keeps what it
+is worked out to, by a number the slot was given (`State.Aside`'s
+`aDelayed`, `Eval.delayedValue`, the Rust `Checker::delayed`), so that a
+trial's copy that is thrown away (`restoreTc`) takes what it worked out
+under its own solutions with it; the numbers are never given twice
+(`aNextDelayed`, which `restoreTc` does not put back). Only an
+environment holds one: `eval` works it out where a variable names it
+(`Eval.slotValue`), and so does what reads a slot (`Eval.valueAt`), but
+`Typer.matchedOn`, which asks only whether a slot is a variable bound,
+and a `let`'s is not. `let y = h20 x in y`, a value of `2^20` stuck `+`s
+nothing looks at, was spelled out where it was bound; a `case` or an `if`
+on `h20 x`, which lowering binds by a `let` of its own, by the Typer. The
+unboxing `let [x] = ..` (`Elab.unbox`), the Typer's `let`s
+(`Typer.growLater`) and a `let` evaluated in a term (`Core.Let`, but
+while instances are opened, `Eval.letSlot`) are the same; a top-level
+definition's value is wanted at once, for `globals`.
+
+Matching, which substitutes what it learns into every slot after the
+first it learns of (`Elab.refineFrom`, `matching.rs`'s `refine`), does it
+by reading each value back and evaluating it again, and Rust's keeps what
+the value shares shared by address (`substitute`). A value the elaborator
+made has no numbers (see *Writing it*), so read back it is the tree it
+spells: `let a = h (h (.. t))` with `h x = x * x + x` is `3^k` parts. So a
+local definition's slot is refined by its right-hand side again in the
+refined context, the term its binder keeps (`Binder.bDef`,
+`State.defineBy`), still to be worked out (`Eval.delayed`): the same value
+if it is, made as it was the first time, sharing what it did. The other
+slots, and every slot's type, are read back and evaluated as before, and
+the rest of matching's substitutions (`resubst`) too.
+
+**The prelude.** The Rust checker checks the prelude as part of each
+module. Here it is checked once, as a program of its own: renamed after an
+empty one, but with no prelude under it (`Main.asPrelude`), as the Rust
+renamer renames the prelude itself (so what derived instances compare with
+is the prelude's own `==`); and each program is checked from a copy of the
+checker and the context it leaves. Its uniques are the ones the program's
+renamer gives the prelude's names. What of it a slice cannot check is left
+*unavailable*: a name with no meaning here, which a program that uses it,
+or a search that meets it, says is unsupported. Since the second slice
+nothing is: `IdyllBoot prelude-log` lists what is left so, and any error
+found there, which there should be none of. (What nothing handles at the
+top is asked of the prelude's definitions as the prelude is checked, and
+of a program's when it is.)
+
+**The first slice** (`types1`): the core language (Core, values,
+evaluation, quoting, unification, metavariables and pruning, universes),
+grades and usage with parameters' grades worked out from their uses,
+definitions with and without signatures, signatures generalised over what
+they leave out, lambdas, Pi types, `let` and `let [x]`, boxes, holes and
+goals, literals (numbers read at the type wanted, deferred while it is not
+known, through `Integer`'s `fromInt` at a type variable), implicit and
+auto arguments (the search, superclasses, instances checked for orphans
+and overlaps, methods of known instances specialized), data types with
+kinds, indices and constructor signatures, strict positivity, dependent
+pattern matching with its errors (missing, unreachable, impossible
+clauses, absurd cases), `if` and `case`, guards, termination by size
+change with its measures on `Int`, local recursive groups judged when
+their definition closes, unfolding in types, array literals.
+
+**The second slice** (`types2`): effects and handlers. The prelude's
+effects and their operations, and a program's own (`Handlers.idl`,
+`handlers.rs`'s `declare_effects` and `declare_ops`: an effect a constant
+of kind `Effect`, or `Effect []` with an `@many` operation; an operation
+a constant whose type has the effect's parameters in front, implicit, and
+the effect on its last arrow, or `OpSignature`), declared in
+`check_module`'s order: effects, the data types that mention no
+definition, the operations, then strict positivity of the data types and
+the effects together (`effect_shapes`: what an operation takes is a
+field, what it gives is mentioned not at all). `handle` (`Elab.handleOf`):
+the effect its clauses' operations belong to, its parameters read off the
+body's row (fresh if the body does not have it, `AmbiguousHandler` if
+twice), the `return` clause or the body's type held to the result, each
+clause's arguments at the operation's type with its own implicit ones
+erased, the resumption of the result's type and the effects of resuming,
+how often a clause resumes worked out from its use of `k` and held to at
+most once unless `@many` (`ResumesTooOften`), and what resuming does made
+the body's other effects and the clauses' (`ResumedEffects`), with the
+handler's errors as the Rust one has them. At the top (`lib.rs`'s
+`world`, `unhandled`, `check_main`): the prelude's `Eff` is what the
+runtime handles, a row variable at the top is closed empty, a definition
+or the expression with effects beyond it is `UnhandledEffects`, and
+`main` must be `() -> () ! e` with `e` in `Eff` (`MainType`). A recursive
+definition whose signature has effects but no arrow is the error it is
+(`EffectOutsideArrow`), and a handle in a metavariable's solution or a
+data type's field is read back as the Rust checker does.
+
+**The third slice** (`types3`): what the corpus had left, in three parts.
+
+*Sized numbers and floats* (`literals.rs`'s `read_number` and
+`same_number`): an integer read at `Int8` .. `UInt64` is held as its bits
+(`Lit.Word`, the builtin and the bits, all 64 of a `UInt64` in an `Int`),
+wrapped, and `NumberTooLarge` if they do not stand for it; a float read at
+`Float32` is the text of the `Float32` nearest it (`Lit.Float32`), made by the
+runtime's `floatToFloat32` and `float32Show`, which round and print as Rust
+does. A number pattern is compared with what it is read as, and split on by
+its type's own equality native (`int8Eq`, `floatEq`), as the Rust matcher
+has it. Numbers print in types as the Rust checker prints them, `Q -1` for
+an `Int8`'s 255.
+
+*Sequences* (`sequences.rs`, in `Elab.idl`):
+`#[a, b]` built as the type expected, with its `@seq` constructors (the
+result of `cons` made that type first), or through its `Sequence`
+instance, `fromList` with the instance found at once by the type's head
+(`autoArgumentByHead`, a search on a copy given back if it fails); a
+`List` where nothing says; `NotASequence` where neither will do. As a
+pattern, taken apart by the constructors of what it is matched against, a
+`List ?a` if that is not known yet.
+
+*Names with several meanings, and modules in a file* (`overloads.rs`): a
+term headed by a name two `use`s give is elaborated once for each meaning,
+as a trial on a copy of the checker (`fits`), against the type wanted if
+there is one (a question the trial put off and can answer by its end, and
+answers no, is a mismatch too); one meaning that fits is elaborated for real, none is
+`NoMeaning`, several put the term off behind a placeholder till the
+definition is done, when `settleDeferred` tries it again, round after round
+with the searches and the literals, and reports what is left
+`AmbiguousName`. The placeholder uses nothing and does nothing, which the
+term need not: so a top-level definition (and the program's expression) a
+term was put off in is checked again from a copy of the checker taken
+before it, every name meaning what was chosen for it, and that check is the
+one kept (`checkedAgain`, counting the terms given a meaning in
+`Aside.aSettled`). A constructor in a pattern is the one of the type matched
+against. The Rust checker keeps what it chose by node, and IdyllBoot/'s HIR has
+no nodes: the renamer numbers each use of a name with several meanings
+instead, put in front of them, negative (`Hir.HTerm`), and the checker
+keeps its choices by that number (`Tc.overloads`). A module written inside
+a file is checked as the Rust checker checks it, as one module, and the
+dump writes a name of a module other than the root under that module's
+(`Shapes.area`, `Shapes.Shape.Circle`): the renamer keeps which module each
+top-level name is of (`HModule.mqualifiers`), as the Rust one does.
+
+**The fourth slice** (`types4`): linear types (`linear.rs`, the section
+at the end of `Elab.idl`), and the natives, so that what only Std can
+declare can be checked. A type is linear if it is `MArray`'s, or a data
+type with a field of a linear type, or applied to one (an `Array` of
+`MArray`s); worked out once for each data type (`Linears.lDatas`). A
+variable of one is used at most once whatever its grade says
+(`LinearUsage`, from `leaveKey`, the grade's own question then not
+asked); a function type's binder of one that says no grade is `[1]` in any
+module; a value of one is never boxed (`LinearBox`); an implicit type
+parameter of something that may hold a value of it more than once (`(x :
+[] a)`, not `Pair`) is never given one (`LinearInstance`, noted where the
+argument is given and asked when the definition closes, with the uses
+whose types were not known yet then, `Linears.lUndecided`); matching a
+value of one gives its fields of other types as often as wanted; and a
+definition of one at the top is used at most once by the program, its
+uses counted back from the expression's or `main`'s through each
+definition's own (`LinearTopLevel` where there is neither). A parameter
+that makes types (`(f : [0] () -> Type) -> (x : [] f ()) -> ..`), or a type
+parameter held only as what one is given (`(x : [] f a)`), is checked with
+the rest of the function's type (`LinearWant`'s `lwWithin`): each domain
+it may share is to be no linear type with the argument in place
+(`sharedInstance`), and what it answers a `Compact` of what a region may
+hold (`compactedInstance`). A constructor's field that holds a type of the
+constructor's own that its result does not show (`hiddenIn`: `MkEx : {a :
+Type} -> a -> (a -> Array Int) -> Ex`) is `[]`, not `[1]`, where it says no
+grade (`Datas.idl`'s `sharedFields`); written with a grade that keeps it to
+a use, it makes the data type linear (`fieldLinear`). A `let`'s binder of a linear type is held to its uses in the body and
+in the later bindings of the same `let`, each charged once per use of it,
+as `leaveGroups` charges it (`linearLets`). The state is
+one more cell of `Tc`, a record of its own (`State.Linears`), and a trial
+in a search rolls back what it left undecided.
+
+None of it can be seen in a program of the corpus: only Std may declare a
+native, so outside Std nothing is linear, and every program of the
+corpus checks as before. So `IdyllBoot types --std` checks a program as a
+module of Std, as `typed_std` checks it with the Rust renamer told the
+package is Std: its natives are declared as `natives.rs` declares them,
+each looked up among the natives every back end implements (`Natives.idl`,
+written out from `Native::all()`), held to its run-time arguments, proofs
+and effect (`NativeSignature`), or `UnknownNative`. The prelude's are
+declared the same way. `tests/boot.rs` checks 18 corners of linear types
+so, each after `MArray`'s natives and functions, one of natives, and each
+of Std's 64 modules alone: the 17 that use no other module of Std, `MArray`
+(a `@linear` module) among them, check as the Rust checker checks them.
+
+*Compact regions* (`compact.rs`, the section after linear types in
+`Elab.idl`): an implicit type parameter of a function type whose result,
+through its arrows and effects, is or holds a `Compact` of something
+mentioning it (`compacts`: `compact`, `compactAdd`'s second, `Std.Compact.make`,
+and whatever else answers a `Compact` of what it is given) is to be given a
+type a region may hold. That is noted where the argument is given, beside the
+linear-type want (`LinearWant`'s `lwWant`, `Compactable`; a parameter may be
+given both), and asked when the definition closes: a function, `Ref`,
+`MArray`, `Task`, `Channel` or `TVar`, reached through boxes, native types'
+arguments and data types' explicit fields that are there at run time (their
+arguments in place of the binders their constructors' results apply bare; a
+data type already being looked into gives only its arguments), is
+`Uncompactable`. A `Compact` itself, and a variable, are fine: a variable is
+checked where it is known, at the call of the function it is a parameter
+of. `tests/boot.rs` checks 10 corners of it as a module of Std, each after
+the natives as `Std.Compact` declares them, and 34 more among the programs
+with Std as their dependency.
+
+**The fifth slice** (`types5`): packages, and Std.
+
+*Renaming a package* (`Rename.renamePackage`, `rename_package`): several
+modules, each with its path in the package, renamed as one, and the
+packages it depends on reached by their names, through what each gives
+(`Hir.PackageNames`, the Rust one: its modules, each one's names and how
+visible, its types' constructors, its effects' operations, its records'
+fields, its traits' defaults, superclasses and methods), of which only what
+they make `@pub` is seen. The package names its own things from a unique
+of its own on (after its dependencies'), and says what it gives the
+packages that depend on it in turn. `renameModule` is the package `Main`
+of one module.
+
+*Checking a package* (`Packages.idl`, `packages.rs`): what checking one
+makes is a `Package`, its interface, what its dependents are checked
+against: the types of its constants closed (a top-level definition, a
+variable of its context, made the constant it is to everyone else,
+`closeAt`), with what its metavariables were solved with put in their
+places (`zonked`); the right-hand side of each transparent definition as
+it was written; how each recursive one that terminates unfolds; what is
+known of its constructors, data types, effects, operations, sequences and
+natives; its hints, with the names a type shows them by, its traits and
+its instances' fields. A dependent imports it first (`importPackages`,
+`Checker::import`): each constant declared, a transparent one's value
+among the checker's *globals* (`State.globals`, the Rust `globals`), by
+which a dependency's closed terms name the definitions they mention, the
+prelude's too (`Eval`: a `Core.Opaque` with a global is its value, and is
+forced to it). Its code, for linking, is not kept yet (`lets`, `rec_defs`,
+`body`); nor `kin` (a package's earlier parts, as `idyllic::parts` checks
+one) or `homes` (where what an error names lives), which no test here can
+see.
+
+*`@export`* (`exports.rs`): the parser keeps what C may call and the name
+it calls it by, the renamer each one's unique, and the checker holds each
+to a function C can call (`ExportType`: arguments and answer each a
+number, `Bool`, `Char` or `()`, nothing implicit, no effects beyond the
+runtime's); what they use is used, as the program's expression's or
+`main`'s is, for linear definitions at the top.
+
+*The harness*: Std is checked as one package called Std, its modules in
+the driver's order (the root, then each after those it uses: a module's
+instances are there for the searches of those that use it), by both
+checkers (`std_checked`; IdyllBoot/: `IdyllBoot package`), and the two dumps
+compared; each program that does not rename after the prelude alone is
+renamed as `Main` with Std as its dependency and checked against Std
+compiled (`typed`; IdyllBoot/: `types --with`, which checks Std once, first, and
+keeps what it compiled to in memory). The programs of the corpus that
+use Std, some 140, refused by both before, now check. A search rolled back
+(`Elab.rollBack`) now gives up the terms it put off, as the Rust one
+truncates `deferred`.
+
+*Speed*: a whole package is a context of thousands of slots, and what was
+linear in them each time a metavariable was made (its slots' types, the
+bound ones), a match's substitution built, or a context refined, is now
+kept as it grows (`Ctx.bound`, `Ctx.idEnv`, `State.Types`) or done from
+the first slot that changes. And `Std.Collections.Map` is a search tree
+that nothing balances, so keys added in order (metavariables, levels,
+uniques) made it a list: IdyllBoot/ uses `OrdMap`, the same functions on an AVL
+tree. Std checks in IdyllBoot/ in about half a minute (in Rust, in twelve
+seconds), and the corpus with it in a minute and a quarter.
+
+What is next: the checker is done, and the lowering to Cut (below); then
+the driver.
+
+## Linking
+
+What a program is lowered from (`idyllic::pipeline`'s `finish`): the
+program checked as the one to run (`Check.checkEntry`, `check_module`'s
+`entry`: a module with a `main` and no expression runs `main ()`), its
+elaborated Core kept as the Rust checker keeps it (`Packages.Checked`, the
+Rust `TypeCheckResult`: the prelude's top-level definitions and the
+program's as `let`s round its expression, the recursive ones apart, the
+uniques of the `let`s, which are pure, every name's symbol), what each
+placeholder stood for written over and each method of a known instance
+specialized in the recursive definitions too (`Elab.resolveRecDefs`,
+`specializeRecDefs`), and, where it uses Std (`Link.uses`), linked with
+it (`Packages.link`: each package's code, `Packages.Code`, put in the
+slots after those before it, its variables renumbered and its constants
+for others' definitions made the variables they are). Then, as the
+lowering starts: `showInt` kept where the answer is shown, the holes
+solved away, and what nothing uses left out (`Link.prune`, `prune.rs`).
+`IdyllBoot link` writes that Core out whole, every note and name in it,
+as `tests/support/differential.rs`'s `linked_core` does
+(`boot_links_as_this_compiler_does`). A local definition's copy is named
+after the program's own uniques, as the Rust checker names it.
+
+## Cut
+
+`IdyllBoot lower` lowers that program to Cut and writes its text as
+`idyllic-cut`'s `print.rs` does (`Cut.idl`), compared with what
+`idyllic_cut::lower::lower` makes of the same program, unmarked
+(`boot_lowers_as_this_compiler_does`, `harness::lowered`).
+
+`Typer.idl` is `typer.rs`, whole: the type of a term worked out again
+from the notes the elaborator left and the checker's tables, and how a
+value of it is represented (`TRep`), what a head is given and gives back
+(`walk`), the scope inside an alternative with what matching says of the
+variables (`altScope`, `indices`), what a term performs, what an answer
+looks like written out (`shown`). A `let`'s value is worked out when a
+type first asks for it, as Rust's is (`Ctx::grow_later`): kept by the
+checker (`Eval.delayed`), where the Rust Typer's slot keeps it itself.
+
+`Lower.idl` is `lower.rs` with `lower/show.rs` and `lower/natives.rs`,
+function for function, in the order of their names (every fresh name is
+numbered as the Rust one numbers it): definitions as `def`s and `val`s,
+terms in continuation-passing style, descriptors for type parameters,
+closures and closures generic in a type, local recursive definitions
+lifted, the rounds that learn what a part made a `def` of its own wants,
+`def`s made of what is under a constructor that holds a type, functions
+given two values at once, partial applications, constructors, `case`,
+handlers and the resumptions of operations with types of their own, values
+put in and taken out of `any`, the natives that are the runtime's
+primitives, the answer shown (data, tuples, strings escaped, arrays), and
+the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+converted: a `Float32`'s the shortest text of the `f32`, widened to the
+`f64` it is (`float32ToFloat`) and printed as one. `Pipes.idl` is `lower/pipes.rs`: once
+the program is pruned, the prelude's `x |> f` and `f <| x` given all they
+take are made the call `f x` (`x` bound first where both do something), and
+the program is pruned again, before it is lowered.
+
+*Types that compute*, the second slice: a descriptor worked out when the
+program runs, of a type the typer could not settle. A type `Of b` stuck on
+a variable (`Rep::Stuck`) is described by what the family's definition
+makes of `b` (`describe`, `described`): a `case` on it lowered as the
+program's own are, each alternative giving a descriptor, or a call of the
+family's own `def`, `Of.#rep` (`family`), and a function that only types
+use, called while a type is worked out, is a `def` of its own too
+(`onlyInTypes`, `.#told`). What a family given as an argument, `f :
+Type -> Type`, makes of some types (`Rep::Of`) is its descriptor, or the
+one of those it makes what it is given as, chosen as the program runs
+(`which`, `chosen`, `madeOf`). A record with fields that are types (a
+trait's dictionary with associated types) is passed with a descriptor for
+each (`Param.Dict`, `recordFields`), and a field's is read off the record
+where nothing passed it (`readOff`); a value of what a family makes comes
+after its descriptor (`Param.Keyed`, `bindKey`), captured by a local function
+as well as given to one; a record computed for a function that is told
+the types in it is bound first (`boundFirst`). A function given where one
+of `any` is wanted, or the other way, is made one that takes and gives
+what is wanted (`converted`, a `def` that does it, and `.#of` before it
+where how what it is given is held is worked out), and a function told it
+gives one is applied where it is (`walk.applied`).
+
+The natives the runtime has no primitive for (`lower/natives.rs`) are
+`def`s of the program's own, made the first time each is used:
+`arrayToList`, `arrayFromList`, the mutable arrays on the runtime's
+mutable ones, `stringByteAt`, `threadSpawn` told how the thread's answer
+is held, and the tuples `Std.Ffi` and `Std.Process` hand the runtime.
+
+What the Rust lowering refuses, IdyllBoot/ refuses in the same words, `(not
+lowered)` and each, with the `def` it is in (`notLowered`, `refuse`,
+`untold`, `holds`). A program it lowers is held to its representations
+before it is given out (`Certain.idl`, `check.rs`'s `certain`): no
+program of the corpus fails that, and none should.
+
+*The checks of Cut*, the third slice: the rest of `idyllic-cut` that runs
+after the lowering. `Certain.idl` is `check.rs` whole, `certain` and
+`check` both (`lookedAt`, as Rust's `looked_at` with its flag): `check`
+asks as well what a call gives back, from what each `def` gives its
+continuation (`givesOf`, `results`), that a descriptor is given for every
+representation variable, and that a pointer or a string is not given as
+`any` as it is where it may be a word in a copy (`seenAsAny`). `Flow.idl`
+is `flow.rs`: which objects and resumptions may reach each `apply`,
+through variables, calls, continuations, fields, arrays and what an
+operation is performed with, worked out to the least it can be
+(`settle`), and what each is given and gives held to what they take and
+give. Rust's tables of places and things are cells of maps here, keyed by
+text, and a set is the same whatever order it is filled in. `Copies.idl`
+is `copies.rs`: each `def` followed for each set of descriptors it is
+called with and what it is given there, looking for a word given to
+`any`. And `CutRead.idl` is `parse.rs`, Cut's text read back, so that Cut
+written by hand can be checked as the lowering's is; a program's
+positions and names are read and left out, as IdyllBoot/'s Cut has none, and
+what is not Cut is `(not read)`, without `parse.rs`'s message (it writes
+tokens as Rust's `Debug` does).
+
+`IdyllBoot held` writes what each check finds of what a program is
+lowered to (`tests/support/differential.rs`'s `findings`: `check`,
+`each_place`, `certain` and `copies`, each after its name and how many),
+compared over the corpus with what `idyllic-cut` finds
+(`boot_holds_cut_as_this_compiler_does`): of the corpus, `check` finds the
+calls that never happen (`support/held.rs`'s `NEVER`), and `certain`
+nothing. `IdyllBoot cutheld` does the same of Cut's text
+(`boot_holds_cut_written_out_as_this_compiler_does`): over corners written
+by hand to be wrong in each way the checks say (`CUT_CORNERS`),
+`idyllic-cut`'s own tests' Cut, every program of `cut-corpus/`, and each
+of those made wrong by writing one representation in it as another
+(`mutations`), which is where `certain` is shown to find what it should.
+
+Nothing of the corpus is left `(unsupported ..)`: IdyllBoot/ agrees with the
+Rust lowering, byte for byte, on all 827 programs it lowers and the 21 it
+refuses. The natives only Std's `Ffi` and `Process` use, which no program
+of the corpus calls, are held to it in 2 corners (`LOWER_CORNERS`). What
+is left beyond it is what the corpus has none of: a program built to be
+debugged (its positions and names), and what C may call.
+
+## The driver
+
+`idyll-driver` is the `idyll` that ships: it reads packages, resolves what
+they depend on, compiles them in order and runs them. Its first part, the
+package model, is ported (`Driver.idl` writes each piece out for the tests):
+
+- `Manifests.idl` is `package.rs`'s manifest: the driver's own small reader
+  of `Idyll.toml` (a line at a time, comments off, arrays over several
+  lines joined), `[package]`, `[dependencies]` (a bare path, `path`, `git`
+  with `branch`, `tag`, `rev` or `version`, `features`,
+  `default-features`, `workspace = true`), `[features]`, `[profile.*]`
+  (`backend`, `native`, `profile`, `cfg`), `[build]` (`jobs`,
+  `parallel-parts`, as `jobs.rs` reads them; `jobs = 0`, the machine's
+  cores, is `(unsupported ..)`), `[workspace]` and its `package` and
+  `dependencies`, with its warnings and problems, word for word; `Manifest::load` (the file found by its name or misspelt, what a
+  member takes from its workspace filled in, a package's version held to
+  a release) and `find`. Dependency keys are identifiers, a dependency's
+  table holds only the fields one has, with its texts quoted, and quoted
+  strings are read as `toml_text.rs` reads them (`TomlText.idl`: `\"`,
+  `\\`, `\u` and `\U` escapes, any other backslash kept, a single-quoted
+  string literal).
+- `Semver.idl` is `semver.rs`: versions, kept as their digits so that every
+  `u64` compares and prints as Rust's, pre-releases, requirements, `best`.
+- `Lockfile.idl` is `lock.rs`: `Idyll.lock` read (a version not this one's
+  read as nothing, values unescaped), entries inserted and kept, written
+  sorted with every value quoted and escaped.
+- `Workspaces.idl` is `workspace.rs`: members by pattern and by path
+  dependency, `exclude`, `default-members`, `find` from anywhere inside,
+  what `-p`, `--workspace` and `--exclude` select, the profiles a member's
+  own go unread for, and `add_member`'s edit of the text.
+- `Graph.idl` is `package.rs`'s `PackageGraph` and `Builder` (dependencies
+  first, one package however often reached, cycles, `Std` the standard
+  library's name alone), module discovery (`src/` or the directory, the
+  root `Main`, `Lib` or `Mod`, every name PascalCase), `lock::dir_for`,
+  `profile.rs`'s `Resolved`, and `pipeline.rs`'s `discover_with` and
+  `configure` (which features are on, and the flags each package is built
+  with).
+- `Paths.idl` is what they ask of Rust's `str` and `Path`: `trim` as
+  Unicode has white space, `lines`, a path's components, parent, stem and
+  extension, `join`, and paths compared and sorted component by component.
+  A path is made canonical by taking out `.` and `..`, where it exists:
+  symbolic links are not followed, which the tests' directories have none
+  of.
+
+What is left out: fetching a git dependency (`git.rs`), so a build that
+reaches one is `(unsupported git dependency ..)`; and so choosing a release
+of one for a `version` (`Resolver::release_for`), though the semver it
+rests on is here, and what is checked of a git checkout (its tree against
+the lockfile's, its path dependencies inside it). Nor is a manifest's file
+refused for being no regular file or too large (`package::read_text`), and
+`--locked` writes no lockfile here to refuse.
+
+`tests/boot.rs` holds each to the driver (`support/driver.rs` writes the
+Rust side, and the packages: those of the driver's own tests, and corners
+of manifests, modules, manifests by other names, dependencies, workspaces
+and features), with every `Idyll.toml` of the repository:
+`boot_reads_manifests_as_the_driver_does`,
+`boot_reads_versions_as_the_driver_does`,
+`boot_reads_lockfiles_as_the_driver_does`,
+`boot_finds_workspaces_as_the_driver_does`,
+`boot_resolves_packages_as_the_driver_does`. Messages are compared word
+for word, those of the file system's errors among them.
+
+Its second part, builds (`Build.idl`): what `pipeline.rs`'s
+`compile_graph` does with the graph, what `idyllic::pipeline`'s `front`
+and `parted` make of each package, and `linked_keeping`, which puts the
+program together.
+
+- The prelude and Std are the compiler's own, read in with `includeStr`
+  (`StdSources.idl`, `stdlib.rs`'s `MODULES` in its order), unless
+  `--prelude` names another prelude. Std is compiled first, once a run,
+  with the platform alone, as a package that depends on nothing.
+- Each package of the graph, dependencies first, is compiled against Std
+  and the packages it depends on, directly or not, compiled (each by the
+  name it calls it, `gpDepNames`), as a program whose `main` is run, with
+  the `@cfg` flags `configure` gave it. Its uniques start where the
+  driver's do: the package at place k of the order at (k+1) *
+  `PACKAGE_SLOT` (1 << 32, `incremental::slot`), whatever the packages
+  before it came to. The first that does not compile stops the build.
+  (The driver compiles packages at once, on threads; IdyllBoot/ one after
+  another, which names them the same.)
+- A package's operators are grouped by what its modules, the prelude and
+  the packages it depends on declare (`fixities`), two that disagree an
+  error; what it declares itself goes with it (`pkFixities`).
+- A package whose modules import each other in more than one strongly
+  connected component is compiled a part at a time (`Parts.idl`,
+  `parts.rs`: the import graph read from the text, Tarjan's components,
+  the root's part last), each part renamed with the names of the parts it
+  imports as modules of its own (`Rename.renamePart`, `rename_part`) and
+  checked against them, its uniques on the next boundary of 4096 after the
+  part before (with `[build] parallel-parts`, each part in a window of
+  `PART_WINDOW`, 1 << 20, of its own, as the driver's parts checked at
+  once are, back to one after another if a part outgrows it; checked here
+  one after another all the same, and `IDYLL_PARALLEL_PARTS` not read); then made one package (`Packages.merge`): each part's code
+  moved to the slots after those before it, its metavariables solved
+  away. Std is compiled so too, as the driver compiles it.
+- The program (`Build.linkedProgram`): a program of nothing checked with
+  Std, the root's compiled package made its own, and linked with Std and
+  the root's dependencies in order (`Packages.link`, which now imports
+  the root's constants and tables, as the Rust `link` does, since the
+  checker of a program of nothing has not seen them), and lowered: plain
+  for Silo, marked for Glade (`Lower.loweredMarked`, `lower_marked`: the
+  answer after `answerMark`, and an `exit` handled so as to write
+  `exitMark` first).
+- `IdyllBoot build [--release] [--emit cut,exe] [DIR]` writes the Cut
+  and, for a build Silo makes, the executable (`silo build`, as
+  `native.rs` runs it); `IdyllBoot run [--release] [DIR] [-- ARGS]` runs
+  it, on Glade (`glade run`, what it printed, its answer and its exit told
+  apart as `runtime::watched` and `Output::display` tell them) or as
+  Silo's executable. What IdyllBoot/ makes goes in `target/<profile>/boot/`,
+  beside what `idyll` makes, never over it.
+
+What is left out, as `(unsupported ..)`: a git dependency (as before); a
+macro or a derive written in Idyll, which run Idyll while a package is
+compiled (`macros.rs`, `derive.rs`); `@export`, what C may call; a
+package called `Std` (the repository's own, built as the root). And the
+incremental cache (a package is compiled afresh every build), the Cut
+cache, `update`, a build to be debugged, `--target`, a workspace's
+members built at once, `idyll test`, sampling and training.
+
+`tests/boot.rs` holds it to the driver: `boot_builds_as_the_driver_does`
+(`IdyllBoot cut`, each case a build as `resolve` reads one: the Cut, or
+`(stopped) ..`, `(error) NAME` for the first package that does not
+compile, `(nothing to run)`, `(not lowered) ..`), over a build of every
+package of the driver's tests' tree, every example and every benchmark
+(copied, as a build writes `target/` beside a package); and
+`boot_runs_as_the_driver_does` (`IdyllBoot runcase`: what the program
+printed, its answer and its status, run on Glade with no arguments), over
+the examples and benchmarks.
+
+What is next (step 3): `@export` and C exports, a build to be debugged
+(its Cut's positions and names), then `idyll dap`; and the incremental
+cache, git dependencies and `update`.
+
+## front/'s features, to port
+
+front/, the earlier compiler, was the `idyll` that shipped, and
+had these, which the Rust compiler has not. They were removed with it, and
+come here once the passes they stand on are (most need the checker). front/
+itself is in `port/front/`, unbuilt, the source they are ported from;
+`port/README.md` says what each of its modules becomes here and what it
+waits on:
+
+- **The language server**, `idyll lsp` (`Server.mw`, `Session.mw`, ~2400
+  lines): diagnostics checked in the file's package, hover with doc
+  comments, definitions across files, references and rename, completion,
+  outline, semantic colouring, formatting, inlay hints, a code lens per
+  `@test`, and an `idyll/ir` request. The VS Code extension
+  (`editors/vscode`) starts one wherever an `idyll` serves it, and
+  highlights until then.
+- **The agent server**, `idyll agent` (`Agent.mw`, `Harness.mw`): the
+  Model Context Protocol, with `check`, `goals`, `typeAt`, `search`,
+  `prove`, `tactic` and `fill`.
+- **Tactic mode** in the REPL (`Tactic.mw`, `Items.mw`, `Spelled.mw`):
+  `:tactic ?g`, `:by` with intro, exact, refine, apply, cases, induction,
+  rewrite, search and undo, `:qed`, `:abandon`.
+- **The course**, `:learn` (`Course.mw`, `Trust.mw`, `Paint.mw`, ~1600
+  lines): twenty lessons on dependent types, with `:hint`, `:check`,
+  `:answer`, `:solution`, `:edit`, and a check that refuses proofs resting
+  on goals, natives or `@terminating`.
+- **The REPL's smaller ones** (`Prompt.mw`): `:prove ?goal` with the goal's
+  context, `:declarations`, `:theme`, the session checked as one program,
+  and entries run on the CEK machine (`Cek.mw`) where no runtime is.
+- **Commands**: `check`, `replay` (the tour and the course as a self-test),
+  and the runtime found through its installer as well as `PATH`. (`new`
+  and `idyll-fmt` were taken into the Rust driver when front/ went.)
+
+## The bootstrap
+
+The order, each step checked before the next:
+
+1. **The front end**, pass by pass against the Rust compiler: tokens and
+   layout (done), the parser (done), the renamer (done), dependency order
+   (done), the checker (done, packages and Std among it), the lowering to
+   Cut (done for the corpus).
+2. **The driver**: packages of modules, dependencies, Std, `build` and
+   `run`, as the Rust driver has them.
+3. **Self-hosting.** The Rust compiler builds IdyllBoot/ (stage 1); stage 1
+   builds IdyllBoot/ again (stage 2); stage 2's Cut of IdyllBoot/ is stage 1's,
+   byte for byte. From then on each release is built by the one before,
+   with the Rust compiler as stage 0 until a release built without it has
+   passed everything once.
+
+After that, and not before: both runtimes, Glade and Silo, in Idyll's
+low-level fragment (`docs/LOW.md`), matching the Rust runtimes exactly,
+behind the C interface they have now.
+
+## Writing it
+
+IdyllBoot/ is ordinary Idyll, and what writing a compiler in it turns up goes to
+the language's roadmap. So far:
+
+- A `let` binding's next line goes on with it only if it is indented past
+  the binding's name, as Haskell has it; a `case` under `let _ =` must be
+  indented past the `_`.
+- Every loop over an index is `! Div` (or `@terminating`): the checker sees
+  a count up to a bound end only when the bound is tested in the same
+  definition, and a lexer's bound is "the byte there is not one of these".
+- A native build of IdyllBoot/ takes two minutes; it then parses all 1900
+  programs in eight seconds, and renames them in fifteen.
+- A `case` inside a `let` binding needs parentheses or braces: the `in`
+  closes only the innermost block, which is the `case`'s.
+- Two records with a `toks` field are told apart by the type of what the
+  field is read off, which has to be known by the end of the definition
+  (by where it is written, for an update): `lx.toks` with `lx : Lexed`.
+- A lambda passed before the argument that fixes its parameter's type is
+  checked first, without it: `mapP (\p -> ..) parser` fails where
+  `via parser (\p -> ..)` works.
+- A constructor's field cannot be a tuple type written bare: `C (A, B)`.
+- A tuple was taken apart only by a `case` until lambdas and `let` took
+  patterns, `\(a, b) -> ..`, `let (a, b) = e in ..`; IdyllBoot/ still has
+  `\(s : (Bool, Maybe a)) -> case s of ..` in places. A negative number
+  was `0 - 1` until `-1` was one.
+- `++.` cannot be an operator's name.
+- `record` cannot be a name, and there is no `not`: `if b then False else
+  True`, or a function of one's own.
+- A pass that wants part of what an earlier one made, which that one does
+  not hand on, may get it by running the earlier one again on other input
+  (here the prelude renamed as a program), so as not to touch a module
+  another hand is changing; the two are then held together by name.
+- A graph algorithm (Tarjan's, a topological sort) reads well as cells of
+  `Map Int ..` in a record, the Rust one's vectors indexed by place, and
+  `Map Int Bool` serves as a set of uniques.
+- State that is changed all over, as a renamer's tables are, reads best as
+  a record of `Ref`s and `effect Renames = {Mut, Div}`: each function is
+  then the Rust one's, line for line. A function that is only `! Div` is
+  taken where one `! {Mut, Div}` is wanted.
+- A module cannot share its name with a type it declares (`Grade` in
+  `Grade.idl`): `use Grade (Grade)` and `G.x` then mean the type. The
+  grades are `Grades.idl`.
+- `inf` is a keyword (the grade `∞`), and so is `data`: neither can name a
+  variable.
+- A `let` cannot take a tuple apart, `let (a, b) = e in ..`: write `case e
+  of` with the rest of the block under its one alternative.
+- A `case` inside explicit braces needs braces of its own, or the `}` that
+  closes the outer ones closes nothing.
+- A string has no `\u{..}` escape: `charString (charFromCode 1)`.
+- A derived `PartialEq` is not seen by the modules that `use` the type:
+  give it a function of its own (`Grades.eq`).
+- A function that takes a function of `{Mut, Div}` takes a lambda that is
+  only `Div`, but not the other way round: a walk over a tree that
+  callbacks write cells in (`Core.transform`) is `{Mut, Div}` throughout.
+- A trial on a copy of a checker whose state is cells is a copy of every
+  cell and a putting back of every one (`State.copyTc`, `restoreTc`), but
+  for the flag that says the program is beyond the checker, which a trial
+  must not lose.
+- A native build of IdyllBoot/ with the checker takes six to eight minutes;
+  checking all 1917 programs then takes about one.
+- `effect` is a keyword: it cannot name a variable (`eff`).
+- Two records with a field of one name (`Tc.effects`, `Usage.effects`)
+  make every `u.effects` ambiguous, in the modules that see both: name
+  the new one apart (`effectInfos`).
+- A record of cells grows only so far: Glade runs out of registers
+  building one of more than about sixty (`Tc`), so what is new goes in a
+  cell of a record of its own (`Tc.overloads`, `Tc.linears`, `Tc.aside`, which holds
+  `aheads` too, and what the termination check's consing keeps; `Tc` has 59).
+- `Std.Collections.Map` is a binary search tree that nothing balances:
+  keys added in order, as a counter gives them, make it a list, and each
+  lookup walks it. A checker's tables are keyed so; IdyllBoot/ has its own,
+  balanced (`OrdMap`). Std's wants balancing.
+- What is linear in the size of a context, done each time a metavariable
+  is made, is quadratic in a package of thousands of definitions: keep
+  it as the context grows.
+- A table of a few hundred entries (the natives) reads well as a few
+  strings of names, each between spaces, with what they have in common:
+  `S.contains (" " ++ name ++ " ")` finds one.
+  The table in `Natives.idl` is generated from `Native::all()` and held
+  to it by `compiler/idyllic/tests/natives_table.rs` (no `silo` needed):
+  a native added or changed in Rust is written out again by
+  `IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table`,
+  from `compiler/`.
+- `then`, `with` and `of` are keywords: none can name a variable (`thenS`,
+  `by`, `ofv`).
+- Two definitions of one name in a module (`applyArgs` twice in
+  `Lower.idl`) made the Rust compiler run past 8 GB checking the module,
+  rather than say so: when a build of IdyllBoot/ eats memory, look for one.
+- A lowering's continuations are closures, `(p : Producer) -> Statement !
+  Checks`, as the Rust lowering's `Then`s are: each moves into the
+  statement it makes, and the fresh names come out in the Rust order.
+- Idyll has no addresses: no `ptrEq`, and a `Ref` cannot be compared. So
+  what Rust's checker keeps by an `Rc`'s address, what it evaluated, forced
+  or read back already, has to be told apart some other way here, and a
+  structural key (the value printed) costs what it saves. What is to be
+  shared is given a number where it is made (`Value.Shared`): within the
+  termination check's `consing`, the context's definitions by their
+  levels, each value made of numbered parts by its shape, a key of their
+  numbers (Rust's `canonical`, by numbers where it has addresses), and each
+  function or value with a `case` waiting in it a number of its own; the
+  memos are `OrdMap`s by number (`State.Consing`), and a term read back
+  carries the numbers where it shares (`Core.Note.Shared`), for what walks it.
+  The wrapper is made nowhere else, and `force` takes it off, so nothing
+  outside sees it. What was made before, without numbers, is a tree to
+  anything that goes over it, however much its parts are shared in memory.
+- The Rust `Core`'s `==` ignores names (`C.same`), and a port that
+  compares them as well (`Typer.exactly`) tells apart what Rust takes for
+  one: two types read back with different names for one variable were two
+  `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
+  compares by address, names and all is the nearer.
+- All of IdyllBoot/ runs on Glade too, `idyllic boot -- cut case.txt`: checked,
+  lowered and started in about a minute, where a native build takes ten
+  or more. Std is compiled in IdyllBoot/ on Glade in about a minute and a half,
+  so a few builds are tried so in minutes.
+- A module named as a type of another module it uses (`Front`, a module,
+  and a record `Front`) is asking for trouble: the record is `Prep`.
+- A pass that needs few of IdyllBoot/'s modules (the checks of Cut need
+  `Cut.idl`, `OrdMap.idl` and what `Value.idl` stands on) is tried in
+  seconds as a package of copies of those alone, with a `Main` of its own
+  run on Glade (`idyllic DIR -- FILES`), and `effect Checks = {Mut, Div}`
+  for `State`'s: a native build of all of IdyllBoot/ takes ten minutes.

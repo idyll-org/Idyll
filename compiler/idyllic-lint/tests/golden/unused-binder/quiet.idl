@@ -1,0 +1,15 @@
+data Vec : Int -> Type -> Type where
+  Nil : {a : Type} -> Vec 0 a
+
+empty : {a : Type} -> (n : Int) -> Vec n a -> Vec n a
+empty n v = v
+
+choose : (b : Bool) -> (if b then Int else String)
+choose True = 1
+choose False = "one"
+
+erase : {a : Type} -> (x : [0] a) -> ()
+erase x = ()
+
+label : {a : Type} -> {auto d : Show a} -> a -> String
+label x = "a value"

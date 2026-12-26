@@ -5,7 +5,8 @@ repository, read [docs/STYLE.md](docs/STYLE.md) and follow it. `idyll fmt`
 settles layout, but it never changes a token, so the rules in the guide's
 section 2 (one `let` block instead of chained `let ... in let`, guards over
 `if`/`case`, `use` for a path written more than once, unprefixed
-constructors, upper-case codata destructors) are yours to keep.
+constructors, upper-case codata destructors, no `[]` grade a binder has
+anyway, `|>` for a chain of calls on one value) are yours to keep.
 
 Before every push, run the formatter on what you changed and check the
 repository the way CI does:
@@ -22,8 +23,8 @@ the repository root do the same.)
 When Chris decides a new style rule, add it to docs/STYLE.md with the date,
 in the same PR as the code that follows it.
 
-`boot/` follows the guide too, but changes there belong to the bootstrap
-work: tell that work about a rule rather than rewriting `boot/` from
+`IdyllBoot/` follows the guide too, but changes there belong to the bootstrap
+work: tell that work about a rule rather than rewriting `IdyllBoot/` from
 another task.
 
 ## Releasing

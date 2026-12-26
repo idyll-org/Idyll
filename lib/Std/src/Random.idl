@@ -41,7 +41,7 @@ mixA = 0 - 4658895280553007687
 mixB : Int
 mixB = 0 - 7723592293110705685
 
-mix : (z0 : [] Int) -> Int
+mix : Int -> Int
 mix z0 =
   let z1 = bitXor z0 (ushr z0 30) * mixA
       z2 = bitXor z1 (ushr z1 27) * mixB
@@ -59,7 +59,7 @@ seed n = bitOr n 1
 
 -- `v` modulo `m`, always from 0 up to `m`: `%` follows the sign of what is
 -- divided, and the generator gives negative values half the time.
-posMod : Int -> (m : [] Int) -> Int
+posMod : Int -> Int -> Int
 posMod v m = let r = v % m in if r < 0 then r + m else r
 
 -- From `lo` up to but not including `hi`, from a pure state; `lo` if there
@@ -70,7 +70,7 @@ posMod v m = let r = v % m in if r < 0 then r + m else r
 -- evenly. (Such a draw is one in `2^64 / span`: for a span of a few
 -- million, never seen.)
 @pub
-stepBetween : (lo : [] Int) -> (hi : [] Int) -> Int -> (Int, Int)
+stepBetween : Int -> Int -> Int -> (Int, Int)
 stepBetween lo hi s
   | hi <= lo = case step s of (v, s2) -> (lo, s2)
   -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
@@ -86,27 +86,12 @@ leastInt = 0 - 9223372036854775807 - 1
 -- the least `Int` up, is at or above `least`; after `tries` that were not,
 -- the last. Then where it falls in the span from `lo` to `hi`.
 @terminating
-drawBetween
-   : (tries : [] Int)
-  -> (lo : [] Int)
-  -> (hi : [] Int)
-  -> (span : [] UInt64)
-  -> (least : [] UInt64)
-  -> Int
-  -> (Int, Int)
+drawBetween : Int -> Int -> Int -> UInt64 -> UInt64 -> Int -> (Int, Int)
 drawBetween tries lo hi span least s =
   case step s of (v, s2) -> keptBetween tries lo hi span least v s2
 
 @terminating
-keptBetween
-   : (tries : [] Int)
-  -> (lo : [] Int)
-  -> (hi : [] Int)
-  -> (span : [] UInt64)
-  -> (least : [] UInt64)
-  -> (v : [] Int)
-  -> Int
-  -> (Int, Int)
+keptBetween : Int -> Int -> Int -> UInt64 -> UInt64 -> Int -> Int -> (Int, Int)
 keptBetween tries lo hi span least v s2
   | tries > 1 and toUInt64 (v - leastInt) < least = drawBetween (tries - 1) lo hi span least s2
   | otherwise = (lo + inSpan v (hi - lo) span, s2)
@@ -114,7 +99,7 @@ keptBetween tries lo hi span least v s2
 -- Where `v` falls in a span of `m`, from 0: `posMod`, as it always was,
 -- where `m` is an `Int`; as an unsigned remainder where the span is too
 -- wide for one (`m` overflowed).
-inSpan : (v : [] Int) -> (m : [] Int) -> (span : [] UInt64) -> Int
+inSpan : Int -> Int -> (span : [] UInt64) -> Int
 inSpan v m span
   | m > 0 = posMod v m
   | otherwise = toInt (toUInt64 (v - leastInt) % span)

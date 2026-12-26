@@ -1,8 +1,9 @@
 # What `master` has to pass: the Rust compiler's tests (compiler/, the
-# driver's and the reference interpreter's), boot/'s comparisons with the
-# Rust compiler (boot/, the compiler written in Idyll, built by the Rust
-# compiler), and every program of the Cut corpus, on each of Idyll's
-# runtimes.
+# driver's and the reference interpreter's), IdyllBoot/'s comparisons with the
+# Rust compiler (IdyllBoot/, the compiler written in Idyll, built by the Rust
+# compiler), every program of the Cut corpus, as this commit lowers it, on
+# each of Idyll's runtimes, and on the back end's reference machines (the
+# reference interpreter's job, idyll-eval/tests/machines.rs).
 #
 # It runs on every pull request, and on the merge queue's own commit -- the
 # branch as it will be once it is on `master` -- so nothing reaches `master`
@@ -12,7 +13,7 @@
 #
 # The jobs run side by side, each on a runner of its own. The runtimes are
 # their nightly builds (scripts/install.sh --runtimes-only), and the
-# compiler's tests, the reference interpreter's and boot/'s run programs on
+# compiler's tests, the reference interpreter's and IdyllBoot/'s run programs on
 # them.
 
 name: ci
@@ -85,6 +86,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      # what the compiler lowers today, not what was last checked in: the
+      # corpus written again, in place
+      - name: The corpus as this commit lowers it
+        working-directory: idyll-eval
+        run: cargo run --locked --release --example cut_corpus -- ../cut-corpus
       - name: Glade
         run: python3 scripts/cut-corpus.py cut-corpus glade
       - name: Silo

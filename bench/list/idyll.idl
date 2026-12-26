@@ -1,4 +1,4 @@
-build : (n : [] Int) -> List Int -> List Int ! Div
+build : Int -> List Int -> List Int ! Div
 build n acc = if n == 0 then acc else build (n - 1) (n :: acc)
 
 sum : List Int -> Int -> Int
@@ -7,7 +7,7 @@ sum xs acc =
     Nil -> acc
     y :: ys -> sum ys (acc + y)
 
-rounds : (r : [] Int) -> Int -> Int ! Div
+rounds : Int -> Int -> Int ! Div
 rounds r total = if r == 0 then total else rounds (r - 1) (total + sum (build (1000000 + r) Nil) 0)
 
 rounds 20 0
