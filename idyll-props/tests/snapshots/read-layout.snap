@@ -1,0 +1,48 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| let
+| x = 1
+
+Error: nested layout context: expected indentation greater than 1, but got 1
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | let
+   | ^|^
+   |  `--- nested layout context: expected indentation greater than 1, but got 1
+---'
+Error: parse error
+   ,-[ Main.idl:2:6 ]
+   |
+ 2 | x = 1
+   |      |
+   |      `- found end of input expected '.', atom, '{', '@', operator, ':', '->', '=>', 'where', '; (virtual)', ';', or 'in'
+---'
+
+| x = 1 }
+
+Error: unexpected closing brace
+   ,-[ Main.idl:1:7 ]
+   |
+ 1 | x = 1 }
+   |       |
+   |       `-- unexpected closing brace
+---'
+
+| x = let { y = 1
+
+Error: not inside a layout context at end of input
+   ,-[ Main.idl:1:15 ]
+   |
+ 1 | x = let { y = 1
+   |               |
+   |               `-- not inside a layout context at end of input
+---'
+Error: parse error
+   ,-[ Main.idl:1:16 ]
+   |
+ 1 | x = let { y = 1
+   |                |
+   |                `- found end of input expected '.', atom, '{', '@', operator, ':', '->', '=>', 'where', '; (virtual)', ';', or '}'
+---'

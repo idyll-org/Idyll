@@ -1,0 +1,93 @@
+-- `Std.Time`'s dates against a calendar of our own: which years are leap
+-- ones, and the days of the months before a date, counted a month at a time.
+
+use StdProperties (forEvery)
+use StdProperties.Strings (integer)
+use Std.Num.Int (abs)
+use Std.String as S
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, between, bool)
+use Std.Time as T
+
+leap : Int -> Bool
+leap year = year % 400 == 0 or (year % 4 == 0 and year % 100 != 0)
+
+daysIn : Int -> Int -> Int
+daysIn year month
+  | month == 2 = if leap year then 29 else 28
+  | month == 4 or month == 6 or month == 9 or month == 11 = 30
+  | otherwise = 31
+
+-- The days from 1970-01-01 to a date, of any year from 1 on.
+daysTo : Int -> Int -> Int -> Int
+daysTo year month day =
+  let y = year - 1
+      years = y * 365 + y / 4 - y / 100 + y / 400
+  in years - 719162 + monthsBefore year (month - 1) + day - 1
+
+@terminating
+monthsBefore : Int -> Int -> Int
+monthsBefore year month
+  | month < 1 = 0
+  | otherwise = daysIn year month + monthsBefore year (month - 1)
+
+-- A date, often of a year that ends a century, and often the last day of its
+-- month: a leap year that is counted wrong is wrong on one day.
+date : () -> (Int, (Int, Int)) ! Gen
+date u =
+  let year = if bool () then 100 * between 1 30 else between 1 3000
+      month = 1 + (between 0 12 + 1) % 12
+      last = daysIn year month
+  in (year, (month, if bool () then last else 1 + between 0 last))
+
+@test
+datesAreTheCalendars : () -> () ! {Test, Process}
+datesAreTheCalendars u =
+  forEvery 1000 (\v -> (date (), between 0 T.millisPerDay)) (\((year, (month, day)), inDay) ->
+    let ms = daysTo year month day * T.millisPerDay + inDay
+        t = T.utc ms
+        clock = ((t.hour * 60 + t.minute) * 60 + t.second) * 1000 + t.millis
+        next = T.utc (ms + T.millisPerDay)
+        _ = assertEq (t.year, t.month, t.day) (year, month, day) "the date"
+        _ = assertEq clock inDay "the time of day"
+        _ =
+          assertEq (t.hour < 24 and t.minute < 60 and t.second < 60 and t.millis < 1000) True "each part, within its range"
+        _ = assertEq (next.weekday - 1) (t.weekday % 7) "the day of the week after"
+        _ =
+          assertEq (T.formatTimestamp ms) (T.formatDate ms ++ "T" ++ T.formatTimeOfDay ms ++ "Z") "`formatTimestamp`, against its two halves"
+        _ = assertEq (S.byteLength (T.formatTimestamp ms)) 24 "as long as every ISO timestamp"
+    in assertEq (partsOf (T.formatTimestamp ms)) (Just (year, (month, day))) "the date `formatTimestamp` writes")
+
+partsOf : String -> Maybe (Int, (Int, Int))
+partsOf s =
+  case (S.toInt (S.slice s 0 4), S.toInt (S.slice s 5 7), S.toInt (S.slice s 8 10)) of
+    (Just y, Just m, Just d) -> Just (y, (m, d))
+    other -> Nothing
+
+-- A negative duration is written as the positive one with a minus in front,
+-- and a stopwatch's reading says the duration to the millisecond.
+@test
+durationsKeepTheirSign : () -> () ! {Test, Process}
+durationsKeepTheirSign u =
+  forEvery 500 integer (\n ->
+    let small = n % 4611686018427387904
+        size = abs small
+    in if size == 0
+      then ()
+      else let _ = assertEq (T.formatNanos (0 - size)) ("-" ++ T.formatNanos size) "`formatNanos`"
+               _ =
+                 assertEq (T.formatMillis (0 - size)) ("-" ++ T.formatMillis size) "`formatMillis`"
+               _ =
+                 assertEq (T.formatDuration (0 - size)) ("-" ++ T.formatDuration size) "`formatDuration`"
+               _ =
+                 assertEq (T.formatMillis (size % 1000000000)) (T.formatNanos (size % 1000000000 * 1000000)) "`formatMillis`, against `formatNanos`"
+           in assertEq (inMillis (T.formatDuration size)) (Just size) "what `formatDuration` writes, read back")
+
+-- `hh:mm:ss.mmm` as milliseconds.
+inMillis : String -> Maybe Int
+inMillis s =
+  let end = S.byteLength s
+      part = \from to -> S.toInt (S.slice s (end - from) (end - to))
+  in case (S.toInt (S.slice s 0 (end - 10)), part 9 7, part 6 4, part 3 0) of
+    (Just h, Just m, Just sec, Just ms) -> Just (((h * 60 + m) * 60 + sec) * 1000 + ms)
+    other -> Nothing

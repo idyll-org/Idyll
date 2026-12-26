@@ -1,0 +1,45 @@
+-- What holds of Std, whatever it is given: each module held to a plain model
+-- of it (a list, a sorted list of pairs, a list of characters) or to the
+-- laws it should keep, on values made up at random.
+--
+--   idyll test --path idyll-props/StdProperties          all of them
+--   idyll test --path idyll-props/StdProperties vector   those named so
+--
+-- idyll-props/tests/std.rs runs them on a pull request, on Glade, and those of
+-- numbers and text on Silo too.
+-- The values are the same every run. `PROPTEST_RNG_SEED` and
+-- `IDYLL_PROPS_TIMES` ask for others, and for more of them, as they do of
+-- every property there (docs/TESTING.md).
+--
+-- A bug one of these finds is not written here, since nothing here may
+-- fail: it is a `known_bug_` test in idyll-props/tests/std.rs until it is
+-- fixed.
+
+use Std.Maybe (withDefault, andThen)
+use Std.String (toInt)
+use Std.Test.Property (Gen, Config, forAllWith, standard)
+
+-- `prop` holds of everything `gen` makes: `forAll`, on as many values as
+-- the run asks for, `runs` of them on a pull request.
+@pub
+forEvery
+   : {a : Type}
+  -> {auto d : Debug a}
+  -> Int
+  -> (() -> a ! {Gen, Process | e})
+  -> (a -> () ! {Gen, Test, Process | e})
+  -> () ! {Test, Process | e}
+forEvery runs gen prop = forAllWith (asked runs) gen prop
+
+asked : Int -> Config ! Process
+asked runs =
+  let times = numberIn "IDYLL_PROPS_TIMES" 1
+      from = numberIn "PROPTEST_RNG_SEED" 1
+  in Config {
+    runs = runs * times,
+    seed = standard.seed + (from - 1) * 1000003,
+    shrinks = standard.shrinks
+  }
+
+numberIn : String -> Int -> Int ! Process
+numberIn name fallback = getEnv name |> andThen toInt |> withDefault fallback
