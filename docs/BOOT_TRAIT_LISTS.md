@@ -29,13 +29,18 @@ constraints that follow it straight after, each the same kind of binder.
 One alone is as it is now, its domain at precedence 1. Two or more are
 `(` their domains, each at precedence 0, with `, ` between `) => ` and what
 is left, at precedence 0. A binder with a name, `{auto d : C a}`, or any
-other between two constraints ends the list. The Rust is the first
-`Icit::Auto` arm of `Display for Core` in
+other between two constraints ends the list. The Rust is `constraint` and
+the arm of `Display for Core` that uses it, in
 `compiler/idyllic-typecheck/src/core.rs`.
+
+A nameless auto binder of a tuple (`pairOf`) is not a constraint and ends
+the list: it is shown as the named ones are, `{auto _ : (C a, D a)} -> t`,
+since `(C a, D a) => t` would be read as two. Only a name for a tuple makes
+one: `Both a = (C a, D a)`, then `Both a => t`.
 
 ## What tells
 
-`compiler/idyllic/tests/boot.rs`: the first line of `TYPE_CORNERS` and the
+`compiler/idyllic/tests/boot.rs`: the first two lines of `TYPE_CORNERS` and the
 three before `"trait 3 where` in `PARSE_CORNERS` are new. The prelude, Std,
 the tour and the tutorial are written with lists in this branch, so nearly
 every test there fails until part 1 is in.

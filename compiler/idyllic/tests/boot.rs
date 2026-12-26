@@ -647,6 +647,8 @@ fn boot_checks_std_as_a_package_as_this_compiler_does() {
 /// `main`, and what nothing handles; sized numbers and floats, sequences,
 /// names with several meanings, and modules inside a file.
 const TYPE_CORNERS: &[&str] = &[
+    // a name for a tuple of traits, which is one auto argument
+    "Both : Type -> Type\nBoth a = (Debug a, PartialEq a)\nf : {a : Type} -> Debug a => Display a => Both a => PartialEq a => Int\nf = 1",
     // types that want several traits, shown with their list; one alone, ones apart, and one with a name
     "f : {a : Type} -> PartialEq a => Debug a => Display (a, a) => Int\nf = 1\ng : {a : Type} -> (PartialEq a, Debug a) => {b : Type} -> Debug b => {auto d : Display b} -> Int\ng = 1\nh : {a : Type} -> ((Debug a, PartialEq a) => a) -> Int\nh x = 1",
     // grades worked out from uses

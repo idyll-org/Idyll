@@ -1366,7 +1366,9 @@ introduce x y = describe x ++ ", " ++ shout y
 ```
 
 `(C a, D b) => t` is the same type as `C a => D b => t`, an argument for
-each trait in the order of the list, and is how the type is shown.
+each trait in the order of the list, and is how the type is shown. The list
+is a way to write a signature, not a type: `Both a = (C a, D a)` names a
+tuple, which a search does not find.
 
 An instance may be written anywhere in its module, before or after what
 wants it: one for a type whose fields are of a type written later finds

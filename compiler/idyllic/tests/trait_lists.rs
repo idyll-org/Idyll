@@ -121,6 +121,18 @@ fn a_type_is_shown_with_the_traits_it_wants_as_a_list() {
     ] {
         assert_eq!(shown(ty), ty);
     }
+    // an auto argument that is a tuple, which only a name for one can make,
+    // is not a list: that would be read as its traits
+    let named = |ty: &str| {
+        let out = pipeline::run(&format!("Both : Type -> Type\nBoth a = (Debug a, PartialEq a)\n\nf : {ty}\nf = 1\n"), &OPTIONS);
+        assert!(!out.has_errors(), "{ty}");
+        out.decls.last().expect("a definition").1.clone()
+    };
+    assert_eq!(named("{a : Type} -> Both a => Int"), "{a : Type} -> {auto _ : (Debug a, PartialEq a)} -> Int");
+    assert_eq!(
+        named("{a : Type} -> Debug a => Display a => Both a => PartialEq a => Int"),
+        "{a : Type} -> (Debug a, Display a) => {auto _ : (Debug a, PartialEq a)} -> PartialEq a => Int"
+    );
     // and in an argument's type, a list is inside what the argument is
     let out = pipeline::run("f : {a : Type} -> ((Debug a, PartialEq a) => a) -> Int\nf g = 1\n", &OPTIONS);
     let ty = &out.decls.last().expect("a definition").1;
