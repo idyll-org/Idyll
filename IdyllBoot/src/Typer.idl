@@ -3032,8 +3032,16 @@ shown ty s v0 =
 
 shownData : (ty : Typer) -> (s : Scope) -> (v : Value) -> (u : Int) -> Shown ! Checks
 shownData ty s v u =
-  -- a metavariable in it is what a field before this one holds, which
-  -- only the value says: written `_`, numbered where there are several
+  let key = shownKey ty s v
+  in let ctors = sortByTag ty (case dataCtors ty u of { Just cs -> cs; Nothing -> Nil })
+  in Data key (shownCtors ty s v ctors)
+
+-- `v` written out as what shows a value of it is known by. A metavariable
+-- in it is what a field before this one holds, which only the value says:
+-- written `_`, numbered where there are several (`typer.rs`'s `shown_key`).
+@pub
+shownKey : (ty : Typer) -> (s : Scope) -> (v : Value) -> String ! Checks
+shownKey ty s v =
   let quoted = quote ty.tyTc s.sCtx.lvl v
   in let met = newRef Nil
   in let times = newRef 0
@@ -3044,15 +3052,12 @@ shownData ty s v u =
                  let _ = metNumber met m in let _ = setRef times (getRef times + 1) in Just c
                Nothing -> Nothing)) 0 quoted
   in let alone = getRef times == 1
-  in let key =
-           C.showCore False (C.transform (\(c : Core) (d : Int) ->
-             (case metaHead c of
-               Just m ->
-                 let i = metNumber met m
-                 in Just (Core.Opaque (0 - 1) (if alone then "_" else "_" ++ showInt (i + 1)))
-               Nothing -> Nothing)) 0 quoted)
-  in let ctors = sortByTag ty (case dataCtors ty u of { Just cs -> cs; Nothing -> Nil })
-  in Data key (shownCtors ty s v ctors)
+  in C.showCore False (C.transform (\(c : Core) (d : Int) ->
+    (case metaHead c of
+      Just m ->
+        let i = metNumber met m
+        in Just (Core.Opaque (0 - 1) (if alone then "_" else "_" ++ showInt (i + 1)))
+      Nothing -> Nothing)) 0 quoted)
 
 metNumber : (met : Ref (List Int)) -> (m : Int) -> Int ! Checks
 metNumber met m =

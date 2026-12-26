@@ -23,5 +23,5 @@ instance Display Bool where
 instance Display () where
   display u = "()"
 
-instance Display a => Display b => Display (a, b) where
+instance (Display a, Display b) => Display (a, b) where
   display p = case p of (x, y) -> "(" ++ display x ++ ", " ++ display y ++ ")"

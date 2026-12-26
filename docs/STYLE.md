@@ -424,6 +424,35 @@ This is about explicit arguments, in parentheses. It doesn't touch:
 
 `idyll lint`'s `unused-binder` rule finds these and drops the names.
 
+### Several traits are a list
+
+*Chris*, 2026-12-26.
+
+When a type wants more than one trait, write them as one list, in parentheses
+with commas between them, and not as a chain of `=>`.
+
+Before:
+
+```idris
+sumText : {n : Type} -> Num n => Display n => List n -> String
+
+instance Hash a => Hash b => Hash (a, b) where
+```
+
+After:
+
+```idris
+sumText : {n : Type} -> (Num n, Display n) => List n -> String
+
+instance (Hash a, Hash b) => Hash (a, b) where
+```
+
+The two mean the same: a list is read as the chain of its traits, in order,
+so an argument given by hand (`@{d}`) is given in the same place either way.
+It goes wherever a constraint can: a signature, an instance's head, a trait's
+superclasses. One trait alone takes no parentheses, `Display a => a ->
+String`.
+
 ### `[]` is written only where it says something
 
 *Chris*, 2026-12-25.
@@ -534,9 +563,9 @@ Before you write or change Idyll code in any idyll-org repository:
 1. Read this file.
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
-   constructor, a name a type never uses, a `[]` that says nothing or nested
-   calls that should be a pipe. `idyll lint` finds some of these
-   ([LINT.md](LINT.md)).
+   constructor, a name a type never uses, a chain of `=>` that should be a
+   list, a `[]` that says nothing or nested calls that should be a pipe.
+   `idyll lint` finds some of these ([LINT.md](LINT.md)).
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,
