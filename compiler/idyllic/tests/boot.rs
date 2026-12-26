@@ -1135,8 +1135,9 @@ fn shared_programs() -> Vec<(String, String)> {
 }
 
 /// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
-/// what it takes (a second or two, most of it Std) and far below
-/// what it took when it spelled them out (minutes, or for ever), on its
+/// what it takes (about a minute, nearly all of it checking Std, which
+/// every run does now that the prelude is in it) and below what it took
+/// when it spelled them out (many minutes, or for ever), on its
 /// own, so that one that regresses is named and stopped; and then as this
 /// compiler checks it.
 #[test]
@@ -1148,7 +1149,7 @@ fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
         for (file, text) in std_files() {
             std::fs::write(dir.join(file), text).expect("Std written");
         }
-        let most = std::time::Duration::from_secs(60);
+        let most = std::time::Duration::from_secs(180);
         for (name, src) in &programs {
             let file = format!("{name}.idl");
             std::fs::write(dir.join(&file), src).expect("a program written");
@@ -1577,7 +1578,8 @@ fn boot_reads_std_with_the_platform_as_this_compiler_does() {
         let std = package_names("Std", &modules, &cfg.platform());
         // (here: one of each two is there, and never the one a build decides)
         let given = |x: &str| renamed_after(&std, &cfg, &format!("x = {x}")) != "(error)";
-        assert_eq!(names.map(given), [false, true, false, true, cfg!(windows), !cfg!(windows)]);
+        let windows = cfg.os == "windows";
+        assert_eq!(names.map(given), [false, true, false, true, windows, !windows]);
         agree_on(
             boot(),
             &["rename", "--cfg", &cfg.key(), "--with", "_Std.txt"],
