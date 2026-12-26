@@ -206,3 +206,22 @@ fn a_definition_given_to_a_local_recursion_is_judged() {
         assert!(got.len() == 1 && got[0].starts_with("f may not terminate"), "{got:#?}");
     }
 }
+
+/// One defined after a computation, whose value it goes by, is another each
+/// time a handler runs what is after that again.
+#[test]
+fn a_recursion_after_a_computation_is_of_its_value() {
+    let sigma = "data Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\n\
+                 effect Choose where\n  @many flip : () -> Nat2\n\n";
+    let answers = "  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }";
+    let refused = "a type cannot depend on this: the type of this depends on n, whose definition has effects";
+    for g in ["g : Nat2 -> Nat2; g Z = n; g (S m) = g m", "g : Nat2 -> Nat2; g Z = n; g (S m) = call m g m"] {
+        let call = "call : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\n";
+        let runs = format!("handle (let n = flip () in let {{ {g} }} in Sg.Sg (g Z) Same.Refl) with\n{answers}\n");
+        // where nothing is around that: in the program, and a definition
+        for src in [format!("case ({runs}) of {{ (a, b) -> b }}\n"), format!("r = {runs}\ncase r of {{ (a, b) -> b }}\n"), format!("f : () -> Int\nf u = case ({runs}) of {{ (a, b) -> b }}\n")] {
+            let got = errors(&format!("{NAT}{SAME}{sigma}{call}{src}"));
+            assert_eq!(got.first().map(String::as_str), Some(refused), "{src}");
+        }
+    }
+}

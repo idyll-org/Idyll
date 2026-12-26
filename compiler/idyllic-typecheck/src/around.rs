@@ -33,7 +33,7 @@
 
 use super::core::{Core, Lvl, MetaVar};
 use super::value::{Elim, VTy};
-use super::{BinderInfo, Checker, Ctx, MetaEntry, TypeErrorKind};
+use super::{Checker, Ctx, MetaEntry, TypeErrorKind};
 use idyllic_ast::Lit;
 use idyllic_builtins::Builtin;
 use idyllic_hir as hir;
@@ -78,12 +78,12 @@ struct GoesBy<'a> {
 impl Checker {
     /// Declare `x`, of a recursive group inside another definition or a
     /// type, the constant `unique` of type `ty`: a reference to it is
-    /// applied to what is around it. (With nothing but computations' values
-    /// around it, there is one of it: it unfolds as one at the top level
-    /// does, and what has such a one in it is not seen by the types.)
+    /// applied to what is around it. (The value of a computation is, too: a
+    /// handler may run what is after it more than once, each time with
+    /// another.)
     pub(super) fn declare_inner(&mut self, ctx: &Ctx, x: &hir::Ident, unique: usize, ty: VTy) -> Ctx {
         let known = |l: &Lvl| *l >= self.local_from;
-        let around: Rc<[Lvl]> = match ctx.bound_levels().filter(known).any(|l| ctx.binders[l].info == BinderInfo::Bound) {
+        let around: Rc<[Lvl]> = match ctx.bound_levels().filter(known).any(|l| ctx.binders[l].info.unknown()) {
             true => ctx.bound_levels().filter(known).collect(),
             false => Rc::new([]),
         };

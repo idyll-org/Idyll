@@ -37,9 +37,16 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
-/// How many nodes there may be, and how many of one definition.
-const MOST_NODES: usize = 400;
-const MOST_OF_ONE: usize = 48;
+/// How many nodes there may be, and how many of one definition, for a group
+/// of `n`: an instance for lists is looked at for each type in it that has
+/// one.
+fn most_nodes(n: usize) -> usize {
+    400 + 16 * n
+}
+
+fn most_of_one(n: usize) -> usize {
+    48 + 4 * n
+}
 
 /// How many instances may be taken out of one another.
 const MOST_DEEP: usize = 32;
@@ -209,7 +216,8 @@ impl Graph<'_> {
             return Some(known);
         }
         let count = self.count.entry(target).or_default();
-        if self.nodes.len() >= MOST_NODES || *count >= MOST_OF_ONE {
+        let n = self.group.arities.len();
+        if self.nodes.len() >= most_nodes(n) || *count >= most_of_one(n) {
             return None;
         }
         *count += 1;

@@ -677,6 +677,7 @@ impl Checker {
     /// must be among those its type allows.  They are taken out of the usage:
     /// making a function has no effects.
     pub(super) fn close_effects(&mut self, ctx: &Ctx, node: NodeId, usage: &mut Usage, allowed: Rc<Value>) {
+        self.held_in(ctx, node, usage);
         let effects = self.row(usage.take_effects().into_iter());
         if !usage.is_unknown() {
             self.one_of_each(ctx, node, &effects);
@@ -2578,6 +2579,7 @@ impl Checker {
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
                 // (held while the body runs, whose effects are taken next)
                 self.note_held(&ctx2, nid, Some(&name), &dom, &usage);
+                self.held_in(&ctx2, nid, &usage);
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 if !usage.is_unknown() {

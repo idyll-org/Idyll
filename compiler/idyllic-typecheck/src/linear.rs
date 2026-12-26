@@ -36,8 +36,9 @@
 //!   the rest of the computation twice, each time with the same value, so
 //!   a variable of a linear type is not bound around such an operation, and
 //!   no argument of one is given before another that performs one
-//!   ([`Checker::note_held`]). Nor does a `handle` whose own clause resumes
-//!   one again use a variable of a linear type from around it.
+//!   ([`Checker::note_held`]). Nor does a function that performs one use a
+//!   variable of a linear type from around it, or a `handle` whose own clause
+//!   resumes one again ([`Checker::held_in`]).
 
 use super::value::{Elim, VTy, Value};
 use super::elab::Pending;
@@ -350,6 +351,22 @@ impl Checker {
         let name = name.map(str::to_string);
         let wanted = super::handlers::Wanted::Held { name, ty: ty.clone(), effects };
         self.row_wants.push(super::handlers::RowWant { ctx: ctx.clone(), node, wanted });
+    }
+
+    /// What a function's body, or what a `handle` handles, uses of what is
+    /// around it in `ctx` is held while it runs, as what is bound in it is:
+    /// a function made of one is called where the effects are another's to
+    /// handle, and what is around it is not.
+    pub(super) fn held_in(&mut self, ctx: &Ctx, node: NodeId, usage: &Usage) {
+        if self.effects_of(usage).is_none() {
+            return;
+        }
+        for l in 0..ctx.lvl {
+            if ctx.binders[l].key.is_some_and(|key| usage.counts.contains_key(&key)) {
+                let (name, ty) = ctx.types[l].clone();
+                self.note_held(ctx, node, Some(&name), &ty, usage);
+            }
+        }
     }
 
     /// The variables a `let` bound, from level `from` of `ctx` on, used in

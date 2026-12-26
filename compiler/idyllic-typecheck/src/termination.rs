@@ -88,7 +88,7 @@ use super::core::{CaseAlt, Core, Head, Lvl};
 use super::follow::Graph;
 use super::judging::{after_term, Group};
 use super::value::{Elim, Env, Spine, Value};
-use super::{BinderInfo, Checker, Ctx};
+use super::{Checker, Ctx};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -278,11 +278,10 @@ impl Checker {
     /// function, its members unfold from now on.
     pub(super) fn check_termination(&mut self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
         let ended = self.ends(ctx, members);
-        // only a group with no enclosing variables (see the module docs); a
-        // definition with effects is not one, since it is not a parameter.
-        // And only what is all there: what is still to be found in it might
+        // only a group with nothing unknown around it (see the module docs),
+        // and only what is all there: what is still to be found in it might
         // be a call of it
-        if ended.ends && !ended.unknown && !ended.followed && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
+        if ended.ends && !ended.unknown && !ended.followed && !self.is_inside(ctx) {
             for (u, core) in members {
                 let (arity, body) = lambdas_of(core);
                 self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
@@ -290,6 +289,13 @@ impl Checker {
             }
         }
         ended
+    }
+
+    /// Whether something the types do not know is around what is defined in
+    /// `ctx`, other than at the top level, so that there may be more than one
+    /// of it (see [`super::around`]).
+    fn is_inside(&self, ctx: &Ctx) -> bool {
+        ctx.binders.iter().skip(self.local_from).any(|b| b.info.unknown())
     }
 
     /// Whether every loop of calls among `members`, defined in `ctx`, makes
@@ -340,7 +346,7 @@ impl Checker {
     /// `case` reads a type or a superclass off it, so that a field of a
     /// known instance computes in a type (see [`Unfold::on_case`]).
     pub(super) fn unfold_instances(&mut self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) {
-        if ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
+        if self.is_inside(ctx) {
             return;
         }
         for (u, core) in members {

@@ -672,15 +672,11 @@ impl Checker {
         // handler is held while the body runs, and an operation resumed
         // again runs what is after it, and the `return` clause, again. (The
         // clauses of the operations use what they do any number of times.)
-        if let ([(_, label)], true) = (ours.as_slice(), resumes_again && !body_usage.is_unknown() && !ret_usage.is_unknown()) {
-            for l in 0..ctx.lvl {
-                let used = |usage: &Usage| ctx.binders[l].key.is_some_and(|key| usage.counts.contains_key(&key));
-                if used(&body_usage) || used(&ret_usage) {
-                    let (name, ty) = ctx.types[l].clone();
-                    let held = Usage::effect(self.row(std::iter::once(label.clone())));
-                    self.note_held(ctx, nid, Some(&name), &ty, &held);
-                }
-            }
+        if let ([(_, label)], true) = (ours.as_slice(), resumes_again) {
+            let mut uses = body_usage.clone() + ret_usage.clone();
+            uses.take_effects();
+            uses.add_effect(self.row(std::iter::once(label.clone())));
+            self.held_in(ctx, nid, &uses);
         }
 
         // What the handle expression does: the body's other effects, and

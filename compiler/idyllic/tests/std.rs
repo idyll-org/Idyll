@@ -1615,17 +1615,20 @@ fn a_handler_that_resumes_twice_uses_no_linear_value_from_around_it() {
     // in what is handled, after the operation
     assert_eq!(held(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {twice}"))), 1);
     // in the `return` clause, which each resumption ends with
-    assert_eq!(held(&f("(if flip () then 1 else 2)", &format!("return x -> Tree.Leaf (freeze (write m 0 x))\n  {twice}"))), 1);
+    assert_eq!(held(&f("(if flip () then () else ())", &format!("return u -> Tree.Leaf (freeze (write m 0 1))\n  {twice}"))), 1);
     // and so with one bound by a `let` around it
     let bound = format!("{m}g : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  {twice}\n\ng ()\n");
     assert_eq!(held(&bound), 1);
     // resumed once, it is used once
     let once = "flip _ k -> k True";
     assert_eq!(value(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {once}"))), "Leaf #[1; 0]");
+    // and so in a function that performs it, whoever handles it
+    let run = "run : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\n";
+    assert_eq!(held(&format!("{m}{run}f : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n")), 1);
+    assert_eq!(held(&f("t ()", &format!("return x -> Tree.Leaf x\n  {twice}")).replace("f m = ", "f m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in ")), 1);
     // and nothing is said of one that is made inside, or is not linear
-    let inside = format!("return x -> Tree.Leaf (freeze (write (new 2 0) 0 x))\n  {twice}");
     assert_eq!(
-        value(&format!("{m}f : (n : [] Int) -> Tree\nf n = handle (if flip () then n else n + 1) with\n  {inside}\n\nf 5\n")),
+        value(&format!("{m}{run}f : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n")),
         "Node (Leaf #[5; 0]) (Leaf #[6; 0])"
     );
 }
