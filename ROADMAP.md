@@ -884,9 +884,11 @@ from what `Idyll.lock` pinned.
   effect) and `Rem`, with `Int`'s instances the primitives; Std gives `Nat`
   `Add`, `plus`. Each method takes its operands once, as the primitive it
   stands for, so grades still count `x + x` as two uses of `x`, and Int's
-  instances fit exactly. That is why `Nat` has no `Mul`: `times` uses its
-  second argument more than once, and an instance of an operand-linear
-  method must use each once. Once a definition is checked, a method of a
+  instances fit exactly. That is why `Nat` had no `Mul` until 2026-12-26:
+  `times` uses its second argument more than once, and an instance of an
+  operand-linear method must use each once; its `*` and `-` are now given a
+  copy of it (`copied`), and `timesIs` and `minusIs` prove them `times` and
+  `minus`. Once a definition is checked, a method of a
   known instance is the instance's field (`specialize`), so the Cut of
   every program is what it was, and a search waiting for its type is
   tried again once an application's arguments are elaborated, as Lean
@@ -1003,6 +1005,18 @@ one `Ord` is rejected when used with another (`std.rs`).
   does; `fromInt` takes its `Int` unrestricted, `[]`, as counting one out
   uses it more than once. `5` where a `List Int` is wanted, a type with no
   instance, stays a mismatch.
+- [x] **One trait for a number** (Chris, 2026-12-26): `Num` requires `Add`,
+  `Sub` and `Mul` and has no method, literal or comparison of its own;
+  `Integer` requires `Num` and `PartialOrd`, and `Floating` requires `Num`.
+  So generic code over the integers asks for one thing, `factorial : {n :
+  Type} -> Integer n => n -> n`. A type says it is a `Num` with an instance
+  of its own, as it does an `Ord`. All of it is Std's (`lib/Std/src/Num.idl`):
+  a trait of nothing but superclasses is an ordinary trait to the compiler.
+  An `Integer`'s record now holds seven others, made wherever a function is
+  given one, so a small function of a trait at a known instance is lowered
+  as the calls it makes (`idyllic-cut/src/lower/wrappers.rs`): `toUInt8 k`
+  is the primitive, and needs no record. Left: a larger generic function
+  called again and again at a known instance has its record made each time.
 - [x] **Sequence literals at a type without constructors** (2026-12-21):
   the prelude's `Sequence` trait (`Element`, and `fromList` of a list) is
   what `#[a, b, c]` is read through at a type with no `@seq`, as a number

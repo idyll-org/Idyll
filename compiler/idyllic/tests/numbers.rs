@@ -163,6 +163,63 @@ fn a_literal_at_a_type_with_an_instance_is_read_through_it() {
     assert!(rejected(&format!("{nat}wrong : Vec 2 Int\nwrong = Vec.Cons 1 Vec.Nil\n\n1\n")).iter().any(|e| e.starts_with("type mismatch")));
 }
 
+#[test]
+fn an_integer_is_a_num_and_ordered_and_a_float_type_is_a_num() {
+    // `Integer n` alone gives `+`, `-` and `*`, which `Num`'s superclasses
+    // are, and `==` and `<`, which `PartialOrd` gives
+    let fact = "@terminating\nfactorial : {n : Type} -> Integer n => n -> n\nfactorial k\n  | k == 0 = 1\n  | otherwise = k * factorial (k - 1)\n\n\
+                between : {n : Type} -> Integer n => n -> n -> n -> Bool\nbetween lo hi k = if lo <= k then k < hi else False\n\n\
+                halve : {f : Type} -> Floating f => f -> f\nhalve x = x * 0.5 - 1.0 + 1.0\n\n";
+    assert_eq!(
+        value(&format!("{fact}(factorial 20, factorial (toUInt8 5), between 1 5 (toInt16 4), halve 3.0, halve (toFloat32 1.0))\n")).0,
+        "(2432902008176640000, 120, True, 1.5, 0.5)"
+    );
+    // `Num` alone: arithmetic, with no literal and no comparison
+    let square = "sumOfSquares : {n : Type} -> Num n => n -> n -> n\nsumOfSquares x y = x * x + y * y\n\n";
+    assert_eq!(value(&format!("{square}(sumOfSquares 3 4, sumOfSquares 0.5 1.0)\n")).0, "(25, 1.25)");
+    assert!(rejected("one : {n : Type} -> Num n => n -> n\none x = x + 1\n\n1\n").iter().any(|e| e.contains("Integer n")));
+    assert!(rejected("same : {n : Type} -> Num n => n -> Bool\nsame x = x == x\n\n1\n").iter().any(|e| e.contains("PartialEq n")));
+    // the chain that says each trait still means what it did
+    let long = "f : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n\nf k = if k == 0 then 1 else k * (k - 1)\n\n";
+    assert_eq!(value(&format!("{long}(f 5, f (toUInt8 0))\n")).0, "(20, 1)");
+}
+
+#[test]
+fn a_type_of_ones_own_is_a_num_by_an_instance() {
+    // what its three operators are, and an instance that says it is a
+    // number: no equality is asked of it, so a function may be one
+    let v2 = "data V2 = V2 Int Int\n\nuse V2.*\n\n\
+              instance Add V2 where\n  (V2 a b) + (V2 c d) = V2 (a + c) (b + d)\n\n\
+              instance Sub V2 where\n  (V2 a b) - (V2 c d) = V2 (a - c) (b - d)\n\n\
+              instance Mul V2 where\n  (V2 a b) * (V2 c d) = V2 (a * c) (b * d)\n\n";
+    let twice = "square : {n : Type} -> Num n => n -> n\nsquare x = x * x\n\n";
+    assert_eq!(value(&format!("{v2}instance Num V2 where\n\n{twice}square (V2 3 4)\n")).0, "V2 9 16");
+    // the operators alone do not make it one, and it says which is missing
+    assert_eq!(rejected(&format!("{v2}{twice}square (V2 3 4)\n")), ["nothing in scope gives a Num V2: an auto argument is wanted here"]);
+    // an `Integer` has to be a `Num`
+    let count = "data Count = Count Int\n\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = 0.0\n  fromInt n = Count n\n\n1\n";
+    let said = rejected(count);
+    assert!(said.iter().any(|e| e.starts_with("nothing in scope gives a Num Count")), "{said:#?}");
+}
+
+#[test]
+fn a_nat_is_a_num_whose_minus_stops_at_zero() {
+    let nat = "use Std.Num.Nat (Nat, toInt, minus, minusIs, times, timesIs)\nuse Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\n";
+    assert_eq!(value(&format!("{nat}(toInt (3 * 4 : Nat), toInt (0 * 4 : Nat), toInt (5 - 2 : Nat), toInt (2 - 5 : Nat))\n")).0, "(12, 0, 3, 0)");
+    // generic code runs on one
+    let fact = "@terminating\nfactorial : {n : Type} -> Integer n => n -> n\nfactorial k = if k == 0 then 1 else k * factorial (k - 1)\n\n";
+    assert_eq!(value(&format!("{nat}{fact}toInt (factorial (5 : Nat))\n")).0, "120");
+    // both compute in a type, and `*` is `times`, which proofs are about
+    let types = "six : Eq (2 * 3 : Nat) 6\nsix = Refl\n\n\
+                 less : (n : Nat) -> Eq ((n + 2) - 1) (n + 1)\nless n = Refl\n\n\
+                 none : (m : Nat) -> Eq (0 * m) 0\nnone m = Refl\n\n\
+                 both : (n : Nat) -> (m : Nat) -> Eq ((n + 1) - (m + 1)) (n - m)\nboth n m = Refl\n\n\
+                 once : (n : Nat) -> Eq (n * 2) (times n 2)\nonce n = Refl\n\n\
+                 product : (n : Nat) -> (m : Nat) -> Eq (n * m) (times n m)\nproduct = timesIs\n\n\
+                 difference : (n : Nat) -> (m : Nat) -> Eq (n - m) (minus n m)\ndifference = minusIs\n\n";
+    assert_eq!(value(&format!("{nat}{types}1\n")).0, "1");
+}
+
 // ---------------------------------------------------------------------------
 // Negative literals
 // ---------------------------------------------------------------------------

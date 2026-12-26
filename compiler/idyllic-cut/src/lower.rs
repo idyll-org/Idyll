@@ -30,6 +30,7 @@
 mod natives;
 mod pipes;
 mod show;
+mod wrappers;
 
 use super::*;
 use idyllic_ast::Lit;
@@ -433,6 +434,8 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
     let Some((program, live)) = idyllic_typecheck::prune::prune(tc) else {
         return Err(vec!["there is no program: it only declares".into()]);
     };
+    // a small function of a trait given an instance is the call it makes
+    let (program, live) = wrappers::unwrapped(tc, program, live);
     // the prelude's pipes given all they take are the calls they make
     let (program, live) = pipes::direct(tc, program, live);
     let mut learned = Learned::default();
