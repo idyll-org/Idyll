@@ -238,6 +238,7 @@ fn nothing() -> Program {
         extracts: Vec::new(),
         hints: Vec::new(),
         match_patterns: Vec::new(),
+        derive_macros: Vec::new(),
         linear: false,
         body: None,
         modules: Vec::new(),
@@ -306,7 +307,15 @@ impl<'r> Run<'r> {
         }
         let mut said = Vec::new();
         let opts = pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
-        crate::derive::expand(self.package, deps, &opts, &mut asts, &self.read.whole, &mut self.sources, &mut said);
+        // (what they mean is told from the whole package's `use`s)
+        let found = if asts.iter().any(crate::derive::has_derives) {
+            let none = nothing();
+            let whole: Vec<&Program> = self.read.programs.iter().map(|p| p.as_deref().unwrap_or(&none)).collect();
+            crate::derive::find(self.package, deps, &whole, &self.read.prelude)
+        } else {
+            Default::default()
+        };
+        crate::derive::expand(self.package, deps, &opts, &found, &mut asts, &self.read.whole, &mut self.sources, &mut said);
         for &m in modules {
             self.asts[m] = std::mem::replace(&mut asts[m], nothing());
         }

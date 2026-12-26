@@ -349,7 +349,8 @@ elsewhere.
   - `name`: as it is written there; an operator without its parentheses.
   - `kind`: at the top level `value`, `type` (a data type or a record),
     `constructor`, `field` (a record's), `effect`, `operation` (an effect's),
-    `trait`, `method` (a trait's) or `instance`; inside a definition
+    `trait`, `method` (a trait's), `instance` or `derive` (the name in a
+    `@derive_macro(Lexer)`, bound there); inside a definition
     `parameter` (a lambda's, an equation's, a function type's, a handler
     clause's), `let` or `pattern` (a variable a pattern binds, which an
     equation's own parameter is where the definition has guards or several
@@ -363,7 +364,7 @@ elsewhere.
     `value:(<+>)`), `type:<Name>`, `type:<Name>/<Constructor>`,
     `type:<Name>/<field>`, `effect:<Name>`, `effect:<Name>/<op>`,
     `trait:<Name>`, `trait:<Name>/<method>`, `instance:<its name, or its
-    head>`; under the module's name for a module written inside the file
+    head>`, `derive:<Name>`; under the module's name for a module written inside the file
     (`value:Inner.f`); `#2`, `#3` after a second and a third of one id. A
     local's is `null`.
   - `type`: its type as the checker worked it out, printed as the compiler's
@@ -382,7 +383,7 @@ elsewhere.
   name, `area`. A name in a `use`'s list is a use; so is a definition's name
   in its signature, and in each of its equations after the first. One place
   may mean two things -- `Point { x = 1.0 }` is the record's type and its
-  constructor -- and is then there once for each.
+  constructor, `use Std.Macro (Reflect)` a trait and a derive -- and is then there once for each.
 
 Some of what the renamer resolves is not written in the file at all, but
 made by the parser from what is: a record's projections, a trait's methods,

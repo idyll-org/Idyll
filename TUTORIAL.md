@@ -1583,11 +1583,11 @@ use Shape.*
 -- ("Box(a, b)", "Box(\"a\", \"b\")", True, "Just(4)")
 ```
 
-The compiler writes only those four. Any other name is a derive written in
-Idyll: `@derive(Reflect)` runs `deriveReflect`, a function from the type's
-declaration to the declarations to add, which a `use` brings from a package
-this one depends on (this one from `Std.Macro`). docs/ELAB.md says how to
-write one.
+Those four are the compiler's, and always in scope. A package may have
+derives of its own, written in Idyll, and you import one by the name you
+write in `@derive`: `use Scythe (Lexer)`, then `@derive(Lexer)`. `use
+Std.Macro (Reflect)` brings both a trait and the derive that writes its
+instances ([docs/ELAB.md](docs/ELAB.md)).
 
 **Associated types.** A trait is a record, and a record's field may be a
 type: so a trait may have one, which each instance gives. That is how a
@@ -1696,9 +1696,10 @@ declaration may have several:
 | `@pub`, `@pub(pkg)`, `@pub(super)` | any | who outside its module may see it: [Visibility](#visibility) |
 | `@cfg(condition)` | any | compile it only where the condition holds: [`@cfg`](#conditional-compilation-cfg) |
 | `@derive(Debug, PartialEq)` | a data type, a record | write its instances: [Traits](#traits) |
+| `@derive_macro(Lexer)` | a signature | it is the derive that `@derive(Lexer)` runs: docs/ELAB.md |
 | `@seq(nil = Nil, cons = Cons)` | a data type | what `#[..]` builds it with: [Sequences](#sequences) |
 | `@hint` | a signature | a search may find it: [Auto arguments](#auto-arguments) |
-| `@terminating` | a signature | it ends, though the checker can't see why: [Div](#div) |
+| `@terminating` | a signature, an instance | it ends, though the checker can't see why: [Div](#div) |
 | `@match_pattern` | a signature | a pattern may name it: [Patterns by name](#patterns-by-name-match_pattern) |
 | `@test` | a signature | `idyll test` runs it: [Tests](#tests-idyll-test) |
 | `@export`, `@export(c_name)` | a signature | C may call it: the package is built as a library |

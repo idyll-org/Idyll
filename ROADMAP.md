@@ -1203,7 +1203,8 @@ shows a type.
 - [x] **Derives written in Idyll** (2026-12-21, the Rust compiler;
   docs/ELAB.md): `@derive(Lexer)` runs a function of a package depended on,
   `Data -> List Decl ! Elab`, while compiling, and what it answers is checked
-  as code written by hand is (`compiler/idyllic/tests/derives.rs`).
+  as code written by hand is (`compiler/idyllic/tests/derives.rs`). One is
+  imported by its own name, `use Scythe (Lexer)` (2026-12-25).
 - [~] **Macros** (2026-12-21, the Rust compiler; docs/MACROS.md):
   `name!( .. )` where a declaration, an expression or a pattern goes runs an
   Idyll function on its tokens, with `quote!` to write what it answers;

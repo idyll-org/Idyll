@@ -411,6 +411,27 @@ pub struct PackageNames {
     /// projections are
     #[serde(default)]
     pub codatas: Vec<usize>,
+    /// the derives among its exports, its own and those it gives on: each
+    /// one's unique, its name, and the function it runs (`@derive_macro`)
+    #[serde(default)]
+    pub derives: Vec<(usize, String, usize)>,
+}
+
+/// Set in a derive's unique, and in no other's.
+const DERIVE: usize = 1 << (usize::BITS - 2);
+
+/// The unique of the derive that `function` writes the instances of, made
+/// from its own: a derive takes none of the numbers the program's names are
+/// given, so that they are numbered as the bootstrap compiler, which binds no
+/// derives, numbers them.
+pub fn derive_unique(function: usize) -> usize {
+    function | DERIVE
+}
+
+/// The unique that says whose a name is, by the range its package's are
+/// from: its own, or a derive's function's.
+pub fn numbered(unique: usize) -> usize {
+    unique & !DERIVE
 }
 
 /// A type's constructors, or an effect's operations: each name, with its

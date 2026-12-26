@@ -64,15 +64,17 @@ pass : List TokenTree -> List TokenTree ! Expand
 pass tokens = tokens
 ```
 
-`pass! { … }` runs `pass`, found by that name from the module's `use`s, as a
-derive is. As with derives, the function must come from a package the
-calling one depends on **(v1)**: it has been compiled before the call is read,
-so compilation stays a straight line. A function of any other type called
-with `!` is an error that says the type it should have. Its effects are
-exactly `Expand`: a macro that wants state keeps it in its own values, or in
-bindings (below), since nothing else is handled while it runs. Functions
-whose effects are a variable, as `L.map` and `V.any` are, can be called
-inside it.
+`pass! { … }` runs `pass`, found by that name from the module's `use`s: the
+import is of the name, `use Lingua (pass)`, and the `!` is written at the
+call, as in Rust. Derives are imported by the name written in `@derive` too
+(`use Scythe (Lexer)`, see [ELAB.md](ELAB.md)). As with them, the function
+must come from a package the calling one depends on **(v1)**: it has been
+compiled before the call is read, so compilation stays a straight line. A
+function of any other type called with `!` is an error that says the type it
+should have. Its effects are exactly `Expand`: a macro that wants state keeps
+it in its own values, or in bindings (below), since nothing else is handled
+while it runs. Functions whose effects are a variable, as `L.map` and `V.any`
+are, can be called inside it.
 
 ### Tokens
 
@@ -230,7 +232,7 @@ of the package (`compiler/idyllic/src/macros.rs`):
    in the laid-out tokens. Whether the call stands where a declaration does
    or where an expression does is read off the token before it.
 2. **Find the macro.** A pattern macro of the package by its name, or else
-   the function, as a derive is found: a small program of the module's
+   the function its name means: a small program of the module's
    `use`s of other packages and the call, checked against the package's
    dependencies.
 3. **Run it.** The tokens are written as an Idyll expression building the

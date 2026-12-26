@@ -66,6 +66,8 @@ data Attr
   | MatchPattern
   | Linear
   | Derive (List String)
+  -- `@derive_macro(Lexer)`: the function is the derive `Lexer`
+  | DeriveMacro String
   | Cfg CfgAttr
   | Other
 
@@ -86,7 +88,7 @@ record At = {
 }
 
 use Item (Record, Expr, Module, Instance, Derived, Fixity)
-use Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, Other)
+use Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, DeriveMacro, Other)
 
 isSig : (i : Item) -> Bool
 isSig (Item.Decl (Sig f ty)) = True
@@ -125,6 +127,7 @@ record Seen = {
   smatch : Bool,
   slin : Bool,
   sderive : Maybe (List String),
+  smacro : Maybe String,
   sexport : Maybe (Maybe String, Bool),
   scfg : List CfgAttr,
   sother : Bool
@@ -145,6 +148,8 @@ seen (Export name extract :: rest) s =
 seen (Linear :: rest) s = seen rest { s | slin = True }
 seen (Derive ts :: rest) s =
   if isSome s.sderive then Nothing else seen rest { s | sderive = Just ts }
+seen (DeriveMacro x :: rest) s =
+  if isSome s.smacro or builtinDerive x then Nothing else seen rest { s | smacro = Just x }
 -- (as many as are written, and all must hold)
 seen (Attr.Cfg c :: rest) s = seen rest { s | scfg = snoc s.scfg c }
 seen (Other :: rest) s = seen rest { s | sother = True }
@@ -161,6 +166,7 @@ attributed attrs item =
     smatch = False,
     slin = False,
     sderive = Nothing,
+    smacro = Nothing,
     sexport = Nothing,
     scfg = Nil,
     sother = False
@@ -170,7 +176,7 @@ attributed attrs item =
       case nativeOf s item of
         Nothing -> Nothing
         Just item2 ->
-          if (s.sterm or s.shint or s.smatch or s.stest or isSome s.sexport) and not (isSig item2)
+          if (s.sterm or s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport) and not (isSig item2)
             then Nothing
             else case visible s item2 of
               Nothing -> Nothing
@@ -214,7 +220,7 @@ nativeOf s item =
   if not s.snative
     then (case item of
       Expr e ->
-        if isSome s.svis or s.sterm or s.shint or s.smatch or s.stest or isSome s.sexport or isCons s.scfg
+        if isSome s.svis or s.sterm or s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport or isCons s.scfg
           then (case signatureOf e of { Just sig -> Just (Item.Decl sig); Nothing -> Just item })
           else Just item
       _ -> Just item)
@@ -1081,11 +1087,18 @@ exportAttr w =
 
 deriveAttr : P Attr
 deriveAttr =
-  via (right (just Kind.At) (right (word Lower "derive") (parens (sepBy True False upper (just Comma))))) Derive
+  -- a derive's name, or its path, `Scythe.Lexer`
+  let derive = orElse upper (named QualUpper)
+  in via (right (just Kind.At) (right (word Lower "derive") (parens (sepBy True False derive (just Comma))))) Derive
+
+-- `@derive_macro(Lexer)`
+macroAttr : P Attr
+macroAttr =
+  via (right (just Kind.At) (right (word Lower "derive_macro") (parens upper))) DeriveMacro
 
 attribute : P Attr
 attribute =
-  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: via otherAttr (\x ->
+  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: macroAttr :: via otherAttr (\x ->
     Other) :: Nil)) (optional semi)
 
 -- An item, with the attributes before it.
