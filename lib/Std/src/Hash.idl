@@ -122,9 +122,9 @@ instance Hash a => Hash (Maybe a) where
   hash Nothing = 11
   hash (Just x) = combine 12 (hash x)
 
-instance Hash a => Hash b => Hash (a, b) where
+instance (Hash a, Hash b) => Hash (a, b) where
   hash (x, y) = combine (combine 13 (hash x)) (hash y)
 
-instance Hash e => Hash a => Hash (Result e a) where
+instance (Hash e, Hash a) => Hash (Result e a) where
   hash (Err x) = combine 16 (hash x)
   hash (Ok y) = combine 17 (hash y)

@@ -209,12 +209,12 @@ entriesOnto acc (Node l key val r) = entriesOnto ((key, val) :: entriesOnto acc 
 
 -- Two maps are equal when their entries are, however they were built: both
 -- are in the one order their type names.
-instance PartialEq k => PartialEq v => PartialEq (MapBy k o v) where
+instance (PartialEq k, PartialEq v) => PartialEq (MapBy k o v) where
   (==) l r = entries l == entries r
 
 -- A map as it could be built, `Map.fromList #[(1, "one")]`.
-instance Debug k => Debug v => Debug (MapBy k o v) where
+instance (Debug k, Debug v) => Debug (MapBy k o v) where
   debug m = "Map.fromList " ++ debug (entries m)
 
-instance Hash k => Hash v => Hash (MapBy k o v) where
+instance (Hash k, Hash v) => Hash (MapBy k o v) where
   hash m = combine 18 (hash (entries m))

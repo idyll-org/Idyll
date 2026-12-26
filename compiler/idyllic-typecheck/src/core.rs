@@ -369,6 +369,19 @@ fn pair_of(g: &Core) -> Option<&Rc<Core>> {
     }
 }
 
+/// What `t` wants and what it gives, if it is written `C a => b`: an auto
+/// binder with no name. One of a tuple is not (`{auto _ : (a, b)} -> c`),
+/// since a tuple before a `=>` is read as a list of constraints.
+fn constraint(t: &Core) -> Option<(&Rc<Core>, &Rc<Core>)> {
+    match t {
+        Core::Pi { name, icit: Icit::Auto, grade, dom, cod, .. } if name == "_" && grade.is_grade(Grade::DEFAULT) => {
+            let tuple = matches!(&**dom, Core::App(g, _) if pair_of(g).is_some());
+            (!tuple).then_some((dom, cod))
+        }
+        _ => None,
+    }
+}
+
 impl fmt::Display for Core {
     /// Render for error messages, in the surface syntax.  Binders are shown
     /// using their name hints, so shadowed names can look ambiguous; that is
@@ -573,12 +586,27 @@ impl fmt::Display for Core {
                     write!(f, "}} -> ")?;
                     go(cod, 0, f)
                 }),
-                // an auto binder with no name is a constraint, `C a => b`
-                Core::Pi { name, icit: Icit::Auto, grade, dom, cod, .. } if name == "_" && grade.is_grade(Grade::DEFAULT) => {
+                // an auto binder with no name is a constraint, `C a => b`;
+                // several in a row are a list of them, `(C a, D b) => c`
+                _ if constraint(c).is_some() => {
+                    let mut wanted = Vec::new();
+                    let mut rest: &Core = c;
+                    while let Some((dom, cod)) = constraint(rest) {
+                        wanted.push(dom);
+                        rest = cod;
+                    }
                     paren(prec > 0, f, |f| {
-                        go(dom, 1, f)?;
+                        if let [one] = wanted[..] {
+                            go(one, 1, f)?;
+                        } else {
+                            for (i, d) in wanted.iter().enumerate() {
+                                write!(f, "{}", if i == 0 { "(" } else { ", " })?;
+                                go(d, 0, f)?;
+                            }
+                            write!(f, ")")?;
+                        }
                         write!(f, " => ")?;
-                        go(cod, 0, f)
+                        go(rest, 0, f)
                     })
                 }
                 Core::Pi { name, icit: Icit::Auto, grade, in_type, dom, cod } => paren(prec > 0, f, |f| {
