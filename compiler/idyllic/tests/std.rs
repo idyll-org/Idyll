@@ -480,7 +480,7 @@ fn a_function_from_a_module_that_is_not_linear_fits_the_library() {
 
 #[test]
 fn mutable_arrays() {
-    let m = "use Std.Collections.MArray (MArray, new, write, read, readOr, tryRead, freeze, thaw, swap, modify, generate)\n\n";
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, read, readOr, tryRead, freeze, thaw, swap, modify, generate)\n\n";
     assert_eq!(value(&format!("{m}freeze (write (write (new 3 0) 0 7) 2 9)")), "#[7; 0; 9]");
     assert_eq!(value(&format!("{m}freeze (swap (thaw (generate 4 0 (\\(i : [] Int) -> i * 10))) 0 3)")), "#[30; 10; 20; 0]");
     assert_eq!(value(&format!("{m}freeze (modify (new 2 5) 1 (\\(x : [] Int) -> x + x))")), "#[5; 10]");
@@ -498,8 +498,8 @@ fn mutable_arrays() {
     // empty `MArray Void` cannot be written
     let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in printInt x\n"), &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
-    assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "MArray.read: index 5 out of bounds\n"));
-    assert!(!rejected("use Std.Collections.MArray (marrayGet)\n\n1\n").is_empty());
+    assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "Mut.Array.read: index 5 out of bounds\n"));
+    assert!(!rejected("use Std.Collections.Mut.Array (marrayGet)\n\n1\n").is_empty());
     let void = format!("{m}data Void\n\nboom : Void\nboom = case read (thaw (arrayFromList Nil)) 0 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in x\n");
     assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
 }
@@ -508,7 +508,7 @@ fn mutable_arrays() {
 /// is used there, as much as in its body.
 #[test]
 fn a_mutable_array_used_by_the_next_binding_is_used() {
-    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\ndata A = A (MArray Int)\n\n\
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\ndata A = A (MArray Int)\n\n\
              unA : A -> MArray Int\nunA (A.A m) = m\n\n";
     let twice = format!("{m}let m = new 2 0\n    a = A.A m\nin (freeze (write (unA a) 0 1), freeze (write m 1 2))\n");
     assert!(rejected(&twice).iter().any(|e| e == "a linear value used more than once"), "{:?}", rejected(&twice));
@@ -520,7 +520,7 @@ fn a_mutable_array_used_by_the_next_binding_is_used() {
 fn a_mutable_array_is_written_in_place() {
     // a million writes to an array of a million: a write that copied the
     // array would take hours, and the run would time out
-    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n\
              fill : (m : MArray Int) -> (i : Int) -> MArray Int ! Div\n\
              fill m i = if i == 1000000 then m else fill (write m i i) (i + 1)\n\n";
     assert_eq!(value(&format!("{m}arrayGet (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
@@ -1506,7 +1506,7 @@ fn a_linear_value_is_never_shared() {
     // `MArray` is a linear type, and so is a data type that holds one: a
     // value of one is used at most once, in any module, so that a write in
     // place is never seen through another name for it
-    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n";
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n";
     let linear = |src: &str| rejected(src).iter().filter(|e| e.contains("linear")).count();
     assert_eq!(linear(&format!("{m}f : () -> (Array Int, Array Int)\nf u = let m = new 2 0 in (freeze (write m 0 1), freeze m)\n\nf ()\n")), 1);
     assert_eq!(linear(&format!("{m}f : (m : MArray Int) -> (Array Int, Array Int)\nf m = (freeze (write m 0 1), freeze m)\n\n1\n")), 1);
@@ -1541,7 +1541,7 @@ fn a_linear_value_is_never_shared() {
 /// does not show.
 #[test]
 fn a_linear_value_is_never_shared_through_what_makes_its_type() {
-    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n";
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n";
     let linear = |src: &str| rejected(src).iter().filter(|e| e.contains("linear")).count();
     let twice = "(Array Int, Array Int)";
     // a parameter that makes types, applied in the type of one shared
@@ -1596,7 +1596,7 @@ fn compact_regions_refuse_what_changes_or_runs_through_what_makes_its_type() {
 // time, is used twice, so a linear value is not held across one.
 #[test]
 fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
-    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n\
              effect Choose where\n  @many flip : () -> Bool\n\n\
              data Tree = Leaf (Array Int) | Node Tree Tree\n\n";
     let both = |f: &str| format!("{m}{f}\n\nhandle f () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n");
@@ -1625,7 +1625,7 @@ fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
 // twice all the same.
 #[test]
 fn a_handler_that_resumes_twice_uses_no_linear_value_from_around_it() {
-    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n\
              effect Choose where\n  @many flip : () -> Bool\n\n\
              data Tree = Leaf (Array Int) | Node Tree Tree\n\n";
     let held = |src: &str| rejected(src).iter().filter(|e| e.contains("held where an operation may be resumed more than once")).count();
@@ -1874,30 +1874,234 @@ fn benchmarks() {
     assert_eq!(run("(B.throughput units, B.throughput r)"), "(1000000000, 1000000)", "units win where there are units");
 }
 
-/// `Std.Collections.HashTable`, a table written in place, made
+/// `Std.Collections.Mut.HashMap`, a table written in place, made
 /// linear: each operation takes the table and gives it back, a read beside
 /// what it read, and `entries` ends it.
 #[test]
-fn hash_tables() {
+fn mutable_hash_maps() {
     let run = |e: &str| {
         value(&format!(
-            "use Std.Collections.HashTable as HT\nuse Std.Collections.HashTable (HashTable)\nuse Std.Collections.Vector as V\n\n\
-             countAll : List String -> HashTable String Int -> HashTable String Int\ncountAll Nil t = t\n\
-             countAll (w :: ws) t = countAll ws (HT.insertWith (\\(a : [] Int) (b : [] Int) -> a + b) w 1 t)\n\n\
-             filled : Int -> HashTable Int Int -> HashTable Int Int ! Div\nfilled i t = if i >= 100 then t else filled (i + 1) (HT.insert i (i * i) t)\n\n\
+            "use Std.Collections.Mut.HashMap as MH\nuse Std.Collections.Mut.HashMap (HashMap)\nuse Std.Collections.Vector as V\n\n\
+             countAll : List String -> HashMap String Int -> HashMap String Int\ncountAll Nil t = t\n\
+             countAll (w :: ws) t = countAll ws (MH.insertWith (\\(a : [] Int) (b : [] Int) -> a + b) w 1 t)\n\n\
+             filled : Int -> HashMap Int Int -> HashMap Int Int ! Div\nfilled i t = if i >= 100 then t else filled (i + 1) (MH.insert i (i * i) t)\n\n\
              result : Int ! Div\nresult = {e}\n\nresult\n"
         ))
     };
     assert_eq!(
-        run("let [c] = HT.entries (countAll (\"a\" :: \"b\" :: \"a\" :: \"c\" :: \"a\" :: Nil) (HT.new ())) in V.len c * 100 + V.foldl (\\(n : Int) (p : (String, Int)) -> case p of\n  (w, k) -> if w == \"a\" then n + k else n) 0 c"),
+        run("let [c] = MH.entries (countAll (\"a\" :: \"b\" :: \"a\" :: \"c\" :: \"a\" :: Nil) (MH.new ())) in V.len c * 100 + V.foldl (\\(n : Int) (p : (String, Int)) -> case p of\n  (w, k) -> if w == \"a\" then n + k else n) 0 c"),
         "303",
         "three words, and `a` counted three times"
     );
     assert_eq!(
-        run("case HT.lookup 7 (filled 0 (HT.new ())) of\n  (b, t) -> let [found] = b in case HT.size (HT.delete 7 t) of\n    (bs, t2) -> let [n] = bs in let u = HT.done t2 in n * 1000 + (case found of\n      Just v -> v\n      Nothing -> 0)"),
+        run("case MH.lookup 7 (filled 0 (MH.new ())) of\n  (b, t) -> let [found] = b in case MH.size (MH.delete 7 t) of\n    (bs, t2) -> let [n] = bs in let u = MH.done t2 in n * 1000 + (case found of\n      Just v -> v\n      Nothing -> 0)"),
         "99049",
         "a hundred entries, through growing, and one deleted"
     );
+}
+
+/// What a program needs to compare a mutable collection with its
+/// persistent twin: numbers in no order, the same every run.
+const STEPS: &str = "next : Int -> Int\nnext s = (s * 1103515245 + 12345) % 2147483648\n\n\
+                     upTo : Int -> Int -> Int\nupTo n s = s / 65536 % n\n\n";
+
+const MUT_VECTOR: &str = "use Std.Collections.Mut.Vector as MV\nuse Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\nuse Std.Num.Nat (fromInt)\nuse Std.Collections.List as L\n\n\
+                          @terminating\npushed : Int -> Int -> MV.Vector Int -> MV.Vector Int\npushed i n v = if i >= n then v else pushed (i + 1) n (MV.pushBack v (i * i))\n\n\
+                          listed : MV.Vector Int -> List Int\nlisted v = let [xs] = MV.toVec v in V.toList xs\n\n";
+
+/// `Std.Collections.Mut.Vector`: contiguous, growable, and linear.
+#[test]
+fn mutable_vectors_push_pop_read_and_write() {
+    let got = |e: &str| value(&format!("{MUT_VECTOR}{e}\n"));
+    assert_eq!(got("listed (pushed 0 5 (MV.new ()))"), "0 :: 1 :: 4 :: 9 :: 16 :: Nil");
+    assert_eq!(got("listed (MV.new ())"), "Nil");
+    // reads give back the vector, and what they read boxed
+    let read = |e: &str| got(&format!("case {e} of (b, v) -> let [x] = b in (x, listed v)"));
+    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) 2"), "(Just 4, 0 :: 1 :: 4 :: Nil)");
+    // an index past the elements is none, though there is a slot there
+    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) 3"), "(Nothing, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) (0 - 1)"), "(Nothing, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.getOr 7 (pushed 0 3 (MV.new ())) 3"), "(7, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.getOr 7 (pushed 0 3 (MV.new ())) 1"), "(1, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.last (pushed 0 3 (MV.new ()))"), "(Just 4, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.last (MV.new ())"), "(Nothing, Nil)");
+    assert_eq!(read("MV.len (pushed 0 3 (MV.new ()))"), "(3, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.isEmpty (MV.new ())"), "(True, Nil)");
+    assert_eq!(read("MV.popBack (pushed 0 3 (MV.new ()))"), "(Just 4, 0 :: 1 :: Nil)");
+    assert_eq!(read("MV.popBack (MV.new ())"), "(Nothing, Nil)");
+    // a write outside the elements changes nothing
+    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) 1 9)"), "0 :: 9 :: 4 :: Nil");
+    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) 3 9)"), "0 :: 1 :: 4 :: Nil");
+    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) (0 - 1) 9)"), "0 :: 1 :: 4 :: Nil");
+    assert_eq!(got("listed (MV.updateAt (pushed 0 3 (MV.new ())) 2 (\\(x : Int) -> x + 1))"), "0 :: 1 :: 5 :: Nil");
+    assert_eq!(got("listed (MV.updateAt (pushed 0 3 (MV.new ())) 3 (\\(x : Int) -> x + 1))"), "0 :: 1 :: 4 :: Nil");
+    assert_eq!(got("listed (MV.swap (pushed 0 3 (MV.new ())) 0 2)"), "4 :: 1 :: 0 :: Nil");
+    assert_eq!(got("listed (MV.swap (pushed 0 3 (MV.new ())) 0 3)"), "0 :: 1 :: 4 :: Nil");
+}
+
+#[test]
+fn mutable_vectors_are_made_from_and_become_other_collections() {
+    let got = |e: &str| value(&format!("{MUT_VECTOR}{e}\n"));
+    assert_eq!(got("listed (MV.pushBack (MV.fromArray #[1; 2; 3]) 4)"), "1 :: 2 :: 3 :: 4 :: Nil");
+    assert_eq!(got("listed (MV.pushBack (MV.fromList (1 :: 2 :: Nil)) 3)"), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(got("listed (MV.pushBack (MV.fromVec (V.range 0 3)) 3)"), "0 :: 1 :: 2 :: 3 :: Nil");
+    assert_eq!(got("listed (MV.pushBack (MV.replicate 2 7) 8)"), "7 :: 7 :: 8 :: Nil");
+    assert_eq!(got("listed (MV.replicate (0 - 1) 7)"), "Nil");
+    // frozen, it is as long as its elements, not as its room
+    assert_eq!(got("MV.freeze (pushed 0 5 (MV.new ()))"), "#[0; 1; 4; 9; 16]");
+    assert_eq!(got("MV.freeze (MV.fromArray #[1; 2])"), "#[1; 2]");
+    // a vector made from an array or a vector leaves it as it was
+    assert_eq!(got("let xs = #[1; 2] in (MV.freeze (MV.set (MV.fromArray xs) 0 9), xs)"), "(#[9; 2], #[1; 2])");
+    assert_eq!(got("let [n] = MV.foldl (\\(a : Int) (x : Int) -> a * 10 + x) 0 (MV.fromArray #[1; 2; 3]) in n"), "123");
+}
+
+#[test]
+fn mutable_vectors_keep_the_room_they_are_given() {
+    let got = |e: &str| value(&format!("{MUT_VECTOR}{e}\n"));
+    let room = |e: &str| got(&format!("case MV.capacity ({e}) of (b, v) -> let [n] = b in (n, listed v)"));
+    assert_eq!(room("MV.new ()"), "(0, Nil)");
+    assert_eq!(room("MV.withCapacity 100"), "(100, Nil)");
+    assert_eq!(room("pushed 0 2 (MV.withCapacity 100)"), "(100, 0 :: 1 :: Nil)");
+    // past it, it doubles
+    assert_eq!(got("case MV.capacity (pushed 0 101 (MV.withCapacity 100)) of (b, v) -> let u = MV.done v in let [n] = b in n"), "200");
+    assert_eq!(room("MV.reserve (pushed 0 2 (MV.new ())) 50"), "(52, 0 :: 1 :: Nil)");
+    // emptied, the room is kept
+    assert_eq!(room("MV.clear (pushed 0 2 (MV.withCapacity 10))"), "(10, Nil)");
+    assert_eq!(room("pushed 3 5 (MV.clear (pushed 0 2 (MV.withCapacity 10)))"), "(10, 9 :: 16 :: Nil)");
+    assert_eq!(room("MV.truncate (pushed 0 4 (MV.withCapacity 10)) 1"), "(10, 0 :: Nil)");
+    assert_eq!(room("MV.truncate (pushed 0 2 (MV.withCapacity 10)) 9"), "(10, 0 :: 1 :: Nil)");
+    assert_eq!(room("MV.truncate (pushed 0 2 (MV.withCapacity 10)) (0 - 1)"), "(10, Nil)");
+}
+
+/// The mutable `Vector` and the persistent one, given the same few
+/// thousand steps, hold the same elements after them.
+#[test]
+fn a_mutable_vector_does_what_the_persistent_one_does() {
+    let src = format!(
+        "{MUT_VECTOR}{STEPS}\
+         mut : Int -> Int -> MV.Vector Int -> MV.Vector Int ! Div\n\
+         mut k s v\n  | k == 0 = v\n  | otherwise =\n    case MV.len v of\n      (bn, v1) ->\n        let [n] = bn in\n        let i = upTo (n + 2) (next s) - 1 in\n        \
+         let op = upTo 8 s in\n        let s2 = next (next s) in\n        \
+         if op < 4 then mut (k - 1) s2 (MV.pushBack v1 s)\n        \
+         else if op == 4 then (case MV.popBack v1 of (b, v2) -> let [x] = b in mut (k - 1) s2 v2)\n        \
+         else if op == 5 then mut (k - 1) s2 (MV.set v1 i s)\n        \
+         else if op == 6 then mut (k - 1) s2 (MV.updateAt v1 i (\\(x : Int) -> x + 1))\n        \
+         else mut (k - 1) s2 (if s % 40 == 0 then MV.truncate v1 (n / 2) else v1)\n\n\
+         kept : Int -> Int -> Vector Int -> Vector Int ! Div\n\
+         kept k s v\n  | k == 0 = v\n  | otherwise =\n    let n = V.len v in\n    let i = upTo (n + 2) (next s) - 1 in\n    \
+         let op = upTo 8 s in\n    let s2 = next (next s) in\n    \
+         if op < 4 then kept (k - 1) s2 (V.pushBack v s)\n    \
+         else if op == 4 then kept (k - 1) s2 (V.popBack v)\n    \
+         else if op == 5 then kept (k - 1) s2 (V.set v i s)\n    \
+         else if op == 6 then kept (k - 1) s2 (V.updateAt v i (\\(x : Int) -> x + 1))\n    \
+         else kept (k - 1) s2 (if s % 40 == 0 then V.take v (n / 2) else v)\n\n\
+         answer : () -> (Bool, Bool) ! Div\nanswer u =\n  let [a] = MV.toVec (mut 5000 7 (MV.new ())) in\n  let b = kept 5000 7 V.empty in\n  \
+         (V.toList a == V.toList b, V.len b > 500)\n\nanswer ()\n"
+    );
+    assert_eq!(value_on_both(&src), "(True, True)");
+}
+
+/// A million pushes: one that copied the vector would take hours, and the
+/// run would time out.
+#[test]
+fn a_mutable_vector_is_written_in_place() {
+    let src = format!("{MUT_VECTOR}answer : () -> Maybe Int ! Div\nanswer u = case MV.last (pushed 0 1000000 (MV.new ())) of (b, v) -> let u = MV.done v in let [x] = b in x\n\nanswer ()\n");
+    assert_eq!(value_on_both(&src), "Just 999998000001");
+}
+
+const MUT_UNION_FIND: &str = "use Std.Collections.Mut.UnionFind as MU\nuse Std.Collections.Mut.UnionFind (UnionFind)\nuse Std.Collections.UnionFind as UF\n\n\
+                              grouped : {a : Type} -> UnionFind a -> List (List Int)\ngrouped uf = let [gs] = MU.groups uf in gs\n\n\
+                              six : () -> UnionFind Int\nsix u = MU.union 1 3 (MU.union 2 3 (MU.union 0 1 (MU.make 6 5)))\n\n\
+                              three : () -> UnionFind Int\nthree u =\n  case MU.add 1 (MU.new ()) of\n    (b1, u1) -> let [i] = b1 in case MU.add 10 u1 of\n      (b2, u2) -> let [j] = b2 in case MU.add 100 u2 of\n        (b3, u3) -> let [k] = b3 in u3\n\n\
+                              plus : () -> UnionFind Int\nplus u = MU.unionWith (\\(x : Int) (y : Int) -> x + y) 0 1 (three ())\n\n";
+
+/// `Std.Collections.Mut.UnionFind`: disjoint sets changed in place.
+#[test]
+fn a_mutable_union_find_joins_groups() {
+    let read = |e: &str| value(&format!("{MUT_UNION_FIND}case {e} of (b, uf) -> let [x] = b in (x, grouped uf)\n"));
+    let apart = "(0 :: Nil) :: (1 :: Nil) :: (2 :: Nil) :: Nil";
+    let joined = "(0 :: 1 :: 2 :: 3 :: Nil) :: (4 :: Nil) :: (5 :: Nil) :: Nil";
+    assert_eq!(read("MU.size (three ())"), format!("(3, {apart})"));
+    assert_eq!(read("MU.count (three ())"), format!("(3, {apart})"));
+    assert_eq!(read("MU.find 2 (three ())"), format!("(2, {apart})"));
+    // 0 reaches 2 through 1 and 3, but not 4
+    assert_eq!(read("MU.same 0 2 (six ())"), format!("(True, {joined})"));
+    assert_eq!(read("MU.same 0 4 (six ())"), format!("(False, {joined})"));
+    assert_eq!(read("MU.count (six ())"), format!("(3, {joined})"));
+    assert_eq!(read("MU.sizeOf 2 (six ())"), format!("(4, {joined})"));
+    // joining what is one already changes nothing
+    assert_eq!(read("MU.count (MU.union 0 0 (MU.union 2 0 (six ())))"), format!("(3, {joined})"));
+    // a group's value: joined by `unionWith`'s `f`, set through any element
+    // of it, and `union` keeps the first group's
+    assert_eq!(read("MU.value 0 (plus ())"), "(Just 11, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
+    assert_eq!(read("MU.value 1 (plus ())"), "(Just 11, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
+    assert_eq!(read("MU.value 2 (plus ())"), "(Just 100, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
+    assert_eq!(read("MU.value 0 (MU.setValue 1 5 (plus ()))"), "(Just 5, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
+    assert_eq!(read("MU.value 1 (MU.union 2 0 (plus ()))"), "(Just 100, (0 :: 1 :: 2 :: Nil) :: Nil)");
+}
+
+#[test]
+fn what_is_not_an_element_is_in_no_group_of_a_mutable_union_find() {
+    let read = |e: &str| value(&format!("{MUT_UNION_FIND}case {e} of (b, uf) -> let u = MU.done uf in let [x] = b in x\n"));
+    assert_eq!(read("MU.member 5 (six ())"), "True");
+    assert_eq!(read("MU.member 6 (six ())"), "False");
+    assert_eq!(read("MU.member (0 - 1) (six ())"), "False");
+    assert_eq!(read("MU.find 9 (six ())"), "9");
+    assert_eq!(read("MU.find (0 - 1) (six ())"), "-1");
+    assert_eq!(read("MU.same 9 9 (six ())"), "False");
+    assert_eq!(read("MU.sizeOf 9 (six ())"), "0");
+    assert_eq!(read("MU.value 9 (six ())"), "Nothing");
+    assert_eq!(read("MU.count (MU.union 0 9 (MU.union 9 0 (six ())))"), "3");
+    assert_eq!(read("MU.value 0 (MU.setValue 9 1 (six ()))"), "Just 5");
+    assert_eq!(read("MU.size (MU.make (0 - 2) 0)"), "0");
+}
+
+/// The mutable union-find and the persistent one, given the same unions,
+/// have the same groups holding the same values.
+#[test]
+fn a_mutable_union_find_does_what_the_persistent_one_does() {
+    let src = format!(
+        "{MUT_UNION_FIND}{STEPS}\
+         mut : Int -> Int -> UnionFind Int -> UnionFind Int ! Div\nmut k s uf\n  | k == 0 = uf\n  | otherwise =\n    \
+         case MU.find (upTo 400 (next (next s))) uf of\n      (b, uf2) -> let [r] = b in\n        \
+         mut (k - 1) (next (next s)) (MU.unionWith (\\(x : Int) (y : Int) -> x + y) (upTo 400 s) (upTo 400 (next s)) uf2)\n\n\
+         kept : Int -> Int -> UF.UnionFind Int -> UF.UnionFind Int ! Div\nkept k s uf\n  | k == 0 = uf\n  | otherwise =\n    \
+         kept (k - 1) (next (next s)) (UF.unionWith (\\(x : Int) (y : Int) -> x + y) (upTo 400 s) (upTo 400 (next s)) uf)\n\n\
+         values : Int -> UnionFind Int -> List (Maybe Int) -> (List (Maybe Int) [], UnionFind Int) ! Div\nvalues i uf acc\n  | i < 0 = ([acc], uf)\n  | otherwise = case MU.value i uf of (b, uf2) -> let [x] = b in values (i - 1) uf2 (x :: acc)\n\n\
+         olds : Int -> UF.UnionFind Int -> List (Maybe Int) -> List (Maybe Int) ! Div\nolds i uf acc\n  | i < 0 = acc\n  | otherwise = olds (i - 1) uf (UF.value i uf :: acc)\n\n\
+         answer : () -> (Bool, Bool, Int) ! Div\nanswer u =\n  let old = kept 250 3 (UF.make 400 1) in\n  \
+         case values 399 (mut 250 3 (MU.make 400 1)) Nil of\n    (b, uf) -> let [xs] = b in (xs == olds 399 old Nil, grouped uf == UF.groups old, UF.count old)\n\nanswer ()\n"
+    );
+    let got = value_on_both(&src);
+    assert!(got.starts_with("(True, True, "), "{got}");
+}
+
+/// The mutable collections share their names with the persistent ones, so
+/// a mismatch between the two says which module each is from.
+#[test]
+fn a_mutable_collection_taken_for_a_persistent_one_says_where_each_is_from() {
+    let src = "use Std.Collections.Vector as V\nuse Std.Collections.Mut.Vector as MV\n\nf : MV.Vector Int -> Int\nf v = V.len v\n\n1\n";
+    let out = pipeline::run(src, &OPTS);
+    let help: Vec<&String> = out.diagnostics.iter().flat_map(|d| &d.help).collect();
+    assert!(
+        help.iter().any(|h| *h == "`Vector` is two types here: the one expected is `Std.Collections.Vector.Vector`, this one `Std.Collections.Mut.Vector.Vector`"),
+        "{help:?}"
+    );
+}
+
+/// Every mutable collection is linear: used once, or an error.
+#[test]
+fn mutable_collections_are_never_shared() {
+    for (module, made, end) in [
+        ("Array", "Array Int", "freeze (M.new 1 0)"),
+        ("Vector", "Vector Int", "freeze (M.new ())"),
+        ("HashMap", "HashMap Int Int", "done (M.new ())"),
+        ("UnionFind", "UnionFind Int", "done (M.new ())"),
+    ] {
+        let (finish, start) = end.split_once(' ').unwrap();
+        let src = format!("use Std.Collections.Mut.{module} as M\n\nf : M.{made} -> Int\nf m = let a = M.{finish} m in let b = M.{finish} m in 1\n\nf {start}\n");
+        assert!(rejected(&src).iter().any(|e| e == "a linear value used more than once"), "{src}{:?}", rejected(&src));
+    }
 }
 
 /// `Std.Low`: C's memory as the effect `Mem`, its buffers' lengths in their
@@ -2187,7 +2391,7 @@ fn a_thread_does_only_what_the_runtime_answers() {
     let inside = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
                   r : () -> Result String Int ! Thread\nr u = Thread.await (Thread.spawn (\\v -> toResult (\\w -> throw \"no\")))\n\nr ()";
     assert_eq!(value_on_both(inside), "Err \"no\"");
-    let linear = "use Std.Thread as Thread\nuse Std.Collections.MArray (MArray)\n\n\
+    let linear = "use Std.Thread as Thread\nuse Std.Collections.Mut.Array (MArray)\n\n\
                   f : (m : [1] MArray Int) -> () ! Thread\nf m = let ch = Thread.newChannel () in Thread.send ch m\n\n1";
     assert!(rejected(linear).iter().any(|m| m.contains("linear")), "{:?}", rejected(linear));
 }
@@ -2286,7 +2490,7 @@ fn what_a_guest_cannot_ask_for_is_refused() {
     let many_with = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\n\neffect Choose where\n  @many flip : () -> Bool\n\n\
                      f : (p : [] Remote (With Choose e)) -> () ! Thread\nf p = ()\n\n1";
     assert!(rejected(many_with).iter().any(|m| m.contains("type mismatch")), "{:?}", rejected(many_with));
-    let linear = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\nuse Std.Collections.MArray (MArray)\n\n\
+    let linear = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\nuse Std.Collections.Mut.Array (MArray)\n\n\
                   effect Keep where\n  keep : MArray Int -> ()\n\n\
                   forwardKeep : (p : [] Remote (With Keep e)) -> (body : (u : ()) -> a ! {Keep | r}) -> a ! {Thread | r}\n\
                   forwardKeep p body = handle body () with\n  keep m k -> k (Thread.remote p (\\v -> keep m))\n\n1";

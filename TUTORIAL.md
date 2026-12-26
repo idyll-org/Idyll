@@ -1040,7 +1040,7 @@ linear, and an unrestricted binder is written `(x : [] Int)`. Nothing is
 worked out in a linear module: a parameter that says nothing is linear.
 Nearly all of the standard library is in modules that aren't linear, its
 parameters' grades worked out as any definition's are. The few that are
-linear are `Std.Collections.MArray`, whose arrays are changed in place,
+linear are `Std.Collections.Mut.Array`, whose arrays are changed in place,
 `Std.St`, which threads one through a computation, and the modules of the
 traits the operators and literals are, `Std.Ops` and `Std.Num` among them (see
 [The standard library](#the-standard-library)). A constructor's field is linear
@@ -1070,10 +1070,10 @@ factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n !
 A grade belongs to a binder, and which binder a value ends up in is not
 up to the value. Some values must never be shared whatever binder holds
 them: a mutable array, written in place, would be seen changing through
-any other name for it. So a type can be linear itself. `MArray` is, and so
-is a data type with a field of a linear type, or applied to one (`Pair
-(Int []) (MArray Int)`), and an `Array` of them. In every module, linear or
-not:
+any other name for it. So a type can be linear itself. `MArray`, the mutable
+array, is, and so is a data type with a field of a linear type, or applied to
+one (`Pair (Int []) (MArray Int)`), and an `Array` of them. In every module,
+linear or not:
 
 - a variable of a linear type is used at most once, whatever its grade;
 - a binder of one that says no grade is `[1]`, so a constructor's field
@@ -1098,7 +1098,7 @@ A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
 
 ```idris
-> use Std.Collections.MArray (MArray, new, write, freeze)
+> use Std.Collections.Mut.Array (MArray, new, write, freeze)
 > twice : MArray Int -> (Array Int, Array Int)
 twice m = (freeze (write m 0 1), freeze m)
 
@@ -2465,7 +2465,7 @@ nothing that was not so, and they stay pure.
 The standard library has the rest (see [The standard
 library](#the-standard-library)): `Std.Collections.Array` with `map`,
 folds, `get` giving a `Maybe`, and indices that carry their proof
-(`checkIndex`, `at`), none of which aborts; `Std.Collections.MArray`,
+(`checkIndex`, `at`), none of which aborts; `Std.Collections.Mut.Array`,
 arrays used linearly and so always changed in place, read with
 `tryRead`, `readOr`, or `read`, which aborts; and
 `Std.Collections.Vector`, persistent vectors built of arrays.
@@ -4924,15 +4924,17 @@ what works on it.
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
 | `Std.Collections.Sequence` | `Sequence`, the trait of what a `#[..]` literal can build besides a list |
 | `Std.Collections.Array` | [arrays](#arrays): `Array`, its natives, and the rest, none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
-| `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
 | `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
 | `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
 | `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `forEach`, `toList`, `fromList`, ... |
-| `Std.Collections.HashTable` | `HashTable k v`, a table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
 | `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
 | `Std.Collections.UnionFind` | `UnionFind a`, disjoint sets of `0` to `size - 1`, persistent, each group holding an `a`: `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue`, `groups` |
+| `Std.Collections.Mut.Array` | `Array a` (`MArray a` in a type error), an array used linearly and so changed in place, its length fixed: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
+| `Std.Collections.Mut.Vector` | `Vector a`, contiguous and growing by doubling, as Rust's `Vec`; linear, as all of `Std.Collections.Mut` is: `new`, `withCapacity`, `reserve`, `capacity`, `replicate`, `pushBack`, `popBack`, `truncate`, `clear`, `len`, `get`, `getOr`, `last`, `set`, `updateAt`, `swap`, `foldl`, `fromArray`, `fromList`, `fromVec`, `toVec`, `freeze`, `done` |
+| `Std.Collections.Mut.HashMap` | `HashMap k v`, a hash table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
+| `Std.Collections.Mut.UnionFind` | `UnionFind a`, disjoint sets whose `find` compresses the path it takes: the persistent one's `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue` and `groups`, each giving the union-find back; and `new`, `done` |
 | `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
 | `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
 | `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |

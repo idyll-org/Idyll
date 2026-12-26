@@ -1,0 +1,34 @@
+-- A mutable collection is linear, which `|>` takes no value of: no chain
+-- here is reported, though each type's name is a persistent one's too.
+
+use Std.Collections.Mut.Array as M
+use Std.Collections.Mut.HashMap as MH
+use Std.Collections.Mut.HashMap (HashMap)
+use Std.Collections.Mut.UnionFind as MU
+use Std.Collections.Mut.Vector as MV
+
+data Grid = Grid (M.Array Int)
+
+started : M.Array Int -> M.Array Int
+started m = M.write m 0 1
+
+arrays : M.Array Int -> M.Array Int
+arrays m = started (started (started m))
+
+vectors : MV.Vector Int -> MV.Vector Int
+vectors v = MV.clear (MV.clear (MV.clear v))
+
+maps : HashMap Int Int -> HashMap Int Int
+maps t = MH.clear (MH.clear (MH.clear t))
+
+joined : MU.UnionFind Int -> MU.UnionFind Int
+joined uf = MU.union 0 1 uf
+
+sets : MU.UnionFind Int -> MU.UnionFind Int
+sets uf = joined (joined (joined uf))
+
+grid : Grid -> Grid
+grid (Grid.Grid m) = Grid.Grid (started m)
+
+grids : Grid -> Grid
+grids g = grid (grid (grid g))

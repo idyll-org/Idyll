@@ -148,13 +148,13 @@ can capture one, and may itself be called any number of times, each call
 giving the same array again:
 
 ```idris
-use Std.Collections.MArray (MArray, new, write, freeze)
+use Std.Collections.Mut.Array as M
 
-hold : MArray Int -> () -> MArray Int
+hold : M.Array Int -> () -> M.Array Int
 hold m u = m
 
-let get = hold (new 2 0)
-in (freeze (write (get ()) 0 1), freeze (get ()))
+let get = hold (M.new 2 0)
+in (M.freeze (M.write (get ()) 0 1), M.freeze (get ()))
 ```
 
 The checker should refuse this and doesn't. It comes to

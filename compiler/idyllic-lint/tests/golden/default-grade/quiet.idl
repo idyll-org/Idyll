@@ -1,4 +1,4 @@
-use Std.Collections.MArray (MArray, freeze, new)
+use Std.Collections.Mut.Array (MArray, freeze, new)
 use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 

@@ -659,7 +659,7 @@ fn a_data_type_that_may_be_written_to_is_not_widened() {
     // functions that may abort, could be set to one that does and read
     // back as one of the first. So it is not widened, nor what holds one,
     // nor what has an effect that takes one
-    let defs = "use Std.Collections.MArray (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\n\
+    let defs = "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\n\
                 data Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\n\
                 data Job a = Job (() -> Int ! Put a)\n\n";
     for t in ["Cell", "Twice", "Many", "Job"] {

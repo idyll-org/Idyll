@@ -1773,6 +1773,9 @@ pub struct Checker {
     /// where each type and constructor is from, by unique: its package, for
     /// a message about two of one name
     homes: persistent::Shared<HashMap<usize, String>>,
+    /// where in it each type is, for two of one package's: its full path,
+    /// `Std.Collections.Mut.Vector.Vector`
+    paths: persistent::Shared<HashMap<usize, String>>,
     /// the uniques of this package's earlier parts (see `idyllic::parts`),
     /// which are its own as much as the module's are
     kin: Vec<std::ops::Range<usize>>,
@@ -2213,6 +2216,7 @@ fn check_module_as(
         written_as: HashMap::new().into(),
         origin: HashMap::new().into(),
         homes: HashMap::new().into(),
+        paths: HashMap::new().into(),
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new().into(),
@@ -2270,9 +2274,19 @@ fn check_module_as(
             let home = if in_prelude.contains(&u) { "the prelude".to_string() } else { this.clone() };
             tc.homes.insert(u, home);
         }
+        if let Some(u) = d.name.unique {
+            let path = m.qualifiers.get(&u).map_or_else(|| d.name.text.clone(), |q| format!("{q}.{}", d.name.text));
+            tc.paths.insert(u, format!("{}.{path}", m.package));
+        }
     }
     for p in deps {
-        for (u, package, _) in &p.symbols {
+        for (u, package, path) in &p.symbols {
+            // (a path is written with no version: `Shapes@0.1.0` is `Shapes`)
+            let last = path.rsplit('.').next().unwrap_or(path);
+            if last.starts_with(char::is_uppercase) {
+                let name = package.split('@').next().unwrap_or(package);
+                tc.paths.insert(*u, format!("{name}.{path}"));
+            }
             let home = if in_prelude.contains(u) { "the prelude".to_string() } else { format!("`{package}`") };
             tc.homes.insert(*u, home);
         }
@@ -2631,7 +2645,13 @@ impl Checker {
             for (v, other) in &theirs {
                 if name == other && u != v && !notes.iter().any(|n: &String| n.starts_with(&format!("`{name}` "))) {
                     let home = |u: &usize| self.homes.get(u).cloned().unwrap_or_else(|| "somewhere else".into());
-                    notes.push(format!("`{name}` is two types here: the one expected is from {}, this one from {}", home(u), home(v)));
+                    let (expected, this) = (home(u), home(v));
+                    // (two of one package's: the module says which is which)
+                    let paths = (expected == this).then(|| self.paths.get(u).zip(self.paths.get(v))).flatten();
+                    notes.push(match paths {
+                        Some((expected, this)) => format!("`{name}` is two types here: the one expected is `{expected}`, this one `{this}`"),
+                        None => format!("`{name}` is two types here: the one expected is from {expected}, this one from {this}"),
+                    });
                 }
             }
         }

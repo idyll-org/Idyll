@@ -8,19 +8,19 @@ use Std.Fs as Fs
 use Std.String as Str
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
-use Std.Collections.HashTable as HT
-use Std.Collections.HashTable (HashTable)
+use Std.Collections.Mut.HashMap as MH
+use Std.Collections.Mut.HashMap (HashMap)
 use Std.Sort as Sort
 use Std.Ordering (Ordering)
 
-countWords : List String -> HashTable String Int -> HashTable String Int
+countWords : List String -> HashMap String Int -> HashMap String Int
 countWords Nil t = t
 countWords (w :: ws) t =
   if Str.isEmpty w
     then countWords ws t
-    else countWords ws (HT.insertWith (\(a : Int) (b : Int) -> a + b) w 1 t)
+    else countWords ws (MH.insertWith (\(a : Int) (b : Int) -> a + b) w 1 t)
 
-countLines : List String -> HashTable String Int -> HashTable String Int
+countLines : List String -> HashMap String Int -> HashMap String Int
 countLines Nil t = t
 countLines (line :: rest) t = countLines rest (countWords (Str.split " " line) t)
 
@@ -32,7 +32,7 @@ rank a b =
 main : () -> () ! Eff
 main () =
   let text = Fs.readToStringOr "" "work/corpus.txt"
-  in let [counts] = HT.entries (countLines (Str.lines text) (HT.new ()))
+  in let [counts] = MH.entries (countLines (Str.lines text) (MH.new ()))
   in let top = V.take (Sort.sortVectorBy rank counts) 10
   in println (Str.join " " (V.toList (V.map (\(p : (String, Int)) ->
     case p of (w, c) -> "${w}:${c}") top)))
