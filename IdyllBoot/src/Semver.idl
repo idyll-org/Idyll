@@ -10,6 +10,7 @@
 -- what an `Int` holds too, are compared and written as Rust's are.
 
 use Paths as P
+use Std.Bool (not)
 use Std.String as S
 use Std.Collections.List as L
 
@@ -79,7 +80,8 @@ versionOf core pre =
   case P.splitAt 46 core of
     a :: b :: c :: Nil ->
       (case (number a, number b, number c) of
-        (Just x, Just y, Just z) -> Just (Version { vMajor = x, vMinor = y, vPatch = z, vPre = pre })
+        (Just x, Just y, Just z) ->
+          Just (Version { vMajor = x, vMinor = y, vPatch = z, vPre = pre })
         _ -> Nothing)
     _ -> Nothing
 
