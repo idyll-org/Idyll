@@ -1,7 +1,7 @@
 [package]
 name = "idyll-eval"
 description = "The reference interpreter for Idyll: a CEK machine for elaborated Core, and the specification the compiler is tested against"
-version = "0.1.0-alpha"
+version = "0.1.0"
 edition = "2021"
 license = "BSD-3-Clause"
 authors = ["Chris McDearman <mcdearmanchris@gmail.com>"]

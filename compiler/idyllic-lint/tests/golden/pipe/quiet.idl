@@ -1,0 +1,94 @@
+use Std.St as St
+
+inc : Int -> Int
+inc n = n + 1
+
+add : Int -> Int -> Int
+add a b = a + b
+
+-- two calls
+two : Int -> String
+two n = showInt (inc n)
+
+-- a constructor between the calls
+boxed : Int -> Maybe (Maybe Int)
+boxed n = Just (Just (inc (inc n)))
+
+-- an operator or a section as a step
+summed : Int -> Int
+summed n = inc (inc n) + inc (inc n)
+
+sectioned : Int -> Int
+sectioned n = (+ 1) (inc (inc n))
+
+-- a lambda as a step
+lambda : Int -> Int
+lambda n = (\x -> x) (inc (inc n))
+
+-- the value in another place than the last
+first : Int -> Int
+first n = add (add (inc n) 1) 2
+
+-- in a string's hole
+holed : Int -> String
+holed n = "${showInt (inc (inc (inc n)))}"
+
+-- a step whose result names what it is given
+data Tagged : Int -> Type where
+  Tag : (n : Int) -> Tagged n
+
+use Tagged.*
+
+tagged : (n : Int) -> Tagged n
+tagged n = Tag n
+
+untag : {n : Int} -> Tagged n -> Int
+untag t = 0
+
+dependent : Int -> Int
+dependent n = untag (tagged (inc (inc n)))
+
+-- a step whose explicit argument an implicit binder follows
+wrap : Int -> {a : Type} -> List a
+wrap k = Nil
+
+count : List Int -> Int
+count xs = 0
+
+implicitAfter : Int -> Int
+implicitAfter n = count (wrap (inc (inc n)))
+
+-- a step given an implicit argument
+same : {a : Type} -> a -> a
+same x = x
+
+typed : Int -> Int
+typed n = inc (same {Int} (inc n))
+
+@allow("pipe")
+allowed : Int -> Int
+allowed n = inc (inc (inc n))
+
+-- the value given to a step again
+charAt : String -> Int -> Char
+charAt s i = arrayGetOr ' ' (stringToChars (stringSlice s i (stringByteLength s))) 0
+
+-- a linear value: `|>` takes its value as a type parameter that may be
+-- shared, which a linear type may not be given for
+filled : Array Int
+filled = St.freeze (St.forRange 0 2 (\i t -> St.set t i i) (St.newArray 2 0))
+
+-- a number the calls start from, not a value they work on
+fromZero : Int
+fromZero = inc (inc (inc 0))
+
+-- a value whose type `|>` would have to work out alone: an operator,
+-- a lambda, an `if`
+fromSum : Int -> Int
+fromSum n = inc (inc (inc (n + 1)))
+
+fromLambda : Int -> Int
+fromLambda n = inc (inc (inc ((\x -> x) n)))
+
+fromIf : Bool -> Int
+fromIf b = inc (inc (inc (if b then 1 else 2)))

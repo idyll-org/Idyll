@@ -1,6 +1,6 @@
 //! The driver's package model (`idyll-driver`: `package.rs`, `semver.rs`,
 //! `lock.rs`, `workspace.rs`, and `pipeline.rs`'s `discover_with` and
-//! `configure`), written out as boot/'s `Driver.idl` writes it, for
+//! `configure`), written out as IdyllBoot/'s `Driver.idl` writes it, for
 //! `tests/boot.rs` to compare: each case a file that says what to do, as
 //! `IdyllBoot manifest|semver|lock|workspace|resolve` reads it; and the
 //! packages the cases are about, written afresh under a directory of the
@@ -497,7 +497,7 @@ pub fn tree(dir: &Path) {
 /// `parted/`: `Util`, a package of three parts, each with match patterns
 /// (`Nats`, its first, `Extra`, which uses it, and its root's, `Lib`, always
 /// last), and `App`, which matches on all of them: what a package of parts
-/// gives its dependents is every part's (`packages::merge`, boot/'s
+/// gives its dependents is every part's (`packages::merge`, IdyllBoot/'s
 /// `mergeOnto`).
 fn parted(dir: &Path) {
     let w = |rel: &str, text: &str| write(&dir.join(rel), text);
@@ -991,7 +991,7 @@ fn plain() -> idyllic::pipeline::Options {
 }
 
 /// What the driver builds of a case (`pipeline::build`): the packages, or
-/// what stopped it, as boot/'s `cut` writes it: `(stopped) ..`, `(error)
+/// what stopped it, as IdyllBoot/'s `cut` writes it: `(stopped) ..`, `(error)
 /// NAME` for the first package that did not compile, `(nothing to run)`.
 pub fn built(text: &str) -> Result<idyll::pipeline::BuildOutput, String> {
     let (entry, config) = build_config(text);
@@ -1024,7 +1024,7 @@ pub fn cut_case(text: &str) -> String {
 }
 
 /// What `idyll run` shows of a build run on Glade, and its status, as
-/// boot/'s `run` says it: what the program printed, then its answer (or
+/// IdyllBoot/'s `run` says it: what the program printed, then its answer (or
 /// what it came to) on a line of its own; then `exit N`.
 pub fn run_case(text: &str, args: &[String]) -> String {
     let out = match built(text) {

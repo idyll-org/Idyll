@@ -5,7 +5,7 @@
 # newer one; `idyllup install nightly` goes back.
 #
 # The builds are `release.yml`'s, as a nightly's are, tested on Glade's and
-# Silo's own edge builds. `idyll --version` says `0.1.0-alpha-edge (<day>
+# Silo's own edge builds. `idyll --version` says `0.1.0-edge (<day>
 # <commit>)`. The release is named `nightly <day> <commit>`, as `idyllup` tells one build of a
 # moving tag from the next by a name of that shape.
 #
@@ -103,10 +103,12 @@ jobs:
           if [ ! -f artifacts/idyll-aarch64-apple-darwin.tar.gz ]; then
             notes="$notes
 
-          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a runner has built it. Until then \`idyllup install edge\` installs the newest one from before it."
-            # A release that cannot be kept does not hold this one up.
-            .github/release/keep-apple.sh edge \
-              || echo "::warning::the Apple-silicon build of the edge release being replaced was not kept"
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: it is built on its own (apple.yml), from this commit, and attached here once a runner has built it."
+            # One that cannot be kept does not hold this release up.
+            .github/release/keep-apple.sh edge | tee kept.txt || true
+            if [ "$(tail -n 1 kept.txt)" = kept ]; then
+              notes="$notes Until then \`idyllup install edge\` installs the newest one from before it."
+            fi
           fi
           git tag -f edge
           git push -f origin refs/tags/edge

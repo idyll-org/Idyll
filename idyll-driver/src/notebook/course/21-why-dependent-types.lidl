@@ -66,8 +66,8 @@ bill table lines =
 
 Define `total`, what the orders come to: each one's price times how many.
 Put an equation for `None` and one for `Order` in place of the one there,
-with its goal `?total`: edit the cell below (`Enter`), then check it with
-`Space L k`.
+with its goal `?total`: move into the cell below and press `i` to type,
+then check it with `Space L k`.
 
 ```idyll id=exercise
 total : (prices : Array Int) -> Orders (arrayLen prices) -> Int

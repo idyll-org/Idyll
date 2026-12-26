@@ -25,9 +25,5 @@ each (x :: rest) = let u = yield x in each rest
 -- yielded by the host `p` reaches: several guests' values come out of the
 -- host's `collect` as the host is asked, each guest's in its own order.
 @pub
-forward
-   : {a b : Type}
-  -> (p : [] Remote (With (Yield a) e))
-  -> (() -> b ! {Yield a | r})
-  -> b ! {Thread | r}
+forward : {a b : Type} -> Remote (With (Yield a) e) -> (() -> b ! {Yield a | r}) -> b ! {Thread | r}
 forward p body = handle body () with yield x k -> k (remote p (\u -> yield x))

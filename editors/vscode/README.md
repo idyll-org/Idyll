@@ -44,9 +44,8 @@ server. With one running, it gives:
   left as it is.
 - **Testing**: a **▶ Test** link above each `@test` runs that one test with
   `idyll test --exact`, as a task, exactly as the command line would. **Idyll: Run Test** runs the one under the cursor.
-- **Debugging**: a **▶ Debug** link above each function, which runs that
-  function alone in a debugger, where one for Idyll is installed (the
-  server offers the links; they show only where something answers them).
+- **Debugging**: a **▶ Debug** link above each top-level function, which
+  runs that function alone in the debugger ([below](#debugging)).
 - **IRs**: **Idyll: Show IR** opens the definition under the cursor as HIR
   (names resolved), as Core (what the checker elaborated), as Cut (what
   Idyll's runtimes are handed) or as AxCut (what they lower it to; this one
@@ -67,8 +66,8 @@ and **▶ Test** links work in it too.
 ## Colour theme
 
 The extension comes with the Idyll colour scheme, as two themes: **Idyll
-Dark** and **Idyll Light**, chosen with **Preferences: Color Theme**. They
-are Meadow's colours, unchanged. Each kind of name has a colour of its own:
+Dark** and **Idyll Light**, chosen with **Preferences: Color Theme**. Each
+kind of name has a colour of its own:
 
 | What                          | Dark      | Light     |
 | ----------------------------- | --------- | --------- |
@@ -176,7 +175,7 @@ arguments typed for it, and a check of the colour themes (`node --test`, no
 VS Code needed).
 `npm run test:e2e` runs the real VS Code, headless (under `xvfb-run -a` on
 Linux), with this extension, against `idyll lsp` on a small package
-(`test/e2e/fixture`), and asks for each of the server's features through
+(`test/e2e/Demo`), and asks for each of the server's features through
 VS Code's own commands: `IDYLL_SERVER` names the `idyll` to serve (the
 checkout's `target/debug/idyll` by default), `IDYLL_GLADE` a `glade` to run
 the Test lens with (without one, that test is skipped), and `VSCODE_PATH`

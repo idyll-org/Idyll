@@ -49,6 +49,24 @@ pub trait Facts {
     fn module_of(&self, _span: Span) -> Option<String> {
         None
     }
+
+    /// The type the name written at `span` (just the name, its path left
+    /// out) is declared with, as the checker has it for its definition:
+    /// `{a : Type} -> List a` for a polymorphic `none`, where [`type_at`]
+    /// says `List Int` where it is used. `None` for a name with no type of
+    /// its own (a lambda's parameter), or where nothing is known.
+    ///
+    /// [`type_at`]: Facts::type_at
+    fn declared_type(&self, _span: Span) -> Option<String> {
+        None
+    }
+
+    /// Every place the name bound at `binder` is written, in this file (its
+    /// binding among them, each just the name, its path left out); `None`
+    /// if the package writes it anywhere else too.
+    fn uses_in_file(&self, _binder: Span) -> Option<Vec<Span>> {
+        None
+    }
 }
 
 /// No facts: only what the tree shows.

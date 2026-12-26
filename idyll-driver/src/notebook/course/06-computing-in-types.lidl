@@ -42,8 +42,8 @@ plus (S n) m = S (plus n m)
 ## Your turn
 
 This `append` is refused: its type says the result is as long as the first
-vector. Read the errors, then fix its type (its equations are right): edit the cell below (`Enter`), then check it with
-`Space L k`.
+vector. Read the errors, then fix its type (its equations are right): move
+into the cell below and press `i`, then check it with `Space L k`.
 
 ```idyll id=exercise
 append : Vec n a -> Vec m a -> Vec n a

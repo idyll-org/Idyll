@@ -1,0 +1,5 @@
+1:23 warning [unused-binder] `f` is named, but nothing later in the type uses it (fix: safe)
+1:29 warning [unused-binder] `x` is named, but nothing later in the type uses it (fix: safe)
+1:40 warning [unused-binder] `y` is named, but nothing later in the type uses it (fix: safe)
+1:58 warning [unused-binder] `x` is named, but nothing later in the type uses it (fix: safe)
+1:75 warning [unused-binder] `y` is named, but nothing later in the type uses it (fix: safe)

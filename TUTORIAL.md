@@ -42,18 +42,20 @@ land, and anything not covered here isn't implemented yet (see
 
 ## Running the REPL
 
-The REPL is the `idyll` command, in the `idyll-driver/` directory. Build and
-start it with cargo:
+The REPL is part of the `idyll` command. The
+[README](README.md#getting-started) says how to install it, or build it from
+source. Then:
 
 ```sh
-cd idyll-driver
-cargo run
+idyll                 # the start screen, with a prompt to type at
+idyll --plain         # the REPL alone, which this tutorial describes
+idyll run file.idl    # check a file and run it
+idyll build file.idl  # only check it
 ```
 
-To check a file instead, use the compiler, `idyllic`, in the `compiler/`
-directory: `cargo run -- program.idl`. The exit status is non-zero if any
-error was reported. A program of several files, or with dependencies, is a
-package, which `idyll run` builds and runs (see
+The exit status of the last two is non-zero if any error was reported. A
+program of several files, or with dependencies, is a package, which
+`idyll run` builds and runs (see
 [Building and running](#building-and-running-idyll)).
 
 An entry of one line is submitted by **Enter** as soon as it is whole, so
@@ -253,9 +255,9 @@ prompt in between is the ordinary one, so try anything you like.
 | `:try`                   | put the step's next example on the prompt     |
 | `:tour off`              | leave the tour; your definitions stay         |
 
-The examples define names, and a name can't be defined twice in one
-session, so `:reset` before taking the tour again. The tour grows as the
-language does: each feature gets a step when it lands.
+The examples define names; `:reset` forgets them before you take the tour
+again. The tour grows as the language does: each feature gets a step when it
+lands.
 
 ### The course
 
@@ -265,26 +267,34 @@ dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
 explanation in its text, what it uses in its code cells, and one exercise in
 a cell of its own, which the checker marks. Run `idyll` on a terminal and
-choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt.
-In a lesson `Space L k` checks the exercise, `Space L h` gives a hint,
-`Space L s` a solution, and `Space L n` goes on; a question about what the
-checker will do is answered at the prompt, `:answer Type 1`.
+choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt. A
+notebook is one document with one cursor in it: `j` and `k` move a line at a
+time through its text and cells alike, `i` types where the cursor is, `Esc`
+stops typing, `:` goes to the prompt (as `Tab` does, but in a lesson that
+asks a question), and `:q` there leaves. In a lesson `Space L k` checks the
+exercise, `Space L h` gives a hint, `Space L s` a solution, and `Space L n`
+goes on. A question about what the checker will do is answered in the box
+at the bottom of the lesson (in such a lesson `Tab` goes to the box, and
+`Tab` again on to the prompt): it is checked as you type, staying neutral
+while the answer is half typed, red when it is a whole answer and wrong,
+and green when it is right, once you stop typing for a moment. A lesson
+with an exercise has the same box, following the exercise cell a moment
+after each change.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
-The course was first written for the REPL of `front/`, an earlier compiler,
-which has been removed. Its lesson on tactic mode is lesson 15: at a
-notebook's prompt `:tactic ?name` (or `Space g t` on a cell) fills a goal a
-step at a time, with `intro`, `exact`, `apply`, `cases`, `induction`,
-`search` and `undo`, each step written into the notebook in the goal's
-place (docs/NOTEBOOK.md).
+Lesson 15 is on tactic mode: at a notebook's prompt `:tactic ?name` (or
+`Space g t` with the cursor in a cell) fills a goal a step at a time, with
+`intro`, `exact`, `apply`, `cases`, `induction`, `search` and `undo`, each
+step written into the notebook in the goal's place (docs/NOTEBOOK.md).
 
 ### Editing and history
 
 The line editor is [rustyline](https://github.com/kkawakam/rustyline),
-with its Emacs key bindings. You can move around a multi-line entry and fix earlier lines
-before submitting it; pressing Enter on a non-empty line inserts a new
-line wherever the cursor is.
+with its Emacs key bindings. You can move around a multi-line entry and fix
+earlier lines before submitting it. While an entry is unfinished (see
+[Running the REPL](#running-the-repl)), Enter inserts a new line wherever the
+cursor is.
 
 Pressing Enter on an unfinished entry starts the next line already
 indented: two columns in, so that the entry lines up under the prompt as
@@ -297,10 +307,9 @@ with its own indentation is read as it was written.
 
 What you type is coloured as you type it, as an editor colours Idyll:
 keywords, types, constructors, functions, other names, literals and
-comments, each in Idyll Dark's colour (the VS Code theme's, which are
-Meadow's). A name is coloured by what it means where it is used. `id`
-is a function if the session defines it as one, and a parameter is
-coloured as one. The colours are 24-bit where the terminal says it has
+comments, each in Idyll Dark's colour (the VS Code theme's). A name is
+coloured by what it means where it is used. `id` is a function if the
+session defines it as one, and a parameter is coloured as one. The colours are 24-bit where the terminal says it has
 them (`COLORTERM=truecolor`), the nearest of 256 otherwise, and Idyll
 Light's where it says its background is light (`COLORFGBG`).
 
@@ -327,7 +336,7 @@ Other useful keys:
 | Ctrl-P / Ctrl-N            | previous / next entry, skipping line movement |
 | Ctrl-L                     | clear the screen                              |
 
-When input isn't a terminal (for example `cargo run < file`), each
+When input isn't a terminal (for example `idyll < file`), each
 entry is read up to an empty line, and no line editing is done.
 
 To keep them short, the examples in the rest of this tutorial leave out
@@ -959,8 +968,7 @@ says.
 
 A module that is mostly about resources can make `1` the default instead:
 `@linear`, on a line of its own at the top, makes every binder in it that
-says nothing linear. (`idyllic --linear` does the same for every module of
-a package.) In the REPL, an entry may start with it:
+says nothing linear. In the REPL, an entry may start with it:
 
 ```idris
 > @linear
@@ -1020,6 +1028,10 @@ is a data type with a field of a linear type, or applied to one (`Pair
   than once (`@many`, see [Not going on, going on
   twice](#not-going-on-going-on-twice)): resuming it twice runs the rest
   of the computation twice, each time with the same value.
+
+One way round this is not refused yet: a function given a linear value but
+not all its arguments can still be called more than once (the README's
+[Known gaps](README.md#known-gaps)).
 
 A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
@@ -1516,7 +1528,7 @@ flip : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] a -> b -> c) -> b -> a
 3 : Int
 ```
 
-In a file, that looks like this (`cargo run -- program.idl`, in `compiler/`):
+In a file, that looks like this (`idyll run program.idl` runs it):
 
 ```idris
 -- program.idl
@@ -2307,8 +2319,9 @@ second : (_ : [0..1] List Int) -> Int
 
 `xs@p` matches `p` and names the whole thing `xs` as well. An operator
 can be defined by equations too, written infix: `Z + m = m`, with its
-signature as `(+) : Nat -> Nat -> Nat`. (Defining `+` hides the `Int` one
-for the rest of the program: there are no type classes yet.)
+signature as `(+) : Nat -> Nat -> Nat`. (Defining `+` hides the prelude's
+for the rest of the program. To add a type to those `+` works on, give it an
+instance of the trait `Add` instead: see [Traits](#traits).)
 
 ### Guards
 
@@ -3055,6 +3068,14 @@ That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
 isn't computed inside a type, which only a recursion seen to end is.
 
+An instance is held to the same: a method that calls itself, or is called
+by what it calls, must give it something smaller each time round. `show
+(Rose x kids) = show x ++ show kids` does, through the instance for lists,
+which calls it with pieces of `kids`. What a function gives, as in `show
+(reverse kids)`, is not known to be made of such pieces. A method that may
+not end says `! Div` in the trait, and `@terminating`, on the line before
+`instance`, vouches for one that does. What `@derive` writes needs neither.
+
 ### Types are total
 
 Nothing with effects gets into a type. A type is checked by computing
@@ -3607,11 +3628,12 @@ Error: effects not allowed
    │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
 ```
 
-A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
-`--` on that command line is what `args ()` gives it (and `argv ()`, as an array), and `exit n`
-becomes its exit code. It compiles the same way as any other program
-(see [Compiling to native code](#compiling-to-native-code)), and the
-compiled program does what `main` does, and prints nothing more.
+A file with a `main` is run with `idyll run hello.idl`; what comes after
+`--` on that command line is what `args ()` gives it (and `argv ()`, as an
+array), and `exit n` becomes its exit code. In a package it compiles the same
+way as any other program (see [Compiling to native
+code](#compiling-to-native-code)), and the compiled program does what `main`
+does, and prints nothing more.
 
 ```idris
 main : () -> () ! Eff
@@ -3824,7 +3846,11 @@ every other file is a module named by its path: `src/Syntax.idl` is
 `Syntax`, and `src/Geometry/Shapes.idl` is `Geometry.Shapes`. Each is a
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
-`Idyll.toml`, the package is named after its directory. The one name it
+`Idyll.toml`, the package is named after its directory. Inside a git
+repository the package's directory is PascalCase as well (`examples/MiniML`,
+not `examples/miniml`), and a lower-case one is an error that names the
+package to rename it after; the top of a checkout, whatever `git clone`
+called it, is left alone. The one name it
 can't have is `Std`, the standard library's, which every package has.
 A package has one root: one with both `Main.idl` and `Lib.idl` is an
 error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`
@@ -4035,9 +4061,8 @@ Hello, world!
 ```
 
 `idyll run` runs the root module's `main`, or prints the value of its
-trailing expression, as the REPL would. With no command, `idyll` is the
-REPL. A package that compiled with no errors is kept, compiled, under
-`target/` (with its warnings, which are said again when it is read back);
+trailing expression, as the REPL would. A package that compiled with no
+errors is kept, compiled, under `target/` (with its warnings, which are said again when it is read back);
 the next build reads it back instead of compiling it again, as
 long as nothing it was compiled from has changed (its sources, the files
 it embeds, the packages it depends on, the compiler). Editing a dependency recompiles it
@@ -5173,13 +5198,15 @@ Checked 3 _ : Checked
 
 A release build is native code: `idyll run --release` in a package builds
 it with Silo and runs the executable, and `idyll build --release` leaves it
-under `target/release/native/`. For a lone file, the compiler's `-o` does
-the same (in `compiler/`), and its `--release` builds it and runs it at
-once:
+under `target/release/native/`. Silo links with `clang`, which has to be on
+your `PATH` (or named by `SILO_CLANG`). A lone file has no `target/` to put
+an executable in, so make it a package first:
 
 ```sh
-cargo run --release -- program.idl -o program.exe
-./program.exe
+idyll new Hello
+cd Hello                      # and put the program in src/Main.idl
+idyll build --release
+./target/release/native/Hello
 ```
 
 A program run for its `main` prints what `main` prints and no answer at
@@ -5224,6 +5251,7 @@ carries on after an error, so one input can report several problems.
 | `a row has one State at most` | a row with one effect at two different parameters, `{State String, State Int}`; see [Your own effects](#your-own-effects) |
 | `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div` |
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
+| `effects known only inside` | an alternative, a handler's clause or a `let` has an effect told by something bound in it, `Exn t` with the hidden `t` of a constructor it matched; handle it there |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
 | `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq` and no `Sequence` instance (or, as a pattern, no `@seq`), or an `@seq` that names the wrong constructors |
@@ -5298,7 +5326,7 @@ input can still be checked.
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
-| `@terminating` | before a signature: the definition ends, though the checker can't see why |
+| `@terminating` | before a signature or an instance: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |
@@ -5354,71 +5382,43 @@ These aren't implemented yet. This section shrinks as they land.
 
 - **Grades that aren't constants** don't help at run time: an argument to
   a parameter of grade `r` is computed even where `r` turns out to be `0`.
-- **Skipping the uniqueness check.** Every block opened is checked for
-  other holders, even in code the types show to be entirely linear.
-- **Much of an optimiser.** Known functions are inlined, and that is all:
-  a function passed as an argument is called through a pointer, nothing
-  is specialised, and an `Int` still takes two words. `Std.Num.BigInt`'s
-  integers are written in Idyll, over arrays of limbs, not the runtimes'
-  own, and multiply and divide in quadratic time.
-- **Arithmetic and operators.** `+`, `-`, `*`, `/`, `%`, `<` and `==` on
-  `Int`, `++` on `String`, and `and` and `or` on `Bool`, are the only
-  built-in operations. No arithmetic laws are applied when comparing types that mention
-  `Int`s (grades are another matter).
-- **More of modules.** A package is the unit of reuse: changing one module
-  checks its whole package again. The REPL is one module, and can't load a
-  package. Modules can't be declared inside a file (`module M where`), only
-  one to a file. A type mismatch between two packages' types of one name
-  says `expected Shape, but this has type Shape`, not which package's each
-  is. There is no registry: a dependency is a directory or a git
-  repository.
+- **Fast big integers.** `Std.Num.BigInt`'s integers are written in Idyll,
+  over arrays of limbs, not the runtimes' own, and multiply and divide in
+  quadratic time.
+- **Arithmetic in types.** No arithmetic laws are applied when comparing
+  types that mention `Int`s: `x + 1` and `1 + x` are different there. (Grades
+  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.)
+- **More of modules.** A module declared at the REPL's prompt
+  (`module M where`) is known only in the entry that declares it. There is no
+  registry: a dependency is a directory or a git repository.
 - **More of pattern matching.** A definition of several equations can't
   annotate or grade its patterns, or open a box with `[x]` (a single
-  equation of variables can). There are no
-  implicit patterns (`f {n} ..`); a signature's implicit variables are in
-  scope in its equations, which covers most uses. A `case` with no
-  annotation to check it against has a result type that doesn't depend on
-  what it matched.
+  equation of variables can). A `case` with no annotation to check it
+  against has a result type that doesn't depend on what it matched.
 - **More of sequences.** A sequence literal builds a type with `@seq`
   constructors, or one with a `Sequence` instance (Std's `Vector`), but only
   the first can be matched: there are no vector patterns, and no array
-  patterns. `#[a, b]` doesn't build an `Array` (an array is `#[a; b]`). A value is shown with its constructors, `1 :: 2 :: Nil`,
-  not as the literal that built it. Natively, an array or a vector as a
-  program's answer is shown as `<value>`, as any structure is.
+  patterns. `#[a, b]` doesn't build an `Array` (an array is `#[a; b]`). A
+  value is shown with its constructors, `1 :: 2 :: Nil`, not as the literal
+  that built it.
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only
   where a test bounds what it counts by a number or, counting up by 1, by a
   parameter passed on as it is, and the step can't take it past the end of
   `Int`; any other bound (`n / 2`, a length worked
-  out) needs `! Div`, or `@terminating` to vouch for it. Only top-level definitions compute in
-  types: one defined in a `let` inside a function stays put.
-- **More of effects.** Natively, a program with a handler keeps every
-  continuation on the heap, even where its grade says it is resumed once
-  or not at all (fast paths for those, and for tail-resumptive clauses,
-  aren't here yet). Of the world there are no subprocesses yet, nor bytes or file metadata, and a `String`
-  can only be printed, written or passed on, not built or taken apart. Rows
-  are sets, so a handler can't handle one `State Int` and leave another,
-  and a function type with a smaller row isn't accepted where one with a
-  larger row is wanted (make the function polymorphic in a row instead).
-  A handler's `return` clause is
-  counted as running once, even where an operation clause aborts.
-- **`let` inside a `case` alternative** needs braces around one or the
-  other: `in` closes the nearest open block (see [Layout](#layout)).
-- **Giving an implicit argument by hand.** There is no `f {Int}`, and no
-  implicit lambda `\{a} -> ..`; an implicit argument is always inferred.
-  Annotate the application if it can't be.
-- **Higher-order inference.** An unannotated parameter that is used as a
-  function can't be inferred. Annotate it:
-
-  ```idris
-  > (\(f : Int -> Int) -> f 1) (\n -> n)
-  1 : Int
-  ```
-
+  out) needs `! Div`, or `@terminating` to vouch for it. Only a top-level
+  recursive definition computes in types: one defined in a `let` inside a
+  function stays put.
+- **More of effects.** Another program run with `Std.Process` is waited for
+  to its end: its input can't be written, nor its output read, as it runs.
+  Rows are sets, so a handler can't handle one `State Int` and leave another.
+  A handler's `return` clause is counted as running once, even where an
+  operation clause aborts.
 - **Other kinds of grade.** Grades count uses. Granule's other semirings
   (security levels, …) and its graded *effects* (`a <IO>`) aren't here.
 - **Grade approximation.** Types must match grades exactly: an `a [1]` is
-  not accepted where an `a [0..1]` is wanted, nor `(x : [] a) -> b` where
-  `a -> b` is. Open the box and make a new one.
+  not accepted where an `a [0..1]` is wanted. Open the box and make a new
+  one. (A function's grade may be tighter than the type wanted allows, but
+  not looser.)
 - **Grade reasoning.** Grade expressions are compared in normal form and
   usages term by term; there is no constraint solver. An equation like
   `r + 1 = 3` isn't solved for `r`, and a box's grade, when it has to be

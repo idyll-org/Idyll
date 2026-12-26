@@ -92,6 +92,7 @@
 use idyllic_ast::*;
 use idyllic_diagnostics::Diagnostic;
 use idyllic_span::{Span, Spanned};
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use chumsky::input::ValueInput;
 use chumsky::prelude::*;
@@ -142,8 +143,8 @@ enum Attribute {
     Vis(Visibility),
     /// `@native`, on a signature
     Native,
-    /// `@terminating`, on a signature: the definition ends, whatever the
-    /// termination checker can see
+    /// `@terminating`, on a signature or an instance: the definition ends,
+    /// whatever the termination checker can see
     Terminating,
     /// `@test`, on a signature: the definition is a test, `() -> ()`, which
     /// `idyll test` runs
@@ -258,7 +259,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Some(at), _) => return Err((at, "@native goes on a signature, f : a".into())),
     };
     if let Some(at) = terminating {
-        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. }) | Item::Instance(..)) {
             return Err((at, "@terminating goes on a definition's signature, f : a".into()));
         }
     }
@@ -776,6 +777,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
         uses: Vec::new(),
         visibility: Vec::new(),
         terminating: Vec::new(),
+        judged: Vec::new(),
         tests: Vec::new(),
         exports: Vec::new(),
         extracts: Vec::new(),
@@ -819,6 +821,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 program.datas.push(d);
                 for i in instances {
                     match i {
+                        // (taken to end)
                         Item::Instance(decls, name, _) => {
                             program.hints.push(name.clone());
                             program.terminating.push(name.clone());
@@ -877,13 +880,15 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
             }
             Item::Use(u) => program.uses.push(u),
             Item::Fixity => {}
-            // an instance is a hint, unless it is named, and ends: what it
-            // refers to of itself is under its methods' lambdas
+            // an instance is a hint, unless it is named
             Item::Instance(decls, name, named) => {
                 if !named {
                     program.hints.push(name.clone());
                 }
                 program.terminating.push(name.clone());
+                if !terminating {
+                    program.judged.push(name.clone());
+                }
                 program.visibility.extend(vis.map(|v| (name.clone(), v)));
                 program.decls.extend(decls);
             }
@@ -915,6 +920,31 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
     Ok(program)
 }
 
+/// The name `w`, where it says something and is no name: the parts of an
+/// attribute. A keyword is [`soft`], so that it is one to an editor too.
+fn word<'t, I>(w: &'static str) -> impl Parser<'t, I, (), Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    select! { Token::LowerIdent(s) if s == w => () }
+}
+
+/// `w` where it is a keyword (see [`idyllic_lexer::keyword`]).
+fn soft<'t, I>(w: Soft) -> impl Parser<'t, I, (), Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    word(w.word())
+}
+
+/// `@w`
+fn attribute_word<'t, I>(w: &'static str) -> impl Parser<'t, I, (), Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    just(Token::At).ignore_then(word(w))
+}
+
 /// `infixl 6 <+>`, `infixr 5 ++, <:>`, `infix 4 (===)`: how the operators
 /// named group (see [`fixity`]). `infixl` is a keyword only before a number.
 fn fixity_decl<'t, I>() -> impl Parser<'t, I, Item, Extra<'t>> + Clone
@@ -922,7 +952,7 @@ where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
 {
     let op = select! { Token::OpIdent(s) => s, Token::ConOpIdent(s) => s, Token::BacktickIdent(s) => s };
-    select! { Token::LowerIdent(s) if fixity::keyword(&s).is_some() => () }
+    choice((soft(Soft::Infixl), soft(Soft::Infixr), soft(Soft::Infix)))
         .ignore_then(select! { Token::Int(n) = e => (n, e.span()) })
         .validate(|(n, span): (BigInt, SimpleSpan), _, emitter| match u8::try_from(n) {
             Ok(level) if level <= 9 => (),
@@ -945,16 +975,15 @@ where
 {
     let term = term();
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let native = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "native" => () }).to(Attribute::Native);
+    let native = attribute_word("native").to(Attribute::Native);
     let terminating =
-        just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "terminating" => () }).to(Attribute::Terminating);
-    let hint = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "hint" => () }).to(Attribute::Hint);
+        attribute_word("terminating").to(Attribute::Terminating);
+    let hint = attribute_word("hint").to(Attribute::Hint);
     let match_pattern =
-        just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "match_pattern" => () }).to(Attribute::MatchPattern);
-    let linear = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "linear" => () }).to(Attribute::Linear);
+        attribute_word("match_pattern").to(Attribute::MatchPattern);
+    let linear = attribute_word("linear").to(Attribute::Linear);
     // `@derive(Display, PartialEq)`
-    let derive = just(Token::At)
-        .ignore_then(select! { Token::LowerIdent(s) if s == "derive" => () })
+    let derive = attribute_word("derive")
         .ignore_then(
             select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())) }
                 .separated_by(just(Token::Comma))
@@ -963,15 +992,13 @@ where
                 .delimited_by(just(Token::LParen), just(Token::RParen)),
         )
         .map(Attribute::Derive);
-    let test = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "test" => () }).to(Attribute::Test);
+    let test = attribute_word("test").to(Attribute::Test);
     // `@export`, or `@export(c_name)`
-    let export = just(Token::At)
-        .ignore_then(select! { Token::LowerIdent(s) if s == "export" => () })
+    let export = attribute_word("export")
         .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
         .map(Attribute::Export);
     // `@extract`, or `@extract(c_name)`
-    let extract = just(Token::At)
-        .ignore_then(select! { Token::LowerIdent(s) if s == "extract" => () })
+    let extract = attribute_word("extract")
         .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
         .map(Attribute::Extract);
     let attribute = choice((
@@ -1261,7 +1288,7 @@ where
         .collect::<Vec<Option<(Ident, LTerm)>>>()
         .delimited_by(just(Token::LBrace), just(Token::RBrace))
         .map(|fs| fs.into_iter().flatten().collect::<Vec<(Ident, LTerm)>>());
-    select! { Token::LowerIdent(s) if s == "record" => () }
+    soft(Soft::Record)
         .ignore_then(upper)
         .then(param.repeated().collect::<Vec<_>>())
         .then_ignore(just(Token::Eq))
@@ -1294,7 +1321,7 @@ where
     // the head, read as a term: `Describe a => Loud (a : Type)`, its
     // superclasses its auto binders, then the trait's name and parameters
     let head = term.try_map(|t: LTerm, at| trait_head(t).map_err(|why| Rich::custom(at, why)));
-    select! { Token::LowerIdent(s) if s == "trait" => () }
+    soft(Soft::Trait)
         .ignore_then(head)
         .then_ignore(just(Token::Where))
         .then(choice((
@@ -1493,7 +1520,7 @@ where
         .clone()
         .repeated()
         .ignore_then(decl(term.clone()).separated_by(semi.clone()).allow_trailing().collect::<Vec<LDecl>>());
-    select! { Token::LowerIdent(s) if s == "instance" => () }
+    soft(Soft::Instance)
         .ignore_then(lower().then_ignore(just(Token::Colon)).or_not())
         .then(term)
         .then_ignore(just(Token::Where))
@@ -1678,7 +1705,6 @@ fn seq_attribute<'t, I>() -> impl Parser<'t, I, SeqCtors, Extra<'t>> + Clone
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
 {
-    let word = |w: &'static str| select! { Token::LowerIdent(s) if s == w => () };
     let name = choice((
         select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())) },
         constructor().delimited_by(just(Token::LParen), just(Token::RParen)),
@@ -1721,8 +1747,7 @@ where
                 Some(Tail::Args(args)) => cfg::Cond::Call(name, args),
             })
     });
-    just(Token::At)
-        .ignore_then(select! { Token::LowerIdent(s) if s == "cfg" => () })
+    attribute_word("cfg")
         .ignore_then(
             cond.separated_by(just(Token::Comma))
                 .at_least(1)
@@ -1769,7 +1794,6 @@ fn visibility<'t, I>() -> impl Parser<'t, I, Visibility, Extra<'t>> + Clone
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
 {
-    let word = |w: &'static str| select! { Token::LowerIdent(s) if s == w => () };
     let narrowed = choice((word("pkg").to(Visibility::Package), word("super").to(Visibility::Super)))
         .delimited_by(just(Token::LParen), just(Token::RParen));
     just(Token::At)
@@ -1812,7 +1836,7 @@ where
 {
     let glob = select! { Token::OpIdent(s) if s == ".*" => () };
     let upper = select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())) };
-    let alias = select! { Token::LowerIdent(s) if s == "as" => () }.ignore_then(upper);
+    let alias = soft(Soft::As).ignore_then(upper);
     let name = choice((
         lower(),
         upper,
@@ -1937,7 +1961,7 @@ where
             .map(|(x, kind)| (x, Some(kind))),
     ));
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let many = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "many" => () }).labelled("@many");
+    let many = attribute_word("many").labelled("@many");
     // (an operation whose `@cfg` does not hold is not one)
     let op = cfg_attrs()
         .then(many.or_not())
@@ -2347,7 +2371,7 @@ where
 /// `impossible` and nothing after it; this takes that pattern off again.
 fn impossible(mut pats: Vec<LPat>) -> Option<Vec<LPat>> {
     match pats.pop()?.node {
-        Pat::Bind(Param { name, unbox: false, grade: None, ty: None }) if name.node == "impossible" => Some(pats),
+        Pat::Bind(Param { name, unbox: false, grade: None, ty: None }) if name.node == Soft::Impossible.word() => Some(pats),
         _ => None,
     }
 }
@@ -2945,7 +2969,7 @@ where
             .collect::<Vec<Ident>>()
             .then(annotation(term.clone()))
             .boxed();
-        let auto = select! { Token::LowerIdent(s) if s == "auto" => () };
+        let auto = soft(Soft::Auto);
         let domain = choice((
             names_and_type.clone().delimited_by(just(Token::LParen), just(Token::RParen)).map(|d| (d, Icit::Explicit)),
             // `{auto d : Show a}`, found by search
@@ -3156,4 +3180,22 @@ where
 
         choice((lambda, let_box, let_expr, case, cocase, conditional, handle, pi_or_arrow))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// A word read as a keyword is one of [`super::Soft`]'s, which is what an
+    /// editor colours: this file names no other but an attribute's parts.
+    #[test]
+    fn every_word_the_parser_looks_for_is_a_listed_keyword() {
+        let source = include_str!("lib.rs");
+        let source = &source[..source.find("#[cfg(test)]").unwrap()];
+        let guarded = source.split("LowerIdent(").skip(1).filter(|r| r.split_once(')').is_some_and(|(_, after)| after.starts_with(" if "))).count();
+        assert_eq!(guarded, 1, "a word is read by `soft`, or `word` for an attribute's part");
+        let mut words: Vec<&str> = source.split(" word(\"").chain(source.split("(word(\"")).skip(1).filter_map(|r| r.split('"').next()).collect();
+        words.retain(|w| w.chars().all(|c| c.is_ascii_lowercase()));
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words, ["cons", "nil", "pkg", "pub", "seq", "super"]);
+    }
 }

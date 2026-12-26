@@ -749,6 +749,8 @@ impl Builder<'_> {
             });
         }
 
+        check_directory_name(&canon, &name.to_string(), self.resolver)?;
+
         self.stack.push((canon.clone(), name.clone()));
 
         // resolve dependencies first so `order` ends up topologically sorted
@@ -1870,7 +1872,7 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            // (boot/'s Graph.idl says the same, word for word, which
+            // (IdyllBoot/'s Graph.idl says the same, word for word, which
             // tests/boot.rs holds it to: to say `.lidl` here, say it there)
             format!("no .idl modules under {}", src_root.display()),
         )));
@@ -2010,6 +2012,68 @@ fn package_name(root: &Path) -> String {
     as_package_name(stem)
 }
 
+/// A package's directory is PascalCase, as the package's name is, wherever the
+/// directory's name was chosen in a repository.
+///
+/// The directory is what people see of a package before its manifest: a
+/// `miniml/` holding `MiniML` reads as two names for one thing. So inside a git
+/// repository, below its top, a package's directory has to be PascalCase, and
+/// the message suggests the package's own name, which is what the sweep of
+/// idyll-org named them.
+///
+/// Three kinds of directory are not held to it, because nobody in the
+/// repository chose their names: the top of a checkout (git, or whoever ran
+/// `git clone`, named it), a directory outside any repository (a scratch
+/// directory, a home directory), and anything fetched as a git dependency
+/// (its revision is pinned, and an older one may predate this rule). A
+/// single-file package is named after its file, which `discover_modules_io`
+/// already lets be lower-case.
+fn check_directory_name(
+    canon: &Path,
+    name: &str,
+    resolver: &Resolver,
+) -> Result<(), Diagnostic> {
+    let fetched = canon.starts_with(canonical(&resolver.cache))
+        || resolver.origins.keys().any(|checkout| canon.starts_with(checkout));
+    if !canon.is_dir() || fetched {
+        return Ok(());
+    }
+    match misnamed_directory(canon, name) {
+        None => Ok(()),
+        Some(msg) => Err(Diagnostic {
+            msg,
+            filename: crate::workspace::shown(&canon.join("Idyll.toml")),
+            label: "directory not PascalCase".to_string(),
+        }),
+    }
+}
+
+/// What is wrong with `dir` as the directory of the package `name`, if
+/// anything: see [`check_directory_name`]. `dir` need not exist yet, so that
+/// `idyll init` can ask before it makes one.
+pub(crate) fn misnamed_directory(dir: &Path, name: &str) -> Option<String> {
+    let base = dir.file_name().and_then(|n| n.to_str())?;
+    if is_package_name(base) {
+        return None;
+    }
+    // The repository's top: the nearest directory above the package with a
+    // `.git` in it (a directory, or a file in a worktree). The package's own
+    // `.git` makes it a checkout's top, which is exempt.
+    if dir.join(".git").exists() {
+        return None;
+    }
+    let top = dir.ancestors().skip(1).find(|a| a.join(".git").exists())?;
+    let shown = dir.strip_prefix(top).unwrap_or(dir);
+    let wanted = if is_package_name(name) { name.to_string() } else { as_package_name(base) };
+    let fixed = shown.with_file_name(&wanted);
+    Some(format!(
+        "`{}` holds the package `{name}`, and a package's directory is PascalCase, \
+         as its name is: rename it to `{}`",
+        shown.display(),
+        fixed.display()
+    ))
+}
+
 fn io_diag(root: &Path, e: std::io::Error) -> Diagnostic {
     Diagnostic {
         msg: format!("could not read package at {}: {e}", root.display()),
@@ -2108,6 +2172,45 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
 #[cfg(test)]
 mod naming_tests {
     use super::*;
+
+    /// A scratch repository: a directory with a `.git` in it, emptied first.
+    fn repo(who: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("idyll-dirname-{}-{who}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_package_directory_in_a_repository_is_pascal_case() {
+        let top = repo("inside");
+        let bad = top.join("examples").join("miniml");
+        let msg = misnamed_directory(&bad, "MiniML").expect("`miniml` is refused");
+        assert!(msg.contains("`examples/miniml`"), "{msg}");
+        assert!(msg.contains("rename it to `examples/MiniML`"), "{msg}");
+        // the package's own name is suggested, not a respelling of the directory
+        let msg = misnamed_directory(&top.join("rps"), "RockPaperScissors").unwrap();
+        assert!(msg.contains("`RockPaperScissors`"), "{msg}");
+        // PascalCase is enough: the directory need not spell the package's name
+        assert_eq!(misnamed_directory(&top.join("examples").join("Calc"), "Calculator"), None);
+        assert_eq!(misnamed_directory(&top.join("MiniML"), "MiniML"), None);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_checkout_top_or_a_directory_outside_any_repository_is_not_held_to_it() {
+        // the top of a checkout: git, or whoever cloned it, chose the name
+        let top = repo("top");
+        let checkout = top.join("csv");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        assert_eq!(misnamed_directory(&checkout, "Csv"), None);
+        let _ = std::fs::remove_dir_all(&top);
+        // nowhere near a repository (a scratch directory, a home directory)
+        let loose = std::env::temp_dir().join(format!("idyll-dirname-{}-loose", std::process::id()));
+        if !loose.ancestors().any(|a| a.join(".git").exists()) {
+            assert_eq!(misnamed_directory(&loose.join("my-app"), "MyApp"), None);
+        }
+    }
 
     #[test]
     fn a_module_name_is_pascal_case() {

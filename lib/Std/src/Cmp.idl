@@ -12,7 +12,7 @@ use Std.Eq (Eq)
 
 @pub
 trait PartialOrd a => Ord (a : Type) where
-  compare : (x : [] a) -> (y : [] a) -> Ordering
+  compare : a -> a -> Ordering
   compare x y
     | x < y = Less
     | y < x = Greater
@@ -79,21 +79,21 @@ ordOf a @{o} = o
 
 -- The smaller of two; the first, if they are equal.
 @pub
-min : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
+min : {a : Type} -> Ord a => a -> a -> a
 min x y
   | y < x = y
   | otherwise = x
 
 -- The larger of two; the second, if they are equal.
 @pub
-max : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a
+max : {a : Type} -> Ord a => a -> a -> a
 max x y
   | y < x = x
   | otherwise = y
 
 -- `x`, kept between `lo` and `hi`.
 @pub
-clamp : {a : Type} -> Ord a => (lo : [] a) -> (hi : [] a) -> (x : [] a) -> a
+clamp : {a : Type} -> Ord a => a -> a -> a -> a
 clamp lo hi x = min hi (max lo x)
 
 -- The smaller of two, by `cmp`; the first, if they are equal.

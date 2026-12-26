@@ -1,0 +1,3 @@
+both : {a : Type} -> (a -> a -> a) -> Maybe a -> Maybe a -> Maybe a
+both f (Just x) (Just y) = Just (f x y)
+both f x y = Nothing

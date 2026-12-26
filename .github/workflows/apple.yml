@@ -11,8 +11,7 @@
 #   idyll-aarch64-apple-darwin.tar.gz
 #   idyll-fmt-aarch64-apple-darwin.tar.gz
 #
-# it builds them on a macOS runner (an Apple-silicon one for a version, an
-# Intel one for an edge or nightly, as release.yml does) from the commit the release's tag
+# it builds them on an Intel Mac, as release.yml does, from the commit the release's tag
 # points at, with release.yml's own build steps (.github/actions/build, taken
 # from this workflow's commit, since an older release's commit may not have
 # them), as the channel, day and commit its name gives; attaches them; adds
@@ -39,6 +38,8 @@
 # someone to look at it, and a run by hand for its tag.
 
 name: apple
+# `again` tells a run for one tag from a run for all of them by this.
+run-name: ${{ inputs.tag && format('apple {0}', inputs.tag) || 'apple' }}
 
 on:
   schedule:
@@ -165,7 +166,7 @@ jobs:
     name: ${{ matrix.tag }} ${{ matrix.short }}
     needs: missing
     if: needs.missing.outputs.releases != '[]'
-    runs-on: ${{ matrix.channel == 'stable' && 'macos-latest' || 'macos-15-intel' }}
+    runs-on: macos-15-intel
     timeout-minutes: 60
     concurrency:
       group: apple-${{ matrix.tag }}
@@ -233,7 +234,7 @@ jobs:
         uses: ./.ci/.github/actions/build
         with:
           target: aarch64-apple-darwin
-          cross: ${{ matrix.channel != 'stable' }}
+          cross: "true"
           channel: ${{ matrix.channel }}
           date: ${{ matrix.date }}
           commit: ${{ matrix.commit }}
@@ -386,8 +387,8 @@ jobs:
   # it: a run started by hand or by this is one GitHub does not skip, as it
   # does most of the half-hour ones. Not for a build that failed, nor for one
   # cancelled at once (by a later run for the same tag, or by hand), nor
-  # where a later run is under way, which does this itself: so there is one
-  # such chain at most.
+  # where a later run for all the releases, or for the same one, is under way,
+  # which does this itself: so there is one such chain at most.
   again:
     name: try again
     needs: [missing, build, attach]
@@ -399,6 +400,7 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           waited=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
@@ -409,10 +411,11 @@ jobs:
             exit 0
           fi
           later=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apple.yml/runs?per_page=30" --jq "
-            [.workflow_runs[] | select(.status != \"completed\" and .id > $GITHUB_RUN_ID) | .id] | join(\" \")")
+            [.workflow_runs[] | select(.status != \"completed\" and .id > $GITHUB_RUN_ID)
+              | select(.display_title == \"apple\" or .display_title == \"apple $ONLY\") | .id] | join(\" \")")
           if [ -n "$later" ]; then
             echo "no runner took: $waited. A later run is under way ($later), and tries again"
             exit 0
           fi
           echo "no runner took: $waited. Starting again"
-          gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f tag="$ONLY"

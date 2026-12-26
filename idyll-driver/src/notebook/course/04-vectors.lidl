@@ -39,8 +39,9 @@ use Vec.*
 
 ## Your turn
 
-What is the type of `Cons True (Cons False Nil)`? Answer with a type, at
-the prompt: `:answer TYPE`.
+What is the type of `Cons True (Cons False Nil)`? Answer with a type in
+the answer box at the bottom (`Tab` goes to it): it is checked as you type,
+and turns green when you have it.
 
 Once you have answered, `:t Cons True (Cons False Nil)` at the prompt shows
 what the checker says.

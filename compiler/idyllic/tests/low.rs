@@ -110,14 +110,14 @@ fn the_c_answers_as_the_model_does() {
 }
 
 /// The worked example's `@extract` functions, as C, called by C: what the
-/// model says of them (`idyll run examples/buffers`), the C says.
+/// model says of them (`idyll run examples/Buffers`), the C says.
 #[test]
 fn the_buffers_example_extracts() {
     if !have_cc() {
         return;
     }
     let dir = scratch("buffers");
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/buffers");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/Buffers");
     let package = pipeline::load_package(&example).expect("the example");
     let x = extracted(&package, &dir);
     let names: Vec<&str> = x.functions.iter().map(|f| f.c_name.as_str()).collect();

@@ -1,0 +1,4 @@
+8:14 hint [pipe] 3 calls, one inside the next, on one value: pipe it through them (fix: unsafe)
+12:17 hint [pipe] 3 calls, one inside the next, on one value: pipe it through them (fix: unsafe)
+22:15 hint [pipe] 3 calls, one inside the next, on one value: pipe it through them (fix: unsafe)
+26:16 hint [pipe] 3 calls, one inside the next, on one value: pipe it through them (fix: unsafe)

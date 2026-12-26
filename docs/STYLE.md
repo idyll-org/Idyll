@@ -335,6 +335,31 @@ uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`.
 (docs/CODATA.md still shows the earlier lower-case proposal; this decision
 replaces it.)
 
+### Packages, and their directories, are PascalCase
+
+*Chris*, 2026-12-24.
+
+A package's name is PascalCase, because it is the first segment of a `use`
+path: `MiniML`, `RockPaperScissors`, `UnicodeWidth`. So is the directory
+that holds it, wherever a repository chose that directory's name:
+`examples/MiniML/`, never `examples/miniml/`. Usually the directory is the
+package's own name, as Idyll's examples are; a shorter one, like Lingua's
+`examples/Calc/` for its `Calculator`, is fine as long as it's PascalCase.
+
+An initialism keeps its capitals: `MiniML`, not `MiniMl`. A run of
+capitals is fine anywhere after the first letter, and the build only
+asks that a name start with a capital and hold nothing but letters and
+digits. (`idyll init` suggests `MiniMl` for a directory called `mini-ml`,
+since it can't tell an initialism from a word; write `--name MiniML` if
+that's what you mean.)
+
+Unlike the other rules here, the build enforces this one. A manifest whose
+`name` isn't PascalCase is an error, and so is a package directory inside
+a git repository, below its top, that isn't. The top of a checkout and a
+directory outside any repository are left alone, since whoever cloned or
+made them chose their names, and so is anything fetched as a git
+dependency.
+
 ### A type names an argument only when it uses the name
 
 *Chris*, 2026-12-24.
@@ -365,6 +390,41 @@ This is about explicit arguments, in parentheses. It doesn't touch:
   and Idyll has no way to write one without a name.
 
 `idyll lint`'s `unused-binder` rule finds these and drops the names.
+
+### `[]` is written only where it says something
+
+*Chris*, 2026-12-25.
+
+The grade `[]`, any number of times, is what most binders have when they say
+no grade. Write it only where leaving it out would give the binder another
+grade.
+
+Before:
+
+```idris
+sieveFrom : (n : [] Int) -> (i : [] Int) -> StArray Bool -> StArray Bool
+```
+
+After:
+
+```idris
+sieveFrom : Int -> Int -> StArray Bool -> StArray Bool
+```
+
+Its body uses `n` and `i` several times, so both are `[]` either way. These
+do say something, and stay:
+
+- a parameter that its definition uses at most once, as the accumulator of a
+  loop often is: with no grade it would be `[1]` or `[0..1]`, a different
+  type. That type is the more useful one to a caller, so keep `[]` only if
+  you mean to promise no more than it does;
+- an implicit argument, `{n : [] Nat}`, which is erased without it;
+- a constructor's own field, which is `[1]` without it;
+- the value a codata destructor observes, which is `[0..1]` without it;
+- any binder in a `@linear` module, which is `[1]` without it.
+
+`idyll lint`'s `default-grade` rule finds the ones that say nothing: it asks
+the checker, so it knows what each body does.
 
 ### Pipes for a chain of calls on one value
 
@@ -439,13 +499,13 @@ Before you write or change Idyll code in any idyll-org repository:
 1. Read this file.
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
-   constructor, a name a type never uses or nested calls that should be a
-   pipe.
+   constructor, a name a type never uses, a `[]` that says nothing or nested
+   calls that should be a pipe.
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,
    in the same PR as the code that follows it.
 
-`boot/` follows this guide too. Its changes belong to the bootstrap's own
-work, so tell that work about a rule rather than rewriting `boot/` from
+`IdyllBoot/` follows this guide too. Its changes belong to the bootstrap's own
+work, so tell that work about a rule rather than rewriting `IdyllBoot/` from
 somewhere else.
