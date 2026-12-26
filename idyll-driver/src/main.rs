@@ -3,7 +3,6 @@
 //! things together, and prints results.
 
 mod repl;
-mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
@@ -590,12 +589,12 @@ fn command() -> ExitCode {
         // REPL is one choice
         None => match idyll::notebook::start(&opts) {
             idyll::notebook::Left::Done(code) => code,
-            idyll::notebook::Left::LineRepl { tour } => repl::run_starting(&opts, cli.cut, None, tour.then_some(":tour")),
+            idyll::notebook::Left::LineRepl => repl::run_starting(&opts, cli.cut, None, None),
         },
         // on a terminal, the package as a project in the notebook
         Some(Cmd::Repl { path }) if !cli.plain && idyll::notebook::has_terminal() => match idyll::notebook::project(&opts, &path) {
             Some(idyll::notebook::Left::Done(code)) => code,
-            Some(idyll::notebook::Left::LineRepl { tour }) => repl::run_starting(&opts, cli.cut, Some(&path), tour.then_some(":tour")),
+            Some(idyll::notebook::Left::LineRepl) => repl::run_starting(&opts, cli.cut, Some(&path), None),
             // in no package: the line REPL says so, as it always has
             None => repl::run(&opts, cli.cut, Some(&path)),
         },

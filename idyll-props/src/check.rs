@@ -13,7 +13,12 @@
 use crate::mutate::{self, Mutant};
 use proptest::strategy::Strategy;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestError, TestRunner};
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 fn number(name: &str) -> Option<u64> {
     std::env::var(name).ok().map(|v| v.parse().unwrap_or_else(|_| panic!("{name}={v} is not a number")))
@@ -36,16 +41,72 @@ fn config(cases: u32) -> Config {
         // a failure says its seed, and is minimized; nothing is written
         failure_persistence: None,
         max_shrink_iters: 2_000,
-        max_shrink_time: 30_000,
+        // (a failure on Silo builds each smaller program it tries)
+        max_shrink_time: 240_000,
         max_global_rejects: 1_000_000,
         ..Config::default()
+    }
+}
+
+/// How long one program may take before it is said to be stuck.
+const STUCK: Duration = Duration::from_secs(120);
+
+/// `f` of `what`, which is shown, and the run stopped, if it does not end:
+/// a hang would else be told only by the job's own limit, which names no
+/// program.
+fn watched<T>(test: &str, what: &str, f: impl FnOnce() -> T) -> T {
+    static RUNNING: OnceLock<Mutex<HashMap<ThreadId, (Instant, String)>>> = OnceLock::new();
+    let running = RUNNING.get_or_init(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let running = RUNNING.get().expect("it is made").lock().expect("not poisoned");
+            if let Some((_, what)) = running.values().find(|(since, _)| since.elapsed() > STUCK) {
+                eprintln!("still running after {STUCK:?}: {what}");
+                std::process::abort();
+            }
+        });
+        Mutex::default()
+    });
+    let me = std::thread::current().id();
+    running.lock().expect("not poisoned").insert(me, (Instant::now(), format!("{test}, on\n--------\n{what}\n--------")));
+    let result = f();
+    running.lock().expect("not poisoned").remove(&me);
+    result
+}
+
+/// How many cases a property really looked at, so that one that finds
+/// nothing to look at does not pass.
+#[derive(Default)]
+pub struct Looked(Cell<u64>);
+
+impl Looked {
+    pub fn at_one(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+
+    pub fn count(&self) -> u64 {
+        self.0.get()
+    }
+
+    /// Fail if fewer were looked at than `least` for each pull request's
+    /// worth of cases.
+    pub fn at_least(&self, test: &str, least: u64) {
+        self.at_least_in_all(test, least * times());
+    }
+
+    /// The same, of a property that looks at the same programs however many
+    /// cases there are.
+    pub fn at_least_in_all(&self, test: &str, least: u64) {
+        let looked = self.0.get();
+        eprintln!("{test}: looked at {looked} programs");
+        assert!(looked >= least, "{test}: it looked at {looked} programs, not the {least} it should: does it still find any?");
     }
 }
 
 /// How to run this case again.
 fn again(test: &str) -> String {
     let times = if times() == 1 { String::new() } else { format!(" IDYLL_PROPS_TIMES={}", times()) };
-    format!("run it again, in idyll-props/:\n  PROPTEST_RNG_SEED={}{times} cargo test --release {test}", seed())
+    format!("run it again, in idyll-props/:\n  PROPTEST_RNG_SEED={}{times} cargo test --release {test} -- --include-ignored", seed())
 }
 
 /// What `property` says of a value, a panic among what it can say.
@@ -75,6 +136,7 @@ pub fn holds<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::V
 /// first line.
 pub fn holds_of_text(test: &str, cases: u32, edits: usize, property: impl Fn(&str) -> Result<(), String>) {
     let kind = |r: &Result<(), String>| r.as_ref().err().map(|why| why.lines().next().unwrap_or("").to_string());
+    let property = |text: &str| watched(test, text, || property(text));
     let show = |m: &Mutant| {
         let text = m.text();
         let first = kind(&said(&property, text.as_str()));
@@ -91,7 +153,7 @@ pub fn each<'a, T: 'a>(test: &str, items: impl IntoIterator<Item = &'a T>, name:
     let mut wrong = Vec::new();
     for item in items {
         total += 1;
-        if let Err(why) = said(&|v: &T| property(v), item) {
+        if let Err(why) = said(&|v: &T| watched(test, name(v), || property(v)), item) {
             wrong.push(format!("{}: {why}", name(item)));
         }
     }

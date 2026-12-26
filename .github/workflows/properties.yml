@@ -46,11 +46,17 @@ jobs:
           cargo test --locked --release --no-fail-fast
       - name: Known bugs
         if: ${{ !cancelled() }}
-        working-directory: idyll-props
         run: |
-          cargo test --locked --release --no-fail-fast -- --ignored known_bug > known.txt 2>&1 || true
-          grep -E '^test .*known_bug.* \.\.\. ' known.txt || { cat known.txt; exit 1; }
-          fixed=$(sed -nE 's/^test (.*known_bug[^ ]*) \.\.\. ok$/- `\1`/p' known.txt)
-          if [ -n "$fixed" ]; then
-            printf 'Known bugs that are fixed, whose tests can lose their `#[ignore]`:\n%s\n' "$fixed" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for crate in idyll-props idyll-driver; do
+            (cd "$crate" && cargo test --locked --release --no-fail-fast -- --ignored known_bug) > known.txt 2>&1 || true
+            # (what does not build, or stops part way, is not a known bug)
+            if [ "$(grep -c '^     Running ' known.txt)" -eq 0 ] || [ "$(grep -c '^     Running ' known.txt)" -gt "$(grep -c '^test result: ' known.txt)" ]; then
+              cat known.txt
+              exit 1
+            fi
+            grep -E '^test .*known_bug.* \.\.\. ' known.txt || true
+            fixed=$(sed -nE 's/^test (.*known_bug[^ ]*) \.\.\. ok$/- `\1`/p' known.txt)
+            if [ -n "$fixed" ]; then
+              printf 'Known bugs of %s that are fixed, whose tests can lose their `#[ignore]`:\n%s\n' "$crate" "$fixed" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done

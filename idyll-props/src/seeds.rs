@@ -69,3 +69,16 @@ pub fn short() -> &'static [Seed] {
     static SHORT: OnceLock<Vec<Seed>> = OnceLock::new();
     SHORT.get_or_init(|| all().iter().filter(|s| s.text.len() < 3_000).cloned().collect())
 }
+
+/// The program a random number names. It is chosen by its name, not by its
+/// place, so that a program added to a corpus, or a file, takes only the
+/// numbers it wins: every other case starts from the program it did before.
+pub fn pick(n: u64) -> &'static Seed {
+    let won = |s: &&Seed| {
+        // FNV-1a, then mixed so that near numbers are not near
+        let h = n.to_le_bytes().iter().chain(s.name.as_bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        let h = (h ^ (h >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^ (h >> 29)
+    };
+    short().iter().max_by_key(won).expect("there are programs")
+}

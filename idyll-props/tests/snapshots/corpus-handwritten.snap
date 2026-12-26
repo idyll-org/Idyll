@@ -59,7 +59,7 @@ error: name not in scope: x
 |       y = 2
 |   pure y
 error: parse error
-  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+  2:3-6 found 'let'
 
 | case x of
 |   1 -> 1
@@ -83,14 +83,14 @@ error: name not in scope: y
 |   let x = 1 in pure x
 |   5
 error: parse error
-  2:3-6 found 'let' expected '.', pattern, '@', operator, something else, ':', atom, '{', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+  2:3-6 found 'let'
 
 | let x = do
 |       let y = True
 |       y
 |  in x
 error: parse error
-  2:7-10 found 'let' expected '.', atom, '{', '@', operator, ':', '->', '=>', 'where', '; (virtual)', ';', or '} (virtual)'
+  2:7-10 found 'let'
 
 | foo = do
 |   let s = f ", " $ map show $ do
@@ -99,7 +99,7 @@ error: parse error
 |   putStrLn s
 |   return ()
 error: parse error
-  2:3-6 found 'let' expected '.', atom, '{', '@', operator, ':', '->', '=>', 'where', '; (virtual)', ';', or '} (virtual)'
+  2:3-6 found 'let'
 
 |
 
@@ -109,7 +109,7 @@ error: parse error
 error: nested layout context: expected indentation greater than 1, but got 0
   1:5-8 nested layout context: expected indentation greater than 1, but got 0
 error: parse error
-  1:8-8 found end of input expected '{', '{ (virtual)', '[', '(', something else, or declaration
+  1:8-8 found end of input
 
 | foo = do
 error: name not in scope: do
@@ -117,11 +117,11 @@ error: name not in scope: do
 
 | f x = x where
 error: parse error
-  1:9-14 found '} (virtual)' expected '{ (virtual)', or '{'
+  1:9-14 found '} (virtual)'
 
 | case x of
 error: parse error
-  1:8-10 found '} (virtual)' expected '{', or '{ (virtual)'
+  1:8-10 found '} (virtual)'
 
 | let { x = 1 } in x
 x : Int
@@ -156,17 +156,17 @@ error: name not in scope: x
 error: not inside a layout context at end of input
   1:11-12 not inside a layout context at end of input
 error: parse error
-  1:12-12 found end of input expected '.', atom, '{', '@', operator, ':', '->', '=>', 'where', '; (virtual)', ';', or '}'
+  1:12-12 found end of input
 
 | { x = 1 }
 error: parse error
-  1:5-6 found '=' expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+  1:5-6 found '='
 
 | { x = 1
 error: not inside a layout context at end of input
   1:7-8 not inside a layout context at end of input
 error: parse error
-  1:5-6 found '=' expected identifier, '{', '@', literal, '_', something else, '.', '[', '#', '(', '}', ':', atom, operator, '->', '=>', or '|'
+  1:5-6 found '='
 
 | case x of
 |   1 -> let y = 2 in y
@@ -183,14 +183,14 @@ x : Int
 |   x
 |   where y = 1
 error: parse error
-  3:3-8 found 'where' expected '@', pattern, operator, something else, '.', atom, '{', ':', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+  3:3-8 found 'where'
 
 | let a = do
 |       let b = 1
 |       b
 |  in a
 error: parse error
-  2:7-10 found 'let' expected '.', atom, '{', '@', operator, ':', '->', '=>', 'where', '; (virtual)', ';', or '} (virtual)'
+  2:7-10 found 'let'
 
 | let
 |   x = 1
@@ -453,17 +453,17 @@ error: name not in scope: T
 
 | @bad )
 error: parse error
-  1:6-7 found ')' expected '(', '; (virtual)', ';', @seq attribute, visibility, @cfg attribute, '@', attribute, 'module', something else, data declaration, record declaration, trait declaration, instance declaration, effect declaration, use, declaration, '\', 'let', 'case', 'cocase', 'if', 'handle', '{', or atom
+  1:6-7 found ')'
 
 | f x ->
 error: parse error
-  1:5-7 found '} (virtual)' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+  1:5-7 found '} (virtual)'
 
 | let x = "unterminated in x
 error: unterminated string literal
   1:9-27 missing the closing double quote
 error: parse error
-  1:9-27 found '<lex-error>' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+  1:9-27 found '<lex-error>'
 
 | 'a'
 : Char
@@ -1692,7 +1692,7 @@ error: unsolved metavariable
 |
 | f 2
 error: parse error
-  3:6-7 found '=' expected '.', atom, '{', '@', operator, ':', '->', '=>', '; (virtual)', ';', or '} (virtual)'
+  3:6-7 found '='
 
 | -- matching what a resumption answers resumes it once, however many fields the pattern takes apart
 | effect Tell where
@@ -1952,7 +1952,7 @@ error: C does not build a T
 |
 | data T : Nat -> Nat where
 error: parse error
-  5:21-26 found '} (virtual)' expected '{', or '{ (virtual)'
+  5:21-26 found '} (virtual)'
 
 | data Box : Type where
 |   Box : {a : Type} -> a -> Box

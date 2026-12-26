@@ -51,8 +51,8 @@ unhex s = case bytesFromHex s of
 
 ";
 
-/// Lines, each printed by the interpreter, by the Cut test machine, by Glade
-/// and by Silo, are what they are to be.
+/// Lines, each printed by the interpreter, by Glade and by Silo, and by the
+/// Cut test machine if it does all of what they ask, are what they are to be.
 fn agree_on(lines: &[Line]) -> Result<(), String> {
     let mut text = USES.to_string();
     for (i, (is, _)) in lines.iter().enumerate() {

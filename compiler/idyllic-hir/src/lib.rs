@@ -129,6 +129,8 @@ pub struct EffectDecl {
     pub name: Ident,
     pub params: Vec<(Ident, Option<Term>)>,
     pub ops: Vec<OpDecl>,
+    /// whether it was declared in a linear module
+    pub linear: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,6 +254,8 @@ pub struct NativeDecl {
     pub id: NodeId,
     pub name: Ident,
     pub ty: Term,
+    /// whether it was declared in a linear module
+    pub linear: bool,
 }
 
 /// A single binding, `x [: a] = e`.  Function sugar `f p1 p2 = e` is desugared
