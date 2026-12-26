@@ -274,6 +274,9 @@ capture are possible.
   chosen by convention from the type's name, as Rust derives do; helper
   names come from `fresh`, which answers names with a `'` and a number that
   no other derive's output in the package has.
+  An instance needs no name: it is called after its trait and its type, with
+  their full paths (`#instance@Std/Macro.Reflect-App/Token`), and so types
+  of one module may share a derive that writes one.
 
 ## Errors
 
