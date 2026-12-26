@@ -538,7 +538,8 @@ use Maybe.*"),
             "A number literal takes the type wanted. Where that is a type",
             "variable, it is read through the variable's `Integer` instance,",
             "`fromInt` (`Floating`'s `fromFloat`, for one with a point), so",
-            "code written once for every integer type may still say `2`.",
+            "code written once for every integer type may still say `2`. What",
+            "wants several traits lists them, `(Integer n, Display n) =>`.",
         ],
         examples: &[
             ok("double : {n : Type} -> Integer n => n -> n
