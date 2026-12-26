@@ -1,0 +1,76 @@
+-- `UnionFind` against a list that says which group each element is in, and
+-- `Random`'s draws against what they are drawn from.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use StdProperties.Strings (integer)
+use Std.Collections.UnionFind (UnionFind)
+use Std.Collections.UnionFind as U
+use Std.Collections.Vector as V
+use Std.Num.Int (max, min)
+use Std.Random (seed, stepBetween, stepFloat)
+use Std.Test (assert, assertEq)
+use Std.Test.Property (between, vector)
+
+-- Each element's group, by the name of one in it: `i`'s given to all of
+-- `j`'s.
+merged : List Int -> Int -> Int -> List Int
+merged groups i j =
+  case (M.at groups i, M.at groups j) of
+    (Just a, Just b) -> M.each (\g -> if g == b then a else g) groups
+    other -> groups
+
+joins : List (Int, Int) -> (List Int, UnionFind Int) -> (List Int, UnionFind Int)
+joins Nil both = both
+joins ((i, j) :: rest) (groups, uf) =
+  joins rest (merged groups i j, U.unionWith (\x y -> x + y) i j uf)
+
+distinct : List Int -> List Int
+distinct Nil = Nil
+distinct (x :: rest)
+  | M.has x rest = distinct rest
+  | otherwise = x :: distinct rest
+
+@test
+unionFindIsAPartition : () -> () ! {Test, Process}
+unionFindIsAPartition u =
+  forEvery 300 (\v ->
+    (between 0 12, V.toList (vector 14 (\w -> (between 0 13, between 0 13))))) (\(n, pairs) ->
+    let elements = M.count 0 n
+        (groups, uf) = joins pairs (elements, U.make n 1)
+        inGroup =
+          \i ->
+            \j ->
+              case (M.at groups i, M.at groups j) of
+                (Just a, Just b) -> a == b
+                other -> False
+        sizeOf = \i -> M.keep (inGroup i) elements |> M.size
+        _ = assertEq (U.size uf) n "how many elements"
+        _ = assertEq (U.count uf) (M.size (distinct groups)) "how many groups"
+        _ =
+          assertEq (M.each (\i -> M.keep (\j -> U.same i j uf) elements) elements) (M.each (\i ->
+            M.keep (inGroup i) elements) elements)
+                "who is with whom"
+        _ =
+          assertEq (M.each (\i ->
+            U.sizeOf i uf) elements) (M.each sizeOf elements) "the size of each one's group"
+        -- each holds 1 to begin with, and joining adds, so a group holds its size
+        _ =
+          assertEq (M.each (\i -> U.value i uf) elements) (M.each (\i ->
+            Just (sizeOf i)) elements) "what each group holds"
+        _ =
+          assertEq (M.each (\i -> U.find (U.find i uf) uf) elements) (M.each (\i ->
+            U.find i uf) elements) "a representative represents itself"
+    in assertEq (M.size (M.joinAll (U.groups uf)), M.size (U.groups uf)) (n, U.count uf) "`groups`, each element in one")
+
+@test
+drawsAreInRange : () -> () ! {Test, Process}
+drawsAreInRange u =
+  forEvery 500 (\v -> (integer (), integer (), integer ())) (\(from, a, b) ->
+    let lo = min a b
+        hi = max a b
+        (n, next) = stepBetween lo hi (seed from)
+        (x, after) = stepFloat (seed from)
+        _ = assert (lo <= n and (n < hi or lo == hi)) "`stepBetween`: ${n} of ${lo} up to ${hi}"
+        _ = assertEq (stepBetween lo hi (seed from)) (n, next) "the same from the same state"
+    in assert (0.0 <= x and x < 1.0) "`stepFloat`: ${x}")

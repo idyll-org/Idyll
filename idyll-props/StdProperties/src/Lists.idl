@@ -47,8 +47,9 @@ listTakesApart u =
         _ = assertEq (L.last xs) (M.at xs (M.size xs - 1)) "last"
         _ = assertEq (L.tail xs) (if L.isEmpty xs then Nothing else Just (M.past xs 1)) "tail"
         _ = assertEq (L.reverse xs) (M.backward xs) "reverse"
-        _ = assertEq (L.partition even xs) (M.keep even xs, M.keep (\x -> not (even x)) xs)
-              "partition"
+        _ =
+          assertEq (L.partition even xs) (M.keep even xs, M.keep (\x -> not (even x)) xs)
+                "partition"
         _ = assertEq (L.range i (L.size xs)) (M.count i (M.size xs)) "range"
     in assertEq (L.replicate n 7) (M.each (\x -> 7) (M.count 0 i)) "replicate")
 
@@ -58,25 +59,38 @@ listGoesThrough u =
   forEvery 300 (\v -> (numbers (), numbers ())) (\(xs, ys) ->
     let _ = assertEq (L.append xs ys) (M.join xs ys) "append"
         _ = assertEq (L.zip xs ys) (M.both xs ys) "zip"
-        _ = assertEq (L.zipWith (\x y -> x * 100 + y) xs ys) (M.each (\p -> case p of (x, y) -> x * 100 + y) (M.both xs ys))
-              "zipWith"
-        _ = assertEq (L.unzip (M.both xs ys)) (M.firsts xs (M.size ys), M.firsts ys (M.size xs))
-              "unzip"
+        _ =
+          assertEq (L.zipWith (\x y -> x * 100 + y) xs ys) (M.each (\p ->
+            case p of (x, y) -> x * 100 + y) (M.both xs ys))
+                "zipWith"
+        _ =
+          assertEq (L.unzip (M.both xs ys)) (M.firsts xs (M.size ys), M.firsts ys (M.size xs))
+                "unzip"
         _ = assertEq (L.map (\x -> x * 3) xs) (M.each (\x -> x * 3) xs) "map"
         _ = assertEq (L.filter even xs) (M.keep even xs) "filter"
-        _ = assertEq (L.filterMap (\x -> if even x then Just (x + 1) else Nothing) xs) (M.keep even xs |> M.each (\x -> x + 1))
-              "filterMap"
-        _ = assertEq (L.concatMap (\x -> #[x, x]) xs) (M.joinAll (M.each (\x -> #[x, x]) xs)) "concatMap"
+        _ =
+          assertEq (L.filterMap (\x ->
+            if even x then Just (x + 1) else Nothing) xs) (M.keep even xs |> M.each (\x -> x + 1))
+                "filterMap"
+        _ =
+          assertEq (L.concatMap (\x -> #[x, x]) xs) (M.joinAll (M.each (\x ->
+            #[x, x]) xs)) "concatMap"
         _ = assertEq (L.concat #[xs, ys, Nil, xs]) (M.join xs (M.join ys xs)) "concat"
-        _ = assertEq (L.foldl (\acc x -> acc * 3 - x) 1 xs) (L.foldr (\x acc -> acc * 3 - x) 1 (M.backward xs))
-              "folded from the left, and backwards from the right"
+        _ =
+          assertEq (L.foldl (\acc x -> acc * 3 - x) 1 xs) (L.foldr (\x acc ->
+            acc * 3 - x) 1 (M.backward xs))
+                "folded from the left, and backwards from the right"
         _ = assertEq (L.sum xs) (M.total xs) "sum"
         _ = assertEq (L.all even xs) (M.keep even xs == xs) "all"
         _ = assertEq (L.any even xs) (M.keep even xs != Nil) "any"
         _ = assertEq (L.find even xs) (M.at (M.keep even xs) 0) "find"
-        _ = assertEq (L.lookup (\a b -> a == b) 3 (M.both xs ys)) (M.keep (\p -> case p of (x, y) -> x == 3) (M.both xs ys) |> M.each (\p -> case p of (x, y) -> y) |> firstIn)
-              "lookup"
-    in assertEq (M.each (\i -> M.at (L.intersperse 99 xs) (2 * i)) (M.count 0 (M.size xs))) (M.each Just xs)
+        _ =
+          assertEq (L.lookup (\a b -> a == b) 3 (M.both xs ys)) (M.keep (\p ->
+            case p of (x, y) -> x == 3) (M.both xs ys) |> M.each (\p ->
+            case p of (x, y) -> y) |> firstIn)
+                "lookup"
+    in assertEq (M.each (\i ->
+      M.at (L.intersperse 99 xs) (2 * i)) (M.count 0 (M.size xs))) (M.each Just xs)
       "intersperse, each second one")
 
 firstIn : List Int -> Maybe Int
@@ -91,7 +105,10 @@ arrayIsAList u =
         _ = assertEq (A.toList a) xs "there and back"
         _ = assertEq (A.length a) (M.size xs) "length"
         _ = assertEq (A.get a i) (if i < 0 then Nothing else M.at xs i) "get"
-        _ = assertEq (A.getOr 77 a i) (Y.withDefault 77 (if i < 0 then Nothing else M.at xs i)) "getOr"
+        _ =
+          assertEq (A.getOr 77 a i) (Y.withDefault 77 (if i < 0
+            then Nothing
+            else M.at xs i)) "getOr"
         _ = assertEq (A.first a, A.last a) (M.at xs 0, M.at xs (M.size xs - 1)) "first and last"
         _ = assertEq (A.toList (A.set a i 50)) (if i < 0 then xs else M.put xs i 50) "set"
         _ = assertEq (A.toList (A.push a 50)) (M.join xs #[50]) "push"
@@ -104,7 +121,9 @@ arrayIsAList u =
         _ = assertEq (A.toList (A.filter even a)) (M.keep even xs) "filter"
         _ = assertEq (A.toList (A.zip a b)) (M.both xs ys) "zip"
         _ = assertEq (A.foldr (\x acc -> x :: acc) Nil a) xs "foldr"
-        _ = assertEq (A.findIndex even a) (Y.map (\p -> case p of (k, x) -> k) (M.firstOf even xs)) "findIndex"
+        _ =
+          assertEq (A.findIndex even a) (Y.map (\p ->
+            case p of (k, x) -> k) (M.firstOf even xs)) "findIndex"
         _ = assertEq (A.toList (A.range i j)) (M.count i (j - i)) "range"
         _ = assertEq (A.toList (A.rangeInclusive i j)) (M.count i (j - i + 1)) "rangeInclusive"
         _ = assertEq (A.toList a) xs "the array, after all that"
@@ -130,15 +149,22 @@ vectorGoesThrough u =
         _ = assertEq (V.sum v) (M.total xs) "sum"
         _ = assertEq (V.sumBy (\x -> x * 2) v) (M.total xs * 2) "sumBy"
         _ = assertEq (V.findIndex high v, V.find high v) (halves (M.firstOf high xs)) "find"
-        _ = assertEq (V.append (V.takeWhile (\x -> x < 90) v) (V.dropWhile (\x -> x < 90) v)) v
-              "takeWhile, then dropWhile"
+        _ =
+          assertEq (V.append (V.takeWhile (\x -> x < 90) v) (V.dropWhile (\x -> x < 90) v)) v
+                "takeWhile, then dropWhile"
         _ = assertEq (V.maximum v) (L.maximum xs) "maximum"
         _ = assertEq (V.minimum v) (L.minimum xs) "minimum"
         _ = assertEq (V.elem 97 v) (M.has 97 xs) "elem"
         _ = assertEq (V.notElem 97 v) (not (M.has 97 xs)) "notElem"
         _ = assertEq (V.toList (V.range (0 - 3) (m - 3))) (M.count (0 - 3) m) "range"
         _ = assertEq (V.toList (V.replicate m 4)) (M.each (\x -> 4) ys) "replicate"
-        _ = assertEq (V.toList (V.concat (V.fromList #[v, V.empty, w, v]))) (M.join xs (M.join ys xs)) "concat"
+        _ =
+          assertEq (V.toList (V.concat (V.fromList #[
+            v,
+            V.empty,
+            w,
+            v
+          ]))) (M.join xs (M.join ys xs)) "concat"
         _ = assertEq (V.fromArray (V.toArray v)) v "by way of an array"
     in assertEq (V.compareBy I.compare v w |> show) (show (comparedAs xs ys)) "compareBy, against the lists'")
 
@@ -174,15 +200,17 @@ sortingKeepsWhatIsThere u =
         every = M.count 0 9
         numbered = M.both xs (M.count 0 (M.size xs))
         byKey = sortOn (\p -> case p of (k, at) -> k) I.compare numbered
-        groups = M.joinAll (M.each (\k -> M.keep (\p -> case p of (x, at) -> x == k) numbered) every)
-        _ = assertEq (M.each (\k -> times k ys) every) (M.each (\k -> times k xs) every)
-              "how many there are of each"
+        groups =
+          M.joinAll (M.each (\k -> M.keep (\p -> case p of (x, at) -> x == k) numbered) every)
+        _ =
+          assertEq (M.each (\k -> times k ys) every) (M.each (\k -> times k xs) every)
+                "how many there are of each"
         _ = assertEq (rises ys) True "in order"
         _ = assertEq (isSorted xs) (rises xs) "isSorted"
         _ = assertEq (sortDesc xs) (M.backward ys) "sortDesc"
         _ = assertEq (L.sort xs) ys "List's sort"
-        _ = assertEq (A.toList (sortArray (A.fromList xs))) ys "sortArray"
-        _ = assertEq (V.toList (sortVector (V.fromList xs))) ys "sortVector"
+        _ = assertEq (xs |> A.fromList |> sortArray |> A.toList) ys "sortArray"
+        _ = assertEq (xs |> V.fromList |> sortVector |> V.toList) ys "sortVector"
         _ = assertEq byKey groups "sortOn, those with one key in the order they were"
     in assertEq (L.sortBy (comparing (\p -> case p of (k, at) -> k) I.compare) numbered) groups
       "List's sortBy, the same")

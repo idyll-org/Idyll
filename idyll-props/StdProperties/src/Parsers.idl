@@ -1,0 +1,128 @@
+-- `Std.String.Parse`, on text made from what it should give back.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use Std.Bool (not)
+use Std.Char as Ch
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Maybe as Y
+use Std.Num.BigInt as B
+use Std.Num.Int (abs)
+use Std.String as S
+use Std.String.Parse as P
+use Std.String.Parse (Parser)
+use Std.String.Parse.Char as C
+use Std.String.Parse.Lexer as L
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, between, char, vector)
+
+numbers : () -> List Int ! Gen
+numbers u = V.toList (vector 6 (\v -> between 0 2000))
+
+-- All of `s` read by `p`, or nothing.
+whole : {a : Type} -> Parser String a -> String -> Maybe a
+whole p s = Std.Result.toMaybe (P.runParser (P.thenSkip p P.eof) s)
+
+list : Parser String (Vector Int) -> String -> Maybe (List Int)
+list p s = Y.map (\v -> V.toList v) (whole p s)
+
+comma : Parser String Char
+comma = C.char ','
+
+-- (`sepEndBy` with one at the end, which it refuses, is
+-- `known_bug_sep_end_by_refuses_one_at_the_end` in tests/std.rs.)
+@test
+separatedListsComeBack : () -> () ! {Test, Process}
+separatedListsComeBack u =
+  forEvery 300 numbers (\ns ->
+    let shown = M.each S.fromInt ns
+        plain = S.join "," shown
+        after = S.concatAll (M.each (\s -> s ++ ",") shown)
+        some = ns != Nil
+        only = \answer -> if some then Just ns else answer
+        _ = assertEq (list (P.sepBy L.decimal comma) plain) (Just ns) "`sepBy`"
+        _ =
+          assertEq (list (P.sepBy1 L.decimal comma) plain) (only Nothing) "`sepBy1`, which wants one"
+        _ = assertEq (list (P.endBy L.decimal comma) after) (Just ns) "`endBy`"
+        _ =
+          assertEq (list (P.endBy1 L.decimal comma) after) (only Nothing) "`endBy1`, which wants one"
+        _ =
+          assertEq (list (P.sepEndBy L.decimal comma) plain) (Just ns) "`sepEndBy`, with none at the end"
+        _ =
+          assertEq (list (P.sepBy L.decimal comma) after) (only (Just Nil) |> Y.andThen (\xs ->
+            if some then Nothing else Just xs))
+                "`sepBy`, which refuses one at the end"
+        _ =
+          assertEq (list (P.count (M.size ns) (P.thenSkip L.decimal comma)) after) (Just ns) "`count`"
+        _ =
+          assertEq (whole (P.count (M.size ns + 1) (P.thenSkip L.decimal comma)) after |> Y.isNothing) True "`count` of one too many"
+        _ =
+          assertEq (list (P.between (C.char '[') (C.char ']') (P.sepBy L.decimal comma)) ("[" ++ plain ++ "]")) (Just ns) "`between`"
+    in assertEq (list (P.manyTill (P.thenSkip L.decimal comma) (C.char '.')) (after ++ ".")) (Just ns) "`manyTill`")
+
+-- `a - b - c` taken from the left and from the right.
+@test
+chainsAssociate : () -> () ! {Test, Process}
+chainsAssociate u =
+  forEvery 200 (\v -> (between 0 100, numbers ())) (\(n, ns) ->
+    let text = S.join "-" (M.each S.fromInt (n :: ns))
+        minus = P.mapTo (\(a : Int) (b : Int) -> a - b) (C.char '-')
+        _ = assertEq (whole (P.chainl1 L.decimal minus) text) (Just (n - M.total ns)) "`chainl1`"
+    in assertEq (whole (P.chainr1 L.decimal minus) text) (Just (fromRight n ns)) "`chainr1`")
+
+fromRight : Int -> List Int -> Int
+fromRight n Nil = n
+fromRight n (m :: rest) = n - fromRight m rest
+
+@test
+numbersAreRead : () -> () ! {Test, Process}
+numbersAreRead u =
+  forEvery 300 (\v -> between 0 2000000000 - 1000000000) (\n ->
+    let size = abs n
+        _ = assertEq (whole L.decimal (S.fromInt size)) (Just size) "`decimal`"
+        _ = assertEq (whole (L.signed C.space L.decimal) (S.fromInt n)) (Just n) "`signed`"
+        _ =
+          assertEq (whole (L.signed C.space L.decimal) ("+ " ++ S.fromInt size)) (Just size) "`signed`, a plus and a space first"
+        _ = assertEq (whole L.binary (inBase 2 size)) (Just size) "`binary`"
+        _ = assertEq (whole L.octal (inBase 8 size)) (Just size) "`octal`"
+        _ = assertEq (whole L.hexadecimal (inBase 16 size)) (Just size) "`hexadecimal`"
+    in assertEq (whole L.float (S.fromInt size ++ ".25")) (Just (toFloat size + 0.25)) "`float`")
+
+inBase : Int -> Int -> String
+inBase base n = B.toStringRadix base (B.fromInt n)
+
+-- Where a parser stopped, and what it was given, are in bytes of the text.
+@test
+spansAreOfTheText : () -> () ! {Test, Process}
+spansAreOfTheText u =
+  forEvery 300 (\v ->
+    V.toList (vector 12 (\w -> if between 0 4 == 0 then 'é' else char ()))) (\cs ->
+    let text = S.fromChars cs
+        inWord = \c -> not (Ch.isSpace c)
+        word = P.takeWhileP inWord
+    in case P.runParserPartial (P.withOffsets word) text of
+      Err why -> assertEq text "" "refused by a parser that takes anything"
+      Ok ((got, (from, to)), stopped) ->
+        let _ = assertEq got (S.slice text from to) "what lies between its offsets"
+            _ = assertEq (from, to) (0, stopped) "from the start, to where it stopped"
+            _ = assertEq (M.keep inWord (S.chars got)) (S.chars got) "only what was asked for"
+        in assertEq (S.charAt (S.drop text to) 0 |> Y.maybe True (\c ->
+          not (inWord c))) True "as far as it goes")
+
+-- `try` gives back what it took, and `lookAhead` takes nothing, so the other
+-- alternative reads the whole.
+@test
+alternativesBacktrack : () -> () ! {Test, Process}
+alternativesBacktrack u =
+  forEvery 200 (\v -> (between 1 5, between 0 5)) (\(n, m) ->
+    let text = S.repeat "a" n
+        taken = C.string (S.repeat "a" m ++ "b")
+        rest = P.takeWhileP (\c -> c == 'a')
+        _ = assertEq (whole (P.alt (P.try taken) rest) text) (Just text) "`try`"
+        _ =
+          assertEq (whole (P.skipThen (P.lookAhead (C.char 'a')) rest) text) (Just text) "`lookAhead`"
+        _ =
+          assertEq (whole (P.skipThen (P.notFollowedBy (C.char 'b')) rest) text) (Just text) "`notFollowedBy`"
+    in assertEq (whole (P.bind (P.optional (C.char 'b')) (\b ->
+      rest)) text) (Just text) "`optional`")

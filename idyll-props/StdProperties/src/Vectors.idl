@@ -106,10 +106,13 @@ sameAs : List Int -> Vector Int -> String -> () ! Test
 sameAs xs v after =
   let _ = assertEq (V.len v) (M.size xs) "the length ${after}"
       _ = assertEq (V.toList v) xs "the elements ${after}"
-      _ = assertEq (M.count (0 - 1) (M.size xs + 2) |> M.each (V.get v)) (Nothing :: M.join (M.each Just xs) (Nothing :: Nil))
-            "each `get` ${after}"
+      _ =
+        assertEq (M.count (0 - 1) (M.size xs + 2) |> M.each (V.get v)) (Nothing :: M.join (M.each Just xs) (Nothing :: Nil))
+              "each `get` ${after}"
       _ = assertEq (V.foldr (\x acc -> x :: acc) Nil v) xs "folded from the right ${after}"
-      _ = assertEq (V.foldl (\acc x -> x :: acc) Nil v) (M.backward xs) "folded from the left ${after}"
+      _ =
+        assertEq (V.foldl (\acc x ->
+          x :: acc) Nil v) (M.backward xs) "folded from the left ${after}"
   in assertEq v (V.fromList xs) "made by steps, against made at once, ${after}"
 
 followed : List Int -> Vector Int -> List Step -> () ! Test

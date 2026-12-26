@@ -34,7 +34,11 @@ asked : Int -> Config ! Process
 asked runs =
   let times = numberIn "IDYLL_PROPS_TIMES" 1
       from = numberIn "PROPTEST_RNG_SEED" 1
-  in Config { runs = runs * times, seed = standard.seed + (from - 1) * 1000003, shrinks = standard.shrinks }
+  in Config {
+    runs = runs * times,
+    seed = standard.seed + (from - 1) * 1000003,
+    shrinks = standard.shrinks
+  }
 
 numberIn : String -> Int -> Int ! Process
 numberIn name fallback = getEnv name |> andThen toInt |> withDefault fallback

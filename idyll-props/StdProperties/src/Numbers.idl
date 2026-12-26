@@ -31,6 +31,7 @@ limb u
   | bool () = withDefault 0 (element edges)
   | otherwise = between 0 2147483648
 
+@pub
 big : () -> BigInt ! Gen
 big u =
   let limbs = vector 7 limb
@@ -38,6 +39,7 @@ big u =
   in if bool () then B.negate size else size
 
 -- One that is not zero.
+@pub
 divisor : () -> BigInt ! Gen
 divisor u = let n = big () in if B.isZero n then B.one else n
 
@@ -53,13 +55,20 @@ bigIntIsAnInt u =
         _ = assertEq (B.toString x) (showInt a) "`toString`"
         _ = assertEq (B.toIntExact x) (Just a) "`toIntExact` of `fromInt`"
         -- a sum or a product past an `Int` wraps round to the same low bits
-        _ = assertEq (low (x + y), low (x - y), low (x * y)) (a + b, a - b, a * b) "`+`, `-` and `*`, their low 64 bits"
-        _ = assertEq (show (B.compare x y), x == y) (show (O.compare a b), a == b) "`compare` and `==`"
-        _ = assertEq (B.sign x, B.isEven x, B.isOdd x) (I.signum a, I.isEven a, I.isOdd a) "`sign`, `isEven` and `isOdd`"
-        _ = assertEq (low (B.andBits x y), low (B.orBits x y), low (B.xorBits x y)) (T.bitAnd a b, T.bitOr a b, T.bitXor a b)
-              "`andBits`, `orBits` and `xorBits`"
+        _ =
+          assertEq (low (x + y), low (x - y), low (x * y)) (a + b, a - b, a * b) "`+`, `-` and `*`, their low 64 bits"
+        _ =
+          assertEq (show (B.compare x y), x == y) (show (O.compare a b), a == b) "`compare` and `==`"
+        _ =
+          assertEq (B.sign x, B.isEven x, B.isOdd x) (I.signum a, I.isEven a, I.isOdd a) "`sign`, `isEven` and `isOdd`"
+        _ =
+          assertEq (low (B.andBits x y), low (B.orBits x y), low (B.xorBits x y)) (T.bitAnd a b, T.bitOr a b, T.bitXor a b)
+                "`andBits`, `orBits` and `xorBits`"
         _ = assertEq (low (B.notBits x)) (T.bitNot a) "`notBits`"
-        _ = assertEq (B.testBit x k) (if k < 64 then T.testBit a k else a < 0) "`testBit`, the sign going on for ever"
+        _ =
+          assertEq (B.testBit x k) (if k < 64
+            then T.testBit a k
+            else a < 0) "`testBit`, the sign going on for ever"
         _ = assertEq (low (B.shiftRight x k)) (T.shr a (I.min k 63)) "`shiftRight`"
         _ = assertEq (low (B.shiftLeft x k)) (if k < 64 then T.shl a k else 0) "`shiftLeft`"
     in if b == 0 or (b == 0 - 1 and a == leastInt)
@@ -84,7 +93,8 @@ bigIntsAddAndMultiply u =
         _ = assertEq ((x * y) * z) (x * (y * z)) "`*`, either two first"
         _ = assertEq (x * (y + z)) (x * y + x * z) "`*` over `+`"
         _ = assertEq (B.sign (x * y)) (B.sign x * B.sign y) "the sign of a product"
-        _ = assertEq (B.sign (x - y)) (signOf (B.compare x y)) "`compare`, against the sign of the difference"
+        _ =
+          assertEq (B.sign (x - y)) (signOf (B.compare x y)) "`compare`, against the sign of the difference"
         _ = assertEq (B.max x y + B.min x y) (x + y) "`max` and `min`"
     in assertEq (B.abs x) (if B.isNegative x then B.negate x else x) "`abs`")
 
@@ -102,11 +112,14 @@ bigIntsDivide u =
         (d, m) = B.divMod x y
         _ = assertEq (q * y + r) x "the quotient times the divisor, and the remainder"
         _ = assertEq (B.lessThan (B.abs r) (B.abs y)) True "a remainder smaller than the divisor"
-        _ = assertEq (B.isZero r or B.sign r == B.sign x) True "the remainder's sign, the dividend's"
+        _ =
+          assertEq (B.isZero r or B.sign r == B.sign x) True "the remainder's sign, the dividend's"
         _ = assertEq (x / y, x % y) (q, r) "`/` and `%`, against `quotRem`"
         _ = assertEq (d * y + m) x "`divMod`'s, together"
-        _ = assertEq (B.isZero m or B.sign m == B.sign y) True "`divMod`'s remainder's sign, the divisor's"
-        _ = assertEq (B.lessThan (B.abs m) (B.abs y)) True "`divMod`'s remainder, smaller than the divisor"
+        _ =
+          assertEq (B.isZero m or B.sign m == B.sign y) True "`divMod`'s remainder's sign, the divisor's"
+        _ =
+          assertEq (B.lessThan (B.abs m) (B.abs y)) True "`divMod`'s remainder, smaller than the divisor"
         _ = assertEq (B.floorDiv x y, B.floorMod x y) (d, m) "`floorDiv` and `floorMod`"
     in assertEq (B.quotRem (x * y) y) (x, B.zero) "a product divided by what made it")
 
@@ -129,11 +142,14 @@ bigIntsAreWritten : () -> () ! {Test, Process}
 bigIntsAreWritten u =
   forEvery 300 (\v -> (big (), between 2 37)) (\(x, radix) ->
     let _ = assertEq (B.fromString (B.toString x)) (Just x) "`fromString` of `toString`"
-        _ = assertEq (B.fromStringRadix radix (B.toStringRadix radix x)) (Just x) "read back in the base it was written in"
+        _ =
+          assertEq (B.fromStringRadix radix (B.toStringRadix radix x)) (Just x) "read back in the base it was written in"
         _ = assertEq (B.fromHex (B.toHex x)) (Just x) "`fromHex` of `toHex`"
         _ = assertEq (B.fromStringRadix 2 (B.toStringRadix 2 x)) (Just x) "in base 2"
         written = B.toStringRadix 2 (B.abs x)
-    in assertEq (B.bitLength x) (if B.isZero x then 0 else stringByteLength written) "`bitLength`, against the digits of base 2")
+    in assertEq (B.bitLength x) (if B.isZero x
+      then 0
+      else stringByteLength written) "`bitLength`, against the digits of base 2")
 
 @test
 bigIntsHaveBits : () -> () ! {Test, Process}
@@ -152,7 +168,18 @@ bigIntsHaveBits u =
 -- --- the sized integers -----------------------------------------------------------------
 
 -- Arithmetic at a width is an `Int`'s, its low bits kept: `at` keeps them.
-wraps : {w : Type} -> Add w => Sub w => Mul w => PartialEq w => Debug w => String -> (Int -> w) -> Int -> Int -> () ! Test
+wraps
+   : {w : Type}
+  -> Add w
+  => Sub w
+  => Mul w
+  => PartialEq w
+  => Debug w
+  => String
+  -> (Int -> w)
+  -> Int
+  -> Int
+  -> () ! Test
 wraps name at a b =
   let _ = assertEq (at a + at b) (at (a + b)) "`+` at ${name}"
       _ = assertEq (at a - at b) (at (a - b)) "`-` at ${name}"
@@ -175,10 +202,12 @@ sizedIntegersWrap u =
         _ = wraps "UInt16" toUInt16 a b
         _ = wraps "UInt32" toUInt32 a b
         _ = wraps "UInt64" toUInt64 a b
-        _ = assertEq (toInt (toInt8 a), toInt (toInt16 a), toInt (toInt32 a)) (lowBits 8 True a, lowBits 16 True a, lowBits 32 True a)
-              "an `Int` of a signed one"
-        _ = assertEq (toInt (toUInt8 a), toInt (toUInt16 a), toInt (toUInt32 a)) (lowBits 8 False a, lowBits 16 False a, lowBits 32 False a)
-              "an `Int` of an unsigned one"
+        _ =
+          assertEq (toInt (toInt8 a), toInt (toInt16 a), toInt (toInt32 a)) (lowBits 8 True a, lowBits 16 True a, lowBits 32 True a)
+                "an `Int` of a signed one"
+        _ =
+          assertEq (toInt (toUInt8 a), toInt (toUInt16 a), toInt (toUInt32 a)) (lowBits 8 False a, lowBits 16 False a, lowBits 32 False a)
+                "an `Int` of an unsigned one"
         _ = assertEq (toInt (toUInt64 a)) a "an `Int` of a `UInt64`"
         x = lowBits 32 False a
         y = I.max 1 (lowBits 32 False b)
@@ -189,21 +218,28 @@ sizedIntegersWrap u =
 @test
 intsKeepTheirLaws : () -> () ! {Test, Process}
 intsKeepTheirLaws u =
-  forEvery 400 (\v -> (integer (), between (0 - 300) 300, between (0 - 300) 300, between 0 64)) (\(n, a, b, k) ->
+  forEvery 400 (\v ->
+    (integer (), between (0 - 300) 300, between (0 - 300) 300, between 0 64)) (\(n, a, b, k) ->
     let g = I.gcd a b
-        _ = assertEq (B.toIntExact (B.gcd (B.fromInt a) (B.fromInt b)), B.toIntExact (B.lcm (B.fromInt a) (B.fromInt b))) (Just g, Just (I.lcm a b))
-              "`gcd` and `lcm`, against BigInt's"
+        _ =
+          assertEq (B.toIntExact (B.gcd (B.fromInt a) (B.fromInt b)), B.toIntExact (B.lcm (B.fromInt a) (B.fromInt b))) (Just g, Just (I.lcm a b))
+                "`gcd` and `lcm`, against BigInt's"
         _ = assertEq (I.signum n * I.abs n) n "`signum` times `abs`"
         _ = assertEq (I.max a b + I.min a b, a <= I.max a b) (a + b, True) "`max` and `min`"
-        _ = assertEq (I.clamp a (a + 9) b) (if b < a then a else if b > a + 9 then a + 9 else b) "`clamp`"
+        _ =
+          assertEq (I.clamp a (a + 9) b) (if b < a
+            then a
+            else if b > a + 9 then a + 9 else b) "`clamp`"
         _ = assertEq (I.pow a (N.fromInt 5)) (a * a * a * a * a) "`pow`"
-        _ = assertEq (T.testBit (T.setBit n k) k, T.testBit (T.clearBit n k) k, T.testBit (T.flipBit n k) k) (True, False, not (T.testBit n k))
-              "`setBit`, `clearBit` and `flipBit`"
+        _ =
+          assertEq (T.testBit (T.setBit n k) k, T.testBit (T.clearBit n k) k, T.testBit (T.flipBit n k) k) (True, False, not (T.testBit n k))
+                "`setBit`, `clearBit` and `flipBit`"
         _ = assertEq (T.popCount n) (M.count 0 64 |> M.keep (T.testBit n) |> M.size) "`popCount`"
         x = I.abs a
         y = I.abs b
         (p, q) = (N.fromInt x, N.fromInt y)
-        _ = assertEq (N.toInt (N.plus p q), N.toInt (N.times p q), N.toInt (N.minus p q)) (x + y, x * y, I.max 0 (x - y)) "`Nat`'s `plus`, `times` and `minus`"
+        _ =
+          assertEq (N.toInt (N.plus p q), N.toInt (N.times p q), N.toInt (N.minus p q)) (x + y, x * y, I.max 0 (x - y)) "`Nat`'s `plus`, `times` and `minus`"
     in assertEq (show (N.compare p q), N.toInt (N.max p q)) (show (I.compare x y), I.max x y) "`Nat`'s `compare` and `max`")
 
 -- --- floats --------------------------------------------------------------------------------

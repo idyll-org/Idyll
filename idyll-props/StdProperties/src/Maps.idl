@@ -136,8 +136,9 @@ mapSays rows m after =
       _ = assertEq (K.toList m) rows "the entries ${after}"
       _ = assertEq (K.size m) (M.size rows) "the size ${after}"
       _ = assertEq (K.null m) (M.size rows == 0) "`null` ${after}"
-      _ = assertEq (M.each (\k -> K.lookup k m) every) (M.each (\k -> found k rows) every)
-            "each `lookup` ${after}"
+      _ =
+        assertEq (M.each (\k -> K.lookup k m) every) (M.each (\k -> found k rows) every)
+              "each `lookup` ${after}"
       _ = assertEq (M.keep (\k -> K.member k m) every) (keysOf rows) "`member` ${after}"
       _ = assertEq (K.minEntry m) (M.at rows 0) "`minEntry` ${after}"
       _ = assertEq (K.maxEntry m) (endOf rows) "`maxEntry` ${after}"
@@ -158,6 +159,11 @@ mapFollows rows m (s :: rest) =
       _ = assertEq (K.toList m) rows "the map before ${s:?}, which it does not change"
   in mapFollows rows2 m2 rest
 
+-- How many entries a run of steps leaves (`Reach`).
+@pub
+entriesOf : () -> Int ! Gen
+entriesOf u = V.toList (vector 25 step) |> rowsAfter Nil |> M.size
+
 @test
 mapIsSortedPairs : () -> () ! {Test, Process}
 mapIsSortedPairs u =
@@ -176,9 +182,11 @@ hashMapSays rows m after =
       _ = assertEq (M.size (H.toList m)) (M.size rows) "how many it lists ${after}"
       _ = assertEq (sorted (H.toList m)) rows "the entries ${after}"
       _ = assertEq (H.isEmpty m) (M.size rows == 0) "`isEmpty` ${after}"
-      _ = assertEq (M.each (\k -> H.lookup k m) every) (M.each (\k -> found k rows) every)
-            "each `lookup` ${after}"
-      _ = assertEq (V.toList (H.keys m)) (keysOf (H.toList m)) "`keys` in the entries' order ${after}"
+      _ =
+        assertEq (M.each (\k -> H.lookup k m) every) (M.each (\k -> found k rows) every)
+              "each `lookup` ${after}"
+      _ =
+        assertEq (V.toList (H.keys m)) (keysOf (H.toList m)) "`keys` in the entries' order ${after}"
       _ = assertEq (V.toList (H.values m)) (valuesOf (H.toList m)) "`values` in it too ${after}"
       again = H.fromList (M.backward rows)
       _ = assertEq m again "made by steps, against made at once, ${after}"
@@ -222,19 +230,24 @@ deleteAll (i :: rest) t = deleteAll rest (T.delete i t)
 -- What a lookup of each of `keys` finds, and then how many entries the
 -- table says it has and what they are: a table is used up by being read
 -- through, so all of it is asked at the end of the steps.
-answers : List (Int, Int) -> List Step -> List Int -> T.HashTable Int Int -> (List (Maybe Int), (Int, List (Int, Int)))
+answers
+   : List (Int, Int)
+  -> List Step
+  -> List Int
+  -> T.HashTable Int Int
+  -> (List (Maybe Int), (Int, List (Int, Int)))
 answers rows (s :: rest) keys t = answers (onRows rows s) rest keys (onTable rows t s)
 answers rows Nil keys t = asked keys Nil t
 
-asked : List Int -> List (Maybe Int) -> T.HashTable Int Int -> (List (Maybe Int), (Int, List (Int, Int)))
+asked
+   : List Int
+  -> List (Maybe Int)
+  -> T.HashTable Int Int
+  -> (List (Maybe Int), (Int, List (Int, Int)))
 asked (k :: rest) acc t =
   case T.lookup k t of (b, t2) -> let [answer] = b in asked rest (answer :: acc) t2
 asked Nil acc t =
-  case T.size t of
-    (b, t2) ->
-      let [n] = b
-      in let [all] = T.entries t2
-      in (acc, (n, V.toList all))
+  case T.size t of (b, t2) -> let [n] = b in let [all] = T.entries t2 in (acc, (n, V.toList all))
 
 rowsAfter : List (Int, Int) -> List Step -> List (Int, Int)
 rowsAfter rows Nil = rows

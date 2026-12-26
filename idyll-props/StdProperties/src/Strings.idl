@@ -15,7 +15,7 @@ use Std.Ordering (Ordering)
 use Std.Ordering as O
 use Std.String as S
 use Std.Test (assertEq)
-use Std.Test.Property (Gen, anyChar, between, element, vector)
+use Std.Test.Property (Gen, anyChar, between, bool, element, vector)
 
 -- Letters of both cases, what separates words and lines, and characters of
 -- each length in UTF-8: `é` of two bytes, `→` of three, `😀` of four, and `É`,
@@ -32,6 +32,13 @@ written most = V.toList (vector most letter)
 -- A piece short enough to be found.
 piece : () -> List Char ! Gen
 piece u = V.toList (vector 2 letter)
+
+-- A string and what to look for in it: half the time something it has.
+searched : () -> (List Char, List Char) ! Gen
+searched u =
+  let cs = written 16
+      from = between 0 (M.size cs)
+  in if bool () then (cs, M.firsts (M.past cs from) (between 1 3)) else (cs, piece ())
 
 -- --- the model -------------------------------------------------------------------
 
@@ -132,34 +139,43 @@ charactersComeBack u =
         _ = assertEq (S.chars s) cs "`chars` of `fromChars`"
         _ = assertEq (S.charLength s) (M.size cs) "`charLength`"
         _ = assertEq (S.byteLength s) (bytesIn cs) "`byteLength`"
-        _ = assertEq (M.each (S.charAt s) (M.count (0 - 1) (M.size cs + 2))) (Nothing :: M.join (M.each Just cs) (Nothing :: Nil))
-              "each `charAt`"
+        _ =
+          assertEq (M.each (S.charAt s) (M.count (0 - 1) (M.size cs + 2))) (Nothing :: M.join (M.each Just cs) (Nothing :: Nil))
+                "each `charAt`"
         _ = assertEq (A.length bytes) (bytesIn cs) "how many bytes `stringToBytes` gives"
         _ = assertEq (B.bytesToString bytes) s "`bytesToString` of `stringToBytes`"
-        _ = assertEq (M.each (\i -> toInt (B.bytesGetOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (stringByteAt s) (M.count 0 (bytesIn cs)))
-              "its bytes, against `stringByteAt`"
+        _ =
+          assertEq (M.each (\i ->
+            toInt (B.bytesGetOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (stringByteAt s) (M.count 0 (bytesIn cs)))
+                "its bytes, against `stringByteAt`"
     in assertEq (B.bytesFromHex (B.bytesToHex bytes)) (Just bytes) "`bytesFromHex` of `bytesToHex`")
+
+-- How many pieces a string is cut into (`Reach`).
+@pub
+cutUp : () -> Int ! Gen
+cutUp u = let (cs, ds) = searched () in if ds == Nil then 1 else M.size (cut ds 0 Nil cs)
 
 @test
 stringsAreTakenApart : () -> () ! {Test, Process}
 stringsAreTakenApart u =
-  forEvery 400 (\v -> (written 16, piece ())) (\(cs, ds) ->
+  forEvery 400 searched (\(cs, ds) ->
     let s = text cs
         sep = text ds
         n = bytesIn cs
-        cutUp = if ds == Nil then s :: Nil else texts (cut ds 0 Nil cs)
-        _ = assertEq (S.split sep s) cutUp "`split`"
+        pieces = if ds == Nil then s :: Nil else texts (cut ds 0 Nil cs)
+        _ = assertEq (S.split sep s) pieces "`split`"
         _ = assertEq (S.join sep (S.split sep s)) s "`join` of `split`"
         _ = assertEq (S.indexOf sep s) (findIn ds cs) "`indexOf`"
         _ = assertEq (S.contains sep s) (findIn ds cs != Nothing) "`contains`"
         _ = assertEq (S.startsWith sep s) (begins ds cs) "`startsWith`"
         _ = assertEq (S.endsWith sep s) (begins (M.backward ds) (M.backward cs)) "`endsWith`"
-        _ = assertEq (S.take (s ++ sep) n, S.drop (s ++ sep) n) (s, sep) "`take` and `drop` where two were joined"
+        _ =
+          assertEq (S.take (s ++ sep) n, S.drop (s ++ sep) n) (s, sep) "`take` and `drop` where two were joined"
         _ = assertEq (S.trimStart s) (text (unindented cs)) "`trimStart`"
         _ = assertEq (S.trimEnd s) (text (M.backward (unindented (M.backward cs)))) "`trimEnd`"
         _ = assertEq (S.trim s) (S.trimEnd (S.trimStart s)) "`trim`"
         _ = assertEq (S.words s) (texts (wordsOf Nil cs)) "`words`"
-    in assertEq (S.lines (S.unlines (S.lines s))) (S.lines s) "`lines` of `unlines`")
+    in assertEq (s |> S.lines |> S.unlines |> S.lines) (S.lines s) "`lines` of `unlines`")
 
 @test
 stringsCompare : () -> () ! {Test, Process}
@@ -171,10 +187,15 @@ stringsCompare u =
         _ = assertEq (S.compare a b |> O.show) (O.show o) "`compare`"
         _ = assertEq (S.equal a b, a == b) (cs == ds, cs == ds) "`equal` and `==`"
         _ = assertEq (S.lessThan a b, a < b) (O.isLess o, O.isLess o) "`lessThan` and `<`"
-        _ = assertEq (S.lessOrEqual a b, a <= b) (not (O.isGreater o), not (O.isGreater o)) "`lessOrEqual` and `<=`"
-        _ = assertEq (S.greaterThan a b, a > b) (O.isGreater o, O.isGreater o) "`greaterThan` and `>`"
-        _ = assertEq (S.greaterOrEqual a b, a >= b) (not (O.isLess o), not (O.isLess o)) "`greaterOrEqual` and `>=`"
-    in assertEq (S.minOf a b, S.maxOf a b) (if O.isGreater o then (b, a) else (a, b)) "`minOf` and `maxOf`")
+        _ =
+          assertEq (S.lessOrEqual a b, a <= b) (not (O.isGreater o), not (O.isGreater o)) "`lessOrEqual` and `<=`"
+        _ =
+          assertEq (S.greaterThan a b, a > b) (O.isGreater o, O.isGreater o) "`greaterThan` and `>`"
+        _ =
+          assertEq (S.greaterOrEqual a b, a >= b) (not (O.isLess o), not (O.isLess o)) "`greaterOrEqual` and `>=`"
+    in assertEq (S.minOf a b, S.maxOf a b) (if O.isGreater o
+      then (b, a)
+      else (a, b)) "`minOf` and `maxOf`")
 
 @test
 stringsAreBuilt : () -> () ! {Test, Process}
@@ -217,9 +238,13 @@ integersComeBack u =
     let s = S.fromInt n
         _ = assertEq (S.toInt s) (Just n) "`toInt` of `fromInt`"
         -- nineteen digits and more never fit: they are refused, not wrapped
-        _ = assertEq (S.toInt (s ++ "0000000000000000000")) (if n == 0 then Just 0 else Nothing) "one with nineteen digits more"
-        _ = assertEq (S.toInt (s ++ " "), S.toInt (" " ++ s), S.toInt ("+" ++ s)) (Nothing, Nothing, Nothing)
-              "one with something beside it"
+        _ =
+          assertEq (S.toInt (s ++ "0000000000000000000")) (if n == 0
+            then Just 0
+            else Nothing) "one with nineteen digits more"
+        _ =
+          assertEq (S.toInt (s ++ " "), S.toInt (" " ++ s), S.toInt ("+" ++ s)) (Nothing, Nothing, Nothing)
+                "one with something beside it"
     in assertEq (display n, debug n) (s, s) "`display` and `debug`")
 
 -- `Std.Char`'s questions, asked of every ASCII character and some past it.
@@ -236,14 +261,17 @@ charsAreWhatTheyAre u =
         _ = assertEq (C.fromCodeSafe n) (Just c) "`fromCodeSafe` of `code`"
         _ = assertEq (C.isAscii c, C.isDigit c) (n < 128, digit) "`isAscii` and `isDigit`"
         _ = assertEq (C.isUpper c, C.isLower c) (upper, lower) "`isUpper` and `isLower`"
-        _ = assertEq (C.isAlpha c, C.isAlphaNum c) (upper or lower, upper or lower or digit) "`isAlpha` and `isAlphaNum`"
-        _ = assertEq (C.isHexDigit c, C.hexDigitToInt c != Nothing) (hex, hex) "`isHexDigit` and `hexDigitToInt`"
+        _ =
+          assertEq (C.isAlpha c, C.isAlphaNum c) (upper or lower, upper or lower or digit) "`isAlpha` and `isAlphaNum`"
+        _ =
+          assertEq (C.isHexDigit c, C.hexDigitToInt c != Nothing) (hex, hex) "`isHexDigit` and `hexDigitToInt`"
         _ = assertEq (C.digitToInt c) (if digit then Just (n - 48) else Nothing) "`digitToInt`"
         _ = assertEq (C.toLower (C.toUpper c)) (C.toLower c) "`toLower` of `toUpper`"
         _ = assertEq (C.toUpper c != c, C.toLower c != c) (lower, upper) "which a case changes"
     in case C.hexDigitToInt c of
       Nothing -> ()
-      Just d -> assertEq (C.fromHexDigit d) (Just (C.toLower c)) "`fromHexDigit` of `hexDigitToInt`")
+      Just d ->
+        assertEq (C.fromHexDigit d) (Just (C.toLower c)) "`fromHexDigit` of `hexDigitToInt`")
 
 -- --- bytes -----------------------------------------------------------------------------
 
@@ -264,9 +292,12 @@ bytesHoldNumbers u =
         b32 = B.bytesSetU32BE room i n
         l64 = B.bytesSetU64LE room i n
         b64 = B.bytesSetU64BE room i n
-        _ = assertEq (B.bytesGetU16LE l16 i, B.bytesGetU16BE b16 i) (toUInt16 n, toUInt16 n) "16 bits"
-        _ = assertEq (B.bytesGetU32LE l32 i, B.bytesGetU32BE b32 i) (toUInt32 n, toUInt32 n) "32 bits"
-        _ = assertEq (B.bytesGetU64LE l64 i, B.bytesGetU64BE b64 i) (toUInt64 n, toUInt64 n) "64 bits"
+        _ =
+          assertEq (B.bytesGetU16LE l16 i, B.bytesGetU16BE b16 i) (toUInt16 n, toUInt16 n) "16 bits"
+        _ =
+          assertEq (B.bytesGetU32LE l32 i, B.bytesGetU32BE b32 i) (toUInt32 n, toUInt32 n) "32 bits"
+        _ =
+          assertEq (B.bytesGetU64LE l64 i, B.bytesGetU64BE b64 i) (toUInt64 n, toUInt64 n) "64 bits"
         _ = assertEq (A.toList b16) (turned l16 i 2) "16 bits, the other end first"
         _ = assertEq (A.toList b32) (turned l32 i 4) "32 bits, the other end first"
         _ = assertEq (A.toList b64) (turned l64 i 8) "64 bits, the other end first"
@@ -276,4 +307,8 @@ bytesHoldNumbers u =
 -- `bytes`, with the `n` from `i` on in the other order.
 turned : Array UInt8 -> Int -> Int -> List UInt8
 turned bytes i n =
-  M.joinAll #[A.toList (A.take bytes i), M.backward (A.toList (A.slice bytes i (i + n))), A.toList (A.drop bytes (i + n))]
+  M.joinAll #[
+    A.toList (A.take bytes i),
+    M.backward (A.toList (A.slice bytes i (i + n))),
+    A.toList (A.drop bytes (i + n))
+  ]

@@ -1,0 +1,248 @@
+-- What `==`, `<`, `compare` and `hash` promise each other, for every type of
+-- Std's that has them; and the small types that hold a value or do not.
+--
+-- Three values are drawn at a time, from few enough that two are often
+-- equal, so that the laws about equal ones are not held to nothing.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use Std.Cmp (Ord, compare)
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.Collections.Map (Map)
+use Std.Collections.Map as K
+use Std.Collections.Set as Z
+use Std.Collections.Tree as T
+use Std.Collections.Vector as V
+use Std.Compact as C
+use Std.Either (Either)
+use Std.Either as E
+use Std.Hash (Hash, hash)
+use Std.Maybe as Y
+use Std.Num.BigInt as B
+use Std.Num.Nat (Nat, fromInt)
+use Std.Ordering (Ordering, invert, isEqual, isGreater, isLess, show)
+use Std.Result as R
+use Std.String as S
+use Std.Test (assert, assertEq)
+use Std.Test.Property (Gen, between, bool, element, maybe, vector)
+
+-- `if a then b`, said of what should hold.
+follows : Bool -> Bool -> String -> () ! Test
+follows a b what
+  | a = assert b what
+  | otherwise = ()
+
+equality : {a : Type} -> PartialEq a => String -> a -> a -> a -> () ! Test
+equality name x y z =
+  let _ = assert (x == x) "${name}: `==` of itself"
+      _ = assertEq (x == y) (y == x) "${name}: `==`, either way round"
+      _ = assertEq (x != y) (if x == y then False else True) "${name}: `!=`, against `==`"
+  in follows (x == y and y == z) (x == z) "${name}: two equal to a third are equal"
+
+hashing : {a : Type} -> Hash a => String -> a -> a -> () ! Test
+hashing name x y = follows (x == y) (hash x == hash y) "${name}: equal ones hash alike"
+
+ordering : {a : Type} -> Ord a => String -> a -> a -> a -> () ! Test
+ordering name x y z =
+  let o = compare x y
+      _ = assertEq (show (compare y x)) (show (invert o)) "${name}: `compare`, the other way round"
+      _ = assertEq (isEqual o) (x == y) "${name}: `compare` and `==`"
+      _ = assertEq (x < y, x > y) (isLess o, isGreater o) "${name}: `<` and `>`, against `compare`"
+      _ = assertEq (x <= y, x >= y) (x < y or x == y, x > y or x == y) "${name}: `<=` and `>=`"
+  in follows (x <= y and y <= z) (x <= z) "${name}: `<=`, from one to the next"
+
+all : {a : Type} -> Ord a => String -> a -> a -> a -> () ! Test
+all name x y z = let _ = equality name x y z in ordering name x y z
+
+-- `f` of three numbers.
+three : (() -> Int ! {Gen, Process}) -> (Int -> Int -> Int -> () ! Test) -> () ! {Test, Process}
+three number f =
+  forEvery 300 (\v -> #[number (), number (), number ()]) (\ns ->
+    case ns of
+      a :: b :: c :: Nil -> f a b c
+      other -> ())
+
+-- Next to where a sized integer's sign, or an `Int`'s, changes, or near 0.
+@pub
+edge : () -> Int ! Gen
+edge u =
+  Y.withDefault 0 (element #[
+    0,
+    127,
+    128,
+    255,
+    32767,
+    32768,
+    65535,
+    2147483647,
+    2147483648,
+    4294967295,
+    9223372036854775807
+  ]) + between 0 3 - 1
+
+@test
+integersAreOrdered : () -> () ! {Test, Process}
+integersAreOrdered u =
+  three edge (\a b c ->
+    let _ = all "Int" a b c
+        _ = hashing "Int" a b
+        _ = all "Int8" (toInt8 a) (toInt8 b) (toInt8 c)
+        _ = hashing "Int8" (toInt8 a) (toInt8 b)
+        _ = all "Int16" (toInt16 a) (toInt16 b) (toInt16 c)
+        _ = hashing "Int16" (toInt16 a) (toInt16 b)
+        _ = all "Int32" (toInt32 a) (toInt32 b) (toInt32 c)
+        _ = hashing "Int32" (toInt32 a) (toInt32 b)
+        _ = all "UInt8" (toUInt8 a) (toUInt8 b) (toUInt8 c)
+        _ = hashing "UInt8" (toUInt8 a) (toUInt8 b)
+        _ = all "UInt16" (toUInt16 a) (toUInt16 b) (toUInt16 c)
+        _ = hashing "UInt16" (toUInt16 a) (toUInt16 b)
+        _ = all "UInt32" (toUInt32 a) (toUInt32 b) (toUInt32 c)
+        _ = hashing "UInt32" (toUInt32 a) (toUInt32 b)
+        _ = all "UInt64" (toUInt64 a) (toUInt64 b) (toUInt64 c)
+        _ = hashing "UInt64" (toUInt64 a) (toUInt64 b)
+        _ = all "BigInt" (B.fromInt a) (B.fromInt b) (B.fromInt c)
+    in hashing "BigInt" (B.fromInt a) (B.fromInt b))
+
+little : () -> Int ! Gen
+little u = between 0 4
+
+@test
+smallTypesAreOrdered : () -> () ! {Test, Process}
+smallTypesAreOrdered u =
+  three little (\a b c ->
+    let char = \n -> charFromCode (n * 40 + 60)
+        text = \n -> S.slice "abab" (n / 2) n
+        nat = \n -> fromInt n
+        _ = all "Char" (char a) (char b) (char c)
+        _ = hashing "Char" (char a) (char b)
+        _ = all "String" (text a) (text b) (text c)
+        _ = hashing "String" (text a) (text b)
+        _ = all "Nat" (nat a) (nat b) (nat c)
+        _ = equality "Bool" (a < 2) (b < 2) (c < 2)
+    in hashing "Bool" (a < 2) (b < 2))
+
+-- One of the floats that are alike in some ways and not in others.
+floats : V.Vector Float
+floats = #[0.0, 0.0 * (0.0 - 1.0), 1.0, 0.0 - 1.0, 1.0 / 0.0, 0.0 - 1.0 / 0.0, 0.1, 0.1 + 0.2, 0.3]
+
+@test
+floatsHashAsTheyEqual : () -> () ! {Test, Process}
+floatsHashAsTheyEqual u =
+  three (\v -> between 0 9) (\a b c ->
+    let at = \i -> V.getOr 0.0 floats i
+        small = \i -> toFloat32 (at i)
+        _ = equality "Float" (at a) (at b) (at c)
+        _ = hashing "Float" (at a) (at b)
+        _ = equality "Float32" (small a) (small b) (small c)
+        _ = hashing "Float32" (small a) (small b)
+    in assertEq (at a < at b, at a <= at b) (at b > at a, at b >= at a) "Float: `<` and `>`")
+
+-- --- types made of others --------------------------------------------------------------
+
+few : () -> List Int ! Gen
+few u = V.toList (vector 3 little)
+
+holds
+   : {a : Type}
+  -> Hash a
+  => String
+  -> (List Int -> a)
+  -> (List Int, List Int, List Int)
+  -> () ! Test
+holds name make (xs, ys, zs) =
+  let _ = equality name (make xs) (make ys) (make zs) in hashing name (make xs) (make ys)
+
+-- Pairs, the elements their own keys: `1, 2, 2` holds 1 and then 2.
+pairs : List Int -> List (Int, Int)
+pairs xs = M.each (\x -> (x, x / 2)) xs
+
+@test
+whatHoldsOthersHashesAlike : () -> () ! {Test, Process}
+whatHoldsOthersHashesAlike u =
+  forEvery 400 (\v -> (few (), few (), few ())) (\xyz ->
+    let head = \xs -> M.at xs 0
+        _ = holds "List" (\xs -> xs) xyz
+        _ = holds "Array" (\xs -> arrayFromList xs) xyz
+        _ = holds "Vector" (\xs -> V.fromList xs) xyz
+        _ = holds "Set" (\xs -> Z.fromList xs) xyz
+        _ = holds "Tree" (\xs -> treeOf xs) xyz
+        _ = holds "Map" (\xs -> K.fromList (pairs xs)) xyz
+        _ = holds "HashMap" (\xs -> H.fromList (pairs xs)) xyz
+        _ = holds "Maybe" head xyz
+        _ = holds "Result" (\xs -> Y.toResult (M.size xs) (head xs)) xyz
+        _ = holds "Either" (\xs -> E.fromMaybe (M.size xs) (head xs)) xyz
+        _ = holds "a pair" (\xs -> (M.size xs, head xs)) xyz
+    in holds "Compact" (\xs -> C.make xs) xyz)
+
+treeOf : List Int -> T.Tree Int
+treeOf Nil = T.empty
+treeOf (x :: rest) = T.insert x (treeOf rest)
+
+-- Sets that hold the same, put in and taken out in different orders, are one
+-- set to `==` and to a map that is keyed by them.
+@test
+whatIsBuiltDifferentlyIsOneKey : () -> () ! {Test, Process}
+whatIsBuiltDifferentlyIsOneKey u =
+  forEvery 300 (\v -> V.toList (vector 8 (\w -> between 0 6))) (\xs ->
+    let forth = Z.fromList xs
+        back = Z.delete 9 (Z.fromList (9 :: M.backward xs))
+        _ = assertEq (H.lookup back (H.singleton forth 1)) (Just 1) "a set as a key"
+        one = H.fromList (pairs xs)
+        other = xs |> pairs |> M.backward |> H.fromList |> H.insert 9 9 |> H.delete 9
+    in assertEq (H.lookup other (H.singleton one 1)) (Just 1) "a map as a key")
+
+-- --- `Maybe`, `Result`, `Either` ----------------------------------------------------------
+
+@test
+maybesAndResultsKeepTheirLaws : () -> () ! {Test, Process}
+maybesAndResultsKeepTheirLaws u =
+  forEvery 200 (\v -> (maybe little, maybe little, between 0 3)) (\(m, n, k) ->
+    let f = \x -> if x == k then Nothing else Just (x + 1)
+        g = \x -> if x > k then Nothing else Just (x * 2)
+        r = Y.toResult "none" m
+        e = E.fromMaybe "none" m
+        try = \x -> f x |> Y.toResult "FAILED"
+        _ = assertEq (Y.andThen Just m) m "Maybe: `andThen` of `Just`"
+        _ =
+          assertEq (Y.andThen g (Y.andThen f m)) (Y.andThen (\x ->
+            Y.andThen g (f x)) m) "Maybe: `andThen`, either two first"
+        _ =
+          assertEq (Y.map (\x -> x + 1) m) (Y.andThen (\x ->
+            Just (x + 1)) m) "Maybe: `map`, by `andThen`"
+        _ = assertEq (Y.orElse m n) (if Y.isJust m then m else n) "Maybe: `orElse`"
+        _ = assertEq (M.at (Y.toList m) 0) m "Maybe: `toList`"
+        _ = assertEq (Y.maybe 9 (\x -> x) m) (Y.withDefault 9 m) "Maybe: `maybe` and `withDefault`"
+        _ = assertEq (R.toMaybe r) m "Result: there and back"
+        _ = assertEq (R.andThen Ok r) r "Result: `andThen` of `Ok`"
+        _ =
+          assertEq (R.andThen try (R.map (\x -> x + 1) r)) (R.andThen (\x ->
+            try (x + 1)) r) "Result: `map`, then `andThen`"
+        _ = assertEq (R.isOk r, R.isErr r) (Y.isJust m, Y.isNothing m) "Result: `isOk` and `isErr`"
+        _ = assertEq (E.toMaybe e) m "Either: there and back"
+        _ = assertEq (E.swap (E.swap e)) e "Either: `swap` twice"
+        _ = assertEq (E.toResult e) r "Either: `toResult`"
+        _ = assertEq (E.fromResult r) e "Either: `fromResult`"
+        _ = assertEq (E.leftToMaybe e) (E.toMaybe (E.swap e)) "Either: `leftToMaybe`, by `swap`"
+        _ =
+          assertEq (E.isLeft e, E.isRight e) (Y.isNothing m, Y.isJust m) "Either: `isLeft` and `isRight`"
+        _ =
+          assertEq (E.fromRight 9 e, E.fromLeft "right" e) (Y.withDefault 9 m, if Y.isJust m
+            then "right"
+            else "none")
+                "Either: `fromRight` and `fromLeft`"
+    in assertEq (E.bimap S.byteLength (\x -> x * 2) e) (E.mapLeft S.byteLength (E.map (\x ->
+      x * 2) e))
+      "Either: `bimap`, by its halves")
+
+@test
+eithersAreSorted : () -> () ! {Test, Process}
+eithersAreSorted u =
+  forEvery 200 (\v ->
+    V.toList (vector 10 (\w ->
+      if bool () then E.Either.Left (little ()) else E.Either.Right (little ())))) (\es ->
+    let (ls, rs) = E.partitionEithers es
+        _ =
+          assertEq (ls, rs) (E.lefts es, E.rights es) "`partitionEithers`, against `lefts` and `rights`"
+        _ = assertEq (M.size ls + M.size rs) (M.size es) "none lost"
+    in assertEq (M.each E.Either.Left (E.lefts es)) (M.keep E.isLeft es) "`lefts`, in order")
