@@ -4,7 +4,9 @@ Idyll's debugger stops a program at a breakpoint, steps it a line at a time
 (in, over and out), and shows its call stack, its locals with their Idyll
 types, and the effect handlers in force where it stopped. It can also debug
 one function, called with arguments typed in. Editors reach it through the
-Debug Adapter Protocol (DAP); VS Code's extension drives it with F5.
+Debug Adapter Protocol (DAP); VS Code's extension drives it with F5. All of
+this is built, but for what is marked "not yet" below and the bootstrap's
+part.
 
 The part that runs and inspects a program is Glade's, and Idyll's part is
 saying where its code came from.
@@ -15,8 +17,8 @@ saying where its code came from.
 idyll dap ──builds──▶ program.cut (with positions and names) ──▶ glade dap ◀──DAP──▶ editor
 ```
 
-1. **Idyll writes a program to debug** (`idyllic-cut`). Cut already has
-   what a debugger needs (`docs/CUT.md` in Glade, "Positions and names"):
+1. **Idyll writes a program to debug** (`idyllic-cut`). Cut has what a
+   debugger needs (`docs/CUT.md` in Glade, "Positions and names"):
    `source S = "path"` declares a file, `@S:a-b s` says the statement `s`
    was written at bytes `a..b` of it, `x: rep @"name" "type"` says what the
    source calls a binder and its type, and `def S @"name"` what a definition
@@ -40,37 +42,38 @@ idyll dap ──builds──▶ program.cut (with positions and names) ──▶
 ## Where positions come from
 
 The type checker's `Core` has no source positions; a `Core::Runtime(Note,
-e)` is a note for whoever runs the program that means what `e` means. A new
-note, `Note::At(file, span)`, carries a position, and the elaborator puts
-one where a person expects a step to stop, only when asked to (a flag on the
-elaboration, set by a debug-info build):
+e)` is a note for whoever runs the program that means what `e` means. One of
+these notes, `Note::At`, carries a position, a file and the bytes of it, and
+the elaborator puts one where a person expects a step to stop, only when
+asked to (a flag on the elaboration, set by a debug-info build):
 
 - a function's body, and a top-level value's;
 - a call (an application whose head is not a constructor or a primitive
   the lowering opens up);
-- each branch of an `if` and arm of a `match`, and each clause of a
+- each branch of an `if` and alternative of a `case`, and each clause of a
   handler, its `return` clause included;
 - a `let` whose right side computes (not a plain value).
 
 The lowering makes each `Note::At` a Cut `@S:a-b` statement around the
-statement it lowers to, the file as `source idyll:PKG/"src/Main.idl" =
-"/abs/path"` (Std's files under `idyll:Std/...`, at the path of the Std
-source the toolchain ships). Every pass that looks at a term's shape looks
-through the note, as Glade's Cut passes look through `@`: a debug build of
-a program is the same program.
+statement it lowers to, the file as `source idyll:App@0.1.0/"src/Main.idl" =
+"/abs/path"`. The prelude and Std have no positions yet: their functions are
+on the stack by name, with no source. Every pass that looks at a term's shape
+looks through the note, as Glade's Cut passes look through `@`: a debug build
+of a program is the same program.
 
-Names come from what the lowering already has: a lambda's or a `let`'s
-name hint, and `Note::Binds`' type, printed as Idyll prints a type
-(`Int`, `List String`). A binder the program never named (a continuation,
-a temporary) gets no name and is not shown. A definition is shown by its
-Idyll name, `double` or `Std.List.map`.
+Names come from what the lowering already has: a lambda's or a `let`'s name
+hint, and `Note::Binds`' type, printed as Idyll prints a type (`Int`,
+`List String`). A binder the program never named (a continuation, a temporary)
+gets no name and is not shown. A definition is shown by its Idyll name,
+`double` or `Std.Collections.List.map`.
 
 ## What `glade dap` does
 
 It reads a program's Cut, and gives an editor:
 
-- **Breakpoints** by line, moved to the first line at or after with code,
-  set before or after launch; and **function breakpoints** by shown name.
+- **Breakpoints** by line, on that line or one just after it that has code
+  (and refused where there is none), set before or after launch; and
+  **function breakpoints** by shown name.
 - **Steps**: continue, step in, step over, step out, pause. A step stops
   at a *boundary*, the first instruction of a position. Over and out
   compare return continuations (kept current through collections in
@@ -85,45 +88,35 @@ It reads a program's Cut, and gives an editor:
 - **Debug a function**: a launch may name a definition and give its
   arguments as Cut literals; the program is entered there rather than at
   `main` (`Vm::start_with`).
+- **Hover and watch**: the value and type of a shown name in scope, and of
+  nothing larger.
 - **Output**: what the program prints is sent as `output` events, since
   standard output is the protocol; reading the console sees its end.
 - **Failures** stop it as an exception, where it failed, inspectable but
   not resumable.
 
-The first version runs one machine with no scheduler, so a program's first
-thread operation (`spawn`, `atomically`) stops it with an error saying
-threads cannot be debugged yet. Threads are a later step: the scheduler
-would have to run each thread a slice at a time and stop all of them at a
-breakpoint, which DAP's `threads` request is made for.
+It runs one machine with no scheduler, so a program's first thread operation
+(`spawn`, `atomically`) stops it with an error saying threads can't be
+debugged yet. For that the scheduler would have to run each thread a slice at
+a time and stop all of them at a breakpoint, which DAP's `threads` request is
+made for.
 
 Not yet, either: stepping backwards (Glade's `journal` is built for it but
-not wired in), conditional breakpoints, and watch expressions beyond a
-shown name.
+not wired in), conditional breakpoints (a condition is ignored), and watching
+an expression.
 
 ## The bootstrap
 
-`IdyllBoot/`, the compiler written in Idyll, reaches the same debugger the same
-way: it writes the same positions and names into its Cut (the same
-boundaries, the same `source` symbols, the same shown names), and its
-driver's `dap` hands the session to `glade dap` as the Rust driver does.
-Everything else is Glade's, so there is nothing more for it to match. The
-tests that hold the Rust compiler to its positions (a program's Cut checked
-for a position at each boundary above) are what IdyllBoot/'s should pass as well.
+`IdyllBoot/`, the compiler written in Idyll, writes no positions and has no
+`dap` yet: its `Core` has no `Note.At`. It is to reach the same debugger the
+same way, by writing the same positions and names into its Cut and handing the
+session to `glade dap`. Everything else is Glade's.
 
-## Order of work
+## Where the tests are
 
-1. ✓ This design.
-2. ✓ Glade: `glade-dap` and `glade dap`, tested on Cut written by hand and
-   over the protocol (Glade #3).
-3. ✓ Idyll: `Note::At` and the debug-info lowering, tested by the Cut it
-   writes and by the same programs compiling to the same Cut without it
-   (#117).
-4. ✓ Idyll: `idyll dap`, the VS Code extension's debug type and its
-   **▶ Debug** link over each top-level function, and an end-to-end test
-   that sets a breakpoint in an Idyll file, stops there, and reads a local
-   (`idyll-driver/tests/dap.rs`). How `idyll dap` hands over is
-   docs/EDITOR.md, section 5.
-
-Next: threads, stepping backwards, and positions in Std and the prelude
-(written as the package's are, at the path of the Std source the toolchain
-ships), each above.
+- `compiler/idyllic/tests/debug_info.rs`: the positions and names a program
+  to debug has in its Cut, and that every program of the corpora is the same
+  program without them.
+- `idyll-driver/tests/dap.rs`: whole sessions over the protocol, a breakpoint
+  in an Idyll file and one function on its own among them.
+- `idyll-driver/tests/debug_info.rs`: `idyll build --debug-info`.

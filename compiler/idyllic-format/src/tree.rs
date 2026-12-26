@@ -780,14 +780,15 @@ impl Reader {
         })
     }
 
-    /// A literal (`@token("+")`), `name`, `name = Ctor`, `name = "text"`
+    /// A literal (`@token("+")`), `name`, `Mod.Name` (`@derive(Scythe.Lexer)`), `name = Ctor`, `name = "text"`
     /// (`@cfg(os = "linux")`), or `name(args)` (`@cfg(all(unix, not(test)))`).
     fn attr_arg(&mut self) -> Read {
         self.node(Kind::AttrArg, |r| {
             // a word (`@pub(pkg)`, `@seq(nil = ..)`), or a literal, which a
             // derive reads (`@token("+")`)
             let literal = matches!(r.nth(0), Some(Token::Str(_) | Token::Int(_) | Token::Char(_) | Token::Float(_)));
-            if !r.nth_lower(0) && !r.nth_upper(0) && !literal {
+            let path = matches!(r.nth(0), Some(Token::QualUpper(_)));
+            if !r.nth_lower(0) && !r.nth_upper(0) && !path && !literal {
                 return Err(r.stuck());
             }
             r.advance();

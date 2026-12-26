@@ -210,7 +210,6 @@ pub const STEPS: &[Step] = &[
 a <+> b = a * 10 + b"),
             ok("(1 <+> 2 <+> 3, 1 <+> 2 * 3)"),
             ok("((+ 1) 2, (10 -) 3)"),
-            ok("3 |> (* 2) |> (+ 1)"),
         ],
     },
     Step {
@@ -277,6 +276,21 @@ use Point.*"),
         ],
     },
     Step {
+        title: "Pipes",
+        section: Section::Basics,
+        text: &[
+            "`x |> f` is `f x`. When a value goes through one function after",
+            "another, a chain of pipes says so in the order it happens. Each",
+            "step is given the value as its last argument, and a pipe costs",
+            "nothing when the program runs.",
+        ],
+        examples: &[
+            ok("3 |> (* 2) |> (+ 1)"),
+            ok("use Std.Collections.List (filter, map)"),
+            ok("#[1, 2, 3, 4] |> filter (\\x -> x % 2 == 0) |> map (\\x -> x * x) |> sum"),
+        ],
+    },
+    Step {
         title: "Tuples",
         section: Section::Basics,
         text: &[
@@ -299,8 +313,8 @@ use Point.*"),
         ],
         examples: &[
             ok("record Size = { width : Int, height : Int }"),
-            ok("area : (s : [] Size) -> Int\narea s = s.width * s.height"),
-            ok("taller : (s : [] Size) -> Size\ntaller s = { s | height = s.height * 2 }"),
+            ok("area : Size -> Int\narea s = s.width * s.height"),
+            ok("taller : Size -> Size\ntaller s = { s | height = s.height * 2 }"),
             ok("area (taller (Size { width = 3, height = 4 }))"),
         ],
     },
@@ -408,7 +422,7 @@ use Maybe.*"),
         examples: &[
             ok("use Std.Collections.MArray (MArray, new, write, freeze)"),
             rejected(
-                "twice : (m : MArray Int) -> (Array Int, Array Int)\ntwice m = (freeze (write m 0 1), freeze m)",
+                "twice : MArray Int -> (Array Int, Array Int)\ntwice m = (freeze (write m 0 1), freeze m)",
                 "a linear value used more than once",
             ),
             ok("freeze (write (write (new 3 0) 0 7) 2 9)"),
@@ -420,11 +434,11 @@ use Maybe.*"),
         text: &[
             "Grades are terms of type `Grade`, so a function can take one as",
             "an argument, in braces (the next section explains those). `app`",
-            "works for a function of any grade, handed a box to match. It",
-            "hands the box on once, which is what `@linear` says.",
+            "works for a function of any grade, handed a box to match. It has",
+            "one box to give, so it asks for a function that takes it `[1]`.",
         ],
         examples: &[
-            ok("@linear\napp : {a b : Type} {r : Grade} (f : a [r] -> b) -> a [r] -> b\napp f [x] = f [x]"),
+            ok("app : {a b : Type} {r : Grade} -> ((x : [1] a [r]) -> b) -> a [r] -> b\napp f [x] = f [x]"),
             ok("app copy [4]"),
             rejected("\\(y : [1] Int) -> app copy [y]", "usage mismatch"),
         ],
@@ -489,12 +503,12 @@ use Maybe.*"),
             "`{auto d : t}` is an argument found by searching for something of",
             "type `t`: the auto binders in scope, then the definitions marked",
             "`@hint`. `t => ..` is one with no name. A record of functions,",
-            "found by its type, is what traits will be made of.",
+            "found by its type, is what a trait is: see the next step.",
         ],
         examples: &[
-            ok("record Describe (a : Type) = { describe : (x : [] a) -> String }"),
+            ok("record Describe (a : Type) = { describe : a -> String }"),
             ok("@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = showInt }"),
-            ok("say : {a : Type} -> {auto d : Describe a} -> (x : [] a) -> String\nsay x = d.describe x"),
+            ok("say : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x"),
             ok("say 42"),
         ],
     },
@@ -511,7 +525,7 @@ use Maybe.*"),
             "ever given by hand, `measure @{big} 3`.",
         ],
         examples: &[
-            ok("trait Measure (a : Type) where\n  measure : (x : [] a) -> Int\n  big : (x : [] a) -> Bool\n  big x = 10 < measure x"),
+            ok("trait Measure (a : Type) where\n  measure : a -> Int\n  big : a -> Bool\n  big x = 10 < measure x"),
             ok("instance Measure Int where\n  measure n = n"),
             ok("instance Measure a => Measure (List a) where\n  measure Nil = 0\n  measure (x :: xs) = measure x + measure xs"),
             ok("(measure (3 :: 4 :: Nil), big 12)"),
@@ -527,7 +541,7 @@ use Maybe.*"),
             "code written once for every integer type may still say `2`.",
         ],
         examples: &[
-            ok("double : {n : Type} -> Integer n => Mul n => (k : [] n) -> n
+            ok("double : {n : Type} -> Integer n => Mul n => n -> n
 double k = 2 * k"),
             ok("(double 21, double (toUInt8 200), double (toInt16 4))"),
         ],
@@ -545,7 +559,7 @@ double k = 2 * k"),
         examples: &[
             ok("doubled : {n : [] Int} -> Int\ndoubled = \\{n} -> n * 2"),
             ok("doubled {21}"),
-            ok("loud : {auto d : Measure Int} -> (x : [] Int) -> Int\nloud @{m} x = m.measure x * 10"),
+            ok("loud : {auto d : Measure Int} -> Int -> Int\nloud @{m} x = m.measure x * 10"),
             ok("loud 4"),
         ],
     },
@@ -583,7 +597,7 @@ double k = 2 * k"),
             "Write `?name` for a goal you mean to come back to. The checker",
             "says the type wanted there and what is in scope, as a warning,",
             "and the rest of the program still checks and runs; reaching the",
-            "goal stops the program, saying so.",
+            "goal stops the program, saying so. `:goals` lists those left.",
         ],
         examples: &[ok("triple : Int -> Int\ntriple n = ?todo"), ok("1 + 2")],
     },
@@ -629,11 +643,8 @@ use Rose.*"),
         text: &[
             "A function can be defined by several equations, tried in order.",
             "A pattern can be a literal, a variable, or `_` for anything.",
-            "",
-            "Matching on `n` looks at it, once for each literal it is tried",
-            "against: `[]` lets `name` do that as often as it likes.",
         ],
-        examples: &[ok("name : (n : [] Int) -> String
+        examples: &[ok("name : Int -> String
 name 0 = \"none\"
 name 1 = \"one\"
 name _ = \"many\""), ok("name 1")],
@@ -649,7 +660,7 @@ name _ = \"many\""), ok("name 1")],
         examples: &[
             ok("data Nat = Z | S Nat
 use Nat.*"),
-            ok("half : (n : [] Nat) -> Nat
+            ok("half : Nat -> Nat
 half (S (S n)) = S (half n)
 half _ = Z"),
             ok("half (S (S (S (S (S Z)))))"),
@@ -664,7 +675,7 @@ half _ = Z"),
             "the next equation.",
         ],
         examples: &[
-            ok("sign : (n : [] Int) -> Int
+            ok("sign : Int -> Int
 sign n
   | n < 0 = 0 - 1
   | n == 0 = 0
@@ -681,7 +692,7 @@ sign n
             "scope in each guard and in what the guard chooses.",
         ],
         examples: &[
-            ok("thrice : (n : [] Int) -> Int
+            ok("thrice : Int -> Int
 thrice n
   | tripled < 0 = 0 - 1
   | tripled == 0 = 0
@@ -710,14 +721,14 @@ both False _ = 0",
         section: Section::Matching,
         text: &[
             "What comes out of a value has its grade. A linear `Nat` gives a",
-            "linear field, which may not be dropped; one you may use at most",
-            "once, `[0..1]`, gives fields you need not use.",
+            "linear field, which may not be dropped; one that says nothing",
+            "gives fields you may use or not.",
         ],
         examples: &[
             rejected("isZero : (m : [1] Nat) -> Bool
 isZero Z = True
 isZero (S n) = False", "usage mismatch"),
-            ok("isZero : (m : [0..1] Nat) -> Bool
+            ok("isZero : Nat -> Bool
 isZero Z = True
 isZero (S n) = False"),
             ok("isZero (S Z)"),
@@ -733,7 +744,7 @@ isZero (S n) = False"),
         ],
         examples: &[
             ok("#[1, 2, 3]"),
-            ok("second : (xs : [] List Int) -> Int
+            ok("second : List Int -> Int
 second #[_, y] = y
 second _ = 0"),
             ok("second #[10, 20]"),
@@ -770,7 +781,7 @@ use Vec.*"),
             "to write. In the `VCons` case, the checker knows the length.",
         ],
         examples: &[
-            ok("vhead : (v : [0..1] Vec (S n) a) -> a
+            ok("vhead : Vec (S n) a -> a
 vhead (VCons x xs) = x"),
             ok("vhead (VCons 7 VNil)"),
         ],
@@ -892,14 +903,39 @@ halveNat n with parity n
             ok("@match_pattern
 two : Nat
 two = S (S Z)"),
-            rejected("label : (n : [0..1] Nat) -> String
+            rejected("label : Nat -> String
 label Z = \"zero\"
 label two = \"two\"", "the patterns do not cover every case"),
-            ok("label : (n : [0..1] Nat) -> String
+            ok("label : Nat -> String
 label Z = \"zero\"
 label two = \"two\"
 label _ = \"some\""),
             ok("label (S (S Z))"),
+        ],
+    },
+    Step {
+        title: "Codata",
+        section: Section::Matching,
+        text: &[
+            "`data` says how a value is built; `codata` says how one is",
+            "observed, by its destructors, upper case and applied with a dot.",
+            "A definition gives what each observation answers, an equation",
+            "for each, or a `cocase` with an alternative for each. Nothing is",
+            "worked out until it is asked for, so a stream may go on for ever.",
+        ],
+        examples: &[
+            ok("codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a"),
+            ok("nats : Int -> Stream Int
+(nats n).Head = n
+(nats n).Tail = nats (n + 1)"),
+            ok("(nats 5).Tail.Tail.Head"),
+            ok("evens : Int -> Stream Int
+evens n = cocase
+  Head -> n
+  Tail -> evens (n + 2)"),
+            ok("(evens 0).Tail.Tail.Head"),
         ],
     },
     // -----------------------------------------------------------------------
@@ -928,16 +964,22 @@ label _ = \"some\""),
         ],
         examples: &[
             rejected(
-                "count : (n : [] Int) -> Int
-count n = if n == 0 then 0 else count (n - 1)",
+                "count : Int -> Int
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)",
                 "count may not terminate",
             ),
-            ok("count : (n : [] Int) -> Int ! Div
-count n = if n == 0 then 0 else count (n - 1)"),
+            ok("count : Int -> Int ! Div
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)"),
             ok("count 3"),
             ok("@terminating
-countdown : (n : [] Int) -> Int
-countdown n = if n < 1 then 0 else countdown (n - 1)"),
+countdown : Int -> Int
+countdown n
+  | n < 1 = 0
+  | otherwise = countdown (n - 1)"),
             ok("countdown 3"),
         ],
     },
@@ -969,7 +1011,7 @@ use IEq.*"),
             ok("effect Ask where
   ask : () -> Int"),
             ok("sum3 : () -> Int ! Ask
-sum3 u = ask () + ask () + ask ()"),
+sum3 () = ask () + ask () + ask ()"),
             ok("handle sum3 () with
   ask _ k -> k 10"),
         ],
@@ -985,8 +1027,10 @@ sum3 u = ask () + ask () + ask ()"),
         examples: &[
             ok("effect Fail where
   fail : () -> Int"),
-            ok("safeDiv : (a : [] Int) -> (b : [] Int) -> Int ! Fail
-safeDiv a b = if b == 0 then fail () else a / b"),
+            ok("safeDiv : Int -> Int -> Int ! Fail
+safeDiv a b
+  | b == 0 = fail ()
+  | otherwise = a / b"),
             ok("handle safeDiv 7 0 with
   return x -> x
   fail _ k -> 0"),
@@ -1006,7 +1050,9 @@ safeDiv a b = if b == 0 then fail () else a / b"),
             ok("effect Choose where
   @many flip : () -> Bool"),
             ok("pick : () -> Int ! Choose
-pick u = if flip () then 1 else 10"),
+pick ()
+  | flip () = 1
+  | otherwise = 10"),
             ok("handle pick () with
   flip _ k -> k True + k False"),
         ],
@@ -1019,7 +1065,7 @@ pick u = if flip () then 1 else 10"),
             "take whatever effects the functions it is given have.",
         ],
         examples: &[
-            ok("twice : (f : [] (() -> Int ! e)) -> Int ! e
+            ok("twice : (() -> Int ! e) -> Int ! e
 twice f = f () + f ()"),
             ok("handle twice sum3 with
   ask _ k -> k 1"),
@@ -1038,10 +1084,10 @@ twice f = f () + f ()"),
             ok("effect Log where
   log : () -> ()"),
             ok("noisy : Int -> Int ! Log
-noisy n = let u = log () in n"),
-            ok("compose : (f : b -> c ! e) -> (g : a -> b ! e) -> (x : a) -> c ! e
+noisy n = let _ = log () in n"),
+            ok("compose : (b -> c ! e) -> (a -> b ! e) -> a -> c ! e
 compose f g x = f (g x)"),
-            ok("both u = compose noisy sum3 u"),
+            ok("both () = compose noisy sum3 ()"),
             ok("handle (handle both () with { ask _ k -> k 1 }) with { log _ k -> k () }"),
         ],
     },
@@ -1061,7 +1107,7 @@ compose f g x = f (g x)"),
   flip _ k -> k True + k False",
                 "these effects may be resumed more than once",
             ),
-            ok("twiceM : {e : Effect []} -> (f : [] (() -> Int ! e)) -> Int ! e
+            ok("twiceM : {e : Effect []} -> (() -> Int ! e) -> Int ! e
 twiceM f = f () + f ()"),
             ok("handle twiceM pick with
   flip _ k -> k True + k False"),
@@ -1078,7 +1124,7 @@ twiceM f = f () + f ()"),
         examples: &[
             ok("effect Asking = {Ask, Div}"),
             ok("sum6 : () -> Int ! Asking
-sum6 u = sum3 () + sum3 ()"),
+sum6 () = sum3 () + sum3 ()"),
             ok("handle sum6 () with
   ask _ k -> k 2"),
         ],
@@ -1087,10 +1133,10 @@ sum6 u = sum3 () + sum3 ()"),
         title: "The world",
         section: Section::Effects,
         text: &[
-            "The runtime handles the effects in `Eff`:",
-            "`Console`, `Fs`, `Process`, `Random`, `Time`, `Test` and `Div`.",
-            "An operation of theirs nothing else handles, it does. (The",
-            "tutorial lists them all.)",
+            "The runtime handles the effects in `Eff`: `Console`, `Fs`,",
+            "`Process`, `Net`, `Random`, `Time`, `Thread`, `Div` and more. An",
+            "operation of theirs nothing else handles, it does. (The tutorial",
+            "lists them all.)",
             "",
             "`Console` only writes strings, with `putStr`; `putStrLn` and",
             "`printInt` are prelude functions over it.",
@@ -1129,10 +1175,12 @@ dice () = intBetween 1 7"),
             "and exits with status 1.",
         ],
         examples: &[
-            ok("halve : (n : [] Int) -> Int ! Abort
-halve n = if n % 2 == 0 then n / 2 else abort \"odd\""),
+            ok("halve : Int -> Int ! Abort
+halve n
+  | n % 2 == 0 = n / 2
+  | otherwise = abort \"odd\""),
             ok("handle halve 7 with
-  abort m k -> let u = putErr m in 0"),
+  abort m k -> let _ = putErr m in 0"),
         ],
     },
     Step {
@@ -1148,7 +1196,10 @@ halve n = if n % 2 == 0 then n / 2 else abort \"odd\""),
         ],
         examples: &[
             ok("counter : () -> Int ! Mut
-counter u = let r = newRef 0 in let w = setRef r 41 in getRef r + 1"),
+counter () =
+  let r = newRef 0
+      _ = setRef r 41
+  in getRef r + 1"),
             ok("counter ()"),
         ],
     },
@@ -1163,7 +1214,7 @@ counter u = let r = newRef 0 in let w = setRef r 41 in getRef r + 1"),
         ],
         examples: &[
             ok("main : () -> () ! Eff
-main () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
+main () = let _ = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
             ok("main ()"),
         ],
     },
@@ -1212,8 +1263,9 @@ main () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
             "reaches with `use App.Math (double)`, `use Math as M` (then",
             "`M.double`), or `App.Math.double` written in full. A name is",
             "private to its module until it says `@pub(pkg)`, or `@pub` for",
-            "other packages too. The REPL is one module; `idyll run dir`",
-            "builds and runs a package. Here, the prelude's own `List`, in full:",
+            "other packages too. In a package's directory, `idyll run` builds",
+            "and runs it, and `idyll repl` has its definitions in scope. Here,",
+            "the prelude's own `List`, in full:",
         ],
         examples: &[ok("List.Nil : List Int"), ok("Maybe.Just (List.Nil : List Int)")],
     },
@@ -1221,9 +1273,9 @@ main () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
         title: "Dependencies",
         section: Section::Modules,
         text: &[
-            "`idyll init` makes a package and `idyll run` runs it, as cargo",
-            "does. Its `Idyll.toml` names what it depends on, `Util = { path =",
-            "\"../util\" }` or `Json = { git = \"...\", version = \"1.2.0\" }`,",
+            "`idyll new Hello` makes a package and `idyll test` runs its tests.",
+            "Its `Idyll.toml` names what it depends on, `Util = { path =",
+            "\"../Util\" }` or `Json = { git = \"...\", version = \"1.2.0\" }`,",
             "and `Idyll.lock` pins each git dependency's commit until",
             "`idyll update`. A package is checked against the compiled ones it",
             "uses, and only what they make `@pub` crosses, bodies and all: a",
@@ -1243,8 +1295,8 @@ main () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
             "order (`Map`, `Set`) or hashed (`HashMap`); `Std.Num` has integers,",
             "naturals with proofs about them, and `Fin` indices; and there are",
             "equality, `Maybe`, `Result`, `Either`, pairs and dependent pairs,",
-            "sorting, strings, files, and effects for exceptions, state and",
-            "generators. `:find Std.` lists it all.",
+            "sorting, strings, parsers, JSON, files, HTTP, threads, and effects",
+            "for exceptions, state and generators. `:find Std.` lists it all.",
         ],
         examples: &[
             ok("use Std.Collections.List (map, reverse)"),

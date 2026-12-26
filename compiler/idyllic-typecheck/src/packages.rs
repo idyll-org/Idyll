@@ -55,7 +55,7 @@ pub struct ImportedConstant {
 }
 
 /// What compiling a package makes: see the module docs.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CompiledPackage {
     pub name: String,
     /// the uniques it named its own things with
@@ -562,7 +562,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             exports,
             embedded,
         } = &p;
-        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns, codatas } = names;
+        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns, codatas, derives } = names;
         out.names.modules.extend(modules.iter().cloned());
         out.names.exports.extend(name_exports.iter().cloned());
         out.exports.extend(exports.iter().cloned());
@@ -574,6 +574,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.names.methods.extend(methods.iter().cloned());
         out.names.match_patterns.extend(match_patterns.iter().copied());
         out.names.codatas.extend(codatas.iter().copied());
+        out.names.derives.extend(derives.iter().cloned());
         out.uniques = out.uniques.start.min(uniques.start)..out.uniques.end.max(uniques.end);
         out.constants.extend(constants.iter().cloned());
         out.ctors.extend(ctors.iter().cloned());
