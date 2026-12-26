@@ -1015,7 +1015,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     if parts.len() > 1 && deps.tests.is_none() && !deps.extracting && !crate::parts::clash(&paths, &asts) {
         // the derives written in Idyll, run, and what they wrote added to
         // their modules (docs/ELAB.md)
-        crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
+        let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>(), &prelude);
+        crate::derive::expand(package, deps, opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
         let salts = fixity.parts.iter().map(fixity_salt).collect();
         return Ok(parted(package, deps, &asts, &prelude, &parts, entry, diagnostics, sources, (salts, fixity.own)));
     }
@@ -1029,7 +1030,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         asts
     };
     let mut asts = asts;
-    crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
+    let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>(), &prelude);
+    crate::derive::expand(package, deps, opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let own_fixities = fixity.own;
     // (in the one part's order: each module after those it uses)
     let order: Vec<usize> = match &parts[..] {
@@ -1187,6 +1189,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
                 extracts: Vec::new(),
                 hints: Vec::new(),
                 match_patterns: Vec::new(),
+                derive_macros: Vec::new(),
                 linear: false,
                 body: None,
                 modules: Vec::new(),
@@ -1197,10 +1200,11 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     // its names are bound in files of their own, never in the package's
     let mut asts = asts;
     let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
-    crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
+    let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>(), &prelude);
+    crate::derive::expand(package, deps, &opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     // the root first, then each module after those it uses, as the parts
     // come
     let mut order: Vec<usize> = parts.iter().flat_map(|p| p.modules.iter().copied()).collect();
@@ -2217,10 +2221,13 @@ fn opened(mut compiled: CompiledPackage) -> CompiledPackage {
 
 /// The names a compiled package's root module gives, as `use` brings them:
 /// not the checker's own (instances, defaults), which come with any `use`.
+/// A derive is there as it is bound, `#derive@Lexer`, apart from a type of
+/// its name.
 fn names_of(compiled: &CompiledPackage) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for (path, name, ..) in &compiled.names.exports {
-        if path.is_empty() && !name.starts_with('#') && !name.starts_with("__") && !names.contains(name) {
+    for (path, name, u, _) in &compiled.names.exports {
+        let derive = compiled.names.derives.iter().any(|(d, ..)| d == u);
+        if path.is_empty() && (derive || !name.starts_with('#')) && !name.starts_with("__") && !names.contains(name) {
             names.push(name.clone());
         }
     }
@@ -2246,7 +2253,7 @@ fn body_start(text: &str, cfg: &parser::Cfg) -> Option<usize> {
 }
 
 /// The names an entry defines, as far as reading it tells: its
-/// definitions', data types' and effects'.
+/// definitions', data types', effects' and derives'.
 fn defined_in(program: &idyllic_ast::Program) -> Vec<String> {
     use idyllic_ast::Decl;
     let mut names: Vec<String> = Vec::new();
@@ -2265,6 +2272,9 @@ fn defined_in(program: &idyllic_ast::Program) -> Vec<String> {
         match &d.node {
             Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => add(&x.node),
         }
+    }
+    for (_, x) in &program.derive_macros {
+        add(&rename::derive_key(&x.node));
     }
     names
 }
@@ -2288,10 +2298,14 @@ fn use_line(u: &idyllic_ast::Use) -> String {
 }
 
 /// `use` of `package`'s `names`, but those in `hidden`: all of them, `use
-/// P`, when none is hidden; none, when all are.
+/// P`, when none is hidden; none, when all are. (A type and a derive of one
+/// name are one name to a `use`: both, or neither.)
 fn use_some(package: &str, names: &[String], hidden: &[String]) -> Option<String> {
-    let left: Vec<&String> = names.iter().filter(|n| !hidden.contains(n)).collect();
-    if left.len() == names.len() {
+    let plain = |x: &String| x.strip_prefix(rename::DERIVE).unwrap_or(x).to_string();
+    let gone: Vec<String> = names.iter().filter(|n| hidden.contains(n)).map(plain).collect();
+    let mut left: Vec<String> = names.iter().map(plain).filter(|n| !gone.contains(n)).collect();
+    left.dedup();
+    if gone.is_empty() {
         return Some(format!("use {package}"));
     }
     if left.is_empty() {

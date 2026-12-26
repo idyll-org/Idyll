@@ -335,6 +335,9 @@ pub struct Program {
     /// the definitions `@match_pattern` lets a pattern name, which matching
     /// unfolds (docs/VIEWS.md)
     pub match_patterns: Vec<Ident>,
+    /// the functions `@derive_macro(Lexer)` makes derives of, each with the
+    /// derive's name: what `@derive(Lexer)` runs (docs/ELAB.md)
+    pub derive_macros: Vec<(Ident, Ident)>,
     /// `@linear`: an unannotated binder here is linear, `[1]`, rather than
     /// unrestricted, `[]`
     pub linear: bool,
@@ -467,8 +470,8 @@ pub struct Data {
     /// empty, when no constructor has any)
     pub ctor_attrs: Vec<Vec<LAttr>>,
     /// the derives in `@derive(..)` that are functions rather than the
-    /// compiler's own (`Lexer` is `deriveLexer`): run before renaming, by the
-    /// pipeline, which adds what they write (docs/ELAB.md)
+    /// compiler's own, `Lexer` or with a path `Scythe.Lexer`: run before
+    /// renaming, by the pipeline, which adds what they write (docs/ELAB.md)
     pub derives: Vec<Ident>,
 }
 

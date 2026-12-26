@@ -489,6 +489,8 @@ mod tests {
     fn an_attribute_is_a_line_of_its_own() {
         assert_eq!(once("@pub\nx = 1\n"), "@pub\nx = 1\n");
         assert_eq!(once("@pub x = 1\n"), "@pub\nx = 1\n");
+        assert_eq!(once("@pub @derive_macro(Lexer)\nf : Int\nf = 1\n"), "@pub\n@derive_macro(Lexer)\nf : Int\nf = 1\n");
+        assert_eq!(once("@derive(Scythe.Lexer, Debug)\ndata T = A\n"), "@derive(Scythe.Lexer, Debug)\ndata T = A\n");
         assert_eq!(once("@pub(pkg)\n@terminating\nx : Int\nx = 1\n"), "@pub(pkg)\n@terminating\nx : Int\nx = 1\n");
     }
 
