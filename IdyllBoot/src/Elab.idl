@@ -2905,10 +2905,107 @@ fallback t ctx e expected =
       in (case ins of
         (core, actual, u) ->
           (if subtype t ctx.lvl actual expected or (narrow t ctx.lvl actual expected and subtype t ctx.lvl actual expected)
-            then (core, u)
+            then (fitted t ctx.lvl core actual expected, u)
             else if postpone t ctx actual expected
               then (core, u)
               else let _ = err t "Mismatch" in (Error, u)))
+
+-- `core`, of type `actual` (in `lvl`), as a value of `expected`, which it
+-- fits (`subtype`): itself, unless it is a function that erases something a
+-- function of `expected` takes, as `never : (x : [0] Int) -> Int` is given
+-- where an `Int -> Int` is wanted. What calls the one gives it nothing for
+-- that, and what calls the other a value, and a back end holds the two apart
+-- (an erased argument is `unit`). So it is made a function that takes what
+-- `expected` says, and gives `core` what `actual` does: `let f = core in \x
+-- -> f x`, the `x` it is given erased. The `let` keeps it computed once, and
+-- where it was. Only the arrows before a result with effects are looked
+-- through, and only as far as the last one that erases more (`elab.rs`'s
+-- `fitted`).
+fitted
+   : (t : Tc)
+  -> (lvl : Int)
+  -> (core : Core)
+  -> (actual : Value)
+  -> (expected : Value)
+  -> Core ! Checks
+fitted t lvl core actual expected =
+  case fittedArrows t lvl actual expected Nil Nothing of
+    (arrows, Nothing) -> core
+    (arrows, Just last) ->
+      let kept = takeL (last + 1) arrows
+      in let n = last + 1
+      in Let "f" core (fittedLams t lvl 0 kept (fittedBody n 0 kept (Var n "f")))
+
+-- The arrows `actual` and `expected` have alike, each its name, the grade
+-- `expected` gives it, its type (where `f` and the arrows before it are
+-- bound), and whether `actual` erases it; and the last that `actual` erases
+-- and `expected` does not.
+fittedArrows
+   : (t : Tc)
+  -> (lvl : Int)
+  -> (have : Value)
+  -> (want : Value)
+  -> (acc : List (String, Value, Value, Bool))
+  -> (last : Maybe Int)
+  -> (List (String, Value, Value, Bool), Maybe Int) ! Checks
+fittedArrows t lvl have want acc last =
+  case (force t have, force t want) of
+    (Pi name icit grade it dom cod, Pi name2 icit2 grade2 it2 dom2 cod2) ->
+      if icit == icit2
+        then let i = V.lengthL acc
+             in let zero = zeroGrade t grade
+             in let last2 =
+                      (if zero and (if zeroGrade t grade2 then False else True)
+                        then Just i
+                        else last)
+             in let x = V.vvar (lvl + 1 + i) name
+             in let acc2 = (name, grade2, dom2, zero) :: acc
+             in let next = apply t cod x
+             in let e = apply t cod2 x
+             in if isComp t next or isComp t e
+               then (V.reverseL acc2, last2)
+               else fittedArrows t lvl next e acc2 last2
+        else (V.reverseL acc, last)
+    _ -> (V.reverseL acc, last)
+
+zeroGrade : (t : Tc) -> (g : Value) -> Bool ! Checks
+zeroGrade t g =
+  case constantOf t g of
+    Just c -> G.isZero c
+    Nothing -> False
+
+isComp : (t : Tc) -> (v : Value) -> Bool ! Checks
+isComp t v =
+  case force t v of
+    Value.Comp ty e -> True
+    _ -> False
+
+-- `f` applied to each of the arrows' variables, erased where it erases them.
+fittedBody
+   : (n : Int)
+  -> (i : Int)
+  -> (arrows : List (String, Value, Value, Bool))
+  -> (body : Core)
+  -> Core
+fittedBody n i Nil body = body
+fittedBody n i ((name, g, dom, zero) :: rest) body =
+  let x = Var (n - 1 - i) name
+  in fittedBody n (i + 1) rest (App body (if zero then Core.Runtime Erased x else x))
+
+-- The lambdas of the arrows, each noting the grade `expected` gives it and
+-- its type, around `body`.
+fittedLams
+   : (t : Tc)
+  -> (lvl : Int)
+  -> (i : Int)
+  -> (arrows : List (String, Value, Value, Bool))
+  -> (body : Core)
+  -> Core ! Checks
+fittedLams t lvl i Nil body = body
+fittedLams t lvl i ((name, grade, dom, zero) :: rest) body =
+  Core.Runtime
+    (Binds (constantOf t grade) (Just (quote t (lvl + 1 + i) dom)))
+    (Lam name (fittedLams t lvl (i + 1) rest body))
 
 -- ---------------------------------------------------------------------------
 -- Bindings
