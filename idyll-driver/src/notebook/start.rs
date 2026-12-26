@@ -3,6 +3,7 @@
 //! the tour and the line REPL, to choose from; and the prompt, ready
 //! at once, so that typing an expression first works as it always has.
 
+use super::library::{deletable, file_name, shown, Bin};
 use super::prompt::{Prompt, Said};
 use super::worker::{Reply, Request};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -55,12 +56,8 @@ pub struct Start {
     contents: bool,
     /// the ids of the lessons done, for the contents
     done: Vec<String>,
-    /// how a notebook is deleted: [`super::library::discard`], and in tests
-    /// the same with no system trash, so that a test never fills the real one
-    discard: fn(&Path, Option<&Path>) -> std::io::Result<super::library::Gone>,
-    /// the file of the notebooks opened lately, which a deleted notebook
-    /// leaves: none in tests, so that a test never changes the real one
-    recent: Option<PathBuf>,
+    /// how a notebook is deleted
+    bin: Bin,
     /// the notebook asked about deleting, until the answer
     deleting: Option<PathBuf>,
     /// whether a Backspace with nothing typed asks about deleting: not just
@@ -94,8 +91,7 @@ impl Start {
             plain: std::env::var_os("NO_COLOR").is_some(),
             contents: false,
             done: Vec::new(),
-            discard: if cfg!(test) { |path, library| super::library::discard_with(path, library, |_| false) } else { super::library::discard },
-            recent: if cfg!(test) { None } else { super::library::recent_file() },
+            bin: Bin::default(),
             deleting: None,
             backspace_asks: true,
         }
@@ -117,7 +113,7 @@ impl Start {
     /// The notebooks opened lately are kept in `file`.
     #[cfg(test)]
     pub fn recent_in(mut self, file: PathBuf) -> Self {
-        self.recent = Some(file);
+        self.bin.recent = Some(file);
         self
     }
 
@@ -171,9 +167,9 @@ impl Start {
                     self.delete(&path);
                     return step;
                 }
-                KeyCode::Char(c) if typing && c != 'n' => self.message = format!("kept {}", Self::file_name(&path)),
+                KeyCode::Char(c) if typing && c != 'n' => self.message = format!("kept {}", file_name(&path)),
                 _ => {
-                    self.message = format!("kept {}", Self::file_name(&path));
+                    self.message = format!("kept {}", file_name(&path));
                     return step;
                 }
             }
@@ -183,7 +179,7 @@ impl Start {
             // key, but not one held down or emptying the prompt) asks to
             // delete the notebook chosen
             KeyCode::Delete | KeyCode::Backspace if empty => match &self.items[self.selected] {
-                Item::Open(path) if Self::deletable(path) => {
+                Item::Open(path) if deletable(path) => {
                     if key.code == KeyCode::Delete || self.backspace_asks {
                         self.deleting = Some(path.clone());
                     }
@@ -227,34 +223,14 @@ impl Start {
     /// Delete the notebook at `path`: move it to the trash, take it off the
     /// list (and the notebooks opened lately), and say where it went.
     fn delete(&mut self, path: &Path) {
-        let name = Self::file_name(path);
-        let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        match (self.discard)(path, self.folder.as_deref()) {
-            Ok(gone) => {
-                if let Some(file) = &self.recent {
-                    super::library::forget_in(file, &key);
-                }
+        match self.bin.delete(path, self.folder.as_deref()) {
+            Ok(said) => {
                 self.items.retain(|i| *i != Item::Open(path.to_path_buf()));
                 self.selected = self.selected.min(self.items.len() - 1);
-                self.message = match gone {
-                    super::library::Gone::Trash => format!("moved {name} to the trash"),
-                    super::library::Gone::Folder(dir) => format!("moved {name} to {}", Self::shown(&dir)),
-                };
+                self.message = said;
             }
-            Err(e) => self.message = format!("could not delete {name}: {e}"),
+            Err(said) => self.message = said,
         }
-    }
-
-    /// Whether the start screen offers to delete `path`: only a literate
-    /// notebook, as one is opened, so that a recent list edited by hand
-    /// cannot offer to delete another kind of file.
-    fn deletable(path: &Path) -> bool {
-        idyllic::literate::is_literate(path)
-    }
-
-    /// A notebook's file name, as the question about deleting it says it.
-    fn file_name(path: &Path) -> String {
-        path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }
 
     fn style(&self, s: Style) -> Style {
@@ -263,15 +239,6 @@ impl Start {
 
     fn dim(&self) -> Style {
         self.style(Style::new().fg(Color::DarkGray))
-    }
-
-    /// How a path is shown: from `~`, where it is under the home folder.
-    fn shown(path: &Path) -> String {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
-            Some(rest) => format!("~/{}", rest.display()),
-            None => path.display().to_string(),
-        }
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
@@ -303,11 +270,11 @@ impl Start {
         frame.render_widget(Paragraph::new(below), answer);
         self.prompt.draw(frame, prompt, true, "", self.style(Style::new().fg(Color::Cyan).bold()), self.dim());
         let hint = if let Some(path) = &self.deleting {
-            format!("Delete {}? y/n", Self::file_name(path))
+            format!("Delete {}? y/n", file_name(path))
         } else if self.message.is_empty() {
             if self.contents {
                 "↑↓ choose · Enter open the lesson · Esc back · Ctrl-c leave".to_string()
-            } else if matches!(&self.items[self.selected], Item::Open(path) if Self::deletable(path)) {
+            } else if matches!(&self.items[self.selected], Item::Open(path) if deletable(path)) {
                 "↑↓ choose · Enter open · ⌫ delete · or type an entry at the prompt · Ctrl-c leave".to_string()
             } else {
                 "↑↓ choose · Enter open · or type an entry at the prompt · :tour the tour · Ctrl-c leave".to_string()
@@ -334,11 +301,11 @@ impl Start {
             let (name, about) = match item {
                 Item::New => (
                     "New notebook".to_string(),
-                    self.folder.as_deref().map_or_else(String::new, |f| format!("in {}", Self::shown(f))),
+                    self.folder.as_deref().map_or_else(String::new, |f| format!("in {}", shown(f))),
                 ),
                 Item::Open(p) => (
                     p.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
-                    p.parent().map_or_else(String::new, Self::shown),
+                    p.parent().map_or_else(String::new, shown),
                 ),
                 Item::Learn => (
                     "Learn".to_string(),
@@ -527,7 +494,7 @@ mod tests {
         assert_eq!(s.items()[s.selected], Item::Tour, "the next item is chosen");
         assert_eq!(std::fs::read_to_string(dir.join("recent")).ok().as_deref(), Some("/else/other.lidl\n"));
         let rows = drawn(&mut s);
-        let said = format!(" moved notes.lidl to {}", Start::shown(&dir.join(".trash")));
+        let said = format!(" moved notes.lidl to {}", shown(&dir.join(".trash")));
         assert!(rows.iter().any(|r| r.trim_end() == said), "{}", rows.join("\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -535,7 +502,7 @@ mod tests {
     #[test]
     fn a_notebook_that_cannot_be_deleted_says_so() {
         let (dir, notes, mut s) = scratch("fails");
-        s.discard = |_, _| Err(std::io::Error::other("no room"));
+        s.bin.discard = |_, _| Err(std::io::Error::other("no room"));
         s.key(key(KeyCode::Delete));
         s.key(key(KeyCode::Char('y')));
         assert!(notes.is_file());

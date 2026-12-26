@@ -388,6 +388,14 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         screen = Screen::Start(start);
                         continue;
                     }
+                    if let Some(said) = step.deleted {
+                        // (the notebook is gone, and is not saved again)
+                        let mut start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent()));
+                        start.say(said);
+                        let _ = to_worker.send(start.load());
+                        screen = Screen::Start(start);
+                        continue;
+                    }
                     if step.quit {
                         // (nothing to check any more: only saved)
                         let _ = view.save_now();
