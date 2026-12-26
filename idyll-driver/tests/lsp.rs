@@ -982,6 +982,123 @@ pick n
     s.stop();
 }
 
+/// A module with every way to write the name of a type.
+const KINDS: &str = "\
+use Std.Collections.Vector (Vector)
+use Std.Exn (Exn)
+
+data Tree a = Leaf | Node (Tree a) a (Tree a)
+
+record Point = { x : Float, y : Float }
+
+Count : Type
+Count = Int
+
+Pair : Type -> Type
+Pair a = (a, a)
+
+trait Draw (a : Type) where
+  draw : a -> String
+
+effect Log where
+  log : String -> ()
+
+builtins : Int -> String -> Bool -> UInt8 -> ()
+builtins a b c d = ()
+
+given : Vector Int -> List Int -> Array Int -> Int64 -> ()
+given a b c d = ()
+
+own : Draw b => Tree b -> Point -> Count -> Pair Int -> ()
+own a b c d = ()
+
+rows : {e : Effect} -> (() -> () ! {Log, Exn String, Div | e}) -> ()
+rows f = ()
+
+graded : {t : Type} -> {r : Grade} -> ((x : [r] t) -> Int) -> ()
+graded f = ()
+";
+
+/// What hovering over `name` says, where it is first a whole word after
+/// `after` in [`KINDS`]: the code of the hover, and the line under it.
+fn said_of(s: &mut Server, after: &str, name: &str) -> (String, String) {
+    let from = KINDS.find(after).unwrap_or_else(|| panic!("no {after}")) + after.len();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let at = KINDS[from..]
+        .match_indices(name)
+        .map(|(i, _)| from + i)
+        .find(|&i| !KINDS[..i].ends_with(word) && !KINDS[i + name.len()..].starts_with(word))
+        .unwrap_or_else(|| panic!("no {name} after {after}"));
+    let line = KINDS[..at].matches('\n').count();
+    let column = at - KINDS[..at].rfind('\n').map_or(0, |i| i + 1);
+    let h = s.at("textDocument/hover", "Kinds", line as u32, column as u32, json!({}));
+    let shown = h["contents"]["value"].as_str().unwrap_or_else(|| panic!("nothing over {name} after {after}: {h}")).to_string();
+    let (code, rest) = shown.strip_prefix("```idyll\n").and_then(|t| t.split_once("\n```")).unwrap_or_else(|| panic!("{shown}"));
+    (code.to_string(), rest.trim().lines().next().unwrap_or_default().to_string())
+}
+
+#[test]
+fn hovering_over_a_type_says_its_kind() {
+    let mut s = Server::start_files("kinds", &[], &[("Kinds.idl", KINDS)]);
+    let problems = s.diagnostics("Kinds", |_| true);
+    assert!(problems.iter().all(|d| d["severity"] != 1), "{problems:?}");
+
+    // the compiler's own, which no module declares
+    for name in ["Int", "String", "Bool", "UInt8"] {
+        let (code, what) = said_of(&mut s, "builtins : ", name);
+        assert_eq!((code, what.as_str()), (format!("{name} : Type"), "*built-in type*"));
+    }
+    assert_eq!(said_of(&mut s, "{ x : ", "Float").0, "Float : Type");
+    assert_eq!(said_of(&mut s, "{e : ", "Effect").0, "Effect : Type");
+    assert_eq!(said_of(&mut s, "{r : ", "Grade").0, "Grade : Type");
+    assert_eq!(said_of(&mut s, "Exn String, ", "Div"), ("Div : Effect".into(), "*built-in effect*".into()));
+    assert_eq!(said_of(&mut s, "Count : ", "Type").0, "Type : Type 1");
+
+    // Std's and the prelude's
+    for name in ["Vector", "List"] {
+        assert_eq!(said_of(&mut s, "given : ", name).0, format!("{name} : (a : Type) -> Type"));
+    }
+    assert!(said_of(&mut s, "given : ", "Array").0.ends_with("-> Type"));
+    assert_eq!(said_of(&mut s, "given : ", "Int64").0, "Int64 : Type");
+    assert_eq!(said_of(&mut s, "{Log, ", "Exn").0, "Exn : (e : Type) -> Effect");
+
+    // the package's
+    assert_eq!(said_of(&mut s, "own : ", "Draw").0, "Draw : (a : Type) -> Type");
+    assert_eq!(said_of(&mut s, "own : ", "Tree").0, "Tree : (a : Type) -> Type");
+    assert_eq!(said_of(&mut s, "own : ", "Point").0, "Point : Type");
+    assert_eq!(said_of(&mut s, "own : ", "Count").0, "Count : Type");
+    assert_eq!(said_of(&mut s, "own : ", "Pair").0, "Pair : Type -> Type");
+    assert_eq!(said_of(&mut s, "! {", "Log").0, "Log : Effect");
+    s.stop();
+}
+
+#[test]
+fn hovering_over_a_type_variable_says_its_kind() {
+    let mut s = Server::start_files("variables", &[], &[("Kinds.idl", KINDS)]);
+    // bound in a signature, where it is bound and where it is used
+    assert_eq!(said_of(&mut s, "graded : ", "t").0, "t : Type");
+    assert_eq!(said_of(&mut s, "(x : [r] ", "t").0, "t : Type");
+    assert_eq!(said_of(&mut s, "(x : [", "r").0, "r : Grade");
+    assert_eq!(said_of(&mut s, "Div | ", "e").0, "e : Effect");
+    // one a signature mentions and does not bind
+    assert_eq!(said_of(&mut s, "own : Draw b => Tree ", "b").0, "b : Type");
+    // a data type's, a trait's
+    assert_eq!(said_of(&mut s, "Node (Tree a) ", "a").0, "a : Type");
+    assert_eq!(said_of(&mut s, "trait Draw (", "a").0, "a : Type");
+
+    // and none is hinted where it is bound: `data Tree a` has room for no more
+    let kinds = s.uri("Kinds");
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 99, "character": 0 } });
+    let hints = s.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": kinds }, "range": whole }));
+    let on: Vec<u64> = hints.as_array().unwrap().iter().map(|h| h["position"]["line"].as_u64().unwrap()).collect();
+    let signature = |l: &u64| {
+        let line = KINDS.lines().nth(*l as usize).unwrap();
+        line.contains(" : ") || line.starts_with("data") || line.starts_with("trait")
+    };
+    assert!(!on.iter().any(signature), "{hints}");
+    s.stop();
+}
+
 /// The tokens of `Main`, each its text and its type's name.
 fn coloured(s: &mut Server, text: &str) -> Vec<(String, &'static str)> {
     let main = s.uri("Main");
