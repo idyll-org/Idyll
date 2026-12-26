@@ -299,6 +299,7 @@ dependencies = [
 name = "idyll-props"
 version = "0.1.0-alpha"
 dependencies = [
+ "idyll-eval",
  "idyllic",
  "idyllic-ast",
  "idyllic-builtins",
@@ -314,6 +315,7 @@ dependencies = [
  "idyllic-scc",
  "idyllic-span",
  "idyllic-typecheck",
+ "idyllic-world",
  "proptest",
 ]
 

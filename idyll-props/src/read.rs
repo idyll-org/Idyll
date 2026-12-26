@@ -30,7 +30,7 @@ pub fn tokens(src: &str) -> String {
 /// A dump with what is named after where it is in the text -- an instance
 /// with no name of its own, `#instance@<offset>`; `_ = e`'s; a section's
 /// parameter; what a lambda matches -- named alike.
-fn unplaced(dump: &str) -> String {
+pub fn unplaced(dump: &str) -> String {
     let mut out = String::with_capacity(dump.len());
     let mut rest = dump;
     let marks = ["#instance@", "#_@", "#section@", "#match@"];

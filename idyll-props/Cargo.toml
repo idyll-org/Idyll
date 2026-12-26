@@ -13,6 +13,7 @@ publish = false
 [workspace]
 
 [dependencies]
+idyll-eval = { path = "../idyll-eval" }
 idyllic = { path = "../compiler/idyllic" }
 idyllic-ast = { path = "../compiler/idyllic-ast" }
 idyllic-builtins = { path = "../compiler/idyllic-builtins" }
@@ -27,6 +28,7 @@ idyllic-rename = { path = "../compiler/idyllic-rename" }
 idyllic-scc = { path = "../compiler/idyllic-scc" }
 idyllic-span = { path = "../compiler/idyllic-span" }
 idyllic-typecheck = { path = "../compiler/idyllic-typecheck" }
+idyllic-world = { path = "../compiler/idyllic-world" }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [dev-dependencies]
