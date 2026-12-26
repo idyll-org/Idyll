@@ -2250,6 +2250,15 @@ pub fn check_module_placed(
         tc.name_meanings(m, deps);
     }
     let ctx = Ctx::initial(&tc);
+    // (the prelude's definitions with a slot, in order, which their code
+    // names by it: see `prelude_lets`)
+    let prelude_slots: Vec<(usize, String)> = (m.groups.iter())
+        .filter_map(|g| match g {
+            hir::BindGroup::NonRec(b) => b.name.unique.filter(|u| in_prelude.contains(u)).map(|u| (u, b.name.text.clone())),
+            _ => None,
+        })
+        .collect();
+    tc.recursions = Rc::new(deps.iter().map(|p| judging::Recursions::of(p, &ctx, &prelude_slots)).collect());
     let ctx = tc.import(&ctx, deps);
     // native types first, which the data types and effects may mention; and
     // native operations once those are known, as their types may mention them
