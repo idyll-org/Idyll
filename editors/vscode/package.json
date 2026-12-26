@@ -1,7 +1,7 @@
 {
 	"name": "idyll",
 	"displayName": "Idyll",
-	"description": "Language support for Idyll: syntax highlighting, a test runner and a debugger (`idyll dap`, with a \"▶ Debug\" link above each function); and, from the language server (`idyll lsp`), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
+	"description": "Language support for Idyll and literate Idyll (`.lidl`, Markdown with Idyll cells): syntax highlighting, a test runner and a debugger (`idyll dap`, with a \"▶ Debug\" link above each function); and, from the language server (`idyll lsp`), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
 	"version": "0.1.0",
 	"publisher": "ChrisMcDearman",
 	"repository": {
@@ -23,6 +23,11 @@
 				"editor.defaultFormatter": "ChrisMcDearman.idyll",
 				"editor.formatOnSave": true,
 				"editor.semanticHighlighting.enabled": true
+			},
+			"[literate-idyll]": {
+				"editor.defaultFormatter": "ChrisMcDearman.idyll",
+				"editor.formatOnSave": true,
+				"editor.semanticHighlighting.enabled": true
 			}
 		},
 		"languages": [
@@ -36,6 +41,17 @@
 					".idl"
 				],
 				"configuration": "./language-configuration.json"
+			},
+			{
+				"id": "literate-idyll",
+				"aliases": [
+					"Literate Idyll",
+					"literate idyll"
+				],
+				"extensions": [
+					".lidl"
+				],
+				"configuration": "./language-configuration-literate.json"
 			}
 		],
 		"grammars": [
@@ -43,6 +59,15 @@
 				"language": "idyll",
 				"scopeName": "source.idyll",
 				"path": "./syntaxes/idyll.tmLanguage.json"
+			},
+			{
+				"language": "literate-idyll",
+				"scopeName": "text.literate-idyll",
+				"path": "./syntaxes/literate-idyll.tmLanguage.json",
+				"embeddedLanguages": {
+					"meta.embedded.block.idyll": "idyll",
+					"meta.embedded.block.toml": "toml"
+				}
 			}
 		],
 		"themes": [
@@ -105,34 +130,34 @@
 			{
 				"command": "idyll.testFunction",
 				"title": "Idyll: Run Test",
-				"enablement": "editorLangId == idyll"
+				"enablement": "editorLangId == idyll || editorLangId == literate-idyll"
 			},
 			{
 				"command": "idyll.showIr",
 				"title": "Idyll: Show IR (HIR, Core, Cut, AxCut)…",
-				"enablement": "editorLangId == idyll"
+				"enablement": "editorLangId == idyll || editorLangId == literate-idyll"
 			},
 			{
 				"command": "idyll.debugFunction",
 				"title": "Idyll: Debug Function…",
-				"enablement": "editorLangId == idyll"
+				"enablement": "editorLangId == idyll || editorLangId == literate-idyll"
 			}
 		],
 		"menus": {
 			"editor/context": [
 				{
 					"command": "idyll.testFunction",
-					"when": "editorLangId == idyll",
+					"when": "editorLangId == idyll || editorLangId == literate-idyll",
 					"group": "idyll@0"
 				},
 				{
 					"command": "idyll.debugFunction",
-					"when": "editorLangId == idyll",
+					"when": "editorLangId == idyll || editorLangId == literate-idyll",
 					"group": "idyll@0"
 				},
 				{
 					"command": "idyll.showIr",
-					"when": "editorLangId == idyll",
+					"when": "editorLangId == idyll || editorLangId == literate-idyll",
 					"group": "idyll@1"
 				}
 			]
@@ -154,6 +179,9 @@
 		"breakpoints": [
 			{
 				"language": "idyll"
+			},
+			{
+				"language": "literate-idyll"
 			}
 		],
 		"debuggers": [
@@ -161,14 +189,15 @@
 				"type": "idyll",
 				"label": "Idyll",
 				"languages": [
-					"idyll"
+					"idyll",
+					"literate-idyll"
 				],
 				"configurationAttributes": {
 					"launch": {
 						"properties": {
 							"program": {
 								"type": "string",
-								"description": "What to debug: a package's directory (one with an Idyll.toml) or a single .idl file. Left out, the directory `cwd` names, or the workspace's.",
+								"description": "What to debug: a package's directory (one with an Idyll.toml) or a single .idl (or literate .lidl) file. Left out, the directory `cwd` names, or the workspace's.",
 								"default": "${workspaceFolder}"
 							},
 							"args": {
@@ -228,7 +257,7 @@
 									},
 									"file": {
 										"type": "string",
-										"description": "The .idl file it is defined in, to tell it from another of the same name in another module."
+										"description": "The .idl (or .lidl) file it is defined in, to tell it from another of the same name in another module."
 									},
 									"result": {
 										"type": "string",
@@ -283,7 +312,7 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"scripts": {
-		"test": "node --test test/resolve.test.js test/arguments.test.js test/themes.test.js",
+		"test": "node --test test/resolve.test.js test/arguments.test.js test/themes.test.js test/literate.test.js",
 		"test:e2e": "node test/e2e/run.js"
 	},
 	"devDependencies": {

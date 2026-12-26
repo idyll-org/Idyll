@@ -7,7 +7,8 @@
 //! Where several things are bound at one place they are renamed together:
 //! a trait's method with its record's projection and its default, a
 //! record's field with the projection that reads it, a data type with the
-//! constructor of the same name. A name is renamed only to another of its
+//! constructor of the same name, a derive with the type or trait of its name
+//! that one `use` brings with it. A name is renamed only to another of its
 //! class (lower case, upper case, an operator, a constructor operator),
 //! never to a keyword, and only if it is the package's own. And only if the
 //! package means the same after it as before: renamed again with the new
@@ -17,6 +18,7 @@
 //! or shadowing what a use under it means), is found.
 
 use super::names::{short, Index, Kind, Read};
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -24,10 +26,6 @@ use std::path::PathBuf;
 
 /// What `idyll rename --json` writes: its `format`.
 pub const FORMAT: &str = "idyll-rename/1";
-
-/// Words the parser reads as keywords where they start a declaration or a
-/// clause, though the lexer takes them for names.
-const SOFT_KEYWORDS: &[&str] = &["trait", "instance", "record", "infix", "infixl", "infixr", "return"];
 
 /// One change to one file: the bytes `span` of it become `text`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +82,8 @@ fn token(s: &str) -> Option<Token> {
 /// class, and no keyword.
 fn check_name(old: &str, new: &str) -> Result<(), String> {
     let class = token(old).as_ref().and_then(Class::of).ok_or_else(|| format!("`{old}` is not a name that can be renamed"))?;
-    if SOFT_KEYWORDS.contains(&new) {
+    // (one the lexer takes for a name, and the parser for a keyword)
+    if Soft::of(new).is_some() {
         return Err(format!("`{new}` is a keyword"));
     }
     match token(new) {
@@ -136,10 +135,10 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
         .ok_or_else(|| format!("there is no name at byte {at} of {file}"))?;
     let old = &text[here.span.0..here.span.1];
     let unique = if here.binds { index.defined_at(this, here.span).unwrap_or(here.unique) } else { here.unique };
-    if !index.own.contains(&unique) {
+    if !index.own(unique) {
         let whose = match index.external.get(&unique) {
             Some((module, ..)) => module.clone(),
-            None => "the prelude".to_string(),
+            None => "Idyll itself".to_string(),
         };
         return Err(format!("`{old}` is defined outside the package, in {whose}, and cannot be renamed here"));
     }
@@ -162,6 +161,16 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
             }
         }
     }
+    // a derive and what else one `use` brings by its name, `use Std.Macro
+    // (Reflect)`: one name is written there for both
+    let derive = |u: usize| index.info.get(&u).is_some_and(|i| i.kind == Kind::Derive);
+    for (i, d) in index.occs.iter().enumerate().filter(|(_, o)| !o.binds && derive(o.unique)) {
+        let here = |o: &&super::names::Occ| (o.module, o.span) == (d.module, d.span) && o.unique != d.unique;
+        for o in index.occs[..i].iter().rev().take_while(|o| (o.module, o.span) == (d.module, d.span)).chain(index.occs[i..].iter().take_while(|o| (o.module, o.span) == (d.module, d.span))).filter(here) {
+            twins.entry(d.unique).or_default().push(o.unique);
+            twins.entry(o.unique).or_default().push(d.unique);
+        }
+    }
     let mut group: BTreeSet<usize> = BTreeSet::from([unique]);
     let mut todo = vec![unique];
     while let Some(u) = todo.pop() {
@@ -175,7 +184,7 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
             }
         }
     }
-    if let Some(&v) = group.iter().find(|v| !index.own.contains(v)) {
+    if let Some(&v) = group.iter().find(|v| !index.own(**v)) {
         let name = index.info.get(&v).map_or(old.to_string(), |i| short(&i.text).to_string());
         return Err(format!("`{old}` is `{name}` from outside the package as well, and cannot be renamed here"));
     }
@@ -186,10 +195,11 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
     // what a fixity declaration of the package says of it, which is said
     // of its spelling
     for m in 0..read.modules.len() {
-        let text = &analysis.sources.file(m).text;
-        if !text.contains(old) {
+        let file = analysis.sources.file(m);
+        if !file.text.contains(old) {
             continue;
         }
+        let text = &*idyllic::literate::code(&file.name, &file.text);
         let lexed = idyllic_lexer::tokenize(text);
         let laid_out = idyllic_layout::layout(&idyllic_span::LineIndex::new(text), &lexed.tokens);
         for (op, _) in idyllic_parser::fixity::declared(&laid_out.tokens) {

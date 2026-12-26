@@ -8,8 +8,8 @@
 --     let ignored = repeatN n (\(u : ()) -> modify r (\(x : Int) -> x + 1)) in
 --     getRef r
 --
--- `Ref`, `newRef`, `getRef` and `setRef` are the prelude's, and always in
--- scope; this module is the handful of things made of them.
+-- `Ref`, `newRef`, `getRef` and `setRef` are in scope everywhere, through
+-- the prelude; the handful of things made of them a `use` brings.
 --
 -- Every one of them is the effect `Mut`, so a function that changes a cell
 -- says so in its type, and one that does not still reads as pure. A cell may
@@ -18,47 +18,72 @@
 -- through a cell. A cell only one place ever holds is better a linear one,
 -- changed with no effect at all: see `Std.St`.
 
+-- Mutable cells: a `Ref` is a cell that may be shared, held
+-- in many places at once, and what is put in it is seen through every one
+-- of them. Making, reading and writing one is the effect `Mut`, which the
+-- runtime does itself: it has no operations a handler could take, its
+-- cells being the runtime's own. (A cell no one else holds is a linear
+-- one instead, with no effect: `Std.Collections.MArray`.)
+@pub
+effect Mut where
+
+@pub
+@native
+Ref : (a : [1] Type) -> Type
+
+-- A new cell holding `x`.
+@pub
+@native
+newRef : {a : Type} -> (x : [] a) -> Ref a ! Mut
+
+-- What a cell holds.
+@pub
+@native
+getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
+
+-- Put `x` in a cell, in place of what it held.
+@pub
+@native
+setRef : {a : Type} -> (r : [1] Ref a) -> (x : [] a) -> () ! Mut
+
 -- `f` of what the cell holds, put in it.
 @pub
-modify : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> () ! {Mut | e}
+modify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> () ! {Mut | e}
 modify r f = setRef r (f (getRef r))
 
 -- `x` put in the cell, and what it held given back.
 @pub
-swap : {a : Type} -> (r : Ref a) -> (x : [] a) -> a ! Mut
+swap : {a : Type} -> Ref a -> a -> a ! Mut
 swap r x =
-  let
-    old = getRef r
-    ignored = setRef r x
+  let old = getRef r
+      ignored = setRef r x
   in old
 
 -- `f` of what the cell holds, put in it, and what it held given back.
 @pub
-getAndModify : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> a ! {Mut | e}
+getAndModify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 getAndModify r f =
-  let
-    old = getRef r
-    ignored = setRef r (f old)
+  let old = getRef r
+      ignored = setRef r (f old)
   in old
 
 -- `f` of what the cell holds, put in it, and given back.
 @pub
-modifyAndGet : {a : Type} -> (r : Ref a) -> (f : (x : a) -> a ! {Mut | e}) -> a ! {Mut | e}
+modifyAndGet : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 modifyAndGet r f =
-  let
-    next = f (getRef r)
-    ignored = setRef r next
+  let next = f (getRef r)
+      ignored = setRef r next
   in next
 
 -- `n` added to a counter, and the new total given back.
 @pub
-bump : {a : Type} -> Add a => (r : Ref a) -> (n : a) -> a ! Mut
+bump : {a : Type} -> Add a => Ref a -> a -> a ! Mut
 bump r n = modifyAndGet r (\(x : a) -> x + n)
 
 -- `act` done `n` times, for what it does: the loop a cell usually wants.
 @pub
 @terminating
-repeatN : {a : Type} -> (n : Int) -> (act : (u : ()) -> a ! e) -> () ! e
+repeatN : {a : Type} -> Int -> (() -> a ! e) -> () ! e
 repeatN n act
   | n <= 0 = ()
   | otherwise = let ignored = act () in repeatN (n - 1) act

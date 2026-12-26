@@ -111,6 +111,59 @@ fn a_partial_application_waits_for_the_rest() {
     has(&text, "<cocase {\n    apply(a_N: i64; k_N: ptr) =>\n      idyll:Main/add(1, a_N; k_N)\n  } | μ̃ f_N: ptr.\n    <f_N | apply(2; μ̃ answer_N: i64.");
 }
 
+/// Functions a pipeline is made of: one given all it takes, and one given
+/// all but the list it is piped.
+const STAGES: &str = "scale : Int -> List Int -> List Int\n\
+                      scale k Nil = Nil\n\
+                      scale k (x :: xs) = x * k :: scale k xs\n\n\
+                      total : List Int -> Int\n\
+                      total Nil = 0\n\
+                      total (x :: xs) = x + total xs\n\n";
+
+#[test]
+fn a_pipe_is_the_call_it_makes() {
+    // `x |> f` and `f <| x` are `f x`: each stage is the call it would be
+    // written as, with no object made of `scale 2` and no call of the
+    // prelude's pipes, which are left out
+    let nested = lowered(&format!("{STAGES}f : List Int -> Int\nf xs = total (scale 3 (scale 2 xs))\n\nf (1 :: 2 :: Nil)\n"));
+    let forward = lowered(&format!("{STAGES}f : List Int -> Int\nf xs = xs |> scale 2 |> scale 3 |> total\n\nf (1 :: 2 :: Nil)\n"));
+    let backward = lowered(&format!("{STAGES}f : List Int -> Int\nf xs = total <| scale 3 <| scale 2 xs\n\nf (1 :: 2 :: Nil)\n"));
+    has(&nested, "idyll:Main/scale(2, xs_N; μ̃ v_N: ptr.");
+    assert_eq!(forward, nested);
+    assert_eq!(backward, nested);
+    // and so is what a pipe gives, given more
+    let add = "add : Int -> Int -> Int\nadd a b = a + b\n\n";
+    assert_eq!(lowered(&format!("{add}(5 |> add) 6\n")), lowered(&format!("{add}add 5 6\n")));
+    // and one in a function of several equations, which is compiled as a
+    // recursive definition is
+    let equations = |body: &str| lowered(&format!("p : Maybe Int -> (Int -> Int) -> Int\np Nothing f = 0\np (Just n) f = {body}\n\np (Just 1) (\\n -> n)\n"));
+    assert_eq!(equations("n |> f"), equations("f n"));
+    // as is a section, which is given its operand where it is called; but
+    // a pipe given less is the prelude's function, waiting for the rest
+    let section = lowered(&format!("{STAGES}let g = (|> total) in g (1 :: Nil)\n"));
+    has(&section, "apply(v_section_N_N: ptr; k_N: ptr) ! {} =>\n      idyll:Main/total(v_section_N_N; k_N)");
+    let partial = lowered(&format!("{STAGES}let g = (|>) (1 :: Nil) in g total\n"));
+    has(&partial, "def idyll:Prelude/\"|>\"");
+}
+
+#[test]
+fn a_pipe_computes_what_it_is_given_first() {
+    // `x |> f` computes `x` before `f`, which `f x` would not: where both
+    // do something, `x` is bound first
+    let src = "tick : Int -> Int ! Console\n\
+               tick n =\n  let\n    u = printInt n\n  in n\n\n\
+               pick : Int -> (Int -> Int) ! Console\n\
+               pick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\n\
+               main : () -> () ! Console\n\
+               main u = printInt (tick 1 |> pick 2)\n";
+    let text = lowered(src);
+    has(&text, "idyll:Main/tick(1; μ̃ x_N: i64.\n    idyll:Main/pick(2; μ̃ r_N: ptr.");
+    assert!(!text.contains("\"|>\""), "{text}");
+    // `f <| x` computes `f` first, as `f x` does
+    let text = lowered(&src.replace("tick 1 |> pick 2", "pick 2 <| tick 1"));
+    has(&text, "idyll:Main/pick(2; μ̃ r_N: ptr.\n    idyll:Main/tick(1; μ̃ v_N: i64.");
+}
+
 #[test]
 fn a_recursive_definition_inside_another_is_lifted() {
     let nat = "data Nat = Z | S Nat\n\nuse Nat.*\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\n";
@@ -197,8 +250,9 @@ main () = putStrLn (first (listDir \".\"))
 
 /// The programs of type families, and of types a program has at run time
 /// and not, and those a tutorial of dependent types has: each lowers, or is refused for what `-- refused` says it does.
-/// What those that lower do on Glade and Silo is held to the reference
-/// interpreter by `idyll-eval`'s tests, and the Cut itself to front/'s.
+/// What those that lower do is held to the reference interpreter in
+/// `idyll-eval/`: on Glade by `tests/spec.rs`, on the back end's reference
+/// machines by `tests/machines.rs`, and on Glade and Silo by the Cut corpus.
 #[test]
 fn a_program_of_type_families_is_lowered_or_refused() {
     let mut wrong = Vec::new();
@@ -475,9 +529,10 @@ fn a_package_with_a_version_is_named_with_it() {
     let out = pipeline::check_package_with(&source, pipeline::Deps::default(), &Options { debug: false, style: OutputStyle::PLAIN, live: false }, true);
     assert!(!out.has_errors(), "{:#?}", out.diagnostics);
     let mut checked = out.checked.expect("checked");
+    idyllic_typecheck::packages::link(&mut checked, &[&*idyllic::stdlib::compiled()]);
     let text = idyllic_cut::lower::lower(&mut checked, "Util@0.1.0").expect("lowers").to_string();
     has(&text, "def idyll:Util@0.1.0/double (");
-    // the prelude has none
+    // Std has none
     has(&text, "idyll:Prelude/showInt");
 }
 
@@ -728,6 +783,13 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         let mut most = 0;
         while running.try_wait().expect("it runs").is_none() {
             let said = std::fs::read_to_string(&status).unwrap_or_default();
+            // (a process just started may still be seen with the memory of the
+            // one that started it, this test's, which is under that one's
+            // name: Linux tells the parent to go on before the child has let
+            // go of what the two share)
+            if !said.starts_with("Name:\tloop\n") {
+                continue;
+            }
             let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
             most = most.max(kb.unwrap_or(0));
             std::thread::sleep(std::time::Duration::from_millis(1));

@@ -65,6 +65,7 @@
 //! member takes those with `version.workspace = true` and
 //! `util = { workspace = true }`; see [`crate::workspace`].
 
+use idyllic::naming;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -195,6 +196,17 @@ pub struct Manifest {
     pub problems: Vec<String>,
     /// `[build]`: how much of a build runs at once (see [`crate::jobs`]).
     pub build: crate::jobs::BuildSection,
+    /// `[lint]`: the lints `idyll lint` leaves out, and those it fails on
+    /// (see [`crate::lint`]).
+    pub lint: LintSection,
+}
+
+/// What a manifest's `[lint]` says: `allow = ["ctor-prefix"]`,
+/// `deny = ["guards"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LintSection {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
 }
 
 /// What a workspace's root manifest says about the workspace -- see
@@ -394,7 +406,13 @@ impl PackageGraph {
         };
         let mut roots = Vec::new();
         for entry in entries {
-            let id = builder.visit(entry)?;
+            let id = match builder.visit(entry) {
+                Ok(id) => id,
+                Err(d) => {
+                    builder.resolver.warnings = builder.warnings;
+                    return Err(d);
+                }
+            };
             if !roots.contains(&id) {
                 roots.push(id);
             }
@@ -447,6 +465,9 @@ pub struct Resolver {
     /// Set when a decision already made had to be raised, so that whatever the
     /// earlier requirement resolved to is resolved again.
     pub reresolve: bool,
+    /// What the manifests had to say, when the graph could not be built:
+    /// [`PackageGraph::warnings`] otherwise. A misspelt key is often why.
+    pub warnings: Vec<String>,
 }
 
 /// How a run resolves dependencies: `--offline`, `--locked`, and whether this
@@ -492,6 +513,7 @@ impl Resolver {
             origins: HashMap::new(),
             releases: HashMap::new(),
             reresolve: false,
+            warnings: Vec::new(),
         }
     }
 
@@ -694,6 +716,11 @@ impl Builder<'_> {
 
         let manifest = Manifest::load(&canon).map_err(|e| io_diag(&canon, e))?;
         if let Some(m) = &manifest {
+            for said in m.warnings_in(&canon) {
+                if !self.warnings.contains(&said) {
+                    self.warnings.push(said);
+                }
+            }
             let problem = if !m.is_package {
                 Some(format!(
                     "{} is a workspace with no package of its own: build its members \
@@ -711,15 +738,6 @@ impl Builder<'_> {
                 });
             }
         }
-        if let Some(m) = &manifest {
-            let where_ = crate::workspace::shown(&canon.join("Idyll.toml"));
-            for w in &m.warnings {
-                let said = format!("{where_}: {w}");
-                if !self.warnings.contains(&said) {
-                    self.warnings.push(said);
-                }
-            }
-        }
         let name = manifest
             .as_ref()
             .map(|m| m.name.clone())
@@ -731,6 +749,8 @@ impl Builder<'_> {
                 label: "here".to_string(),
             });
         }
+
+        check_directory_name(&canon, &name.to_string(), self.resolver)?;
 
         self.stack.push((canon.clone(), name.clone()));
 
@@ -870,6 +890,12 @@ pub fn is_package_name(name: &str) -> bool {
     cs.next().is_some_and(|c| c.is_ascii_uppercase()) && cs.all(|c| c.is_ascii_alphanumeric())
 }
 
+/// A package name to suggest for `name`: [`as_package_name`], if that is one
+/// a package can have.
+pub fn suggested_name(name: &str) -> Option<String> {
+    Some(as_package_name(name)).filter(|n| is_package_name(n) && n != idyllic::stdlib::NAME)
+}
+
 /// `name` as a package name, for suggesting one: each run of letters and
 /// digits capitalised, and everything else dropped. An initialism comes out as
 /// a word -- `mini-ml` as `MiniMl` -- which a person may want to write
@@ -900,6 +926,7 @@ impl Manifest {
         };
         let text = read_text(&file)?;
         let (mut manifest, inherits) = parse_manifest(&text, dir);
+        let read = !inherits.malformed;
         if found.exact.is_none()
             && let Some(name) = file.file_name().and_then(|n| n.to_str())
         {
@@ -907,13 +934,17 @@ impl Manifest {
                 "a package's manifest is `Idyll.toml`; this one is `{name}`"
             ));
         }
-        if !is_package_name(&manifest.name.to_string()) {
+        // (a virtual workspace has no name to be one, and what a line that
+        // could not be read would have said is not known)
+        if manifest.is_package && read && !is_package_name(&manifest.name.to_string()) {
             manifest.problems.push(format!(
                 "`{}` is not a package name: a package is written where a module is, \
-                 so it is `{}` rather than `{}`",
+                 so it {}",
                 manifest.name,
-                as_package_name(&manifest.name.to_string()),
-                manifest.name
+                match suggested_name(&manifest.name) {
+                    Some(better) => format!("is `{better}` rather than `{}`", manifest.name),
+                    None => "starts with a capital letter, and has only letters and digits after it".to_string(),
+                }
             ));
         }
         if inherits.version || !inherits.deps.is_empty() {
@@ -921,7 +952,7 @@ impl Manifest {
         }
         // The version names the package's cache files and its symbols, so it
         // is a release, `1.2.0` or `1.2.0-rc.1`, and nothing else.
-        if manifest.is_package && !crate::semver::is_package_version(&manifest.version) {
+        if manifest.is_package && read && !crate::semver::is_package_version(&manifest.version) {
             manifest.problems.push(format!(
                 "`{}` is not a version: a package's version is a release, like `0.1.0`",
                 manifest.version.escape_debug()
@@ -1003,10 +1034,38 @@ impl Manifest {
         Manifest::load(&dir).ok().flatten()
     }
 
+    /// Its warnings, each with the file: this is the manifest in `dir`.
+    pub fn warnings_in(&self, dir: &Path) -> Vec<String> {
+        let file = crate::workspace::shown(&dir.join("Idyll.toml"));
+        self.warnings.iter().map(|w| format!("{file}: {w}")).collect()
+    }
+
     /// The `[profile.<name>]` section, or an empty one.
     pub fn profile(&self, name: &str) -> ProfileConfig {
         self.profiles.get(name).cloned().unwrap_or_default()
     }
+}
+
+/// Why there is no package at `path` to build: it is not there, or it is a
+/// directory with neither a manifest nor a module in it. `None` when there
+/// is something to build, right or wrong.
+pub fn missing(path: &Path) -> Option<String> {
+    if !path.exists() {
+        return Some(format!("there is no file or directory `{}`", path.display()));
+    }
+    if !path.is_dir() || manifest_path(path).is_some() || misnamed_manifest(path).is_some() || path.join("src").is_dir() {
+        return None;
+    }
+    let mut files = Vec::new();
+    if collect_idl(path, path, &mut files).is_err() || !files.is_empty() {
+        return None;
+    }
+    let dir = canonical(path);
+    let shown = crate::workspace::shown;
+    Some(match enclosing_root(&dir.join("Main.idl")) {
+        Some(around) => format!("there is no Idyll.toml in {}: the package around it is {}", shown(&dir), shown(&around)),
+        None => format!("there is no Idyll.toml in {}: `idyll new NAME` makes a package", shown(&dir)),
+    })
 }
 
 /// The package directory a file belongs to: the nearest ancestor holding a
@@ -1041,7 +1100,8 @@ fn read_manifest(dir: &Path) -> Option<String> {
         .and_then(|p| read_text(&p).ok())
 }
 
-/// What a manifest takes from its workspace, still to be looked up.
+/// What a manifest takes from its workspace, still to be looked up, and
+/// whether all of it could be read.
 #[derive(Default)]
 struct Inherits {
     /// `version.workspace = true`.
@@ -1049,6 +1109,98 @@ struct Inherits {
     /// `name = { workspace = true }` or `name.workspace = true`, with the
     /// features the member asks for beyond the workspace's.
     deps: Vec<(String, Vec<String>)>,
+    /// A line of it is not one a manifest can have.
+    malformed: bool,
+}
+
+/// What is wrong with a manifest, each thing with the line it is on.
+#[derive(Default)]
+struct Said {
+    line: usize,
+    problems: Vec<String>,
+    warnings: Vec<String>,
+}
+
+impl Said {
+    /// Something that stops the build.
+    fn problem(&mut self, why: impl std::fmt::Display) {
+        self.problems.push(format!("line {}: {why}", self.line));
+    }
+
+    /// Something that does not.
+    fn warning(&mut self, why: impl std::fmt::Display) {
+        self.warnings.push(format!("line {}: {why}", self.line));
+    }
+
+    /// A key nothing reads: a warning rather than a problem, since a manifest
+    /// written for a later version of the compiler should still build. `known`
+    /// are the section's.
+    fn unknown_key(&mut self, key: &str, section: &str, known: &[&str]) {
+        let place = if section.is_empty() { "before any `[section]`".to_string() } else { format!("in `[{section}]`") };
+        self.warning(format!("unknown key `{key}` {place} is ignored{}", meant(key, known, |k| k.to_string())));
+    }
+}
+
+/// `: did you mean `version`?`, when one of `known` is close to `word`;
+/// `shown` is how it is written.
+fn meant(word: &str, known: &[&str], shown: impl Fn(&str) -> String) -> String {
+    closest(word, known).map(|k| format!(": did you mean `{}`?", shown(k))).unwrap_or_default()
+}
+
+/// Which of `known` a misspelt `word` was meant to be: the nearest, if no
+/// more than a third of it (and never more than three letters) is wrong.
+fn closest<'k>(word: &str, known: &[&'k str]) -> Option<&'k str> {
+    let word: Vec<char> = word.to_lowercase().chars().collect();
+    let allowed = (word.len() / 3).clamp(1, 3);
+    known
+        .iter()
+        .map(|k| (mistakes(&word, &k.chars().collect::<Vec<_>>()), *k))
+        .filter(|(n, _)| *n <= allowed)
+        .min_by_key(|(n, _)| *n)
+        .map(|(_, k)| k)
+}
+
+/// How many letters have to be added, left out, changed or swapped with the
+/// next to make `a` into `b`.
+fn mistakes(a: &[char], b: &[char]) -> usize {
+    let mut rows: Vec<Vec<usize>> = vec![(0..=b.len()).collect()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let changed = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut least = changed.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
+/// The sections a manifest has, as they are written.
+const SECTIONS: &[&str] = &[
+    "package", "dependencies", "features", "build", "lint", "workspace", "workspace.package", "workspace.dependencies",
+    "profile.debug", "profile.release",
+];
+
+/// Say so if `section` is not one of them.
+fn check_section(section: &str, said: &mut Said) {
+    if SECTIONS.contains(&section) {
+        return;
+    }
+    // TOML's other spelling of a dependency. Passed over, it would be a
+    // dependency the package goes without.
+    for table in ["dependencies", "workspace.dependencies"] {
+        if let Some(name) = section.strip_prefix(table).and_then(|s| s.strip_prefix('.')) {
+            said.problem(format!(
+                "`[{section}]` is not how a dependency is written here: write `{name} = {{ … }}` under `[{table}]`"
+            ));
+            return;
+        }
+    }
+    said.warning(format!("unknown section `[{section}]` is ignored{}", meant(section, SECTIONS, |s| format!("[{s}]"))));
 }
 
 /// A deliberately small line-based TOML reader — enough for `[package]` /
@@ -1059,7 +1211,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut name = package_name(dir).to_string();
     let mut version = "0.0.0".to_string();
     let mut deps: Vec<Dependency> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
+    let mut said = Said::default();
     let mut profiles: HashMap<String, ProfileConfig> = HashMap::new();
     let mut section = String::new();
     let mut says_package = false;
@@ -1067,12 +1219,21 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut inherits = Inherits::default();
     let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     let mut build = crate::jobs::BuildSection::default();
-    let mut problems: Vec<String> = Vec::new();
+    let mut lint = LintSection::default();
 
-    for line in logical_lines(text) {
-        let line = line.as_str();
-        if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            section = inner.trim().to_string();
+    for statement in statements(text) {
+        said.line = statement.line;
+        let line = statement.text.as_str();
+        let wrong = statement.fault.or_else(|| malformed(line));
+        if let Some(why) = &wrong {
+            said.problem(why);
+            inherits.malformed = true;
+        }
+        // (one that is not closed is still taken for the section it names, so
+        // that what is under it is not told off for being somewhere else)
+        if line.starts_with('[') {
+            section = header(line).to_string();
+            check_section(&section, &mut said);
             match section.as_str() {
                 "package" => says_package = true,
                 "workspace" | "workspace.package" | "workspace.dependencies" => {
@@ -1082,7 +1243,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
             }
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
+        let Some((key, value)) = line.split_once('=').filter(|_| wrong.is_none()) else {
             continue;
         };
         let key = key.trim();
@@ -1105,25 +1266,24 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                 let name = match dep_key(&key) {
                     Ok(name) => name,
                     Err(why) => {
-                        problems.push(why);
+                        said.problem(why);
                         continue;
                     }
                 };
                 if workspace_dep {
                     inherits.deps.push((name, Vec::new()));
                 } else if inline_flag(value, "workspace") {
-                    match checked_fields(value, &name) {
+                    match checked_fields(value, &name, &mut said) {
                         Ok(_) => inherits.deps.push((name, dep_features(value).0)),
-                        Err(why) => problems.push(why),
+                        Err(why) => said.problem(why),
                     }
                 } else {
-                    match dep_source(value, &name, &mut |w| warnings.push(w)) {
-                        Ok(Some(source)) => {
+                    match dep_source(value, &name, &mut said) {
+                        Ok(source) => {
                             let (features, default_features) = dep_features(value);
                             deps.push(Dependency { name, source, features, default_features });
                         }
-                        Ok(None) => {}
-                        Err(why) => problems.push(why),
+                        Err(why) => said.problem(why),
                     }
                 }
             }
@@ -1141,7 +1301,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     _ if from_workspace(key).as_deref() == Some("version") => {
                         inherits.version = true
                     }
-                    _ => {}
+                    _ => said.unknown_key(key, &section, &["name", "version"]),
                 }
             }
             "workspace" => {
@@ -1151,36 +1311,43 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     "members" => ws.members = list,
                     "exclude" => ws.exclude = list,
                     "default-members" | "default_members" => ws.default_members = list,
-                    _ => {}
+                    _ => said.unknown_key(key, "workspace", &["members", "exclude", "default-members"]),
                 }
             }
             "workspace.package" => {
                 if key == "version" {
                     workspace.get_or_insert_default().version = Some(text_value(value));
+                } else {
+                    said.unknown_key(key, "workspace.package", &["version"]);
                 }
             }
             "workspace.dependencies" => {
-                let parsed = dep_key(key).and_then(|name| Ok((dep_source(value, &name, &mut |w| warnings.push(w))?, name)));
+                let parsed = dep_key(key).and_then(|name| Ok((dep_source(value, &name, &mut said)?, name)));
                 match parsed {
-                    Ok((Some(source), name)) => {
+                    Ok((source, name)) => {
                         let (features, default_features) = dep_features(value);
                         workspace.get_or_insert_default().deps.push(Dependency { name, source, features, default_features });
                     }
-                    Ok((None, _)) => {}
-                    Err(why) => problems.push(why),
+                    Err(why) => said.problem(why),
                 }
             }
+            // which lints are off, and which fail
+            "lint" => match key {
+                "allow" => lint.allow = string_array(value),
+                "deny" => lint.deny = string_array(value),
+                _ => said.unknown_key(key, "lint", &["allow", "deny"]),
+            },
             // how much of a build runs at once
             "build" => match key {
                 "jobs" => build.jobs = crate::jobs::parse_jobs(unquote(value)),
                 "parallel-parts" | "parallel_parts" => build.parallel_parts = crate::jobs::parse_bool(value),
                 "timings" => build.timings = crate::jobs::parse_bool(value),
-                _ => {}
+                _ => said.unknown_key(key, "build", &["jobs", "parallel-parts", "timings"]),
             },
             // `[profile.release]`, `[profile.debug]`, or any other name a
-            // driver might come to know. An unknown key is ignored rather than
-            // rejected: a manifest written for a later version of the compiler
-            // should still build.
+            // driver might come to know (`check_section` warns of those). An
+            // unknown key is a warning, not a problem: a manifest written for a
+            // later version of the compiler should still build.
             _ if section.starts_with("profile.") => {
                 let p = profiles
                     .entry(section["profile.".len()..].to_string())
@@ -1205,13 +1372,15 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                             _ => None,
                         }
                     }
-                    _ => {}
+                    _ => said.unknown_key(key, &section, &["backend", "profile", "cfg", "native"]),
                 }
             }
+            // (a section nothing reads, which has been said)
             _ => {}
         }
     }
 
+    let Said { problems, warnings, .. } = said;
     let manifest = Manifest {
         warnings,
         name,
@@ -1225,27 +1394,55 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         workspace,
         problems,
         build,
+        lint,
     };
     (manifest, inherits)
 }
 
-/// `text` as whole statements, comments gone: a header, or a `key = value`
-/// whose array has been joined onto one line if it ran over several.
-fn logical_lines(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut open = 0i32;
-    for raw in text.lines() {
+/// One thing a manifest says, comments gone: a header, or a `key = value`,
+/// on one line however many it ran over.
+struct Statement {
+    /// The line it starts on, from 1.
+    line: usize,
+    text: String,
+    /// What is wrong with how it is bracketed.
+    fault: Option<String>,
+}
+
+/// `text` as whole statements. A value runs on over the lines after it until
+/// its brackets are closed, or its `"""`.
+fn statements(text: &str) -> Vec<Statement> {
+    let mut out: Vec<Statement> = Vec::new();
+    // the brackets still open, and the quotes of a text still open
+    let mut open: Vec<char> = Vec::new();
+    let mut quotes: Option<&str> = None;
+    for (i, raw) in text.strip_prefix('\u{feff}').unwrap_or(text).lines().enumerate() {
+        if let (Some(q), Some(last)) = (quotes, out.last_mut()) {
+            last.text.push('\n');
+            last.text.push_str(raw);
+            if raw.contains(q) {
+                quotes = None;
+            }
+            continue;
+        }
         let line = strip_comment(raw).trim();
         if line.is_empty() {
             continue;
         }
-        let continuing = open > 0;
-        // Brackets count only in a value: a `[section]` header balances.
-        let counted = if continuing {
-            line
-        } else {
-            line.split_once('=').map_or("", |(_, v)| v)
+        match out.last_mut() {
+            Some(last) if !open.is_empty() => {
+                last.text.push(' ');
+                last.text.push_str(line);
+            }
+            _ => out.push(Statement { line: i + 1, text: line.to_string(), fault: None }),
+        }
+        // Brackets count only in a value: a `[section]` header has its own.
+        let counted = match (open.is_empty(), line.split_once('=')) {
+            (false, _) => line,
+            (true, Some((_, value))) if !line.starts_with('[') => value,
+            _ => continue,
         };
+        quotes = ["\"\"\"", "'''"].into_iter().find(|q| counted.matches(q).count() % 2 == 1);
         let bytes = counted.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
@@ -1254,21 +1451,67 @@ fn logical_lines(text: &str) -> Vec<String> {
                     i = crate::toml_text::string_end(counted, i);
                     continue;
                 }
-                b'[' => open += 1,
-                b']' => open -= 1,
+                b'[' => open.push('['),
+                b'{' => open.push('{'),
+                b @ (b']' | b'}') => {
+                    let opens = if b == b']' { '[' } else { '{' };
+                    if open.pop() != Some(opens)
+                        && let Some(last) = out.last_mut()
+                    {
+                        last.fault.get_or_insert(format!("the `{}` in `{}` closes nothing", b as char, last.text));
+                        open.clear();
+                        break;
+                    }
+                }
                 _ => {}
             }
             i += 1;
         }
-        match out.last_mut() {
-            Some(last) if continuing => {
-                last.push(' ');
-                last.push_str(line);
-            }
-            _ => out.push(line.to_string()),
-        }
+    }
+    let left = quotes.map(str::to_string).or_else(|| open.first().map(char::to_string));
+    if let (Some(left), Some(last)) = (left, out.last_mut()) {
+        let key = last.text.split('=').next().unwrap_or("").trim();
+        last.fault.get_or_insert(format!("the `{left}` that the value of `{key}` opens is never closed"));
     }
     out
+}
+
+/// The section a header names, whether or not the header is closed.
+fn header(line: &str) -> &str {
+    let inner = line.strip_prefix('[').unwrap_or(line);
+    match inner.strip_suffix(']') {
+        Some(name) => name.trim(),
+        None => inner.split(']').next().unwrap_or(inner).trim(),
+    }
+}
+
+/// Why `line` is not a statement a manifest can have, and what to write.
+fn malformed(line: &str) -> Option<String> {
+    if line.starts_with('[') {
+        let name = header(line);
+        return match name {
+            "" => Some(format!("`{line}` names no section: write one, like `[package]`")),
+            _ if line.ends_with(']') => None,
+            _ => Some(format!("`{line}` is not a section's header: write `[{name}]`")),
+        };
+    }
+    let Some((key, value)) = line.split_once('=') else {
+        return Some(format!("`{line}` is neither a `[section]` nor a `key = value` (a comment starts with `#`)"));
+    };
+    let (key, value) = (key.trim(), value.trim());
+    if key.is_empty() {
+        return Some(format!("`{line}` has no key: write `key = value`"));
+    }
+    if value.is_empty() {
+        return Some(format!("`{key}` has no value: write `{key} = \"…\"`"));
+    }
+    let quote = value.chars().next().filter(|q| matches!(q, '"' | '\''))?;
+    let long = value.starts_with("\"\"\"") || value.starts_with("'''");
+    if long || crate::toml_text::string(value).is_some() {
+        return None;
+    }
+    let inner = value[1..].split(quote).next().unwrap_or("");
+    Some(format!("`{key}` is `{value}`, which is not one quoted string: write `{key} = {quote}{inner}{quote}`"))
 }
 
 /// `["a", "b"]` as its strings. Anything else is an empty list.
@@ -1377,28 +1620,39 @@ fn inline_fields(value: &str) -> Option<Vec<(&str, &str)>> {
 }
 
 /// The keys a dependency's inline table may have.
-const DEP_KEYS: &[&str] = &[
-    "path", "git", "branch", "tag", "rev", "version", "features", "default-features", "default_features", "workspace",
-];
+const DEP_KEYS: &[&str] = &["path", "git", "branch", "tag", "rev", "version", "features", "default-features", "workspace"];
 
-/// A dependency's inline table, every field known and every text a quoted
-/// string: a key nothing reads -- `tga` for `tag` -- would otherwise leave a
-/// dependency meaning something other than what was written.
-fn checked_fields<'v>(value: &'v str, key: &str) -> Result<Option<Vec<(&'v str, &'v str)>>, String> {
+/// Whether `v` could be a value of some kind: a string, a list, a table, or
+/// a word or number.
+fn is_value(v: &str) -> bool {
+    let within = |a, b| v.starts_with(a) && v.ends_with(b);
+    crate::toml_text::string(v).is_some()
+        || within('[', ']')
+        || within('{', '}')
+        || (!v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-._:".contains(&b)))
+}
+
+/// A dependency's inline table, every text in it a quoted string. A key
+/// nothing reads -- `tga` for `tag` -- leaves a dependency meaning something
+/// other than what was written, so it is warned of; it is not refused, since
+/// it may be one a later version of the compiler knows.
+fn checked_fields<'v>(value: &'v str, key: &str, said: &mut Said) -> Result<Option<Vec<(&'v str, &'v str)>>, String> {
     let Some(fields) = inline_fields(value) else {
         return Ok(None);
     };
     for (k, v) in &fields {
-        if !DEP_KEYS.contains(k) {
-            return Err(format!(
-                "dependency `{key}` has `{}`, which a dependency does not: it takes {}",
-                k.escape_debug(),
-                DEP_KEYS.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")
+        let known = DEP_KEYS.contains(k) || *k == "default_features";
+        if !known && is_value(v) {
+            said.warning(format!(
+                "dependency `{key}` has `{k}`, which nothing reads, so it is ignored{}",
+                meant(k, DEP_KEYS, |k| k.to_string())
             ));
+            continue;
         }
         let ok = match *k {
             "features" => v.starts_with('[') && v.ends_with(']'),
             "default-features" | "default_features" | "workspace" => matches!(*v, "true" | "false"),
+            _ if !known => false,
             _ => crate::toml_text::string(v).is_some(),
         };
         if !ok {
@@ -1408,6 +1662,7 @@ fn checked_fields<'v>(value: &'v str, key: &str) -> Result<Option<Vec<(&'v str, 
                 match *k {
                     "features" => "a list of features",
                     "default-features" | "default_features" | "workspace" => "`true` or `false`",
+                    _ if !known => "a value",
                     _ => "a quoted string",
                 }
             ));
@@ -1462,11 +1717,11 @@ fn unescape(value: &str) -> String {
 
 /// Read one `[dependencies]` value.
 ///
-/// `warn` is told about a spelling that still works but should not be used, so
-/// that the manifest can be corrected before it means something else. What
-/// cannot be read as a dependency at all is the error.
-fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Result<Option<DepSource>, String> {
-    let Some(fields) = checked_fields(value, key)? else {
+/// `said` is told about a spelling that still works but should not be used,
+/// so that the manifest can be corrected before it means something else. What
+/// cannot be used as a dependency is the error.
+fn dep_source(value: &str, key: &str, said: &mut Said) -> Result<DepSource, String> {
+    let Some(fields) = checked_fields(value, key, said)? else {
         // A bare string is a path today. Cargo reads one as a *version*, and
         // Idyll will too once packages can be named rather than located -- so
         // say now, while the two cannot be confused, rather than changing what
@@ -1478,11 +1733,18 @@ fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Result<O
                 value.escape_debug()
             ));
         };
-        warn(format!(
+        // One that is plainly a version is not a directory anyone has.
+        if crate::semver::Req::parse(&path).is_some() {
+            return Err(format!(
+                "dependency `{key}` gives a version but not where to find it, and there is no registry \
+                 to look one up in: write `{key} = {{ git = \"https://…\", version = \"{path}\" }}`"
+            ));
+        }
+        said.warning(format!(
             "`{key} = \"{path}\"` will mean a version once packages can be \
              named; write `{key} = {{ path = \"{path}\" }}` for a directory"
         ));
-        return Ok(Some(DepSource::Path(PathBuf::from(path))));
+        return Ok(DepSource::Path(PathBuf::from(path)));
     };
     let field = |want: &str| {
         fields
@@ -1493,25 +1755,24 @@ fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Result<O
     if let Some(url) = field("git") {
         // At most one of these; naming two is a contradiction rather than a
         // precedence question, so it is refused.
-        let named: Vec<(&str, String)> = [
-            ("branch", "branch"),
-            ("tag", "tag"),
-            ("rev", "rev"),
-            ("version", "version"),
-        ]
-        .iter()
-        .filter_map(|(k, _)| field(k).map(|v| (*k, v)))
-        .collect();
+        let named: Vec<(&str, String)> =
+            ["branch", "tag", "rev", "version"].iter().filter_map(|k| field(k).map(|v| (*k, v))).collect();
         let reference = match named.as_slice() {
             [] => GitRef::Default,
             [("version", v)] => match crate::semver::Req::parse(v) {
                 Some(req) => GitRef::Version(req),
-                None => {
-                    warn(format!(
-                        "dependency `{key}` wants version `{v}`, which is not a release \
-                         like `1.2.0`, so it was ignored"
+                None if v.trim() == "0" => {
+                    return Err(format!(
+                        "dependency `{key}` wants version `0`, but below 1.0 each minor release breaks \
+                         the one before: say which, like `0.1`"
                     ));
-                    return Ok(None);
+                }
+                None => {
+                    return Err(format!(
+                        "dependency `{key}` wants version `{v}`, which is not a release like `1.2.0`, or \
+                         the start of one like `1.2`: write the oldest that will do, which takes \
+                         every later one that does not break it"
+                    ));
                 }
             },
             [("branch", b)] => GitRef::Branch(b.clone()),
@@ -1519,17 +1780,25 @@ fn dep_source(value: &str, key: &str, warn: &mut impl FnMut(String)) -> Result<O
             [("rev", r)] => GitRef::Rev(r.clone()),
             many => {
                 let which: Vec<&str> = many.iter().map(|(k, _)| *k).collect();
-                warn(format!(
-                    "dependency `{key}` names both `{}` -- only one of `branch`, \
-                     `tag` and `rev` can be meant, so it was ignored",
+                return Err(format!(
+                    "dependency `{key}` names both `{}` -- only one of `branch`, `tag`, `rev` and \
+                     `version` can be meant: keep one",
                     which.join("` and `")
                 ));
-                return Ok(None);
             }
         };
-        return Ok(Some(DepSource::Git { url, reference }));
+        return Ok(DepSource::Git { url, reference });
     }
-    Ok(field("path").map(|p| DepSource::Path(PathBuf::from(p))))
+    match (field("path"), field("version")) {
+        (Some(path), _) => Ok(DepSource::Path(PathBuf::from(path))),
+        (None, version) => Err(format!(
+            "dependency `{key}` {}: add `git = \"https://…\"`, or `path = \"…\"` for a directory",
+            match version {
+                Some(_) => "gives a version but not where to find it, and there is no registry to look one up in",
+                None => "does not say where it comes from",
+            }
+        )),
+    }
 }
 
 fn discover_modules(
@@ -1557,11 +1826,12 @@ fn discover_modules_io(
     root: &Path,
     pkg_name: &str,
 ) -> Result<Vec<ModuleSource>, Discovery> {
-    // A single `.idl` file is a one-module package. Its name is exempt from the
-    // PascalCase rule below: it is the *package's* name, and a package may be
-    // lower-case (`idyll init` makes `app`), whereas a module in a package is a
-    // name a `use` has to write.
+    // a single `.idl` file is a package of that one module
     if root.is_file() {
+        if let Some(msg) = naming::refused(root) {
+            let (filename, label) = (root.display().to_string(), "not PascalCase".to_string());
+            return Err(Discovery::Misnamed(Diagnostic { msg, filename, label }));
+        }
         return Ok(vec![module_from_file(root, &[], pkg_name)?]);
     }
     let src_root = {
@@ -1604,6 +1874,8 @@ fn discover_modules_io(
     if modules.is_empty() {
         return Err(Discovery::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
+            // (IdyllBoot/'s Graph.idl says the same, word for word, which
+            // tests/boot.rs holds it to: to say `.lidl` here, say it there)
             format!("no .idl modules under {}", src_root.display()),
         )));
     }
@@ -1642,7 +1914,7 @@ fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result
     })
 }
 
-/// Every `.idl` file under `dir`.
+/// Every module file (`.idl`, `.lidl`) under `dir`.
 ///
 /// A link is followed only to somewhere inside the package (`root`): a
 /// module is the package's own source, not a file elsewhere on the machine
@@ -1666,7 +1938,7 @@ fn collect_idl_in(
         let entry = entry?;
         let path = entry.path();
         let linked = entry.file_type()?.is_symlink();
-        let is_idl = path.extension().and_then(|e| e.to_str()) == Some("idl");
+        let is_idl = idyllic::literate::is_module_file(&path);
         if linked {
             let to = canonical(&path);
             if !to.starts_with(root) {
@@ -1742,6 +2014,68 @@ fn package_name(root: &Path) -> String {
     as_package_name(stem)
 }
 
+/// A package's directory is PascalCase, as the package's name is, wherever the
+/// directory's name was chosen in a repository.
+///
+/// The directory is what people see of a package before its manifest: a
+/// `miniml/` holding `MiniML` reads as two names for one thing. So inside a git
+/// repository, below its top, a package's directory has to be PascalCase, and
+/// the message suggests the package's own name, which is what the sweep of
+/// idyll-org named them.
+///
+/// Three kinds of directory are not held to it, because nobody in the
+/// repository chose their names: the top of a checkout (git, or whoever ran
+/// `git clone`, named it), a directory outside any repository (a scratch
+/// directory, a home directory), and anything fetched as a git dependency
+/// (its revision is pinned, and an older one may predate this rule). A
+/// single-file package is named after its file, which `discover_modules_io`
+/// already lets be lower-case.
+fn check_directory_name(
+    canon: &Path,
+    name: &str,
+    resolver: &Resolver,
+) -> Result<(), Diagnostic> {
+    let fetched = canon.starts_with(canonical(&resolver.cache))
+        || resolver.origins.keys().any(|checkout| canon.starts_with(checkout));
+    if !canon.is_dir() || fetched {
+        return Ok(());
+    }
+    match misnamed_directory(canon, name) {
+        None => Ok(()),
+        Some(msg) => Err(Diagnostic {
+            msg,
+            filename: crate::workspace::shown(&canon.join("Idyll.toml")),
+            label: "directory not PascalCase".to_string(),
+        }),
+    }
+}
+
+/// What is wrong with `dir` as the directory of the package `name`, if
+/// anything: see [`check_directory_name`]. `dir` need not exist yet, so that
+/// `idyll init` can ask before it makes one.
+pub(crate) fn misnamed_directory(dir: &Path, name: &str) -> Option<String> {
+    let base = dir.file_name().and_then(|n| n.to_str())?;
+    if is_package_name(base) {
+        return None;
+    }
+    // The repository's top: the nearest directory above the package with a
+    // `.git` in it (a directory, or a file in a worktree). The package's own
+    // `.git` makes it a checkout's top, which is exempt.
+    if dir.join(".git").exists() {
+        return None;
+    }
+    let top = dir.ancestors().skip(1).find(|a| a.join(".git").exists())?;
+    let shown = dir.strip_prefix(top).unwrap_or(dir);
+    let wanted = if is_package_name(name) { name.to_string() } else { as_package_name(base) };
+    let fixed = shown.with_file_name(&wanted);
+    Some(format!(
+        "`{}` holds the package `{name}`, and a package's directory is PascalCase, \
+         as its name is: rename it to `{}`",
+        shown.display(),
+        fixed.display()
+    ))
+}
+
 fn io_diag(root: &Path, e: std::io::Error) -> Diagnostic {
     Diagnostic {
         msg: format!("could not read package at {}: {e}", root.display()),
@@ -1754,30 +2088,6 @@ fn io_diag(root: &Path, e: std::io::Error) -> Diagnostic {
 /// its own name.
 const ROOT_STEMS: &[&str] = &["Main", "Lib", "Mod"];
 
-/// Is `s` a module name — PascalCase, as a `use` path segment must be?
-///
-/// The rule is the lexer's for an upper-case identifier, less the `'` it also
-/// allows, which has no business in a file name.
-pub fn is_module_name(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(|c| c.is_ascii_uppercase()) && chars.all(|c| c.is_ascii_alphanumeric())
-}
-
-/// The PascalCase spelling of a name, for suggesting a rename: `main` -> `Main`,
-/// `p5` -> `P5`, `my-mod` and `my_mod` -> `MyMod`.
-fn pascal_case(s: &str) -> String {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut cs = w.chars();
-            match cs.next() {
-                Some(c) => c.to_ascii_uppercase().to_string() + cs.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
-}
-
 /// Every module file, and every directory between it and the source root, has to
 /// be PascalCase.
 ///
@@ -1787,10 +2097,10 @@ fn pascal_case(s: &str) -> String {
 /// `main.idl` was the root — so the message names every offender and what to
 /// call it, rather than the first one found.
 fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnostic> {
-    let mut renames: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut renames: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     for file in files {
         let rel = file.strip_prefix(src_root).unwrap_or(file);
-        let mut fixed = PathBuf::new();
+        let mut fixed = Some(PathBuf::new());
         let mut bad = false;
         let parts: Vec<_> = rel
             .components()
@@ -1798,18 +2108,18 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
             .collect();
         for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
-            let name = if last {
-                part.strip_suffix(".idl").unwrap_or(part)
-            } else {
-                part
+            let (name, extension) = match part.rsplit_once('.') {
+                Some((stem, ext)) if last => (stem, ext),
+                _ => (*part, ""),
             };
-            let good = if is_module_name(name) {
-                name.to_string()
+            let good = if naming::is_module_name(name) {
+                Some(name.to_string())
             } else {
                 bad = true;
-                pascal_case(name)
+                naming::pascal_case(name)
             };
-            fixed.push(if last { format!("{good}.idl") } else { good });
+            let good = good.map(|good| if last { format!("{good}.{extension}") } else { good });
+            fixed = fixed.zip(good).map(|(path, good)| path.join(good));
         }
         if bad {
             renames.push((rel.to_path_buf(), fixed));
@@ -1824,7 +2134,10 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
     renames.dedup();
     let list = renames
         .iter()
-        .map(|(from, to)| format!("`{}` to `{}`", from.display(), to.display()))
+        .map(|(from, to)| match to {
+            Some(to) => format!("`{}` to `{}`", from.display(), to.display()),
+            None => format!("`{}` to a name such as `Main.idl`", from.display()),
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let (first, _) = &renames[0];
@@ -1842,25 +2155,43 @@ fn check_module_names(src_root: &Path, files: &[PathBuf]) -> Result<(), Diagnost
 mod naming_tests {
     use super::*;
 
-    #[test]
-    fn a_module_name_is_pascal_case() {
-        for good in ["Main", "Lib", "Vector", "P5", "HttpServer"] {
-            assert!(is_module_name(good), "{good}");
-        }
-        for bad in [
-            "main", "prelude", "p5", "my-mod", "My_Mod", "", "5p", "Don't",
-        ] {
-            assert!(!is_module_name(bad), "{bad}");
-        }
+    /// A scratch repository: a directory with a `.git` in it, emptied first.
+    fn repo(who: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("idyll-dirname-{}-{who}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        dir
     }
 
     #[test]
-    fn the_suggested_name_is_what_someone_would_have_meant() {
-        assert_eq!(pascal_case("main"), "Main");
-        assert_eq!(pascal_case("p5"), "P5");
-        assert_eq!(pascal_case("my-mod"), "MyMod");
-        assert_eq!(pascal_case("my_mod"), "MyMod");
-        assert_eq!(pascal_case("httpServer"), "HttpServer");
+    fn a_package_directory_in_a_repository_is_pascal_case() {
+        let top = repo("inside");
+        let bad = top.join("examples").join("miniml");
+        let msg = misnamed_directory(&bad, "MiniML").expect("`miniml` is refused");
+        assert!(msg.contains("`examples/miniml`"), "{msg}");
+        assert!(msg.contains("rename it to `examples/MiniML`"), "{msg}");
+        // the package's own name is suggested, not a respelling of the directory
+        let msg = misnamed_directory(&top.join("rps"), "RockPaperScissors").unwrap();
+        assert!(msg.contains("`RockPaperScissors`"), "{msg}");
+        // PascalCase is enough: the directory need not spell the package's name
+        assert_eq!(misnamed_directory(&top.join("examples").join("Calc"), "Calculator"), None);
+        assert_eq!(misnamed_directory(&top.join("MiniML"), "MiniML"), None);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_checkout_top_or_a_directory_outside_any_repository_is_not_held_to_it() {
+        // the top of a checkout: git, or whoever cloned it, chose the name
+        let top = repo("top");
+        let checkout = top.join("csv");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        assert_eq!(misnamed_directory(&checkout, "Csv"), None);
+        let _ = std::fs::remove_dir_all(&top);
+        // nowhere near a repository (a scratch directory, a home directory)
+        let loose = std::env::temp_dir().join(format!("idyll-dirname-{}-loose", std::process::id()));
+        if !loose.ancestors().any(|a| a.join(".git").exists()) {
+            assert_eq!(misnamed_directory(&loose.join("my-app"), "MyApp"), None);
+        }
     }
 }
 
@@ -1885,9 +2216,8 @@ mod manifest_tests {
     }
 
     #[test]
-    fn a_dependency_table_with_a_key_nothing_reads_is_refused() {
+    fn a_dependency_table_with_a_value_that_is_not_one_is_refused() {
         for value in [
-            "{ git = \"https://e.com/x\", tga = \"v1\" }",
             "{ path = \"/abs/dir\", junk = = { git = \"https://e.com/x\", version = \"1.0.1\" }",
             "{ path }",
             "{ path = ../x }",

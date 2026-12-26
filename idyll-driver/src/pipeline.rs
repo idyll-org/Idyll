@@ -365,21 +365,32 @@ pub fn discover_with(
 ) -> Result<PackageGraph, Diagnostic> {
     // A package inside a workspace it is not a member of would build with the
     // wrong profiles into the wrong `target`: say so instead.
+    // What the workspace's own manifest has to say is said too, whether or not
+    // its root is a package of this build.
+    let mut warnings: Vec<String> = Vec::new();
     for entry in entries {
-        if let Err(msg) = Workspace::find(entry) {
-            return Err(Diagnostic { msg, filename: entry.display().to_string(), label: String::new() });
+        match Workspace::find(entry) {
+            Ok(None) => {}
+            Ok(Some(ws)) => warnings.extend(ws.manifest.warnings_in(&ws.root)),
+            Err(msg) => return Err(Diagnostic { msg, filename: entry.display().to_string(), label: String::new() }),
         }
     }
     // Dependencies are resolved against the lockfile, and what was resolved is
     // written back -- so a first build pins what it found, and every build
     // after it uses those commits until `idyll update` says otherwise.
     let lock_dir = crate::lock::dir_for(entries.first().copied().unwrap_or(Path::new(".")));
-    let graph = PackageGraph::build_all_with(entries, resolver)?;
+    let graph = PackageGraph::build_all_with(entries, resolver);
     // Said before anything is compiled, so that a manifest on its way out is
     // seen whether or not the build goes on to succeed.
-    for w in graph.warnings() {
-        status::warning(w);
+    warnings.extend(graph.as_ref().map_or(&resolver.warnings[..], |g| g.warnings()).iter().cloned());
+    let mut said: Vec<&String> = Vec::new();
+    for w in &warnings {
+        if !said.contains(&w) {
+            status::warning(w);
+            said.push(w);
+        }
     }
+    let graph = graph?;
     if !resolver.seen.is_empty() {
         // What was not seen is only out of date if everything was looked at:
         // the members left out of a build share this lockfile.

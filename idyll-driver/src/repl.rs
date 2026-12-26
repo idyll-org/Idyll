@@ -21,7 +21,7 @@ use idyll::live::{self, Live};
 use idyll::find::{Decl, Index};
 use idyll::finder::{self, Catalog};
 use idyll::highlight;
-use crate::tour::{self, Section, STEPS};
+use idyll::tour::{self, Section, STEPS};
 use idyll::viewer::{self, Tab, Viewer};
 use idyllic::inspect;
 use idyllic::pipeline::{self, Mode, Options, Session};
@@ -680,7 +680,7 @@ impl Repl {
     /// session's, after the root module's inside a package.
     fn earlier(&self) -> String {
         match self.session.package() {
-            Some(p) => format!("{}\n{}", p.root_text(), self.session.source()),
+            Some(p) => format!("{}\n{}", p.root_code(), self.session.source()),
             None => self.session.source(),
         }
     }
@@ -1191,6 +1191,11 @@ fn banner(p: &Paint, package: Option<String>) -> String {
 /// The REPL; inside the package `package` is in (`idyll repl [path]`), if
 /// given.
 pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
+    run_starting(opts, cut, package, None)
+}
+
+/// The same, with `first` entered before the first prompt, as if typed.
+pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Option<&str>) -> ExitCode {
     let package = match package {
         None => None,
         Some(path) => match live::load(path, opts) {
@@ -1248,6 +1253,11 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     print!("{}", banner(&repl.paint, repl.loaded_line()));
     for line in std::mem::take(&mut repl.notice) {
         println!("{line}");
+    }
+    if let Some(entry) = first
+        && let Flow::Quit = repl.handle(entry)
+    {
+        return ExitCode::SUCCESS;
     }
 
     loop {

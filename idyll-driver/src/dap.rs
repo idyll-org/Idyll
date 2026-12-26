@@ -190,7 +190,7 @@ pub fn launch(req: &Json) -> Result<Launched, Refused> {
         None => here.clone(),
     };
     if !path.exists() {
-        return Err(format!("{} does not exist: `program` is a package's directory or a `.idl` file", path.display()).into());
+        return Err(format!("{} does not exist: `program` is a package's directory or a `.idl` or `.lidl` file", path.display()).into());
     }
     if args["release"].as_bool() == Some(true) {
         return Err(Refused::from(

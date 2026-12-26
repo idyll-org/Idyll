@@ -1,0 +1,7 @@
+1:15 warning [default-grade] `x` has the grade `[]` without it being written (fix: safe)
+4:32 warning [default-grade] `d` has the grade `[]` without it being written (fix: safe)
+4:56 warning [default-grade] `x` has the grade `[]` without it being written (fix: safe)
+8:17 warning [default-grade] `x` has the grade `[]` without it being written (fix: safe)
+10:25 warning [default-grade] `x` has the grade `[]` without it being written (fix: safe)
+13:17 warning [default-grade] `by` has the grade `[]` without it being written (fix: safe)
+19:16 warning [default-grade] `key` has the grade `[]` without it being written (fix: safe)

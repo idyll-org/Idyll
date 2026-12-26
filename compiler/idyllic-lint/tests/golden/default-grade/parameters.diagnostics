@@ -1,0 +1,5 @@
+1:14 warning [default-grade] `n` has the grade `[]` without it being written (fix: safe)
+1:30 warning [default-grade] `i` has the grade `[]` without it being written (fix: safe)
+6:16 warning [default-grade] `x` and `y` have the grade `[]` without it being written (fix: safe)
+9:13 warning [default-grade] `u` has the grade `[]` without it being written (fix: safe)
+12:12 warning [default-grade] `x` has the grade `[]` without it being written (fix: safe)

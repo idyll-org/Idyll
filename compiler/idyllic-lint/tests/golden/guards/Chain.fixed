@@ -1,0 +1,5 @@
+clamp : Int -> Int
+clamp n
+  | n < 0 = 0
+  | n > 9 = 9
+  | otherwise = n

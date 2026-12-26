@@ -1,10 +1,10 @@
-//! The compiler written in Idyll, `boot/`, checked against this one, pass by
-//! pass (the harness is `support/differential.rs`): each pass of `boot/`
+//! The compiler written in Idyll, `IdyllBoot/`, checked against this one, pass by
+//! pass (the harness is `support/differential.rs`): each pass of `IdyllBoot/`
 //! writes what it made as text, a dump after a line `== <file>`, and the same pass here
 //! is written the same way, over every program of the corpora and
-//! `boot/`'s own sources.
+//! `IdyllBoot/`'s own sources.
 //!
-//! `boot/` is built once a run, as native code, by this compiler
+//! `IdyllBoot/` is built once a run, as native code, by this compiler
 //! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
 //! none, the tests say so and pass, except on CI (`CI` set), where they fail.
 //! `IDYLL_BOOT_SKIP` says not to try.
@@ -26,22 +26,22 @@ use harness::*;
 #[allow(dead_code)]
 mod driver;
 
-/// `boot/`, built natively by this compiler, once: its executable, or why
+/// `IdyllBoot/`, built natively by this compiler, once: its executable, or why
 /// there is none.
 fn boot() -> Result<PathBuf, String> {
     static BUILT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILT
         .get_or_init(|| {
             if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
-                return Err("no runtime wanted here (IDYLL_BOOT_SKIP): boot/ was not built".to_string());
+                return Err("no runtime wanted here (IDYLL_BOOT_SKIP): IdyllBoot/ was not built".to_string());
             }
             Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Silo))
                 .arg("--version")
                 .output()
-                .map_err(|e| format!("no runtime to build boot/ with: no `silo` ({e})"))?;
-            let dir = repo().join("boot");
+                .map_err(|e| format!("no runtime to build IdyllBoot/ with: no `silo` ({e})"))?;
+            let dir = repo().join("IdyllBoot");
             let target = dir.join("target");
-            std::fs::create_dir_all(&target).map_err(|e| format!("no {} for boot/ ({e})", target.display()))?;
+            std::fs::create_dir_all(&target).map_err(|e| format!("no {} for IdyllBoot/ ({e})", target.display()))?;
             let exe = target.join(format!("IdyllBoot{}", std::env::consts::EXE_SUFFIX));
             let out = Command::new(env!("CARGO_BIN_EXE_idyllic"))
                 .arg(&dir)
@@ -51,7 +51,7 @@ fn boot() -> Result<PathBuf, String> {
                 .map_err(|e| format!("idyllic did not start ({e})"))?;
             if !out.status.success() {
                 return Err(format!(
-                    "boot/ did not build:\n{}{}",
+                    "IdyllBoot/ did not build:\n{}{}",
                     String::from_utf8_lossy(&out.stdout),
                     String::from_utf8_lossy(&out.stderr)
                 ));
@@ -61,21 +61,21 @@ fn boot() -> Result<PathBuf, String> {
         .clone()
 }
 
-/// The harness's `@cfg` configuration (`harness_cfg`), as boot/ is told
+/// The harness's `@cfg` configuration (`harness_cfg`), as IdyllBoot/ is told
 /// it: `--cfg` and its key, after the pass.
 fn cfg_key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| harness_cfg().key())
 }
 
-/// Every program of the corpora, and `boot/`'s own sources.
+/// Every program of the corpora, and `IdyllBoot/`'s own sources.
 fn programs() -> Vec<(String, String)> {
     let mut out = corpus();
     let repo = repo();
     let mut files = Vec::new();
-    idl_files(&repo.join("boot"), &mut files);
+    idl_files(&repo.join("IdyllBoot"), &mut files);
     // (but `StdSources.idl`, which is Std's sources and the prelude read in
-    // with `includeStr`, by paths from boot/src: read anywhere else, as each
+    // with `includeStr`, by paths from IdyllBoot/src: read anywhere else, as each
     // side reads a program, they are other files or none)
     files.retain(|f| !f.ends_with("StdSources.idl"));
     files.sort();
@@ -193,6 +193,25 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Show)\ndata T = A",
     "@derive(Display)\ndata T where\n  A : T",
     "@derive(Display)\nf : Int",
+    // a derive has its own name, and one with a path is another package's
+    "@pub\n@derive_macro(Lexer)\nf : Int\nf = 1\n@derive(Kit.Lexer, Debug)\ndata T = @token(\"+\") A",
+    "@derive_macro(Lexer)\ndata T = A",
+    "@derive_macro(Debug)\nf : Int\nf = 1",
+    "@derive_macro(Lexer)\n@derive_macro(Parser)\nf : Int\nf = 1",
+    "@derive_macro(lexer)\nf : Int\nf = 1",
+    // one that names no derive is another attribute, for a derive to read;
+    // a derive's name, not a path, and one of them
+    "@derive_macro\n@derive(Lexer)\ndata T = A",
+    "@derive_macro()\nf : Int",
+    "@derive_macro(Kit.Lexer)\nf : Int",
+    "@derive_macro(Lexer, Parser)\nf : Int",
+    "@derive_macro(Lexer)\n@native\nf : Int",
+    "@derive_macro(Lexer)\nmodule M where\n  x = 1",
+    "@derive_macro(Lexer)\nF : Int",
+    "@derive(Std.Kit.Lexer, Kit.Parser)\ndata T = @token(\"+\") A",
+    "@derive(Kit.Debug)\ndata T = @token(\"+\") A",
+    "@derive()\ndata T = A",
+    "@derive(Kit.lexer)\ndata T = A",
     // a parameter no field mentions wants nothing; a record is derived by
     // its constructor, after its projections, and a trait is not
     "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",
@@ -317,14 +336,12 @@ fn boot_parses_as_this_compiler_does() {
 
 #[test]
 fn boot_renames_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs(),
-        |src| renamed(&prelude, src),
+        |src| renamed(src),
         renumbered,
     );
 }
@@ -475,30 +492,26 @@ const RENAME_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_renames_the_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> =
         RENAME_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| renamed(&prelude, src),
+        |src| renamed(src),
         renumbered,
     );
 }
 
 #[test]
 fn boot_orders_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["scc", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs(),
-        |src| scced(&prelude, src),
+        |src| scced(src),
         renumbered,
     );
 }
@@ -569,8 +582,6 @@ const SCC_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_orders_the_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> = RENAME_CORNERS
         .iter()
         .chain(SCC_CORNERS)
@@ -579,41 +590,38 @@ fn boot_orders_the_corners_as_this_compiler_does() {
         .collect();
     agree_on(
         boot(),
-        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["scc", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| scced(&prelude, src),
+        |src| scced(src),
         renumbered,
     );
 }
 
-/// The files `types --with _Std.txt` reads, beside the programs: the
-/// prelude, and Std's manifest and modules (see `harness::manifest`), the
-/// package a program that does not rename after the prelude alone is
-/// checked with.
-fn prelude_and_std() -> Vec<(String, String)> {
+/// The files `--with _Std.txt` reads, beside the programs: Std's manifest
+/// and modules (see `harness::manifest`), the package every program depends
+/// on, whose `Prelude` says what is in its scope.
+fn std_files() -> Vec<(String, String)> {
     let (manifest, files) = manifest("Std", &std_modules());
-    let mut out = vec![("_prelude.txt".to_string(), idyllic::pipeline::PRELUDE.to_string()), ("_Std.txt".to_string(), manifest)];
+    let mut out = vec![("_Std.txt".to_string(), manifest)];
     out.extend(files);
     out
 }
 
-/// `prelude_and_std`, as `agree_on` takes them.
+/// [`std_files`], as `agree_on` takes them.
 fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
     files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect()
 }
 
 #[test]
 fn boot_checks_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs(),
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -622,21 +630,19 @@ fn boot_checks_as_this_compiler_does() {
 /// as the driver checks it (`harness::std_checked`).
 #[test]
 fn boot_checks_std_as_a_package_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let (manifest, _) = manifest("Std", &std_modules());
     agree_on(
         boot(),
-        &["package", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
+        &["package", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &[("Std".to_string(), manifest)],
-        |_| typed_std_package(&prelude),
+        |_| typed_std_package(),
         |d| renumbered_by(d, '?'),
     );
 }
 
-/// What the corpus has few of, of what boot/'s checker does so far: grades
+/// What the corpus has few of, of what IdyllBoot/'s checker does so far: grades
 /// worked out from uses, generalised signatures, holes and goals, implicit
 /// and auto arguments, matching and its errors, termination, positivity,
 /// literals at their types, a local lambda's row; effects and handlers,
@@ -646,6 +652,9 @@ const TYPE_CORNERS: &[&str] = &[
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
     "pair : {a : Type} -> a -> (a, a)\npair x = (x, x)\nfirst : {a b : Type} -> (a, b) -> a\nfirst p = case p of\n  (x, y) -> x",
+    // ...and a recursion handed to a function whose parameter's grade is a
+    // variable, which the grade being worked out solves
+    "app : {r : Grade} -> (f : (y : [r] Int) -> Int) -> (x : [r] Int) -> Int\napp f x = f x\nc1 : Int -> Int\nc1 n = if n <= 0 then 0 else n + (n - 1 |> c1)\nc2 : Int -> Int\nc2 n = if n <= 0 then 0 else n + (c2 <| n - 1)\nc3 : Int -> Int\nc3 n = if n <= 0 then 0 else n + app c3 (n - 1)",
     // signatures generalised over what they leave out
     "data Vec : Int -> Type -> Type where\n  VNil : Vec 0 a\nlen : Vec n a -> Int\nlen v = 0",
     "id2 : a -> a\nid2 x = x\nk : a -> b -> a\nk x y = x",
@@ -1024,8 +1033,6 @@ const COMPACT_CORNERS: &[&str] = &[
 
 #[test]
 fn boot_checks_linear_types_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let mut programs: Vec<(String, String)> =
         STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
     programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
@@ -1043,37 +1050,84 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     }
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--std", "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--cfg", cfg_key(), "--std", "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| typed_std(&prelude, src),
+        |src| typed_std(src),
         |d| renumbered_by(d, '?'),
     );
 }
 
+/// The holes in the checker the tests of `soundness.rs`,
+/// `soundness_ends.rs` and `soundness_nested.rs` close, which the corpus
+/// has none of: what an alternative, a handler's clause or a `let` leaves
+/// of effects told by what is bound in it; an instance not seen to end, and
+/// a call made of what a function throws away; and a recursion inside
+/// another, known by what is around it, in a type and in what it shows.
+/// Checked as [`TYPE_CORNERS`] are, after them.
+const SOUNDNESS_CORNERS: &[&str] = &[
+    // an effect that names what is bound inside (`soundness.rs`)
+    "effect State (s : Type) where\n  get : () -> s\n  put : s -> ()\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> (t -> Int) -> Pack\n\nuse Pack.*\n\nf : Pack -> Pack -> Int\nf p q = (handle ((case p of Mk x g -> let u = put x in 1) + (case q of Mk y g -> g (get ()))) with\n  return x -> \\s -> x\n  get _ k -> \\s -> k s s\n  put s k -> \\r -> k () s) 0\n\nf (Mk 7 (\\n -> n)) (Mk \"hello\" stringByteLength)\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Run : Type 1 where\n  Go : {e : Effect} -> (() -> Int ! e) -> Run\n\nf : Run -> Int\nf r = case r of Run.Go g -> g ()\n\nf (Run.Go (\\u -> ask ()))\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Same : Int -> Int -> Type where\n  Refl : {x : Int} -> Same x x\n\nf : () -> Int ! Ask\nf u = let [n] = [ask ()] in let [m] = [ask ()] in let p = (Same.Refl : Same n m) in m - n\n\nhandle f () with\n  ask _ k -> k 1\n",
+    "effect At (n : Int) where\n  at : () -> Int\n\neffect Pick where\n  pick : Int -> Int\n\nf : () -> Int\nf u = handle (handle pick 3 with\n    pick n k -> at {n} ()) with\n  at _ k -> 1\n\nf ()\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Same : Int -> Int -> Type where\n  Refl : {x : Int} -> Same x x\n\nf : () -> Int ! Ask\nf u = let p = (let [n] = ([ask ()] : Int []) in (Same.Refl : Same n n)) in 1\n\nhandle f () with\n  ask _ k -> k 1\n",
+    "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> Pack\n\nuse Pack.*\n\npack : Int -> Pack\npack n = Mk \"hello\"\n\nf : Pack -> Int\nf p = handle (case p of Mk x -> throw Nothing) with\n  throw e k -> case e of { Nothing -> 1; Just n -> n + 1 }\n\nf (pack 0)\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Run : Type 1 where\n  Go : {e : Effect} -> (() -> Int ! e) -> Run\n\nf : Run -> Int\nf r = handle (case r of Run.Go g -> g ()) with\n  ask _ k -> k 1\n\nf (Run.Go (\\u -> ask ()))\n",
+    "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> Pack\n\nuse Pack.*\n\npack : Int -> Pack\npack n = Mk \"hello\"\n\nf : Pack -> Int\nf p = handle (1 + (let (Mk x) = pack 1 in throw x)) with\n  throw e k -> k e\n\nf (pack 0)\n",
+    "effect At (n : Int) where\n  at : () -> Int\n\nf : (Int, Int) -> Int\nf p = handle ((\\(a, b) -> at {a} ()) p) with\n  at _ k -> 1\n\nf (1, 2)\n",
+    // instances not seen to end, and calls thrown away (`soundness_ends.rs`)
+    "trait Two (a : Type) where\n  one : a -> Int\n  two : a -> Int\n  one x = two x\n  two x = one x\n\ninstance Two Int where\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ntrait Run (a : Type) where\n  run : a -> Int ! Div\n\nloop : N -> Int ! Div\nloop n = run n\n\ninstance Run N where\n  run n = loop n\n",
+    "data N = Z | S N\n\nuse N.*\n\ncall : {b : Type} -> (N -> b) -> N -> b\ncall k n = go n\n  where\n    go : N -> b\n    go Z = k (S n)\n    go (S m) = go m\n\nf : N -> Int\nf Z = 0\nf (S n) = call f n\n",
+    "data N = Z | S N\n\nuse N.*\n\nfirst : {a b : Type} -> a -> b -> a\nfirst x y = x\n\nf : N -> Int\nf Z = 0\nf (S n) = first 3 (f (S n))\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ncall : {a b : Type} -> N -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\neach : {a b : Type} -> (a -> b) -> List a -> List b\neach f Nil = Nil\neach f (x :: xs) = f x :: each f xs\n\njoin : List String -> String\njoin Nil = \"\"\njoin (x :: xs) = x ++ join xs\n\ncall2 : {a b : Type} -> N -> (a -> a -> b) -> a -> a -> b\ncall2 Z f x y = f y y\ncall2 (S n) f x y = call2 n f y x\n\ntrait P (a : Type) where\n  p : a -> a -> Int\n\ninstance P N where\n  p (S a) (S b) = call2 Z p a (S b)\n  p a b = 0\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\nf : Int -> Void\nf n = magic n\n\ninstance Magic Void where\n  magic n = f n\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\n@terminating\ninstance Magic Void where\n  magic n = magic n\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ndata A = A B\n\ndata B = B A\n\ninstance Down A where\n  down a = down (B.B a)\n\ninstance Down B where\n  down b = down (A.A b)\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ntrait Eq (a : Type) where\n  eq : a -> a -> Bool\n\ntrait Eq a => Cmp (a : Type) where\n  cmp : a -> a -> Int\n  same : a -> a -> Bool\n  same x y = eq x y\n\ninstance Eq N where\n  eq x y = cmp x y == 0\n\ninstance Cmp N where\n  cmp Z Z = 0\n  cmp (S a) (S b) = cmp a b\n  cmp a b = 1\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ntrait M (a : Type) where\n  m : a -> N -> Int\n\ninstance M Int where\n  m x n = go n\n    where\n      go : N -> Int\n      go Z = x\n      go (S k) = 1 + m x n\n",
+    "trait Run (a : Type) where\n  run : a -> Int ! Div\n\ninstance Run Int where\n  run n = run n\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\n@terminating\ninstance mv : Magic Void where\n  magic n = magic @{mv} n\n",
+    "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (a, T.L)\n",
+    "trait Run (a : Type) where\n  run : a -> Int ! Div\n\ninstance Run Int where\n  run n = go n\n    where\n      go : Int -> Int ! Div\n      go k = run k\n",
+    "trait Show (a : Type) where\n  show : a -> String\n\ninstance Show Int where\n  show n = showInt n\n\ninstance Show a => Show (List a) where\n  show Nil = \"\"\n  show (x :: xs) = show x ++ show xs\n\ndata A = A (List B)\n\ndata B = B (List A)\n\ninstance Show A where\n  show (A.A bs) = show bs\n\ninstance Show B where\n  show b = show (A.A (b :: Nil) :: Nil)\n",
+    "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (b, b)\n",
+    "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (a, b)\n",
+    // a recursion inside another, known by what is around it (`soundness_nested.rs`)
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata T = A | B | C\n\nuse T.*\n\ntrait Num2 (a : Type) where\n  num : Nat2\n\ninstance ia : Num2 Int where\n  num = Z\n\ninstance ib : Num2 Int where\n  num = S Z\n\ntrait Tr (a : Type) where\n  base : a -> Nat2\n  f : a -> Nat2 -> Nat2\n  f x m = let { g : Nat2 -> Nat2; g Z = base x; g (S k) = g k } in g m\n\ninstance Tr T where\n  base _ = Z\n\ninstance Tr Nat2 where\n  base _ = S Z\n\ne : (m : Nat2) -> Same (f A m) (f Z m)\ne m = Same.Refl\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\nap : (Nat2 -> Void) -> Nat2 -> Void\nap k n = go n\n  where\n    go : Nat2 -> Void\n    go Z = k n\n    go (S m) = go m\n\nf : Nat2 -> Void\nf n = ap f n\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\nf : Nat2 -> Nat2 -> Nat2\nf n m = let { g : Nat2 -> Nat2; g Z = n; g (S k) = g k } in g m\n\ne : (m : Nat2) -> Same (f Z m) (f (S Z) m)\ne m = Same.Refl\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\neffect Choose where\n  @many flip : () -> Nat2\n\ncall : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\nr = handle (let n = flip () in let { g : Nat2 -> Nat2; g Z = n; g (S m) = call m g m } in Sg.Sg (g Z) Same.Refl) with\n  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }\n\ncase r of { (a, b) -> b }\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata D : Type where\n  MkD : let { f : Nat2 -> Type; f Z = D; f (S m) = f m } in (n : Nat2) -> f n -> D\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\neffect Choose where\n  @many flip : () -> Nat2\n\ncall : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\ncase (handle (let n = flip () in let { g : Nat2 -> Nat2; g Z = n; g (S m) = call m g m } in Sg.Sg (g Z) Same.Refl) with\n  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }\n) of { (a, b) -> b }\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata T = A | B | C\n\nuse T.*\n\ntrait Num2 (a : Type) where\n  num : Nat2\n\ninstance ia : Num2 Int where\n  num = Z\n\ninstance ib : Num2 Int where\n  num = S Z\n\ntrait Tr (a : Type) where\n  base : a -> Nat2\n  f : a -> Nat2 -> Nat2\n  f x m = let { g : Nat2 -> Nat2; g Z = base x; g (S k) = g k } in g m\n\ninstance Tr T where\n  base _ = Z\n\ninstance Tr Nat2 where\n  base _ = S Z\n\ne : (m : Nat2) -> Same (f A m) (f A m)\ne m = Same.Refl\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\neffect E where\n  get : let { f : Nat2 -> Type; f Z = (() -> Void ! E) -> Void; f (S m) = f m } in (n : Nat2) -> f n -> Void\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\neffect Choose where\n  @many flip : () -> Nat2\n\ncall : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\nf : () -> Int\nf u = case (handle (let n = flip () in let { g : Nat2 -> Nat2; g Z = n; g (S m) = g m } in Sg.Sg (g Z) Same.Refl) with\n  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }\n) of { (a, b) -> b }\n",
+];
+
 #[test]
 fn boot_checks_the_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> = TYPE_CORNERS
         .iter()
         .chain(VIEW_CORNERS)
         .map(|src| src.to_string())
         .chain(NAT_CORNERS.iter().map(|src| format!("{NATS}{src}")))
+        .chain(SOUNDNESS_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src))
         .collect();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
 
-/// Programs Rust's checker handles in a fraction of a second, which boot/'s
+/// Programs Rust's checker handles in a fraction of a second, which IdyllBoot/'s
 /// took exponentially long over, or for ever, before it shared what it
 /// works out as Rust's does: each a name, and the program.
 ///
@@ -1148,55 +1202,56 @@ fn shared_programs() -> Vec<(String, String)> {
     ]
 }
 
-/// Each of [`shared_programs`] checked by boot/ within a bound far above
-/// what it takes (a second or two, most of it the prelude) and far below
-/// what it took when it spelled them out (minutes, or for ever), on its
+/// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
+/// what it takes (about a minute, nearly all of it checking Std, which
+/// every run does now that the prelude is in it) and below what it took
+/// when it spelled them out (many minutes, or for ever), on its
 /// own, so that one that regresses is named and stopped; and then as this
 /// compiler checks it.
 #[test]
 fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs = shared_programs();
     if let Ok(exe) = boot() {
         let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory for the programs");
-        std::fs::write(dir.join("_prelude.txt"), source).expect("the prelude written");
-        let most = std::time::Duration::from_secs(60);
+        for (file, text) in std_files() {
+            std::fs::write(dir.join(file), text).expect("Std written");
+        }
+        let most = std::time::Duration::from_secs(180);
         for (name, src) in &programs {
             let file = format!("{name}.idl");
             std::fs::write(dir.join(&file), src).expect("a program written");
             let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
             let mut child = Command::new(&exe)
-                .args(["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", &file])
+                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt", &file])
                 .current_dir(&dir)
                 .stdout(out)
                 .spawn()
-                .expect("boot/ starts");
+                .expect("IdyllBoot/ starts");
             let start = std::time::Instant::now();
             let status = loop {
-                if let Some(status) = child.try_wait().expect("boot/ is waited for") {
+                if let Some(status) = child.try_wait().expect("IdyllBoot/ is waited for") {
                     break status;
                 }
                 if start.elapsed() > most {
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = std::fs::remove_dir_all(&dir);
-                    panic!("boot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
+                    panic!("IdyllBoot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             };
-            assert!(status.success(), "boot/ failed ({status}) on {name}");
+            assert!(status.success(), "IdyllBoot/ failed ({status}) on {name}");
             eprintln!("{name}: {:.2?}", start.elapsed());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1320,24 +1375,41 @@ const STD_VEC_CORNERS: &[&str] = &[
     "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",
 ];
 
+/// The holes in the checker `soundness_ends.rs` and `std.rs` close with
+/// Std: instances of Std's traits that call Std's functions, which are
+/// followed into; and a handler that resumes its operation more than once
+/// while a linear value is held. Checked as [`PACKAGE_CORNERS`] are, after
+/// them.
+const SOUNDNESS_STD_CORNERS: &[&str] = &[
+    "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug (L.reverse ks))\n",
+    "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\n@terminating\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug (L.reverse ks))\n",
+    "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug ks)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\ng : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\ng ()\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then () else ()) with\n  return u -> Tree.Leaf (freeze (write m 0 1))\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> k True\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n",
+];
+
 #[test]
 fn boot_checks_programs_with_std_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let programs: Vec<(String, String)> = PACKAGE_CORNERS
         .iter()
         .map(|src| src.to_string())
         .chain(STD_VEC_CORNERS.iter().map(|src| format!("{STD_VEC}{src}")))
+        .chain(SOUNDNESS_STD_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("package-corner-{i:02}"), src))
         .collect();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| typed(&prelude, src),
+        |src| typed(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1361,21 +1433,20 @@ const MATCH_PATTERN_PROGRAMS: &[&str] = &[
 
 #[test]
 fn boot_matches_on_another_packages_match_patterns_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let modules = vec![(Vec::new(), MATCH_PATTERN_PACKAGE.to_string())];
-    let dep = package_compiled(&prelude, "Util", &modules).expect("the package checks");
+    let dep = package_compiled("Util", &modules).expect("the package checks");
     let (manifest, files) = manifest("Util", &modules);
-    let mut extra = vec![("_prelude.txt".to_string(), source.to_string()), ("_Util.txt".to_string(), manifest)];
+    let mut extra = std_files();
+    extra.push(("_Util.txt".to_string(), manifest));
     extra.extend(files);
     let programs: Vec<(String, String)> =
         MATCH_PATTERN_PROGRAMS.iter().enumerate().map(|(i, src)| (format!("match-pattern-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Util.txt"],
+        &["types", "--cfg", cfg_key(), "--with", "_Std.txt", "--with", "_Util.txt"],
         &borrowed(&extra),
         &programs,
-        |src| typed_with(&prelude, "Util", &dep, src),
+        |src| typed_with("Util", &dep, src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1472,6 +1543,9 @@ const CFG_CORNERS: &[&str] = &[
     "@cfg(windows)\nmacro m where\n  x\n\nx = 1",
     // other attributes, for a derive: on constructors, kept or left out with them, and on items
     "@derive(Show)\ndata T = @token(\"+\") A | B\n\nx = T.B",
+    // a derive named by its path, and a function that is one
+    "@derive(Kit.Show)\ndata T = @token(\"+\") A | B\n\nx = T.B",
+    "@pub\n@derive_macro(Show)\nf : Int\nf = 1\nx = f",
     "@derive(Show)\ndata T = @token(\"+\") @cfg(fast) A | @cfg(not(fast)) @skip B\n\nx = 1",
     "data T = @token(\"+\") A | B\n\nx = 1",
     "data T = @cfg(fast) @token(\"+\") A | B\n\nx = 1",
@@ -1528,25 +1602,23 @@ fn boot_parses_the_cfg_corners_as_this_compiler_does() {
 
 #[test]
 fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
     for (_, cfg) in cfgs() {
-        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
         let from = Reading { cfg: cfg.clone(), dir: None };
         let key = cfg.key();
         agree_on(
             boot(),
-            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["rename", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &cfg_programs(),
-            |src| renamed_in(&from, &prelude, src),
+            |src| renamed_in(&from, src),
             renumbered,
         );
         agree_on(
             boot(),
-            &["scc", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["scc", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &cfg_programs(),
-            |src| scced_in(&from, &prelude, src),
+            |src| scced_in(&from, src),
             renumbered,
         );
     }
@@ -1554,46 +1626,56 @@ fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
 
 #[test]
 fn boot_checks_the_cfg_corners_as_this_compiler_does() {
-    let source = idyllic::pipeline::PRELUDE;
     for (_, cfg) in cfgs() {
-        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
         let from = Reading { cfg: cfg.clone(), dir: None };
         let key = cfg.key();
         agree_on(
             boot(),
-            &["types", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["types", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &cfg_programs(),
-            |src| typed_in(&from, &prelude, src),
+            |src| typed_in(&from, src),
             |d| renumbered_by(d, '?'),
         );
     }
 }
 
-/// The prelude is read with the platform alone (`Cfg::platform`): its
-/// `@cfg`s do not see a build's flags, its profile or whether it is a test.
-/// (The prelude has none; this one is given some.)
+/// A Std whose prelude gives on names that `@cfg` picks among: by a flag,
+/// by what a build is for, and by the platform.
+const FLAGGED_STD: [(&str, &str); 2] = [
+    ("Prelude", "@pub\nuse Flags.*\n"),
+    (
+        "Flags",
+        "@pub\n@cfg(fast)\nwhenFast = ()\n@pub\n@cfg(not(fast))\nnotFast = ()\n\
+         @pub\n@cfg(any(test, release, feature = \"gpu\"))\nwhenTested = ()\n@pub\n@cfg(not(any(test, release, feature = \"gpu\")))\nnotTested = ()\n\
+         @pub\n@cfg(windows)\nonWindows = ()\n@pub\n@cfg(not(windows))\nnotWindows = ()\n",
+    ),
+];
+
+/// Std is read with the platform alone (`Cfg::platform`): its `@cfg`s do
+/// not see a build's flags, its profile or whether it is a test, so the
+/// names in every program's scope are the same whatever the build.
 #[test]
-fn boot_reads_the_prelude_with_the_platform_as_this_compiler_does() {
-    let source = format!(
-        "{}\n@cfg(fast)\nwhenFast : Int\nwhenFast = 1\n@cfg(not(fast))\nnotFast : Int\nnotFast = 2\n@cfg(any(test, release, feature = \"gpu\"))\nwhenTested : Int\nwhenTested = 3\n@cfg(not(any(test, release, feature = \"gpu\")))\nnotTested : Int\nnotTested = 3\n@cfg(windows)\nonWindows : Int\nonWindows = 4\n@cfg(not(windows))\nnotWindows : Int\nnotWindows = 4\n",
-        idyllic::pipeline::PRELUDE
-    );
-    let programs: Vec<(String, String)> = ["whenFast", "notFast", "whenTested", "notTested", "onWindows", "notWindows"]
-        .iter()
-        .enumerate()
-        .map(|(i, x)| (format!("platform-{i:02}"), format!("x = {x}")))
-        .collect();
+fn boot_reads_std_with_the_platform_as_this_compiler_does() {
+    let modules: Vec<(Vec<String>, String)> = FLAGGED_STD.iter().map(|(path, text)| (vec![path.to_string()], text.to_string())).collect();
+    let (manifest, files) = manifest("Std", &modules);
+    let mut extra = vec![("_Std.txt".to_string(), manifest)];
+    extra.extend(files);
+    let names = ["whenFast", "notFast", "whenTested", "notTested", "onWindows", "notWindows"];
+    let programs: Vec<(String, String)> =
+        names.iter().enumerate().map(|(i, x)| (format!("platform-{i:02}"), format!("x = {x}"))).collect();
     for (_, cfg) in cfgs() {
-        let prelude = program_cfg(&source, &cfg.platform()).expect("the prelude parses");
-        let from = Reading { cfg: cfg.clone(), dir: None };
-        let key = cfg.key();
+        let std = package_names("Std", &modules, &cfg.platform());
+        // (here: one of each two is there, and never the one a build decides)
+        let given = |x: &str| renamed_after(&std, &cfg, &format!("x = {x}")) != "(error)";
+        let windows = cfg.os == "windows";
+        assert_eq!(names.map(given), [false, true, false, true, windows, !windows]);
         agree_on(
             boot(),
-            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", &source)],
+            &["rename", "--cfg", &cfg.key(), "--with", "_Std.txt"],
+            &borrowed(&extra),
             &programs,
-            |src| renamed_in(&from, &prelude, src),
+            |src| renamed_after(&std, &cfg, src),
             renumbered,
         );
     }
@@ -1671,8 +1753,6 @@ fn embed_programs(dir: &std::path::Path) -> Vec<(String, String)> {
 #[test]
 fn boot_embeds_as_this_compiler_does() {
     let dir = embedded_files("files");
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let programs = embed_programs(&dir);
     let dir_arg = dir.to_string_lossy().into_owned();
     // beside the files, and (absolute paths alone agreeing) with no directory
@@ -1680,26 +1760,26 @@ fn boot_embeds_as_this_compiler_does() {
         let key = from.cfg.key();
         agree_on(
             boot(),
-            &["rename", "--cfg", &key, "--dir", &dir_arg, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["rename", "--cfg", &key, "--dir", &dir_arg, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &programs,
-            |src| renamed_in(&from, &prelude, src),
+            |src| renamed_in(&from, src),
             renumbered,
         );
         agree_on(
             boot(),
-            &["scc", "--dir", &dir_arg, "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["scc", "--dir", &dir_arg, "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &programs,
-            |src| scced_in(&from, &prelude, src),
+            |src| scced_in(&from, src),
             renumbered,
         );
         agree_on(
             boot(),
-            &["types", "--cfg", &key, "--prelude", "_prelude.txt", "--dir", &dir_arg],
-            &[("_prelude.txt", source)],
+            &["types", "--cfg", &key, "--with", "_Std.txt", "--dir", &dir_arg],
+            &borrowed(&std_files()),
             &programs,
-            |src| typed_in(&from, &prelude, src),
+            |src| typed_in(&from, src),
             |d| renumbered_by(d, '?'),
         );
     }
@@ -1708,19 +1788,19 @@ fn boot_embeds_as_this_compiler_does() {
     let slashed = format!("{dir_arg}/");
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--dir", &slashed, "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--dir", &slashed, "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &programs,
-        |src| renamed_in(&from, &prelude, src),
+        |src| renamed_in(&from, src),
         renumbered,
     );
     let absolute: Vec<(String, String)> = programs.iter().filter(|(_, src)| src.contains(&dir_arg) || !src.contains(".txt")).cloned().collect();
     agree_on(
         boot(),
-        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&std_files()),
         &absolute,
-        |src| renamed(&prelude, src),
+        |src| renamed(src),
         renumbered,
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1749,16 +1829,14 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
         let shown = if path.is_empty() { "-".to_string() } else { path.join(".") };
         manifest.push_str(&format!("{shown} {}\n", file.display()));
     }
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     for cfg in [harness_cfg(), harness_cfg().with_flags("fast")] {
         let key = cfg.key();
         agree_on(
             boot(),
-            &["package", "--cfg", &key, "--prelude", "_prelude.txt"],
-            &[("_prelude.txt", source)],
+            &["package", "--cfg", &key, "--with", "_Std.txt"],
+            &borrowed(&std_files()),
             &[("Main".to_string(), manifest.clone())],
-            |_| typed_package(&prelude, "Main", &modules, &cfg),
+            |_| typed_package("Main", &modules, &cfg),
             |d| renumbered_by(d, '?'),
         );
     }
@@ -1771,14 +1849,13 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
 /// left out, and written out as Core, whole.
 #[test]
 fn boot_links_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     agree_on(
         boot(),
-        &["link", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["link", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs(),
-        |src| linked_core(&prelude, src),
+        |src| linked_core(src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1786,23 +1863,22 @@ fn boot_links_as_this_compiler_does() {
 /// What each program is lowered to, as Cut's text (`harness::lowered`):
 /// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
 /// as `pipeline` lowers a program it runs, unmarked, and printed. What
-/// boot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
-/// corpus is); where this compiler refuses one, boot/ refuses it in the
+/// IdyllBoot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
+/// corpus is); where this compiler refuses one, IdyllBoot/ refuses it in the
 /// same words. With them, [`VIEW_CORNERS`], which the corpus has none of
 /// yet ([`MATCH_PATTERN_PROGRAMS`] are not: they need a package besides
 /// Std, and this lowers with Std alone).
 #[test]
 fn boot_lowers_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
-        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["lower", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| lowered(&prelude, src),
+        |src| lowered(src),
         |d| d.to_string(),
     );
 }
@@ -1819,20 +1895,27 @@ const LOWER_CORNERS: &[&str] = &[
     "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
     // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`
     "use Std.Ffi as F\n\nmain : () -> () ! Process\nmain _ = case F.own () of\n  Ok lib -> (case F.function lib \"labs\" of\n    Ok f -> (case F.callInt f (F.Arg.Int 3 :: F.Arg.Float 1.5 :: F.Arg.String \"x\" :: Nil) of\n      Ok n -> (case F.callString f Nil of\n        Ok s -> (case F.callFloat f Nil of { Ok x -> (); Err e -> () })\n        Err e -> ())\n      Err e -> ())\n    Err e -> ())\n  Err e -> ()\n",
+    // the prelude's pipes given all they take, the calls they make
+    // (`lower/pipes.rs`): forward and backward, given more, inside a
+    // recursive definition; a section and a pipe given less, the prelude's
+    // functions
+    "scale : Int -> List Int -> List Int\nscale k Nil = Nil\nscale k (x :: xs) = x * k :: scale k xs\n\ntotal : List Int -> Int\ntotal Nil = 0\ntotal (x :: xs) = x + total xs\n\nadd : Int -> Int -> Int\nadd a b = a + b\n\ncount : Int -> Int\ncount n = if n <= 0 then 0 else (n |> add 1) + count (n - 1)\n\nf : List Int -> Int\nf xs = xs |> scale 2 |> scale 3 |> total\n\ng : List Int -> Int\ng xs = total <| scale 3 <| scale 2 xs\n\nlet h = (|> total) in let k = (|>) (1 :: Nil) in (f (1 :: 2 :: Nil), g (3 :: Nil), (5 |> add) 6, (add <| 1) 2, h (4 :: Nil), k total, count 3)\n",
+    // and where what is piped and what it is piped to both do something:
+    // `x |> f` computes `x` first, `f <| x` computes `f` first
+    "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
 ];
 
 #[test]
 fn boot_lowers_the_corners_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let programs: Vec<(String, String)> =
         LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["lower", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| lowered(&prelude, src),
+        |src| lowered(src),
         |d| d.to_string(),
     );
 }
@@ -1846,17 +1929,16 @@ fn boot_lowers_the_corners_as_this_compiler_does() {
 /// something in.
 #[test]
 fn boot_holds_cut_as_this_compiler_does() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
-    let files = prelude_and_std();
+    let files = std_files();
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     programs.extend(LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
-        &["held", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["held", "--cfg", cfg_key(), "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
-        |src| held(&prelude, src),
+        |src| held(src),
         |d| d.to_string(),
     );
 }
@@ -2291,7 +2373,7 @@ fn cut_programs() -> Vec<(String, String)> {
 }
 
 /// What the checks of Cut find of Cut written out (`harness::cut_held`):
-/// boot/ reads it back (`CutRead.idl`, `parse.rs`) and checks it. Each
+/// IdyllBoot/ reads it back (`CutRead.idl`, `parse.rs`) and checks it. Each
 /// check finds something in some of them, `certain` among them, and every
 /// one of [`CUT_CORNERS`] has something found in it, or is no Cut.
 #[test]
@@ -2314,11 +2396,10 @@ fn boot_holds_cut_written_out_as_this_compiler_does() {
 #[test]
 #[ignore]
 fn lowering_stats() {
-    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
     let dir = std::path::PathBuf::from(std::env::var("STATS_DIR").unwrap_or("/tmp/lowstats".into()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
-    for (name, text) in prelude_and_std() {
+    for (name, text) in std_files() {
         std::fs::write(dir.join(name), text).unwrap();
     }
     std::fs::write(dir.join("_cfg_key"), cfg_key()).unwrap();
@@ -2329,8 +2410,8 @@ fn lowering_stats() {
         }
         std::fs::write(dir.join(format!("{name}.idl")), &src).unwrap();
         let t = std::time::Instant::now();
-        let core = linked_core(&prelude, &src);
-        let cut = lowered(&prelude, &src);
+        let core = linked_core(&src);
+        let cut = lowered(&src);
         let kind = cut.lines().next().unwrap_or("").to_string();
         let kind = if kind.starts_with('(') { kind } else { "cut".to_string() };
         *counts.entry(kind).or_default() += 1;
@@ -2374,9 +2455,9 @@ impl Drop for DriverTree {
     }
 }
 
-/// A dump without what ends it (boot/ writes a lockfile's last line break,
+/// A dump without what ends it (IdyllBoot/ writes a lockfile's last line break,
 /// and the line after it, as its own), its line breaks as the harness
-/// reads boot/'s (`\r\n` as `\n`: a manifest with them, a member added).
+/// reads IdyllBoot/'s (`\r\n` as `\n`: a manifest with them, a member added).
 fn trimmed(d: &str) -> String {
     d.replace("\r\n", "\n").trim_end().to_string()
 }
@@ -2418,7 +2499,7 @@ fn boot_finds_workspaces_as_the_driver_does() {
 /// which features each package is built with (`configure`): every package
 /// of the tree and of the repository, lone files, and builds asked for
 /// several packages, features and flags. A build that reaches a git
-/// dependency is fetched, which boot/ does not do yet: those are counted,
+/// dependency is fetched, which IdyllBoot/ does not do yet: those are counted,
 /// `(unsupported ..)`.
 #[test]
 fn boot_resolves_packages_as_the_driver_does() {
@@ -2432,7 +2513,7 @@ fn boot_resolves_packages_as_the_driver_does() {
 /// build of every package of the driver's tests' tree, every example of
 /// the repository and every benchmark. Std is compiled once, with the
 /// platform alone, every package after it against what its dependencies
-/// compiled to, a package of several parts a part at a time. What boot/
+/// compiled to, a package of several parts a part at a time. What IdyllBoot/
 /// does not do yet (a git dependency, a macro or derive written in Idyll,
 /// `@export`) is counted, `(unsupported ..)`.
 #[test]
@@ -2452,14 +2533,14 @@ fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
     let mut cases = driver::tree_run_cases(&t.dir);
     cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
-    // (what the harness reads of boot/'s dump starts at its first line that
+    // (what the harness reads of IdyllBoot/'s dump starts at its first line that
     // says something: a program that prints a line break first is read so)
     agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
 
 /// The driver's cases and what the driver makes of each, written to
 /// `$DRIVER_DIR/<pass>/` (`NAME.idl`, the case, and `NAME.want`), to run
-/// boot/ on by hand: `IdyllBoot <pass> *.idl`.
+/// IdyllBoot/ on by hand: `IdyllBoot <pass> *.idl`.
 #[test]
 #[ignore]
 fn driver_cases_written() {

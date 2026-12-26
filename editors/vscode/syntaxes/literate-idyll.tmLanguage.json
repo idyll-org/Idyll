@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Literate Idyll",
+  "scopeName": "text.literate-idyll",
+  "comment": "A literate Idyll file (.lidl): Markdown, with Idyll in each fence whose info string starts with `idyll`, and TOML front matter between `+++` lines. The language server colours the code cells by meaning on top of this.",
+  "patterns": [
+    { "include": "#front-matter" },
+    { "include": "#cell" },
+    { "include": "text.html.markdown" }
+  ],
+  "repository": {
+    "front-matter": {
+      "begin": "\\A\\+{3}\\s*$",
+      "end": "^\\+{3}\\s*$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.front-matter.begin.literate-idyll" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.front-matter.end.literate-idyll" } },
+      "name": "meta.front-matter.literate-idyll",
+      "contentName": "meta.embedded.block.toml",
+      "patterns": [{ "include": "source.toml" }]
+    },
+    "cell": {
+      "comment": "A cell starts at column 0 (the compiler says so of one that does not), with three or more backticks or tildes; ```idyll skip is a sketch, still shown as Idyll.",
+      "begin": "^(`{3,}|~{3,})\\s*(idyll)\\b(\\s+(eval|skip))?([^`]*)$",
+      "end": "^\\1[`~]*\\s*$",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.markdown" },
+        "2": { "name": "fenced_code.block.language.markdown" },
+        "4": { "name": "keyword.other.cell-kind.literate-idyll" },
+        "5": { "name": "fenced_code.block.language.attributes.markdown" }
+      },
+      "endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+      "name": "markup.fenced_code.block.markdown",
+      "contentName": "meta.embedded.block.idyll",
+      "patterns": [{ "include": "source.idyll" }]
+    }
+  }
+}

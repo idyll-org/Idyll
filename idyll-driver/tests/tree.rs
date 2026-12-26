@@ -11,7 +11,7 @@ fn repo() -> PathBuf {
 }
 
 /// Every `.idl` file of the repository, but for what is built and hidden:
-/// the examples, Std and the prelude, boot/, the benchmarks, the tests'.
+/// the examples, Std and the prelude, IdyllBoot/, the benchmarks, the tests'.
 fn every_source() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -118,7 +118,7 @@ fn json_leaves(node: &json::Value, out: &mut String) {
 #[test]
 fn every_program_here_is_its_tree_and_reads_with_no_error() {
     let files = every_source();
-    assert!(files.len() > 100, "the examples, Std and boot/ are found: {}", files.len());
+    assert!(files.len() > 100, "the examples, Std and IdyllBoot/ are found: {}", files.len());
     for file in &files {
         let source = std::fs::read_to_string(file).unwrap();
         let what = file.display().to_string();
@@ -1062,4 +1062,14 @@ mod json {
             }
         }
     }
+}
+
+/// A trait is named past what it wants, one superclass or a list of them.
+#[test]
+fn a_trait_with_superclasses_has_its_own_name() {
+    let src = "trait Eq a => Ord a where\n  le : a -> a -> Bool\n\ntrait (Eq a, Show a) => Key a where\n  key : a -> Int\n";
+    let tree = read("Supers.idl", src);
+    assert_eq!(tree.errors, vec![]);
+    let ids: Vec<&str> = tree.declarations.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["trait:Ord", "trait:Ord/le", "trait:Key", "trait:Key/key"]);
 }

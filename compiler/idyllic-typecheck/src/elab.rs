@@ -20,6 +20,7 @@
 //! elaborated for their meaning and their usage dropped.
 
 use super::core::{self, lit_builtin, CoMethod, Core, Level, Lvl, MetaVar, Note};
+use super::handlers::{RowWant, Wanted};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -29,12 +30,13 @@ use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
 use idyllic_hir::{self as hir, NodeId, TermKind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a binding group still owes once its scope has been checked: the
 /// usage of each right-hand side, to be charged as often as the binding was
 /// actually used.
+#[derive(Clone)]
 pub(super) enum Pending {
     NonRec { unique: Option<usize>, rhs: Usage },
     Rec { uniques: Vec<Option<usize>>, rhs: Usage },
@@ -96,7 +98,7 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty)
+        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty, Rc::new([]))
     }
 
     /// Declare `x`, of a recursive group, about to be checked: the context
@@ -108,17 +110,22 @@ impl Checker {
     /// so each is another definition, with a unique of its own: everything
     /// kept of a definition is kept by that, what it is, how it unfolds,
     /// whether it ends. (What is said of the name is said of all of them.)
+    ///
+    /// One inside another definition is known by what is around it too (see
+    /// [`super::around`]).
     fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> (Ctx, Option<usize>) {
-        let Some(u) = x.unique.filter(|u| self.lets > 0 && self.constants.contains_key(u)) else {
+        let Some(u) = x.unique.filter(|_| self.lets > 0) else {
             return (self.declare_constant(ctx, x, ty), x.unique);
         };
+        if !self.constants.contains_key(&u) {
+            return (self.declare_inner(ctx, x, u, ty), Some(u));
+        }
         let copy = self.next_unique;
         self.next_unique += 1;
         if self.terminating.contains(&u) {
             self.terminating.insert(copy);
         }
-        self.constants.insert(copy, ty.clone());
-        (ctx.declare_opaque(x, copy, ty), Some(copy))
+        (self.declare_inner(ctx, x, copy, ty), Some(copy))
     }
 
     /// Elaborate an explicit `_`: a meta for its value, remembered so it can
@@ -345,7 +352,7 @@ impl Checker {
     /// Whether `m` is a grade being worked out from a definition's uses, or
     /// a join of such.
     fn worked_out(&self, m: MetaVar) -> bool {
-        self.inferred.contains_key(&m) || self.joins.iter().any(|(j, _, _)| *j == m)
+        self.inferred.contains_key(&m) || self.join_index(m).is_some()
     }
 
     /// How many variables the metavariable `m` is applied to: those of the
@@ -586,8 +593,11 @@ impl Checker {
         let kept: Vec<Lvl> = mt.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
         // (what its type is of first, the `n` of `Fin n`)
         self.narrow_in(mt.types.len(), &mt.ty, &kept);
-        let within = |l: Lvl, ty: &VTy| !mentions_level(&self.quote(l, ty.clone()), l, &|i| !kept.contains(&i));
-        if !within(mt.types.len(), &mt.ty) || !kept.iter().all(|l| within(*l, &mt.types[*l].1)) {
+        // (matching may have said the type of a variable is of one bound
+        // after it: the `x : a` of `f (RL r) x` a `List t`, with `RL`'s `t`)
+        let lvl = mt.types.len();
+        let within = |ty: &VTy| !mentions_level(&self.quote(lvl, ty.clone()), lvl, &|i| !kept.contains(&i));
+        if !within(&mt.ty) || !kept.iter().all(|l| within(&mt.types[*l].1)) {
             return false;
         }
         self.prune_to(m, keep);
@@ -667,6 +677,7 @@ impl Checker {
     /// must be among those its type allows.  They are taken out of the usage:
     /// making a function has no effects.
     pub(super) fn close_effects(&mut self, ctx: &Ctx, node: NodeId, usage: &mut Usage, allowed: Rc<Value>) {
+        self.held_in(ctx, node, usage);
         let effects = self.row(usage.take_effects().into_iter());
         if !usage.is_unknown() {
             self.one_of_each(ctx, node, &effects);
@@ -677,6 +688,61 @@ impl Checker {
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
         let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
+    }
+
+    /// Leaving `part` of what is at `node`, checked in `ctx`, for the context
+    /// it is in, of `outer` variables: what it does is said where those bound
+    /// in it (a constructor's arguments, a handler's clause's) are not there,
+    /// so it may be told by none of them. An `Exn t` with such a `t`, kept as
+    /// it is, would be read as whatever is bound in `t`'s place next, and
+    /// what is thrown be taken for one of that.
+    ///
+    /// What is still to be found there may not come to depend on them, where
+    /// that can be said now ([`Self::narrow_in`]); where it can't, it is looked
+    /// at again once the definition is closed ([`Wanted::Left`]).
+    pub(super) fn leave_effects(&mut self, ctx: &Ctx, outer: Lvl, node: NodeId, part: &'static str, usage: &mut Usage) {
+        if usage.is_unknown() || usage.effects.is_empty() || ctx.lvl == outer {
+            return;
+        }
+        // (not `take_effects`: it still calls what it does)
+        let effects = self.row(std::mem::take(&mut usage.effects).into_iter());
+        // (read back far from every level there is: what is still to be found
+        // may be applied to a part of what an inner match bound)
+        let core = self.quote(FAR, effects.clone());
+        let inside = |l: Lvl| (outer..FAR).contains(&l);
+        if !mentions_level(&core, FAR, &inside) && !unknown_in(&core) {
+            usage.add_effect(effects);
+            return;
+        }
+        let kept: Vec<Lvl> = ctx.bound_levels().filter(|l| *l < outer).collect();
+        self.narrow_in(FAR, &effects, &kept);
+        let (left, sound) = self.check_left(node, part, &effects, outer);
+        if !sound {
+            usage.add_effect(Rc::new(Value::Error));
+        }
+        let core = self.quote(FAR, left.clone());
+        let mut open = mentions_level(&core, FAR, &inside);
+        // (a search is made with all there is in `ctx`, applied to none of it)
+        core.each_node(&mut |c| open |= matches!(&**c, Core::Meta(m) if self.placeholders.contains(m)));
+        if open {
+            let wanted = Wanted::Left { part, effects: left.clone(), outer };
+            self.row_wants.push(RowWant { ctx: ctx.clone(), node, wanted });
+        }
+        usage.add_effect(left);
+    }
+
+    /// What of `effects` is told by nothing bound in the `part` they are
+    /// left from, and whether that is all of them; the rest is reported.
+    pub(super) fn check_left(&mut self, node: NodeId, part: &'static str, effects: &Rc<Value>, outer: Lvl) -> (Rc<Value>, bool) {
+        let parts = self.row_parts(effects);
+        let (lost, left): (Vec<_>, Vec<_>) =
+            parts.labels.into_iter().chain(parts.tails).map(|(_, v)| v).partition(|v| told_by(&self.quote(FAR, v.clone()), outer));
+        let sound = lost.is_empty();
+        if !sound {
+            let lost = self.row(lost.into_iter());
+            self.error(node, TypeErrorKind::EffectEscapes { part, effects: self.quote(FAR, lost) });
+        }
+        (self.row(left.into_iter()), sound)
     }
 
     /// A row has one effect of each head: two with the same head (`State
@@ -1189,6 +1255,7 @@ impl Checker {
             let q = theirs.remove(&k).unwrap_or_default();
             let joined = if self.waits_on(&p).is_some() || self.waits_on(&q).is_some() {
                 let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None, Rc::new([]));
+                debug_assert!(self.joins.last().is_none_or(|(last, _, _)| *last < j), "joins in the order of their metas");
                 self.joins.push((j, p, q));
                 Poly::atom(Rc::new(Value::Flex(j, Default::default())))
             } else {
@@ -1201,27 +1268,39 @@ impl Checker {
         a
     }
 
+    /// Where the join `n` is in `joins`, if it is one. Each join's meta is
+    /// made fresh as it is put there, and a roll-back forgets metas and
+    /// joins together, so they are in the order of their metas.
+    fn join_index(&self, n: MetaVar) -> Option<usize> {
+        self.joins.binary_search_by_key(&n, |(j, _, _)| *j).ok()
+    }
+
     /// A join meta still standing for its join: what it joins.
-    fn unsolved_join(&self, n: MetaVar) -> Option<(Poly, Poly)> {
+    fn unsolved_join(&self, n: MetaVar) -> Option<(&Poly, &Poly)> {
         if !matches!(self.metas[n], MetaEntry::Unsolved(_)) {
             return None;
         }
-        self.joins.iter().find(|(j, _, _)| *j == n).map(|(_, p, q)| (p.clone(), q.clone()))
+        self.join_index(n).map(|i| (&self.joins[i].1, &self.joins[i].2))
     }
 
     /// The first grade still being worked out that `p` mentions, itself or
     /// in a join it mentions.
     fn waits_on(&self, p: &Poly) -> Option<MetaVar> {
+        self.waits_on_in(p, &mut HashMap::new())
+    }
+
+    /// [`Self::waits_on`], with what each join met waits on kept in `known`
+    /// (a join may be met many times over, in the parts of others), for as
+    /// long as nothing changes.
+    fn waits_on_in(&self, p: &Poly, known: &mut HashMap<MetaVar, Option<MetaVar>>) -> Option<MetaVar> {
         for (atoms, _) in p.terms() {
             for a in atoms {
                 if let Some(m) = self.unsettled(a) {
                     return Some(m);
                 }
                 if let Value::Flex(n, _) = &*self.force(a.clone()) {
-                    if let Some((p, q)) = self.unsolved_join(*n) {
-                        if let Some(m) = self.waits_on(&p).or_else(|| self.waits_on(&q)) {
-                            return Some(m);
-                        }
+                    if let Some(m) = self.join_waits_on(*n, known) {
+                        return Some(m);
                     }
                 }
             }
@@ -1229,14 +1308,30 @@ impl Checker {
         None
     }
 
+    /// What the join `n` waits on, if it is one still standing: the first
+    /// grade still being worked out in either of its parts.
+    fn join_waits_on(&self, n: MetaVar, known: &mut HashMap<MetaVar, Option<MetaVar>>) -> Option<MetaVar> {
+        if let Some(m) = known.get(&n) {
+            return *m;
+        }
+        let m = self.unsolved_join(n).and_then(|(p, q)| self.waits_on_in(p, known).or_else(|| self.waits_on_in(q, known)));
+        known.insert(n, m);
+        m
+    }
+
     /// Solve each join whose parts no longer wait on anything, now that a
     /// grade is settled; one with a grade variable in it, at `[]`.
     fn solve_joins(&mut self) {
         loop {
+            let mut known = HashMap::new();
             let ready: Vec<(MetaVar, Poly, Poly)> = self
                 .joins
                 .iter()
-                .filter(|(j, p, q)| matches!(self.metas[*j], MetaEntry::Unsolved(_)) && self.waits_on(p).is_none() && self.waits_on(q).is_none())
+                .filter(|(j, p, q)| {
+                    matches!(self.metas[*j], MetaEntry::Unsolved(_))
+                        && self.waits_on_in(p, &mut known).is_none()
+                        && self.waits_on_in(q, &mut known).is_none()
+                })
                 .cloned()
                 .collect();
             if ready.is_empty() {
@@ -1297,20 +1392,25 @@ impl Checker {
     /// checked against it. A `()` may be used as often as wanted, whatever
     /// its grade says, so its grade stays `[]`, as is written least.
     pub(super) fn settle_grade(&mut self, m: MetaVar, used: Option<&Poly>, unit: bool) {
-        let waiting = self.inferred.get(&m).map(|i| i.waiting.clone()).unwrap_or_default();
         let candidates = [Grade::ONE, Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"), Grade::ANY];
         let mut chosen = Grade::ANY;
         if let (Some(used), false) = (used, unit) {
+            let waiting = self.inferred.get(&m).map_or(&[][..], |i| &i.waiting[..]);
             for c in candidates {
-                let direct = self.grade_under(used, m, c).is_some_and(|u| u.fits(c));
-                let rest = waiting.iter().all(|w| {
-                    let allowed = self.to_poly(self.force(w.allowed.clone()));
-                    match (self.grade_under(&w.used, m, c), self.grade_under(&allowed, m, c)) {
-                        (Some(u), Some(a)) => u.fits(a),
-                        _ => false,
-                    }
-                });
-                if direct && rest {
+                // (what each join comes to, with `m` at `c`, kept from one
+                // question to the next: nothing changes while they are asked)
+                let mut known = HashMap::new();
+                let direct = self.grade_under_in(used, m, c, &mut known).is_some_and(|u| u.fits(c));
+                let mut rest = || {
+                    waiting.iter().all(|w| {
+                        let allowed = self.to_poly(self.force(w.allowed.clone()));
+                        match (self.grade_under_in(&w.used, m, c, &mut known), self.grade_under_in(&allowed, m, c, &mut known)) {
+                            (Some(u), Some(a)) => u.fits(a),
+                            _ => false,
+                        }
+                    })
+                };
+                if direct && rest() {
                     chosen = c;
                     break;
                 }
@@ -1322,7 +1422,14 @@ impl Checker {
     /// `p`'s grade with the meta `m` taken at `c` and every other grade
     /// still being worked out at `[]`; `None` if it mentions anything else
     /// not known (a grade variable).
-    fn grade_under(&mut self, p: &Poly, m: MetaVar, c: Grade) -> Option<Grade> {
+    fn grade_under(&self, p: &Poly, m: MetaVar, c: Grade) -> Option<Grade> {
+        self.grade_under_in(p, m, c, &mut HashMap::new())
+    }
+
+    /// [`Self::grade_under`], with what each join met comes to kept in
+    /// `known` (a join may be met many times over, in the parts of others),
+    /// for as long as nothing changes and `m` and `c` stay the same.
+    fn grade_under_in(&self, p: &Poly, m: MetaVar, c: Grade, known: &mut HashMap<MetaVar, Option<Grade>>) -> Option<Grade> {
         let p = self.renormalise(p);
         let mut total = Grade::ZERO;
         for (atoms, coefficient) in p.terms() {
@@ -1332,10 +1439,7 @@ impl Checker {
                     Value::Flex(n, _) if *n == m => c,
                     Value::Flex(n, _) if self.inferred.contains_key(n) => Grade::ANY,
                     // a join still standing: worked out from its parts
-                    Value::Flex(n, _) => {
-                        let (p, q) = self.unsolved_join(*n)?;
-                        self.grade_under(&p, m, c)?.join(self.grade_under(&q, m, c)?)
-                    }
+                    Value::Flex(n, _) => self.join_under(*n, m, c, known)?,
                     _ => return None,
                 };
                 product = product * g;
@@ -1343,6 +1447,18 @@ impl Checker {
             total = total + product;
         }
         Some(total)
+    }
+
+    /// What the join `n` comes to, as [`Self::grade_under_in`] works it
+    /// out: `None` if it is no join still standing, or a part of it is not
+    /// known.
+    fn join_under(&self, n: MetaVar, m: MetaVar, c: Grade, known: &mut HashMap<MetaVar, Option<Grade>>) -> Option<Grade> {
+        if let Some(g) = known.get(&n) {
+            return *g;
+        }
+        let g = self.unsolved_join(n).and_then(|(p, q)| Some(self.grade_under_in(p, m, c, known)?.join(self.grade_under_in(q, m, c, known)?)));
+        known.insert(n, g);
+        g
     }
 
     /// Solve a grade being worked out as `g`, and check what waited on it.
@@ -1396,6 +1512,9 @@ impl Checker {
         in_type: &Rc<Value>,
     ) -> Rc<Value> {
         let mut allowed = grade.clone();
+        let (ann, left_out) = self.as_written(ann);
+        self.note_came_to(left_out, grade);
+        self.note_written(ann, |c| c.constant(grade) == Some(Grade::ANY));
         let Some(ann) = ann else { return allowed };
         let mut written = vec![(&ann.subject, grade, true)];
         written.extend(ann.in_type.as_ref().map(|r| (r, in_type, false)));
@@ -1587,7 +1706,11 @@ impl Checker {
         };
         let outer = std::mem::replace(&mut self.linear, linear);
         let printing = crate::core::print_linear(linear);
-        let result = self.check_group_in(ctx, group);
+        // (a top-level one checked again if a term was put off in it)
+        let result = match self.lets {
+            0 => self.checked_again(|c| c.check_group_in(ctx, group)),
+            _ => self.check_group_in(ctx, group),
+        };
         crate::core::print_linear(printing);
         self.linear = outer;
         result
@@ -1633,16 +1756,16 @@ impl Checker {
                 continue;
             }
             ctx = self.declare_constant(&ctx, &b.name, signature.value);
-            self.ahead.insert(u);
+            self.ahead.insert(u, true);
         }
         ctx
     }
 
-    /// A search took the hint `u`: if it is one declared ahead and not yet
-    /// checked, the top-level definitions being checked need it.
+    /// A search took the hint `u`: if it is one declared ahead, the
+    /// top-level definitions being checked need it.
     pub(super) fn note_ahead(&mut self, u: usize) {
-        if self.ahead.contains(&u) {
-            let users: Vec<(usize, usize)> = self.top_group.iter().map(|&user| (user, u)).collect();
+        if let Some(&unchecked) = self.ahead.get(&u) {
+            let users: Vec<(usize, usize, bool)> = self.top_group.iter().map(|&user| (user, u, unchecked)).collect();
             self.ahead_uses.extend(users);
         }
     }
@@ -1734,7 +1857,7 @@ impl Checker {
                 self.record(b.id, quoted);
                 // and nothing after it sees it with anything unknown in it
                 if self.lets == 0 {
-                    self.close_definition(ctx, &[]);
+                    self.close_definition(ctx, &[], &[]);
                 }
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
@@ -1782,7 +1905,7 @@ impl Checker {
                     // (a hint declared ahead is now being checked)
                     if self.lets == 0 {
                         if let Some(u) = b.name.unique {
-                            self.ahead.remove(&u);
+                            self.ahead.entry(u).and_modify(|unchecked| *unchecked = false);
                         }
                     }
                 }
@@ -1831,7 +1954,11 @@ impl Checker {
                     members = members.into_iter().map(|(u, core)| (u, self.resolve(&core, ctx_rec.lvl))).collect();
                     members = members.into_iter().map(|(u, core)| (u, self.specialize(&ctx_rec, &core, ctx_rec.lvl))).collect();
                     views = views.into_iter().map(|v| v.map(|v| self.specialize(&ctx_rec, &self.resolve(&v, ctx_rec.lvl), ctx_rec.lvl))).collect();
-                    sound = self.close_definition(&ctx_rec, &named);
+                    let traits = named.iter().filter(|(_, _, _, ty)| self.instance_said(ctx_rec.lvl, ty).is_some()).map(|(u, ..)| *u);
+                    let traits: HashSet<usize> = traits.collect();
+                    let seen: Vec<(usize, Rc<Core>)> =
+                        members.iter().zip(&views).filter(|((u, _), _)| traits.contains(u)).filter_map(|((u, _), v)| Some((*u, v.clone()?))).collect();
+                    sound = self.close_definition(&ctx_rec, &named, &seen);
                     // an instance with no parameters: what of it a method
                     // call can be made into
                     for (u, core) in &members {
@@ -1847,7 +1974,8 @@ impl Checker {
                 //    opaque. (Checking it normalises each body, which for
                 //    `Std.Json`'s parsers, combinators unfolded into
                 //    combinators, took most of the time Std took to check.)
-                //    An instance is vouched for too, and is checked as ever.
+                //    An instance that is vouched for, or derived, is checked,
+                //    and nothing is said of it.
                 let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)
@@ -1897,6 +2025,12 @@ impl Checker {
                     let quoted = self.quote(ctx_rec.lvl, ty.value.clone());
                     self.record(b.id, quoted);
                 }
+                let ctx_rec = if self.lets > 0 {
+                    let group: Vec<(&hir::Ident, usize)> = bs.iter().zip(&own).filter_map(|(b, u)| Some((&b.name, (*u)?))).collect();
+                    self.known_by(&ctx_rec, &group, &members)
+                } else {
+                    ctx_rec
+                };
                 // (its uses are counted by its name)
                 let uniques = bs.iter().map(|b| b.name.unique).collect();
                 (ctx_rec, Pending::Rec { uniques, rhs }, None)
@@ -1961,6 +2095,11 @@ impl Checker {
         }
     }
 
+    /// Whether a row has `Div` in it.
+    pub(super) fn says_div(&self, row: &Rc<Value>) -> bool {
+        self.row_parts(row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
+    }
+
     /// Whether a type says `! Div` where a call with `arity` arguments gets
     /// to, or one with more: on the function type those arguments use up
     /// last, or on one it gives. A definition by `arity` lambdas may be
@@ -1981,7 +2120,7 @@ impl Checker {
             let row;
             (ty, row) = self.split_comp(self.apply(cod, vvar(lvl + given, name.clone())));
             given += 1;
-            if given >= arity && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div))) {
+            if given >= arity && self.says_div(&row) {
                 return true;
             }
         }
@@ -2005,10 +2144,18 @@ impl Checker {
                 self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
                 self.div_parts = Default::default();
             }
-            let (next, p, w) = self.check_group(&ctx, g);
-            self.settle_rest(&outer);
-            // what had to wait for the rest of the definition to be known
-            self.retry_postponed(false);
+            let check = |c: &mut Self, ctx: &Ctx, g: &hir::BindGroup| {
+                let checked = c.check_group(ctx, g);
+                c.settle_rest(&outer);
+                // what had to wait for the rest of the definition to be known
+                c.retry_postponed(false);
+                checked
+            };
+            let before = (self.lets == 0 && self.unwritten.is_some()).then(|| self.clone());
+            let (next, p, w) = check(self, &ctx, g);
+            if let Some(before) = before {
+                self.judge_group(before, &ctx, g, check);
+            }
             ctx = next;
             // (a top-level definition's value, by its name: what a
             // dependency's exported right-hand side names the prelude's by)
@@ -2095,11 +2242,32 @@ impl Checker {
         }
     }
 
+    /// The type `ty` of the body of the `let` at `nid`, checked in `ctx`,
+    /// where the `let` is, of `outer` variables: it may not mention what
+    /// only has a value at run time.
+    fn leave_type(&mut self, ctx: &Ctx, outer: Lvl, nid: NodeId, ty: VTy) -> VTy {
+        let quoted = self.quote(ctx.lvl, ty.clone());
+        let opaque = |k: &Lvl| ctx.binders[*k].info == BinderInfo::Opaque && mentions(&quoted, ctx.lvl - k - 1);
+        let Some(k) = (outer..ctx.lvl).find(opaque) else { return ty };
+        self.error(nid, TypeErrorKind::EffectfulLetEscapes(ctx.slot_name(k).clone()));
+        Rc::new(Value::Error)
+    }
+
+    /// Leaving the `let` at `nid` for the context it is in, of `outer`
+    /// variables: what all of it uses, and does, from its body's `usage` and
+    /// its definitions', each of which sees those before it.
+    fn leave_let(&mut self, ctx: &Ctx, outer: Lvl, nid: NodeId, usage: Usage, pending: Vec<Pending>) -> Usage {
+        self.linear_lets(ctx, outer, nid, &usage, &pending);
+        let mut usage = Self::leave_groups(usage, pending);
+        self.leave_effects(ctx, outer, nid, LET, &mut usage);
+        usage
+    }
+
     /// Charge each definition's right-hand side for the uses its scope made
     /// of it: `let y = e in body` uses what `e` uses once per use of `y`.  A
     /// recursive group can call itself any number of times, so if it is used
     /// at all, whatever it captures is used without restriction.
-    fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
+    pub(super) fn leave_groups(usage: Usage, pending: Vec<Pending>) -> Usage {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
@@ -2339,7 +2507,8 @@ impl Checker {
                     Icit::Auto => Grade::DEFAULT,
                     Icit::Explicit => self.default_grade(),
                 };
-                let ((grade, _), (in_type, in_type_v)) = self.binder_grades(ctx, ann.as_ref(), default);
+                let (ann, left_out) = self.as_written(ann.as_ref());
+                let ((grade, _), (in_type, in_type_v)) = self.binder_grades(ctx, ann, default);
                 // a parameter of a definition that says no grade, in a module
                 // that is not linear: its grade is worked out from the body
                 let (dom_c, dom_v, dom_level, dom_usage) = match &dom.kind {
@@ -2363,6 +2532,13 @@ impl Checker {
                 } else {
                     grade
                 };
+                if *icit != Icit::Implicit {
+                    self.note_written(ann, |c| *icit == Icit::Auto || (spine == 0 && !c.linear && !c.is_linear(&dom_v)));
+                }
+                if left_out.is_some() {
+                    let grade = self.eval(&ctx.env, &grade);
+                    self.note_came_to(left_out, &grade);
+                }
                 let ctx2 = ctx.bind(mx.as_ref(), &name, dom_v);
                 // an auto binder is what a search in the rest of the type may
                 // find: `{auto o : Ord k} -> Map k v` is `MapBy k o v`'s; and
@@ -2407,21 +2583,25 @@ impl Checker {
                         self.eval(&ctx.env, &c)
                     }
                 };
-                if ann.as_ref().is_some_and(|ann| ann.in_type.is_some()) {
+                let (ann, left_out) = self.as_written(ann.as_ref());
+                self.note_written(ann, |c| spine == 0 && !c.linear);
+                if ann.is_some_and(|ann| ann.in_type.is_some()) {
                     self.error(nid, TypeErrorKind::UncheckedInTypeGrade(name.clone()));
                 }
-                let ((_, grade), (_, in_type)) = self.binder_grades(ctx, ann.as_ref(), self.default_grade());
+                let ((_, grade), (_, in_type)) = self.binder_grades(ctx, ann, self.default_grade());
                 // a parameter of a definition with no signature, which says
                 // no grade: its uses will. (Not any lambda's: one whose type
                 // is inferred may then be what others must have exactly, as
                 // a handler's clauses must.)
                 let grade = if spine > 0 && ann.is_none() && !self.linear { self.inferred_grade(ctx, nid, &name).1 } else { grade };
+                self.note_came_to(left_out, &grade);
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&grade);
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
                 // (held while the body runs, whose effects are taken next)
                 self.note_held(&ctx2, nid, Some(&name), &dom, &usage);
+                self.held_in(&ctx2, nid, &usage);
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 if !usage.is_unknown() {
@@ -2456,6 +2636,8 @@ impl Checker {
             TermKind::LetBox(x, boxed, body) => match self.unbox(ctx, x, boxed) {
                 Some((ctx2, grade, unboxed, boxed_usage)) => {
                     let (body_c, ty, mut usage) = self.infer(&ctx2, body);
+                    let ty = self.leave_type(&ctx2, ctx.lvl, nid, ty);
+                    self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
                     self.leave_binder(&ctx2, nid, x, grade, &mut usage, false);
                     let core = Rc::new(Core::Let(x.text.clone(), unboxed, body_c));
                     (core, ty, boxed_usage + usage)
@@ -2465,19 +2647,8 @@ impl Checker {
             TermKind::Let(groups, body) => {
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
                 let (body_c, ty, usage) = self.infer(&ctx2, body);
-                // the type may not mention what only has a value at run time
-                let quoted = self.quote(ctx2.lvl, ty.clone());
-                let escaped = (ctx.lvl..ctx2.lvl)
-                    .find(|&k| ctx2.binders[k].info == BinderInfo::Opaque && mentions(&quoted, ctx2.lvl - k - 1));
-                let ty = match escaped {
-                    Some(k) => {
-                        self.error(nid, TypeErrorKind::EffectfulLetEscapes(ctx2.slot_name(k).clone()));
-                        Rc::new(Value::Error)
-                    }
-                    None => ty,
-                };
-                self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                (Self::wrap_lets(body_c, wraps), ty, Self::leave_groups(usage, pending))
+                let ty = self.leave_type(&ctx2, ctx.lvl, nid, ty);
+                (Self::wrap_lets(body_c, wraps), ty, self.leave_let(&ctx2, ctx.lvl, nid, usage, pending))
             }
             TermKind::Case(scrutinee, clauses) => self.case_of(ctx, nid, scrutinee, clauses, None),
             // a row: effects and row variables
@@ -2722,8 +2893,13 @@ impl Checker {
         let unboxed = Rc::new(Core::Unbox(boxed_c));
         let ty = Some(self.quote(ctx.lvl, a.clone()));
         let unboxed = Rc::new(Core::Runtime(Note::Binds { grade: self.constant(&grade), ty }, unboxed));
-        // (worked out if a type asks for it, as a `let`'s is)
-        Some((ctx.define_delayed(x, a, unboxed.clone()), grade, unboxed, boxed_usage))
+        // (worked out if a type asks for it, as a `let`'s is; and as with a
+        // `let`, one with effects has a value only at run time)
+        let inside = match self.effects_of(&boxed_usage) {
+            Some(_) => ctx.define_opaque(x, a),
+            None => ctx.define_delayed(x, a, unboxed.clone()),
+        };
+        Some((inside, grade, unboxed, boxed_usage))
     }
 
     // -----------------------------------------------------------------------
@@ -2780,7 +2956,7 @@ impl Checker {
                 self.note_held(&ctx2, nid, Some(&name), dom, &usage);
                 // (whether what it does may not end, which only running it
                 // with `Div` allowed does: see `without_div_parts`)
-                let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
+                let div = self.says_div(&effects);
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
                 if div {
@@ -2897,6 +3073,7 @@ impl Checker {
             (TermKind::LetBox(x, boxed, body), _) => match self.unbox(ctx, x, boxed) {
                 Some((ctx2, grade, unboxed, boxed_usage)) => {
                     let (body_c, mut usage) = self.check(&ctx2, body, expected.clone());
+                    self.leave_effects(&ctx2, ctx.lvl, nid, LET, &mut usage);
                     self.leave_binder(&ctx2, nid, x, grade, &mut usage, false);
                     (Rc::new(Core::Let(x.text.clone(), unboxed, body_c)), boxed_usage + usage)
                 }
@@ -2905,8 +3082,7 @@ impl Checker {
             (TermKind::Let(groups, body), _) => {
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
                 let (body_c, usage) = self.check(&ctx2, body, expected.clone());
-                self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                (Self::wrap_lets(body_c, wraps), Self::leave_groups(usage, pending))
+                (Self::wrap_lets(body_c, wraps), self.leave_let(&ctx2, ctx.lvl, nid, usage, pending))
             }
             // Everything else: infer, fill in any implicit arguments, then
             // unify.
@@ -3077,6 +3253,7 @@ impl Checker {
                 }
                 (None, _) => {}
             }
+            self.judge_declared(d.linear);
             kinds.push((ks, indices));
         }
         let mut shapes = Vec::new();
@@ -3097,6 +3274,7 @@ impl Checker {
             let n = d.params.len();
             if d.codata {
                 ctx = self.declare_dtors(ctx, d, &params, ks, *indices, &mut shape);
+                self.judge_declared(d.linear);
                 shapes.push(shape);
                 continue;
             }
@@ -3111,6 +3289,7 @@ impl Checker {
                     }
                     hir::CtorShape::Sig(sig) => Some(self.ctor_sig(d, &params, c, sig, *indices, &mut shape)),
                 };
+                self.judge_declared(d.linear);
                 let Some((ty, implicit, fields)) = declared else {
                     ctx = self.declare_constant(&ctx, &c.name, Rc::new(Value::Error));
                     continue;
@@ -3163,6 +3342,8 @@ impl Checker {
             };
             let before = self.before_sig();
             let (sig_c, _) = self.check_type(&params, sig);
+            // (the value it observes is taken at `[0..1]`, not said)
+            self.keep_written(sig, 1);
             let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(&params, sig, sig_c, before);
             self.close_type(&params, true);
             let mut types = params.types();
@@ -3230,7 +3411,7 @@ impl Checker {
             let shown = self.quote(ctx.lvl, ty.clone());
             self.record(c.id, shown);
             ctx = self.declare_constant(&ctx, &c.name, ty.clone());
-            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty);
+            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty, Rc::new([]));
             if let (Some(u), Some(data), true) = (c.name.unique, d.name.unique, fine) {
                 let info = super::DtorInfo { name: c.name.text.clone(), data, data_name: d.name.text.clone(), index, params: n };
                 self.dtors.insert(u, info);
@@ -3398,6 +3579,7 @@ impl Checker {
     ) -> (Rc<Core>, usize, usize) {
         let before = self.before_sig();
         let (sig_c, _) = self.check_type(params, sig);
+        self.keep_written(sig, usize::MAX);
         // the fields it gives no grade are linear, as a list of fields is
         let sig_c = linear_fields(sig, &sig_c);
         let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(params, sig, sig_c, before);
@@ -3624,6 +3806,9 @@ pub(super) const IMPLICIT: &str = "the implicit argument ";
 /// How a metavariable made with no type to say is described, if it is a type.
 const TYPES: [&str; 4] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"];
 
+/// What [`Checker::leave_effects`] calls a `let`.
+const LET: &str = "this";
+
 /// Further than every level there is.
 const FAR: Lvl = 1 << 32;
 
@@ -3676,6 +3861,14 @@ fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
         None
     });
     found.get()
+}
+
+/// Whether `c`, read at [`FAR`], mentions a variable bound outside it from
+/// the level `outer` on, other than as what something still to be found is
+/// applied to, which need not depend on it.
+fn told_by(c: &Rc<Core>, outer: Lvl) -> bool {
+    let known = c.transform(0, &|c, _| meta_head(c).map(|_| Rc::new(Core::Error)));
+    mentions_level(&known, FAR, &|l| (outer..FAR).contains(&l))
 }
 
 /// A part of a definition that runs only where something says `! Div`

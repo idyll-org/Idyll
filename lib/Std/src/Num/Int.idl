@@ -9,30 +9,79 @@ use Std.Ordering.Ordering.*
 use Std.Num.Nat as N
 
 @pub
+intNe : (x : [] Int) -> (y : [] Int) -> Bool
+intNe x y = if intEq x y then False else True
+
+@pub
+intGt : (x : [] Int) -> (y : [] Int) -> Bool
+intGt x y = intLt y x
+
+@pub
+intLe : (x : [] Int) -> (y : [] Int) -> Bool
+intLe x y = if intLt y x then False else True
+
+@pub
+intGe : (x : [] Int) -> (y : [] Int) -> Bool
+intGe x y = if intLt x y then False else True
+
+@pub
+showInt : (n : [] Int) -> String
+showInt n = if n < 0 then "-" ++ negativeDigits digitFuel n else negativeDigits digitFuel (0 - n)
+
+data DigitFuel = Spent | More DigitFuel
+
+digitFuel : DigitFuel
+digitFuel =
+  DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More DigitFuel.Spent)))))))))))))))))))
+
+negativeDigits : (fuel : [] DigitFuel) -> (n : [] Int) -> String
+negativeDigits DigitFuel.Spent n = ""
+negativeDigits (DigitFuel.More fuel) n =
+  if (0 - 10) < n
+    then digitString (0 - n)
+    else negativeDigits fuel (n / 10) ++ digitString (0 - n % 10)
+
+digitString : (d : [] Int) -> String
+digitString d =
+  if d == 0
+    then "0"
+    else if d == 1
+      then "1"
+      else if d == 2
+        then "2"
+        else if d == 3
+          then "3"
+          else if d == 4
+            then "4"
+            else if d == 5
+              then "5"
+              else if d == 6 then "6" else if d == 7 then "7" else if d == 8 then "8" else "9"
+
+@pub
 negate : Int -> Int
 negate n = 0 - n
 
 @pub
-abs : (n : Int) -> Int
+abs : Int -> Int
 abs n
   | n < 0 = 0 - n
   | otherwise = n
 
 @pub
-signum : (n : Int) -> Int
+signum : Int -> Int
 signum n
   | n < 0 = 0 - 1
   | n == 0 = 0
   | otherwise = 1
 
 @pub
-max : (a : Int) -> (b : Int) -> Int
+max : Int -> Int -> Int
 max a b
   | a < b = b
   | otherwise = a
 
 @pub
-min : (a : Int) -> (b : Int) -> Int
+min : Int -> Int -> Int
 min a b
   | a < b = a
   | otherwise = b
@@ -40,28 +89,28 @@ min a b
 -- `n`, but no lower than `lo` and no higher than `hi`: `clamp 0 10 42` is
 -- 10. (Where `hi` is below `lo`, the answer is `lo`.)
 @pub
-clamp : (lo : Int) -> (hi : Int) -> (n : Int) -> Int
+clamp : Int -> Int -> Int -> Int
 clamp lo hi n = max lo (min hi n)
 
 -- The next integer up, and the next down; they wrap around at the ends,
 -- as `+` and `-` do.
 @pub
-succ : (n : Int) -> Int
+succ : Int -> Int
 succ n = n + 1
 
 @pub
-pred : (n : Int) -> Int
+pred : Int -> Int
 pred n = n - 1
 
 @pub
-compare : (a : Int) -> (b : Int) -> Ordering
+compare : Int -> Int -> Ordering
 compare a b
   | a < b = Less
   | a == b = Equal
   | otherwise = Greater
 
 @pub
-lessOrEqual : (a : Int) -> (b : Int) -> Bool
+lessOrEqual : Int -> Int -> Bool
 lessOrEqual a b
   | a < b = True
   | otherwise = a == b
@@ -82,7 +131,7 @@ isOdd n
 
 -- `base` multiplied by itself `e` times: `pow 2 (Std.Num.Nat.fromInt 10)` is 1024.
 @pub
-pow : (base : Int) -> Nat -> Int
+pow : Int -> Nat -> Int
 pow base Z = 1
 pow base (S e) = base * pow base e
 
@@ -91,19 +140,19 @@ pow base (S e) = base * pow base e
 -- Fibonacci numbers), which is the bound it counts down, so that it is
 -- seen to end.
 @pub
-gcd : (a : Int) -> (b : Int) -> Int
+gcd : Int -> Int -> Int
 gcd a b = euclid oneTwentyEight (abs a) (abs b)
 
 -- The least common multiple, never negative; 0 if either is. It divides
 -- before it multiplies, so it overflows only when the answer does.
 @pub
-lcm : (a : Int) -> (b : Int) -> Int
+lcm : Int -> Int -> Int
 lcm a b
   | a == 0 = 0
   | b == 0 = 0
   | otherwise = abs (a / gcd a b * b)
 
-euclid : (fuel : Nat) -> (a : Int) -> (b : Int) -> Int
+euclid : Nat -> Int -> Int -> Int
 euclid Z a b = a
 euclid (S fuel) a b
   | b == 0 = a
@@ -114,10 +163,10 @@ oneTwentyEight = N.fromInt 128
 
 -- How `n` is written in decimal.
 @pub
-show : (n : Int) -> String
+show : Int -> String
 show n = showInt n
 
 -- The natural number an `Int` counts, or `Z` for a negative one.
 @pub
-toNat : (n : Int) -> Nat
+toNat : Int -> Nat
 toNat n = N.fromInt n

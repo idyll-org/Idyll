@@ -69,8 +69,7 @@ main () =
   case C.load "LIBRARY" of
     Err why -> print ("cannot load: " ++ why)
     Ok lib ->
-      let
-        u = print (verdict (each lib (0 :: 1 :: 2 :: 15 :: 16 :: 17 :: 100 :: 1000 :: Nil)))
+      let u = print (verdict (each lib (0 :: 1 :: 2 :: 15 :: 16 :: 17 :: 100 :: 1000 :: Nil)))
       in print (case buffers lib of
         Err why -> why
         Ok (s, back, sched) ->

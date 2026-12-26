@@ -1,5 +1,5 @@
--- What a program says it is doing, at a level: the
--- prelude's `Log` effect, and the levels and handlers that go with it.
+-- What a program says it is doing, at a level: the `Log` effect, and the
+-- levels and handlers that go with it.
 --
 --   use Std.Log as Log
 --
@@ -18,6 +18,16 @@
 
 use Std.Thread (Remote, With, remote)
 
+-- A line a program says it is doing, at a level from 0 (debug) to 3
+-- (error). Unhandled, the runtime writes it to standard error with when
+-- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
+-- `info` and the rest, and the handlers. Its message is unrestricted, as
+-- its level is, so that a handler may look at it as often as it likes,
+-- and a thread may send a copy of it to another (`Std.Log.forward`).
+@pub
+effect Log where
+  logAt : (level : [] Int) -> (message : [] String) -> ()
+
 -- How much a line matters, least first. Its constructors are written
 -- `Level.Debug` and so on: `Debug` alone is the trait.
 @pub
@@ -26,7 +36,7 @@ data Level = Debug | Info | Warn | Error
 
 -- A level's place, from 0 for `Debug` to 3 for `Error`: what `logAt` takes.
 @pub
-rank : (level : Level) -> Int
+rank : Level -> Int
 rank Level.Debug = 0
 rank Level.Info = 1
 rank Level.Warn = 2
@@ -34,7 +44,7 @@ rank Level.Error = 3
 
 -- The level of a rank, the nearest where it is out of range.
 @pub
-levelOf : (n : [] Int) -> Level
+levelOf : Int -> Level
 levelOf n
   | n <= 0 = Level.Debug
   | n == 1 = Level.Info
@@ -43,23 +53,23 @@ levelOf n
 
 -- `message` at `level`.
 @pub
-log : (level : Level) -> (message : String) -> () ! Log
+log : Level -> String -> () ! Log
 log level message = logAt (rank level) message
 
 @pub
-debug : (message : String) -> () ! Log
+debug : String -> () ! Log
 debug message = logAt 0 message
 
 @pub
-info : (message : String) -> () ! Log
+info : String -> () ! Log
 info message = logAt 1 message
 
 @pub
-warn : (message : String) -> () ! Log
+warn : String -> () ! Log
 warn message = logAt 2 message
 
 @pub
-error : (message : String) -> () ! Log
+error : String -> () ! Log
 error message = logAt 3 message
 
 -- ---------------------------------------------------------------------------
@@ -68,7 +78,7 @@ error message = logAt 3 message
 
 -- What `body` answers, and each line it said, in order.
 @pub
-captured : {a : Type} -> (body : (u : ()) -> a ! {Log | e}) -> (a, List (Level, String)) ! e
+captured : {a : Type} -> (() -> a ! {Log | e}) -> (a, List (Level, String)) ! e
 captured body =
   handle body () with
     return x -> (x, Nil)
@@ -78,7 +88,7 @@ captured body =
 
 -- What `body` answers, saying nothing.
 @pub
-silenced : {a : Type} -> (body : (u : ()) -> a ! {Log | e}) -> a ! e
+silenced : {a : Type} -> (() -> a ! {Log | e}) -> a ! e
 silenced body =
   handle body () with
     return x -> x
@@ -86,7 +96,7 @@ silenced body =
 
 -- What `body` answers, its lines below `least` dropped and the rest said on.
 @pub
-atLeast : {a : Type} -> (least : Level) -> (body : (u : ()) -> a ! {Log | e}) -> a ! {Log | e}
+atLeast : {a : Type} -> Level -> (() -> a ! {Log | e}) -> a ! {Log | e}
 atLeast least body =
   handle body () with
     return x -> x
@@ -96,9 +106,5 @@ atLeast least body =
 -- by the host `p` reaches, with the host's handlers: those a test captures
 -- are captured, and in the order the host is asked.
 @pub
-forward
-   : {a : Type}
-  -> (p : [] Remote (With Log e))
-  -> (body : (u : ()) -> a ! {Log | r})
-  -> a ! {Thread | r}
+forward : {a : Type} -> Remote (With Log e) -> (() -> a ! {Log | r}) -> a ! {Thread | r}
 forward p body = handle body () with logAt n message k -> k (remote p (\u -> logAt n message))

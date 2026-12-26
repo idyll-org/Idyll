@@ -28,6 +28,7 @@
 //! own: see [`natives`].
 
 mod natives;
+mod pipes;
 mod show;
 
 use super::*;
@@ -432,6 +433,8 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
     let Some((program, live)) = idyllic_typecheck::prune::prune(tc) else {
         return Err(vec!["there is no program: it only declares".into()]);
     };
+    // the prelude's pipes given all they take are the calls they make
+    let (program, live) = pipes::direct(tc, program, live);
     let mut learned = Learned::default();
     // (a program built to be debugged has positions in it)
     let debug = placed(&program) || tc.rec_defs.iter().any(|d| live.contains(&d.unique) && placed(&d.core));
@@ -566,7 +569,11 @@ fn lower_once(
             }
             _ => rhs.clone(),
         };
-        env.scope = l.typer.define(&env.scope, x, &told);
+        env.scope = match &**rhs {
+            // (what `prune` left in place of it)
+            Core::Type(0) => l.typer.define_unused(&env.scope, toplevel[i], x, &told),
+            _ => l.typer.define(&env.scope, x, &told),
+        };
         env.slots.push_back(slot);
         l.levels.push(env.clone());
         c = body.clone();

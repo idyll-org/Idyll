@@ -100,7 +100,7 @@ parse_args() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --version)
-                [ $# -ge 2 ] || err "--version needs a tag, e.g. --version v0.1.0-alpha"
+                [ $# -ge 2 ] || err "--version needs a tag, e.g. --version v0.1.0"
                 VERSION="$2"
                 shift 2
                 ;;
@@ -519,7 +519,7 @@ install_extension() {
             || err "could not install $(basename "$vsix")"
         say ""
         say "The extension highlights Idyll; it has no language server until the"
-        say "compiler written in Idyll (boot/) has one."
+        say "compiler written in Idyll (IdyllBoot/) has one."
     else
         say ""
         say "\`code\` is not on PATH, so it was built but not installed:"

@@ -9,7 +9,9 @@
 // Everything else the extension contributes is declarative -- the language
 // id, the TextMate grammar and the indentation rules in `package.json` and
 // `language-configuration.json`. Those apply as soon as a `.idl` file opens,
-// with or without the server.
+// with or without the server. A literate file (`.lidl`) is Markdown with
+// Idyll cells: its grammar is Markdown's with Idyll's inside each cell, and
+// the server colours, checks and answers about the cells.
 
 const { workspace, window, commands } = require("vscode");
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
@@ -17,6 +19,7 @@ const { pick } = require("./resolve");
 const { registerTesting } = require("./testing");
 const { registerIr } = require("./ir");
 const { registerDebugger } = require("./debug");
+const { IDS } = require("./languages");
 
 let client;
 
@@ -33,11 +36,12 @@ function start() {
     debug: { command, args: ["lsp"], transport: TransportKind.stdio },
   };
   const clientOptions = {
-    documentSelector: [{ scheme: "file", language: "idyll" }],
+    // (a literate file, `.lidl`, too: the server reads its code cells)
+    documentSelector: IDS.map((language) => ({ scheme: "file", language })),
     // A sibling module, a manifest or the lockfile a build writes: told to
     // the server when one changes on disk.
     synchronize: {
-      fileEvents: workspace.createFileSystemWatcher("**/{*.idl,Idyll.toml,Idyll.lock,idyll.lock}"),
+      fileEvents: workspace.createFileSystemWatcher("**/{*.idl,*.lidl,Idyll.toml,Idyll.lock,idyll.lock}"),
     },
     outputChannelName: "Idyll Language Server",
     middleware: {

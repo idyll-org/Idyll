@@ -64,19 +64,27 @@ pub fn run(opts: &Options) -> Result<Created, String> {
         _ => None,
     };
 
-    std::fs::create_dir_all(root)
-        .map_err(|e| format!("could not create {}: {e}", root.display()))?;
-
     if opts.workspace {
+        std::fs::create_dir_all(root)
+            .map_err(|e| format!("could not create {}: {e}", root.display()))?;
         refuse_nesting(root)?;
         return init_workspace(root);
     }
 
+    // Before anything is made: a name that is refused leaves nothing behind.
     let name = match &opts.name {
         Some(n) => n.clone(),
         None => directory_name(root)?,
     };
     check_name(&name)?;
+    // Inside a repository the directory is held to the package's rule too
+    // (`package::check_directory_name`): say so now rather than at the first
+    // build. Asked of the absolute path, which need not exist yet.
+    if let Ok(dir) = std::path::absolute(root)
+        && let Some(msg) = crate::package::misnamed_directory(&normalised(&dir), &name)
+    {
+        return Err(msg);
+    }
     if let Some(ws) = &workspace
         && let Some(m) = ws.member_named(&name)
     {
@@ -239,6 +247,23 @@ fn ignore_target(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     )
 }
 
+/// `dir` with its `.` and `..` taken out, as written: `std::path::absolute`
+/// keeps them, and `idyll init .` would otherwise ask about a directory
+/// called `.`.
+fn normalised(dir: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in dir.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn manifest(name: &str) -> String {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")
 }
@@ -255,9 +280,14 @@ main () = putStrLn \"Hello, world!\"
 /// nobody chose.
 fn directory_name(root: &Path) -> Result<String, String> {
     // Canonicalised first, because `.` and `..` are ordinary requests and
-    // neither has a file name of its own.
-    let full = std::fs::canonicalize(root)
-        .map_err(|e| format!("could not read {}: {e}", root.display()))?;
+    // neither has a file name of its own. (One still to be made is called
+    // what it was asked to be.)
+    let full = if root.exists() {
+        std::fs::canonicalize(root)
+            .map_err(|e| format!("could not read {}: {e}", root.display()))?
+    } else {
+        root.to_path_buf()
+    };
     full.file_name()
         .and_then(|s| s.to_str())
         .map(crate::package::as_package_name)
@@ -285,8 +315,11 @@ fn check_name(name: &str) -> Result<(), String> {
     };
     if !first.is_ascii_uppercase() {
         return bad(&format!(
-            "a package is named where a module is, so it starts with a capital — `{}`",
-            crate::package::as_package_name(name)
+            "a package is named where a module is, so it starts with a capital{}",
+            match crate::package::suggested_name(name) {
+                Some(better) => format!(" — `{better}`"),
+                None => " letter; give it one that does with `--name`".to_string(),
+            }
         ));
     }
     for c in name.chars() {
@@ -302,6 +335,9 @@ fn check_name(name: &str) -> Result<(), String> {
             ));
         }
     }
+    if name == idyllic::stdlib::NAME {
+        return bad("`Std` is the standard library, which every package has; give it another with `--name`");
+    }
     Ok(())
 }
 
@@ -311,11 +347,11 @@ mod tests {
 
     #[test]
     fn a_name_is_written_the_way_a_module_is() {
-        for good in ["App", "MyApp", "Std", "App2", "X"] {
+        for good in ["App", "MyApp", "Stdx", "App2", "X"] {
             assert!(check_name(good).is_ok(), "{good} should be allowed");
         }
         for bad in [
-            "app", "myApp", "my-app", "my_app", "2fast", "", "my app", "my.app", "My_App",
+            "Std", "app", "myApp", "my-app", "my_app", "2fast", "", "my app", "my.app", "My_App",
         ] {
             assert!(check_name(bad).is_err(), "{bad} should be refused");
         }

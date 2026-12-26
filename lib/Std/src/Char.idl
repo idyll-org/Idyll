@@ -15,6 +15,30 @@ use Std.Bool (not)
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 
+@pub
+@native
+charCode : (c : [1] Char) -> Int
+
+@pub
+@native
+charFromCode : (code : [1] Int) -> Char
+
+@pub
+charLt : (x : [] Char) -> (y : [] Char) -> Bool
+charLt x y = intLt (charCode x) (charCode y)
+
+@pub
+charGt : (x : [] Char) -> (y : [] Char) -> Bool
+charGt x y = intLt (charCode y) (charCode x)
+
+@pub
+charLe : (x : [] Char) -> (y : [] Char) -> Bool
+charLe x y = if intLt (charCode y) (charCode x) then False else True
+
+@pub
+charGe : (x : [] Char) -> (y : [] Char) -> Bool
+charGe x y = if intLt (charCode x) (charCode y) then False else True
+
 -- ---------------------------------------------------------------------------
 -- Codes
 -- ---------------------------------------------------------------------------
@@ -136,14 +160,13 @@ fromHexDigit n
 
 @pub
 hexDigitToInt : Char -> Maybe Int
-hexDigitToInt c =
-  let
+hexDigitToInt c
+  | isDigit c = Just (n - 48)
+  | between 97 102 n = Just (n - 87)
+  | between 65 70 n = Just (n - 55)
+  | otherwise = Nothing
+  where
     n = code c
-  in if isDigit c
-    then Just (n - 48)
-    else if between 97 102 n
-      then Just (n - 87)
-      else if between 65 70 n then Just (n - 55) else Nothing
 
 -- ---------------------------------------------------------------------------
 -- Comparing
@@ -163,7 +186,7 @@ compare a b
   | otherwise = Greater
 
 @pub
-isBetween : (lo : Char) -> (hi : Char) -> Char -> Bool
+isBetween : Char -> Char -> Char -> Bool
 isBetween lo hi c = between (code lo) (code hi) (code c)
 
 -- In single quotes: `show 'a'` is `"'a'"`. (Only `'` is escaped.)

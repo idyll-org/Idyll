@@ -326,11 +326,11 @@ fn fetch(db: &Path, url: &str, reference: &GitRef) -> Result<(), String> {
         // A partial clone left by an interrupted run would never complete.
         let _ = std::fs::remove_dir_all(db);
         // `--` so git reads `url` as a location, never as an option.
-        git_fetching(
+        return git_fetching(
             None,
             &["clone", "--bare", "--", url, &db.display().to_string()],
-        )?;
-        return Ok(());
+        )
+        .map_err(|said| unreadable(url, said));
     }
     // `+` on both sides: a force-moved tag is brought over so that it can be
     // *reported* as moved rather than silently missed.
@@ -341,7 +341,25 @@ fn fetch(db: &Path, url: &str, reference: &GitRef) -> Result<(), String> {
     let mut args = vec!["fetch", "--force", "--prune", "--", url];
     args.extend(refs.iter().map(String::as_str));
     let _ = reference;
-    git_fetching(Some(db), &args)
+    git_fetching(Some(db), &args).map_err(|said| unreadable(url, said))
+}
+
+/// What `git` `said` of `url` when it could not be fetched, put plainly when
+/// it means that the repository is not there. GitHub answers for one that is
+/// not as for one that is private, by asking for a password, and what git
+/// says of that is that it could not read a user name.
+fn unreadable(url: &str, said: String) -> String {
+    let missing = said.lines().any(|l| {
+        l.contains("could not read Username")
+            || l.contains("could not read Password")
+            || l.contains("Repository not found")
+            || (l.contains("repository '") && (l.contains("not found") || l.contains("does not exist")))
+    });
+    if missing {
+        format!("the repository {url} does not exist, or is private: check its address, or give git the credentials it needs")
+    } else {
+        said
+    }
 }
 
 /// Run a `git` that transfers something, showing how far it has got.
@@ -406,7 +424,7 @@ fn git_fetching(dir: Option<&Path>, args: &[&str]) -> Result<(), String> {
         .lines()
         .filter(|l| {
             let l = l.trim_start();
-            l.starts_with("fatal:") || l.starts_with("error:") || l.starts_with("remote: ")
+            l.starts_with("fatal:") || l.starts_with("error:") || l.starts_with("ERROR:") || l.starts_with("remote: ")
         })
         .collect();
     Err(if reason.is_empty() {

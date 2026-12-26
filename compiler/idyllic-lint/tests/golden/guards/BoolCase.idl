@@ -1,0 +1,5 @@
+pick : Bool -> Int
+pick b =
+  case b of
+    True -> 1
+    False -> 2

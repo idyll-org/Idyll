@@ -19,6 +19,8 @@ pub enum Node {
     /// As it is broken, and as it is flat.
     FlatAlt(Doc, Doc),
     Nest(i64, Doc),
+    /// Lines broken to inside it start at the column it starts at.
+    Align(Doc),
     Hardline,
     /// The text, and how many columns it takes.
     Text(String, usize),
@@ -94,6 +96,14 @@ pub fn nest(offset: i64, d: Doc) -> Doc {
     }
 }
 
+/// `d`, its lines after the first starting at the column it starts at.
+pub fn align(d: Doc) -> Doc {
+    match &*d {
+        Node::Empty => d,
+        _ => Rc::new(Node::Align(d)),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Break,
@@ -136,7 +146,7 @@ fn fits(d: &Doc, pos: usize, width: usize, stack: &[Command]) -> bool {
                 }
             }
             Node::FlatAlt(broken, flat) => pending.push(if mode == Mode::Break { broken.clone() } else { flat.clone() }),
-            Node::Nest(_, inner) | Node::Group(inner) => pending.push(inner.clone()),
+            Node::Nest(_, inner) | Node::Align(inner) | Node::Group(inner) => pending.push(inner.clone()),
         }
     }
 }
@@ -171,6 +181,10 @@ pub fn render(width: usize, d: Doc) -> String {
                 }
                 Node::Nest(offset, inner) => {
                     ind = (ind + offset).max(0);
+                    inner.clone()
+                }
+                Node::Align(inner) => {
+                    ind = pos as i64;
                     inner.clone()
                 }
                 Node::Hardline => {

@@ -8,7 +8,8 @@
 //! json = { git = "https://github.com/someone/idyll-json", version = "1.2.0" }
 //! ```
 //!
-//! which is `>=1.2.0, <2.0.0`. Below 1.0 the minor is the breaking digit, as
+//! which is `>=1.2.0, <2.0.0`. `1.2` and `1` are short for `1.2.0` and
+//! `1.0.0`. Below 1.0 the minor is the breaking digit, as
 //! Cargo reads it: `0.3.1` means `>=0.3.1, <0.4.0`, because a package finding
 //! its shape changes it under the minor.
 //!
@@ -184,11 +185,19 @@ pub struct Req {
 }
 
 impl Req {
-    /// `version = "1.2.0"` as a requirement.
+    /// `version = "1.2.0"` as a requirement; `1.2` and `1` are `1.2.0` and
+    /// `1.0.0`, as Cargo has them. `0` is not one: it would take releases that
+    /// break each other, and a requirement is met by one that breaks nothing.
     pub fn parse(text: &str) -> Option<Req> {
         // `^1.2.0` is what this means, so it is accepted spelled out.
         let text = text.trim().strip_prefix('^').unwrap_or(text.trim());
-        Version::parse(text).map(|least| Req { least })
+        let short = !text.contains(['-', '+']);
+        let whole = match text.split('.').count() {
+            1 if short && text.trim_start_matches('v') != "0" => format!("{text}.0.0"),
+            2 if short => format!("{text}.0"),
+            _ => text.to_string(),
+        };
+        Version::parse(&whole).map(|least| Req { least })
     }
 
     /// Whether `v` is this release or a later compatible one.

@@ -5,7 +5,9 @@ JavaScript. `./run.sh [RUNS]` builds what the machine has compilers for,
 checks that every language prints the same answer, and reports the best and
 median wall-clock time of `RUNS` runs (default 7), process start-up included.
 `IDYLLIC` names the compiler to build Idyll's with (`idyllic -o`, which hands
-the program's Cut to `silo` to build).
+the program's Cut to `silo` to build); unset, it is
+`target/release/idyllic.exe`, a Windows build's. Python's is run by `py`, and
+left out where there is none.
 
 | program | what it does | what it stresses |
 | --- | --- | --- |
@@ -49,8 +51,8 @@ One Windows 11 x86-64 laptop, 2026-11-03; Silo as of 2026-11-02, clang
 ## What they mean
 
 **Calls cost 1.6× what they cost in C.** `fib` is nothing but calls. Idyll's
-own LLVM back end, retired on 2026-10-19 for Silo, ran it in C's time (40 ms,
-below); what is left between them is Silo's.
+first LLVM back end, which Silo replaced, ran it in C's time (40 ms), so what
+is left between them is Silo's.
 
 **Allocation is the strong spot, with an asterisk.** On `list` and `map`
 Idyll is 2–5× faster than C, Rust, Go and Haskell, and ahead of Node. Against
@@ -90,21 +92,6 @@ inside it, so its resumption isn't the last thing it does, and the fast
 path doesn't apply. It waits on handlers that carry a parameter, which Silo
 doesn't have yet.
 
-## Before Silo
-
-Measured with Idyll's own native back end (AxCut, LLVM and a C runtime,
-retired 2026-10-19), on the same laptop with the same compilers but CPython
-3.11.1 and Node 18.12.1:
-
-| | fib | list | map |
-| --- | ---: | ---: | ---: |
-| Idyll (LLVM) | 40 | 174 | 254 |
-| Idyll (LLVM), before inlining and call/ret | 157 | 161 | 329 |
-
-There a continuation lived on the machine stack, calls were `call` and
-`ret`, and known functions were inlined before LLVM saw them, which is why
-`fib` ran in C's time.
-
 ## Caveats
 
 * These are microbenchmarks on one machine, with start-up time included.
@@ -121,21 +108,22 @@ There a continuation lived on the machine stack, calls were `call` and
 
 ## The suite
 
-`suite/` holds eight larger cross-language tasks, in Idyll (`fib`,
-`binarytrees`, `matmul`, `rbtree`, `wordfreq`, `mandelbrot`, `pipeline`,
-`contention`). Its `run.sh` builds each ahead of time for Glade and for
+`suite/` holds eight larger cross-language tasks, in Idyll (`Fib`,
+`BinaryTrees`, `MatMul`, `RbTree`, `WordFreq`, `Mandelbrot`, `Pipeline`,
+`Contention`). Its `run.sh` builds each ahead of time for Glade and for
 Silo, and times it. `docs/BENCHMARKS.md` gives the results, and what in
 Idyll's Cut makes it slow where it is slow.
 
 ## The language server
 
-`lsp/std.py` times `idyll lsp` on a file of Std, which is a package of 68
+`lsp/std.py` times `idyll lsp` on a file of Std, which is a package of 76
 modules, analysed whole each time one changes:
 
     python3 bench/lsp/std.py target/release/idyll lib/Std/src/Collections/Vector.idl 140 11 3
 
 The cloud's Linux machine (4 cores), 2026-12-23, compiled Std already kept
-in `$IDYLL_HOME/cache`. Seconds.
+in `$IDYLL_HOME/cache`. Seconds. Both columns are from when the package was
+analysed whole at each change; the next table is since.
 
 | | first answers on opening | a hover after an edit |
 | --- | ---: | ---: |
@@ -149,4 +137,30 @@ copied with it, so that checking `N` definitions cost `N²`. They are shared
 now until a copy changes them (`persistent::PVec`, `persistent::Shared`).
 Checking Std whole went from 20 s to 2 s; compiling it, part by part, from 10
 s to 7.
+
+`lsp/typing.py` types a declaration at the end of a file a key at a time, 80
+ms apart, as VS Code sends it (each key a change and a request for the
+semantic tokens, the one before cancelled if not answered), and times the
+hover on the new name and the semantic tokens after the last key; then one
+edit alone and a hover:
+
+    python3 bench/lsp/typing.py target/release/idyll lib/Std/src/Bool.idl "foo = True"
+
+The cloud's Linux machine (4 cores), 2026-12-24, seconds. Before: every
+request analysed the package whole, in turn, cancelled or not; after: an
+answer is the edited module's part checked alone, against the parts it
+imports as compiled before (`compiler/idyllic/src/editing.rs`), and a
+request overtaken by a cancel or a later key is not analysed for.
+
+| file | after the last key, before | after | one edit, before | after |
+| --- | ---: | ---: | ---: | ---: |
+| `lib/Std/src/Bool.idl` | 24.5 | 0.23 | 2.6 | 0.31 |
+| `lib/Std/src/Collections/Vector.idl` | | 0.51 | | 0.56 |
+| `IdyllBoot/src/Parse.idl` | 90.9 | 0.91 | 44.8 | 0.93 |
+| `IdyllBoot/src/Elab.idl` | | 9.1 | | 9.0 |
+
+`Elab.idl` is in the 14 modules of IdyllBoot/'s checker, which import each other
+in a circle and so are one part: what is left of its time is that part
+checked (about 7 s). Checking only what of a part the edited module needs,
+and reusing the rest from before, is what would bring it down.
 

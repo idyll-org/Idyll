@@ -36,7 +36,9 @@
 //!   the rest of the computation twice, each time with the same value, so
 //!   a variable of a linear type is not bound around such an operation, and
 //!   no argument of one is given before another that performs one
-//!   ([`Checker::note_held`]).
+//!   ([`Checker::note_held`]). Nor does a function that performs one use a
+//!   variable of a linear type from around it, or a `handle` whose own clause
+//!   resumes one again ([`Checker::held_in`]).
 
 use super::value::{Elim, VTy, Value};
 use super::elab::Pending;
@@ -351,24 +353,55 @@ impl Checker {
         self.row_wants.push(super::handlers::RowWant { ctx: ctx.clone(), node, wanted });
     }
 
+    /// What a function's body, or what a `handle` handles, uses of what is
+    /// around it in `ctx` is held while it runs, as what is bound in it is:
+    /// a function made of one is called where the effects are another's to
+    /// handle, and what is around it is not.
+    pub(super) fn held_in(&mut self, ctx: &Ctx, node: NodeId, usage: &Usage) {
+        if self.effects_of(usage).is_none() {
+            return;
+        }
+        for l in 0..ctx.lvl {
+            if ctx.binders[l].key.is_some_and(|key| usage.counts.contains_key(&key)) {
+                let (name, ty) = ctx.types[l].clone();
+                self.note_held(ctx, node, Some(&name), &ty, usage);
+            }
+        }
+    }
+
     /// The variables a `let` bound, from level `from` of `ctx` on, used in
-    /// its body as `usage` says: those of a linear type at most once. (A
-    /// `let`'s uses are charged to its right-hand side, its binder having
+    /// its body as `usage` says, and by the right-hand sides of the groups
+    /// after their own (`let m = new 2 0; a = Wrap m in ..` uses `m` in
+    /// `a`, once for each use of `a`): those of a linear type at most once.
+    /// (A `let`'s uses are charged to its right-hand side, its binder having
     /// no grade of its own.)
     pub(super) fn linear_lets(&mut self, ctx: &Ctx, from: Lvl, node: NodeId, usage: &Usage, pending: &[Pending]) {
         if usage.is_unknown() {
             return;
         }
+        // each binder is held while the body runs
         for l in from..ctx.lvl {
-            let b = &ctx.binders[l];
-            let Some(key) = b.key else { continue };
+            let Some(key) = ctx.binders[l].key else { continue };
             if !pending.iter().any(|p| matches!(p, Pending::NonRec { unique: Some(u), .. } if *u == key)) {
                 continue;
             }
             let (name, ty) = ctx.types[l].clone();
-            let used = usage.clone().take(Some(key));
-            self.linear_usage(ctx, node, &name, &ty, &used);
             self.note_held(ctx, node, Some(&name), &ty, usage);
+        }
+        // from the last group, charging each as `leave_groups` does
+        let mut usage = usage.clone();
+        for p in pending.iter().rev() {
+            if let Pending::NonRec { unique: Some(key), .. } = p {
+                if let Some(l) = (from..ctx.lvl).find(|&l| ctx.binders[l].key == Some(*key)) {
+                    let (name, ty) = ctx.types[l].clone();
+                    let used = usage.clone().take(Some(*key));
+                    self.linear_usage(ctx, node, &name, &ty, &used);
+                }
+            }
+            usage = Self::leave_groups(usage, vec![p.clone()]);
+            if usage.is_unknown() {
+                return;
+            }
         }
     }
 

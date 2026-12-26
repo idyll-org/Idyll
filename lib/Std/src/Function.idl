@@ -2,6 +2,21 @@
 
 use Std.Num.Nat (Nat)
 
+-- `x |> f` is `f x`, so that a pipeline reads in the order it runs; `f <| x`
+-- is `f x` too, and saves a pair of parentheses. Both are looser than every
+-- other operator.
+@pub
+infixl 1 |>
+infixr 0 <|
+
+@pub
+(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e
+x |> f = f x
+
+@pub
+(<|) : {a b : Type} -> {r : Grade} -> (f : (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
+f <| x = f x
+
 -- The function that gives back what it is given.
 @pub
 id : {a : Type} -> a -> a
@@ -14,26 +29,26 @@ const x y = x
 
 -- A function of two arguments, taking them the other way round.
 @pub
-flip : {a b c : Type} -> (f : a -> b -> c ! e) -> (y : b) -> (x : a) -> c ! e
+flip : {a b c : Type} -> (a -> b -> c ! e) -> b -> a -> c ! e
 flip f y x = f x y
 
 -- `g`, then `f`.
 @pub
-compose : {a b c : Type} -> (f : b -> c ! e) -> (g : a -> b ! e) -> (x : a) -> c ! e
+compose : {a b c : Type} -> (b -> c ! e) -> (a -> b ! e) -> a -> c ! e
 compose f g x = f (g x)
 
 -- `f x`, as a function: for passing application itself on.
 @pub
-apply : {a b : Type} -> (f : a -> b ! e) -> (x : a) -> b ! e
+apply : {a b : Type} -> (a -> b ! e) -> a -> b ! e
 apply f x = f x
 
 -- `f (f x)`.
 @pub
-twice : {a : Type} -> (f : a -> a ! e) -> (x : a) -> a ! e
+twice : {a : Type} -> (a -> a ! e) -> a -> a ! e
 twice f x = f (f x)
 
 -- `f` applied `n` times.
 @pub
-iterate : {a : Type} -> (n : Nat) -> (f : ((x : a) -> a ! e)) -> (x : a) -> a ! e
+iterate : {a : Type} -> Nat -> (a -> a ! e) -> a -> a ! e
 iterate Nat.Z f x = x
 iterate (Nat.S n) f x = iterate n f (f x)

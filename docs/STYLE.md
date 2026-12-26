@@ -19,10 +19,15 @@ Idyll code, and run `idyll fmt` before every push (see
 ## 1. What `idyll fmt` does
 
 `idyll fmt [--check] [--stdout] [paths]` sets files out in place. A
-directory means every `.idl` under it, and `--check` changes nothing and
-fails if a file would change. `idyll-fmt FILES... [--check]` is the same
+directory means every `.idl` and `.lidl` under it, and `--check` changes
+nothing and fails if a file would change. `idyll-fmt FILES... [--check]` is the same
 program. The rules are `compiler/idyllic-format/src/style.rs`, and its
 tests in `compiler/idyllic-format/src/lib.rs` show each one.
+
+A literate module (`.lidl`, [LITERATE.md](LITERATE.md)) is set out a code
+cell at a time, each cell as if it were a file of its own; its prose, run
+cells and sketches are left as they are, and so a declaration is kept in
+one cell rather than split across two.
 
 Formatting never changes what a program means. The formatted text is read
 again, and if its tokens differ from the source's in any way, that item is
@@ -36,16 +41,19 @@ A line is at most 100 columns, and a level is two spaces.
 
 A block's items each start a line of their own: after what opens the block
 if the whole block fits there, and under it a level in if not. This holds
-for `let`, `case ... of`, `handle ... with`, `where`, and a `with`'s
-equations. A `let`'s `in` goes under the `let`.
+for `case ... of`, `handle ... with`, `where`, and a `with`'s equations.
+
+A `let` that fits on one line, `in` and all, stays on one. One that does
+not keeps its first binding on the `let`'s line and puts each binding after
+it on a line of its own, under the first, at its column. Its `in` goes
+under the `let`. (*Chris*, 2026-12-24.)
 
 ```idris
 x = let a = 1 in a
 
 y =
-  let
-    a = 1
-    b = 2
+  let a = 1
+      b = 2
   in a + b
 ```
 
@@ -55,7 +63,7 @@ it, a level in.
 
 ```idris
 effect Ask where
-  ask : Int
+  ask : () -> Int
 ```
 
 A `case` or `where` block that something else follows on its line ends
@@ -87,8 +95,9 @@ level in.
 
 A chain of `|>` steps (or of `<|` steps) that fits on one line stays on
 one. One that does not puts the value alone on its first line and each
-step on a line of its own, a level in, its operator first. A chain that
-mixes other operators with the pipes is left as it was written.
+step on a line of its own, a level in, its operator first. A chain inside
+brackets (an argument, an operand, a list's item) and one that mixes other
+operators with the pipes are left as they were written.
 (*Chris*, 2026-12-24.)
 
 ```idris
@@ -112,7 +121,7 @@ with its effects. (*Chris*, 2026-10-16, ROADMAP's principles.)
 compose
    : {a b c : Type}
   -> {r s : Grade}
-  -> (f : (y : [s] b) -> c ! e)
+  -> ((y : [s] b) -> c ! e)
   -> (g : [s] ((x : [r] a) -> b ! e))
   -> (x : [s * r] a)
   -> c ! e
@@ -153,8 +162,10 @@ A sequence literal, `#[a, b, c]`, fits on its line or is an item a line.
 ### Attributes
 
 An attribute goes on a line of its own, above what it is on (*Chris*,
-ROADMAP's principles). The exception is an attribute on a constructor that
-a derive reads, like `@token("+") Plus`, which stays in front of it.
+ROADMAP's principles). There are two exceptions. An attribute on a
+constructor that a derive reads, like `@token("+") Plus`, stays in front of
+it, and a `use` that is given on is written `@pub use M (x)`, on one line
+(*Chris*).
 
 ```idris
 @pub
@@ -189,12 +200,9 @@ Before:
 
 ```idris
 join f ri rj (Forest parents sizes values parts) =
-  let
-    si = V.getOr 1 sizes ri
-  in let
-    sj = V.getOr 1 sizes rj
-  in let
-    top = if si < sj then rj else ri
+  let si = V.getOr 1 sizes ri
+  in let sj = V.getOr 1 sizes rj
+  in let top = if si < sj then rj else ri
   in Forest (V.set parents top top) (V.set sizes top (si + sj)) values (parts - 1)
 ```
 
@@ -202,10 +210,9 @@ After:
 
 ```idris
 join f ri rj (Forest parents sizes values parts) =
-  let
-    si = V.getOr 1 sizes ri
-    sj = V.getOr 1 sizes rj
-    top = if si < sj then rj else ri
+  let si = V.getOr 1 sizes ri
+      sj = V.getOr 1 sizes rj
+      top = if si < sj then rj else ri
   in Forest (V.set parents top top) (V.set sizes top (si + sj)) values (parts - 1)
 ```
 
@@ -213,10 +220,12 @@ A later line of a block can use an earlier one: a block's declarations are
 one group, and a line that binds a pattern, `(a, b) = e`, is in scope for
 the lines after it (`let_lines` in `compiler/idyllic-parser/src/lib.rs`).
 
+A step on a value takes a new name: `x = ..` and then `x = f x` in one block
+is one name declared twice, and `f x` in a nested `let x = f x` is that same
+`x`, a recursion.
+
 Keep a separate `let` only where one block can't say it:
 
-- **Shadowing.** `x = ..` and then `x = f x` in one block would be one
-  name declared twice. Pick a new name if you can; if not, nest the `let`.
 - **Capture.** A block's declarations are one recursive group, so every
   line sees every name the block binds. If an earlier line uses an outer
   name (a parameter, or a type variable in its signature) and a later line
@@ -259,9 +268,10 @@ f m =
     Nothing -> 0
 ```
 
-An `if` or `case` inside a larger expression stays. One caveat: a `where`
-that binds a value is copied into each guard, so the value is worked out
-again for each one. If that value is costly, keep the `if`.
+An `if` or `case` inside a larger expression stays. A `where` that binds a
+value costs nothing extra under guards that end in `otherwise`: the value is
+worked out once, before the first guard. (Guards that can all fail fall
+through to the next equation, and work it out again in each guard tried.)
 
 ### `use` a path you need more than once
 
@@ -297,6 +307,35 @@ use Std.Collections.Vector as V
 
 A path written once may stay a full path.
 
+### Import a derive by its own name
+
+*Chris*, 2026-12-25: derives import as they do in Rust.
+
+`use` the name written in `@derive`, not the function that writes the code.
+A package gives its derives at its root, with `@pub use` if they are written
+in another of its modules.
+
+Before:
+
+```idris
+use Scythe.Derive (deriveLexer)
+
+@derive(Lexer)
+data Token = @token("+") Plus
+```
+
+After:
+
+```idris
+use Scythe (Lexer)
+
+@derive(Lexer)
+data Token = @token("+") Plus
+```
+
+The function is marked with the name: `@derive_macro(Lexer)` over
+`deriveLexer : Data -> List Decl ! Elab` ([ELAB.md](ELAB.md)).
+
 ### Constructors are not prefixed
 
 *Chris*, 2026-10-02 and 2026-10-16 (ROADMAP's principles), and again
@@ -326,14 +365,167 @@ use Vis.*
 *Chris*, 2026-12-23.
 
 A `codata` type's destructors are written in upper case, and so are their
-uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`.
-(docs/CODATA.md still shows the earlier lower-case proposal; this decision
-replaces it.)
+uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`
+([CODATA.md](CODATA.md)).
+
+### Packages, and their directories, are PascalCase
+
+*Chris*, 2026-12-24.
+
+A package's name is PascalCase, because it is the first segment of a `use`
+path: `MiniML`, `RockPaperScissors`, `UnicodeWidth`. So is the directory
+that holds it, wherever a repository chose that directory's name:
+`examples/MiniML/`, never `examples/miniml/`. Usually the directory is the
+package's own name, as Idyll's examples are; a shorter one, like Lingua's
+`examples/Calc/` for its `Calculator`, is fine as long as it's PascalCase.
+
+An initialism keeps its capitals: `MiniML`, not `MiniMl`. A run of
+capitals is fine anywhere after the first letter, and the build only
+asks that a name start with a capital and hold nothing but letters and
+digits. (`idyll init` suggests `MiniMl` for a directory called `mini-ml`,
+since it can't tell an initialism from a word; write `--name MiniML` if
+that's what you mean.)
+
+Unlike the other rules here, the build enforces this one. A manifest whose
+`name` isn't PascalCase is an error, and so is a package directory inside
+a git repository, below its top, that isn't. The top of a checkout and a
+directory outside any repository are left alone, since whoever cloned or
+made them chose their names, and so is anything fetched as a git
+dependency.
+
+### A type names an argument only when it uses the name
+
+*Chris*, 2026-12-24.
+
+In a function type, write `(x : a) -> b` only when a later part of the type
+mentions `x`, as `(n : Nat) -> Vec n a` does. Otherwise write `a -> b`. A
+name nothing refers to tells the reader nothing, and two arguments that
+happen to share a name, like the `x` of `f`'s type and the `x` after it
+below, read as if they were linked.
+
+Before:
+
+```idris
+both : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
+```
+
+After:
+
+```idris
+both : {a : Type} -> (a -> a -> a) -> Maybe a -> Maybe a -> Maybe a
+```
+
+This is about explicit arguments, in parentheses. It doesn't touch:
+
+- an implicit or `auto` binder, `{a : Type}` or `{auto d : Show a}`: its
+  name is in scope in the equations too, so it may be used there;
+- a binder with a grade, `(x : [0] a)`: the grade needs the parentheses,
+  and Idyll has no way to write one without a name.
+
+`idyll lint`'s `unused-binder` rule finds these and drops the names.
+
+### `[]` is written only where it says something
+
+*Chris*, 2026-12-25.
+
+The grade `[]`, any number of times, is what most binders have when they say
+no grade. Write it only where leaving it out would give the binder another
+grade.
+
+Before:
+
+```idris
+sieveFrom : (n : [] Int) -> (i : [] Int) -> StArray Bool -> StArray Bool
+```
+
+After:
+
+```idris
+sieveFrom : Int -> Int -> StArray Bool -> StArray Bool
+```
+
+Its body uses `n` and `i` several times, so both are `[]` either way. These
+do say something, and stay:
+
+- a parameter that its definition uses at most once, as the accumulator of a
+  loop often is: with no grade it would be `[1]` or `[0..1]`, a different
+  type. That type is the more useful one to a caller, so keep `[]` only if
+  you mean to promise no more than it does;
+- an implicit argument, `{n : [] Nat}`, which is erased without it;
+- a constructor's own field, which is `[1]` without it;
+- the value a codata destructor observes, which is `[0..1]` without it;
+- any binder in a `@linear` module, which is `[1]` without it.
+
+`idyll lint`'s `default-grade` rule finds the ones that say nothing: it asks
+the checker, so it knows what each body does.
+
+### Pipes for a chain of calls on one value
+
+*Chris*, 2026-12-24: "where you have some data and you want to call
+successive functions on it like OO languages have `.` chains".
+
+`x |> f` is `f x`, and `f <| x` is `f x` too (the prelude's, both looser
+than every other operator). When a value goes through one function after
+another, write the value first and pipe it through them, so the steps read
+in the order they happen.
+
+Before:
+
+```idris
+sumOfEvenSquares : List Int -> Int
+sumOfEvenSquares xs = sum (map (\x -> x * x) (filter (\x -> x % 2 == 0) xs))
+```
+
+After:
+
+```idris
+sumOfEvenSquares : List Int -> Int
+sumOfEvenSquares xs = xs |> filter (\x -> x % 2 == 0) |> map (\x -> x * x) |> sum
+```
+
+Each step is given the value as its last argument, so a step can be a
+function given the rest of what it takes, as `filter (\x -> ..)` is. A
+chain too long for its line puts each step on a line of its own (see
+[Pipe chains](#pipe-chains)):
+
+```idris
+build : () -> Result String Output ! Process
+build () =
+  command "make"
+    |> withArgs #["-j", "4", "--keep-going"]
+    |> withEnv "CC" "clang"
+    |> withDir "build"
+    |> runCommand
+```
+
+`<|` saves the parentheses around a last argument that is a long
+expression:
+
+```idris
+report : List Int -> () ! Console
+report xs = putStrLn <| "even squares: " ++ showInt (sumOfEvenSquares xs)
+```
+
+Keep the nested calls where a pipe doesn't help:
+
+- **One or two calls.** `showInt (length xs)` stays as it is; `xs |> f` for
+  a single `f xs` adds nothing.
+- **The value isn't every step's last argument.** Piping it would need a
+  lambda for each step; give the steps names in a `let` block instead.
+- **Both pipes in one expression.** Don't mix `|>` and `<|`.
+
+A function written to be piped takes the value it works on last, as Std's
+`map`, `filter` and `foldl` and `Std.Process`'s `with..` builders do.
+
+A pipe costs nothing at run time: `x |> f` is compiled as the call `f x`
+(idyll-org/idyll#219). `idyll lint`'s rule `pipe` finds a chain of three or
+more nested calls and rewrites it (docs/LINT.md).
 
 ### Attributes on their own line
 
 As in section 1: `@pub` above the declaration, not in front of it on its
-line. The formatter moves it, but write it that way to begin with.
+line, but for `@pub use`. The formatter moves it, but write it that way to
+begin with.
 
 ## For agents
 
@@ -341,13 +533,15 @@ Before you write or change Idyll code in any idyll-org repository:
 
 1. Read this file.
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
-   an `if` that should be guards, a repeated full path or a prefixed
-   constructor.
+   an `if` that should be guards, a repeated full path, a prefixed
+   constructor, a name a type never uses, a `[]` that says nothing or nested
+   calls that should be a pipe. `idyll lint` finds some of these
+   ([LINT.md](LINT.md)).
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,
    in the same PR as the code that follows it.
 
-`boot/` follows this guide too. Its changes belong to the bootstrap's own
-work, so tell that work about a rule rather than rewriting `boot/` from
+`IdyllBoot/` follows this guide too. Its changes belong to the bootstrap's own
+work, so tell that work about a rule rather than rewriting `IdyllBoot/` from
 somewhere else.

@@ -1,6 +1,6 @@
 //! The driver's package model (`idyll-driver`: `package.rs`, `semver.rs`,
 //! `lock.rs`, `workspace.rs`, and `pipeline.rs`'s `discover_with` and
-//! `configure`), written out as boot/'s `Driver.idl` writes it, for
+//! `configure`), written out as IdyllBoot/'s `Driver.idl` writes it, for
 //! `tests/boot.rs` to compare: each case a file that says what to do, as
 //! `IdyllBoot manifest|semver|lock|workspace|resolve` reads it; and the
 //! packages the cases are about, written afresh under a directory of the
@@ -497,7 +497,7 @@ pub fn tree(dir: &Path) {
 /// `parted/`: `Util`, a package of three parts, each with match patterns
 /// (`Nats`, its first, `Extra`, which uses it, and its root's, `Lib`, always
 /// last), and `App`, which matches on all of them: what a package of parts
-/// gives its dependents is every part's (`packages::merge`, boot/'s
+/// gives its dependents is every part's (`packages::merge`, IdyllBoot/'s
 /// `mergeOnto`).
 fn parted(dir: &Path) {
     let w = |rel: &str, text: &str| write(&dir.join(rel), text);
@@ -597,6 +597,28 @@ pub const MANIFEST_CORNERS: &[&str] = &[
     "[package]\nname = \"Build\"\n[build]\njobs = 99999999999999999999999\n",
     "[package]\nname = \"Build\"\n[build]\nparallel-parts = 1\n[build.more]\njobs = 5\n",
     "[workspace]\nmembers = []\n[build]\njobs = 1\nparallel-parts = off\n",
+    // what a mistake is told: where it is, and what to write (`manifest_errors.rs`)
+    "[package\nname = \"App\"\n",
+    "[package] x\nname = \"App\"\n",
+    "[package]\nname = \"App\"\n\n# why\ngarbage\n",
+    "[package]\nname =\n",
+    "[package]\nname = \"App\n",
+    "[package]\nname = \"App\" oops\n",
+    "[package]\nname = \"App\"\n= 1\n",
+    "[package]\nname = \"App\"\n[features]\nf = [\n  \"a\",\n\n[profile.debug]\ncfg = \"x\"\n",
+    "[package]\nname = \"App\"\n[dependencies]\nA = { path = \"../a\"\nB = { path = \"../b\" }\n",
+    "[]\nname = \"App\"\nabout = \"\"\"\nnever closed\n",
+    "\u{feff}[package]\r\nname = \"App\"\r\nabout = \"\"\"\r\nnot a key\r\n[not a section\r\n\"\"\"\r\nversion = \"0.1.0\"\r\n\r\n[features]\nf = [\n  \"a\", # one\n\n  \"b\",\n]\n\n[dependencies]\nA = {\n  path = \"../a\", # here\n  features = [\"x\"],\n}\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n[dependencies]\nA = { version = \"0.2.0\" }\nB = \"0.2\"\nC = { features = [\"x\"] }\nD = {}\nE = { versoin = \"1\" }\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n[dependencies]\nA = { git = \"https://e.com/x\", version = \">=1.2\" }\nB = { git = \"https://e.com/x\", version = \"*\" }\nC = { git = \"https://e.com/x\", version = \"0\" }\nD = { git = \"https://e.com/x\", branch = \"a\", tag = \"b\" }\nE = { git = \"https://e.com/a\", version = \"0.2\" }\nF = { git = \"https://e.com/a\", tga = \"v1\", junk = = }\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies.Dep]\npath = \"../dep\"\n[workspace.dependencies.U]\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\nversoin = \"1\"\nlicence = \"MIT\"\n[dependancies]\nA = { path = \"../a\" }\n[Features]\n[profile.relase]\nbackend = \"silo\"\n[metadata]\nanything = 1\n[[bin]]\nname = \"x\"\n[lints]\nall = \"deny\"\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n[dependencies]\nA = { path = \"../a\", versoin = \"1\" }\n[profile.release]\nbakend = \"glade\"\n[build]\njosb = 1\ntimings = true\n[lint]\nallow = []\ndenny = []\n[workspace]\nmember = []\n[workspace.package]\nname = \"x\"\n",
+    "[package]\nname = \"my-app\"\n",
+    "[package]\nname = \"std\"\n",
+    "[package]\nname = \"9\"\nversion = \"x\"\ngarbage\n",
+    "[workspace]\nmembers = [\"app\"]\nexclud = []\n",
+    "[workspace]\nmembers = [\"app\"]\n[workspace.dependencies]\nU = { version = \"1\" }\n",
 ];
 
 /// Lockfiles: their entries, versions, comments, and what is passed over.
@@ -630,6 +652,8 @@ pub const SEMVER_CORNERS: &[&str] = &[
     "1.0.0-rc.01\n1.0.0-rc.1\n1.0.0-rc..1\n1.0.0-rc.\n1.0.0-.\n1.0.0--\n1.0.0-a-b\n1.0.0-99999999999999999999999\n1.0.0-0",
     "^ 1.0.0\n^^1.0.0\n vv1.0.0\n1.0.0+\n1.0.0+a+b\n1.0.0-a+b-c\n1.0.0-é\n１.0.0\n v1.0.0 ",
     "1.0.0-rc.1\n1.0.0-rc.1\n1.0.0\n1.0.0+x\n1.0.1-rc.1\n1.1.0-rc.1",
+    // a shorter version, as Cargo's (`manifest_errors.rs`)
+    "1\n1.2\n^1.2\n0.2\n0.0\n v1.2 \n0\n1.\n1.x\n1.2-rc1\n01\n^0\nv0\n1.9.3\n2.0.0\n0.9.0\n0.2.7\n0.3.0",
 ];
 
 /// The corners: each of [`MANIFEST_CORNERS`] a package of its own, then
@@ -678,7 +702,10 @@ fn corners(dir: &Path) {
     w("modules/badutf8/Idyll.toml", &manifest("BadUtf8"));
     write(&dir.join("modules/badutf8/src/Main.idl"), "1\n");
     std::fs::write(dir.join("modules/badutf8/src/Bad.idl"), [0x66, 0x6f, 0xff, 0xfe]).expect("a file");
-    w("modules/lone/script.idl", "1\n");
+    w("modules/lone/Script.idl", "1\n");
+    w("modules/lone/Tool.idl", "1\n");
+    // (refused: a file alone is a module, named as one)
+    w("modules/lone/lower.idl", "1\n");
     w("modules/lone/my-tool.idl", "1\n");
     w("modules/noman/src/Main.idl", "1\n");
     w("modules/noman/src/Helper.idl", "1\n");
@@ -702,7 +729,7 @@ fn corners(dir: &Path) {
     package(&dir.join("deps/cycle/c"), "[package]\nname = \"C\"\n[dependencies]\nA = { path = \"../a\" }\n", "Lib.idl", "1\n");
     package(&dir.join("deps/self"), "[package]\nname = \"Selfish\"\n[dependencies]\nMe = { path = \".\" }\n", "Main.idl", "1\n");
     package(&dir.join("deps/missing"), "[package]\nname = \"Missing\"\n[dependencies]\nGone = { path = \"../gone\" }\n", "Main.idl", "1\n");
-    package(&dir.join("deps/file"), "[package]\nname = \"File\"\n[dependencies]\nScript = { path = \"../../modules/lone/script.idl\" }\nTool = { path = \"../../modules/lone/my-tool.idl\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/file"), "[package]\nname = \"File\"\n[dependencies]\nScript = { path = \"../../modules/lone/Script.idl\" }\nTool = { path = \"../../modules/lone/Tool.idl\" }\n", "Main.idl", "1\n");
     package(
         &dir.join("deps/diamond/app"),
         "[package]\nname = \"App\"\n[dependencies]\nL = { path = \"../left\" }\nR = { path = \"../right/\" }\nAgain = { path = \"../left/../left\" }\n",
@@ -819,7 +846,7 @@ pub fn resolve_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
             out.push((case_name("resolve", dir, d), format!("entry {}\n", d.display())));
         }
     }
-    for f in ["modules/lone/script.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
+    for f in ["modules/lone/Script.idl", "modules/lone/Tool.idl", "modules/lone/lower.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
         out.push((case_name("resolve-file", dir, &dir.join(f)), format!("entry {}\n", dir.join(f).display())));
     }
     for (i, d) in repo.iter().enumerate() {
@@ -894,8 +921,9 @@ pub fn workspace_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
                 format!("select {} -p App", at("paths/app")),
                 format!("select {} -p Util", at("paths/app")),
                 format!("select {} -p App", at("paths/app/src/Main.idl")),
-                format!("select {} -p X", at("modules/lone/script.idl")),
-                format!("select {}", at("modules/lone/script.idl")),
+                format!("select {} -p X", at("modules/lone/Script.idl")),
+                format!("select {}", at("modules/lone/Script.idl")),
+                format!("select {}", at("modules/lone/lower.idl")),
             ],
         ),
         (
@@ -967,7 +995,7 @@ fn plain() -> idyllic::pipeline::Options {
 }
 
 /// What the driver builds of a case (`pipeline::build`): the packages, or
-/// what stopped it, as boot/'s `cut` writes it: `(stopped) ..`, `(error)
+/// what stopped it, as IdyllBoot/'s `cut` writes it: `(stopped) ..`, `(error)
 /// NAME` for the first package that did not compile, `(nothing to run)`.
 pub fn built(text: &str) -> Result<idyll::pipeline::BuildOutput, String> {
     let (entry, config) = build_config(text);
@@ -1000,7 +1028,7 @@ pub fn cut_case(text: &str) -> String {
 }
 
 /// What `idyll run` shows of a build run on Glade, and its status, as
-/// boot/'s `run` says it: what the program printed, then its answer (or
+/// IdyllBoot/'s `run` says it: what the program printed, then its answer (or
 /// what it came to) on a line of its own; then `exit N`.
 pub fn run_case(text: &str, args: &[String]) -> String {
     let out = match built(text) {

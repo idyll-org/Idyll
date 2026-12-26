@@ -12,15 +12,13 @@ pub struct Names {
     commands: Vec<String>,
 }
 
-const KEYWORDS: &[&str] = &[
-    "data", "codata", "effect", "where", "case", "cocase", "of", "if", "then", "else", "let", "in", "handle", "with", "use", "pub", "Type",
-    "True", "False",
-];
+/// What is completed beside the keywords and the names.
+const WORDS: &[&str] = &["pub", "True", "False"];
 
 impl Names {
     pub fn new(decls: &[Decl], commands: &[&str]) -> Names {
         let mut names: Vec<String> = decls.iter().flat_map(|d| [d.name.clone(), d.spelling.clone()]).collect();
-        names.extend(KEYWORDS.iter().map(|k| k.to_string()));
+        names.extend(idyllic_lexer::keyword::words().chain(WORDS.iter().copied()).map(str::to_string));
         // an operator is not something to complete a word into
         names.retain(|n| n.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_'));
         names.sort();

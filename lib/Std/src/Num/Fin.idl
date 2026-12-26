@@ -51,7 +51,7 @@ last (S n) = FS (last n)
 
 -- `i` as an index below `n`, if it is one.
 @pub
-fromNat : (i : Nat) -> (n : Nat) -> Maybe (Fin n)
+fromNat : Nat -> (n : Nat) -> Maybe (Fin n)
 fromNat i Z = Nothing
 fromNat Z (S n) = Just (FZ : Fin (n + 1))
 fromNat (S i) (S n) =

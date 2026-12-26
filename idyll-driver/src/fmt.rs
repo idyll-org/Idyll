@@ -31,9 +31,9 @@ impl Outcome {
     }
 }
 
-/// The `.idl` files `path` names, in order: itself, or those under it, but
-/// for what is built and what is hidden.
-fn sources(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// The module files (`.idl`, `.lidl`) `path` names, in order: itself, or
+/// those under it, but for what is built and what is hidden.
+pub(crate) fn sources(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if !path.is_dir() {
         out.push(path.to_path_buf());
         return Ok(());
@@ -48,7 +48,7 @@ fn sources(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
             if name != "target" && !name.starts_with('.') {
                 sources(&file, out)?;
             }
-        } else if name.ends_with(".idl") {
+        } else if idyllic::literate::is_module_file(&file) {
             out.push(file);
         }
     }
@@ -72,7 +72,11 @@ pub fn run(opts: &Options) -> Outcome {
                 continue;
             }
         };
-        let out = match idyllic_format::format(&text) {
+        // a literate module's code cells are set out, each on its own, and
+        // its prose is left as it is
+        let formatted =
+            if idyllic::literate::is_literate(&file) { idyllic::literate::map_code(&text, idyllic_format::format) } else { idyllic_format::format(&text) };
+        let out = match formatted {
             Ok(out) => out,
             Err(problems) => {
                 let said = idyllic_diagnostics::render(&problems, &shown, &text, opts.style);

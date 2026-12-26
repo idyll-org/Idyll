@@ -9,7 +9,7 @@ data Sigma : (a : Type) -> (a -> Type) -> Type where
 
 -- The value; what depends on it is dropped.
 @pub
-first : {a : Type} -> {b : a -> Type} -> (p : Sigma a b) -> a
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
 first (Sigma x y) = x
 
 -- What depends on the value, whose type says which value that was.

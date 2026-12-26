@@ -1,0 +1,11 @@
+-- a `Float`, where the two differ
+nearly : Float -> Float -> Bool
+nearly a b = a < b + 1.0
+
+-- more on the left than one operand
+sumBelow : Int -> Int -> Int -> Bool
+sumBelow x a b = x + a < b + 1
+
+-- not 1
+twoUp : Int -> Int -> Bool
+twoUp a b = a < b + 2

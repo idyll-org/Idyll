@@ -25,22 +25,22 @@ empty : {a : Type} -> Tree a
 empty = Leaf
 
 @pub
-null : {a : Type} -> (t : Tree a) -> Bool
+null : {a : Type} -> Tree a -> Bool
 null Leaf = True
 null (Node l x r) = False
 
 @pub
-size : {a : Type} -> (t : Tree a) -> Int
+size : {a : Type} -> Tree a -> Int
 size Leaf = 0
 size (Node l x r) = 1 + size l + size r
 
 @pub
-depth : {a : Type} -> (t : Tree a) -> Int
+depth : {a : Type} -> Tree a -> Int
 depth Leaf = 0
 depth (Node l x r) = 1 + max (depth l) (depth r)
 
 @pub
-insert : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Tree a
+insert : {a : Type} -> {auto o : PartialOrd a} -> a -> Tree a -> Tree a
 insert x Leaf = Node Leaf x Leaf
 insert x (Node l y r)
   | x < y = Node (insert x l) y r
@@ -48,7 +48,7 @@ insert x (Node l y r)
   | otherwise = Node l y r
 
 @pub
-member : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Bool
+member : {a : Type} -> {auto o : PartialOrd a} -> a -> Tree a -> Bool
 member x Leaf = False
 member x (Node l y r)
   | x < y = member x l
@@ -56,13 +56,13 @@ member x (Node l y r)
   | otherwise = True
 
 @pub
-minElem : {a : Type} -> (t : Tree a) -> Maybe a
+minElem : {a : Type} -> Tree a -> Maybe a
 minElem Leaf = Nothing
 minElem (Node Leaf x r) = Just x
 minElem (Node l x r) = minElem l
 
 @pub
-maxElem : {a : Type} -> (t : Tree a) -> Maybe a
+maxElem : {a : Type} -> Tree a -> Maybe a
 maxElem Leaf = Nothing
 maxElem (Node l x Leaf) = Just x
 maxElem (Node l x r) = maxElem r
@@ -85,7 +85,7 @@ removeRoot l Leaf = l
 removeRoot l r = spliceMin l r
 
 @pub
-delete : {a : Type} -> {auto o : PartialOrd a} -> (x : a) -> (t : Tree a) -> Tree a
+delete : {a : Type} -> {auto o : PartialOrd a} -> a -> Tree a -> Tree a
 delete x Leaf = Leaf
 delete x (Node l y r)
   | x < y = Node (delete x l) y r
@@ -98,7 +98,7 @@ delete x (Node l y r)
 
 -- Every element, in order.
 @pub
-toVec : {a : Type} -> (t : Tree a) -> Vector a
+toVec : {a : Type} -> Tree a -> Vector a
 toVec t = pushInOrder V.empty t
 
 pushInOrder : {a : Type} -> Vector a -> Tree a -> Vector a
@@ -106,46 +106,44 @@ pushInOrder acc Leaf = acc
 pushInOrder acc (Node l x r) = pushInOrder (V.pushBack (pushInOrder acc l) x) r
 
 @pub
-fromVec : {a : Type} -> {auto o : PartialOrd a} -> (v : Vector a) -> Tree a
+fromVec : {a : Type} -> {auto o : PartialOrd a} -> Vector a -> Tree a
 fromVec v = V.foldl (\(acc : Tree a) (x : a) -> insert x acc) empty v
 
 -- The same, as a `List`.
 @pub
-toList : {a : Type} -> (t : Tree a) -> List a
+toList : {a : Type} -> Tree a -> List a
 toList t = foldr (\(x : a) (acc : List a) -> x :: acc) Nil t
 
 @pub
-fromList : {a : Type} -> {auto o : PartialOrd a} -> (xs : List a) -> Tree a
+fromList : {a : Type} -> {auto o : PartialOrd a} -> List a -> Tree a
 fromList xs = L.foldl (\(acc : Tree a) (x : a) -> insert x acc) empty xs
 
 @pub
-foldr : {a b : Type} -> (f : a -> b -> b ! e) -> (acc : b) -> (t : Tree a) -> b ! e
+foldr : {a b : Type} -> (a -> b -> b ! e) -> b -> Tree a -> b ! e
 foldr f acc Leaf = acc
 foldr f acc (Node l x r) = foldr f (f x (foldr f acc r)) l
 
 @pub
-map : {a b : Type} -> (f : a -> b ! e) -> (t : Tree a) -> Tree b ! e
+map : {a b : Type} -> (a -> b ! e) -> Tree a -> Tree b ! e
 map f Leaf = Leaf
 map f (Node l x r) = Node (map f l) (f x) (map f r)
 
 -- `f` of each element, in order, for what it does.
 @pub
-forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (t : Tree a) -> () ! e
+forEach : {a : Type} -> (a -> () ! e) -> Tree a -> () ! e
 forEach f Leaf = ()
 forEach f (Node l x r) =
-  let
-    u = forEach f l
-    v = f x
+  let u = forEach f l
+      v = f x
   in forEach f r
 
 -- Yield every element in order, for `Std.Stream`.
 @pub
-toStream : {a : Type} -> (t : Tree a) -> () ! Yield a
+toStream : {a : Type} -> Tree a -> () ! Yield a
 toStream Leaf = ()
 toStream (Node l x r) =
-  let
-    u = toStream l
-    v = yield x
+  let u = toStream l
+      v = yield x
   in toStream r
 
 -- ---------------------------------------------------------------------------

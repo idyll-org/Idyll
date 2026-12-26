@@ -1,7 +1,7 @@
--- The console: writing, reading, and running a
--- program with the console handled by its own code rather than the
--- runtime's. The prelude has the `Console` effect itself (`putStr`,
--- `putErr`, `readLine`), and `putStrLn` and `printInt`.
+-- The console: writing, reading, and running a program with the console
+-- handled by its own code rather than the runtime's. The `Console` effect
+-- itself (`putStr`, `putErr`, `readLine`), and `putStrLn` and `printInt`,
+-- are in scope everywhere, through the prelude; a `use` brings the rest.
 --
 --   use Std.Console (prompt, println)
 --
@@ -19,8 +19,8 @@
 -- it rather than by catching anything.
 --
 -- What is framed by its length rather than by a newline, a message of the
--- Language Server Protocol after its `Content-Length`, is read with the
--- prelude's `readExact n`: exactly `n` bytes, as text, or `Nothing` if the
+-- Language Server Protocol after its `Content-Length`, is read with
+-- `readExact n`: exactly `n` bytes, as text, or `Nothing` if the
 -- input ends before there are that many (and what there was of them is
 -- gone, as it is at the end of the input anyway). It is the `Stdin`
 -- effect's, not `Console`'s, so that a handler of `Console` need not take
@@ -31,22 +31,44 @@ use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 
+@pub
+effect Console where
+  putStr : (text : [1] String) -> ()
+  putErr : (text : [1] String) -> ()
+  readLine : (u : [1] ()) -> Maybe String
+
+-- Standard input by the byte rather than the line, as `Std.Console` reads
+-- it with `readExact`: exactly so many bytes, as text, or `Nothing` if the
+-- input ends first. An effect of its own, so that a handler of `Console`
+-- need not take it.
+@pub
+effect Stdin where
+  readExact : (n : [] Int) -> Maybe String
+
+@pub
+putStrLn : String -> () ! Console
+putStrLn s = putStr (s ++ "\n")
+
+@pub
+printInt : (n : [] Int) -> () ! Console
+printInt n = putStrLn (showInt n)
+
 -- --- writing -----------------------------------------------------------------
 
 -- A value with no newline after it, as `display` writes it: `print 42`
 -- writes `42`, and `print "hi"` writes `hi`, not `"hi"`.
 @pub
-print : {a : Type} -> Display a => (value : [] a) -> () ! Console
+print : {a : Type} -> Display a => a -> () ! Console
 print value = putStr (display value)
 
 -- `print`, then a newline.
 @pub
-println : {a : Type} -> Display a => (value : [] a) -> () ! Console
+println : {a : Type} -> Display a => a -> () ! Console
 println value = putStr (display value ++ "\n")
 
 -- A value and a newline, to standard error.
 @pub
-eprintln : {a : Type} -> Display a => (value : [] a) -> () ! Console
+eprintln : {a : Type} -> Display a => a -> () ! Console
 eprintln value = putErr (display value ++ "\n")
 
 -- Each string on a line of its own.
@@ -57,7 +79,7 @@ printLines (s :: rest) = let u = putStrLn s in printLines rest
 
 -- A list, as `String.fromList` writes it, on a line.
 @pub
-printList : {a : Type} -> (show : ((x : a) -> String)) -> (xs : List a) -> () ! Console
+printList : {a : Type} -> (a -> String) -> List a -> () ! Console
 printList show xs = putStrLn (Std.String.fromList show xs)
 
 @pub
@@ -68,12 +90,12 @@ printBool b = putStrLn (if b then "True" else "False")
 
 -- `message` with no newline after it, then a line read.
 @pub
-prompt : {a : Type} -> Display a => (message : [] a) -> Maybe String ! Console
+prompt : {a : Type} -> Display a => a -> Maybe String ! Console
 prompt message = let u = print message in readLine ()
 
 -- The next line, or `fallback` at the end of the input.
 @pub
-readLineOr : (fallback : String) -> String ! Console
+readLineOr : String -> String ! Console
 readLineOr fallback =
   case readLine () of
     Just line -> line
@@ -97,9 +119,9 @@ promptUntil
    : {a b c : Type}
   -> Display a
   => Display b
-  => (message : [] a)
-  -> (retry : [] b)
-  -> (parse : (line : String) -> Maybe c ! Console)
+  => a
+  -> b
+  -> (String -> Maybe c ! Console)
   -> Maybe c ! {Console, Div}
 promptUntil message retry parse =
   case prompt message of
@@ -115,7 +137,7 @@ promptUntil message retry parse =
 readAll : () -> Vector String ! {Console, Div}
 readAll u = readAllFrom V.empty
 
-readAllFrom : (acc : Vector String) -> Vector String ! {Console, Div}
+readAllFrom : Vector String -> Vector String ! {Console, Div}
 readAllFrom acc =
   case readLine () of
     Nothing -> acc
@@ -148,20 +170,16 @@ linesEnded u =
 -- they are used up every `readLine` answers `Nothing`. What it writes goes
 -- on to the console there is.
 @pub
-withInput
-   : {a : Type}
-  -> (lines : Vector String)
-  -> (body : (u : ()) -> a ! {Console | e})
-  -> a ! {Console | e}
+withInput : {a : Type} -> Vector String -> (() -> a ! {Console | e}) -> a ! {Console | e}
 withInput lines body = fed lines body 0
 
 -- (each clause a function of the next line's place, as `State`'s are of
 -- the state)
 fed
    : {a : Type}
-  -> (lines : Vector String)
-  -> (body : (u : ()) -> a ! {Console | e})
-  -> ((next : Int) -> a ! {Console | e}) ! {Console | e}
+  -> Vector String
+  -> (() -> a ! {Console | e})
+  -> (Int -> a ! {Console | e}) ! {Console | e}
 fed lines body =
   handle body () with
     return x -> \(next : Int) -> x
@@ -173,12 +191,12 @@ fed lines body =
 -- and the text. What it reads it reads from the console there is, so this
 -- and `withInput` go inside each other either way round.
 @pub
-withOutput : {a : Type} -> (body : (u : ()) -> a ! {Console | e}) -> (a, String) ! {Console | e}
+withOutput : {a : Type} -> (() -> a ! {Console | e}) -> (a, String) ! {Console | e}
 withOutput body = collected body ""
 
 collected
    : {a : Type}
-  -> (body : (u : ()) -> a ! {Console | e})
+  -> (() -> a ! {Console | e})
   -> ((written : [1] String) -> (a, String) ! {Console | e}) ! {Console | e}
 collected body =
   handle body () with
@@ -191,22 +209,17 @@ collected body =
 -- reads no real input: each read takes the next so many, and once fewer than
 -- it asks for are left it answers `Nothing`, and so does every read after.
 @pub
-withStdin : {a : Type} -> (input : String) -> (body : (u : ()) -> a ! {Stdin | e}) -> a ! e
+withStdin : {a : Type} -> String -> (() -> a ! {Stdin | e}) -> a ! e
 withStdin input body = bytesFed input body 0
 
 -- (each clause a function of where the next read starts)
-bytesFed
-   : {a : Type}
-  -> (input : String)
-  -> (body : (u : ()) -> a ! {Stdin | e})
-  -> ((at : Int) -> a ! e) ! e
+bytesFed : {a : Type} -> String -> (() -> a ! {Stdin | e}) -> (Int -> a ! e) ! e
 bytesFed input body =
   handle body () with
     return x -> \(at : Int) -> x
     readExact n k ->
       \(at : Int) ->
-        let
-          end = S.byteLength input
+        let end = S.byteLength input
         in if n >= 0 and at + n <= end
           then k (Just (S.slice input at (at + n))) (at + n)
           else k Nothing end

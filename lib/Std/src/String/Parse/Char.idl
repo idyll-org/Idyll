@@ -13,12 +13,12 @@ use Std.Bool (not)
 
 -- This character.
 @pub
-char : (c : Char) -> Parser String Char
+char : Char -> Parser String Char
 char c = P.single c
 
 -- This character, in either case: what was there is what it gives.
 @pub
-charCI : (c : Char) -> Parser String Char
+charCI : Char -> Parser String Char
 charCI c = P.label (debug c) (P.satisfy (\(x : Char) -> Ch.toLower x == Ch.toLower c))
 
 @pub
@@ -46,19 +46,18 @@ anyChar = P.anySingle
 
 -- This text, or nothing consumed.
 @pub
-string : (text : String) -> Parser String String
+string : String -> Parser String String
 string text = P.chunk text
 
 -- This text in any mix of cases: what was there is what it gives.
 @pub
-stringCI : (text : String) -> Parser String String
+stringCI : String -> Parser String String
 stringCI text =
-  let
-    want = V.map Ch.toLower (V.fromArray (stringToChars text))
+  let want = text |> stringToChars |> V.fromArray |> V.map Ch.toLower
   in P.label (debug text) (P.try (P.bind (P.takeP "a word" (V.len want)) (\(got : String) ->
     if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
 
-isHorizontal : (c : Char) -> Bool
+isHorizontal : Char -> Bool
 isHorizontal c
   | Ch.code c == 32 = True
   | otherwise = Ch.code c == 9
