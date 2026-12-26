@@ -64,6 +64,11 @@ jobs:
       - name: Idyll code is formatted
         working-directory: idyll-driver
         run: cargo run --locked --quiet -- fmt --check ..
+      # The lints whose sweep of idyll-org has merged are errors here
+      # (docs/LINT.md): `pipe`, over what its sweep covered
+      - name: Idyll code passes the swept lints
+        working-directory: idyll-driver
+        run: cargo run --locked --quiet -- lint --deny pipe ../lib ../examples ../bindings
 
   eval:
     name: The reference interpreter

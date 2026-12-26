@@ -1,1 +1,1 @@
-7:3 warning [pipe] 3 calls, one inside the next, on one value: pipe it through them (no fix)
+7:3 hint [pipe] 3 calls, one inside the next, on one value: pipe it through them (no fix)
