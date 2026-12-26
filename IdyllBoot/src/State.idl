@@ -72,7 +72,10 @@ record Binder = {
 -- How a name is referred to: a slot, by level; or a constant (a recursive
 -- definition, a data type, a constructor) with its type.
 @pub
-data Entry = Local Int | Const Int Value | Unavailable String
+-- (a constant's, of one inside another definition, what a reference to it is
+-- applied to first: the slots around it, `Nothing` for one it does not go
+-- by; see `Elab.declareInner`)
+data Entry = Local Int | Const Int Value (List (Maybe Int)) | Unavailable String
 
 use Entry.*
 
@@ -328,8 +331,76 @@ record Aside = {
   aNatRoles : Map Int NatRole,
   aNatPlus : Map Int (Int, String),
   aSettled : Int,
-  aNotYet : List String
+  aNotYet : List String,
+  aLeft : List LeftOut,
+  aAround : Map Int Int,
+  aInner : Map Int Inner,
+  aHeld : List (Ctx, Value, Value),
+  aRecursions : Map Int RecDef
 }
+
+-- The recursive definitions of the packages depended on, as they compiled
+-- them, each closed but for the variables around it (`judging.rs`'s
+-- `Recursions`).
+@pub
+recursionsOf : (t : Tc) -> Map Int RecDef ! Checks
+recursionsOf t = (getRef t.aside).aRecursions
+
+@pub
+setRecursions : (t : Tc) -> (m : Map Int RecDef) -> () ! Checks
+setRecursions t m = let a = getRef t.aside in setRef t.aside { a | aRecursions = m }
+
+-- The values held while something with effects runs (`handlers.rs`'s
+-- `Wanted::Held`), latest first: where, of what type, and the effects.
+@pub
+heldOf : (t : Tc) -> List (Ctx, Value, Value) ! Checks
+heldOf t = (getRef t.aside).aHeld
+
+@pub
+setHeld : (t : Tc) -> (hs : List (Ctx, Value, Value)) -> () ! Checks
+setHeld t hs = let a = getRef t.aside in setRef t.aside { a | aHeld = hs }
+
+-- A recursive definition inside another definition or a type (`around.rs`):
+-- where it is defined, and where the slots start there that are not of the
+-- top level; the slots around it that a reference to it is applied to; its
+-- type, in that context.
+@pub
+record Inner = { inCtx : Ctx, inFrom : Int, inAround : List Int, inTy : Value }
+
+-- The recursive definitions inside others with something around them, and
+-- how much a reference to each is applied to first.
+@pub
+aroundOf : (t : Tc) -> Map Int Int ! Checks
+aroundOf t = (getRef t.aside).aAround
+
+@pub
+setAround : (t : Tc) -> (m : Map Int Int) -> () ! Checks
+setAround t m = let a = getRef t.aside in setRef t.aside { a | aAround = m }
+
+-- Those of this package, where each is.
+@pub
+innerOf : (t : Tc) -> Map Int Inner ! Checks
+innerOf t = (getRef t.aside).aInner
+
+@pub
+setInner : (t : Tc) -> (m : Map Int Inner) -> () ! Checks
+setInner t m = let a = getRef t.aside in setRef t.aside { a | aInner = m }
+
+-- The effects of a part of a term, left for a context of `outer` variables
+-- while something in them was still to be found (`handlers.rs`'s
+-- `Wanted::Left`): to be told by nothing bound in it, once the definition
+-- is closed. What the part is called, the effects, `outer`.
+@pub
+data LeftOut = LeftOut String Value Int
+
+-- The effects left so, latest first.
+@pub
+leftOf : (t : Tc) -> List LeftOut ! Checks
+leftOf t = (getRef t.aside).aLeft
+
+@pub
+setLeft : (t : Tc) -> (ls : List LeftOut) -> () ! Checks
+setLeft t ls = let a = getRef t.aside in setRef t.aside { a | aLeft = ls }
 
 -- What a constant is to the natural numbers of a data type, by its unique
 -- (`nats.rs`'s `NatRole`): its zero, its successor, its addition, or none
@@ -343,7 +414,12 @@ data NatRole = Zero Int | Succ Int | Plus Int | NoRole
 -- numbers, what a numbered function gave applied to a numbered argument,
 -- what a value forced to, what it read back to at each level, and whether
 -- it is data of literals alone (`Termination`'s judging), and whether that
--- is being judged.
+-- is being judged. And, while it is (`judging.rs`'s `Judging`), the group
+-- judged: how many arguments each of its definitions takes, those not to be
+-- given what is around them, and how many slots there were before it, which
+-- do not mention it; and by number whether a value may name one of the
+-- group (a `let`'s `Value.Delayed` by its number below zero), and the
+-- recursive definitions looked up.
 @pub
 record Consing = {
   cNext : Int,
@@ -352,7 +428,34 @@ record Consing = {
   cForced : Map Int Value,
   cQuoted : Map String Core,
   cData : Map Int Bool,
-  cJudging : Bool
+  cJudging : Bool,
+  cGroup : Map Int Int,
+  cWritten : Map Int Bool,
+  cBase : Int,
+  cMentions : Map Int Bool,
+  cDefs : Map Int (Maybe Definition)
+}
+
+-- The group being judged, to the evaluation of its bodies
+-- (`judging.rs`'s `Group`): how many arguments each of its definitions
+-- takes, the definitions not to be given what is around them (its own, or
+-- those that have been already), and how many slots were defined before
+-- it.
+@pub
+record Group = { gArities : Map Int Int, gWritten : Map Int Bool, gBase : Int }
+
+-- A recursive definition, for what calls it to be looked for in
+-- (`judging.rs`'s `Definition`): its body, under the top-level definitions
+-- there were before it and then the `local` variables around it; which of
+-- those it mentions, or something it calls does; how many arguments it
+-- takes.
+@pub
+record Definition = {
+  dfCore : Core,
+  dfBefore : Int,
+  dfLocal : Int,
+  dfAround : List Int,
+  dfArity : Int
 }
 
 @pub
@@ -543,10 +646,18 @@ deferred t = (getRef t.overloads).oDeferred
 setDeferred : (t : Tc) -> (ds : List Deferred) -> () ! Checks
 setDeferred t ds = let o = getRef t.overloads in setRef t.overloads { o | oDeferred = ds }
 
--- The hints declared ahead and not checked yet, the top-level group being
--- checked, and the uses a search made of those hints (see `aside`).
+-- The hints declared ahead, each with whether it is still to be checked,
+-- the top-level group being checked, the uses a search made of those hints
+-- (each with whether the hint was still to be checked then), and the parts
+-- of the top-level definition being checked that run only where something
+-- says `! Div` (see `Elab.withoutDivParts`).
 @pub
-record Aheads = { aSigns : Map Int Bool, aGroup : List Int, aUses : List (Int, Int) }
+record Aheads = {
+  aSigns : Map Int Bool,
+  aGroup : List Int,
+  aUses : List (Int, Int, Bool),
+  aDivParts : List Core
+}
 
 @pub
 aheadSigns : (t : Tc) -> Map Int Bool ! Checks
@@ -567,13 +678,23 @@ setTopGroup t g =
   let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aGroup = g } }
 
 @pub
-aheadUses : (t : Tc) -> List (Int, Int) ! Checks
+aheadUses : (t : Tc) -> List (Int, Int, Bool) ! Checks
 aheadUses t = (getRef t.aside).aAheads.aUses
 
 @pub
-setAheadUses : (t : Tc) -> (us : List (Int, Int)) -> () ! Checks
+setAheadUses : (t : Tc) -> (us : List (Int, Int, Bool)) -> () ! Checks
 setAheadUses t us =
   let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aUses = us } }
+
+@pub
+divParts : (t : Tc) -> List Core ! Checks
+divParts t = (getRef t.aside).aAheads.aDivParts
+
+@pub
+setDivParts : (t : Tc) -> (cs : List Core) -> () ! Checks
+setDivParts t cs =
+  let s = getRef t.aside
+  in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aDivParts = cs } }
 
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks
@@ -634,7 +755,7 @@ newTc prelude firstUnique =
     aside = newRef (Aside {
       aLog = Nil,
       aGlobals = M.empty,
-      aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil },
+      aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil, aDivParts = Nil },
       aConsing = Nothing,
       aTops = M.empty,
       aDelayed = M.empty,
@@ -642,7 +763,12 @@ newTc prelude firstUnique =
       aNatRoles = M.empty,
       aNatPlus = M.empty,
       aSettled = 0,
-      aNotYet = Nil
+      aNotYet = Nil,
+      aLeft = Nil,
+      aAround = M.empty,
+      aInner = M.empty,
+      aHeld = Nil,
+      aRecursions = M.empty
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -725,7 +851,12 @@ copyTc t =
       aNatRoles = natRolesOf t,
       aNatPlus = natPlusOf t,
       aSettled = (getRef t.aside).aSettled,
-      aNotYet = notYetOf t
+      aNotYet = notYetOf t,
+      aLeft = leftOf t,
+      aAround = aroundOf t,
+      aInner = innerOf t,
+      aHeld = heldOf t,
+      aRecursions = recursionsOf t
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -809,7 +940,12 @@ restoreTc t s =
              aNatRoles = natRolesOf s,
              aNatPlus = natPlusOf s,
              aSettled = (getRef s.aside).aSettled,
-             aNotYet = notYetOf s
+             aNotYet = notYetOf s,
+             aLeft = leftOf s,
+             aAround = aroundOf s,
+             aInner = innerOf s,
+             aHeld = heldOf s,
+             aRecursions = recursionsOf s
            })
   in setRef t.autoGiven (getRef s.autoGiven)
 
@@ -1024,9 +1160,15 @@ defineOpaque ctx u text ty =
 
 -- A constant, nameable with no slot.
 @pub
-declareOpaque : (ctx : Ctx) -> (u : Int) -> (constant : Int) -> (ty : Value) -> Ctx
-declareOpaque ctx u constant ty =
-  if u < 0 then ctx else { ctx | names = M.insert u (Const constant ty) ctx.names }
+declareOpaque
+   : (ctx : Ctx)
+  -> (u : Int)
+  -> (constant : Int)
+  -> (ty : Value)
+  -> (around : List (Maybe Int))
+  -> Ctx
+declareOpaque ctx u constant ty around =
+  if u < 0 then ctx else { ctx | names = M.insert u (Const constant ty around) ctx.names }
 
 -- A name this checker cannot give the meaning of (the prelude's, beyond
 -- what it checks): using it makes the program unsupported.

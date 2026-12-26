@@ -32,7 +32,8 @@ use Core as C
 use Value (Value)
 use Value.Value (Universe, LitTy, Lam, BoxTy, BoxIntro, Flex, Rigid, Prim, Stuck, GradeRange, Row, Handle, Error, Unsup, Shared, Delayed)
 use Value as V
-use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, Binder)
+use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, Binder, RecDef)
+use Eval (withoutAround)
 use State.Info.*
 use State.Entry.*
 use State as T
@@ -129,17 +130,18 @@ bindId : (b : HBind) -> Id
 bindId (HBind x ty r lin) = x
 
 -- What `@terminating` and `@hint` say, and the names of the traits'
--- methods.
-noteFlags : (t : Tc) -> (bs : List (HBind, Bool, Bool)) -> () ! Checks
-noteFlags t Nil = ()
-noteFlags t ((b, vouched, hinted) :: rest) =
+-- methods. An instance nothing vouches for (`judged`) is judged as any
+-- definition is.
+noteFlags : (t : Tc) -> (judged : List Int) -> (bs : List (HBind, Bool, Bool)) -> () ! Checks
+noteFlags t judged Nil = ()
+noteFlags t judged ((b, vouched, hinted) :: rest) =
   let u = bindUnique b
   in let _ =
-           (if vouched and u >= 0
+           (if vouched and u >= 0 and (if T.member u judged then False else True)
              then setRef t.terminating (M.insert u True (getRef t.terminating))
              else ())
   in let _ = (if hinted and u >= 0 then setRef t.hints (M.insert u True (getRef t.hints)) else ())
-  in noteFlags t rest
+  in noteFlags t judged rest
 
 noteMethods
    : (t : Tc)
@@ -469,7 +471,7 @@ declarations
 declarations t ctx0 o prelude trusted =
   let m = o.oModule
   in let names = namesOf (allBinds o.oGroups) M.empty
-  in let _ = noteFlags t (allBinds o.oGroups)
+  in let _ = noteFlags t m.mjudged (allBinds o.oGroups)
   in let _ = noteMethods t names m.mtraits
   in let _ = noteMethodTables t m.mtraits
   in let _ = noteHintNames t m.mqualifiers (allBinds o.oGroups)
@@ -589,6 +591,20 @@ checkProgram
   -> (String, List (Int, Int)) ! Checks
 checkProgram b deps o = case checkPackage b deps o of (dump, p, ahead) -> (dump, ahead)
 
+-- The uses a search made of hints declared ahead, if one was of a hint
+-- still to be checked then: otherwise the order the definitions were
+-- checked in was fine.
+aheadOf : (uses : List (Int, Int, Bool)) -> List (Int, Int)
+aheadOf uses = if anyUnchecked uses then usesOf uses else Nil
+
+anyUnchecked : (uses : List (Int, Int, Bool)) -> Bool
+anyUnchecked Nil = False
+anyUnchecked ((user, hint, unchecked) :: rest) = unchecked or anyUnchecked rest
+
+usesOf : (uses : List (Int, Int, Bool)) -> List (Int, Int)
+usesOf Nil = Nil
+usesOf ((user, hint, unchecked) :: rest) = (user, hint) :: usesOf rest
+
 -- A package checked after the prelude, against the packages it depends on
 -- (`check_module`): written out as the tests compare it, and compiled, for
 -- the packages that depend on it; and each time a search took a hint
@@ -687,7 +703,7 @@ checkEntry (Base base ctx00 pc) deps o entry =
       in let symbols = V.appendL pc.pcSymbols (symbolsIn (packageLabel m) m (allBinds o.oGroups))
       in let compiled =
                compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn (packageLabel m) m (allBinds o.oGroups))
-      in let ahead = V.reverseL (T.aheadUses t)
+      in let ahead = aheadOf (V.reverseL (T.aheadUses t))
       in let toplevel = V.appendL pc.pcToplevel (toplevelOf (plainGroups o.oGroups) wraps)
       in let ck =
                Checked {
@@ -695,11 +711,12 @@ checkEntry (Base base ctx00 pc) deps o entry =
                  ckCtx = ctx,
                  ckProgram = (case body of {
                    Just (c, q) ->
-                     Just (wrapAllLets c (V.appendL pc.pcLets (justs wraps))); Nothing ->
+                     Just (withoutAround t (wrapAllLets c (V.appendL pc.pcLets (justs wraps)))); Nothing ->
                      Nothing }),
-                 ckBodyType = (case body of { Just (c, q) -> Just q; Nothing -> Nothing }),
+                 ckBodyType = (case body of {
+                   Just (c, q) -> Just (withoutAround t q); Nothing -> Nothing }),
                  ckRanMain = ranMain,
-                 ckRecDefs = getRef t.recDefs,
+                 ckRecDefs = recsWithoutAround t (getRef t.recDefs),
                  ckToplevel = toplevel,
                  ckPreludeLets = pc.pcLets,
                  ckPure = pureIn ctx toplevel M.empty,
@@ -713,12 +730,27 @@ checkEntry (Base base ctx00 pc) deps o entry =
         Just why -> ("(unsupported " ++ why ++ ")", ck, ahead)
         Nothing -> (dump t o bodyType, ck, ahead))
 
+-- (what is left of them is to run, or to show: see `Around`)
+recsWithoutAround : (t : Tc) -> (ds : List RecDef) -> List RecDef ! Checks
+recsWithoutAround t Nil = Nil
+recsWithoutAround t (d :: rest) =
+  { d | rdCore = withoutAround t d.rdCore } :: recsWithoutAround t rest
+
+recordedWithoutAround
+   : (t : Tc)
+  -> (rs : List (Int, Core))
+  -> (acc : Map Int Core)
+  -> Map Int Core ! Checks
+recordedWithoutAround t Nil acc = acc
+recordedWithoutAround t ((u, c) :: rest) acc =
+  recordedWithoutAround t rest (M.insert u (withoutAround t c) acc)
+
 -- `main`, as a term in `ctx`.
 mainCore : (ctx : Ctx) -> (u : Int) -> Maybe Core ! Div
 mainCore ctx u =
   case M.lookup u ctx.names of
     Just (Local l) -> Just (Var (ctx.lvl - l - 1) (T.binderAt ctx l).bName)
-    Just (Const c ty) -> Just (Opaque c (mainName ctx u))
+    Just (Const c ty around) -> Just (Opaque c (mainName ctx u))
     _ -> Nothing
 
 mainName : (ctx : Ctx) -> (u : Int) -> String
@@ -851,7 +883,7 @@ exportsFit t ctx bs world ((u, c) :: rest) =
     Just b ->
       (case M.lookup u ctx.names of
         Just (Local l) -> fitsC t ctx (T.binderAt ctx l).bTy world u bs rest
-        Just (Const k ty) -> fitsC t ctx ty world u bs rest
+        Just (Const k ty around) -> fitsC t ctx ty world u bs rest
         _ -> exportsFit t ctx bs world rest)
 
 fitsC
@@ -909,7 +941,7 @@ worldOf t ctx =
     Just u ->
       (case M.lookup u ctx.names of
         Just (Local l) -> eval t ctx.env (Var (ctx.lvl - l - 1) "Eff")
-        Just (Const c ty) -> eval t ctx.env (Opaque c "Eff")
+        Just (Const c ty around) -> eval t ctx.env (Opaque c "Eff")
         Just (Unavailable why) -> let _ = T.unsupported t why in Error
         Nothing -> row t (LitTy C.bDiv :: Nil))
     Nothing -> row t (LitTy C.bDiv :: Nil)
@@ -987,7 +1019,7 @@ checkMain t ctx m world =
       let tyM =
             (case M.lookup u ctx.names of
               Just (Local l) -> Just (T.binderAt ctx l).bTy
-              Just (Const c ty) -> Just ty
+              Just (Const c ty around) -> Just ty
               Just (Unavailable why) -> let _ = T.unsupported t why in Nothing
               Nothing -> Nothing)
       in (case tyM of
@@ -1013,13 +1045,14 @@ checkMain t ctx m world =
 dump : (t : Tc) -> (o : Ordered) -> (bodyType : Maybe Core) -> String ! Checks
 dump t o bodyType =
   let lin = o.oModule.mlinear
-  in let rec = getRef t.recorded
+  in let rec = recordedWithoutAround t (M.toList (getRef t.recorded)) M.empty
   in let q = o.oModule.mqualifiers
   in let datas = dataLines q lin rec o.oModule.mdatas
   in let binds =
            V.appendL (effectLines q lin rec o.oModule.meffects) (bindLines q lin rec (allBinds o.oGroups))
   in let body =
-           (case bodyType of { Just ty -> ("body : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil })
+           (case bodyType of {
+             Just ty -> ("body : " ++ C.showCore lin (withoutAround t ty)) :: Nil; Nothing -> Nil })
   in let errors = errorLines (getRef t.errors)
   in let lines = sortLines (V.appendL datas (V.appendL binds (V.appendL body errors)))
   in let text = S.join "\n" lines
