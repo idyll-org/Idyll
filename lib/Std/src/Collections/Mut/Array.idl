@@ -24,10 +24,10 @@
 -- given back to use again.
 --
 -- A read must not fail and be pure, or a proof of anything could be made
--- of one (an empty array of `Void`, read). A persistent `Array`'s index can be proved
--- in range, against `arrayLen`; a mutable array's length is not in its
--- type, nor any term a proof could mention, so each read here checks it:
--- `tryRead` gives a `Maybe`, `readOr` a default, and `read` aborts. The
+-- of one (an empty array of `Void`, read). A persistent array's index can
+-- be proved in range, against `arrayLen`; a mutable array's length is not
+-- in its type, nor any term a proof could mention, so each read here checks
+-- it: `tryRead` gives a `Maybe`, `readOr` a default, and `read` aborts. The
 -- runtime's read, `marrayGet`, which does not check, is this module's own.
 
 @linear

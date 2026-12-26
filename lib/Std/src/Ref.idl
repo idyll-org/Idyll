@@ -23,7 +23,7 @@
 -- of them. Making, reading and writing one is the effect `Mut`, which the
 -- runtime does itself: it has no operations a handler could take, its
 -- cells being the runtime's own. (A cell no one else holds is a linear
--- one instead, with no effect: `Std.Collections.MArray`.)
+-- one instead, with no effect: `Std.Collections.Mut.Array`.)
 @pub
 effect Mut where
 

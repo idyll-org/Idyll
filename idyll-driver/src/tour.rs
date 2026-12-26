@@ -405,7 +405,7 @@ use Maybe.*"),
             "might use it twice. Each write gives the array back.",
         ],
         examples: &[
-            ok("use Std.Collections.MArray (MArray, new, write, freeze)"),
+            ok("use Std.Collections.Mut.Array (MArray, new, write, freeze)"),
             rejected(
                 "twice : (m : MArray Int) -> (Array Int, Array Int)\ntwice m = (freeze (write m 0 1), freeze m)",
                 "a linear value used more than once",

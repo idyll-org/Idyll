@@ -1,5 +1,5 @@
--- Disjoint sets: a union-find, persistent like the rest of Std's
--- collections. It keeps the integers `0` to `size - 1` split into groups,
+-- Disjoint sets: a union-find, persistent like the rest of
+-- `Std.Collections`. It keeps the integers `0` to `size - 1` split into groups,
 -- and answers two questions: which group is this element in (`find`), and
 -- what is left when these two groups are joined into one (`union`). It is
 -- what Kruskal's spanning tree, connected components and unification are
@@ -29,9 +29,10 @@
 -- as a `Map` or a `Vector` is, and every older one is still there, so a
 -- unifier that tries something and backs out just goes on with the one it
 -- had. The price is path compression, which would have `find` change the
--- structure it reads: a mutable one (in `St`, or a linear `MArray`) gets
--- its finds down to nearly one step, but must be threaded through each
--- of them, and can't be gone back to.
+-- structure it reads: `Std.Collections.Mut.UnionFind`, this one's mutable
+-- twin, gets its finds down to nearly one step, but must be threaded through
+-- each of them, and can't be gone back to. Use that one where no older
+-- version is wanted.
 --
 -- Something that is not an element, a number below 0 or not below `size`,
 -- is in no group: `find` gives it back, `value` has nothing for it, and a

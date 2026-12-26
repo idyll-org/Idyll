@@ -245,7 +245,7 @@ pub const FIRST_USER_UNIQUE: usize = Builtin::COUNT + Prim::ALL.len();
 /// What a `@native` declaration may stand for: a type or an operation that
 /// every back end implements itself, declared in Idyll with its type
 /// (`@native arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int`).  The
-/// prelude declares `Array` and its operations, and `Std.Collections.MArray`
+/// prelude declares `Array` and its operations, and `Std.Collections.Mut.Array`
 /// the mutable arrays.  A native's name is what identifies it, so a
 /// declaration whose name is not one of these is an error.
 ///
@@ -270,7 +270,7 @@ pub const FIRST_USER_UNIQUE: usize = Builtin::COUNT + Prim::ALL.len();
 /// given the array and the index as before.  The prelude's `arrayGet`, an
 /// index with no proof, is Idyll: it checks, and aborts.  A mutable
 /// array's read, [`Native::MArrayGet`], has no length in its type to prove
-/// an index against, so `Std.Collections.MArray` keeps it to itself and
+/// an index against, so `Std.Collections.Mut.Array` keeps it to itself and
 /// checks every index it is given.  Where a native gives back two things it
 /// is as a pair: a data type whose first constructor has the two fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -307,7 +307,7 @@ pub enum Native {
     /// `{a : Type} -> MArray a -> Pair (Int []) (MArray a)`
     MArrayLen,
     /// `{a : Type} -> MArray a -> Int -> Pair (a []) (MArray a)`: partial,
-    /// and so private to `Std.Collections.MArray`, whose reads check first
+    /// and so private to `Std.Collections.Mut.Array`, whose reads check first
     MArrayGet,
     /// `{a : Type} -> (d : [] a) -> MArray a -> Int -> Pair (a []) (MArray
     /// a)`: the element at the index, or `d` if it is not one of the

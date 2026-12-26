@@ -1,7 +1,7 @@
 //! Natives: `@native f : a`, a type or an operation that every back end
 //! implements itself (see `idyllic_builtins::Native`), declared in Idyll with
 //! its type.  The prelude declares `Array` and its operations this way, and
-//! `Std.Collections.MArray` the mutable arrays.
+//! `Std.Collections.Mut.Array` the mutable arrays.
 //!
 //! To the type theory a native is a constant, `Core::Opaque`, that never
 //! computes: `arrayLen #[1; 2]` is `arrayLen #[1; 2]` in a type, not `2`.

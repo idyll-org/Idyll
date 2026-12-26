@@ -1,16 +1,24 @@
--- A hash table written in place, made linear as `Std.St` is:
+-- Mutable hash maps: a hash table written in place, made linear as all of
+-- `Std.Collections.Mut` is:
 --
 --   use Std.Collections.Mut.HashMap as MH
 --
---   counts : (words : [] Vector String) -> Vector (String, Int) []
---   counts words = MH.entries (V.foldl (\(t : MH.HashMap String Int) (w : [] String) -> MH.insertWith (\(a : [] Int) (b : [] Int) -> a + b) w 1 t) (MH.new ()) words)
+--   counts : List String -> Vector (String, Int) []
+--   counts words = MH.entries (countAll words (MH.new ()))
+--
+--   countAll : List String -> MH.HashMap String Int -> MH.HashMap String Int
+--   countAll Nil t = t
+--   countAll (w :: ws) t =
+--     countAll ws (MH.insertWith (\(a : Int) (b : Int) -> a + b) w 1 t)
+--
+-- (A recursion, since a fold may not carry what is linear.)
 --
 -- Where `Std.Collections.HashMap` is a value (every insert answers a new map
 -- and leaves the old one as it was), this is a place: `insert` writes into
 -- it. That is the whole difference, and it is the difference between
 -- copying a path of the trie per insert and writing one slot. A table is
--- linear, as `St`'s cells and arrays are: each operation takes the one
--- there is and gives it back, a read beside what it read, boxed (`case
+-- linear, as a mutable array is: each operation takes the one there is and
+-- gives it back, a read beside what it read, boxed (`case
 -- MH.lookup k t of (b, t2) -> let [found] = b in ..`), and `entries`,
 -- `keys`, `values` or `done` end it. A table is linear by its type, since
 -- it holds a mutable array: the module need not say `@linear` for that.
@@ -24,8 +32,8 @@
 -- into the slots, so every read is of one; it is read with `readOr`, as if
 -- empty were it not, which keeps the table pure.
 --
--- Keys may be anything with a `Hash`, as for `HashMap`, and with what
--- `Std.Hash` says of keys from outside.
+-- Keys may be anything with a `Hash`, as for the persistent one, and with
+-- what `Std.Hash` says of keys from outside.
 
 use Std.Hash (Hash, hash)
 use Std.Num.Bits (bitAnd)
@@ -250,8 +258,7 @@ adjust key f (HashMap.Table slots n tombs) =
           (b, s3) ->
             let [slot] = b
             in case slot of
-              Slot.Full h k2 old ->
-                HashMap.Table (M.write s3 idx (Slot.Full h k2 (f old))) n tombs
+              Slot.Full h k2 old -> HashMap.Table (M.write s3 idx (Slot.Full h k2 (f old))) n tombs
               Slot.Empty -> HashMap.Table s3 n tombs
               Slot.Tomb -> HashMap.Table s3 n tombs
 

@@ -611,7 +611,7 @@ How `Std.Low` carries it over:
   buffer is that long, which is the note above: `Buffer.Buffer` must be
   hidden, or checked where a buffer is made.
 
-`Std.Collections.MArray` is where this did not reach: a mutable array's
+`Std.Collections.Mut.Array` is where this did not reach: a mutable array's
 length is not in its type, nor any term a proof could mention, so its
 read checks every index (`tryRead`, `readOr`, and `read`, which aborts),
 and the runtime's read is the module's own. `Buffer a len` has its length

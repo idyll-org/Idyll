@@ -936,7 +936,7 @@ const VIEW_CORNERS: &[&str] = &[
     "data N = Zz | Ss N\n\nuse N.*\n\nadd : N -> N -> N\nadd Zz m = m\nadd (Ss n) m = Ss (add n m)\n\n@match_pattern\nsucc1 : N -> N\nsucc1 n = add n (Ss Zz)\n\nname : N -> String\nname Zz = \"zero\"\nname (succ1 k) = \"more\"\n\nname (Ss Zz)\n",
 ];
 
-/// The natives of mutable arrays, as `Std.Collections.MArray` declares
+/// The natives of mutable arrays, as `Std.Collections.Mut.Array` declares
 /// them, and its functions, for a corner checked as a module of Std.
 const MARRAY: &str = "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayLen : {a : Type} -> MArray a -> (Int [], MArray a)\n@native\nmarraySet : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nnew : {a : Type} -> Int -> (x : [] a) -> MArray a\nnew n x = marrayNew n x\nwrite : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\nwrite m i x = marraySet m i x\nfreeze : {a : Type} -> MArray a -> Array a\nfreeze m = marrayFreeze m\n";
 

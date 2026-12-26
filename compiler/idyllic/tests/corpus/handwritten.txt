@@ -1022,7 +1022,7 @@ shared = #[1; 2; 3]
 (sumTo 100, V.toList (reversed (V.fromList (1 :: 2 :: 3 :: 4 :: 5 :: Nil))), V.toList (reversed V.empty), V.toList (fibs 10), St.freeze (St.set (St.thaw shared) 0 99), shared, counted ())
 %%%
 -- linear types: a value of one used twice, given to what may share it, put in a shared cell; a data type holding one
-use Std.Collections.MArray (MArray, new, write, freeze, read)
+use Std.Collections.Mut.Array (MArray, new, write, freeze, read)
 
 dup : {a : Type} -> (x : [] a) -> (a, a)
 dup x = (x, x)
@@ -1059,7 +1059,7 @@ ok2 u = new 1 0 :: new 2 0 :: Nil
 done (poke (poke (Grid (new 2 0) 7)))
 %%%
 -- a linear value used twice through a let, which would see a write in place
-use Std.Collections.MArray (MArray, new, write, freeze)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 f : () -> (Array Int, Array Int)
 f u = let m = new 2 0 in (freeze (write m 0 1), freeze m)
@@ -1487,7 +1487,7 @@ thing : Int
 thing : Int
 %%%
 -- a library's linear definition, which any module could use twice
-use Std.Collections.MArray (MArray, new)
+use Std.Collections.Mut.Array (MArray, new)
 
 x : Int
 x = 1
@@ -2166,7 +2166,7 @@ data T : Type where
 T.B "gone" 5 6
 %%%
 -- an array of linear values is linear: an element read from it twice would be one array written in place under two names
-use Std.Collections.MArray (MArray, new, write, freeze)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 xs : (n : Int) -> Array (MArray Int)
 xs n = #[new 1 0;]
@@ -2829,7 +2829,7 @@ f q = 1
 1
 %%%
 -- a value used twice is linear if its type turns out to be, however late
-use Std.Collections.MArray (MArray, new, write, freeze)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 f : Int -> (Array Int, Array Int)
 f n =

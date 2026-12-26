@@ -266,7 +266,7 @@ from 1991ms to 159ms.)
 
 Cutting 3MB into lines and words takes 95ms of the whole 290ms. The table,
 the sort and the output take the other 190ms or so. Most of that is
-`Std.Collections.HashTable.insertWith`,
+`Std.Collections.Mut.HashMap.insertWith`,
 which is written in Idyll over a linear `MArray`. Its probe (`place`)
 reads each slot with `M.readOr`, so it pays cause 3 at every probe. It
 also compares keys with `k2 == key` through the `Hash` dictionary's

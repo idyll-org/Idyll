@@ -202,7 +202,9 @@ moved d old fresh i n
 popBack : {a : Type} -> Vector a -> (Maybe a [], Vector a)
 popBack v =
   case last v of
-    (b, v2) -> let [found] = b in case v2 of Buffer slots n room -> ([found], truncate (Buffer slots n room) (n - 1))
+    (b, v2) ->
+      let [found] = b
+      in case v2 of Buffer slots n room -> ([found], truncate (Buffer slots n room) (n - 1))
 
 -- Only the first `k` elements, if there are more, the room kept.
 @pub

@@ -6,7 +6,7 @@
 -- An array is persistent: `set` gives a new array and the old one is still
 -- there, for whoever has it. That costs a copy only when someone does: an
 -- array nobody else holds is changed in place. For an array changed in a
--- loop, with no copies ever, see `Std.Collections.MArray`.
+-- loop, with no copies ever, see `Std.Collections.Mut.Array`.
 --
 -- An array, and what is read out of it, may be used as often as wanted, as
 -- anything in Std may: these say nothing about grades.

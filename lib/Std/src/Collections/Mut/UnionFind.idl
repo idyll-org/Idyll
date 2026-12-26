@@ -77,8 +77,7 @@ count (Forest parents values parts) = ([parts], Forest parents values parts)
 -- Whether `i` is an element.
 @pub
 member : {a : Type} -> Int -> UnionFind a -> (Bool [], UnionFind a)
-member i uf =
-  case size uf of (b, uf2) -> let [n] = b in ([if i < 0 then False else i < n], uf2)
+member i uf = case size uf of (b, uf2) -> let [n] = b in ([if i < 0 then False else i < n], uf2)
 
 -- ---------------------------------------------------------------------------
 -- Finding
@@ -120,7 +119,7 @@ same i j uf =
 -- The representatives of `i`'s group and `j`'s, if both are elements.
 pairOf : {a : Type} -> Int -> Int -> UnionFind a -> (Maybe (Int, Int) [], UnionFind a)
 pairOf i j uf =
-  case (member i uf) of
+  case member i uf of
     (bi, u1) ->
       let [hasI] = bi
       in case member j u1 of
@@ -129,7 +128,8 @@ pairOf i j uf =
           in if hasI and hasJ
             then (case find i u2 of
               (bri, u3) ->
-                let [ri] = bri in case find j u3 of (brj, u4) -> let [rj] = brj in ([Just (ri, rj)], u4))
+                let [ri] = bri
+                in case find j u3 of (brj, u4) -> let [rj] = brj in ([Just (ri, rj)], u4))
             else ([Nothing], u2)
 
 -- How many elements are in `i`'s group, `i` among them; 0 if `i` is not an
@@ -176,7 +176,9 @@ unionWith f i j uf =
     (b, uf2) ->
       let [found] = b
       in case found of
-        Just (ri, rj) -> if ri == rj then uf2 else join f ri rj uf2
+        Just (ri, rj)
+          | ri == rj -> uf2
+          | otherwise -> join f ri rj uf2
         Nothing -> uf2
 
 -- Two representatives' groups, joined: the smaller tree goes under the
@@ -191,7 +193,10 @@ join f ri rj (Forest parents values parts) =
           let [sj] = bj
           in let top = if sj < si then rj else ri
                  under = if sj < si then ri else rj
-          in Forest (MV.set (MV.set p2 under top) top (si + sj)) (merged f ri rj top values) (parts - 1)
+          in Forest
+            (MV.set (MV.set p2 under top) top (si + sj))
+            (merged f ri rj top values)
+            (parts - 1)
 
 -- `f` of what is at `ri` and at `rj`, put at `top`.
 merged : {a : Type} -> (a -> a -> a) -> Int -> Int -> Int -> MV.Vector a -> MV.Vector a
@@ -215,8 +220,7 @@ merged f ri rj top values =
 @pub
 groups : {a : Type} -> UnionFind a -> List (List Int) []
 groups uf =
-  case size uf of
-    (b, uf2) -> let [n] = b in groupsFrom 0 n uf2 (V.replicate n (0 - 1)) V.empty
+  case size uf of (b, uf2) -> let [n] = b in groupsFrom 0 n uf2 (V.replicate n (0 - 1)) V.empty
 
 -- Each element from `i` up to `n` put in its group's list: a new one, the
 -- first time its representative is seen (`slot` says where each
@@ -231,9 +235,7 @@ groupsFrom
   -> Vector (Vector Int)
   -> List (List Int) []
 groupsFrom i n uf slot out
-  | i >= n =
-    let ignored = done uf
-    in [out |> V.map (\(g : Vector Int) -> V.toList g) |> V.toList]
+  | i >= n = let ignored = done uf in [out |> V.map (\(g : Vector Int) -> V.toList g) |> V.toList]
   | otherwise =
     case find i uf of
       (b, uf2) ->
@@ -241,7 +243,8 @@ groupsFrom i n uf slot out
         in let k = V.getOr (0 - 1) slot r
         in if k < 0
           then groupsFrom (i + 1) n uf2 (V.set slot r (V.len out)) (V.pushBack out (V.singleton i))
-          else groupsFrom (i + 1) n uf2 slot (V.updateAt out k (\(g : Vector Int) -> V.pushBack g i))
+          else groupsFrom (i + 1) n uf2 slot (V.updateAt out k (\(g : Vector Int) ->
+            V.pushBack g i))
 
 -- The union-find, done with, and nothing read from it.
 @pub

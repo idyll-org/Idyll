@@ -15,7 +15,7 @@ installed.
 | [`Euler/`](Euler) | Project Euler's first ten problems, one module each, `P1` to `P10`. Problem 10 sieves in a mutable array |
 | [`Effects/`](Effects) | Effects you declare yourself, and their handlers: a log kept, printed or thrown away, and backtracking search with an operation resumed many times (`@many`); also Std's `State`, `Exn` and `Yield` |
 | [`Vectors/`](Vectors) | Dependent types: matrices whose dimensions are in their types, an index checked once and then carried as a `Fin`, and a proof by induction |
-| [`Linear/`](Linear) | Grades: `[0]`, `[1]`, `[0..1]`, `[2]`, and `@linear` modules: an insertion sort in place on an `MArray`, and tickets that have to be redeemed exactly once |
+| [`Linear/`](Linear) | Grades: `[0]`, `[1]`, `[0..1]`, `[2]`, and `@linear` modules: an insertion sort in place on a mutable array, and tickets that have to be redeemed exactly once |
 | [`Buffers/`](Buffers) | C's memory as an effect (`Std.Low`, the first step of `docs/LOW.md`): buffers whose lengths are in their types, `malloc`, `free`, `alloca` in a frame, docs/LOW.md's sum held to its specification, all run on a model of the heap that catches a read after a free and an index past the end; indices proved in bounds; and the same functions as C, `idyllic --extract` |
 | [`Threads/`](Threads) | Green threads (`Std.Thread`) and transactions (`Std.Stm`): `parMap`, a channel fed by two threads, transfers between accounts that `retry` until there is money, and `orElse`. Glade and Silo only: the reference interpreter runs no threads |
 
