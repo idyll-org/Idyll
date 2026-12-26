@@ -1,0 +1,36 @@
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Bool (not)
+
+data Piece = Text String | Gap
+
+use Piece.*
+
+-- a local value with no signature that an `if` splits on: piped, its
+-- type would be worked out while `|>`'s effects are unknown, the checker
+-- would take it for a value with effects, which types can't see, and the
+-- `if` on it would refine it in each branch, where `V.empty`'s element is
+-- still to be solved
+pieces : Bool -> Vector Int -> List Piece
+pieces lock xs =
+  let withOpts = not (V.isEmpty (V.reverse xs))
+      calls =
+        if lock
+          then V.empty
+          else if withOpts then V.singleton (Text "a") else V.singleton (Text "b")
+  in if withOpts then V.toList calls else V.toList (V.concat (V.fromList #[calls, calls]))
+
+-- with a signature, it is piped
+signed : Bool -> Vector Int -> List Piece
+signed lock xs =
+  let withOpts : Bool
+      withOpts = xs |> V.reverse |> V.isEmpty |> not
+  in if withOpts then Nil else Gap :: Nil
+
+-- and a value no condition splits on: a condition that is a call splits on
+-- what the call gives
+unsplit : Vector Int -> Int
+unsplit xs = let n = xs |> V.reverse |> V.reverse |> V.length in n + 1
+
+called : Bool -> Vector Int -> Int
+called lock xs = let full = xs |> V.reverse |> V.isEmpty |> not in if full and lock then 1 else 0

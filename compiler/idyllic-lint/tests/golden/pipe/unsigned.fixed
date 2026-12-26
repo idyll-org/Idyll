@@ -1,0 +1,17 @@
+inc : Int -> Int
+inc n = n + 1
+
+-- a function with no signature: its effects are worked out from its body,
+-- and `|>`'s would be left unknown, so there is no fix
+outer : Int -> Int
+outer n =
+  let step = \(k : Int) -> inc (inc (inc k))
+      bump k = inc (inc (inc k))
+  in step (bump n)
+
+-- with one, there is
+signed : Int -> Int
+signed n =
+  let stepped : Int -> Int
+      stepped k = k |> inc |> inc |> inc
+  in stepped n
