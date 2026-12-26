@@ -724,7 +724,7 @@ lexing and the layout 1.5 ms, and writing the text 2 ms (the JSON 3 ms).
 ### `idyll names` and `idyll rename`
 
 Both take as long as checking the package does, less what is read back from
-the cache: about half a second for a module of `examples/miniml` (200 lines,
+the cache: about half a second for a module of `examples/MiniML` (200 lines,
 of five modules), in a debug build. The first run anywhere compiles Std,
 which takes some seconds, and keeps it (in `$IDYLL_HOME/cache`) for every
 run after it.
