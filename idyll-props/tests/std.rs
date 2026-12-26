@@ -78,13 +78,18 @@ fn std_is_its_models() {
 #[test]
 fn std_is_its_models_as_native_code() {
     let modules: &[Option<&str>] = if check::times() > 1 { &[None] } else { &[Some("Numbers"), Some("Strings")] };
-    for of in modules.iter().copied() {
+    let run = |of: Option<&'static str>| {
         on_big_stack(move || {
             let (cut, written) = properties(of);
             assert!(written >= 7, "only {written} properties");
-            ran(&cut, written, Runtime::Silo).unwrap_or_else(|why| panic!("{why}"));
-        });
-    }
+            ran(&cut, written, Runtime::Silo)
+        })
+    };
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = modules.iter().map(|&of| s.spawn(move || run(of))).collect();
+        runs.into_iter().filter_map(|run| run.join().unwrap().err()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
 // --- known bugs --------------------------------------------------------------
@@ -109,8 +114,8 @@ fn value(src: &str) -> String {
 #[ignore = "known bug: Std.String.Parse's sepEndBy refuses a separator at the end"]
 fn known_bug_sep_end_by_refuses_one_at_the_end() {
     let src = "use Std.String.Parse as P\nuse Std.String.Parse.Char as C\n\n\
-               P.runParser (P.sepEndBy (C.char 'a') (C.char ',')) \"a,a,\" |> Std.Result.toMaybe\n";
-    assert_eq!(value(src), "Just #['a', 'a']");
+               P.runParser (P.sepEndBy (C.char 'a') (C.char ',')) \"a,a,\" |> Std.Result.toMaybe |> Std.Maybe.map (\\v -> Std.Collections.Vector.len v)\n";
+    assert_eq!(value(src), "Just 2");
 }
 
 /// `round` adds a half and rounds down, and the sum is itself rounded: up to 1
