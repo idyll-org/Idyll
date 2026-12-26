@@ -1,0 +1,128 @@
+-- `Vector` against a list. It is a tree of nodes of 32, so what goes wrong
+-- goes wrong where a node, or a level, is just full: at 32, at 1024 (32 * 32)
+-- and at 1056 (a level full, and the tail).
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Maybe (withDefault)
+use Std.Num.Int (min)
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, between, bool, element, vector)
+
+-- A size: half the time a small one, and half one next to where a node or a
+-- level fills up.
+@pub
+length : () -> Int ! Gen
+length u
+  | bool () = withDefault 0 (element (V.fromList #[32, 64, 1024, 1056, 2048])) - 1 + between 0 3
+  | otherwise = between 0 40
+
+-- What can be done to a vector.
+@derive(Debug)
+data Step
+  = PushBack Int
+  | PopBack
+  | PushFront Int
+  | PopFront
+  | Set Int Int
+  | Take Int
+  | Drop Int
+  | Slice Int Int
+  | Append Int
+  | Prepend Int
+  | Reverse
+  | Double
+  | Evens
+
+use Step.*
+
+-- An index that is mostly in reach of `length`'s sizes, and sometimes not.
+index : () -> Int ! Gen
+index u
+  | bool () = length ()
+  | otherwise = between (0 - 2) 45
+
+step : () -> Step ! Gen
+step u
+  | kind < 4 = PushBack (between 0 100)
+  | kind < 7 = PopBack
+  | kind == 7 = PushFront (between 0 100)
+  | kind < 10 = PopFront
+  | kind == 10 = Set (index ()) (between 0 100)
+  | kind == 11 = Take (index ())
+  | kind == 12 = Drop (index ())
+  | kind == 13 = Slice (index ()) (index ())
+  | kind == 14 = Append (length ())
+  | kind == 15 = Prepend (length ())
+  | kind == 16 = Reverse
+  | kind == 17 = Double
+  | otherwise = Evens
+  where
+    kind = between 0 19
+
+-- A vector's elements, whatever they were: `k` of them, `3 * i + 1` at `i`.
+counted : Int -> List Int
+counted k = M.count 0 k |> M.each (\i -> 3 * i + 1)
+
+onVector : Vector Int -> Step -> Vector Int
+onVector v s =
+  case s of
+    PushBack x -> V.pushBack v x
+    PopBack -> V.popBack v
+    PushFront x -> V.pushFront v x
+    PopFront -> V.popFront v
+    Set i x -> V.set v i x
+    Take n -> V.take v n
+    Drop n -> V.drop v n
+    Slice from to -> V.slice v from to
+    Append k -> V.append v (V.fromList (counted k))
+    Prepend k -> V.append (V.fromList (counted k)) v
+    Reverse -> V.reverse v
+    Double -> V.map (\x -> x + x) v
+    Evens -> V.filter (\x -> x % 2 == 0) v
+
+onList : List Int -> Step -> List Int
+onList xs s =
+  case s of
+    PushBack x -> M.join xs (x :: Nil)
+    PopBack -> M.firsts xs (M.size xs - 1)
+    PushFront x -> x :: xs
+    PopFront -> M.past xs 1
+    Set i x -> M.put xs i x
+    Take n -> M.firsts xs n
+    Drop n -> M.past xs n
+    Slice from to -> M.past (M.firsts xs to) from
+    Append k -> M.join xs (counted k)
+    Prepend k -> M.join (counted k) xs
+    Reverse -> M.backward xs
+    Double -> M.each (\x -> x + x) xs
+    Evens -> M.keep (\x -> x % 2 == 0) xs
+
+-- What a vector says of itself, each way there is to ask, is what `xs` says.
+@pub
+sameAs : List Int -> Vector Int -> String -> () ! Test
+sameAs xs v after =
+  let _ = assertEq (V.len v) (M.size xs) "the length ${after}"
+      _ = assertEq (V.toList v) xs "the elements ${after}"
+      _ = assertEq (M.count (0 - 1) (M.size xs + 2) |> M.each (V.get v)) (Nothing :: M.join (M.each Just xs) (Nothing :: Nil))
+            "each `get` ${after}"
+      _ = assertEq (V.foldr (\x acc -> x :: acc) Nil v) xs "folded from the right ${after}"
+      _ = assertEq (V.foldl (\acc x -> x :: acc) Nil v) (M.backward xs) "folded from the left ${after}"
+  in assertEq v (V.fromList xs) "made by steps, against made at once, ${after}"
+
+followed : List Int -> Vector Int -> List Step -> () ! Test
+followed xs v Nil = ()
+followed xs v (s :: rest) =
+  let ys = onList xs s
+      w = onVector v s
+      _ = sameAs ys w "after ${s:?}"
+      _ = assertEq (V.toList v) xs "the vector before ${s:?}, which it does not change"
+  in followed ys w rest
+
+@test
+vectorIsAList : () -> () ! {Test, Process}
+vectorIsAList u =
+  forEvery 100 (\v -> (length (), V.toList (vector 12 step))) (\(n, steps) ->
+    let xs = counted n in followed xs (V.fromList xs) steps)
