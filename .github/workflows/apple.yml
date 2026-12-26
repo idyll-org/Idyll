@@ -11,8 +11,7 @@
 #   idyll-aarch64-apple-darwin.tar.gz
 #   idyll-fmt-aarch64-apple-darwin.tar.gz
 #
-# it builds them on a macOS runner (an Apple-silicon one for a version, an
-# Intel one for an edge or nightly, as release.yml does) from the commit the release's tag
+# it builds them on an Intel Mac, as release.yml does, from the commit the release's tag
 # points at, with release.yml's own build steps (.github/actions/build, taken
 # from this workflow's commit, since an older release's commit may not have
 # them), as the channel, day and commit its name gives; attaches them; adds
@@ -167,7 +166,7 @@ jobs:
     name: ${{ matrix.tag }} ${{ matrix.short }}
     needs: missing
     if: needs.missing.outputs.releases != '[]'
-    runs-on: ${{ matrix.channel == 'stable' && 'macos-latest' || 'macos-15-intel' }}
+    runs-on: macos-15-intel
     timeout-minutes: 60
     concurrency:
       group: apple-${{ matrix.tag }}
@@ -235,7 +234,7 @@ jobs:
         uses: ./.ci/.github/actions/build
         with:
           target: aarch64-apple-darwin
-          cross: ${{ matrix.channel != 'stable' }}
+          cross: "true"
           channel: ${{ matrix.channel }}
           date: ${{ matrix.date }}
           commit: ${{ matrix.commit }}

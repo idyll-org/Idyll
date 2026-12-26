@@ -622,6 +622,28 @@ fn a_function_with_tighter_grades_fits_inside_a_data_type_too() {
 }
 
 #[test]
+fn a_recursion_handed_to_a_function_with_a_grade_variable_is_worked_out() {
+    // `count`'s parameter says no grade, so it is worked out from its uses;
+    // the recursion hands `count` itself to a function whose parameter's
+    // grade is a variable (`|>`'s and `<|`'s `r`, and one of the program's
+    // own), which is solved by the grade being worked out, not the other
+    // way round: `[]`, as for `count (n - 1)`
+    let app = "app : {r : Grade} -> (f : (y : [r] Int) -> Int) -> (x : [r] Int) -> Int\napp f x = f x\n\n";
+    for (before, call) in [("", "n - 1 |> count"), ("", "count <| n - 1"), (app, "app count (n - 1)")] {
+        let def = format!("{before}count : Int -> Int\ncount n = if n <= 0 then 0 else n + ({call})\n\n");
+        let src = format!("{def}count");
+        let out = pipeline::run(&src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+        let diags: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
+        assert_eq!((out.body_type.as_deref(), diags), (Some("Int -> Int"), vec![]), "{src}");
+        // and it runs
+        let src = format!("{def}main : () -> () ! Console\nmain () = putStrLn (if count 4 == 10 then \"ok\" else \"bad\")\n");
+        let out = pipeline::run(&src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+        assert!(out.diagnostics.is_empty(), "{src}\nunexpected diagnostics: {:#?}", plain(&src));
+        assert_eq!((out.ran_main, out.printed.as_str()), (true, "ok\n"), "{src}");
+    }
+}
+
+#[test]
 fn a_parameter_used_left_of_an_arrow_is_not_widened() {
     // `Sink a` takes an `a`: one that takes a function using its argument
     // once is not one that takes any function

@@ -54,10 +54,10 @@ first (Sigma x y) = x
 
 ## Your turn
 
-Define `filter : (a -> Bool) -> Vec n a -> Sigma Nat (\k -> Vec k a)`,
-which keeps the elements the test holds of. Put an equation for `Nil` and
-one for `Cons` in place of the one there, with its goal `?filter`: edit
-the cell below (`Enter`), then check it with `Space L k`.
+Define `filter : (a -> Bool) -> Vec n a -> Sigma Nat (\k -> Vec k a)`, which
+keeps the elements the test holds of. Put an equation for `Nil` and one for
+`Cons` in place of the one there, with its goal `?filter`: move into the
+cell below and press `i`, then check it with `Space L k`.
 
 ```idyll id=exercise
 filter : (a -> Bool) -> Vec n a -> Sigma Nat (\k -> Vec k a)
