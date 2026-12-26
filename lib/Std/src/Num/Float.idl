@@ -1,5 +1,5 @@
--- The functions of a `Float` a program draws or simulates with:
--- square roots, sines and cosines, angles, exponentials and
+-- `Float`: its operations, each a native, which the prelude gives on, and
+-- the functions a program draws or simulates with: square roots, sines and cosines, angles, exponentials and
 -- logarithms, written in Idyll from the four operations, so every runtime
 -- answers the same.
 --
@@ -11,10 +11,88 @@
 -- Each is good to a unit or two in the last place where its argument is not
 -- huge: `sin` and `cos` reduce theirs by π/2 in three parts, which stays
 -- exact while it is under a million or so, and grows less so after. `floor`
--- is the prelude's, from any float to an `Int`; `ceil` and `round` are
--- here, to the same.
+-- is `Std.Num`'s, from any float to an `Int`; `ceil` and `round` are here,
+-- to the same.
 
 use Std.Bool (not)
+
+@pub
+@native
+floatAdd : (x : [1] Float) -> (y : [1] Float) -> Float
+
+@pub
+@native
+floatSub : (x : [1] Float) -> (y : [1] Float) -> Float
+
+@pub
+@native
+floatMul : (x : [1] Float) -> (y : [1] Float) -> Float
+
+@pub
+@native
+floatDiv : (x : [1] Float) -> (y : [1] Float) -> Float
+
+@pub
+@native
+floatEq : (x : [] Float) -> (y : [] Float) -> Bool
+
+@pub
+@native
+floatLt : (x : [] Float) -> (y : [] Float) -> Bool
+
+@pub
+@native
+floatShow : (x : [] Float) -> String
+
+@pub
+@native
+intToFloat : (n : [1] Int) -> Float
+
+@pub
+@native
+floatFloor : (x : [1] Float) -> Int
+
+instance Add Float where
+  (+) = floatAdd
+
+instance Sub Float where
+  (-) = floatSub
+
+instance Mul Float where
+  (*) = floatMul
+
+instance Divide Float where
+  (/) = floatDiv
+
+instance PartialEq Float where
+  (==) = floatEq
+
+instance PartialOrd Float where
+  (<) = floatLt
+  (>) = floatGt
+  (<=) = floatLe
+  (>=) = floatGe
+
+instance Display Float where
+  display = floatShow
+
+instance Debug Float where
+  debug = floatShow
+
+@pub
+floatGt : (x : [] Float) -> (y : [] Float) -> Bool
+floatGt x y = floatLt y x
+
+-- A float's `<=` is `<` or `==`, and not `not (>)`: where either side is
+-- NaN, IEEE has every ordered comparison false (and only `!=` true), and
+-- `not (y < x)` would be true there.
+@pub
+floatLe : (x : [] Float) -> (y : [] Float) -> Bool
+floatLe x y = if floatLt x y then True else floatEq x y
+
+@pub
+floatGe : (x : [] Float) -> (y : [] Float) -> Bool
+floatGe x y = if floatLt y x then True else floatEq x y
 
 -- π, and the whole turn.
 @pub

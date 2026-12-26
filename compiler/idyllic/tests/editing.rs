@@ -41,7 +41,7 @@ trait Part {
 impl Part for Focused {
     fn part(self) -> idyllic::pipeline::Analysis {
         match self {
-            Focused::Part(a) => a,
+            Focused::Part { analysis, .. } => analysis,
             Focused::Unread => panic!("a module of the part does not parse"),
             Focused::Whole => panic!("read whole"),
         }

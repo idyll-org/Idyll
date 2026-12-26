@@ -29,7 +29,7 @@
 //! groups (`meadow_compiler::focus`): check what the module asked about is
 //! made of, and take the rest from what was found before.
 
-use crate::pipeline::{self, Analysis, CompiledPackage, Deps, PackageSource, PartInputs, PART_WINDOW, PRELUDE};
+use crate::pipeline::{self, Analysis, CompiledPackage, Deps, PackageSource, PartInputs, PART_WINDOW};
 use idyllic_ast::Program;
 use idyllic_diagnostics::Diagnostic;
 use idyllic_span::SourceMap;
@@ -50,8 +50,6 @@ pub struct Memory {
     /// each module's program, by the module's index, with the fingerprint
     /// of what it was parsed from (see [`parse_key`])
     programs: HashMap<usize, (u64, Rc<Program>, bool)>,
-    /// the prelude, parsed where it was
-    prelude: Option<(usize, Rc<Program>)>,
     /// each part checked, by its modules' paths (see [`pipeline::part_key`])
     parts: HashMap<String, Kept>,
     /// what the package was read against: its dependencies, by where they are
@@ -118,7 +116,6 @@ struct Read {
     /// derives are read with
     whole: idyllic_parser::Fixities,
     visibility: bool,
-    prelude: Rc<Program>,
     parts: Vec<crate::parts::Part>,
     fixity_salts: Vec<u64>,
 }
@@ -151,8 +148,6 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
             pipeline::lexed(&sources, file, &mut diagnostics)
         })
         .collect();
-    let prelude_file = sources.add_at("<prelude>", PRELUDE, package.modules.len() * SLOT);
-    let prelude_lexed = pipeline::lexed(&sources, prelude_file, &mut diagnostics);
     crate::macros::expand(package, deps, &pipeline::MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
     let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
@@ -161,7 +156,7 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
         return None;
     }
     let before = diagnostics.len();
-    let fixity = pipeline::fixities(deps.all, &prelude_lexed, &files, &parts, &mut diagnostics);
+    let fixity = pipeline::fixities(deps.all, &files, &parts, &mut diagnostics);
     if diagnostics.len() > before {
         return None;
     }
@@ -188,16 +183,7 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
     if asts.len() == programs.len() && crate::parts::clash(&paths, &asts) {
         return None;
     }
-    let prelude_base = sources.file(prelude_file).base;
-    let prelude = match &memory.prelude {
-        Some((base, p)) if *base == prelude_base => p.clone(),
-        _ => {
-            let p = Rc::new(pipeline::parse(&prelude_lexed, &fixity.whole, &package.cfg.platform(), &mut diagnostics)?);
-            memory.prelude = Some((prelude_base, p.clone()));
-            p
-        }
-    };
-    Some(Read { sources, diagnostics, programs, whole: fixity.whole, visibility, prelude, parts, fixity_salts })
+    Some(Read { sources, diagnostics, programs, whole: fixity.whole, visibility, parts, fixity_salts })
 }
 
 /// What a module is parsed from: its tokens (where they are, which its
@@ -311,7 +297,7 @@ impl<'r> Run<'r> {
         let found = if asts.iter().any(crate::derive::has_derives) {
             let none = nothing();
             let whole: Vec<&Program> = self.read.programs.iter().map(|p| p.as_deref().unwrap_or(&none)).collect();
-            crate::derive::find(self.package, deps, &whole, &self.read.prelude)
+            crate::derive::find(self.package, deps, &whole)
         } else {
             Default::default()
         };
@@ -344,7 +330,6 @@ impl<'r> Run<'r> {
         let inputs = PartInputs {
             package: self.package,
             asts: &self.asts,
-            prelude: &self.read.prelude,
             sources: &self.sources,
             visibility_mentioned: self.read.visibility,
             entry: false,
@@ -411,7 +396,7 @@ pub fn focus(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory, modul
         let mut diagnostics = read.diagnostics.clone();
         diagnostics.extend(done.said.iter().cloned());
         let done = *done;
-        Focused::Part(Analysis {
+        let analysis = Analysis {
             diagnostics,
             sources,
             module: done.module,
@@ -419,14 +404,15 @@ pub fn focus(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory, modul
             occurrences: done.occurrences,
             checked: Some(done.checked),
             imported,
-        })
+        };
+        Focused::Part { analysis, modules: read.parts[p].modules.clone() }
     })
 }
 
 /// What [`focus`] made of a module.
 pub enum Focused {
-    /// its part, checked
-    Part(Analysis),
+    /// its part, checked, and the modules that are in it
+    Part { analysis: Analysis, modules: Vec<usize> },
     /// nothing: a module of its part does not parse as it is
     Unread,
     /// nothing: the package is not to be read in parts (see [`read`]), and

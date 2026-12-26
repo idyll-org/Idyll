@@ -171,7 +171,7 @@ fn types(src: &str) -> Option<Vec<String>> {
     let shown = |t: &std::rc::Rc<idyllic_typecheck::core::Core>| t.clone().zonked(&checked.meta_solutions).to_string();
     // (an instance with no name is called by its place in the file)
     let name = |n: &str| n.split_once("#instance@").map_or(n.to_string(), |(path, _)| format!("{path}#instance"));
-    Some(checked.catalog.iter().filter(|d| !d.prelude).map(|d| format!("{} : {}", name(&d.name), shown(&d.ty))).collect())
+    Some(checked.catalog.iter().map(|d| format!("{} : {}", name(&d.name), shown(&d.ty))).collect())
 }
 
 /// `default-grade`'s fix is safe because no type changes, which the Cut,

@@ -10,7 +10,7 @@ const OPTS: Options = Options { debug: false, style: OutputStyle::PLAIN, live: f
 
 /// The library `src` is built into, by Silo, in a directory of its own.
 fn library(src: &str, name: &str) -> std::path::PathBuf {
-    let package = PackageSource::single("Lib", "lib.idl", src);
+    let package = PackageSource::single("Lib", "Lib.idl", src);
     let out = pipeline::compile_package(&package, &OPTS);
     assert!(!out.has_errors(), "{src}\n{:#?}", out.diagnostics);
     let cut = out.cut.expect("lowered");
@@ -21,7 +21,7 @@ fn library(src: &str, name: &str) -> std::path::PathBuf {
 
 /// A program's value on Glade and on Silo, which must be the one value.
 fn value_on_both(src: &str) -> String {
-    let package = PackageSource::single("Main", "main.idl", src);
+    let package = PackageSource::single("Main", "Main.idl", src);
     let mut seen = Vec::new();
     for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
         let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), runtime);

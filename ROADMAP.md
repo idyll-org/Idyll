@@ -355,7 +355,7 @@ and so are sequence literals.
   An operation of the world's that no handler of the program's own takes
   is done by the runtime, as the operation of its own the
   prelude's `native` table binds it to (and, for the reference
-  interpreter, `compiler/idyllic-world/`). The REPL and `idyllic file.idl -- args` talk to
+  interpreter, `compiler/idyllic-world/`). The REPL and `idyllic File.idl -- args` talk to
   the real world; tests to a captured one, whose output is kept, input
   empty and randomness seeded. `exit n` is the process's exit code. Giving
   up with a message is the prelude's `Abort` effect (`abort : {a : Type} ->
@@ -1969,8 +1969,8 @@ do yet `(unsupported)`, and the tests count those apart.
 - [x] front/'s own driver (2026-10-21): `Idyll build`, `run` (`--release`
   for Silo) and `check` on a package, a Lingua `cli!` over a `make!` with
   each package a unit (path dependencies; Std and the prelude embedded with
-  `includeStr`, the prelude now one file, `compiler/idyllic/src/
-  prelude.idl`, that the Rust compiler includes too). A unit is compiled
+  `includeStr`, the prelude then one file that the Rust compiler included
+  too; since 2026-12-26 it is a module of Std, `Prelude`, of re-exports). A unit is compiled
   again only when its sources or a dependency's changed; the link lowers the
   root to Cut and `run` hands it to Glade or Silo. Every example runs through
   it as the Rust driver runs it. Since 2026-10-21 a package is built a part

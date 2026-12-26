@@ -38,14 +38,14 @@ const FUEL: u64 = 2_000_000_000;
 /// What the derives of a package mean: `programs` are its modules, as
 /// parsed, all of them, since one may give on with `@pub use` what another
 /// brings in.
-pub(crate) fn find(package: &PackageSource, deps: Deps<'_>, programs: &[&Program], prelude: &Program) -> Found {
+pub(crate) fn find(package: &PackageSource, deps: Deps<'_>, programs: &[&Program]) -> Found {
     if !programs.iter().any(|p| has_derives(p)) {
         return Found::new();
     }
     let modules: Vec<rename::ModuleSource<'_>> =
         package.modules.iter().zip(programs).map(|(m, program)| rename::ModuleSource { path: m.path.clone(), program, dir: None }).collect();
     let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
-    rename::find_derives(&package.name, &modules, prelude, &direct, deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE))
+    rename::find_derives(&package.name, &modules, &direct, deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE))
 }
 
 /// Run every derive in `programs` (the package's modules, as parsed), adding

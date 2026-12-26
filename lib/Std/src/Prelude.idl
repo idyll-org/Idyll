@@ -1,0 +1,120 @@
+-- The prelude: what every module of every package has in scope with no
+-- `use`, Std's own modules too.
+--
+-- It defines nothing. Each name here is defined in the module of Std it is
+-- taken from, and given on with `@pub use`; to put a name in scope
+-- everywhere, define it where it belongs and add it here. A module's own
+-- names, and what it `use`s, shadow these. The rest of Std is a `use` away:
+-- `use Std.Collections.List (map)`.
+--
+-- (`Int`, `Float`, `Char`, `String`, `Bool` and `()` are built in, as are
+-- `and`, `or` and `++`: no module defines them.)
+
+-- --- data --------------------------------------------------------------------
+
+@pub use Std.Collections.List (List)
+@pub use Std.Collections.List.List.*
+@pub use Std.Maybe (Maybe)
+@pub use Std.Maybe.Maybe.*
+@pub use Std.Result (Result)
+@pub use Std.Result.Result.*
+@pub use Std.Tuple (Pair)
+@pub use Std.Bool (otherwise)
+
+-- `x |> f` and `f <| x`.
+@pub use Std.Function ((|>), (<|))
+
+-- --- operators, and what text is made with -----------------------------------
+
+@pub use Std.Ops (Add, (+), Sub, (-), Mul, (*), Divide, (/), Rem, (%))
+@pub use Std.Cmp (PartialEq, (==), (!=), PartialOrd, (<), (>), (<=), (>=))
+@pub use Std.Display (Display, display)
+@pub use Std.Debug (Debug, debug)
+
+-- --- numbers -----------------------------------------------------------------
+
+@pub use Std.Num (Integer, toInt, toFloat, fromInt)
+@pub use Std.Num (Floating, toFloat64, toFloat32, floor, fromFloat)
+@pub use Std.Num (Int64, toInt64, Float64)
+@pub use Std.Num.Int (showInt, intNe, intGt, intLe, intGe)
+@pub use Std.Num.Float (
+  floatAdd, floatSub, floatMul, floatDiv, floatEq, floatLt, floatShow, intToFloat, floatFloor,
+  floatGt, floatLe, floatGe
+  )
+@pub use Std.Num.Sized (
+  int8Gt, int8Le, int8Ge, int8Add, int8Sub, int8Mul, int8Div, int8Mod, int8Eq, int8Lt, int8Show,
+  int8ToInt, int8FromInt, int8ToFloat, toInt8
+  )
+@pub use Std.Num.Sized (
+  int16Gt, int16Le, int16Ge, int16Add, int16Sub, int16Mul, int16Div, int16Mod, int16Eq, int16Lt,
+  int16Show, int16ToInt, int16FromInt, int16ToFloat, toInt16
+  )
+@pub use Std.Num.Sized (
+  int32Gt, int32Le, int32Ge, int32Add, int32Sub, int32Mul, int32Div, int32Mod, int32Eq, int32Lt,
+  int32Show, int32ToInt, int32FromInt, int32ToFloat, toInt32
+  )
+@pub use Std.Num.Sized (
+  uint8Gt, uint8Le, uint8Ge, uint8Add, uint8Sub, uint8Mul, uint8Div, uint8Mod, uint8Eq, uint8Lt,
+  uint8Show, uint8ToInt, uint8FromInt, uint8ToFloat, toUInt8
+  )
+@pub use Std.Num.Sized (
+  uint16Gt, uint16Le, uint16Ge, uint16Add, uint16Sub, uint16Mul, uint16Div, uint16Mod, uint16Eq,
+  uint16Lt, uint16Show, uint16ToInt, uint16FromInt, uint16ToFloat, toUInt16
+  )
+@pub use Std.Num.Sized (
+  uint32Gt, uint32Le, uint32Ge, uint32Add, uint32Sub, uint32Mul, uint32Div, uint32Mod, uint32Eq,
+  uint32Lt, uint32Show, uint32ToInt, uint32FromInt, uint32ToFloat, toUInt32
+  )
+@pub use Std.Num.Sized (
+  uint64Gt, uint64Le, uint64Ge, uint64Add, uint64Sub, uint64Mul, uint64Div, uint64Mod, uint64Eq,
+  uint64Lt, uint64Show, uint64ToInt, uint64FromInt, uint64ToFloat, toUInt64
+  )
+@pub use Std.Num.Sized (
+  float32Gt, float32Le, float32Ge, float32Add, float32Sub, float32Mul, float32Div, float32Eq,
+  float32Lt, float32Show, float32ToFloat, float32Floor, floatToFloat32
+  )
+
+-- --- characters and strings --------------------------------------------------
+
+@pub use Std.Char (charCode, charFromCode, charLt, charGt, charLe, charGe)
+@pub use Std.String (
+  stringByteLength, stringByteAt, stringSlice, stringCompare, stringIndexOf, stringToChars,
+  charsToString, charString, stringLt, stringGt, stringLe, stringGe
+  )
+
+-- --- arrays, and proofs that an index is of one ------------------------------
+
+@pub use Std.Collections.Array (
+  Array, arrayLen, arrayAt, arrayIndex, arrayGet, arrayGetOr, arraySet, arrayPush, arrayPop,
+  arraySlice, arrayConcat, arrayFromList, arrayToList, InBounds, checkBounds
+  )
+@pub use Std.Dec (So, holds)
+
+-- What a literal, `#[a, b, c]`, can build besides a `List`.
+@pub use Std.Collections.Sequence (Sequence, Element, fromList)
+
+-- --- the world: its effects, each with its operations ------------------------
+
+@pub use Std.Eff (Eff, Runtime)
+@pub use Std.Console (Console, Stdin, putStrLn, printInt)
+@pub use Std.Terminal (Terminal, TerminalEvent)
+@pub use Std.Fs (Fs, FileMeta, readDir)
+@pub use Std.Process (
+  Process, args, EnvVar, envVar, ProcessOutput, processStatus, processStdout, processStderr
+  )
+@pub use Std.Ffi (FfiArg, ffiArg, FfiAnswer, ffiAnswerInt, ffiAnswerFloat, ffiAnswerText)
+@pub use Std.Net (Net)
+@pub use Std.Random (Random, Entropy)
+@pub use Std.Time (Time)
+@pub use Std.Test (Test)
+@pub use Std.Exn (Abort)
+@pub use Std.Log (Log)
+@pub use Std.Ref (Mut, Ref, newRef, getRef, setRef)
+@pub use Std.Thread (
+  Thread, Task, Channel, threadSpawn, threadAwait, threadYield, threadCancel, threadCancelled,
+  threadDefer, threadTake, threadFail, channelNew, channelSend, channelReceive
+  )
+@pub use Std.Stm (
+  Stm, TVar, stmNew, stmNewIO, stmRead, stmWrite, stmBegin, stmCommit, stmWait, stmNest, stmMerge,
+  stmRollback
+  )

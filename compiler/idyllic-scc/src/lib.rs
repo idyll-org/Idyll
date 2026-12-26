@@ -34,17 +34,18 @@ pub fn scc_module(m: Module) -> Module {
 /// `TypeCheckResult::ahead`). The hint is checked before what needs it, or
 /// in one recursive group with it if it needs that in turn.
 pub fn scc_module_with(m: Module, extra: &[(usize, usize)]) -> Module {
-    // (each top-level group apart: the prelude's definitions all come before
-    // the program's)
+    // (each top-level group apart)
     // (and the hints before what may want them, which is everything that
     // they do not need themselves: a search for an auto argument finds a
     // hint that has not been checked yet only by its signature, and that
     // makes the module be put in order again with the dependency it found:
     // see `scc_module_with`)
     // (so are a trait's superclass projections, which a search inside a
-    // definition may go through without its naming them)
+    // definition may go through without its naming them; and in Std, what a
+    // literal is read through at a type of a program's own, `Nat`'s `0`)
     let hints = m.hints.clone();
-    let early: HashSet<usize> = hints.iter().copied().chain(m.supers.values().flatten().copied()).collect();
+    let read_through = ["fromInt", "fromFloat", "fromList"].iter().filter_map(|x| m.prelude.get(*x).copied());
+    let early: HashSet<usize> = hints.iter().copied().chain(m.supers.values().flatten().copied()).chain(read_through).collect();
     let mut needs: HashMap<usize, Vec<usize>> = HashMap::new();
     for &(user, hint) in extra {
         needs.entry(user).or_default().push(hint);
