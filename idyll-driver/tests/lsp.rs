@@ -1376,3 +1376,58 @@ fn going_to_a_name_given_on_lands_where_it_is_declared() {
         s.stop();
     }
 }
+
+/// Each inlay hint of a file: the text it is at the end of, and its label.
+fn hints_of(s: &mut Server, uri: &str, text: &str) -> Vec<(String, String)> {
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 99999, "character": 0 } });
+    let hints = s.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": uri }, "range": whole }));
+    let lines: Vec<&str> = text.lines().collect();
+    let hints = hints.as_array().unwrap_or_else(|| panic!("{hints}"));
+    hints
+        .iter()
+        .map(|h| {
+            let line = lines[h["position"]["line"].as_u64().unwrap() as usize];
+            let at = h["position"]["character"].as_u64().unwrap() as usize;
+            let label: String = h["label"].as_array().unwrap().iter().map(|p| p["value"].as_str().unwrap()).collect();
+            (line[..at].to_string(), label)
+        })
+        .collect()
+}
+
+const EQUATIONS: &str = "\
+withDefault : {a : Type} -> a -> Maybe a -> a
+withDefault d Nothing = d
+withDefault d (Just x) = x
+
+@terminating
+factorial : {n : Type} -> Integer n => n -> n
+factorial k = if k == 0 then 1 else k * factorial (k - 1)
+";
+
+/// A parameter of a definition written as equations is hinted as one
+/// written `f x = ..` is: each equation's, and not what a pattern takes
+/// apart. (Std is written that way nearly everywhere.)
+#[test]
+fn the_parameters_of_equations_are_hinted() {
+    let mut s = Server::start_files("equation-hints", &[], &[("Equations.idl", EQUATIONS)]);
+    let uri = s.uri("Equations");
+    let got = hints_of(&mut s, &uri, EQUATIONS);
+    assert!(got.contains(&("withDefault d".to_string(), ": a".to_string())), "{got:?}");
+    assert_eq!(got.iter().filter(|(at, _)| at.starts_with("withDefault d")).count(), 2, "{got:?}");
+    assert!(!got.iter().any(|(at, _)| at.ends_with("(Just x")), "{got:?}");
+    // a parameter after a constraint has the type after it, not the constraint
+    assert!(got.contains(&("factorial k".to_string(), ": n".to_string())), "{got:?}");
+    s.stop();
+}
+
+#[test]
+fn a_module_of_std_has_inlay_hints() {
+    let mut s = Server::start("std-hints");
+    let maybe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src/Maybe.idl").canonicalize().unwrap();
+    let text = std::fs::read_to_string(&maybe).unwrap();
+    s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri(&maybe), "languageId": "idyll", "version": 1, "text": text } }));
+    let got = hints_of(&mut s, &uri(&maybe), &text);
+    assert!(got.contains(&("withDefault d".to_string(), ": a".to_string())), "{got:?}");
+    assert!(got.contains(&("map f".to_string(), ": a -> b ! e".to_string())), "{got:?}");
+    s.stop();
+}

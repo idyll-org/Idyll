@@ -99,3 +99,42 @@ fn a_function_an_instance_and_a_trait_that_want_a_list_run() {
                all : {a : Type} -> Both a => a -> (String, Int, Int)\nall x = (name x, size x, extra x)\n\n";
     assert_eq!(value(&format!("{traits}{sub}all 3\n")), "(\"int\", 3, 4)");
 }
+
+/// A type as the checker shows it.
+fn shown(ty: &str) -> String {
+    let out = pipeline::run(&format!("f : {ty}\nf = 1\n"), &OPTIONS);
+    let said: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(!out.has_errors(), "{ty}\n{said:#?}");
+    out.decls.last().expect("a definition").1.clone()
+}
+
+#[test]
+fn a_type_is_shown_with_the_traits_it_wants_as_a_list() {
+    let list = "{a : Type} -> (PartialEq a, Debug a, Display (a, a)) => Int";
+    assert_eq!(shown(list), list);
+    assert_eq!(shown("{a : Type} -> PartialEq a => Debug a => Display (a, a) => Int"), list);
+    // one alone, ones apart, and one with a name are as they were
+    for ty in [
+        "{a : Type} -> Debug a => Int",
+        "{a : Type} -> Debug a => {b : Type} -> Debug b => Int",
+        "{a : Type} -> (Debug a, PartialEq a) => {auto d : Display a} -> Int",
+    ] {
+        assert_eq!(shown(ty), ty);
+    }
+    // an auto argument that is a tuple, which only a name for one can make,
+    // is not a list: that would be read as its traits
+    let named = |ty: &str| {
+        let out = pipeline::run(&format!("Both : Type -> Type\nBoth a = (Debug a, PartialEq a)\n\nf : {ty}\nf = 1\n"), &OPTIONS);
+        assert!(!out.has_errors(), "{ty}");
+        out.decls.last().expect("a definition").1.clone()
+    };
+    assert_eq!(named("{a : Type} -> Both a => Int"), "{a : Type} -> {auto _ : (Debug a, PartialEq a)} -> Int");
+    assert_eq!(
+        named("{a : Type} -> Debug a => Display a => Both a => PartialEq a => Int"),
+        "{a : Type} -> (Debug a, Display a) => {auto _ : (Debug a, PartialEq a)} -> PartialEq a => Int"
+    );
+    // and in an argument's type, a list is inside what the argument is
+    let out = pipeline::run("f : {a : Type} -> ((Debug a, PartialEq a) => a) -> Int\nf g = 1\n", &OPTIONS);
+    let ty = &out.decls.last().expect("a definition").1;
+    assert!(ty.contains(" (Debug a, PartialEq a) => a) -> Int"), "{ty}");
+}

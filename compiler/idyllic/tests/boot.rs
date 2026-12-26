@@ -192,6 +192,10 @@ const PARSE_CORNERS: &[&str] = &[
     "x = { p | y }\nz = { p | y, w = 2 }",
     "trait C a where\n  m : a -> Int\n  n x = 1",
     "trait C (f : Type -> Type) => D a where\n  Elem : Type\n  get : a -> Elem\n  def : Int\n  def = 1",
+    // several traits, a list or a chain; one in parentheses; a list in a list; a trait of a tuple; a tuple before `->`; a comma at the end
+    "f : (C a, D b) => a\ng : {a : Type} -> C a => (D a, E a, F a) => a ! Div\nh : (C a) => a\ni : ((C a, D a), (E a, F a)) => a\nj : (C (a, b), D a) => a\nk : (C a, D a) -> a\nl : ((C a, D a) => a) -> a",
+    "trait (C a, D a) => E a where\n  m : a\ninstance (C a, D b) => E (a, b) where\n  m = 1\ninstance named : (C a, D b) => E (a, b) where\n  m = 1",
+    "f : (C a, D a,) => a",
     "trait 3 where\n  m : Int",
     "instance C Int where\n  m : Int",
     "instance C Int where\n  m x = 1\n  m x y = 2",
@@ -658,6 +662,10 @@ fn boot_checks_std_as_a_package_as_this_compiler_does() {
 /// `main`, and what nothing handles; sized numbers and floats, sequences,
 /// names with several meanings, and modules inside a file.
 const TYPE_CORNERS: &[&str] = &[
+    // a name for a tuple of traits, which is one auto argument
+    "Both : Type -> Type\nBoth a = (Debug a, PartialEq a)\nf : {a : Type} -> Debug a => Display a => Both a => PartialEq a => Int\nf = 1",
+    // types that want several traits, shown with their list; one alone, ones apart, and one with a name
+    "f : {a : Type} -> PartialEq a => Debug a => Display (a, a) => Int\nf = 1\ng : {a : Type} -> (PartialEq a, Debug a) => {b : Type} -> Debug b => {auto d : Display b} -> Int\ng = 1\nh : {a : Type} -> ((Debug a, PartialEq a) => a) -> Int\nh x = 1",
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
     "pair : {a : Type} -> a -> (a, a)\npair x = (x, x)\nfirst : {a b : Type} -> (a, b) -> a\nfirst p = case p of\n  (x, y) -> x",
@@ -1114,6 +1122,14 @@ const SOUNDNESS_CORNERS: &[&str] = &[
     "trait Show (a : Type) where\n  show : a -> String\n\ninstance Show Int where\n  show n = showInt n\n\ninstance Show a => Show (List a) where\n  show Nil = \"\"\n  show (x :: xs) = show x ++ show xs\n\ndata A = A (List B)\n\ndata B = B (List A)\n\ninstance Show A where\n  show (A.A bs) = show bs\n\ninstance Show B where\n  show b = show (A.A (b :: Nil) :: Nil)\n",
     "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (b, b)\n",
     "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (a, b)\n",
+    // a call thrown away by an equation a match chooses (`soundness_ends.rs`)
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = g True (f (x :: xs))\n",
+    "data P = P Int Int\n\nfirst : P -> Int\nfirst (P.P a b) = a\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = first (P.P 3 (f (x :: xs)))\n",
+    "later : Bool -> Int -> Int\nlater True = \\x -> 3\nlater False = \\x -> x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = later True (f (x :: xs))\n",
+    "orElse : Int -> Maybe Int -> Int\norElse d Nothing = d\norElse d (Just x) = x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = orElse (f (x :: xs)) (Just 3)\n",
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = g True (g False (f (x :: xs)))\n",
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nrecord R = { yes : Bool }\n\nr : Bool -> R\nr b = R { yes = b }\n\npick : R -> Int -> Int\npick r x = g r.yes x\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = pick (r True) (f (x :: xs))\n",
+    "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\nh : (Int -> Int) -> Int\nh k = 3\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = h (\\y -> g True (f xs))\n",
     // a recursion inside another, known by what is around it (`soundness_nested.rs`)
     "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata T = A | B | C\n\nuse T.*\n\ntrait Num2 (a : Type) where\n  num : Nat2\n\ninstance ia : Num2 Int where\n  num = Z\n\ninstance ib : Num2 Int where\n  num = S Z\n\ntrait Tr (a : Type) where\n  base : a -> Nat2\n  f : a -> Nat2 -> Nat2\n  f x m = let { g : Nat2 -> Nat2; g Z = base x; g (S k) = g k } in g m\n\ninstance Tr T where\n  base _ = Z\n\ninstance Tr Nat2 where\n  base _ = S Z\n\ne : (m : Nat2) -> Same (f A m) (f Z m)\ne m = Same.Refl\n",
     "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\nap : (Nat2 -> Void) -> Nat2 -> Void\nap k n = go n\n  where\n    go : Nat2 -> Void\n    go Z = k n\n    go (S m) = go m\n\nf : Nat2 -> Void\nf n = ap f n\n",

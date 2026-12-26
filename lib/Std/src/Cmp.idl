@@ -62,7 +62,7 @@ instance PartialOrd String where
 instance PartialEq () where
   x == y = True
 
-instance PartialEq a => PartialEq b => PartialEq (a, b) where
+instance (PartialEq a, PartialEq b) => PartialEq (a, b) where
   p == q = case p of (a, b) -> case q of (c, d) -> if a == c then b == d else False
 
 instance PartialEq a => PartialEq (List a) where

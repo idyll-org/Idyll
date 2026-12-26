@@ -17,10 +17,10 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 138 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 195 corners (36 of them views and match patterns, 21 natural numbers in types, 35 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 60 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 204 corners (36 of them views and match patterns, 21 natural numbers in types, 42 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 60 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Wrappers.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum, 2 of Std's pipes and 3 of small functions of a trait at a known instance, shown (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
-| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 472 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 13 cases of versions and requirements, 12 lockfiles, 473 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 262 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
+| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 472 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 15 cases of versions and requirements, 12 lockfiles, 473 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 262 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
 | The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 271 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 5 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, every
@@ -28,9 +28,9 @@ come here (*front/'s features, to port*, below).
 tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
-with it), 153 corners of lexing and parsing, 110 of renaming, those 110
-with 28 more of dependency order, and 191 of checking; 29 of checking as
-Std, with Std's 79 modules; Std, as a package; 59 of checking with Std;
+with it), 156 corners of lexing and parsing, 110 of renaming, those 110
+with 28 more of dependency order, and 200 of checking; 29 of checking as
+Std, with Std's 79 modules; Std, as a package; 60 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
 views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
 each pass's (`VIEW_CORNERS` the checker's).
@@ -383,8 +383,10 @@ the walk is such data, it is worked out then (`Termination.number`,
 only shared.
 
 While a group is judged, evaluation keeps what a `let` binds, a function is
-given and may throw away, or a `case` takes apart, beside what comes of it,
-where running it may call the group (`Eval.keptFirst`, `FIRST`); and a
+given and may throw away, a `case` takes apart, or a definition unfolded is
+given though the equation chosen throws it away (`Eval.keptGiven`), beside
+what comes of it, where running it may call the group (`Eval.keptFirst`,
+`FIRST`); and a
 recursion inside another definition is given what is around it there
 (`Eval.caught`, `AROUND`). A group not seen to end so is followed, a node
 for each definition or method and what it is given (`Termination.follow`).
@@ -706,8 +708,9 @@ lifted, the rounds that learn what a part made a `def` of its own wants,
 given two values at once, partial applications, constructors, `case`,
 handlers and the resumptions of operations with types of their own, values
 put in and taken out of `any`, the natives that are the runtime's
-primitives, the answer shown (data, tuples, strings escaped, arrays), and
-the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+primitives, the answer shown (data, tuples, strings escaped, arrays, each
+known by its type written out with a metavariable in it as `_`,
+`Typer.shownKey`), and the table. Sized integer and `Float32` literals are an `Int` or a `Float`
 converted: a `Float32`'s the shortest text of the `f32`, widened to the
 `f64` it is (`float32ToFloat`) and printed as one. `Wrappers.idl` is
 `lower/wrappers.rs`: once the program is pruned, a call that gives a small
