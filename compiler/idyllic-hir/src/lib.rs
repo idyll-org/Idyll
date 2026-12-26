@@ -337,8 +337,12 @@ pub struct Module {
     /// linear
     pub linear_body: bool,
     /// the definitions `@terminating` vouches for: they need not say
-    /// `! Div`, though the checker cannot see that they end
+    /// `! Div`, though the checker cannot see that they end; and every
+    /// instance
     pub terminating: std::collections::HashSet<usize>,
+    /// the instances of those that nothing vouches for (see
+    /// [`idyllic_ast::Program::judged`])
+    pub judged: std::collections::HashSet<usize>,
     /// the package's tests, the definitions marked `@test`, in the order
     /// they were written
     pub tests: Vec<usize>,

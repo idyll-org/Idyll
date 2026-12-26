@@ -366,6 +366,8 @@ struct Renamer {
     codatas: std::collections::HashSet<usize>,
     /// the definitions marked `@terminating`
     terminating: std::collections::HashSet<usize>,
+    /// the instances of those that nothing vouches for
+    judged: std::collections::HashSet<usize>,
     /// the definitions marked `@test`, in order
     tests: Vec<usize>,
     exports: Vec<(usize, String)>,
@@ -708,6 +710,7 @@ pub fn rename_part(
         names: names_given,
         uniques: (first, r.next_unique),
         terminating: r.terminating,
+        judged: r.judged,
         tests: r.tests,
         exports: r.exports,
         extracts: r.extracts,
@@ -754,6 +757,7 @@ pub fn find_derives(
             match_patterns: Vec::new(),
             derive_macros: p.derive_macros.clone(),
             linear: false,
+            judged: Vec::new(),
             body: None,
             modules: p.modules.iter().map(|(x, inner)| (x.clone(), outline(inner))).collect(),
         }
@@ -827,6 +831,7 @@ impl Renamer {
             fields: HashMap::new(),
             codatas: Default::default(),
             terminating: Default::default(),
+            judged: Default::default(),
             tests: Vec::new(),
             exports: Vec::new(),
             extracts: Vec::new(),
@@ -952,6 +957,9 @@ impl Renamer {
         for (_, name, _) in &defs {
             if let (Some(u), true) = (name.unique, prog.terminating.iter().any(|x| x.node == name.text)) {
                 self.terminating.insert(u);
+            }
+            if let (Some(u), true) = (name.unique, prog.judged.iter().any(|x| x.node == name.text)) {
+                self.judged.insert(u);
             }
             if let (Some(u), true) = (name.unique, prog.tests.iter().any(|x| x.node == name.text)) {
                 if !self.tests.contains(&u) {

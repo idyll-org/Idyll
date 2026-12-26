@@ -234,9 +234,17 @@ fn running(unique: usize) -> CompiledPackage {
     }
 }
 
+/// Take the instances a derive wrote to end, as those the compiler writes
+/// for `@derive` itself are.
+fn vouch(written: &mut Program) {
+    written.judged.clear();
+    written.modules.iter_mut().for_each(|(_, m)| vouch(m));
+}
+
 /// Add what a derive wrote to the module.
-fn add(program: &mut Program, written: Program, at: Span, diagnostics: &mut Vec<Diagnostic>) {
-    let Program { datas, effects, decls, uses, visibility, terminating, tests, exports, extracts, hints, match_patterns, derive_macros, linear: _, body, modules } = written;
+fn add(program: &mut Program, mut written: Program, at: Span, diagnostics: &mut Vec<Diagnostic>) {
+    vouch(&mut written);
+    let Program { datas, effects, decls, uses, visibility, terminating, judged: _, tests, exports, extracts, hints, match_patterns, derive_macros, linear: _, body, modules } = written;
     if body.is_some() {
         diagnostics.push(Diagnostic::error("a derive wrote an expression; it may only write declarations").label(at, "this derive"));
     }
