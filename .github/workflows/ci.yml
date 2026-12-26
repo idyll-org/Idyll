@@ -118,7 +118,7 @@ jobs:
         with:
           persist-credentials: false
       - working-directory: editors/vscode
-        run: node --test test/resolve.test.js test/arguments.test.js test/literate.test.js
+        run: node --test test/resolve.test.js test/arguments.test.js test/literate.test.js test/themes.test.js
 
   check:
     name: check

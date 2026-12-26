@@ -376,3 +376,17 @@ fn an_unchanged_release_run_neither_lowers_nor_builds_again() {
     assert!(!run(), "not lowered: it was kept");
     assert_eq!(logged(&dir, "argv").len(), 3, "built twice more");
 }
+
+/// A release build of a program that exports to C is a library, and named as
+/// the system names one: what links to it looks for that name. (One for
+/// another system, `--target`, is: see above.)
+#[test]
+#[ignore = "known bug: a library built for this system is named as a program, `native/Dunk`"]
+fn known_bug_a_release_library_is_named_as_one() {
+    let dir = scratch("library");
+    let root = package(&dir, "Dunk", EXPORTS);
+    let out = idyll(&root, &dir, &["build", "--release"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let lib = root.join("target/release/native").join(format!("{}Dunk{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX));
+    assert!(lib.is_file(), "no {}: it says {:?}", lib.display(), text(&out.stdout));
+}

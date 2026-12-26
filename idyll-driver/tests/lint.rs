@@ -142,3 +142,16 @@ fn a_rule_that_asks_for_names_has_the_renamers() {
     assert!(std::fs::read_to_string(&file).unwrap().starts_with("use Std.Collections.Array (all, any)\n\nallPositive : Array Int -> Bool\nallPositive xs = all (\\x -> x > 0) xs\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A literate file's code is linted, at its place in the file.
+#[test]
+#[ignore = "known bug: a literate file is linted as if its prose were code, which does not parse"]
+fn known_bug_a_literate_file_is_linted() {
+    let dir = scratch("literate");
+    let file = dir.join("src/Notes.lidl");
+    std::fs::write(&file, format!("# Notes\n\n```idyll\n{MISTYPED}```\n")).unwrap();
+    let out = lint(&[&file], &[]);
+    assert_eq!((out.files.len(), out.skipped.len()), (1, 0), "{out:?}");
+    assert_eq!(out.files[0].diagnostics[0].code.as_deref(), Some("unknown-lint"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
