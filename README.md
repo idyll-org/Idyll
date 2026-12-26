@@ -157,7 +157,8 @@ in (freeze (write (get ()) 0 1), freeze (get ()))
 
 The checker should refuse this and doesn't. It comes to
 `(#[1; 0], #[1; 0])`: the second array has what was written to the first.
-Until it is refused, call a function that holds a linear value once.
+Until it is refused, call a function that holds a linear value once, and not
+after an operation that a handler resumes twice.
 
 ## The repository
 

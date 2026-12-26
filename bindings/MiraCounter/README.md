@@ -28,7 +28,7 @@ counter_step s user =
 Built into a library with the Rust compiler (`STEP` replaced by a number):
 
 ```sh
-idyllic -o libcounter.so bindings/mira
+idyllic -o libcounter.so bindings/MiraCounter
 ```
 
 The library has what mira looks for: `mira_plugin_abi_version`,

@@ -94,6 +94,12 @@ impl Slot {
     }
 }
 
+/// What an environment holds for a variable: see [`Env::held`].
+pub(super) enum Held<'a> {
+    Value(&'a Rc<Value>),
+    Term(&'a Env, &'a Rc<Core>),
+}
+
 impl Env {
     pub fn empty() -> Self {
         Env(None)
@@ -183,6 +189,22 @@ impl Env {
     pub fn is_lazy(&self, idx: usize) -> bool {
         let Some(len) = self.len().checked_sub(idx) else { return false };
         matches!(self.at_len(len).0.as_ref().map(|n| &n.head), Some(Slot::Later { .. } | Slot::Delayed { .. }))
+    }
+
+    /// What it holds for the variable `idx`, whether worked out or not.
+    pub(super) fn held(&self, idx: usize) -> Option<Held<'_>> {
+        let len = self.len().checked_sub(idx)?;
+        Some(match &self.at_len(len).0.as_ref()?.head {
+            Slot::Now(v) => Held::Value(v),
+            Slot::Later { env, body, .. } | Slot::Delayed { env, body, .. } => Held::Term(env, body),
+        })
+    }
+
+    /// Whether the variable `idx` is one of `other`'s, where this grew out
+    /// of it.
+    pub(super) fn shares(&self, other: &Env, idx: usize) -> bool {
+        let Some(len) = self.len().checked_sub(idx) else { return false };
+        len <= other.len() && self.at_len(len).addr() == other.at_len(len).addr()
     }
 
     /// The values, innermost first.
