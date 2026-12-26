@@ -41,37 +41,34 @@ impl Version {
     }
 
     /// `1.2.3`, `v1.2.3` or `1.2.3-rc1` as a version, or `None` for anything
-    /// else -- which is how a tag that is not a release is passed over.
+    /// else -- which is how a tag that is not a release is passed over. What
+    /// follows the numbers is as semver has it, build metadata too.
     pub fn parse(text: &str) -> Option<Version> {
         let text = text.strip_prefix('v').unwrap_or(text);
         // Build metadata (`+deadbeef`) names the same release, so it is read
         // and dropped rather than refused.
-        let text = text.split('+').next().unwrap_or(text);
+        let text = match text.split_once('+') {
+            Some((_, build)) if !is_tail(build) => return None,
+            Some((text, _)) => text,
+            None => text,
+        };
+        // A leading zero means a number is not the one it looks like.
+        let zero_led = |n: &str| n.len() > 1 && n.starts_with('0') && is_number(n);
         let (core, pre) = match text.split_once('-') {
-            Some((core, pre)) if !pre.is_empty() => (core, pre.to_string()),
-            Some(_) => return None,
+            Some((_, pre)) if !is_tail(pre) || pre.split('.').any(zero_led) => return None,
+            Some((core, pre)) => (core, pre.to_string()),
             None => (text, String::new()),
         };
         let mut parts = core.split('.');
         let mut number = || -> Option<u64> {
             let p = parts.next()?;
-            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            // A leading zero means it is not the number it looks like.
-            if p.len() > 1 && p.starts_with('0') {
+            if !is_number(p) || zero_led(p) {
                 return None;
             }
             p.parse().ok()
         };
         let (major, minor, patch) = (number()?, number()?, number()?);
         if parts.next().is_some() {
-            return None;
-        }
-        if !pre
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        {
             return None;
         }
         Some(Version {
@@ -101,20 +98,19 @@ impl Version {
 
 /// Whether `text` is a version as a manifest gives its package's:
 /// `1.2.0`, `0.1.0-alpha`, `1.0.0-rc.1+build.5` -- what [`Version::parse`]
-/// reads, written out (no `v`), with nothing in its pre-release or build
-/// parts but letters, digits and `-` between the dots.
+/// reads, written out (no `v`).
 pub fn is_package_version(text: &str) -> bool {
-    if text.starts_with('v') || Version::parse(text).is_none() {
-        return false;
-    }
-    let tail = |part: Option<&str>| {
-        part.is_none_or(|p| p.split('.').all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')))
-    };
-    let (rest, build) = match text.split_once('+') {
-        Some((r, b)) => (r, Some(b)),
-        None => (text, None),
-    };
-    tail(rest.split_once('-').map(|(_, pre)| pre)) && tail(build)
+    !text.starts_with('v') && Version::parse(text).is_some()
+}
+
+/// Whether `text` may follow a version's `-` or `+`: fields of letters, digits
+/// and `-`, none of them empty, between dots.
+fn is_tail(text: &str) -> bool {
+    text.split('.').all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl fmt::Display for Version {
@@ -159,12 +155,10 @@ fn compare_pre(a: &str, b: &str) -> Ordering {
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(x), Some(y)) => {
-                let numeric = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-                let ordering = match (numeric(x), numeric(y)) {
-                    (true, true) => x
-                        .parse::<u64>()
-                        .unwrap_or(0)
-                        .cmp(&y.parse::<u64>().unwrap_or(0)),
+                let ordering = match (is_number(x), is_number(y)) {
+                    // (of any size: with no zero in front, the longer is the
+                    // larger)
+                    (true, true) => (x.len(), x).cmp(&(y.len(), y)),
                     (true, false) => Ordering::Less,
                     (false, true) => Ordering::Greater,
                     (false, false) => x.cmp(y),
@@ -275,6 +269,27 @@ mod tests {
             "1.2.3-",
         ] {
             assert!(Version::parse(text).is_none(), "{text} parsed");
+        }
+    }
+
+    /// What follows the numbers is dot-separated fields, none of them empty,
+    /// of letters, digits and `-`; a number in a pre-release is written with
+    /// no zero in front, as the three before it are.
+    #[test]
+    fn a_tag_with_a_malformed_tail_is_not_a_version() {
+        for text in ["1.9.0+", "1.9.0+bad_extra", "1.9.0+a..b", "1.9.0+a+b", "1.9.0-rc..1", "1.9.0-rc.", "1.9.0-rc.01", "1.9.0-00"] {
+            assert_eq!(Version::parse(&format!("v{text}")), None, "{text}");
+        }
+        for (text, pre) in [("1.9.0+build.5", ""), ("1.9.0+007", ""), ("1.9.0-rc.0+sha-1", "rc.0"), ("1.9.0-0a.-1", "0a.-1")] {
+            assert_eq!(Version::parse(text), Some(Version { pre: pre.into(), ..Version::new(1, 9, 0) }), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_pre_release_number_is_as_large_as_it_is_written() {
+        let order = ["1.0.0-rc.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0-rc.18446744073709551616", "1.0.0-rc.99999999999999999999", "1.0.0-rc.a"];
+        for pair in order.windows(2) {
+            assert!(v(pair[0]) < v(pair[1]), "{} is before {}", pair[0], pair[1]);
         }
     }
 
