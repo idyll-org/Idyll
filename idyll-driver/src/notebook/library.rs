@@ -54,7 +54,7 @@ pub fn trash_folder(library: Option<&Path>, path: &Path) -> PathBuf {
 /// back: into the system's trash, or, where there is none, into the trash
 /// folder of the notebooks folder `library` (see [`trash_folder`]).
 pub fn discard(path: &Path, library: Option<&Path>) -> std::io::Result<Gone> {
-    discard_with(path, library, |p| system_trash(p).is_ok())
+    discard_with(path, library, system_trash)
 }
 
 /// [`discard`], with `system` for the system's trash: it says whether the
@@ -91,19 +91,26 @@ fn copy_over(from: &Path, to: &Path, remove: impl FnOnce(&Path) -> std::io::Resu
     moved
 }
 
-/// Move `path` to the system's trash. On macOS that is asked of the file
-/// manager itself rather than of the Finder, which would first ask the user
-/// to let the terminal control it.
-fn system_trash(path: &Path) -> Result<(), trash::Error> {
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        let mut context = trash::TrashContext::default();
-        context.set_delete_method(DeleteMethod::NsFileManager);
-        context.delete(path)
-    }
-    #[cfg(not(target_os = "macos"))]
-    trash::delete(path)
+/// Move `path` to the system's trash: whether that took it. On macOS that is
+/// asked of the file manager itself rather than of the Finder, which would
+/// first ask the user to let the terminal control it.
+#[cfg(target_os = "macos")]
+fn system_trash(path: &Path) -> bool {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    let mut context = trash::TrashContext::default();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context.delete(path).is_ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
+fn system_trash(path: &Path) -> bool {
+    trash::delete(path).is_ok()
+}
+
+/// Android has no trash that a program in a terminal can use.
+#[cfg(target_os = "android")]
+fn system_trash(_path: &Path) -> bool {
+    false
 }
 
 /// Take `path` (as [`remember`] wrote it) out of the notebooks opened
