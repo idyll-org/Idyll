@@ -11,14 +11,15 @@
 //! read again when another editor changes the file.
 //!
 //! Bare `idyll` on a terminal opens the start screen ([`start`]): a new
-//! notebook, the ones opened lately and those in the notebooks folder, the
-//! tour and the line REPL. `idyll repl` on a terminal opens a package as a
+//! notebook, the line REPL, the tour and the course, and beside them the
+//! notebooks opened lately and those in the notebooks folder. `idyll repl` on a terminal opens a package as a
 //! project ([`project`]): a notebook, with the file tree at the package's
 //! root beside it.
 //!
 //! - [`doc`]: the file, cut into prose and cells, and outputs written back;
 //! - [`editor`]: a cell's text, edited in place;
 //! - [`library`]: where notebooks are kept, and what a new one is called;
+//! - [`places`]: where the start screen's parts go;
 //! - [`prompt`]: the REPL's line, at the bottom;
 //! - [`start`]: the start screen;
 //! - [`tactic`]: tactic mode's steps, as text put in a goal's place;
@@ -32,6 +33,7 @@ pub mod editor;
 pub mod learn;
 pub mod library;
 pub mod paint;
+pub mod places;
 pub mod prompt;
 pub mod start;
 pub mod tactic;
@@ -235,6 +237,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
         let mut looked = Instant::now();
         // the cursor's shape, as it was last set
         let mut shape = cursor::SetCursorStyle::DefaultUserShape;
+        // whether the terminal sends what the mouse does: only on the start
+        // screen, so that a notebook's text is selected as any other
+        let mut mouse = false;
         loop {
             while let Ok(reply) = from_worker.try_recv() {
                 match &mut screen {
@@ -286,6 +291,14 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                 execute!(std::io::stdout(), want)?;
                 shape = want;
             }
+            if matches!(screen, Screen::Start(_)) != mouse {
+                mouse = !mouse;
+                if mouse {
+                    execute!(std::io::stdout(), event::EnableMouseCapture)?;
+                } else {
+                    execute!(std::io::stdout(), event::DisableMouseCapture)?;
+                }
+            }
             // short, while the worker has something to say
             let busy = matches!(&screen, Screen::Notebook(v) if v.busy());
             let wait = if busy { Duration::from_millis(50) } else { Duration::from_millis(150) };
@@ -294,15 +307,19 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
             }
             // a key is reported pressed and released on some platforms;
             // only the press is a keystroke
-            let Event::Key(k) = event::read()? else { continue };
-            if k.kind == KeyEventKind::Release {
+            let input = event::read()?;
+            if matches!(&input, Event::Key(k) if k.kind == KeyEventKind::Release) {
                 continue;
             }
             // what to open next, if anything
             let mut next: Option<Result<View, String>> = None;
             match &mut screen {
                 Screen::Start(start) => {
-                    let step = start.key(k);
+                    let step = match input {
+                        Event::Key(k) => start.key(k),
+                        Event::Mouse(m) => start.mouse(m),
+                        _ => continue,
+                    };
                     for request in step.requests {
                         let _ = to_worker.send(request);
                     }
@@ -315,9 +332,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         Some(Item::New) => next = Some(new_notebook(opts)),
                         Some(Item::Learn) => {
                             let _ = to_worker.send(start.load());
-                            *start = plain_if(opts, Start::contents(learn::done()));
+                            *start = plain_if(opts, Start::contents(learn::done())).after_click();
                         }
-                        Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())),
+                        Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())).after_click(),
                         Some(Item::Lesson(n)) => next = Some(lesson(opts, n)),
                         Some(Item::Open(path)) => {
                             next = Some(if idyllic::literate::is_literate(&path) {
@@ -330,6 +347,7 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                     }
                 }
                 Screen::Notebook(view) => {
+                    let Event::Key(k) = input else { continue };
                     let step = view.key(k);
                     for request in step.requests {
                         let _ = to_worker.send(request);
@@ -405,7 +423,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
             }
         }
     })();
-    execute!(out, cursor::SetCursorStyle::DefaultUserShape, cursor::Show, terminal::LeaveAlternateScreen)?;
+    execute!(out, event::DisableMouseCapture, cursor::SetCursorStyle::DefaultUserShape, cursor::Show, terminal::LeaveAlternateScreen)?;
+    // what the mouse did last may still be on its way, and is not for the
+    // line REPL, or the shell, to read as typed
+    while event::poll(Duration::from_millis(10)).unwrap_or(false) && event::read().is_ok() {}
     terminal::disable_raw_mode()?;
     result
 }

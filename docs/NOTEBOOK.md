@@ -11,12 +11,28 @@ The code is in `idyll-driver/src/notebook/`.
 
 ## The start screen
 
-Bare `idyll`, when both its input and output are a terminal, opens a list
-to choose from: a new notebook, the course (**Learn**), the notebooks opened lately, those in the
-notebooks folder, the tour (**The tour**, below) and the line REPL. The prompt at the bottom is
-ready at once, so an expression typed first runs as it did at the REPL;
-with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
-`:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
+Bare `idyll`, when both its input and output are a terminal, opens the start
+screen: a box each for **New Notebook**, **REPL** (the line REPL), **Tour**
+(below, under The tour) and **Learn Dependent Types** (the course), and beside
+them the recent notebooks, those opened lately and then the others in the
+notebooks folder, the latest first. The prompt at the bottom is ready at once,
+so an expression typed first runs as it did at the REPL. At the prompt `:new`,
+`:open PATH`, `:tour`, `:learn`, `:repl` and `:q` do what the screen does.
+
+| Keys, with nothing typed | What they do |
+|---|---|
+| `↑` `↓` `←` `→` | Choose a box or a notebook; `←` and `→` go between the boxes and the list beside them. |
+| `Tab` | From the boxes to the list, or back, each where it was left. |
+| `Enter` | Open what is chosen. |
+| `Esc` | Then `h` `j` `k` `l` choose too, as in a notebook, until `i`, or anything else typed, goes back to the prompt. |
+| `Delete`, `Backspace` | Delete the notebook chosen (below). |
+| `Ctrl-c`, `Ctrl-d` | Leave. |
+
+What the mouse is over is chosen, a click opens it, and the wheel scrolls the
+list. (So on this screen the terminal selects text only with `Shift`, or
+`Option` on a Mac, held down.) On a screen under 72 columns the list is under
+the boxes, which are two by two, or one by one in a narrower one; on a short
+one the boxes keep only their names. The code for that is `places.rs`.
 
 With nothing typed, `Delete` or `Backspace` (the Mac's delete key) on a
 notebook asks `Delete notes.lidl? y/n` on the line at the bottom. `y`
@@ -29,8 +45,8 @@ to the `.trash` folder in the notebooks folder; the line says which
 (`moved notes.lidl to the trash`), and the notebook leaves the list and the
 notebooks opened lately. On macOS it goes to the Trash, and is brought back
 by dragging it out (the Finder's "Put Back" isn't offered for it). Only a
-notebook (a `.lidl` file) can be deleted: not the new notebook, **Learn**,
-the course's lessons, the tour or the line REPL. (A lesson opened before is
+notebook (a `.lidl` file) can be deleted: not a main option or one of the
+course's lessons. (A lesson opened before is
 listed as its notebook in the `Learn` folder, and deleting that puts the
 work done in it in the trash; the lesson opens again as it ships.)
 `idyll --plain`, or `idyll` with no terminal (a script, a pipe), is the
@@ -52,8 +68,8 @@ the package `path` is in (the current directory's, without one) as a
 project: the file tree on the left, rooted at the package's root, and
 beside it the notebook `path` names, or else the first in the package's
 `notebooks/` folder, by name. A package with neither opens the start
-screen, and the notebook chosen there has the tree too; its **The line
-REPL** is the REPL inside the package. The notebook sees the package as
+screen, and the notebook chosen there has the tree too; its **REPL**
+is the REPL inside the package. The notebook sees the package as
 any notebook in its directory does (below, under Running).
 
 `idyll repl --plain`, `idyll repl` with no terminal, and `idyll repl` in no
@@ -349,7 +365,7 @@ proof by induction and the course's lesson on tactics a step at a time.
 each explaining one thing in its text, declaring what it uses in its code
 cells, and asking one thing in the cell called `exercise`. What checks the
 exercise, the hints, a model solution and why it works are kept apart, in
-`course.json`, so that the page gives nothing away. **Learn** on the start
+`course.json`, so that the page gives nothing away. **Learn Dependent Types** on the start
 screen lists the lessons, the first not done chosen; `:learn` and
 `:learn N` at a prompt do the same. A lesson's notebook is written into
 `Learn` in the notebooks folder the first time it is opened, and is yours
@@ -415,7 +431,7 @@ in a proof; the notebook does not check for that yet.
 
 ## The tour
 
-**The tour** on the start screen, or `:tour` at a prompt, is the line
+**Tour** on the start screen, or `:tour` at a prompt, is the line
 REPL's tour (`idyll-driver/src/tour.rs`) in the notebook: a notebook a
 section (the basics, grades, dependent types, pattern matching, effects,
 modules), written into `Tour` in the notebooks folder the first time it is
