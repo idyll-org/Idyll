@@ -124,6 +124,17 @@ visit bd path =
 visitManifest : (bd : Bd) -> (canon : String) -> (manifest : Maybe Manifest) -> Outcome Int ! Builds
 visitManifest bd canon manifest =
   let here = P.join canon "Idyll.toml"
+  in -- what it has to say, said before what stops it: a misspelt key is
+  -- often why
+  let _ =
+        (case manifest of
+          Just m ->
+            L.forEach (\(w : String) ->
+              let said = here ++ ": " ++ w
+              in if L.any (\(x : String) -> x == said) (getRef bd.bdWarnings)
+                then ()
+                else setRef bd.bdWarnings (L.append (getRef bd.bdWarnings) (said :: Nil))) m.mWarnings
+          Nothing -> ())
   in let problem =
            (case manifest of
              Just m ->
@@ -134,16 +145,7 @@ visitManifest bd canon manifest =
   in case problem of
     Just msg -> Stopped (diag msg here "here")
     Nothing ->
-      let _ =
-            (case manifest of
-              Just m ->
-                L.forEach (\(w : String) ->
-                  let said = here ++ ": " ++ w
-                  in if L.any (\(x : String) -> x == said) (getRef bd.bdWarnings)
-                    then ()
-                    else setRef bd.bdWarnings (L.append (getRef bd.bdWarnings) (said :: Nil))) m.mWarnings
-              Nothing -> ())
-      in let name = (case manifest of { Just m -> m.mName; Nothing -> packageName canon })
+      let name = (case manifest of { Just m -> m.mName; Nothing -> packageName canon })
       in (case stdNamed name canon (L.isEmpty (getRef bd.bdStack)) of
         Just msg -> Stopped (diag msg here "here")
         Nothing ->

@@ -20,7 +20,7 @@ come here (*front/'s features, to port*, below).
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 155 corners (36 of them views and match patterns, 21 natural numbers in types), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 49 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum and 2 of the prelude's pipes, shown (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
-| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 386 directories' manifests (the driver's tests' packages, 35 corners of the reader, manifests by other names, and the repository's 15), 12 cases of versions and requirements, 12 lockfiles, 384 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 220 builds' package graphs and features, words of every message included; 6 builds that reach a git dependency are `(unsupported ..)` |
+| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 448 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 13 cases of versions and requirements, 12 lockfiles, 449 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 250 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
 | The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 229 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 6 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
@@ -768,14 +768,20 @@ they depend on, compiles them in order and runs them. Its first part, the
 package model, is ported (`Driver.idl` writes each piece out for the tests):
 
 - `Manifests.idl` is `package.rs`'s manifest: the driver's own small reader
-  of `Idyll.toml` (a line at a time, comments off, arrays over several
-  lines joined), `[package]`, `[dependencies]` (a bare path, `path`, `git`
+  of `Idyll.toml` (a line at a time, comments off, a value whose brackets
+  or `"""` are open joined with the lines after it), `[package]`, `[dependencies]` (a bare path, `path`, `git`
   with `branch`, `tag`, `rev` or `version`, `features`,
   `default-features`, `workspace = true`), `[features]`, `[profile.*]`
   (`backend`, `native`, `profile`, `cfg`), `[build]` (`jobs`,
   `parallel-parts`, as `jobs.rs` reads them; `jobs = 0`, the machine's
   cores, is `(unsupported ..)`), `[workspace]` and its `package` and
-  `dependencies`, with its warnings and problems, word for word; `Manifest::load` (the file found by its name or misspelt, what a
+  `dependencies`, with its warnings and problems, word for word, each
+  with the line it is on: a line that is neither a `[section]` nor a `key
+  = value`, a bracket left open or closing nothing, a value that is not
+  one quoted string, a dependency with no source, two references or a
+  version that is none, are problems; a section or key nothing reads is a
+  warning, with what was meant where one is near (`Manifests.closest`, the
+  letters added, left out, changed or swapped); `Manifest::load` (the file found by its name or misspelt, what a
   member takes from its workspace filled in, a package's version held to
   a release) and `find`. Dependency keys are identifiers, a dependency's
   table holds only the fields one has, with its texts quoted, and quoted
@@ -783,11 +789,13 @@ package model, is ported (`Driver.idl` writes each piece out for the tests):
   `\\`, `\u` and `\U` escapes, any other backslash kept, a single-quoted
   string literal).
 - `Semver.idl` is `semver.rs`: versions, kept as their digits so that every
-  `u64` compares and prints as Rust's, pre-releases, requirements, `best`.
+  `u64` compares and prints as Rust's, pre-releases, requirements (`1.2`
+  and `1` short for `1.2.0` and `1.0.0`, but not `0`), `best`.
 - `Lockfile.idl` is `lock.rs`: `Idyll.lock` read (a version not this one's
   read as nothing, values unescaped), entries inserted and kept, written
   sorted with every value quoted and escaped.
-- `Workspaces.idl` is `workspace.rs`: members by pattern and by path
+- `Workspaces.idl` is `workspace.rs`: a root manifest's problems, said
+  though it is no package of the build, members by pattern and by path
   dependency, `exclude`, `default-members`, `find` from anywhere inside,
   what `-p`, `--workspace` and `--exclude` select, the profiles a member's
   own go unread for, and `add_member`'s edit of the text.
