@@ -134,6 +134,10 @@ fn a_pipe_is_the_call_it_makes() {
     // and so is what a pipe gives, given more
     let add = "add : Int -> Int -> Int\nadd a b = a + b\n\n";
     assert_eq!(lowered(&format!("{add}(5 |> add) 6\n")), lowered(&format!("{add}add 5 6\n")));
+    // and one in a function of several equations, which is compiled as a
+    // recursive definition is
+    let equations = |body: &str| lowered(&format!("p : Maybe Int -> (Int -> Int) -> Int\np Nothing f = 0\np (Just n) f = {body}\n\np (Just 1) (\\n -> n)\n"));
+    assert_eq!(equations("n |> f"), equations("f n"));
     // as is a section, which is given its operand where it is called; but
     // a pipe given less is the prelude's function, waiting for the rest
     let section = lowered(&format!("{STAGES}let g = (|> total) in g (1 :: Nil)\n"));

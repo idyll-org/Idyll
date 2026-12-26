@@ -58,6 +58,9 @@ reads the prelude from there:
 
 ## The checker and the linker (`idyllic-typecheck`)
 
+- Linking moves a recursive definition's `from` as it does its `lvl`: the
+  prelude's pipes are looked for among the definitions before it, and those
+  are Std's now, after the package's base.
 - A `@native` is refused in any package but `Std`: `@native is for Std`, with
   the help `Std declares every native there is; use its`.
 - `prelude_lets` is gone, as is what linking did for the prelude's own

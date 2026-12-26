@@ -404,8 +404,8 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
             lets.push((name.clone(), relocate(p, offset, p.base + k, rhs)));
         }
         for d in &p.rec_defs {
-            let lvl = if d.lvl < p.base { d.lvl } else { d.lvl - p.base + offset };
-            rec_defs.push(RecDef { lvl, core: relocate(p, offset, d.lvl, &d.core), ..d.clone() });
+            let moved = |l: Lvl| if l < p.base { l } else { l - p.base + offset };
+            rec_defs.push(RecDef { lvl: moved(d.lvl), from: moved(d.from), core: relocate(p, offset, d.lvl, &d.core), ..d.clone() });
         }
     }
     let Some((body, ty)) = &own.body else { return };
