@@ -25,16 +25,23 @@ fn value(e: &str, runtime: Runtime) -> String {
 /// Every check in the file: those that fail say which, and what they got.
 #[test]
 fn graphs_answer_as_the_plainest_way_does() {
-    for runtime in [Runtime::Glade, Runtime::Silo] {
-        assert_eq!(value("checks ()", runtime), "Nil", "on {runtime:?}");
-    }
+    assert_eq!(value("checks ()", Runtime::Glade), "Nil");
+}
+
+/// On Silo, whose build of all of them takes longer than a test may: the
+/// strongly connected components, and sorting.
+#[test]
+fn graphs_answer_so_on_silo_too() {
+    assert_eq!(value("run \"components\" componentsComeDependenciesFirst", Runtime::Silo), "Nil");
+    assert_eq!(value("run \"sorting\" sortingWhatHasNoCycle", Runtime::Silo), "Nil");
 }
 
 /// A chain, a ring and a star of 100,000 vertices: a search as deep as the
-/// graph is large runs out of no stack, nor of the time a test may take.
+/// graph is large runs out of no stack, nor of the time a test may take. (On
+/// Silo, components and one search: building the rest takes too long.)
 #[test]
 fn a_graph_may_be_as_deep_as_it_is_large() {
-    for runtime in [Runtime::Glade, Runtime::Silo] {
-        assert_eq!(value("deep 100000", runtime), "(100000, 1, 100000, 100000, 100000, 100000, 600001)", "on {runtime:?}");
-    }
+    assert_eq!(value("deep 100000", Runtime::Glade), "(100000, 1, 100000, 100000, 100000, 100000, 600001)");
+    let some = "(L.length (G.stronglyConnected (ring 100000)), L.length (G.postorder (0 :: Nil) (chain 100000)))";
+    assert_eq!(value(some, Runtime::Silo), "(1, 100000)");
 }

@@ -4,9 +4,9 @@
 
 `lib/Std/src/Collections/Graph.idl` is new: persistent directed graphs, whose
 vertices are the integers `0` to `size - 1`. Nothing else in Std changes, and
-the module uses nothing IdyllBoot/ does not read already: with the changes
-below made to a copy of IdyllBoot/ at master `da19358b`, it checks Std with
-this module in it as the Rust compiler does.
+the module uses nothing IdyllBoot/ does not read already: it checks Std with
+this module in it as the Rust compiler does (`boot_checks_std_as_a_package_*`,
+in the trial below).
 
 ## What it needs
 
@@ -51,7 +51,13 @@ entries edges v n
 tarjan n edges = mapL (\c -> reverseL c) (G.stronglyConnected ..)
 ```
 
-TRIAL
+This was tried in a copy of IdyllBoot/ at master `da19358b`, with all three
+replaced so (180 lines fewer). Built with Silo, it passes nine of
+`compiler/idyllic/tests/boot.rs`'s tests: those that order bindings and types
+(`boot_orders_*`, `boot_renames_and_orders_*`), `boot_checks_as_*`,
+`boot_checks_the_corners_*`, `boot_checks_programs_with_std_*`,
+`boot_checks_std_as_a_package_*`, `boot_lowers_the_corners_*` and
+`boot_builds_*`. The others were not run.
 
 It is also quicker: on 20,000 vertices and 60,000 edges, `Positivity.idl`'s
 takes 530 ms on Silo and this 15, and it may be as deep as it is large.
