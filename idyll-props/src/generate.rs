@@ -187,6 +187,7 @@ enum How {
     Pipe,
     Cell,
     Again,
+    Later,
 }
 
 impl Gen<'_> {
@@ -516,14 +517,12 @@ impl Gen<'_> {
         let mut vars = Vec::new();
         let mut wants = Vec::new();
         let mut params = Vec::new();
-        if !local {
-            for _ in 0..[0, 0, 1, 1, 2][self.below(5)] {
-                let v = self.id();
-                vars.push(v);
-                if let Some(t) = self.program.traits.first().filter(|_| true).map(|t| t.id) {
-                    if self.chance(50) {
-                        wants.push((t, v));
-                    }
+        for _ in 0..if local { usize::from(self.chance(25)) } else { [0, 0, 1, 1, 2][self.below(5)] } {
+            let v = self.id();
+            vars.push(v);
+            if let Some(t) = self.program.traits.first().map(|t| t.id) {
+                if !local && self.chance(50) {
+                    wants.push((t, v));
                 }
             }
         }
@@ -1037,7 +1036,7 @@ impl Gen<'_> {
         use How::*;
         let hows = [
             (Var, 5), (Small, 1), (Made, 5), (Call, 8), (Apply, 5), (Prelude, 5), (If, 2), (Case, 5), (Let, 4), (Handle, 3),
-            (Perform, 6), (Method, 4), (Redex, 1), (Field, 3), (Pipe, 1), (Cell, 2), (Again, 6),
+            (Perform, 6), (Method, 4), (Redex, 1), (Field, 3), (Pipe, 1), (Cell, 2), (Again, 6), (Later, 3),
         ];
         let total: usize = hows.iter().map(|(_, n)| n).sum();
         for _ in 0..12 {
@@ -1162,6 +1161,7 @@ impl Gen<'_> {
                     Is::Let(vec![made], self.term(&inside, t, depth))
                 }
             }
+            How::Later => return self.later(env, t, depth),
             How::Again => {
                 // the function being defined, on a piece of what it was given
                 let can: Vec<_> = env.selves.iter().filter(|(s, ..)| s.gives == *t && s.row.within(&env.row)).cloned().collect();
@@ -1284,6 +1284,10 @@ impl Gen<'_> {
         if n == sig.params.len() && !row.within(&env.row) {
             return None;
         }
+        // (`known_bug_an_effect_is_of_a_function`)
+        if row.effects.iter().flat_map(|(_, at)| at).any(|t| t.any(&|t| matches!(t, Ty::Fun(..)))) {
+            return None;
+        }
         let mut args = Vec::new();
         for p in &sig.params[..n] {
             args.push(match (&p.arg.ty, sub.tags.get(&p.id)) {
@@ -1302,6 +1306,82 @@ impl Gen<'_> {
         }
         let ty = if n == params.len() { gives } else { Ty::Fun(params[n..].to_vec(), Rc::new(gives), row) };
         Some(term(ty, Is::App(f, args)))
+    }
+
+    /// A function, or a constructor, given the first of what it takes; then
+    /// the rest, for its answer to be used in what gives `t`.
+    fn later(&mut self, env: &Env, t: &Ty, depth: usize) -> Option<Term> {
+        // (what is given is worked out here, and does nothing else)
+        let pure = env.quiet(self.often(env));
+        let first = if self.chance(70) { self.some_of_call(&pure, t, depth) } else { self.some_of_built(&pure, depth) }?;
+        let Ty::Fun(rest, gives, row) = first.ty.clone() else { unreachable!("a function") };
+        let f = self.id();
+        let mut inside = env.with([(f, first.ty.clone())]);
+        let mut locals = vec![Local::Val { id: f, signed: self.chance(50), is: first.clone() }];
+        if !row.within(&env.row) {
+            return Some(term(t.clone(), Is::Let(locals, self.term(&inside, t, depth))));
+        }
+        let args = rest.iter().map(|a| self.given(&inside, a, &a.ty, depth.min(1))).collect();
+        let all = term(Ty::clone(&gives), Is::App(term(first.ty, Is::Var(f)), args));
+        let last = if *gives == *t {
+            all
+        } else {
+            let x = self.id();
+            inside.vars.push((x, all.ty.clone()));
+            locals.push(Local::Val { id: x, signed: false, is: all });
+            self.term(&inside, t, depth)
+        };
+        Some(term(t.clone(), Is::Let(locals, last)))
+    }
+
+    /// One of the functions here, one that gives `t` if there is one, and not
+    /// all it takes.
+    fn some_of_call(&mut self, env: &Env, t: &Ty, depth: usize) -> Option<Term> {
+        let sigs = self.program.defs.iter().map(|d| &d.sig).chain(&env.funs);
+        // (one performing what it is given is not told what that is)
+        let sigs: Vec<Rc<Sig>> = sigs.filter(|s| s.params.len() > 1 && s.row_var.is_none()).cloned().collect();
+        let of = self.sub();
+        let to_give = |sig: &Rc<Sig>| {
+            let mut free = sig.vars.clone();
+            free.extend(sig.params.iter().filter(|p| p.arg.ty == Ty::Tag).map(|p| p.id));
+            let mut sub = of.clone();
+            matches(&sig.gives, t, &free, &mut sub).then(|| (sig.clone(), sub))
+        };
+        let mut can: Vec<(Rc<Sig>, Sub)> = sigs.iter().filter_map(to_give).collect();
+        if can.is_empty() {
+            can = sigs.into_iter().map(|s| (s, self.sub())).collect();
+        }
+        if can.is_empty() {
+            return None;
+        }
+        let (sig, sub) = self.pick(&can);
+        // (the tag, which the rest may mention, is the first)
+        let n = self.below(sig.params.len() - 1) + 1;
+        self.call(env, &sig, sub, n, depth)
+    }
+
+    /// A constructor, and not all its fields.
+    fn some_of_built(&mut self, env: &Env, depth: usize) -> Option<Term> {
+        let mut can = Vec::new();
+        for d in self.program.datas.iter().filter(|d| d.style != Style::Record && d.id != LIST) {
+            can.extend(d.ctors.iter().enumerate().filter(|(_, c)| c.fields.len() > 1).map(|(n, c)| (d.id, d.params.clone(), n, c.clone())));
+        }
+        if can.is_empty() {
+            return None;
+        }
+        let (data, params, ctor, c) = self.pick(&can);
+        let mut sub = self.sub();
+        for v in c.vars.iter().chain(&params) {
+            sub.types.insert(*v, self.ty(1, &env.types));
+        }
+        let fields: Vec<Arg> = c.fields.iter().map(|f| Arg { ty: sub.ty(&f.ty), erased: f.erased }).collect();
+        if !fields.iter().all(|f| f.erased || self.can_be(env, &f.ty)) {
+            return None;
+        }
+        let n = self.below(fields.len() - 1) + 1;
+        let args = fields[..n].iter().map(|f| self.given(env, f, &f.ty, depth)).collect();
+        let gives = Ty::Data(data, c.gives.iter().map(|g| sub.ty(g)).collect());
+        Some(term(Ty::Fun(fields[n..].to_vec(), Rc::new(gives), Row::default()), Is::Ctor { data, ctor, args }))
     }
 
     /// Whether something that may be done here may be resumed more than once.
@@ -1432,6 +1512,21 @@ impl Gen<'_> {
                     let Is::App(k, a) = *next.is else { unreachable!() };
                     let next = term(gives.clone(), Is::App(k, a));
                     term(gives.clone(), Is::Lam(vec![(x, arg(s.clone()))], term(t.clone(), Is::App(next, vec![state]))))
+                }
+                // goes on twice, and something is done with both
+                (_, 0..=3) if op.many && self.chance(60) => {
+                    let mut locals = Vec::new();
+                    for _ in 0..2 {
+                        let (x, next) = (self.id(), answer(self, &here));
+                        here.vars.push((x, t.clone()));
+                        locals.push(Local::Val { id: x, signed: false, is: next });
+                    }
+                    let both = match (t, &here.vars[here.vars.len() - 2..]) {
+                        (Ty::Int | Ty::Word(_) | Ty::Float, [(x, _), (y, _)]) => Is::Bin("-", term(t.clone(), Is::Var(*x)), term(t.clone(), Is::Var(*y))),
+                        (Ty::Str, [(x, _), (y, _)]) => Is::Bin("++", term(t.clone(), Is::Var(*x)), term(t.clone(), Is::Var(*y))),
+                        _ => *self.term(&here, t, depth).is,
+                    };
+                    term(t.clone(), Is::Let(locals, term(t.clone(), both)))
                 }
                 // as often as it likes
                 (_, 0..=3) if op.many => {

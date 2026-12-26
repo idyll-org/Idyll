@@ -74,6 +74,8 @@ pub struct Printer<'p> {
     /// what each of its names ends in
     end: String,
     names: HashMap<Id, String>,
+    /// the functions defined inside others
+    locals: HashMap<Id, Rc<Sig>>,
     /// how many of each letter there are in the definition being written
     count: HashMap<&'static str, usize>,
     used: HashSet<Item>,
@@ -86,7 +88,8 @@ const LETTERS: [&str; 8] = ["A", "B", "C", "E", "F", "G", "H", "I"];
 /// The declarations `p` uses, its expression, and the type of that; each of its names ends in
 /// `end`, so that several can be one program.
 pub fn written(p: &Program, end: &str) -> (String, String, String) {
-    let mut out = Printer { program: p, end: end.to_string(), names: HashMap::new(), count: HashMap::new(), used: HashSet::new(), left: VecDeque::new() };
+    let locals = p.locals().into_iter().map(|s| (s.id, s)).collect();
+    let mut out = Printer { program: p, end: end.to_string(), names: HashMap::new(), locals, count: HashMap::new(), used: HashSet::new(), left: VecDeque::new() };
     let (main, ty) = (atom(out.term(&p.main, true)), out.ty(&p.main.ty));
     let mut items = Vec::new();
     while let Some(item) = out.left.pop_front() {
@@ -138,7 +141,7 @@ fn atom(text: String) -> String {
 /// refused, and so are an array of what needs telling and a `case` on what
 /// says a type.
 fn untold(t: &Ty) -> bool {
-    t.any(&|t| matches!(t, Ty::Fun(..) | Ty::Array(_) | Ty::Of(_)))
+    t.any(&|t| matches!(t, Ty::Fun(..) | Ty::Array(_) | Ty::Of(_) | Ty::Co(..)))
 }
 
 /// Whether the checker may stop on what `t`'s effects are worked out to be:
@@ -153,6 +156,12 @@ fn fragile(t: &Term) -> bool {
         }
     });
     found
+}
+
+/// Whether the type of `t` is worked out only after what follows it, as that
+/// of a number is, alone or in something.
+fn found_late(t: &Term) -> bool {
+    matches!(*t.is, Is::Lit(_) | Is::Pair(..) | Is::Ctor { .. } | Is::Bin(..) | Is::Array(_))
 }
 
 /// Whether `k` is called, if it is, before anything is looked at: in no
@@ -446,25 +455,23 @@ impl Printer<'_> {
         if !known && matches!(t, Ty::Word(_) | Ty::Float32) { format!("({text} : {})", self.ty(t)) } else { text }
     }
 
-    fn sig_of(&self, def: Id) -> Option<Rc<Sig>> {
-        self.program.defs.iter().find(|d| d.sig.id == def).map(|d| d.sig.clone())
-    }
-
     /// A function of the program's, given `args`.
     fn call(&mut self, f: &Is, args: &[Term], gives: &Ty, known: bool) -> String {
         match f {
             Is::Def { def, at, written, .. } => {
-                let Some(sig) = self.sig_of(*def) else {
-                    // a local one, which has no type variables
-                    let name = self.name(*def, "g");
-                    return self.atoms(name, args, |_| true);
-                };
-                self.need(Item::Def(*def));
+                let local = self.locals.get(def).cloned();
+                let of_program = || self.program.defs.iter().find(|d| d.sig.id == *def).map(|d| d.sig.clone());
+                let sig = local.clone().or_else(of_program).expect("a definition");
                 for (of, v) in &sig.wants {
                     let at = &at[sig.vars.iter().position(|x| x == v).expect("a variable of its own")];
                     self.wanted(*of, at);
                 }
-                let name = self.def(*def);
+                let name = if local.is_some() {
+                    self.name(*def, "g")
+                } else {
+                    self.need(Item::Def(*def));
+                    self.def(*def)
+                };
                 let found = |v: &Id| sig.params.iter().take(args.len()).any(|p| p.arg.ty.mentions(*v));
                 let written = !at.is_empty() && (*written || !sig.vars.iter().all(found));
                 let head = if written { at.iter().fold(name, |out, t| format!("{out} {{{}}}", self.ty(t))) } else { name };
@@ -666,9 +673,12 @@ impl Printer<'_> {
                 }
             }
             Is::Case(e, alts) => {
-                let e = self.term(e, false);
+                let mut text = self.term(e, found_late(e));
+                if found_late(e) {
+                    text = self.said(text, &e.ty);
+                }
                 let alts: Vec<String> = alts.iter().map(|a| self.alt(a)).collect();
-                format!("case {e} of {{ {} }}", alts.join("; "))
+                format!("case {text} of {{ {} }}", alts.join("; "))
             }
             Is::Cocase(methods) => {
                 let Ty::Co(co, _) = t.ty else { unreachable!("a cocase of no codata type") };
@@ -761,7 +771,13 @@ impl Printer<'_> {
         uses.extend(a.guard.iter().flat_map(|g| g.uses().names));
         let pat = self.pat(&a.pat, &uses);
         let guard = a.guard.as_ref().map(|g| format!(" | {}", self.guard(g))).unwrap_or_default();
-        format!("{pat}{guard} -> {}", self.term(&a.body, true))
+        let mut body = self.term(&a.body, true);
+        // (what a handler gives is found from how it goes on, and here in
+        // terms of what is matched: `known_bug_a_type_worked_out_is_the_type`)
+        if fragile(&a.body) {
+            body = self.said(body, &a.body.ty);
+        }
+        format!("{pat}{guard} -> {body}")
     }
 
     /// A guard, in parentheses if it starts with a word of the language's.
@@ -775,9 +791,7 @@ impl Printer<'_> {
         match l {
             Local::Val { id, signed, is } => {
                 let name = self.name(*id, "x");
-                // (the type of a number, alone or in something, is worked out
-                // only after what follows it)
-                let late = !signed && matches!(*is.is, Is::Lit(_) | Is::Pair(..) | Is::Ctor { .. } | Is::Bin(..) | Is::Array(_));
+                let late = !signed && found_late(is);
                 let mut is_text = self.term(is, *signed || late);
                 if late {
                     is_text = self.said(is_text, &is.ty);

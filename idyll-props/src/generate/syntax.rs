@@ -460,6 +460,33 @@ pub struct Program {
     pub once: Vec<Id>,
 }
 
+impl Program {
+    /// See every piece of it.
+    pub fn walk(&mut self, see: &mut See<'_>) {
+        walk(Piece::Term(&mut self.main), see);
+        let methods = self.instances.iter_mut().flat_map(|i| &mut i.methods).flatten();
+        for eq in self.defs.iter_mut().flat_map(|d| &mut d.eqs).chain(methods) {
+            walk(Piece::Body(&mut eq.body), see);
+        }
+    }
+
+    /// The functions defined inside others.
+    pub fn locals(&self) -> Vec<Rc<Sig>> {
+        let mut out = Vec::new();
+        self.clone().walk(&mut |piece| {
+            let locals = match &piece {
+                Piece::Body(b) => &b.locals,
+                Piece::Term(t) => match &*t.is {
+                    Is::Let(locals, _) => locals,
+                    _ => return,
+                },
+            };
+            out.extend(locals.iter().filter_map(|l| if let Local::Def(d) = l { Some(d.sig.clone()) } else { None }));
+        });
+        out
+    }
+}
+
 pub fn term(ty: Ty, is: Is) -> Term {
     Term { ty, is: Box::new(is) }
 }
@@ -516,7 +543,7 @@ pub enum Piece<'a> {
     Body(&'a mut Body),
 }
 
-type See<'a> = dyn FnMut(Piece<'_>) + 'a;
+pub type See<'a> = dyn FnMut(Piece<'_>) + 'a;
 
 impl Term {
     /// The pieces right under this one.

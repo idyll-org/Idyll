@@ -19,7 +19,6 @@ idyllic-ast = { path = "../compiler/idyllic-ast" }
 idyllic-builtins = { path = "../compiler/idyllic-builtins" }
 idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }
-idyllic-format = { path = "../compiler/idyllic-format" }
 idyllic-hir = { path = "../compiler/idyllic-hir" }
 idyllic-layout = { path = "../compiler/idyllic-layout" }
 idyllic-lexer = { path = "../compiler/idyllic-lexer" }
@@ -32,6 +31,7 @@ idyllic-world = { path = "../compiler/idyllic-world" }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+idyllic-format = { path = "../compiler/idyllic-format" }
 idyllic-lint = { path = "../compiler/idyllic-lint" }
 
 # Many programs a test: optimised, and with the checks a debug build has. An
