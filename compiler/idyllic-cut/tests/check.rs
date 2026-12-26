@@ -99,6 +99,31 @@ def idyll:Main/\"#entry\" (; k_5: ptr) =
     assert_eq!(checked(&given("any", "3")), ["in idyll:Main/\"#entry\": `x_3` of idyll:Main/id is `any`, and is given `i64`"]);
 }
 
+/// A closure's parameter that is erased, bound as what its type is held
+/// as, an `i64`, and given `()` by what applies it, which knows it is erased:
+/// the AxCut machine refuses it, and native code would read a number that is
+/// not there. And a `unit` given a number. (What a closure takes is not in
+/// the text, so only running it tells.)
+#[test]
+fn an_erased_parameter_is_unit_where_it_is_bound_and_given() {
+    let given = |rep: &str, v: &str| {
+        format!(
+            "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n\
+def idyll:Main/\"#entry\" (; k_1: ptr) =
+  <cocase {{
+    apply(n_2: {rep}; k_3: ptr) ! {{}} =>
+      <5 | k_3>
+  }} | apply({v}; μ̃ a_4: i64.
+    <unit | k_1>)>
+"
+        )
+    };
+    assert_eq!(run(&given("unit", "unit")), Outcome::Done(None));
+    assert_eq!(run(&given("i64", "unit")), Outcome::Wrong("`n_2` of a function is `i64`, and is given `unit`".into()));
+    assert_eq!(run(&given("ptr", "unit")), Outcome::Wrong("`n_2` of a function is `ptr`, and is given `unit`".into()));
+    assert_eq!(run(&given("unit", "42")), Outcome::Wrong("`n_2` of a function is `unit`, and is given `i64`".into()));
+}
+
 /// What the printer writes is read back as the same program.
 #[test]
 fn what_is_written_is_read_back() {

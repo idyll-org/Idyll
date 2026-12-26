@@ -705,7 +705,11 @@ given two values at once, partial applications, constructors, `case`,
 handlers and the resumptions of operations with types of their own, values
 put in and taken out of `any`, the natives that are the runtime's
 primitives, the answer shown (data, tuples, strings escaped, arrays), and
-the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+the table. An erased argument is `()`, a `unit`, whatever its type is held
+as, wherever a function that is a value or an operation binds it
+(`bindMethodParam`, `convLoop`, `waitingSteps`, `Typer.opShapeLoop`); a
+function that erases what a function wanted where it is given takes, the
+checker makes one that takes it, and gives it nothing (`Elab.fitted`). Sized integer and `Float32` literals are an `Int` or a `Float`
 converted: a `Float32`'s the shortest text of the `f32`, widened to the
 `f64` it is (`float32ToFloat`) and printed as one. `Wrappers.idl` is
 `lower/wrappers.rs`: once the program is pruned, a call that gives a small

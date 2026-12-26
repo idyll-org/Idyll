@@ -91,7 +91,7 @@ def idyll:Main/"#generic1"."#generic1" <'a_84 = d_a_83> (d_a_83: desc; k_85: ptr
 
 def idyll:Main/"#generic1" <'a_75 = d_a_74> (d_a_74: desc; k_76: ptr) ! {} =
   <cocase {
-    apply(x_77: 'a_75; k_78: ptr) ! {} =>
+    apply(x_77: unit; k_78: ptr) ! {} =>
       <cocase {
         apply(p_79: ptr; k_80: ptr) ! {} =>
           <cocase {

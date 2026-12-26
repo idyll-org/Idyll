@@ -121,7 +121,7 @@ def idyll:Main/by (x_116: i64, y_117: i64; k_118: ptr) ! {} =
 
 def idyll:Main/held (i_120: i64; k_121: ptr) ! {} =
   <cocase {
-    apply(a_126: ptr; k_127: ptr) =>
+    apply(a_126: unit; k_127: ptr) =>
       prim arrayGet(idyll:Main/xs, i_120; μ̃ x_128: i64.
         <x_128 | k_127>)
   } | μ̃ f_122: ptr.
@@ -262,25 +262,25 @@ def idyll:Main/"#show (Int, Int, Float, Float, Int, Int, Int, Int, Int)" (x_228:
 
 def idyll:Main/"#entry" (; k_157: ptr) =
   <cocase {
-    apply(a_271: ptr; k_272: ptr) =>
+    apply(a_271: unit; k_272: ptr) =>
       prim arrayGet(idyll:Main/xs, 2; μ̃ x_273: i64.
         <x_273 | k_272>)
   } | μ̃ v_270: ptr.
     idyll:Main/part(desc(i64), idyll:Main/xs, 0, 2, v_270; μ̃ v_231: i64.
       <cocase {
-        apply(a_267: ptr; k_268: ptr) =>
+        apply(a_267: unit; k_268: ptr) =>
           prim arrayGet(idyll:Main/xs, 3; μ̃ x_269: i64.
             <x_269 | k_268>)
       } | μ̃ v_266: ptr.
         idyll:Main/part(desc(i64), idyll:Main/xs, 0, 3, v_266; μ̃ v_233: i64.
           <cocase {
-            apply(a_263: ptr; k_264: ptr) =>
+            apply(a_263: unit; k_264: ptr) =>
               prim arrayGet(idyll:Main/fl, 1; μ̃ x_265: f64.
                 <x_265 | k_264>)
           } | μ̃ v_262: ptr.
             idyll:Main/part(desc(f64), idyll:Main/fl, 0.0, 1, v_262; μ̃ v_235: f64.
               <cocase {
-                apply(a_259: ptr; k_260: ptr) =>
+                apply(a_259: unit; k_260: ptr) =>
                   prim arrayGet(idyll:Main/fl, 2; μ̃ x_261: f64.
                     <x_261 | k_260>)
               } | μ̃ v_258: ptr.
@@ -289,19 +289,19 @@ def idyll:Main/"#entry" (; k_157: ptr) =
                     idyll:Main/held(9; μ̃ v_241: i64.
                       prim ne(2, 0; μ̃ v_254: bool.
                         <cocase {
-                          apply(a_256: ptr; k_257: ptr) =>
+                          apply(a_256: unit; k_257: ptr) =>
                             idyll:Main/by(4, 2; k_257)
                         } | μ̃ v_255: ptr.
                           idyll:Main/app(v_254, v_255; μ̃ v_243: i64.
                             prim ne(0, 0; μ̃ v_250: bool.
                               <cocase {
-                                apply(a_252: ptr; k_253: ptr) =>
+                                apply(a_252: unit; k_253: ptr) =>
                                   idyll:Main/by(4, 0; k_253)
                               } | μ̃ v_251: ptr.
                                 idyll:Main/app(v_250, v_251; μ̃ v_245: i64.
                                   prim ne(0, 0; μ̃ v_247: bool.
                                     idyll:Main/app(v_247, cocase {
-                                      apply(p_248: ptr; k_249: ptr) ! {} =>
+                                      apply(p_248: unit; k_249: ptr) ! {} =>
                                         prim div(4, 0; k_249)
                                     }; μ̃ v_246: i64.
                                       <idyll:Prelude/Pair.Pair(v_245, v_246) | μ̃ v_244: ptr.

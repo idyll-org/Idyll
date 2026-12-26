@@ -121,19 +121,23 @@ def idyll:Main/"#show (Int, Int, Int)" (x_107: ptr; k_108: ptr) ! {} =
 
 def idyll:Main/"#entry" (; k_90: ptr) =
   <cocase {
-    apply(a_120: str; k_121: ptr) =>
-      idyll:Main/zs(; k_121)
-  } | μ̃ v_119: ptr.
-    idyll:Main/ap(v_119, "ab"; μ̃ v_110: i64.
-      <cocase {
-        apply(a_117: str; k_118: ptr) =>
-          idyll:Main/zs(; k_118)
-      } | μ̃ v_116: ptr.
-        idyll:Main/gen(desc(str), v_116; μ̃ v_112: i64.
-          idyll:Main/gen(desc(f64), cocase {
-            apply(x_114: f64; k_115: ptr) ! {} =>
-              <2 | k_115>
-          }; μ̃ v_113: i64.
-            <idyll:Prelude/Pair.Pair(v_112, v_113) | μ̃ v_111: ptr.
-              <idyll:Prelude/Pair.Pair(v_110, v_111) | μ̃ answer_91: ptr.
-                idyll:Main/"#show (Int, Int, Int)"(answer_91; k_90)>>))>)>
+    apply(a_123: unit; k_124: ptr) =>
+      idyll:Main/zs(; k_124)
+  } | μ̃ f_120: ptr.
+    <cocase {
+      apply(x_121: str; k_122: ptr) ! {} =>
+        <f_120 | apply(unit; k_122)>
+    } | μ̃ v_119: ptr.
+      idyll:Main/ap(v_119, "ab"; μ̃ v_110: i64.
+        <cocase {
+          apply(a_117: unit; k_118: ptr) =>
+            idyll:Main/zs(; k_118)
+        } | μ̃ v_116: ptr.
+          idyll:Main/gen(desc(str), v_116; μ̃ v_112: i64.
+            idyll:Main/gen(desc(f64), cocase {
+              apply(x_114: unit; k_115: ptr) ! {} =>
+                <2 | k_115>
+            }; μ̃ v_113: i64.
+              <idyll:Prelude/Pair.Pair(v_112, v_113) | μ̃ v_111: ptr.
+                <idyll:Prelude/Pair.Pair(v_110, v_111) | μ̃ answer_91: ptr.
+                  idyll:Main/"#show (Int, Int, Int)"(answer_91; k_90)>>))>)>>

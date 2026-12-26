@@ -50,26 +50,6 @@ mod tutorial_examples;
 /// has fails `every_known_failure_is_a_program_there_is`, so that the list is
 /// only ever what is wrong today.
 const MACHINE_KNOWN_FAILURES: &[(&str, Known)] = &[
-    ("-- a local signature still waiting for what its number is, and one that is not", ERASED_AS_TYPED),
-    ("-- what waits for a proof does nothing until it has one: a native, a function and a lambda, each with only erased arguments to come", ERASED_AS_TYPED),
-    ("-- a function of an erased argument is one wherever it goes: between others, where the result may be a function, a constructor with an erased field, a function whose result is made after its first argument", ERASED_AS_TYPED),
-    ("-- what is called with something to free where its parameter is erased frees it", ERASED_AS_TYPED),
-    ("-- a number in a local signature, a constructor's or an operation's is read there, and the rest of it is as it would be without", ERASED_AS_TYPED),
-    ("(\\(n : [0] Int) -> 5) (6 * 7)", ERASED_AS_TYPED),
-    ("-- m_f", ERASED_AS_TYPED),
-    ("-- m_i", ERASED_AS_TYPED),
-    ("-- erased-arg-family", ERASED_AS_TYPED),
-    ("-- erased-field-family", ERASED_AS_TYPED),
-    ("-- erased-index-only", ERASED_AS_TYPED),
-    ("-- erased-op", ERASED_AS_TYPED),
-    ("-- erased-partial", ERASED_AS_TYPED),
-    ("-- erased-record-given", ERASED_AS_TYPED),
-    ("-- erased-wrap", ERASED_AS_TYPED),
-    ("-- erased-any", ERASED_AS_TYPED),
-    ("-- constructor-of-fn", ERASED_AS_TYPED),
-    ("-- given-fn-partial-call", ERASED_AS_TYPED),
-    ("-- given-fn-iterated", ERASED_AS_TYPED),
-    ("-- erased-in-closure", ERASED_AS_TYPED),
     ("-- vd", UNIT_AS_ANY),
     ("-- wb", UNIT_AS_ANY),
     ("-- wc", UNIT_AS_ANY),
@@ -85,12 +65,6 @@ struct Known {
     /// program off for this and nothing else, and never for a wrong answer
     says: &'static [&'static str],
 }
-
-const ERASED_AS_TYPED: Known = Known {
-    why: "an erased parameter of a function that is a value is bound at its type's representation, and its \
-          callers give it `()`",
-    says: &["but holds ()"],
-};
 
 /// `hd : {b : Bool} -> (Int, F b) -> Int`, where `F True = ()`, is the
 /// smallest: it takes the pair apart as an `i64` and an `any`, and is given

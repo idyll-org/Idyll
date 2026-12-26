@@ -85,6 +85,6 @@ def idyll:Prelude/negativeDigits (fuel_61: ptr, n_62: i64; k_63: ptr) ! {} =
 
 def idyll:Main/"#entry" (; k_76: ptr) =
   <cocase {
-    apply(x_78: i64; k_79: ptr) ! {} =>
+    apply(x_78: unit; k_79: ptr) ! {} =>
       <5 | k_79>
   } | k_76>

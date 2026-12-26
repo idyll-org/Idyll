@@ -2510,7 +2510,12 @@ opShapeLoop ty erased all s t i params =
       Pi name ic g it dom cod ->
         let lvl = s.sCtx.lvl
         in let params2 =
-                 (if i >= erased then V.snoc params (declaredAny (rep ty s dom)) else params)
+                 (if i >= erased
+                   then (let r = declaredAny (rep ty s dom)
+                         -- (one it erases is `()`, as what performs it gives
+                         -- it, whatever it is of)
+                         in V.snoc params (if isZeroGrade ty g then TRep.Unit else r))
+                   else params)
         in opShapeLoop ty erased all (bindIn s name dom) (apply ty.tyTc cod (V.vvar lvl name)) (i + 1) params2
       _ -> done ())
 

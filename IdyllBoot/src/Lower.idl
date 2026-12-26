@@ -320,12 +320,6 @@ shiftedUnder c by own =
       Core.Var i n -> if i >= d then Just (Core.Var (i + by) n) else Nothing
       _ -> Nothing)) own c
 
--- How an erased argument whose type is held as `rep` is bound by a
--- function that is a value.
-erasedAs : (r : Rep) -> Rep
-erasedAs Any = Ptr
-erasedAs r = r
-
 -- Whether a value represented as `rep` is so as `any` too.
 sameAsAny : (r : Rep) -> Bool
 sameAsAny Any = True
@@ -1601,7 +1595,10 @@ recordFields l x lvl ((i, nm) :: rest) env params repVars =
   in recordFields l x lvl rest { env | eFields = V.snoc env.eFields (lvl, i, Just d, a) } (V.snoc params (bnd d Desc)) (V.snoc repVars (a, d))
 
 -- A method's parameter (a closure's, or a handler clause's), and the same
--- for one that is erased.
+-- for one that is erased, as whoever calls it has a place for one, and gives
+-- it `()`: a `unit`, whatever its type is held as. (Where such a function is
+-- given for one that uses what it takes, the checker makes it one that takes
+-- a value, `Elab.fitted`.)
 bindMethodParam
    : (l : Lw)
   -> (env : Env)
@@ -1620,8 +1617,7 @@ bindMethodParam l env x grade t asAny =
   in let r = Y.rep l.lwTy scope tv
   in if isZeroG grade
     then let env2 = pushSlot { env1 | eErased = V.snoc env1.eErased env1.eCount } Erased
-         in let q = (if asAny then Rep.Unit else erasedAs (repTold l env2 r tv))
-         in (env2, bnd (name l x) q)
+         in (env2, bnd (name l x) Rep.Unit)
     else let tld =
                (case settled l env1 r of
                  Nothing -> if asAny then Nothing else Just (repTold l env1 r tv)
@@ -3012,7 +3008,9 @@ convLoop l env cv =
       let x = name l nm
       in let out = cv.cvOut
       in let r = Y.rep l.lwTy out.eScope dom2
-      in (case settled l out r of
+      in let st = settled l out r
+      -- (what is erased as this is taken is `()`, whatever it is of)
+      in (case (if e2 then Just Rep.Unit else st) of
         Nothing -> let _ = refuse l out (Y.valueText l.lwTy out.eScope dom2) r in Nothing
         Just given ->
           let step =
@@ -3023,11 +3021,11 @@ convLoop l env cv =
                   in convLoop l env { cv2 | cvInside = inside2, cvOut = out2, cvFrom = cod, cvTo = cod2 })
           in if erased
             then -- (`()`, or one given by what takes this for a function that
-            -- uses it: `()` is passed on)
+            -- uses it, which `p` is not given: `()` is passed on)
             let inside = cv.cvInside
             in let inside1 =
                      { inside | enEnv = { inside.enEnv | eErased = V.snoc inside.enEnv.eErased inside.enEnv.eCount } }
-            in step inside1 Erased { cv | cvTaken = V.snoc cv.cvTaken Nothing, cvBinders = V.snoc cv.cvBinders (bnd x (erasedAs given)) }
+            in step inside1 Erased { cv | cvTaken = V.snoc cv.cvTaken Nothing, cvBinders = V.snoc cv.cvBinders (bnd x given) }
             else (case renamed l cv.cvInside env given of
               (inside1, rep) ->
                 step inside1 (Slot.Var x rep) { cv | cvTaken = V.snoc cv.cvTaken (Just (x, dom, dom2)), cvInner = V.snoc cv.cvInner (bnd x rep), cvBinders = V.snoc cv.cvBinders (bnd x given) }))
@@ -4688,15 +4686,18 @@ waitingSteps l env ((r, former, erased, record) :: rest) =
         (case former of
           Just 0 -> (Desc, name l "a") :: Nil
           Just n -> let a1 = name l "a" in let a2 = name l "a" in (Desc, a1) :: (I64, a2) :: Nil
+          -- (what is erased is `()`, as whoever applies it gives it)
           Nothing ->
-            let q =
-                  (case settled l env r of
-                    Just x -> x
-                    Nothing ->
-                      let _ =
-                            notLowered l "what is given only some of its arguments waits for one of a type that computes"
-                      in Any)
-            in (if erased then erasedAs q else q, name l "a") :: Nil)
+            if erased
+              then (Rep.Unit, name l "a") :: Nil
+              else (let q =
+                          (case settled l env r of
+                            Just x -> x
+                            Nothing ->
+                              let _ =
+                                    notLowered l "what is given only some of its arguments waits for one of a type that computes"
+                              in Any)
+                    in (q, name l "a") :: Nil))
   in here :: waitingSteps l env rest
 
 waitingArgs
