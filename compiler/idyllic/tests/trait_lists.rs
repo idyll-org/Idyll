@@ -1,0 +1,101 @@
+//! Several traits wanted at once, `(C a, D b) => t`: read as the chain
+//! `C a => D b => t` is, an auto binder with no name for each, in order.
+
+use idyllic::pipeline::{self, Evaluation, Options};
+use idyllic_diagnostics::OutputStyle;
+
+#[path = "support/tutorial_examples.rs"]
+#[allow(dead_code)]
+mod tutorial_examples;
+
+#[path = "support/differential.rs"]
+#[allow(dead_code)]
+mod harness;
+use harness::parsed;
+
+const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+
+fn value(src: &str) -> String {
+    let out = pipeline::run(src, &OPTIONS);
+    let said: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(said.is_empty(), "{src}\n{said:#?}");
+    match out.evaluation {
+        Some(Evaluation::Value(v)) => v,
+        other => panic!("{src}\n{other:?}"),
+    }
+}
+
+/// `list` reads, and as `chain` does.
+fn same(list: &str, chain: &str) {
+    let (l, c) = (parsed(list), parsed(chain));
+    assert_ne!(c, "(error)", "{chain}");
+    assert_eq!(l, c, "{list}");
+}
+
+#[test]
+fn a_list_of_traits_is_read_as_their_chain() {
+    same("f : (Eq a, Show a) => a -> a", "f : Eq a => Show a => a -> a");
+    same("f : {a b : Type} -> (Eq a, Show b, Ord a) => a -> b ! Div", "f : {a b : Type} -> Eq a => Show b => Ord a => a -> b ! Div");
+    same("instance (Eq a, Eq b) => Eq (P a b) where\n  eq x y = True", "instance Eq a => Eq b => Eq (P a b) where\n  eq x y = True");
+    same("instance both : (Eq a, Eq b) => Eq (P a b) where\n  eq x y = True", "instance both : Eq a => Eq b => Eq (P a b) where\n  eq x y = True");
+    same("trait (Eq a, Show a) => Ord a where\n  le : a -> a -> Bool", "trait Eq a => Show a => Ord a where\n  le : a -> a -> Bool");
+}
+
+#[test]
+fn a_list_may_stand_wherever_a_constraint_can() {
+    // in an argument's type, after another constraint, before one, over
+    // several lines, and in a local signature
+    same("f : ((Eq a, Show a) => a -> a) -> b", "f : (Eq a => Show a => a -> a) -> b");
+    same("f : Ord a => (Eq a, Show a) => a", "f : Ord a => Eq a => Show a => a");
+    same("f : (Eq a, Show a) => Ord a => a", "f : Eq a => Show a => Ord a => a");
+    same("f\n   : (Eq a,\n      Show a)\n  => a", "f : Eq a => Show a => a");
+    same("x = let f : (Eq a, Show a) => a\n        f = g\n    in f", "x = let f : Eq a => Show a => a\n        f = g\n    in f");
+}
+
+#[test]
+fn a_trait_alone_in_parentheses_is_that_trait() {
+    same("f : (Eq a) => a", "f : Eq a => a");
+    same("instance (Eq a) => Eq (List a) where\n  eq x y = True", "instance Eq a => Eq (List a) where\n  eq x y = True");
+}
+
+#[test]
+fn a_list_in_a_list_is_its_traits_in_order() {
+    same("f : ((Eq a, Show a), Ord a) => a", "f : Eq a => Show a => Ord a => a");
+    same("f : (Eq a, (Show a, Ord a)) => a", "f : Eq a => Show a => Ord a => a");
+}
+
+#[test]
+fn a_tuple_a_trait_is_of_stays_a_tuple() {
+    same("f : (Eq (a, b), Show a) => a", "f : Eq (a, b) => Show a => a");
+}
+
+#[test]
+fn a_tuple_before_an_arrow_is_still_a_tuple() {
+    let taken = parsed("f : (Eq a, Show a) -> a");
+    assert_ne!(taken, "(error)");
+    assert_ne!(taken, parsed("f : Eq a -> Show a -> a"));
+    assert_eq!(value("first : {a b : Type} -> (a, b) -> a\nfirst (x, y) = x\n\nfirst (1, \"a\")\n"), "1");
+}
+
+#[test]
+fn a_list_ends_without_a_comma_as_a_tuple_does() {
+    let messages = |src: &str| pipeline::run(src, &OPTIONS).diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>();
+    let list = messages("f : {a : Type} -> (PartialEq a, Debug a,) => a -> a\nf x = x\n");
+    assert!(!list.is_empty());
+    assert_eq!(list, messages("f : {a : Type} -> (a, a,) -> a\nf x = f x\n"));
+}
+
+#[test]
+fn a_function_an_instance_and_a_trait_that_want_a_list_run() {
+    let traits = "trait Name a where\n  name : a -> String\n\ntrait Size a where\n  size : a -> Int\n\n\
+                  instance Name Int where\n  name n = \"int\"\n\ninstance Size Int where\n  size n = n\n\n\
+                  instance Name Bool where\n  name b = \"bool\"\n\ninstance Size Bool where\n  size b = 1\n\n";
+    let both = "both : {a b : Type} -> (Name a, Size b) => a -> b -> (String, Int)\nboth x y = (name x, size y)\n\n";
+    assert_eq!(value(&format!("{traits}{both}both True 7\n")), "(\"bool\", 7)");
+    let pair = "instance (Size a, Size b) => Size (a, b) where\n  size (x, y) = size x + size y\n\n";
+    assert_eq!(value(&format!("{traits}{pair}size (True, (4, False))\n")), "6");
+    // both superclasses of a trait are found from it
+    let sub = "trait (Name a, Size a) => Both a where\n  extra : a -> Int\n\ninstance Both Int where\n  extra n = n + 1\n\n\
+               all : {a : Type} -> Both a => a -> (String, Int, Int)\nall x = (name x, size x, extra x)\n\n";
+    assert_eq!(value(&format!("{traits}{sub}all 3\n")), "(\"int\", 3, 4)");
+}
