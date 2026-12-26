@@ -41,7 +41,8 @@ fn config(cases: u32) -> Config {
         // a failure says its seed, and is minimized; nothing is written
         failure_persistence: None,
         max_shrink_iters: 2_000,
-        max_shrink_time: 30_000,
+        // (a failure on Silo builds each smaller program it tries)
+        max_shrink_time: 240_000,
         max_global_rejects: 1_000_000,
         ..Config::default()
     }
