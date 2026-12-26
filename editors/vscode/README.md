@@ -47,7 +47,8 @@ extension highlights and starts no server. With one running, it gives:
   left as it is.
 - **Testing**: a **▶ Test** link above each `@test` runs that one test with
   `idyll test --exact`, as a task, exactly as the command line would.
-  **Idyll: Run Test** runs the one under the cursor.
+  **Idyll: Run Test** runs the one the cursor is in, with the links hidden
+  too.
 - **Debugging**: a **▶ Debug** link above each top-level function, which
   runs that function alone in the debugger ([below](#debugging)).
 - **IRs**: **Idyll: Show IR** opens the definition under the cursor as HIR

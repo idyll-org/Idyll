@@ -384,6 +384,10 @@ fn it_sets_out_and_outlines_a_file() {
     let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["double", "all", "squares", "main"]);
     assert_eq!(symbols[0]["selectionRange"], range(4, 0, 6));
+    // each the whole of its declaration, from its attributes to the end of its
+    // last equation: an editor finds what the cursor is in by it
+    let lines = |x: &Value| (x["range"]["start"]["line"].as_u64().unwrap(), x["range"]["end"]["line"].as_u64().unwrap());
+    assert_eq!(symbols.as_array().unwrap().iter().map(lines).collect::<Vec<_>>(), [(4, 5), (7, 8), (10, 12), (14, 15)]);
 
     // a Test lens on the test, before its Debug lens; a Debug lens on each
     // function

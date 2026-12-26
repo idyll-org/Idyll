@@ -14,6 +14,7 @@ const { pick, speaksDap } = require("./resolve");
 const { packageRoot } = require("./testing");
 const { splitArguments } = require("./arguments");
 const { isIdyll } = require("./languages");
+const { targetAtCursor, saved } = require("./targets");
 
 class ConfigurationProvider {
   /// Fill in a launch when there is no `launch.json`, from the open file:
@@ -56,40 +57,21 @@ class AdapterFactory {
   }
 }
 
-/// The lens of `command` nearest above the cursor, as its argument.
-async function lensAtCursor(editor, command) {
-  const lenses = (await vscode.commands.executeCommand("vscode.executeCodeLensProvider", editor.document.uri)) || [];
-  const line = editor.selection.active.line;
-  let best;
-  let bestLine = -1;
-  for (const lens of lenses) {
-    const cmd = lens.command;
-    if (!cmd || cmd.command !== command || !cmd.arguments) continue;
-    if (lens.range.start.line <= line && lens.range.start.line > bestLine) {
-      best = cmd.arguments[0];
-      bestLine = lens.range.start.line;
-    }
-  }
-  return best;
-}
-
 /// Ask for arguments, then debug one function: the "Debug" lens above it,
 /// or "Idyll: Debug Function…" on the one under the cursor.
-async function debugFunction(context, target) {
+async function debugFunction(context, running, target) {
   if (!target) {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !isIdyll(editor.document)) {
       return vscode.window.showInformationMessage("Put the cursor in an Idyll function to debug it.");
     }
-    target = await lensAtCursor(editor, "idyll.debugFunction");
+    target = await targetAtCursor(running(), editor, "idyll.debugFunction");
     if (!target) return vscode.window.showInformationMessage("No top-level function here to debug.");
   }
 
   const uri = vscode.Uri.parse(target.uri);
   const file = uri.fsPath;
-  const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
-  // `idyll dap` builds from disk, so what is on screen has to be there.
-  if (doc && doc.isDirty) await doc.save();
+  if (!(await saved(uri))) return;
 
   const key = `idyll.debugArguments:${file}#${target.name}`;
   const params = target.params || [];
@@ -119,13 +101,14 @@ async function debugFunction(context, target) {
   });
 }
 
-function registerDebugger(context) {
+/// `running` answers the language client, while its server runs.
+function registerDebugger(context, running) {
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider("idyll", new ConfigurationProvider()),
     vscode.debug.registerDebugAdapterDescriptorFactory("idyll", new AdapterFactory()),
     // The "Debug" lens above each function is the language server's
     // (`idyll lsp`); this is the command it runs.
-    vscode.commands.registerCommand("idyll.debugFunction", (target) => debugFunction(context, target))
+    vscode.commands.registerCommand("idyll.debugFunction", (target) => debugFunction(context, running, target))
   );
 }
 

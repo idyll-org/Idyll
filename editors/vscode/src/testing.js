@@ -11,6 +11,7 @@ const path = require("path");
 const vscode = require("vscode");
 const { pickDriver } = require("./resolve");
 const { isIdyll } = require("./languages");
+const { targetAtCursor, saved } = require("./targets");
 
 /// The package a file is in: the nearest directory above it with an
 /// `Idyll.toml`.
@@ -24,31 +25,13 @@ function packageRoot(file) {
   }
 }
 
-/// What the lens nearest above the cursor that runs `command` was given.
-async function lensAtCursor(editor, command) {
-  const lenses =
-    (await vscode.commands.executeCommand("vscode.executeCodeLensProvider", editor.document.uri)) || [];
-  const line = editor.selection.active.line;
-  let best;
-  let bestLine = -1;
-  for (const lens of lenses) {
-    const cmd = lens.command;
-    if (!cmd || cmd.command !== command || !cmd.arguments) continue;
-    if (lens.range.start.line <= line && lens.range.start.line > bestLine) {
-      best = cmd.arguments[0];
-      bestLine = lens.range.start.line;
-    }
-  }
-  return best;
-}
-
-async function testFunction(target) {
+async function testFunction(running, target) {
   if (!target) {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !isIdyll(editor.document)) {
       return vscode.window.showInformationMessage("Put the cursor in an Idyll `@test` to run it.");
     }
-    target = await lensAtCursor(editor, "idyll.testFunction");
+    target = await targetAtCursor(running(), editor, "idyll.testFunction");
     if (!target) {
       return vscode.window.showInformationMessage(
         "No `@test` here to run. (Is the Idyll language server running?)"
@@ -58,9 +41,7 @@ async function testFunction(target) {
 
   const uri = vscode.Uri.parse(target.uri);
   const file = uri.fsPath;
-  const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
-  // `idyll test` builds from disk, so what is on screen has to be there.
-  if (doc && doc.isDirty) await doc.save();
+  if (!(await saved(uri))) return;
 
   const configured = vscode.workspace.getConfiguration("idyll").get("driver.path");
   const { command, tests } = pickDriver(configured);
@@ -96,10 +77,11 @@ async function testFunction(target) {
   return vscode.tasks.executeTask(task);
 }
 
-function registerTesting(context) {
+/// `running` answers the language client, while its server runs.
+function registerTesting(context, running) {
   context.subscriptions.push(
-    vscode.commands.registerCommand("idyll.testFunction", (target) => testFunction(target))
+    vscode.commands.registerCommand("idyll.testFunction", (target) => testFunction(running, target))
   );
 }
 
-module.exports = { registerTesting, packageRoot, lensAtCursor };
+module.exports = { registerTesting, packageRoot };

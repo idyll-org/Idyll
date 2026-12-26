@@ -98,9 +98,10 @@ async function stop() {
 
 function activate(context) {
   start();
-  registerTesting(context);
-  registerDebugger(context);
-  registerIr(context, () => (client && client.isRunning && client.isRunning() ? client : undefined));
+  const running = () => (client && client.isRunning && client.isRunning() ? client : undefined);
+  registerTesting(context, running);
+  registerDebugger(context, running);
+  registerIr(context, running);
   context.subscriptions.push(
     commands.registerCommand("idyll.restartServer", async () => {
       await stop();
