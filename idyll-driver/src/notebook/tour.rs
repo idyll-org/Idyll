@@ -9,7 +9,14 @@
 //! first time it is opened, as a lesson is into `Learn`, and is the
 //! reader's from then on.
 
+use crate::finder::truncate;
 use crate::tour::{Example, Section, Step, STEPS};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::Frame;
 use std::path::{Path, PathBuf};
 
 /// The file a section's notebook is written to: its number and its title,
@@ -199,6 +206,83 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
         *at += line.len();
         Some((start, line.trim_end_matches(['\n', '\r'])))
     })
+}
+
+/// What a key in the sections' pane came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Picked {
+    Nothing,
+    Close,
+    /// go to this step, the first of the section chosen
+    Step(usize),
+}
+
+/// The tour's sections (`Space T c`), in a pane over the notebook, to go to
+/// one of them.
+pub struct Sections {
+    /// each section, with its first step and its last
+    sections: Vec<(Section, usize, usize)>,
+    chosen: usize,
+}
+
+impl Sections {
+    /// The pane, on `here`, the section the reader is in.
+    pub fn new(here: Section) -> Sections {
+        let range = |s: Section| Some((s, s.first()?, steps_of(s).last()?.0));
+        let sections: Vec<_> = Section::ALL.into_iter().filter_map(range).collect();
+        let chosen = sections.iter().position(|&(s, ..)| s == here).unwrap_or(0);
+        Sections { sections, chosen }
+    }
+
+    pub fn key(&mut self, key: KeyEvent) -> Picked {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let last = self.sections.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return Picked::Close,
+            KeyCode::Char('c') if ctrl => return Picked::Close,
+            KeyCode::Enter => return self.sections.get(self.chosen).map_or(Picked::Close, |&(_, first, _)| Picked::Step(first)),
+            KeyCode::Down | KeyCode::Char('j') => self.chosen = (self.chosen + 1).min(last),
+            KeyCode::Up | KeyCode::Char('k') => self.chosen = self.chosen.saturating_sub(1),
+            KeyCode::Home | KeyCode::Char('g') => self.chosen = 0,
+            KeyCode::End | KeyCode::Char('G') => self.chosen = last,
+            _ => {}
+        }
+        Picked::Nothing
+    }
+
+    /// The pane, over all of `area`, scrolled so that the section chosen
+    /// shows.
+    pub fn draw(&self, frame: &mut Frame, area: Rect, plain: bool) {
+        let style = |s: Style| if plain { Style::default() } else { s };
+        let accent = style(Style::new().fg(Color::Cyan));
+        let block = Block::bordered().border_type(BorderType::Rounded).border_style(accent).title(Line::styled(" The tour's sections ", style(Style::new().bold())));
+        let inner = block.inner(area);
+        frame.render_widget(Clear, area);
+        frame.render_widget(block, area);
+        let rows = inner.height as usize;
+        let name_w = self.sections.iter().map(|(s, ..)| s.title().chars().count()).max().unwrap_or(0);
+        let w = (inner.width as usize).saturating_sub(2);
+        // room for `1. `, the title, and `   steps 66 to 70`
+        let roomy = w >= name_w + 20;
+        let top = (self.chosen + 1).saturating_sub(rows);
+        let lines: Vec<Line> = self
+            .sections
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(rows)
+            .map(|(k, (section, first, last))| {
+                let steps = if roomy { format!("  steps {} to {}", first + 1, last + 1) } else { format!("{}-{}", first + 1, last + 1) };
+                let row = truncate(&format!("{}. {:<name_w$} {steps}", k + 1, section.title()), w);
+                if k == self.chosen { Line::styled(format!("▸ {row}"), accent.bold().add_modifier(Modifier::REVERSED)) } else { Line::raw(format!("  {row}")) }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), inner);
+        // (else it would be left where the document under the pane has it)
+        if !inner.is_empty() {
+            frame.set_cursor_position((inner.x, inner.y + (self.chosen - top) as u16));
+        }
+    }
 }
 
 /// Whether an example declares something, rather than being an expression

@@ -30,6 +30,10 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// What the course is called wherever it is shown. (Its command is `:learn`,
+/// and its notebooks' folder `Learn`.)
+pub const NAME: &str = "Learn Dependent Types";
+
 /// Each lesson's notebook, by its file's name.
 const FILES: &[(&str, &str)] = &[
     ("01-types-are-values.lidl", include_str!("course/01-types-are-values.lidl")),
