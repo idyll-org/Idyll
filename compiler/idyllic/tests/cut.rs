@@ -139,6 +139,40 @@ fn a_small_function_of_a_trait_at_a_known_instance_is_the_call_it_makes() {
     assert!(!lowered(&format!("{drops}f : Int -> Int\nf n = none n\n\nf 3\n")).contains("none"));
 }
 
+#[test]
+fn a_small_function_of_a_trait_is_called_where_the_calls_it_makes_would_not_do_the_same() {
+    // a method that is a function defined inside its instance, which stays
+    // where it is
+    let inside = "trait Desc (a : Type) where\n  desc : a -> Int\n\n\
+                  instance Desc Int where\n  desc = go where\n    go : Int -> Int\n    go n = if n <= 0 then 5 else go (n - 1)\n\n\
+                  desc2 : {a : Type} -> Desc a => a -> Int\ndesc2 x = desc x\n\n\
+                  desc2 (3 : Int) + desc2 (4 : Int)\n";
+    has(&lowered(inside), "idyll:Main/desc2(desc(i64), ");
+    assert_eq!(pipeline::run(inside, &Options { debug: false, style: OutputStyle::PLAIN, live: false }).evaluation, Some(pipeline::Evaluation::Value("10".into())));
+    // a method that does something before it is given all its arguments: a
+    // call of `w` computes both of them first
+    let order = "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\n\
+                 mk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\n\
+                 instance T Int where\n  fun = mk\n\n\
+                 w : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\n\
+                 say : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\n\
+                 main : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2)))\n";
+    has(&lowered(order), "idyll:Main/w(desc(i64), ");
+    // an instance with a field that is computed, which is computed once, as
+    // its record is made
+    let field = "trait Unit (a : Type) where\n  one : a\n  plus3 : a -> a -> a -> a\n\n\
+                 instance Unit Int where\n  one = 6 / 6\n  plus3 x y z = x + y + z\n\n\
+                 three : {a : Type} -> Unit a => a -> a\nthree x = plus3 one one one\n\nthree (0 : Int)\n";
+    has(&lowered(field), "idyll:Main/three(desc(i64), ");
+    // and one that comes to more than a few calls, which could be twice as
+    // many for each such function between
+    let mut many = "d0 : {n : Type} -> Num n => n -> n\nd0 x = x + x\n\n".to_string();
+    for i in 1..12 {
+        many += &format!("d{i} : {{n : Type}} -> Num n => n -> n\nd{i} x = d{} x + d{} x\n\n", i - 1, i - 1);
+    }
+    has(&lowered(&format!("{many}d11 (1 : Int)\n")), "idyll:Main/d11(desc(i64), ");
+}
+
 /// Functions a pipeline is made of: one given all it takes, and one given
 /// all but the list it is piped.
 const STAGES: &str = "scale : Int -> List Int -> List Int\n\

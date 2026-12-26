@@ -1028,6 +1028,11 @@ one `Ord` is rejected when used with another (`std.rs`).
   Type} -> Integer n => n -> n`. A type says it is a `Num` with an instance
   of its own, as it does an `Ord`. All of it is Std's (`lib/Std/src/Num.idl`):
   a trait of nothing but superclasses is an ordinary trait to the compiler.
+  An `Integer`'s record now holds seven others, made wherever a function is
+  given one, so a small function of a trait at a known instance is lowered
+  as the calls it makes (`idyllic-cut/src/lower/wrappers.rs`): `toUInt8 k`
+  is the primitive, and needs no record. Left: a larger generic function
+  called again and again at a known instance has its record made each time.
 - [x] **Sequence literals at a type without constructors** (2026-12-21):
   the prelude's `Sequence` trait (`Element`, and `fromList` of a list) is
   what `#[a, b, c]` is read through at a type with no `@seq`, as a number

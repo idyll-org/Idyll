@@ -13,18 +13,25 @@
 //! written.
 //!
 //! A wrapper is a definition whose body, past its parameters, only applies
-//! things: it has no `case`, `let` or function of its own, so that its body
-//! is no larger than a call of it by much, and it calls itself with no
-//! instance, if at all. What it is given is computed when it would have
-//! been: each argument that computes is one the body uses once, in the order
-//! they are given, and before it calls anything. A variable or a literal may
-//! be used as often as the body likes.
+//! things: it has no `case`, `let` or function of its own. So is a method
+//! that an instance writes out. An instance is looked into only if making
+//! its record would compute nothing, so that nothing is lost, or done twice,
+//! by not making it. And what a wrapper is given is computed when it would
+//! have been: each argument that computes is one the body uses once, in the
+//! order they are given, and before it calls anything. A variable or a
+//! literal may be used as often as the body likes. What a call comes to is
+//! no more than [`LARGEST`] applications, or it stays as it was written.
 
 use super::*;
+use std::cell::{Cell, RefCell};
 
-/// How many calls deep a wrapper is followed: they are few in practice, and
-/// two that call each other would never end.
-const DEEP: usize = 16;
+/// How many functions, wrappers and methods read off a record alike, are
+/// looked into for one call: `toUInt8 k` takes four, and two that call each
+/// other would never end.
+const STEPS: usize = 200;
+
+/// The most applications a call may come to.
+const LARGEST: usize = 24;
 
 /// What the rewriting needs to know of the program.
 struct Wrappers<'a> {
@@ -33,6 +40,12 @@ struct Wrappers<'a> {
     lets: Vec<Rc<Core>>,
     recs: HashMap<usize, &'a RecDef>,
     ctors: &'a HashMap<usize, idyllic_typecheck::CtorInfo>,
+    natives: &'a HashMap<usize, NativeInfo>,
+    /// each recursive definition asked of so far, and whether it is an
+    /// instance (see [`Wrappers::instance`]), `false` while it is looked at
+    instances: RefCell<HashMap<usize, bool>>,
+    /// how many steps are left for the call being looked at
+    steps: Cell<usize>,
 }
 
 /// The program, pruned, with each call of a wrapper at a known instance made
@@ -49,11 +62,11 @@ pub(super) fn unwrapped(tc: &mut TypeCheckResult, program: Rc<Core>, live: HashS
         c = body;
     }
     let recs = tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).map(|d| (d.unique, d)).collect();
-    let wrappers = Wrappers { base, lets, recs, ctors: &tc.ctors };
+    let wrappers = Wrappers { base, lets, recs, ctors: &tc.ctors, natives: &tc.natives, instances: RefCell::default(), steps: Cell::new(0) };
     // (each top-level definition sees those before it, and what is after
     // them sees them all: past those, a level is a variable of its own)
     let top = |d: &RecDef| d.from.min(d.lvl);
-    let changed = std::cell::Cell::new(false);
+    let changed = Cell::new(false);
     let rewritten = wrappers.lets_rewritten(&program, base, n, &changed);
     let rec_defs: Vec<Option<Rc<Core>>> =
         tc.rec_defs.iter().map(|d| live.contains(&d.unique).then(|| wrappers.rewrite(&d.core, d.lvl, top(d), &changed))).collect();
@@ -72,7 +85,7 @@ pub(super) fn unwrapped(tc: &mut TypeCheckResult, program: Rc<Core>, live: HashS
 impl Wrappers<'_> {
     /// The program's top-level definitions from the `depth`th, `left` of
     /// them, and what comes after them, rewritten.
-    fn lets_rewritten(&self, c: &Rc<Core>, depth: usize, left: usize, changed: &std::cell::Cell<bool>) -> Rc<Core> {
+    fn lets_rewritten(&self, c: &Rc<Core>, depth: usize, left: usize, changed: &Cell<bool>) -> Rc<Core> {
         match &**c {
             Core::Let(x, rhs, body) if left > 0 => {
                 let rhs = self.rewrite(rhs, depth, depth, changed);
@@ -85,7 +98,7 @@ impl Wrappers<'_> {
     /// `c`, in a context `depth` long whose first `top` levels are the
     /// builtins, the primitives and top-level definitions, rewritten; and
     /// `changed` set, if that made anything of it.
-    fn rewrite(&self, c: &Rc<Core>, depth: usize, top: usize, changed: &std::cell::Cell<bool>) -> Rc<Core> {
+    fn rewrite(&self, c: &Rc<Core>, depth: usize, top: usize, changed: &Cell<bool>) -> Rc<Core> {
         c.transform(depth, &|c, d| match &**c {
             _ if unrun(c) => Some(c.clone()),
             // (and of a note, only what it is on: the type it may hold is
@@ -97,7 +110,8 @@ impl Wrappers<'_> {
                     return None;
                 }
                 let args: Vec<Rc<Core>> = args.iter().map(|a| self.rewrite(a, d, top, changed)).collect();
-                match self.called(head, &args, d, top, DEEP) {
+                self.steps.set(STEPS);
+                match self.called(head, &args, d, top) {
                     Some(made) => {
                         changed.set(true);
                         Some(made)
@@ -110,14 +124,26 @@ impl Wrappers<'_> {
     }
 
     /// The instance that `c` is, if it is one with no parameters: its
-    /// record's constructor and fields, and the level it is defined at.
+    /// record's fields, after its type parameters, and the level it is
+    /// defined at. Each field is a name, a literal or a function, or
+    /// another such, so that nothing is computed to make it.
     fn instance(&self, c: &Rc<Core>) -> Option<(Vec<&Rc<Core>>, usize)> {
         let Core::Opaque(u, _) = &**c.unplaced() else { return None };
         let d = self.recs.get(u).filter(|d| !d.local)?;
         let (head, fields) = spine(d.core.unplaced());
-        let Core::Opaque(ctor, _) = &**head else { return None };
+        let Core::Opaque(ctor, _) = &**head.unplaced() else { return None };
         let info = self.ctors.get(ctor)?;
-        (info.fields > 0 && fields.len() == info.params + info.fields).then_some((fields, d.lvl))
+        if info.fields == 0 || fields.len() != info.params + info.fields {
+            return None;
+        }
+        let known = self.instances.borrow().get(u).copied();
+        let made = known.unwrap_or_else(|| {
+            self.instances.borrow_mut().insert(*u, false);
+            let made = fields.iter().all(|f| lambda(f.unplaced()).is_some() || self.costs_nothing(f));
+            self.instances.borrow_mut().insert(*u, made);
+            made
+        });
+        made.then_some((fields, d.lvl))
     }
 
     /// What `head` is defined as, a top-level definition or a function that
@@ -137,8 +163,8 @@ impl Wrappers<'_> {
     /// `head` given `args`, in a context `depth` long, as what it comes to
     /// if it is a wrapper given an instance, or a function an instance gave
     /// for a method; `None` if an instance is left in it, or it is neither.
-    fn called(&self, head: &Rc<Core>, args: &[Rc<Core>], depth: usize, top: usize, deep: usize) -> Option<Rc<Core>> {
-        let deep = deep.checked_sub(1)?;
+    fn called(&self, head: &Rc<Core>, args: &[Rc<Core>], depth: usize, top: usize) -> Option<Rc<Core>> {
+        self.steps.set(self.steps.get().checked_sub(1)?);
         let (core, lvl) = self.definition(head, depth, top)?;
         let (mut body, mut n) = (core.unplaced().clone(), 0);
         while let Some((_, _, _, inner)) = lambda(&body) {
@@ -156,8 +182,16 @@ impl Wrappers<'_> {
             if alt.vars.len() != fields.len() {
                 return None;
             }
-            let field = fields[fields.len().checked_sub(field + 1)?];
-            return self.settled(&moved(field.unplaced(), at, depth, &[]), rest, depth, top, deep);
+            let field = fields[fields.len().checked_sub(field + 1)?].unplaced();
+            // (a function defined inside the instance stays where it is)
+            let mut within = field.clone();
+            while let Some((_, _, _, inner)) = lambda(&within) {
+                within = inner.unplaced().clone();
+            }
+            if !self.only_applies(&within) {
+                return None;
+            }
+            return self.settled(&moved(field, at, depth, &[]), rest, depth, top);
         }
         if !self.only_applies(&body) {
             return None;
@@ -173,33 +207,33 @@ impl Wrappers<'_> {
                 false => Rc::new(Core::Var(n - 1 - i, "x".into())),
             })
             .collect();
-        let made = self.settled(&moved(&body, lvl, depth + n, &known), &[], depth + n, top, deep)?;
-        if !self.in_order(&made, given) {
+        let made = self.settled(&moved(&body, lvl, depth + n, &known), &[], depth + n, top)?;
+        if applications(&made) > LARGEST || !self.in_order(&made, given, depth + n, top) {
             return None;
         }
-        self.settled_head(moved(&made, depth, depth, given), rest, depth, top, deep)
+        self.settled_head(moved(&made, depth, depth, given), rest, depth, top)
     }
 
     /// `c`, of a wrapper's body, given `rest`, with each call in it that is
     /// given an instance made what it comes to: `None` if one is not.
-    fn settled(&self, c: &Rc<Core>, rest: &[Rc<Core>], depth: usize, top: usize, deep: usize) -> Option<Rc<Core>> {
+    fn settled(&self, c: &Rc<Core>, rest: &[Rc<Core>], depth: usize, top: usize) -> Option<Rc<Core>> {
         let (head, args) = spine(c.unplaced());
         let argument = |a: &Rc<Core>| match &**a.unplaced() {
-            Core::App(..) => self.settled(a, &[], depth, top, deep),
+            Core::App(..) => self.settled(a, &[], depth, top),
             _ => Some(a.clone()),
         };
         let args = args.into_iter().map(argument).chain(rest.iter().map(|a| Some(a.clone()))).collect::<Option<Vec<_>>>()?;
         if args.iter().any(|a| self.instance(a).is_some()) {
-            return self.called(head, &args, depth, top, deep);
+            return self.called(head, &args, depth, top);
         }
-        self.settled_head(head.unplaced().clone(), &args, depth, top, deep)
+        self.settled_head(head.unplaced().clone(), &args, depth, top)
     }
 
     /// `f` given `args`, where `f` is settled: what it comes to, if it is a
     /// function an instance wrote out, or something else applied.
-    fn settled_head(&self, f: Rc<Core>, args: &[Rc<Core>], depth: usize, top: usize, deep: usize) -> Option<Rc<Core>> {
+    fn settled_head(&self, f: Rc<Core>, args: &[Rc<Core>], depth: usize, top: usize) -> Option<Rc<Core>> {
         match lambda(&f).is_some() && !args.is_empty() {
-            true => self.called(&f, args, depth, top, deep),
+            true => self.called(&f, args, depth, top),
             false => Some(applied(f, args)),
         }
     }
@@ -220,11 +254,11 @@ impl Wrappers<'_> {
     /// Whether `made`, in a context whose last variables stand for `given`,
     /// computes what computes among them when a call given them would: each
     /// once, in order, and before it calls anything.
-    fn in_order(&self, made: &Rc<Core>, given: &[Rc<Core>]) -> bool {
+    fn in_order(&self, made: &Rc<Core>, given: &[Rc<Core>], depth: usize, top: usize) -> bool {
         let mut left = (0..given.len()).filter(|&i| !self.costs_nothing(&given[i]));
         let mut next = left.next();
         let (mut called, mut kept) = (false, true);
-        self.meets(made, given.len(), &mut |met| match met {
+        self.meets(made, given.len(), depth, top, &mut |met| match met {
             Some(i) if self.costs_nothing(&given[i]) => {}
             Some(i) => {
                 kept &= !called && next == Some(i);
@@ -237,24 +271,46 @@ impl Wrappers<'_> {
 
     /// Tell `f` each of the context's last `n` variables that `c` uses, and
     /// (`None`) each time it has called something, in the order it does.
-    fn meets(&self, c: &Rc<Core>, n: usize, f: &mut dyn FnMut(Option<usize>)) {
+    fn meets(&self, c: &Rc<Core>, n: usize, depth: usize, top: usize, f: &mut dyn FnMut(Option<usize>)) {
         match &**c {
             _ if unrun(c) => {}
-            Core::Runtime(Note::At(_), inner) => self.meets(inner, n, f),
-            Core::Var(i, _) => {
-                if let Some(param) = n.checked_sub(i + 1) {
-                    f(Some(param))
-                }
-            }
+            Core::Runtime(Note::At(_), inner) => self.meets(inner, n, depth, top, f),
+            Core::Var(i, _) if *i < n => f(Some(n - i - 1)),
             Core::App(..) => {
                 let (head, args) = spine(c);
-                self.meets(head, n, f);
-                args.iter().for_each(|a| self.meets(a, n, f));
-                if !matches!(&**head.unplaced(), Core::Opaque(u, _) if self.ctors.contains_key(u)) {
-                    f(None)
+                self.meets(head, n, depth, top, f);
+                // (given more than it takes, it is called with what it
+                // takes, before the rest is computed; and one that is not
+                // known, with each)
+                let takes = self.takes(head, depth, top).unwrap_or(1);
+                for (i, a) in args.iter().enumerate() {
+                    self.meets(a, n, depth, top, f);
+                    if i + 1 >= takes || i + 1 == args.len() {
+                        f(None)
+                    }
                 }
             }
+            // (one that is no function is computed where it is named)
+            _ if !self.costs_nothing(c) => f(None),
             _ => {}
+        }
+    }
+
+    /// How many arguments, erased ones too, `head` is given before it does
+    /// anything, if that is known.
+    fn takes(&self, head: &Rc<Core>, depth: usize, top: usize) -> Option<usize> {
+        match &**head.unplaced() {
+            Core::Opaque(u, _) if self.ctors.contains_key(u) => Some(usize::MAX),
+            Core::Opaque(u, _) if self.natives.contains_key(u) => self.natives.get(u).map(|i| i.params + i.native.arity() + i.native.proofs()),
+            Core::Prim(p) => Some(p.arity()),
+            _ => {
+                let (core, _) = self.definition(head, depth, top)?;
+                let (mut c, mut n) = (core.unplaced().clone(), 0);
+                while let Some((_, _, _, inner)) = lambda(&c) {
+                    (c, n) = (inner.unplaced().clone(), n + 1);
+                }
+                Some(n)
+            }
         }
     }
 
@@ -265,7 +321,10 @@ impl Wrappers<'_> {
             Core::Var(..) | Core::Lit(_) | Core::Prim(_) => true,
             // (a recursive definition that is no function is computed where
             // it is named)
-            Core::Opaque(u, _) => self.recs.get(u).is_none_or(|d| lambda(d.core.unplaced()).is_some()) || self.instance(a).is_some(),
+            Core::Opaque(u, _) => match self.recs.get(u) {
+                Some(d) => !d.local && (lambda(d.core.unplaced()).is_some() || self.instance(a).is_some()),
+                None => true,
+            },
             _ => unrun(a),
         }
     }
@@ -290,6 +349,16 @@ fn moved(c: &Rc<Core>, from: usize, to: usize, given: &[Rc<Core>]) -> Rc<Core> {
         }
         _ => None,
     })
+}
+
+/// How many applications `c` is made of, in what is run of it.
+fn applications(c: &Rc<Core>) -> usize {
+    if unrun(c) {
+        return 0;
+    }
+    let mut n = usize::from(matches!(&**c, Core::App(..)));
+    c.each_child(&mut |k| n += applications(k));
+    n
 }
 
 /// `f` applied to `args`.
