@@ -135,6 +135,101 @@ fn a_name_in_a_signature_is_chosen_by_its_type() {
     assert_eq!(value(&src), "8");
 }
 
+// --- fields two records with parameters share --------------------------------
+
+/// Two records with a parameter and a field `key` each, and `ignore`, which
+/// takes a value of any type: what is given to it is wanted at a type nothing
+/// says.
+const KEYED: &str = "record P (a : Type) = { key : a, x : Int }\n\
+                     record Q (a : Type) = { key : a, y : Int }\n\n\
+                     ignore : {a : Type} -> a -> Int\nignore _ = 7\n\n";
+
+#[test]
+fn a_shared_field_is_chosen_by_the_record_it_is_of() {
+    // no type is wanted of `p.key`, and none has to be: `p` is a `P Int`,
+    // which no `Q ?a` is, whatever `?a` turns out to be
+    let src = format!("{KEYED}f : P Int -> Int\nf p = ignore p.key\n\ng : Q Int -> Int\ng q = ignore q.key\n\n");
+    assert_eq!(value(&format!("{src}(f (P {{ key = 1, x = 2 }}), g (Q {{ key = 3, y = 4 }}))\n")), "(7, 7)");
+}
+
+#[test]
+fn shared_fields_can_be_compared() {
+    let src = format!("{KEYED}f : P Int -> Q Int -> Bool\nf p q = p.key == q.key\n\n");
+    assert_eq!(value(&format!("{src}let p = P {{ key = 1, x = 2 }} in (f p (Q {{ key = 1, y = 3 }}), f p (Q {{ key = 2, y = 3 }}))\n")), "(True, False)");
+}
+
+#[test]
+fn a_shared_field_of_a_shared_field_is_chosen() {
+    let src = format!("{KEYED}f : P (Q Int) -> Int\nf p = ignore p.key.key\n\n");
+    assert_eq!(value(&format!("{src}f (P {{ key = Q {{ key = 1, y = 2 }}, x = 3 }})\n")), "7");
+}
+
+#[test]
+fn a_shared_field_of_what_a_let_names_is_chosen() {
+    let src = format!("{KEYED}f : P Int -> Bool\nf p = let q = p in p.key == q.key\n\n");
+    assert_eq!(value(&format!("{src}f (P {{ key = 1, x = 2 }})\n")), "True");
+}
+
+#[test]
+fn a_function_is_chosen_by_a_type_inside_its_arguments() {
+    // the two `count`s differ only inside the list they take
+    let ps = "record P (a : Type) = { px : a }\n\ncount : {a : Type} -> List (P a) -> a -> a\ncount _ n = n\n";
+    let qs = "record Q (a : Type) = { qx : a }\n\ncount : {a : Type} -> List (Q a) -> a -> a\ncount _ n = n\n";
+    let main = "use Ps (P, count)\nuse Qs (Q, count)\n\nignore : {a : Type} -> a -> Int\nignore _ = 7\n\n\
+                f : List (P Int) -> Int\nf ps = ignore (count ps 1)\n\nf Nil\n";
+    assert_eq!(package_value(main, &[("Ps", ps), ("Qs", qs)]), "7");
+}
+
+#[test]
+fn a_function_of_an_array_or_a_list_is_chosen_by_which_it_is_given() {
+    let src = "use Std.Collections.List (length)\nuse Std.Collections.Array (length)\n\n\
+               ofArray : Array String -> Int\nofArray xs = length xs\n\n\
+               ofList : List String -> Int\nofList xs = length xs\n\n\
+               (ofArray #[\"a\"; \"b\"], ofList (\"c\" :: Nil))\n";
+    assert_eq!(value(src), "(2, 1)");
+}
+
+#[test]
+fn a_function_of_a_list_or_of_codata_is_chosen_by_which_it_is_given() {
+    let src = "use Std.Collections.List (length)\n\n\
+               codata Row (a : Type) where\n  Width : Row a -> Int\n  At : Row a -> Int -> a\n\n\
+               length : {a : Type} -> Row a -> Int\nlength r = r.Width\n\n\
+               ofRow : Row String -> Int\nofRow r = length r\n\n\
+               ofList : List String -> Int\nofList xs = length xs\n\n\
+               (ofRow (cocase { Width -> 5; At i -> \"\" }), ofList (\"c\" :: Nil))\n";
+    assert_eq!(value(src), "(5, 1)");
+}
+
+#[test]
+fn a_type_still_to_be_worked_out_is_no_mismatch() {
+    // `Col ?p a` is a type once `?p` is known, and until then nothing says
+    // it is no `Expr ?b`: the `name` of a `User ?p` still fits
+    let src = "use Expr.*\nuse Phase.*\n\ndata Expr a = Expr Int\ndata Phase = InQuery | Fetched\n\n\
+               Col : Phase -> Type -> Type\nCol InQuery a = Expr a\nCol Fetched a = a\n\n\
+               record User (p : Phase) = { name : Col p String, x : Int }\n\
+               record Order (p : Phase) = { name : Col p String, y : Int }\n\n\
+               asc : {a : Type} -> Expr a -> Int\nasc (Expr n) = n\n\n\
+               f : User InQuery -> Int\nf u = asc u.name\n\n\
+               by : (User InQuery -> Int) -> Int\nby g = g (User { name = Expr 5, x = 1 })\n\n";
+    assert_eq!(value(&format!("{src}(by f, by (\\u -> asc u.name))\n")), "(5, 5)");
+    let e = said(&rejected(&format!("{src}g = \\u -> asc u.name\n\n1\n")));
+    assert!(e.starts_with("ambiguous `name`: 2 of the candidates in scope fit"), "{e}");
+}
+
+#[test]
+fn a_shared_field_of_something_else_has_no_meaning() {
+    for ty in ["Int", "Maybe Int", "(Int -> Int)"] {
+        let out = rejected(&format!("{KEYED}f : {ty} -> Int\nf n = ignore n.key\n\n1\n"));
+        assert_eq!(diags(&out), ["no `key` in scope fits here"], "{ty}: {}", said(&out));
+    }
+}
+
+#[test]
+fn a_shared_field_of_nothing_known_is_ambiguous() {
+    let e = said(&rejected(&format!("{KEYED}f = \\p -> ignore p.key\n\n1\n")));
+    assert!(e.contains("ambiguous `key`: 2 of the candidates in scope fit"), "{e}");
+}
+
 // --- when the types do not settle it -----------------------------------------
 
 #[test]

@@ -191,7 +191,7 @@ fn every_name_a_module_binds_is_a_definition_with_its_type() {
     assert!(matches!(d[..], [Target::Here(i)] if found.definitions[*i].name == "d"));
     // Std's and the prelude's
     let float = refers(at(GEOMETRY, "Float", 0, 0));
-    assert!(matches!(float[..], [Target::External { module, name, kind: Kind::Type, .. }] if module == "Prelude" && name == "Float"));
+    assert!(matches!(float[..], [Target::External { module, name, kind: Kind::Type, ty: Some(ty) }] if module == "Prelude" && name == "Float" && ty == "Type"));
 }
 
 #[test]
