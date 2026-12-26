@@ -80,6 +80,64 @@ pub fn discard_with(path: &Path, library: Option<&Path>, system: impl FnOnce(&Pa
     Ok(Gone::Folder(dir))
 }
 
+/// How a notebook is deleted from the start screen and the file tree: into
+/// the trash, and off the notebooks opened lately.
+pub struct Bin {
+    /// [`discard`], and in tests the same with no system trash, so that a
+    /// test never fills the real one
+    pub discard: fn(&Path, Option<&Path>) -> std::io::Result<Gone>,
+    /// the file of the notebooks opened lately, which a deleted notebook
+    /// leaves: none in tests, so that a test never changes the real one
+    pub recent: Option<PathBuf>,
+}
+
+impl Default for Bin {
+    fn default() -> Bin {
+        if cfg!(test) {
+            Bin { discard: |path, library| discard_with(path, library, |_| false), recent: None }
+        } else {
+            Bin { discard, recent: recent_file() }
+        }
+    }
+}
+
+impl Bin {
+    /// Delete the notebook at `path` (see [`discard`] for `library`):
+    /// where it went, or why it could not be deleted, to say to the user.
+    pub fn delete(&self, path: &Path, library: Option<&Path>) -> Result<String, String> {
+        let name = file_name(path);
+        let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let gone = (self.discard)(path, library).map_err(|e| format!("could not delete {name}: {e}"))?;
+        if let Some(file) = &self.recent {
+            forget_in(file, &key);
+        }
+        Ok(match gone {
+            Gone::Trash => format!("moved {name} to the trash"),
+            Gone::Folder(dir) => format!("moved {name} to {}", shown(&dir)),
+        })
+    }
+}
+
+/// Whether deleting `path` is offered: only a literate notebook, as one is
+/// opened, so that no other kind of file is ever deleted here.
+pub fn deletable(path: &Path) -> bool {
+    idyllic::literate::is_literate(path)
+}
+
+/// A notebook's file name, as the question about deleting it says it.
+pub fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// How a path is shown: from `~`, where it is under the home folder.
+pub fn shown(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Copy `from` to `to`, then remove `from` with `remove`. Where either
 /// fails, the copy is removed again, so that the file is left in one place
 /// only.
