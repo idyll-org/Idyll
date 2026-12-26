@@ -756,8 +756,6 @@ impl Walker<'_> {
     }
 }
 
-/// What the packages depended on give, by unique: the module each name is
-/// in, as a `use` writes it, its name, and what it is.
 /// The names other packages give that anyone who depends on them may use:
 /// those declared `@pub`, by unique. ([`Index::external`] holds every name
 /// a package's modules bind, its private ones too.)
@@ -783,6 +781,25 @@ pub fn given_by(read: &Read) -> Vec<(String, usize)> {
     out
 }
 
+/// What Std's prelude gives, from the parts of Std that `memory` keeps: each
+/// name, what it is, and its type. A module of Std is read with what it uses
+/// of the prelude alone (see [`idyllic::editing`]), and may yet use the rest.
+pub fn prelude_kept(memory: &idyllic::editing::Memory) -> Vec<(String, Kind, Option<String>)> {
+    use idyllic_rename::{PRELUDE, STD};
+    let kept = memory.compiled();
+    let compiled: Vec<(&str, &CompiledPackage)> = kept.iter().map(|p| (STD, &**p)).collect();
+    let external = externals(&compiled);
+    let given = kept.iter().flat_map(|p| &p.names.exports);
+    let mut out: Vec<(String, Kind, Option<String>)> = given
+        .filter(|(path, _, _, v)| *path == [PRELUDE] && *v == idyllic_ast::Visibility::Public)
+        .filter_map(|(_, name, u, _)| Some((name.clone(), external.get(u)?.2, imported_type(&compiled, *u).map(|t| t.to_string()))))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// What the packages depended on give, by unique: the module each name is
+/// in, as a `use` writes it, its name, and what it is.
 fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, String, Kind)> {
     let mut out = HashMap::new();
     for (alias, p) in compiled {

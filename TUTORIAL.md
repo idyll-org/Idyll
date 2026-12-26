@@ -302,14 +302,14 @@ tour.
 
 ### The course
 
-`:learn` is a course on dependent types, from types as values to a
+`:learn` opens Learn Dependent Types, a course from types as values to a
 well-typed little language, twenty-one lessons in four parts. The last, "Why
 dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
 explanation in its text, what it uses in its code cells, and one exercise,
-which the checker marks. Run `idyll` on a terminal and choose **Learn**, or
-type `:learn` (or `:learn 4`) at the prompt there or in a notebook. (It isn't
-in `idyll --plain`.)
+which the checker marks. Run `idyll` on a terminal and choose
+**Learn Dependent Types**, or type `:learn` (or `:learn 4`) at the prompt there
+or in a notebook. (It isn't in `idyll --plain`.)
 
 A notebook is one document with one cursor in it: `j` and `k` move a line at a
 time through its text and cells alike, `i` types where the cursor is, `Esc`
