@@ -50,8 +50,8 @@ use Std.Num.Bits (testBit)
 @pub
 effect Terminal where
   rawMode : (on : [] Bool) -> Bool
-  readKey : () -> TerminalEvent
-  terminalSize : () -> (Int, Int)
+  readKey : (u : [1] ()) -> TerminalEvent
+  terminalSize : (u : [1] ()) -> (Int, Int)
 
 -- An event as the runtime gives it to `Std.Terminal`: a code, the text
 -- with it, and the keys held, as bits.

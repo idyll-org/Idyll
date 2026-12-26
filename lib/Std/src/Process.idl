@@ -61,14 +61,14 @@ processStderr : (output : [1] ProcessOutput) -> String
 @pub
 effect Process where
   exit : (status : [1] Int) -> ()
-  currentPid : () -> Int
+  currentPid : (u : [1] ()) -> Int
   -- The path of the executable running: the program's own, for one Silo
   -- built, and Glade's, for one Glade runs; "" where the system cannot say.
-  currentExe : () -> String
+  currentExe : (u : [1] ()) -> String
   -- The directory this program runs in; "" where the system cannot say,
   -- as when the directory has been removed.
-  currentDir : () -> String
-  argv : () -> Array String
+  currentDir : (u : [1] ()) -> String
+  argv : (u : [1] ()) -> Array String
   getEnv : (name : [1] String) -> Maybe String
   setEnv : (name : [1] String) -> (value : [1] String) -> ()
   removeEnv : (name : [1] String) -> ()
@@ -94,7 +94,7 @@ effect Process where
     -> (count : [1] Int)
     -> Result String (Array Float)
   ffiReadText : (at : [1] Int) -> (bytes : [1] Int) -> String
-  ffiFailure : () -> String
+  ffiFailure : (u : [1] ()) -> String
   ffiCall : (function : [1] Int)
     -> (answer : [1] Int)
     -> (arguments : [1] Array FfiArg)
@@ -116,7 +116,7 @@ effect Process where
     -> Result String Int
 
 @pub
-args : () -> List String ! Process
+args : (u : [1] ()) -> List String ! Process
 args () = arrayToList (argv ())
 
 -- How many arguments the program was given.

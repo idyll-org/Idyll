@@ -29,7 +29,7 @@ effect Mut where
 
 @pub
 @native
-Ref : Type -> Type
+Ref : (a : [1] Type) -> Type
 
 -- A new cell holding `x`.
 @pub

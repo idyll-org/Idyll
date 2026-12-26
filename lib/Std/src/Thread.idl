@@ -57,11 +57,11 @@ effect Thread where
 
 @pub
 @native
-Task : Type -> Type
+Task : (a : [1] Type) -> Type
 
 @pub
 @native
-Channel : Type -> Type
+Channel : (a : [1] Type) -> Type
 
 -- Start running `body ()` on a thread of its own, which may do what the
 -- runtime answers (`Runtime`, written out: a native comes before the
@@ -82,7 +82,7 @@ threadAwait : {a : Type} -> (task : [1] Task a) -> a ! Thread
 
 @pub
 @native
-threadYield : () -> () ! Thread
+threadYield : (u : [1] ()) -> () ! Thread
 
 @pub
 @native
@@ -90,7 +90,7 @@ threadCancel : {a : Type} -> (task : [1] Task a) -> () ! Thread
 
 @pub
 @native
-threadCancelled : () -> Bool ! Thread
+threadCancelled : (u : [1] ()) -> Bool ! Thread
 
 -- Push `release` on this thread's release stack, and answer its key. It
 -- runs when a `threadTake` takes it back, or when the thread ends, however
@@ -124,7 +124,7 @@ threadFail : {a : Type} -> (message : [1] String) -> a ! Thread
 
 @pub
 @native
-channelNew : {a : Type} -> () -> Channel a ! Thread
+channelNew : {a : Type} -> (u : [1] ()) -> Channel a ! Thread
 
 @pub
 @native

@@ -28,9 +28,9 @@ use Std.Collections.Vector as V
 
 @pub
 effect Random where
-  nextInt : () -> Int
+  nextInt : (u : [1] ()) -> Int
   intBetween : (lo : [] Int) -> (hi : [] Int) -> Int
-  nextSeed : () -> Int
+  nextSeed : (u : [1] ()) -> Int
 
 -- Bytes no one can predict, from the operating system's secure generator
 -- (`getrandom` on Linux and Android, `getentropy` on macOS,

@@ -31,12 +31,12 @@
 -- that end in `Stm` read and write.
 @pub
 effect Stm where
-  retrySignal : {a : Type} -> () -> a
-  conflictSignal : {a : Type} -> () -> a
+  retrySignal : {a : Type} -> (u : [1] ()) -> a
+  conflictSignal : {a : Type} -> (u : [1] ()) -> a
 
 @pub
 @native
-TVar : Type -> Type
+TVar : (a : [1] Type) -> Type
 
 @pub
 @native
@@ -58,27 +58,27 @@ stmWrite : {a : Type} -> (tv : [1] TVar a) -> (x : [] a) -> () ! Stm
 
 @pub
 @native
-stmBegin : () -> () ! Thread
+stmBegin : (u : [1] ()) -> () ! Thread
 
 @pub
 @native
-stmCommit : () -> Bool ! Thread
+stmCommit : (u : [1] ()) -> Bool ! Thread
 
 @pub
 @native
-stmWait : () -> () ! Thread
+stmWait : (u : [1] ()) -> () ! Thread
 
 @pub
 @native
-stmNest : () -> () ! Stm
+stmNest : (u : [1] ()) -> () ! Stm
 
 @pub
 @native
-stmMerge : () -> () ! Stm
+stmMerge : (u : [1] ()) -> () ! Stm
 
 @pub
 @native
-stmRollback : () -> () ! Stm
+stmRollback : (u : [1] ()) -> () ! Stm
 
 -- How an attempt at a transaction ended.
 data Attempt a = Done a | Retried | Conflicted

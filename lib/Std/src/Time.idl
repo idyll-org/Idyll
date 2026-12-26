@@ -20,8 +20,8 @@ use Std.Collections.Vector as V
 
 @pub
 effect Time where
-  now : () -> Int
-  monotonic : () -> Int
+  now : (u : [1] ()) -> Int
+  monotonic : (u : [1] ()) -> Int
   sleep : (ms : [] Int) -> ()
 
 -- --- units -------------------------------------------------------------------

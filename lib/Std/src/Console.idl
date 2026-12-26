@@ -35,7 +35,7 @@ use Std.Collections.Vector (Vector)
 effect Console where
   putStr : (text : [1] String) -> ()
   putErr : (text : [1] String) -> ()
-  readLine : () -> Maybe String
+  readLine : (u : [1] ()) -> Maybe String
 
 -- Standard input by the byte rather than the line, as `Std.Console` reads
 -- it with `readExact`: exactly so many bytes, as text, or `Nothing` if the

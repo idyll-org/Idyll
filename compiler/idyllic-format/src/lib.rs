@@ -464,6 +464,18 @@ mod tests {
     }
 
     #[test]
+    fn a_use_given_on_is_written_pub_use() {
+        assert_eq!(once("@pub use M (x)\n@pub\nuse N.*\n"), "@pub use M (x)\n@pub use N.*\n");
+        assert_eq!(once("@cfg(fast)\n@pub\nuse M (x)\n"), "@cfg(fast)\n@pub use M (x)\n");
+        assert_eq!(once("module M where\n  @pub\n  use N\n"), "module M where\n  @pub use N\n");
+        // but not over a comment
+        assert_eq!(once("@pub\n-- why\nuse M\n"), "@pub\n-- why\nuse M\n");
+        assert_eq!(once("@pub -- why\nuse M\n"), "@pub -- why\nuse M\n");
+        // and names on lines of their own stay on them
+        assert_eq!(once("@pub\nuse M (\n  a,\n  b\n)\n"), "@pub use M (\n  a,\n  b\n  )\n");
+    }
+
+    #[test]
     fn a_constructors_attributes_stay_in_front_of_it() {
         // what a derive reads (docs/ELAB.md)
         let fields = "@derive(Lexer)\n@skip(\"--\")\ndata T = @token(\"+\") Plus | @regex(\"[0-9]+\") @skip Number String\n";

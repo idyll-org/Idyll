@@ -1127,7 +1127,7 @@ pub fn classified(
     let t = tree::read("", text);
     let mut spans: Vec<((usize, usize), &'static str, u32)> = Vec::new();
     fn walk<'n>(node: &'n tree::Node, in_attr: bool, out: &mut Vec<(&'n tree::Node, bool)>) {
-        let in_attr = in_attr || node.kind == "AttrLine";
+        let in_attr = in_attr || matches!(node.kind.as_str(), "AttrLine" | "UseAttr");
         if node.leaf {
             out.push((node, in_attr));
         }

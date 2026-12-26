@@ -4007,14 +4007,9 @@ library's root gathers its surface from its modules:
 
 ```idris
 -- src/Lib.idl
-@pub
-use App.Syntax (Expr)
-
-@pub
-use Syntax.Expr.*
-
-@pub
-use Eval (eval)
+@pub use App.Syntax (Expr)
+@pub use Syntax.Expr.*
+@pub use Eval (eval)
 ```
 
 A plain `use` keeps what it brings to itself.

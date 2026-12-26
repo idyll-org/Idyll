@@ -2868,3 +2868,22 @@ fn compact_regions_refuse_a_cell_when_they_copy_it() {
         out.evaluation
     );
 }
+
+#[test]
+fn the_prelude_defines_nothing_and_gives_on_what_std_does() {
+    let (_, text) = idyllic::stdlib::MODULES.iter().find(|(m, _)| *m == "Prelude").expect("Std has a prelude");
+    // (a `use`'s list of names may go on, indented, and be closed)
+    let allowed = ["@pub use Std.", "--", " ", ")"];
+    let told: Vec<&str> = text.lines().filter(|l| !l.is_empty() && !allowed.iter().any(|a| l.starts_with(a))).collect();
+    assert!(told.is_empty(), "the prelude is for re-exports alone; define these in the module of Std they belong to: {told:#?}");
+}
+
+/// The prelude's natives and operations take what they are given once, so
+/// that a linear program may hand them what it holds.
+#[test]
+fn the_preludes_operations_take_a_linear_argument() {
+    let src = "@linear\n\ntrait Holds (f : Type -> Type) where\n  items : f Int -> List Int\n\ninstance Holds Array where\n  items = \\xs -> arrayToList xs\n\n\
+               asked : (() -> Int ! Time) -> Int ! Time\nasked act = act ()\n\nlater : () -> Int ! Time\nlater u = now u\n\nonce : () -> Int ! Time\nonce () = asked now\n";
+    let out = pipeline::check(src, &OPTS);
+    assert!(!out.has_errors(), "{:#?}", out.diagnostics);
+}

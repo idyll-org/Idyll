@@ -10,7 +10,7 @@ use Std.Void (Void)
 -- it is. A proof like this is wanted by the types alone, so it is taken at
 -- grade `0`, and is never there at run time.
 @pub
-data So : Bool -> Type where
+data So : (b : [1] Bool) -> Type where
   Oh : So True
 
 -- `So b`, if `b` is `True`.
