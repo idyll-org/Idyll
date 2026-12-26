@@ -73,15 +73,15 @@ fn std_is_its_models() {
 }
 
 /// The same as native code. Silo takes minutes to build all of them, so a
-/// pull request has those about what Silo does its own way, numbers and
-/// text, and the nightly run (`IDYLL_PROPS_TIMES`) has them all.
+/// pull request has those about what Silo does its own way, numbers, text and
+/// writing in place, and the nightly run (`IDYLL_PROPS_TIMES`) has them all.
 #[test]
 fn std_is_its_models_as_native_code() {
-    let modules: &[Option<&str>] = if check::times() > 1 { &[None] } else { &[Some("Numbers"), Some("Strings")] };
+    let modules: &[Option<&str>] = if check::times() > 1 { &[None] } else { &[Some("InPlace"), Some("Numbers"), Some("Strings")] };
     let run = |of: Option<&'static str>| {
         on_big_stack(move || {
             let (cut, written) = properties(of);
-            assert!(written >= 7, "only {written} properties");
+            assert!(written >= 2, "only {written} properties");
             ran(&cut, written, Runtime::Silo)
         })
     };

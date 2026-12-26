@@ -1,5 +1,5 @@
 -- `Map` and `Set` against a sorted list, and `HashMap` against the same list
--- in any order (`HashTable` is in `Tables`). Only what the modules give is used:
+-- in any order (`Mut.HashMap` is in `Tables`). Only what the modules give is used:
 -- how a map is balanced is its own affair, and what holds here holds of any
 -- way it is done.
 

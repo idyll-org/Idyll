@@ -1535,7 +1535,7 @@ shared : Array Int
 : (Int, List Int, List Int, List Int, Array Int, Array Int, Int)
 
 | -- linear types: a value of one used twice, given to what may share it, put in a shared cell; a data type holding one
-| use Std.Collections.MArray (MArray, new, write, freeze, read)
+| use Std.Collections.Mut.Array (MArray, new, write, freeze, read)
 |
 | dup : {a : Type} -> (x : [] a) -> (a, a)
 | dup x = (x, x)
@@ -1581,7 +1581,7 @@ error: a linear value used more than once
   help: a value of Grid is changed in place, so it is never shared: each use must give it back for the next, as a write does
 
 | -- a linear value used twice through a let, which would see a write in place
-| use Std.Collections.MArray (MArray, new, write, freeze)
+| use Std.Collections.Mut.Array (MArray, new, write, freeze)
 |
 | f : () -> (Array Int, Array Int)
 | f u = let m = new 2 0 in (freeze (write m 0 1), freeze m)
@@ -2213,7 +2213,7 @@ error: @native is for Std
   help: Std declares every native there is; use its
 
 | -- a library's linear definition, which any module could use twice
-| use Std.Collections.MArray (MArray, new)
+| use Std.Collections.Mut.Array (MArray, new)
 |
 | x : Int
 | x = 1
@@ -3137,7 +3137,7 @@ T.B : (p : [0] String) -> (n : [1] Int) -> (q : [0] Int) -> T
 : T
 
 | -- an array of linear values is linear: an element read from it twice would be one array written in place under two names
-| use Std.Collections.MArray (MArray, new, write, freeze)
+| use Std.Collections.Mut.Array (MArray, new, write, freeze)
 |
 | xs : (n : Int) -> Array (MArray Int)
 | xs n = #[new 1 0;]
@@ -4050,7 +4050,7 @@ error: the signature leaves something out
   help: give it here by hand, in braces, with any implicit arguments before it
 
 | -- a value used twice is linear if its type turns out to be, however late
-| use Std.Collections.MArray (MArray, new, write, freeze)
+| use Std.Collections.Mut.Array (MArray, new, write, freeze)
 |
 | f : Int -> (Array Int, Array Int)
 | f n =

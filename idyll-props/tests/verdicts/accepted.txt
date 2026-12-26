@@ -249,12 +249,12 @@ handle pick () with
   flip _ k -> k True * 100 + k False
 %%%
 -- an array changed in place
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : MArray Int -> MArray Int
+f : Array Int -> Array Int
 f m = write (write m 0 5) 1 6
 
-id1 : MArray Int -> MArray Int
+id1 : Array Int -> Array Int
 id1 m = m
 
 1

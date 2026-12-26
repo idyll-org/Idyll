@@ -4219,7 +4219,7 @@ all : {a : Type} -> (r : Rep a) -> (x : a) -> (Result String Int, Int, (Int, Str
 : ((Result String Int, Int, (Int, String), List Int, Int, Int, Int), (Result String Int, Int, (Int, String), List Float, Int, Int, Int), (Result String Int, Int, (Int, String), List String, Int, Int, Int), Result String Int, Int, (Int, String), List (List Int), Int, Int, Int)
 
 | -- natives-at-every-kind
-| use Std.Collections.MArray (MArray, new, write, freeze)
+| use Std.Collections.Mut.Array (MArray, new, write, freeze)
 | filled : (n : Int) -> MArray Int
 | filled n = write (new n 1) 0 7
 | gt : Int -> Array Int -> Int

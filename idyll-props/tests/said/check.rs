@@ -160,29 +160,29 @@ y = handle f () with
         NotABox: ["let [x] = 3 in x"],
     }
     linear {
-        LinearUsage: ["use Std.Collections.MArray (MArray)\nf : MArray Int -> (MArray Int, MArray Int)\nf m = (m, m)"],
-        LinearBox: ["use Std.Collections.MArray (MArray)\nf : MArray Int -> (MArray Int) []\nf m = [m]"],
+        LinearUsage: ["use Std.Collections.Mut.Array (Array)\nf : Array Int -> (Array Int, Array Int)\nf m = (m, m)"],
+        LinearBox: ["use Std.Collections.Mut.Array (Array)\nf : Array Int -> (Array Int) []\nf m = [m]"],
         LinearAcrossMany: [
             r#"
-use Std.Collections.MArray (MArray)
+use Std.Collections.Mut.Array (Array)
 effect Choose where
   @many flip : () -> Bool
-f : MArray Int -> MArray Int ! Choose
+f : Array Int -> Array Int ! Choose
 f m = let b = flip () in m"#,
             r#"
-use Std.Collections.MArray (MArray, new, write)
+use Std.Collections.Mut.Array (Array, new, write)
 effect Choose where
   @many flip : () -> Bool
-f : () -> MArray Int ! Choose
+f : () -> Array Int ! Choose
 f u = write (new 2 0) 0 (if flip () then 1 else 2)"#,
         ],
         LinearInstance: [r#"
-use Std.Collections.MArray (MArray, new)
+use Std.Collections.Mut.Array (Array, new)
 twice : {a : Type} -> (x : [] a) -> (a, a)
 twice x = (x, x)
-f : () -> (MArray Int, MArray Int)
+f : () -> (Array Int, Array Int)
 f u = twice (new 1 0)"#],
-        LinearTopLevel: ["use Std.Collections.MArray (MArray, new)\nm : MArray Int\nm = new 1 0"],
+        LinearTopLevel: ["use Std.Collections.Mut.Array (Array, new)\nm : Array Int\nm = new 1 0"],
         Uncompactable: [
             r"Std.Compact.make (\(x : Int) -> x)",
             "f : (r : Ref Int) -> Std.Compact.Compact (Ref Int)\nf r = Std.Compact.make r",
@@ -499,12 +499,11 @@ fn known_bug_an_ambiguous_name_is_not_written_in_full() {
 
 /// Two types of one name, each of a module of this package, are told apart.
 #[test]
-#[ignore = "known bug: \"the one expected is from `Main`, this one from `Main`\""]
-fn known_bug_two_types_of_one_name_are_from_one_place() {
+fn two_types_of_one_name_are_told_apart() {
     let program = "module M where\n  data T = A\ndata T = A\nt : T\nt = M.T.A";
     let help = help(program);
     assert!(help.starts_with("`T` is two types here"), "{program}\nis told\n{help}");
-    assert!(!help.contains("from `Main`, this one from `Main`"), "{program}\nis told\n{help}");
+    assert!(help.contains("`Main.T`") && help.contains("`Main.M.T`"), "{program}\nis told\n{help}");
 }
 
 /// An instance that wants itself is looked for without end, and what stops

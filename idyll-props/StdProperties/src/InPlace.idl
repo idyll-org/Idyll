@@ -1,0 +1,246 @@
+-- `Mut.Vector` against a list, and `Mut.UnionFind` against the persistent
+-- `UnionFind`, which `Groups` holds to a list. Each is written in place, so
+-- what goes wrong is a write that reaches what it should not, or a read that
+-- changes what is read: every step asks as well as writes.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use Std.Collections.Mut.UnionFind as MU
+use Std.Collections.Mut.Vector as MV
+use Std.Collections.UnionFind (UnionFind)
+use Std.Collections.UnionFind as U
+use Std.Collections.Vector as V
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, between, vector)
+
+-- What can be done to a vector. It grows by doubling, so pushes come in runs.
+@derive(Debug, PartialEq)
+data Step
+  = Push Int
+  | Pop
+  | Set Int Int
+  | Update Int
+  | Swap Int Int
+  | Truncate Int
+  | Reserve Int
+  | Clear
+
+use Step.*
+
+-- An index of a vector of the sizes there are, mostly.
+index : () -> Int ! Gen
+index u = between (0 - 2) 24
+
+step : () -> Step ! Gen
+step u
+  | kind < 6 = Push (between 1 12)
+  | kind < 9 = Pop
+  | kind < 11 = Set (index ()) (between 0 100)
+  | kind == 11 = Update (index ())
+  | kind < 14 = Swap (index ()) (index ())
+  | kind == 14 = Truncate (index ())
+  | kind == 15 = Reserve (index ())
+  | between 0 3 == 0 = Clear
+  | otherwise = Pop
+  where
+    kind = between 0 17
+
+onList : List Int -> Step -> List Int
+onList xs s =
+  case s of
+    Push k -> M.join xs (M.count (M.size xs) k)
+    Pop -> M.firsts xs (M.size xs - 1)
+    Set i x -> M.put xs i x
+    Update i -> changed xs i
+    Swap i j ->
+      case (M.at xs i, M.at xs j) of
+        (Just x, Just y) -> M.put (M.put xs i y) j x
+        other -> xs
+    Truncate k -> M.firsts xs k
+    Reserve k -> xs
+    Clear -> Nil
+
+changed : List Int -> Int -> List Int
+changed xs i =
+  case M.at xs i of
+    Just x -> M.put xs i (x * 3 + 1)
+    Nothing -> xs
+
+-- `v`, of `n` elements, after a step.
+onVector : Int -> Step -> MV.Vector Int -> MV.Vector Int
+onVector n s v =
+  case s of
+    Push k -> pushed (M.count n k) v
+    Pop -> case MV.popBack v of (b, v2) -> let [ignored] = b in v2
+    Set i x -> MV.set v i x
+    Update i -> MV.updateAt v i (\(x : Int) -> x * 3 + 1)
+    Swap i j -> MV.swap v i j
+    Truncate k -> MV.truncate v k
+    Reserve k -> MV.reserve v k
+    Clear -> MV.clear v
+
+pushed : List Int -> MV.Vector Int -> MV.Vector Int
+pushed Nil v = v
+pushed (x :: rest) v = pushed rest (MV.pushBack v x)
+
+-- What is seen of a vector: its size, its last, what is at an index in reach
+-- and out of it, and whether it has room for what it holds.
+@derive(Debug, PartialEq)
+data Seen = Seen Int (Maybe Int) (List (Maybe Int)) Bool
+
+use Seen.*
+
+places : List Int
+places = #[0 - 1, 0, 3, 4, 11, 40]
+
+seenOf : List Int -> Seen
+seenOf xs = Seen (M.size xs) (M.at xs (M.size xs - 1)) (M.each (\i -> M.at xs i) places) True
+
+look : MV.Vector Int -> (Seen [], MV.Vector Int)
+look v =
+  case MV.len v of
+    (bn, v2) ->
+      let [n] = bn
+      in case MV.last v2 of
+        (be, v3) ->
+          let [end] = be
+          in case MV.capacity v3 of
+            (br, v4) ->
+              let [room] = br
+              in case lookAt places Nil v4 of
+                (bs, v5) -> let [there] = bs in ([Seen n end there (room >= n)], v5)
+
+lookAt : List Int -> List (Maybe Int) -> MV.Vector Int -> (List (Maybe Int) [], MV.Vector Int)
+lookAt Nil acc v = ([M.backward acc], v)
+lookAt (i :: rest) acc v = case MV.get v i of (b, v2) -> let [x] = b in lookAt rest (x :: acc) v2
+
+-- The steps after which something else is seen than of the list, each with
+-- both; and what the vector holds in the end.
+vectorSteps
+   : List Step
+  -> List Int
+  -> List (Step, Seen, Seen)
+  -> MV.Vector Int
+  -> (List (Step, Seen, Seen), List Int)
+vectorSteps Nil xs wrong v
+  | M.size xs % 2 == 0 = let [all] = MV.toVec v in (M.backward wrong, V.toList all)
+  | otherwise = (M.backward wrong, drained Nil v)
+vectorSteps (s :: rest) xs wrong v =
+  case look (onVector (M.size xs) s v) of
+    (b, v2) ->
+      let [seen] = b
+      in let after = onList xs s
+             wanted = seenOf after
+      in vectorSteps rest after (if seen == wanted then wrong else (s, seen, wanted) :: wrong) v2
+
+-- Everything `v` holds, taken off its end.
+@terminating
+drained : List Int -> MV.Vector Int -> List Int
+drained acc v =
+  case MV.popBack v of
+    (b, v2) ->
+      let [found] = b
+      in case found of
+        Just x -> drained (x :: acc) v2
+        Nothing -> let ignored = MV.done v2 in acc
+
+@test
+mutableVectorIsAList : () -> () ! {Test, Process}
+mutableVectorIsAList u =
+  forEvery 300 (\v -> V.toList (vector 30 step)) (\steps ->
+    let (wrong, held) = vectorSteps steps Nil Nil (MV.new ())
+        _ = assertEq wrong Nil "the steps after which it is not the list"
+    in assertEq held (afterAll Nil steps) "what it holds in the end")
+
+afterAll : List Int -> List Step -> List Int
+afterAll xs Nil = xs
+afterAll xs (s :: rest) = afterAll (onList xs s) rest
+
+-- What can be done to a union-find.
+@derive(Debug, PartialEq)
+data Join
+  = Union Int Int
+  | Find Int
+  | Add Int
+  | SetValue Int Int
+
+use Join.*
+
+join : () -> Join ! Gen
+join u
+  | kind < 6 = Union (element ()) (element ())
+  | kind < 8 = Find (element ())
+  | kind == 8 = Add (between 0 9)
+  | otherwise = SetValue (element ()) (between 0 9)
+  where
+    kind = between 0 10
+
+-- An element, or a number next to one.
+element : () -> Int ! Gen
+element u = between (0 - 1) 15
+
+onValue : UnionFind Int -> Join -> UnionFind Int
+onValue uf j =
+  case j of
+    Union a b -> U.unionWith (\x y -> x + y) a b uf
+    Find a -> uf
+    Add x -> case U.add x uf of (i, uf2) -> uf2
+    SetValue a x -> U.setValue a x uf
+
+onPlace : Join -> MU.UnionFind Int -> MU.UnionFind Int
+onPlace j uf =
+  case j of
+    Union a b -> MU.unionWith (\(x : Int) (y : Int) -> x + y) a b uf
+    Find a -> case MU.find a uf of (b, uf2) -> let [ignored] = b in uf2
+    Add x -> case MU.add x uf of (b, uf2) -> let [ignored] = b in uf2
+    SetValue a x -> MU.setValue a x uf
+
+-- What is seen of an element and the one after it: whether they are
+-- together, how large the group is, and what it holds.
+asked
+   : List Int
+  -> List (Bool, Int, Maybe Int)
+  -> MU.UnionFind Int
+  -> (List (Bool, Int, Maybe Int) [], MU.UnionFind Int)
+asked Nil acc uf = ([M.backward acc], uf)
+asked (i :: rest) acc uf =
+  case MU.same i (i + 1) uf of
+    (bt, u2) ->
+      let [together] = bt
+      in case MU.sizeOf i u2 of
+        (bs, u3) ->
+          let [n] = bs
+          in case MU.value i u3 of
+            (bx, u4) -> let [x] = bx in asked rest ((together, n, x) :: acc) u4
+
+elements : List Int
+elements = M.count (0 - 1) 18
+
+joinSteps
+   : List Join
+  -> UnionFind Int
+  -> List Join
+  -> MU.UnionFind Int
+  -> (List Join, UnionFind Int, List (List Int))
+joinSteps Nil model wrong uf = let [all] = MU.groups uf in (M.backward wrong, model, all)
+joinSteps (j :: rest) model wrong uf =
+  case asked elements Nil (onPlace j uf) of
+    (b, u2) ->
+      let [seen] = b
+      in case MU.count u2 of
+        (bc, u3) ->
+          let [groups] = bc
+          in let after = onValue model j
+                 wanted =
+                   M.each (\i ->
+                     (U.same i (i + 1) after, U.sizeOf i after, U.value i after)) elements
+                 good = seen == wanted and groups == U.count after
+          in joinSteps rest after (if good then wrong else j :: wrong) u3
+
+@test
+mutableUnionFindIsThePersistentOne : () -> () ! {Test, Process}
+mutableUnionFindIsThePersistentOne u =
+  forEvery 200 (\v -> (between 0 12, V.toList (vector 25 join))) (\(n, joins) ->
+    let (wrong, model, groups) = joinSteps joins (U.make n 1) Nil (MU.make n 1)
+        _ = assertEq wrong Nil "the steps after which the two differ"
+    in assertEq groups (U.groups model) "the groups in the end")

@@ -3,8 +3,8 @@ source: tests/said/main.rs
 description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
 ---
 # LinearUsage
-| use Std.Collections.MArray (MArray)
-| f : MArray Int -> (MArray Int, MArray Int)
+| use Std.Collections.Mut.Array (Array)
+| f : Array Int -> (Array Int, Array Int)
 | f m = (m, m)
 
 Error: a linear value used more than once
@@ -18,8 +18,8 @@ Error: a linear value used more than once
 ---'
 
 # LinearBox
-| use Std.Collections.MArray (MArray)
-| f : MArray Int -> (MArray Int) []
+| use Std.Collections.Mut.Array (Array)
+| f : Array Int -> (Array Int) []
 | f m = [m]
 
 Error: a linear value boxed
@@ -40,10 +40,10 @@ Error: a linear value used more than once
 ---'
 
 # LinearAcrossMany
-| use Std.Collections.MArray (MArray)
+| use Std.Collections.Mut.Array (Array)
 | effect Choose where
 |   @many flip : () -> Bool
-| f : MArray Int -> MArray Int ! Choose
+| f : Array Int -> Array Int ! Choose
 | f m = let b = flip () in m
 
 Error: m is held where an operation may be resumed more than once
@@ -57,10 +57,10 @@ Error: m is held where an operation may be resumed more than once
 ---'
 
 # LinearAcrossMany
-| use Std.Collections.MArray (MArray, new, write)
+| use Std.Collections.Mut.Array (Array, new, write)
 | effect Choose where
 |   @many flip : () -> Bool
-| f : () -> MArray Int ! Choose
+| f : () -> Array Int ! Choose
 | f u = write (new 2 0) 0 (if flip () then 1 else 2)
 
 Error: a linear value is held where an operation may be resumed more than once
@@ -74,10 +74,10 @@ Error: a linear value is held where an operation may be resumed more than once
 ---'
 
 # LinearInstance
-| use Std.Collections.MArray (MArray, new)
+| use Std.Collections.Mut.Array (Array, new)
 | twice : {a : Type} -> (x : [] a) -> (a, a)
 | twice x = (x, x)
-| f : () -> (MArray Int, MArray Int)
+| f : () -> (Array Int, Array Int)
 | f u = twice (new 1 0)
 
 Error: a linear type for a type parameter that is shared
@@ -91,8 +91,8 @@ Error: a linear type for a type parameter that is shared
 ---'
 
 # LinearTopLevel
-| use Std.Collections.MArray (MArray, new)
-| m : MArray Int
+| use Std.Collections.Mut.Array (Array, new)
+| m : Array Int
 | m = new 1 0
 
 Error: a linear value at the top level

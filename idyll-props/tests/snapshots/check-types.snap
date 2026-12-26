@@ -36,7 +36,7 @@ Error: type mismatch
    |     ^^|^^
    |       `---- expected T, but this has type T
    |
-   | Help: `T` is two types here: the one expected is from `Main`, this one from `Main`
+   | Help: `T` is two types here: the one expected is `Main.T`, this one `Main.M.T`
 ---'
 
 # NotAFunction

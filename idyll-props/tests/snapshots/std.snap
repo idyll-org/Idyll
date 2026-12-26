@@ -64,14 +64,15 @@ constructor Debug.Debug : {a : Type} -> (debug : [1] (x : a) -> String) -> Debug
 constructor Display.Display : {a : Type} -> (display : [1] (x : a) -> String) -> Display a
 constructor Divide.Divide : {a : Type} -> (/ : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Divide a
 constructor FileMeta.FileMeta : (isFile : [1] Bool) -> (isDir : [1] Bool) -> (len : [1] Int) -> (readonly : [1] Bool) -> (modified : [1] Int) -> FileMeta
-constructor Floating.Floating : {a : Type} -> (toFloat64 : [1] (_ : [1] a) -> Float) -> (toFloat32 : [1] (_ : [1] a) -> Float32) -> (floor : [1] (_ : [1] a) -> Int) -> (fromFloat : [1] (_ : [1] Float) -> a) -> Floating a
+constructor Floating.Floating : {a : Type} -> (#super0 : [1] Num a) -> (toFloat64 : [1] (_ : [1] a) -> Float) -> (toFloat32 : [1] (_ : [1] a) -> Float32) -> (floor : [1] (_ : [1] a) -> Int) -> (fromFloat : [1] (_ : [1] Float) -> a) -> Floating a
 constructor InBounds.InBounds : {i : Int} -> {n : Int} -> (lo : [0] So (-1 < i)) -> (hi : [0] So (i < n)) -> InBounds i n
-constructor Integer.Integer : {a : Type} -> (toInt : [1] (_ : [1] a) -> Int) -> (toFloat : [1] (_ : [1] a) -> Float) -> (fromInt : [1] (n : Int) -> a) -> Integer a
+constructor Integer.Integer : {a : Type} -> (#super0 : [1] Num a) -> (#super1 : [1] PartialOrd a) -> (toInt : [1] (_ : [1] a) -> Int) -> (toFloat : [1] (_ : [1] a) -> Float) -> (fromInt : [1] (n : Int) -> a) -> Integer a
 constructor List.:: : {a : Type} -> (_ : [1] a) -> (_ : [1] List a) -> List a
 constructor List.Nil : {a : Type} -> List a
 constructor Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a
 constructor Maybe.Nothing : {a : Type} -> Maybe a
 constructor Mul.Mul : {a : Type} -> (* : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Mul a
+constructor Num.Num : {a : Type} -> (#super0 : [1] Add a) -> (#super1 : [1] Sub a) -> (#super2 : [1] Mul a) -> Num a
 constructor Pair.Pair : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> (a, b)
 constructor PartialEq.PartialEq : {a : Type} -> (== : [1] (x : a) -> (y : a) -> Bool) -> (!= : [1] (x : a) -> (y : a) -> Bool) -> PartialEq a
 constructor PartialOrd.PartialOrd : {a : Type} -> (#super0 : [1] PartialEq a) -> (< : [1] (x : a) -> (y : a) -> Bool) -> (> : [1] (x : a) -> (y : a) -> Bool) -> (<= : [1] (x : a) -> (y : a) -> Bool) -> (>= : [1] (x : a) -> (y : a) -> Bool) -> PartialOrd a
@@ -311,6 +312,7 @@ type Integer : (a : Type) -> Type
 type List : (a : Type) -> Type
 type Maybe : (a : Type) -> Type
 type Mul : (a : Type) -> Type
+type Num : (a : Type) -> Type
 type Pair : (a : Type) -> (b : Type) -> Type
 type PartialEq : (a : Type) -> Type
 type PartialOrd : (a : Type) -> Type
@@ -572,6 +574,44 @@ update : {e : Effect} -> {a : Type} -> Array a -> Int -> (_ : [0..1] a -> a ! e)
 zip : {a : Type} -> {b : Type} -> Array a -> Array b -> Array (a, b)
 zipWith : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Array c ! e
 
+# Std.Collections.Graph
+add : {a : Type} -> (_ : [1] a) -> Graph a -> (Int, Graph a)
+addEdge : {a : Type} -> Int -> Int -> Graph a -> Graph a
+components : {a : Type} -> Graph a -> List (List Int)
+condense : {a : Type} -> Graph a -> Graph (List Int)
+constructor Graph.Graph : {a : Type} -> (_ : [1] Vector a) -> (_ : [1] Vector (Vector Int)) -> (_ : [1] Int) -> Graph a
+distances : {a : Type} -> Int -> Graph a -> Vector (Maybe Int)
+edgeCount : {a : Type} -> (_ : [0..1] Graph a) -> Int
+edges : {a : Type} -> Graph a -> List (Int, Int)
+empty : {a : Type} -> Graph a
+find : {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> Graph a -> Maybe Int ! e
+fromEdges : Int -> List (Int, Int) -> Graph ()
+fromKeyed : {k : Type} -> {auto h : Hash k} -> List (k, List k) -> Graph k
+fromList : {a : Type} -> List (a, List Int) -> Graph a
+hasEdge : {a : Type} -> Int -> Int -> Graph a -> Bool
+induced : {a : Type} -> List Int -> Graph a -> Graph a
+instance {a : Type} -> Debug a => Debug (Graph a)
+instance {a : Type} -> Hash a => Hash (Graph a)
+instance {a : Type} -> PartialEq a => PartialEq (Graph a)
+make : {a : Type} -> Int -> a -> Graph a
+map : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> Graph a -> Graph b ! e
+member : {a : Type} -> Int -> Graph a -> Bool
+path : {a : Type} -> Int -> Int -> Graph a -> Maybe (List Int)
+postorder : {a : Type} -> List Int -> Graph a -> List Int
+reachable : {a : Type} -> List Int -> Graph a -> List Int
+removeEdge : {a : Type} -> Int -> Int -> Graph a -> Graph a
+setValue : {a : Type} -> Int -> (_ : [0..1] a) -> Graph a -> Graph a
+size : {a : Type} -> (_ : [0..1] Graph a) -> Int
+stronglyConnected : {a : Type} -> Graph a -> List (List Int)
+successors : {a : Type} -> Int -> Graph a -> List Int
+toList : {a : Type} -> Graph a -> List (a, List Int)
+topSort : {a : Type} -> Graph a -> Result (List Int) (List Int)
+transpose : {a : Type} -> Graph a -> Graph a
+type Graph : (a : Type) -> Type
+value : {a : Type} -> Int -> Graph a -> Maybe a
+values : {a : Type} -> Graph a -> List a
+vertices : {a : Type} -> Graph a -> List Int
+
 # Std.Collections.HashMap
 HashMap : (k : Type) -> {auto h : Hash k} -> Type -> Type
 adjust : {e : Effect} -> {k : Type} -> {v : Type} -> {auto h : Hash k} -> k -> (_ : [0..1] v -> v ! e) -> HashMapBy k h v -> HashMapBy k h v ! e
@@ -608,32 +648,6 @@ type HSlot : (k : Type) -> (v : Type) -> Type
 type HashMapBy : (k : Type) -> (h : Hash k) -> (v : Type) -> Type
 union : {k : Type} -> {v : Type} -> {auto h : Hash k} -> HashMapBy k h v -> HashMapBy k h v -> HashMapBy k h v
 values : {k : Type} -> {v : Type} -> {auto h : Hash k} -> HashMapBy k h v -> Vector v
-
-# Std.Collections.HashTable
-adjust : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (v -> v) -> (_ : [1] HashTable k v) -> HashTable k v
-clear : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> HashTable k v
-constructor HashTable.Table : {k : Type} -> {v : Type} -> (_ : [1] MArray (Slot k v)) -> (_ : [1] Int) -> (_ : [1] Int) -> HashTable k v
-constructor Slot.Empty : {k : Type} -> {v : Type} -> Slot k v
-constructor Slot.Full : {k : Type} -> {v : Type} -> (_ : [1] Int) -> (_ : [1] k) -> (_ : [1] v) -> Slot k v
-constructor Slot.Tomb : {k : Type} -> {v : Type} -> Slot k v
-delete : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (_ : [1] HashTable k v) -> HashTable k v
-done : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> ()
-entries : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> Vector (k, v) []
-foldl : {k : Type} -> {v : Type} -> {a : Type} -> (a -> k -> v -> a) -> a -> (_ : [1] HashTable k v) -> a []
-fromVec : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> Vector (k, v) -> HashTable k v
-getOr : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> v -> k -> (_ : [1] HashTable k v) -> (v [], HashTable k v)
-insert : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> v -> (_ : [1] HashTable k v) -> HashTable k v
-insertWith : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> (v -> v -> v) -> k -> v -> (_ : [1] HashTable k v) -> HashTable k v
-isEmpty : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> (Bool [], HashTable k v)
-keys : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> Vector k []
-lookup : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (_ : [1] HashTable k v) -> (Maybe v [], HashTable k v)
-member : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (_ : [1] HashTable k v) -> (Bool [], HashTable k v)
-new : {k : Type} -> {v : Type} -> () -> HashTable k v
-size : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> (Int [], HashTable k v)
-type HashTable : (k : Type) -> (v : Type) -> Type
-type Slot : (k : Type) -> (v : Type) -> Type
-values : {k : Type} -> {v : Type} -> (_ : [1] HashTable k v) -> Vector v []
-withCapacity : {k : Type} -> {v : Type} -> Int -> HashTable k v
 
 # Std.Collections.List
 all : {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> List a -> Bool ! e
@@ -675,25 +689,6 @@ unzip : {a : Type} -> {b : Type} -> (_ : [1] List (a, b)) -> (List a, List b)
 zip : {a : Type} -> {b : Type} -> (_ : [0..1] List a) -> (_ : [0..1] List b) -> List (a, b)
 zipWith : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c ! e) -> List a -> List b -> List c ! e
 
-# Std.Collections.MArray
-MArray : (_ : [1] Type) -> Type
-freeze : {a : Type} -> (_ : [1] MArray a) -> Array a
-generate : {a : Type} -> (n : Int) -> (fill : a) -> (f : (i : Int) -> a) -> Array a
-length : {a : Type} -> (_ : [1] MArray a) -> (Int [], MArray a)
-marrayFreeze : {a : Type} -> (_ : [1] MArray a) -> Array a
-marrayLen : {a : Type} -> (_ : [1] MArray a) -> (Int [], MArray a)
-marrayNew : {a : Type} -> (_ : [1] Int) -> (x : a) -> MArray a
-marraySet : {a : Type} -> (_ : [1] MArray a) -> (_ : [1] Int) -> (x : a) -> MArray a
-marrayThaw : {a : Type} -> (xs : Array a) -> MArray a
-modify : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (f : (x : a) -> a) -> MArray a
-new : {a : Type} -> (_ : [1] Int) -> (x : a) -> MArray a
-read : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (a [], MArray a) ! Abort
-readOr : {a : Type} -> (d : a) -> (_ : [1] MArray a) -> (i : Int) -> (a [], MArray a)
-swap : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (j : Int) -> MArray a
-thaw : {a : Type} -> (xs : Array a) -> MArray a
-tryRead : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (Maybe (a []), MArray a)
-write : {a : Type} -> (_ : [1] MArray a) -> (_ : [1] Int) -> (x : a) -> MArray a
-
 # Std.Collections.Map
 Map : (k : Type) -> {auto o : Ord k} -> Type -> Type
 adjust : {e : Effect} -> {k : Type} -> {v : Type} -> {auto o : Ord k} -> k -> (_ : [0..1] v -> v ! e) -> MapBy k o v -> MapBy k o v ! e
@@ -723,6 +718,99 @@ toList : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> List (k,
 toVec : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> Vector (k, v)
 type MapBy : (k : Type) -> (o : Ord k) -> (v : Type) -> Type
 values : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> Vector v
+
+# Std.Collections.Mut.Array
+Array : (_ : [1] Type) -> Type
+MArray : (_ : [1] Type) -> Type
+freeze : {a : Type} -> (_ : [1] MArray a) -> Array a
+generate : {a : Type} -> (n : Int) -> (fill : a) -> (f : (i : Int) -> a) -> Array a
+length : {a : Type} -> (_ : [1] MArray a) -> (Int [], MArray a)
+marrayFreeze : {a : Type} -> (_ : [1] MArray a) -> Array a
+marrayLen : {a : Type} -> (_ : [1] MArray a) -> (Int [], MArray a)
+marrayNew : {a : Type} -> (_ : [1] Int) -> (x : a) -> MArray a
+marraySet : {a : Type} -> (_ : [1] MArray a) -> (_ : [1] Int) -> (x : a) -> MArray a
+marrayThaw : {a : Type} -> (xs : Array a) -> MArray a
+modify : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (f : (x : a) -> a) -> MArray a
+new : {a : Type} -> (_ : [1] Int) -> (x : a) -> MArray a
+read : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (a [], MArray a) ! Abort
+readOr : {a : Type} -> (d : a) -> (_ : [1] MArray a) -> (i : Int) -> (a [], MArray a)
+swap : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (j : Int) -> MArray a
+thaw : {a : Type} -> (xs : Array a) -> MArray a
+tryRead : {a : Type} -> (_ : [1] MArray a) -> (i : Int) -> (Maybe (a []), MArray a)
+write : {a : Type} -> (_ : [1] MArray a) -> (_ : [1] Int) -> (x : a) -> MArray a
+
+# Std.Collections.Mut.HashMap
+adjust : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (v -> v) -> (_ : [1] HashMap k v) -> HashMap k v
+clear : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> HashMap k v
+constructor HashMap.Table : {k : Type} -> {v : Type} -> (_ : [1] MArray (Slot k v)) -> (_ : [1] Int) -> (_ : [1] Int) -> HashMap k v
+constructor Slot.Empty : {k : Type} -> {v : Type} -> Slot k v
+constructor Slot.Full : {k : Type} -> {v : Type} -> (_ : [1] Int) -> (_ : [1] k) -> (_ : [1] v) -> Slot k v
+constructor Slot.Tomb : {k : Type} -> {v : Type} -> Slot k v
+delete : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (_ : [1] HashMap k v) -> HashMap k v
+done : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> ()
+entries : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> Vector (k, v) []
+foldl : {k : Type} -> {v : Type} -> {a : Type} -> (a -> k -> v -> a) -> a -> (_ : [1] HashMap k v) -> a []
+fromVec : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> Vector (k, v) -> HashMap k v
+getOr : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> v -> k -> (_ : [1] HashMap k v) -> (v [], HashMap k v)
+insert : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> v -> (_ : [1] HashMap k v) -> HashMap k v
+insertWith : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> (v -> v -> v) -> k -> v -> (_ : [1] HashMap k v) -> HashMap k v
+isEmpty : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> (Bool [], HashMap k v)
+keys : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> Vector k []
+lookup : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (_ : [1] HashMap k v) -> (Maybe v [], HashMap k v)
+member : {k : Type} -> {v : Type} -> {auto hk : Hash k} -> k -> (_ : [1] HashMap k v) -> (Bool [], HashMap k v)
+new : {k : Type} -> {v : Type} -> () -> HashMap k v
+size : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> (Int [], HashMap k v)
+type HashMap : (k : Type) -> (v : Type) -> Type
+type Slot : (k : Type) -> (v : Type) -> Type
+values : {k : Type} -> {v : Type} -> (_ : [1] HashMap k v) -> Vector v []
+withCapacity : {k : Type} -> {v : Type} -> Int -> HashMap k v
+
+# Std.Collections.Mut.UnionFind
+add : {a : Type} -> a -> (_ : [1] UnionFind a) -> (Int [], UnionFind a)
+constructor UnionFind.Forest : {a : Type} -> (_ : [1] Vector Int) -> (_ : [1] Vector a) -> (_ : [1] Int) -> UnionFind a
+count : {a : Type} -> (_ : [1] UnionFind a) -> (Int [], UnionFind a)
+done : {a : Type} -> (_ : [1] UnionFind a) -> ()
+find : {a : Type} -> Int -> (_ : [1] UnionFind a) -> (Int [], UnionFind a)
+groups : {a : Type} -> (_ : [1] UnionFind a) -> List (List Int) []
+make : {a : Type} -> Int -> a -> UnionFind a
+member : {a : Type} -> Int -> (_ : [1] UnionFind a) -> (Bool [], UnionFind a)
+new : {a : Type} -> () -> UnionFind a
+same : {a : Type} -> Int -> Int -> (_ : [1] UnionFind a) -> (Bool [], UnionFind a)
+setValue : {a : Type} -> Int -> a -> (_ : [1] UnionFind a) -> UnionFind a
+size : {a : Type} -> (_ : [1] UnionFind a) -> (Int [], UnionFind a)
+sizeOf : {a : Type} -> Int -> (_ : [1] UnionFind a) -> (Int [], UnionFind a)
+type UnionFind : (a : Type) -> Type
+union : {a : Type} -> Int -> Int -> (_ : [1] UnionFind a) -> UnionFind a
+unionWith : {a : Type} -> (a -> a -> a) -> Int -> Int -> (_ : [1] UnionFind a) -> UnionFind a
+value : {a : Type} -> Int -> (_ : [1] UnionFind a) -> (Maybe a [], UnionFind a)
+
+# Std.Collections.Mut.Vector
+capacity : {a : Type} -> (_ : [1] Vector a) -> (Int [], Vector a)
+clear : {a : Type} -> (_ : [1] Vector a) -> Vector a
+constructor Vector.Buffer : {a : Type} -> (_ : [1] MArray a) -> (_ : [1] Int) -> (_ : [1] Int) -> Vector a
+done : {a : Type} -> (_ : [1] Vector a) -> ()
+foldl : {a : Type} -> {b : Type} -> (b -> a -> b) -> b -> (_ : [1] Vector a) -> b []
+freeze : {a : Type} -> (_ : [1] Vector a) -> Array a
+fromArray : {a : Type} -> Array a -> Vector a
+fromList : {a : Type} -> List a -> Vector a
+fromVec : {a : Type} -> Vector a -> Vector a
+get : {a : Type} -> (_ : [1] Vector a) -> Int -> (Maybe a [], Vector a)
+getOr : {a : Type} -> a -> (_ : [1] Vector a) -> Int -> (a [], Vector a)
+isEmpty : {a : Type} -> (_ : [1] Vector a) -> (Bool [], Vector a)
+last : {a : Type} -> (_ : [1] Vector a) -> (Maybe a [], Vector a)
+len : {a : Type} -> (_ : [1] Vector a) -> (Int [], Vector a)
+new : {a : Type} -> () -> Vector a
+popBack : {a : Type} -> (_ : [1] Vector a) -> (Maybe a [], Vector a)
+pushBack : {a : Type} -> (_ : [1] Vector a) -> a -> Vector a
+replicate : {a : Type} -> Int -> a -> Vector a
+reserve : {a : Type} -> (_ : [1] Vector a) -> Int -> Vector a
+set : {a : Type} -> (_ : [1] Vector a) -> Int -> a -> Vector a
+swap : {a : Type} -> (_ : [1] Vector a) -> Int -> Int -> Vector a
+toVec : {a : Type} -> (_ : [1] Vector a) -> Vector a []
+truncate : {a : Type} -> (_ : [1] Vector a) -> Int -> Vector a
+type Vector : (a : Type) -> Type
+updateAt : {a : Type} -> (_ : [1] Vector a) -> Int -> (a -> a) -> Vector a
+withCapacity : {a : Type} -> (_ : [1] Int) -> Vector a
 
 # Std.Collections.Sequence
 Sequence.Element : {t : Type} -> (self : [0..1] Sequence t) -> Type
@@ -1572,6 +1660,8 @@ Integer.toFloat : {a : Type} -> (self : [0..1] Integer a) -> (_ : [1] a) -> Floa
 Integer.toInt : {a : Type} -> (self : [0..1] Integer a) -> (_ : [1] a) -> Int
 instance Floating Float
 instance Integer Int
+instance Num Float
+instance Num Int
 
 # Std.Num.BigInt
 abs : (_ : [1] BigInt) -> BigInt
@@ -1597,6 +1687,7 @@ instance Divide BigInt
 instance Hash BigInt
 instance Integer BigInt
 instance Mul BigInt
+instance Num BigInt
 instance Ord BigInt
 instance PartialEq BigInt
 instance PartialOrd BigInt
@@ -1753,14 +1844,18 @@ fromInt : Int -> Nat
 instance Add Nat
 instance Integer Nat
 instance LawfulOrd Nat (Ord Nat (instance PartialOrd Nat) compare)
+instance Mul Nat
+instance Num Nat
 instance Ord Nat
 instance PartialEq Nat
 instance PartialOrd Nat
+instance Sub Nat
 isZero : (_ : [0..1] Nat) -> Bool
 lessThan : (_ : [0..1] Nat) -> (_ : [0..1] Nat) -> Bool
 max : (_ : [1] Nat) -> (_ : [1] Nat) -> Nat
 min : (_ : [0..1] Nat) -> (_ : [0..1] Nat) -> Nat
 minus : (_ : [1] Nat) -> (_ : [0..1] Nat) -> Nat
+minusIs : (n : [0..1] Nat) -> (m : [1] Nat) -> Eq Nat (minus n (unbox (copied m))) (minus n m)
 plus : (_ : [1] Nat) -> (_ : [1] Nat) -> Nat
 plusAssoc : (n : [1] Nat) -> (m : [0] Nat) -> (k : [0] Nat) -> Eq Nat (plus n (plus m k)) (plus n (plus m k))
 plusComm : (n : [1] Nat) -> (m : Nat) -> Eq Nat (plus n m) (plus m n)
@@ -1770,6 +1865,7 @@ pred : (_ : [1] Nat) -> Nat
 show : Nat -> String
 succInjective : {n : Nat} -> {m : Nat} -> (_ : [1] Eq Nat (S n) (S m)) -> Eq Nat n m
 times : (_ : [1] Nat) -> Nat -> Nat
+timesIs : (n : [0..1] Nat) -> (m : [1] Nat) -> Eq Nat (times n (unbox (copied m))) (times n m)
 toInt : (_ : [1] Nat) -> Int
 type Nat : Type
 zeroNotSucc : {m : Nat} -> (_ : [1] Eq Nat Z (S m)) -> Void
@@ -1823,6 +1919,14 @@ instance Mul UInt16
 instance Mul UInt32
 instance Mul UInt64
 instance Mul UInt8
+instance Num Float32
+instance Num Int16
+instance Num Int32
+instance Num Int8
+instance Num UInt16
+instance Num UInt32
+instance Num UInt64
+instance Num UInt8
 instance PartialEq Float32
 instance PartialEq Int16
 instance PartialEq Int32

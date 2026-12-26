@@ -662,93 +662,93 @@ handle h (pack 0) with
   throw e k -> e
 %%%
 -- linear, used twice: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : MArray Int -> (MArray Int, MArray Int)
+f : Array Int -> (Array Int, Array Int)
 f m = (m, m)
 %%%
 -- linear, not used: UsageMismatch
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : MArray Int -> Int
+f : Array Int -> Int
 f m = 1
 %%%
 -- linear, used in one alternative: UsageMismatch
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : Bool -> MArray Int -> Maybe (MArray Int)
+f : Bool -> Array Int -> Maybe (Array Int)
 f b m = if b then Just m else Nothing
 %%%
 -- linear, in data, used twice: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-data Held = Held (MArray Int)
+data Held = Held (Array Int)
 
 f : Held -> (Held, Held)
 f h = (h, h)
 %%%
 -- linear, in a box: LinearBox, LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : MArray Int -> (MArray Int) []
+f : Array Int -> (Array Int) []
 f m = [m]
 %%%
 -- linear, given to what uses it twice: LinearInstance
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
 twice : {a : Type} -> (x : [] a) -> (a, a)
 twice x = (x, x)
 
-f : () -> (MArray Int, MArray Int)
+f : () -> (Array Int, Array Int)
 f u = twice (new 1 0)
 %%%
 -- linear, at the top level: LinearTopLevel
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-m : MArray Int
+m : Array Int
 m = new 1 0
 %%%
 -- linear, said to be used freely: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : (m : [] MArray Int) -> (MArray Int, MArray Int)
+f : (m : [] Array Int) -> (Array Int, Array Int)
 f m = (m, m)
 %%%
 -- linear, in a pair said to be used freely: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : (p : [] (MArray Int, Int)) -> ((MArray Int, Int), (MArray Int, Int))
+f : (p : [] (Array Int, Int)) -> ((Array Int, Int), (Array Int, Int))
 f p = (p, p)
 %%%
 -- linear, used twice by a let: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : MArray Int -> (MArray Int, MArray Int)
+f : Array Int -> (Array Int, Array Int)
 f m = let n = m in (n, n)
 %%%
 -- linear, used twice by a function inside: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
-f : MArray Int -> (MArray Int, MArray Int)
+f : Array Int -> (Array Int, Array Int)
 f m = go m
   where
-    go : MArray Int -> (MArray Int, MArray Int)
+    go : Array Int -> (Array Int, Array Int)
     go n = (n, n)
 %%%
 -- linear, across what may go on twice: LinearAcrossMany
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
 effect Choose where
   @many flip : () -> Bool
 
-f : MArray Int -> MArray Int ! Choose
+f : Array Int -> Array Int ! Choose
 f m = let b = flip () in m
 %%%
 -- linear, a type that is worked out: LinearUsage
-use Std.Collections.MArray (MArray, new, write, read)
+use Std.Collections.Mut.Array (Array, new, write, read)
 
 Pick : Bool -> Type
-Pick True = MArray Int
+Pick True = Array Int
 Pick False = Int
 
 f : Pick True -> (Pick True, Pick True)
