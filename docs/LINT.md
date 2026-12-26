@@ -37,6 +37,9 @@ no mistake) and it finds nothing.
 | `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
 | `pipe` | a chain of three or more calls on one value is written with `\|>` | warning, hint without a safe fix | safe where the steps are given values, unsafe otherwise |
 | `unused-binder` | a type names an argument only when a later part of it uses the name | warning | safe |
+| `default-grade` | the grade `[]` is written only where the binder wouldn't have it anyway | warning | safe |
+
+Every rule in the table but `codata-case` is built, `default-grade` too.
 
 A hint is advice: an editor draws it faintly, and it never fails a run.
 
@@ -248,6 +251,36 @@ It stays quiet where the name may be needed:
 
 A name in a type is no part of the program: the corpus check makes 597 of
 these fixes and the Cut is the same.
+
+### `default-grade`
+
+Fires on a binder that says `[]`, in a type, a lambda or an equation, when
+it would have that grade saying nothing. The tree can't tell: a definition's
+own parameter has its grade worked out from the body, so `[]` on one that is
+used once makes the type another type. So the rule asks the checker
+(`Facts::grade_unneeded`), which checks each definition with a `[]` in it
+again, on a copy of itself, with every `[]` taken as not written
+(`unwritten.rs` in `idyllic-typecheck`). Those whose grade comes to anything
+else are kept and the definition is tried again, until the rest all come to
+`[]`. A program being compiled is not checked twice: only the linter and the
+language server ask, and the server only of the part being edited.
+
+It stays quiet, as the grade there says something, on:
+
+- a parameter its definition uses at most once, which would be `[1]` or
+  `[0..1]`;
+- an implicit argument, `{n : [] Nat}`, erased without it;
+- a constructor's own field, and the value a codata destructor observes,
+  which have other defaults;
+- a binder of a linear type, and any in a `@linear` module, `[1]` without it.
+
+It is quiet too on a definition with an error, and on a `[]` needed only
+because another in the same recursive group is kept.
+
+The fix takes `[]` out. Grades are not in the Cut, so the corpus check also
+holds this rule to the types: it makes 363 fixes, and no definition's type
+changes. Where what is left is a name nothing uses, `(x : a) -> b`,
+`unused-binder` finds it on the next run.
 
 ### `let-chain`
 

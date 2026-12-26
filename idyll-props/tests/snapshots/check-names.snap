@@ -1,0 +1,257 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# NoInstance
+| data T = A
+| x = T.A == T.A
+
+Error: nothing in scope gives a PartialEq T
+   ,-[ Main.idl:2:9 ]
+   |
+ 2 | x = T.A == T.A
+   |         ^|
+   |          `-- an auto argument is wanted here
+   |
+   | Help: an auto binder, {auto d : ..} or .. =>, or a definition marked @hint, of that type would
+---'
+
+# NoInstance
+| f : a -> a -> Bool
+| f x y = x == y
+
+Error: nothing in scope gives a PartialEq a
+   ,-[ Main.idl:2:11 ]
+   |
+ 2 | f x y = x == y
+   |           ^|
+   |            `-- an auto argument is wanted here
+   |
+   | Help: an auto binder, {auto d : ..} or .. =>, or a definition marked @hint, of that type would
+---'
+
+# AmbiguousInstance
+| trait Def (a : Type) where
+|   def : a
+| instance Def Int where
+|   def = 0
+| instance Def Int where
+|   def = 1
+| x : Int
+| x = def
+
+Error: more than one hint gives a Def Int
+   ,-[ Main.idl:8:5 ]
+   |
+ 8 | x = def
+   |     ^|^
+   |      `--- an auto argument is wanted here
+   |
+   | Help: the hints that do:
+   |         the instance Def Int
+   |         the instance Def Int
+---'
+Error: this instance Def Int overlaps another
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | ,-> instance Def Int where
+ 6 | |->   def = 1
+   | |
+   | `--------------- the instance Def Int is for the same types
+   |
+   |     Help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
+---'
+
+# UnknownInstance
+| trait T a where
+|   op : Int -> a
+| x = let y = op 1 in 1
+
+Error: cannot tell what to look for
+   ,-[ Main.idl:3:13 ]
+   |
+ 3 | x = let y = op 1 in 1
+   |             ^|
+   |              `-- an auto argument of type T ?0 is wanted here, and what it is is never worked out
+   |
+   | Help: say more of the type, with an annotation
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:3:13 ]
+   |
+ 3 | x = let y = op 1 in 1
+   |             ^|
+   |              `-- could not infer the implicit argument a
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+# NoAutoArgument
+| f : Int -> Int
+| f x = x
+| y = f @{1} 2
+
+Error: no auto argument is taken here
+   ,-[ Main.idl:3:9 ]
+   |
+ 3 | y = f @{1} 2
+   |         |
+   |         `-- given by hand, but what it is given to has type (_ : [1] Int) -> Int
+   |
+   | Help: `f @{d}` gives `f` the auto argument its type binds next, as `{auto d : ..} ->` or `.. =>`
+---'
+
+# OrphanInstance
+| instance Display (Ref Int) where
+|   display x = ""
+
+Error: an instance Display (Ref Int) cannot be here
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | ,-> instance Display (Ref Int) where
+ 2 | |->   display x = ""
+   | |
+   | `--------------------- neither the trait, from the prelude, nor the type it is for is this package's
+   |
+   |     Help: an instance lives with its trait or with its type, so that no two packages give the same one; a named instance, `instance name : ..`, may live anywhere, and is given by hand, `f @{name}`
+---'
+
+# OverlappingInstances
+| data T a = A
+| trait Def (a : Type) where
+|   def : a
+| instance Def (T a) where
+|   def = T.A
+| instance Def (T Int) where
+|   def = T.A
+
+Error: this instance Def (T Int) overlaps another
+   ,-[ Main.idl:6:1 ]
+   |
+ 6 | ,-> instance Def (T Int) where
+ 7 | |->   def = T.A
+   | |
+   | `---------------- the instance {a : Type} -> Def (T a) is for the same types
+   |
+   |     Help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
+---'
+
+# NoMeaning
+| module M where
+|   x = 1
+| use M (x)
+| x = "one"
+| y : Bool
+| y = x
+
+Error: no `x` in scope has the type needed here, `Bool`
+   ,-[ Main.idl:6:5 ]
+   |
+ 6 | y = x
+   |     |
+   |     `-- used here
+   |
+   | Help: candidates in scope:
+   |         x : String, from this module
+   |         x : Int, from `M`
+---'
+
+# NoMeaning
+| module M where
+|   f : Int -> Int
+|   f x = x
+| use M (f)
+| f : Bool -> Bool
+| f x = x
+| y = f "one"
+
+Error: no `f` in scope fits here
+   ,-[ Main.idl:7:5 ]
+   |
+ 7 | y = f "one"
+   |     |
+   |     `-- used here
+   |
+   | Help: candidates in scope:
+   |         f : (_ : [1] Bool) -> Bool, from this module
+   |         f : (_ : [1] Int) -> Int, from `M`
+---'
+
+# AmbiguousName
+| module M where
+|   x = 1
+| use M (x)
+| x = 2
+| y = x
+
+Error: ambiguous `x`: 2 of the candidates in scope fit here
+   ,-[ Main.idl:5:5 ]
+   |
+ 5 | y = x
+   |     |
+   |     `-- which one is meant?
+   |
+   | Help: candidates in scope:
+   |         x : Int, from this module  (fits)
+   |         x : Int, from `M`  (fits)
+   |       say which with a type annotation, or write it in full, as `x`
+---'
+
+# AmbiguousName
+| module M where
+|   x = 1
+| use M (x)
+| x = 2
+| y : Int
+| y = x
+
+Error: ambiguous `x`: 2 of the candidates in scope fit `Int`
+   ,-[ Main.idl:6:5 ]
+   |
+ 6 | y = x
+   |     |
+   |     `-- which one is meant?
+   |
+   | Help: candidates in scope:
+   |         x : Int, from this module  (fits)
+   |         x : Int, from `M`  (fits)
+   |       say which with a type annotation, or write it in full, as `x`
+---'
+
+# UnknownRecord
+| record A = { x : Int }
+| record B = { x : Int }
+| f r = { r | x = 1 }
+
+Error: which record this updates is not known here: A, B have the fields it names
+   ,-[ Main.idl:3:7 ]
+   |
+ 3 | f r = { r | x = 1 }
+   |       ^^^^^^|^^^^^^
+   |             `-------- the type of what is updated is not worked out yet
+   |
+   | Help: say which with a type annotation, as in `{ (e : A) | .. }`
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f r = { r | x = 1 }
+   | ^^^^^^^^^|^^^^^^^^^
+   |          `----------- could not infer the type of the binder r
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+# NotOneOfTheRecords
+| record A = { x : Int }
+| record B = { x : Int }
+| f : Int -> Int
+| f r = { r | x = 1 }
+
+Error: `Int` is not a record with the fields this updates
+   ,-[ Main.idl:4:7 ]
+   |
+ 4 | f r = { r | x = 1 }
+   |       ^^^^^^|^^^^^^
+   |             `-------- updates a field that A, B have
+---'

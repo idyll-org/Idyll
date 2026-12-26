@@ -1,0 +1,241 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| x = £
+
+Error: unexpected character '£'
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = £
+   |     |
+   |     `-- not valid at the start of a token
+---'
+Error: parse error
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = £
+   |     |
+   |     `-- found '<lex-error>' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+---'
+
+| -- one\u{202e}
+| x = 1
+
+Error: a character that changes the direction text is shown in, U+202E
+   ,-[ Main.idl:1:7 ]
+   |
+ 1 | -- one�
+   |       |
+   |       `-- an editor may show the text around this in another order than it is read
+   |
+   | Help: write it as an escape in a string, `\u{202e}`, or leave it out
+---'
+
+| x = "${}"
+
+Error: `${}` needs an expression inside
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "${}"
+   |      ^|^
+   |       `--- nothing to put in the string
+   |
+   | Help: write `\${` for the characters themselves
+---'
+Error: parse error
+   ,-[ Main.idl:1:8 ]
+   |
+ 1 | x = "${}"
+   |        |
+   |        `- found '<lex-error>' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+---'
+
+| x = "a ${1
+
+Error: this `${` is never closed
+   ,-[ Main.idl:1:8 ]
+   |
+ 1 | x = "a ${1
+   |        ^|^
+   |         `--- no closing `}`
+---'
+Error: parse error
+   ,-[ Main.idl:1:10 ]
+   |
+ 1 | x = "a ${1
+   |          |
+   |          `-- found '} (virtual)' expected '.', atom, '{', '@', operator, ':', '->', '=>', or something else
+---'
+
+| x = "a ${1} b
+
+Error: unterminated string literal
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = "a ${1} b
+   |     ^^^^|^^^^
+   |         `------ missing the closing double quote
+---'
+
+| x = "a ${1} b\
+
+Error: trailing backslash in literal
+   ,-[ Main.idl:1:14 ]
+   |
+ 1 | x = "a ${1} b\
+   |              |
+   |              `-- expected an escape character after this backslash
+---'
+Error: unterminated string literal
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = "a ${1} b\
+   |     ^^^^^|^^^^
+   |          `------ missing the closing double quote
+---'
+
+| x = "a
+
+Error: unterminated string literal
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = "a
+   |     ^|
+   |      `-- missing the closing double quote
+---'
+Error: parse error
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = "a
+   |     ^|
+   |      `-- found '<lex-error>' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+---'
+
+| x = 'a
+
+Error: unterminated character literal
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = 'a
+   |     ^|
+   |      `-- missing the closing single quote
+---'
+Error: parse error
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = 'a
+   |     ^|
+   |      `-- found '<lex-error>' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+---'
+
+| x = ''
+
+Error: empty character literal
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = ''
+   |     ^|
+   |      `-- expected a codepoint between the quotes
+---'
+Error: parse error
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = ''
+   |     ^|
+   |      `-- found '<lex-error>' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+---'
+
+| x = '\u{}'
+
+Error: '\u{}' escape needs at least one hexadecimal digit
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = '\u{}'
+   |      ^^|^
+   |        `--- expected one to six hexadecimal digits between the braces
+---'
+
+| x = "\u{41"
+
+Error: unterminated '\u{' escape
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\u{41"
+   |      ^^|^^
+   |        `---- expected '}' after the hexadecimal digits
+   |
+   | Help: write a code point in braces as \u{1F600}
+---'
+
+| x = "\u{0000041}"
+
+Error: '\u{..}' escape takes at most six hexadecimal digits
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\u{0000041}"
+   |      ^^^^^|^^^^^
+   |           `------- too many digits for a code point
+   |
+   | Help: a code point is no more than U+10FFFF
+---'
+
+| x = "\x4"
+
+Error: '\x' escape needs exactly 2 hexadecimal digits
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\x4"
+   |      ^|^
+   |       `--- found 1
+   |
+   | Help: write it with leading zeros, as \x41
+---'
+
+| x = "\u41"
+
+Error: '\u' escape needs exactly 4 hexadecimal digits
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\u41"
+   |      ^^|^
+   |        `--- found 2
+   |
+   | Help: write it with leading zeros, as \u00E9, or \u{E9} for fewer digits
+---'
+
+| x = "\U0001F60"
+
+Error: '\U' escape needs exactly 8 hexadecimal digits
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\U0001F60"
+   |      ^^^^|^^^^
+   |          `------ found 7
+   |
+   | Help: write it with leading zeros, as \U0001F600, or \u{1F600} for fewer digits
+---'
+
+| x = "\q"
+
+Error: unknown escape sequence '\q'
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\q"
+   |      ^|
+   |       `-- this escape sequence is not recognized
+   |
+   | Help: supported escapes: \n \r \t \0 \a \b \f \v \\ \' \" \xNN \uNNNN \u{N..} \UNNNNNNNN
+---'
+
+| x = "\u{D800}"
+
+Error: invalid Unicode scalar value U+D800
+   ,-[ Main.idl:1:6 ]
+   |
+ 1 | x = "\u{D800}"
+   |      ^^^^|^^^
+   |          `----- not a valid Unicode codepoint
+   |
+   | Help: Unicode scalar values are U+0000..U+D7FF and U+E000..U+10FFFF
+---'

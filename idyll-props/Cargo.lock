@@ -582,6 +582,7 @@ name = "idyll-props"
 version = "0.0.0"
 dependencies = [
  "idyll-driver",
+ "idyll-eval",
  "idyllic",
  "idyllic-ast",
  "idyllic-builtins",
@@ -597,6 +598,7 @@ dependencies = [
  "idyllic-scc",
  "idyllic-span",
  "idyllic-typecheck",
+ "idyllic-world",
  "insta",
  "proptest",
  "serde_json",

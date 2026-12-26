@@ -1,0 +1,963 @@
+-- termination, itself: MayNotTerminate
+data Void
+
+f : Int -> Void
+f n = f n
+
+bad : Void
+bad = f 0
+%%%
+-- termination, bigger: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+f : N -> Void
+f n = f (S n)
+%%%
+-- termination, the same piece put back: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+f : N -> Int
+f Z = 0
+f (S n) = f (S n)
+%%%
+-- termination, two of them: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+f : N -> Void
+f n = g n
+
+g : N -> Void
+g n = f n
+%%%
+-- termination, arguments exchanged: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+f : N -> N -> Int
+f Z m = 0
+f (S n) m = f m (S n)
+%%%
+-- termination, an Int counted down with no floor: MayNotTerminate
+f : Int -> Int
+f 0 = 0
+f n = f (n - 1)
+%%%
+-- termination, an Int counted up: MayNotTerminate
+f : Int -> Int -> Int
+f i n = if i < n then f (i + 2) n else i
+%%%
+-- termination, an Int that stays: MayNotTerminate
+f : Int -> Int
+f n = if n <= 0 then 0 else f n
+%%%
+-- termination, in a local function: MayNotTerminate
+data Void
+
+f : Int -> Void
+f n = go n
+  where
+    go : Int -> Void
+    go k = go k
+%%%
+-- termination, by a local function: MayNotTerminate
+f : Int -> Int -> Int
+f n k = if n <= 0 then 0 else go k
+  where
+    go : Int -> Int
+    go m = if m <= 0 then f (n - 1) k else f n (m + 1)
+%%%
+-- termination, given to another: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+ap : (N -> Void) -> N -> Void
+ap k n = k n
+
+f : N -> Void
+f n = ap f n
+%%%
+-- termination, given to a recursion inside another: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+ap : (N -> Void) -> N -> Void
+ap k n = go n
+  where
+    go : N -> Void
+    go Z = k n
+    go (S m) = go m
+
+f : N -> Void
+f n = ap f n
+%%%
+-- termination, a call thrown away: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+f : N -> Int
+f Z = 0
+f (S n) = let u = f (S n) in 3
+%%%
+-- termination, a call given to what drops it: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+first : {a b : Type} -> a -> b -> a
+first x y = x
+
+f : N -> Int
+f Z = 0
+f (S n) = first 3 (f (S n))
+%%%
+-- termination, in a lambda run there: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+f : N -> Int
+f Z = 0
+f (S n) = (\(k : N) -> f k) (S n)
+%%%
+-- termination, under a guard: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+f : N -> Bool -> Int
+f n b
+  | b = f n False
+  | otherwise = f n True
+%%%
+-- termination, by a definition that is what it is: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+g : N -> Void
+g = f
+
+f : N -> Void
+f n = g n
+%%%
+-- termination, by one it is given back by: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+pick : Bool -> (N -> Void) -> (N -> Void) -> N -> Void
+pick True g h = g
+pick False g h = h
+
+f : N -> Void
+f n = pick True f f n
+%%%
+-- termination, in data that is a function: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Void
+
+data Fn = Fn (N -> Void)
+
+run : Fn -> N -> Void
+run (Fn.Fn g) n = g n
+
+f : N -> Void
+f n = run (Fn.Fn f) n
+%%%
+-- termination, in a handler: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+effect Ask where
+  ask : () -> N
+
+f : N -> Int
+f n = handle f (ask ()) with
+  ask _ k -> k n
+%%%
+-- termination, in a record made: MayNotTerminate
+record Box = { get : Int }
+
+f : Int -> Box
+f n = Box { get = (f n).get }
+%%%
+-- termination, a value with itself inside: MayNotTerminate
+codata S where
+  Hd : S -> Int
+  Tl : S -> S
+
+s : S
+s.Hd = s.Hd
+s.Tl = s
+%%%
+-- termination, a proof by itself: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+bad : (n : N) -> Same n (S n)
+bad n = bad n
+%%%
+-- termination, data made anew: MayNotTerminate
+data N = Z | S N
+
+use N.*
+
+data T = L | P T T
+
+side : N -> (T, T) -> Int
+side Z (a, b) = f a + f b
+side (S n) p = side n p
+
+f : T -> Int
+f T.L = 0
+f (T.P a b) = side (S Z) (T.P a b, b)
+%%%
+-- termination, an instance by itself: InstanceMayNotTerminate
+data Void
+
+data N = Z | S N
+
+use N.*
+
+trait Magic (a : Type) where
+  magic : Int -> a
+
+instance Magic Void where
+  magic n = magic n
+
+bad : Void
+bad = magic 0
+%%%
+-- termination, an instance through a definition: MayNotTerminate, InstanceMayNotTerminate
+data Void
+
+data N = Z | S N
+
+use N.*
+
+trait Magic (a : Type) where
+  magic : Int -> a
+
+f : Int -> Void
+f n = magic n
+
+instance Magic Void where
+  magic n = f n
+%%%
+-- termination, an instance through its defaults: InstanceMayNotTerminate
+trait Two (a : Type) where
+  one : a -> Int
+  two : a -> Int
+  one x = two x
+  two x = one x
+
+instance Two Int where
+
+1
+%%%
+-- termination, an instance of data built up again: InstanceMayNotTerminate
+data Void
+
+data N = Z | S N
+
+use N.*
+
+trait Down (a : Type) where
+  down : a -> Void
+
+instance Down N where
+  down Z = down Z
+  down (S n) = down (S (S n))
+%%%
+-- termination, an instance made of itself: InstanceMayNotTerminate
+data Void
+
+data C (a : Type) = C (List (C a))
+
+trait Subs (a : Type) where
+  subs : List (Subs a)
+
+instance si : Subs Int where
+  subs = si :: Nil
+%%%
+-- positivity, left of an arrow: NotStrictlyPositive
+data Void
+
+data D = MkD (D -> Void)
+
+self : D -> Void
+self (D.MkD f) = f (D.MkD f)
+
+bad : Void
+bad = self (D.MkD self)
+%%%
+-- positivity, twice left of an arrow: NotStrictlyPositive
+data Void
+
+data D = MkD ((D -> Void) -> Void)
+%%%
+-- positivity, through a parameter: NotStrictlyPositive
+data F a = B (a -> Int)
+
+data D = A (F D)
+%%%
+-- positivity, through an unknown type: NotStrictlyPositive
+data D (f : Type -> Type) = A (f (D f))
+%%%
+-- positivity, in what a function gives: NotStrictlyPositive
+data Void
+
+data D = MkD (N -> D -> Void)
+
+data N = Z
+%%%
+-- positivity, in a type worked out by a case: NotStrictlyPositive
+data Void
+
+data D : Type where
+  MkD : (b : Bool) -> (case b of { True -> D -> Void; False -> Int }) -> D
+%%%
+-- positivity, through a definition: NotStrictlyPositive
+data Void
+
+Not : Type -> Type
+Not a = a -> Void
+
+data D = MkD (Not D)
+%%%
+-- positivity, through two types: NotStrictlyPositive
+data Void
+
+data A = MkA (B -> Void)
+
+data B = MkB A
+%%%
+-- positivity, through a record: NotStrictlyPositive
+data Void
+
+record R a = { no : a -> Void }
+
+data D = MkD (R D)
+%%%
+-- positivity, in an index: NotStrictlyPositive
+data D : Type -> Type where
+  A : D (D Int)
+%%%
+-- positivity, in what a parameter is given: NotStrictlyPositive
+data D (a : Type) = A (D (D a))
+%%%
+-- positivity, in a recursion in a type: NotStrictlyPositive
+data Void
+
+data N = Z | S N
+
+use N.*
+
+data D : Type where
+  MkD : let { f : N -> Type; f Z = D -> Void; f (S m) = f m } in (n : N) -> f n -> D
+%%%
+-- positivity, in an alias with a recursion in it: NotStrictlyPositive
+data Void
+
+data N = Z | S N
+
+use N.*
+
+F : Type -> N -> Type
+F t n = g n
+  where
+    g : N -> Type
+    g Z = t -> Void
+    g (S m) = g m
+
+data D : Type where
+  MkD : (n : N) -> F D n -> D
+%%%
+-- positivity, an effect in what it is given: NotStrictlyPositive
+effect E where
+  op : ((() -> Int ! E) -> Int) -> Int
+%%%
+-- positivity, an effect in what it gives: NotStrictlyPositive
+effect E where
+  op : () -> Maybe (() -> Int ! E)
+%%%
+-- effects, one that is not allowed: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+f : () -> Int
+f u = ask ()
+%%%
+-- effects, another than is allowed: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+effect Tell where
+  tell : Int -> ()
+
+f : () -> Int ! Ask
+f u = let v = tell 1 in ask ()
+%%%
+-- effects, in what is thrown away: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+f : Int -> Int
+f n = let u = ask () in n
+%%%
+-- effects, by what is called: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+g : () -> Int ! Ask
+g u = ask ()
+
+f : () -> Int
+f u = g ()
+%%%
+-- effects, of what it is given: EffectNotAllowed
+f : (() -> Int ! e) -> Int
+f g = g ()
+%%%
+-- effects, in a function it gives: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+f : () -> (() -> Int)
+f u = \v -> ask ()
+%%%
+-- effects, in data: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+data Run = Go (() -> Int)
+
+f : () -> Run
+f u = Run.Go (\v -> ask ())
+%%%
+-- effects, in a clause: EffectNotAllowed
+effect Ask where
+  ask : () -> Int
+
+f : () -> Int
+f u = handle ask () with
+  ask v k -> k (ask ())
+%%%
+-- effects, that may not end: EffectNotAllowed
+loop : () -> Int ! Div
+loop u = loop ()
+
+f : () -> Int
+f u = loop ()
+%%%
+-- effects, a value that is worked out: EffectNotAllowed, UnhandledEffects
+data Void
+
+effect Abort where
+  abort : () -> Void
+
+boom : () -> Void ! Abort
+boom u = abort ()
+
+d : Void
+d = boom ()
+%%%
+-- effects, left by the program: UnhandledEffects
+effect Ask where
+  ask : () -> Int
+
+ask ()
+%%%
+-- effects, a hidden type in them: EffectEscapes
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+f : Pack -> Int
+f p = handle (1 + (case p of Mk x -> throw x)) with
+  throw e k -> k e
+
+f (pack 0)
+%%%
+-- effects, a hidden type in them, by a let: EffectEscapes
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+f : Pack -> Int
+f p = handle (1 + (let (Mk x) = p in throw x)) with
+  throw e k -> k e
+
+f (pack 0)
+%%%
+-- effects, a hidden type in them, by an equation: EffectEscapes
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+g : Pack -> Int ! Exn Int
+g (Mk x) = throw x
+
+handle g (pack 0) with
+  throw e k -> e + 1
+%%%
+-- effects, a hidden type in a clause: EffectEscapes
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+effect Give where
+  give : {t : Type} -> t -> Int
+
+f : () -> Int
+f u = handle (handle (1 + give "hello") with
+    give x k -> 1 + throw x) with
+  throw e k -> k e
+
+f ()
+%%%
+-- effects, a hidden effect: EffectEscapes
+effect Ask where
+  ask : () -> Int
+
+data Run : Type 1 where
+  Go : {e : Effect} -> (() -> Int ! e) -> Run
+
+f : Run -> Int
+f r = case r of Run.Go g -> g ()
+%%%
+-- effects, a value that is matched: EffectEscapes
+effect At (n : Int) where
+  at : () -> Int
+
+f : (Int, Int) -> Int
+f p = handle (case p of (a, b) -> at {a} ()) with
+  at _ k -> 1
+
+f (1, 2)
+%%%
+-- effects, a value that is worked out, in them: EffectEscapes
+effect At (n : Int) where
+  at : () -> Int
+
+effect Ask where
+  ask : () -> Int
+
+f : () -> Int ! Ask
+f u = handle (let n = ask () in at {n} ()) with
+  at _ k -> k 1
+%%%
+-- effects, in a type: ImpureType
+data T : Int -> Type where
+  A : T 1
+
+n : () -> Int ! Div
+n u = n u
+
+f : T (n ()) -> Int
+f t = 1
+%%%
+-- effects, in what is erased: ImpureArgument
+n : () -> Int ! Div
+n u = n u
+
+f : (x : [0] Int) -> Int
+f x = 1
+
+y : () -> Int ! Div
+y u = f (n ())
+%%%
+-- effects, one that may go on twice: ManyEffectsInRow
+effect Choose where
+  @many flip : () -> Bool
+
+call : (f : () -> Int ! e) -> Int ! e
+call f = f ()
+
+g : () -> Int ! Choose
+g u = call (\v -> if flip () then 1 else 2)
+%%%
+-- effects, gone on from twice: ResumesTooOften
+effect Ask where
+  ask : () -> Int
+
+handle ask () with
+  ask u k -> k 1 + k 2
+%%%
+-- effects, a hidden type of an equation under with: EffectEscapes
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+h : Pack -> Int ! Exn Int
+h p with p
+  ... | Mk x = 1 + throw x
+
+handle h (pack 0) with
+  throw e k -> e
+%%%
+-- linear, used twice: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : MArray Int -> (MArray Int, MArray Int)
+f m = (m, m)
+%%%
+-- linear, not used: UsageMismatch
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : MArray Int -> Int
+f m = 1
+%%%
+-- linear, used in one alternative: UsageMismatch
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : Bool -> MArray Int -> Maybe (MArray Int)
+f b m = if b then Just m else Nothing
+%%%
+-- linear, in data, used twice: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+data Held = Held (MArray Int)
+
+f : Held -> (Held, Held)
+f h = (h, h)
+%%%
+-- linear, in a box: LinearBox, LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : MArray Int -> (MArray Int) []
+f m = [m]
+%%%
+-- linear, given to what uses it twice: LinearInstance
+use Std.Collections.MArray (MArray, new, write, read)
+
+twice : {a : Type} -> (x : [] a) -> (a, a)
+twice x = (x, x)
+
+f : () -> (MArray Int, MArray Int)
+f u = twice (new 1 0)
+%%%
+-- linear, at the top level: LinearTopLevel
+use Std.Collections.MArray (MArray, new, write, read)
+
+m : MArray Int
+m = new 1 0
+%%%
+-- linear, said to be used freely: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : (m : [] MArray Int) -> (MArray Int, MArray Int)
+f m = (m, m)
+%%%
+-- linear, in a pair said to be used freely: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : (p : [] (MArray Int, Int)) -> ((MArray Int, Int), (MArray Int, Int))
+f p = (p, p)
+%%%
+-- linear, used twice by a let: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : MArray Int -> (MArray Int, MArray Int)
+f m = let n = m in (n, n)
+%%%
+-- linear, used twice by a function inside: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : MArray Int -> (MArray Int, MArray Int)
+f m = go m
+  where
+    go : MArray Int -> (MArray Int, MArray Int)
+    go n = (n, n)
+%%%
+-- linear, across what may go on twice: LinearAcrossMany
+use Std.Collections.MArray (MArray, new, write, read)
+
+effect Choose where
+  @many flip : () -> Bool
+
+f : MArray Int -> MArray Int ! Choose
+f m = let b = flip () in m
+%%%
+-- linear, a type that is worked out: LinearUsage
+use Std.Collections.MArray (MArray, new, write, read)
+
+Pick : Bool -> Type
+Pick True = MArray Int
+Pick False = Int
+
+f : Pick True -> (Pick True, Pick True)
+f m = (m, m)
+%%%
+-- linear, data that is linear: FieldUsage
+@linear
+data T = A Int
+
+f : T -> Int
+f (T.A n) = n + n
+%%%
+-- grades, one, used twice: UsageMismatch
+f : (x : [1] Int) -> Int
+f x = x + x
+%%%
+-- grades, one, not used: UsageMismatch
+f : (x : [1] Int) -> Int
+f x = 2
+%%%
+-- grades, none, used: UsageMismatch
+f : (x : [0] Int) -> Int
+f x = x
+%%%
+-- grades, none, matched on: UsageMismatch
+f : (x : [0] Bool) -> Int
+f True = 1
+f False = 2
+%%%
+-- grades, two at most, used three times: UsageMismatch
+f : (x : [0..2] Int) -> Int
+f x = x + x + x
+%%%
+-- grades, one, given to what uses it freely: UsageMismatch
+dup : (x : [] Int) -> Int
+dup x = x + x
+
+f : (x : [1] Int) -> Int
+f x = dup x
+%%%
+-- grades, one, by a let: UsageMismatch
+f : (x : [1] Int) -> Int
+f x = let y = x in y + y
+%%%
+-- grades, a field used twice: FieldUsage
+data T = A Int
+
+f : (t : [1] T) -> Int
+f (T.A n) = n + n
+%%%
+-- grades, an implicit one that is run: UsageMismatch
+f : {n : Int} -> Int
+f {n} = n
+%%%
+-- grades, in a clause: UsageMismatch
+effect E where
+  op : (x : [1] Int) -> Int
+
+f : () -> Int ! E
+f u = op 1
+
+y = handle f () with
+  op x k -> k (x + x)
+%%%
+-- types, another type: Mismatch
+f : Int -> String
+f n = n
+%%%
+-- types, one that is two: Mismatch
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+bad : Same Z (S Z)
+bad = Same.Refl
+%%%
+-- types, numbers that are not equal: Mismatch
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+bad : Same (1 : Int) 2
+bad = Same.Refl
+%%%
+-- types, every number is the next: Mismatch
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+bad : (n : N) -> Same n (S n)
+bad n = Same.Refl
+%%%
+-- types, two captures of one recursion: Mismatch
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+f : N -> N -> N
+f n m = let { g : N -> N; g Z = n; g (S k) = g k } in g m
+
+bad : (m : N) -> Same (f Z m) (f (S Z) m)
+bad m = Same.Refl
+%%%
+-- types, two instances: Mismatch
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+trait Num2 (a : Type) where
+  num : N
+
+instance ia : Num2 Int where
+  num = Z
+
+instance ib : Num2 Int where
+  num = S Z
+
+bad : Same (num @{ia}) (num @{ib})
+bad = Same.Refl
+%%%
+-- types, a value of no type: Mismatch
+data Void
+
+bad : Void
+bad = ()
+%%%
+-- types, an abstract type is Int: Mismatch
+f : {a : Type} -> a -> Int
+f x = x
+%%%
+-- types, Type in Type: UniverseTooLarge
+id : {a : Type} -> a -> a
+id x = x
+
+y = id Type
+%%%
+-- types, a type in a small one: LargeField
+data T = A Type
+%%%
+-- types, no such instance: NoInstance
+data T = A
+
+x : Bool
+x = T.A == T.A
+%%%
+-- types, impossible, and it is not, for a Void: NotImpossible
+data Void
+
+f : Bool -> Void
+f True impossible
+%%%
+-- types, a case left out: MissingCases
+data N = Z | S N
+
+use N.*
+
+f : N -> Int
+f Z = 0
+f (S (S n)) = 1
+%%%
+-- types, a case left out of a proof: MissingCases
+data N = Z | S N
+
+use N.*
+
+data Le : N -> N -> Type where
+  LeZ : {n : N} -> Le Z n
+  LeS : {n m : N} -> Le n m -> Le (S n) (S m)
+
+f : (n : N) -> (m : N) -> Le n m -> Int
+f Z m Le.LeZ = 0
+%%%
+-- types, a case left out by a guard: MissingCases
+f : Int -> Int
+f n | n < 0 = 1
+%%%
+-- types, impossible, and it is not: NotImpossible
+f : Bool -> Int
+f True = 1
+f False impossible
+%%%
+-- types, what is not a function: NotAFunction
+f : Int -> Int
+f n = n 2
+%%%
+-- types, an observation left out: MissingDestructors
+codata S where
+  Hd : S -> Int
+  Tl : S -> Int
+
+s : S
+s.Hd = 1
+%%%
+-- types, a type that goes by what has effects: EffectfulLetEscapes
+data T : Int -> Type where
+  A : (x : Int) -> T x
+
+n : () -> Int ! Div
+n u = n u
+
+let x = n () in T.A x

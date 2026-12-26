@@ -4,6 +4,7 @@
 .repl_history
 .idyll_history
 target
+*.snap.new
 .repos
 *.OLD
 line-count.sh

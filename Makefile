@@ -6,7 +6,7 @@ all: build
 # target/ at the root (see .cargo/config.toml):
 #   compiler/      the compiler, one crate per pass; the command is `idyllic`
 #   idyll-eval/    the reference interpreter the compiler is tested against
-#   idyll-props/   property tests of the compiler (docs/TESTING.md)
+#   idyll-props/   properties and snapshots of the compiler (docs/TESTING.md)
 #   idyll-driver/  the `idyll` command: the REPL, and the build system
 COMPILER := cd compiler && cargo
 EVAL := cd idyll-eval && cargo

@@ -1,6 +1,6 @@
 [package]
 name = "idyll-props"
-description = "Property tests of the compiler: what holds of every program"
+description = "Properties and snapshots of the compiler: what holds of every program, and what is said of it"
 version = "0.0.0"
 edition = "2021"
 license = "BSD-3-Clause"
@@ -13,12 +13,12 @@ publish = false
 [workspace]
 
 [dependencies]
+idyll-eval = { path = "../idyll-eval" }
 idyllic = { path = "../compiler/idyllic" }
 idyllic-ast = { path = "../compiler/idyllic-ast" }
 idyllic-builtins = { path = "../compiler/idyllic-builtins" }
 idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }
-idyllic-format = { path = "../compiler/idyllic-format" }
 idyllic-hir = { path = "../compiler/idyllic-hir" }
 idyllic-layout = { path = "../compiler/idyllic-layout" }
 idyllic-lexer = { path = "../compiler/idyllic-lexer" }
@@ -27,11 +27,13 @@ idyllic-rename = { path = "../compiler/idyllic-rename" }
 idyllic-scc = { path = "../compiler/idyllic-scc" }
 idyllic-span = { path = "../compiler/idyllic-span" }
 idyllic-typecheck = { path = "../compiler/idyllic-typecheck" }
+idyllic-world = { path = "../compiler/idyllic-world" }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # the driver's tools: the language server, the build, the lock (tests/tools)
 idyll-driver = { path = "../idyll-driver" }
+idyllic-format = { path = "../compiler/idyllic-format" }
 idyllic-lint = { path = "../compiler/idyllic-lint" }
 # with no `cargo insta`: INSTA_UPDATE=always writes them (docs/TESTING.md)
 insta = { version = "1.49", default-features = false }

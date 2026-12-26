@@ -23,7 +23,7 @@ pub enum Edit {
     /// Something written in place of a token.
     Replace { at: usize, what: usize },
     /// A piece of another program written before a token.
-    Splice { at: usize, from: usize, start: usize, len: usize },
+    Splice { at: usize, from: u64, start: usize, len: usize },
     /// A line indented by more or less.
     Indent { line: usize, by: i8 },
     /// A line and the ones after it indented by more or less.
@@ -49,15 +49,15 @@ const WORDS: &[&str] = &[
 /// A program and what is done to it.
 #[derive(Debug, Clone)]
 pub struct Mutant {
-    pub seed: usize,
+    /// a number that names the program ([`seeds::pick`])
+    pub seed: u64,
     pub edits: Vec<Edit>,
 }
 
 impl Mutant {
     /// The program it starts from.
     pub fn seed(&self) -> &'static Seed {
-        let seeds = seeds::short();
-        &seeds[self.seed % seeds.len()]
+        seeds::pick(self.seed)
     }
 
     /// The text it comes to.
@@ -69,8 +69,7 @@ impl Mutant {
 /// A program of the corpora or a file of the repository, with at most `most`
 /// changes made to it; none is the first thing one shrinks to.
 pub fn mutant(most: usize) -> impl Strategy<Value = Mutant> {
-    (any::<prop::sample::Index>(), prop::collection::vec(edit(), 0..=most))
-        .prop_map(|(seed, edits)| Mutant { seed: seed.index(seeds::short().len()), edits })
+    (any::<u64>().no_shrink(), prop::collection::vec(edit(), 0..=most)).prop_map(|(seed, edits)| Mutant { seed, edits })
 }
 
 /// Any one change.
@@ -83,7 +82,7 @@ pub fn edit() -> impl Strategy<Value = Edit> {
         2 => (place.clone(), place.clone()).prop_map(|(a, b)| Edit::Swap { a, b }),
         4 => (place.clone(), what.clone()).prop_map(|(at, what)| Edit::Insert { at, what }),
         3 => (place.clone(), what).prop_map(|(at, what)| Edit::Replace { at, what }),
-        2 => (place.clone(), place.clone(), place.clone(), 1usize..12).prop_map(|(at, from, start, len)| Edit::Splice { at, from, start, len }),
+        2 => (place.clone(), any::<u64>().no_shrink(), place.clone(), 1usize..12).prop_map(|(at, from, start, len)| Edit::Splice { at, from, start, len }),
         3 => (place.clone(), -4i8..=4).prop_map(|(line, by)| Edit::Indent { line, by }),
         3 => (place.clone(), 1usize..8, -4i8..=4).prop_map(|(line, lines, by)| Edit::Shift { line, lines, by }),
         2 => place.clone().prop_map(|line| Edit::Join { line }),
@@ -126,7 +125,7 @@ impl Edit {
             Edit::Insert { at, what } => covering(text, at, 1).map(|(s, _)| put(s, s, &format!("{} ", WORDS[what % WORDS.len()]))),
             Edit::Replace { at, what } => covering(text, at, 1).map(|(s, e)| put(s, e, WORDS[what % WORDS.len()])),
             Edit::Splice { at, from, start, len } => {
-                let other = &seeds::short()[from % seeds::short().len()].text;
+                let other = &seeds::pick(from).text;
                 covering(text, at, 1).zip(covering(other, start, len)).map(|((s, _), (from, to))| put(s, s, &format!("{} ", &other[from..to])))
             }
             Edit::Indent { line, by } => Some(shifted(text, line, 1, by)),
