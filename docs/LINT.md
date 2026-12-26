@@ -17,15 +17,17 @@ idyll lint [PATHS] [--fix] [--unsafe-fixes] [--deny WHAT] [--json]
 
 `PATHS` are files or directories, as for `idyll fmt`: a directory means
 every `.idl` under it, but for what is built (`target`) and what is hidden.
-The default is `.`.
+The default is `.`. A literate module (`.lidl`) is not linted yet: it is
+listed among the files skipped.
 
 ## Rules
 
-Each rule is one rule of section 2 of the style guide, and its help links
-back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path`,
-`ctor-prefix`, `pipe` and `unused-binder` are built. `codata-case` needs no check: the parser already
-refuses a lower-case destructor, so its name is known (an `@allow` of it is
-no mistake) and it finds nothing.
+Each rule is one rule of section 2 of the style guide, and its help links back
+to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path`,
+`ctor-prefix`, `pipe`, `unused-binder` and `default-grade` are built.
+`codata-case` needs no check: the parser already refuses a lower-case
+destructor, so its name is known (an `@allow` of it is no mistake) and it
+finds nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|
@@ -33,10 +35,11 @@ no mistake) and it finds nothing.
 | `let-chain` | one `let` block, not `let ... in let` | warning | safe |
 | `repeated-path` | `use` a module whose full path is written twice | warning | unsafe (it picks a name) |
 | `ctor-prefix` | constructors don't repeat their type's name | warning | rename, private types only |
-| `codata-case` | codata destructors are upper case | warning | rename, private types only |
+| `codata-case` | codata destructors are upper case | none: a parse error | none |
 | `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
 | `pipe` | a chain of three or more calls on one value is written with `\|>` | warning, hint without a safe fix | safe where the steps are given values, unsafe otherwise |
 | `unused-binder` | a type names an argument only when a later part of it uses the name | warning | safe |
+| `default-grade` | the grade `[]` is written only where the binder wouldn't have it anyway | warning | safe |
 
 A hint is advice: an editor draws it faintly, and it never fails a run.
 
@@ -52,9 +55,9 @@ It stays quiet where the style guide keeps the `if`:
 
 - the `if` is inside a larger expression;
 - the equation has guards or a `with` already, or no parameter;
-- the equation has a `where` that binds a value: the parser puts a `where`
-  around each guard (`with_where`), so the value would be worked out again
-  for each one;
+- the equation has a `where` that binds a value (`where_is_functions`). The
+  value is worked out once under guards that end in `otherwise`, so these
+  could be guards too: the rule is more careful than it has to be;
 - the body is `let ... in if ...`, which guards can't see;
 - a condition is a parameter the signature binds by name, as `b` in
   `choose : (b : Bool) -> Of b`: an `if` on it refines the type, and a guard
@@ -67,24 +70,25 @@ closure, which runs the same but lowers to different Cut.
 
 ### `compare-plus-one`
 
-Fires on `a < b + 1`, `a + 1 <= b`, `a <= b - 1` and `a > b - 1` where the
-checker says `a` is an `Int` and the comparison stands alone in its
+A decision of the design (2026-12-24) with no rule of its own in the style
+guide yet. Fires on `a < b + 1`, `a + 1 <= b`, `a <= b - 1` and `a > b - 1`
+where the checker says `a` is an `Int` and the comparison stands alone in its
 operator chain, or beside `and`, `or` or a pipe. Quiet on `Float`, where the
-two differ, and where the checker has nothing to say (a file being typed,
-a package with errors). `Int` wraps, so at the largest `Int` `b + 1` is the
-smallest and the two differ: the fix is safe only where what is given or
-taken the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and
-unsafe otherwise. Its safety is that arithmetic, not the corpus check,
-since the fix changes the sums the program does.
+two differ, and where the checker has nothing to say (a file being typed, a
+package with errors). `Int` wraps, so at the largest `Int` `b + 1` is the
+smallest and the two differ: the fix is safe only where what is given or taken
+the 1 is a literal that does not wrap (`a < 9 + 1` to `a <= 9`), and unsafe
+otherwise. Its safety is that arithmetic, not the corpus check, since the fix
+changes the sums the program does.
 
 ### `pipe`
 
-The style guide's "Pipes for a chain of calls on one value": where a value goes through one function after
-another, it is written first and piped through them, as an object
-language's `.` chain reads (Chris, 2026-12-24). The rule fires on three or
-more calls, one inside the next, each given the one inside it as its last
-argument: `sum (map sq (filter even xs))` is `xs |> filter even |> map sq
-|> sum`, and `f a (g b (h x))` is `x |> h |> g b |> f a`. Two calls,
+The style guide's "Pipes for a chain of calls on one value": where a value
+goes through one function after another, it is written first and piped through
+them, as an object language's `.` chain reads (Chris, 2026-12-24). The rule
+fires on three or more calls, one inside the next, each given the one inside
+it as its last argument: `sum (map sq (filter even xs))` is `xs |> filter even
+|> map sq |> sum`, and `f a (g b (h x))` is `x |> h |> g b |> f a`. Two calls,
 `showInt (length xs)`, are left alone.
 
 A step is a function's name, a path in front of it or not, given what it
@@ -249,6 +253,36 @@ It stays quiet where the name may be needed:
 A name in a type is no part of the program: the corpus check makes 597 of
 these fixes and the Cut is the same.
 
+### `default-grade`
+
+Fires on a binder that says `[]`, in a type, a lambda or an equation, when
+it would have that grade saying nothing. The tree can't tell: a definition's
+own parameter has its grade worked out from the body, so `[]` on one that is
+used once makes the type another type. So the rule asks the checker
+(`Facts::grade_unneeded`), which checks each definition with a `[]` in it
+again, on a copy of itself, with every `[]` taken as not written
+(`unwritten.rs` in `idyllic-typecheck`). Those whose grade comes to anything
+else are kept and the definition is tried again, until the rest all come to
+`[]`. A program being compiled is not checked twice: only the linter and the
+language server ask, and the server only of the part being edited.
+
+It stays quiet, as the grade there says something, on:
+
+- a parameter its definition uses at most once, which would be `[1]` or
+  `[0..1]`;
+- an implicit argument, `{n : [] Nat}`, erased without it;
+- a constructor's own field, and the value a codata destructor observes,
+  which have other defaults;
+- a binder of a linear type, and any in a `@linear` module, `[1]` without it.
+
+It is quiet too on a definition with an error, and on a `[]` needed only
+because another in the same recursive group is kept.
+
+The fix takes `[]` out. Grades are not in the Cut, so the corpus check also
+holds this rule to the types: it makes 363 fixes, and no definition's type
+changes. Where what is left is a name nothing uses, `(x : a) -> b`,
+`unused-binder` finds it on the next run.
+
 ### `let-chain`
 
 Fires where the body after a `let` block's `in` is a `let`, and makes one
@@ -317,8 +351,8 @@ The file is linted again, and what is left is said.
 
 A rule's fix is labelled safe only once the corpus check has shown it
 gives the same program: `compiler/idyllic-lint/tests/corpus.rs` makes
-every safe fix the rules find in the compiler's corpora (about 1,400
-programs), lowers each program changed before and after, and compares the
+every safe fix of `guards` and `let-chain` in the compiler's corpora (about
+1,400 programs), lowers each program changed before and after, and compares the
 Cut definition by definition, local and generated names numbered afresh.
 Any difference demotes the fix until the rule is narrowed. The rules
 themselves are held to golden files, `tests/golden/<rule>/`: each case's
@@ -367,7 +401,7 @@ grammar can't read (a grammar macro's examples), is skipped and listed.
 The run fails if a file can't be read, a `[lint]` table or `--deny` names
 no lint, or an error is found. `--deny warnings` fails it on any warning
 too; `--deny guards` makes that rule's warnings errors. A hint never fails
-it.
+it. CI denies a rule once its sweep of idyll-org has merged: `pipe`, so far.
 
 ## In the editor
 
@@ -389,5 +423,5 @@ the same crate.
 
 IdyllBoot/ has no lossless tree or formatter yet, so the linter is Rust only
 for now; it is held to golden tests so that IdyllBoot/ can port it once it has
-a formatter. IdyllBoot/'s parser will need to pass over `@allow` as the Rust
-one does.
+a formatter. IdyllBoot/'s parser refuses `@allow`, which it will need to
+pass over as the Rust one does.

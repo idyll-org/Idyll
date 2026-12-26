@@ -28,6 +28,7 @@
 //! tries each `Just` in turn against what that `size` takes. A constructor
 //! in a pattern is chosen by the type of what it is matched against.
 
+use super::value::Elim;
 use super::*;
 use hir::TermKind;
 
@@ -83,15 +84,50 @@ impl Checker {
         }
         // a question the trial put off that can be answered by its end, and
         // is answered no, is a mismatch as much as one said at once: `Box
-        // Int` is no `Tagged ?a`, once `?a` is `Int`
+        // Int` is no `Tagged ?a`, once `?a` is `Int`; and one that has only
+        // one answer, whatever is found out later, is answered now: `P Int`
+        // is no `Q ?a`
         let refused = self.postponed.split_off(mark).into_iter().any(|p| {
             !self.subtype(p.lvl, p.actual.clone(), p.expected.clone())
-                && !self.stuck_within(p.lvl, &p.actual, 3)
-                && !self.stuck_within(p.lvl, &p.expected, 3)
+                && (self.differ(p.lvl, &p.actual, &p.expected)
+                    || !self.stuck_within(p.lvl, &p.actual, 3) && !self.stuck_within(p.lvl, &p.expected, 3))
         });
         let fits = self.errors.len() == before && !refused;
         *self = saved;
         fits
+    }
+
+    /// Whether two types differ whatever their metas turn out to be: each is
+    /// headed by a type that is settled, and not by the same one, or
+    /// something they hold in the same place differs (`List (P Int)` and
+    /// `List (Q ?a)`). What may still compute to another type, `Col ?p a`,
+    /// differs from nothing yet.
+    fn differ(&self, lvl: Lvl, a: &VTy, b: &VTy) -> bool {
+        let (a, b) = (self.force(a.clone()), self.force(b.clone()));
+        // whether a constant is a type of its own, and not a definition
+        let declared = |u: &usize| {
+            self.datas.contains_key(u) || self.codatas.contains_key(u) || self.natives.get(u).is_some_and(|n| n.native.is_type())
+        };
+        let settled = |v: &Value| match v {
+            Value::Opaque(u, _, _) => declared(u),
+            Value::LitTy(_) | Value::Pi { .. } => true,
+            _ => false,
+        };
+        match (&*a, &*b) {
+            // (a pure type may be wanted with effects)
+            (Value::Comp(a, _), Value::Comp(b, _)) => self.differ(lvl, a, b),
+            (Value::Comp(a, _), _) => self.differ(lvl, a, &b),
+            (_, Value::Comp(b, _)) => self.differ(lvl, &a, b),
+            (Value::Pi { name, dom: d1, cod: c1, .. }, Value::Pi { dom: d2, cod: c2, .. }) => {
+                let x = vvar(lvl, name.clone());
+                self.differ(lvl, d1, d2) || self.differ(lvl + 1, &self.apply(c1, x.clone()), &self.apply(c2, x))
+            }
+            (Value::Opaque(u, _, sa), Value::Opaque(v, _, sb)) if u == v => {
+                declared(u) && sa.iter().zip(sb).any(|pair| matches!(pair, (Elim::App(x), Elim::App(y)) if self.differ(lvl, x, y)))
+            }
+            (Value::LitTy(a), Value::LitTy(b)) => a != b,
+            (a, b) => settled(a) && settled(b),
+        }
     }
 
     /// The meanings of the name heading `t` that fit.
@@ -114,8 +150,11 @@ impl Checker {
         Some(match fits[..] {
             [u] => self.elaborate_as(ctx, t, head, u, wanted),
             [] => {
-                let wanted = wanted.map(|ty| self.quote(ctx.lvl, ty.clone()));
-                self.no_meaning(ctx, head, wanted);
+                let shown = wanted.and_then(|ty| self.shown_wanted(ctx, ty));
+                self.no_meaning(ctx, head, shown);
+                if let Some(ty) = wanted {
+                    self.abandon(ty);
+                }
                 (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown())
             }
             // more than one: wait for the rest of the definition to say

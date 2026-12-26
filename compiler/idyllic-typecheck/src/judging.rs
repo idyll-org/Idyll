@@ -78,11 +78,18 @@ pub(super) struct Recursions {
 }
 
 impl Recursions {
-    pub(super) fn of(p: &CompiledPackage, ctx: &Ctx) -> Recursions {
-        let before = ctx.binders.iter().enumerate().take(p.base).map(|(l, b)| Some((b.key?, ctx.slot_name(l).clone())));
+    /// Those of `p`, whose code starts after the builtins and the primitives,
+    /// which `ctx` has, and the prelude's own definitions, `prelude`, which
+    /// come next in every package's context but are not in `ctx` yet when a
+    /// package is imported.
+    pub(super) fn of(p: &CompiledPackage, ctx: &Ctx, prelude: &[(usize, String)]) -> Recursions {
+        let builtin = ctx.binders.iter().enumerate().map(|(l, b)| Some((b.key?, ctx.slot_name(l).clone())));
+        let before = builtin.chain(prelude.iter().cloned().map(Some)).take(p.base);
+        let top: Vec<_> = before.chain(p.lets.iter().map(|(u, name, _)| Some((*u, name.clone())))).collect();
+        debug_assert_eq!(top.len(), p.base + p.lets.len(), "`{}` starts after the prelude", p.name);
         Recursions {
             defs: p.rec_defs.iter().map(|d| (d.unique, d.clone())).collect(),
-            top: before.chain(p.lets.iter().map(|(u, name, _)| Some((*u, name.clone())))).collect(),
+            top,
             solutions: p.meta_solutions.clone(),
         }
     }

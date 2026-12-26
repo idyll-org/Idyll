@@ -46,7 +46,10 @@ serde_json = "1"
 crossbeam-channel = "0.5"
 # The notebook's cells, edited in place.
 ropey = "1.6"
+
 # A notebook deleted from the start screen, moved to the system's trash.
+# (Android has none, and the crate does not build for it.)
+[target.'cfg(not(target_os = "android"))'.dependencies]
 trash = "5.4"
 
 # Every test binary compiles Std, once a process, and unoptimised that alone

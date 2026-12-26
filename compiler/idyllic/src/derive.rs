@@ -1,42 +1,62 @@
-//! Derives written in Idyll: `@derive(Lexer)` on a data type runs
-//! `deriveLexer`, an ordinary Idyll function from a package this one depends
-//! on, while the package is compiled (docs/ELAB.md).
+//! Derives written in Idyll: `@derive(Lexer)` on a data type runs the
+//! function that `@derive_macro(Lexer)` makes the derive `Lexer`, an
+//! ordinary Idyll function from a package this one depends on, while the
+//! package is compiled (docs/ELAB.md).
 //!
 //! It happens between parsing and renaming. For each data type with such a
 //! derive:
 //!
-//! 1. the declaration is written as an Idyll expression that builds its
+//! 1. the derive is found as the renamer finds any name, through the
+//!    module's `use`s or by its path ([`find`]);
+//! 2. the declaration is written as an Idyll expression that builds its
 //!    `Std.Elab.Data` value ([`reflect_data`]);
-//! 2. a program of one expression, `Std.Elab.runDerive deriveLexer (..) n`,
-//!    with the module's `use`s of other packages in front of it, is checked
-//!    against the package's dependencies and linked with them;
-//! 3. it is run on the reference interpreter (`idyll-eval`), which answers
+//! 3. a program of one expression, `Std.Elab.runDerive f (..) n`, is checked
+//!    against the package's dependencies and linked with them, `f` being the
+//!    derive's function;
+//! 4. it is run on the reference interpreter (`idyll-eval`), which answers
 //!    the declarations the derive wrote, rendered as source by
 //!    `Std.Elab.render`, or how the derive gave up;
-//! 4. that source is read as a file of its own, `<derived Lexer for Token>`,
+//! 5. that source is read as a file of its own, `<derived Lexer for Token>`,
 //!    and its declarations are added to the module, beside the data type.
 //!
 //! Renaming and type checking then see one module, and hold what a derive
 //! wrote to every rule that what is written by hand is held to.
 
 use crate::pipeline::{self, Deps, Options, PackageSource, Stage};
-use idyllic_ast::{Ctor, Data, Ident, Icit, LAttr, LData, LTerm, Lit, Program, Term, Use, Visibility};
+use idyllic_ast::{Ctor, Data, Ident, Icit, LAttr, LData, LTerm, Lit, Program, Term, Visibility};
 use idyllic_diagnostics::Diagnostic;
 use idyllic_parser::Fixities;
+use idyllic_rename::{self as rename, DerivesUsed as Found, NoDerive};
 use idyllic_span::{SourceMap, Span};
+use idyllic_typecheck::packages::CompiledPackage;
 
 /// The steps a derive may take before it is taken to have run away (it runs
 /// in every build and in the editor, as a macro does). Scythe's lexer
 /// derive, which builds a minimised automaton, takes about 3 · 10^8.
 const FUEL: u64 = 2_000_000_000;
 
+/// What the derives of a package mean: `programs` are its modules, as
+/// parsed, all of them, since one may give on with `@pub use` what another
+/// brings in.
+pub(crate) fn find(package: &PackageSource, deps: Deps<'_>, programs: &[&Program]) -> Found {
+    if !programs.iter().any(|p| has_derives(p)) {
+        return Found::new();
+    }
+    let modules: Vec<rename::ModuleSource<'_>> =
+        package.modules.iter().zip(programs).map(|(m, program)| rename::ModuleSource { path: m.path.clone(), program, dir: None }).collect();
+    let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
+    rename::find_derives(&package.name, &modules, &direct, deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE))
+}
+
 /// Run every derive in `programs` (the package's modules, as parsed), adding
 /// what each writes to its module. What goes wrong is reported in
 /// `diagnostics`, and what the derives wrote is in `sources`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn expand(
     package: &PackageSource,
     deps: Deps<'_>,
     opts: &Options,
+    found: &Found,
     programs: &mut [Program],
     fixities: &Fixities,
     sources: &mut SourceMap,
@@ -45,13 +65,13 @@ pub(crate) fn expand(
     if !programs.iter().any(has_derives) {
         return;
     }
-    let mut run = Runner { package, deps, opts, fixities, sources, diagnostics, fresh: 0 };
-    for program in programs.iter_mut() {
-        run.module(program, &[]);
+    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0 };
+    for (m, program) in package.modules.iter().zip(programs.iter_mut()) {
+        run.module(&mut m.path.clone(), program);
     }
 }
 
-fn has_derives(p: &Program) -> bool {
+pub(crate) fn has_derives(p: &Program) -> bool {
     p.datas.iter().any(|d| !d.node.derives.is_empty()) || p.modules.iter().any(|(_, m)| has_derives(m))
 }
 
@@ -59,6 +79,7 @@ struct Runner<'a, 'd> {
     package: &'a PackageSource,
     deps: Deps<'d>,
     opts: &'a Options,
+    found: &'a Found,
     fixities: &'a Fixities,
     sources: &'a mut SourceMap,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -67,29 +88,63 @@ struct Runner<'a, 'd> {
     fresh: i64,
 }
 
+/// The package the program that runs a derive finds its function in, which
+/// has a name no package can: `Derive'.run`.
+const RUN: &str = "Derive'";
+
 impl Runner<'_, '_> {
-    /// The derives of a module and of the modules written inside it, with
-    /// `outer` the `use`s of the modules around it.
-    fn module(&mut self, program: &mut Program, outer: &[Use]) {
-        let mut uses: Vec<Use> = outer.to_vec();
-        uses.extend(program.uses.iter().map(|u| u.node.clone()));
+    /// The derives of the module at `path` and of the modules written
+    /// inside it.
+    fn module(&mut self, path: &mut Vec<String>, program: &mut Program) {
         let datas: Vec<LData> = program.datas.iter().filter(|d| !d.node.derives.is_empty()).cloned().collect();
         for data in &datas {
             for derive in &data.node.derives {
-                if let Some(written) = self.derive(data, derive, &uses) {
+                if let Some(written) = self.derive(path, data, derive) {
                     add(program, written, derive.span, self.diagnostics);
                 }
             }
         }
-        for (_, inner) in program.modules.iter_mut() {
-            self.module(inner, &uses);
+        for (name, inner) in program.modules.iter_mut() {
+            path.push(name.node.clone());
+            self.module(path, inner);
+            path.pop();
         }
+    }
+
+    /// The function `@derive(name)` runs, and its name; or nothing, and why
+    /// there is none is reported.
+    fn function(&mut self, module: &[String], name: &Ident) -> Option<(usize, String)> {
+        let short = short(&name.node);
+        let missing = NoDerive::NotInScope { from: Vec::new() };
+        let report = match self.found.get(&(module.to_vec(), name.span)).cloned().unwrap_or(Err(missing)) {
+            Ok(f) => {
+                let symbol = self.deps.all.iter().find_map(|p| p.symbols.iter().find(|(u, ..)| *u == f));
+                let called = symbol.map_or(short, |(_, _, path)| path.rsplit('.').next().unwrap_or(path));
+                return Some((f, called.to_string()));
+            }
+            Err(NoDerive::NotInScope { from }) => Diagnostic::error(format!("no derive {} in scope", name.node)).label(name.span, "used here").help(match from.first() {
+                Some(module) => format!("bring it in by its name: use {module} ({short})"),
+                None => format!(
+                    "a derive is a function marked @derive_macro({short}), of type Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab, in a package this one depends on (docs/ELAB.md)"
+                ),
+            }),
+            Err(NoDerive::Private { name: x, module }) => {
+                Diagnostic::error(format!("{x} is private to {module}")).label(name.span, "used here").help("a derive is as visible as the function that it runs: @pub, for another package to use it")
+            }
+            Err(NoDerive::Ambiguous { paths }) => Diagnostic::error(format!("two derives named {short} are in scope"))
+                .label(name.span, paths.join(" or "))
+                .help(format!("write the one meant with its path: @derive({})", paths.first().map_or(short, String::as_str))),
+            Err(NoDerive::Own) => Diagnostic::error(format!("the derive {short} is defined in this package"))
+                .label(name.span, "a derive is run while the package using it is compiled, so it comes from another"),
+        };
+        self.diagnostics.push(report);
+        None
     }
 
     /// Run `@derive(name)` on `data`: the declarations it wrote, read, or
     /// nothing if it gave up (and that is reported).
-    fn derive(&mut self, data: &LData, name: &Ident, uses: &[Use]) -> Option<Program> {
-        let function = format!("derive{}", name.node);
+    fn derive(&mut self, module: &[String], data: &LData, name: &Ident) -> Option<Program> {
+        let (unique, function) = self.function(module, name)?;
         let at = name.span;
         let reflected = match reflect_data(&data.node, self.sources) {
             Ok(r) => r,
@@ -98,28 +153,20 @@ impl Runner<'_, '_> {
                 return None;
             }
         };
-        // the program that runs it: the module's `use`s of other packages,
-        // so that the derive is found as the module would find it
-        let mut text = String::new();
-        for u in self.from_dependencies(uses) {
-            text.push_str(&render_use(u));
-            text.push('\n');
-        }
-        text.push_str(&format!("\nStd.Elab.runDerive {function} ({reflected}) {}\n", self.fresh));
+        // the program that runs it, which names the derive's function by a
+        // package of its own: the derive may be one its package only gives
+        // on, or its function's name one the module has another meaning for
+        let text = format!("Std.Elab.runDerive {RUN}.run ({reflected}) {}\n", self.fresh);
         let source = PackageSource::single(&format!("{}'derive", self.package.name), "<derive>", &text);
-        let checked = pipeline::build(&source, self.deps, self.opts, false, Stage::Link);
+        let runs = running(unique);
+        let direct: Vec<(&str, &CompiledPackage)> = self.deps.direct.iter().copied().chain([(RUN, &runs)]).collect();
+        let checked = pipeline::build(&source, Deps { direct: &direct, ..self.deps }, self.opts, false, Stage::Link);
         if let Some(problem) = checked.diagnostics.iter().find(|d| d.is_error()) {
-            let not_found = problem.message.contains("not in scope") && checked.diagnostics.iter().any(|d| mentions(d, &function));
-            let report = if not_found {
-                Diagnostic::error(format!("no derive {function} in scope for @derive({})", name.node))
-                    .label(at, format!("this runs {function}, which is not in scope here"))
-                    .help(format!("a derive is a function {function} : Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab, brought in with a `use` from a package this one depends on (docs/ELAB.md)"))
-            } else {
+            self.diagnostics.push(
                 Diagnostic::error(format!("@derive({}) could not run {function}: {}", name.node, problem.message))
                     .label(at, format!("{function} should be a Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab"))
-                    .help(problem.labels.first().map(|l| l.message.clone()).unwrap_or_default())
-            };
-            self.diagnostics.push(report);
+                    .help(problem.labels.first().map(|l| l.message.clone()).unwrap_or_default()),
+            );
             return None;
         }
         let checked = checked.checked?;
@@ -156,7 +203,7 @@ impl Runner<'_, '_> {
                 for w in warnings {
                     self.diagnostics.push(Diagnostic::warning(format!("derive {}: {w}", name.node)).label(at, w));
                 }
-                let file = format!("<derived {} for {}>", name.node, data.node.name.node);
+                let file = format!("<derived {} for {}>", short(&name.node), data.node.name.node);
                 let lexed = pipeline::lex(self.sources, &file, &written, self.diagnostics);
                 let before = self.diagnostics.len();
                 let program = pipeline::parse(&lexed, self.fixities, &self.package.cfg, self.diagnostics);
@@ -169,33 +216,22 @@ impl Runner<'_, '_> {
             }
         }
     }
-
-    /// The `use`s that bring in something of another package, which is all
-    /// the program that runs a derive can see: those whose path starts at a
-    /// package this one depends on, or at a name one of those gave (`use
-    /// Derives as D` and then `use D (deriveNames)`).
-    fn from_dependencies<'u>(&self, uses: &'u [Use]) -> Vec<&'u Use> {
-        // (the standard library's derives, `deriveReflect` among them, are
-        // every package's)
-        let mut heads: Vec<String> = self.deps.direct.iter().map(|(n, _)| n.to_string()).collect();
-        heads.push("Std".into());
-        let mut kept = Vec::new();
-        for u in uses {
-            if u.path.first().is_some_and(|head| heads.contains(&head.node)) {
-                if let Some(alias) = &u.alias {
-                    heads.push(alias.node.clone());
-                } else if let Some(last) = u.path.last() {
-                    heads.push(last.node.clone());
-                }
-                kept.push(u);
-            }
-        }
-        kept
-    }
 }
 
-fn mentions(d: &Diagnostic, name: &str) -> bool {
-    d.message.contains(name) || d.labels.iter().any(|l| l.message.contains(name))
+/// `Lexer` of `Scythe.Lexer`.
+fn short(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+/// A package that has nothing and gives one name, `run`, which is the
+/// function `unique` of some other.
+fn running(unique: usize) -> CompiledPackage {
+    CompiledPackage {
+        name: RUN.into(),
+        uniques: 0..0,
+        names: idyllic_hir::PackageNames { modules: vec![Vec::new()], exports: vec![(Vec::new(), "run".into(), unique, Visibility::Public)], ..Default::default() },
+        ..Default::default()
+    }
 }
 
 /// Take the instances a derive wrote to end, as those the compiler writes
@@ -208,7 +244,7 @@ fn vouch(written: &mut Program) {
 /// Add what a derive wrote to the module.
 fn add(program: &mut Program, mut written: Program, at: Span, diagnostics: &mut Vec<Diagnostic>) {
     vouch(&mut written);
-    let Program { datas, effects, decls, uses, visibility, terminating, judged: _, tests, exports, extracts, hints, match_patterns, linear: _, body, modules } = written;
+    let Program { datas, effects, decls, uses, visibility, terminating, judged: _, tests, exports, extracts, hints, match_patterns, derive_macros, linear: _, body, modules } = written;
     if body.is_some() {
         diagnostics.push(Diagnostic::error("a derive wrote an expression; it may only write declarations").label(at, "this derive"));
     }
@@ -223,29 +259,8 @@ fn add(program: &mut Program, mut written: Program, at: Span, diagnostics: &mut 
     program.extracts.extend(extracts);
     program.hints.extend(hints);
     program.match_patterns.extend(match_patterns);
+    program.derive_macros.extend(derive_macros);
     program.modules.extend(modules);
-}
-
-/// `use A.B (x, y)`, as written.
-fn render_use(u: &Use) -> String {
-    let mut s = String::from("use ");
-    s.push_str(&u.path.iter().map(|p| p.node.as_str()).collect::<Vec<_>>().join("."));
-    if u.glob {
-        s.push_str(".*");
-    }
-    if let Some(alias) = &u.alias {
-        s.push_str(" as ");
-        s.push_str(&alias.node);
-    }
-    if let Some(names) = &u.names {
-        let names: Vec<String> = names.iter().map(|n| binder(&n.node)).collect();
-        s.push_str(&format!(" ({})", names.join(", ")));
-    }
-    s
-}
-
-fn binder(name: &str) -> String {
-    if name.starts_with(|c: char| c.is_alphabetic() || c == '_') { name.to_string() } else { format!("({name})") }
 }
 
 // ---------------------------------------------------------------------------

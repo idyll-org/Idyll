@@ -130,6 +130,7 @@ mod termination;
 mod tests;
 pub mod typer;
 mod unify;
+mod unwritten;
 pub mod value;
 
 use self::core::{Core, Lvl, MetaVar};
@@ -570,7 +571,7 @@ pub enum TypeErrorKind {
     UnhandledEffects(Rc<Core>),
     /// an operation's type that is not `a -> b`
     OpSignature(String),
-    /// `@native` anywhere but in the prelude and Std
+    /// `@native` anywhere but in Std
     NativeOutsideStd(String),
     /// `@native` on a name no back end knows
     UnknownNative(String),
@@ -1143,9 +1144,9 @@ impl TypeError {
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))
                 .label(here, "an operation takes arguments and gives a result, as in a -> b; use () for none"),
-            TypeErrorKind::NativeOutsideStd(name) => Diagnostic::error("@native is for the prelude and Std")
+            TypeErrorKind::NativeOutsideStd(name) => Diagnostic::error("@native is for Std")
                 .label(here, format!("a native is whatever its declaration says it is, so a program declares none of its own: {name} as another type could prove anything"))
-                .help("the prelude and Std declare every native there is; use theirs"),
+                .help("Std declares every native there is; use its"),
             TypeErrorKind::UnknownNative(name) => Diagnostic::error(format!("there is no native called {name}"))
                 .label(here, "@native declares something every back end implements, and this is not one of them"),
             TypeErrorKind::NativeSignature(name, why) => {
@@ -1382,28 +1383,11 @@ impl Ctx {
         let mut ctx =
             Ctx { lvl: 0, env: Env::empty(), vars: Env::empty(), binders: Default::default(), names: Default::default(), types: Types::new(), bound: Default::default(), autos: Default::default(), splits: HashMap::new() };
         for b in Builtin::ALL {
-            // `Div` is an effect; the rest are types
-            let ty = match b {
-                Builtin::Div => Value::LitTy(Builtin::Effect),
-                _ => Value::Type(0),
-            };
-            ctx = ctx.extend(Some(b.unique()), b.name(), Rc::new(ty), BinderInfo::Defined, Rc::new(Value::LitTy(b)));
+            let ty = tc.eval(&Env::empty(), &builtin_type(b));
+            ctx = ctx.extend(Some(b.unique()), b.name(), ty, BinderInfo::Defined, Rc::new(Value::LitTy(b)));
         }
         for p in Prim::ALL {
-            // A primitive consumes each argument exactly once, so the default
-            // (linear) arrow is the right one: `Int -> Int -> Int`.
-            let (args, ret) = p.signature();
-            let ty = args.iter().rev().fold(Rc::new(Core::LitTy(ret)), |acc, a| {
-                Rc::new(Core::Pi {
-                    name: "_".into(),
-                    icit: Icit::Explicit,
-                    grade: Core::grade(Grade::ONE),
-                    in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
-                    dom: Rc::new(Core::LitTy(*a)),
-                    cod: acc,
-                })
-            });
-            let ty = tc.eval(&Env::empty(), &ty);
+            let ty = tc.eval(&Env::empty(), &prim_type(p));
             ctx = ctx.extend(Some(p.unique()), p.name(), ty, BinderInfo::Defined, Rc::new(Value::Prim(p, Vec::new())));
         }
         ctx
@@ -1856,6 +1840,9 @@ pub struct Checker {
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
+    /// Which grades `[]` need not have been written, if that was asked (see
+    /// [`unwritten`]).
+    unwritten: Option<unwritten::Unwritten>,
 }
 
 /// A parameter's grade being worked out: how many variables its meta is
@@ -1968,8 +1955,6 @@ pub struct Declared {
     pub kind: DeclKind,
     /// its type; for a data type or an effect, its kind
     pub ty: Rc<Core>,
-    /// whether the prelude declares it
-    pub prelude: bool,
 }
 
 /// What a [`Declared`] name is.
@@ -1991,9 +1976,6 @@ pub struct TypeCheckResult {
     /// What compiling the package made, for its dependents, for a build to
     /// keep, and for linking (see [`packages`]).
     pub compiled: Option<packages::CompiledPackage>,
-    /// The prelude's own top-level definitions, as `let`s: the outermost of
-    /// any program, linked or not.
-    pub prelude_lets: Vec<(String, Rc<Core>)>,
     /// Whether the expression is `main ()`, the module having none of its
     /// own (see [`check_module`]).
     pub ran_main: bool,
@@ -2064,16 +2046,45 @@ pub struct TypeCheckResult {
     /// and a hint and what needs each other in one recursive group, and
     /// checked again: see `idyllic::pipeline`.
     pub ahead: Vec<(usize, usize)>,
+    /// The grades `[]` that need not have been written, each by the node of
+    /// the grade, with whether it is so: the binder has the grade without
+    /// it, and every type stays as it is. Empty unless
+    /// [`check_module_judged`] was asked.
+    pub unneeded_grades: HashMap<NodeId, bool>,
     /// The checker, kept to work out the types of the program's terms
     /// again for whoever lowers it (see [`typer`]).
     pub typer: typer::Typer,
+}
+
+/// The type of one of the compiler's own types: `Int : Type`. `Div` is an
+/// effect; the rest are types.
+pub fn builtin_type(b: Builtin) -> Rc<Core> {
+    Rc::new(match b {
+        Builtin::Div => Core::LitTy(Builtin::Effect),
+        _ => Core::Type(0),
+    })
+}
+
+/// The type of a primitive operation: it consumes each argument exactly
+/// once, so the default (linear) arrow is the right one, `Int -> Int -> Int`.
+pub fn prim_type(p: Prim) -> Rc<Core> {
+    let (args, ret) = p.signature();
+    args.iter().rev().fold(Rc::new(Core::LitTy(ret)), |acc, a| {
+        Rc::new(Core::Pi {
+            name: "_".into(),
+            icit: Icit::Explicit,
+            grade: Core::grade(Grade::ONE),
+            in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+            dom: Rc::new(Core::LitTy(*a)),
+            cod: acc,
+        })
+    })
 }
 
 /// Type check a renamed, SCC-ordered module.  Never fails: every problem
 /// becomes a [`TypeError`] and checking continues with an error value
 /// standing in for the offending subterm.  `node_count` sizes the type table
 /// (it is the length of the renamer's span table).
-/// The prelude's declarations are not reported among the program's own.
 ///
 /// With `entry`, a module with a `main` and no expression of its own runs
 /// `main ()`, once `main` has been found to be `() -> () ! Eff`.
@@ -2082,6 +2093,13 @@ pub struct TypeCheckResult {
 /// come in an order where each follows those it depends on.
 pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&packages::CompiledPackage]) -> TypeCheckResult {
     check_module_placed(m, node_count, entry, deps, None)
+}
+
+/// [`check_module`], for an editor or a linter: also saying which grades
+/// `[]` need not have been written ([`TypeCheckResult::unneeded_grades`]).
+/// Each definition with one is checked again without it.
+pub fn check_module_judged(m: &hir::Module, node_count: usize, entry: bool, deps: &[&packages::CompiledPackage]) -> TypeCheckResult {
+    check_module_as(m, node_count, entry, deps, None, true)
 }
 
 /// Where a program to be debugged was written: the span of each node, and
@@ -2113,6 +2131,17 @@ pub fn check_module_placed(
     entry: bool,
     deps: &[&packages::CompiledPackage],
     places: Option<Rc<Places>>,
+) -> TypeCheckResult {
+    check_module_as(m, node_count, entry, deps, places, false)
+}
+
+fn check_module_as(
+    m: &hir::Module,
+    node_count: usize,
+    entry: bool,
+    deps: &[&packages::CompiledPackage],
+    places: Option<Rc<Places>>,
+    judge: bool,
 ) -> TypeCheckResult {
     // the types of what is checked, and of the answer, are printed as the
     // root module reads them (a group of another mode says so as it goes)
@@ -2209,6 +2238,7 @@ pub fn check_module_placed(
         nat_roles: Default::default(),
         nat_plus: Default::default(),
         auto_given: false,
+        unwritten: judge.then(unwritten::Unwritten::default),
     };
     for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
         if let Some(u) = b.name.unique.filter(|u| m.hints.contains(u)) {
@@ -2243,20 +2273,30 @@ pub fn check_module_placed(
     }
     for p in deps {
         for (u, package, _) in &p.symbols {
-            tc.homes.insert(*u, format!("`{package}`"));
+            let home = if in_prelude.contains(u) { "the prelude".to_string() } else { format!("`{package}`") };
+            tc.homes.insert(*u, home);
         }
     }
     if !m.overloads.is_empty() {
         tc.name_meanings(m, deps);
     }
     let ctx = Ctx::initial(&tc);
+    // (the prelude's definitions with a slot, in order, which their code
+    // names by it: see `prelude_lets`)
+    let prelude_slots: Vec<(usize, String)> = (m.groups.iter())
+        .filter_map(|g| match g {
+            hir::BindGroup::NonRec(b) => b.name.unique.filter(|u| in_prelude.contains(u)).map(|u| (u, b.name.text.clone())),
+            _ => None,
+        })
+        .collect();
+    tc.recursions = Rc::new(deps.iter().map(|p| judging::Recursions::of(p, &ctx, &prelude_slots)).collect());
     let ctx = tc.import(&ctx, deps);
     // native types first, which the data types and effects may mention; and
     // native operations once those are known, as their types may mention them
-    // (only the prelude and Std declare any: what a native is, its type
-    // included, is taken at its word. What reads packages lets nothing but
+    // (only Std declares any: what a native is, its type included, is
+    // taken at its word. What reads packages lets nothing but
     // Std be called Std: `idyllic::stdlib::named`)
-    let trusted = |n: &&hir::NativeDecl| m.package == "Std" || n.name.unique.is_some_and(|u| in_prelude.contains(&u));
+    let trusted = |_: &&hir::NativeDecl| m.package == "Std";
     let (natives, foreign): (Vec<&hir::NativeDecl>, Vec<_>) = m.natives.iter().partition(trusted);
     let ctx = tc.declare_natives(&ctx, &natives, true);
     let ctx = tc.foreign_natives(&ctx, &foreign);
@@ -2274,6 +2314,7 @@ pub fn check_module_placed(
     // the package's hints, by their signatures, for a search to find
     // whatever order they are checked in (see `TypeCheckResult::ahead`)
     let ctx = tc.declare_hints_ahead(&ctx, m);
+    tc.forget_met();
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
     // binder left to hold the final usage to account.
@@ -2309,7 +2350,6 @@ pub fn check_module_placed(
             tc.unhandled(&ctx, b.rhs.id, rhs, &world);
         }
     }
-    let prelude: HashSet<usize> = m.prelude.values().copied().collect();
     let main = m.groups.iter().flat_map(hir::BindGroup::binds).find(|b| b.name.unique.is_some() && b.name.unique == m.main);
     let main_fits = main.map(|b| tc.check_main(&ctx, b, world.clone()));
     // what C may call, which are used whatever else is: the package's own,
@@ -2369,6 +2409,7 @@ pub fn check_module_placed(
     } else {
         body
     };
+    tc.judge_declared(m.linear_body);
     let ran_main = m.body.is_none() && body.is_some();
     let program = body.as_ref().map(|(core, _)| Checker::wrap_lets(core.clone(), lets.clone()));
     let body_type = body.as_ref().map(|(_, ty)| ty.clone());
@@ -2376,32 +2417,21 @@ pub fn check_module_placed(
     tc.check_instances(&ctx, m);
     tc.linear_top_level(&ctx, &m.groups, &owed, uses);
     tc.close_definition(&ctx, &[], &[]);
-    // the prelude's own definitions, which come first
-    let prelude_lets: Vec<(String, Rc<Core>)> = m
-        .groups
-        .iter()
-        .zip(&lets)
-        .filter(|(g, _)| g.binds().iter().all(|b| b.name.unique.is_some_and(|u| prelude.contains(&u))))
-        .filter_map(|(_, w)| w.clone())
-        .collect();
     // what the program declares: data types with their constructors, and
     // definitions (data types are renamed first, so for the order they were
     // written in, ask the span table)
     // (a constructor is reported under its type, where it lives, and a name
     // of a module other than the root under that module)
-    // (the prelude's are kept apart, for the catalog: a prelude type's
-    // constructors are the prelude's, `use`d or not)
-    let mut declared: Vec<(NodeId, String, Option<usize>, DeclKind, bool)> = Vec::new();
+    let mut declared: Vec<(NodeId, String, Option<usize>, DeclKind)> = Vec::new();
     let qualified = |x: &hir::Ident| match x.unique.and_then(|u| m.qualifiers.get(&u)) {
         Some(q) => format!("{q}.{}", x.text),
         None => x.text.clone(),
     };
-    let in_prelude = |x: &hir::Ident| x.unique.is_some_and(|u| prelude.contains(&u));
-    let named = |id: NodeId, x: &hir::Ident, kind| (id, qualified(x), x.unique, kind, in_prelude(x));
+    let named = |id: NodeId, x: &hir::Ident, kind| (id, qualified(x), x.unique, kind);
     for d in &m.datas {
         declared.push(named(d.id, &d.name, DeclKind::Type));
         let ctor = |c: &hir::CtorDecl| {
-            (c.id, format!("{}.{}", qualified(&d.name), c.name.text), c.name.unique, DeclKind::Constructor, in_prelude(&d.name))
+            (c.id, format!("{}.{}", qualified(&d.name), c.name.text), c.name.unique, DeclKind::Constructor)
         };
         declared.extend(d.ctors.iter().map(ctor));
     }
@@ -2413,42 +2443,44 @@ pub fn check_module_placed(
     declared.sort_by_key(|(id, ..)| *id);
     let catalog: Vec<Declared> = declared
         .iter()
-        .filter_map(|(id, name, unique, kind, prelude)| {
+        .filter_map(|(id, name, unique, kind)| {
             let ty = tc.without_around(tc.node_types.get(id.0)?.as_ref()?);
-            Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty, prelude: *prelude })
+            Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty })
         })
         .collect();
-    // every name the program and the prelude declare, by unique, with the
-    // package it is in and its path there, for the symbols a back end names
-    // things by: `Math.double`, `Nat.Z`, `Console.putStr`
+    // every name the program declares, by unique, with the package it is in
+    // and its path there, for the symbols a back end names things by:
+    // `Math.double`, `Nat.Z`. What the prelude gives is `Prelude`'s, by the
+    // name every program has it by (`List.Nil`, `Console.putStr`), whichever
+    // module of Std defines it: the runtimes and the lowering know it so.
     let mut symbols: HashMap<usize, (String, String)> = HashMap::new();
     {
-        let own = |u: usize| (m.uniques.0..m.uniques.1).contains(&u);
+        let given = |x: &hir::Ident| m.package == "Std" && x.unique.is_some_and(|u| in_prelude.contains(&u));
         // a package with a version is known by both: `Util@0.1.0`
         let this = match &m.version {
             Some(v) => format!("{}@{v}", m.package),
             None => m.package.clone(),
         };
-        let mut add = |x: &hir::Ident, path: String| {
-            if let Some(u) = x.unique {
-                let package = if own(u) { this.clone() } else { "Prelude".to_string() };
-                symbols.insert(u, (package, path));
-            }
+        // `x`, or what is in it: a type's constructor, an effect's operation
+        let mut add = |x: &hir::Ident, inner: Option<&hir::Ident>| {
+            let Some(u) = inner.unwrap_or(x).unique else { return };
+            let (package, home) = if given(x) { ("Prelude".to_string(), x.text.clone()) } else { (this.clone(), qualified(x)) };
+            symbols.insert(u, (package, inner.map_or(home.clone(), |i| format!("{home}.{}", i.text))));
         };
         for d in &m.datas {
-            add(&d.name, qualified(&d.name));
+            add(&d.name, None);
             for c in &d.ctors {
-                add(&c.name, format!("{}.{}", qualified(&d.name), c.name.text));
+                add(&d.name, Some(&c.name));
             }
         }
         for e in &m.effects {
-            add(&e.name, qualified(&e.name));
+            add(&e.name, None);
             for op in &e.ops {
-                add(&op.name, format!("{}.{}", qualified(&e.name), op.name.text));
+                add(&e.name, Some(&op.name));
             }
         }
         for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
-            add(&b.name, qualified(&b.name));
+            add(&b.name, None);
         }
     }
     // the unique of each top-level `let` of the program, in order
@@ -2468,7 +2500,7 @@ pub fn check_module_placed(
         .copied()
         .filter(|u| matches!(ctx.names.get(u), Some(Entry::Local(level)) if ctx.binders[*level].info == BinderInfo::Defined))
         .collect();
-    let decl_types = catalog.iter().filter(|d| !d.prelude).map(|d| (d.node, d.name.clone(), d.ty.clone())).collect();
+    let decl_types = catalog.iter().map(|d| (d.node, d.name.clone(), d.ty.clone())).collect();
     let meta_solutions: Vec<Option<Rc<Core>>> = tc
         .metas
         .iter()
@@ -2488,7 +2520,6 @@ pub fn check_module_placed(
     rec_defs.iter_mut().for_each(|d| d.core = tc.without_around(&d.core));
     let program = program.map(|p| tc.without_around(&p));
     let body_type = body_type.map(|ty| tc.without_around(&ty));
-    let prelude_lets = prelude_lets.into_iter().map(|(x, rhs)| (x, tc.without_around(&rhs))).collect();
     let meta_solutions = meta_solutions.iter().map(|c| c.as_ref().map(|c| tc.without_around(c))).collect();
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
@@ -2524,7 +2555,6 @@ pub fn check_module_placed(
     TypeCheckResult {
         body_type,
         compiled,
-        prelude_lets,
         ran_main,
         decl_types,
         program,
@@ -2550,6 +2580,7 @@ pub fn check_module_placed(
             uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
             _ => Vec::new(),
         },
+        unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }
 }

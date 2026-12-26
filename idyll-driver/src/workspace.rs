@@ -16,7 +16,7 @@
 //! util = { path = "libs/util" }   # for a member's `util = { workspace = true }`
 //!
 //! [profile.release]               # every member builds with these
-//! opt-level = 2
+//! backend = "glade"
 //! ```
 //!
 //! The root may be a package too, with a `[package]` of its own; without one
@@ -71,6 +71,10 @@ impl Workspace {
         let manifest = Manifest::load(&root)
             .map_err(|e| format!("could not read {}: {e}", shown(&root.join("Idyll.toml"))))?
             .ok_or_else(|| format!("{} has no Idyll.toml", shown(&root)))?;
+        // A virtual root is no package of any build, so nothing else would say.
+        if manifest.workspace.is_some() && !manifest.problems.is_empty() {
+            return Err(format!("{}: {}", shown(&root.join("Idyll.toml")), manifest.problems.join("; ")));
+        }
         let Some(ws) = manifest.workspace.clone() else {
             return Err(format!(
                 "{} has no `[workspace]` section",

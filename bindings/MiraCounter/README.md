@@ -12,17 +12,22 @@ counter, the plugin mira checks a language's bindings with
 
 ```idris
 @export
-mira_plugin_load : (api : Int) -> (app : Int) -> Int32 ! Process
-mira_plugin_load api app = M.load api app (\p ->
-  let transform = M.lookupComponent p "mira.Transform" in
-  ...
-  M.addSystem p "step" Stage.Update "counter_step" (Term.Writes transform :: Term.Writes counter :: Nil))
+mira_plugin_load : Int -> Int -> Int32 ! Process
+mira_plugin_load api app =
+  M.load api app (\p ->
+    let transform = M.lookupComponent p "mira.Transform"
+        counter = M.registerComponent p "test.Counter" 4 4
+        ...
+        stepping =
+          M.addSystem p "step" Stage.Update "counter_step" (Term.Writes transform :: Term.Writes counter :: Nil)
+    in ...)
 
 @export
-counter_step : (s : Int) -> (user : Int) -> () ! Process
+counter_step : Int -> Int -> () ! Process
 counter_step s user =
-  let sys = M.system s user in
-  M.forEach2 sys (\e t c -> ...)
+  let sys = M.system s user
+      ...
+  in M.forEach2 sys (\e t c -> ...)
 ```
 
 Built into a library with the Rust compiler (`STEP` replaced by a number):
@@ -30,6 +35,9 @@ Built into a library with the Rust compiler (`STEP` replaced by a number):
 ```sh
 idyllic -o libcounter.so bindings/MiraCounter
 ```
+
+`idyll build --release --target <triple>` builds the same library, in the
+package's `target/release/<triple>/`.
 
 The library has what mira looks for: `mira_plugin_abi_version`,
 `mira_plugin_load`, the plugin's systems, and the runners the bindings export
@@ -54,5 +62,4 @@ the editor. Each is a call or two over the table.
 
 mira does not build `.idl` scripts yet. To build one it would run Idyll's
 compiler on the script and these bindings as one package, built into a
-library with `idyllic -o lib<name>.so <dir>` (or `idyll build`, once it
-builds libraries too), then loaded as any plugin is.
+library with `idyllic -o lib<name>.so <dir>`, then loaded as any plugin is.

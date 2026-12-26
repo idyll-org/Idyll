@@ -10,6 +10,7 @@ use idyllic_diagnostics::Diagnostic;
 
 mod compare_plus_one;
 mod ctor_prefix;
+mod default_grade;
 mod guards;
 mod let_chain;
 mod pipe;
@@ -98,6 +99,13 @@ pub const RULES: &[Rule] = &[
         style: "\"A type names an argument only when it uses the name\"",
         anchor: "a-type-names-an-argument-only-when-it-uses-the-name",
         check: Some(unused_binder::check),
+    },
+    Rule {
+        name: "default-grade",
+        summary: "the grade `[]` is written only where the binder wouldn't have it anyway",
+        style: "\"`[]` is written only where it says something\"",
+        anchor: "-is-written-only-where-it-says-something",
+        check: Some(default_grade::check),
     },
 ];
 

@@ -5,39 +5,43 @@
 --
 --   IdyllBoot tokens FILES...    each file's tokens, laid out
 --   IdyllBoot parse FILES...     each file's program, as the parser reads it
---   IdyllBoot rename --prelude PRELUDE FILES...
---                                each file's program renamed, after the prelude
---   IdyllBoot scc --prelude PRELUDE FILES...
---                                each file's program renamed, after the
---                                prelude, and put in dependency order
---   IdyllBoot types --prelude PRELUDE FILES...
---                                each file's program checked, after the
---                                prelude: its declarations' types, its
---                                expression's, and its errors by kind
---   IdyllBoot types --std --prelude PRELUDE FILES...
+--   IdyllBoot rename --with MANIFEST FILES...
+--                                each file's program renamed, as the root
+--                                of a package `Main` that depends on the
+--                                package MANIFEST names (Std, whose
+--                                `Prelude` says what is in its scope)
+--   IdyllBoot scc --with MANIFEST FILES...
+--                                each file's program renamed, and put in
+--                                dependency order
+--   IdyllBoot types --with MANIFEST FILES...
+--                                each file's program checked: its
+--                                declarations' types, its expression's,
+--                                and its errors by kind
+--   IdyllBoot types --std --with MANIFEST FILES...
 --                                the same, each file checked as a module of
---                                Std, which may declare natives
---   IdyllBoot types --prelude PRELUDE --with MANIFEST FILES...
---                                the same, each file that does not rename
---                                after the prelude alone checked with the
---                                package MANIFEST names as its dependency
---   IdyllBoot package --prelude PRELUDE MANIFESTS...
+--                                a package called Std, which may declare
+--                                natives
+--   IdyllBoot package --with MANIFEST MANIFESTS...
 --                                each package checked, its modules renamed
 --                                and checked together, written out as a
---                                file's types are
+--                                file's types are; one called Std depends
+--                                on nothing, and any other on the packages
+--                                `--with` names
 --
 -- A manifest names a package: its name on the first line, then each
 -- module's path in it (`-` for the root, first) and its file, a line each.
---   IdyllBoot link --prelude PRELUDE --with MANIFEST FILES...
---                                each file checked as the program to run
---                                (with the package as its dependency where
---                                it does not rename without it), linked
---                                with it where it uses it, and written out
---                                as the Core that is lowered
---   IdyllBoot lower --prelude PRELUDE --with MANIFEST FILES...
+-- `--with` may be given more than once: the packages are read in order, a
+-- package called Std depending on nothing and any other on those before
+-- it, and a program depends on them all.
+--   IdyllBoot link --with MANIFEST FILES...
+--                                each file checked as the program to run,
+--                                linked with the packages it is to be
+--                                (`pipeline::to_link`), and written out as
+--                                the Core that is lowered
+--   IdyllBoot lower --with MANIFEST FILES...
 --                                the same, lowered to Cut, written as its
 --                                text
---   IdyllBoot held --prelude PRELUDE --with MANIFEST FILES...
+--   IdyllBoot held --with MANIFEST FILES...
 --                                the same, and what the checks of Cut find
 --                                of it (`check`, `each_place`, `certain`,
 --                                `copies`), each after a line with its
@@ -47,9 +51,6 @@
 --                                if it is not Cut
 --   IdyllBoot cutread FILES...   each file read as Cut, and written out
 --                                again, without its positions and names
---   IdyllBoot prelude-log --prelude PRELUDE
---                                what of the prelude the checker leaves
---                                unavailable, and any errors it finds there
 --
 -- And the driver's package model (`Driver.idl`), each file a case that
 -- says what to do:
@@ -85,13 +86,12 @@
 --   --cfg KEY      what `@cfg` conditions are tested against, as
 --                  `Cfg::key()` writes it,
 --                  `os=linux;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast,feature=gpu`;
---                  without it, that with no flags (`Cfg.fixed`). The
---                  prelude, and Std's modules, are read with its platform
---                  alone.
+--                  without it, that with no flags (`Cfg.fixed`). Std's
+--                  modules are read with its platform alone.
 --   --dir DIR      where the files are, for `includeStr`'s paths; without
 --                  it, they are taken as they are. A package's modules
 --                  are each beside their file, as the manifest names it.
---   --prelude P, --with MANIFEST, --std   as above
+--   --with MANIFEST, --std   as above
 
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
@@ -104,10 +104,10 @@ use Cfg (Cfg, fixed, platform, cfgOfKey)
 use Literal as L
 use Dump as D
 use Syntax (Program)
-use Rename (Rn, withPrelude, renameModule, renameModuleIn, renamePackage, firstUser)
-use Hir (HModule, moduleDump, orderedDump)
-use Scc (PreludeOrder, Ordered, preludeOrder, sccModule, sccModuleWith)
-use Check (Base, checkPrelude, checkProgram, checkPackage, checkEntry, preludeErrors, preludeLog)
+use Rename (renamePackage, firstUser)
+use Hir (HModule, PackageNames, moduleDump, orderedDump)
+use Scc (Ordered, sccModule, sccModuleWith)
+use Check (Base, newBase, checkPackage, checkEntry)
 use Packages (Package, Checked, emptyPackage, checkedErrors)
 use Link (linked, linkedDump)
 use Lower (loweredDump, loweredProgram, Outcome)
@@ -122,7 +122,6 @@ use Front.Parsed.*
 use Build (Ready, ready, cutCase)
 use Run (buildPackage, runPackage, runCase)
 use Driver (manifestCase, semverCase, lockCase, workspaceCase, resolveCase)
-use OrdMap as M
 use Std.Collections.Vector as V
 use Std.String as S
 
@@ -150,32 +149,39 @@ parseDump cfg src =
     Refused -> "(error)"
     Parsed p -> D.program p
 
--- `src` renamed after the prelude, written out; `(error)` if it does not
--- parse or the renamer finds anything wrong.
-renameDump : (o : Opts) -> (base : Rn) -> (src : String) -> String ! {Mut, Div, Fs}
-renameDump o base src =
+-- `src` renamed as the root of package `Main`, which depends on `deps`,
+-- written out; `(error)` if it does not parse or the renamer finds
+-- anything wrong.
+renameDump : (o : Opts) -> (deps : List Package) -> (src : String) -> String ! {Mut, Div, Fs}
+renameDump o deps src =
   case parsedOf o.oCfg src of
     Refused -> "(error)"
     Parsed p ->
-      (case renameModuleIn base o.oDir p of
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
         Nothing -> "(error)"
         Just m -> moduleDump m)
 
--- `src` renamed after the prelude and put in dependency order, written
--- out; `(error)` if it does not parse or the renamer finds anything wrong.
-sccDump
-   : (o : Opts)
-  -> (base : Rn)
-  -> (pre : PreludeOrder)
-  -> (src : String)
-  -> String ! {Mut, Div, Fs}
-sccDump o base pre src =
+-- `src` renamed and put in dependency order, written out; `(error)` if it
+-- does not parse or the renamer finds anything wrong.
+sccDump : (o : Opts) -> (deps : List Package) -> (src : String) -> String ! {Mut, Div, Fs}
+sccDump o deps src =
   case parsedOf o.oCfg src of
     Refused -> "(error)"
     Parsed p ->
-      (case renameModuleIn base o.oDir p of
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
         Nothing -> "(error)"
-        Just m -> let o = sccModule pre m in orderedDump o.oModule o.oAfter o.oGroups)
+        Just m -> let o = sccModule m in orderedDump o.oModule o.oAfter o.oGroups)
+
+-- What each package gives, by its name.
+namesOf : (deps : List Package) -> List (String, PackageNames)
+namesOf Nil = Nil
+namesOf (d :: rest) = (d.pkName, d.pkNames) :: namesOf rest
+
+-- The first unique a package that depends on `deps` may name its own
+-- things with: after all of theirs.
+after : (deps : List Package) -> Int
+after Nil = firstUser
+after (d :: rest) = let a = after rest in if d.pkEnd > a then d.pkEnd else a
 
 -- Each file's dump, after a line naming it.
 dumpAll : (dump : (src : String) -> String ! {Mut, Div, Fs}) -> (files : List String) -> () ! Eff
@@ -193,17 +199,10 @@ dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
 usage =
-  "usage: IdyllBoot (tokens | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types) [--cfg KEY] [--dir DIR] --prelude PRELUDE FILES... | IdyllBoot types --std --prelude PRELUDE FILES... | IdyllBoot types --prelude PRELUDE --with MANIFEST FILES... | IdyllBoot package --prelude PRELUDE MANIFESTS..."
+  "usage: IdyllBoot (tokens | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types | link | lower | held) [--cfg KEY] [--dir DIR] --with MANIFEST [--with MANIFEST] FILES... | IdyllBoot types --std --with MANIFEST FILES... | IdyllBoot package --with MANIFEST MANIFESTS..."
 
 -- The options after the pass.
-record Opts = {
-  oCfg : Cfg,
-  oDir : Maybe String,
-  oPrelude : Maybe String,
-  oWith : Maybe String,
-  oStd : Bool,
-  oBad : Bool
-}
+record Opts = { oCfg : Cfg, oDir : Maybe String, oWith : List String, oStd : Bool, oBad : Bool }
 
 -- The options at the front of `args`, and what is after them.
 options : (args : List String) -> (o : Opts) -> (Opts, List String) ! Div
@@ -213,21 +212,16 @@ options ("--cfg" :: key :: rest) o =
     Nothing -> options rest { o | oBad = True })
 options ("--dir" :: dir :: rest) o =
   options rest { o | oDir = (if dir == "" then Nothing else Just dir) }
-options ("--prelude" :: prelude :: rest) o = options rest { o | oPrelude = Just prelude }
-options ("--with" :: manifest :: rest) o = options rest { o | oWith = Just manifest }
+options ("--with" :: manifest :: rest) o = options rest { o | oWith = snocS o.oWith manifest }
 options ("--std" :: rest) o = options rest { o | oStd = True }
 options rest o = (o, rest)
 
+snocS : (xs : List String) -> (x : String) -> List String
+snocS Nil x = x :: Nil
+snocS (y :: rest) x = y :: snocS rest x
+
 noOptions : Opts
-noOptions =
-  Opts {
-    oCfg = fixed,
-    oDir = Nothing,
-    oPrelude = Nothing,
-    oWith = Nothing,
-    oStd = False,
-    oBad = False
-  }
+noOptions = Opts { oCfg = fixed, oDir = Nothing, oWith = Nil, oStd = False, oBad = False }
 
 main : () -> () ! Eff
 main () =
@@ -236,239 +230,151 @@ main () =
     "run" :: rest -> runPackage rest
     pass :: rest ->
       (case options rest noOptions of
-        (o, files) -> if o.oBad then badUsage () else run pass o o.oPrelude files)
+        (o, files) -> if o.oBad then badUsage () else run pass o files)
     _ -> badUsage ()
 
 badUsage : (u : ()) -> () ! Eff
 badUsage u = let _ = putErr (usage ++ "\n") in exit 2
 
-run : (pass : String) -> (o : Opts) -> (prelude : Maybe String) -> (files : List String) -> () ! Eff
-run "tokens" o prelude files = dumpAll tokensDump files
-run "parse" o prelude files = dumpAll (parseDump o.oCfg) files
-run "rename" o (Just prelude) files = renameAll o prelude files
-run "scc" o (Just prelude) files = sccAll o prelude files
-run "types" o (Just prelude) files = typesAll o o.oStd o.oWith prelude (filesIn files)
-run "package" o (Just prelude) manifests = typesAll o False Nothing prelude (packagesIn manifests)
-run "prelude-log" o (Just prelude) files = preludeLogged o prelude
-run "link" o (Just prelude) files =
-  (case o.oWith of {
-    Just manifest -> toRunAll o linkDump manifest prelude files; Nothing -> badUsage () })
-run "lower" o (Just prelude) files =
-  (case o.oWith of {
-    Just manifest -> toRunAll o lowerDump manifest prelude files; Nothing -> badUsage () })
-run "held" o (Just prelude) files =
-  (case o.oWith of {
-    Just manifest -> toRunAll o heldDump manifest prelude files; Nothing -> badUsage () })
-run "cutheld" o prelude files = dumpAll cutHeldDump files
-run "cutread" o prelude files = dumpAll cutReadDump files
-run "manifest" o prelude files = dumpAll manifestCase files
-run "semver" o prelude files = dumpAll semverCase files
-run "lock" o prelude files = dumpAll lockCase files
-run "workspace" o prelude files = dumpAll workspaceCase files
-run "resolve" o prelude files = dumpAll resolveCase files
-run "cut" o prelude files = cutAll prelude files
-run "runcase" o prelude files = runAll prelude files
-run pass o prelude files = badUsage ()
+run : (pass : String) -> (o : Opts) -> (files : List String) -> () ! Eff
+run "tokens" o files = dumpAll tokensDump files
+run "parse" o files = dumpAll (parseDump o.oCfg) files
+run "rename" o files =
+  withDeps o False (\(deps : List Package) -> dumpAll (renameDump o deps) files)
+run "scc" o files = withDeps o False (\(deps : List Package) -> dumpAll (sccDump o deps) files)
+run "types" o files =
+  withDeps o True (\(deps : List Package) ->
+    dumpInputs o (typesDump o o.oStd deps) (\(u : ()) -> deps) (filesIn files))
+run "package" o manifests =
+  dumpInputs o (\(src : String) -> "(error)") (\(u : ()) -> checkedDeps o) (packagesIn manifests)
+run "link" o files =
+  withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o linkDump deps) files)
+run "lower" o files =
+  withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o lowerDump deps) files)
+run "held" o files =
+  withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o heldDump deps) files)
+run "cutheld" o files = dumpAll cutHeldDump files
+run "cutread" o files = dumpAll cutReadDump files
+run "manifest" o files = dumpAll manifestCase files
+run "semver" o files = dumpAll semverCase files
+run "lock" o files = dumpAll lockCase files
+run "workspace" o files = dumpAll workspaceCase files
+run "resolve" o files = dumpAll resolveCase files
+run "cut" o files = cutAll files
+run "runcase" o files = runAll files
+run pass o files = badUsage ()
 
--- Each file renamed after the prelude, which is renamed once.
-renameAll : (o : Opts) -> (prelude : String) -> (files : List String) -> () ! Eff
-renameAll o prelude files =
-  case readToString prelude of
-    Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
-    Ok src ->
-      (case parsedOf (platform o.oCfg) src of
-        Parsed p -> dumpAll (renameDump o (withPrelude p)) files
-        _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+-- What is done with the packages `--with` names, read in order (see
+-- `withPackages`): checked, or with `check` false only renamed, for what
+-- their names are; refused with none, and stopped if one does not read.
+withDeps : (o : Opts) -> (check : Bool) -> (k : (deps : List Package) -> () ! Eff) -> () ! Eff
+withDeps o check k =
+  case o.oWith of
+    Nil -> badUsage ()
+    ms ->
+      (case withPackages o check ms Nil of
+        Just deps -> k deps
+        Nothing -> exit 2)
 
--- Each file renamed after the prelude and put in dependency order. What
--- the program's order wants of the prelude's is worked out once, from the
--- prelude renamed as a program of its own, after an empty one.
-sccAll : (o : Opts) -> (prelude : String) -> (files : List String) -> () ! Eff
-sccAll o prelude files =
-  case readToString prelude of
-    Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
-    Ok src ->
-      (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
-        (Parsed p, Parsed none) ->
-          let base = withPrelude p
-          in (case renameModule (withPrelude none) p of
-            Just own -> dumpAll (sccDump o base (preludeOrder base own)) files
-            Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
-        _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+-- The packages `--with` names, checked; none if one does not read.
+checkedDeps : (o : Opts) -> List Package ! Eff
+checkedDeps o = case withPackages o True o.oWith Nil of { Just deps -> deps; Nothing -> Nil }
 
--- `src` renamed after the prelude, put in dependency order and checked,
--- written out; `(error)` if it does not parse or rename. With `std`, as a
--- module of Std; with a package `with`, one that does not rename after the
--- prelude alone is renamed and checked with that package as its
--- dependency, its own things named after the package's (`with_std`).
+-- Each package a manifest names, read in order, after those read before
+-- it (`done`): one called Std depending on nothing, and any other on
+-- those. Checked, or with `check` false only renamed: what it gives, and
+-- the uniques it names its own things with.
+withPackages
+   : (o : Opts)
+  -> (check : Bool)
+  -> (ms : List String)
+  -> (done : List Package)
+  -> Maybe (List Package) ! Eff
+withPackages o check Nil done = Just done
+withPackages o check (m :: rest) done =
+  let read = (if check then packageOf o (\(u : ()) -> done) m else renamedPackageOf o done m)
+  in case read of
+    Just (d, pk) ->
+      if d == "(error)"
+        then let _ = putErr ("the package " ++ m ++ " does not rename\n") in Nothing
+        else withPackages o check rest (snocP done pk)
+    Nothing -> let _ = putErr ("the package " ++ m ++ " does not read\n") in Nothing
+
+snocP : (xs : List Package) -> (x : Package) -> List Package
+snocP Nil x = x :: Nil
+snocP (y :: rest) x = y :: snocP rest x
+
+-- `src` renamed, put in dependency order and checked, as the root of a
+-- package `Main` that depends on `deps`, its own things named after
+-- theirs; or with `std`, as a module of a package called Std (which may
+-- declare natives) that depends on them. Written out; `(error)` if it does
+-- not parse or rename.
 typesDump
    : (o : Opts)
   -> (std : Bool)
-  -> (dep : Maybe Package)
-  -> (base : Rn)
-  -> (pre : PreludeOrder)
-  -> (checked : Base)
+  -> (deps : List Package)
   -> (src : String)
   -> String ! {Mut, Div, Fs}
-typesDump o std dep0 base pre checked src =
+typesDump o std deps src =
   case parsedOf o.oCfg src of
     Refused -> "(error)"
     Parsed p ->
-      let alone =
-            (if std
-              then renamePackage base "Std" ((Nil, p, o.oDir) :: Nil) Nil firstUser
-              else renameModuleIn base o.oDir p)
-      in (case (alone, dep0) of
-        (Just m, _) -> checkOrdered checked Nil pre m
-        (Nothing, Just dep) ->
-          (case renamePackage base "Main" ((Nil, p, o.oDir) :: Nil) ((dep.pkName, dep.pkNames) :: Nil) dep.pkNext of
-            Just m -> checkOrdered checked (dep :: Nil) pre m
-            Nothing -> "(error)")
-        (Nothing, Nothing) -> "(error)")
+      (case renamePackage (if std
+        then "Std"
+        else "Main") ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Just m -> checkOrdered deps m
+        Nothing -> "(error)")
 
 -- A program put in order and checked; and if a search took a hint before
 -- it was checked, put in order again with what that found and checked
 -- again, as `idyllic::pipeline::ordered_and_checked` does.
-checkOrdered
-   : (checked : Base)
-  -> (deps : List Package)
-  -> (pre : PreludeOrder)
-  -> (m : HModule)
-  -> String ! {Mut, Div, Fs}
-checkOrdered checked deps pre m = case orderedPackage checked deps pre m of (dump, pk) -> dump
+checkOrdered : (deps : List Package) -> (m : HModule) -> String ! {Mut, Div, Fs}
+checkOrdered deps m = case orderedPackage deps m of (dump, pk) -> dump
 
 -- The same, for a package: its dump, and what it compiled to.
-orderedPackage
-   : (checked : Base)
-  -> (deps : List Package)
-  -> (pre : PreludeOrder)
-  -> (m : HModule)
-  -> (String, Package) ! {Mut, Div, Fs}
-orderedPackage checked deps pre m =
-  case checkPackage checked deps (sccModule pre m) of
+orderedPackage : (deps : List Package) -> (m : HModule) -> (String, Package) ! {Mut, Div, Fs}
+orderedPackage deps m =
+  let base = newBase ()
+  in case checkPackage base deps (sccModule m) of
     (dump, pk, Nil) -> (dump, pk)
     (dump, pk, ahead) ->
-      (case checkPackage checked deps (sccModuleWith pre m ahead) of
-        (again, pk2, more) -> (again, pk2))
-
--- Each file checked after the prelude, which is checked once, as a
--- program of its own. With `--std`, each is checked as a module of Std,
--- whose natives are taken at their word; with a manifest, the package it
--- names is checked first, for what does not rename without it.
-typesAll
-   : (o : Opts)
-  -> (std : Bool)
-  -> (manifestOf : Maybe String)
-  -> (prelude : String)
-  -> (files : List Input)
-  -> () ! Eff
-typesAll o std manifestOf prelude files =
-  case readToString prelude of
-    Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
-    Ok src ->
-      (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
-        (Parsed p, Parsed none) ->
-          let base = withPrelude p
-          in (case renameModule (asPrelude none) p of
-            Just own ->
-              let checked =
-                    checkPrelude (sccModule (PreludeOrder {
-                      poGroups = 0,
-                      poGroupOf = M.empty
-                    }) own)
-              in let _ =
-                       (case preludeErrors checked of {
-                         Nil -> (); es ->
-                           putErr ("the prelude checks with errors: " ++ S.join ", " es ++ "\n") })
-              in let pre = preludeOrder base own
-              in let dep =
-                       (case manifestOf of
-                         Just manifest ->
-                           (case packageOf o base pre checked manifest of
-                             Just (dump, pk) -> Just pk
-                             Nothing ->
-                               let _ = putErr ("the package " ++ manifest ++ " does not read\n")
-                               in Nothing)
-                         Nothing -> Nothing)
-              in dumpInputs o (typesDump o std dep base pre checked) base pre checked files
-            Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
-        _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+      (case checkPackage base deps (sccModuleWith m ahead) of (again, pk2, more) -> (again, pk2))
 
 -- ---------------------------------------------------------------------------
 -- Programs to run: linked, and lowered
 -- ---------------------------------------------------------------------------
 
--- Each file checked as the program to run, after the prelude and with the
--- package a manifest names as its dependency where it does not rename
--- without it, and what `dump` makes of what it checked to.
-toRunAll
-   : (o : Opts)
-  -> (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs})
-  -> (manifest : String)
-  -> (prelude : String)
-  -> (files : List String)
-  -> () ! Eff
-toRunAll o dump manifest prelude files =
-  case readToString prelude of
-    Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
-    Ok src ->
-      (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
-        (Parsed p, Parsed none) ->
-          let base = withPrelude p
-          in (case renameModule (asPrelude none) p of
-            Just own ->
-              let checked =
-                    checkPrelude (sccModule (PreludeOrder {
-                      poGroups = 0,
-                      poGroupOf = M.empty
-                    }) own)
-              in let pre = preludeOrder base own
-              in (case packageOf o base pre checked manifest of
-                Just (d, pk) ->
-                  dumpInputs o (toRunDump o dump pk base pre checked) base pre checked (filesIn files)
-                Nothing ->
-                  let _ = putErr ("the package " ++ manifest ++ " does not read\n") in exit 2)
-            Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
-        _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
-
--- `src` checked as the program to run, and what `dump` makes of it, with
--- the package it may depend on: `(error)` if it does not parse, rename or
--- check.
+-- `src` checked as the program to run, as the root of a package `Main`
+-- that depends on `deps`, and what `dump` makes of it: `(error)` if it
+-- does not parse, rename or check.
 toRunDump
    : (o : Opts)
   -> (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs})
-  -> (dep : Package)
-  -> (base : Rn)
-  -> (pre : PreludeOrder)
-  -> (checked : Base)
+  -> (deps : List Package)
   -> (src : String)
   -> String ! {Mut, Div, Fs}
-toRunDump o dump dep base pre checked src =
+toRunDump o dump deps src =
   case parsedOf o.oCfg src of
     Refused -> "(error)"
     Parsed p ->
-      (case renameModuleIn base o.oDir p of
-        Just m -> checkedToRun dump checked Nil pre m
-        Nothing ->
-          (case renamePackage base "Main" ((Nil, p, o.oDir) :: Nil) ((dep.pkName, dep.pkNames) :: Nil) dep.pkNext of
-            Just m -> checkedToRun dump checked (dep :: Nil) pre m
-            Nothing -> "(error)"))
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Just m -> checkedToRun dump deps m
+        Nothing -> "(error)")
 
 -- A program put in order and checked as the program to run, as
 -- `checkOrdered` checks one, and what `dump` makes of it.
 checkedToRun
    : (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs})
-  -> (checked : Base)
   -> (deps : List Package)
-  -> (pre : PreludeOrder)
   -> (m : HModule)
   -> String ! {Mut, Div, Fs}
-checkedToRun dump checked deps pre m =
-  let first = checkEntry checked deps (sccModule pre m) True
+checkedToRun dump deps m =
+  let base = newBase ()
+  in let first = checkEntry base deps (sccModule m) True
   in let again =
            (case first of
              (d, ck, Nil) -> first
-             (d, ck, ahead) -> checkEntry checked deps (sccModuleWith pre m ahead) True)
+             (d, ck, ahead) -> checkEntry base deps (sccModuleWith m ahead) True)
   in case again of
     (d, ck, ahead) ->
       if S.startsWith "(unsupported" d
@@ -540,26 +446,18 @@ indented Nil = Nil
 indented (x :: rest) = ("  " ++ x) :: indented rest
 
 -- What each case's build comes to (`Build.cutCase`), after Std is
--- compiled, once, after the prelude (`prelude`, or the compiler's own).
-cutAll : (prelude : Maybe String) -> (files : List String) -> () ! Eff
-cutAll prelude files =
-  let text =
-        (case prelude of
-          Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
-          Nothing -> Nothing)
-  in case ready text of
+-- compiled, once.
+cutAll : (files : List String) -> () ! Eff
+cutAll files =
+  case ready () of
     Done rd -> dumpAll (cutCase rd.rdPrep rd.rdStd) files
     Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
     Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
 
 -- What each case's build comes to when it is run on Glade (`Run.runCase`).
-runAll : (prelude : Maybe String) -> (files : List String) -> () ! Eff
-runAll prelude files =
-  let text =
-        (case prelude of
-          Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
-          Nothing -> Nothing)
-  in case ready text of
+runAll : (files : List String) -> () ! Eff
+runAll files =
+  case ready () of
     Done rd -> dumpAllEff (runCase rd) files
     Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
     Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
@@ -575,33 +473,6 @@ dumpAllEff dump (f :: rest) =
              Ok src -> putStrLn (dump src)
              Err e -> putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n"))
   in dumpAllEff dump rest
-
--- What checking the prelude leaves unavailable, and the errors it finds
--- there, for whoever is working on the checker.
-preludeLogged : (o : Opts) -> (prelude : String) -> () ! Eff
-preludeLogged o prelude =
-  case readToString prelude of
-    Err e -> let _ = putErr ("cannot read " ++ prelude ++ "\n") in exit 2
-    Ok src ->
-      (case (parsedOf (platform o.oCfg) src, parsedOf o.oCfg "") of
-        (Parsed p, Parsed none) ->
-          (case renameModule (asPrelude none) p of
-            Just own ->
-              let checked =
-                    checkPrelude (sccModule (PreludeOrder {
-                      poGroups = 0,
-                      poGroupOf = M.empty
-                    }) own)
-              in putStrLn (S.join "\n" (preludeLog checked))
-            Nothing -> exit 2)
-        _ -> exit 2)
-
--- A renamer to rename the prelude with as a program of its own, as the
--- Rust renamer renames the prelude itself: with no prelude under it, so
--- that what derived instances compare with (`#eq`) is the prelude's own
--- `==`, not the primitive.
-asPrelude : (none : Program) -> Rn ! {Mut, Div, Fs}
-asPrelude none = let r = withPrelude none in let _ = setRef r.rBase Nil in r
 
 -- ---------------------------------------------------------------------------
 -- Packages
@@ -620,49 +491,78 @@ packagesIn : (fs : List String) -> List Input
 packagesIn Nil = Nil
 packagesIn (f :: rest) = Manifest f :: packagesIn rest
 
--- Each input's dump, after a line naming it.
+-- Each input's dump, after a line naming it: a file's by `dump`, and a
+-- package's as `packageOf` checks it, after the packages it may depend on
+-- (`deps`, read only if one does).
 dumpInputs
    : (o : Opts)
   -> (dump : (src : String) -> String ! {Mut, Div, Fs})
-  -> (base : Rn)
-  -> (pre : PreludeOrder)
-  -> (checked : Base)
+  -> (deps : (u : ()) -> List Package ! Eff)
   -> (inputs : List Input)
   -> () ! Eff
-dumpInputs o dump base pre checked Nil = ()
-dumpInputs o dump base pre checked (File f :: rest) =
+dumpInputs o dump deps Nil = ()
+dumpInputs o dump deps (File f :: rest) =
   let _ = putStrLn ("== " ++ f)
-  in let _ = dumpOne dump f (readToString f) in dumpInputs o dump base pre checked rest
-dumpInputs o dump base pre checked (Manifest f :: rest) =
+  in let _ = dumpOne dump f (readToString f) in dumpInputs o dump deps rest
+dumpInputs o dump deps (Manifest f :: rest) =
   let _ = putStrLn ("== " ++ f)
-  in let _ =
-           putStrLn (case packageOf o base pre checked f of {
-             Just (d, pk) -> d; Nothing -> "(error)" })
-  in dumpInputs o dump base pre checked rest
+  in let _ = putStrLn (case packageOf o deps f of { Just (d, pk) -> d; Nothing -> "(error)" })
+  in dumpInputs o dump deps rest
 
--- The package a manifest names, renamed and checked as one, after the
--- prelude and depending on nothing: its dump and what it compiled to; or
--- nothing, if a file cannot be read, or does not parse, or the package
--- does not rename. Std is read with the platform alone, as the driver
--- builds it.
+-- The package a manifest names, renamed and checked as one: its dump and
+-- what it compiled to; or nothing, if a file cannot be read, or does not
+-- parse. One called Std depends on nothing, and is read with the platform
+-- alone, as the driver builds it; any other depends on `deps`, its own
+-- things named after theirs.
 packageOf
    : (o : Opts)
-  -> (base : Rn)
-  -> (pre : PreludeOrder)
-  -> (checked : Base)
+  -> (deps : (u : ()) -> List Package ! Eff)
   -> (manifest : String)
   -> Maybe (String, Package) ! Eff
-packageOf o base pre checked manifest =
+packageOf o deps manifest =
   case readToString manifest of
     Err e -> Nothing
     Ok text ->
       (case S.split "\n" text of
-        name :: lines ->
-          (case modulesOf (if S.trim name == "Std" then platform o.oCfg else o.oCfg) lines of
+        name0 :: lines ->
+          let name = S.trim name0
+          in let std = name == "Std"
+          in (case modulesOf (if std then platform o.oCfg else o.oCfg) lines of
             Just ms ->
-              (case renamePackage base (S.trim name) ms Nil firstUser of
-                Just m -> Just (orderedPackage checked Nil pre m)
+              let ds = (if std then Nil else deps ())
+              in (case renamePackage name ms (namesOf ds) (after ds) of
+                Just m -> Just (orderedPackage ds m)
                 Nothing -> Just ("(error)", emptyPackage))
+            Nothing -> Nothing)
+        Nil -> Nothing)
+
+-- The package a manifest names, as `packageOf` reads it, renamed and not
+-- checked: what it gives, and the uniques it names its own things with.
+renamedPackageOf
+   : (o : Opts)
+  -> (deps : List Package)
+  -> (manifest : String)
+  -> Maybe (String, Package) ! Eff
+renamedPackageOf o deps manifest =
+  case readToString manifest of
+    Err e -> Nothing
+    Ok text ->
+      (case S.split "\n" text of
+        name0 :: lines ->
+          let name = S.trim name0
+          in let std = name == "Std"
+          in (case modulesOf (if std then platform o.oCfg else o.oCfg) lines of
+            Just ms ->
+              let ds = (if std then Nil else deps)
+              in (case renamePackage name ms (namesOf ds) (after ds) of
+                Just m ->
+                  Just ("", { emptyPackage |
+                    pkName = name,
+                      pkFirst = m.mfirst,
+                      pkNext = m.mnext,
+                      pkNames = m.mnames,
+                      pkEnd = m.mnext })
+                Nothing -> Nothing)
             Nothing -> Nothing)
         Nil -> Nothing)
 

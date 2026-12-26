@@ -23,10 +23,10 @@ use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal,
 use Front (Parsed, parsedWith, laidTokens)
 use Front.Parsed.*
 use Syntax (Program)
-use Rename (Rn, withPrelude, renameModule, renamePart, packageMentionsVisibility, firstUser)
+use Rename (renamePart, packageMentionsVisibility, firstUser)
 use Hir (HModule, PackageNames)
-use Scc (PreludeOrder, preludeOrder, sccModule, sccModuleWith)
-use Check (Base, checkPrelude, checkEntry)
+use Scc (sccModule, sccModuleWith)
+use Check (Base, newBase, checkEntry)
 use Packages (Package, Checked, merge, link, checkedErrors, emptyPackage)
 use Lower (Outcome, loweredMarked)
 use Lower.Outcome (Text)
@@ -36,7 +36,7 @@ use Parts (Part, parts, clash)
 use Graph (GPackage, ModuleSource, Diagnostic, Graph, Config, discover, configure, fromManifest)
 use Graph.Outcome.*
 use Graph as G
-use StdSources (preludeSource, stdSources)
+use StdSources (stdSources)
 use Workspaces (Workspace, findWorkspace)
 use Manifests (Manifest, findManifest)
 use OrdMap as M
@@ -48,15 +48,10 @@ use Std.Collections.Vector (Vector)
 
 effect Compiles = {Mut, Fs, Div}
 
--- What every package is compiled after: the prelude, renamed, put in order
--- and checked once, and the fixities it declares.
+-- What every package is compiled from: a checker with the context of the
+-- builtins and primitives, made once.
 @pub
-record Prep = {
-  frBase : Rn,
-  frPre : PreludeOrder,
-  frChecked : Base,
-  frFixities : List (String, Fixity)
-}
+record Prep = { frChecked : Base }
 
 -- A package to compile (`PackageSource`): its name, its version, its
 -- modules (the root first), and what its `@cfg`s are tested against.
@@ -74,33 +69,10 @@ data Compiled = Done Package | Failed Int | Beyond String
 
 use Compiled (Failed)
 
--- The prelude, read with `cfg`'s platform: `Nothing` if it does not parse
--- or rename, which it always does.
+-- What every package is compiled from.
 @pub
-frontOf : (cfg : Cfg) -> (prelude : String) -> Maybe Prep ! Compiles
-frontOf cfg prelude =
-  case (parsedWith (platform cfg) Nothing prelude, parsedWith cfg Nothing "") of
-    (Parsed p, Parsed none) ->
-      let base = withPrelude p
-      in let r = withPrelude none
-      in let _ = setRef r.rBase Nil
-      in (case renameModule r p of
-        Just own ->
-          let checked =
-                checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own)
-          in Just (Prep {
-            frBase = base,
-            frPre = preludeOrder base own,
-            frChecked = checked,
-            frFixities = declaredEach prelude (laidTokens prelude)
-          })
-        Nothing -> Nothing)
-    _ -> Nothing
-
--- The prelude the compiler has.
-@pub
-ownPrelude : String
-ownPrelude = preludeSource
+newPrep : () -> Prep ! Compiles
+newPrep u = Prep { frChecked = newBase () }
 
 -- ---------------------------------------------------------------------------
 -- What boot/ cannot do yet
@@ -223,8 +195,7 @@ compileSource fr src all direct first entry parallel =
       then Compiled.Beyond "a derive written in Idyll (`docs/ELAB.md`)"
       else let n = L.length texts
            in let ps = parts src.soName paths texts
-           in let elsewhere =
-                    L.append (L.concatMap (\(p : Package) -> p.pkFixities) all) fr.frFixities
+           in let elsewhere = L.concatMap (\(p : Package) -> p.pkFixities) all
            in let declared =
                     L.map (\(tt : (String, Vector Tok)) ->
                       (case tt of { (t, ts) -> declaredEach t ts })) (L.zip texts toks)
@@ -277,7 +248,7 @@ compileSource fr src all direct first entry parallel =
                           in let directNames =
                                    L.map (\(np : (String, Package)) ->
                                      (case np of { (x, p) -> (x, p.pkNames) })) direct
-                          in (case renamePart fr.frBase src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
+                          in (case renamePart src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
                             Nothing -> Failed 0
                             Just m0 ->
                               (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
@@ -294,6 +265,7 @@ emptyAst =
     decls = Nil,
     vis = Nil,
     terminating = Nil,
+    judged = Nil,
     hints = Nil,
     matchPatterns = Nil,
     body = Nothing,
@@ -328,12 +300,11 @@ checkedPackage fr m all entry =
   case m.mexports of
     e :: more -> Compiled.Beyond "what C may call (`@export`)"
     Nil ->
-      let first = checkEntry fr.frChecked all (sccModule fr.frPre m) entry
+      let first = checkEntry fr.frChecked all (sccModule m) entry
       in let again =
                (case first of
                  (d, ck, Nil) -> first
-                 (d, ck, ahead) ->
-                   checkEntry fr.frChecked all (sccModuleWith fr.frPre m ahead) entry)
+                 (d, ck, ahead) -> checkEntry fr.frChecked all (sccModuleWith m ahead) entry)
       in (case again of
         (d, ck, ahead) ->
           if S.startsWith "(unsupported" d
@@ -406,8 +377,7 @@ checkPart fr src all directNames entry part imported paths asts dirs vis next =
   let modules =
         L.map (\(i : Int) ->
           (nthOf Nil paths i, nthOf emptyAst asts i, nthOf Nothing dirs i)) part.ptModules
-  in case renamePart fr.frBase src.soName modules directNames next part.ptRoot vis (L.map (\(p
-     : Package) ->
+  in case renamePart src.soName modules directNames next part.ptRoot vis (L.map (\(p : Package) ->
     p.pkNames) imported) of
     Nothing -> Failed 0
     Just m0 ->
@@ -545,8 +515,7 @@ packageSlot = 4294967296
 
 -- Where the package at `place` in a graph's order starts naming its things
 -- (`incremental::slot`): a slot of its own by its place alone, whatever the
--- packages before it came to, the first above the builtins', the prelude's
--- and Std's.
+-- packages before it came to, the first above the builtins' and Std's.
 slotAt : (place : Int) -> Int
 slotAt place = (place + 1) * packageSlot
 
@@ -591,22 +560,19 @@ packageAt g i =
 cfgFor : (profile : String) -> (backend : String) -> (flags : List String) -> Cfg
 cfgFor profile backend flags = { fixed | profile = profile, backend = backend, flags = flags }
 
--- Std, and the prelude it is compiled after, read once.
+-- Std, compiled once.
 @pub
 record Ready = { rdPrep : Prep, rdStd : Package }
 
--- The prelude (`prelude`'s text, or the compiler's own) read, and Std
--- compiled with it: what every build starts from.
+-- Std compiled: what every build starts from.
 @pub
-ready : (prelude : Maybe String) -> G.Outcome Ready ! Compiles
-ready prelude =
-  case frontOf fixed (case prelude of { Just p -> p; Nothing -> preludeSource }) of
-    Nothing -> Beyond "a prelude that does not read"
-    Just fr ->
-      (case compileStd fr fixed of
-        Done std -> Done (Ready { rdPrep = fr, rdStd = std })
-        Stopped d -> Stopped d
-        Beyond w -> Beyond w)
+ready : (u : ()) -> G.Outcome Ready ! Compiles
+ready u =
+  let fr = newPrep ()
+  in case compileStd fr fixed of
+    Done std -> Done (Ready { rdPrep = fr, rdStd = std })
+    Stopped d -> Stopped d
+    Beyond w -> Beyond w
 
 -- Every package of the graph compiled, dependencies first, each against
 -- Std and what it depends on compiled (`compile_graph`): stopped at the
@@ -681,8 +647,8 @@ data Made = Cut String Bool (Maybe String) String String | Not String
 use Made (Not)
 
 -- The program the package `root` is, linked from it and everything it
--- depends on compiled (`linked_keeping`): a program of nothing, the
--- prelude's, checked with Std, the root's compiled package its own, and
+-- depends on compiled (`linked_keeping`): a program of nothing, checked
+-- with Std, the root's compiled package its own, and
 -- linked with Std and what the root depends on, in order; lowered to Cut
 -- (with `mark` in front of its answer, for Glade to run).
 linkedProgram
@@ -697,10 +663,10 @@ linkedProgram fr std packages mark =
       let deps = L.reverse revDeps
       in let withStd =
                (if L.any (\(p : Package) -> p.pkName == "Std") deps then deps else std :: deps)
-      in (case renamePart fr.frBase "Main" ((Nil, none, Nothing) :: Nil) (("Std", std.pkNames) :: Nil) (maxInt std.pkEnd firstUser) True False Nil of
+      in (case renamePart "Main" ((Nil, none, Nothing) :: Nil) (("Std", std.pkNames) :: Nil) (maxInt std.pkEnd firstUser) True False Nil of
         Nothing -> Not "(not linked)"
         Just m ->
-          (case checkEntry fr.frChecked (std :: Nil) (sccModule fr.frPre m) False of
+          (case checkEntry fr.frChecked (std :: Nil) (sccModule m) False of
             (d, ck, ahead) ->
               let linked = link { ck | ckCompiled = root } withStd
               in (case root.pkCode.cdBody of

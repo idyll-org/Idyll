@@ -168,15 +168,27 @@ leadingZeros : (d : String) -> (i : Int) -> Int ! Div
 leadingZeros d i =
   if i < S.byteLength d and stringByteAt d i == 48 then leadingZeros d (i + 1) else i
 
--- `version = "1.2.0"` as a requirement; `^1.2.0` is the same.
+-- `version = "1.2.0"` as a requirement; `^1.2.0` is the same. `1.2` and
+-- `1` are `1.2.0` and `1.0.0`, as Cargo has them; `0` is not one, since it
+-- would take releases that break each other.
 @pub
 parseReq : (text : String) -> Maybe Req ! Div
 parseReq text =
   let t = P.trim text
   in let u = (case P.stripPrefix "^" t of { Just r -> r; Nothing -> t })
-  in case parseVersion u of
+  in let short = (if S.contains "-" u or S.contains "+" u then False else True)
+  in let parts = L.length (P.splitAt 46 u)
+  in let whole =
+           (if parts == 1 and short and trimV u != "0"
+             then u ++ ".0.0"
+             else if parts == 2 and short then u ++ ".0" else u)
+  in case parseVersion whole of
     Just v -> Just (Req { rLeast = v })
     Nothing -> Nothing
+
+-- `t` without the `v`s it starts with.
+trimV : (t : String) -> String ! Div
+trimV t = case P.stripPrefix "v" t of { Just r -> trimV r; Nothing -> t }
 
 -- How a requirement is written: its least release.
 @pub

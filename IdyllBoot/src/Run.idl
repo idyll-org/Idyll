@@ -17,25 +17,18 @@ use Std.Collections.List as L
 
 -- The options of `build` and `run`, then the package's directory, then,
 -- after `--`, what the program is given.
-record How = {
-  hwRelease : Bool,
-  hwEmit : List String,
-  hwDir : String,
-  hwArgs : List String,
-  hwPrelude : Maybe String
-}
+record How = { hwRelease : Bool, hwEmit : List String, hwDir : String, hwArgs : List String }
 
 howOf : (args : List String) -> (h : How) -> How
 howOf ("--release" :: rest) h = howOf rest { h | hwRelease = True }
 howOf ("--emit" :: kinds :: rest) h =
   howOf rest { h | hwEmit = L.append h.hwEmit (S.split "," kinds) }
-howOf ("--prelude" :: p :: rest) h = howOf rest { h | hwPrelude = Just p }
 howOf ("--" :: rest) h = { h | hwArgs = rest }
 howOf (dir :: rest) h = howOf rest { h | hwDir = dir }
 howOf Nil h = h
 
 noHow : How
-noHow = How { hwRelease = False, hwEmit = Nil, hwDir = ".", hwArgs = Nil, hwPrelude = Nothing }
+noHow = How { hwRelease = False, hwEmit = Nil, hwDir = ".", hwArgs = Nil }
 
 say : (word : String) -> (what : String) -> () ! Console
 say word what = putErr (S.repeat " " (12 - S.byteLength word) ++ word ++ " " ++ what ++ "\n")
@@ -43,18 +36,12 @@ say word what = putErr (S.repeat " " (12 - S.byteLength word) ++ word ++ " " ++ 
 failWith : (why : String) -> () ! Eff
 failWith why = let _ = putErr ("error: " ++ why ++ "\n") in exit 1
 
-preludeText : (h : How) -> Maybe String ! Eff
-preludeText h =
-  case h.hwPrelude of
-    Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
-    Nothing -> Nothing
-
 -- The package at the directory `h` names built (with `mark` for a run on
 -- Glade): what `idyll build` compiles and lowers.
 made : (h : How) -> (mark : Maybe String) -> Made ! Eff
 made h mark =
   let profile = (if h.hwRelease then "release" else "debug")
-  in case ready (preludeText h) of
+  in case ready () of
     Beyond w -> Not ("(unsupported " ++ w ++ ")")
     Stopped d -> Not ("(stopped) " ++ d.dgMsg)
     Done rd ->

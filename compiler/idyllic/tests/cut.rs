@@ -134,6 +134,10 @@ fn a_pipe_is_the_call_it_makes() {
     // and so is what a pipe gives, given more
     let add = "add : Int -> Int -> Int\nadd a b = a + b\n\n";
     assert_eq!(lowered(&format!("{add}(5 |> add) 6\n")), lowered(&format!("{add}add 5 6\n")));
+    // and one in a function of several equations, which is compiled as a
+    // recursive definition is
+    let equations = |body: &str| lowered(&format!("p : Maybe Int -> (Int -> Int) -> Int\np Nothing f = 0\np (Just n) f = {body}\n\np (Just 1) (\\n -> n)\n"));
+    assert_eq!(equations("n |> f"), equations("f n"));
     // as is a section, which is given its operand where it is called; but
     // a pipe given less is the prelude's function, waiting for the rest
     let section = lowered(&format!("{STAGES}let g = (|> total) in g (1 :: Nil)\n"));
@@ -524,9 +528,10 @@ fn a_package_with_a_version_is_named_with_it() {
     let out = pipeline::check_package_with(&source, pipeline::Deps::default(), &Options { debug: false, style: OutputStyle::PLAIN, live: false }, true);
     assert!(!out.has_errors(), "{:#?}", out.diagnostics);
     let mut checked = out.checked.expect("checked");
+    idyllic_typecheck::packages::link(&mut checked, &[&*idyllic::stdlib::compiled()]);
     let text = idyllic_cut::lower::lower(&mut checked, "Util@0.1.0").expect("lowers").to_string();
     has(&text, "def idyll:Util@0.1.0/double (");
-    // the prelude has none
+    // Std has none
     has(&text, "idyll:Prelude/showInt");
 }
 
@@ -777,6 +782,13 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         let mut most = 0;
         while running.try_wait().expect("it runs").is_none() {
             let said = std::fs::read_to_string(&status).unwrap_or_default();
+            // (a process just started may still be seen with the memory of the
+            // one that started it, this test's, which is under that one's
+            // name: Linux tells the parent to go on before the child has let
+            // go of what the two share)
+            if !said.starts_with("Name:\tloop\n") {
+                continue;
+            }
             let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
             most = most.max(kb.unwrap_or(0));
             std::thread::sleep(std::time::Duration::from_millis(1));

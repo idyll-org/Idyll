@@ -59,6 +59,7 @@ impl Checker {
                 continue;
             }
             let (sig, value) = self.check_type(&ctx, &n.ty);
+            self.judge_declared(n.linear);
             self.close_type(&ctx, true);
             let sig = self.known_core(ctx.lvl, sig, &value);
             let (params, arity) = shape(&sig);

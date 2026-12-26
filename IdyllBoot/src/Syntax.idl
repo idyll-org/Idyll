@@ -146,6 +146,9 @@ record Effect = {
 @pub
 data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
 
+-- A program: `terminating` is what `@terminating` vouches for, and every
+-- instance; `judged` the instances of those nothing vouches for, written
+-- by hand with no `@terminating` (`idyllic_ast::Program::judged`).
 @pub
 record Program = {
   linear : Bool,
@@ -155,6 +158,7 @@ record Program = {
   decls : List Decl,
   vis : List (String, Visibility),
   terminating : List String,
+  judged : List String,
   hints : List String,
   matchPatterns : List String,
   body : Maybe Term,

@@ -46,6 +46,11 @@ impl Facts for Checked<'_> {
         }
         Some(all.iter().map(|o| idyllic_span::Span::new(o.span.0, o.span.1)).collect())
     }
+
+    fn grade_unneeded(&self, span: idyllic_span::Span) -> Option<bool> {
+        let base = self.analysis.sources.file(self.module).base;
+        self.analysis.grade_unneeded(idyllic_span::Span::new(base + span.start, base + span.end))
+    }
 }
 
 /// The module the name written at `span` of module `module` is from, as a
@@ -147,6 +152,10 @@ impl Facts for Lazily<'_> {
 
     fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {
         self.with(|c| c.uses_in_file(binder))
+    }
+
+    fn grade_unneeded(&self, span: idyllic_span::Span) -> Option<bool> {
+        self.with(|c| c.grade_unneeded(span))
     }
 }
 

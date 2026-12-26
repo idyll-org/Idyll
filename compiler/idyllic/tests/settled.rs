@@ -147,13 +147,11 @@ fn every_program_is_set_out_as_the_same_program() {
 /// what comes after the blank lines after it.
 #[test]
 fn a_node_ends_where_it_is_written() {
-    let source = idyllic::pipeline::PRELUDE;
-    let prelude = program(source).expect("the prelude parses");
     let positive = "data Bad a = Bad (Bad (Bad a))\n";
-    assert!(messages(&prelude, positive).starts_with("18-29 "), "{}", messages(&prelude, positive));
+    assert!(messages(positive).starts_with("18-29 "), "{}", messages(positive));
     for f in ["f n = h n where\n  h : Int -> Int\n  h x = f x", "f n = case n of\n  0 -> 1\n  _ -> f n"] {
         let sig = "f : Int -> Int\n";
-        let said = messages(&prelude, &format!("{sig}{f}\n\n-- a comment\ng : Int\ng = 1\n"));
+        let said = messages(&format!("{sig}{f}\n\n-- a comment\ng : Int\ng = 1\n"));
         assert!(said.lines().any(|l| l.starts_with(&format!("{}-{} f may not terminate", sig.len(), sig.len() + f.len()))), "{said}");
     }
     let trait_ = "trait T (a : Type) where\n  t : a\n";
@@ -162,12 +160,12 @@ fn a_node_ends_where_it_is_written() {
     let start = trait_.len() + first.len();
     let end = start + second.trim_end().len();
     let overlapping = format!("{trait_}{first}{second}1\n");
-    let said = messages(&prelude, &overlapping);
+    let said = messages(&overlapping);
     assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
     // (a method's type and the type of reading it off the record)
     let of = "data P : {a : Type} -> a -> Type where\n  MkP : P x\n\n";
     let hidden = "trait U (a : Type) where\n  u : P x -> a";
-    let said = messages(&prelude, &format!("{of}{hidden}\n\n\n1\n"));
+    let said = messages(&format!("{of}{hidden}\n\n\n1\n"));
     let (start, end) = (of.len(), of.len() + hidden.len());
     assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
 }
@@ -182,17 +180,12 @@ fn place_of(d: &idyllic_diagnostics::Diagnostic) -> String {
 /// A program's errors, said in words: each diagnostic's place, headline and
 /// label (and an overloaded name's candidates), a line each; `(error)` if it
 /// does not parse or rename.
-fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
+fn messages(src: &str) -> String {
     let Some(p) = program(src) else { return "(error)".to_string() };
     let std = idyllic::stdlib::compiled();
-    let uses_std = src.contains("Std");
-    let result = if uses_std {
-        let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None }];
-        let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
-        idyllic_rename::rename_package("Main", &modules, prelude, &[("Std", &std.names)], first, false)
-    } else {
-        idyllic_rename::rename_module(&p, prelude)
-    };
+    let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None }];
+    let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
+    let result = idyllic_rename::rename_package("Main", &modules, &[("Std", &std.names)], first, false);
     // what renaming found, each said as it says it
     if !result.errors.is_empty() {
         let said = |d: idyllic_diagnostics::Diagnostic| format!("{}rename: {}", place_of(&d), d.message);
@@ -200,8 +193,7 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
     }
     let spans = result.spans.clone();
     let module = idyllic_scc::scc_module(result.module);
-    let deps: Vec<&idyllic_typecheck::packages::CompiledPackage> = if uses_std { vec![&*std] } else { Vec::new() };
-    let checked = idyllic_typecheck::check_module(&module, spans.len(), false, &deps);
+    let checked = idyllic_typecheck::check_module(&module, spans.len(), false, &[&*std]);
     idyllic_typecheck::diagnostics(&checked.errors, &spans)
         .into_iter()
         .map(|d| {

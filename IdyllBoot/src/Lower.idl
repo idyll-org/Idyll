@@ -7848,7 +7848,11 @@ toplevels l env c whole us =
                  _ -> (rhs, whole))
       in (case toldWhole of
         (toldC, wholeRest) ->
-          let env2 = pushSlot { env | eScope = Y.define l.lwTy env.eScope x toldC } slot
+          let scope =
+                (case rhs of -- (what `prune` left in place of it)
+                  Core.Universe 0 -> Y.defineUnused l.lwTy env.eScope u x toldC
+                  _ -> Y.define l.lwTy env.eScope x toldC)
+          in let env2 = pushSlot { env | eScope = scope } slot
           in let _ = setRef l.lwLevels (M.insert env2.eCount env2 (getRef l.lwLevels))
           in toplevels l env2 body wholeRest rest)
     _ -> (env, c)

@@ -129,6 +129,10 @@ describe("Idyll language server, in VS Code", function () {
     const p = await commands.executeCommand("vscode.executeHoverProvider", mainUri, new Position(5, 11));
     show("hover on parameter `n`", hoverText(p));
     assert.ok(hoverText(p).includes("n : Int") && !hoverText(p).includes("Twice"), hoverText(p));
+
+    const t = await commands.executeCommand("vscode.executeHoverProvider", mainUri, new Position(4, 10));
+    show("hover on the type `Int`", hoverText(t));
+    assert.ok(hoverText(t).includes("Int : Type"), hoverText(t));
   });
 
   it("definition: into another module, and into Std", async function () {
@@ -332,7 +336,7 @@ describe("Idyll language server, in VS Code", function () {
     const m = h.find((x) => x.position.line === 18 && x.position.character === 15);
     show("the hint after `m`", m && m.label.map((p) => ({ value: p.value, at: p.location && `${path.basename(p.location.uri.fsPath)}:${p.location.range.start.line}` })));
     const list = m.label.find((p) => p.value === "List");
-    assert.ok(list && list.location && list.location.uri.fsPath.endsWith("prelude.idl"));
+    assert.ok(list && list.location && list.location.uri.fsPath.endsWith(path.join("Collections", "List.idl")));
   });
 
   it("hover: nothing over a space or a comment", async function () {

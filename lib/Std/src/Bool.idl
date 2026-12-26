@@ -2,6 +2,12 @@
 -- `if a then b else False`, and looks at `b` only if it has to. What is
 -- here is ordinary functions, each of which uses both its arguments.
 
+-- `True`, by another name: the last guard of a function, which always
+-- holds, reads better as `| otherwise = ...`.
+@pub
+otherwise : Bool
+otherwise = True
+
 @pub
 not : Bool -> Bool
 not b

@@ -16,3 +16,4 @@ idyllic-span.workspace = true
 idyllic = { path = "../idyllic" }
 idyllic-cut.workspace = true
 idyllic-hir.workspace = true
+idyllic-typecheck.workspace = true

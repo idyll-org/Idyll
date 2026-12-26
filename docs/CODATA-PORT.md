@@ -1,8 +1,11 @@
 # Porting codata and copatterns to IdyllBoot/
 
-*Written 2026-12-23, with Phases B and C of [CODATA.md](CODATA.md) built in
-the Rust compiler (`compiler/`). This is the list of what IdyllBoot/ needs to match
-it, file by file. Nothing here is built in IdyllBoot/ yet.*
+*A list of work, all of it still to do: what IdyllBoot/ needs to match the
+Rust compiler's [codata](CODATA.md), file by file. Checked against
+`IdyllBoot/src` on 2026-12-25: it reads no codata at all. `codata` and
+`cocase` are not in `Token.idl` or `Lex.idl`, and nothing after them knows
+the forms; only the Cut it writes and reads has a `cocase`, for functions
+and handlers. When the port has landed, this file can go.*
 
 The Rust change is one feature cut across every stage, so the port goes in
 the same order: each stage below can be compared with the Rust compiler's
@@ -15,8 +18,7 @@ feature are `compiler/idyllic/tests/codata.rs` and
 `idyll-eval/tests/codata.rs`; their programs are the ones to add to the
 corpus when IdyllBoot/ has caught up.
 
-Two things change for every program, codata or not, and IdyllBoot/ has to
-follow them first:
+Two things change for every program, codata or not, and come first:
 
 - **`codata` and `cocase` are keywords**, so a program that used either as
   a name no longer parses. No program in the repository did.
@@ -109,11 +111,11 @@ read). No new `HTerm`: a `cocase` is renamed to a `Match` (below).
 - `cocase alts` renames to `Match [Clause [Proj D, pats..] rhs, ..]`:
   a `\`-less lambda whose clauses start with a projection. (`fn cocase`.)
 - A copattern equation's `Pat.Proj D` resolves `D` as above.
-- `freeVariables` (the names a `\`-less block's lambda closes over)
+- `freeVars` (the names a `\`-less block's lambda closes over)
   does not look inside a `Cocase`, as it does not inside a `case`'s
   alternatives.
 
-**`Scc.idl`.** `freePat`/`sccPat`: `Proj` binds and mentions nothing.
+**`Scc.idl`.** `freePats`/`sccPats`: `Proj` binds and mentions nothing.
 A codata type's destructors are its `HData`'s `hctors`, so ordering needs
 nothing else: a definition that projects one depends on its type as one
 that builds a constructor does. A definition by copatterns has clauses,
@@ -199,14 +201,17 @@ others `compiler/idyllic-typecheck/src/core.rs` extends):
   function.
 - A projection `e.D` with `D` a destructor elaborates to that application
   (the renamer gives it the destructor's unique).
-- The view of a group phase 0 (#170) made, with what only a lambda whose
-  own type says `! Div` does left out, also leaves out what a `cocase`'s
-  method does when its destructor's type says `! Div` where the method's
-  own lambdas get to (`DivPart::Methods`, noted in `result_split` in
-  `matching.rs`, emptied by `without_div_parts` in `elab.rs`). A group not
-  seen to end is seen again with those left out, and accepted, opaque, if
-  it ends then: `(from n).Tail = from (n + 1)` at `Tail : Stream a ->
-  Stream a ! Div` is accepted; the head is still a value.
+- What only a lambda whose own type says `! Div` does is left out of a
+  group before the group is refused (#170, `without_div_parts` in
+  `elab.rs`). IdyllBoot/ has not this yet either, codata or not: it says
+  `MayNotTerminate` of `from n = L n (\_ -> from (n + 1))` with `data Lazy
+  = L Int (() -> Lazy ! Div)`, which the Rust compiler accepts. With codata,
+  what a `cocase`'s method does is left out too, when its destructor's type
+  says `! Div` where the method's own lambdas get to (`DivPart::Methods`,
+  noted in `result_split` in `matching.rs`). A group not seen to end is seen
+  again with those left out, and accepted, opaque, if it ends then: `(from
+  n).Tail = from (n + 1)` at `Tail : Stream a -> Stream a ! Div` is accepted;
+  the head is still a value.
 
 **`Elab.idl`, matching (`tree`, `intro`, `split` and around them).**
 Copatterns are a *result split*, the counterpart of a case split, as in
@@ -238,7 +243,8 @@ Cockx and Abel's elaboration (`result_split` in
   usable once in each. The result is `Runtime (Has goal) (Cocase methods)`:
   the note gives lowering its type.
 - `explicitPatterns` counts patterns up to the first `Proj`;
-  `mentionsIn` walks `Proj` and `Cocase`.
+  `Core.mentions` walks `Proj` and `Cocase` (`mentions_in` in
+  `matching.rs`).
 
 **`Positivity.idl`.** `Cocase` is written like any term; `Elim.Proj` is
 ignored in a spine.

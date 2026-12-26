@@ -9,6 +9,7 @@ use super::state::{guarded, Facts, Package};
 use super::text::{uri_of, Encoding, Lines, Shift};
 use crate::editor::names::{self, Index, Kind, Names, Occ, Target};
 use crate::editor::tree;
+use crate::std_copy;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -68,18 +69,14 @@ fn meaning(index: &Index, o: &Occ) -> usize {
 pub enum Home {
     /// in a module of the package
     Module(usize, (usize, usize)),
-    /// in a file on disk: Std's, or the prelude's, written out
+    /// in a file on disk: Std's, written out
     File(PathBuf, String, (usize, usize)),
 }
 
-/// The module and name another package (or the prelude) gives `u` as.
+/// The module that declares `u`, a name another package gives (or another
+/// part of this one), its name there, and what it is.
 fn external(at: &At, u: usize) -> Option<(String, String, Kind)> {
-    let index = &at.facts.index;
-    if let Some((m, x, k)) = index.external.get(&u) {
-        return Some((m.clone(), x.clone(), *k));
-    }
-    let info = index.info.get(&u)?;
-    (!index.own.contains(&u)).then(|| ("Prelude".to_string(), names::short(&info.text).to_string(), info.kind))
+    at.facts.index.external.get(&u).cloned()
 }
 
 /// Where the name `u` is defined.
@@ -97,7 +94,7 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
         // definition's first equation, rather than its signature)
         return Some(Home::Module(m, equation(text, span, &name).unwrap_or(span)));
     }
-    let (file, text) = source_of(&module)?;
+    let (file, text) = std_copy::file(&module)?;
     let span = declared(&text, &name, kind)?;
     Some(Home::File(file, text, span))
 }
@@ -110,67 +107,12 @@ fn own_module(at: &At, module: &str) -> Option<usize> {
     read.modules.iter().position(|m| m.path.join(".") == path)
 }
 
-/// The source of a module of Std, or of the prelude, as a file on disk (in
-/// a directory of the user's cache, made for these sources): where going
-/// to a definition Std gives lands.
-pub fn source_of(module: &str) -> Option<(PathBuf, String)> {
-    let (rel, text): (String, &str) = if module == "Prelude" {
-        ("prelude.idl".to_string(), idyllic::pipeline::PRELUDE)
-    } else {
-        let path = if module == idyllic::stdlib::NAME { "" } else { module.strip_prefix("Std.")? };
-        let (p, text) = idyllic::stdlib::MODULES.iter().find(|(p, _)| *p == path)?;
-        let rel = if p.is_empty() { "Lib.idl".to_string() } else { format!("{}.idl", p.replace('.', "/")) };
-        (rel, *text)
-    };
-    let dir = sources_dir()?;
-    let file = dir.join(&rel);
-    let is_file = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
-    if !is_file || std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
-        crate::user_dirs::ensure(file.parent()?).ok()?;
-        replace(&file, text).ok()?;
-    }
-    Some((file, text.to_string()))
-}
-
-/// Put `text` at `file` by writing it beside it and renaming it over: what
-/// was there, a link included, is replaced rather than written through.
-fn replace(file: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .and_then(|()| std::fs::rename(&tmp, file));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
-}
-
-/// The directory Std's sources are written out to: one for each set of
-/// them, so that a server of another `idyll` never reads this one's.
-fn sources_dir() -> Option<PathBuf> {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    let mut eat = |s: &str| {
-        for b in s.bytes() {
-            hash ^= b as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-    };
-    eat(idyllic::pipeline::PRELUDE);
-    for (p, t) in idyllic::stdlib::MODULES {
-        eat(p);
-        eat(t);
-    }
-    Some(crate::user_dirs::cache_dir()?.join(format!("std-{hash:016x}")))
-}
-
 /// Where `name`, a `kind`, is declared in `text`: the name itself, in the
 /// first declaration of it.
 fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
+    if kind == Kind::Derive {
+        return derive_macro(text, name);
+    }
     let t = tree::read("", text);
     let wanted = if names::is_operator(name) { format!("({name})") } else { name.to_string() };
     let member = matches!(kind, Kind::Constructor | Kind::Field | Kind::Operation | Kind::Method);
@@ -180,6 +122,17 @@ fn declared(text: &str, name: &str, kind: Kind) -> Option<(usize, usize)> {
         (d.name == wanted || last == wanted) && is_member == member && !matches!(d.kind, "use" | "fixity")
     })?;
     name_in(text, d.span, name).or(Some(d.span))
+}
+
+/// Where `@derive_macro(name)` makes a function of `text` the derive
+/// `name`: the name in it.
+fn derive_macro(text: &str, name: &str) -> Option<(usize, usize)> {
+    use idyllic_lexer::token::Token;
+    let lexed = idyllic_lexer::tokenize(text);
+    lexed.tokens.windows(4).find_map(|w| match [&w[0].node, &w[1].node, &w[2].node, &w[3].node] {
+        [Token::At, Token::LowerIdent(a), Token::LParen, Token::UpperIdent(x)] if a == "derive_macro" && x == name => Some((w[3].span.start, w[3].span.end)),
+        _ => None,
+    })
 }
 
 /// Where the first equation of the definition whose name is at `span` of
@@ -292,6 +245,9 @@ pub fn hover(at: &At) -> Value {
             if let Some(w) = whose {
                 out.push_str(&format!(" in `{w}`"));
             }
+        } else if let Some((_, k, _)) = names::builtin(u) {
+            // the compiler's own, in no module
+            out.push_str(&format!("\n\n*built-in {}*", k.as_str()));
         }
         let doc = match home_of(at, u).filter(|_| !kind.is_some_and(Kind::local)) {
             Some(Home::Module(m, span)) => doc_comment(&analysed_code(at.facts, m), span.0),
@@ -310,10 +266,14 @@ pub fn hover(at: &At) -> Value {
         return Value::Null;
     }
     match term_type(at) {
-        Some((span, ty)) => json!({
-            "contents": { "kind": "markdown", "value": format!("```idyll\n{ty}\n```") },
-            "range": lines.range(span),
-        }),
+        Some((span, ty)) => {
+            // (`Type` is a word of the language, but hovers as a type's name)
+            let shown = if at.text.get(span.0..span.1) == Some("Type") { format!("Type : {ty}") } else { ty };
+            json!({
+                "contents": { "kind": "markdown", "value": format!("```idyll\n{shown}\n```") },
+                "range": lines.range(span),
+            })
+        }
         None => Value::Null,
     }
 }
@@ -387,11 +347,16 @@ pub fn definition_home(at: &At) -> Option<Home> {
 pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
     let Some(o) = occ_at(index, at.module, at.offset) else { return Value::Null };
-    let u = meaning(index, &o);
-    match home_of(at, u) {
-        Some(home) => json!([location(at, &home, docs)]),
-        None => Value::Null,
+    // (a `use` that brings a type and the derive of its name goes to both)
+    let mut meant = vec![meaning(index, &o)];
+    let derive = |u: usize| index.info.get(&u).map(|i| i.kind).or_else(|| external(at, u).map(|e| e.2)) == Some(Kind::Derive);
+    for other in index.in_module(at.module).filter(|x| !x.binds && x.span == o.span) {
+        if !meant.contains(&other.unique) && (derive(other.unique) || derive(meant[0])) {
+            meant.push(other.unique);
+        }
     }
+    let homes: Vec<Value> = meant.into_iter().filter_map(|u| home_of(at, u)).map(|home| location(at, &home, docs)).collect();
+    if homes.is_empty() { Value::Null } else { Value::Array(homes) }
 }
 
 pub fn references(at: &At, declaration: bool, docs: &HashMap<PathBuf, String>) -> Value {
@@ -430,8 +395,8 @@ pub fn prepare_rename(at: &At) -> Result<Value, String> {
     let index = &at.facts.index;
     let o = occ_at(index, at.module, at.offset).ok_or("there is no name here to rename")?;
     let u = meaning(index, &o);
-    if !index.own.contains(&u) {
-        let whose = external(at, u).map_or("the prelude".to_string(), |e| e.0);
+    if !index.own(u) {
+        let whose = external(at, u).map_or("Idyll itself".to_string(), |e| e.0);
         return Err(format!("`{}` is defined outside the package, in {whose}, and cannot be renamed here", &at.text[o.span.0..o.span.1]));
     }
     Ok(json!({ "range": at.lines().range(o.span), "placeholder": &at.text[o.span.0..o.span.1] }))
@@ -463,7 +428,7 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
         Kind::Method => 2,
         Kind::Effect => 8,
         Kind::Type => 7,
-        Kind::Trait => 8,
+        Kind::Trait | Kind::Derive => 8,
     }
 }
 
@@ -482,6 +447,7 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
 ///   what the module of its type gives (`V.map` after a `Vector`, under the
 ///   file's alias for that module), then what is nearer. After `x |> V.`,
 ///   what of `V` it can be piped into, ranked the same;
+/// - in `@derive( )`, the derives in scope, the compiler's own among them;
 /// - in a `use`'s path, the modules under what is written; in its `( )`,
 ///   what that module gives;
 /// - after `Q.`: what the module `Q` names (by its path or its alias)
@@ -521,6 +487,10 @@ pub fn completion(at: &At) -> Value {
         return finish(modules_under(at, &segments), false);
     }
     let before = &text[..start];
+    // a derive
+    if let Some(items) = derives(at, before) {
+        return finish(items, false);
+    }
     // a pipe
     if let Some(head) = before.trim_end().strip_suffix("|>") {
         let pipe_at = head.len();
@@ -544,6 +514,43 @@ pub fn completion(at: &At) -> Value {
     }
     let items = in_scope(at).into_iter().map(|c| c.item()).collect();
     finish(items, false)
+}
+
+/// What may be derived, where `before` ends in a `@derive(` that is still
+/// open: the compiler's own, and the derives the file's `use`s bring; after
+/// `D.`, those of the module `D`.
+fn derives(at: &At, before: &str) -> Option<Vec<Value>> {
+    let (_, written) = before.rsplit_once("@derive(")?;
+    if !written.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '.' | ',') || c.is_whitespace()) {
+        return None;
+    }
+    let index = &at.facts.index;
+    let item = |name: &str| json!({ "label": name, "kind": completion_kind(Kind::Derive, None) });
+    let all = names::given_by(&at.pkg.read);
+    let given = |path: &str| -> Vec<String> {
+        let here = all.iter().filter(|(m, _)| m == path).filter_map(|(_, u)| index.external.get(u));
+        here.filter(|(_, _, k)| *k == Kind::Derive).map(|(_, x, _)| x.clone()).collect()
+    };
+    let last = written.rsplit([',', ' ', '\n']).next().unwrap_or("");
+    let mut found: Vec<String> = match last.strip_suffix('.') {
+        Some(q) => given(imports(at.text).get(q).map_or(q, String::as_str)),
+        None => {
+            let mut found: Vec<String> = idyllic_parser::BUILTIN_DERIVES.iter().map(|x| x.to_string()).collect();
+            // those a `use` lists, and all of a module used whole
+            for r in &at.names().references {
+                if let Target::External { name, kind: Kind::Derive, .. } = &r.target {
+                    found.push(name.clone());
+                }
+            }
+            for path in at.text.lines().filter_map(|l| l.trim().strip_prefix("use ")).filter(|p| !p.contains([' ', '('])) {
+                found.extend(given(path.trim_end_matches(".*")));
+            }
+            found
+        }
+    };
+    found.sort();
+    found.dedup();
+    Some(found.iter().map(|x| item(x)).collect())
 }
 
 /// A name that may be offered: what it is, and its type.
@@ -611,26 +618,24 @@ fn in_scope(at: &At) -> Vec<Offer> {
         }
     }
     // the file's own
-    for d in names.definitions.iter().filter(|d| !d.kind.local() && d.kind != Kind::Instance) {
+    for d in names.definitions.iter().filter(|d| !d.kind.local() && !matches!(d.kind, Kind::Instance | Kind::Derive)) {
         put(&d.name, completion_kind(d.kind, d.ty.as_deref()), d.ty.as_deref(), "1", unique_at(d.span));
     }
     // what it uses from elsewhere: what it imports
     for r in &names.references {
-        if let Target::External { name, kind, ty, .. } = &r.target {
+        if let Target::External { name, kind, ty, .. } = &r.target
+            && *kind != Kind::Derive
+        {
             let u = index.in_module(at.module).find(|o| o.span == r.span).map(|o| o.unique);
             put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "2", u);
         }
     }
     // the prelude's
-    for (u, info) in &index.info {
-        if index.own.contains(u) || info.kind.local() || index.external.contains_key(u) || info.kind == Kind::Instance {
-            continue;
-        }
-        if info.parent.is_some() && !matches!(info.kind, Kind::Constructor | Kind::Method | Kind::Operation) {
-            continue;
-        }
+    for (name, u) in &at.facts.analysis.module.prelude {
+        // (a constructor under its type is that type's to complete)
+        let Some((_, _, kind)) = index.external.get(u).filter(|_| names::is_operator(name) || !name.contains('.')) else { continue };
         let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, *u);
-        put(names::short(&info.text), completion_kind(info.kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
+        put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
     }
     for k in idyllic_lexer::keyword::words() {
         put(k, 14, None, "4", None);
@@ -678,7 +683,7 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
     // package is read in parts)
     let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();
     let analysis = match parted {
-        Some(idyllic::editing::Focused::Part(a)) => a,
+        Some(idyllic::editing::Focused::Part { analysis, .. }) => analysis,
         _ => read.analyse(Some(&texts), true),
     };
     let checked = analysis.checked.as_ref()?;
@@ -924,8 +929,12 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
     };
     // another package's module: what it gives anyone, not its own
     let public = names::public_externals(&at.pkg.read);
-    for (u, (module, name, kind)) in &index.external {
-        if *module == path && public.contains(u) {
+    // (a derive after a type of its name, which is offered as it is)
+    let mut given: Vec<_> = index.external.iter().collect();
+    given.sort_by_key(|(u, (.., kind))| (*kind == Kind::Derive, **u));
+    let on: HashSet<usize> = names::given_by(&at.pkg.read).into_iter().filter(|(m, _)| *m == path).map(|(_, u)| u).collect();
+    for (u, (module, name, kind)) in given {
+        if (*module == path && public.contains(u)) || on.contains(u) {
             put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
         }
     }
@@ -938,6 +947,15 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
         for (u, c) in &index.info {
             if c.kind == Kind::Constructor && c.parent == Some(*t) {
                 put(names::short(&c.text), c.kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+            }
+        }
+    }
+    for (_, p) in at.pkg.read.compiled() {
+        for (t, _, constructors) in &p.names.types {
+            if index.external.get(t).is_some_and(|(_, name, _)| name == short) && public.contains(t) {
+                for (name, u) in constructors {
+                    put(name, Kind::Constructor, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+                }
             }
         }
     }
@@ -1027,17 +1045,14 @@ pub fn document_symbols(text: &str, encoding: Encoding) -> Value {
 
 /// `workspace/symbol`: what the REPL's `Ctrl-F` finds for `query` (by name,
 /// fuzzily; or, for a type such as `Int -> String` or `: Bool`, by type),
-/// among the declarations of every package open, the prelude's, and those
-/// of Std and each dependency; the best 100, each where it is declared.
+/// among the declarations of every package open, and those of Std and each
+/// dependency; the best 100, each where it is declared.
 pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding: Encoding, docs: &HashMap<PathBuf, String>) -> Value {
     let mut all: Vec<idyllic::pipeline::Declaration> = Vec::new();
     let mut seen_packages: HashSet<String> = HashSet::new();
     for (pkg, facts) in packages {
         if let Some(checked) = facts.analysis.checked.as_ref() {
-            let own = idyllic::pipeline::declarations(checked, &facts.analysis.spans, &facts.analysis.sources);
-            // (the prelude once, whichever package is first)
-            let prelude_had = !seen_packages.insert("\u{0}prelude".to_string());
-            all.extend(own.into_iter().filter(|d| !(d.prelude && prelude_had)));
+            all.extend(idyllic::pipeline::declarations(checked, &facts.analysis.spans, &facts.analysis.sources));
         }
         for (name, p) in pkg.read.compiled() {
             if seen_packages.insert(name.to_string()) {
@@ -1048,8 +1063,8 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
     let decls = crate::find::Decl::all(&all, &|_| false);
     let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !crate::find::hidden(&d.name)).collect();
     let index = crate::find::Index::new(decls);
-    // where each is: a file of a package open, or the prelude's or Std's
-    // source as written out, read once each
+    // where each is: a file of a package open, or Std's source as written
+    // out, read once each
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
     let mut out = Vec::new();
     for hit in index.search(query, 100) {
@@ -1058,7 +1073,7 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
         let decl = kept.get(hit.decl).copied();
         let last = d.name.rsplit('.').next().unwrap_or(&d.name).to_string();
         let place: Option<(PathBuf, (usize, usize))> = match decl {
-            Some(x) if x.package.is_none() && !x.prelude => {
+            Some(x) if x.home.is_none() => {
                 let file = PathBuf::from(&x.file);
                 let text = texts.entry(file.clone()).or_insert_with(|| {
                     packages.iter().flat_map(|(p, _)| &p.read.modules).find(|m| m.disk == file).map_or_else(String::new, |m| m.text.clone())
@@ -1068,18 +1083,7 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
                 Some((file, name_in(text, (line_start, line_end), &last).unwrap_or((line_start, line_start))))
             }
             Some(x) => {
-                let module = if x.prelude {
-                    "Prelude".to_string()
-                } else {
-                    d.name.rsplit_once('.').map_or(d.name.clone(), |(m, _)| m.to_string())
-                };
-                // (a constructor is under its type, which is under its module)
-                let module = if matches!(d.kind, crate::find::Kind::Constructor) && source_of(&module).is_none() {
-                    module.rsplit_once('.').map_or(module.clone(), |(m, _)| m.to_string())
-                } else {
-                    module
-                };
-                source_of(&module).and_then(|(file, text)| {
+                x.home.as_deref().and_then(std_copy::file).and_then(|(file, text)| {
                     let kind = match d.kind {
                         crate::find::Kind::Constructor => Kind::Constructor,
                         crate::find::Kind::Operation => Kind::Operation,
@@ -1160,8 +1164,7 @@ pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, us
 }
 
 /// A hint's text as the parts of a label, each type named in it a part of
-/// its own that goes to the type's declaration: in the package, the
-/// prelude, or Std.
+/// its own that goes to the type's declaration: in the package, or Std.
 fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
     let mut parts: Vec<Value> = Vec::new();
@@ -1181,10 +1184,10 @@ fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>,
             homes
                 .entry(short.clone())
                 .or_insert_with(|| {
-                    // the package's own type of that name, else the prelude's, else
-                    // one another package gives
-                    let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own.contains(u)).map(|(u, _)| *u).next();
-                    let prelude = || index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && !index.own.contains(u)).map(|(u, _)| *u).next();
+                    // the package's own type of that name, else the one the
+                    // prelude gives, else one another package does
+                    let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own(**u)).map(|(u, _)| *u).next();
+                    let prelude = || at.facts.analysis.module.prelude.get(&short).copied();
                     let other = || index.external.iter().filter(|(_, (_, x, k))| *k == Kind::Type && *x == short).map(|(u, _)| *u).next();
                     let u = own.or_else(prelude).or_else(other)?;
                     home_of(at, u).map(|h| location(at, &h, docs))

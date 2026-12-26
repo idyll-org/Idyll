@@ -325,6 +325,7 @@ impl Checker {
                 kinds.push(self.known_core(under.lvl, k_c, &k_v));
                 under = under.bind(Some(x), &x.text, k_v);
             }
+            self.judge_declared(e.linear);
             let kind = if e.ops.iter().any(|op| op.many) { many_effect_kind() } else { Rc::new(Core::LitTy(Builtin::Effect)) };
             let ty = e.params.iter().zip(&kinds).rev().fold(kind, |acc, ((x, _), k)| {
                 pi(&x.text, Grade::DEFAULT, Icit::Explicit, k.clone(), acc)
@@ -355,6 +356,7 @@ impl Checker {
             for (index, op) in e.ops.iter().enumerate() {
                 let before = self.before_sig();
                 let (sig_c, _) = self.check_type(&params, &op.ty);
+                self.judge_declared(e.linear);
                 let sig_c = self.generalise(&params, &op.ty, sig_c, before).core;
                 self.close_type(&params, true);
                 // the effect, applied to its parameters, under `depth`

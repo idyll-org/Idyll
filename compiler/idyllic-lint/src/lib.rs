@@ -67,6 +67,12 @@ pub trait Facts {
     fn uses_in_file(&self, _binder: Span) -> Option<Vec<Span>> {
         None
     }
+
+    /// Whether the grade `[]` written at `span` could be left out, its
+    /// binder having it anyway and every type staying as it is.
+    fn grade_unneeded(&self, _span: Span) -> Option<bool> {
+        None
+    }
 }
 
 /// No facts: only what the tree shows.

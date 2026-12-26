@@ -370,7 +370,16 @@ impl Checker {
             let Elim::App(a) = elim else { return None };
             env = env.push(a.clone());
         }
-        self.eval_tree_on(&env, &f.body, &sp[f.arity..])
+        let then = self.eval_tree_on(&env, &f.body, &sp[f.arity..])?;
+        if !self.judged.get() {
+            return Some(then);
+        }
+        // (what it is given is run before it, though the equation chosen
+        // throws it away, or what that gives does)
+        Some(sp.iter().rev().fold(then, |then, e| match e {
+            Elim::App(a) => self.kept_first(a.clone(), then),
+            _ => then,
+        }))
     }
 
     /// [`Checker::eval_tree`], then the rest of the spine applied; but a

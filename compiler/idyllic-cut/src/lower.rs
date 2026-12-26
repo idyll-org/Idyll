@@ -569,7 +569,11 @@ fn lower_once(
             }
             _ => rhs.clone(),
         };
-        env.scope = l.typer.define(&env.scope, x, &told);
+        env.scope = match &**rhs {
+            // (what `prune` left in place of it)
+            Core::Type(0) => l.typer.define_unused(&env.scope, toplevel[i], x, &told),
+            _ => l.typer.define(&env.scope, x, &told),
+        };
         env.slots.push_back(slot);
         l.levels.push(env.clone());
         c = body.clone();
