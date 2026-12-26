@@ -324,6 +324,20 @@ fn a_derive_is_given_on_with_pub_use() {
     assert!(told.is_empty(), "{told:#?}");
 }
 
+/// IdyllBoot binds no derives, and what is numbered after one has to be
+/// numbered the same in both.
+#[test]
+fn a_derive_takes_none_of_the_packages_numbers() {
+    let numbers = |src: &str| {
+        let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
+        let out = pipeline::compile_package_with(&package("Kit", src), deps, &OPTIONS);
+        assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+        out.checked.and_then(|c| c.compiled).expect("compiled").uniques
+    };
+    let with = "use Std.Elab (Data, Decl, Elab)\n\n@pub\n@derive_macro(None)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n";
+    assert_eq!(numbers(with), numbers(&with.replace("@derive_macro(None)\n", "")));
+}
+
 #[test]
 fn a_derive_is_not_used_in_the_package_that_has_it() {
     let own = "use Std.Elab (Data, Decl, Elab)\n\n@derive_macro(None)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n\n@derive(None)\ndata T = A\n\n1\n";

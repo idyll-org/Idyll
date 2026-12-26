@@ -977,11 +977,13 @@ impl Renamer {
         }
         // the derives the program has, each named by its attribute
         for (f, x) in &prog.derive_macros {
+            // (what `find_derives` renames has no definitions, and neither
+            // has a signature with nothing after it)
             let function = self.scopes.last().and_then(|s| s.get(&f.node)).map(|&(u, _)| u);
-            let bound = self.bind_name(&Spanned::new(derive_key(&x.node), x.span));
-            if let Some(u) = bound.unique {
-                self.derives.insert(u, (x.node.clone(), function.unwrap_or(u)));
-            }
+            let function = function.unwrap_or_else(|| self.fresh_unique());
+            let u = hir::derive_unique(function);
+            self.bind_as(&Spanned::new(derive_key(&x.node), x.span), u);
+            self.derives.insert(u, (x.node.clone(), function));
         }
         Bound { datas, data_names, effect_names, defs, natives }
     }
@@ -1252,6 +1254,11 @@ impl Renamer {
     /// same scope.
     fn bind_name(&mut self, name: &ast::Ident) -> Ident {
         let u = self.fresh_unique();
+        self.bind_as(name, u)
+    }
+
+    /// Bind a name to this unique in the innermost scope.
+    fn bind_as(&mut self, name: &ast::Ident, u: usize) -> Ident {
         // `_` binds a slot nothing can refer to
         if name.node == "_" {
             return Ident { unique: Some(u), text: name.node.clone() };
@@ -1710,9 +1717,11 @@ impl Renamer {
             (self.meanings(&key).unwrap_or_else(|| self.lookup(&key).into_iter().collect()), None)
         };
         // one of the package's own cannot be run here: another is meant
+        // (its function's number says whose it is)
+        let imported = |u: &usize| self.derives.get(u).is_some_and(|(_, f)| *f < self.first_unique);
         let mut found = found;
-        if found.iter().any(|&u| u < self.first_unique) {
-            found.retain(|&u| u < self.first_unique);
+        if found.iter().any(imported) {
+            found.retain(imported);
         }
         let meant = match (&found[..], private) {
             (_, Some((x, module))) => Err(NoDerive::Private { name: x.trim_start_matches(DERIVE).to_string(), module }),
@@ -1720,7 +1729,7 @@ impl Renamer {
                 let x = name.node.rsplit('.').next().unwrap_or(&name.node);
                 Err(NoDerive::NotInScope { from: self.modules_giving(|m| m.exports.get(&derive_key(x)).map(|e| e.0)) })
             }
-            ([u], None) if *u >= self.first_unique => Err(NoDerive::Own),
+            ([u], None) if !imported(u) => Err(NoDerive::Own),
             ([u], None) => Ok(self.derives.get(u).map_or(*u, |(_, f)| *f)),
             (several, None) => {
                 let path = |u: &usize| {

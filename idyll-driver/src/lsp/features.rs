@@ -79,7 +79,7 @@ fn external(at: &At, u: usize) -> Option<(String, String, Kind)> {
         return Some((m.clone(), x.clone(), *k));
     }
     let info = index.info.get(&u)?;
-    (!index.own.contains(&u)).then(|| ("Prelude".to_string(), names::short(&info.text).to_string(), info.kind))
+    (!index.own(u)).then(|| ("Prelude".to_string(), names::short(&info.text).to_string(), info.kind))
 }
 
 /// Where the name `u` is defined.
@@ -449,7 +449,7 @@ pub fn prepare_rename(at: &At) -> Result<Value, String> {
     let index = &at.facts.index;
     let o = occ_at(index, at.module, at.offset).ok_or("there is no name here to rename")?;
     let u = meaning(index, &o);
-    if !index.own.contains(&u) {
+    if !index.own(u) {
         let whose = external(at, u).map_or("the prelude".to_string(), |e| e.0);
         return Err(format!("`{}` is defined outside the package, in {whose}, and cannot be renamed here", &at.text[o.span.0..o.span.1]));
     }
@@ -691,7 +691,7 @@ fn in_scope(at: &At) -> Vec<Offer> {
     }
     // the prelude's
     for (u, info) in &index.info {
-        if index.own.contains(u) || info.kind.local() || index.external.contains_key(u) || info.kind == Kind::Instance {
+        if index.own(*u) || info.kind.local() || index.external.contains_key(u) || info.kind == Kind::Instance {
             continue;
         }
         if info.parent.is_some() && !matches!(info.kind, Kind::Constructor | Kind::Method | Kind::Operation) {
@@ -1430,8 +1430,8 @@ fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>,
                 .or_insert_with(|| {
                     // the package's own type of that name, else the prelude's, else
                     // one another package gives
-                    let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own.contains(u)).map(|(u, _)| *u).next();
-                    let prelude = || index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && !index.own.contains(u)).map(|(u, _)| *u).next();
+                    let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own(**u)).map(|(u, _)| *u).next();
+                    let prelude = || index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && !index.own(**u)).map(|(u, _)| *u).next();
                     let other = || index.external.iter().filter(|(_, (_, x, k))| *k == Kind::Type && *x == short).map(|(u, _)| *u).next();
                     let u = own.or_else(prelude).or_else(other)?;
                     home_of(at, u).map(|h| location(at, &h, docs))

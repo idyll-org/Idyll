@@ -368,8 +368,8 @@ pub struct Index {
     /// where each name is bound in the package: its first binding
     /// occurrence
     pub binder: HashMap<usize, (usize, (usize, usize))>,
-    /// the uniques the package named its own things with
-    pub own: std::ops::Range<usize>,
+    /// the uniques the package named its own things with: see [`Index::own`]
+    own: std::ops::Range<usize>,
     /// the names other packages give, by unique: the module, as a `use`
     /// writes it, the name, and what it is
     pub external: HashMap<usize, (String, String, Kind)>,
@@ -380,6 +380,11 @@ pub struct Index {
 impl Index {
     pub fn new(read: &Read, analysis: &Analysis) -> Index {
         Index::in_context(&read.context(), analysis)
+    }
+
+    /// Whether the package names this itself, a derive by its function.
+    pub fn own(&self, unique: usize) -> bool {
+        self.own.contains(&hir::numbered(unique))
     }
 
     pub fn in_context(context: &Context<'_>, analysis: &Analysis) -> Index {
@@ -537,7 +542,7 @@ fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap
         put(&mut info, &b.name, kind, TypeAt::Node(b.id), parent);
     }
     // a derive, whose type is that of the function it runs
-    for (d, x, f) in module.names.derives.iter().filter(|(d, ..)| (module.uniques.0..module.uniques.1).contains(d)) {
+    for (d, x, f) in module.names.derives.iter().filter(|(.., f)| (module.uniques.0..module.uniques.1).contains(f)) {
         let at = info.get(f).map_or(TypeAt::Nowhere, |i| i.at);
         info.insert(*d, Info { kind: Kind::Derive, text: x.clone(), at, parent: None });
     }
@@ -997,7 +1002,7 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
             None => {
                 let (module_name, name, kind) = match (index.external.get(&o.unique), index.info.get(&o.unique)) {
                     (Some((m, x, k)), _) => (m.clone(), x.clone(), *k),
-                    (None, Some(i)) if !index.own.contains(&o.unique) => ("Prelude".to_string(), short(&i.text).to_string(), i.kind),
+                    (None, Some(i)) if !index.own(o.unique) => ("Prelude".to_string(), short(&i.text).to_string(), i.kind),
                     // (bound nowhere it is written: the parser's)
                     (None, Some(_)) => continue,
                     (None, None) => match builtin(o.unique) {

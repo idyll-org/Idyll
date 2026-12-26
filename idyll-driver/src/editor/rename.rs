@@ -137,7 +137,7 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
         .ok_or_else(|| format!("there is no name at byte {at} of {file}"))?;
     let old = &text[here.span.0..here.span.1];
     let unique = if here.binds { index.defined_at(this, here.span).unwrap_or(here.unique) } else { here.unique };
-    if !index.own.contains(&unique) {
+    if !index.own(unique) {
         let whose = match index.external.get(&unique) {
             Some((module, ..)) => module.clone(),
             None => "the prelude".to_string(),
@@ -186,7 +186,7 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
             }
         }
     }
-    if let Some(&v) = group.iter().find(|v| !index.own.contains(v)) {
+    if let Some(&v) = group.iter().find(|v| !index.own(**v)) {
         let name = index.info.get(&v).map_or(old.to_string(), |i| short(&i.text).to_string());
         return Err(format!("`{old}` is `{name}` from outside the package as well, and cannot be renamed here"));
     }
