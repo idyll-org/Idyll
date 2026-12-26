@@ -19,13 +19,22 @@ program goes in a corpus, where every property starts from it.
 ```sh
 cd idyll-props
 cargo test --release              # what a pull request runs
-cargo test --release --test front # one file of them
+cargo test --release --test front # one file of them; `programs` needs glade and silo on the PATH
 ```
 
 A property is a function from a program to `Ok(())` or what is wrong. The
 helpers in `idyll-props/src/check.rs` run it: `holds_of_text` on programs of
 the corpora with a few tokens and lines changed, `each` on every program as
 it is, `holds` on values any [proptest] strategy makes.
+
+`idyll-props/src/generate.rs` makes up well-typed programs, for what holds
+only of those: `tests/programs/` runs them on the reference interpreter, as
+Cut, on Glade and on Silo, which are to come to one answer. What they are
+made of is what the back end has got wrong before, and
+`tests/programs/made_of.rs` asks that enough of them have each thing in them;
+a bug in something new wants that thing in the generator. What they go
+without, as it is a known bug, is said where they do, with the bug's test:
+once it is fixed, let them have it.
 
 The same cases are run every time, so that a pull request never fails, or
 passes, by luck. A failure says the smallest program it found, and the
