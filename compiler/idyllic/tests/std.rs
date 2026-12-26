@@ -20,7 +20,7 @@ fn value(src: &str) -> String {
 
 /// The same, on Silo, as native code.
 fn value_on_silo(src: &str) -> String {
-    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let package = pipeline::PackageSource::single("Main", "Main.idl", src);
     let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
     match out.evaluation {
@@ -48,6 +48,25 @@ fn rejected(src: &str) -> Vec<String> {
     let out = pipeline::run(src, &OPTS);
     assert!(out.has_errors(), "{src} checked");
     out.diagnostics.iter().map(|d| d.message.clone()).collect()
+}
+
+/// A type of a program's own is `Ord` by its `<` and no more said, as `Int`
+/// is. Whether that ends is judged by `Ord`'s own `compare`, which is another
+/// package's code: what it names of the prelude (`<`) is the prelude's, and
+/// not a definition of that package's that is as far along.
+#[test]
+fn a_type_is_ord_by_its_less_than() {
+    let w = "use Std.Cmp (Ord, compare, max)\nuse Std.Ordering (Ordering, isLess)\nuse Std.Ordering.Ordering.*\n\n\
+             data W = W Int\n\n\
+             instance PartialEq W where\n  W x == W y = x == y\n\n";
+    let by = |less: &str| format!("{w}instance PartialOrd W where\n{less}\n\ninstance Ord W where\n\n");
+    let own = by("  W x < W y = x < y");
+    assert_eq!(value(&format!("{own}(compare (W 1) (W 2), compare (W 2) (W 1), compare (W 1) (W 1))")), "(Less, Greater, Equal)");
+    assert_eq!(value(&format!("{own}max (W 1) (W 2)")), "W 2");
+    assert_eq!(value(&format!("{}compare (W 1) (W 2)", by("  W x < W y = False"))), "Equal");
+    // one whose `<` is by `compare`, which is by `<`, is not
+    let round = rejected(&format!("{}compare (W 1) (W 2)", by("  x < y = isLess (compare x y)")));
+    assert!(round.iter().any(|m| m.contains("may not terminate")), "{round:?}");
 }
 
 #[test]
@@ -351,7 +370,7 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
         "arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void",
     ] {
         let src = format!("data Void\n\n@native\n{ty}\n\n1\n");
-        assert_eq!(rejected(&src), ["@native is for the prelude and Std"], "{src}");
+        assert_eq!(rejected(&src), ["@native is for Std"], "{src}");
     }
 }
 
@@ -483,6 +502,18 @@ fn mutable_arrays() {
     assert!(!rejected("use Std.Collections.MArray (marrayGet)\n\n1\n").is_empty());
     let void = format!("{m}data Void\n\nboom : Void\nboom = case read (thaw (arrayFromList Nil)) 0 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in x\n");
     assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
+}
+
+/// A `let`'s mutable array given to a binding after it in the same `let`
+/// is used there, as much as in its body.
+#[test]
+fn a_mutable_array_used_by_the_next_binding_is_used() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\ndata A = A (MArray Int)\n\n\
+             unA : A -> MArray Int\nunA (A.A m) = m\n\n";
+    let twice = format!("{m}let m = new 2 0\n    a = A.A m\nin (freeze (write (unA a) 0 1), freeze (write m 1 2))\n");
+    assert!(rejected(&twice).iter().any(|e| e == "a linear value used more than once"), "{:?}", rejected(&twice));
+    let once = format!("{m}let m = new 2 0\n    a = A.A m\nin freeze (write (unA a) 0 1)\n");
+    assert_eq!(value(&once), "#[1; 0]");
 }
 
 #[test]
@@ -738,6 +769,25 @@ fn sets_hold_each_value_once_in_order() {
         "(1 :: 2 :: 3 :: Nil, 3, True, 1 :: 2 :: 3 :: 4 :: Nil, 1 :: 2 :: Nil, 3 :: Nil, True, Just 1, Just 2)"
     );
     assert_eq!(value(&format!("{ORDERED}Set.toList (Set.fromList @{{down}} (1 :: 3 :: 2 :: Nil))\n")), "3 :: 2 :: 1 :: Nil");
+}
+
+/// `LawfulOrd`: `Nat`'s order with its laws proved, used where only the
+/// laws give what a function claims, and an instance that claims laws it
+/// does not prove refused.
+#[test]
+fn a_lawful_order_proves_its_laws() {
+    let header = "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Num.Nat as N\n\
+                  use Std.Cmp (Ord, LawfulOrd, compare, compareEqual, ordOf)\nuse Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\
+                  use Std.Ordering.Ordering.*\n\n";
+    let same = "same : {a : Type} -> {auto o : Ord a} -> {auto l : LawfulOrd a o} -> (x : a) -> (y : a) -> Eq (compare @{o} x y) Equal -> Eq x y\n\
+                same x y p = compareEqual x y p\n\n\
+                two : Eq (S (S Z)) (S (S Z))\ntwo = same (S (S Z)) (S (S Z)) Refl\n\n\
+                below : Eq (compare Z (S (S Z))) Less\nbelow = N.compareTrans Z (S Z) (S (S Z)) Refl Refl\n\n";
+    assert_eq!(value(&format!("{header}{same}compare (S (S Z)) (S Z)\n")), "Greater");
+    // `Int`'s comparison is a native, so nothing proves its laws
+    let int = "instance LawfulOrd Int (ordOf Int) where\n  compareSelf x = Refl\n  compareFlip x y = Refl\n  \
+               compareTrans x y z p q = q\n  compareEqual x y p = Refl\n\n";
+    assert!(rejected(&format!("{header}{int}1\n")).iter().any(|e| e == "type mismatch"));
 }
 
 const HASHED: &str = "use Std.Collections.HashMap (HashMap, HashMapBy)\nuse Std.Collections.HashMap as HashMap\n\
@@ -1593,6 +1643,38 @@ fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
     );
 }
 
+// The same where the handler that resumes it twice is inside what holds the
+// value: the handler has taken the effect away, and the array is written
+// twice all the same.
+#[test]
+fn a_handler_that_resumes_twice_uses_no_linear_value_from_around_it() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+             effect Choose where\n  @many flip : () -> Bool\n\n\
+             data Tree = Leaf (Array Int) | Node Tree Tree\n\n";
+    let held = |src: &str| rejected(src).iter().filter(|e| e.contains("held where an operation may be resumed more than once")).count();
+    let twice = "flip _ k -> Tree.Node (k True) (k False)";
+    let f = |body: &str, clauses: &str| format!("{m}f : (m : MArray Int) -> Tree\nf m = handle {body} with\n  {clauses}\n\nf (new 2 0)\n");
+    // in what is handled, after the operation
+    assert_eq!(held(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {twice}"))), 1);
+    // in the `return` clause, which each resumption ends with
+    assert_eq!(held(&f("(if flip () then () else ())", &format!("return u -> Tree.Leaf (freeze (write m 0 1))\n  {twice}"))), 1);
+    // and so with one bound by a `let` around it
+    let bound = format!("{m}g : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  {twice}\n\ng ()\n");
+    assert_eq!(held(&bound), 1);
+    // resumed once, it is used once
+    let once = "flip _ k -> k True";
+    assert_eq!(value(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {once}"))), "Leaf #[1; 0]");
+    // and so in a function that performs it, whoever handles it
+    let run = "run : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\n";
+    assert_eq!(held(&format!("{m}{run}f : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n")), 1);
+    assert_eq!(held(&f("t ()", &format!("return x -> Tree.Leaf x\n  {twice}")).replace("f m = ", "f m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in ")), 1);
+    // and nothing is said of one that is made inside, or is not linear
+    assert_eq!(
+        value(&format!("{m}{run}f : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n")),
+        "Node (Leaf #[5; 0]) (Leaf #[6; 0])"
+    );
+}
+
 #[test]
 fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
     // a function or constructor generic in the type of what it erases,
@@ -2017,7 +2099,7 @@ fn threads_channels_and_transactions() {
 
 /// How a program ran on Silo, as native code.
 fn evaluation_on_silo(src: &str) -> Option<Evaluation> {
-    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let package = pipeline::PackageSource::single("Main", "Main.idl", src);
     let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
     out.evaluation
@@ -2191,7 +2273,7 @@ fn a_guest_uses_its_hosts_handlers() {
     // a guest that fails, here after asking, fails its host with its message
     for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
         let src = format!("{uses}handle hosted (\\p -> forwardAsk p (\\u -> 10 / (ask () - 7))) with {{ ask u k -> k 7 }}");
-        let package = pipeline::PackageSource::single("Main", "main.idl", &src);
+        let package = pipeline::PackageSource::single("Main", "Main.idl", &src);
         let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), runtime);
         assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
         assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("division by zero")), "{:?}", out.evaluation);
@@ -2859,4 +2941,73 @@ fn compact_regions_refuse_a_cell_when_they_copy_it() {
         "{:?}",
         out.evaluation
     );
+}
+
+#[test]
+fn the_prelude_defines_nothing_and_gives_on_what_std_does() {
+    let (_, text) = idyllic::stdlib::MODULES.iter().find(|(m, _)| *m == "Prelude").expect("Std has a prelude");
+    // (a `use`'s list of names may go on, indented, and be closed)
+    let allowed = ["@pub use Std.", "--", " ", ")"];
+    let told: Vec<&str> = text.lines().filter(|l| !l.is_empty() && !allowed.iter().any(|a| l.starts_with(a))).collect();
+    assert!(told.is_empty(), "the prelude is for re-exports alone; define these in the module of Std they belong to: {told:#?}");
+}
+
+/// What every module has in scope with no `use`. A name more may clash with
+/// one a program has, and a name less breaks each program that uses it, so
+/// either is a change to make here too.
+#[test]
+fn the_prelude_gives_these_names() {
+    let std = idyllic::stdlib::compiled();
+    let mut given: Vec<&str> = std.names.exports.iter().filter(|(path, ..)| path == &["Prelude"]).map(|(_, name, ..)| name.as_str()).collect();
+    given.sort_unstable();
+    let wanted: Vec<&str> = PRELUDE.split_whitespace().collect();
+    let more: Vec<_> = given.iter().filter(|x| !wanted.contains(x)).collect();
+    let less: Vec<_> = wanted.iter().filter(|x| !given.contains(x)).collect();
+    assert!(more.is_empty() && less.is_empty(), "the prelude gives {more:?} besides, and not {less:?}");
+}
+
+const PRELUDE: &str = "
+    != % * + - / :: < <= <| == > >= Abort Add Array Channel Console Debug Display Divide Eff Element
+    Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
+    Log Maybe Mul Mut Net Nil Nothing Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
+    Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
+    appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex arrayLen
+    arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend charCode
+    charFromCode charGe charGt charLe charLt charString charsToString checkBounds conflictSignal copy
+    createDir createDirAll currentDir currentExe currentPid debug display envVar exists exit fail
+    ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen
+    ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div
+    float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
+    float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt floatMul
+    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv getRef holds int16Add
+    int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
+    int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le int32Lt
+    int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq int8FromInt
+    int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt intBetween intGe
+    intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata monotonic netResolve
+    newRef nextInt nextSeed now otherwise printInt processStatus processStderr processStdout putErr
+    putStr putStrLn rawMode readBytes readDir readExact readKey readLine readToString removeDir
+    removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv setRef showInt sleep
+    spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest stmNew stmNewIO stmRead stmRollback
+    stmWait stmWrite stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf
+    stringLe stringLt stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort
+    tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel threadCancelled threadDefer
+    threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt
+    toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq
+    uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub
+    uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le
+    uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div
+    uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub
+    uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt
+    uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes writeString |>
+";
+
+/// The prelude's natives and operations take what they are given once, so
+/// that a linear program may hand them what it holds.
+#[test]
+fn the_preludes_operations_take_a_linear_argument() {
+    let src = "@linear\n\ntrait Holds (f : Type -> Type) where\n  items : f Int -> List Int\n\ninstance Holds Array where\n  items = \\xs -> arrayToList xs\n\n\
+               asked : (() -> Int ! Time) -> Int ! Time\nasked act = act ()\n\nlater : () -> Int ! Time\nlater u = now u\n\nonce : () -> Int ! Time\nonce () = asked now\n";
+    let out = pipeline::check(src, &OPTS);
+    assert!(!out.has_errors(), "{:#?}", out.diagnostics);
 }

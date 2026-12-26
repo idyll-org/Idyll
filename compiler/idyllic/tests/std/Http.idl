@@ -136,18 +136,14 @@ aRequestIsAnsweredOverAConnection u =
       case Net.connect "127.0.0.1" (portOf l) of
         Err why -> ("connect " ++ why) :: Nil
         Ok c ->
-          let
-            w =
-              Net.writeText c "POST /echo?x=1 HTTP/1.1\r\nHost: here\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
-          in let
-            s = serveOne l echoed
+          let w =
+                Net.writeText c "POST /echo?x=1 HTTP/1.1\r\nHost: here\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+          in let s = serveOne l echoed
           in case readResponse c of
             Err why -> ("response " ++ why) :: Nil
             Ok resp ->
-              let
-                x = Net.close c
-              in let
-                y = Net.closeListener l
+              let x = Net.close c
+              in let y = Net.closeListener l
               in all (
                 same resp.status 201 "the status"
                   :: same (header "content-type" (responseHeaders resp)) (Just "text/plain; charset=utf-8") "a header, any case"
@@ -165,17 +161,12 @@ aChunkedBodyIsJoined u =
           case Net.accept l of
             Err why -> ("accept " ++ why) :: Nil
             Ok (s, peer) ->
-              let
-                w =
-                  Net.writeText s "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7\r\n, world\r\n0\r\n\r\n"
-              in let
-                v = Net.close s
-              in let
-                got = readResponse c
-              in let
-                x = Net.close c
-              in let
-                y = Net.closeListener l
+              let w =
+                    Net.writeText s "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7\r\n, world\r\n0\r\n\r\n"
+              in let v = Net.close s
+              in let got = readResponse c
+              in let x = Net.close c
+              in let y = Net.closeListener l
               in same (M.map bodyText (resultMaybe got)) (Just "hello, world") "joined"
 
 atPath : (r : Request) -> Response
@@ -186,16 +177,11 @@ aServerStopsWhenItsListenerCloses u =
   case Net.listen "127.0.0.1" 0 of
     Err why -> ("listen " ++ why) :: Nil
     Ok l ->
-      let
-        p = portOf l
-      in let
-        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOn l atPath))
-      in let
-        got = get ("http://127.0.0.1:" ++ showInt p ++ "/here")
-      in let
-        x = Net.closeListener l
-      in let
-        y = Thread.await t
+      let p = portOf l
+      in let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOn l atPath))
+      in let got = get ("http://127.0.0.1:" ++ showInt p ++ "/here")
+      in let x = Net.closeListener l
+      in let y = Thread.await t
       in same (M.map bodyText (resultMaybe got)) (Just "at /here") "answered, then stopped"
 
 -- How many bytes a read gave, 0 for none or for an error (a read that
@@ -211,38 +197,27 @@ aServerServesNoMoreConnectionsAtOnceThanItsLimit u =
   case Net.listen "127.0.0.1" 0 of
     Err why -> ("listen " ++ why) :: Nil
     Ok l ->
-      let
-        p = portOf l
-      in let
-        t =
-          Thread.spawn (\(v : ()) ->
-            Http.onItsOwn (\(w : ()) ->
-              Http.serveOnWith { defaultLimits | maxConnections = 1 } l atPath))
+      let p = portOf l
+      in let t =
+               Thread.spawn (\(v : ()) ->
+                 Http.onItsOwn (\(w : ()) ->
+                   Http.serveOnWith { defaultLimits | maxConnections = 1 } l atPath))
       in case Net.connect "127.0.0.1" p of
         Err why -> ("connect " ++ why) :: Nil
         Ok first ->
           case Net.connect "127.0.0.1" p of
             Err why -> ("connect " ++ why) :: Nil
             Ok second ->
-              let
-                w =
-                  Net.writeText second "GET /second HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n"
-              in let
-                a = Net.setTimeout second 500
-              in let
-                early = bytesRead (Net.read second 16)
-              in let
-                b = Net.close first
-              in let
-                c = Net.setTimeout second 10000
-              in let
-                got = readResponse second
-              in let
-                x = Net.close second
-              in let
-                y = Net.closeListener l
-              in let
-                z = Thread.await t
+              let w =
+                    Net.writeText second "GET /second HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n"
+              in let a = Net.setTimeout second 500
+              in let early = bytesRead (Net.read second 16)
+              in let b = Net.close first
+              in let c = Net.setTimeout second 10000
+              in let got = readResponse second
+              in let x = Net.close second
+              in let y = Net.closeListener l
+              in let z = Thread.await t
               in all (
                 same early 0 "bytes the second had while the first was open"
                   :: same (M.map bodyText (resultMaybe got)) (Just "at /second") "the second, once the first had ended"
@@ -278,14 +253,10 @@ served lim handler raw =
   case pair () of
     Err why -> (Err why, False)
     Ok (l, c) ->
-      let
-        w = Net.writeText c raw
-      in let
-        u = serveOneWith lim l handler
-      in let
-        got = readResponse c
-      in let
-        closedAfter = ended c
+      let w = Net.writeText c raw
+      in let u = serveOneWith lim l handler
+      in let got = readResponse c
+      in let closedAfter = ended c
       in let x = Net.close c in let y = Net.closeListener l in (got, closedAfter)
 
 echo : (r : Request) -> Response
@@ -424,17 +395,12 @@ requestsOnAKeptConnectionAreEachAnswered u =
   case pair () of
     Err why -> ("a connection " ++ why) :: Nil
     Ok (l, c) ->
-      let
-        w =
-          Net.writeText c "POST /a HTTP/1.1\r\nHost: here\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nGET /b HTTP/1.1\r\nHost: here\r\nConnection: keep-alive, close\r\n\r\n"
-      in let
-        s = serveOne l echo
-      in let
-        got = readAll c ""
-      in let
-        x = Net.close c
-      in let
-        y = Net.closeListener l
+      let w =
+            Net.writeText c "POST /a HTTP/1.1\r\nHost: here\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nGET /b HTTP/1.1\r\nHost: here\r\nConnection: keep-alive, close\r\n\r\n"
+      in let s = serveOne l echo
+      in let got = readAll c ""
+      in let x = Net.close c
+      in let y = Net.closeListener l
       in all (holds (S.contains "POST /a hi" got) ("the first: " ++ got) :: holds (S.contains "GET /b " got) ("the second, then closed for its `close`: " ++ got) :: Nil)
 
 -- --- what is sent ------------------------------------------------------------
@@ -454,19 +420,13 @@ writesRefused u =
   case pair () of
     Err why -> ("a connection " ++ why) :: Nil
     Ok (l, c) ->
-      let
-        w = writeResponse c splitHeader False
-      in let
-        v = writeResponse c (withHeader "X:Y" "z" (text 200 "hi")) False
-      in let
-        vt =
-          writeResponse c (withHeader "X" (S.fromChars (charFromCode 11 :: Nil)) (text 200 "")) False
-      in let
-        st = writeResponse c (text 600 "hi") False
-      in let
-        x = Net.close c
-      in let
-        y = Net.closeListener l
+      let w = writeResponse c splitHeader False
+      in let v = writeResponse c (withHeader "X:Y" "z" (text 200 "hi")) False
+      in let vt =
+               writeResponse c (withHeader "X" (S.fromChars (charFromCode 11 :: Nil)) (text 200 "")) False
+      in let st = writeResponse c (text 600 "hi") False
+      in let x = Net.close c
+      in let y = Net.closeListener l
       in same (refusedWrite w :: refusedWrite v :: refusedWrite vt :: refusedWrite st :: Nil) (True :: True :: True :: True :: Nil) "refused: a line break, a name, a vertical tab, a status"
 
 statusOfServed : (got : (Result String Response, Bool)) -> Int
@@ -497,8 +457,7 @@ framingSeen
    : (got : (Result String Response, Bool))
   -> Maybe (List String, List Bool, Maybe String, String)
 framingSeen (Ok r, after) =
-  let
-    hs = responseHeaders r
+  let hs = responseHeaders r
   in Just (V.toList (allOf "Content-Length" hs), L.map (\(n : String) ->
     V.isEmpty (allOf n hs)) ("Transfer-Encoding" :: "X-Hop" :: "Upgrade" :: "Proxy-Authenticate" :: Nil), header "X-Kept" hs, bodyText r)
 framingSeen (Err why, after) = Nothing
@@ -518,10 +477,8 @@ rawAnswer raw =
   case pair () of
     Err why -> why
     Ok (l, c) ->
-      let
-        w = Net.writeText c raw
-      in let
-        s = serveOne l echo
+      let w = Net.writeText c raw
+      in let s = serveOne l echo
       in let got = readAll c "" in let x = Net.close c in let y = Net.closeListener l in got
 
 statusLengthAfter : (got : (Result String Response, Bool)) -> Maybe (Int, Maybe String, Bool)
@@ -534,14 +491,11 @@ statusAndText r = (r.status, bodyText r)
 
 noBodyAnswersAHead : () -> List String ! Eff
 noBodyAnswersAHead u =
-  let
-    head = rawAnswer (hosted "HEAD /h HTTP/1.1\r\nConnection: close\r\n\r\n")
-  in let
-    empty = Http.Response.Response 204 V.empty (stringToBytes "ignored")
-  in let
-    b =
-      same (statusLengthAfter (served defaultLimits (\(r : Request) ->
-        empty) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just (204, Nothing, True)) "204"
+  let head = rawAnswer (hosted "HEAD /h HTTP/1.1\r\nConnection: close\r\n\r\n")
+  in let empty = Http.Response.Response 204 V.empty (stringToBytes "ignored")
+  in let b =
+           same (statusLengthAfter (served defaultLimits (\(r : Request) ->
+             empty) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just (204, Nothing, True)) "204"
   in all (
     clientsHead ()
       :: holds (S.startsWith "HTTP/1.1 200 OK\r\n" head and S.contains "Content-Length: 8\r\n" head and S.endsWith "\r\n\r\n" head) ("HEAD: " ++ head)
@@ -554,14 +508,11 @@ clientsHead u =
   case Net.listen "127.0.0.1" 0 of
     Err why -> ("listen " ++ why) :: Nil
     Ok l ->
-      let
-        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l echo))
-      in let
-        got = request "HEAD" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/x") V.empty bytesEmpty
-      in let
-        u2 = Thread.await t
-      in let
-        y = Net.closeListener l
+      let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l echo))
+      in let got =
+               request "HEAD" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/x") V.empty bytesEmpty
+      in let u2 = Thread.await t
+      in let y = Net.closeListener l
       in same (M.map statusAndText (resultMaybe got)) (Just (200, "")) ("the client's HEAD: " ++ errorOf got)
 
 -- --- what a client sends and refuses -----------------------------------------
@@ -577,11 +528,9 @@ responseToWith lim method raw =
   case Net.listen "127.0.0.1" 0 of
     Err why -> Err why
     Ok l ->
-      let
-        t = Thread.spawn (\(v : ()) -> answerRaw l raw)
-      in let
-        got =
-          requestWith lim method ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
+      let t = Thread.spawn (\(v : ()) -> answerRaw l raw)
+      in let got =
+               requestWith lim method ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
       in let u = Thread.await t in let y = Net.closeListener l in got
 
 -- The next connection `l` takes answered `raw`, once its request has come.
@@ -624,11 +573,9 @@ neverAnswered u =
   case Net.listen "127.0.0.1" 0 of
     Err why -> ("listen " ++ why) :: Nil
     Ok l ->
-      let
-        got =
-          requestWith ({ defaultClientLimits | timeout = 300 }) "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
-      in let
-        y = Net.closeListener l
+      let got =
+            requestWith ({ defaultClientLimits | timeout = 300 }) "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
+      in let y = Net.closeListener l
       in holds (M.isNothing (resultMaybe got)) "a server that never answers is waited for no longer"
 
 aClientTakesNoMoreThanItsLimits : () -> List String ! Eff
@@ -667,10 +614,9 @@ servedOnAThread handler headers =
   case Net.listen "127.0.0.1" 0 of
     Err why -> Err why
     Ok l ->
-      let
-        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l handler))
-      in let
-        got = request "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") headers bytesEmpty
+      let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l handler))
+      in let got =
+               request "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") headers bytesEmpty
       in let u = Thread.await t in let y = Net.closeListener l in got
 
 aClientsHeadersAreItsOwnOrInPlaceOfThem : () -> List String ! Eff
@@ -692,10 +638,8 @@ aHandlersInterimStatusIsNoAnswer u =
 
 aClientWantsAStatusAndNoChunksFromHttp10 : () -> List String ! Eff
 aClientWantsAStatusAndNoChunksFromHttp10 u =
-  let
-    turn = S.fromChars (charFromCode 8238 :: Nil)
-  in let
-    c1 = S.fromChars (charFromCode 133 :: Nil)
+  let turn = S.fromChars (charFromCode 8238 :: Nil)
+  in let c1 = S.fromChars (charFromCode 133 :: Nil)
   in all (
     holds (refusedResponse "HTTP/1.1 600 Beyond\r\n\r\n") "600"
       :: holds (refusedResponse "HTTP/1.1 099 Below\r\n\r\n") "099"
@@ -708,16 +652,11 @@ aHostSaysAPortUnlessItIsTheSchemes u =
   case Net.listen "127.0.0.1" 0 of
     Err why -> ("listen " ++ why) :: Nil
     Ok l ->
-      let
-        p = portOf l
-      in let
-        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs))
-      in let
-        got = get ("http://127.0.0.1:" ++ showInt p ++ "/")
-      in let
-        u2 = Thread.await t
-      in let
-        y = Net.closeListener l
+      let p = portOf l
+      in let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs))
+      in let got = get ("http://127.0.0.1:" ++ showInt p ++ "/")
+      in let u2 = Thread.await t
+      in let y = Net.closeListener l
       in same (M.map bodyText (resultMaybe got)) (Just ("127.0.0.1:" ++ showInt p)) "http on another port than 80"
 
 -- An IPv6 address in a URL is in brackets in the `Host` it is sent with,
@@ -728,16 +667,11 @@ anIpv6HostIsSentInBrackets u =
   case Net.listen "::1" 0 of
     Err why -> Nil
     Ok l ->
-      let
-        p = portOf l
-      in let
-        t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs))
-      in let
-        got = get ("http://[::1]:" ++ showInt p ++ "/")
-      in let
-        u2 = Thread.await t
-      in let
-        y = Net.closeListener l
+      let p = portOf l
+      in let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs))
+      in let got = get ("http://[::1]:" ++ showInt p ++ "/")
+      in let u2 = Thread.await t
+      in let y = Net.closeListener l
       in same (M.map bodyText (resultMaybe got)) (Just ("[::1]:" ++ showInt p)) "the Host of an IPv6 address"
 
 -- Every check, and those that failed.

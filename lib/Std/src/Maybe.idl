@@ -1,4 +1,9 @@
--- `Maybe a`, which the prelude declares: `Nothing`, or `Just` an `a`.
+-- `Maybe a`: `Nothing`, or `Just` an `a`; and what works on one.
+
+-- An `a` that may not be there: `Nothing`, or `Just` one.
+@pub
+@derive(Display, Debug, PartialEq, PartialOrd)
+data Maybe a = Nothing | Just a
 
 @pub
 isJust : {a : Type} -> Maybe a -> Bool

@@ -190,9 +190,8 @@ foldr f z (Node l key val r) = foldr f (f key val (foldr f z r)) l
 forEach : {k v : Type} -> {auto o : Ord k} -> (k -> v -> () ! e) -> Map k v -> () ! e
 forEach f Tip = ()
 forEach f (Node l key val r) =
-  let
-    u = forEach f l
-    w = f key val
+  let u = forEach f l
+      w = f key val
   in forEach f r
 
 -- ---------------------------------------------------------------------------

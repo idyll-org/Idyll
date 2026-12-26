@@ -1,0 +1,33 @@
+inc : Int -> Int
+inc n = n + 1
+
+-- a linear value, and an effect: `|>` passes both on
+once : (x : [1] Int) -> Int
+once x = x
+
+aborting : Int -> Int ! Abort
+aborting n
+  | n < 0 = abort "below 0"
+  | otherwise = n
+
+linear : Int -> Int
+linear n = inc (inc (once n))
+
+effects : Int -> Int ! Abort
+effects n = inc (aborting (inc (aborting n)))
+
+-- a step whose result names what it is given stops the chain
+data Tagged : Int -> Type where
+  Tag : (n : Int) -> Tagged n
+
+use Tagged.*
+
+tagged : (n : Int) -> Tagged n
+tagged n = Tag n
+
+untag : {n : Int} -> Tagged n -> Int
+untag t = 0
+
+-- three calls are left, the ones outside it
+outside : Int -> Int
+outside n = inc (inc (inc (untag (tagged (inc n)))))

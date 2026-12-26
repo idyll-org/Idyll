@@ -4,13 +4,15 @@
 -- A derive is a function from a data type's declaration to declarations to
 -- add beside it:
 --
+--     @pub
+--     @derive_macro(Lexer)
 --     deriveLexer : Data -> List Decl ! Elab
 --
--- `@derive(Lexer)` on a data type runs `deriveLexer`, found by that name
--- from the module's `use`s, on the declaration as it was written, and adds
--- what it answers to the module, where the checker holds it to every rule
--- hand-written code is held to. The derive must come from a package the
--- one using it depends on.
+-- `@derive(Lexer)` on a data type runs it, on the declaration as it was
+-- written, and adds what it answers to the module, where the checker holds
+-- it to every rule hand-written code is held to. The derive is brought in by
+-- its own name, `use Scythe (Lexer)`, from a package the one using it
+-- depends on.
 --
 -- The declaration is reflected as written, before names are resolved: names
 -- are text, and types are terms like any other, grades and effects

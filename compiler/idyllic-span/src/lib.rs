@@ -172,6 +172,15 @@ impl SourceMap {
         self.files.len() - 1
     }
 
+    /// Add a file at `base`, or after the others if they reach it: for a
+    /// map whose files keep their places while one of them changes, as an
+    /// editor's does (see `idyllic::editing`).
+    pub fn add_at(&mut self, name: impl Into<String>, text: impl Into<String>, base: usize) -> FileId {
+        let after = self.files.last().map_or(0, |f| f.end() + 1);
+        self.files.push(SourceFile { name: name.into(), text: text.into(), base: base.max(after) });
+        self.files.len() - 1
+    }
+
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id]
     }

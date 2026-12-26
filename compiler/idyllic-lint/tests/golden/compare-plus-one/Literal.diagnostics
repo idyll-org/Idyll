@@ -1,0 +1,2 @@
+2:13 warning [compare-plus-one] `x < y + 1` on `Int` is `x <= y` (fix: safe)
+2:27 warning [compare-plus-one] `x + 1 <= y` on `Int` is `x < y` (fix: safe)

@@ -1,0 +1,4 @@
+pick : Bool -> Int
+pick b
+  | b = 1
+  | otherwise = 2

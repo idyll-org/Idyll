@@ -191,7 +191,7 @@ fn every_name_a_module_binds_is_a_definition_with_its_type() {
     assert!(matches!(d[..], [Target::Here(i)] if found.definitions[*i].name == "d"));
     // Std's and the prelude's
     let float = refers(at(GEOMETRY, "Float", 0, 0));
-    assert!(matches!(float[..], [Target::External { module, name, kind: Kind::Type, .. }] if module == "Prelude" && name == "Float"));
+    assert!(matches!(float[..], [Target::External { module, name, kind: Kind::Type, ty: Some(ty) }] if module == "Prelude" && name == "Float" && ty == "Type"));
 }
 
 #[test]
@@ -480,12 +480,12 @@ fn what_a_derive_writes_is_bound_and_never_in_the_file() {
     write(
         &derives.join("src/Lib.idl"),
         "use Std.Elab (Data, Decl, Elab)\nuse Std.Elab.Decl.*\nuse Std.Elab as E\n\n\
-         @pub\nderiveCount : Data -> List Decl ! Elab\n\
+         @pub\n@derive_macro(Count)\nderiveCount : Data -> List Decl ! Elab\n\
          deriveCount d = Source (\"@pub\\ncount\" ++ E.dataName d ++ \" : Int\\ncount\" ++ E.dataName d ++ \" = 2\") :: Nil\n",
     );
     let app = root.join("App");
     write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDerives = { path = \"../Derives\" }\n");
-    let main = "use Derives (deriveCount)\n\n@derive(Count)\ndata Light = Red | Green\n\ntwice : Int\ntwice = countLight * 2\n";
+    let main = "use Derives (Count)\n\n@derive(Count)\ndata Light = Red | Green\n\ntwice : Int\ntwice = countLight * 2\n";
     write(&app.join("src/Main.idl"), main);
     let found = names_of(&app.join("src/Main.idl"));
     assert!(found.errors.is_empty(), "{:?}", found.errors);
@@ -496,4 +496,57 @@ fn what_a_derive_writes_is_bound_and_never_in_the_file() {
         assert!(r.span.1 <= main.len(), "a reference at {:?} is outside the file", r.span);
     }
     assert!(found.definitions.iter().all(|d| d.name != "countLight"), "the derived definition is not the file's");
+}
+
+/// A derive is a name of its own kind: what its attribute, a `use` and a
+/// `@derive` say, whatever its function is called.
+#[test]
+fn a_derive_is_named_by_its_attribute() {
+    let root = scratch("derive-names");
+    let derives = root.join("Derives");
+    write(&derives.join("Idyll.toml"), "[package]\nname = \"Derives\"\nversion = \"0.1.0\"\n");
+    let count = "use Std.Elab (Data, Decl, Elab)\n\n@pub\ndata Count = Of Int\n\n-- counts constructors\n@pub\n@derive_macro(Count)\nderiveCount : Data -> List Decl ! Elab\nderiveCount d = Nil\n";
+    let lib = "@pub\nuse Derives.Derive (Count)\n\nk : Count -> Int\nk c = 1\n";
+    write(&derives.join("src/Derive.idl"), count);
+    write(&derives.join("src/Lib.idl"), lib);
+    let app = root.join("App");
+    write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDerives = { path = \"../Derives\" }\n");
+    let main = "use Derives (Count)\nuse Derives as D\n\n@derive(Count)\ndata Light = Red | Green\n\n@derive(D.Count)\ndata Lamp = Lamp Count\n";
+    write(&app.join("src/Main.idl"), main);
+
+    let found = names_of(&derives.join("src/Derive.idl"));
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    let d = found.definitions.iter().find(|d| d.kind.as_str() == "derive").expect("the derive");
+    assert_eq!((d.name.as_str(), d.declaration.as_deref()), ("Count", Some("derive:Count")));
+    assert_eq!(d.ty.as_deref(), Some("(_ : [0..1] Data) -> List Decl ! Elab"));
+    let at = count.find("macro(Count").unwrap() + 6;
+    assert_eq!(d.span, (at, at + 5));
+
+    // the `use` names the type and the derive; each `@derive` the derive
+    let found = names_of(&app.join("src/Main.idl"));
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    let uses: Vec<(usize, &str)> = found
+        .references
+        .iter()
+        .filter_map(|r| match &r.target {
+            Target::External { name, kind, .. } if name == "Count" => Some((r.span.0, kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    let at: Vec<usize> = main.match_indices("Count").map(|(i, _)| i).collect();
+    let mut expected = vec![(at[0], "derive"), (at[0], "type"), (at[1], "derive"), (at[2], "derive"), (at[3], "type")];
+    let mut uses = uses;
+    uses.sort();
+    expected.sort();
+    assert_eq!(uses, expected);
+
+    // renamed, with the type that the package's own `use` brings with it
+    let edits = renamed(&derives.join("src/Derive.idl"), count.find("macro(Count").unwrap() + 6, "Tally").expect("renamed");
+    let mut places: Vec<(bool, usize)> = edits.iter().map(|e| (e.file.ends_with("Lib.idl"), e.span.0)).collect();
+    places.sort();
+    let c: Vec<usize> = count.match_indices("Count").map(|(i, _)| i).collect();
+    // (not the function's name, `deriveCount`)
+    let own = [c[0], c[1]].map(|i| (false, i));
+    let given = lib.match_indices("Count").map(|(i, _)| (true, i));
+    assert_eq!(places, own.into_iter().chain(given).collect::<Vec<_>>());
 }

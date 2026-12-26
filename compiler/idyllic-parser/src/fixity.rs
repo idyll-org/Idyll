@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use idyllic_ast::{Alt, Ident, LTerm, Lit, Pat, Rhs, Term};
 use idyllic_diagnostics::Diagnostic;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use idyllic_span::Spanned;
 
@@ -51,10 +52,10 @@ pub fn of(op: &str, fixities: &Fixities) -> Fixity {
 /// The keyword a fixity declaration starts with, and the way it groups: it
 /// is a keyword only before a number, and an ordinary name anywhere else.
 pub fn keyword(word: &str) -> Option<Assoc> {
-    match word {
-        "infixl" => Some(Assoc::Left),
-        "infixr" => Some(Assoc::Right),
-        "infix" => Some(Assoc::None),
+    match Soft::of(word)? {
+        Soft::Infixl => Some(Assoc::Left),
+        Soft::Infixr => Some(Assoc::Right),
+        Soft::Infix => Some(Assoc::None),
         _ => None,
     }
 }

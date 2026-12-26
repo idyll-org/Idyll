@@ -1,0 +1,6 @@
+double
+   : (n
+     : [] -- as often as it likes
+      Int)
+  -> Int
+double n = n + n

@@ -1,7 +1,7 @@
 //! Leaving out what a program never uses.
 //!
-//! Every program carries the prelude's definitions, and a linked one every
-//! package's, most of which it never calls.  A top-level definition whose
+//! A program is linked with every definition of the packages it uses, Std
+//! among them, most of which it never calls.  A top-level definition whose
 //! value is pure (a function, a literal, a constructor applied to such) and
 //! that nothing live refers to can be left out without changing what the
 //! program does; so can a recursive definition nothing live calls.  What is
@@ -28,9 +28,15 @@ use std::rc::Rc;
 /// out, and the recursive definitions that are live; `None` if there is no
 /// program, only declarations.
 pub fn prune(tc: &TypeCheckResult) -> Option<(Rc<Core>, HashSet<usize>)> {
-    let program = tc.program.as_ref()?;
+    Some(prune_program(tc, tc.program.as_ref()?))
+}
+
+/// The same, of `program` in place of the checked one: one the lowering
+/// changed, or pruned before and changed (a definition left out before is
+/// left out again).
+pub fn prune_program(tc: &TypeCheckResult, program: &Rc<Core>) -> (Rc<Core>, HashSet<usize>) {
     let is_ctor = |u: usize| tc.ctors.contains_key(&u);
-    Some(prune_with(program, &tc.toplevel, &tc.rec_defs, &is_ctor, &tc.roots, &tc.pure))
+    prune_with(program, &tc.toplevel, &tc.rec_defs, &is_ctor, &tc.roots, &tc.pure)
 }
 
 /// `program` with the top-level definitions nothing live uses left out, and

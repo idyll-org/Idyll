@@ -1,0 +1,23 @@
+inc : Int -> Int
+inc n = n + 1
+
+twice : Int -> Int
+twice n = n * 2
+
+-- an operand: the chain takes parentheses
+plusOne : Int -> Int
+plusOne n = (n |> inc |> twice |> inc) + 1
+
+-- first before nothing but `|>`: it needs none
+thenShown : Int -> String
+thenShown n = n |> inc |> twice |> inc |> showInt
+
+-- a field, in parentheses for nothing
+record Box = { size : Int }
+
+fromField : Box -> Int
+fromField b = b.size |> inc |> twice |> inc
+
+-- inside a constructor's argument
+wrapped : Int -> Maybe Int
+wrapped n = Just (n |> inc |> twice |> inc)

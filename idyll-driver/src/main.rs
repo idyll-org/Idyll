@@ -3,7 +3,6 @@
 //! things together, and prints results.
 
 mod repl;
-mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
@@ -30,8 +29,8 @@ const VERSION: &str = match option_env!("IDYLL_VERSION") {
     None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
-/// The Idyll tool: builds and runs packages. With no command, starts the
-/// REPL.
+/// The Idyll tool: builds and runs packages. With no command, on a
+/// terminal, opens the notebooks' start screen (`--plain`: the REPL).
 #[derive(Parser)]
 #[command(name = "idyll", version = VERSION, about)]
 struct Cli {
@@ -60,6 +59,11 @@ struct Cli {
     /// entry.
     #[arg(long)]
     debug: bool,
+    /// `idyll` alone and `idyll repl`: the line REPL, rather than the
+    /// notebooks' start screen or the project's notebook. Without a
+    /// terminal it is the line REPL anyway.
+    #[arg(long, global = true)]
+    plain: bool,
 }
 
 #[derive(Subcommand)]
@@ -127,7 +131,8 @@ enum Cmd {
     },
     /// Build a package and run its `@test` definitions: each a `() -> ()`
     /// that fails by performing `Test`'s `fail` (`Std.Test`'s assertions
-    /// do), one failing not stopping the rest.
+    /// do), one failing not stopping the rest. At the root of a workspace,
+    /// its members' (as `idyll build` takes them).
     Test {
         /// Run only the tests whose name, `Module.test` (a bare `test` in the
         /// root module), contains this.
@@ -136,9 +141,11 @@ enum Cmd {
         /// Run only the test whose whole name is the filter.
         #[arg(long, requires = "filter")]
         exact: bool,
-        /// Package directory (or a single `.idl` or `.lidl` file).
+        /// Package directory (or a single `.idl` or `.lidl` file), or a workspace.
         #[arg(long, default_value = ".")]
         path: PathBuf,
+        #[command(flatten)]
+        packages: PackageArgs,
         #[command(flatten)]
         profile: ProfileArgs,
         #[command(flatten)]
@@ -147,10 +154,25 @@ enum Cmd {
     /// The REPL, inside a package: its root module's definitions, its
     /// modules and what it depends on are in scope, and it is read again
     /// when one of its files changes (or on `:reload`), keeping what was
-    /// defined at the prompt. `idyll` alone is the REPL outside any package.
+    /// defined at the prompt. `idyll --plain` is the REPL outside any package.
+    ///
+    /// On a terminal, without `--plain`, the package opens as a project: a
+    /// notebook (the one named, or the first in `notebooks/`) with the file
+    /// tree at the package's root beside it, or the start screen if it has
+    /// none.
     Repl {
         /// The package, or a directory or file inside it.
         #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// A notebook: a literate module (`.lidl`) opened full-screen, its prose
+    /// as text and each cell in a box of its own, with the REPL's prompt at
+    /// the bottom. `Space r` runs an `idyll eval` cell against the code
+    /// cells and writes what it came to into the file; the file is read
+    /// again when another editor changes it. A file that is not there is
+    /// made.
+    Notebook {
+        /// The notebook's file.
         path: PathBuf,
     },
     /// Create a package: an `Idyll.toml` and a `src/Main.idl` that runs.
@@ -225,6 +247,33 @@ enum Cmd {
         /// Write the result to standard output, not back to the file.
         #[arg(long)]
         stdout: bool,
+    },
+    /// Point out the shapes `idyll fmt` can't fix: an `if` chain that should
+    /// be guards, a chained `let`, a full path written twice (docs/LINT.md).
+    ///
+    /// Each lint is a rule of docs/STYLE.md. A package's `[lint]` table turns
+    /// lints off (`allow`) or makes them errors (`deny`), and `@allow("rule")`
+    /// above a declaration turns one off there.
+    Lint {
+        /// Files or directories. A directory means every `.idl` under it, but
+        /// for what is built (`target`) and what is hidden.
+        #[arg(default_value = ".", value_name = "PATHS")]
+        paths: Vec<PathBuf>,
+        /// Make each finding's safe fix: one shown to give the same program.
+        /// A fix is kept only if the package still checks with it.
+        #[arg(long)]
+        fix: bool,
+        /// With `--fix`, make the unsafe fixes too: those that may change
+        /// what a program does, or choose a name.
+        #[arg(long, requires = "fix")]
+        unsafe_fixes: bool,
+        /// `warnings`, to fail on any warning (a hint never fails), or a lint
+        /// whose warnings are to be errors. Repeated, or comma-separated.
+        #[arg(long, value_name = "WHAT", value_delimiter = ',')]
+        deny: Vec<String>,
+        /// Write what was found as JSON (`idyll-lint/1`) on standard output.
+        #[arg(long)]
+        json: bool,
     },
     /// Bring a package's dependencies forward to what their branches and tags
     /// now name, rewriting `Idyll.lock`.
@@ -323,9 +372,12 @@ impl PackageArgs {
 }
 
 /// What `selection` means at `path`, exiting with the reason when it means
-/// nothing -- after warning about any member profile the workspace ignores.
+/// nothing, or when nothing is there -- after warning about any member profile the workspace ignores.
 fn select(selection: &Selection, path: &Path) -> Selected {
     let selected = exit_on_error(selection.select(path));
+    if let Some(why) = selected.paths.iter().find_map(|p| idyll::package::missing(p)) {
+        exit_on_error(Err(why))
+    }
     if let Some(ws) = &selected.workspace {
         for m in ws.ignored_profiles(&selected.paths) {
             status::warning(format!(
@@ -533,13 +585,27 @@ fn command() -> ExitCode {
     });
     // Say what is being done -- `Compiling`, `Finished` -- except in the
     // REPL, whose terminal is not ours to write to.
-    if cli.cmd.as_ref().is_some_and(|c| !matches!(c, Cmd::Repl { .. })) {
+    if cli.cmd.as_ref().is_some_and(|c| !matches!(c, Cmd::Repl { .. } | Cmd::Notebook { .. })) {
         status::enable();
     }
     match cli.cmd {
-        // No subcommand → interactive REPL.
-        None => repl::run(&opts, cli.cut, None),
+        // No subcommand → the start screen, or the REPL.
+        None if cli.plain || !idyll::notebook::has_terminal() => repl::run(&opts, cli.cut, None),
+        // on a terminal, the notebooks' start screen, from which the line
+        // REPL is one choice
+        None => match idyll::notebook::start(&opts) {
+            idyll::notebook::Left::Done(code) => code,
+            idyll::notebook::Left::LineRepl => repl::run_starting(&opts, cli.cut, None, None),
+        },
+        // on a terminal, the package as a project in the notebook
+        Some(Cmd::Repl { path }) if !cli.plain && idyll::notebook::has_terminal() => match idyll::notebook::project(&opts, &path) {
+            Some(idyll::notebook::Left::Done(code)) => code,
+            Some(idyll::notebook::Left::LineRepl) => repl::run_starting(&opts, cli.cut, Some(&path), None),
+            // in no package: the line REPL says so, as it always has
+            None => repl::run(&opts, cli.cut, Some(&path)),
+        },
         Some(Cmd::Repl { path }) => repl::run(&opts, cli.cut, Some(&path)),
+        Some(Cmd::Notebook { path }) => idyll::notebook::run(&opts, &path),
         Some(Cmd::Build { path, emit, packages, profile, cfg, target, debug_info }) => {
             let selected = select(&packages.selection(), &path);
             let mut profile = profile.resolve(&path);
@@ -565,10 +631,11 @@ fn command() -> ExitCode {
             let how = Ways { sampling, train };
             run(one, &cfg.config(resolved, None), &opts, cli.cut, &how, &args)
         }
-        Some(Cmd::Test { filter, exact, path, profile, cfg }) => {
+        Some(Cmd::Test { filter, exact, path, packages, profile, cfg }) => {
+            let selected = select(&packages.selection(), &path);
             let resolved = profile.resolve(&path);
             let selection = idyllic::pipeline::TestSelection { filter, exact };
-            test(&path, &cfg.config(resolved, None), &opts, &selection)
+            test(&selected.paths, &cfg.config(resolved, None), &opts, &selection)
         }
         Some(Cmd::Add { what, branch, tag, rev, rename, path }) => {
             let reference = match (branch, tag, rev) {
@@ -632,6 +699,46 @@ fn command() -> ExitCode {
             }
             for file in &out.changed {
                 status::status("Formatted", file.display().to_string());
+            }
+            if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Some(Cmd::Lint { paths, fix, unsafe_fixes, deny, json }) => {
+            let out = idyll::lint::run(&idyll::lint::Options { paths, fix, unsafe_fixes, deny, style: opts.style });
+            if json {
+                println!("{}", out.json());
+            } else {
+                for problem in &out.problems {
+                    status::error(problem);
+                }
+                for (file, why) in &out.failed {
+                    status::error(format!("{}: {why}", file.display()));
+                }
+                for f in &out.files {
+                    if !f.diagnostics.is_empty() {
+                        eprint!("{}", idyllic_diagnostics::render(&f.diagnostics, &f.file.display().to_string(), &f.text, opts.style));
+                    }
+                }
+                for (file, why) in &out.skipped {
+                    status::warning(format!("{}: not linted: {why}", file.display()));
+                }
+                for (file, why) in &out.unfixed {
+                    status::warning(format!("{}: not fixed: {why}", file.display()));
+                }
+                for (file, n) in &out.fixed {
+                    status::status("Fixed", format!("{} ({n} fix{})", file.display(), if *n == 1 { "" } else { "es" }));
+                }
+                let (errors, warnings, hints) = out.counts();
+                let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+                status::status(
+                    "Linted",
+                    format!(
+                        "{}: {}, {}, {}",
+                        plural(out.files.len(), "file", "files"),
+                        plural(errors, "error", "errors"),
+                        plural(warnings, "warning", "warnings"),
+                        plural(hints, "hint", "hints")
+                    ),
+                );
             }
             if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
@@ -1042,23 +1149,56 @@ fn executable_for(
     Ok(exe)
 }
 
-/// `idyll test`: the package built with its tests for its program, and each
-/// test run in a process of its own (`idyll::testing`), on the profile's
-/// runtime: Glade, or an executable Silo builds of the tests; it fails if
-/// any did.
-fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
+/// `idyll test`: each package's tests, one package after another, the rest
+/// going on when one's fail. It fails if any did, or if a filter was given
+/// and no test of any of them met it.
+fn test(paths: &[PathBuf], config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
+    let mut names = Vec::new();
+    let (mut ran, mut failed) = (0, false);
+    for path in paths {
+        let (name, tests) = test_one(path, config, opts, selection);
+        names.push(format!("`{name}`"));
+        match tests {
+            Some(n) => ran += n,
+            None => failed = true,
+        }
+    }
+    if failed {
+        return ExitCode::FAILURE;
+    }
+    if let Some(filter) = selection.filter.as_ref().filter(|_| ran == 0) {
+        status::error(format!(
+            "no test of {} {}",
+            names.join(", "),
+            if selection.exact {
+                format!("is called `{filter}`: `--exact` takes a test's whole name, `Module.test`")
+            } else {
+                format!("has `{filter}` in its name")
+            }
+        ));
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// The package at `path` built with its tests for its program, and each test
+/// run in a process of its own (`idyll::testing`), on the profile's runtime:
+/// Glade, or an executable Silo builds of the tests. Its name, and how many
+/// tests ran, if all of them passed.
+fn test_one(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> (String, Option<usize>) {
     let profile = config.profile;
     let started = std::time::Instant::now();
     let out = pipeline::build_tests(path, config.clone(), opts, selection);
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
     if out.errors() > 0 {
-        return could_not_compile(&name, out.errors());
+        let _ = could_not_compile(&name, out.errors());
+        return (name, None);
     }
     let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
     let Some(cut) = linked.cut.as_deref() else {
         status::error(format!("`{name}`'s tests were not lowered to Cut: {}", linked.not_lowered.join("; ")));
-        return ExitCode::FAILURE;
+        return (name, None);
     };
     let mut profile = profile;
     let mut exe = None;
@@ -1071,7 +1211,7 @@ fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: 
             }
             Err(e) => {
                 status::error(e.to_string());
-                return ExitCode::FAILURE;
+                return (name, None);
             }
         }
     }
@@ -1083,13 +1223,15 @@ fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: 
     status::status("Running", format!("`{name}`'s tests"));
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     match idyll::testing::run_each_on(runner, threads) {
+        // (none, of those asked for by name, is for `test` to say)
+        Ok(told) if told.is_empty() && selection.filter.is_some() => (name, Some(0)),
         Ok(told) => {
             print!("{}", idyll::testing::report(&told));
-            if told.iter().all(|t| t.passed) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            (name, told.iter().all(|t| t.passed).then_some(told.len()))
         }
         Err(why) => {
             status::error(why);
-            ExitCode::FAILURE
+            (name, None)
         }
     }
 }

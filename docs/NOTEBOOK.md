@@ -1,0 +1,485 @@
+# The notebook
+
+`idyll notebook File.lidl` opens a literate module (docs/LITERATE.md) as a
+notebook, full-screen in the terminal, `idyll` alone, on a terminal,
+opens the start screen, and `idyll repl`, on a terminal, opens a package as
+a project, with the file tree beside the notebook. It is the first stage of the
+notebook IDE's design ("Idyll REPL as a notebook IDE"); this file says what
+is built.
+
+The code is in `idyll-driver/src/notebook/`.
+
+## The start screen
+
+Bare `idyll`, when both its input and output are a terminal, opens a list
+to choose from: a new notebook, the course (**Learn**), the notebooks opened lately, those in the
+notebooks folder, the tour (**The tour**, below) and the line REPL. The prompt at the bottom is
+ready at once, so an expression typed first runs as it did at the REPL;
+with nothing typed, `↑` `↓` choose and `Enter` opens. At the prompt
+`:new`, `:open PATH`, `:tour`, `:repl` and `:q` do the same.
+
+With nothing typed, `Delete` or `Backspace` (the Mac's delete key) on a
+notebook asks `Delete notes.lidl? y/n` on the line at the bottom. `y`
+deletes it; `n`, `Esc` and `Enter` keep it, and any other key that types
+keeps it and is typed at the prompt, so nothing typed is lost. A
+`Backspace` that empties the prompt, or one held down after it, does not
+ask; one held on an empty prompt asks once. A
+deleted notebook goes to the system's trash, or, on a system with no trash,
+to the `.trash` folder in the notebooks folder; the line says which
+(`moved notes.lidl to the trash`), and the notebook leaves the list and the
+notebooks opened lately. On macOS it goes to the Trash, and is brought back
+by dragging it out (the Finder's "Put Back" isn't offered for it). Only a
+notebook (a `.lidl` file) can be deleted: not the new notebook, **Learn**,
+the course's lessons, the tour or the line REPL. (A lesson opened before is
+listed as its notebook in the `Learn` folder, and deleting that puts the
+work done in it in the trash; the lesson opens again as it ships.)
+`idyll --plain`, or `idyll` with no terminal (a script, a pipe), is the
+line REPL as before.
+
+New notebooks go to `~/Documents/Idyll` (on Linux, `Idyll` in the XDG
+documents folder), or the folder `notebooks = "..."` names in `config.toml`
+in the user config folder (`~/.config/idyll`, `~/Library/Application
+Support/idyll` on macOS, `%APPDATA%\idyll` on Windows). A new one is
+`Untitled1.lidl` until it has a `#` heading, and then takes the heading's
+name in module form (`# Collatz steps` is `CollatzSteps.lidl`) the next
+time it is saved. `:w PATH` at the notebook's prompt moves it, and
+`Space n` starts another.
+
+## A package as a project
+
+`idyll repl [path]`, when both its input and output are a terminal, opens
+the package `path` is in (the current directory's, without one) as a
+project: the file tree on the left, rooted at the package's root, and
+beside it the notebook `path` names, or else the first in the package's
+`notebooks/` folder, by name. A package with neither opens the start
+screen, and the notebook chosen there has the tree too; its **The line
+REPL** is the REPL inside the package. The notebook sees the package as
+any notebook in its directory does (below, under Running).
+
+`idyll repl --plain`, `idyll repl` with no terminal, and `idyll repl` in no
+package or in a workspace are the line REPL inside the package, as before.
+
+## The file tree
+
+`Space e` shows the file tree on the left of the notebook, and goes to it;
+`Space e` again hides it. It is rooted at the package the notebook is in,
+or the notebook's own folder when it is in none, and lists folders first,
+then files, each sorted by name, leaving out `target/` and anything whose
+name starts with a dot (`.git/` among them). The notebook open is chosen in
+it, its folders opened.
+
+| Keys, in the tree | What they do |
+|---|---|
+| `j` `k`, `↓` `↑` | The next or the last row. |
+| `g` `G`, `Home` `End`; `Ctrl-d` `Ctrl-u` | The first or the last row; half a screen. |
+| `Enter`, `l` | Open a folder, or the file; `Enter` on an open folder closes it, `l` goes into it. |
+| `h` | Close the folder, or go up to the one the row is in. |
+| `o` | Edit the file, as it is, in `$VISUAL` or `$EDITOR`. |
+| `Esc`, `Ctrl-w l` | Back to the notebook. |
+| `Space`, `Tab`, `:` | As in the notebook. |
+| `q`, `Ctrl-c` | Leave. |
+
+`Ctrl-w h` goes to the tree (showing it, if it is hidden), `Ctrl-w l` to
+the notebook, and `Ctrl-w w` (or `Ctrl-w Ctrl-w`) to the other of the two,
+as Helix's window keys do.
+
+`Space f` floats a picker over the notebook, as Helix's does, of every file
+the tree would show: typing narrows it (a word found in a file's name
+first, then in its path, then its letters in order), `↑` `↓` (or `Ctrl-n`
+`Ctrl-p`) choose, `Enter` opens, and `Esc` closes it. Notebooks come first
+when nothing is typed.
+
+A notebook opened from the tree or the picker opens in place of the one
+open, which is saved first, and the tree stays as it was. Only notebooks
+open here for now: anything else is said so on the status line, and `o` in
+the tree hands it to `$EDITOR`.
+
+## What is on the screen
+
+- The file tree on the left, when it is shown.
+- The notebook's title and file at the top, and whether its code checks.
+- Its prose, as text with no box around it, wrapped to the window: a
+  heading in bold and coloured, its `#` hidden, code between backticks
+  coloured, an indented line kept indented. Only the line the cursor is on
+  shows its Markdown as written (`# Collatz steps`), as Obsidian and Typora
+  do.
+- Each cell in a box of its own, set apart from the prose that describes
+  it, its code coloured as the REPL's prompt colours it:
+  - a code cell (```` ```idyll ````) titled `idyll`;
+  - a run cell (```` ```idyll eval ````) titled `eval`, with its `id` if it
+    has one, and its output under a rule in the same box; `stale` at the
+    top right when the code or the cell changed since it was run;
+  - a sketch (```` ```idyll skip ````) in a dashed box.
+  The box of the cell the cursor is in is drawn bright, the others dim.
+  What the checker says of a code cell is in its box too: each place
+  underlined (red for an error, yellow for a warning, magenta for a goal),
+  and each message under the code, below a rule that counts them (below,
+  under Language features).
+- The side pane on the right, when it is open: what code is at each stage
+  of the compiler (below, under The finder and the IR pane), or the goals
+  pane.
+- Above the prompt, what the last entry came to, or where each error in
+  the code is (the whole of what is wrong, when an error is in no cell).
+- While the prompt has the keys, a bar beside the text the cursor was in.
+- The REPL's prompt, and a line of the keys that work now. In the
+  document it starts with the mode, `NORMAL` or `INSERT`, which the
+  terminal's cursor shows too: a block in normal mode, a bar in insert
+  mode; in a lesson, normal mode's line has `Space L k check` too (or, in
+  a lesson answered in its box, `Tab the answer box` and `: prompt`).
+- In a lesson, its answer box, right above the prompt (below, under The
+  course); in the tour, its try box (below, under The tour).
+
+## Keys
+
+The notebook is one document with one cursor in it, which opens in normal
+mode on its first line. `j` and `k` (or the arrows, in either mode) move a
+line at a time through the text and the cells alike, from a paragraph's
+last line into the next cell's first and back, keeping the column where
+they can; the cursor never lands on a cell's fence or in its output. `i`,
+`a` and the rest type where the cursor is, and `Esc` goes back to normal
+mode (below, under Editing). What acts on a cell acts on the one the cursor
+is in.
+
+`Space` opens a menu that floats over the notebook, as Helix's does, with
+what each next key does; `Space c`, `Space g`, `Space l`, `Space L` and
+`Space T` open the cells', goals', language, lesson's and tour's menus the
+same way. These keys
+are the notebook's in normal mode; the editor's own are under Editing.
+
+| Keys | What they do |
+|---|---|
+| `j` `k`, `↓` `↑` | The next or the last line, in text or a cell. |
+| `Ctrl-d` `Ctrl-u`, `PgDn` `PgUp` | Scroll half a screen, the cursor going with it. |
+| `i`, `a`, `o` | Type before or after the cursor, or on a new line below it, in text or a cell. |
+| `Esc` | Back to normal mode; in normal mode, drop what is selected. |
+| `K` | What the name at the cursor is, in a card, in a cell. |
+| `Space c c`, `Space c e`, `Space c s` | A new code cell, `eval` cell or sketch after the cursor's line, typing in it at once: in text the paragraph is split there, and in a cell it goes after the cell and its output. |
+| `Space c t` | New text after the cursor's paragraph or cell, its placeholder selected for `c` to change. |
+| `Space c k` | Keep the last entry at the prompt as a cell after the cursor's paragraph or cell: code if it declared something, `eval` if not. |
+| `Space c o` | Edit the cursor's cell in `$VISUAL` or `$EDITOR`. |
+| `Space n` | A new notebook, in the notebooks folder. |
+| `Space e` | Show the file tree, and go to it, or hide it. |
+| `Space f` | Open a file by name, from a picker that floats over the notebook. |
+| `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt. |
+| `Space i` | The cursor's cell at each stage of the compiler, in the side pane. |
+| `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The pane to the left or the right (the file tree, the notebook, the side pane), or the next. |
+| `Space r` | Run the cursor's `eval` cell. |
+| `Space R` | Run every `eval` cell, in order. |
+| `Space g g` | The goals pane, beside the notebook, with the keys. |
+| `Space g p` | Proof search on the goal chosen in the goals pane (or the first in the cursor's cell), the terms the checker takes offered in a picker. |
+| `Space g t` | Tactic mode, on that goal. |
+| `Space l h`, `Space l d`, `Space l f` | Hover, as `K`; go to the definition, as `gd`; set out the cursor's code cell with `idyll fmt`. |
+| `Space L` | The lesson's menu, in a lesson (below, under The course). |
+| `Space T` | The tour's menu, in the tour (below, under The tour). |
+| `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and in the tour to its try box (under The tour); `:` still goes to the prompt. |
+| `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
+
+At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
+`Ctrl-f` finds a name to put in, `:t E` gives the type of `E`, `:ir E`
+shows `E` at each stage of the compiler, `:tactic ?name` begins tactic mode
+on a goal, `:w PATH` moves the notebook, `:q` leaves, and so does `Ctrl-c`
+with nothing typed (in tactic mode it only leaves the prompt).
+
+## The finder and the IR pane
+
+`Space F`, or `Ctrl-f` in the document or at the prompt, floats the line
+REPL's finder (its `Ctrl-F`, `idyll-driver/src/finder.rs`) over the
+notebook: what the notebook's prompt sees, the module's code, its
+package's and the prelude's, by name or by type as Hoogle matches one, or
+`?` and a type for proof search. `Enter` puts the name chosen on the prompt
+at its cursor, and the prompt has the keys; a name that needs a `use` is
+said so, and the `use` is entered before the line it was chosen for. The
+module's own declarations are found at their lines in the notebook. What
+the finder searches comes from the worker, made again only once the code
+or the prompt's declarations have changed, so the first opening after a
+change may say "a moment"; keys typed meanwhile are kept for it.
+
+`Space i` shows the cursor's cell at each stage of the compiler, in the line
+REPL's `:ir` viewer (`idyll-driver/src/viewer.rs`): its tokens, syntax
+tree, HIR, Core, Cut, the Cut inlined, AxCut and LLVM IR, each a tab. A
+code cell is shown after the notebook's other code cells, and an `eval` cell
+or a sketch after all of them. At the prompt, `:ir CODE` shows `CODE`
+after the prompt's session, `:ir` alone the last entry at the prompt (the
+cursor's cell when nothing has been entered), and `:ir core,cut CODE` only
+the stages named. What is wrong with the code is said above the prompt.
+The stages are worked out on the worker; the pane says "a moment" until
+they come.
+
+The viewer opens in the side pane, on the right of the notebook, and has
+the keys: `←` `→` (or `h` `l`, `Tab`, a stage's number) move between the
+stages, `↑` `↓`, `PgUp` `PgDn`, `g` `G` scroll, `:` goes to the prompt, and
+`Esc` or `q` closes it, the keys going back where they were. `Ctrl-w h`
+leaves it open beside the notebook, and `Ctrl-w l` goes back to it. A
+screen narrower than 100 columns has no room for it beside the notebook,
+so there it floats over the notebook while it has the keys, and is behind
+it while it has not.
+
+## Running
+
+A notebook has no hidden state: what is in the file is what a run sees.
+Each run starts a fresh session, enters the module's code (every code cell,
+where it is in the file), then the `eval` cells in order, so an `eval` cell
+sees the code and the `eval` cells before it, and nothing typed at the
+prompt. What each came to, as the REPL prints it, is written into the file
+as the cell's ```` ```output HASH ```` block, `HASH` a short hash of the
+code cells, the `eval` cells before it and the cell itself.
+
+The prompt has a session of its own over the same code, which keeps what is
+entered as `idyll repl` does.
+
+The checker and the runs are on a thread of their own, so the screen never
+waits on them. A notebook in a package's directory sees the package, as
+`idyll repl` there does, and its code is entered after.
+
+## Editing
+
+The text and the cells are edited in place, with Helix's keys, by the one
+cursor; the mode is on the hints line, and in the cursor's shape. In normal
+mode `h` `j` `k` `l` and the arrows move, `j` `k` going on into the text or
+cell above or below, `w` `b` `e` move by words and select the word moved
+over, `gh` `gl` go to the line's ends and `gg` `ge` to the first and last
+lines of the cell, or of the stretch of text between cells, the cursor is
+in; `x` selects the line (again, the next too), `d` deletes what is
+selected, `c` does that and inserts, `y` copies, `p` `P` paste after and
+before, `u` `U` undo and redo, `i` `a` `I` `A` insert, `o` `O` open a line
+below or above, `K` says what the name at the cursor is, `gd` goes to its
+definition, `Space l` is the language menu, and `Esc` drops what is
+selected. In insert mode keys type, the arrows move (and cross into the
+text or cell next to it, as `j` `k` do), `Enter` starts a line indented as
+the last one (in a cell, two more after `=` or the word `where`, `of` or
+`let`), `Tab` is two
+spaces, and `Esc` goes back to normal mode. `Esc` never leaves the
+document: `:` goes to the prompt, and so does `Tab`, but in a lesson that
+asks what the checker will do, where `Tab` goes to its answer box.
+
+Typing a fence (```` ``` ````) in text makes a cell of what follows it, and
+changing a cell's fence changes where it ends: the notebook is read again,
+the cursor where it was. Deleting all of a stretch of text leaves the
+cursor where it was, in the emptied place, to type in; once the cursor
+moves on, the empty stretch is gone.
+
+The notebook is saved half a second after each change, and its code is
+checked again then. It also watches its file and reads it again when
+another editor changes it, so it can sit beside VS Code or Helix; changes
+made in both at once keep the notebook's. `Space c o` hands the cursor's
+cell to `$VISUAL` or `$EDITOR` in a file of its own, named as Idyll so the
+editor colours it, and takes it back when the editor ends.
+
+## Language features and the goals pane
+
+The notebook asks the language server's own functions
+(`idyll-driver/src/lsp/features.rs`) in-process, on the worker, with no
+JSON-RPC between: the server's state holds the notebook as a file it has
+open, its text as the notebook has it now, and its package read once.
+
+**Diagnostics.** Each time the code is checked, what the checker says of
+a place in a code cell is shown in that cell's box: the place underlined
+(red for an error, yellow for a warning, magenta for a goal, and only
+while the cell is as it was checked), and under the code, below a rule
+that counts them, each message with its line and column in the file, and
+what its label and help add. Above the prompt there is a line for each
+error, saying where it is, so that one in a cell off the screen is not
+missed; an error in no cell (in the package's own modules, say) is shown
+there in full, as before.
+
+**Hover.** `K` in a cell, in normal mode (or `Space l h`), opens a card
+under the cursor with the type of the name there, what kind of name it is
+and where from, and its doc comment, as VS Code shows them; in text it says
+that hover is for code. `Space l h` from the file tree, with the cursor in a
+cell, shows the cell's first goal (what is in scope, and the type wanted),
+or else the first name the cell declares. The next key puts the card away;
+`Esc` does only that.
+
+**Go to definition.** `gd` in a cell, in normal mode (or `Space l d`
+there), moves the cursor to where the name at it is defined: in this
+notebook, onto the name in the cell it is in; in another notebook (a `.lidl` file), that one is opened; and
+anywhere else, Std or the prelude say, the status line says where
+(`path:line`).
+
+**Formatting.** `Space l f` sets out the cursor's code cell with `idyll fmt`,
+as the formatter sets out each cell of a literate module, as a file of its
+own; a cell that does not parse is left as it is, and so are `eval` cells
+and sketches.
+
+**The goals pane.** `Space g g` opens the goals pane in the side pane, on
+the right, and gives it the keys: every goal in the notebook, `?name : T`,
+with its line (and its cell's `id`, if it has one), and under it what is in
+scope there, refreshed each time the code is checked. `j` `k` choose a
+goal, `Enter` puts the cursor on it, in its cell (the pane stays open, and
+`Ctrl-w l` goes back to it), `t` begins tactic mode on it, `p` (or
+`Space g p`) runs proof search on it, and `Esc` closes the pane. Proof search tries what tactic
+mode's `search` tries (a variable in scope, `Refl`, a variable applied to
+another) and then the finder's proof search of the goal's type, each in
+the goal's place in the code, and offers every one the checker takes in a
+picker: `↑` `↓` choose, `Enter` puts it in the goal's place, and `Esc`
+closes it.
+
+## Tactic mode
+
+A goal, `?name`, is a part of the code not written yet: the checker says
+what type is wanted there and what is in scope, and the rest still checks.
+Tactic mode fills one a step at a time
+(`idyll-driver/src/notebook/tactic.rs`). `:tactic ?name` at the prompt, or
+`Space g t` with the cursor in a cell, begins it on code that checks but for
+its goals. The pane above the prompt then shows the goal worked on, under
+what is in scope there, and the prompt takes a tactic per line:
+
+| Tactic | What it puts in the goal's place |
+|---|---|
+| `intro x y`, `intros` | `(\x -> \y -> ?g1)`, for a goal that is a function; `intros` takes all its arguments, named as its type names them. |
+| `exact e`, `refine e` | `(e)`, which may have goals of its own. |
+| `apply f` | `(f ?g1 .. ?gn)`, the fewest arguments, up to six, that check. |
+| `cases x`, `induction x` | A `case` on `x`, a goal for each constructor of its type. A recursive call on a field is the inductive hypothesis, which the checker sees is structural. |
+| `search` | A variable in scope, `Refl`, a variable applied to another, then what proof search finds, the first that checks. |
+| `undo` | The step before, back. |
+| `:qed`, `:abandon` | Leave tactic mode with the proof in the code, or with the code as it was before it. |
+
+There is no second checker in it: each step's text is put in the goal's
+place in the notebook's code and checked, kept only if the checker takes
+it, and then written into the file. So the new goals, their types and what
+is in scope at each, are what the checker says of them. The goals a step
+makes are worked on before the others left. `:t E` still answers at the
+prompt. There is no `rewrite` yet. `tests/tactic.rs` builds a
+proof by induction and the course's lesson on tactics a step at a time.
+
+## The course
+
+`:learn`, a course on dependent types, is a collection of notebooks
+(`idyll-driver/src/notebook/course/`): twenty-one lessons in four parts,
+each explaining one thing in its text, declaring what it uses in its code
+cells, and asking one thing in the cell called `exercise`. What checks the
+exercise, the hints, a model solution and why it works are kept apart, in
+`course.json`, so that the page gives nothing away. **Learn** on the start
+screen lists the lessons, the first not done chosen; `:learn` and
+`:learn N` at a prompt do the same. A lesson's notebook is written into
+`Learn` in the notebooks folder the first time it is opened, and is yours
+from then on; the lessons done are kept in the user data folder (`learn`).
+
+| Keys | What they do |
+|---|---|
+| `Tab`, `Space L a` | Go to the answer box, in a lesson that asks what the checker will do (`:` still goes to the prompt). In the box `Tab` goes on to the prompt, and `Esc` or `Enter` back to the document. A lesson with an exercise has nothing to type in its box, so `Space L a` is not in its menu, and `Tab` goes to the prompt. |
+| `Space L k`, `:check` | Check the exercise. |
+| `Space L h`, `:hint` | A hint; again, the next one, each telling more. |
+| `Space L s`, `:solution` | A solution, and why it works. |
+| `Space L n`, `Space L p`, `:next`, `:back` | The next lesson, or the last one. |
+| `Space L c`, `:learn` | The lessons. |
+| `:answer TEXT` | Answer a lesson that asks what the checker will do, at the prompt, as the box does. |
+
+**The answer box.** A lesson that asks what the checker will do has a box
+at the bottom, above the prompt, for the answer, checked as it is typed:
+its border is neutral while it is empty, half typed or being checked, red
+when it holds a whole answer that is wrong, and green when it is right,
+which marks the lesson done as `Space L k` does. Red and green show, and
+a right answer marks the lesson done, only once the box's text has stayed
+as it is for a moment (350 ms) or the box is left, so that an answer met
+on the way to another (`y` on the way to `yes`, `Type` on the way to
+`Type 1`) does not flash. Its title says the same
+in words (`✓ right`, `✗` and why), so that `--plain` shows it too. A type
+is checked as a type first: the worker declares `check0 : (A) -> (A)`. When
+that fails only as text on the way to an answer fails (a bracket still
+open or an arrow still to finish, a name not in scope that begins one that
+is, as `Ve` begins `Vec`, or a type still short of an argument, as
+`Vec (S Z)`), or holds a goal, the box stays neutral, with the checker's
+reason dim in its title. Any other failure is a whole answer, and wrong:
+`Vec Bool (S (S Z))` (its arguments swapped), `Vec 2 Bool` (an `Int` for a
+`Nat`), `Vec (S (S Z)) Bool Bool` (an argument too many) or `Boolean` (no
+name in scope begins so) turn the box red. An answer in words is whole once a
+word either way, or a number, is in it. The worker checks one answer at a
+time, tagged with the text it is for: keys never wait on it, and an answer
+about text since typed over is dropped and the box's text as it is then
+checked. A lesson with an exercise has the same box, titled `exercise`,
+with nothing to type in it: a moment after each change, once the code
+checks with no goals left, the exercise is checked as `Space L k` checks
+it, and the box turns red or green. While a change is not saved yet, or is
+being read or checked, the box says `checking…` and is neutral; with goals
+left it says `not finished yet: a goal is still to fill`.
+
+A lesson asks for a declaration to write (`define`), one the checker
+refuses to put right (`fix`), or what the checker will do (`predict`). A
+declaration is checked by the checker itself, after the notebook's code: it
+has to have the type the lesson wants (a hidden `check' : T` with
+`check' = name`), no goal may be left in the code, the exercise may not be
+`@terminating`, and each of the lesson's tests, an expression, must say what
+the lesson wants, as the prompt says it. A typed answer is compared by the
+checker, each of it and the type wanted taken where the other is wanted; a
+worded one by its words. `tests/learn.rs` replays the course: every model
+solution passes, a plausible wrong one does not, and no exercise passes as
+it starts.
+
+The lessons came from front/'s REPL (`IdyllBoot/port/front/src/Course.mw`). The
+one on tactic mode (15) now proves `doublePlus` rather than `plusOne`, which
+the checker proves with `Refl` alone, and three others were changed because the checker now knows addition (`plus n m` and
+`plus m n` are one), so `times` stands in for `plus` where a proof by
+induction is the point. front/ also turned down a native that takes a type
+in a proof; the notebook does not check for that yet.
+
+## The tour
+
+**The tour** on the start screen, or `:tour` at a prompt, is the line
+REPL's tour (`idyll-driver/src/tour.rs`) in the notebook: a notebook a
+section (the basics, grades, dependent types, pattern matching, effects,
+modules), written into `Tour` in the notebooks folder the first time it is
+opened, and yours from then on. Each step is a `##` heading, its words as
+text, and its examples as cells: one that declares something a code cell,
+so it is checked and coloured as any cell is, and seen by the cells, the
+prompt and the try box; an expression an `eval` cell, run with `Space r`
+(`Space R` runs them all); and one the checker turns down an `eval` cell
+too, after a line saying what it is turned down with, so that running it
+shows the error. (Declarations that start with `@linear` are an `eval`
+cell, as `@linear` would make the whole notebook linear.) The few steps
+whose words are about the line REPL say it the notebook's way. The header
+says which step the cursor is in, `tour · step 7 of 68`.
+
+| Keys | What they do |
+|---|---|
+| `Space T n`, `Space T p`, `:next`, `:back` | The next or the last step: the cursor on its heading, at the top of the screen; past a section's end, the next section's notebook. A step whose heading is not in your copy any more is gone past. |
+| `Space T t`, `:try` | The step's next example of one line in the try box, to read, change and run, as the line REPL's `:try` puts it on the prompt: one of its `eval` cells (an example of more lines, or one that declares something, is in the step's cells already). The try box does not see `eval` cells, so an example that uses a name one of them declares (`app`, in Grade polymorphism) is left to its cell, and the step says so. |
+| `Space T c` | The sections, and their steps. |
+| `:tour off` | Says how to leave the tour: it is its notebooks, so `:q`, or another notebook (`Space f`). |
+| `:tour`, `:tour N`, `:tour grades` | The tour's first step, step `N`, or where a section starts (`basics`, `grades`, `dependent`, `matching`, `effects`, `modules`). |
+| `Tab` | Go to the try box; in it `Tab` goes on to the prompt, and `Esc` back to the document. |
+
+**The try box.** At the bottom, above the prompt, as a lesson's answer box
+is, a box for code to try. As it is typed, its type is said in the box's
+title (`: Int`, or what a declaration declares), its border neutral, and
+the code is coloured as a cell's is; the worker is asked one question at a
+time, and an answer about text since typed over is dropped and the box's
+text then asked about (what it still begins with keeps its colours
+meanwhile), so keys never wait. `Enter` runs it as the prompt runs an entry, in the prompt's session
+(the section's code, and what was tried before, so a declaration tried is
+kept): the border turns green (`✓ ran`) when it ran, and red, with the
+first line of why, when it did not, until it is changed, and what it came
+to is shown above the box, as an entry's is (`42 : Int`, coloured as the
+line REPL colours it, as an `eval` cell's output is). The text stays, to change and
+run again; `↑` `↓` go through what was tried, and `:t E` works there too.
+Nothing runs before `Enter`, so code with effects (`putStrLn`,
+`intBetween`) runs only when asked. While it runs, the title says so;
+`Esc` leaves the box, but a loop in it cannot be stopped yet. When the
+notebook is read again, after a change to its code, the type is asked
+again.
+
+`idyll --plain` and the line REPL keep their own tour (`:tour`, `:next`,
+`:back`, `:try`), as TUTORIAL.md describes. Every step's examples are
+replayed by the tests both ways: in order in one session, each section from
+a fresh session, and as the notebook takes them (the code cells a module
+that checks, the `eval` cells run after it in order).
+
+## Not built yet
+
+In the design's order: opening a file that is not a notebook (an `.idl`
+module is handed to `$EDITOR` for now), and other panes in the side pane;
+of the language features, references and rename (`Space l r`, `Space l n`),
+completion while typing, inlay hints, signature help, formatting a cell
+when it is left, and the code actions the design lists; then MCP, the
+debugger, packaging and the GUI. The cursor edits one cell or stretch of
+text at a time, and what `u` would undo is forgotten when it moves into
+another (coming back too); what `y` copied goes with it. Hover and go to definition read a notebook in a package's folder
+on its own, with Std, as the language server reads a file that is none
+of the package's modules, so a name of the package's own is not found
+there yet; and going to a definition in another notebook
+opens it at its start, not at the definition. The finder's proof search (`?` and a type) runs where the finder
+does, so the screen waits on it, as the line REPL's does; `:ir` does not
+see the notebook's package, as the line REPL's does not see its, and the
+viewer's lines are cut at the pane's edge, not wrapped. A run's `timeout=` is not used yet (every
+run has the REPL's 20 seconds), a run cannot be stopped from the notebook,
+and the prompt takes one line at a time.

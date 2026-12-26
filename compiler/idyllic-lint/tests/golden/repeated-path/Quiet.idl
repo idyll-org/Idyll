@@ -1,0 +1,12 @@
+use Std.Collections.Vector as V
+
+-- once is fine
+once : Array Int -> Bool
+once xs = Std.Collections.Array.all (\x -> x > 0) xs
+
+-- an alias is short already
+first : V.Vector Int -> Int
+first v = V.getOr 0 v 0
+
+second : V.Vector Int -> Int
+second v = V.getOr 0 v 1

@@ -1,0 +1,19 @@
+apply : ((x : [] Int) -> Int) -> Int -> Int
+apply f x = f x
+
+same : {a : Type} -> {auto d : [] PartialEq a} -> (x : [] a) -> Bool
+same x = x == x
+
+called : Int
+called = (\(x : [] Int) -> x) 1
+
+data Handler = On ((x : [] Int) -> Int)
+
+trait Scale (a : Type) where
+  scale : (by : [] Int) -> a -> a
+
+instance Scale Int where
+  scale by x = by * x
+
+effect Ask where
+  ask : (key : [] String) -> Int

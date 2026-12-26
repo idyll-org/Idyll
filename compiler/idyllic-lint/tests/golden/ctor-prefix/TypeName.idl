@@ -1,0 +1,9 @@
+data Term where
+  TermVar : Int -> Term
+  TermApp : Term -> Term -> Term
+
+use Term.*
+
+size : Term -> Int
+size (TermVar n) = 1
+size (TermApp f x) = size f + size x

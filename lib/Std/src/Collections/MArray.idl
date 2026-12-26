@@ -72,8 +72,7 @@ tryRead : {a : Type} -> MArray a -> (i : [] Int) -> (Maybe (a []), MArray a)
 tryRead m i =
   case marrayLen m of
     (bn, m2) ->
-      let
-        [n] = bn
+      let [n] = bn
       in if i < 0
         then (Nothing, m2)
         else if i < n then (case marrayGet m2 i of (b, m3) -> (Just b, m3)) else (Nothing, m2)
@@ -93,8 +92,7 @@ read m i =
       case found of
         Just b -> (b, m2)
         Nothing ->
-          let
-            ignored = marrayFreeze m2
+          let ignored = marrayFreeze m2
           in abort ("MArray.read: index " ++ showInt i ++ " out of bounds")
 
 @pub

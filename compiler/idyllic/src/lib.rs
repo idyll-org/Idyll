@@ -11,10 +11,12 @@
 //! here: it is the `idyll` command, in idyll-driver/.
 
 mod derive;
+pub mod editing;
 mod macros;
 pub mod extract;
 pub mod inspect;
 pub mod literate;
+pub mod naming;
 pub mod runtime;
 pub mod parts;
 pub mod pipeline;

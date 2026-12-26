@@ -1,0 +1,35 @@
+inc : Int -> Int
+inc n = n + 1
+
+data Tree = Leaf Int | Node (List Tree)
+
+use Tree.*
+
+rev : List Tree -> List Tree
+rev ts = ts
+
+-- the function the chain is in, as a step: given to `|>`, a function is a
+-- value, and inside its own definition the checker has not yet settled
+-- the grades its signature leaves out (`rest` "has grade ?0, but is used
+-- (0..1) * ?0 times"), so the chain stops before it
+@terminating
+total : List Tree -> Int
+total (Leaf n :: rest) = n + total rest
+total (Node ts :: rest) = inc (total (rev (rev ts))) + total rest
+total Nil = 0
+
+-- the calls outside it are a chain of their own
+@terminating
+counted : List Tree -> Int
+counted (Node ts :: rest) = (counted (rev (rev ts)) |> inc |> inc |> inc) + counted rest
+counted (t :: rest) = 1 + counted rest
+counted Nil = 0
+
+-- and the same in a `where`
+sized : List Tree -> Int
+sized ts = go ts
+  where
+    go : List Tree -> Int
+    go (Node us :: rest) = inc (inc (go us)) + go rest
+    go (t :: rest) = 1 + go rest
+    go Nil = 0
