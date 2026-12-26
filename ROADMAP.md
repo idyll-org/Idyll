@@ -605,8 +605,9 @@ from what `Idyll.lock` pinned.
   function per method reading it off the record found for it (`describe :
   {a : Type} -> {auto self : Describe a} -> a -> String`), and a definition
   per default, `Describe.#twice`, of the method's type. `instance C a => T
-  (List a) where` and equations is a `@hint`, `@terminating` recursive
-  definition (it finds itself, for recursion at its own type) whose body
+  (List a) where` and equations is a `@hint` recursive definition (it
+  finds itself, for recursion at its own type, and is judged to end as any
+  other is, or vouched for by `@terminating`) whose body
   is the record with the trait's arguments given, so that its fields are
   checked against known types: each method's equations one lambda over a
   `case`, a method left out the default applied to the instance itself
@@ -1072,8 +1073,8 @@ accepted when what it does fits within what resuming was found to.
   only space, can't make: guards, one `let` block, `use` for a path written
   twice, constructors without prefixes, no name in a type that nothing uses,
   pipes for a chain of calls. Each has a fix where one is safe to make, on the
-  command line (`--fix`) and in the editor. Left: CI holding this repository
-  to the rules it has been swept for.
+  command line (`--fix`) and in the editor. CI denies `pipe`. Left: its denying
+  the other rules, each once the code has been swept for it.
 - [x] **The language server**, `idyll lsp` (2026-12-21,
   `idyll-driver/src/lsp/`; docs/EDITOR.md, section 4). It reads each file as a
   module of its package, and answers from the edited module's part of the
