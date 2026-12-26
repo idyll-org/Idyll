@@ -339,7 +339,7 @@ fn collect_modules(
 }
 
 /// What every program starts with: `prelude.idl`, beside this file, which
-/// boot/ reads too.
+/// IdyllBoot/ reads too.
 ///
 /// Lists are an ordinary data type; what is built in is only the spelling of
 /// the constructor, an infix `::`, and that a sequence literal with nothing

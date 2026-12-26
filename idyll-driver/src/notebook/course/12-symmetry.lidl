@@ -26,8 +26,8 @@ use Eq.*
 
 ## Your turn
 
-Define `sym : Eq x y -> Eq y x`. Fill in the goal `?flip`: edit the cell
-below (`Enter`), then check it with `Space L k`.
+Define `sym : Eq x y -> Eq y x`. Fill in the goal `?flip`: move into the
+cell below and press `i`, then check it with `Space L k`.
 
 ```idyll id=exercise
 sym : Eq x y -> Eq y x

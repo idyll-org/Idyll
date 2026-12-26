@@ -36,9 +36,9 @@ data Void
 
 ## Your turn
 
-Prove `zeroNotSucc : Eq Z (S n) -> Void`: zero is no successor. There is
-no `Void` to put in place of the goal `?never`: edit the cell below
-(`Enter`), then check it with `Space L k`.
+Prove `zeroNotSucc : Eq Z (S n) -> Void`: zero is no successor. There is no
+`Void` to put in place of the goal `?never`: move into the cell below and
+press `i`, then check it with `Space L k`.
 
 ```idyll id=exercise
 zeroNotSucc : Eq Z (S n) -> Void
