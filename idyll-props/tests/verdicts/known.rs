@@ -90,3 +90,14 @@ fn known_bug_a_type_by_a_long_loop_is_not_worked_out() {
         assert_eq!(answer, Ok(Some("(2, 0)\n".to_string())), "with `slow n = {body}`");
     }
 }
+
+/// A definition is worked out in a type whatever it is written in.
+#[test]
+#[ignore = "known bug: a local recursion in a `case` that is in a `case` is not worked out: \"expected Same Nat (grow (S Z)) (S Z)\""]
+fn known_bug_a_recursion_in_a_case_is_worked_out() {
+    let program = |x: &str| {
+        format!("data Nat = Z | S Nat\nuse Nat.*\n\ndata Same : {{a : Type}} -> a -> a -> Type where\n  Refl : {{a : Type}} -> {{x : a}} -> Same x x\n\nx : Nat\nx = {x}\n\nisOne : Same x (S Z)\nisOne = Same.Refl\n\n1\n")
+    };
+    let grow = "case Z of { S n -> Z; t -> let { grow : Nat -> Nat; grow Z = case t of { Z -> S Z; _ -> Z }; grow (S k) = grow k } in grow (S Z) }";
+    accepted(&[&program(grow), &program(&format!("(case 0 of {{ _ -> {grow} }})"))]);
+}

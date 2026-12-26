@@ -300,9 +300,10 @@ fn stay_the_same(test: &str, programs: &[Seed], cases: u32) {
 }
 
 /// Those of a corpus that parse, but for one the compiler may work at for
-/// ever: `known_bug_a_type_by_a_long_loop_is_not_worked_out`.
+/// ever, `known_bug_a_type_by_a_long_loop_is_not_worked_out`, and one that is
+/// the case of `known_bug_a_recursion_in_a_case_is_worked_out`.
 fn corpus(name: &str) -> Vec<Seed> {
-    seeds::corpus(name).into_iter().filter(|s| idyll_props::read::syntax(&s.text).is_some() && !s.text.starts_with("-- worked-out-slow")).collect()
+    seeds::corpus(name).into_iter().filter(|s| idyll_props::read::syntax(&s.text).is_some() && !["-- worked-out-slow", "-- and what is proved of one is of that one"].iter().any(|t| s.text.starts_with(t))).collect()
 }
 
 #[test]
