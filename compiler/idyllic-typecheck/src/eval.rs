@@ -8,12 +8,19 @@
 //! through it first.
 
 use super::core::{CaseAlt, CoMethod, Core, Lvl, OpClause};
+use super::judging::{after, first_then, is_around};
 use super::value::{vvar, Closure, Elim, Env, Poly, Row, Spine, Value};
 use super::{Checker, MetaEntry};
 use idyllic_ast::Lit;
 use idyllic_builtins::{IntResult, Prim};
 use crate::grade::Grade;
 use std::rc::Rc;
+
+/// Whether `v`, a function given `n` more, waits on what it was given, and so
+/// has thrown none of it away.
+fn waits(f: &Value, v: &Value, n: usize) -> bool {
+    matches!((f, v), (Value::Opaque(u, _, before), Value::Opaque(w, _, after)) if u == w && after.len() == before.len() + n)
+}
 
 impl Checker {
     /// `force`, but a definition that would unfold stays by its name: what
@@ -270,6 +277,10 @@ impl Checker {
     /// Record an elimination on a stuck head.  Eliminating anything else is
     /// ill-typed — already reported, so keep going with an error value.
     fn stuck(&self, head: Rc<Value>, elim: Elim) -> Rc<Value> {
+        // (what waits on what comes after something, comes after it too)
+        if let Some((v, then)) = after(&head) {
+            return first_then(v, self.apply_spine(then.clone(), &[elim]));
+        }
         let push = |sp: &Spine| {
             let mut sp = sp.clone();
             sp.push(elim.clone());
@@ -332,7 +343,7 @@ impl Checker {
             // another package's transparent definition is what it is
             Core::Opaque(u, n) => match self.globals.get(u) {
                 Some(v) => v.clone(),
-                None => Rc::new(Value::Opaque(*u, n.clone(), Vec::new())),
+                None => Rc::new(Value::Opaque(*u, n.clone(), self.caught(*u, env))),
             },
             Core::Meta(m) => match &self.metas[*m] {
                 MetaEntry::Solved(sol, _) => sol.clone(),
@@ -361,13 +372,24 @@ impl Checker {
             Core::Comp(t, e) => self.comp(self.eval_part(env, t), self.eval_part(env, e)),
             Core::Row(labels, tails) => self.row(labels.iter().chain(tails).map(|c| self.eval_part(env, c))),
             Core::Handle(..) => Rc::new(Value::Handle(env.clone(), Rc::new(c.clone()))),
-            Core::Case(scrutinee, alts) => self.vcase(self.eval_part(env, scrutinee), env, alts),
+            Core::Case(scrutinee, alts) => {
+                let s = self.eval_part(env, scrutinee);
+                let v = self.vcase(s.clone(), env, alts);
+                if self.may_run(env, scrutinee) && self.is_chosen(&s) { self.kept_first(s, v) } else { v }
+            }
             Core::Cocase(ms) => Rc::new(Value::Cocase(env.clone(), ms.clone())),
             Core::Proj(e, d, n) => self.vproj(self.eval_part(env, e), *d, n),
             // (the value bound, worked out if the body asks for it, as the
             // elaborator's `let`s are; but at once while instances are
             // opened, when it would be worked out again each time it is)
-            Core::Let(_, e, body) if self.opening.borrow().is_empty() => self.eval_part(&env.push_delayed(e.clone()), body),
+            Core::Let(_, e, body) if self.opening.borrow().is_empty() => {
+                let inner = env.push_delayed(e.clone());
+                let v = self.eval_part(&inner, body);
+                match self.may_run(env, e).then(|| inner.get(0, self)).flatten() {
+                    Some(e) => self.kept_first(e, v),
+                    None => v,
+                }
+            }
             Core::Let(_, e, body) => {
                 let e = self.eval_part(env, e);
                 self.eval_part(&env.push(e), body)
@@ -387,15 +409,50 @@ impl Checker {
             match at {
                 Core::App(f, a) => {
                     args.push(a);
-                    if Rc::strong_count(f) > 1 {
+                    if Rc::strong_count(f) > 1 && !matches!(**f, Core::Opaque(..)) && !self.is_given_around(f) {
                         break self.eval_part(env, f);
                     }
                     at = f;
                 }
+                // (given what is around it already)
+                Core::Opaque(u, n) if args.last().is_some_and(|a| is_around(a)) => {
+                    break Rc::new(Value::Opaque(*u, n.clone(), Vec::new()));
+                }
+                // (what it is given for the types' sake is left out)
+                Core::Opaque(u, _) if self.given_around(*u) > 0 => {
+                    args.truncate(args.len().saturating_sub(self.given_around(*u)));
+                    break self.eval(env, at);
+                }
                 head => break self.eval(env, head),
             }
         };
-        self.vapps(f, &mut args.into_iter().rev().map(|a| self.eval_part(env, a)))
+        args.reverse();
+        // (what it is given and may throw away is run all the same)
+        if self.judged.get() && self.may_discard(&f) && args.iter().any(|a| self.may_run(env, a)) {
+            let given: Vec<Rc<Value>> = args.iter().map(|a| self.eval_part(env, a)).collect();
+            let v = self.vapps(f.clone(), &mut given.iter().cloned());
+            if waits(&f, &v, given.len()) {
+                return v;
+            }
+            let ran = given.into_iter().zip(&args).rev().filter(|(_, a)| self.may_run(env, a));
+            return ran.fold(v, |then, (v, _)| self.kept_first(v, then));
+        }
+        self.vapps(f, &mut args.into_iter().map(|a| self.eval_part(env, a)))
+    }
+
+    /// Whether an application is of a definition to some of what is around
+    /// it, which is to be left out.
+    fn is_given_around(&self, mut c: &Core) -> bool {
+        if !self.judged.get() {
+            return false;
+        }
+        while let Core::App(f, a) = c {
+            if is_around(a) {
+                return false;
+            }
+            c = f;
+        }
+        matches!(c, Core::Opaque(u, _) if self.given_around(*u) > 0)
     }
 
     /// `f` applied to each of `args` in turn: a head that is stuck takes
@@ -407,6 +464,9 @@ impl Checker {
             sp
         };
         loop {
+            if let Some((v, then)) = after(&f) {
+                return first_then(v, self.vapps(then.clone(), args));
+            }
             f = match &*f {
                 Value::Flex(m, sp) => return Rc::new(Value::Flex(*m, pushed(sp, args))),
                 Value::Rigid(l, n, sp) => return Rc::new(Value::Rigid(*l, n.clone(), pushed(sp, args))),
@@ -635,8 +695,8 @@ impl Checker {
         match &*v {
             Value::Lam(_, body) => return format!("\\{}", self.effect_key_under(&self.apply(body, x()), depth + 1)),
             Value::Opaque(u, _, sp) if depth > 0 || self.transparent.contains_key(u) => {
-                let mut kind = self.constants.get(u).cloned();
-                for e in sp.iter() {
+                let (mut kind, sp) = self.constant_at(*u, sp).map_or((None, &sp[..]), |(kind, sp)| (Some(kind), sp));
+                for e in sp {
                     let Elim::App(a) = e else { break };
                     kind = kind.and_then(|k| match &*self.force(k) {
                         Value::Pi { cod, .. } => Some(self.apply(cod, a.clone())),

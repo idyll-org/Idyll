@@ -7,6 +7,7 @@ What each kind of test is for, and where one goes.
 | examples | the crate's own `tests/`, and `compiler/idyllic/tests/` | one program, and exactly what is said of it |
 | the corpora | `compiler/idyllic/tests/corpus/*.txt` | programs every engine is run on: `boot/`, the reference interpreter, Glade, Silo, the back end's machines |
 | properties | `idyll-props/tests/` | what holds of every program: made up, or changed at random |
+| snapshots | `idyll-props/tests/snapshots/` | what the compiler says, whole, so that a change to it is seen in review |
 | known bugs | beside the tests of what they are in, `#[ignore = "known bug: .."]` | a bug found and not fixed yet |
 
 **A bug that is fixed gets a test of its exact program**, in the pull
@@ -55,6 +56,31 @@ cases, from a seed of its own. Put what it finds in a corpus or a test, with
 the fix; until there is one, make it a known bug.
 
 [proptest]: https://proptest-rs.github.io/proptest/
+
+## Snapshots
+
+A snapshot is a file with what the compiler said last time ([insta]). CI
+never writes one: a test fails if what is said has changed, with the
+difference. When the change is meant, write them again and commit them, so
+that the pull request shows it:
+
+```sh
+cd idyll-props
+INSTA_UPDATE=always cargo test --release --test said
+git diff tests/snapshots
+```
+
+| | what is in it |
+|---|---|
+| `corpus-*` | each program of the corpora, and its types, or what is wrong with it and where |
+| `check-*`, `read-*` | the smallest program for each error there is, drawn as a person sees it |
+| `std` | the prelude's and Std's public names, each with its type |
+
+A new error needs a program: `tests/said/check.rs` does not compile without
+one for a new kind of the type checker's, and a message no program is told
+fails `every_message_of_..`. A snapshot no test writes any more fails too.
+
+[insta]: https://insta.rs/
 
 ## Known bugs
 

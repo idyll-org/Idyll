@@ -1,0 +1,192 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| 42
+: Int
+
+| 0xFF
+: Int
+
+| 0b1010
+: Int
+
+| 0o755
+: Int
+
+| 123456789012345678901234567890123456789012345678901234567890
+error: parse error
+  1:1-61 123456789012345678901234567890123456789012345678901234567890 does not fit in an Int, which is 64 bits
+
+| "hello\tworld\n"
+: String
+
+| "café \x41"
+: String
+
+| True
+: Bool
+
+| ()
+: ()
+
+| Int
+: Type
+
+| Type
+: Type 1
+
+| \(x : Int) -> x
+: (x : Int) -> Int
+
+| \(x y : Int) -> x
+: (x : Int) -> (y : Int) -> Int
+
+| (\(x : Int) -> x) 5
+: Int
+
+| Int -> Bool
+: Type
+
+| 1 : Int
+: Int
+
+| (\x -> x) : Int -> Int
+: Int -> Int
+
+| (a : Type) -> a -> a
+: Type 1
+
+| (\a x -> x) : (a : Type) -> a -> a
+: (a : Type) -> a -> a
+
+| let id : (a : Type) -> a -> a = \a x -> x in id Int 3
+id : (a : [0..1] Type) -> (_ : [1] a) -> a
+: Int
+
+| (a b : Type) -> a -> b -> a
+: Type 1
+
+| let apply (a : Type) (b : a -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
+|     in apply Int (\n -> Bool) (\n -> True) 3
+apply : (a : [0..1] Type) -> (b : [0..1] a -> Type) -> (f : [1] (x : a) -> b x) -> (y : a) -> b y
+: Bool
+
+| let x = 1 in x
+x : Int
+: Int
+
+| let x : Int = 1 in x
+x : Int
+: Int
+
+| let id (a : Type) (x : a) : a = x in id Bool True
+id : (a : [0..1] Type) -> (x : [1] a) -> a
+: Bool
+
+| let x = 1; y = True in y
+x : Int
+y : Bool
+: Bool
+
+| let x = 1
+|     y = 2
+|  in y
+x : Int
+y : Int
+: Int
+
+| let const (a b : Type) (x : a) (y : b) : a = x
+| in const Int String 1 "one"
+const : (a : [0..1] Type) -> (b : [0..1] Type) -> (x : [1] a) -> (y : [0..1] b) -> a
+: Int
+
+| let x = 1 in
+|   x
+x : Int
+: Int
+
+| let x = 1 in
+| x
+error: parse error
+  1:13-2:1 found '; (virtual)' expected '\', 'let', 'case', 'cocase', 'if', 'handle', '(', '{', or atom
+
+| let { x = 1; y = 2 } in x
+x : Int
+y : Int
+: Int
+
+| let loop : Int -> Int ! Div = \n -> loop n in loop 0
+loop : (_ : [1] Int) -> Int ! Div
+: Int
+
+| let even : Int -> Bool ! Div = \n -> odd n
+|     odd : Int -> Bool ! Div = \n -> even n
+|  in even 10
+even : Int -> Bool ! Div
+odd : Int -> Bool ! Div
+: Bool
+
+| (\x -> x) 5
+: Int
+
+| \x -> x
+error: unsolved metavariable
+  1:1-8 could not infer the type of the binder x
+  help: add a type annotation to pin it down
+
+| let id (a : Type) (x : a) : a = x in id _ 3
+warning: found hole
+  1:41-42 _ : Type  =  Int
+id : (a : [0..1] Type) -> (x : [1] a) -> a
+: Int
+
+| let apply (a : Type) (b : a -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
+|     in apply _ _ (\(n : Int) -> n) 3
+warning: found hole
+  2:14-15 _ : Type  =  Int
+warning: found hole
+  2:16-17 _ : Int -> Type  =  \n -> Int
+apply : (a : [0..1] Type) -> (b : [0..1] a -> Type) -> (f : [1] (x : a) -> b x) -> (y : a) -> b y
+: Int
+
+| let n : Int = _ in n
+error: unsolved hole
+  1:15-16 _ : Int, and nothing determines it
+
+| let x : _ = 5 in x
+warning: found hole
+  1:9-10 _ : Type  =  Int
+x : Int
+: Int
+
+| (\(f : Int -> Bool) -> f 1) (\n -> True)
+: Bool
+
+| (\f -> f 1) (\n -> True)
+: Bool
+
+| 42 -- the answer
+: Int
+
+| -- a leading comment
+| 42
+: Int
+
+| 42
+: Int
+
+| 'a'
+: Char
+
+| \_ -> 1
+error: unsolved metavariable
+  1:1-8 could not infer the type of the binder _
+  help: add a type annotation to pin it down
+
+| let x = 1
+|     y = 2
+|  in y
+x : Int
+y : Int
+: Int

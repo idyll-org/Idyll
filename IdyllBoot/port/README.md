@@ -1,4 +1,4 @@
-# boot/port/: what is to come into boot/ from elsewhere
+# IdyllBoot/port/: what is to come into IdyllBoot/ from elsewhere
 
 `front/` is front/, the compiler written in Meadow (with Lingua and
 Strata), as it was when it was removed from the repository with Meadow
@@ -6,14 +6,14 @@ Strata), as it was when it was removed from the repository with Meadow
 It is Meadow source (`.mw`); it goes once each module is ported or
 settled as not to be.
 It is here unbuilt, as the source the features it had and the Rust
-compiler has not are ported from into boot/, in Idyll. Nothing here is
-compiled or run: boot/'s build reads `src/` only.
+compiler has not are ported from into IdyllBoot/, in Idyll. Nothing here is
+compiled or run: IdyllBoot/'s build reads `src/` only.
 
 Each module of `front/src` is one of three things.
 
-## front/'s own features: to port into boot/
+## front/'s own features: to port into IdyllBoot/
 
-What only front/ had. Most stand on the checker, and come into boot/ as
+What only front/ had. Most stand on the checker, and come into IdyllBoot/ as
 it gets there (ROADMAP.md, *The compiler in Idyll*, *front/'s features*);
 what does not is ported first.
 
@@ -29,9 +29,9 @@ what does not is ported first.
 | `Cek.mw`, `World.mw` | 814 | the CEK machine on Core, which the REPL ran entries on where no runtime was | the checker (Core) |
 | `Tour.mw` | 1195 | the tour, written out from `idyll-driver/src/tour.rs` | the REPL |
 | `Main.mw` | 720 | the command line (a `cli!`): with the Rust driver's commands, `check`, `lsp`, `agent`, `replay`, and the passes' dumps | each command's pass |
-| `Driver.mw` | 1143 | builds, as the Rust driver's; and the runtime found through its installer as well as `PATH`, Std kept for the editor between runs | the driver (its package model is in boot/ now, `Graph.idl` and the modules beside it; compiling and running a graph is next) |
+| `Driver.mw` | 1143 | builds, as the Rust driver's; and the runtime found through its installer as well as `PATH`, Std kept for the editor between runs | the driver (its package model is in IdyllBoot/ now, `Graph.idl` and the modules beside it; compiling and running a graph is next) |
 
-A language server on boot/ places an error that has no place of its own on
+A language server on IdyllBoot/ places an error that has no place of its own on
 the name it is about, not at the top of the file (front/'s did not, which
 idyll-org/Idyll's PR 77 was to put right, in front/, and was closed when
 front/ went).
@@ -39,7 +39,7 @@ front/ went).
 ## The checklist: every feature front/ had
 
 Every feature front/ had that the Rust compiler has not, from the survey
-made when front/ was removed, each ticked when boot/ has it, or said what
+made when front/ was removed, each ticked when IdyllBoot/ has it, or said what
 it waits on. None comes off this list but by being ticked.
 
 **The language server, `idyll lsp`** (`Server.mw`, `Session.mw`)
@@ -59,7 +59,7 @@ it waits on. None comes off this list but by being ticked.
   after `M.` (renaming; the checker for types)
 - [ ] the outline (parsing)
 - [ ] semantic colouring by what each name resolved to (renaming)
-- [ ] formatting (a formatter in boot/)
+- [ ] formatting (a formatter in IdyllBoot/)
 - [ ] inlay hints: the types of parameters and `let`s (the checker)
 - [ ] a "Test" code lens per `@test` (parsing)
 - [ ] the `idyll/ir` request: a definition as HIR or as Cut (renaming;
@@ -102,7 +102,7 @@ it waits on. None comes off this list but by being ticked.
 
 **Commands** (`Main.mw`, `Driver.mw`)
 - [x] `new DIR`: the Rust driver's (`init`'s alias), taken in when front/
-  went; boot/'s driver to have it too (the driver)
+  went; IdyllBoot/'s driver to have it too (the driver)
 - [x] acting as `idyll fmt` when started as `idyll-fmt`: the Rust
   driver's, likewise
 - [ ] `check`, a package checked and nothing built (the checker; the
@@ -114,11 +114,11 @@ it waits on. None comes off this list but by being ticked.
 
 ## The compiler's passes: ported from the Rust compiler
 
-boot/ ports each pass from the Rust compiler, which is the reference it is
+IdyllBoot/ ports each pass from the Rust compiler, which is the reference it is
 held to; front/'s are its earlier port, to read beside it.
 
 `Lex.mw`, `Layout.mw`, `Syntax.mw`, `Surface.mw`, `Fixity.mw`,
-`Literals.mw` (done in boot/: `Lex.idl`, `Layout.idl`, `Parse.idl`,
+`Literals.mw` (done in IdyllBoot/: `Lex.idl`, `Layout.idl`, `Parse.idl`,
 `Items.idl`, `Literal.idl`); `Rename.mw` (done: `Rename.idl`); `Scc.mw`;
 `Elab.mw`, `Elaborated.mw`, `Check.mw`, `Auto.mw`, `Overloads.mw`,
 `Matching.mw`, `Termination.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`,
@@ -126,10 +126,10 @@ held to; front/'s are its earlier port, to read beside it.
 checker); `Typer.mw`, `Prune.mw`, `Lower.mw`, `CutAst.mw` (the lowering to
 Cut).
 
-## What the Rust compiler gained since: to port into boot/
+## What the Rust compiler gained since: to port into IdyllBoot/
 
-What the Rust compiler has had since boot/'s passes were ported, each
-ticked when boot/ has it and agrees, or said what it waits on.
+What the Rust compiler has had since IdyllBoot/'s passes were ported, each
+ticked when IdyllBoot/ has it and agrees, or said what it waits on.
 
 **`@cfg` and `[features]`** (PR 122) **and `includeStr`** (PR 126)
 - [x] `@cfg(..)` in the parser (`Cfg.idl`, `Parse.idl`, `Items.idl`):
@@ -145,7 +145,7 @@ ticked when boot/ has it and agrees, or said what it waits on.
   package's modules each beside their file (`EMBED_CORNERS`).
 - [ ] The files embedded, recorded with their paths canonical and a digest
   of each (FNV-1a, 64 bits), the build's cache invalidated by them (the
-  driver; boot/ keeps the path as read and the text, `membedded`, and has
+  driver; IdyllBoot/ keeps the path as read and the text, `membedded`, and has
   no `canonicalize` yet, which is an operation of `Fs` to add to the
   prelude and the runtimes).
 - [ ] Features and flags: `[features]`, `default`, `--features`,
@@ -153,12 +153,12 @@ ticked when boot/ has it and agrees, or said what it waits on.
   a dependency's `features` and `default-features`, `--target`'s os and
   arch, `test` for the root package alone, Std on the platform, and
   `cfg.key()` in fingerprints and part keys (the driver; and the host's os
-  and arch, which boot/ cannot ask for yet: it takes `Cfg.fixed`).
+  and arch, which IdyllBoot/ cannot ask for yet: it takes `Cfg.fixed`).
 - [ ] `@cfg` and macros: an error on `macro … where`, and what a macro
   writes read with the package's configuration, a derive's output too
-  (macro expansion in boot/).
+  (macro expansion in IdyllBoot/).
 - [ ] The formatter: `CtorAttr` and `AttrLine`, and `@cfg` lines before
-  fields and operations (a formatter in boot/).
+  fields and operations (a formatter in IdyllBoot/).
 
 **Views, `with` and `@match_pattern`** (PR 139, docs/VIEWS.md)
 - [x] Layout: an equation's `with`, its scrutinee to the end of the line
@@ -190,7 +190,7 @@ ticked when boot/ has it and agrees, or said what it waits on.
 - [ ] Lowering `MATCH_PATTERN_PROGRAMS`: they need a package besides Std,
   and the lowering differential lowers with Std alone.
 - [ ] The formatter: `WithRhs`, `WithClause`, `Ellipsis` and `WithPat`,
-  each equation on its own line, one level in (a formatter in boot/).
+  each equation on its own line, one level in (a formatter in IdyllBoot/).
 
 **Compact regions** (PR 141)
 - [x] The checker's part (`compact.rs`): an implicit type parameter of a
@@ -210,7 +210,7 @@ ticked when boot/ has it and agrees, or said what it waits on.
 
 `Interface.mw`, `Compiled.mw`, `Link.mw`, `Parts.mw` (packages compiled
 apart and linked), `Project.mw` (`new`, `init`, `add`, `clean`),
-`Workspace.mw`, `Find.mw`, `Prove.mw`, `Format.mw`, `Messages.mw`: boot/'s
+`Workspace.mw`, `Find.mw`, `Prove.mw`, `Format.mw`, `Messages.mw`: IdyllBoot/'s
 driver ports them from `idyll-driver/` and `compiler/`, with these beside
 it.
 
@@ -222,5 +222,5 @@ call each other a few levels deep took memory exponential in the depth to
 build (eight levels went past 7 GB; reported from the port of genera), and
 a large top-level value ran the checker out of memory. The Rust driver
 exports what `packages.rs` does and builds the same package in a third of
-a second at ten levels: boot/'s interfaces follow the Rust driver's.
+a second at ten levels: IdyllBoot/'s interfaces follow the Rust driver's.
 

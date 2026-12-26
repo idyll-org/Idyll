@@ -1,0 +1,133 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# LinearUsage
+| use Std.Collections.MArray (MArray)
+| f : MArray Int -> (MArray Int, MArray Int)
+| f m = (m, m)
+
+Error: a linear value used more than once
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f m = (m, m)
+   | ^^^^^^|^^^^^
+   |       `------- m is of type MArray Int, which is linear, but is used 2 times
+   |
+   | Help: a value of MArray Int is changed in place, so it is never shared: each use must give it back for the next, as a write does
+---'
+
+# LinearBox
+| use Std.Collections.MArray (MArray)
+| f : MArray Int -> (MArray Int) []
+| f m = [m]
+
+Error: a linear value boxed
+   ,-[ Main.idl:3:8 ]
+   |
+ 3 | f m = [m]
+   |        |
+   |        `-- this is of type MArray Int, which is linear, so it may not be boxed to be used more than once
+---'
+Error: a linear value used more than once
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f m = [m]
+   | ^^^^|^^^^
+   |     `------ m is of type MArray Int, which is linear, but is used an unrestricted number of times
+   |
+   | Help: a value of MArray Int is changed in place, so it is never shared: each use must give it back for the next, as a write does
+---'
+
+# LinearAcrossMany
+| use Std.Collections.MArray (MArray)
+| effect Choose where
+|   @many flip : () -> Bool
+| f : MArray Int -> MArray Int ! Choose
+| f m = let b = flip () in m
+
+Error: m is held where an operation may be resumed more than once
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | f m = let b = flip () in m
+   | ^^^^^^^^^^^^^|^^^^^^^^^^^^
+   |              `-------------- m is of type MArray Int, which is linear, and what follows may perform an @many operation, whose handler may run the rest more than once, each time with the same value
+   |
+   | Help: make it where no such operation follows, after the operation or inside a branch that performs none
+---'
+
+# LinearAcrossMany
+| use Std.Collections.MArray (MArray, new, write)
+| effect Choose where
+|   @many flip : () -> Bool
+| f : () -> MArray Int ! Choose
+| f u = write (new 2 0) 0 (if flip () then 1 else 2)
+
+Error: a linear value is held where an operation may be resumed more than once
+   ,-[ Main.idl:5:14 ]
+   |
+ 5 | f u = write (new 2 0) 0 (if flip () then 1 else 2)
+   |              ^^^|^^^
+   |                 `----- this argument is of type MArray Int, which is linear, and what follows may perform an @many operation, whose handler may run the rest more than once, each time with the same value
+   |
+   | Help: make it where no such operation follows, after the operation or inside a branch that performs none
+---'
+
+# LinearInstance
+| use Std.Collections.MArray (MArray, new)
+| twice : {a : Type} -> (x : [] a) -> (a, a)
+| twice x = (x, x)
+| f : () -> (MArray Int, MArray Int)
+| f u = twice (new 1 0)
+
+Error: a linear type for a type parameter that is shared
+   ,-[ Main.idl:5:7 ]
+   |
+ 5 | f u = twice (new 1 0)
+   |       ^^|^^
+   |         `---- MArray Int is linear, but this may hold a value of type a more than once
+   |
+   | Help: MArray Int is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once
+---'
+
+# LinearTopLevel
+| use Std.Collections.MArray (MArray, new)
+| m : MArray Int
+| m = new 1 0
+
+Error: a linear value at the top level
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | m = new 1 0
+   | ^^^^^|^^^^^
+   |      `------- m is of type MArray Int, which is linear, and every use of a top-level definition shares it
+   |
+   | Help: make it a function, so that each call makes one of its own
+---'
+
+# Uncompactable
+| Std.Compact.make (\(x : Int) -> x)
+
+Error: a compact cannot hold a function
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | Std.Compact.make (\(x : Int) -> x)
+   | ^^^^^^^^|^^^^^^^
+   |         `--------- a value of type (x : Int) -> Int could hold a function
+   |
+   | Help: a compact region holds only immutable data: nothing in it may change, or be a function
+---'
+
+# Uncompactable
+| f : (r : Ref Int) -> Std.Compact.Compact (Ref Int)
+| f r = Std.Compact.make r
+
+Error: a compact cannot hold a Ref
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 | f r = Std.Compact.make r
+   |       ^^^^^^^^|^^^^^^^
+   |               `--------- a value of type Ref Int could hold a Ref
+   |
+   | Help: a compact region holds only immutable data: nothing in it may change, or be a function
+---'

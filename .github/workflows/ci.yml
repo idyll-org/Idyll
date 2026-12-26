@@ -1,10 +1,10 @@
 # What `master` has to pass: the Rust compiler's tests (compiler/, the
-# driver's and the reference interpreter's), boot/'s comparisons with the
-# Rust compiler (boot/, the compiler written in Idyll, built by the Rust
+# driver's and the reference interpreter's), IdyllBoot/'s comparisons with the
+# Rust compiler (IdyllBoot/, the compiler written in Idyll, built by the Rust
 # compiler), every program of the Cut corpus, as this commit lowers it, on
 # each of Idyll's runtimes, and on the back end's reference machines (the
 # reference interpreter's job, idyll-eval/tests/machines.rs); and the
-# properties of idyll-props/, in that job too.
+# properties and snapshots of idyll-props/, in that job too.
 #
 # It runs on every pull request, and on the merge queue's own commit -- the
 # branch as it will be once it is on `master` -- so nothing reaches `master`
@@ -14,7 +14,7 @@
 #
 # The jobs run side by side, each on a runner of its own. The runtimes are
 # their nightly builds (scripts/install.sh --runtimes-only), and the
-# compiler's tests, the reference interpreter's and boot/'s run programs on
+# compiler's tests, the reference interpreter's and IdyllBoot/'s run programs on
 # them.
 
 name: ci
@@ -65,6 +65,11 @@ jobs:
       - name: Idyll code is formatted
         working-directory: idyll-driver
         run: cargo run --locked --quiet -- fmt --check ..
+      # The lints whose sweep of idyll-org has merged are errors here
+      # (docs/LINT.md): `pipe`, over what its sweep covered
+      - name: Idyll code passes the swept lints
+        working-directory: idyll-driver
+        run: cargo run --locked --quiet -- lint --deny pipe ../lib ../examples ../bindings
 
   eval:
     name: The reference interpreter
@@ -77,10 +82,11 @@ jobs:
       - uses: ./.github/actions/setup
       - working-directory: idyll-eval
         run: cargo test --locked --release --no-fail-fast
-      # What holds of every program (docs/TESTING.md): here, and not in a job of its own, as this one is
+      # What holds of every program, and what the compiler says
+      # (docs/TESTING.md): here, and not in a job of its own, as this one is
       # short, and a runner is what a pull request waits for longest. The
       # same cases every time; properties.yml runs others each night.
-      - name: Properties
+      - name: Properties and snapshots
         if: ${{ !cancelled() }}
         working-directory: idyll-props
         run: cargo test --locked --release --no-fail-fast

@@ -145,7 +145,7 @@ than the one `idyll` runs on, for an app to carry [V, read from
   No real build of an Idyll package for Android or iOS has run in CI.
 
 The use this is for is a plugin for Mira: a library of `@export` functions,
-as `bindings/mira` is, loaded by the app as a `.so` on Android and linked in
+as `bindings/MiraCounter` is, loaded by the app as a `.so` on Android and linked in
 as a static `.a` on iOS.
 
 ## 3. What is left

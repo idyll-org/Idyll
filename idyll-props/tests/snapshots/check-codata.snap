@@ -1,0 +1,92 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# NotCodata
+| codata S where
+|   Hd : S -> Int
+| n : Int
+| n.Hd = 1
+
+Error: a copattern observes a value of a codata type
+   ,-[ Main.idl:4:3 ]
+   |
+ 4 | n.Hd = 1
+   |   ^|
+   |    `-- what is defined here is Int, which no destructor observes
+---'
+
+# NoSuchDestructor
+| codata S where
+|   Hd : S -> Int
+| codata T where
+|   Lo : T -> Int
+| s : S
+| s.Hd = 1
+| s.Lo = 1
+
+Error: S has no destructor Lo
+   ,-[ Main.idl:7:3 ]
+   |
+ 7 | s.Lo = 1
+   |   ^|
+   |    `-- what is defined here is S
+---'
+
+# MissingDestructors
+| codata S where
+|   Hd : S -> Int
+|   Tl : S -> Int
+| s : S
+| s.Hd = 1
+
+Error: not every destructor is defined
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | s.Hd = 1
+   | ^^^^|^^^
+   |     `----- missing: Tl
+   |
+   | Help: a value of a codata type says what each of its destructors gives
+---'
+
+# MixedCopatterns
+| codata S where
+|   Hd : S -> Int
+| f : Int -> S
+| (f n).Hd = n
+| f n = f n
+
+Error: an argument where a destructor is observed
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | f n = f n
+   | ^^^^|^^^^
+   |     `------ the equations before this one observe what is defined with a destructor here, `(f x).D`
+   |
+   | Help: give every equation of a definition its arguments up to the same destructor
+---'
+
+# DtorSelf
+| codata S where
+|   Hd : Int -> Int
+
+Error: Hd does not observe a S
+   ,-[ Main.idl:2:8 ]
+   |
+ 2 |   Hd : Int -> Int
+   |        ^^^^^|^^^^
+   |             `------ a destructor's first explicit argument is the S it observes, at its parameters
+---'
+
+# DtorSelf
+| codata S (a : Type) where
+|   Hd : S Int -> Int
+
+Error: Hd does not observe a S
+   ,-[ Main.idl:2:8 ]
+   |
+ 2 |   Hd : S Int -> Int
+   |        ^^^^^^|^^^^^
+   |              `------- a destructor's first explicit argument is the S it observes, at its parameters
+---'
