@@ -1,0 +1,240 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# Mismatch
+| 1 + "one"
+
+Error: type mismatch
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | 1 + "one"
+   | |
+   | `-- expected String, but this has type Int
+---'
+Error: nothing in scope gives an Add String
+   ,-[ Main.idl:1:3 ]
+   |
+ 1 | 1 + "one"
+   |   |
+   |   `-- an auto argument is wanted here
+   |
+   | Help: an auto binder, {auto d : ..} or .. =>, or a definition marked @hint, of that type would
+---'
+
+# Mismatch
+| module M where
+|   data T = A
+| data T = A
+| t : T
+| t = M.T.A
+
+Error: type mismatch
+   ,-[ Main.idl:5:5 ]
+   |
+ 5 | t = M.T.A
+   |     ^^|^^
+   |       `---- expected T, but this has type T
+   |
+   | Help: `T` is two types here: the one expected is from `Main`, this one from `Main`
+---'
+
+# NotAFunction
+| 1 2
+
+Error: this is not a function
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | 1 2
+   | |
+   | `-- it has type Int, so it cannot be applied
+---'
+
+# BinderMismatch
+| (\(x : Bool) -> 1) : Int -> Int
+
+Error: binder annotation does not match the expected argument type
+   ,-[ Main.idl:1:8 ]
+   |
+ 1 | (\(x : Bool) -> 1) : Int -> Int
+   |        ^^|^
+   |          `--- expected Int, but the binder says Bool
+---'
+
+# RecursiveBindingNeedsSignature
+| x = x + 1
+
+Error: the recursive binding x needs a type signature
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | x = x + 1
+   | ^^^^|^^^^
+   |     `------ its type cannot be inferred from a recursive definition
+   |
+   | Help: give it a signature, as in x : .. = ..
+---'
+
+# UnknownVariable
+| data T = A | Int Int
+| use T.*
+
+Error: not in scope: Int
+   ,-[ Main.idl:1:18 ]
+   |
+ 1 | data T = A | Int Int
+   |                  ^|^
+   |                   `--- unbound here
+   |
+   | Help: Int is declared, but after this needs it: a data type's own constructor in its fields is one, and a `use` of its constructors hides any type of the same name, so bring in only those it does not clash with, as in `use T (A, B)`
+---'
+
+# UnsolvedMeta
+| \x -> x
+
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | \x -> x
+   | ^^^|^^^
+   |    `----- could not infer the type of the binder x
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+# NoImplicitArgument
+| f : Int -> Int
+| f x = x
+| y = f {Int} 3
+
+Error: no implicit argument is taken here
+   ,-[ Main.idl:3:8 ]
+   |
+ 3 | y = f {Int} 3
+   |        ^|^
+   |         `--- given by hand, but what it is given to has type (_ : [1] Int) -> Int
+   |
+   | Help: `f {a}` gives `f` the implicit argument its type binds next, as `{a : Type} -> ..`
+---'
+
+# UniverseTooLarge
+| id : {a : Type} -> a -> a
+| id x = x
+| y = id Type
+
+Error: universe too large
+   ,-[ Main.idl:3:5 ]
+   |
+ 3 | y = id Type
+   |     ^|
+   |      `-- the implicit argument a must be a type in Type, but here it would be Type 1, which is in Type 2
+---'
+
+# LevelNotANumber
+| \(n : Int) -> Type n
+
+Error: a universe level is a number
+   ,-[ Main.idl:1:20 ]
+   |
+ 1 | \(n : Int) -> Type n
+   |                    |
+   |                    `-- level variables are not supported yet
+---'
+
+# NumberTooLarge
+| x : UInt8
+| x = 256
+
+Error: 256 does not fit in a UInt8
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = 256
+   |     ^|^
+   |      `--- a UInt8 is from 0 to 255
+---'
+
+# NumberTooLarge
+| x : Int8
+| x = -129
+
+Error: -129 does not fit in an Int8
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = -129
+   |     ^^|^
+   |       `--- an Int8 is from -128 to 127
+---'
+
+# NegativeNumber
+| \(x : [-1] Int) -> x
+
+Error: -1 is negative, and a grade cannot be
+   ,-[ Main.idl:1:8 ]
+   |
+ 1 | \(x : [-1] Int) -> x
+   |        ^|
+   |         `-- a grade is a count, from 0 up
+---'
+
+# NegativeNumber
+| x : Std.Num.Nat.Nat
+| x = -1
+
+Error: -1 is negative, and a Nat cannot be
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = -1
+   |     ^|
+   |      `-- a Nat is a count, from 0 up
+---'
+
+# NotASequence
+| x : Int
+| x = #[1]
+
+Error: a sequence literal needs a sequence type
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 | x = #[1]
+   |       ^|
+   |        `-- the type wanted here is Int, which #[..] cannot build
+   |
+   | Help: a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is, and can be matched with #[..] too; or has an instance of Sequence, as Std's Vector has, which builds one but is no pattern
+---'
+
+# NotASequence
+| f : Int -> Int
+| f #[] = 1
+
+Error: a sequence literal needs a sequence type
+   ,-[ Main.idl:2:3 ]
+   |
+ 2 | f #[] = 1
+   |   ^|^
+   |    `--- the type wanted here is Int, which #[..] cannot build
+   |
+   | Help: a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is, and can be matched with #[..] too; or has an instance of Sequence, as Std's Vector has, which builds one but is no pattern
+---'
+
+# BadSeq
+| @seq(nil = Cons, cons = Nil)
+| data L a = Nil | Cons a (L a)
+
+Error: L cannot be built with #[..]
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | data L a = Nil | Cons a (L a)
+   | ^^^^^^^^^^^^^^|^^^^^^^^^^^^^^
+   |               `---------------- Cons is the empty sequence, so it has 0 fields; Cons has 2
+---'
+
+# BadSeq
+| @seq(nil = Nil, cons = Cons)
+| data L a = Nil | Cons a
+
+Error: L cannot be built with #[..]
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | data L a = Nil | Cons a
+   | ^^^^^^^^^^^|^^^^^^^^^^^
+   |            `------------- Cons is an element in front of a sequence, so it has 2 fields; Cons has 1
+---'

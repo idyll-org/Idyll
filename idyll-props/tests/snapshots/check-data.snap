@@ -1,0 +1,158 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# DataKindNotType
+| data T : Int where
+|   A : T
+
+Error: a data type's kind ends in Type
+   ,-[ Main.idl:1:10 ]
+   |
+ 1 | data T : Int where
+   |          ^|^
+   |           `--- this is Int
+---'
+
+# CtorResult
+| data T : Type where
+|   A : Int
+
+Error: A does not build a T
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 |   A : Int
+   |       ^|^
+   |        `--- a constructor's type ends in T, applied to its parameters and then its indices
+---'
+
+# CtorImplicit
+| data T : Type where
+|   A : Int -> {n : Int} -> T
+
+Error: unsupported implicit argument of A
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 |   A : Int -> {n : Int} -> T
+   |       ^^^^^^^^^^|^^^^^^^^^^
+   |                 `------------ a constructor's implicit arguments come first, and are erased
+---'
+
+# IndexedNeedsSignatures
+| data T : Int -> Type = A
+
+Error: T has indices, so its constructors need types
+   ,-[ Main.idl:1:24 ]
+   |
+ 1 | data T : Int -> Type = A
+   |                        |
+   |                        `-- declare them with where, as in  C : .. -> T i
+---'
+
+# LargeField
+| data T = A Type
+
+Error: field too large for its data type
+   ,-[ Main.idl:1:12 ]
+   |
+ 1 | data T = A Type
+   |            ^^|^
+   |              `--- this field's type lives in Type 1, but T lives in Type
+   |
+   | Help: a data type lives in Type, so its fields must be types in Type, unless its kind says it lives higher, as a record's or a trait's with a field that is a type does
+---'
+
+# NotStrictlyPositive
+| data T = A (T -> Int)
+
+Error: T is not strictly positive
+   ,-[ Main.idl:1:13 ]
+   |
+ 1 | data T = A (T -> Int)
+   |             ^^^^|^^^
+   |                 `----- it appears to the left of an arrow in this field of A
+   |
+   | Help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+---'
+
+# NotStrictlyPositive
+| data F a = B (a -> Int)
+| data T = A (F T)
+
+Error: T is not strictly positive
+   ,-[ Main.idl:2:13 ]
+   |
+ 2 | data T = A (F T)
+   |             ^|^
+   |              `--- it appears inside F, whose parameter is not strictly positive, in this field of A
+   |
+   | Help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+---'
+
+# NotStrictlyPositive
+| data T (a : Type) = A (T (T a))
+
+Error: T is not strictly positive
+   ,-[ Main.idl:1:24 ]
+   |
+ 1 | data T (a : Type) = A (T (T a))
+   |                        ^^^|^^^
+   |                           `----- it appears in an argument of itself in this field of A
+   |
+   | Help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+---'
+
+# NotStrictlyPositive
+| data T (f : Type -> Type) = A (f (T f))
+
+Error: T is not strictly positive
+   ,-[ Main.idl:1:32 ]
+   |
+ 1 | data T (f : Type -> Type) = A (f (T f))
+   |                                ^^^|^^^
+   |                                   `----- it appears under a type it is not known to be positive in, in this field of A
+   |
+   | Help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+---'
+
+# NotStrictlyPositive
+| data T : Type -> Type where
+|   A : T (T Int)
+
+Error: T is not strictly positive
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 |   A : T (T Int)
+   |       ^^^^|^^^^
+   |           `------ it appears in an index of what A makes
+   |
+   | Help: whoever matches on one finds out what the index is, and could loop without recursion
+---'
+
+# NotStrictlyPositive
+| effect E where
+|   op : ((() -> Int ! E) -> Int) -> Int
+
+Error: E is not strictly positive
+   ,-[ Main.idl:2:8 ]
+   |
+ 2 |   op : ((() -> Int ! E) -> Int) -> Int
+   |        ^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^
+   |                       `----------------- it appears to the left of an arrow in what op takes
+   |
+   | Help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+---'
+
+# NotStrictlyPositive
+| effect E where
+|   op : () -> Maybe (() -> Int ! E)
+
+Error: E is not strictly positive
+   ,-[ Main.idl:2:8 ]
+   |
+ 2 |   op : () -> Maybe (() -> Int ! E)
+   |        ^^^^^^^^^^^^^|^^^^^^^^^^^^^
+   |                     `--------------- it appears in what op gives back, which a handler supplies
+   |
+   | Help: a handler could resume with the computation it is handling, which would loop without recursion
+---'

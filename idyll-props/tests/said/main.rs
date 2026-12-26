@@ -4,10 +4,15 @@
 //! | snapshot | what is in it |
 //! |---|---|
 //! | `corpus-*` | every program of the corpora, and what is said of it ([`corpus`]) |
+//! | `check-*` | a program for each error of the type checker's ([`check`]) |
+//! | `read-*` | and for each of the lexer's, the layout's, the parser's and the renamer's ([`read`]) |
 
+mod check;
 mod corpus;
+mod messages;
+mod read;
 
-use idyllic::pipeline::Options;
+use idyllic::pipeline::{Options, Output};
 use idyllic_diagnostics::OutputStyle;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -19,6 +24,8 @@ const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live
 fn names() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     names.extend(corpus::names());
+    names.extend(check::names());
+    names.extend(read::names());
     names
 }
 
@@ -50,6 +57,17 @@ fn quoted(program: &str) -> String {
     };
     let line = |l: &str| format!("| {}", l.chars().map(shown).collect::<String>()).trim_end().to_string() + "\n";
     program.trim_matches('\n').split('\n').map(line).collect()
+}
+
+/// What an error is said as, drawn as `idyllic` draws it: but no space ends
+/// a line, which an editor may take out of a file, and the repository is at
+/// `<repo>`.
+fn drawn(out: &Output) -> String {
+    let text = idyllic_diagnostics::render_map(&out.diagnostics, &out.sources, OutputStyle::PLAIN);
+    let repo = idyll_props::seeds::repo();
+    let real = repo.canonicalize().expect("the repository");
+    let text = text.replace(&*real.to_string_lossy(), "<repo>").replace(&*repo.to_string_lossy(), "<repo>");
+    text.lines().map(|l| format!("{}\n", l.trim_end())).collect()
 }
 
 /// `text`, what is named by its place, `#instance@117`, named without it.
