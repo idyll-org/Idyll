@@ -49,6 +49,10 @@ ropey = "1.6"
 # A notebook deleted from the start screen, moved to the system's trash.
 trash = "5.4"
 
+[dev-dependencies]
+# with no `cargo insta`: INSTA_UPDATE=always writes them (docs/TESTING.md)
+insta = { version = "1.49", default-features = false }
+
 # Every test binary compiles Std, once a process, and unoptimised that alone
 # took most of each one's time: a third of it at this level, and still with
 # the checks a test build wants.

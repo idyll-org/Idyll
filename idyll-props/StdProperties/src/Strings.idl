@@ -1,0 +1,314 @@
+-- `String`, `Char` and `Bytes` against a list of characters, and against a
+-- list of bytes where they count in bytes. Most of what is drawn is made of
+-- a few characters, so that what is looked for is often there, and some of
+-- them take two, three and four bytes.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use Std.Bool (not)
+use Std.Bytes as B
+use Std.Char as C
+use Std.Collections.Array as A
+use Std.Collections.Vector as V
+use Std.Maybe (withDefault)
+use Std.Ordering (Ordering)
+use Std.Ordering as O
+use Std.String as S
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, anyChar, between, bool, element, vector)
+
+-- Letters of both cases, what separates words and lines, and characters of
+-- each length in UTF-8: `é` of two bytes, `→` of three, `😀` of four, and `É`,
+-- which only a case for all of Unicode would change.
+letters : V.Vector Char
+letters = V.fromList (S.chars "aabAB,, \n\t\ré→😀É0-")
+
+letter : () -> Char ! Gen
+letter u = withDefault 'a' (element letters)
+
+written : Int -> List Char ! Gen
+written most = V.toList (vector most letter)
+
+-- A piece short enough to be found.
+piece : () -> List Char ! Gen
+piece u = V.toList (vector 2 letter)
+
+-- A string and what to look for in it: half the time something it has.
+searched : () -> (List Char, List Char) ! Gen
+searched u =
+  let cs = written 16
+      from = between 0 (M.size cs)
+  in if bool () then (cs, M.firsts (M.past cs from) (between 1 3)) else (cs, piece ())
+
+-- --- the model -------------------------------------------------------------------
+
+bytesOf : Char -> Int
+bytesOf c
+  | charCode c < 128 = 1
+  | charCode c < 2048 = 2
+  | charCode c < 65536 = 3
+  | otherwise = 4
+
+bytesIn : List Char -> Int
+bytesIn cs = M.total (M.each bytesOf cs)
+
+begins : List Char -> List Char -> Bool
+begins Nil s = True
+begins (x :: xs) Nil = False
+begins (x :: xs) (y :: ys)
+  | x == y = begins xs ys
+  | otherwise = False
+
+-- How many bytes come before the first `needle`.
+findIn : List Char -> List Char -> Maybe Int
+findIn needle s = findPast needle 0 s
+
+findPast : List Char -> Int -> List Char -> Maybe Int
+findPast needle i Nil
+  | needle == Nil = Just i
+  | otherwise = Nothing
+findPast needle i (c :: rest)
+  | begins needle (c :: rest) = Just i
+  | otherwise = findPast needle (i + bytesOf c) rest
+
+-- `s` cut at each `sep`, which is not empty: `skip` characters of one are
+-- still to be passed over, and `piece` is what is not yet cut off, last
+-- first.
+cut : List Char -> Int -> List Char -> List Char -> List (List Char)
+cut sep skip piece Nil = M.backward piece :: Nil
+cut sep skip piece (c :: rest)
+  | skip > 0 = cut sep (skip - 1) piece rest
+  | begins sep (c :: rest) = M.backward piece :: cut sep (M.size sep - 1) Nil rest
+  | otherwise = cut sep 0 (c :: piece) rest
+
+blank : Char -> Bool
+blank c = c == ' ' or c == '\n' or c == '\t' or c == '\r'
+
+unindented : List Char -> List Char
+unindented Nil = Nil
+unindented (c :: rest)
+  | blank c = unindented rest
+  | otherwise = c :: rest
+
+wordsOf : List Char -> List Char -> List (List Char)
+wordsOf word Nil = ended word Nil
+wordsOf word (c :: rest)
+  | blank c = ended word (wordsOf Nil rest)
+  | otherwise = wordsOf (c :: word) rest
+
+ended : List Char -> List (List Char) -> List (List Char)
+ended Nil more = more
+ended (c :: rest) more = M.backward (c :: rest) :: more
+
+-- By code points, the shorter first where one begins the other.
+ordered : List Char -> List Char -> Ordering
+ordered Nil Nil = O.Ordering.Equal
+ordered Nil ys = O.Ordering.Less
+ordered xs Nil = O.Ordering.Greater
+ordered (x :: xs) (y :: ys)
+  | x == y = ordered xs ys
+  | charCode x < charCode y = O.Ordering.Less
+  | otherwise = O.Ordering.Greater
+
+raised : Char -> Char
+raised c
+  | c == 'a' = 'A'
+  | c == 'b' = 'B'
+  | otherwise = c
+
+lowered : Char -> Char
+lowered c
+  | c == 'A' = 'a'
+  | c == 'B' = 'b'
+  | otherwise = c
+
+text : List Char -> String
+text cs = S.fromChars cs
+
+texts : List (List Char) -> List String
+texts css = M.each text css
+
+-- --- the properties ----------------------------------------------------------------
+
+@test
+charactersComeBack : () -> () ! {Test, Process}
+charactersComeBack u =
+  forEvery 300 (\v -> V.toList (vector 20 anyChar)) (\cs ->
+    let s = text cs
+        bytes = B.stringToBytes s
+        _ = assertEq (S.chars s) cs "`chars` of `fromChars`"
+        _ = assertEq (S.charLength s) (M.size cs) "`charLength`"
+        _ = assertEq (S.byteLength s) (bytesIn cs) "`byteLength`"
+        _ =
+          assertEq (M.each (S.charAt s) (M.count (0 - 1) (M.size cs + 2))) (Nothing :: M.join (M.each Just cs) (Nothing :: Nil))
+                "each `charAt`"
+        _ = assertEq (A.length bytes) (bytesIn cs) "how many bytes `stringToBytes` gives"
+        _ = assertEq (B.bytesToString bytes) s "`bytesToString` of `stringToBytes`"
+        _ =
+          assertEq (M.each (\i ->
+            toInt (B.bytesGetOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (stringByteAt s) (M.count 0 (bytesIn cs)))
+                "its bytes, against `stringByteAt`"
+    in assertEq (B.bytesFromHex (B.bytesToHex bytes)) (Just bytes) "`bytesFromHex` of `bytesToHex`")
+
+-- How many pieces a string is cut into (`Reach`).
+@pub
+cutUp : () -> Int ! Gen
+cutUp u = let (cs, ds) = searched () in if ds == Nil then 1 else M.size (cut ds 0 Nil cs)
+
+@test
+stringsAreTakenApart : () -> () ! {Test, Process}
+stringsAreTakenApart u =
+  forEvery 400 searched (\(cs, ds) ->
+    let s = text cs
+        sep = text ds
+        n = bytesIn cs
+        pieces = if ds == Nil then s :: Nil else texts (cut ds 0 Nil cs)
+        _ = assertEq (S.split sep s) pieces "`split`"
+        _ = assertEq (S.join sep (S.split sep s)) s "`join` of `split`"
+        _ = assertEq (S.indexOf sep s) (findIn ds cs) "`indexOf`"
+        _ = assertEq (S.contains sep s) (findIn ds cs != Nothing) "`contains`"
+        _ = assertEq (S.startsWith sep s) (begins ds cs) "`startsWith`"
+        _ = assertEq (S.endsWith sep s) (begins (M.backward ds) (M.backward cs)) "`endsWith`"
+        _ =
+          assertEq (S.take (s ++ sep) n, S.drop (s ++ sep) n) (s, sep) "`take` and `drop` where two were joined"
+        _ = assertEq (S.trimStart s) (text (unindented cs)) "`trimStart`"
+        _ = assertEq (S.trimEnd s) (text (M.backward (unindented (M.backward cs)))) "`trimEnd`"
+        _ = assertEq (S.trim s) (S.trimEnd (S.trimStart s)) "`trim`"
+        _ = assertEq (S.words s) (texts (wordsOf Nil cs)) "`words`"
+    in assertEq (s |> S.lines |> S.unlines |> S.lines) (S.lines s) "`lines` of `unlines`")
+
+@test
+stringsCompare : () -> () ! {Test, Process}
+stringsCompare u =
+  forEvery 400 (\v -> (V.toList (vector 3 letter), V.toList (vector 3 letter))) (\(cs, ds) ->
+    let a = text cs
+        b = text ds
+        o = ordered cs ds
+        _ = assertEq (S.compare a b |> O.show) (O.show o) "`compare`"
+        _ = assertEq (S.equal a b, a == b) (cs == ds, cs == ds) "`equal` and `==`"
+        _ = assertEq (S.lessThan a b, a < b) (O.isLess o, O.isLess o) "`lessThan` and `<`"
+        _ =
+          assertEq (S.lessOrEqual a b, a <= b) (not (O.isGreater o), not (O.isGreater o)) "`lessOrEqual` and `<=`"
+        _ =
+          assertEq (S.greaterThan a b, a > b) (O.isGreater o, O.isGreater o) "`greaterThan` and `>`"
+        _ =
+          assertEq (S.greaterOrEqual a b, a >= b) (not (O.isLess o), not (O.isLess o)) "`greaterOrEqual` and `>=`"
+    in assertEq (S.minOf a b, S.maxOf a b) (if O.isGreater o
+      then (b, a)
+      else (a, b)) "`minOf` and `maxOf`")
+
+@test
+stringsAreBuilt : () -> () ! {Test, Process}
+stringsAreBuilt u =
+  forEvery 300 (\v -> (written 12, written 4, between (0 - 2) 6)) (\(cs, ds, n) ->
+    let s = text cs
+        t = text ds
+        copies = M.count 0 n |> M.each (\i -> cs) |> M.joinAll |> text
+        _ = assertEq (S.toUpper s) (text (M.each raised cs)) "`toUpper`, of ASCII's letters only"
+        _ = assertEq (S.toLower s) (text (M.each lowered cs)) "`toLower`, of ASCII's letters only"
+        _ = assertEq (S.repeat s n) copies "`repeat`"
+        _ = assertEq (S.concatAll #[s, t, "", s]) (text (M.join cs (M.join ds cs))) "`concatAll`"
+        _ = assertEq (S.join t #[s, "x", s]) (s ++ t ++ "x" ++ t ++ s) "`join`"
+        _ = assertEq (S.intercalate t #[s, s]) (S.join t #[s, s]) "`intercalate`"
+        _ = assertEq (S.unwords #[s, t]) (s ++ " " ++ t) "`unwords`"
+    in assertEq (S.unlines #[s, t]) (s ++ "\n" ++ t ++ "\n") "`unlines`")
+
+-- An `Int` near where one ends, near 0, or anywhere between.
+@pub
+integer : () -> Int ! Gen
+integer u
+  | kind == 0 = between 0 100
+  | kind == 1 = 0 - 9223372036854775807 - 1 + between 0 12
+  | kind == 2 = 9223372036854775807 - between 0 12
+  | otherwise = (between 0 4294967296 * 4294967296 + between 0 4294967296) / tens (between 0 18)
+  where
+    kind = between 0 6
+
+tens : Int -> Int
+tens n = foldTens (M.count 0 n) 1
+
+foldTens : List Int -> Int -> Int
+foldTens Nil acc = acc
+foldTens (i :: rest) acc = foldTens rest (acc * 10)
+
+@test
+integersComeBack : () -> () ! {Test, Process}
+integersComeBack u =
+  forEvery 300 integer (\n ->
+    let s = S.fromInt n
+        _ = assertEq (S.toInt s) (Just n) "`toInt` of `fromInt`"
+        -- nineteen digits and more never fit: they are refused, not wrapped
+        _ =
+          assertEq (S.toInt (s ++ "0000000000000000000")) (if n == 0
+            then Just 0
+            else Nothing) "one with nineteen digits more"
+        _ =
+          assertEq (S.toInt (s ++ " "), S.toInt (" " ++ s), S.toInt ("+" ++ s)) (Nothing, Nothing, Nothing)
+                "one with something beside it"
+    in assertEq (display n, debug n) (s, s) "`display` and `debug`")
+
+-- `Std.Char`'s questions, asked of every ASCII character and some past it.
+@test
+charsAreWhatTheyAre : () -> () ! {Test, Process}
+charsAreWhatTheyAre u =
+  forEvery 1000 anyChar (\c ->
+    let n = charCode c
+        among = \lo hi -> lo <= n and n <= hi
+        digit = among 48 57
+        upper = among 65 90
+        lower = among 97 122
+        hex = digit or among 65 70 or among 97 102
+        _ = assertEq (C.fromCodeSafe n) (Just c) "`fromCodeSafe` of `code`"
+        _ = assertEq (C.isAscii c, C.isDigit c) (n < 128, digit) "`isAscii` and `isDigit`"
+        _ = assertEq (C.isUpper c, C.isLower c) (upper, lower) "`isUpper` and `isLower`"
+        _ =
+          assertEq (C.isAlpha c, C.isAlphaNum c) (upper or lower, upper or lower or digit) "`isAlpha` and `isAlphaNum`"
+        _ =
+          assertEq (C.isHexDigit c, C.hexDigitToInt c != Nothing) (hex, hex) "`isHexDigit` and `hexDigitToInt`"
+        _ = assertEq (C.digitToInt c) (if digit then Just (n - 48) else Nothing) "`digitToInt`"
+        _ = assertEq (C.toLower (C.toUpper c)) (C.toLower c) "`toLower` of `toUpper`"
+        _ = assertEq (C.toUpper c != c, C.toLower c != c) (lower, upper) "which a case changes"
+    in case C.hexDigitToInt c of
+      Nothing -> ()
+      Just d ->
+        assertEq (C.fromHexDigit d) (Just (C.toLower c)) "`fromHexDigit` of `hexDigitToInt`")
+
+-- --- bytes -----------------------------------------------------------------------------
+
+byte : () -> Int ! Gen
+byte u = between 0 256
+
+-- Each width and each end first: what is written is read back, by the other
+-- end's reader it is its bytes the other way round, and nothing beside it
+-- moves.
+@test
+bytesHoldNumbers : () -> () ! {Test, Process}
+bytesHoldNumbers u =
+  forEvery 300 (\v -> (V.toList (vector 8 byte), integer (), between 0 4)) (\(extra, n, i) ->
+    let room = A.fromList (M.each toUInt8 (M.join (M.count 0 12) extra))
+        l16 = B.bytesSetU16LE room i n
+        b16 = B.bytesSetU16BE room i n
+        l32 = B.bytesSetU32LE room i n
+        b32 = B.bytesSetU32BE room i n
+        l64 = B.bytesSetU64LE room i n
+        b64 = B.bytesSetU64BE room i n
+        _ =
+          assertEq (B.bytesGetU16LE l16 i, B.bytesGetU16BE b16 i) (toUInt16 n, toUInt16 n) "16 bits"
+        _ =
+          assertEq (B.bytesGetU32LE l32 i, B.bytesGetU32BE b32 i) (toUInt32 n, toUInt32 n) "32 bits"
+        _ =
+          assertEq (B.bytesGetU64LE l64 i, B.bytesGetU64BE b64 i) (toUInt64 n, toUInt64 n) "64 bits"
+        _ = assertEq (A.toList b16) (turned l16 i 2) "16 bits, the other end first"
+        _ = assertEq (A.toList b32) (turned l32 i 4) "32 bits, the other end first"
+        _ = assertEq (A.toList b64) (turned l64 i 8) "64 bits, the other end first"
+    in assertEq (B.bytesSlice l64 0 i, B.bytesSlice l64 (i + 8) 100) (A.slice room 0 i, A.slice room (i + 8) 100)
+      "the bytes beside")
+
+-- `bytes`, with the `n` from `i` on in the other order.
+turned : Array UInt8 -> Int -> Int -> List UInt8
+turned bytes i n =
+  M.joinAll #[
+    A.toList (A.take bytes i),
+    M.backward (A.toList (A.slice bytes i (i + n))),
+    A.toList (A.drop bytes (i + n))
+  ]

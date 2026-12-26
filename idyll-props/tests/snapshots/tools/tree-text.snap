@@ -1,0 +1,269 @@
+---
+source: tests/tools/snapshots.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test tools"
+---
+== src/Main.idl
+File
+  VLBrace ""
+  Item
+    UseDecl
+      Use "use"
+      Whitespace " "
+      UpperIdent "Shapes"
+      Whitespace " "
+      UseNames
+        LParen "("
+        UseName
+          UpperIdent "Shape"
+        Comma ","
+        Whitespace " "
+        UseName
+          UpperIdent "Sized"
+        RParen ")"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n"
+  Item
+    UseDecl
+      Use "use"
+      Whitespace " "
+      QualUpper "Std.Collections.List"
+      Whitespace " "
+      UseAlias
+        LowerIdent "as"
+        Whitespace " "
+        UpperIdent "L"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n\n"
+  Item
+    EffectDecl
+      Effect "effect"
+      Whitespace " "
+      UpperIdent "Draw"
+      Whitespace " "
+      OpBlock
+        Where "where"
+        Whitespace "\n  "
+        VLBrace ""
+        OpSig
+          LowerIdent "draw"
+          Whitespace " "
+          Colon ":"
+          Whitespace " "
+          Op
+            Chain
+              App
+                Name
+                  UpperIdent "Shape"
+            Whitespace " "
+            Arrow
+              RArrow "->"
+              Whitespace " "
+              Op
+                Chain
+                  App
+                    Paren
+                      LParen "("
+                      RParen ")"
+        VRBrace ""
+  LaidSemi
+    VSemi ""
+  Whitespace "\n\n"
+  Comment "-- Twice a number, λ."
+  Whitespace "\n"
+  Item
+    Line
+      Op
+        Chain
+          App
+            Name
+              LowerIdent "double"
+        Whitespace " "
+        Annot
+          Colon ":"
+          Whitespace " "
+          Op
+            Chain
+              App
+                Name
+                  UpperIdent "Int"
+            Whitespace " "
+            Arrow
+              RArrow "->"
+              Whitespace " "
+              Op
+                Chain
+                  App
+                    Name
+                      UpperIdent "Int"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n"
+  Item
+    Line
+      Op
+        Chain
+          App
+            Name
+              LowerIdent "double"
+            Whitespace " "
+            Name
+              LowerIdent "n"
+      Whitespace " "
+      Plain
+        Equals "="
+        Whitespace " "
+        LetE
+          Let "let"
+          Whitespace " "
+          VLBrace ""
+          Line
+            Op
+              Chain
+                App
+                  Name
+                    LowerIdent "m"
+            Whitespace " "
+            Plain
+              Equals "="
+              Whitespace " "
+              Op
+                Chain
+                  App
+                    Name
+                      LowerIdent "n"
+          VRBrace ""
+          Whitespace " "
+          In "in"
+          Whitespace " "
+          Op
+            Chain
+              App
+                Name
+                  LowerIdent "m"
+              Whitespace " "
+              Link
+                OpIdent "*"
+                Whitespace " "
+                App
+                  Number
+                    Decimal "2"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n\n"
+  Item
+    Line
+      Op
+        Chain
+          App
+            Name
+              LowerIdent "all"
+        Whitespace " "
+        Annot
+          Colon ":"
+          Whitespace " "
+          Op
+            Chain
+              App
+                Name
+                  UpperIdent "List"
+                Whitespace " "
+                Name
+                  UpperIdent "Int"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n"
+  Item
+    Line
+      Op
+        Chain
+          App
+            Name
+              LowerIdent "all"
+      Whitespace " "
+      Plain
+        Equals "="
+        Whitespace " "
+        Op
+          Chain
+            App
+              Name
+                QualLower "L.map"
+              Whitespace " "
+              Name
+                LowerIdent "double"
+              Whitespace " "
+              SeqA
+                Hash "#"
+                LBracket "["
+                Op
+                  Chain
+                    App
+                      Number
+                        Decimal "1"
+                SeqRest
+                  Comma ","
+                  Whitespace " "
+                  Op
+                    Chain
+                      App
+                        Number
+                          Decimal "-2"
+                RBracket "]"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n\n"
+  Item
+    Line
+      Op
+        Chain
+          App
+            Name
+              LowerIdent "main"
+        Whitespace " "
+        Annot
+          Colon ":"
+          Whitespace " "
+          Op
+            Chain
+              App
+                Paren
+                  LParen "("
+                  RParen ")"
+            Whitespace " "
+            Arrow
+              RArrow "->"
+              Whitespace " "
+              Op
+                Chain
+                  App
+                    Paren
+                      LParen "("
+                      RParen ")"
+  LaidSemi
+    VSemi ""
+  Whitespace "\n"
+  Item
+    Line
+      Op
+        Chain
+          App
+            Name
+              LowerIdent "main"
+            Whitespace " "
+            Paren
+              LParen "("
+              RParen ")"
+      Whitespace " "
+      Plain
+        Equals "="
+        Whitespace " "
+        Op
+          Chain
+            App
+              Paren
+                LParen "("
+                RParen ")"
+  VRBrace ""
+  Whitespace "\n"

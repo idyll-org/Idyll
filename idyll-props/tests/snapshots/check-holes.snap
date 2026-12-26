@@ -1,0 +1,100 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# SignatureLeavesOut
+| effect E where
+|   op : (x : _) -> Int
+
+Error: the signature leaves something out
+   ,-[ Main.idl:2:13 ]
+   |
+ 2 |   op : (x : _) -> Int
+   |             |
+   |             `-- nothing in it says what `_` is, of type `Type`
+   |
+   | Help: write what it is in place of `_`
+---'
+
+# SignatureLeavesOut
+| f : () -> () ! {includeStr "check.rs"}
+| f u = u
+
+Error: the signature leaves something out
+   ,-[ Main.idl:1:17 ]
+   |
+ 1 | f : () -> () ! {includeStr "check.rs"}
+   |                 ^^^^^|^^^^
+   |                      `------ nothing in it says the effects of this function
+   |
+   | Help: write what it is
+---'
+
+# SignatureLeavesOut
+| data T : {n : Int} -> Type where
+|   A : {n : Int} -> T {(n)}
+| data U = B T
+
+Error: the signature leaves something out
+   ,-[ Main.idl:3:12 ]
+   |
+ 3 | data U = B T
+   |            |
+   |            `-- nothing in it says the implicit argument n, of type `Int`
+   |
+   | Help: give it here by hand, in braces, with any implicit arguments before it
+---'
+
+# SignatureLeavesOut
+| data T : {a : Type} -> {y : Maybe a} -> a -> Type where
+|   A : {y : Maybe a} -> T {(a)} {(y)} x
+| f : T x -> Int
+| f t = 1
+
+Error: the signature leaves something out
+   ,-[ Main.idl:3:5 ]
+   |
+ 3 | f : T x -> Int
+   |     |
+   |     `-- nothing in it says the implicit argument y, of type `Maybe a`
+   |
+   | Help: bind it, `{y : Maybe a} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+---'
+
+# HoleSolved
+| x : _
+| x = 5
+
+Warning: found hole
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x : _
+   |     |
+   |     `-- _ : Type  =  Int
+---'
+
+# HoleUnsolved
+| 1 + _
+
+Error: unsolved hole
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | 1 + _
+   |     |
+   |     `-- _ : Int, and nothing determines it
+---'
+
+# Goal
+| f : (n : [2] Int) -> Bool
+| f n = ?rest
+
+Warning: goal ?rest
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 | f n = ?rest
+   |       ^^|^^
+   |         `---- ?rest : Bool
+   |
+   | Help: in scope:
+   |         n : Int  (grade 2)
+---'

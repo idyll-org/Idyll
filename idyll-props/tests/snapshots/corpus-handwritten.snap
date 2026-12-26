@@ -1,0 +1,4853 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| let x = 1 in x
+x : Int
+: Int
+
+| let x = 1
+|     y = 2
+|  in y
+x : Int
+y : Int
+: Int
+
+| let x = 1
+|     y = let j = 1
+|             k = 2
+|          in j
+|     z = 3
+|  in add x y z
+error: name not in scope: add
+  6:5-8 used here
+
+| let x = 1
+|     y = let j = 1 in j
+|     z = 3
+|  in add x y z
+error: name not in scope: add
+  4:5-8 used here
+
+| let x = 1
+|     y = 2 in y
+x : Int
+y : Int
+: Int
+
+| case xs of
+|   x -> 1
+|   y -> 2
+error: name not in scope: xs
+  1:6-8 used here
+
+| f x = x + y
+|   where
+|     y = 1
+f : (x : [1] Int) -> Int
+
+| case x of
+|   1 -> 1
+|   y -> case y of
+|          2 -> 2
+|          z -> 3
+error: name not in scope: x
+  1:6-7 used here
+
+| do
+|   let x = 1
+|       y = 2
+|   pure y
+error: parse error
+  2:3-6 found 'let'
+
+| case x of
+|   1 -> 1
+|   y -> let z = 2
+|            g = 3
+|         in z
+error: name not in scope: x
+  1:6-7 used here
+
+| let x = case y of
+|       1 -> 1
+|       z -> let g = 2
+|                b = 3
+|             in g
+|       f -> 4
+|   in x
+error: name not in scope: y
+  1:14-15 used here
+
+| do
+|   let x = 1 in pure x
+|   5
+error: parse error
+  2:3-6 found 'let'
+
+| let x = do
+|       let y = True
+|       y
+|  in x
+error: parse error
+  2:7-10 found 'let'
+
+| foo = do
+|   let s = f ", " $ map show $ do
+|        x <- [1,2,3,4]
+|        return (x, y)
+|   putStrLn s
+|   return ()
+error: parse error
+  2:3-6 found 'let'
+
+|
+
+|
+
+| x = let
+error: nested layout context: expected indentation greater than 1, but got 0
+  1:5-8 nested layout context: expected indentation greater than 1, but got 0
+error: parse error
+  1:8-8 found end of input
+
+| foo = do
+error: name not in scope: do
+  1:7-9 used here
+
+| f x = x where
+error: parse error
+  1:9-14 found '} (virtual)'
+
+| case x of
+error: parse error
+  1:8-10 found '} (virtual)'
+
+| let { x = 1 } in x
+x : Int
+: Int
+
+| do { x }
+error: name not in scope: do
+  1:1-3 used here
+error: name not in scope: x
+  1:6-7 used here
+
+| let { x = 1; y = 2 } in x
+x : Int
+y : Int
+: Int
+
+| x } y
+error: unexpected closing brace
+  1:3-4 unexpected closing brace
+error: name not in scope: x
+  1:1-2 used here
+error: name not in scope: y
+  1:5-6 used here
+
+| } x
+error: unexpected closing brace
+  1:1-2 unexpected closing brace
+error: name not in scope: x
+  1:3-4 used here
+
+| let { x = 1
+error: not inside a layout context at end of input
+  1:11-12 not inside a layout context at end of input
+error: parse error
+  1:12-12 found end of input
+
+| { x = 1 }
+error: parse error
+  1:5-6 found '='
+
+| { x = 1
+error: not inside a layout context at end of input
+  1:7-8 not inside a layout context at end of input
+error: parse error
+  1:5-6 found '='
+
+| case x of
+|   1 -> let y = 2 in y
+|   2 -> 3
+error: name not in scope: x
+  1:6-7 used here
+
+| let x = 1
+| in x
+x : Int
+: Int
+
+| do
+|   x
+|   where y = 1
+error: parse error
+  3:3-8 found 'where'
+
+| let a = do
+|       let b = 1
+|       b
+|  in a
+error: parse error
+  2:7-10 found 'let'
+
+| let
+|   x = 1
+|  in x
+x : Int
+: Int
+
+| let a = let b = let c = 1
+|                  in c
+|          in b
+|  in a
+a : Int
+: Int
+
+| f x y z
+error: name not in scope: f
+  1:1-2 used here
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: y
+  1:5-6 used here
+error: name not in scope: z
+  1:7-8 used here
+
+| x
+error: name not in scope: x
+  1:1-2 used here
+
+| let x = 1 -- hi
+|     y = 2
+|  in x
+x : Int
+y : Int
+: Int
+
+| do { let { a = 1 } in a }
+error: name not in scope: do
+  1:1-3 used here
+
+| case x of { 1 -> 2 }
+error: name not in scope: x
+  1:6-7 used here
+
+| f = x where { y = 1 }
+error: name not in scope: x
+  1:5-6 used here
+
+| let x = 1
+|   in x
+x : Int
+: Int
+
+| do
+| a
+| b
+error: parse error
+  1:1-3 an expression can only come last in a program
+  help: declarations look like f : a or f x = e
+
+| 1
+: Int
+
+| "hi"
+: String
+
+| True
+: Bool
+
+| Type
+: Type 1
+
+| Int
+: Type
+
+| ()
+: ()
+
+| (a : Type) -> a -> a
+: Type 1
+
+| \(x : Int) -> x
+: (x : Int) -> Int
+
+| \x -> x
+error: unsolved metavariable
+  1:1-8 could not infer the type of the binder x
+  help: add a type annotation to pin it down
+
+| (\x -> x) 3
+: Int
+
+| (\a x -> x) : (a : Type) -> a -> a
+: (a : Type) -> a -> a
+
+| let id : (a : Type) -> a -> a = \a x -> x in id Int 3
+id : (a : [0..1] Type) -> (_ : [1] a) -> a
+: Int
+
+| let id : (a : Type) -> a -> a = \a x -> x in id Int True
+error: type mismatch
+  1:53-57 expected Int, but this has type Bool
+
+| let id : (a : Type) -> a -> a = \a x -> x in id _ 3
+warning: found hole
+  1:49-50 _ : Type  =  Int
+id : (a : [0..1] Type) -> (_ : [1] a) -> a
+: Int
+
+| let id : (a : Type) -> a -> a = \a x -> x in id _ (id _ 3)
+warning: found hole
+  1:49-50 _ : Type  =  Int
+warning: found hole
+  1:55-56 _ : Type  =  Int
+id : (a : [0..1] Type) -> (_ : [1] a) -> a
+: Int
+
+| let f = \(x : Int) -> x in f 1
+f : (x : [1] Int) -> Int
+: Int
+
+| let f : Int = \(x : Int) -> x in f
+error: type mismatch
+  1:15-30 expected Int, but this has type (x : Int) -> Int
+
+| let f : Int -> Int = \x -> _ in f
+error: unsolved hole
+  1:28-29 _ : Int, and nothing determines it
+
+| _
+error: unsolved hole
+  1:1-2 _ : ?0, and nothing determines it
+error: unsolved metavariable
+  1:1-2 could not infer the type of this hole
+  help: add a type annotation to pin it down
+
+| 1 1
+error: this is not a function
+  1:1-2 it has type Int, so it cannot be applied
+
+| \x -> y
+error: name not in scope: y
+  1:7-8 used here
+error: unsolved metavariable
+  1:1-8 could not infer the type of the binder x
+  help: add a type annotation to pin it down
+
+| let a = 1; a = 2 in a
+error: duplicate binding of a
+  1:12-13 bound again here
+  1:5-6 first bound here
+
+| \x -> let y = 1; y = 2 in y
+error: duplicate binding of y
+  1:18-19 bound again here
+  1:11-12 first bound here
+error: unsolved metavariable
+  1:1-28 could not infer the type of the binder x
+  help: add a type annotation to pin it down
+
+| let loop = \(x : Int) -> loop x in loop
+error: the recursive binding loop needs a type signature
+  1:5-32 its type cannot be inferred from a recursive definition
+  help: give it a signature, as in loop : .. = ..
+
+| let loop : Int -> Int ! Div = \(x : Int) -> loop x in loop 1
+loop : (_ : [1] Int) -> Int ! Div
+: Int
+
+| let even : Int -> Bool ! Div = \(n : Int) -> odd n; odd : Int -> Bool ! Div = \(n : Int) -> even n in even 2
+even : Int -> Bool ! Div
+odd : Int -> Bool ! Div
+: Bool
+
+| let f = \n -> g n; g = \n -> f n; h = \(x : Int) -> x in h 1
+error: the recursive binding f needs a type signature
+  1:5-18 its type cannot be inferred from a recursive definition
+  help: give it a signature, as in f : .. = ..
+error: the recursive binding g needs a type signature
+  1:20-33 its type cannot be inferred from a recursive definition
+  help: give it a signature, as in g : .. = ..
+
+| let const : (a : Type) -> (b : Type) -> a -> b -> a = \a b x y -> x in const Int Bool 1 True
+const : (a : [0..1] Type) -> (b : [0..1] Type) -> (_ : [1] a) -> (_ : [0..1] b) -> a
+: Int
+
+| let const : (a : Type) -> (b : Type) -> a -> b -> a = \a b x y -> x in const _ _ 1 True
+warning: found hole
+  1:78-79 _ : Type  =  Int
+warning: found hole
+  1:80-81 _ : Type  =  Bool
+const : (a : [0..1] Type) -> (b : [0..1] Type) -> (_ : [1] a) -> (_ : [0..1] b) -> a
+: Int
+
+| let k : (a : Type) -> a -> a -> a = \a x y -> x in k _ 1 True
+error: type mismatch
+  1:56-57 expected Bool, but this has type Int
+warning: found hole
+  1:54-55 _ : Type  =  Bool
+
+| let ap : (a : Type) -> (b : a -> Type) -> (f : (x : a) -> b x) -> (y : a) -> b y = \a b f y -> f y in ap _ _ (\(n : Int) -> n) 3
+warning: found hole
+  1:106-107 _ : Type  =  Int
+warning: found hole
+  1:108-109 _ : Int -> Type  =  \n -> Int
+ap : (a : [0..1] Type) -> (b : [0..1] a -> Type) -> (f : [1] (x : a) -> b x) -> (y : a) -> b y
+: Int
+
+| let apply : (a : Type) -> (b : a -> Type) -> (f : (x : a) -> b x) -> (y : a) -> b y = \a b f y -> f y in apply
+apply : (a : [0..1] Type) -> (b : [0..1] a -> Type) -> (f : [1] (x : a) -> b x) -> (y : a) -> b y
+: (a : [0..1] Type) -> (b : [0..1] a -> Type) -> (f : [1] (x : a) -> b x) -> (y : a) -> b y
+
+| let f (x : Int) (y : Bool) : Int = x in f 1 True
+f : (x : [1] Int) -> (y : [0..1] Bool) -> Int
+: Int
+
+| let f (x : Int) y = y in f 1 "s"
+error: unsolved metavariable
+  1:5-22 could not infer the type of the binder y
+  help: add a type annotation to pin it down
+
+| let id (a : Type) (x : a) : a = x in id Int 3
+id : (a : [0..1] Type) -> (x : [1] a) -> a
+: Int
+
+| let x : Int = 1
+|     y : Bool = True
+|  in x
+x : Int
+y : Bool
+: Int
+
+| let twice : (a : Type) -> (a -> a) -> a -> a = \a f x -> f (f x)
+|     inc : Int -> Int = \n -> n
+|  in twice Int inc 0
+twice : (a : [0..1] Type) -> (a -> a) -> a -> a
+inc : (_ : [1] Int) -> Int
+: Int
+
+| let f : (a : Type) -> a -> a = \(b : Type) (x : b) -> x in f Int
+f : (a : [0..1] Type) -> (_ : [1] a) -> a
+: (_ : [1] Int) -> Int
+
+| let f : Int -> Int = \(x : Bool) -> x in f
+error: binder annotation does not match the expected argument type
+  1:28-32 expected Int, but the binder says Bool
+
+| (x : Int) -> String
+: Type
+
+| Int -> (Bool -> String) -> Unit
+: Type
+
+| f x : T
+error: name not in scope: f
+  1:1-2 used here
+error: name not in scope: x
+  1:3-4 used here
+error: name not in scope: T
+  1:7-8 used here
+
+| @bad )
+error: parse error
+  1:6-7 found ')'
+
+| f x ->
+error: parse error
+  1:5-7 found '} (virtual)'
+
+| let x = "unterminated in x
+error: unterminated string literal
+  1:9-27 missing the closing double quote
+error: parse error
+  1:9-27 found '<lex-error>'
+
+| 'a'
+: Char
+
+| "esc \n \x41 \q"
+error: unknown escape sequence '\q'
+  1:14-16 this escape sequence is not recognized
+  help: supported escapes: \n \r \t \0 \a \b \f \v \\ \' \" \xNN \uNNNN \u{N..} \UNNNNNNNN
+
+| effect Ask where
+|   ask : Unit -> Int
+|
+| sum3 : Unit -> Int ! Ask
+| sum3 u = ask () + ask () + ask ()
+|
+| handle sum3 () with
+|   ask _ k -> k 10
+Ask : Effect
+ask : () -> Int ! Ask
+sum3 : () -> Int ! Ask
+: Int
+
+| effect Fail where
+|   fail : Unit -> Int
+|
+| safeDiv : (a : [] Int) -> (b : [] Int) -> Int ! Fail
+| safeDiv a b = if b == 0 then fail () else a / b
+|
+| handle safeDiv 7 0 with
+|   return x -> x + 1
+|   fail _ k -> 0
+Fail : Effect
+fail : () -> Int ! Fail
+safeDiv : (a : Int) -> (b : Int) -> Int ! Fail
+: Int
+
+| effect State (s : Type) where
+|   get : Unit -> s
+|   put : (x : [] s) -> Unit
+|
+| counter : Unit -> Int ! State Int
+| counter u =
+|   let a = get () in
+|   let b = put (a + 1) in
+|   let c = get () in
+|   c * 10
+|
+| run : (s : [] Int) -> Int
+| run = handle counter () with
+|   return x -> \(s : [] Int) -> x
+|   get _ k -> \(s : [] Int) -> k s s
+|   put s2 k -> \(s : [] Int) -> k () s2
+|
+| run 4
+State : (s : Type) -> Effect
+get : {s : Type} -> () -> s ! State s
+put : {s : Type} -> (x : s) -> () ! State s
+counter : () -> Int ! State Int
+run : (s : Int) -> Int
+: Int
+
+| effect Choose where
+|   @many flip : Unit -> Bool
+|
+| pick : Unit -> Int ! Choose
+| pick u = if flip () then 1 else 10
+|
+| handle pick () with
+|   flip _ k -> k True + k False
+Choose : Effect []
+flip : () -> Bool ! Choose
+pick : () -> Int ! Choose
+: Int
+
+| effect Ask where
+|   ask : Unit -> Int
+|
+| effect Log where
+|   log : Int -> Unit
+|
+| twice : (f : [] (Unit -> Int ! e)) -> Int ! e
+| twice f = f () + f ()
+|
+| logged : Unit -> Int ! {Ask, Log}
+| logged u = let x = log 1 in ask ()
+|
+| inner : Unit -> Int ! Log
+| inner u = handle twice logged with
+|   ask _ k -> let y = log 100 in k 5
+|
+| handle inner () with
+|   return x -> x
+|   log n k -> n + k ()
+Ask : Effect
+ask : () -> Int ! Ask
+Log : Effect
+log : Int -> () ! Log
+twice : {e : Effect} -> (f : () -> Int ! e) -> Int ! e
+logged : () -> Int ! {Ask, Log}
+inner : () -> Int ! Log
+: Int
+
+| effect Log where
+|   log : Int -> Unit
+|
+| applyTo : (f : Int -> Unit ! e) -> Unit ! e
+| applyTo f = f 3
+|
+| handle applyTo log with
+|   return u -> 0
+|   log n k -> n
+Log : Effect
+log : Int -> () ! Log
+applyTo : {e : Effect} -> (f : [1] Int -> () ! e) -> () ! e
+: Int
+
+| effect Yield where
+|   yield : (x : [] Int) -> Unit
+|
+| from : (n : [] Int) -> Unit ! {Yield, Div}
+| from n = let u = yield n in from (n + 1)
+|
+| first : Unit -> ((n : [] Int) -> List Int ! Div) ! Div
+| first u = handle from 0 with
+|   return v -> \(n : [] Int) -> Nil
+|   yield x k -> \(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)
+|
+| first () 5
+Yield : Effect
+yield : (x : Int) -> () ! Yield
+from : (n : Int) -> () ! {Div, Yield}
+first : () -> ((n : Int) -> List Int ! Div) ! Div
+: List Int
+
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| @seq(nil = VNil, cons = VCons)
+| data Vec : Nat -> Type -> Type where
+|   VNil : Vec Z a
+|   VCons : a -> Vec n a -> Vec (S n) a
+| use Vec.*
+|
+| total : Vec n Int -> Int
+| total #[] = 0
+| total (VCons x xs) = x + total xs
+|
+| second : (xs : [] List Int) -> Int
+| second #[_, y] = y
+| second _ = 0
+|
+| total #[1, 2, 3] + second #[10, 20] + second #[5]
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Vec : Nat -> Type -> Type
+Vec.VNil : {a : Type} -> Vec Z a
+Vec.VCons : {a : Type} -> {n : Nat} -> (_ : [1] a) -> (_ : [1] Vec n a) -> Vec (S n) a
+total : {n : Nat} -> (_ : [1] Vec n Int) -> Int
+second : (xs : List Int) -> Int
+: Int
+
+| effect Ask where
+|   ask : () -> Int
+|
+| effect Asking = {Ask, Div}
+|
+| sum3 : () -> Int ! Asking
+| sum3 u = ask () + ask () + ask ()
+|
+| handle sum3 () with
+|   ask _ k -> k 7
+Ask : Effect
+ask : () -> Int ! Ask
+Asking : Effect
+sum3 : () -> Int ! {Div, Ask}
+: Int
+
+| count : (n : [] Int) -> () ! Eff
+| count n = if n == 0 then putStrLn "liftoff" else let u = printInt n in count (n - 1)
+|
+| main : () -> () ! Eff
+| main () = let u = putStr "counting: " in count 3
+count : (n : Int) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+
+| greet : () -> () ! Console
+| greet () = let u = putStrLn "hello" in putStrLn "world"
+|
+| handle greet () with
+|   return _ -> 0
+|   putStr s k -> let u = putStr s in k ()
+|   putStrLn s k -> let u = putStrLn s in 1 + k ()
+|   printInt n k -> let u = printInt n in k ()
+error: putStrLn is not an operation
+  7:3-11 a handler's clauses are for the operations of an effect, and return
+
+| roll : (n : [] Int) -> () ! {Random, Console, Div}
+| roll n = if n == 0 then () else let u = printInt (intBetween 1 7) in roll (n - 1)
+|
+| main : () -> () ! Eff
+| main () = let u = roll 3 in case readLine () of
+|   Just s -> putStrLn s
+|   Nothing -> exit 4
+roll : (n : Int) -> () ! {Div, Console, Random}
+main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+
+| store : Int -> Int -> Int ! Calc
+| store a b = add2 a b
+|
+| effect Calc where
+|   add2 : Int -> Int -> Int
+|
+| handle store 40 2 + add2 1 1 with
+|   add2 a b k -> k (a + b)
+store : Int -> Int -> Int ! Calc
+Calc : Effect
+add2 : Int -> Int -> Int ! Calc
+: Int
+
+| f : (m : Maybe Int) -> Int
+| f m =
+|   let x = (case m of
+|     Just n -> n
+|     Nothing -> 0) in
+|   x + 1
+|
+| f (Just 4)
+f : (m : [1] Maybe Int) -> Int
+: Int
+
+| f : (g : () -> Int) -> Int
+| f g = g ()
+|
+| f (\() -> 1)
+f : (g : [1] () -> Int) -> Int
+: Int
+
+| pairOf : Type -> Type
+| pairOf a = (a, a)
+|
+| x : pairOf Int
+| x = (1, 2)
+|
+| x
+pairOf : Type -> Type
+x : (Int, Int)
+: (Int, Int)
+
+| use Std.Num.Nat (Nat)
+| use Std.Num.Nat.Nat.*
+| use Std.Collections.Vec (Vec)
+|
+| @pub
+| Matrix : Nat -> Nat -> Type
+| Matrix r c = Vec r (Vec c Int)
+|
+| m : Matrix (S Z) (S (S Z))
+| m = #[#[1, 2]]
+|
+| m
+Matrix : Nat -> Nat -> Type
+m : Vec (S Z) (Vec (S (S Z)) Int)
+: Vec (S Z) (Vec (S (S Z)) Int)
+
+| data Op = Add | Div
+| use Op.*
+|
+| count : (n : Int) -> Int ! {Div, Console}
+| count n = if n == 0 then 0 else count (n - 1)
+|
+| (count 3, Div)
+Op : Type
+Op.Add : Op
+Op.Div : Op
+count : (n : Int) -> Int ! {Div, Console}
+: (Int, Op)
+
+| effect Search where
+|   @many choose : Int -> Int -> Int
+|
+| each : (lo : [] Int) -> (hi : [] Int) -> (k : [] (Int -> List a ! {Div | e})) -> List a ! {Div | e}
+| each lo hi k = if hi < lo then Nil else Std.Collections.List.append (k lo) (each (lo + 1) hi k)
+|
+| all : (body : () -> a ! {Search, Div | e}) -> List a ! {Div | e}
+| all body = handle body () with
+|   return x -> x :: Nil
+|   choose lo hi k -> each lo hi k
+|
+| all (\(u : ()) -> let a = choose 1 3 in let b = choose a 3 in (a, b))
+Search : Effect []
+choose : Int -> Int -> Int ! Search
+each : {a : Type} -> {e : Effect} -> (lo : Int) -> (hi : Int) -> (k : Int -> List a ! {Div | e}) -> List a ! {Div | e}
+all : {a : Type} -> {e : Effect} -> (body : [1] () -> a ! {Div, Search | e}) -> List a ! {Div | e}
+: List (Int, Int)
+
+| use Std.Collections.List (map)
+|
+| table : (xs : List Int) -> (ys : List Int) -> List (List Int)
+| table xs ys = map (\(x : Int) -> map (\(y : Int) -> x * y) ys) xs
+|
+| table #[1, 2] #[3, 4]
+table : (xs : List Int) -> (ys : List Int) -> List (List Int)
+: List (List Int)
+
+| kind : (c : Char) -> String
+| kind 'a' = "a"
+| kind '\n' = "newline"
+| kind '\'' = "quote"
+| kind c = "other"
+|
+| main : () -> () ! Eff
+| main () =
+|   let u1 = putStrLn (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z') in
+|   let u2 = printInt (charCode 'é') in
+|   let u3 = putStrLn (charsToString (stringToChars "héllo, wörld")) in
+|   let u4 = printInt (arrayLen (stringToChars "héllo")) in
+|   let u5 = printInt (stringByteLength "héllo") in
+|   let u6 = printInt (stringByteAt "abc" 2) in
+|   let u7 = putStrLn (stringSlice "hello" 1 4) in
+|   let u8 = putStrLn (stringSlice "héllo" 0 2) in
+|   let u9 = printInt (stringCompare "apple" "apricot") in
+|   let u10 = printInt (stringIndexOf "a,b,c" "," 2) in
+|   putStrLn (charsToString #[charFromCode 955; 'x'])
+kind : (c : Char) -> String
+main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+
+| use Std.String (split, words, lines, trim, toInt, toUpper, startsWith, endsWith, contains, indexOf, chars, fromChars, charLength, charAt, equal, compare, join, repeat, byteAt)
+| use Std.Char (isDigit, isSpace, digitToInt, code, fromCode)
+|
+| (split "," "a,b,,c", words "  hello   world\tagain ", lines "one\ntwo\n", trim "  x  ", toInt "-42", toInt "4x", toUpper "Hello, é!", startsWith "he" "hello", endsWith "lo" "hello", contains "ll" "hello", indexOf "l" "hello", charLength "héllo", charAt "héllo" 1, equal "a" "a", join "-" (split " " "a b c"), repeat "ab" 3, byteAt "é" 1, isDigit '7', digitToInt '9', fromChars (chars "round trip é"))
+: (List String, List String, List String, String, Maybe Int, Maybe Int, String, Bool, Bool, Bool, Maybe Int, Int, Maybe Char, Bool, String, String, Maybe Int, Bool, Maybe Int, String)
+
+| kind : (c : Char) -> String
+| kind 'a' = "a"
+| kind '\n' = "newline"
+| kind '\'' = "quote"
+| kind c = "other"
+|
+| (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z', charCode 'é', charsToString (stringToChars "héllo, wörld"), arrayLen (stringToChars "héllo"), stringByteLength "héllo", stringByteAt "abc" 2, stringSlice "hello" 1 4, stringSlice "héllo" 0 2, stringCompare "apple" "apricot", stringIndexOf "a,b,c" "," 2, charsToString #[charFromCode 955; 'x'], 'q', '\'', '"', '\n')
+kind : (c : Char) -> String
+: (String, Int, String, Int, Int, Int, String, String, Int, Int, String, Char, Char, Char, Char)
+
+| -- one name, two meanings: the prelude's `Just`, brought in, and the module's own, chosen by type
+| use Maybe.*
+| use Box.*
+|
+| data Box = Just Int | Empty
+|
+| unbox : Box -> Int
+| unbox (Just n) = n
+| unbox Empty = 0
+|
+| orZero : Maybe Int -> Int
+| orZero (Just n) = n
+| orZero Nothing = 0
+|
+| (unbox (Just 3), orZero (Just 4), let b = Just 7 in unbox b)
+Box : Type
+Box.Just : (_ : [1] Int) -> Box
+Box.Empty : Box
+unbox : (_ : [1] Box) -> Int
+orZero : (_ : [1] Maybe Int) -> Int
+: (Int, Int, Int)
+
+| -- a module written inside a file, with one inside it: the modules Shapes and Shapes.Units
+| module Shapes where
+|   use Shape.*
+|
+|   data Shape = Circle Int | Square Int
+|
+|   area : Shape -> Int
+|   area (Circle r) = 3 * r * r
+|   area (Square w) = w * w
+|
+|   module Units where
+|     unit : Int
+|     unit = 1
+|
+| use Shapes (Shape, area)
+| use Shapes.Shape.*
+| use Shapes.Units (unit)
+|
+| (area (Circle 2), area (Square 3), unit, Shapes.Units.unit)
+Shapes.Shape : Type
+Shapes.Shape.Circle : (_ : [1] Int) -> Shape
+Shapes.Shape.Square : (_ : [1] Int) -> Shape
+Shapes.area : Shape -> Int
+Shapes.Units.unit : Int
+: (Int, Int, Int, Int)
+
+| -- implicit arguments given by hand: the next implicit binder's, in braces
+| pair : {a b : Type} -> a -> b -> (a, b)
+| pair x y = (x, y)
+|
+| phantom : {a : Type} -> Int -> Int
+| phantom n = n
+|
+| (pair {Int} 1 True, pair {Bool} {String} False "s", phantom {Bool} 3)
+pair : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> (a, b)
+phantom : {a : Type} -> (_ : [1] Int) -> Int
+: ((Int, Bool), (Bool, String), Int)
+
+| -- auto arguments: a record searched for among the hints and the auto binders in scope
+| record Describe (a : Type) = { describe : a -> String }
+|
+| @hint
+| describeInt : Describe Int
+| describeInt = Describe { describe = \(n : Int) -> showInt n }
+|
+| @hint
+| describeList : {a : Type} -> Describe a => Describe (List a)
+| describeList = Describe { describe = \(xs : List a) -> "[" ++ items xs ++ "]" }
+|
+| say : {a : Type} -> {auto d : Describe a} -> a -> String
+| say x = d.describe x
+|
+| items : {a : Type} -> Describe a => List a -> String
+| items Nil = ""
+| items (x :: xs) = say x ++ ";" ++ items xs
+|
+| (say 1, say (2 :: 3 :: Nil), let xs = Nil in say (4 :: xs))
+Describe : (a : Type) -> Type
+Describe.Describe : {a : Type} -> (describe : [1] a -> String) -> Describe a
+Describe.describe : {a : Type} -> (self : [0..1] Describe a) -> a -> String
+describeInt : Describe Int
+describeList : {a : Type} -> Describe a => Describe (List a)
+say : {a : Type} -> {auto d : Describe a} -> a -> String
+items : {a : Type} -> Describe a => List a -> String
+: (String, String, String)
+
+| -- a trait with a default, two instances, one for lists wanting its elements', and a constraint
+| trait Describe (a : Type) where
+|   describe : a -> String
+|   twice : a -> String
+|   twice x = describe x ++ describe x
+|
+| instance Describe Int where
+|   describe n = showInt n
+|
+| instance Describe Bool where
+|   describe True = "yes"
+|   describe False = "no"
+|   twice b = "twice " ++ describe b
+|
+| instance Describe a => Describe (List a) where
+|   describe Nil = "."
+|   describe (x :: xs) = describe x ++ "," ++ describe xs
+|
+| both : {a : Type} -> Describe a => a -> a -> String
+| both x y = describe x ++ "&" ++ describe y
+|
+| (describe 3, twice False, describe (1 :: 2 :: Nil), both True False)
+Describe : (a : Type) -> Type
+Describe.Describe : {a : Type} -> (describe : [1] a -> String) -> (twice : [1] a -> String) -> Describe a
+Describe.describe : {a : Type} -> (self : [0..1] Describe a) -> a -> String
+describe : {a : Type} -> {auto self : Describe a} -> a -> String
+Describe.twice : {a : Type} -> (self : [0..1] Describe a) -> a -> String
+twice : {a : Type} -> {auto self : Describe a} -> a -> String
+Describe.#twice : {a : Type} -> {auto self : Describe a} -> a -> String
+#instance@ : Describe Int
+#instance@ : Describe Bool
+#instance@ : {a : Type} -> Describe a => Describe (List a)
+both : {a : Type} -> Describe a => a -> a -> String
+: (String, String, String, String)
+
+| -- a superclass, and a named instance given by hand
+| trait Describe (a : Type) where
+|   describe : a -> String
+|
+| instance Describe Int where
+|   describe n = showInt n
+|
+| instance loud : Describe Int where
+|   describe n = showInt n ++ "!"
+|
+| trait Describe a => Loud (a : Type) where
+|   shout : a -> String
+|   shout x = describe x ++ "!"
+|
+| instance Loud Int where
+|
+| louder : {a : Type} -> Loud a => a -> String
+| louder x = shout x ++ " (" ++ describe x ++ ")"
+|
+| (louder 4, describe @{loud} 3)
+Describe : (a : Type) -> Type
+Describe.Describe : {a : Type} -> (describe : [1] a -> String) -> Describe a
+Describe.describe : {a : Type} -> (self : [0..1] Describe a) -> a -> String
+describe : {a : Type} -> {auto self : Describe a} -> a -> String
+#instance@ : Describe Int
+loud : Describe Int
+Loud : (a : Type) -> Type
+Loud.#super0 : {a : Type} -> (self : [0..1] Loud a) -> Describe a
+Loud.Loud : {a : Type} -> (#super0 : [1] Describe a) -> (shout : [1] a -> String) -> Loud a
+Loud.shout : {a : Type} -> (self : [0..1] Loud a) -> a -> String
+shout : {a : Type} -> {auto self : Loud a} -> a -> String
+Loud.#shout : {a : Type} -> {auto self : Loud a} -> a -> String
+#instance@ : Loud Int
+louder : {a : Type} -> Loud a => a -> String
+: (String, String)
+
+| -- a method of a known instance, made its field: the primitive
+| trait Plus (a : Type) where
+|   plus2 : a -> a -> a
+|
+| instance Plus Int where
+|   plus2 = intAdd
+|
+| twice : Int -> Int
+| twice n = plus2 n n
+|
+| twice 21
+Plus : (a : Type) -> Type
+Plus.Plus : {a : Type} -> (plus2 : [1] a -> a -> a) -> Plus a
+Plus.plus2 : {a : Type} -> (self : [0..1] Plus a) -> a -> a -> a
+plus2 : {a : Type} -> {auto self : Plus a} -> a -> a -> a
+#instance@ : Plus Int
+twice : Int -> Int
+: Int
+
+| -- a string with holes: each hole displayed, or with `:?` debugged, and a string of its own in a hole
+| name : String
+| name = "world"
+|
+| ("hello ${name}!", "${1 + 2} and ${(3, True):?}", "nested ${"x" ++ "${4}"}", "\${not a hole}", "${'c':?}")
+name : String
+: (String, String, String, String, String)
+
+| -- comparisons: the prelude's PartialEq and PartialOrd, at its types and at one of our own
+| data Size = Small | Large
+|
+| use Size.*
+|
+| rank : Size -> Int
+| rank Small = 0
+| rank Large = 1
+|
+| instance PartialEq Size where
+|   x == y = rank x == rank y
+|
+| instance PartialOrd Size where
+|   x < y = rank x < rank y
+|
+| (1 < 2, 3 >= 4, "a" <= "b", (1, 'c') == (1, 'c'), (1 :: Nil) != Nil, Small < Large, Large <= Small)
+Size : Type
+Size.Small : Size
+Size.Large : Size
+rank : (_ : [1] Size) -> Int
+#instance@ : PartialEq Size
+#instance@ : PartialOrd Size
+: (Bool, Bool, Bool, Bool, Bool, Bool, Bool)
+
+| -- derived instances: rendered, compared and ordered by constructor, then fields
+| @derive(Display, Debug, PartialEq, PartialOrd)
+| data Shape a = Dot | Circle Int | Box a a
+|
+| @derive(Display, PartialEq)
+| data Tree = Leaf | Node Tree Int Tree
+|
+| use Shape.*
+| use Tree.*
+|
+| dot : Shape Int
+| dot = Dot
+|
+| circle : Int -> Shape Int
+| circle r = Circle r
+|
+| (display (Box "a" "b"), debug (Box "a" "b"), display (circle 3), dot == dot, circle 1 == circle 2, dot < circle 0, Box 2 1 < Box 1 2, display (Node Leaf 1 (Node Leaf 2 Leaf)), Node Leaf 1 Leaf != Leaf, "${Just 4} ${Ok 5 == Ok 5}")
+error: cannot tell what to look for
+  17:221-223 an auto argument of type PartialEq (Result ?0 Int) is wanted here, and what it is is never worked out
+  help: say more of the type, with an annotation
+error: unsolved metavariable
+  17:216-218 could not infer the implicit argument e
+  help: add a type annotation to pin it down
+
+| -- Std's Ord: compare from <, min and max, and Nat's own instances
+| use Std.Cmp (Ord, compare, min, max)
+| use Std.Num.Nat (Nat, fromInt, toInt)
+|
+| (compare 1 2, compare "b" "a", min 3 9, max "a" "b", toInt (max (fromInt 2) (fromInt 5)), fromInt 1 < fromInt 2)
+: (Ordering, Ordering, Int, String, Int, Bool)
+
+| -- sized integers: a literal read at the type wanted, wrapping at the width, and division toward zero
+| x : Int8
+| x = 100
+|
+| big : UInt64
+| big = toUInt64 (0 - 1)
+|
+| (x + 27 + 1, 1 + x, (0 : UInt8) - 1, (200 : UInt8) * 2, (0 - 7 : Int16) / 2, (0 - 7 : Int16) % 2, (70000 : Int32) * 70000, big, big / 2, big > 1)
+x : Int8
+big : UInt64
+: (Int8, Int8, UInt8, UInt8, Int16, Int16, Int32, UInt64, UInt64, Bool)
+
+| -- floats: a point makes a Float, unless a Float32 is wanted; floor, and their text always with a fraction
+| half : Float32
+| half = 0.5
+|
+| area : Float -> Float
+| area r = 3.25 * r * r
+|
+| (1.5 + 2.25, half * 3.0, area 2.0, 1.0 / 4.0, 2.5 < 2.0, floor (0.0 - 2.5), "${0.1 + 0.2} ${half:?}", 2.0 == 2.0)
+half : Float32
+area : Float -> Float
+: (Float, Float32, Float, Float, Bool, Int, String, Bool)
+
+| -- conversions between number types, each keeping the low bits of what it narrows
+| (toInt8 300, toUInt8 (0 - 1), toInt (toInt8 200), toFloat 3, toFloat32 (toFloat 7), toFloat64 (1.5 : Float32), toInt64 (5 : Int16), toUInt16 (toInt8 (0 - 1)), toFloat (toUInt64 (0 - 1)))
+: (Int8, UInt8, Int, Float, Float32, Float, Int, UInt16, Float)
+
+| -- a literal pattern at a sized integer and at a float, and a sum that wraps
+| name : UInt8 -> String
+| name 0 = "zero"
+| name 255 = "max"
+| name n = "${n}"
+|
+| sign : Float -> Int
+| sign 0.0 = 0
+| sign x = if x < 0.0 then 0 - 1 else 1
+|
+| total : List Int8 -> Int8
+| total Nil = 0
+| total (x :: xs) = x + total xs
+|
+| (name 0, name 255, name 7, sign 0.0, sign (0.0 - 3.5), total (100 :: 27 :: 1 :: Nil))
+name : UInt8 -> String
+sign : Float -> Int
+total : (_ : [1] List Int8) -> Int8
+: (String, String, String, Int, Int, Int8)
+
+| -- implicit patterns: `{n}` names, or matches, the next implicit argument
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data Vec : Nat -> Type -> Type where
+|   VNil : Vec Z a
+|   VCons : a -> Vec n a -> Vec (S n) a
+|
+| use Vec.*
+|
+| len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat
+| len {n} _ = n
+|
+| isZero : {n : [] Nat} -> Bool
+| isZero {Z} = True
+| isZero {S _} = False
+|
+| lenL : {n : [] Nat} -> Vec n Int -> Nat
+| lenL = \{m} v -> m
+|
+| toList : {n : [] Nat} -> {a : Type} -> Vec n a -> List a
+| toList {Z} _ = (Nil : List a)
+| toList {S _} (VCons x xs) = x :: toList xs
+|
+| (len (VCons 1 (VCons 2 VNil)), isZero {Z}, isZero {S Z}, lenL (VCons 3 VNil), toList (VCons 1 (VCons 2 VNil)))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Vec : Nat -> Type -> Type
+Vec.VNil : {a : Type} -> Vec Z a
+Vec.VCons : {a : Type} -> {n : Nat} -> (_ : [1] a) -> (_ : [1] Vec n a) -> Vec (S n) a
+len : {n : [] Nat} -> {a : Type} -> (_ : [0..1] Vec n a) -> Nat
+isZero : {n : [] Nat} -> Bool
+lenL : {n : [] Nat} -> (_ : [0..1] Vec n Int) -> Nat
+toList : {n : [] Nat} -> {a : Type} -> (_ : [0..1] Vec n a) -> List a
+: (Nat, Bool, Bool, Nat, List Int)
+
+| -- an auto pattern, `@{e}`, names the auto argument
+| record Describe (a : Type) = { describe : a -> String }
+|
+| @hint
+| describeInt : Describe Int
+| describeInt = Describe { describe = \(n : Int) -> showInt n }
+|
+| shout : {a : Type} -> {auto d : Describe a} -> a -> String
+| shout @{e} x = e.describe x ++ "!"
+|
+| shout 3
+Describe : (a : Type) -> Type
+Describe.Describe : {a : Type} -> (describe : [1] a -> String) -> Describe a
+Describe.describe : {a : Type} -> (self : [0..1] Describe a) -> a -> String
+describeInt : Describe Int
+shout : {a : Type} -> {auto d : Describe a} -> a -> String
+: String
+
+| -- a type that keeps the instance it was made with
+| use Std.Cmp (Ord)
+|
+| data Sorted (a : Type) (o : Ord a) = Sorted (List a)
+|
+| SortedBy : (a : Type) -> {auto o : Ord a} -> Type
+| SortedBy a @{o} = Sorted a o
+|
+| s : SortedBy Int
+| s = Sorted.Sorted (1 :: 2 :: Nil)
+|
+| s
+Sorted : (a : Type) -> (o : Ord a) -> Type
+Sorted.Sorted : {a : Type} -> {o : Ord a} -> (_ : [1] List a) -> Sorted a o
+SortedBy : (a : Type) -> {auto o : Ord a} -> Type
+s : Sorted Int (instance Ord Int)
+: Sorted Int (instance Ord Int)
+
+| -- a Std value that only a solved implicit argument carries: Std is linked
+| use Std.Num.Nat (Nat)
+| use Std.Num.Nat.Nat.*
+|
+| data Is : Nat -> Type where
+|   It : Is (S Z)
+|
+| pick : {n : [] Nat} -> Is n -> Nat
+| pick {n} _ = n
+|
+| pick Is.It
+Is : Nat -> Type
+Is.It : Is (S Z)
+pick : {n : [] Nat} -> (_ : [0..1] Is n) -> Nat
+: Nat
+
+| -- a function only a solved implicit argument calls is kept, not pruned
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data Proxy : Nat -> Type where
+|   P : (n : [0] Nat) -> Proxy n
+|
+| twice : Nat -> Nat
+| twice Z = Z
+| twice (S n) = S (S (twice n))
+|
+| pick : {n : [] Nat} -> Proxy n -> Nat
+| pick {n} _ = n
+|
+| f : Nat -> Nat
+| f m = pick (Proxy.P (twice m))
+|
+| f (S Z)
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Proxy : Nat -> Type
+Proxy.P : (n : [0] Nat) -> Proxy n
+twice : (_ : [1] Nat) -> Nat
+pick : {n : [] Nat} -> (_ : [0..1] Proxy n) -> Nat
+f : (_ : [0..1] Nat) -> Nat
+: Nat
+
+| -- maps and sets keyed in order, one of them by an order of its own
+| use Std.Collections.Map (Map, MapBy)
+| use Std.Collections.Map as Map
+| use Std.Collections.Set (Set)
+| use Std.Collections.Set as Set
+| use Std.Cmp (Ord, compare)
+|
+| instance down : Ord Int where
+|   compare x y = compare y x
+|
+| ages : Map String Int
+| ages = Map.fromList (("grace", 45) :: ("ada", 36) :: ("alan", 41) :: Nil)
+|
+| d : MapBy Int down String
+| d = Map.insert @{down} 1 "one" (Map.insert @{down} 3 "three" (Map.insert @{down} 2 "two" (Map.empty @{down})))
+|
+| seen : Set Int
+| seen = Set.fromList (5 :: 1 :: 5 :: 3 :: Nil)
+|
+| (Map.toList ages, Map.lookup "alan" ages, Map.toList (Map.delete "ada" ages), Map.toList d, Map.lookup 3 d, Set.toList seen, Set.member 4 seen)
+down : Ord Int
+ages : MapBy String (instance Ord String) Int
+d : MapBy Int (Ord Int (PartialOrd Int (PartialEq Int (==) (\x -> \y -> case x == y of { True -> False; False -> True })) (<) (\x -> \y -> y < x) (\x -> \y -> case y < x of { True -> False; False -> True }) (\x -> \y -> case x < y of { True -> False; False -> True })) (\x -> \y -> compare Int (instance Ord Int) y x)) String
+seen : SetBy Int (instance Ord Int)
+: (List (String, Int), Maybe Int, List (String, Int), List (Int, String), Maybe String, List Int, Bool)
+
+| -- an associated type: a trait's field that is a type, which each instance gives
+| trait Container (c : Type) where
+|   Elem : Type
+|   empty : c
+|   insert : Elem -> c -> c
+|   toList : c -> List Elem
+|
+| instance Container (List Int) where
+|   Elem = Int
+|   empty = Nil
+|   insert x xs = x :: xs
+|   toList xs = xs
+|
+| record Bag = { items : List String }
+|
+| instance Container Bag where
+|   Elem = String
+|   empty = Bag { items = Nil }
+|   insert x b = Bag { items = x :: b.items }
+|   toList b = b.items
+|
+| firstOr : {c : Type} -> {auto d : Container c} -> Elem c -> c -> Elem c
+| firstOr d xs = case toList xs of
+|   Nil -> d
+|   (x :: rest) -> x
+|
+| e : Elem Bag
+| e = "an element"
+|
+| (toList (insert 1 (insert 2 (empty : List Int))), toList (insert "a" (empty : Bag)), firstOr 0 (empty : List Int), e)
+Container : (c : Type) -> Type 1
+Container.Container : {c : Type} -> (Elem : [1] Type) -> (empty : [1] c) -> (insert : [1] Elem -> c -> c) -> (toList : [1] c -> List Elem) -> Container c
+Container.Elem : {c : Type} -> (self : [0..1] Container c) -> Type
+Elem : (c : [0] Type) -> {auto self : Container c} -> Type
+Container.empty : {c : Type} -> (self : [0..1] Container c) -> c
+empty : {c : Type} -> {auto self : Container c} -> c
+Container.insert : {c : Type} -> (self : [0..1] Container c) -> Elem c self -> c -> c
+insert : {c : Type} -> {auto self : Container c} -> Elem c self -> c -> c
+Container.toList : {c : Type} -> (self : [0..1] Container c) -> c -> List (Elem c self)
+toList : {c : Type} -> {auto self : Container c} -> c -> List (Elem c self)
+#instance@ : Container (List Int)
+Bag : Type
+Bag.Bag : (items : [1] List String) -> Bag
+Bag.items : (self : [0..1] Bag) -> List String
+#instance@ : Container Bag
+firstOr : {c : Type} -> {auto d : Container c} -> (_ : [0..1] Elem c d) -> c -> Elem c d
+e : String
+: (List Int, List String, Int, String)
+
+| -- hashes as `hash` gives them, and bits at each width
+| use Std.Hash (Hash, hash)
+| use Std.Num.Bits (Bits, bitAnd, bitOr, bitXor, bitNot, shl, shr, ushr, popCount)
+|
+| (hash 5, hash "ab", hash 'x', hash True, hash 2.5, hash (toUInt8 5), hash (toUInt64 (0 - 1)), hash (1 :: 2 :: Nil), shl 1 3, popCount 255, ushr (0 - 1) 60, bitAnd (toUInt8 300) (toUInt8 15), shr (toInt8 (0 - 128)) 7, ushr (toInt8 (0 - 128)) 7, bitNot (toUInt16 0), shl (toUInt8 129) 1, shl 1 65)
+: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, UInt8, Int8, Int8, UInt16, UInt8, Int)
+
+| -- a hash map: a trie of the keys' hashes, and keys whose hashes collide told apart with `==`
+| use Std.Collections.HashMap (HashMap, HashMapBy)
+| use Std.Collections.HashMap as HashMap
+| use Std.Collections.Vector as V
+| use Std.Hash (Hash, hash)
+|
+| instance same : Hash Int where
+|   hash x = 7
+|
+| ages : HashMap String Int
+| ages = HashMap.fromList (("ada", 36) :: ("grace", 45) :: ("alan", 41) :: Nil)
+|
+| squares : HashMap Int Int
+| squares = V.foldl (\m i -> HashMap.insert i (i * i) m) HashMap.empty (V.range 0 100)
+|
+| clash : HashMapBy Int same String
+| clash = HashMap.insert @{same} 2 "two" (HashMap.insert @{same} 1 "one" (HashMap.empty @{same}))
+|
+| (HashMap.lookup "ada" ages, HashMap.lookup "bob" ages, HashMap.size (HashMap.delete "alan" ages), HashMap.lookup 9 squares, HashMap.size squares, HashMap.foldl (\acc k v -> acc + v) 0 squares, HashMap.lookup 2 clash, HashMap.toList (HashMap.delete @{same} 2 clash))
+same : Hash Int
+ages : HashMapBy String (Hash String (instance PartialEq String) stringHash) Int
+squares : HashMapBy Int (Hash Int (PartialEq Int (==) (\x -> \y -> case x == y of { True -> False; False -> True })) intHash) Int
+clash : HashMapBy Int (Hash Int (PartialEq Int (==) (\x -> \y -> case x == y of { True -> False; False -> True })) (\x -> 7)) String
+: (Maybe Int, Maybe Int, Int, Maybe Int, Int, Int, Maybe String, List (Int, String))
+
+| @linear
+|
+| -- an associated type declared in a linear module: its accessor's parameters only say which instance
+| trait Container (c : Type) where
+|   Elem : Type
+|   empty : c
+|   insert : Elem -> c -> c
+|   toList : c -> List Elem
+|
+| instance Container (List Int) where
+|   Elem = Int
+|   empty = Nil
+|   insert x xs = x :: xs
+|   toList xs = xs
+|
+| e : Elem (List Int)
+| e = 3
+|
+| toList (insert e (empty : List Int))
+Container : (c : [] Type) -> Type 1
+Container.Container : {c : Type} -> (Elem : Type) -> (empty : c) -> (insert : Elem -> c -> c) -> (toList : c -> List Elem) -> Container c
+Container.Elem : {c : Type} -> (self : [0..1] Container c) -> Type
+Elem : (c : [0] Type) -> {auto self : Container c} -> Type
+Container.empty : {c : Type} -> (self : [0..1] Container c) -> c
+empty : {c : Type} -> {auto self : Container c} -> c
+Container.insert : {c : Type} -> (self : [0..1] Container c) -> Elem c self -> c -> c
+insert : {c : Type} -> {auto self : Container c} -> Elem c self -> c -> c
+Container.toList : {c : Type} -> (self : [0..1] Container c) -> c -> List (Elem c self)
+toList : {c : Type} -> {auto self : Container c} -> c -> List (Elem c self)
+#instance@ : Container (List Int)
+e : Int
+: List Int
+
+| -- Std's effect modules: a seeded generator, a clock of one's own, assertions and streams
+| use Std.Random (withSeed, between, shuffle)
+| use Std.Time (withTickingClock, formatTimestamp, formatNanos)
+| use Std.Test (assertEq, failure)
+| use Std.Stream as St
+| use Std.Collections.Vector as V
+|
+| (withSeed 42 (\u -> between 1 7), V.toList (withSeed 11 (\u -> shuffle (V.range 1 6))), withTickingClock 1789405445123 1000 (\u -> let a = now () in formatTimestamp (now ())), formatNanos 999600, failure (\u -> assertEq (1 :: Nil) (2 :: Nil) "lists"), St.sum (\u -> St.map (\x -> x * x) (\v -> St.range 1 4)))
+: (Int, List Int, String, String, (Bool, String), Int)
+
+| -- byte arrays: to and from strings and hex, and wider integers read and written by their bytes
+| use Std.Bytes
+|
+| b : Array UInt8
+| b = #[0x34; 0x12; 0xff]
+|
+| (bytesToHex (stringToBytes "hé!"), bytesToString (stringToBytes "hé"), bytesFromHex "0aFf", bytesFromHex "abc", bytesGetU16LE b 0, bytesGetU16BE b 0, bytesToHex (bytesSetU32BE (stringToBytes "abcd") 0 305419896), bytesGetU64LE (bytesSetU64LE (stringToBytes "12345678") 0 (toUInt64 (0 - 1))) 0)
+b : Array UInt8
+: (String, String, Maybe (Array UInt8), Maybe (Array UInt8), UInt16, UInt16, String, UInt64)
+
+| -- parser combinators: what they found and wanted, and a small expression language with its lexemes
+| use Std.String.Parse as P
+| use Std.String.Parse (Parser, ParseError)
+| use Std.String.Parse.Char as C
+| use Std.String.Parse.Lexer as L
+| use Std.Char (isDigit)
+| use Std.String as S
+|
+| errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String
+| errorOf (Ok x) = "no error"
+| errorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)
+|
+| sc : Parser String ()
+| sc = L.space C.space1 (L.skipLineComment "--") (P.empty : Parser String ())
+|
+| number : Parser String Int
+| number = L.lexeme sc L.decimal
+|
+| minus : Parser String (Int -> Int -> Int)
+| minus = P.mapTo (\(a : Int) (b : Int) -> a - b) (L.symbol sc "-")
+|
+| times : Parser String (Int -> Int -> Int)
+| times = P.mapTo (\(a : Int) (b : Int) -> a * b) (L.symbol sc "*")
+|
+| expr : Parser String Int
+| expr = P.chainl1 (P.chainl1 number times) minus
+|
+| (P.runParser (P.thenSkip (P.skipThen sc expr) P.eof) " 10 - 2 * 3 -- a comment\n - 1", errorOf (P.runParser (P.alt (P.single 'a') (P.single 'b')) "c"), errorOf (P.runParser (P.thenSkip (P.many (P.label "a digit" (P.satisfy isDigit))) P.eof) "12x"), P.parse (P.skipThen (P.chunk "let x = ") (P.chunk "1")) "let x = y", P.runParser L.hexadecimal "fF", P.runParser L.float "2.5e-1")
+errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String
+sc : Parser String ()
+number : Parser String Int
+minus : Parser String (Int -> Int -> Int)
+times : Parser String (Int -> Int -> Int)
+expr : Parser String Int
+: (Result (ParseError String) Int, String, String, Result ((Int, Int), String) String, Result (ParseError String) Int, Result (ParseError String) Float)
+
+| -- JSON: read (by the scanner, or by the grammar where the scanner gives up), looked into, and written out
+| use Std.Json as J
+| use Std.Json (Json)
+| use Std.Collections.Vector as V
+|
+| parsed : (text : String) -> Json
+| parsed text = case J.parse text of
+|   Ok v -> v
+|   Err e -> Json.String e
+|
+| doc : Json
+| doc = parsed " {\"name\": \"Idyll\", \"tags\": [\"graded\", \"dependent\"], \"version\": 0.1, \"big\": 1234567890123456789012, \"esc\": \"tab\\there \\u00e9\\ud83d\\ude00\"} "
+|
+| (J.render doc, J.path (V.fromList ("tags" :: Nil)) doc == Just (parsed "[\"graded\",\"dependent\"]"), J.asString (parsed "\"a\\\"b\""), J.parse "[1, 2,]", J.parseSpanned "{\"k\" 1}", J.renderIndented (parsed "{\"a\":[1,{}],\"b\":null}"))
+parsed : (text : String) -> Json
+doc : Json
+: (String, Bool, Maybe String, Result String Json, Result ((Int, Int), String) Json, String)
+
+| -- a derived instance for a field whose type names nothing: the error, once, and no search for what it wants
+| @derive(Debug, PartialEq)
+| data J = N | O (Maybe Foo) | P (List (Foo, Int))
+|
+| 1
+error: name not in scope: Foo
+  3:23-26 used here
+error: name not in scope: Foo
+  3:39-42 used here
+
+| -- shared cells: a union-find of type variables, a knot tied through a cell, and Std.Ref's helpers
+| use Std.Ref (modify, swap, bump, repeatN)
+|
+| data Ty = TInt | TArrow Ty Ty | TVar (Ref Tv)
+|
+| data Tv = Unbound Int | Link Ty
+|
+| use Ty.*
+| use Tv.*
+|
+| @terminating
+| shown : (t : Ty) -> String ! Mut
+| shown TInt = "Int"
+| shown (TArrow a b) = "(" ++ shown a ++ " -> " ++ shown b ++ ")"
+| shown (TVar r) = case getRef r of
+|   Unbound n -> "t" ++ showInt n
+|   Link t -> shown t
+|
+| tied : (n : Int) -> Int ! Mut
+| tied n =
+|   let cell = newRef {Int -> Int ! Mut} (\(k : Int) -> 0) in
+|   let f = \(k : Int) -> if k <= 0 then 0 else k + (getRef cell) (k - 1) in
+|   let u = setRef cell f in
+|   f n
+|
+| check : () -> (String, String, Int, Int, Int, Int) ! Mut
+| check u =
+|   let a = newRef (Unbound 0) in
+|   let b = newRef (Unbound 1) in
+|   let t = TArrow (TVar a) (TArrow (TVar b) (TVar a)) in
+|   let before = shown t in
+|   let x = setRef a (Link TInt) in
+|   let y = setRef b (Link (TVar a)) in
+|   let c = newRef 1 in
+|   let ignored = repeatN 5 (\(v : ()) -> modify c (\(k : Int) -> k * 2)) in
+|   let old = swap c 100 in
+|   (before, shown t, tied 10, old, bump c 1, getRef c)
+|
+| check ()
+Ty : Type
+Ty.TInt : Ty
+Ty.TArrow : (_ : [1] Ty) -> (_ : [1] Ty) -> Ty
+Ty.TVar : (_ : [1] Ref Tv) -> Ty
+Tv : Type
+Tv.Unbound : (_ : [1] Int) -> Tv
+Tv.Link : (_ : [1] Ty) -> Tv
+shown : (t : Ty) -> String ! Mut
+tied : (n : Int) -> Int ! Mut
+check : () -> (String, String, Int, Int, Int, Int) ! Mut
+: (String, String, Int, Int, Int, Int)
+
+| -- Std.St, linear: cells and arrays written in place, each step giving them back
+| use Std.St as St
+| use Std.St (StRef, StArray)
+| use Std.Collections.Vector as V
+| use Std.Collections.Vector (Vector)
+|
+| sumTo : (n : Int) -> Int
+| sumTo n = St.value (St.forRange 1 (n + 1) (\(i : [] Int) (r : StRef Int) -> St.modifyRef r (\(t : [] Int) -> t + i)) (St.newRef 0))
+|
+| reversed : (v : Vector Int) -> Vector Int
+| reversed v = case St.length (St.fromVec v) of
+|   (bn, a) -> let [n] = bn in let [v] = St.toVec (St.forRange 0 (n / 2) (\(i : [] Int) (m : StArray Int) -> St.swap m i (n - 1 - i)) a) in v
+|
+| fibStep : (i : [] Int) -> (m : StArray Int) -> StArray Int
+| fibStep i m = case St.getOr 0 m (i - 1) of
+|   (b1, m2) -> case St.getOr 0 m2 (i - 2) of
+|     (b2, m3) -> let [x] = b1 in let [y] = b2 in St.set m3 i (x + y)
+|
+| fibs : (n : Int) -> Vector Int
+| fibs n =
+|   let start = St.newArray n 0 in
+|   let seeded = if n > 1 then St.set start 1 1 else start in
+|   let [v] = St.toVec (St.forRange 2 n fibStep seeded) in v
+|
+| below : (k : [] Int) -> (r : StRef Int) -> (Bool [], StRef Int)
+| below k r = case St.getRef r of
+|   (b, r2) -> let [x] = b in ([x < k], r2)
+|
+| counted : () -> Int ! Div
+| counted u = St.value (St.while (below 5) (\(r : StRef Int) -> St.modifyRef r (\(x : [] Int) -> x + 1)) (St.newRef 0))
+|
+| shared : Array Int
+| shared = #[1; 2; 3]
+|
+| (sumTo 100, V.toList (reversed (V.fromList (1 :: 2 :: 3 :: 4 :: 5 :: Nil))), V.toList (reversed V.empty), V.toList (fibs 10), St.freeze (St.set (St.thaw shared) 0 99), shared, counted ())
+sumTo : (n : Int) -> Int
+reversed : (v : Vector Int) -> Vector Int
+fibStep : (i : Int) -> (m : [1] MArray Int) -> MArray Int
+fibs : (n : Int) -> Vector Int
+below : (k : Int) -> (r : [1] StRef Int) -> (Bool [], StRef Int)
+counted : () -> Int ! Div
+shared : Array Int
+: (Int, List Int, List Int, List Int, Array Int, Array Int, Int)
+
+| -- linear types: a value of one used twice, given to what may share it, put in a shared cell; a data type holding one
+| use Std.Collections.MArray (MArray, new, write, freeze, read)
+|
+| dup : {a : Type} -> (x : [] a) -> (a, a)
+| dup x = (x, x)
+|
+| -- a data type of the program's own, holding an array: linear itself
+| data Grid = Grid (MArray Int) Int
+|
+| use Grid.*
+|
+| poke : (g : Grid) -> Grid
+| poke (Grid m n) = Grid (write m 0 n) (n + 1)
+|
+| done : (g : Grid) -> Array Int
+| done (Grid m n) = freeze m
+|
+| shared : () -> Array Int
+| shared u = let g = poke (Grid (new 2 0) 7) in let h = g in done h
+|
+| bad1 : () -> (MArray Int, MArray Int)
+| bad1 u = dup (new 2 0)
+|
+| bad2 : () -> Ref (MArray Int) ! Mut
+| bad2 u = newRef (new 2 0)
+|
+| bad3 : () -> (Grid, Grid)
+| bad3 u = let g = Grid (new 1 0) 0 in (g, g)
+|
+| ok1 : () -> Maybe (MArray Int)
+| ok1 u = Just (new 1 0)
+|
+| ok2 : () -> List (MArray Int)
+| ok2 u = new 1 0 :: new 2 0 :: Nil
+|
+| done (poke (poke (Grid (new 2 0) 7)))
+error: a linear type for a type parameter that is shared
+  22:10-13 MArray Int is linear, but this may hold a value of type a more than once
+  help: MArray Int is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once
+error: a linear type for a type parameter that is shared
+  25:10-16 MArray Int is linear, but this may hold a value of type a more than once
+  help: MArray Int is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once
+error: a linear value used more than once
+  28:10-44 g is of type Grid, which is linear, but is used 2 times
+  help: a value of Grid is changed in place, so it is never shared: each use must give it back for the next, as a write does
+
+| -- a linear value used twice through a let, which would see a write in place
+| use Std.Collections.MArray (MArray, new, write, freeze)
+|
+| f : () -> (Array Int, Array Int)
+| f u = let m = new 2 0 in (freeze (write m 0 1), freeze m)
+|
+| f ()
+error: a linear value used more than once
+  5:7-58 m is of type MArray Int, which is linear, but is used 2 times
+  help: a value of MArray Int is changed in place, so it is never shared: each use must give it back for the next, as a write does
+
+| -- literals in generic code: read through the type's Integer (Floating) instance, fromInt (fromFloat)
+| @terminating
+| factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n
+| factorial k = if k == 0 then 1 else k * factorial (k - 1)
+|
+| half : {f : Type} -> Floating f => Divide f => (x : [] f) -> f
+| half x = x / 2.0
+|
+| (factorial 20, factorial (toUInt8 5), factorial (toInt16 7), half 3.0, half (toFloat32 1.0))
+factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : n) -> n
+half : {f : Type} -> Floating f => Divide f => (x : f) -> f
+: (Int, UInt8, Int16, Float, Float32)
+
+| -- a literal at a type variable is read through the prelude's fromInt, whatever other fromInt Std has (Std.String's, Std.Num.Nat's)
+| use Std.String as S
+|
+| triple : {n : Type} -> Integer n => Mul n => (k : [] n) -> n
+| triple k = 3 * k
+|
+| (triple 14, triple (toUInt8 100), S.fromInt 7)
+triple : {n : Type} -> Integer n => Mul n => (k : n) -> n
+: (Int, UInt8, String)
+
+| -- handlers that take part of the console and pass the rest on: what is read given by withInput, what is written kept by withOutput
+| use Std.Console (println, prompt, withInput, withOutput)
+| use Std.Collections.Vector as V
+|
+| greet : () -> Int ! Console
+| greet u = case prompt "name: " of
+|   Just name -> let w = println ("hello, " ++ name) in 1
+|   Nothing -> 0
+|
+| (withOutput (\(u : ()) -> withInput (V.fromList ("ada" :: Nil)) greet), withOutput (\(u : ()) -> withInput V.empty greet))
+greet : () -> Int ! Console
+: ((Int, String), Int, String)
+
+| -- @test on a definition: a test idyll test runs, and an ordinary definition to everything else
+| use Std.Test (assertEq)
+|
+| double : (n : Int) -> Int
+| double n = n * 2
+|
+| @test
+| doubles : () -> () ! Test
+| doubles u = assertEq (double 21) 42 "forty-two"
+|
+| double 4
+double : (n : [1] Int) -> Int
+doubles : () -> () ! Test
+: Int
+
+| -- a named hole: a goal left for later, a warning with its type, and a program that never reaches it runs
+| double : Int -> Int
+| double n = ?twice
+|
+| 1 + 2
+warning: goal ?twice
+  3:12-18 ?twice : Int
+  help: in scope:
+      n : Int  (grade 0..∞)
+double : Int -> Int
+: Int
+
+| -- a goal reached stops the program, saying so on standard error, with exit status 1
+| pick : (b : Bool) -> (x : Int) -> Int
+| pick b x = if b then x else ?other
+|
+| pick False 3
+warning: goal ?other
+  3:29-35 ?other : Int
+  help: in scope:
+      b : Bool  (grade 0..∞)
+      x : Int  (grade 0..∞)
+pick : (b : Bool) -> (x : Int) -> Int
+: Int
+
+| -- a goal takes the type wanted where it is, inferred where nothing is wanted
+| both : (a : Int) -> (b : Bool) -> String
+| both a b = let c = a + 1 in ?here
+|
+| (both 1 True, ?anything)
+warning: goal ?here
+  3:29-34 ?here : String
+  help: in scope:
+      a : Int  (grade 0..∞)
+      b : Bool  (grade 0..∞)
+      c : Int
+warning: goal ?anything
+  5:15-24 ?anything : ?0
+  help: in scope:
+      both : (a : Int) -> (b : Bool) -> String
+error: unsolved metavariable
+  5:1-25 could not infer the implicit argument b
+  help: add a type annotation to pin it down
+
+| -- a goal is not a pattern
+| f : Int -> Int
+| f ?x = 1
+|
+| f 2
+error: parse error
+  3:6-7 found '='
+
+| -- matching what a resumption answers resumes it once, however many fields the pattern takes apart
+| effect Tell where
+|   tell : Int -> ()
+|
+| told : {a : Type} -> (body : (u : ()) -> a ! {Tell | e}) -> (a, List Int) ! e
+| told body = handle body () with
+|   return x -> (x, Nil)
+|   tell n k -> case k () of
+|     (x, said) -> (x, n :: said)
+|
+| told (\u -> let a = tell 1 in let b = tell 2 in 3)
+Tell : Effect
+tell : Int -> () ! Tell
+told : {e : Effect} -> {a : Type} -> (body : [1] (u : ()) -> a ! {Tell | e}) -> (a, List Int) ! e
+: (Int, List Int)
+
+| -- an instance whose type is in error (the constructor Debug where the trait was) makes no other search ambiguous
+| @derive(Debug)
+| data Level = Debug | Info
+|
+| use Level.*
+|
+| small : Int -> Bool
+| small n = n <= 1
+|
+| small 0
+error: Debug is not a record
+  3:1-26 fields, `{ x = .. }`, are for a type declared with `record`
+error: this is not a function
+  3:1-26 it has type Level, so it cannot be applied
+
+| -- Std.Log: lines captured by a handler, in order, with their levels
+| use Std.Log as Log
+| use Std.Log (Level)
+|
+| Log.captured (\u -> let a = Log.info "one" in let b = Log.atLeast Level.Warn (\v -> let c = Log.debug "dropped" in Log.warn "two") in 7)
+: (Int, List (Level, String))
+
+| -- Std.Log unhandled: the runtime writes each line to standard error, and the program goes on
+| use Std.Log as Log
+|
+| main : () -> () ! Eff
+| main u = let a = Log.info "starting" in let b = Log.error "something went wrong" in putStrLn "done"
+main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+
+| -- a constructor with an implicit argument boxed inside a pair: given its argument, then boxed
+| x : (Maybe Int [], Int)
+| x = ([Nothing], 1)
+|
+| x
+x : (Maybe Int [], Int)
+: (Maybe Int [], Int)
+
+| -- float literals with more digits than a machine integer holds, each the nearest float
+| (0.000000000060771005063039659766, 0.00000000000000000000202226624879595063154, 123456789012345678901234567890.5)
+: (Float, Float, Float)
+
+| use Maybe.*
+| use Box.*
+|
+| data Box = Just Int | Empty
+|
+| unbox : Box -> Int
+| unbox (Just n) = n
+| unbox Empty = 0
+|
+| let f = \x -> case x of { Just n -> 1; _ -> 0 } in 2
+error: ambiguous `Just`: 2 of the candidates in scope fit `?0`
+  10:27-33 which one is meant?
+  help: candidates in scope:
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude  (fits)
+      Box.Just : (_ : [1] Int) -> Box, from this module  (fits)
+    say which with a type annotation, or write it in full, as `Maybe.Just`
+error: unsolved metavariable
+  10:9-48 could not infer the type of the binder x
+  help: add a type annotation to pin it down
+
+| use Maybe.*
+| use Box.*
+|
+| data Box = Just Int | Empty
+|
+| unbox : Box -> Int
+| unbox (Just n) = n
+| unbox Empty = 0
+|
+| v = Just 7
+|
+| unbox v
+error: ambiguous `Just`: 2 of the candidates in scope fit here
+  10:5-9 which one is meant?
+  help: candidates in scope:
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude  (fits)
+      Box.Just : (_ : [1] Int) -> Box, from this module  (fits)
+    say which with a type annotation, or write it in full, as `Maybe.Just`
+
+| use Maybe.*
+| use Box.*
+|
+| data Box = Just Int | Empty
+|
+| unbox : Box -> Int
+| unbox (Just n) = n
+| unbox Empty = 0
+|
+| f : Bool -> Bool
+| f b = b
+|
+| f (Just 1)
+error: no `Just` in scope has the type needed here, `Bool`
+  13:4-8 used here
+  help: candidates in scope:
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude
+      Box.Just : (_ : [1] Int) -> Box, from this module
+
+| use Maybe.*
+| use Box.*
+|
+| data Box = Just Int | Empty
+|
+| unbox : Box -> Int
+| unbox (Just n) = n
+| unbox Empty = 0
+|
+| g : Bool -> Int
+| g (Just n) = n
+| g _ = 0
+|
+| g True
+error: no `Just` in scope has the type needed here, `Bool`
+  11:4-10 used here
+  help: candidates in scope:
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude
+      Box.Just : (_ : [1] Int) -> Box, from this module
+
+| use Maybe.*
+| use Box.*
+|
+| data Box = Just Int | Empty
+|
+| unbox : Box -> Int
+| unbox (Just n) = n
+| unbox Empty = 0
+|
+| use Std.Collections.List (length)
+| use Shape.*
+|
+| data Shape = Circle Int
+|
+| length : Shape -> Int
+| length (Circle r) = r
+|
+| length (Just 5)
+error: no `length` in scope fits here
+  18:1-7 used here
+  help: candidates in scope:
+      length : (_ : [1] Shape) -> Int, from this module
+      length : {a : Type} -> (_ : [0..1] List a) -> Int, from `Std.Collections.List`
+
+| -- the checker's rarer errors, each said as both say it
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data Eq : Nat -> Nat -> Type where
+|   Refl : Eq x x
+|
+| use Eq.*
+|
+| same : (n : [] Nat) -> (m : [0] Nat) -> (p : [0..1] Eq n m) -> Nat
+| same n .Z Refl = n
+error: dot pattern does not match
+  12:9-10 matching has worked out that this is n, not Z
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data Vec : Nat -> Type -> Type where
+|   Nil : Vec Z a
+|   Cons : a -> Vec n a -> Vec (S n) a
+|
+| use Vec.*
+|
+| f : Nat -> Nat
+| f n = f n
+|
+| g : Vec (f Z) Int -> Int
+| g Nil = 0
+| g (Cons x xs) = 1
+error: f may not terminate
+  12:1-10 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+error: cannot tell whether this pattern applies
+  15:1-10 it needs f Z and Z to be equal, and they are neither the same nor different
+error: cannot tell whether this pattern applies
+  15:1-10 it needs f Z and S n to be equal, and they are neither the same nor different
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data Is : Nat -> Type where
+|   Mk : (n : Nat) -> Is n
+|
+| use Is.*
+|
+| f : Nat -> Nat
+| f n = f n
+|
+| h : (n : [] Nat) -> Is (f n) -> Int
+| h n (Mk Z) = 0
+| h n (Mk m) = 1
+error: f may not terminate
+  11:1-10 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+error: this cannot be matched on
+  14:9-10 it is f n, which is neither a variable nor a constructor
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| f : (n : [0..1] Nat) -> Int
+| f Z = 1
+| f n m = 2
+error: equations with different numbers of arguments
+  7:1-10 this one has 2, but the first has 1
+
+| f : Int -> Int
+| f 1 2 = 3
+error: too many patterns
+  2:5-6 what is left to match has type Int, which is not a function
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data T : Nat -> Type where
+|   C : Nat -> Nat
+error: C does not build a T
+  6:7-17 a constructor's type ends in T, applied to its parameters and then its indices
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data T (a : Type) : Nat -> Type where
+|   C : T Int Z
+error: C does not build a T
+  6:7-14 a constructor's type ends in T, applied to its parameters and then its indices
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data T : Nat -> Nat where
+error: parse error
+  5:21-26 found '} (virtual)'
+
+| data Box : Type where
+|   Box : {a : Type} -> a -> Box
+error: field too large for its data type
+  2:14-18 this field's type lives in Type 1, but Box lives in Type
+  help: a data type lives in Type, so its fields must be types in Type, unless its kind says it lives higher, as a record's or a trait's with a field that is a type does
+
+| data U = U Type
+error: field too large for its data type
+  1:12-16 this field's type lives in Type 1, but U lives in Type
+  help: a data type lives in Type, so its fields must be types in Type, unless its kind says it lives higher, as a record's or a trait's with a field that is a type does
+
+| data T : Type where
+|   C : Int -> {a : Type} -> T
+error: unsupported implicit argument of C
+  2:7-29 a constructor's implicit arguments come first, and are erased
+error: field too large for its data type
+  2:19-23 this field's type lives in Type 1, but T lives in Type
+  help: a data type lives in Type, so its fields must be types in Type, unless its kind says it lives higher, as a record's or a trait's with a field that is a type does
+
+| xs : Int ! Div
+| xs = xs
+error: effects belong to a function type
+  1:6-15 write this after an arrow, as in a -> b ! e
+
+| effect Ask where
+|   ask : () -> Int
+|
+| handle ask () with
+|   ask _ k -> k 1
+|   ask _ k -> k 2
+error: ask is handled twice
+  6:3-6 this clause can never be taken
+
+| effect Ask where
+|   ask : () -> Int
+|
+| handle ask () with
+|   ask k -> k 1
+error: ask's clause names 2 things
+  5:3-6 ask x k -> .., for its argument and the resumption
+
+| effect Ask where
+|   ask : () -> Int
+|
+| handle ask () with
+|   return x y -> x
+|   ask _ k -> k 1
+error: a return clause names one thing
+  5:3-9 return x -> .., for the value it is given
+
+| effect Calc where
+|   add2 : Int -> Int -> Int
+|   neg : Int -> Int
+|
+| handle add2 1 2 with
+|   add2 a k -> k a
+|   neg n k -> k n
+error: add2's clause names 3 things
+  6:3-7 add2 x y k -> .., for its arguments and the resumption
+
+| effect S a where
+|   get : () -> a
+|
+| f : () -> Int ! {S Int, S Bool}
+| f u = get ()
+|
+| handle f () with
+|   get _ k -> k 1
+error: a row has one S at most
+  4:17-32 this has both S Bool and S Int, and a handler of either would answer the operations of both
+  help: an operation is told by its name, not by its effect's parameters: keep the two in one S (of a pair, say), or make one of them an effect of its own
+error: which S?
+  7:1-8:17 the handled computation has the effects {S Bool, S Int}
+
+| @seq(nil = Cons, cons = Nil)
+| data L a = Nil | Cons a (L a)
+|
+| use L.*
+|
+| Nil
+error: L cannot be built with #[..]
+  2:1-30 Cons is the empty sequence, so it has 0 fields; Cons has 2
+
+| @native
+| arrayLen : {a : Type} -> Array a -> Int -> Int
+|
+| 1
+error: @native is for the prelude and Std
+  2:1-47 a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything
+  help: the prelude and Std declare every native there is; use theirs
+
+| main : Int
+| main = 3
+error: main has the wrong type
+  2:1-9 main is Int
+  help: main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff
+
+| effect Ask where
+|   ask : () -> Int
+|
+| main () = printInt (ask ())
+error: main has the wrong type
+  4:1-28 main is () -> () ! {Console, Ask}
+  help: main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff
+
+| (\(x : [1] Int) -> x) : (x : [2] Int) -> Int
+error: binder grade does not match the expected function type
+  1:2-21 x is written with grade 1, but the type says 2
+
+| \(x : [2..1] Int) -> x
+error: empty grade range
+  1:8-12 2 is greater than 1, so no number of uses lies between them
+
+| (\(x : Bool) -> 1) : Int -> Int
+error: binder annotation does not match the expected argument type
+  1:8-12 expected Int, but the binder says Bool
+
+| data Bad = Bad (Bad -> Int)
+error: Bad is not strictly positive
+  1:17-27 it appears to the left of an arrow in this field of Bad
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| data Bad a = Bad (Bad (Bad a))
+error: Bad is not strictly positive
+  1:19-30 it appears in an argument of itself in this field of Bad
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| data Neg a = Neg (a -> Int)
+| use Neg.*
+| data Bad = Bad (Neg Bad)
+error: Bad is not strictly positive
+  3:17-24 it appears inside Neg, whose parameter is not strictly positive, in this field of Bad
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| data Bad = Bad (List (Bad -> Int))
+error: Bad is not strictly positive
+  1:17-34 it appears to the left of an arrow in this field of Bad
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| trait Describe (a : Type) where
+|   describe : a -> String
+|
+| instance Describe Int where
+|   describe n = showInt n
+|
+| instance Describe Int where
+|   describe n = ""
+|
+| 1
+error: this instance Describe Int overlaps another
+  7:1-8:18 the instance Describe Int is for the same types
+  help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
+
+| trait Describe (a : Type) where
+|   describe : a -> String
+|
+| instance Describe Int where
+|   describe n = showInt n
+|
+| instance Describe a => Describe (List a) where
+|   describe xs = "a list"
+|
+| instance Describe (List Int) where
+|   describe xs = "ints"
+|
+| 1
+error: this instance Describe (List Int) overlaps another
+  10:1-11:23 the instance {a : Type} -> Describe a => Describe (List a) is for the same types
+  help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
+
+| instance PartialEq Unit where
+|   x == y = True
+|
+| 1
+error: an instance PartialEq () cannot be here
+  1:1-2:16 neither the trait, from the prelude, nor the type it is for is this package's
+  help: an instance lives with its trait or with its type, so that no two packages give the same one; a named instance, `instance name : ..`, may live anywhere, and is given by hand, `f @{name}`
+error: this instance PartialEq () overlaps another
+  1:1-2:16 the instance PartialEq () is for the same types
+  help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
+
+| use Std.Collections.Array
+|
+| instance PartialEq (Array Int) where
+|   x == y = True
+|
+| 1
+error: an instance PartialEq (Array Int) cannot be here
+  3:1-4:16 neither the trait, from the prelude, nor the type it is for is this package's
+  help: an instance lives with its trait or with its type, so that no two packages give the same one; a named instance, `instance name : ..`, may live anywhere, and is given by hand, `f @{name}`
+error: this instance PartialEq (Array Int) overlaps another
+  3:1-4:16 the instance {a : Type} -> PartialEq a => PartialEq (Array a) is for the same types
+  help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
+
+| id : {a : Type} -> a -> a
+| id x = x
+|
+| id Type
+error: universe too large
+  4:1-3 the implicit argument a must be a type in Type, but here it would be Type 1, which is in Type 2
+
+| effect Ask where
+|   ask : () -> Int
+|
+| effect Choose where
+|   @many flip : () -> Bool
+|
+| compose : {e : Effect} -> (f : Int -> Int ! e) -> (g : Int -> Int ! e) -> (n : Int) -> Int ! e
+| compose f g n = f (g n)
+|
+| pick : Int -> Int ! Choose
+| pick n = if flip () then n else 0
+|
+| addAsk : Int -> Int ! Ask
+| addAsk n = n + ask ()
+|
+| both : Int -> Int ! {Ask, Choose}
+| both n = compose pick addAsk n
+error: these effects may be resumed more than once
+  17:10-17 the implicit argument e stands for effects resumed at most once, and Choose has an operation declared @many
+  help: a row variable takes effects resumed at most once unless it says otherwise: bind it as {e : Effect []}
+
+| data T = A
+| data T = B
+error: duplicate binding of T
+  2:6-7 bound again here
+  1:6-7 first bound here
+
+| effect E where
+|   go : Unit -> Int
+| effect E where
+|   go2 : Unit -> Int
+error: duplicate binding of E
+  3:8-9 bound again here
+  1:8-9 first bound here
+
+| effect E where
+|   go : Unit -> Int
+|   go : Unit -> Int
+error: duplicate binding of go
+  3:3-5 bound again here
+  2:3-5 first bound here
+
+| @native
+| thing : Int
+|
+| @native
+| thing : Int
+error: duplicate binding of thing
+  5:1-6 bound again here
+  2:1-6 first bound here
+error: @native is for the prelude and Std
+  2:1-12 a native is whatever its declaration says it is, so a program declares none of its own: thing as another type could prove anything
+  help: the prelude and Std declare every native there is; use theirs
+error: @native is for the prelude and Std
+  5:1-12 a native is whatever its declaration says it is, so a program declares none of its own: thing as another type could prove anything
+  help: the prelude and Std declare every native there is; use theirs
+
+| -- a library's linear definition, which any module could use twice
+| use Std.Collections.MArray (MArray, new)
+|
+| x : Int
+| x = 1
+|
+| grid : MArray Int
+| grid = new 1 0
+error: a linear value at the top level
+  8:1-15 grid is of type MArray Int, which is linear, and every use of a top-level definition shares it
+  help: make it a function, so that each call makes one of its own
+
+| -- a literal at a type with an `Integer` instance, Std's `Nat`, read
+| -- through it, in a term and in a type
+| use Std.Num.Nat (Nat, toInt)
+| use Std.Collections.Vec (Vec)
+|
+| next : Nat -> Nat
+| next n = n + 1
+|
+| pair : {a : Type} -> a -> a -> Vec (0 + 2) a
+| pair x y = Vec.Cons x (Vec.Cons y Vec.Nil)
+|
+| toInt (next 2)
+next : (_ : [1] Nat) -> Nat
+pair : {a : Type} -> (_ : [1] a) -> (_ : [1] a) -> Vec (S (S Z)) a
+: Int
+
+| -- resuming in a function the handler gives back, where nothing gave that
+| -- function's type a row: the rest of the computation's effects (Div) are
+| -- not allowed there
+| effect Store where
+|   load : () -> Int
+|   save : Int -> ()
+|
+| count : () -> Int ! {Store, Div}
+| count u = let n = load () in if n == 0 then n else let v = save (n - 1) in count ()
+|
+| run : (n : Int) -> Int ! Div
+| run n = (handle count () with
+|   return x -> \(s : Int) -> x
+|   load u k -> \(s : Int) -> k s s
+|   save t k -> \(s : Int) -> k () t) n
+error: resuming this Store handler does what its clauses may not
+  12:10-15:35 resuming runs the rest of the handled computation, which has the effects Div
+  help: a clause that gives back a function and resumes in it needs that function's type to allow them: give the handler a signature, as Std.State's `threaded` has
+
+| op : String -> Int
+| op "+" = 1
+| op "-" = 2
+| op "" = 3
+| op _ = 0
+|
+| letter : Char -> Int
+| letter 'a' = 1
+| letter 'é' = 2
+| letter _ = 0
+|
+| half : Float -> Int
+| half 0.5 = 1
+| half _ = 0
+|
+| half32 : Float32 -> Int
+| half32 0.5 = 1
+| half32 _ = 0
+|
+| small : Int8 -> Int
+| small 5 = 1
+| small _ = 0
+|
+| unit : () -> Int
+| unit () = 1
+|
+| word : (s : String) -> Int
+| word s = case s of
+|   "rock" -> 1
+|   "paper" -> 2
+|   _ -> 0
+|
+| op "-" + op "+" * 10 + op "" * 100 + op "x" * 1000 + letter 'é' * 10000 + letter 'a' * 100000 + letter 'z' + half 0.5 * 1000000 + half 1.0 + half32 0.5 * 10000000 + small 5 * 100000000 + small 6 + unit () * 1000000000 + word "paper" * 10000000000 + word "scissors"
+op : String -> Int
+letter : Char -> Int
+half : (_ : [1] Float) -> Int
+half32 : (_ : [1] Float32) -> Int
+small : (_ : [1] Int8) -> Int
+unit : () -> Int
+word : (s : String) -> Int
+: Int
+
+| effect Tick where
+|   tick : Int -> ()
+|
+| type : Int
+| type = 1
+|
+| Point : Type
+| Point = (Int, Int)
+|
+| three : () -> () ! Tick
+| three u =
+|   let _ = tick 1
+|       _ = tick 2
+|       do = type + 1
+|   in tick do
+|
+| (handle three () with
+|   return _ -> \(s : Int) -> s
+|   tick n k -> \(s : Int) -> k () (s * 10 + n)) 0
+Tick : Effect
+tick : Int -> () ! Tick
+type : Int
+Point : Type
+three : () -> () ! Tick
+: Int
+
+| infixl 6 <+>
+| infixr 5 <:>
+| infix 4 ===
+|
+| (<+>) : Int -> Int -> Int
+| a <+> b = a * 10 + b
+|
+| (<:>) : Int -> List Int -> List Int
+| x <:> xs = x :: xs
+|
+| (===) : Int -> Int -> Bool
+| a === b = a == b
+|
+| double : (n : Int) -> Int
+| double n = n * 2
+|
+| (1 <+> 2 <+> 3, 1 <+> 2 * 3, 1 <:> 2 <:> Nil, 1 + 1 === 2, 3 |> double |> (+ 1), double <| 1 + 2, (+ 1) 2, (10 -) 3, (- 1) 10, (* 2 + 3) 4, (1 <+>) 5, (:: Nil) 7)
+<+> : (_ : [1] Int) -> (_ : [1] Int) -> Int
+<:> : (_ : [1] Int) -> (_ : [1] List Int) -> List Int
+=== : Int -> Int -> Bool
+double : (n : [1] Int) -> Int
+: (Int, Int, List Int, Bool, Int, Int, Int, Int, Int, Int, Int, List Int)
+
+| record Point = { x : Int, y : Int }
+|
+| sum : (p : Point) -> Int
+| sum (Point { x, y }) = x + y
+|
+| make : (x : Int) -> (y : Int) -> Point
+| make x y = Point { x, y }
+|
+| moved : (p : Point) -> (x : Int) -> Point
+| moved p x = { p | x, y = 10 }
+|
+| swapped : (p : Point) -> Point
+| swapped p = let x = p.y; y = p.x in { p | x, y }
+|
+| (sum (make 1 2), (moved (make 1 2) 5).y, sum (moved (make 1 2) 5), (swapped (make 1 2)).x, sum (Point { x = 3, y = 4 }))
+Point : Type
+Point.Point : (x : [1] Int) -> (y : [1] Int) -> Point
+Point.x : (self : [0..1] Point) -> Int
+Point.y : (self : [0..1] Point) -> Int
+sum : (p : [1] Point) -> Int
+make : (x : [1] Int) -> (y : [1] Int) -> Point
+moved : (p : [0..1] Point) -> (x : [1] Int) -> Point
+swapped : (p : Point) -> Point
+: (Int, Int, Int, Int, Int)
+
+| area : (w : Int) -> (h : Int) -> Int
+| area w h = inner * 2
+|   where inner = w * h
+|
+| sign : (n : Int) -> Int
+| sign n
+|   | m < 0 = 0 - 1
+|   | m == 0 = 0
+|   | otherwise = 1
+|   where
+|     m = n * 3
+|
+| hyp : (a : Int) -> (b : Int) -> Int
+| hyp a b = sq a + sq b
+|   where
+|     sq : Int -> Int
+|     sq x = x * x
+|
+| (area 2 3, sign (0 - 4), sign 0, sign 5, hyp 3 4)
+area : (w : [1] Int) -> (h : [1] Int) -> Int
+sign : (n : Int) -> Int
+hyp : (a : Int) -> (b : Int) -> Int
+: (Int, Int, Int, Int, Int)
+
+| down : (n : Int) -> Int
+| down n = if n <= 0 then 0 else down (n - 1)
+|
+| sumTo : (n : Int) -> (acc : Int) -> Int
+| sumTo n acc
+|   | n < 1 = acc
+|   | otherwise = sumTo (n - 1) (acc + n)
+|
+| up : (i : Int) -> (n : Int) -> Int
+| up i n = if i < n then up (i + 1) n else i
+|
+| upTo : (i : Int) -> Int
+| upTo i = if i >= 10 then i else upTo (i + 2)
+|
+| halves : (n : Int) -> Int
+| halves n = if n > 0 then 1 + halves (n - 2) else 0
+|
+| (down 3, sumTo 4 0, up 0 5, upTo 3, halves 7)
+down : (n : Int) -> Int
+sumTo : (n : Int) -> (acc : [1] Int) -> Int
+up : (i : Int) -> (n : Int) -> Int
+upTo : (i : Int) -> Int
+halves : (n : Int) -> Int
+: (Int, Int, Int, Int, Int)
+
+| infixl 7 `times`
+|
+| times : Int -> Int -> Int
+| a `times` b = a * b
+|
+| plus : Int -> Int -> Int
+| plus a b = a + b
+|
+| loop : (n : Int) -> Bool ! Div
+| loop n = loop n
+|
+| safe : (n : Int) -> Bool ! Div
+| safe n = n > 0 or loop n
+|
+| careful : (n : Int) -> Bool ! Div
+| careful n = n < 0 and loop n
+|
+| (safe 1, careful 1, True and False or True, 1 < 2 and 2 < 3, 1 `plus` 2 `times` 3, (`plus` 10) 5, (10 `plus`) 1)
+times : (_ : [1] Int) -> (_ : [1] Int) -> Int
+plus : (_ : [1] Int) -> (_ : [1] Int) -> Int
+loop : (n : [1] Int) -> Bool ! Div
+safe : (n : Int) -> Bool ! Div
+careful : (n : Int) -> Bool ! Div
+: (Bool, Bool, Bool, Bool, Int, Int, Int)
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data LTE : Nat -> Nat -> Type where
+|   LTEZero : LTE Z n
+|   LTESucc : LTE n m -> LTE (S n) (S m)
+|
+| use LTE.*
+|
+| -- no equation for `Z (S m) _`: `LTE (S m) Z` has no constructor it can be
+| minus : (n m : Nat) -> LTE m n -> Nat
+| minus n Z LTEZero = n
+| minus (S n) (S m) (LTESucc q) = minus n m q
+|
+| -- and one a constructor of the third argument could be is missing
+| lacking : (n m : Nat) -> LTE m n -> Nat
+| lacking n Z LTEZero = n
+|
+| minus (S (S (S Z))) (S Z) (LTESucc LTEZero)
+error: the patterns do not cover every case
+  18:1-24 missing: _ (S _) _
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Eq x x
+|
+| use Eq.*
+|
+| data Void
+|
+| -- no value matches `Refl` here, and no equation before it covers it
+| zeroNotSucc : Eq Z (S n) -> Void
+| zeroNotSucc Refl = zeroNotSucc Refl
+|
+| said : Eq Z (S n) -> Void
+| said Refl impossible
+|
+| -- one the equation before it covers is unreachable
+| covered : Nat -> Int
+| covered _ = 1
+| covered Z = 2
+|
+| covered Z
+warning: impossible case
+  14:1-36 no value matches these patterns, so this case cannot happen
+  help: say so with `impossible` in place of its right-hand side
+warning: unreachable
+  22:1-14 the cases before this one cover everything it matches
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Eq : {a : Type} -> a -> a -> Type
+Eq.Refl : {a : Type} -> {x : a} -> Eq a x x
+Void : Type
+zeroNotSucc : {n : Nat} -> (_ : [1] Eq Nat Z (S n)) -> Void
+said : {n : Nat} -> (_ : [1] Eq Nat Z (S n)) -> Void
+covered : (_ : [0..1] Nat) -> Int
+: Int
+
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : Eq x x
+|
+| use Eq.*
+|
+| -- the type of `x` and `y`, which nothing says, is bound in front of them
+| sym : Eq x y -> Eq y x
+| sym Refl = Refl
+|
+| trans : Eq x y -> Eq y z -> Eq x z
+| trans Refl Refl = Refl
+|
+| -- (named so as not to be `a` or `b`)
+| swapped : Eq a b -> Eq b a
+| swapped p = sym p
+|
+| data NonEmpty : {a : Type} -> List a -> Type where
+|   IsNonEmpty : NonEmpty (x :: xs)
+|
+| use NonEmpty.*
+|
+| first : (xs : List a) -> NonEmpty xs -> a
+| first (x :: _) IsNonEmpty = x
+|
+| (trans (sym (Refl : Eq True True)) Refl, first (5 :: Nil) IsNonEmpty)
+Eq : {a : Type} -> a -> a -> Type
+Eq.Refl : {a : Type} -> {x : a} -> Eq a x x
+sym : {a : Type} -> {x : a} -> {y : a} -> (_ : [1] Eq a x y) -> Eq a y x
+trans : {a : Type} -> {x : a} -> {y : a} -> {z : a} -> (_ : [1] Eq a x y) -> (_ : [1] Eq a y z) -> Eq a x z
+swapped : {c : Type} -> {a : c} -> {b : c} -> (_ : [1] Eq c a b) -> Eq c b a
+NonEmpty : {a : Type} -> List a -> Type
+NonEmpty.IsNonEmpty : {a : Type} -> {x : a} -> {xs : List a} -> NonEmpty a (:: a x xs)
+first : {a : Type} -> (xs : [0..1] List a) -> (_ : [1] NonEmpty a xs) -> a
+: (Eq Bool True True, Int)
+
+| data Ok : Bool -> Type where
+|   Yes : Ok True
+| use Ok.*
+|
+| -- a local signature still waiting for what its number is, and one that is not
+| g : Int -> Int
+| g k =
+|   let h : (p : [] Ok (n < 3)) -> Int
+|       h p = k
+|    in h {2} Yes
+|
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : Eq x x
+|
+| turned : Int -> Eq True True
+| turned k =
+|   let sym : Eq x y -> Eq y x
+|       sym Eq.Refl = Eq.Refl
+|    in sym Eq.Refl
+|
+| (g 4, turned 1)
+Ok : Bool -> Type
+Ok.Yes : Ok True
+g : (_ : [1] Int) -> Int
+Eq : {a : Type} -> a -> a -> Type
+Eq.Refl : {a : Type} -> {x : a} -> Eq a x x
+turned : (_ : [0..1] Int) -> Eq Bool True True
+: (Int, Eq Bool True True)
+
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : Eq x x
+| use Eq.*
+|
+| -- the type of `x` is the lambda's to find, not `g`'s to bind
+| f = \x ->
+|   let g : Eq x y -> Int
+|       g p = 1
+|    in x + 1
+|
+| f 2
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Eq : {a : Type} -> a -> a -> Type
+Eq.Refl : {a : Type} -> {x : a} -> Eq a x x
+f : (x : [1] Int) -> Int
+: Int
+
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : Eq x x
+| use Eq.*
+|
+| -- which would otherwise prove anything
+| wrong : Eq Z (S Z)
+| wrong = (\x ->
+|   let g : Eq x y -> Int
+|       g p = 1
+|    in x) Z
+|
+| wrong
+error: type mismatch
+  10:9-13:11 expected Eq Nat Z (S Z), but this has type Nat
+
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data LTE : Nat -> Nat -> Type where
+|   LTEZero : LTE Z n
+|   LTESucc : LTE n m -> LTE (S n) (S m)
+| use LTE.*
+|
+| -- an equation after others that matches nothing is not covered by them
+| f : (n : Nat) -> LTE n Z -> Int
+| f Z _ = 1
+| f (S n) (LTESucc q) = 2
+|
+| -- and one that they do cover is
+| g : (n : Nat) -> LTE Z n -> Int
+| g Z LTEZero = 1
+| g (S n) _ = 2
+| g (S (S n)) LTEZero = 3
+|
+| (f Z LTEZero, g (S Z) LTEZero)
+warning: impossible case
+  12:1-24 no value matches these patterns, so this case cannot happen
+  help: say so with `impossible` in place of its right-hand side
+warning: unreachable
+  18:1-24 the cases before this one cover everything it matches
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+LTE : Nat -> Nat -> Type
+LTE.LTEZero : {n : Nat} -> LTE Z n
+LTE.LTESucc : {n : Nat} -> {m : Nat} -> (_ : [1] LTE n m) -> LTE (S n) (S m)
+f : (n : [0..1] Nat) -> (_ : [0..1] LTE n Z) -> Int
+g : (n : [0..1] Nat) -> (_ : [0..1] LTE Z n) -> Int
+: (Int, Int)
+
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data LTE : Nat -> Nat -> Type where
+|   LTEZero : LTE Z n
+|   LTESucc : LTE n m -> LTE (S n) (S m)
+| use LTE.*
+|
+| -- a case that cannot happen is not held to what the others use
+| keep : (n m : Nat) -> (x : [1] Int) -> (p : [1] LTE m n) -> (Int, LTE m n)
+| keep n Z x LTEZero = (x, LTEZero)
+| keep (S n) (S m) x (LTESucc q) = (x, LTESucc q)
+|
+| keep (S Z) (S Z) 4 (LTESucc LTEZero)
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+LTE : Nat -> Nat -> Type
+LTE.LTEZero : {n : Nat} -> LTE Z n
+LTE.LTESucc : {n : Nat} -> {m : Nat} -> (_ : [1] LTE n m) -> LTE (S n) (S m)
+keep : (n : [0..1] Nat) -> (m : [0..1] Nat) -> (x : [1] Int) -> (p : [1] LTE m n) -> (Int, LTE m n)
+: (Int, LTE (S Z) (S Z))
+
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+|
+| use P.*
+|
+| onInt : {n : Int} -> P n -> Int
+| onInt p = 1
+|
+| f : P x -> Int
+| f p = onInt p
+|
+| f (MkP {Int} {3})
+error: type mismatch
+  10:13-14 expected P Int (?0 a x p), but this has type P a x
+  help: nothing in the signature says the type of `x`, so it is any type; write `{x : Int} ->` to say
+error: unsolved metavariable
+  10:7-12 could not infer the implicit argument n
+  help: add a type annotation to pin it down
+
+| data P1 : {a : Type 1} -> a -> Type where
+|   MkP1 : P1 x
+|
+| a : P1 Int
+| a = P1.MkP1
+|
+| 1
+P1 : {a : Type 1} -> a -> Type
+P1.MkP1 : {a : Type 1} -> {x : a} -> P1 a x
+a : P1 Type Int
+: Int
+
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+|
+| use P.*
+|
+| data Some : Type where
+|   MkSome : P x -> Some
+|
+| Some.MkSome (MkP {Int} {3})
+error: field too large for its data type
+  7:12-23 this field's type lives in Type 1, but Some lives in Type
+  help: a data type lives in Type, so its fields must be types in Type, unless its kind says it lives higher, as a record's or a trait's with a field that is a type does
+  help: nothing in the signature says the type of `x`, so it is any type; write `{x : Int} ->` to say
+
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+|
+| use P.*
+|
+| f : P x -> Int
+| f p = 1
+|
+| f {3} (MkP {Int} {3})
+error: type mismatch
+  9:4-5 expected Type, but this has type Int
+
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+|
+| use P.*
+|
+| f : P x -> Int
+| f p = 1
+|
+| f {Int} {3} (MkP {Int} {3})
+P : {a : Type} -> a -> Type
+P.MkP : {a : Type} -> {x : a} -> P a x
+f : {a : Type} -> {x : a} -> (_ : [0..1] P a x) -> Int
+: Int
+
+| data Nat = Z | S Nat
+|
+| use Nat.*
+|
+| data PL : {a : Type} -> List a -> Type where
+|   MkPL : {a : Type} -> {xs : List a} -> PL xs
+|
+| use PL.*
+|
+| f : PL xs -> Int
+| f p = 1
+|
+| g : PL (x :: xs) -> PL xs
+| g p = MkPL
+|
+| f (g (MkPL {Nat} {Z :: Nil}))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+PL : {a : Type} -> List a -> Type
+PL.MkPL : {a : Type} -> {xs : List a} -> PL a xs
+f : {a : Type} -> {xs : List a} -> (_ : [0..1] PL a xs) -> Int
+g : {a : Type} -> {x : a} -> {xs : List a} -> (_ : [0..1] PL a (:: a x xs)) -> PL a xs
+: Int
+
+| data PL : {a : Type} -> List a -> Type where
+|   MkPL : {a : Type} -> {xs : List a} -> PL xs
+|
+| use PL.*
+|
+| k : {ys : List Int} -> PL ys -> Int
+| k p = 2
+|
+| h : PL xs -> Int
+| h p = k p
+|
+| 1
+error: type mismatch
+  10:9-10 expected PL Int (?0 a xs p), but this has type PL a xs
+  help: nothing in the signature says what `a` is in the type of `xs`, `List a`, so it is any type; write `{xs : List Int} ->` to say
+error: unsolved metavariable
+  10:7-8 could not infer the implicit argument ys
+  help: add a type annotation to pin it down
+
+| data Nat = Z | S Nat
+| use Nat.*
+| data Vec : Nat -> Type -> Type where
+|   Nil : Vec Z a
+|   Cons : a -> Vec n a -> Vec (S n) a
+| data Q : {n : Nat} -> {a : Type} -> Vec n a -> Type where
+|   MkQ : {n : Nat} -> {a : Type} -> {v : Vec n a} -> Q v
+| use Q.*
+|
+| f : Q v -> Int
+| f q = 1
+|
+| g : Q (Vec.Cons x v) -> Q v
+| g q = MkQ
+|
+| h : (b : Q v) -> Q v -> Int
+| h b q = f b + f q
+|
+| f (MkQ {Z} {Int} {Vec.Nil}) + f (MkQ {S Z} {Nat} {Vec.Cons Z Vec.Nil}) + f {Int} {Z} {Vec.Nil} MkQ
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Vec : Nat -> Type -> Type
+Vec.Nil : {a : Type} -> Vec Z a
+Vec.Cons : {a : Type} -> {n : Nat} -> (_ : [1] a) -> (_ : [1] Vec n a) -> Vec (S n) a
+Q : {n : Nat} -> {a : Type} -> Vec n a -> Type
+Q.MkQ : {n : Nat} -> {a : Type} -> {v : Vec n a} -> Q n a v
+f : {a : Type} -> {n : Nat} -> {v : Vec n a} -> (_ : [0..1] Q n a v) -> Int
+g : {a : Type} -> {n : Nat} -> {x : a} -> {v : Vec n a} -> (_ : [0..1] Q (S n) a (Cons a n x v)) -> Q n a v
+h : {a : Type} -> {n : Nat} -> {v : Vec n a} -> (b : [0..1] Q n a v) -> (_ : [0..1] Q n a v) -> Int
+: Int
+
+| data Nat = Z | S Nat
+| use Nat.*
+| data Vec : Nat -> Type -> Type where
+|   Nil : Vec Z a
+|   Cons : a -> Vec n a -> Vec (S n) a
+| data Q : {n : Nat} -> {a : Type} -> Vec n a -> Type where
+|   MkQ : {n : Nat} -> {a : Type} -> {v : Vec n a} -> Q v
+| use Q.*
+|
+| k : {v : Vec Z Int} -> Q v -> Int
+| k q = 2
+|
+| f : Q v -> Int
+| f q = k q
+|
+| f (MkQ {Z} {Int} {Vec.Nil})
+error: type mismatch
+  14:9-10 expected Q Z Int (?0 a n v q), but this has type Q n a v
+  help: nothing in the signature says what `a` is in the type of `v`, `Vec n a`, so it is any type; write `{v : Vec n Int} ->` to say
+  help: nothing in the signature says what `n` is in the type of `v`, `Vec n a`, so it is any `Nat`; write `{v : Vec .. a} ->` to say
+error: unsolved metavariable
+  14:7-8 could not infer the implicit argument v
+  help: add a type annotation to pin it down
+
+| -- what waits for a proof does nothing until it has one: a native, a function and a lambda, each with only erased arguments to come
+| part : {b : Type} -> (ys : Array b) -> (d : b) -> (i : Int) -> (f : ((ok : [0] InBounds i (arrayLen ys)) -> b)) -> b
+| part ys d i f = case arrayIndex ys i of
+|   Just ok -> f ok
+|   Nothing -> d
+|
+| app : (b : Bool) -> (h : ((p : [0] So b) -> Int)) -> Int
+| app b h = case holds b of
+|   Just p -> h p
+|   Nothing -> 0 - 1
+|
+| by : (x : Int) -> (y : Int) -> (p : [0] So (y != 0)) -> Int
+| by x y p = x / y
+|
+| xs : Array Int
+| xs = #[10; 20; 30]
+|
+| fl : Array Float
+| fl = #[1.5; 2.5]
+|
+| held : Int -> Int
+| held i = let f = arrayAt xs i in case arrayIndex xs i of
+|   Just ok -> f ok
+|   Nothing -> 0 - 1
+|
+| (part xs 0 2 (arrayAt xs 2), part xs 0 3 (arrayAt xs 3), part fl 0.0 1 (arrayAt fl 1), part fl 0.0 2 (arrayAt fl 2), held 1, held 9, app (2 != 0) (by 4 2), app (0 != 0) (by 4 0), app (0 != 0) (\(p : [0] So (0 != 0)) -> 4 / 0))
+part : {b : Type} -> (ys : [0..1] Array b) -> (d : [0..1] b) -> (i : Int) -> (f : [0..1] (ok : [0] InBounds i (arrayLen b ys)) -> b) -> b
+app : (b : [0..1] Bool) -> (h : [0..1] (p : [0] So b) -> Int) -> Int
+by : (x : [1] Int) -> (y : [1] Int) -> (p : [0] So (case y == 0 of { True -> False; False -> True })) -> Int
+xs : Array Int
+fl : Array Float
+held : Int -> Int
+: (Int, Int, Float, Float, Int, Int, Int, Int, Int)
+
+| -- a function of an erased argument is one wherever it goes: between others, where the result may be a function, a constructor with an erased field, a function whose result is made after its first argument
+| data Ix (n : Int) : Type where
+|   Ix : (i : Int) -> (ok : [0] So (intLt i n)) -> Ix n
+|
+| mk : (n : Int) -> (i : Int) -> (ok : [0] So (intLt i n)) -> Ix n
+| mk n i = Ix.Ix i
+|
+| got : (n : Int) -> (i : Int) -> Int
+| got n i = case holds (intLt i n) of
+|   Just ok -> (case mk n i ok of
+|     Ix.Ix j k -> j)
+|   Nothing -> 0 - 1
+|
+| two : (p : [0] Int) -> (x : Int) -> (q : [0] Int) -> Int
+| two p x q = x * 2
+|
+| ap2 : (h : (p : [0] Int) -> (x : Int) -> (q : [0] Int) -> Int) -> Int
+| ap2 h = h 1 21 2
+|
+| fn : (k : Int) -> (p : [0] Int) -> Int -> Int
+| fn k p = if k == 0 then intAdd 1 else intMul k
+|
+| gen : {b : Type} -> (h : (p : [0] Int) -> b) -> b
+| gen h = h 7
+|
+| pick : Int -> Int -> Int
+| pick x = if x == 0 then intAdd 1 else intMul x
+|
+| use2 : (h : Int -> Int -> Int) -> Int
+| use2 h = h 3 4
+|
+| once : (h : Int -> Int) -> Int
+| once h = h 1
+|
+| never : (x : [0] Int) -> Int
+| never x = 5
+|
+| (got 5 3, got 5 7, ap2 two, ap2 (\(p : [0] Int) (x : Int) (q : [0] Int) -> x + 1), gen (fn 0) 5 + gen (fn 3) 5, use2 pick, once never)
+Ix : (n : Int) -> Type
+Ix.Ix : {n : Int} -> (i : [1] Int) -> (ok : [0] So (i < n)) -> Ix n
+mk : (n : [0..1] Int) -> (i : [1] Int) -> (ok : [0] So (i < n)) -> Ix n
+got : (n : Int) -> (i : Int) -> Int
+two : (p : [0] Int) -> (x : [1] Int) -> (q : [0] Int) -> Int
+ap2 : (h : [1] (p : [0] Int) -> (x : Int) -> (q : [0] Int) -> Int) -> Int
+fn : (k : Int) -> (p : [0] Int) -> Int -> Int
+gen : {b : Type} -> (h : [1] (p : [0] Int) -> b) -> b
+pick : Int -> Int -> Int
+use2 : (h : [1] Int -> Int -> Int) -> Int
+once : (h : [1] Int -> Int) -> Int
+never : (x : [0] Int) -> Int
+: (Int, Int, Int, Int, Int, Int, Int)
+
+| -- an array read with a default, below the array as past it, and given all but the index
+| xs : Array Int
+| xs = #[4; 5]
+|
+| f : Int -> Int
+| f i = arrayGetOr 9 xs i
+|
+| g : (h : Int -> Int) -> Int
+| g h = h 0 * 100 + h (0 - 1) * 10 + h 1
+|
+| (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), arrayGetOr 7 xs 1, arrayGetOr 7 xs 2)
+xs : Array Int
+f : (_ : [1] Int) -> Int
+g : (h : Int -> Int) -> Int
+: (Int, Int, Int, Int, Int, Int, Int, Int)
+
+| -- a vector drained from the front, through the tree and out of the last buffer
+| use Std.Collections.Vector as V
+| use Std.Collections.Vector (Vector)
+|
+| drain : (v : Vector Int) -> (acc : Int) -> Int ! Div
+| drain v acc = case V.get v 0 of
+|   Nothing -> acc
+|   Just x -> drain (V.popFront v) (acc * 7 + x)
+|
+| (drain (V.range 0 33) 0, drain (V.range 0 70) 0, drain (V.range 0 100) 0)
+drain : (v : Vector Int) -> (acc : [1] Int) -> Int ! Div
+: (Int, Int, Int)
+
+| -- a definition with effects, whose effects what uses it has
+| data Void
+|
+| boom = (arrayGet #[;] 0 : Void)
+|
+| any : {a : Type} -> a ! Abort
+| any = abort "x"
+|
+| half : Int ! Abort
+| half = 2
+|
+| again : Int ! Abort
+| again = half + half
+|
+| bad1 : Void
+| bad1 = boom
+|
+| bad2 : () -> Void
+| bad2 u = any
+|
+| bad3 : Int
+| bad3 = again
+|
+| f : (p : [0] Void) -> Int
+| f p = 1
+|
+| bad4 : Int
+| bad4 = f boom
+|
+| 1
+error: effects not allowed
+  16:8-12 this has the effects Abort, but its type allows none
+  help: a type with no row means none; say so with ! Abort
+error: effects not allowed
+  19:1-13 this has the effects Abort, but its type allows none
+  help: a type with no row means none; say so with ! Abort
+error: effects not allowed
+  22:8-13 this has the effects Abort, but its type allows none
+  help: a type with no row means none; say so with ! Abort
+error: an erased argument must be pure
+  28:10-14 this has the effects Abort, but it is never run, so they could not happen
+error: effects not allowed
+  28:8-14 this has the effects Abort, but its type allows none
+  help: a type with no row means none; say so with ! Abort
+
+| -- proofs of bounds written out, where the numbers are there to compute with
+| two : (ok : [0] InBounds 1 3) -> Int
+| two ok = 5
+|
+| from0 : (n : Int) -> (hi : [0] So (intLt 0 n)) -> InBounds 0 n
+| from0 n hi = InBounds.InBounds So.Oh hi
+|
+| bad : (n : Int) -> InBounds 0 n
+| bad n = InBounds.InBounds So.Oh So.Oh
+|
+| two (InBounds.InBounds So.Oh So.Oh)
+error: type mismatch
+  9:33-38 expected So (0 < n), but this has type So True
+
+| -- a native of a program's own, which could say anything
+| data Void
+|
+| @native
+| arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void
+|
+| boom : Void
+| boom = arrayLen #[1; 2]
+|
+| 1
+error: @native is for the prelude and Std
+  5:1-55 a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything
+  help: the prelude and Std declare every native there is; use theirs
+
+| -- an operation with an erased argument: performed, given part of what it takes, and handled
+| effect Ask where
+|   ask : (p : [0] Int) -> (n : Int) -> Int
+|   say : {a : Type} -> (x : a) -> (q : [0] Int) -> ()
+|
+| ap : (h : (p : [0] Int) -> (n : Int) -> Int ! {Ask | e}) -> Int ! {Ask | e}
+| ap h = h 1 20
+|
+| ap1 : (h : (n : Int) -> Int ! {Ask | e}) -> Int ! {Ask | e}
+| ap1 h = h 5
+|
+| sayIt : (h : (q : [0] Int) -> () ! {Ask | e}) -> () ! {Ask | e}
+| sayIt h = h 3
+|
+| run : (b : () -> Int ! {Ask, Console}) -> Int ! Console
+| run b = handle b () with
+|   return x -> x
+|   ask p n k -> k (n + 1)
+|   say x q k -> let u = putStr "said " in k ()
+|
+| run (\(u : ()) -> let a = ap ask in let b = ap1 (ask 2) in let c = sayIt (say "x") in let d = sayIt (say 7) in a * 100 + b)
+Ask : Effect
+ask : (p : [0] Int) -> (n : Int) -> Int ! Ask
+say : {a : Type} -> (x : a) -> (q : [0] Int) -> () ! Ask
+ap : {e : Effect} -> (h : [1] (p : [0] Int) -> (n : Int) -> Int ! {Ask | e}) -> Int ! {Ask | e}
+ap1 : {e : Effect} -> (h : [1] (n : Int) -> Int ! {Ask | e}) -> Int ! {Ask | e}
+sayIt : {e : Effect} -> (h : [1] (q : [0] Int) -> () ! {Ask | e}) -> () ! {Ask | e}
+run : (b : [1] () -> Int ! {Console, Ask}) -> Int ! Console
+: Int
+
+| -- a constructor and a function that erase a parameter of a type they are generic in, given where the type is known: what is passed on is by what they take themselves
+| data G (k : Type 1) : Type 1 where
+|   G : (x : [0] k) -> (xs : List Int) -> (s : String) -> G k
+|
+| fnk : {k : Type 1} -> (x : [0] k) -> (n : Int) -> Int
+| fnk x n = n
+|
+| ap : (h : (x : [0] Type) -> (n : Int) -> Int) -> Int
+| ap h = h Int 12
+|
+| sum : List Int -> Int
+| sum Nil = 0
+| sum (x :: r) = x + sum r
+|
+| q : {k : Type 1} -> G k -> (Int, String)
+| q (G.G x n s) = (sum n, s)
+|
+| mkg : (h : (x : [0] Type) -> (xs : List Int) -> (s : String) -> G Type) -> (Int, String)
+| mkg h = q (h Int (1 :: 2 :: Nil) "hello")
+|
+| (ap fnk, mkg G.G)
+G : (k : Type 1) -> Type 1
+G.G : {k : Type 1} -> (x : [0] k) -> (xs : [1] List Int) -> (s : [1] String) -> G k
+fnk : {k : Type 1} -> (x : [0] k) -> (n : [1] Int) -> Int
+ap : (h : [1] (x : [0] Type) -> (n : Int) -> Int) -> Int
+sum : (_ : [1] List Int) -> Int
+q : {k : Type 1} -> (_ : [1] G k) -> (Int, String)
+mkg : (h : [1] (x : [0] Type) -> (xs : List Int) -> (s : String) -> G Type) -> (Int, String)
+: (Int, Int, String)
+
+| -- the same of a constructor with one field after what it erases
+| data G (k : Type 1) : Type 1 where
+|   G : (x : [0] k) -> (n : Int) -> G k
+|
+| q : {k : Type 1} -> G k -> Int
+| q (G.G x n) = n
+|
+| mkg : (h : (x : [0] Type) -> (n : Int) -> G Type) -> Int
+| mkg h = q (h Int 12)
+|
+| mkg G.G
+G : (k : Type 1) -> Type 1
+G.G : {k : Type 1} -> (x : [0] k) -> (n : [1] Int) -> G k
+q : {k : Type 1} -> (_ : [1] G k) -> Int
+mkg : (h : [1] (x : [0] Type) -> (n : Int) -> G Type) -> Int
+: Int
+
+| -- an erased field is shown as `_`, and the others are shown
+| data T : Type where
+|   A : (n : Int) -> T
+|   B : (p : [0] Int) -> (n : Int) -> T
+|   C : (p : [0] Int) -> T
+|
+| m : Maybe T
+| m = Nothing
+|
+| (T.A 3, T.B 4 5 :: T.C 6 :: Nil, Just (T.B 1 2), (m, 3, (Nil : List T)), #[T.C 1; T.A 2])
+T : Type
+T.A : (n : [1] Int) -> T
+T.B : (p : [0] Int) -> (n : [1] Int) -> T
+T.C : (p : [0] Int) -> T
+m : Maybe T
+: (T, List T, Maybe T, (Maybe T, Int, List T), Array T)
+
+| -- a value with an erased field, alone
+| data T : Type where
+|   B : (p : [0] String) -> (n : Int) -> (q : [0] Int) -> T
+|
+| T.B "gone" 5 6
+T : Type
+T.B : (p : [0] String) -> (n : [1] Int) -> (q : [0] Int) -> T
+: T
+
+| -- an array of linear values is linear: an element read from it twice would be one array written in place under two names
+| use Std.Collections.MArray (MArray, new, write, freeze)
+|
+| xs : (n : Int) -> Array (MArray Int)
+| xs n = #[new 1 0;]
+|
+| f : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (arrayLen ys)) -> (Array Int, Array Int)
+| f ys ok = (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))
+|
+| 1
+error: a linear value used more than once
+  8:1-75 ys is of type Array (MArray Int), which is linear, but is used 0..2 times
+  help: a value of Array (MArray Int) is changed in place, so it is never shared: each use must give it back for the next, as a write does
+
+| -- what is called with something to free where its parameter is erased frees it
+| zs : (x : [0] String) -> Int
+| zs x = 1
+|
+| ap : (f : String -> Int) -> String -> Int
+| ap f s = f (s ++ s)
+|
+| gen : {a : Type} -> (h : (x : [0] a) -> Int) -> (x : [0] a) -> Int
+| gen h x = h x
+|
+| (ap zs "ab", gen zs "c", gen (\(x : [0] Float) -> 2) 1.5)
+zs : (x : [0] String) -> Int
+ap : (f : [1] String -> Int) -> String -> Int
+gen : {a : Type} -> (h : [1] (x : [0] a) -> Int) -> (x : [0] a) -> Int
+: (Int, Int, Int)
+
+| -- what is hidden in the signature `W xs`, a `G a`, would be one thing at every type: nothing says it, so it is reported there
+| data Void
+|
+| data G : Type -> Type where
+|   GI : G Int
+|
+| data PL : {a : Type} -> List a -> Type where
+|   MkPL : {a : Type} -> {xs : List a} -> PL xs
+|
+| data W : {a : Type} -> {y : G a} -> List a -> Type where
+|   MkW : {a : Type} -> {y : G a} -> {xs : List a} -> W {(a)} {(y)} xs
+|
+| mk : PL xs -> W xs
+| mk p = W.MkW
+|
+| use1 : {xs : List Int} -> PL xs -> W {Int} {G.GI} xs
+| use1 p = mk p
+|
+| conv : {b : Type} -> (g : [0] G b) -> Int -> b
+| conv G.GI n = n
+|
+| ex : {y : G Void} -> W {Void} {(y)} Nil -> Int -> Void
+| ex {y} w n = conv y n
+|
+| wrong : Void
+| wrong = ex (mk (PL.MkPL {Void} {Nil})) 3
+|
+| 1
+error: the signature leaves something out
+  13:15-16 nothing in it says the implicit argument y, of type `G a`
+  help: bind it, `{y : G a} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+
+| -- the same of a length
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Eq x x
+| use Eq.*
+|
+| data G : Nat -> Type where
+|   GI : G (S Z)
+| data V : Nat -> Type where
+|   V0 : V Z
+|   VS : V n -> V (S n)
+| data PV : {n : Nat} -> V n -> Type where
+|   MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v
+| data W : {n : Nat} -> {y : G n} -> V n -> Type where
+|   MkW : {n : Nat} -> {y : G n} -> {v : V n} -> W {(n)} {(y)} v
+|
+| mk : PV v -> W v
+| mk p = W.MkW
+|
+| use1 : {v : V (S Z)} -> PV v -> W {S Z} {G.GI} v
+| use1 p = mk p
+|
+| conv : {n : Nat} -> (g : [0] G n) -> Eq n (S Z)
+| conv G.GI = Refl
+|
+| ex : {y : G Z} -> W {Z} {(y)} V.V0 -> Eq Z (S Z)
+| ex {y} w = conv y
+|
+| wrong : Eq Z (S Z)
+| wrong = ex (mk (PV.MkPV {Z} {V.V0}))
+|
+| 1
+error: the signature leaves something out
+  19:14-15 nothing in it says the implicit argument y, of type `G n`
+  help: bind it, `{y : G n} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+
+| -- and of a variable's own type, which would make a String of an Int
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| use P.*
+|
+| data G : Type -> Type where
+|   GI : G Int
+| data W : {a : Type} -> {y : G a} -> a -> Type where
+|   MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x
+|
+| mk : P x -> W x
+| mk p = W.MkW
+|
+| useInt : {x : Int} -> P x -> W {Int} {G.GI} x
+| useInt p = mk p
+|
+| conv : {a : Type} -> (g : [0] G a) -> Int -> a
+| conv G.GI n = n
+|
+| ex : {y : G String} -> W {String} {(y)} "" -> Int -> String
+| ex {y} w n = conv y n
+|
+| bad : Int -> String
+| bad = ex (mk (MkP {String} {""}))
+|
+| 1
+error: the signature leaves something out
+  11:13-14 nothing in it says the implicit argument y, of type `G a`
+  help: bind it, `{y : G a} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+
+| -- a constructor's signature says what it hides as much as a function's
+| data G : Type -> Type where
+|   GI : G Int
+| data W : {a : Type} -> {y : G a} -> a -> Type where
+|   MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x
+|
+| data E : {a : Type} -> a -> Type where
+|   MkE : W x -> E x
+|
+| useInt : {x : Int} -> W {Int} {G.GI} x -> E x
+| useInt w = E.MkE w
+|
+| conv : {a : Type} -> (g : [0] G a) -> Int -> a
+| conv G.GI n = n
+|
+| ex : E "" -> Int -> String
+| ex (E.MkE w) n = unw w n
+|   where
+|     unw : {y : G String} -> W {String} {(y)} "" -> Int -> String
+|     unw {y} w n = conv y n
+|
+| 1
+error: the signature leaves something out
+  8:9-10 nothing in it says the implicit argument y, of type `G a`
+  help: bind it, `{y : G a} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+
+| -- and so do a local one's, an operation's, a trait's and those of a group
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data N : Nat -> Type where
+|   NI : N (S Z)
+| data V : Nat -> Type where
+|   V0 : V Z
+|   V1 : V n -> V (S n)
+| data PV : {n : Nat} -> V n -> Type where
+|   MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v
+| data W : {n : Nat} -> {y : N n} -> V n -> Type where
+|   MkW : {n : Nat} -> {y : N n} -> {v : V n} -> W {(n)} {(y)} v
+|
+| f : Int -> Int
+| f i =
+|   let mk : PV v -> W v
+|       mk p = W.MkW
+|    in i
+|
+| effect Ev where
+|   op : PV v -> W v
+|
+| trait T (t : Type) where
+|   method : t -> PV v -> W v
+|
+| even : Nat -> PV v -> W v
+| odd : Nat -> PV v -> W v
+| even Z p = W.MkW
+| even (S n) p = odd n p
+| odd Z p = W.MkW
+| odd (S n) p = even n p
+|
+| 1
+error: the signature leaves something out
+  25:25-26 nothing in it says the implicit argument y, of type `N n`
+  help: bind it, `{y : N n} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+error: the signature leaves something out
+  22:16-17 nothing in it says the implicit argument y, of type `N n`
+  help: bind it, `{y : N n} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+error: the signature leaves something out
+  17:20-21 nothing in it says the implicit argument y, of type `N n`
+  help: bind it, `{y : N n} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+error: type mismatch
+  24:1-25:28 expected t -> PV n v -> W n ?! v, but this has type t -> PV n v -> W n ?! v
+  help: nothing in the signature says what `n` is in the type of `v`, `V n`, so it is any `Nat`; write `{v : V ..} ->` to say
+error: the signature leaves something out
+  27:23-24 nothing in it says the implicit argument y, of type `N n`
+  help: bind it, `{y : N n} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+error: the signature leaves something out
+  28:22-23 nothing in it says the implicit argument y, of type `N n`
+  help: bind it, `{y : N n} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it
+
+| -- what is to be written: bound, and given by hand
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data G : Type -> Type where
+|   GI : G Int
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data W : {a : Type} -> {y : G a} -> a -> Type where
+|   MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x
+|
+| mk : {y : G a} -> P x -> W {(a)} {(y)} x
+| mk p = W.MkW
+|
+| useInt : {x : Int} -> P x -> W {Int} {G.GI} x
+| useInt p = mk p
+|
+| useInt (P.MkP {Int} {3})
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+G : Type -> Type
+G.GI : G Int
+P : {a : Type} -> a -> Type
+P.MkP : {a : Type} -> {x : a} -> P a x
+W : {a : Type} -> {y : G a} -> a -> Type
+W.MkW : {a : Type} -> {y : G a} -> {x : a} -> W a y x
+mk : {a : Type} -> {x : a} -> {y : G a} -> (_ : [0..1] P a x) -> W a y x
+useInt : {x : Int} -> (_ : [0..1] P Int x) -> W Int GI x
+: W Int GI 3
+
+| -- a type that is of no variable is any type too, each use its own; but a `_` is to be written
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data PL : {a : Type} -> List a -> Type where
+|   MkPL : {a : Type} -> {xs : List a} -> PL xs
+|
+| mk : P x -> PL Nil
+| mk p = PL.MkPL
+|
+| a : PL {Int} Nil
+| a = mk (P.MkP {Int} {1})
+|
+| b : PL {String} Nil
+| b = mk (P.MkP {String} {""})
+|
+| f : P x -> PL Nil
+| f p = PL.MkPL {Int} {Nil}
+|
+| g : P x -> List _
+| g p = 1 :: Nil
+|
+| h : P x -> PL {Int} _
+| h p = PL.MkPL {Int} {Nil}
+|
+| 1
+error: type mismatch
+  17:7-26 expected PL b (Nil b), but this has type PL Int (Nil Int)
+  help: nothing in the signature says what `b` is, a type it leaves out, so it is any type; give it by hand where it is wanted, as `{Int}`, to say
+error: the signature leaves something out
+  19:17-18 nothing in it says what `_` is, of type `Type`
+  help: write what it is in place of `_`
+error: the signature leaves something out
+  22:21-22 nothing in it says what `_` is, of type `List Int`
+  help: write what it is in place of `_`
+
+| -- a grade a signature hides is to be said, as a value is, and a row it hides is none: neither is found at one use and believed at another
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data WG : {a : Type} -> {r : Grade} -> a -> Type where
+|   MkWG : {a : Type} -> {r : Grade} -> {x : a} -> WG {(a)} {(r)} x
+| data WE : {a : Type} -> {e : Effect} -> a -> Type where
+|   MkWE : {a : Type} -> {e : Effect} -> {x : a} -> WE {(a)} {(e)} x
+|
+| mg : P x -> WG x
+| mg p = WG.MkWG
+|
+| g1 : {x : Grade} -> P x -> WG {Grade} {x} x
+| g1 p = mg p
+|
+| g2 : P 3 -> WG {Int} {3} 3
+| g2 p = mg p
+|
+| me : P x -> WE x
+| me p = WE.MkWE
+|
+| e1 : {x : Effect} -> P x -> WE {Effect} {x} x
+| e1 p = me p
+|
+| e2 : P 3 -> WE {Int} {Div} 3
+| e2 p = me p
+|
+| -- said, it is what it is said to be
+| mk : P x -> Int [r] -> WG {_} {(r)} x
+| mk p b = WG.MkWG
+|
+| k1 : {x : Int} -> {r : Grade} -> P x -> Int [r] -> WG {Int} {r} x
+| k1 p b = mk p b
+|
+| 1
+error: the signature leaves something out
+  9:13-15 nothing in it says the implicit argument r, of type `Grade`
+  help: bind it, `{r : Grade} ->`, and give it here by hand, as `{(r)}`, with any implicit arguments before it
+error: type mismatch
+  22:8-12 expected WE Effect x x, but this has type WE Effect {} x
+error: type mismatch
+  25:8-12 expected WE Int Div 3, but this has type WE Int {} 3
+warning: found hole
+  28:28-29 _ : Type  =  a
+
+| -- a variable after another whose type is of what is still to be found
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Eq x x
+| data Fin : Nat -> Type where
+|   FZ : Fin (S n)
+| data T : {n : Nat} -> Fin n -> Type where
+|   MkT : {n : Nat} -> {i : Fin n} -> T {(n)} i
+| data QQ : {n : Nat} -> {i : Fin n} -> T i -> Type where
+|   MkQQ : {n : Nat} -> {i : Fin n} -> {t : T i} -> QQ {(n)} {(i)} t
+|
+| f : QQ x -> Int
+| f p = 1
+|
+| g : QQ x -> QQ y -> Int
+| g p q = f p + f q
+|
+| h : QQ x -> QQ y -> Eq x y -> Int
+| h p q e = g p q
+|
+| g (QQ.MkQQ {S Z} {Fin.FZ} {T.MkT}) (QQ.MkQQ {S (S Z)} {Fin.FZ} {T.MkT})
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Eq : {a : Type} -> a -> a -> Type
+Eq.Refl : {a : Type} -> {x : a} -> Eq a x x
+Fin : Nat -> Type
+Fin.FZ : {n : Nat} -> Fin (S n)
+T : {n : Nat} -> Fin n -> Type
+T.MkT : {n : Nat} -> {i : Fin n} -> T n i
+QQ : {n : Nat} -> {i : Fin n} -> T n i -> Type
+QQ.MkQQ : {n : Nat} -> {i : Fin n} -> {t : T n i} -> QQ n i t
+f : {n : Nat} -> {i : Fin n} -> {x : T n i} -> (_ : [0..1] QQ n i x) -> Int
+g : {n : Nat} -> {i : Fin n} -> {a : Nat} -> {b : Fin a} -> {x : T n i} -> {y : T a b} -> (_ : [0..1] QQ n i x) -> (_ : [0..1] QQ a b y) -> Int
+h : {n : Nat} -> {i : Fin n} -> {x : T n i} -> {y : T n i} -> (_ : [0..1] QQ n i x) -> (_ : [0..1] QQ n i y) -> (_ : [0..1] Eq (T n i) x y) -> Int
+: Int
+
+| -- the same of a family
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data V : Nat -> Type where
+|   V0 : V Z
+|   V1 : V n -> V (S n)
+| data Sg : (a : Type) -> (a -> Type) -> Type where
+|   MkSg : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sg a b
+| data PS : {a : Type} -> {b : a -> Type} -> Sg a b -> Type where
+|   MkPS : {a : Type} -> {b : a -> Type} -> {s : Sg a b} -> PS s
+|
+| f : PS s -> Int
+| f p = 1
+|
+| g : PS s -> PS t -> Int
+| g p q = f p + f q
+|
+| g (PS.MkPS {Nat} {\n -> V n} {Sg.MkSg Z V.V0}) (PS.MkPS {Nat} {\n -> V n} {Sg.MkSg Z V.V0})
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+V : Nat -> Type
+V.V0 : V Z
+V.V1 : {n : Nat} -> (_ : [1] V n) -> V (S n)
+Sg : (a : Type) -> (a -> Type) -> Type
+Sg.MkSg : {a : Type} -> {b : a -> Type} -> (x : [1] a) -> (_ : [1] b x) -> Sg a b
+PS : {a : Type} -> {b : a -> Type} -> Sg a b -> Type
+PS.MkPS : {a : Type} -> {b : a -> Type} -> {s : Sg a b} -> PS a b s
+f : {a : Type} -> {b : a -> Type} -> {s : Sg a b} -> (_ : [0..1] PS a b s) -> Int
+g : {a : Type} -> {b : Type} -> {c : a -> Type} -> {d : b -> Type} -> {s : Sg a c} -> {t : Sg b d} -> (_ : [0..1] PS a c s) -> (_ : [0..1] PS b d t) -> Int
+: Int
+
+| -- two proofs are not one for being of variables bound alike
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Eq x x
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data PP : {a : Type} -> {x : a} -> P x -> Type where
+|   MkPP : {a : Type} -> {x : a} -> {p : P x} -> PP p
+|
+| ex : PP p -> PP q -> Eq p q
+| ex a b = Eq.Refl
+|
+| 1
+error: type mismatch
+  10:10-17 expected Eq (P a x) p q, but this has type Eq (P a x) p p
+
+| -- `Int -> a` is to be a `Type`, and so `a` is, whatever else would take it larger
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data P1 : {a : Type 1} -> a -> Type where
+|   MkP1 : {a : Type 1} -> {x : a} -> P1 x
+|
+| f : P1 x -> P (\(u : Int) -> x) -> Int
+| f p q = 1
+|
+| f {Int} {3} P1.MkP1 P.MkP + f {Type} {Int} P1.MkP1 P.MkP
+error: type mismatch
+  10:32-36 expected Type, but this has type Type 1
+error: unsolved metavariable
+  10:44-51 could not infer the implicit argument a
+  help: add a type annotation to pin it down
+error: unsolved metavariable
+  10:44-51 could not infer the implicit argument x
+  help: add a type annotation to pin it down
+error: unsolved metavariable
+  10:52-57 could not infer the implicit argument x
+  help: add a type annotation to pin it down
+
+| -- the same of what a family gives
+| data Z0 : {a : Type} -> {b : a -> Type} -> ((x : a) -> b x) -> Type where
+|   Mk0 : {a : Type} -> {b : a -> Type} -> {f : (x : a) -> b x} -> Z0 {(a)} {(b)} f
+| data Z1 : {a : Type} -> {b : a -> Type 1} -> ((x : a) -> b x) -> Type where
+|   Mk1 : {a : Type} -> {b : a -> Type 1} -> {f : (x : a) -> b x} -> Z1 {(a)} {(b)} f
+|
+| f : Z1 g -> Z0 g -> Int
+| f p q = 1
+|
+| f {Int} {\x -> Type} {\x -> Int} Z1.Mk1 Z0.Mk0
+error: type mismatch
+  10:16-20 expected Type, but this has type Type 1
+error: unsolved metavariable
+  10:34-40 could not infer the implicit argument b
+  help: add a type annotation to pin it down
+error: unsolved metavariable
+  10:34-40 could not infer the implicit argument f
+  help: add a type annotation to pin it down
+error: unsolved metavariable
+  10:41-47 could not infer the implicit argument b
+  help: add a type annotation to pin it down
+error: unsolved metavariable
+  10:41-47 could not infer the implicit argument f
+  help: add a type annotation to pin it down
+
+| -- a value that is any value is told of as a type is, and by what it is, not what it is called
+| data Nat = Z | S Nat
+| use Nat.*
+|
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data V : Nat -> Type where
+|   V0 : V Z
+|   V1 : V n -> V (S n)
+| data PV : {n : Nat} -> V n -> Type where
+|   MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v
+|
+| k : {v : V Z} -> PV v -> Int
+| k p = 1
+|
+| f : PV v -> Int
+| f p = k p
+|
+| -- (this `a` is the one written, not the type of `x`)
+| h : P x -> Int
+| h p = g 3
+|   where
+|     g : {a : Type} -> a -> a
+|     g y = 3
+|
+| 1
+error: type mismatch
+  17:9-10 expected PV Z (?0 n v p), but this has type PV n v
+  help: nothing in the signature says what `n` is in the type of `v`, `V n`, so it is any `Nat`; write `{v : V ..} ->` to say
+error: unsolved metavariable
+  17:7-8 could not infer the implicit argument v
+  help: add a type annotation to pin it down
+error: nothing in scope gives an Integer a
+  24:11-12 an auto argument is wanted here
+  help: an auto binder, {auto d : ..} or .. =>, or a definition marked @hint, of that type would
+
+| -- a row hidden in a field is closed with the constructor: a later use does not make it the type the field is of
+| data Void
+| effect Ask (a : Type) where
+|   ask : () -> a
+| data H : {e : Effect} -> Type where
+|   MkH : {e : Effect} -> (() -> Void ! e) -> H {(e)}
+| data D : {a : Type} -> a -> Type where
+|   MkD : H -> D x
+|
+| un : H {Ask (D 3)} -> D 3 -> Void
+| un (H.MkH f) d = handle f () with
+|   ask _ k -> k d
+|
+| app : D 3 -> Void
+| app (D.MkD h) = un h (D.MkD h)
+|
+| bad : Void
+| bad = app (D.MkD (H.MkH (\u -> app (ask ()))))
+|
+| 1
+error: type mismatch
+  15:20-21 expected H (Ask (D Int 3)), but this has type H {}
+error: type mismatch
+  18:19-45 expected H {}, but this has type H {Ask (D Int 3) | {}}
+
+| -- nor is a `_` in one found out by what comes after it
+| data Void
+| data D = MkD (_ -> Void)
+|
+| app : D -> Void
+| app (D.MkD f) = f (D.MkD f)
+|
+| bad : Void
+| bad = app (D.MkD app)
+|
+| 1
+error: the signature leaves something out
+  3:15-16 nothing in it says what `_` is, of type `Type`
+  help: write what it is in place of `_`
+
+| -- nor an implicit argument left out
+| data Void
+| data G : {a : Type} -> Type where
+|   MkG : {a : Type} -> a -> G {(a)}
+| data D = MkD (G -> Void)
+|
+| app : D -> Void
+| app (D.MkD f) = f (G.MkG (D.MkD f))
+|
+| self : G {D} -> Void
+| self (G.MkG d) = app d
+|
+| bad : Void
+| bad = app (D.MkD self)
+|
+| 1
+error: the signature leaves something out
+  5:15-16 nothing in it says the implicit argument a, of type `Type`
+  help: give it here by hand, in braces, with any implicit arguments before it
+
+| -- a value left out of a body is said to be, not found to be a call of it by a proof after it
+| data Nat = Z | S Nat
+| data Void
+| data Eq : Void -> Void -> Type where
+|   Refl : {x : Void} -> Eq x x
+|
+| getv : {v : [] Void} -> Void
+| getv {v} = v
+|
+| f : Nat -> Void
+| f n = getv
+|
+| g : Nat -> Void
+| g Nat.Z = f Nat.Z
+| g (Nat.S n) = g n
+|
+| tie : (n : Nat) -> Eq (f n) (g n)
+| tie n = Eq.Refl
+|
+| bad : Void
+| bad = f Nat.Z
+|
+| 1
+error: unsolved metavariable
+  11:7-11 could not infer the implicit argument v
+  help: add a type annotation to pin it down
+
+| -- and inside one definition, where the proof may say what it is, whether it ends is asked once it has
+| data Nat = Z | S Nat
+| data Void
+| data Eq : Void -> Void -> Type where
+|   Refl : {x : Void} -> Eq x x
+|
+| getv : {v : [] Void} -> Void
+| getv {v} = v
+|
+| bad : Void
+| bad =
+|   let f : Nat -> Void
+|       f n = getv
+|       g : Nat -> Void
+|       g Nat.Z = f Nat.Z
+|       g (Nat.S n) = g n
+|       tie : (n : Nat) -> Eq (f n) (g n)
+|       tie n = Eq.Refl
+|    in f Nat.Z
+|
+| 1
+error: g may not terminate
+  15:7-16:24 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in g : .. -> .. ! Div
+
+| -- a recursion that goes through a local definition is one, its calls in neither alone
+| data Nat = Z | S Nat
+| data Void
+|
+| f : Nat -> Void
+| f n = h n
+|   where
+|     h : Nat -> Void
+|     h Nat.Z = f n
+|     h (Nat.S m) = h m
+|
+| -- through what is around it, too
+| f2 : Nat -> Void
+| f2 n =
+|   let g = \m -> f2 m
+|       h : Nat -> Void
+|       h Nat.Z = g n
+|       h (Nat.S m) = h m
+|    in h n
+|
+| -- and one local definition inside another
+| bad : Void
+| bad = h Nat.Z
+|   where
+|     h : Nat -> Void
+|     h n = k n
+|       where
+|         k : Nat -> Void
+|         k Nat.Z = h n
+|         k (Nat.S m) = k m
+|
+| 1
+error: h may not terminate
+  9:5-10:22 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+error: f may not terminate
+  6:1-10:22 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+error: h may not terminate
+  17:7-18:24 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+error: f2 may not terminate
+  14:1-19:10 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f2 : .. -> .. ! Div
+error: k may not terminate
+  29:9-30:26 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in k : .. -> .. ! Div
+error: h may not terminate
+  26:5-30:26 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+
+| -- which is fine where each round makes something smaller
+| data Nat = Z | S Nat
+| data Rose (a : Type) = Node a (List (Rose a))
+|
+| size : {a : Type} -> Rose a -> Int
+| size (Rose.Node x kids) = 1 + go kids
+|   where
+|     go : List (Rose a) -> Int
+|     go Nil = 0
+|     go (k :: ks) = size k + go ks
+|
+| ack : Nat -> Nat -> Nat
+| ack Nat.Z n = Nat.S n
+| ack (Nat.S m) n = go n
+|   where
+|     go : Nat -> Nat
+|     go Nat.Z = ack m (Nat.S Nat.Z)
+|     go (Nat.S k) = ack m (go k)
+|
+| (size (Rose.Node 1 (Rose.Node 2 Nil :: Rose.Node 3 Nil :: Nil)), ack (Nat.S Nat.Z) (Nat.S Nat.Z))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Rose : (a : Type) -> Type
+Rose.Node : {a : Type} -> (_ : [1] a) -> (_ : [1] List (Rose a)) -> Rose a
+size : {a : Type} -> Rose a -> Int
+ack : Nat -> Nat -> Nat
+: (Int, Nat)
+
+| -- a data type in the effects of a function in its own field is no better off than in an argument
+| data Void
+| effect Ask (a : Type) where
+|   ask : () -> a
+| data D = MkD (() -> Void ! Ask D)
+|
+| app : D -> D -> Void
+| app (D.MkD f) d = handle f () with
+|   ask _ k -> k d
+|
+| om : D
+| om = D.MkD (\u -> let d = ask () in app d d)
+|
+| bad : Void
+| bad = app om om
+|
+| 1
+error: D is not strictly positive
+  5:15-33 it appears inside Ask, whose parameter is not strictly positive, in this field of MkD
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| -- nor by way of what an effect's operations mention, or of a parameter that is used so
+| data Void
+| effect E where
+|   get : () -> Box
+| data Box = B D
+| data D = MkD (() -> Void ! E)
+|
+| effect Ask (a : Type) where
+|   ask : () -> a
+| data F (a : Type) = MkF (() -> Void ! Ask a)
+| data D2 = MkD2 (F D2)
+|
+| 1
+error: Box is not strictly positive
+  4:9-18 it appears in what get gives back, which a handler supplies
+  help: a handler could resume with the computation it is handling, which would loop without recursion
+  help: E has Box in it, which has D in it, which has E in it
+error: D2 is not strictly positive
+  11:17-21 it appears inside F, whose parameter is not strictly positive, in this field of MkD2
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| -- and an operation does not give back a computation that performs it
+| data Void
+| data Thunk (e : Effect) = T (() -> Void ! e)
+| effect E where
+|   get : () -> Thunk E
+|
+| t : () -> Void ! E
+| t u = case get () of
+|   Thunk.T f -> f ()
+|
+| bad : Void
+| bad = handle t () with
+|   get _ k -> k (Thunk.T t)
+|
+| effect E1 where
+|   one : () -> Thunk E2
+| effect E2 where
+|   two : () -> Thunk E1
+|
+| 1
+error: E is not strictly positive
+  5:9-22 it appears in what get gives back, which a handler supplies
+  help: a handler could resume with the computation it is handling, which would loop without recursion
+error: E2 is not strictly positive
+  16:9-23 it appears in what one gives back, which a handler supplies
+  help: a handler could resume with the computation it is handling, which would loop without recursion
+  help: E1 has E2 in it, which has E1 in it
+error: E1 is not strictly positive
+  18:9-23 it appears in what two gives back, which a handler supplies
+  help: a handler could resume with the computation it is handling, which would loop without recursion
+  help: E2 has E1 in it, which has E2 in it
+
+| -- types with functions that have effects, none of them its own
+| effect Log where
+|   log : String -> ()
+| record Runner = { run : () -> Int ! Log, next : Int -> Int ! Div }
+| data Stream = Cons Int (() -> Stream ! Div)
+| data Prog (a : Type) = Ret a | Act (() -> Prog a ! Log)
+| data Tree = Leaf | Grow (Int -> Tree ! {Log, Div})
+|
+| from : Int -> Stream
+| from n = if n >= 3 then Stream.Cons n (\u -> loop ()) else Stream.Cons n (\u -> from (n + 1))
+|   where
+|     loop : () -> Stream ! Div
+|     loop u = loop u
+|
+| take : Int -> Stream -> List Int ! Div
+| take n (Stream.Cons x more) = if n <= 0 then Nil else x :: take (n - 1) (more ())
+|
+| take 2 (from 0)
+Log : Effect
+log : String -> () ! Log
+Runner : Type
+Runner.Runner : (run : [1] () -> Int ! Log) -> (next : [1] Int -> Int ! Div) -> Runner
+Runner.run : (self : [0..1] Runner) -> () -> Int ! Log
+Runner.next : (self : [0..1] Runner) -> Int -> Int ! Div
+Stream : Type
+Stream.Cons : (_ : [1] Int) -> (_ : [1] () -> Stream ! Div) -> Stream
+Prog : (a : Type) -> Type
+Prog.Ret : {a : Type} -> (_ : [1] a) -> Prog a
+Prog.Act : {a : Type} -> (_ : [1] () -> Prog a ! Log) -> Prog a
+Tree : Type
+Tree.Leaf : Tree
+Tree.Grow : (_ : [1] Int -> Tree ! {Div, Log}) -> Tree
+from : Int -> Stream
+take : Int -> (_ : [0..1] Stream) -> List Int ! Div
+: List Int
+
+| -- a number in a local signature, a constructor's or an operation's is read there, and the rest of it is as it would be without
+| data Nat = Z | S Nat
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data C : {a : Type} -> a -> Type where
+|   MkC : P x -> P 3 -> C x
+| effect E where
+|   op : P x -> P 3 -> Int
+|
+| u : Int
+| u = f (P.MkP {Nat} {Nat.Z}) P.MkP + f (P.MkP {Int} {2}) P.MkP
+|   where
+|     f : P x -> P 3 -> Int
+|     f p q = 1
+|
+| u
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+P : {a : Type} -> a -> Type
+P.MkP : {a : Type} -> {x : a} -> P a x
+C : {a : Type} -> a -> Type
+C.MkC : {a : Type} -> {x : a} -> (_ : [1] P a x) -> (_ : [1] P Int 3) -> C a x
+E : Effect
+op : {a : Type} -> {x : a} -> P a x -> P Int 3 -> Int ! E
+u : Int
+: Int
+
+| -- a signature that names no variable is generalised over what it leaves open as one that does is
+| data Perm : {a : Type} -> List a -> List a -> Type where
+|   PNil : Perm Nil Nil
+|   PSkip : Perm xs ys -> Perm (x :: xs) (x :: ys)
+|   PSwap : Perm (x :: y :: xs) (y :: x :: xs)
+|   PTrans : Perm xs ys -> Perm ys zs -> Perm xs zs
+|
+| none : Perm Nil Nil
+| none = Perm.PNil
+|
+| a : Perm {Int} Nil Nil
+| a = none
+|
+| swapped : Perm (1 :: 2 :: Nil) (2 :: 1 :: Nil)
+| swapped = Perm.PTrans Perm.PSwap (Perm.PSkip (Perm.PSkip none))
+|
+| 1
+Perm : {a : Type} -> List a -> List a -> Type
+Perm.PNil : {a : Type} -> Perm a (Nil a) (Nil a)
+Perm.PSkip : {a : Type} -> {xs : List a} -> {ys : List a} -> {x : a} -> (_ : [1] Perm a xs ys) -> Perm a (:: a x xs) (:: a x ys)
+Perm.PSwap : {a : Type} -> {x : a} -> {y : a} -> {xs : List a} -> Perm a (:: a x (:: a y xs)) (:: a y (:: a x xs))
+Perm.PTrans : {a : Type} -> {xs : List a} -> {ys : List a} -> {zs : List a} -> (_ : [1] Perm a xs ys) -> (_ : [1] Perm a ys zs) -> Perm a xs zs
+none : {a : Type} -> Perm a (Nil a) (Nil a)
+a : Perm Int (Nil Int) (Nil Int)
+swapped : Perm Int (:: Int 1 (:: Int 2 (Nil Int))) (:: Int 2 (:: Int 1 (Nil Int)))
+: Int
+
+| -- a grade and a row in the type of a variable are any grade and any row
+| data PG : {r : Grade} -> {a : Type} -> a [r] -> Type where
+|   MkPG : {r : Grade} -> {a : Type} -> {x : a [r]} -> PG {(r)} x
+| data PE : {a : Type} -> {e : Effect} -> (a -> Int ! e) -> Type where
+|   MkPE : {a : Type} -> {e : Effect} -> {f : a -> Int ! e} -> PE {(a)} {(e)} f
+|
+| f : PG x -> Int
+| f p = 1
+|
+| g : PE h -> Int
+| g p = 1
+|
+| pure : Int -> Int
+| pure n = n
+|
+| loop : Int -> Int ! Div
+| loop n = loop n
+|
+| one : {x : Int [1]} -> PG x -> Int
+| one p = f p
+|
+| two : {x : Int [2]} -> PG x -> Int
+| two p = f p
+|
+| (g (PE.MkPE : PE pure), g (PE.MkPE : PE loop))
+PG : {r : Grade} -> {a : Type} -> a [r] -> Type
+PG.MkPG : {r : Grade} -> {a : Type} -> {x : a [r]} -> PG r a x
+PE : {a : Type} -> {e : Effect} -> (a -> Int ! e) -> Type
+PE.MkPE : {a : Type} -> {e : Effect} -> {f : a -> Int ! e} -> PE a e f
+f : {a : Type} -> {r : Grade} -> {x : a [r]} -> (_ : [0..1] PG r a x) -> Int
+g : {a : Type} -> {e : Effect} -> {h : a -> Int ! e} -> (_ : [0..1] PE a e h) -> Int
+pure : (_ : [1] Int) -> Int
+loop : (_ : [1] Int) -> Int ! Div
+one : {x : Int [1]} -> (_ : [0..1] PG 1 Int x) -> Int
+two : {x : Int [2]} -> (_ : [0..1] PG 2 Int x) -> Int
+: (Int, Int)
+
+| -- what is wrong is said of where two types differ, not of everything in them
+| data Eq : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Eq x x
+|
+| sym : Eq x y -> Eq y x
+| sym p = p
+|
+| 1
+error: type mismatch
+  6:9-10 expected Eq a y x, but this has type Eq a x y
+
+| -- advice is what can be written: the type of what is left out here cannot
+| data H2 : {a : Type} -> a -> Type where
+|   MkH2 : {a : Type} -> {x : a} -> H2 x
+| data K : {a : Type} -> {x : a} -> H2 x -> Type where
+|   MkK : {a : Type} -> {x : a} -> {h : H2 x} -> K h
+| data Q : {a : Type} -> (x : a) -> {h : H2 x} -> {k : K h} -> Type where
+|   MkQ : {a : Type} -> {x : a} -> {h : H2 x} -> {k : K h} -> Q x {(h)} {(k)}
+|
+| f : Q x -> Int
+| f q = 1
+|
+| 1
+error: the signature leaves something out
+  9:5-8 nothing in it says the implicit argument h, of type `H2 a x`
+  help: bind it, `{h : H2 a x} ->`, and give it here by hand, as `{(h)}`, with any implicit arguments before it
+error: the signature leaves something out
+  9:5-8 nothing in it says the implicit argument k
+  help: give it here by hand, in braces, with any implicit arguments before it
+
+| -- a value used twice is linear if its type turns out to be, however late
+| use Std.Collections.MArray (MArray, new, write, freeze)
+|
+| f : Int -> (Array Int, Array Int)
+| f n =
+|   let dup = \x -> (x, x)
+|    in case dup (new 2 0) of
+|         (a, b) -> (freeze a, freeze b)
+|
+| 1
+error: a linear value used more than once
+  6:13-25 x is of type MArray Int, which is linear, but is used 2 times
+  help: a value of MArray Int is changed in place, so it is never shared: each use must give it back for the next, as a write does
+
+| -- and a type is as large as what it turns out to be
+| data P : {a : Type} -> a -> Type where
+|   MkP : {a : Type} -> {x : a} -> P x
+| data P1 : {a : Type 1} -> a -> Type where
+|   MkP1 : {a : Type 1} -> {x : a} -> P1 x
+|
+| lift : {a : Type} -> {x : a} -> P x -> P1 x
+| lift p = P1.MkP1
+|
+| both : {b : Type 1} -> {y : b} -> P1 y -> P1 y -> Int
+| both p q = 1
+|
+| bad : Int
+| bad = both (lift P.MkP) (P1.MkP1 {Type} {Int})
+|
+| 1
+error: universe too large
+  14:13-17 the implicit argument a must be a type in Type, but here it would be Type, which is in Type 1
+error: universe too large
+  14:18-23 the implicit argument a must be a type in Type, but here it would be Type, which is in Type 1
+
+| -- what a definition is, what comes after it does not say
+| same = \x -> x
+|
+| a : Int
+| a = same 3
+|
+| 1
+error: unsolved metavariable
+  2:8-15 could not infer the type of the binder x
+  help: add a type annotation to pin it down
+
+| -- what equations with no signature do is found from them: nothing here
+| f () = 3
+|
+| g : Int
+| g = let { h True = 1; h False = 2 } in h (f () == 3)
+|
+| main () = ()
+f : () -> Int
+g : Int
+main : () -> ()
+
+| -- and what is wrong in one is said once
+| f () = printInt (area 3)
+error: name not in scope: area
+  2:18-22 used here
+
+| -- a circle through what an operation takes: its effect to the left of an arrow
+| data Void
+| effect E where
+|   put : ((() -> Void ! E) -> Void) -> Void
+|
+| run : (() -> Void ! E) -> Void
+| run t = handle t () with
+|   put g k -> g t
+|
+| bad : Void
+| bad = run (\u -> put run)
+|
+| 1
+error: E is not strictly positive
+  4:9-43 it appears to the left of an arrow in what put takes
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| -- through two effects, one that gives a computation of the other
+| data Void
+| data Thunk (e : Effect) = T (() -> Void ! e)
+| effect A where
+|   get : () -> Thunk B
+| effect B where
+|   put : (() -> Void ! A) -> Void
+|
+| app : (() -> Void ! A) -> (() -> Void ! A) -> Void
+| app f x = handle f () with
+|   get _ k -> k (Thunk.T (\_ -> put x))
+|
+| 1
+error: B is not strictly positive
+  5:9-22 it appears in what get gives back, which a handler supplies
+  help: a handler could resume with the computation it is handling, which would loop without recursion
+  help: A has B in it, which has A in it
+
+| -- through an index, which whoever matches on it finds out
+| data Void
+| effect Ask (a : Type) where
+|   ask : () -> a
+| data Is : Effect -> Type where
+|   IsA : Is (Ask X)
+| data X : Type where
+|   MkX : {e : Effect} -> Is e -> (() -> Void ! e) -> X
+|
+| 1
+error: X is not strictly positive
+  6:9-19 it appears in an index of what IsA makes
+  help: whoever matches on one finds out what the index is, and could loop without recursion
+  help: Is has X in it, which has Is in it
+
+| -- and through an operation with one
+| data Void
+| data Is : Type -> Type where
+|   IsD : Is D
+| effect Pack where
+|   pack : (a : Type) -> Is a -> (a -> Void) -> Void
+| data D = MkD (() -> Void ! Pack)
+|
+| 1
+error: D is not strictly positive
+  4:9-13 it appears in an index of what IsD makes
+  help: whoever matches on one finds out what the index is, and could loop without recursion
+  help: Is has D in it, which has Pack in it, which has Is in it
+
+| -- through an effect's parameter, used both ways
+| effect State (s : Type) where
+|   get : () -> s
+|   put : s -> ()
+| data Obj = Obj Int (() -> () ! State Obj)
+|
+| 1
+error: Obj is not strictly positive
+  5:21-41 it appears inside State, whose parameter is not strictly positive, in this field of Obj
+  help: a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion
+
+| -- what an operation takes is a field of its effect's tree
+| data Task = Task (() -> () ! Sched)
+| effect Sched where
+|   fork : Task -> ()
+|   yield : () -> ()
+|
+| hello : () -> () ! Sched
+| hello () = let _ = fork (Task.Task (\_ -> yield ())) in yield ()
+|
+| run : (() -> () ! Sched) -> Int
+| run t = handle t () with
+|   return v -> 1
+|   fork t k -> k () + 1
+|   yield _ k -> k () + 10
+|
+| data Event = Key Int | Timer Int (() -> () ! Loop)
+| effect Loop where
+|   post : Event -> ()
+|   quit : () -> ()
+|
+| record Button = { label : String, onClick : () -> () ! Ui }
+| effect Ui where
+|   show : Button -> ()
+|   alert : String -> ()
+|
+| effect Yield (a : Type) where
+|   yield1 : a -> ()
+| data Gen (a : Type) = Gen (() -> () ! Yield a)
+| data Tree = Leaf Int | Node (Gen Tree)
+|
+| collect : {a : Type} -> Gen a -> List a
+| collect (Gen.Gen g) = handle g () with
+|   return _ -> Nil
+|   yield1 x k -> x :: k ()
+|
+| (run hello, collect (Gen.Gen (\_ -> let _ = yield1 1 in yield1 2)))
+Task : Type
+Task.Task : (_ : [1] () -> () ! Sched) -> Task
+Sched : Effect
+fork : Task -> () ! Sched
+yield : () -> () ! Sched
+hello : () -> () ! Sched
+run : (_ : [1] () -> () ! Sched) -> Int
+Event : Type
+Event.Key : (_ : [1] Int) -> Event
+Event.Timer : (_ : [1] Int) -> (_ : [1] () -> () ! Loop) -> Event
+Loop : Effect
+post : Event -> () ! Loop
+quit : () -> () ! Loop
+Button : Type
+Button.Button : (label : [1] String) -> (onClick : [1] () -> () ! Ui) -> Button
+Button.label : (self : [0..1] Button) -> String
+Button.onClick : (self : [0..1] Button) -> () -> () ! Ui
+Ui : Effect
+show : Button -> () ! Ui
+alert : String -> () ! Ui
+Yield : (a : Type) -> Effect
+yield1 : {a : Type} -> a -> () ! Yield a
+Gen : (a : Type) -> Type
+Gen.Gen : {a : Type} -> (_ : [1] () -> () ! Yield a) -> Gen a
+Tree : Type
+Tree.Leaf : (_ : [1] Int) -> Tree
+Tree.Node : (_ : [1] Gen Tree) -> Tree
+collect : {a : Type} -> (_ : [1] Gen a) -> List a
+: (Int, List Int)
+
+| -- a recursion through a local definition, inside a constructor's type
+| data Void
+| data Nat = Z | S Nat
+| use Nat.*
+| N : Type
+| N = Nat -> Void
+| data P : Void -> Type where
+|   MkP : P (let { f : N; f n = let { h : N; h Z = f n; h (S m) = h m } in h n } in f Z)
+|
+| 1
+error: h may not terminate
+  8:44-68 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+error: f may not terminate
+  8:25-77 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+
+| -- and an operation's and a kind's
+| data V
+| data N = Z | S N
+| use N.*
+| data Q : V -> Type where
+|   MkQ : {v : V} -> Q v
+| effect E where
+|   o : () -> Q (let { f : N -> V; f n = let { h : N -> V; h Z = f n; h (S m) = h m } in h n } in f Z)
+| data R : (let { f : Int -> Type; f n = f n } in f 3) -> Type where
+|
+| 1
+error: f may not terminate
+  9:34-43 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+error: h may not terminate
+  8:58-82 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+error: f may not terminate
+  8:34-91 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+
+| -- a `let` in a type is put in order
+| data Nat = Z | S Nat
+| use Nat.*
+| data P : Nat -> Type where
+|   MkP : P (let { g : Nat -> Nat; g n = f n; f : Nat -> Nat; f n = n } in g Z)
+| data Eq : Nat -> Nat -> Type where
+|   Refl : {x : Nat} -> Eq x x
+| got : P Z
+| got = P.MkP
+|
+| 1
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+P : Nat -> Type
+P.MkP : P Z
+Eq : Nat -> Nat -> Type
+Eq.Refl : {x : Nat} -> Eq x x
+got : P Z
+: Int
+
+| -- and an unknown in it is found by a proof after it, which is of a loop
+| data Void
+| data Nat = Z | S Nat
+| use Nat.*
+| data EqV : Void -> Void -> Type where
+|   Refl : {x : Void} -> EqV x x
+| getv : {v : [] Void} -> Void
+| getv {v} = v
+| N : Type
+| N = Nat -> Void
+| T : N -> N -> Type
+| T f g = (n : Nat) -> EqV (f n) (g n)
+| data P : Void -> Type where
+|   MkP : P (let { t : T f g; t n = EqV.Refl; f : N; f n = getv; g : N; g n = f n } in f Z)
+|
+| 1
+error: the signature leaves something out
+  14:58-62 nothing in it says the implicit argument v, of type `Void`
+  help: bind it, `{v : Void} ->`, and give it here by hand, as `{(v)}`, with any implicit arguments before it
+
+| -- a type is not matched on before its constructors are declared
+| data Void
+| data Nat = Z | S Nat
+| data A : (Nat -> Void) -> Type where
+|   MkA : {f : Nat -> Void} -> A f
+| data B : A (let { f : Nat -> Void; f n impossible } in f) -> Type where
+|   MkB : Int -> B A.MkA
+|
+| 1
+error: not impossible
+  6:36-50 some values match these patterns
+  help: give this equation a right-hand side
+
+| -- what a function nothing is known of does is what its call does
+| data Bx a = B a
+| bx : {a : Type} -> a -> Bx a
+| bx x = Bx.B x
+|
+| h = \f -> let y = bx (f ()) in let g = (f : () -> Int ! Abort) in 5
+|
+| five : Int
+| five = h (\u -> abort "performed in a pure definition")
+|
+| five
+error: effects not allowed
+  9:8-56 this has the effects Abort, but its type allows none
+  help: a type with no row means none; say so with ! Abort
+
+| -- and a type is not `Int ! Abort`, which is what a computation has
+| run2 : {b : Type} -> (() -> b) -> Int
+| run2 f = let x = f () in 3
+|
+| bad : () -> Int ! Abort
+| bad u = abort "no"
+|
+| five : Int
+| five = run2 bad
+|
+| five
+error: effects not allowed
+  9:8-12 this has the effects Abort, but its type allows none
+  help: a type with no row means none; say so with ! Abort
+
+| -- being `main` says what it takes
+| main _ = printInt 3
+main : (_ : [0..1] ()) -> () ! Console
+
+| -- a recursion under what is given back, or through a `let`
+| data Tr = L | N Tr Tr
+| f : Tr -> Int
+| f x = let h y = (case x of { Tr.L -> 1; Tr.N a b -> f a }) in h 3
+|
+| g : Tr -> Int
+| g x = 1 + (case x of { Tr.L -> 1; Tr.N a b -> g a })
+|
+| (f (Tr.N Tr.L Tr.L), g (Tr.N (Tr.N Tr.L Tr.L) Tr.L))
+Tr : Type
+Tr.L : Tr
+Tr.N : (_ : [1] Tr) -> (_ : [1] Tr) -> Tr
+f : (_ : [0..1] Tr) -> Int
+g : (_ : [0..1] Tr) -> Int
+: (Int, Int)
+
+| -- each error once, and the test an `Int` is stopped by beside what counts it
+| data Nat = Z | S Nat
+| f : Nat -> Int
+| f n = f n + h n
+|   where
+|     h : Nat -> Int
+|     h Nat.Z = f n
+|     h (Nat.S m) = h m
+|
+| trait Foo (a : Type) where
+|   bar : _
+|
+| rows : Int -> Int -> Int
+| rows y acc = if y <= 0 then acc else cols 10 acc
+|   where
+|     cols : Int -> Int -> Int
+|     cols x acc = if x <= 0 then rows (y - 1) acc else cols (x - 1) (acc + x * y)
+|
+| rows2 : Int -> Int -> Int
+| rows2 y acc = cols 10 acc
+|   where
+|     cols : Int -> Int -> Int
+|     cols x acc = if x <= 0 then (if y <= 0 then acc else rows2 (y - 1) acc) else cols (x - 1) (acc + x * y)
+|
+| 1
+error: the signature leaves something out
+  11:9-10 nothing in it says what `_` is, of type `Type`
+  help: write what it is in place of `_`
+error: h may not terminate
+  7:5-8:22 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+error: f may not terminate
+  4:1-8:22 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+error: cols may not terminate
+  17:5-81 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in cols : .. -> .. ! Div
+error: rows may not terminate
+  14:1-17:81 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in rows : .. -> .. ! Div
+
+| -- two local definitions that call each other and back, over four numbers
+| data Nat = Z | S Nat
+| f : Int -> Int -> Int -> Int -> List Int -> Int
+| f a b c d Nil = 0
+| f a b c d (x :: xs) = h0 xs x
+|   where
+|     h0 : List Int -> Int -> Int
+|     h0 Nil n = f a b c d xs
+|     h0 (y :: ys) n = if n < a then h0 ys (n + 1) else f b c d a xs + h1 ys n
+|     h1 : List Int -> Int -> Int
+|     h1 Nil n = f a b c d xs
+|     h1 (y :: ys) n = if n < a then h1 ys (n + 1) else f b c d a xs + h0 ys n
+|
+| walk : Int -> Int -> Int -> Int ! Div
+| walk w d z = if z < d then plane 0 else 0
+|   where
+|     plane : Int -> Int ! Div
+|     plane y = if y < w then plane (y + 1) else walk w d (z + 1)
+|
+| f 1 2 3 4 (1 :: 2 :: Nil)
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+f : Int -> Int -> Int -> Int -> List Int -> Int
+walk : Int -> Int -> Int -> Int ! Div
+: Int
+
+| -- a local definition of a catch-all equation, another for each constructor: each ends by what it calls round
+| data T = A | B | C Int Bool | D (List Int)
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| num : T -> Int
+| num A = 1
+| num B = 2
+| num (C n b) = n
+| num (D xs) = 4
+| f : T -> (n : Nat) -> (x : [] Int) -> Int
+| f A n x = x
+| f t n x = h n
+|   where h : Nat -> Int
+|         h Z = num t
+|         h (S m) = f A m (x + 1) + f t m x
+| (f A (S Z) 10, f B (S (S Z)) 10, f (C 7 True) (S Z) 10, f (D Nil) (S Z) 20)
+T : Type
+T.A : T
+T.B : T
+T.C : (_ : [1] Int) -> (_ : [1] Bool) -> T
+T.D : (_ : [1] List Int) -> T
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Same : {a : Type} -> a -> a -> Type
+Same.Refl : {a : Type} -> {x : a} -> Same a x x
+num : (_ : [0..1] T) -> Int
+f : T -> (n : Nat) -> (x : Int) -> Int
+: (Int, Int, Int, Int)
+
+| -- and does not, which is said of it once
+| data T = A | B | C Int Bool | D (List Int)
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| num : T -> Int
+| num A = 1
+| num B = 2
+| num (C n b) = n
+| num (D xs) = 4
+| f : T -> (n : Nat) -> Int
+| f A n = 3
+| f t n = h n
+|   where h : Nat -> Int
+|         h Z = f t (S Z)
+|         h (S m) = f t m
+| (f A Z, f A (S Z))
+error: h may not terminate
+  18:9-19:24 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+error: f may not terminate
+  15:1-19:24 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in f : .. -> .. ! Div
+
+| -- and one that is under another, in a catch-all of its own
+| data T = A | B | C Int Bool | D (List Int)
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| num : T -> Int
+| num A = 1
+| num B = 2
+| num (C n b) = n
+| num (D xs) = 4
+| f : T -> (u : [] T) -> (x : [] Int) -> Int
+| f A u x = x
+| f t u x = go u 2
+|   where go : T -> Int -> Int
+|         go B i = i + num t
+|         go v i = hh i
+|           where hh : Int -> Int
+|                 hh j = if j <= 0 then num v * 100 + num t * 10 + x else 1000 + hh (j - 1)
+| (f A B 1, f B B 1, f B A 1, f (C 7 True) (C 8 False) 2, f (D Nil) (D Nil) 3, f (C 3 False) A 4)
+T : Type
+T.A : T
+T.B : T
+T.C : (_ : [1] Int) -> (_ : [1] Bool) -> T
+T.D : (_ : [1] List Int) -> T
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Same : {a : Type} -> a -> a -> Type
+Same.Refl : {a : Type} -> {x : a} -> Same a x x
+num : (_ : [0..1] T) -> Int
+f : T -> (u : T) -> (x : Int) -> Int
+: (Int, Int, Int, Int, Int, Int)
+
+| -- and two that call each other
+| data T = A | B | C Int Bool | D (List Int)
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| num : T -> Int
+| num A = 1
+| num B = 2
+| num (C n b) = n
+| num (D xs) = 4
+| f : T -> (n : Nat) -> (x : [] Int) -> Int
+| f A n x = x
+| f t n x = even n
+|   where even : Nat -> Int
+|         even Z = num t
+|         even (S m) = odd m + x
+|         odd : Nat -> Int
+|         odd Z = 0 - num t
+|         odd (S m) = even m
+| (f A Z 1, f B (S (S Z)) 10, f (C 7 True) (S Z) 10, f (D Nil) (S (S (S Z))) 10)
+T : Type
+T.A : T
+T.B : T
+T.C : (_ : [1] Int) -> (_ : [1] Bool) -> T
+T.D : (_ : [1] List Int) -> T
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Same : {a : Type} -> a -> a -> Type
+Same.Refl : {a : Type} -> {x : a} -> Same a x x
+num : (_ : [0..1] T) -> Int
+f : T -> (n : Nat) -> (x : Int) -> Int
+: (Int, Int, Int, Int)
+
+| -- and they compute in types, each by what it is under
+| data T = A | B | C | D
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| num : T -> Int
+| num A = 1
+| num B = 2
+| num C = 3
+| num D = 4
+| toInt' : Nat -> Int
+| toInt' Z = 0
+| toInt' (S n) = 1 + toInt' n
+| size : T -> Nat
+| size A = Z
+| size B = S Z
+| size C = S (S Z)
+| size D = Z
+| at : T
+| at = C
+| other : T
+| other = D
+| pair : (Int, Int)
+| pair = (case at of
+|     A -> 0
+|     t ->
+|       let add : Nat -> Nat -> Nat
+|           add Z m = m
+|           add (S k) m = S (add k m)
+|           p : Same (add (S Z) (S Z)) (S (S Z))
+|           p = Refl
+|       in case p of Refl -> toInt' (add (S Z) (S Z)) * 10 + num t,
+|   case other of
+|     A -> 0
+|     t ->
+|       let grow : Nat -> Nat
+|           grow Z = case t of { B -> S Z; C -> S (S Z); _ -> Z }
+|           grow (S k) = S (S (grow k))
+|           q : Same (grow Z) (size t)
+|           q = Refl
+|           r : Same (grow (S Z)) (S (S (size t)))
+|           r = Refl
+|       in case q of Refl -> toInt' (grow (S Z)))
+|
+| pair
+T : Type
+T.A : T
+T.B : T
+T.C : T
+T.D : T
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Same : {a : Type} -> a -> a -> Type
+Same.Refl : {a : Type} -> {x : a} -> Same a x x
+num : (_ : [1] T) -> Int
+toInt' : (_ : [1] Nat) -> Int
+size : (_ : [1] T) -> Nat
+at : T
+other : T
+pair : (Int, Int)
+: (Int, Int)
+
+| -- and what is proved of one is of that one
+| data T = A | B | C
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| at : T
+| at = B
+| x : Nat
+| x = case at of
+|   A -> Z
+|   t ->
+|     let grow : Nat -> Nat
+|         grow Z = case t of { B -> S Z; _ -> Z }
+|         grow (S k) = grow k
+|     in grow (S Z)
+| isOne : Same x (S Z)
+| isOne = Refl
+| toInt' : Nat -> Int
+| toInt' Z = 0
+| toInt' (S n) = 1 + toInt' n
+| toInt' x
+T : Type
+T.A : T
+T.B : T
+T.C : T
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+Same : {a : Type} -> a -> a -> Type
+Same.Refl : {a : Type} -> {x : a} -> Same a x x
+at : T
+x : Nat
+isOne : Same Nat (S Z) (S Z)
+toInt' : (_ : [1] Nat) -> Int
+: Int
+
+| -- and not of another
+| data T = A | B | C
+| use T.*
+| data Nat = Z | S Nat
+| use Nat.*
+| data Same : {a : Type} -> a -> a -> Type where
+|   Refl : {a : Type} -> {x : a} -> Same x x
+| use Same.*
+| at : T
+| at = B
+| x : Nat
+| x = case at of
+|   A -> Z
+|   t ->
+|     let grow : Nat -> Nat
+|         grow Z = case t of { B -> S Z; _ -> Z }
+|         grow (S k) = grow k
+|     in grow (S Z)
+| isOne : Same x Z
+| isOne = Refl
+| toInt' : Nat -> Int
+| toInt' Z = 0
+| toInt' (S n) = 1 + toInt' n
+| toInt' x
+error: type mismatch
+  20:9-13 expected Same Nat (S Z) Z, but this has type Same Nat (S Z) (S Z)
+
+| -- and one that does not end by its own calls
+| data T = A | B | C Int Bool | D (List Int)
+| use T.*
+| f : T -> Int -> Int
+| f A x = x
+| f t x = h x
+|   where h : Int -> Int
+|         h i = if i == x then i else h (i + 2)
+| f B 3
+error: h may not terminate
+  8:9-46 no argument gets smaller on every round of its recursion, so it has the effect Div
+  help: say so in its type, as in h : .. -> .. ! Div
+
+| -- a local definition given back by one that does not call itself
+| data Nat = Z | S Nat
+| f : Nat -> Int
+| f n = 1 + go n 7
+|   where
+|     go : Nat -> (best : [] Int) -> Int
+|     go Nat.Z best = best
+|     go (Nat.S m) best = go m best
+|
+| (f (Nat.S (Nat.S Nat.Z)))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+f : (_ : [1] Nat) -> Int
+: Int
+
+| -- and local to another, with others beside it
+| data Nat = Z | S Nat
+| toNat : Int -> Nat
+| toNat n = if n <= 0 then Nat.Z else Nat.S (toNat (n - 1))
+|
+| -- nested
+| f : Nat -> (k : [] Int) -> Int
+| f n k = a n
+|   where
+|     a : Nat -> Int
+|     a Nat.Z = k
+|     a (Nat.S m) = inner m + b m
+|       where
+|         inner : Nat -> Int
+|         inner Nat.Z = k * 2
+|         inner (Nat.S p) = inner2 p + 1
+|         inner2 : Nat -> Int
+|         inner2 Nat.Z = 100
+|         inner2 (Nat.S p) = inner p + k
+|     b : Nat -> Int
+|     b Nat.Z = 7
+|     b (Nat.S m) = a m
+|
+| (f (toNat 6) 10)
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+toNat : Int -> Nat
+f : Nat -> (k : Int) -> Int
+: Int
+
+| -- and that calls what it is in
+| data Nat = Z | S Nat
+| f : Nat -> Int
+| f n = 1 + go n 0
+|   where
+|     go : Nat -> (best : [] Int) -> Int
+|     go Nat.Z best = best
+|     go (Nat.S m) best = let d = f m in if best < d then d else best
+|
+| (f (Nat.S (Nat.S Nat.Z)))
+Nat : Type
+Nat.Z : Nat
+Nat.S : (_ : [1] Nat) -> Nat
+f : Nat -> Int
+: Int
+
+| -- and given to a function
+| app : (List Int -> Int) -> Int
+| app f = f (4 :: Nil)
+| add : Int
+| add = app go
+|   where
+|     go : List Int -> Int
+|     go Nil = 0
+|     go (m :: _) = m + 1
+|
+| add
+app : (_ : [1] List Int -> Int) -> Int
+add : Int
+: Int
+
+| -- a local definition with a type argument solved to an associated type, judged with it
+| ap : {a b : Type} -> (a -> b) -> a -> b
+| ap f x = f x
+| trait Sz (a : Type) where
+|   K : Type
+|   key : a -> K
+| instance Sz Int where
+|   K = Int
+|   key n = n + 1
+| g1 : {a : Type} -> {auto d : [] Sz a} -> (x : [] a) -> Int -> List (K a)
+| g1 {a} x n = hh n
+|   where hh : Int -> List (K a)
+|         hh m = if m <= 0 then Nil else (ap (\y -> key y) x) :: hh (m - 1)
+| g1 3 2
+ap : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
+Sz : (a : Type) -> Type 1
+Sz.Sz : {a : Type} -> (K : [1] Type) -> (key : [1] a -> K) -> Sz a
+Sz.K : {a : Type} -> (self : [0..1] Sz a) -> Type
+K : (a : [0] Type) -> {auto self : Sz a} -> Type
+Sz.key : {a : Type} -> (self : [0..1] Sz a) -> a -> K a self
+key : {a : Type} -> {auto self : Sz a} -> a -> K a self
+#instance@ : Sz Int
+g1 : {a : Type} -> {auto d : Sz a} -> (x : a) -> Int -> List (K a d)
+: List Int
+
+| -- NaN: every ordered comparison with it is false, and only != is true; through PartialOrd's defaults too
+| nan : Float
+| nan = 0.0 / 0.0
+|
+| (nan < 1.0, nan <= 1.0, nan > 1.0, nan >= 1.0, 1.0 <= nan, nan == nan, nan != nan, toFloat32 nan <= 1.0, Just nan <= Just 1.0, 1.0 <= 1.0, Just 2.0 >= Just 1.0)
+nan : Float
+: (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool)

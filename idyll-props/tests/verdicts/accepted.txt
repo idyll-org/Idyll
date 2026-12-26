@@ -1,0 +1,325 @@
+-- a call on a piece
+data N = Z | S N
+
+use N.*
+
+f : N -> Int
+f Z = 0
+f (S n) = 1 + f n
+
+f (S (S Z))
+%%%
+-- a call thrown away, on a piece
+data N = Z | S N
+
+use N.*
+
+f : N -> Int
+f Z = 0
+f (S n) = let u = f n in 3
+
+f (S Z)
+%%%
+-- a call given to what drops it, on a piece
+data N = Z | S N
+
+use N.*
+
+first : {a b : Type} -> a -> b -> a
+first x y = x
+
+f : N -> Int
+f Z = 0
+f (S n) = first 3 (f n)
+
+f (S Z)
+%%%
+-- a call given to a recursion inside another, on a piece
+data N = Z | S N
+
+use N.*
+
+call : {b : Type} -> (N -> b) -> N -> b
+call k n = go n
+  where
+    go : N -> b
+    go Z = k n
+    go (S m) = go m
+
+f : N -> Int
+f Z = 0
+f (S n) = call f n
+
+f (S (S Z))
+%%%
+-- two of them, on pieces
+data N = Z | S N
+
+use N.*
+
+even : N -> Bool
+even Z = True
+even (S n) = odd n
+
+odd : N -> Bool
+odd Z = False
+odd (S n) = even n
+
+(even (S (S Z)), odd (S (S Z)))
+%%%
+-- an Int counted down to a floor
+f : Int -> Int
+f n = if n <= 0 then 0 else 1 + f (n - 1)
+
+f 4
+%%%
+-- an instance on pieces
+data N = Z | S N
+
+use N.*
+
+trait Size (a : Type) where
+  size : a -> Int
+
+instance Size N where
+  size Z = 0
+  size (S n) = 1 + size n
+
+size (S (S Z))
+%%%
+-- an instance's defaults
+trait Two (a : Type) where
+  one : a -> Int
+  two : a -> Int
+  one x = two x
+  two x = one x
+
+instance Two Int where
+  one x = 1
+
+instance Two Bool where
+  two x = 2
+
+(two (0 : Int), one True)
+%%%
+-- an instance over nested data
+trait Show (a : Type) where
+  show : a -> String
+
+instance Show Int where
+  show n = showInt n
+
+instance Show a => Show (List a) where
+  show Nil = ""
+  show (x :: xs) = show x ++ show xs
+
+data Rose a = Rose a (List (Rose a))
+
+instance Show a => Show (Rose a) where
+  show (Rose.Rose x kids) = show x ++ show kids
+
+show (Rose.Rose (1 : Int) (Rose.Rose 2 Nil :: Rose.Rose 3 Nil :: Nil))
+%%%
+-- a recursion in a type
+data N = Z | S N
+
+use N.*
+
+data D : Type where
+  MkD : let { f : N -> Type; f Z = N; f (S m) = f m } in (n : N) -> f n -> D
+
+depth : D -> Int
+depth d = 1
+
+depth (D.MkD Z (S Z))
+%%%
+-- a type under itself, to the right
+data D = Leaf Int | Node (Int -> D)
+
+at0 : D -> D
+at0 (D.Leaf n) = D.Leaf (n + 1)
+at0 (D.Node f) = f 0
+
+case at0 (D.Node (\n -> D.Leaf (n + 7))) of { D.Leaf n -> n; D.Node f -> 0 }
+%%%
+-- two of one recursion, at one capture
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+f : N -> N -> N
+f n m = let { g : N -> N; g Z = n; g (S k) = g k } in g m
+
+e : (m : N) -> Same (f Z m) (f Z m)
+e m = Same.Refl
+
+case e (S Z) of { Same.Refl -> 1 }
+%%%
+-- an effect handled in the alternative
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+f : Pack -> Int
+f p = 1 + (case p of Mk x -> handle throw x with { throw e k -> 5 })
+
+f (pack 0)
+%%%
+-- an effect with nothing of the match in it
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+f : Pack -> Int ! Exn String
+f (Mk x) = throw "none"
+
+handle f (pack 0) with
+  throw e k -> stringByteLength e
+%%%
+-- an effect told by what is outside
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+
+use Pack.*
+
+pack : Int -> Pack
+pack n = Mk "hello"
+
+unwrap : Result a b -> b ! Exn a
+unwrap (Err e) = throw e
+unwrap (Ok x) = x
+
+r : Result String Int
+r = Err "no"
+
+handle unwrap r with
+  throw e k -> stringByteLength e
+%%%
+-- a value in an effect that is what it is defined as
+effect At (n : Int) where
+  at : () -> Int
+
+f : () -> Int
+f u = handle (let n = 2 + 1 in at {n} ()) with
+  at _ k -> k 1
+
+f ()
+%%%
+-- state
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+
+up : () -> Int ! State Int
+up u = let n = get () in let v = put (n + 1) in n * 10
+
+(handle up () + up () with
+  return x -> \(s : Int) -> (x, s)
+  get _ k -> \s -> k s s
+  put s k -> \_ -> k () s) 4
+%%%
+-- what goes on twice
+effect Choose where
+  @many flip : () -> Bool
+
+pick : () -> Int ! Choose
+pick u = (if flip () then 1 else 2) + (if flip () then 10 else 20)
+
+handle pick () with
+  flip _ k -> k True * 100 + k False
+%%%
+-- an array changed in place
+use Std.Collections.MArray (MArray, new, write, read)
+
+f : MArray Int -> MArray Int
+f m = write (write m 0 5) 1 6
+
+id1 : MArray Int -> MArray Int
+id1 m = m
+
+1
+%%%
+-- one, used once in each alternative
+f : (b : Bool) -> (x : [1] Int) -> Int
+f b x = if b then x else x + 1
+
+(f True 1, f False 1)
+%%%
+-- a proof, erased
+data N = Z | S N
+
+use N.*
+
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+plus : N -> N -> N
+plus Z m = m
+plus (S n) m = S (plus n m)
+
+zero : (n : N) -> Same (plus n Z) n
+zero Z = Same.Refl
+zero (S n) = case zero n of { Same.Refl -> Same.Refl }
+
+to : {n m : N} -> (p : [0] Same n m) -> Int -> Int
+to p x = x
+
+to (zero (S Z)) 3
+%%%
+-- cases that cannot be
+data N = Z | S N
+
+use N.*
+
+data Vec : N -> Type -> Type where
+  VNil : {a : Type} -> Vec Z a
+  VCons : {n : N} -> {a : Type} -> a -> Vec n a -> Vec (S n) a
+
+head : {n : N} -> {a : Type} -> Vec (S n) a -> a
+head (Vec.VCons x xs) = x
+
+zip : {n : N} -> {a b : Type} -> Vec n a -> Vec n b -> Vec n (a, b)
+zip Vec.VNil Vec.VNil = Vec.VNil
+zip (Vec.VCons x xs) (Vec.VCons y ys) = Vec.VCons (x, y) (zip xs ys)
+
+head (zip (Vec.VCons 1 Vec.VNil) (Vec.VCons True Vec.VNil))
+%%%
+-- codata
+codata S where
+  Hd : S -> Int
+  Tl : S -> S
+
+from : Int -> S
+(from n).Hd = n
+(from n).Tl = from (n + 1)
+
+(from 3).Tl.Tl.Hd
+%%%
+-- no signatures
+add3 n = n + 3
+
+triple n = n * 3
+
+both p = case p of { (a, b) -> a and b }
+
+(add3 1, triple 4, both (True, False))

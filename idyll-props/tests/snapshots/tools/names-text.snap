@@ -1,0 +1,21 @@
+---
+source: tests/tools/snapshots.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test tools"
+---
+== <package>/src/Main.idl
+4:8 effect Draw : Effect  [effect:Draw], 0 uses
+5:3 operation draw : Shape -> () ! Draw  [effect:Draw/draw], 0 uses
+9:1 value double : (_ : [1] Int) -> Int  [value:double], 2 uses
+9:8 parameter n : Int, 1 use
+9:16 let m : Int, 1 use
+12:1 value all : List Int  [value:all], 1 use
+15:1 value main : () -> ()  [value:main], 1 use
+1:13 uses type Shapes.Shape : Type
+1:20 uses trait Shapes.Sized : (a : Type) -> Type
+5:10 uses type Shapes.Shape : Type
+8:10 uses type Prelude.Int : Type
+8:17 uses type Prelude.Int : Type
+9:27 uses method Prelude.* : {a : Type} -> {auto self : Mul a} -> (_ : [1] a) -> (_ : [1] a) -> a
+11:7 uses type Prelude.List : (a : Type) -> Type
+11:12 uses type Prelude.Int : Type
+12:9 uses value Std.Collections.List.map : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e

@@ -1,0 +1,85 @@
+# The properties of idyll-props/ (docs/TESTING.md) on cases a pull request
+# never sees: twenty times as many, drawn from a seed of this run's own. A
+# failure says the seed, and how to run it again. Then the tests of known
+# bugs, which are not run on pull requests: any that passes now is named in
+# the run's summary, and can lose its `#[ignore]`.
+
+name: properties
+
+on:
+  schedule:
+    # 06:20 UTC, between the runtimes' nightlies (04:30) and ours (08:00)
+    - cron: "20 6 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: the seed to draw from (a number; this run's id if left out)
+        default: ""
+      times:
+        description: how many times as many cases as a pull request runs
+        default: "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: properties
+  cancel-in-progress: true
+
+jobs:
+  # A job for each test binary, or a few short ones: one after another they
+  # would take hours, and one that runs out of time or memory would take the
+  # others with it.
+  properties:
+    name: Properties, on new cases (${{ matrix.of.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        of:
+          - { name: front, tests: --lib --test front --test said --test regressions }
+          - { name: programs, tests: --test programs }
+          - { name: std, tests: --test std }
+          - { name: tools, tests: --test tools }
+          - { name: verdicts, tests: --test verdicts }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Properties
+        working-directory: idyll-props
+        env:
+          PROPTEST_RNG_SEED: ${{ inputs.seed || github.run_id }}
+          IDYLL_PROPS_TIMES: ${{ inputs.times || '20' }}
+          TESTS: ${{ matrix.of.tests }}
+        run: |
+          echo "seed $PROPTEST_RNG_SEED, $IDYLL_PROPS_TIMES times the cases" | tee -a "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # (several words)
+          cargo test --locked --release --no-fail-fast $TESTS
+
+  known-bugs:
+    name: Known bugs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Known bugs
+        run: |
+          for crate in idyll-props idyll-driver; do
+            (cd "$crate" && cargo test --locked --release --no-fail-fast -- --ignored known_bug) > known.txt 2>&1 || true
+            # (what does not build, or stops part way, is not a known bug)
+            if [ "$(grep -c '^     Running ' known.txt)" -eq 0 ] || [ "$(grep -c '^     Running ' known.txt)" -gt "$(grep -c '^test result: ' known.txt)" ]; then
+              cat known.txt
+              exit 1
+            fi
+            grep -E '^test .*known_bug.* \.\.\. ' known.txt || true
+            fixed=$(sed -nE 's/^test (.*known_bug[^ ]*) \.\.\. ok$/- `\1`/p' known.txt)
+            if [ -n "$fixed" ]; then
+              printf 'Known bugs of %s that are fixed, whose tests can lose their `#[ignore]`:\n%s\n' "$crate" "$fixed" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done

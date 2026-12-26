@@ -1,0 +1,30 @@
+---
+source: tests/tools/snapshots.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test tools"
+---
+{"format": "idyll-names/1", "file": "<package>/src/Main.idl",
+ "errors": [],
+ "definitions": [
+  {"id": 0, "name": "Draw", "kind": "effect", "span": [64, 68], "declaration": "effect:Draw", "type": "Effect", "local": false},
+  {"id": 1, "name": "draw", "kind": "operation", "span": [77, 81], "declaration": "effect:Draw/draw", "type": "Shape -> () ! Draw", "local": false},
+  {"id": 2, "name": "double", "kind": "value", "span": [140, 146], "declaration": "value:double", "type": "(_ : [1] Int) -> Int", "local": false},
+  {"id": 3, "name": "n", "kind": "parameter", "span": [147, 148], "declaration": null, "type": "Int", "local": true},
+  {"id": 4, "name": "m", "kind": "let", "span": [155, 156], "declaration": null, "type": "Int", "local": true},
+  {"id": 5, "name": "all", "kind": "value", "span": [186, 189], "declaration": "value:all", "type": "List Int", "local": false},
+  {"id": 6, "name": "main", "kind": "value", "span": [231, 235], "declaration": "value:main", "type": "() -> ()", "local": false}],
+ "references": [
+  {"span": [12, 17], "external": {"module": "Shapes", "name": "Shape", "kind": "type", "type": "Type"}},
+  {"span": [19, 24], "external": {"module": "Shapes", "name": "Sized", "kind": "trait", "type": "(a : Type) -> Type"}},
+  {"span": [84, 89], "external": {"module": "Shapes", "name": "Shape", "kind": "type", "type": "Type"}},
+  {"span": [120, 126], "definition": 2},
+  {"span": [129, 132], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": "Type"}},
+  {"span": [136, 139], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": "Type"}},
+  {"span": [159, 160], "definition": 3},
+  {"span": [164, 165], "definition": 4},
+  {"span": [166, 167], "external": {"module": "Prelude", "name": "*", "kind": "method", "type": "{a : Type} -> {auto self : Mul a} -> (_ : [1] a) -> (_ : [1] a) -> a"}},
+  {"span": [171, 174], "definition": 5},
+  {"span": [177, 181], "external": {"module": "Prelude", "name": "List", "kind": "type", "type": "(a : Type) -> Type"}},
+  {"span": [182, 185], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": "Type"}},
+  {"span": [194, 197], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e"}},
+  {"span": [198, 204], "definition": 2},
+  {"span": [215, 219], "definition": 6}]}

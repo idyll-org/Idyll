@@ -1,0 +1,158 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# UsageMismatch
+| \(x : [0] Int) -> x
+
+Error: usage mismatch
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | \(x : [0] Int) -> x
+   | ^^^^^^^^^|^^^^^^^^^
+   |          `----------- x has grade 0, but is used once
+---'
+
+# UsageMismatch
+| \(x : [1] Int) -> 2
+
+Error: usage mismatch
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | \(x : [1] Int) -> 2
+   | ^^^^^^^^^|^^^^^^^^^
+   |          `----------- x has grade 1, but is used never
+   |
+   | Help: x is linear; write (x : [0] ..) if it is meant to be unused
+---'
+
+# UsageMismatch
+| \(x : [1] Int) -> x + x
+
+Error: usage mismatch
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | \(x : [1] Int) -> x + x
+   | ^^^^^^^^^^^|^^^^^^^^^^^
+   |            `------------- x has grade 1, but is used 2 times
+   |
+   | Help: x is linear, being written [1] or in a module that is @linear; write (x : [2] ..) to allow this, or (x : [] ..) for any number of uses
+---'
+
+# UsageMismatch
+| \(x : [0..2] Int) -> x + x + x
+
+Error: usage mismatch
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | \(x : [0..2] Int) -> x + x + x
+   | ^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^
+   |                `---------------- x has grade 0..2, but is used 3 times
+---'
+
+# UsageMismatch
+| f : (a : (0, 0) Type) -> a -> a
+| f a x = x
+
+Error: usage mismatch
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | f : (a : (0, 0) Type) -> a -> a
+   |     ^^^^^^^^^^^^^|^^^^^^^^^^^^^
+   |                  `--------------- a has grade 0 in this type, but the type mentions it 2 times
+---'
+
+# UsageMismatch
+| effect E where
+|   op : (x : [1] Int) -> Int
+| f : () -> Int ! E
+| f u = op 1
+| y = handle f () with
+|   op x k -> k (x + x)
+
+Error: usage mismatch
+   ,-[ Main.idl:6:3 ]
+   |
+ 6 |   op x k -> k (x + x)
+   |   ^|
+   |    `-- x has grade 1, but is used 2 times
+   |
+   | Help: op's type gives this argument the grade 1, and a clause for op must use it so; to use it 2 times, give it a grade that allows that in op's type, as (x : [] ..) does
+---'
+
+# FieldUsage
+| data T = A Int
+| f : (t : [1] T) -> Int
+| f (T.A n) = n + n
+
+Error: usage mismatch
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f (T.A n) = n + n
+   | ^^^^^^^^|^^^^^^^^
+   |         `---------- n has grade 1, but is used 2 times
+   |
+   | Help: a field has the grade of what it came out of; to use n 2 times, give t a grade that allows it, as in (t : [0..1] ..)
+---'
+
+# FieldUsage
+| @linear
+| data T = A Int
+| f : T -> Int
+| f (T.A n) = n + n
+
+Error: usage mismatch
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | f (T.A n) = n + n
+   | ^^^^^^^^|^^^^^^^^
+   |         `---------- n has grade 1, but is used 2 times
+   |
+   | Help: a field has the grade of what it came out of; to use n 2 times, give the argument it came out of a grade that allows it, as in (x : [0..1] ..)
+---'
+
+# BinderGradeMismatch
+| (\(x : [1] Int) -> x) : (x : [2] Int) -> Int
+
+Error: binder grade does not match the expected function type
+   ,-[ Main.idl:1:2 ]
+   |
+ 1 | (\(x : [1] Int) -> x) : (x : [2] Int) -> Int
+   |  ^^^^^^^^^|^^^^^^^^^
+   |           `----------- x is written with grade 1, but the type says 2
+---'
+
+# UncheckedInTypeGrade
+| \(n : (1, 0) Int) -> n
+
+Error: a type-level grade needs a function type to check it against
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | \(n : (1, 0) Int) -> n
+   | ^^^^^^^^^^^|^^^^^^^^^^
+   |            `------------ the type of this function is inferred, so nothing holds it to n's second grade
+   |
+   | Help: give the function a signature
+---'
+
+# EmptyRange
+| \(x : [2..1] Int) -> x
+
+Error: empty grade range
+   ,-[ Main.idl:1:8 ]
+   |
+ 1 | \(x : [2..1] Int) -> x
+   |        ^^|^
+   |          `--- 2 is greater than 1, so no number of uses lies between them
+---'
+
+# NotABox
+| let [x] = 3 in x
+
+Error: this is not a box
+   ,-[ Main.idl:1:11 ]
+   |
+ 1 | let [x] = 3 in x
+   |           |
+   |           `-- it has type Int, so it cannot be unboxed
+---'

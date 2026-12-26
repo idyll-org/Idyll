@@ -1,0 +1,118 @@
+-- Lists done the plain way, a step at a time, for Std's collections to be
+-- held to. Nothing here is Std's: a model that called what it is the model
+-- of would agree with it whatever it did.
+
+-- `n` numbers, each one more than the last, from `from`.
+@pub
+@terminating
+count : Int -> Int -> List Int
+count from n
+  | n <= 0 = Nil
+  | otherwise = from :: count (from + 1) (n - 1)
+
+@pub
+size : {a : Type} -> List a -> Int
+size Nil = 0
+size (x :: rest) = 1 + size rest
+
+@pub
+at : {a : Type} -> List a -> Int -> Maybe a
+at Nil i = Nothing
+at (x :: rest) i
+  | i == 0 = Just x
+  | otherwise = at rest (i - 1)
+
+-- `xs` with `x` at `i`, or `xs` if there is no `i`.
+@pub
+put : {a : Type} -> List a -> Int -> a -> List a
+put Nil i x = Nil
+put (y :: rest) i x
+  | i == 0 = x :: rest
+  | otherwise = y :: put rest (i - 1) x
+
+@pub
+join : {a : Type} -> List a -> List a -> List a
+join Nil ys = ys
+join (x :: rest) ys = x :: join rest ys
+
+@pub
+joinAll : {a : Type} -> List (List a) -> List a
+joinAll Nil = Nil
+joinAll (xs :: rest) = join xs (joinAll rest)
+
+@pub
+backward : {a : Type} -> List a -> List a
+backward xs = onto Nil xs
+
+onto : {a : Type} -> List a -> List a -> List a
+onto acc Nil = acc
+onto acc (x :: rest) = onto (x :: acc) rest
+
+@pub
+firsts : {a : Type} -> List a -> Int -> List a
+firsts Nil n = Nil
+firsts (x :: rest) n
+  | n <= 0 = Nil
+  | otherwise = x :: firsts rest (n - 1)
+
+@pub
+past : {a : Type} -> List a -> Int -> List a
+past Nil n = Nil
+past (x :: rest) n
+  | n <= 0 = x :: rest
+  | otherwise = past rest (n - 1)
+
+@pub
+each : {a b : Type} -> (a -> b) -> List a -> List b
+each f Nil = Nil
+each f (x :: rest) = f x :: each f rest
+
+@pub
+keep : {a : Type} -> (a -> Bool) -> List a -> List a
+keep good Nil = Nil
+keep good (x :: rest)
+  | good x = x :: keep good rest
+  | otherwise = keep good rest
+
+-- The first that is `good`, and where it is.
+@pub
+firstOf : {a : Type} -> (a -> Bool) -> List a -> Maybe (Int, a)
+firstOf good xs = firstFrom good 0 xs
+
+firstFrom : {a : Type} -> (a -> Bool) -> Int -> List a -> Maybe (Int, a)
+firstFrom good i Nil = Nothing
+firstFrom good i (x :: rest)
+  | good x = Just (i, x)
+  | otherwise = firstFrom good (i + 1) rest
+
+@pub
+total : List Int -> Int
+total Nil = 0
+total (x :: rest) = x + total rest
+
+-- The one no other goes `before`.
+@pub
+foremost : (Int -> Int -> Bool) -> List Int -> Maybe Int
+foremost before Nil = Nothing
+foremost before (x :: rest) = Just (ahead before x rest)
+
+ahead : (Int -> Int -> Bool) -> Int -> List Int -> Int
+ahead before x Nil = x
+ahead before x (y :: rest)
+  | before y x = ahead before y rest
+  | otherwise = ahead before x rest
+
+-- Whether `x` is in `xs`.
+@pub
+has : {a : Type} -> PartialEq a => a -> List a -> Bool
+has x Nil = False
+has x (y :: rest)
+  | x == y = True
+  | otherwise = has x rest
+
+-- Both at once, as far as the shorter goes.
+@pub
+both : {a b : Type} -> List a -> List b -> List (a, b)
+both Nil ys = Nil
+both (x :: rest) Nil = Nil
+both (x :: xs) (y :: ys) = (x, y) :: both xs ys

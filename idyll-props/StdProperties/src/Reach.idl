@@ -1,0 +1,50 @@
+-- That the properties are not held to nothing: what is drawn for them is, in
+-- fact, often what they are about. A generator changed so that it no longer
+-- makes, say, a vector of two levels fails here, and not nowhere.
+
+use StdProperties.Model as M
+use StdProperties.Documents (value)
+use StdProperties.Laws (edge)
+use StdProperties.Maps (entriesOf)
+use StdProperties.Numbers (big, divisor)
+use StdProperties.Strings (cutUp, integer)
+use StdProperties.Vectors (length)
+use Std.Json (Json, render)
+use Std.Num.BigInt as B
+use Std.String as S
+use Std.Test (assert)
+use Std.Test.Property (Gen, sample)
+
+-- Of a hundred values `gen` makes, at least `least` are ones `wanted` wants.
+reaches : {a : Type} -> String -> Int -> (() -> a ! {Gen | e}) -> (a -> Bool) -> () ! {Test | e}
+reaches what least gen wanted =
+  let found = M.count 1 100 |> countOf (\n -> wanted (sample (n * 7919) gen))
+  in assert (found >= least) "${what}: ${found} of 100, and not ${least}"
+
+countOf : (Int -> Bool ! e) -> List Int -> Int ! e
+countOf wanted Nil = 0
+countOf wanted (n :: rest) = (if wanted n then 1 else 0) + countOf wanted rest
+
+@test
+drawsReachWhatTheyAreFor : () -> () ! Test
+drawsReachWhatTheyAreFor u =
+  let _ = reaches "vectors of two levels" 20 length (\n -> n > 1024)
+      _ =
+        reaches "vectors within one of a full node" 12 length (\n ->
+          n >= 31 and n <= 33 or n >= 1023 and n <= 1025)
+      _ = reaches "maps of more than twenty entries" 5 entriesOf (\n -> n > 20)
+      _ = reaches "strings cut in more than one piece" 25 cutUp (\n -> n > 1)
+      _ = reaches "integers no 32 bits hold" 40 integer (\n -> n > 4294967296 or n < 0 - 4294967296)
+      _ = reaches "divisors of more than one limb" 60 divisor (\n -> B.bitLength n > 31)
+      _ =
+        reaches "divisions with a quotient of more than one limb" 15 (\v ->
+          (big (), divisor ())) (\(x, y) -> B.bitLength x > B.bitLength y + 31)
+      _ =
+        reaches "values at an edge that are equal" 5 (\v -> (edge (), edge ())) (\(a, b) -> a == b)
+      _ = reaches "values at an edge that are not" 60 (\v -> (edge (), edge ())) (\(a, b) -> a != b)
+  in reaches "containers within containers" 5 (\v -> value 3) nested
+
+nested : Json -> Bool
+nested json =
+  let text = render json
+  in S.contains "[[" text or S.contains "[{" text or S.contains ":[" text or S.contains ":{" text
