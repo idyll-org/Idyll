@@ -287,7 +287,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "idyll-eval"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-ast",
  "idyllic-builtins",
@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "idyll-props"
-version = "0.1.0-alpha"
+version = "0.0.0"
 dependencies = [
  "idyllic",
  "idyllic-ast",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "clap",
  "idyll-eval",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-ast"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-builtins",
  "idyllic-span",
@@ -352,14 +352,14 @@ dependencies = [
 
 [[package]]
 name = "idyllic-builtins"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "idyllic-cut"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-ast",
  "idyllic-builtins",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-diagnostics"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "ariadne",
  "idyllic-span",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-extract"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-ast",
  "idyllic-builtins",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-format"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-diagnostics",
  "idyllic-layout",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-hir"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-ast",
  "idyllic-span",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-layout"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-diagnostics",
  "idyllic-lexer",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-lexer"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-diagnostics",
  "idyllic-span",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-lint"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-diagnostics",
  "idyllic-format",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-parser"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "chumsky",
  "idyllic-ast",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-rename"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-ast",
  "idyllic-builtins",
@@ -458,21 +458,21 @@ dependencies = [
 
 [[package]]
 name = "idyllic-scc"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-hir",
 ]
 
 [[package]]
 name = "idyllic-span"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "idyllic-typecheck"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "idyllic-ast",
  "idyllic-builtins",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "idyllic-world"
-version = "0.1.0-alpha"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",
  "num-bigint",

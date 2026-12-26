@@ -95,7 +95,7 @@ So a stable Idyll never depends on a moving nightly.
 
 2. In this repository, in one pull request: set `version` in
    `idyll-driver/Cargo.toml`, `idyll-eval/Cargo.toml` and
-   `compiler/Cargo.toml` (and their `Cargo.lock`s), write
+   `compiler/Cargo.toml` (and their `Cargo.lock`s, and `idyll-props/`'s), write
    `release/notes/X.Y.Z.md` if the version wants more said than the list of
    its pull requests, and set `release/requires.stable` to the runtimes
    of step 1.
