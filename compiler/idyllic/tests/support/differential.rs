@@ -115,36 +115,51 @@ pub fn dumps_of(
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
     // run where the files are, a few hundred at a time: a command line has a
-    // length it may not pass. (Checked with a package, all at once: the
-    // package is checked first each time, which takes minutes.)
+    // length it may not pass. (Checked with a package, in as many batches as
+    // are worth it, all at once: the package is checked first in each, which
+    // takes a minute, as long as a few hundred programs do.)
+    let with = args.contains(&"--with");
+    let size = if with { files.len().div_ceil((files.len() / 300).clamp(1, 3)).max(1) } else { 200 };
+    let run = |batch: &[String]| Command::new(&exe).args(args).args(batch).current_dir(&dir).output().map_err(|e| e.to_string());
+    let batches: Vec<&[String]> = files.chunks(size).collect();
     let mut text = String::new();
-    let size = if args.contains(&"--with") { files.len().max(1) } else { 200 };
-    for batch in files.chunks(size) {
-        let out = Command::new(&exe).args(args).args(batch).current_dir(&dir).output().map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            // `IDYLL_DIFFERENTIAL_KEEP` keeps the files, to run the compiler on them again
-            if std::env::var_os("IDYLL_DIFFERENTIAL_KEEP").is_none() {
-                let _ = std::fs::remove_dir_all(&dir);
-            } else {
-                eprintln!("kept {} (batch {})", dir.display(), batch.join(" ").len());
+    for at_once in batches.chunks(if with { 3 } else { 1 }) {
+        let outs: Vec<_> = std::thread::scope(|s| {
+            let runs: Vec<_> = at_once.iter().map(|batch| s.spawn(|| run(batch))).collect();
+            runs.into_iter().map(|r| r.join().expect("a run")).collect()
+        });
+        for (batch, out) in at_once.iter().zip(outs) {
+            let out = out?;
+            if !out.status.success() {
+                // `IDYLL_DIFFERENTIAL_KEEP` keeps the files, to run the compiler on them again
+                if std::env::var_os("IDYLL_DIFFERENTIAL_KEEP").is_none() {
+                    let _ = std::fs::remove_dir_all(&dir);
+                } else {
+                    eprintln!("kept {} (batch {})", dir.display(), batch.join(" ").len());
+                }
+                // the program it was on: the last one it named
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let last = stdout.lines().filter(|l| l.starts_with("== ")).last().unwrap_or("(none)").to_string();
+                return Err(format!(
+                    "{} failed ({}) on {last}:\n{}",
+                    exe.display(),
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr)
+                ));
             }
-            // the program it was on: the last one it named
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let last = stdout.lines().filter(|l| l.starts_with("== ")).last().unwrap_or("(none)").to_string();
-            return Err(format!(
-                "{} failed ({}) on {last}:\n{}",
-                exe.display(),
-                out.status,
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            text.push_str(&String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"));
         }
-        text.push_str(&String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"));
     }
     if std::env::var_os("IDYLL_DIFFERENTIAL_KEEP").is_none() {
         let _ = std::fs::remove_dir_all(&dir);
     } else {
         eprintln!("kept {}", dir.display());
     }
+    dumps_in(&text, programs)
+}
+
+/// The dump of each of `programs` in `text`, what the other compiler wrote.
+pub fn dumps_in(text: &str, programs: &[(String, String)]) -> Result<Vec<String>, String> {
     // A program's own text can have `== ` in it, so a dump starts only at the
     // line that names the next program's file.
     let mut parts: Vec<String> = Vec::new();
@@ -192,8 +207,19 @@ pub fn agree_on(
     ours: impl Fn(&str) -> String,
     canon: impl Fn(&str) -> String,
 ) {
-    let pass = args[0];
-    let theirs = match dumps_of(exe, args, extra, programs) {
+    agree_with(args[0], dumps_of(exe, args, extra, programs), programs, ours, canon)
+}
+
+/// [`agree_on`], of dumps the other compiler has made already (or why it has
+/// not).
+pub fn agree_with(
+    pass: &str,
+    theirs: Result<Vec<String>, String>,
+    programs: &[(String, String)],
+    ours: impl Fn(&str) -> String,
+    canon: impl Fn(&str) -> String,
+) {
+    let theirs = match theirs {
         Ok(d) => d,
         // On CI the runtimes are installed, so their absence is a failure,
         // not a reason to compare nothing and pass
