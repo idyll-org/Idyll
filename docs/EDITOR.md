@@ -29,10 +29,9 @@ need not build), and nothing is fetched. A file that is not UTF-8 text
 cannot be read. It is quick: the largest file of Std
 takes about 30 milliseconds, start to end (see the end).
 
-The tree is front/'s: the grammar of front/'s `Syntax.mw`, rule for rule, as
-`idyll fmt` reads it (`idyllic-format`'s `tree`). Its nodes are what front/'s
-`idyll tree` wrote, and so its output is what that wrote, line for line: a
-reader of the one reads the other.
+The tree is the grammar's, rule for rule, as `idyll fmt` reads it
+(`idyllic-format`'s `tree`). Its nodes are those of front/, an earlier
+compiler, since removed, whose grammar is named below as front/'s.
 
 ```
 $ idyll tree src/Main.idl
@@ -601,13 +600,24 @@ module parses again.
   location where it is declared (Std's and the prelude's in their sources,
   written out as for a definition).
 - **Semantic tokens** (`full`): keywords, comments, strings, numbers,
-  operators and attributes (`decorator`) from the tree; each name by what it
-  resolved to: `parameter`, `variable` (a `let`, a pattern's, a value that is
-  no function), `function`, `method`, `property` (a field), `enumMember` (a
-  constructor), `event` (an effect's operation), `type`, `interface` (a
-  trait, an effect), and a qualified name's path as `namespace`. Modifiers:
-  `declaration` where the name is bound, `defaultLibrary` for Std's and the
-  prelude's.
+  `True` and `False` (`boolean`), operators, and attributes and
+  goals, `?name` (`decorator`), from the tree. The keywords are the compiler's own list
+  (`compiler/idyllic-lexer/src/keyword.rs`): a reserved word anywhere, and a
+  soft one (`record`, `return`, `auto`) where the parser reads it as a
+  keyword. Each name by what it resolved to: `parameter`, `variable` (a
+  pattern's, a value or a `let` that is no function), `function`, `method`,
+  `property` (a field), `enumMember` (a constructor), `event` (an effect's
+  operation), `type`, `interface` (a trait, an effect), `macro` (a macro's
+  name where it is declared, and with its `!` where it is called), and
+  `namespace` (a module, where it is declared, used, or before a name; the
+  type a constructor is written under, `Shape.Circle`, is a `type`). A name
+  nothing resolved, as in a file that does not parse, is what the module
+  last knew it as, or what the file itself declares, or else a `variable` or
+  a `type` by its first letter, so that no name is without a token. A
+  literate file's run cells and sketches are coloured the same way.
+  Modifiers: `declaration` where the name is bound, `defaultLibrary` for
+  Std's and the prelude's. The VS Code grammar colours a file until the
+  first answer, with the same keywords.
 - **Inlay hints**: after each parameter and `let` that has no type written
   after it, the type the checker gave it, `: T` (cut at 60 characters, the
   whole in its tooltip), as label parts: each type named in it that is

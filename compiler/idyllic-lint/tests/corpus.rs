@@ -17,7 +17,7 @@ use support::Checked;
 /// is not one: its fix changes the arithmetic on purpose (`a < 9 + 1` to
 /// `a <= 9`), and it is safe because a literal below the largest `Int` does
 /// not wrap, which its golden files show.
-const SAME_CUT: &[&str] = &["guards", "let-chain"];
+const SAME_CUT: &[&str] = &["guards", "let-chain", "unused-binder"];
 
 const CORPORA: &[&str] = &[
     include_str!("../../idyllic/tests/corpus/exhaustive.txt"),

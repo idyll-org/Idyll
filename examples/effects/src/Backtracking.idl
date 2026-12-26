@@ -12,7 +12,7 @@ guard : Bool -> () ! Search
 guard ok = if ok then () else fail ()
 
 -- A right triangle with whole sides, none longer than `n`.
-triangle : (n : [] Int) -> (Int, Int, Int) ! Search
+triangle : Int -> (Int, Int, Int) ! Search
 triangle n =
   let a = choose 1 n
       b = choose a n
@@ -22,7 +22,7 @@ triangle n =
 
 -- `k` resumed with each of `lo` to `hi`, and every answer they found:
 -- whatever else `k` does, `each` does too (`r`).
-each : (lo : [] Int) -> (hi : [] Int) -> (k : [] (Int -> List a ! {Div | e})) -> List a ! {Div | e}
+each : Int -> Int -> (Int -> List a ! {Div | e}) -> List a ! {Div | e}
 each lo hi k = if hi < lo then Nil else Std.Collections.List.append (k lo) (each (lo + 1) hi k)
 
 -- Every answer the search can find; what else the search does is left to

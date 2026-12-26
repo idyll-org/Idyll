@@ -21,13 +21,10 @@ The default is `.`.
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links
-back to it. `guards`, `let-chain`, `compare-plus-one` and `repeated-path`
-are built.
-`codata-case` needs no check: the parser already refuses a lower-case
-destructor. The others are known by name (so `@allow` of one is no
-mistake) and find nothing yet. Each is built
-in its own step, with a sweep of Std and the ports so that turning it on
-breaks nothing.
+back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path`,
+`ctor-prefix` and `unused-binder` are built. `codata-case` needs no check: the parser already
+refuses a lower-case destructor, so its name is known (an `@allow` of it is
+no mistake) and it finds nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|
@@ -37,6 +34,7 @@ breaks nothing.
 | `ctor-prefix` | constructors don't repeat their type's name | warning | rename, private types only |
 | `codata-case` | codata destructors are upper case | warning | rename, private types only |
 | `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
+| `unused-binder` | a type names an argument only when a later part of it uses the name | warning | safe |
 
 A hint is advice: an editor draws it faintly, and it never fails a run.
 
@@ -91,6 +89,46 @@ and none is written elsewhere in the file; otherwise it gives the module an
 alias, its last segment or that segment's first letter or its segments'
 initials, the first that is free. Choosing a name is taste, so the fix is
 unsafe.
+
+### `ctor-prefix`
+
+Fires when two or more of a data type's constructors share a prefix and
+taking it off leaves a name that starts upper case: the type's name
+(`TermVar`), its initials or first letter (`VPub` and `VPriv` on `Vis`), or
+`Mk`. A constructor may share its type's name, as `Pair` does. Quiet where
+only one has the prefix, where what is left would start lower case
+(`Square` on `Shape`), and where it would be another constructor's name.
+For a `@pub` type there is no fix: renaming breaks every package that uses
+it (decision 7). For any other, the fix renames each constructor
+everywhere it is written, if the package writes them in this file alone
+and the new names are written nowhere in it; it is unsafe, since a `use`
+of another module's names could bring one of the new names in, and
+`--fix` checks the package after it. Elsewhere, an editor's rename (or
+`idyll rename`) changes every module.
+
+### `unused-binder`
+
+Fires on an explicit binder in a function type, `(x : a) -> b`, when
+nothing after its arrow writes `x`, since `a -> b` says the same. The fix
+takes the name and its colon out, and the parentheses where the type can
+stand alone left of an arrow: `(x : Maybe a)` to `Maybe a`, `(f : a -> a)`
+to `(a -> a)`. Its edits are only those bytes, so the binders inside a
+domain, `(f : ((x : a) -> a))`, are fixed in the same run. A group,
+`(x y : a)`, is written out a binder at a time, the used names kept
+together. The names are read off the tree, not asked of the renamer, so a
+later binder of the same name, or a field or path written `x`, keeps it
+quiet: it may stay quiet where the name could go, never the other way.
+
+It stays quiet where the name may be needed:
+
+- an implicit or `auto` binder, `{a : Type}` or `{auto d : Show a}`: its
+  name is in scope in the equations too;
+- a binder with a grade, `(x : [0] a)`: the grade needs the parentheses,
+  and the parser reads `(_ : [0] a)` as an annotation, so there is no
+  binder without a name to write instead.
+
+A name in a type is no part of the program: the corpus check makes 597 of
+these fixes and the Cut is the same.
 
 ### `let-chain`
 

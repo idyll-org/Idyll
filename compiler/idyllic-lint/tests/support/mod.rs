@@ -58,4 +58,22 @@ impl Facts for Checked<'_> {
         let name = idyllic::stdlib::NAME;
         std.names.exports.iter().find(|(_, _, u, _)| *u == o.unique).map(|(path, ..)| if path.is_empty() { name.to_string() } else { format!("{name}.{}", path.join(".")) })
     }
+
+    /// One file is the whole package, so every use is in it.
+    fn uses_in_file(&self, binder: Span) -> Option<Vec<Span>> {
+        let analysis = self.analysed();
+        let base = analysis.sources.file(0).base;
+        let len = binder.end - binder.start;
+        let o = analysis.occurrences.iter().find(|o| o.binds && o.span.end == base + binder.end)?;
+        let mut all: Vec<Span> = analysis
+            .occurrences
+            .iter()
+            .filter(|x| x.unique == o.unique && x.span.start >= base && x.span.end <= base + self.src.len())
+            // (an occurrence spans the name's path too)
+            .map(|x| Span::new(x.span.end - base - len, x.span.end - base))
+            .collect();
+        all.sort_by_key(|s| s.start);
+        all.dedup();
+        Some(all)
+    }
 }

@@ -18,7 +18,7 @@ countWords Nil t = t
 countWords (w :: ws) t =
   if Str.isEmpty w
     then countWords ws t
-    else countWords ws (HT.insertWith (\(a : [] Int) (b : [] Int) -> a + b) w 1 t)
+    else countWords ws (HT.insertWith (\(a : Int) (b : Int) -> a + b) w 1 t)
 
 countLines : List String -> HashTable String Int -> HashTable String Int
 countLines Nil t = t

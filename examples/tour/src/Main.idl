@@ -30,7 +30,7 @@ use Std.Test (assertEq, assertTrue)
 -- Written once, for any integer type: a literal is read at whichever it
 -- is (`fromInt`, `Integer`'s).
 @terminating
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n
+factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n
 factorial k = if k == 0 then 1 else k * factorial (k - 1)
 
 -- --- mutation in place -------------------------------------------------------
@@ -38,20 +38,20 @@ factorial k = if k == 0 then 1 else k * factorial (k - 1)
 -- A sieve over a mutable array. The array is linear: each write gives it
 -- back, nothing else ever holds it, and so nobody outside can see it change;
 -- the type of `primesBelow` is as pure as if no array had ever been written.
-primesBelow : (n : [] Int) -> Vector Int
+primesBelow : Int -> Vector Int
 primesBelow n =
   let marks = St.forRange 2 n (sieveFrom n) (St.newArray n True)
   in let [found] = St.toVec marks
   in V.filter (\(i : Int) -> if i >= 2 then V.getOr False found i else False) (V.range 0 n)
 
 -- Crossing out the multiples of `i`, if no smaller number crossed it out.
-sieveFrom : (n : [] Int) -> (i : [] Int) -> StArray Bool -> StArray Bool
+sieveFrom : Int -> Int -> StArray Bool -> StArray Bool
 sieveFrom n i marks =
   case St.getOr False marks i of
     (b, m) ->
       let [prime] = b
       in if prime
-        then St.forRange 2 (n / i + 1) (\(j : [] Int) (m2 : StArray Bool) ->
+        then St.forRange 2 (n / i + 1) (\(j : Int) (m2 : StArray Bool) ->
           if i * j < n then St.set m2 (i * j) False else m2) m
         else m
 

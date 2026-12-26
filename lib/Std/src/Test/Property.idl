@@ -54,7 +54,7 @@ use Std.Char as C
 @pub
 effect Gen where -- A number from 0 up to, and not including, the one given; 0 where that
 -- is 1 or less.
-  pick : (n : [] Int) -> Int
+  pick : Int -> Int
 
 -- ---------------------------------------------------------------------------
 -- Generators
@@ -63,7 +63,7 @@ effect Gen where -- A number from 0 up to, and not including, the one given; 0 w
 -- From `lo` up to, and not including, `hi`: `lo` where there is nothing
 -- between them. Smaller draws are nearer `lo`.
 @pub
-between : (lo : [] Int) -> (hi : [] Int) -> Int ! Gen
+between : Int -> Int -> Int ! Gen
 between lo hi
   | hi <= lo = lo
   | otherwise = lo + pick (hi - lo)
@@ -248,7 +248,7 @@ threaded given random act =
 
 -- The draw at `i`, of `n`: the one given there, brought into range, or one
 -- made up from the state `s` (or 0), with the state after it.
-drawn : Vector Int -> Bool -> Int -> Int -> (n : [] Int) -> (Int, Int)
+drawn : Vector Int -> Bool -> Int -> Int -> Int -> (Int, Int)
 drawn given random i s n =
   case V.get given i of
     Just v -> (if n <= 1 then 0 else if v < 0 then 0 else if v >= n then n - 1 else v, s)
