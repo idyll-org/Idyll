@@ -23,10 +23,9 @@ The default is `.`.
 
 Each rule is one rule of section 2 of the style guide, and its help links
 back to it. `guards`, `let-chain`, `compare-plus-one`, `repeated-path`,
-`ctor-prefix`, `pipe`, `unused-binder` and `default-grade` are built.
-`codata-case` needs no check: the parser already refuses a lower-case
-destructor, so its name is known (an `@allow` of it is no mistake) and it
-finds nothing.
+`ctor-prefix`, `pipe` and `unused-binder` are built. `codata-case` needs no check: the parser already
+refuses a lower-case destructor, so its name is known (an `@allow` of it is
+no mistake) and it finds nothing.
 
 | Rule | Asks for | Level | Fix |
 |---|---|---|---|
@@ -39,6 +38,8 @@ finds nothing.
 | `pipe` | a chain of three or more calls on one value is written with `\|>` | warning, hint without a safe fix | safe where the steps are given values, unsafe otherwise |
 | `unused-binder` | a type names an argument only when a later part of it uses the name | warning | safe |
 | `default-grade` | the grade `[]` is written only where the binder wouldn't have it anyway | warning | safe |
+
+Every rule in the table but `codata-case` is built, `default-grade` too.
 
 A hint is advice: an editor draws it faintly, and it never fails a run.
 
