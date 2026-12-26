@@ -897,7 +897,7 @@ impl Checker {
                 continue;
             }
             for j in 0..i {
-                let (v, _, s) = instances[j];
+                let (v, there, s) = instances[j];
                 if s != t {
                     continue;
                 }
@@ -905,7 +905,7 @@ impl Checker {
                     let x = hir::Ident { unique: Some(u), text: String::new() };
                     let instance = ctx.lookup(&x).map(|(_, ty, _)| self.quote(ctx.lvl, ty)).unwrap_or_else(|| Rc::new(Core::Error));
                     let other = self.hint_name(ctx, v);
-                    self.error(node, TypeErrorKind::OverlappingInstances { instance, other });
+                    self.error(node, TypeErrorKind::OverlappingInstances { instance, other, at: own(v).then_some(there) });
                     break;
                 }
             }

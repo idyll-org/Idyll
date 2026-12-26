@@ -16,7 +16,7 @@
 --   Ops               a trait for each arithmetic operator: Add, Sub, Mul,
 --                     Divide, Rem
 --   Display, Debug    a value as text: for its reader, and for its writer
---   Num               Integer and Floating, what the number types share
+--   Num               Num, Integer and Floating, what the number types share
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
 --   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
 --                     in Idyll, from the four operations
@@ -40,6 +40,8 @@
 --   Collections.Tree  an unbalanced binary search tree, by `<`
 --   Collections.UnionFind
 --                     disjoint sets, persistent: find, union, groups
+--   Collections.Graph directed graphs, persistent: strongly connected
+--                     components, topological order, paths, what can be got to
 --   Collections.Array arrays, and indices whose type says they are in
 --                     range
 --   Collections.Sequence

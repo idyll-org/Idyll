@@ -1052,15 +1052,17 @@ too.
 A number literal takes the type wanted (see [Numbers](#numbers)). Where
 that is a type variable, it is read through the variable's `Integer`
 instance, `fromInt` (`Floating`'s `fromFloat`, for one with a point), so
-code written once for every integer type may still say `0`:
+code written once for every integer type may still say `0`. `Integer n` is
+all it asks for, since every `Integer` is a `Num` and a `PartialOrd` (see
+[Traits](#traits)), which give it `*`, `-` and `==`:
 
 ```idris
-> factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n ! Div
+> factorial : {n : Type} -> Integer n => n -> n ! Div
 factorial k
   | k == 0 = 1
   | otherwise = k * factorial (k - 1)
 
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n ! Div
+factorial : {n : Type} -> Integer n => n -> n ! Div
 > (factorial 20, factorial (toUInt8 5))
 (2432902008176640000, 120) : (Int, UInt8)
 ```
@@ -1524,6 +1526,36 @@ append (Cons x xs) ys = Cons x (append xs ys)
 
 append (Cons 1 Nil) (Cons 2 Nil)
 -- Cons 1 (Cons 2 Nil)
+```
+
+`Num a` asks for `+`, `-` and `*` in one, being a trait of those three
+superclasses and no method of its own: `Num a => ..` runs at any number
+type, but may say no literal and compare nothing. `Integer`, an integer
+type's trait, has `Num` and `PartialOrd` as superclasses, and `Floating`, a
+float type's, has `Num`. A type of your own is a `Num` once it says so,
+after its instances of the three:
+
+```idris
+data V2 = V2 Int Int
+
+use V2.*
+
+instance Add V2 where
+  (V2 a b) + (V2 c d) = V2 (a + c) (b + d)
+
+instance Sub V2 where
+  (V2 a b) - (V2 c d) = V2 (a - c) (b - d)
+
+instance Mul V2 where
+  (V2 a b) * (V2 c d) = V2 (a * c) (b * d)
+
+instance Num V2 where
+
+sumOfSquares : {a : Type} -> Num a => a -> a -> a
+sumOfSquares x y = x * x + y * y
+
+(sumOfSquares 3 4, sumOfSquares 0.5 1.0, sumOfSquares (V2 1 2) (V2 3 4))
+-- (25, 1.25, V2 10 20)
 ```
 
 So are comparisons: `==` and `!=` are `PartialEq`'s, and `<`, `>`, `<=`
@@ -4904,10 +4936,10 @@ what works on it.
 | `Std.Cmp` | `Ord` (for `Int`, `Char`, `String` and each integer width), `min`, `max`, `clamp`; comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
 | `Std.Ops` | the operators' traits: `Add` (`+`), `Sub` (`-`), `Mul` (`*`), `Divide` (`/`), `Rem` (`%`) |
 | `Std.Display`, `Std.Debug` | the traits of `display` and `debug`, a value as text |
-| `Std.Num` | `Integer` and `Floating`, the traits of the integer and the float types, and conversions: `toInt`, `toFloat`, `fromInt`, `floor`, ... |
+| `Std.Num` | `Num`, the trait of every number type (`+`, `-` and `*`), `Integer` and `Floating`, those of the integer and the float types, and conversions: `toInt`, `toFloat`, `fromInt`, `floor`, ... |
 | `Std.Num.Sized` | `Int8` to `UInt64` and `Float32`: their operations and instances |
 | `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
-| `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
+| `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic (`-` stops at zero), `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `minusIs`, `timesIs`, `decEq` |
 | `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
 | `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, `Result`, pairs), and `combine`; Std's collections (`Array`, `Vector`, `Map`, `Set`, `HashMap`, `Tree`) and `Either` have theirs beside them, with `==` and `debug`, where their elements do |
 | `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `min`, `max`, `last`, `fromNat`, `enumerate` |
@@ -4931,6 +4963,7 @@ what works on it.
 | `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
 | `Std.Collections.UnionFind` | `UnionFind a`, disjoint sets of `0` to `size - 1`, persistent, each group holding an `a`: `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue`, `groups` |
+| `Std.Collections.Graph` | `Graph a`, a directed graph of the vertices `0` to `size - 1`, persistent, each holding an `a`: `make`, `add`, `addEdge`, `removeEdge`, `fromEdges`, `fromKeyed` (from things with names), `fromList`, `successors`, `hasEdge`, `edges`, `map`, `transpose`, `induced`; `stronglyConnected`, each component after those it leads to, and `condense`; `topSort`, or the cycle that forbids it; `reachable`, `postorder`, `path`, `distances`, `components`; each answer in an order it promises |
 | `Std.Collections.Mut.Array` | `Array a` (`MArray a` in a type error), an array used linearly and so changed in place, its length fixed: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
 | `Std.Collections.Mut.Vector` | `Vector a`, contiguous and growing by doubling, as Rust's `Vec`; linear, as all of `Std.Collections.Mut` is: `new`, `withCapacity`, `reserve`, `capacity`, `replicate`, `pushBack`, `popBack`, `truncate`, `clear`, `len`, `get`, `getOr`, `last`, `set`, `updateAt`, `swap`, `foldl`, `fromArray`, `fromList`, `fromVec`, `toVec`, `freeze`, `done` |
 | `Std.Collections.Mut.HashMap` | `HashMap k v`, a hash table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |

@@ -33,6 +33,7 @@
 
 -- --- numbers -----------------------------------------------------------------
 
+@pub use Std.Num (Num)
 @pub use Std.Num (Integer, toInt, toFloat, fromInt)
 @pub use Std.Num (Floating, toFloat64, toFloat32, floor, fromFloat)
 @pub use Std.Num (Int64, toInt64, Float64)
