@@ -163,14 +163,12 @@ within sizes i slot
 nodeIndex : {h : [] Nat} -> {a : Type} -> VNode a h -> Int -> Maybe a
 nodeIndex {Z} (Leaf xs) i = A.get xs i
 nodeIndex {S g} (Branch Nothing kids) i =
-  let
-    cap = capOf g
+  let cap = capOf g
   in case A.get kids (i / cap) of
     Just kid -> nodeIndex kid (i % cap)
     Nothing -> Nothing
 nodeIndex {S g} (Branch (Just sizes) kids) i =
-  let
-    slot = findSlot sizes i 0
+  let slot = findSlot sizes i 0
   in case A.get kids slot of
     Just kid -> nodeIndex kid (within sizes i slot)
     Nothing -> Nothing
@@ -178,15 +176,13 @@ nodeIndex {S g} (Branch (Just sizes) kids) i =
 nodeUpdate : {h : [] Nat} -> {a : Type} -> VNode a h -> Int -> a -> VNode a h
 nodeUpdate {Z} (Leaf xs) i x = Leaf (A.set xs i x)
 nodeUpdate {S g} (Branch Nothing kids) i x =
-  let
-    cap = capOf g
-    slot = i / cap
+  let cap = capOf g
+      slot = i / cap
   in case A.get kids slot of
     Just kid -> Branch Nothing (arraySet kids slot (nodeUpdate kid (i % cap) x))
     Nothing -> Branch Nothing kids
 nodeUpdate {S g} (Branch (Just sizes) kids) i x =
-  let
-    slot = findSlot sizes i 0
+  let slot = findSlot sizes i 0
   in case A.get kids slot of
     Just kid -> Branch (Just sizes) (arraySet kids slot (nodeUpdate kid (within sizes i slot) x))
     Nothing -> Branch (Just sizes) kids
