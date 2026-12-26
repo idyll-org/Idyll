@@ -62,6 +62,11 @@ Each has its programs in `compiler/idyllic/tests/`, `soundness.rs`,
   end by itself. A group only seen to end that way stays opaque. How many
   nodes it may have grows with the group (`most_nodes`, `most_of_one`).
 - Closing drops the edges to and from what is vouched for, and then follows.
+- After #277: a transparent definition unfolded while a group is judged
+  keeps what it is given, `keptFirst` of each argument in its spine (the
+  first outermost) around what it unfolds to, as an equation chosen by a
+  match may throw one away: `unfold` in `termination.rs`, branch
+  `thrown-by-match`. The test is `a_call_thrown_away_by_a_match_is_a_call`.
 
 ### A recursion inside another, known by what is around it (`soundness_nested.rs`)
 
