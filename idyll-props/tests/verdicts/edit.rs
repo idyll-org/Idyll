@@ -139,7 +139,10 @@ impl Edit {
             }
             Alias | Through => by_another(self.how, w, at)?,
             TypeAlias | TypeLet | TypeCase => {
-                let span = pick(w.types().into_iter().filter(|(t, bound)| computed(self.how, w, *t, bound) && !(self.how == TypeAlias && of_an_effect(w, *t))).collect(), at)?.0;
+                // (nor of what may be an addition, which would then not look one)
+                let additions = w.additions();
+                let of_one = |t: Span| additions.iter().any(|a| a.start <= t.start && t.end <= a.end);
+                let span = pick(w.types().into_iter().filter(|(t, bound)| !of_one(*t) && computed(self.how, w, *t, bound) && !(self.how == TypeAlias && of_an_effect(w, *t))).collect(), at)?.0;
                 let ty = w.at(span);
                 let a = w.fresh("t");
                 match self.how {
@@ -230,7 +233,11 @@ fn plain(w: &Written, f: Span) -> bool {
     if w.has("many") || w.text.contains("[1]") || w.at(ty.span).contains("[0]") || !words(w.at(f)).next().is_some_and(|name| is_one(w, name)) || !small(w, w.at(ty.span)) {
         return false;
     }
-    while let Term::Pi(x, _, _, _, cod) = &ty.node {
+    while let Term::Pi(x, _, _, dom, cod) = &ty.node {
+        // (nor one that takes a function whose own type does)
+        if w.at(w.whole(dom.span)).contains(" : ") {
+            return false;
+        }
         if x.as_ref().is_some_and(|x| words(w.at(cod.span)).any(|w| w == x.node)) {
             return false;
         }
@@ -291,15 +298,24 @@ fn by_another(how: How, w: &Written, at: usize) -> Option<String> {
     // given too.
     let (mut args, mut found) = (String::new(), String::new());
     let mut ty = &ty;
-    while let Term::Pi(x, icit, _, _, cod) = &ty.node {
+    while let Term::Pi(x, icit, _, dom, cod) = &ty.node {
         let n = args.len();
         match (icit, x) {
             _ if how == Alias => break,
+            // (one that takes something implicitly itself is given it as soon
+            // as it is named)
+            (Icit::Explicit, _) if w.at(w.whole(dom.span)).contains('{') => return None,
             (Icit::Implicit, Some(x)) if args.is_empty() => found += &format!(" {{{}}}", x.node),
             (Icit::Explicit, x) => args += &format!(" {}", x.as_ref().map_or(format!("a{n}{g}"), |x| x.node.clone())),
             _ => {}
         }
         ty = cod;
+    }
+    // (a variable it does not bind is bound before the rest, and is not one
+    // of those given)
+    let free = |x: &str| x.starts_with(|c: char| c.is_ascii_lowercase()) && w.signature(x).is_none() && !binds(&sig, x);
+    if !found.is_empty() && words(&sig).any(free) {
+        return None;
     }
     // (a signature may call two things it takes by one name)
     let mut given: Vec<&str> = words(&args).collect();

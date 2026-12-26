@@ -4,7 +4,7 @@
 //! expression, and it is the same program: its syntax is compared.
 
 use idyll_props::read;
-use idyllic_ast::{Ctor, Decl, Icit, Ident, LTerm, Pat, Program, Rhs, Term};
+use idyllic_ast::{Ctor, Decl, Icit, Ident, LDecl, LTerm, Pat, Program, Rhs, Term};
 use idyllic_lexer::token::Token;
 use idyllic_span::{LineIndex, Span};
 
@@ -205,7 +205,7 @@ impl Written {
     /// more are, in case one is an addition: the checker knows that by how
     /// it is written (idyllic-typecheck's nats.rs), and a type that goes by
     /// it is another where it is written otherwise.
-    fn additions(&self) -> Vec<Span> {
+    pub fn additions(&self) -> Vec<Span> {
         let items = self.items();
         let own = |t: &LTerm| matches!(&t.node, Term::Var(x) if self.program.datas.iter().any(|d| d.node.name.node == x.node)).then(|| self.at(t.span));
         let adds = |ty: &LTerm| {
@@ -225,7 +225,7 @@ impl Written {
             if let Decl::Def(x, pats, ann, rhs) = &d.node {
                 let at = match ann {
                     Some(_) => None,
-                    None => self.signature(&x.node).and_then(|ty| self.after(ty, pats.iter().map(|p| &p.node))),
+                    None => self.signature(&x.node).and_then(|ty| self.after(ty, pats.iter().map(|p| &p.node), names_one(&self.program.decls, &x.node))),
                 };
                 self.in_rhs(rhs, at, true, out);
             }
@@ -272,9 +272,10 @@ impl Written {
     }
 
     /// The type and effects of what an equation with these patterns gives, by
-    /// its signature: `None` where it goes by a value the equation has no
+    /// its signature, `named` if some equation of the definition names what it
+    /// takes implicitly: `None` where it goes by a value the equation has no
     /// name for.
-    fn after<'a>(&self, ty: &LTerm, pats: impl Iterator<Item = &'a Pat>) -> Option<At> {
+    fn after<'a>(&self, ty: &LTerm, pats: impl Iterator<Item = &'a Pat>, named: bool) -> Option<At> {
         let mut ty = ty;
         // (one with a name the type has, for something else, hides it)
         let mut renamed: Vec<String> = Vec::new();
@@ -300,9 +301,10 @@ impl Written {
                         break;
                     }
                     // (one the equation does not name is in scope only if
-                    // it comes before everything it is given)
+                    // it comes before everything it is given, and no other
+                    // equation names one)
                     _ if *icit != Icit::Explicit => {
-                        if given {
+                        if given || named {
                             renamed.extend(x.as_ref().map(|x| x.node.clone()));
                         }
                     }
@@ -318,7 +320,7 @@ impl Written {
             renamed.extend(bound);
         }
         while let Term::Pi(x, Icit::Implicit | Icit::Auto, _, _, cod) = &ty.node {
-            if given {
+            if given || named {
                 renamed.extend(x.as_ref().map(|x| x.node.clone()));
             }
             ty = cod;
@@ -361,7 +363,7 @@ impl Written {
                         Decl::Sig(y, ty) if y.node == x.node => Some(ty),
                         _ => None,
                     });
-                    let at = ty.and_then(|ty| self.after(ty, pats.iter().map(|p| &p.node)));
+                    let at = ty.and_then(|ty| self.after(ty, pats.iter().map(|p| &p.node), names_one(decls, &x.node)));
                     self.in_rhs(rhs, at, false, out);
                 }
             }
@@ -445,6 +447,11 @@ impl Written {
             _ => {}
         }
     }
+}
+
+/// Whether an equation of `name` names what it takes implicitly.
+fn names_one(decls: &[LDecl], name: &str) -> bool {
+    decls.iter().any(|d| matches!(&d.node, Decl::Def(x, pats, ..) if x.node == name && pats.iter().any(|p| matches!(p.node, Pat::Implicit(..)))))
 }
 
 /// The names a pattern binds.
