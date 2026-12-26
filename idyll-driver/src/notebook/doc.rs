@@ -206,7 +206,10 @@ impl Notebook {
         self.insert_cell_at(at, kind, body)
     }
 
-    /// A new cell of `kind` at `at`, the end of a line: its index.
+    /// A new cell of `kind` at `at`, the end of a line: its index. It is
+    /// set apart by a blank line from the text before it, and from the text
+    /// after it too when that does not start a line of its own (as when a
+    /// paragraph is split).
     pub fn insert_cell_at(&mut self, at: usize, kind: Kind, body: &str) -> usize {
         let info = match kind {
             Kind::Code => "idyll",
@@ -221,7 +224,8 @@ impl Notebook {
         } else {
             "\n\n"
         };
-        let cell = format!("{lead}```{info}\n{body}```\n");
+        let trail = if at == self.text.len() || self.text[at..].starts_with('\n') { "" } else { "\n" };
+        let cell = format!("{lead}```{info}\n{body}```\n{trail}");
         let fence_at = at + lead.len();
         let mut text = self.text.clone();
         text.insert_str(at, &cell);
@@ -401,6 +405,16 @@ mod tests {
         let mut empty = book("");
         assert_eq!(empty.insert_cell(None, Kind::Run, ""), 0);
         assert_eq!(empty.text, "```idyll eval\n```\n");
+    }
+
+    #[test]
+    fn a_cell_inserted_mid_paragraph_is_set_apart() {
+        // at the end of `One.`, before its line break or after it
+        for at in [4, 5] {
+            let mut nb = book("One.\nTwo.\n");
+            assert_eq!(nb.insert_cell_at(at, Kind::Code, ""), 0);
+            assert_eq!(nb.text, "One.\n\n```idyll\n```\n\nTwo.\n", "at {at}");
+        }
     }
 
     #[test]

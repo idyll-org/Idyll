@@ -481,6 +481,6 @@ Before you write or change Idyll code in any idyll-org repository:
 4. When Chris decides a new style rule, add it to section 2 with the date,
    in the same PR as the code that follows it.
 
-`boot/` follows this guide too. Its changes belong to the bootstrap's own
-work, so tell that work about a rule rather than rewriting `boot/` from
+`IdyllBoot/` follows this guide too. Its changes belong to the bootstrap's own
+work, so tell that work about a rule rather than rewriting `IdyllBoot/` from
 somewhere else.
