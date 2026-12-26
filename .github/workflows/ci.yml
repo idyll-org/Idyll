@@ -145,7 +145,7 @@ jobs:
       # What holds of every program, and what the compiler says
       # (docs/TESTING.md): here, and not in a job of its own, as a runner is
       # what a pull request waits for longest, and this job ends well before
-      # the compiler's with it. The same cases every time; properties.yml
+      # IdyllBoot/'s parts with it. The same cases every time; properties.yml
       # runs others each night.
       - name: Properties and snapshots
         if: ${{ !cancelled() }}

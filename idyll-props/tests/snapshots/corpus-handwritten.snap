@@ -924,9 +924,9 @@ describe : {a : Type} -> {auto self : Describe a} -> a -> String
 Describe.twice : {a : Type} -> (self : [0..1] Describe a) -> a -> String
 twice : {a : Type} -> {auto self : Describe a} -> a -> String
 Describe.#twice : {a : Type} -> {auto self : Describe a} -> a -> String
-#instance@ : Describe Int
-#instance@ : Describe Bool
-#instance@ : {a : Type} -> Describe a => Describe (List a)
+#instance@Main/Describe-Int : Describe Int
+#instance@Main/Describe-Bool : Describe Bool
+#instance@Main/Describe-Prelude/List _0 : {a : Type} -> Describe a => Describe (List a)
 both : {a : Type} -> Describe a => a -> a -> String
 : (String, String, String, String)
 
@@ -954,7 +954,7 @@ Describe : (a : Type) -> Type
 Describe.Describe : {a : Type} -> (describe : [1] a -> String) -> Describe a
 Describe.describe : {a : Type} -> (self : [0..1] Describe a) -> a -> String
 describe : {a : Type} -> {auto self : Describe a} -> a -> String
-#instance@ : Describe Int
+#instance@Main/Describe-Int : Describe Int
 loud : Describe Int
 Loud : (a : Type) -> Type
 Loud.#super0 : {a : Type} -> (self : [0..1] Loud a) -> Describe a
@@ -962,7 +962,7 @@ Loud.Loud : {a : Type} -> (#super0 : [1] Describe a) -> (shout : [1] a -> String
 Loud.shout : {a : Type} -> (self : [0..1] Loud a) -> a -> String
 shout : {a : Type} -> {auto self : Loud a} -> a -> String
 Loud.#shout : {a : Type} -> {auto self : Loud a} -> a -> String
-#instance@ : Loud Int
+#instance@Main/Loud-Int : Loud Int
 louder : {a : Type} -> Loud a => a -> String
 : (String, String)
 
@@ -981,7 +981,7 @@ Plus : (a : Type) -> Type
 Plus.Plus : {a : Type} -> (plus2 : [1] a -> a -> a) -> Plus a
 Plus.plus2 : {a : Type} -> (self : [0..1] Plus a) -> a -> a -> a
 plus2 : {a : Type} -> {auto self : Plus a} -> a -> a -> a
-#instance@ : Plus Int
+#instance@Main/Plus-Int : Plus Int
 twice : Int -> Int
 : Int
 
@@ -1013,8 +1013,8 @@ Size : Type
 Size.Small : Size
 Size.Large : Size
 rank : (_ : [1] Size) -> Int
-#instance@ : PartialEq Size
-#instance@ : PartialOrd Size
+#instance@Prelude/PartialEq-Main/Size : PartialEq Size
+#instance@Prelude/PartialOrd-Main/Size : PartialOrd Size
 : (Bool, Bool, Bool, Bool, Bool, Bool, Bool)
 
 | -- derived instances: rendered, compared and ordered by constructor, then fields
@@ -1281,11 +1281,11 @@ Container.insert : {c : Type} -> (self : [0..1] Container c) -> Elem c self -> c
 insert : {c : Type} -> {auto self : Container c} -> Elem c self -> c -> c
 Container.toList : {c : Type} -> (self : [0..1] Container c) -> c -> List (Elem c self)
 toList : {c : Type} -> {auto self : Container c} -> c -> List (Elem c self)
-#instance@ : Container (List Int)
+#instance@Main/Container-Prelude/List Int : Container (List Int)
 Bag : Type
 Bag.Bag : (items : [1] List String) -> Bag
 Bag.items : (self : [0..1] Bag) -> List String
-#instance@ : Container Bag
+#instance@Main/Container-Main/Bag : Container Bag
 firstOr : {c : Type} -> {auto d : Container c} -> (_ : [0..1] Elem c d) -> c -> Elem c d
 e : String
 : (List Int, List String, Int, String)
@@ -1351,7 +1351,7 @@ Container.insert : {c : Type} -> (self : [0..1] Container c) -> Elem c self -> c
 insert : {c : Type} -> {auto self : Container c} -> Elem c self -> c -> c
 Container.toList : {c : Type} -> (self : [0..1] Container c) -> c -> List (Elem c self)
 toList : {c : Type} -> {auto self : Container c} -> c -> List (Elem c self)
-#instance@ : Container (List Int)
+#instance@Main/Container-Prelude/List Int : Container (List Int)
 e : Int
 : List Int
 
@@ -2105,6 +2105,7 @@ error: Bad is not strictly positive
 | 1
 error: this instance Describe Int overlaps another
   7:1-8:18 the instance Describe Int is for the same types
+  4:1-5:25 the other is here
   help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
 
 | trait Describe (a : Type) where
@@ -2122,6 +2123,7 @@ error: this instance Describe Int overlaps another
 | 1
 error: this instance Describe (List Int) overlaps another
   10:1-11:23 the instance {a : Type} -> Describe a => Describe (List a) is for the same types
+  7:1-8:25 the other is here
   help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
 
 | instance PartialEq Unit where
@@ -4840,7 +4842,7 @@ Sz.K : {a : Type} -> (self : [0..1] Sz a) -> Type
 K : (a : [0] Type) -> {auto self : Sz a} -> Type
 Sz.key : {a : Type} -> (self : [0..1] Sz a) -> a -> K a self
 key : {a : Type} -> {auto self : Sz a} -> a -> K a self
-#instance@ : Sz Int
+#instance@Main/Sz-Int : Sz Int
 g1 : {a : Type} -> {auto d : Sz a} -> (x : a) -> Int -> List (K a d)
 : List Int
 

@@ -942,12 +942,12 @@ Sym.neg : {r : Type} -> (self : [0..1] Sym r) -> r -> r
 neg : {r : Type} -> {auto self : Sym r} -> r -> r
 Sym.add : {r : Type} -> (self : [0..1] Sym r) -> r -> r -> r
 add : {r : Type} -> {auto self : Sym r} -> r -> r -> r
-#instance@ : Sym Int
-#instance@ : Sym String
-#instance@ : Sym Float
+#instance@Main/Sym-Int : Sym Int
+#instance@Main/Sym-String : Sym String
+#instance@Main/Sym-Float : Sym Float
 P : (a : Type) -> (b : Type) -> Type
 P.P : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> P a b
-#instance@ : {a : Type} -> {b : Type} -> Sym a => Sym b => Sym (P a b)
+#instance@Main/Sym-Main/P _0 _1 : {a : Type} -> {b : Type} -> Sym a => Sym b => Sym (P a b)
 t : {r : Type} -> Sym r => r
 a1 : Int
 a2 : String
@@ -1494,9 +1494,9 @@ Ty : (a : Type) -> Type
 Ty.Ty : {a : Type} -> (rep : [1] Rep a) -> Ty a
 Ty.rep : {a : Type} -> (self : [0..1] Ty a) -> Rep a
 rep : {a : Type} -> {auto self : Ty a} -> Rep a
-#instance@ : Ty Int
-#instance@ : Ty String
-#instance@ : Ty Float
+#instance@Main/Ty-Int : Ty Int
+#instance@Main/Ty-String : Ty String
+#instance@Main/Ty-Float : Ty Float
 sh : {a : Type} -> (r : Rep a) -> a -> String
 sl : {a : Type} -> (r : Rep a) -> List a -> String
 show : {a : Type} -> Ty a => a -> String

@@ -59,6 +59,13 @@ Error: this instance Def Int overlaps another
    | |
    | `--------------- the instance Def Int is for the same types
    |
+   |-[ Main.idl:5:1 ]
+   |
+ 3 | ,-> instance Def Int where
+ 4 | |->   def = 0
+   | |
+   | `--------------- the other is here
+   |
    |     Help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
 ---'
 
@@ -132,6 +139,13 @@ Error: this instance Def (T Int) overlaps another
  7 | |->   def = T.A
    | |
    | `---------------- the instance {a : Type} -> Def (T a) is for the same types
+   |
+   |-[ Main.idl:6:1 ]
+   |
+ 4 | ,-> instance Def (T a) where
+ 5 | |->   def = T.A
+   | |
+   | `----------------- the other is here
    |
    |     Help: two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand
 ---'

@@ -2163,8 +2163,8 @@ Cont.Elem : {c : Type} -> (self : [0..1] Cont c) -> Type
 Elem : (c : [0] Type) -> {auto self : Cont c} -> Type
 Cont.hd : {c : Type} -> (self : [0..1] Cont c) -> c -> Elem c self
 hd : {c : Type} -> {auto self : Cont c} -> c -> Elem c self
-#instance@ : Cont Int
-#instance@ : Cont Bool
+#instance@Main/Cont-Int : Cont Int
+#instance@Main/Cont-Bool : Cont Bool
 mk : {c : Type} -> {auto d : Cont c} -> (x : [0..1] c) -> (y : [1] Elem c d) -> Sigma Nat (\k -> Elem c d)
 : (Float, Int, Float)
 
@@ -2187,8 +2187,8 @@ Cont.Elem : {c : Type} -> (self : [0..1] Cont c) -> Type
 Elem : (c : [0] Type) -> {auto self : Cont c} -> Type
 Cont.hd : {c : Type} -> (self : [0..1] Cont c) -> c -> Elem c self
 hd : {c : Type} -> {auto self : Cont c} -> c -> Elem c self
-#instance@ : Cont Int
-#instance@ : Cont Bool
+#instance@Main/Cont-Int : Cont Int
+#instance@Main/Cont-Bool : Cont Bool
 h : {c : Type} -> {auto d : Cont c} -> (x : [0..1] c) -> (y : Elem c d) -> (a : [0..1] Type) -> (_ : [1] a) -> (a, Elem c d)
 : ((Int, Float), Float, Int)
 
@@ -2211,8 +2211,8 @@ Cont.Elem : {c : Type} -> (self : [0..1] Cont c) -> Type
 Elem : (c : [0] Type) -> {auto self : Cont c} -> Type
 Cont.hd : {c : Type} -> (self : [0..1] Cont c) -> c -> Elem c self
 hd : {c : Type} -> {auto self : Cont c} -> c -> Elem c self
-#instance@ : Cont Int
-#instance@ : Cont Bool
+#instance@Main/Cont-Int : Cont Int
+#instance@Main/Cont-Bool : Cont Bool
 h : {c : Type} -> {auto d : Cont c} -> (x : c) -> (a : [0..1] Type) -> (_ : [1] a) -> (a, Elem c d)
 : ((Int, Float), Float, Int)
 
@@ -2237,8 +2237,8 @@ Cont.Elem : {c : Type} -> (self : [0..1] Cont c) -> Type
 Elem : (c : [0] Type) -> {auto self : Cont c} -> Type
 Cont.hd : {c : Type} -> (self : [0..1] Cont c) -> c -> Elem c self
 hd : {c : Type} -> {auto self : Cont c} -> c -> Elem c self
-#instance@ : Cont Int
-#instance@ : Cont Bool
+#instance@Main/Cont-Int : Cont Int
+#instance@Main/Cont-Bool : Cont Bool
 h : {c : Type} -> {auto d : Cont c} -> (x : [0..1] c) -> (y : Elem c d) -> (a : [0..1] Type) -> (u : a) -> (n : Int) -> List (a, Elem c d)
 : (List (Int, Float), List (Float, Int))
 
@@ -2258,7 +2258,7 @@ Sh : (b : Nat -> Type) -> Type
 Sh.Sh : {b : Nat -> Type} -> (sh : [1] (n : Nat) -> b n -> Int) -> Sh b
 Sh.sh : {b : Nat -> Type} -> (self : [0..1] Sh b) -> (n : Nat) -> b n -> Int
 sh : {b : Nat -> Type} -> {auto self : Sh b} -> (n : Nat) -> b n -> Int
-#instance@ : Sh (\k -> Int)
+#instance@Main/Sh-(\k -> Int) : Sh (\k -> Int)
 : Int
 
 | -- y2
@@ -2280,8 +2280,8 @@ Mon.pure : {f : Type -> Type} -> (self : [0..1] Mon f) -> Int -> f Int
 pure : {f : Type -> Type} -> {auto self : Mon f} -> Int -> f Int
 Mon.run : {f : Type -> Type} -> (self : [0..1] Mon f) -> f Int -> Int
 run : {f : Type -> Type} -> {auto self : Mon f} -> f Int -> Int
-#instance@ : Mon (\a -> a)
-#instance@ : Mon Maybe
+#instance@Main/Mon-(\a -> a) : Mon (\a -> a)
+#instance@Main/Mon-Prelude/Maybe : Mon Maybe
 : (Int, Int)
 
 | -- z1
@@ -2853,11 +2853,11 @@ Show : (a : Type) -> Type
 Show.Show : {a : Type} -> (show : [1] a -> String) -> Show a
 Show.show : {a : Type} -> (self : [0..1] Show a) -> a -> String
 show : {a : Type} -> {auto self : Show a} -> a -> String
-#instance@ : Show Int
-#instance@ : Show Bool
-#instance@ : Show String
-#instance@ : Show Float
-#instance@ : Show Char
+#instance@Main/Show-Int : Show Int
+#instance@Main/Show-Bool : Show Bool
+#instance@Main/Show-String : Show String
+#instance@Main/Show-Float : Show Float
+#instance@Main/Show-Char : Show Char
 Ty : Type
 Ty.TF : Ty
 Ty.TB : Ty
@@ -3031,8 +3031,8 @@ Cont.hd : {c : Type} -> (self : [0..1] Cont c) -> c -> Elem c self
 hd : {c : Type} -> {auto self : Cont c} -> c -> Elem c self
 Cont.def1 : {c : Type} -> (self : [0..1] Cont c) -> Elem c self
 def1 : {c : Type} -> {auto self : Cont c} -> Elem c self
-#instance@ : Cont Int
-#instance@ : Cont String
+#instance@Main/Cont-Int : Cont Int
+#instance@Main/Cont-String : Cont String
 two : {c : Type} -> {auto d : Cont c} -> (x : c) -> (Elem c d, Elem c d)
 AnyC : Type 1
 AnyC.MkA : (c : [1] Type) -> {auto d : Cont c} -> c -> AnyC
@@ -5576,7 +5576,7 @@ Con.F : {c : Type} -> (self : [0..1] Con c) -> Bool -> Type
 F : (c : [0] Type) -> {auto self : Con c} -> Bool -> Type
 Con.mk : {c : Type} -> (self : [0..1] Con c) -> c -> (b : Bool) -> F c self b
 mk : {c : Type} -> {auto self : Con c} -> c -> (b : Bool) -> F c self b
-#instance@ : Con Int
+#instance@Main/Con-Int : Con Int
 w : {c : Type} -> Con c => (x : c) -> Int
 : Int
 
@@ -6692,8 +6692,8 @@ Sz.key : {a : Type} -> (self : [0..1] Sz a) -> a -> K a self
 key : {a : Type} -> {auto self : Sz a} -> a -> K a self
 Sz.kk : {a : Type} -> (self : [0..1] Sz a) -> K a self -> Int
 kk : {a : Type} -> {auto self : Sz a} -> K a self -> Int
-#instance@ : Sz Int
-#instance@ : Sz Bool
+#instance@Main/Sz-Int : Sz Int
+#instance@Main/Sz-Bool : Sz Bool
 f : {a : Type} -> {auto d : Sz a} -> (x : a) -> (_ : [0..1] Int) -> Int
 : (Int, Int)
 
@@ -6888,8 +6888,8 @@ Sz.key : {a : Type} -> (self : [0..1] Sz a) -> a -> K a self
 key : {a : Type} -> {auto self : Sz a} -> a -> K a self
 Sz.kk : {a : Type} -> (self : [0..1] Sz a) -> K a self -> Int
 kk : {a : Type} -> {auto self : Sz a} -> K a self -> Int
-#instance@ : Sz Int
-#instance@ : Sz Bool
+#instance@Main/Sz-Int : Sz Int
+#instance@Main/Sz-Bool : Sz Bool
 f : {a : Type} -> {auto d : Sz a} -> a -> K a d
 : (Float, Int)
 
@@ -6929,8 +6929,8 @@ Sz.key : {a : Type} -> (self : [0..1] Sz a) -> a -> K a self
 key : {a : Type} -> {auto self : Sz a} -> a -> K a self
 Sz.kk : {a : Type} -> (self : [0..1] Sz a) -> K a self -> Int
 kk : {a : Type} -> {auto self : Sz a} -> K a self -> Int
-#instance@ : Sz Int
-#instance@ : Sz Bool
+#instance@Main/Sz-Int : Sz Int
+#instance@Main/Sz-Bool : Sz Bool
 f : {a : Type} -> Sz a => List a -> List (K a _)
 : (List Float, List Int)
 
@@ -8880,8 +8880,8 @@ Sz.sz : {a : Type} -> (self : [0..1] Sz a) -> a -> Int
 sz : {a : Type} -> {auto self : Sz a} -> a -> Int
 Sz.up : {a : Type} -> (self : [0..1] Sz a) -> a -> a
 up : {a : Type} -> {auto self : Sz a} -> a -> a
-#instance@ : Sz Int
-#instance@ : Sz String
+#instance@Main/Sz-Int : Sz Int
+#instance@Main/Sz-String : Sz String
 Any : Type 1
 Any.Any : {a : Type} -> {auto d : Sz a} -> a -> Any
 szs : (_ : [1] Any) -> Int
@@ -9330,8 +9330,8 @@ Tf.at : {c : Type} -> (self : [0..1] Tf c) -> c -> (b : Bool) -> G c self b
 at : {c : Type} -> {auto self : Tf c} -> c -> (b : Bool) -> G c self b
 Tf.by : {c : Type} -> (self : [0..1] Tf c) -> (b : Bool) -> G c self b -> Int
 by : {c : Type} -> {auto self : Tf c} -> (b : Bool) -> G c self b -> Int
-#instance@ : Tf Int
-#instance@ : Tf String
+#instance@Main/Tf-Int : Tf Int
+#instance@Main/Tf-String : Tf String
 gen : {c : Type} -> {auto d : Tf c} -> c -> (b : Bool) -> Int
 keep : (d : Sh) -> (b : Bool) -> F d b
 : (Int, Int, Int, Int, Int, Int, Int)

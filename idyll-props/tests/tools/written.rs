@@ -74,11 +74,10 @@ fn versions_are_in_one_order() {
     });
 }
 
-/// `==` and the order disagree of two that are written differently and
-/// read alike. Neither is a version semver has, and both are read.
+/// `==` and the order agree of two that are written differently and could be
+/// read alike. (Neither of the first of each two is a version semver has.)
 #[test]
-#[ignore = "known bug: `1.0.0-rc.01` and `1.0.0-rc.1` are Equal in order, and are not `==`"]
-fn known_bug_versions_equal_in_order_are_equal() {
+fn versions_equal_in_order_are_equal() {
     let mut wrong = Vec::new();
     for (a, b) in [("1.0.0-rc.01", "1.0.0-rc.1"), ("1.0.0-18446744073709551616", "1.0.0-99999999999999999999")] {
         // (refusing one of them would do as well)
