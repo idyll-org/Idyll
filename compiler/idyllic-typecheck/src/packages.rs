@@ -176,7 +176,6 @@ impl Checker {
                 self.families.insert(*u, family);
             }
         }
-        self.recursions = Rc::new(deps.iter().map(|p| super::judging::Recursions::of(p, &ctx)).collect());
         ctx
     }
 
