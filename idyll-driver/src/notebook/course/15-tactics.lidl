@@ -7,9 +7,9 @@ A goal, `?name`, is a part of a program not written yet. The checker says
 the type wanted there and what is in scope, and the rest of the program
 still checks.
 
-Tactic mode fills a goal a step at a time. `Space g t` on a cell with a goal
-in it (or `:tactic ?name` at the prompt) begins it, and from then on the
-prompt takes a tactic per line:
+Tactic mode fills a goal a step at a time. `Space g t` with the cursor in a
+cell with a goal in it (or `:tactic ?name` at the prompt) begins it, and
+from then on the prompt takes a tactic per line:
 
 - `intro x`: a lambda, for a goal that is a function (`intros`: all of them)
 - `cases x`: a `case` on `x`, with a goal for each constructor
@@ -53,8 +53,9 @@ cong f Refl = Refl
 ## Your turn
 
 Prove `doublePlus : (n : Nat) -> Eq (double n) (plus n n)` in tactic mode.
-Choose the cell below, press `Space g t` to begin on `?p`, and take a step at
-a time at the prompt. Check it with `Space L k` once no goal is left.
+Move into the cell below, press `Space g t` to begin on `?p`, and take a
+step at a time at the prompt. Check it with `Space L k` once no goal is
+left.
 
 ```idyll id=exercise
 doublePlus : (n : Nat) -> Eq (double n) (plus n n)

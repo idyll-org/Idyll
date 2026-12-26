@@ -28,7 +28,7 @@ rounds b r h = if r == 0 then h else rounds b (r - 1) (fnvFrom b 0 h)
 
 @pub
 @extract
-fnvBench : (n : [] UInt32) -> UInt32 -> UInt32 ! Mem
+fnvBench : UInt32 -> UInt32 -> UInt32 ! Mem
 fnvBench n r =
   let b = malloc (0 : UInt8) n
       u = pattern b 0

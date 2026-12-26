@@ -33,6 +33,11 @@ impl Facts for Checked<'_> {
         module_of(self.read, self.index, self.module, span)
     }
 
+    fn declared_type(&self, span: idyllic_span::Span) -> Option<String> {
+        let occ = self.index.occs.iter().find(|o| o.module == self.module && o.span == (span.start, span.end) && !o.binds)?;
+        names::type_of(self.read, self.analysis, self.index, occ.unique)
+    }
+
     fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {
         let occ = self.index.occs.iter().find(|o| o.module == self.module && o.binds && o.span == (binder.start, binder.end))?;
         let all: Vec<&names::Occ> = self.index.occs.iter().filter(|o| o.unique == occ.unique).collect();
@@ -134,6 +139,10 @@ impl Facts for Lazily<'_> {
 
     fn module_of(&self, span: idyllic_span::Span) -> Option<String> {
         self.with(|c| c.module_of(span))
+    }
+
+    fn declared_type(&self, span: idyllic_span::Span) -> Option<String> {
+        self.with(|c| c.declared_type(span))
     }
 
     fn uses_in_file(&self, binder: idyllic_span::Span) -> Option<Vec<idyllic_span::Span>> {

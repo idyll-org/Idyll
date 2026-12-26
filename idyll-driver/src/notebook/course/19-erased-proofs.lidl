@@ -39,9 +39,9 @@ lteDown (Succ p) = p
 
 ## Your turn
 
-Define `minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat`, `n` take away
-`m`. Put equations that match `n` and `m` in place of the one there, with
-its goal `?minus`: edit the cell below (`Enter`), then check it with
+Define `minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat`, `n` take away `m`.
+Put equations that match `n` and `m` in place of the one there, with its
+goal `?minus`: move into the cell below and press `i`, then check it with
 `Space L k`.
 
 ```idyll id=exercise

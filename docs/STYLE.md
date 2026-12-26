@@ -391,6 +391,41 @@ This is about explicit arguments, in parentheses. It doesn't touch:
 
 `idyll lint`'s `unused-binder` rule finds these and drops the names.
 
+### `[]` is written only where it says something
+
+*Chris*, 2026-12-25.
+
+The grade `[]`, any number of times, is what most binders have when they say
+no grade. Write it only where leaving it out would give the binder another
+grade.
+
+Before:
+
+```idris
+sieveFrom : (n : [] Int) -> (i : [] Int) -> StArray Bool -> StArray Bool
+```
+
+After:
+
+```idris
+sieveFrom : Int -> Int -> StArray Bool -> StArray Bool
+```
+
+Its body uses `n` and `i` several times, so both are `[]` either way. These
+do say something, and stay:
+
+- a parameter that its definition uses at most once, as the accumulator of a
+  loop often is: with no grade it would be `[1]` or `[0..1]`, a different
+  type. That type is the more useful one to a caller, so keep `[]` only if
+  you mean to promise no more than it does;
+- an implicit argument, `{n : [] Nat}`, which is erased without it;
+- a constructor's own field, which is `[1]` without it;
+- the value a codata destructor observes, which is `[0..1]` without it;
+- any binder in a `@linear` module, which is `[1]` without it.
+
+`idyll lint`'s `default-grade` rule finds the ones that say nothing: it asks
+the checker, so it knows what each body does.
+
 ### Pipes for a chain of calls on one value
 
 *Chris*, 2026-12-24: "where you have some data and you want to call
@@ -464,8 +499,8 @@ Before you write or change Idyll code in any idyll-org repository:
 1. Read this file.
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
-   constructor, a name a type never uses or nested calls that should be a
-   pipe.
+   constructor, a name a type never uses, a `[]` that says nothing or nested
+   calls that should be a pipe.
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,

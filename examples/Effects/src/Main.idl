@@ -22,12 +22,12 @@ numbered (line :: rest) =
   in (showInt n ++ ". " ++ line) :: numbered rest
 
 -- Exceptions: the mean of some numbers, which there must be some of.
-mean : (xs : [] List Int) -> Int ! Exn String
+mean : List Int -> Int ! Exn String
 mean Nil = throw "the mean of no numbers"
 mean xs = L.sum xs / L.length xs
 
 -- Generators: the Fibonacci numbers below `limit`, yielded one at a time.
-fibs : (a : [] Int) -> (b : [] Int) -> (limit : [] Int) -> () ! {Yield Int, Div}
+fibs : Int -> Int -> Int -> () ! {Yield Int, Div}
 fibs a b limit = if limit < a + 1 then () else let u = yield a in fibs b (a + b) limit
 
 showResult : Result String Int -> String

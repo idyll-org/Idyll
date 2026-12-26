@@ -1,4 +1,4 @@
-build : (n : [] Int) -> List Int -> List Int ! Div
+build : Int -> List Int -> List Int ! Div
 build n acc = if n == 0 then acc else build (n - 1) (n :: acc)
 
 sum : List Int -> Int -> Int
@@ -7,13 +7,13 @@ sum xs acc =
     Nil -> acc
     y :: ys -> sum ys (acc + y)
 
-mapRev : (f : [] Int -> Int) -> List Int -> List Int -> List Int
+mapRev : (Int -> Int) -> List Int -> List Int -> List Int
 mapRev f xs acc =
   case xs of
     Nil -> acc
     y :: ys -> mapRev f ys (f y :: acc)
 
-rounds : (r : [] Int) -> Int -> Int ! Div
+rounds : Int -> Int -> Int ! Div
 rounds r total =
   if r == 0
     then total

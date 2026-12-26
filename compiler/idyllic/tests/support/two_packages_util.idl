@@ -24,7 +24,7 @@ join Nil = ""
 join (x :: xs) = x ++ join xs
 
 @pub
-times : (b : [] Bool) -> (f : [] (Of b -> Of b)) -> Int -> (x : Of b) -> Of b
+times : (b : [] Bool) -> (f : (Of b -> Of b)) -> Int -> (x : Of b) -> Of b
 times b f n x = go n x
   where
     go : Int -> Of b -> Of b

@@ -23,6 +23,7 @@
 
 use crate::pipeline::{self, Deps, Lexed, Options, PackageSource, Stage};
 use idyllic_diagnostics::Diagnostic;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use idyllic_span::{SourceMap, Span, Spanned};
 use std::rc::Rc;
@@ -89,7 +90,7 @@ pub(crate) fn expand(
     sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if !files.iter().any(|f| !calls_in(&f.tokens).is_empty() || f.tokens.iter().any(|t| matches!(&t.node, Token::LowerIdent(m) if m == "macro"))) {
+    if !files.iter().any(|f| !calls_in(&f.tokens).is_empty() || f.tokens.iter().any(|t| matches!(&t.node, Token::LowerIdent(m) if m == Soft::Macro.word()))) {
         return;
     }
     let mut run = Expander {
@@ -317,7 +318,7 @@ impl Expander<'_, '_> {
         let mut i = 0;
         while i + 3 < tokens.len() {
             let starts = i == 0 || matches!(tokens[i - 1].node, Token::VSemi | Token::VLBrace | Token::Semi);
-            let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == "macro");
+            let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == Soft::Macro.word());
             let name = match &tokens[i + 1].node {
                 Token::LowerIdent(n) => Some(n.clone()),
                 _ => None,
@@ -405,7 +406,7 @@ impl Expander<'_, '_> {
             let words: Vec<&str> = text.split_whitespace().collect();
             let head = words.get(1).map(|p| p.split('.').next().unwrap_or("").to_string()).unwrap_or_default();
             if heads.contains(&head) {
-                let alias = words.iter().position(|w| *w == "as").and_then(|k| words.get(k + 1));
+                let alias = words.iter().position(|w| *w == Soft::As.word()).and_then(|k| words.get(k + 1));
                 let last = words.get(1).and_then(|p| p.split('.').last()).map(|s| s.trim_end_matches(".*").to_string());
                 if let Some(a) = alias {
                     heads.push(a.trim_end_matches(|c: char| !c.is_alphanumeric()).to_string());

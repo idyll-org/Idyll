@@ -84,7 +84,7 @@ reverseFrom src dst i =
 
 -- The squares below `n`, summed in a buffer of `n`, and whether that is
 -- what the specification says of them.
-sumOfSquares : (n : [] UInt32) -> (UInt32, Bool) ! Mem
+sumOfSquares : UInt32 -> (UInt32, Bool) ! Mem
 sumOfSquares n =
   let b = malloc (0 : UInt32) n
       u = squares b 0
@@ -96,7 +96,7 @@ sumOfSquares n =
 -- The squares below `n`, summed, in scratch space on the stack: what C
 -- can call, as the specification is a list's, which C has not got.
 @extract
-squaresBelow : (n : [] UInt32) -> UInt32 ! Mem
+squaresBelow : UInt32 -> UInt32 ! Mem
 squaresBelow n =
   withFrame (\(u : ()) ->
     let b = alloca (0 : UInt32) n
