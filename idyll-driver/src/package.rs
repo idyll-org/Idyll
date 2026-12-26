@@ -528,15 +528,20 @@ impl Resolver {
     /// Which release of `url` meets `req`, given what the rest of the build
     /// already settled on.
     ///
-    /// The newest release that meets every requirement in its compatibility
-    /// group wins. Raising a group's release after something resolved against
-    /// the old one asks for the graph to be built again, so that everything
-    /// ends up on the one copy.
+    /// What the lockfile says stays, for as long as it meets the requirement:
+    /// a release made since is for `idyll update` to take. `refresh` is that
+    /// update, which reads past the lockfile.
+    ///
+    /// Otherwise the newest release that meets every requirement in its
+    /// compatibility group wins. Raising a group's release after something
+    /// resolved against the old one asks for the graph to be built again, so
+    /// that everything ends up on the one copy.
     fn release_for(
         &mut self,
         name: &str,
         url: &str,
         req: &crate::semver::Req,
+        refresh: bool,
     ) -> Result<(String, crate::semver::Version), String> {
         let group = (url.to_string(), req.least.breaking());
         if let Some(chosen) = self.releases.get(&group)
@@ -545,8 +550,6 @@ impl Resolver {
             let chosen = chosen.clone();
             return Ok((self.tag_of(url, &chosen), chosen));
         }
-        let have = crate::git::releases(&self.cache, url, self.net)?;
-        let versions: Vec<crate::semver::Version> = have.iter().map(|(v, _)| v.clone()).collect();
         // A group's requirements are met together or not at all: the newest
         // release that meets this one must also meet what was decided before.
         let want = match self.releases.get(&group) {
@@ -555,6 +558,11 @@ impl Resolver {
             }),
             None => req.clone(),
         };
+        if !refresh && let Some(locked) = self.locked_release(url, &want) {
+            return Ok(self.settle(group, url, locked));
+        }
+        let have = crate::git::releases(&self.cache, url, self.net)?;
+        let versions: Vec<crate::semver::Version> = have.iter().map(|(v, _)| v.clone()).collect();
         let Some(best) = want.best(&versions) else {
             let listed: Vec<String> = have
                 .iter()
@@ -575,10 +583,33 @@ impl Resolver {
             });
         };
         let best = best.clone();
-        if self.releases.insert(group, best.clone()).is_some() {
+        Ok(self.settle(group, url, best))
+    }
+
+    /// Build with `version` whatever in the build can share it, and the tag it
+    /// was written as.
+    fn settle(
+        &mut self,
+        group: (String, (u64, u64)),
+        url: &str,
+        version: crate::semver::Version,
+    ) -> (String, crate::semver::Version) {
+        if self.releases.insert(group, version.clone()).is_some() {
             self.reresolve = true;
         }
-        Ok((self.tag_of(url, &best), best))
+        (self.tag_of(url, &version), version)
+    }
+
+    /// The newest release of `url` in the lockfile that meets `want`.
+    fn locked_release(&self, url: &str, want: &crate::semver::Req) -> Option<crate::semver::Version> {
+        let source = format!("git+{url}?version=");
+        self.lock
+            .packages
+            .iter()
+            .filter(|p| p.source.starts_with(&source))
+            .filter_map(|p| crate::semver::Version::parse(p.version.as_deref()?))
+            .filter(|v| want.allows(v))
+            .max()
     }
 
     /// The tag a release was written as: `v1.2.0` or `1.2.0`, as the
@@ -616,6 +647,11 @@ impl Resolver {
             }
             return Ok(at);
         };
+        // Updating means ignoring what was pinned, so that the reference is
+        // looked at afresh. Naming dependencies narrows that to those: the
+        // rest keep the commits they had, which is the point of updating one
+        // thing rather than everything.
+        let refresh = self.update && (self.only.is_empty() || self.only.contains(&dep.name));
         // A requirement is not a reference until it is decided which release
         // meets it -- here, and once for everything in the build that can
         // share the release.
@@ -623,7 +659,7 @@ impl Resolver {
         let mut resolved_version = None;
         let reference = match reference {
             GitRef::Version(req) => {
-                let (tag, version) = self.release_for(&dep.name, url, req)?;
+                let (tag, version) = self.release_for(&dep.name, url, req, refresh)?;
                 resolved_version = Some(version.to_string());
                 resolved = GitRef::Tag(tag);
                 &resolved
@@ -631,15 +667,16 @@ impl Resolver {
             other => other,
         };
         let source = crate::lock::source_id(&dep.source).expect("a git source has an id");
-        // Updating means ignoring what was pinned, so that the reference is
-        // looked at afresh. Naming dependencies narrows that to those: the
-        // rest keep the commits they had, which is the point of updating one
-        // thing rather than everything.
-        let refresh = self.update && (self.only.is_empty() || self.only.contains(&dep.name));
+        // A pin is of the release it was made for: where another was decided on,
+        // its commit is not this one's.
         let (pinned, pinned_tree) = if refresh {
             (None, None)
         } else {
-            self.lock.find(&dep.name, &source).map(|l| (l.rev.clone(), l.tree.clone())).unzip()
+            self.lock
+                .find(&dep.name, &source)
+                .filter(|l| resolved_version.is_none() || l.version == resolved_version)
+                .map(|l| (l.rev.clone(), l.tree.clone()))
+                .unzip()
         };
         if self.locked && pinned.is_none() {
             return Err(crate::lock::changed(&format!(
