@@ -267,17 +267,26 @@ dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
 explanation in its text, what it uses in its code cells, and one exercise in
 a cell of its own, which the checker marks. Run `idyll` on a terminal and
-choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt.
-In a lesson `Space L k` checks the exercise, `Space L h` gives a hint,
-`Space L s` a solution, and `Space L n` goes on; a question about what the
-checker will do is answered at the prompt, `:answer Type 1`.
+choose **Learn**, or type `:learn` (or `:learn 4`) at a notebook's prompt. A
+notebook is one document with one cursor in it: `j` and `k` move a line at a
+time through its text and cells alike, `i` types where the cursor is, `Esc`
+stops typing, `:` goes to the prompt (as `Tab` does, but in a lesson that
+asks a question), and `:q` there leaves. In a lesson `Space L k` checks the
+exercise, `Space L h` gives a hint, `Space L s` a solution, and `Space L n`
+goes on. A question about what the checker will do is answered in the box
+at the bottom of the lesson (in such a lesson `Tab` goes to the box, and
+`Tab` again on to the prompt): it is checked as you type, staying neutral
+while the answer is half typed, red when it is a whole answer and wrong,
+and green when it is right, once you stop typing for a moment. A lesson
+with an exercise has the same box, following the exercise cell a moment
+after each change.
 Your notebooks for the lessons are kept in `Learn` in your notebooks folder,
 and the lessons done are remembered (docs/NOTEBOOK.md).
 
 Lesson 15 is on tactic mode: at a notebook's prompt `:tactic ?name` (or
-`Space g t` on a cell) fills a goal a step at a time, with `intro`, `exact`,
-`apply`, `cases`, `induction`, `search` and `undo`, each step written into
-the notebook in the goal's place (docs/NOTEBOOK.md).
+`Space g t` with the cursor in a cell) fills a goal a step at a time, with
+`intro`, `exact`, `apply`, `cases`, `induction`, `search` and `undo`, each
+step written into the notebook in the goal's place (docs/NOTEBOOK.md).
 
 ### Editing and history
 
@@ -3059,6 +3068,14 @@ That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
 isn't computed inside a type, which only a recursion seen to end is.
 
+An instance is held to the same: a method that calls itself, or is called
+by what it calls, must give it something smaller each time round. `show
+(Rose x kids) = show x ++ show kids` does, through the instance for lists,
+which calls it with pieces of `kids`. What a function gives, as in `show
+(reverse kids)`, is not known to be made of such pieces. A method that may
+not end says `! Div` in the trait, and `@terminating`, on the line before
+`instance`, vouches for one that does. What `@derive` writes needs neither.
+
 ### Types are total
 
 Nothing with effects gets into a type. A type is checked by computing
@@ -3829,7 +3846,11 @@ every other file is a module named by its path: `src/Syntax.idl` is
 `Syntax`, and `src/Geometry/Shapes.idl` is `Geometry.Shapes`. Each is a
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
-`Idyll.toml`, the package is named after its directory. The one name it
+`Idyll.toml`, the package is named after its directory. Inside a git
+repository the package's directory is PascalCase as well (`examples/MiniML`,
+not `examples/miniml`), and a lower-case one is an error that names the
+package to rename it after; the top of a checkout, whatever `git clone`
+called it, is left alone. The one name it
 can't have is `Std`, the standard library's, which every package has.
 A package has one root: one with both `Main.idl` and `Lib.idl` is an
 error, so a library with a command line keeps its `main` in `Lib.idl`. `idyll run App`
@@ -5230,6 +5251,7 @@ carries on after an error, so one input can report several problems.
 | `a row has one State at most` | a row with one effect at two different parameters, `{State String, State Int}`; see [Your own effects](#your-own-effects) |
 | `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div` |
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
+| `effects known only inside` | an alternative, a handler's clause or a `let` has an effect told by something bound in it, `Exn t` with the hidden `t` of a constructor it matched; handle it there |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
 | `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq` and no `Sequence` instance (or, as a pattern, no `@seq`), or an `@seq` that names the wrong constructors |
@@ -5304,7 +5326,7 @@ input can still be checked.
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
-| `@terminating` | before a signature: the definition ends, though the checker can't see why |
+| `@terminating` | before a signature or an instance: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |

@@ -19,7 +19,7 @@ pattern by its syntax; what they write is checked only once written, and so
 can have no coverage or types of its own.
 
 What is built: both, in the Rust compiler (`compiler/idyllic/tests/views.rs`),
-the formatter, and the tutorial; and both in boot/, but for a formatter,
+the formatter, and the tutorial; and both in IdyllBoot/, but for a formatter,
 which it has none of yet (see the end).
 
 ## Views and `with`
@@ -181,15 +181,15 @@ as one with the wrong number of patterns is, so nothing else is said of it.
   and those variables. Across packages its value is the transparent
   definition's body the interface carries.
 
-## For boot/
+## For IdyllBoot/
 
-boot/ matches each of these, pass by pass (2026-12-22): every dump
+IdyllBoot/ matches each of these, pass by pass (2026-12-22): every dump
 `compiler/idyllic/tests/boot.rs` compares agrees on the corners of
 `LEXICAL_CORNERS`, `PARSE_CORNERS`, `RENAME_CORNERS`, `SCC_CORNERS` and
 `VIEW_CORNERS` that use them, and on `MATCH_PATTERN_PROGRAMS`, checked with
 a package of match patterns as their dependency. The corpus has none of
 them yet, and the tutorial shows both in blocks that are not sessions
-(sessions would show the REPL's answers as well). What boot/ ported:
+(sessions would show the REPL's answers as well). What IdyllBoot/ ported:
 
 1. **Layout** (`Layout.idl`): the equation `with` rule above, with the
    pending-`handle` count reset at each line at the margin.
@@ -209,5 +209,5 @@ them yet, and the tutorial shows both in blocks that are not sessions
    variable case, `abstract_over` (structural equality on Core, as
    `Core`'s own `PartialEq`), `tops` on each problem, and
    `unfold_match_patterns` with its three errors.
-5. **Formatter**, if boot/ gets one: the four nodes. Not yet: boot/ has no
+5. **Formatter**, if IdyllBoot/ gets one: the four nodes. Not yet: IdyllBoot/ has no
    formatter.

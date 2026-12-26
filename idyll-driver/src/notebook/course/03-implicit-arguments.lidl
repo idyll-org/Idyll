@@ -21,8 +21,8 @@ A variable a signature uses but does not bind, like `a` and `b` in
 ## Your turn
 
 Define `compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c`, which
-applies the second function, then the first. `?todo` is the goal to fill
-in. Edit the cell below (`Enter`), then check it with `Space L k`.
+applies the second function, then the first. `?todo` is the goal to fill in.
+Move into the cell below and press `i`, then check it with `Space L k`.
 
 ```idyll id=exercise
 compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c

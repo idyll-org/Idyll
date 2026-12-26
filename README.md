@@ -80,7 +80,7 @@ the language as it works today. Where it is going is in the
   bytecode VM and JIT for development, and
   [Silo](https://github.com/idyll-org/Silo), native code through LLVM for
   release.
-- **A compiler written in Idyll**, `boot/`, built by the Rust compiler and
+- **A compiler written in Idyll**, `IdyllBoot/`, built by the Rust compiler and
   held to it pass by pass. A CEK machine on Idyll's core language is the
   reference both are checked against.
 - **Interactive programming**: a REPL that type-checks and runs what you
@@ -119,7 +119,7 @@ and a course on dependent types ([docs/NOTEBOOK.md](docs/NOTEBOOK.md)), a
 formatter, a language server (`idyll lsp`, which the VS Code extension in
 `editors/vscode` starts), and a debugger (`idyll dap`, VS Code's F5, run
 by Glade's `glade dap`). Idyll's compiler is being written again in Idyll
-(`boot/`), held to the Rust one pass by pass, so that Idyll builds itself.
+(`IdyllBoot/`), held to the Rust one pass by pass, so that Idyll builds itself.
 Every pass from tokens to Cut is written and agrees with the Rust one on the
 test programs, and it builds and runs packages; it does not build itself
 yet.
@@ -157,7 +157,8 @@ in (freeze (write (get ()) 0 1), freeze (get ()))
 
 The checker should refuse this and doesn't. It comes to
 `(#[1; 0], #[1; 0])`: the second array has what was written to the first.
-Until it is refused, call a function that holds a linear value once.
+Until it is refused, call a function that holds a linear value once, and not
+after an operation that a handler resumes twice.
 
 ## The repository
 
@@ -167,7 +168,7 @@ Until it is refused, call a function that holds a linear value once.
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
 | `idyll-props/` | Property tests of the compiler ([TESTING.md](docs/TESTING.md))                      |
 | `idyll-driver/`| `idyll`: the REPL, its tour, notebooks, the build system, the formatter, the language server |
-| `boot/`        | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([boot/README.md](boot/README.md)) |
+| `IdyllBoot/`   | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
@@ -241,8 +242,8 @@ installed `silo`'s commit (`cargo build --release -p silo --target
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
 builds and tests all three (`make test`), and running programs needs
-`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them). boot/, the compiler written in Idyll, is built by the Rust one;
-[boot/README.md](boot/README.md) says how, and how it is checked.
+`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them). IdyllBoot/, the compiler written in Idyll, is built by the Rust one;
+[IdyllBoot/README.md](IdyllBoot/README.md) says how, and how it is checked.
 
 **Paths and `use`.** In the Idyll code here (lib/Std, examples, bench,
 bindings, tests), a module path written more than once in a file is brought

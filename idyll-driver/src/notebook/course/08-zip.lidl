@@ -30,8 +30,9 @@ use Vec.*
 
 ## Your turn
 
-How many equations must `zip` have? Answer with a number, at the prompt:
-`:answer N`.
+How many equations must `zip` have? Answer with a number in the answer box
+at the bottom (`Tab` goes to it): it turns green when you have it.
 
-Once you have answered, write `zip` in a cell of its own with the equations
-you think it needs, and see whether the checker agrees.
+Once you have answered, write `zip` in a cell of its own (`Space c c` makes
+one) with the equations you think it needs, and see whether the checker
+agrees.

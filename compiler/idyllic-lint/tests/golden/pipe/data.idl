@@ -1,0 +1,62 @@
+use Std.String as S
+
+inc : Int -> Int
+inc n = n + 1
+
+abs : Int -> Int
+abs n
+  | n < 0 = 0 - n
+  | otherwise = n
+
+shout : String -> String
+shout s = s ++ "!"
+
+lookupOr : String -> List (String, String) -> String -> String
+lookupOr d Nil k = d
+lookupOr d ((k2, v) :: rest) k
+  | k == k2 = v
+  | otherwise = lookupOr d rest k
+
+fromBool : Bool -> Int
+fromBool True = 1
+fromBool False = 0
+
+empty : List Int
+empty = Nil
+
+reversed : List Int -> List Int
+reversed xs = xs
+
+-- a literal the calls start from is no data they work on: the first call
+-- given it is the value
+greeting : String
+greeting = shout (shout (shout "hi"))
+
+-- a literal key: what the call finds with it is the value
+keyed : List (String, String) -> Int
+keyed h = stringByteLength (shout (shout (lookupOr "" h "Connection")))
+
+-- an empty start
+fromEmpty : List Int
+fromEmpty = reversed (reversed (reversed empty))
+
+fromNil : List Int
+fromNil = reversed (reversed (reversed Nil))
+
+-- a flag
+shownFlag : Bool -> String
+shownFlag b = showInt (inc (fromBool b))
+
+flagged : Bool -> String
+flagged b = showInt (inc (inc (fromBool b)))
+
+-- an index into what the call is given besides
+taken : Int -> String -> Int
+taken i s = stringByteLength (shout (S.take s i))
+
+takenMore : Int -> String -> Int
+takenMore i s = stringByteLength (shout (shout (S.take s i)))
+
+-- an `Int` that is the data the calls work on
+absolute : Int -> String
+absolute n = showInt (inc (abs n))
