@@ -111,6 +111,34 @@ fn a_partial_application_waits_for_the_rest() {
     has(&text, "<cocase {\n    apply(a_N: i64; k_N: ptr) =>\n      idyll:Main/add(1, a_N; k_N)\n  } | μ̃ f_N: ptr.\n    <f_N | apply(2; μ̃ answer_N: i64.");
 }
 
+#[test]
+fn a_small_function_of_a_trait_at_a_known_instance_is_the_call_it_makes() {
+    // `toUInt8 : Integer a => a -> UInt8` reads one method off the record it
+    // is given, whose superclasses' records are in it: at `Int` it is the
+    // primitive, and there is no record
+    let text = lowered("f : Int -> UInt8\nf k = toUInt8 (k + 1)\n\nf 3\n");
+    has(&text, "prim add(k_N, 1; μ̃ v_N: i64.\n    prim toUInt8(v_N; k_N))");
+    assert!(!text.contains("Integer") && !text.contains("#instance"), "{text}");
+    // so it is through another such, a superclass, and a method the instance
+    // writes out
+    let twice = "trait Num a => Twice (a : Type) where\n  half : a -> a\n\n\
+                 instance Twice Int where\n  half n = n / 2\n\n\
+                 back : {a : Type} -> Twice a => a -> a\nback x = half (x + x)\n\n\
+                 again : {a : Type} -> Twice a => a -> a\nagain x = half (back x)\n\n";
+    let text = lowered(&format!("{twice}g : Int -> Int\ng n = again n\n\ng 3\n"));
+    assert!(text.contains("def idyll:Main/g (n_N: i64") && !text.contains("Twice") && !text.contains("again"), "{text}");
+    // one that does more than apply things is called, its record made
+    let more = "clamp : {a : Type} -> Integer a => a -> a\nclamp x = if x < 0 then 0 else x\n\nclamp (3 : Int)\n";
+    has(&lowered(more), "idyll:Main/clamp(desc(i64), ");
+    // and so is one given something that computes, where it would compute
+    // it at another time, or twice, or never
+    let drops = "trait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\n\
+                 none : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\n\
+                 say : Int -> Int ! Console\nsay n =\n  let () = putStrLn \"said\" in n\n\n";
+    has(&lowered(&format!("{drops}none (say 3)\n")), "idyll:Main/none(");
+    assert!(!lowered(&format!("{drops}f : Int -> Int\nf n = none n\n\nf 3\n")).contains("none"));
+}
+
 /// Functions a pipeline is made of: one given all it takes, and one given
 /// all but the list it is piped.
 const STAGES: &str = "scale : Int -> List Int -> List Int\n\
@@ -585,7 +613,7 @@ fn a_method_of_a_known_instance_is_what_the_instance_gives() {
     // where the instance is not known, the method is called with the record
     let text = lowered(
         "trait Plus (a : Type) where\n  plus2 : a -> a -> a\n\ninstance Plus Int where\n  plus2 = intAdd\n\n\
-         twice : {a : Type} -> Plus a => a -> a\ntwice n = plus2 n n\n\ntwice 21\n",
+         twice : {a : Type} -> Plus a => Bool -> a -> a\ntwice b n = if b then plus2 n n else n\n\ntwice True 21\n",
     );
     has(&text, "idyll:Main/plus2(");
 }

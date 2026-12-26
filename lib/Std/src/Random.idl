@@ -93,7 +93,7 @@ stepBetween lo hi s
   -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
   -- would overflow
   | otherwise =
-    let span = toUInt64 hi - toUInt64 lo in drawBetween 64 lo hi span ((toUInt64 0 - span) % span) s
+    let span = uint64FromInt hi - uint64FromInt lo in drawBetween 64 lo hi span ((uint64FromInt 0 - span) % span) s
 
 -- The least `Int`, -2^63.
 leastInt : Int
@@ -110,7 +110,7 @@ drawBetween tries lo hi span least s =
 @terminating
 keptBetween : Int -> Int -> Int -> UInt64 -> UInt64 -> Int -> Int -> (Int, Int)
 keptBetween tries lo hi span least v s2
-  | tries > 1 and toUInt64 (v - leastInt) < least = drawBetween (tries - 1) lo hi span least s2
+  | tries > 1 and uint64FromInt (v - leastInt) < least = drawBetween (tries - 1) lo hi span least s2
   | otherwise = (lo + inSpan v (hi - lo) span, s2)
 
 -- Where `v` falls in a span of `m`, from 0: `posMod`, as it always was,
@@ -119,7 +119,7 @@ keptBetween tries lo hi span least v s2
 inSpan : Int -> Int -> (span : [] UInt64) -> Int
 inSpan v m span
   | m > 0 = posMod v m
-  | otherwise = toInt (toUInt64 (v - leastInt) % span)
+  | otherwise = toInt (uint64FromInt (v - leastInt) % span)
 
 -- From 0 up to 1, from the top 53 bits, the ones a `Float` holds exactly.
 @pub
@@ -250,8 +250,8 @@ secureBetween lo hi
   -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
   -- would overflow, as from the least `Int` to the greatest
   | otherwise =
-    let span = toUInt64 hi - toUInt64 lo
-        least = (toUInt64 0 - span) % span
+    let span = uint64FromInt hi - uint64FromInt lo
+        least = (uint64FromInt 0 - span) % span
     in lo + toInt (drawFrom 64 least span)
 
 -- A draw of 64 bits at or above `least`, as a remainder of `span`: each

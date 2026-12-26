@@ -2895,7 +2895,7 @@ fn the_prelude_gives_these_names() {
 const PRELUDE: &str = "
     != % * + - / :: < <= <| == > >= Abort Add Array Channel Console Debug Display Divide Eff Element
     Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
-    Log Maybe Mul Mut Net Nil Nothing Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
+    Log Maybe Mul Mut Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
     Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
     appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex arrayLen
     arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend charCode
