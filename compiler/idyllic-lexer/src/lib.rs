@@ -8,6 +8,7 @@
 //! reported with a diagnostic pointing at the exact offending bytes while
 //! lexing carries on.  Callbacks report through the lexer's [`Extras`].
 
+pub mod keyword;
 pub mod token;
 
 pub use token::Token;

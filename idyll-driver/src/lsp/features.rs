@@ -474,11 +474,6 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
     }
 }
 
-const KEYWORDS: &[&str] = &[
-    "module", "use", "data", "codata", "record", "trait", "instance", "effect", "handle", "with", "let", "in", "where", "case", "cocase", "of",
-    "if", "then", "else", "and", "or", "infixl", "infixr", "infix", "Type",
-];
-
 /// What may be written at the cursor. `facts` is the package analysed as it
 /// is now, if this module parses, or as it was when it last did: a file half
 /// written is completed from what it was.
@@ -644,7 +639,7 @@ fn in_scope(at: &At) -> Vec<Offer> {
         let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, *u);
         put(names::short(&info.text), completion_kind(info.kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
     }
-    for k in KEYWORDS {
+    for k in idyllic_lexer::keyword::words() {
         put(k, 14, None, "4", None);
     }
     out
@@ -1127,181 +1122,6 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
         }));
     }
     Value::Array(out)
-}
-
-// --- colours ---------------------------------------------------------------
-
-pub const TOKEN_TYPES: &[&str] = &[
-    "namespace", "type", "interface", "typeParameter", "parameter", "variable", "property", "enumMember", "function",
-    "method", "keyword", "comment", "string", "number", "operator", "decorator", "event",
-];
-pub const TOKEN_MODIFIERS: &[&str] = &["declaration", "defaultLibrary"];
-
-fn token_type(name: &str) -> u32 {
-    TOKEN_TYPES.iter().position(|t| *t == name).unwrap_or(0) as u32
-}
-
-fn kind_token(k: Kind, ty: Option<&str>) -> &'static str {
-    match k {
-        Kind::Parameter => "parameter",
-        Kind::Pattern | Kind::Let | Kind::Instance => "variable",
-        Kind::Value if ty.is_some_and(|t| t.contains("->")) => "function",
-        Kind::Value => "variable",
-        Kind::Operation => "event",
-        Kind::Constructor => "enumMember",
-        Kind::Field => "property",
-        Kind::Method => "method",
-        Kind::Effect | Kind::Trait => "interface",
-        Kind::Type => "type",
-    }
-}
-
-const KEYWORD_TOKENS: &[&str] = &[
-    "Mod", "Module", "Use", "Data", "TypeUpper", "Let", "In", "Where", "Effect", "Handle", "With", "Case", "And", "Or",
-    "Of", "If", "Then", "Else", "Inf", "Infinity",
-];
-
-/// What each name `names` has was resolved to, as a token type and its
-/// modifiers, by where it is now (`now` takes a span of the text analysed
-/// to where it is in the text coloured, if it is still there): what
-/// [`classified`] colours names by.
-pub fn resolved(names: &Names, now: impl Fn((usize, usize)) -> Option<(usize, usize)>) -> BTreeMap<(usize, usize), (&'static str, u32)> {
-    // in order, so that the names inside a token are found without looking
-    // at every other
-    let mut resolved: BTreeMap<(usize, usize), (&'static str, u32)> = BTreeMap::new();
-    for d in &names.definitions {
-        if let Some(span) = now(d.span) {
-            resolved.insert(span, (kind_token(d.kind, d.ty.as_deref()), 1));
-        }
-    }
-    for r in &names.references {
-        let Some(span) = now(r.span) else { continue };
-        let (k, ty, std) = match &r.target {
-            Target::Here(d) => (names.definitions[*d].kind, names.definitions[*d].ty.as_deref(), false),
-            Target::External { module, kind, ty, .. } => {
-                (*kind, ty.as_deref(), module == "Prelude" || module == "Std" || module.starts_with("Std."))
-            }
-        };
-        resolved.entry(span).or_insert((kind_token(k, ty), if std { 2 } else { 0 }));
-    }
-    resolved
-}
-
-/// `text` cut into the stretches an editor colours, each with its token
-/// type (one of [`TOKEN_TYPES`]) and modifiers, in order and none inside
-/// another: each token by what the lexer made of it, and each name by
-/// what `resolved` says it is (see [`resolved`]).  A name `resolved` does
-/// not have is what `spelled` says of its spelling, if anything (the
-/// REPL's guess, for an entry that does not read yet), and is left out if
-/// not, but for an operator.  What is not in any
-/// stretch is not coloured.  The language server's semantic tokens and the
-/// REPL's prompt are both made from this, so that they agree.
-pub fn classified(
-    text: &str,
-    resolved: &BTreeMap<(usize, usize), (&'static str, u32)>,
-    spelled: &dyn Fn(&str) -> Option<&'static str>,
-) -> Vec<((usize, usize), &'static str, u32)> {
-    let t = tree::read("", text);
-    let mut spans: Vec<((usize, usize), &'static str, u32)> = Vec::new();
-    fn walk<'n>(node: &'n tree::Node, in_attr: bool, out: &mut Vec<(&'n tree::Node, bool)>) {
-        let in_attr = in_attr || node.kind == "AttrLine";
-        if node.leaf {
-            out.push((node, in_attr));
-        }
-        for c in &node.children {
-            walk(c, in_attr, out);
-        }
-    }
-    let mut leaves = Vec::new();
-    walk(&t.root, false, &mut leaves);
-    for (leaf, in_attr) in leaves {
-        let (s, e) = leaf.span;
-        if s == e {
-            continue;
-        }
-        let k = leaf.kind.as_str();
-        let plain = |name: &'static str| Some((name, 0));
-        let what = match k {
-            _ if in_attr => plain("decorator"),
-            "Comment" => plain("comment"),
-            "Str" | "Char" | "InterpStart" | "InterpMid" | "InterpEnd" => plain("string"),
-            "Decimal" | "Binary" | "Octal" | "Hexadecimal" | "Float" => plain("number"),
-            _ if KEYWORD_TOKENS.contains(&k) => plain("keyword"),
-            "LowerIdent" | "UpperIdent" | "QualLower" | "QualUpper" | "BacktickIdent" | "OpIdent" | "ConOpIdent" => {
-                // the name part, and the module path before it
-                // (of several, `M.x` and `x`, the last: the name, after its
-                // module's)
-                let hit = resolved.range((s, s)..=(e, e)).filter(|((_, b), _)| *b <= e).last().map(|(span, v)| (*span, *v));
-                if let Some(((a, b), (ty, modifiers))) = hit {
-                    if a > s && text[s..a].ends_with('.') {
-                        spans.push(((s, a - 1), "namespace", 0));
-                    }
-                    spans.push(((a, b), ty, modifiers));
-                    continue;
-                }
-                if let Some(ty) = spelled(&text[s..e]) {
-                    plain(ty)
-                } else if matches!(k, "OpIdent" | "ConOpIdent") {
-                    plain("operator")
-                } else if k == "LowerIdent"
-                    && matches!(&text[s..e], "record" | "trait" | "instance" | "infixl" | "infixr" | "infix" | "auto" | "as")
-                {
-                    // words the lexer leaves names, which the parser reads as
-                    // keywords where they stand: `{auto o : Ord a}`, `use M as N`
-                    plain("keyword")
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        if let Some((ty, m)) = what {
-            spans.push(((s, e), ty, m));
-        }
-    }
-    spans.sort_by_key(|(s, _, _)| *s);
-    let mut end_seen = 0;
-    spans.retain(|((s, e), _, _)| {
-        let keep = *s >= end_seen;
-        if keep {
-            end_seen = *e;
-        }
-        keep
-    });
-    spans
-}
-
-/// The file coloured: each token by what it is, each name by what it was
-/// resolved to (where the package was analysed as the file is now).
-pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, shift: Option<&Shift>, encoding: Encoding) -> Value {
-    let names = facts.names(&pkg.read, module);
-    let resolved = resolved(&names, |span| match shift {
-        Some(s) => s.span_to_new(span),
-        None => Some(span),
-    });
-    let spans: Vec<((usize, usize), u32, u32)> =
-        classified(text, &resolved, &|_| None).into_iter().map(|(span, ty, m)| (span, token_type(ty), m)).collect();
-    // relative to the one before, a line each (no token spans lines)
-    let lines = Lines::new(text, encoding);
-    let mut data: Vec<u32> = Vec::new();
-    let (mut last_line, mut last_col) = (0usize, 0usize);
-    for ((s, e), ty, m) in spans {
-        let mut from = s;
-        while from < e {
-            let to = text[from..e].find('\n').map_or(e, |i| from + i);
-            if to > from {
-                let (line, col) = lines.line_col(from);
-                let (_, end_col) = lines.line_col(to);
-                let dl = line - last_line;
-                let dc = if dl == 0 { col - last_col } else { col };
-                data.extend([dl as u32, dc as u32, (end_col - col) as u32, ty, m]);
-                last_line = line;
-                last_col = col;
-            }
-            from = to + 1;
-        }
-    }
-    json!({ "data": data })
 }
 
 // --- hints -----------------------------------------------------------------

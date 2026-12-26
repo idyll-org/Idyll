@@ -12,10 +12,10 @@ const root = path.join(__dirname, "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const themes = manifest.contributes.themes;
 
-// What `TOKEN_TYPES` in idyll-driver/src/lsp/features.rs lists.
+// What `TOKEN_TYPES` in idyll-driver/src/lsp/colours.rs lists.
 const sent = [
   "namespace", "type", "interface", "typeParameter", "parameter", "variable", "property", "enumMember", "function",
-  "method", "keyword", "comment", "string", "number", "operator", "decorator", "event",
+  "method", "keyword", "comment", "string", "number", "operator", "decorator", "event", "macro", "boolean",
 ];
 
 test("the manifest contributes Idyll Dark and Idyll Light", () => {

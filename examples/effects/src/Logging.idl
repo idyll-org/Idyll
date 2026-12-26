@@ -6,7 +6,7 @@ effect Log where
   log : String -> ()
 
 -- The steps from `n` down to 1 in the Collatz sequence, logging each.
-collatz : (n : [] Int) -> Int ! {Log, Div}
+collatz : Int -> Int ! {Log, Div}
 collatz n
   | n == 1 = 0
   | n % 2 == 0 = let u = log (showInt n ++ " is even: halve it") in 1 + collatz (n / 2)

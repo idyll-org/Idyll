@@ -7,14 +7,14 @@
 
 @pub
 trait Bits (a : Type) where
-  bitAnd : (x : [] a) -> (y : [] a) -> a
-  bitOr : (x : [] a) -> (y : [] a) -> a
-  bitXor : (x : [] a) -> (y : [] a) -> a
-  bitNot : (x : [] a) -> a
-  shl : (x : [] a) -> (n : [] Int) -> a
-  shr : (x : [] a) -> (n : [] Int) -> a
-  ushr : (x : [] a) -> (n : [] Int) -> a
-  popCount : (x : [] a) -> Int
+  bitAnd : a -> a -> a
+  bitOr : a -> a -> a
+  bitXor : a -> a -> a
+  bitNot : a -> a
+  shl : a -> Int -> a
+  shr : a -> Int -> a
+  ushr : a -> Int -> a
+  popCount : a -> Int
 
 instance Bits Int where
   bitAnd = intBitAnd
@@ -27,28 +27,28 @@ instance Bits Int where
   popCount = intPopCount
 
 @native
-intBitAnd : (x : [] Int) -> (y : [] Int) -> Int
+intBitAnd : Int -> Int -> Int
 
 @native
-intBitOr : (x : [] Int) -> (y : [] Int) -> Int
+intBitOr : Int -> Int -> Int
 
 @native
-intBitXor : (x : [] Int) -> (y : [] Int) -> Int
+intBitXor : Int -> Int -> Int
 
 @native
-intBitNot : (x : [] Int) -> Int
+intBitNot : Int -> Int
 
 @native
-intShl : (x : [] Int) -> (n : [] Int) -> Int
+intShl : Int -> Int -> Int
 
 @native
-intShr : (x : [] Int) -> (n : [] Int) -> Int
+intShr : Int -> Int -> Int
 
 @native
-intUshr : (x : [] Int) -> (n : [] Int) -> Int
+intUshr : Int -> Int -> Int
 
 @native
-intPopCount : (x : [] Int) -> Int
+intPopCount : Int -> Int
 
 instance Bits Int8 where
   bitAnd = int8BitAnd
@@ -61,28 +61,28 @@ instance Bits Int8 where
   popCount = int8PopCount
 
 @native
-int8BitAnd : (x : [] Int8) -> (y : [] Int8) -> Int8
+int8BitAnd : Int8 -> Int8 -> Int8
 
 @native
-int8BitOr : (x : [] Int8) -> (y : [] Int8) -> Int8
+int8BitOr : Int8 -> Int8 -> Int8
 
 @native
-int8BitXor : (x : [] Int8) -> (y : [] Int8) -> Int8
+int8BitXor : Int8 -> Int8 -> Int8
 
 @native
-int8BitNot : (x : [] Int8) -> Int8
+int8BitNot : Int8 -> Int8
 
 @native
-int8Shl : (x : [] Int8) -> (n : [] Int) -> Int8
+int8Shl : Int8 -> Int -> Int8
 
 @native
-int8Shr : (x : [] Int8) -> (n : [] Int) -> Int8
+int8Shr : Int8 -> Int -> Int8
 
 @native
-int8Ushr : (x : [] Int8) -> (n : [] Int) -> Int8
+int8Ushr : Int8 -> Int -> Int8
 
 @native
-int8PopCount : (x : [] Int8) -> Int
+int8PopCount : Int8 -> Int
 
 instance Bits Int16 where
   bitAnd = int16BitAnd
@@ -95,28 +95,28 @@ instance Bits Int16 where
   popCount = int16PopCount
 
 @native
-int16BitAnd : (x : [] Int16) -> (y : [] Int16) -> Int16
+int16BitAnd : Int16 -> Int16 -> Int16
 
 @native
-int16BitOr : (x : [] Int16) -> (y : [] Int16) -> Int16
+int16BitOr : Int16 -> Int16 -> Int16
 
 @native
-int16BitXor : (x : [] Int16) -> (y : [] Int16) -> Int16
+int16BitXor : Int16 -> Int16 -> Int16
 
 @native
-int16BitNot : (x : [] Int16) -> Int16
+int16BitNot : Int16 -> Int16
 
 @native
-int16Shl : (x : [] Int16) -> (n : [] Int) -> Int16
+int16Shl : Int16 -> Int -> Int16
 
 @native
-int16Shr : (x : [] Int16) -> (n : [] Int) -> Int16
+int16Shr : Int16 -> Int -> Int16
 
 @native
-int16Ushr : (x : [] Int16) -> (n : [] Int) -> Int16
+int16Ushr : Int16 -> Int -> Int16
 
 @native
-int16PopCount : (x : [] Int16) -> Int
+int16PopCount : Int16 -> Int
 
 instance Bits Int32 where
   bitAnd = int32BitAnd
@@ -129,28 +129,28 @@ instance Bits Int32 where
   popCount = int32PopCount
 
 @native
-int32BitAnd : (x : [] Int32) -> (y : [] Int32) -> Int32
+int32BitAnd : Int32 -> Int32 -> Int32
 
 @native
-int32BitOr : (x : [] Int32) -> (y : [] Int32) -> Int32
+int32BitOr : Int32 -> Int32 -> Int32
 
 @native
-int32BitXor : (x : [] Int32) -> (y : [] Int32) -> Int32
+int32BitXor : Int32 -> Int32 -> Int32
 
 @native
-int32BitNot : (x : [] Int32) -> Int32
+int32BitNot : Int32 -> Int32
 
 @native
-int32Shl : (x : [] Int32) -> (n : [] Int) -> Int32
+int32Shl : Int32 -> Int -> Int32
 
 @native
-int32Shr : (x : [] Int32) -> (n : [] Int) -> Int32
+int32Shr : Int32 -> Int -> Int32
 
 @native
-int32Ushr : (x : [] Int32) -> (n : [] Int) -> Int32
+int32Ushr : Int32 -> Int -> Int32
 
 @native
-int32PopCount : (x : [] Int32) -> Int
+int32PopCount : Int32 -> Int
 
 instance Bits UInt8 where
   bitAnd = uint8BitAnd
@@ -163,28 +163,28 @@ instance Bits UInt8 where
   popCount = uint8PopCount
 
 @native
-uint8BitAnd : (x : [] UInt8) -> (y : [] UInt8) -> UInt8
+uint8BitAnd : UInt8 -> UInt8 -> UInt8
 
 @native
-uint8BitOr : (x : [] UInt8) -> (y : [] UInt8) -> UInt8
+uint8BitOr : UInt8 -> UInt8 -> UInt8
 
 @native
-uint8BitXor : (x : [] UInt8) -> (y : [] UInt8) -> UInt8
+uint8BitXor : UInt8 -> UInt8 -> UInt8
 
 @native
-uint8BitNot : (x : [] UInt8) -> UInt8
+uint8BitNot : UInt8 -> UInt8
 
 @native
-uint8Shl : (x : [] UInt8) -> (n : [] Int) -> UInt8
+uint8Shl : UInt8 -> Int -> UInt8
 
 @native
-uint8Shr : (x : [] UInt8) -> (n : [] Int) -> UInt8
+uint8Shr : UInt8 -> Int -> UInt8
 
 @native
-uint8Ushr : (x : [] UInt8) -> (n : [] Int) -> UInt8
+uint8Ushr : UInt8 -> Int -> UInt8
 
 @native
-uint8PopCount : (x : [] UInt8) -> Int
+uint8PopCount : UInt8 -> Int
 
 instance Bits UInt16 where
   bitAnd = uint16BitAnd
@@ -197,28 +197,28 @@ instance Bits UInt16 where
   popCount = uint16PopCount
 
 @native
-uint16BitAnd : (x : [] UInt16) -> (y : [] UInt16) -> UInt16
+uint16BitAnd : UInt16 -> UInt16 -> UInt16
 
 @native
-uint16BitOr : (x : [] UInt16) -> (y : [] UInt16) -> UInt16
+uint16BitOr : UInt16 -> UInt16 -> UInt16
 
 @native
-uint16BitXor : (x : [] UInt16) -> (y : [] UInt16) -> UInt16
+uint16BitXor : UInt16 -> UInt16 -> UInt16
 
 @native
-uint16BitNot : (x : [] UInt16) -> UInt16
+uint16BitNot : UInt16 -> UInt16
 
 @native
-uint16Shl : (x : [] UInt16) -> (n : [] Int) -> UInt16
+uint16Shl : UInt16 -> Int -> UInt16
 
 @native
-uint16Shr : (x : [] UInt16) -> (n : [] Int) -> UInt16
+uint16Shr : UInt16 -> Int -> UInt16
 
 @native
-uint16Ushr : (x : [] UInt16) -> (n : [] Int) -> UInt16
+uint16Ushr : UInt16 -> Int -> UInt16
 
 @native
-uint16PopCount : (x : [] UInt16) -> Int
+uint16PopCount : UInt16 -> Int
 
 instance Bits UInt32 where
   bitAnd = uint32BitAnd
@@ -231,28 +231,28 @@ instance Bits UInt32 where
   popCount = uint32PopCount
 
 @native
-uint32BitAnd : (x : [] UInt32) -> (y : [] UInt32) -> UInt32
+uint32BitAnd : UInt32 -> UInt32 -> UInt32
 
 @native
-uint32BitOr : (x : [] UInt32) -> (y : [] UInt32) -> UInt32
+uint32BitOr : UInt32 -> UInt32 -> UInt32
 
 @native
-uint32BitXor : (x : [] UInt32) -> (y : [] UInt32) -> UInt32
+uint32BitXor : UInt32 -> UInt32 -> UInt32
 
 @native
-uint32BitNot : (x : [] UInt32) -> UInt32
+uint32BitNot : UInt32 -> UInt32
 
 @native
-uint32Shl : (x : [] UInt32) -> (n : [] Int) -> UInt32
+uint32Shl : UInt32 -> Int -> UInt32
 
 @native
-uint32Shr : (x : [] UInt32) -> (n : [] Int) -> UInt32
+uint32Shr : UInt32 -> Int -> UInt32
 
 @native
-uint32Ushr : (x : [] UInt32) -> (n : [] Int) -> UInt32
+uint32Ushr : UInt32 -> Int -> UInt32
 
 @native
-uint32PopCount : (x : [] UInt32) -> Int
+uint32PopCount : UInt32 -> Int
 
 instance Bits UInt64 where
   bitAnd = uint64BitAnd
@@ -265,52 +265,52 @@ instance Bits UInt64 where
   popCount = uint64PopCount
 
 @native
-uint64BitAnd : (x : [] UInt64) -> (y : [] UInt64) -> UInt64
+uint64BitAnd : UInt64 -> UInt64 -> UInt64
 
 @native
-uint64BitOr : (x : [] UInt64) -> (y : [] UInt64) -> UInt64
+uint64BitOr : UInt64 -> UInt64 -> UInt64
 
 @native
-uint64BitXor : (x : [] UInt64) -> (y : [] UInt64) -> UInt64
+uint64BitXor : UInt64 -> UInt64 -> UInt64
 
 @native
-uint64BitNot : (x : [] UInt64) -> UInt64
+uint64BitNot : UInt64 -> UInt64
 
 @native
-uint64Shl : (x : [] UInt64) -> (n : [] Int) -> UInt64
+uint64Shl : UInt64 -> Int -> UInt64
 
 @native
-uint64Shr : (x : [] UInt64) -> (n : [] Int) -> UInt64
+uint64Shr : UInt64 -> Int -> UInt64
 
 @native
-uint64Ushr : (x : [] UInt64) -> (n : [] Int) -> UInt64
+uint64Ushr : UInt64 -> Int -> UInt64
 
 @native
-uint64PopCount : (x : [] UInt64) -> Int
+uint64PopCount : UInt64 -> Int
 
 -- A single-bit mask: `bit n` is `1` shifted left `n`.
 @pub
-bit : (n : [] Int) -> Int
+bit : Int -> Int
 bit n = shl 1 n
 
 -- The mask with the low `n` bits set (`lowMask 8` is 255).
 @pub
-lowMask : (n : [] Int) -> Int
+lowMask : Int -> Int
 lowMask n = bit n - 1
 
 -- Is bit `n` of `x` set?
 @pub
-testBit : (x : [] Int) -> (n : [] Int) -> Bool
+testBit : Int -> Int -> Bool
 testBit x n = bitAnd (shr x n) 1 == 1
 
 @pub
-setBit : (x : [] Int) -> (n : [] Int) -> Int
+setBit : Int -> Int -> Int
 setBit x n = bitOr x (bit n)
 
 @pub
-clearBit : (x : [] Int) -> (n : [] Int) -> Int
+clearBit : Int -> Int -> Int
 clearBit x n = bitAnd x (bitNot (bit n))
 
 @pub
-flipBit : (x : [] Int) -> (n : [] Int) -> Int
+flipBit : Int -> Int -> Int
 flipBit x n = bitXor x (bit n)
