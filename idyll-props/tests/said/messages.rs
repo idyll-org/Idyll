@@ -107,7 +107,9 @@ fn has(line: &str, pieces: &[String]) -> bool {
 /// for a line at a time, and as it is written if it is no `format!`'s. How
 /// many were looked for is the answer, for a test to say it was enough.
 pub fn all_said(sources: &[&str], part: Option<(&str, &str)>, drawn: &[&str], not_said: &[(&str, &str)]) -> usize {
-    let lines: Vec<&str> = drawn.iter().flat_map(|d| d.lines()).collect();
+    // (not the program's own lines, `12 | f x = x`, which are no message)
+    let program = |l: &&str| l.split_once(" | ").is_some_and(|(n, _)| !n.trim().is_empty() && n.trim().bytes().all(|b| b.is_ascii_digit())) || l.starts_with("| ");
+    let lines: Vec<&str> = drawn.iter().flat_map(|d| d.lines()).filter(|l| !program(l)).collect();
     let said = |text: &str| text.lines().all(|l| lines.iter().any(|d| d.contains(l.trim_end()) || has(d, &pieces(l))));
     let (mut looked, mut wrong, mut used) = (0, Vec::new(), vec![false; not_said.len()]);
     for source in sources {
