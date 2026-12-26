@@ -1437,11 +1437,11 @@ shows a type.
 
 ### Proposal: scoped borrows
 
-*A design to decide on, not built: none of the syntax here is accepted
-today. Asked for by Chris, 2026-12-25, after the discussions of 2026-09-30
-and 2026-10-16. He chose its syntax the same day, marks in the type and at
-the call. What it says of Idyll as it is was checked by running it on
-that day's master. The questions for Chris are at the end.*
+*A design, not built: none of the syntax here is accepted today. Asked for
+by Chris, 2026-12-25, after the discussions of 2026-09-30 and 2026-10-16.
+He settled its syntax and the other choices it left the same day
+([Decided](#decided), at the end). What it says of Idyll as it is was
+checked by running it on that day's master.*
 
 A mutable array is linear: it is used once, so whatever looks at it has to
 give it back. Reading one is a `case`, a new name for the same array and a
@@ -1690,8 +1690,8 @@ forEach : &(a -> () ! e) -> List a -> () ! e
 ```
 
 Marking every such parameter by hand would be a chore, so the mode of a
-*function* parameter that says nothing could be worked out from the body,
-as grades are: `map` only calls its function. No function may hold a `&mut`
+*function* parameter that says nothing is worked out from the body, as
+grades are: `map` only calls its function. No function may hold a `&mut`
 from outside it: calling it twice would have to thread the array through
 whoever calls it. `spawn` keeps its function, so nothing lent crosses to a
 thread.
@@ -1767,30 +1767,36 @@ next write, once the read no longer hands the array on.
    left over are looked at, and the handler has taken that one away.
 2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
    uses. `Std.Collections.MArray`, `Std.Collections.HashTable` and `Std.St`
-   read through it. *Done when* `examples/linear`'s sort reads without
-   threading.
+   read through it, and their reads that hand the array back go. *Done
+   when* `examples/linear`'s sort reads without threading.
 3. [ ] **Functions that are called, not kept**: `&(a -> b)`, local functions
-   that use a borrow, `k` in a handler, `let &x = ..`.
-4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`. *Done when* the
-   sort is written with it and its indices are proved.
+   that use a borrow, `k` in a handler, `let &x = ..`; and the mode of a
+   function parameter worked out where it says nothing.
+4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`, once step 3 has
+   shown whether they are worth it. *Done when* the sort is written with
+   them and its indices are proved.
 5. [ ] **`Std.Low`**: `withBuffer`, a linear `Buffer`, and the C it makes
    unchanged for `examples/buffers`.
 
 Steps 2 and 3 are useful without 4: reads stop threading, and writes go on
 as they are.
 
-#### Questions for Chris
+#### Decided
 
-1. **`&mut` as well, or only `&`?** Suggested: decide after step 3, when Std
-   shows how much threading is left.
-2. **Should `Buffer` become linear?** Without it `Std.Low` gains nothing
-   from this. With it, `Std.Low`'s signatures and `examples/buffers` change.
-   Suggested: yes, in step 5.
-3. **Should Std's threading reads go, or stay beside the new ones?**
-   Suggested: go. Two ways to read an array is one too many.
-4. **Should a function parameter's mode be worked out where it says
-   nothing?** Suggested: yes, for functions only. For a linear type it
-   would change what a caller has to write without the signature saying so.
+Chris, 2026-12-25:
+
+- **The syntax** is marks in the type and at the call, for reads as well as
+  changes.
+- **`&` is built first.** Whether `&mut` follows is decided after step 3,
+  when Std shows how much threading is left. Step 5 counts for it, since
+  writing to a buffer that is lent needs `&mut`.
+- **`Buffer` becomes a linear type**, in step 5. `Std.Low`'s signatures and
+  `examples/buffers` change with it.
+- **Std's threading reads go** once `&` reads replace them, so that there is
+  one way to read an array.
+- **A function parameter's mode is worked out** where it says nothing. A
+  linear type's never is: that would change what a caller has to write
+  without the signature saying so.
 
 #### Prior art
 
