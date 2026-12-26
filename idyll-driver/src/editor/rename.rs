@@ -18,6 +18,7 @@
 //! or shadowing what a use under it means), is found.
 
 use super::names::{short, Index, Kind, Read};
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -25,10 +26,6 @@ use std::path::PathBuf;
 
 /// What `idyll rename --json` writes: its `format`.
 pub const FORMAT: &str = "idyll-rename/1";
-
-/// Words the parser reads as keywords where they start a declaration or a
-/// clause, though the lexer takes them for names.
-const SOFT_KEYWORDS: &[&str] = &["trait", "instance", "record", "infix", "infixl", "infixr", "return"];
 
 /// One change to one file: the bytes `span` of it become `text`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,7 +82,8 @@ fn token(s: &str) -> Option<Token> {
 /// class, and no keyword.
 fn check_name(old: &str, new: &str) -> Result<(), String> {
     let class = token(old).as_ref().and_then(Class::of).ok_or_else(|| format!("`{old}` is not a name that can be renamed"))?;
-    if SOFT_KEYWORDS.contains(&new) {
+    // (one the lexer takes for a name, and the parser for a keyword)
+    if Soft::of(new).is_some() {
         return Err(format!("`{new}` is a keyword"));
     }
     match token(new) {
