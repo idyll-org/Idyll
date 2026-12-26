@@ -312,7 +312,7 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"scripts": {
-		"test": "node --test test/resolve.test.js test/arguments.test.js test/themes.test.js test/literate.test.js",
+		"test": "node --test test/resolve.test.js test/arguments.test.js test/commands.test.js test/themes.test.js test/literate.test.js",
 		"test:e2e": "node test/e2e/run.js"
 	},
 	"devDependencies": {
