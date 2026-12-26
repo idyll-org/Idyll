@@ -119,17 +119,35 @@ allRefer first next sols Nil = False
 allRefer first next sols (c :: rest) = refers first next sols c or allRefer first next sols rest
 
 -- A program checked as the program to run, linked with each of `deps` it
--- uses (`pipeline::to_link`).
+-- is to be (`pipeline::to_link`): Std, if it uses it, or if there is any
+-- other package, or if its answer is to be shown (with Std's `showInt`:
+-- it has an expression, and no `main` was run); any other package always.
 @pub
 linked : (ck : Checked) -> (deps : List Package) -> Checked ! Checks
 linked ck deps =
-  case usedOf ck deps of
+  let others = anyOther deps
+  in let shown =
+           (case ck.ckProgram of {
+             Just p -> if ck.ckRanMain then False else True; Nothing -> False })
+  in case toLink ck others shown deps of
     Nil -> ck
     used -> link ck used
 
-usedOf : (ck : Checked) -> (deps : List Package) -> List Package ! Checks
-usedOf ck Nil = Nil
-usedOf ck (d :: rest) = if uses ck d then d :: usedOf ck rest else usedOf ck rest
+anyOther : (deps : List Package) -> Bool
+anyOther Nil = False
+anyOther (d :: rest) = d.pkName != "Std" or anyOther rest
+
+toLink
+   : (ck : Checked)
+  -> (others : Bool)
+  -> (shown : Bool)
+  -> (deps : List Package)
+  -> List Package ! Checks
+toLink ck others shown Nil = Nil
+toLink ck others shown (d :: rest) =
+  if d.pkName != "Std" or others or shown or uses ck d
+    then d :: toLink ck others shown rest
+    else toLink ck others shown rest
 
 -- ---------------------------------------------------------------------------
 -- Leaving out what a program never uses (`prune.rs`)

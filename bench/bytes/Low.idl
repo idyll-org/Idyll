@@ -1,6 +1,6 @@
 -- FNV-1a over a million bytes, fifty times over, written against Std.Low
 -- and extracted to C (`idyllic --extract`). The C does the whole loop in
--- one call: `host.idl` calls it once, through the binding.
+-- one call: `Host.idl` calls it once, through the binding.
 
 use Std.Low (Mem, Buffer, index, update, malloc, free)
 

@@ -13,7 +13,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 build() { # benchmark
   local b=$1
-  [ -x "$IDYLLIC" ] && "$IDYLLIC" $b/idyll.idl -o build/$b-idyll.exe 2>build/$b-idyll.log
+  [ -x "$IDYLLIC" ] && "$IDYLLIC" $b/Idyll.idl -o build/$b-idyll.exe 2>build/$b-idyll.log
   have clang && clang -O2 -Wno-deprecated-declarations $b/c.c -o build/$b-c.exe 2>build/$b-c.log
   have clang && [ -f $b/c_pool.c ] && clang -O2 -Wno-deprecated-declarations $b/c_pool.c -o build/$b-c_pool.exe 2>build/$b-c_pool.log
   have rustc && rustc -C opt-level=3 -o build/$b-rust.exe $b/rust.rs 2>build/$b-rust.log

@@ -205,11 +205,11 @@ runs:
         mkdir -p "$fmt"
         cp "target/release/idyll$exe" "$fmt/idyll-fmt$exe"
         cd "$RUNNER_TEMP"
-        printf 'x  =   1\n' > untidy.idl
-        if "$fmt/idyll-fmt$exe" --check untidy.idl; then echo "--check passed a file not set out"; exit 1; fi
-        "$fmt/idyll-fmt$exe" untidy.idl
-        "$fmt/idyll-fmt$exe" --check untidy.idl
-        grep -qx 'x = 1' untidy.idl
+        printf 'x  =   1\n' > Untidy.idl
+        if "$fmt/idyll-fmt$exe" --check Untidy.idl; then echo "--check passed a file not set out"; exit 1; fi
+        "$fmt/idyll-fmt$exe" Untidy.idl
+        "$fmt/idyll-fmt$exe" --check Untidy.idl
+        grep -qx 'x = 1' Untidy.idl
 
     - name: Package (unix)
       if: runner.os != 'Windows'

@@ -134,6 +134,10 @@ fn a_pipe_is_the_call_it_makes() {
     // and so is what a pipe gives, given more
     let add = "add : Int -> Int -> Int\nadd a b = a + b\n\n";
     assert_eq!(lowered(&format!("{add}(5 |> add) 6\n")), lowered(&format!("{add}add 5 6\n")));
+    // and one in a function of several equations, which is compiled as a
+    // recursive definition is
+    let equations = |body: &str| lowered(&format!("p : Maybe Int -> (Int -> Int) -> Int\np Nothing f = 0\np (Just n) f = {body}\n\np (Just 1) (\\n -> n)\n"));
+    assert_eq!(equations("n |> f"), equations("f n"));
     // as is a section, which is given its operand where it is called; but
     // a pipe given less is the prelude's function, waiting for the rest
     let section = lowered(&format!("{STAGES}let g = (|> total) in g (1 :: Nil)\n"));
@@ -246,8 +250,9 @@ main () = putStrLn (first (listDir \".\"))
 
 /// The programs of type families, and of types a program has at run time
 /// and not, and those a tutorial of dependent types has: each lowers, or is refused for what `-- refused` says it does.
-/// What those that lower do on Glade and Silo is held to the reference
-/// interpreter by `idyll-eval`'s tests, and the Cut itself to front/'s.
+/// What those that lower do is held to the reference interpreter in
+/// `idyll-eval/`: on Glade by `tests/spec.rs`, on the back end's reference
+/// machines by `tests/machines.rs`, and on Glade and Silo by the Cut corpus.
 #[test]
 fn a_program_of_type_families_is_lowered_or_refused() {
     let mut wrong = Vec::new();
@@ -524,9 +529,10 @@ fn a_package_with_a_version_is_named_with_it() {
     let out = pipeline::check_package_with(&source, pipeline::Deps::default(), &Options { debug: false, style: OutputStyle::PLAIN, live: false }, true);
     assert!(!out.has_errors(), "{:#?}", out.diagnostics);
     let mut checked = out.checked.expect("checked");
+    idyllic_typecheck::packages::link(&mut checked, &[&*idyllic::stdlib::compiled()]);
     let text = idyllic_cut::lower::lower(&mut checked, "Util@0.1.0").expect("lowers").to_string();
     has(&text, "def idyll:Util@0.1.0/double (");
-    // the prelude has none
+    // Std has none
     has(&text, "idyll:Prelude/showInt");
 }
 

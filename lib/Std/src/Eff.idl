@@ -1,0 +1,12 @@
+-- The effects the runtime does itself, named together: `Eff`, which `main`
+-- may have, and `Runtime`, which a thread starts with.
+
+-- What the runtime answers itself, which is what a thread starts with, having
+-- no handlers. Another effect a thread uses it handles itself. (`Abort`,
+-- which the program's entry handles, is not here: `Std.Thread.spawn`
+-- handles it in a thread, by failing the thread.)
+@pub
+effect Runtime = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread}
+
+@pub
+effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}

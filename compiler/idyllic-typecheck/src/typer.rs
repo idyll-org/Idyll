@@ -332,6 +332,18 @@ impl Typer {
         s.with(ctx)
     }
 
+    /// [`Typer::define`], of a top-level definition the program was pruned of
+    /// (so pure: see [`super::prune`]), whose unique is `u`: its type is the
+    /// one its package gives it, where that is known, rather than worked out
+    /// from `rhs` again. A program is linked with all of Std, and uses little
+    /// of it.
+    pub fn define_unused(&mut self, s: &Scope, u: usize, name: &str, rhs: &Rc<Core>) -> Scope {
+        let Some(ty) = self.chk.constants.get(&u).cloned() else { return self.define(s, name, rhs) };
+        let mut ctx = s.ctx.clone();
+        ctx.grow_later(name, ty, rhs.clone());
+        s.with(ctx)
+    }
+
     /// What a function's type, `.. -> cod`, gives for the argument `a` (in
     /// `s`): that is worked out only if what is given is said by it, as a
     /// call in a call in a call would each be for every one round it.

@@ -332,6 +332,13 @@ impl Server<'_> {
                     found.push((disk.clone(), Vec::new()));
                 }
             }
+            // (nothing is wrong with Std as another `idyll` has it, though
+            // this one may not make sense of it)
+            for (disk, list) in &mut found {
+                if crate::std_copy::of_another(disk) {
+                    list.clear();
+                }
+            }
             let mut now: HashSet<PathBuf> = HashSet::new();
             let mut messages = Vec::new();
             for (path, list) in found {
@@ -843,7 +850,7 @@ fn placed(pkg: &state::Package, found: &[idyllic_diagnostics::Diagnostic], sourc
         let this = &sources.file(pkg.read.this).text;
         by[pkg.read.this].push(json!({
             "range": Lines::new(this, encoding).range((0, 0)),
-            "severity": 2,
+            "severity": 1,
             "source": "idyll",
             "message": problem,
         }));

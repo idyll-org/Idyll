@@ -1,5 +1,5 @@
--- What a program says it is doing, at a level: the
--- prelude's `Log` effect, and the levels and handlers that go with it.
+-- What a program says it is doing, at a level: the `Log` effect, and the
+-- levels and handlers that go with it.
 --
 --   use Std.Log as Log
 --
@@ -17,6 +17,16 @@
 -- `atLeast` keeps only those at a level or above, the rest going nowhere.
 
 use Std.Thread (Remote, With, remote)
+
+-- A line a program says it is doing, at a level from 0 (debug) to 3
+-- (error). Unhandled, the runtime writes it to standard error with when
+-- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
+-- `info` and the rest, and the handlers. Its message is unrestricted, as
+-- its level is, so that a handler may look at it as often as it likes,
+-- and a thread may send a copy of it to another (`Std.Log.forward`).
+@pub
+effect Log where
+  logAt : (level : [] Int) -> (message : [] String) -> ()
 
 -- How much a line matters, least first. Its constructors are written
 -- `Level.Debug` and so on: `Debug` alone is the trait.

@@ -25,6 +25,8 @@ pub enum Kind {
     Item,
     ModuleDecl,
     AttrLine,
+    /// `@pub` on a `use`, in front of it: `@pub use M (x)`
+    UseAttr,
     AttrArgs,
     AttrArg,
     AttrValue,
@@ -628,7 +630,7 @@ impl Reader {
     fn item(&mut self) -> Read {
         self.node(Kind::Item, |r| {
             while r.at(Token::At) && r.nth_lower(1) {
-                r.attr_line()?;
+                r.attribute(if r.at_pub_use() { Kind::UseAttr } else { Kind::AttrLine })?;
             }
             match r.nth(0) {
                 Some(Token::Module) => r.module_decl(),
@@ -753,7 +755,11 @@ impl Reader {
     }
 
     fn attr_line(&mut self) -> Read {
-        self.node(Kind::AttrLine, |r| {
+        self.attribute(Kind::AttrLine)
+    }
+
+    fn attribute(&mut self, kind: Kind) -> Read {
+        self.node(kind, |r| {
             r.advance();
             r.advance();
             if r.at(Token::LParen) {
@@ -990,6 +996,23 @@ impl Reader {
     /// Whether the attribute that starts here, `@name` or `@name(..)`, has
     /// a `;` after it, written or the layout's.
     fn attr_alone(&self) -> bool {
+        self.after_attr().is_some_and(|i| matches!(self.nth(i), Some(Token::Semi | Token::VSemi)))
+    }
+
+    /// Whether the attribute that starts here is the `@pub` of a `use`,
+    /// which may be on the line under it, though with no comment between.
+    fn at_pub_use(&self) -> bool {
+        let publicly = matches!(self.nth(1), Some(Token::LowerIdent(w)) if w == "pub");
+        let Some(mut i) = self.after_attr().filter(|_| publicly) else { return false };
+        while matches!(self.nth(i), Some(Token::Semi | Token::VSemi)) {
+            i += 1;
+        }
+        let Some(&the_use) = self.tokens.get(self.pos + i).filter(|_| self.nth_is(i, Token::Use)) else { return false };
+        !self.lexemes[self.tokens[self.pos]..the_use].iter().any(|l| l.kind == Kind::Comment)
+    }
+
+    /// How far on what follows the attribute that starts here is.
+    fn after_attr(&self) -> Option<usize> {
         let mut i = 2;
         if self.nth_is(i, Token::LParen) {
             let mut depth = 0;
@@ -1002,14 +1025,14 @@ impl Reader {
                             break;
                         }
                     }
-                    None => return false,
+                    None => return None,
                     _ => {}
                 }
                 i += 1;
             }
             i += 1;
         }
-        matches!(self.nth(i), Some(Token::Semi | Token::VSemi))
+        Some(i)
     }
 
     fn ctor_name(&mut self) -> Read {

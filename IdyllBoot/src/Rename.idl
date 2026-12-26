@@ -1,6 +1,6 @@
 -- Name resolution, as the Rust compiler's (`compiler/idyllic-rename`):
--- the surface program (`Syntax`) to the renamed one (`Hir`), after the
--- prelude.
+-- the surface program (`Syntax`) to the renamed one (`Hir`), with what
+-- the prelude gives in scope.
 --
 -- * Every name a use refers to is resolved to the unique its binder was
 --   given; every binder gets a fresh one, with lexical scoping (a binder's
@@ -74,7 +74,8 @@ Scope = Map String Int
 -- package's tree of modules (the root's path is empty), its own declarations' names and what its `use`s
 -- bring (kept here while another module is being renamed), its aliases for
 -- other modules (`use M as C`), what it gives others, each with how
--- visible, every meaning its `use`s bring each name, in order, and the
+-- visible, which of those it only gives on (another module declaring
+-- them), every meaning its `use`s bring each name, in order, and the
 -- directory of the file it is written in, which `includeStr` reads beside
 -- (`ModuleSource.dir`: a module written inside a file has the file's).
 @pub
@@ -85,16 +86,17 @@ record Mod = {
   moImports : Scope,
   moAliases : Map String Int,
   moExports : Map String (Int, Visibility),
+  moGivenOn : Map Int Bool,
   moBrought : Map String (List Int),
   moDir : Maybe String
 }
 
 -- The renamer: `Renamer` of the Rust one. Its scopes are the module's own
 -- names (`rOwn`), what its `use`s bring (`rImports`), the scopes under
--- those, innermost first (`rOuter`: the prelude's two and the builtins'),
--- and the local ones over them, innermost first (`rLocals`). `rBase` is
--- the Rust renamer's `base`: none while the prelude is renamed, then the
--- prelude's and the builtins'.
+-- those, innermost first (`rOuter`: what the prelude gives, and the
+-- builtins'), and the local ones over them, innermost first (`rLocals`).
+-- `rBase` is the Rust renamer's `base`, the same two: what a tuple and
+-- what is desugared are looked up in.
 @pub
 record Rn = {
   rNext : Ref Int,
@@ -319,14 +321,15 @@ strAppend = 24
 firstUser : Int
 firstUser = 25
 
--- The starting renamer: the builtins' scope, and the prelude's two over it.
+-- The starting renamer: the builtins' scope, and the prelude's over it,
+-- empty until what the prelude gives is known (`renamePart`).
 newRn : () -> Rn ! Renames
 newRn u =
   Rn {
     rNext = newRef firstUser,
     rErrs = newRef 0,
-    rOuter = newRef (globalScope :: Nil),
-    rBase = newRef Nil,
+    rOuter = newRef (M.empty :: globalScope :: Nil),
+    rBase = newRef (M.empty :: globalScope :: Nil),
     rImports = newRef M.empty,
     rOwn = newRef M.empty,
     rLocals = newRef Nil,
@@ -359,49 +362,6 @@ newRn u =
     rDeps = newRef Nil,
     rExports = newRef Nil,
     rEmbedded = newRef Nil
-  }
-
--- A renamer that starts where `r` is: what renaming the prelude leaves,
--- for each program to start from.
-copyRn : (r : Rn) -> Rn ! Renames
-copyRn r =
-  Rn {
-    rNext = newRef (getRef r.rNext),
-    rErrs = newRef (getRef r.rErrs),
-    rOuter = newRef (getRef r.rOuter),
-    rBase = newRef (getRef r.rBase),
-    rImports = newRef (getRef r.rImports),
-    rOwn = newRef (getRef r.rOwn),
-    rLocals = newRef (getRef r.rLocals),
-    rCtors = newRef (getRef r.rCtors),
-    rCtorType = newRef (getRef r.rCtorType),
-    rTypeNames = newRef (getRef r.rTypeNames),
-    rTwins = newRef (getRef r.rTwins),
-    rTwinOf = newRef (getRef r.rTwinOf),
-    rFields = newRef (getRef r.rFields),
-    rVouched = newRef (getRef r.rVouched),
-    rJudged = newRef (getRef r.rJudged),
-    rHinted = newRef (getRef r.rHinted),
-    rMatchPatterns = newRef (getRef r.rMatchPatterns),
-    rDefaults = newRef (getRef r.rDefaults),
-    rSupers = newRef (getRef r.rSupers),
-    rMethods = newRef (getRef r.rMethods),
-    rLinear = newRef (getRef r.rLinear),
-    rInType = newRef (getRef r.rInType),
-    rTypeVars = newRef (getRef r.rTypeVars),
-    rPatValues = newRef (getRef r.rPatValues),
-    rInImplicit = newRef (getRef r.rInImplicit),
-    rEffectOps = newRef (getRef r.rEffectOps),
-    rMods = newRef (getRef r.rMods),
-    rCurrent = newRef (getRef r.rCurrent),
-    rVisMentioned = newRef (getRef r.rVisMentioned),
-    rMeanings = newRef (getRef r.rMeanings),
-    rOverloads = newRef (getRef r.rOverloads),
-    rQualifiers = newRef (getRef r.rQualifiers),
-    rPackage = newRef (getRef r.rPackage),
-    rDeps = newRef (getRef r.rDeps),
-    rExports = newRef (getRef r.rExports),
-    rEmbedded = newRef (getRef r.rEmbedded)
   }
 
 fresh : (r : Rn) -> Int ! Renames
@@ -467,6 +427,7 @@ getMod r i =
         moImports = M.empty,
         moAliases = M.empty,
         moExports = M.empty,
+        moGivenOn = M.empty,
         moBrought = M.empty,
         moDir = Nothing
       }
@@ -474,7 +435,7 @@ getMod r i =
 setMod : (r : Rn) -> (i : Int) -> (m : Mod) -> () ! Renames
 setMod r i m = setRef r.rMods (setNth (getRef r.rMods) i m)
 
--- Put module `i`'s names in scope, over the prelude's.
+-- Put module `i`'s names in scope, over what the prelude gives.
 enter : (r : Rn) -> (i : Int) -> () ! Renames
 enter r i =
   let m = getMod r i
@@ -608,18 +569,14 @@ typeVarIn r x (s :: rest) =
 -- The prelude's `Pair`, which a tuple is made of.
 tupleName : (r : Rn) -> Id ! Renames
 tupleName r =
-  let found =
-        (case lookupIn "Pair" (getRef r.rBase) of { Just u -> Just u; Nothing -> lookup r "Pair" })
-  in case found of
+  case lookupIn "Pair" (getRef r.rBase) of
     Just u -> Id "Pair" (asWritten r u)
     Nothing -> let _ = complain r in Id "Pair" (0 - 1)
 
--- A name of the prelude's, as it is there.
+-- A name of the prelude's, whatever else is in scope by that name.
 preludeName : (r : Rn) -> (text : String) -> Id ! Renames
 preludeName r text =
-  let found =
-        (case lookupIn text (getRef r.rBase) of { Just u -> Just u; Nothing -> lookup r text })
-  in case found of
+  case lookupIn text (getRef r.rBase) of
     Just u -> Id text u
     Nothing -> let _ = complain r in Id text (0 - 1)
 
@@ -839,8 +796,12 @@ importEach r ((x, u) :: rest) public =
              then let m = getMod r c
                   in let exports =
                            (if public then M.insert x (u, Public) m.moExports else m.moExports)
+                  in let givenOn = (if public then M.insert u True m.moGivenOn else m.moGivenOn)
                   in let was = (case M.lookup x m.moBrought of { Just us -> us; Nothing -> Nil })
-                  in setMod r c { m | moExports = exports, moBrought = M.insert x (addOne was u) m.moBrought }
+                  in setMod r c { m |
+                    moExports = exports,
+                      moGivenOn = givenOn,
+                      moBrought = M.insert x (addOne was u) m.moBrought }
              else ())
   in let _ = setRef r.rImports (M.insert x u (getRef r.rImports)) in importEach r rest public
 
@@ -2322,6 +2283,7 @@ newMod path =
     moImports = M.empty,
     moAliases = M.empty,
     moExports = M.empty,
+    moGivenOn = M.empty,
     moBrought = M.empty,
     moDir = Nothing
   }
@@ -2334,23 +2296,6 @@ newMods ((path, p, dir) :: rest) = { newMod path | moDir = dir } :: newMods rest
 pairsOf : (all : List (List String, Program, Maybe String)) -> List (List String, Program)
 pairsOf Nil = Nil
 pairsOf ((path, p, dir) :: rest) = (path, p) :: pairsOf rest
-
--- The renamer, with the prelude renamed: its names in scopes of their own
--- (what it brings in with `use`, then what it declares), under every
--- module's, so that redefining one shadows it.
-@pub
-withPrelude : (prelude : Program) -> Rn ! Renames
-withPrelude p =
-  let r = newRn ()
-  in let _ = setRef r.rLinear p.linear
-  in let b = bindProgram r p p.decls
-  in let _ = useAll r p.uses
-  in let _ = renameProgram r p b
-  in let _ = setRef r.rLinear False
-  in let outer = getRef r.rOwn :: getRef r.rImports :: getRef r.rOuter
-  in let _ = setRef r.rOuter outer
-  in let _ = setRef r.rBase outer
-  in let _ = setRef r.rOwn M.empty in let _ = setRef r.rImports M.empty in r
 
 -- Phase 1: every module's names, so that any module can mention any
 -- other's.
@@ -2448,34 +2393,22 @@ marked r (HBind (Id x u) ty rhs linear :: rest) =
   in let hinted = M.member u (getRef r.rHinted)
   in (HBind (Id x u) ty rhs linear, vouched, hinted) :: marked r rest
 
--- A program renamed after the prelude (`rename_module`: a package of the
--- one module, and the modules written inside it), or `Nothing` if anything
--- was wrong.
-@pub
-renameModule : (base : Rn) -> (p : Program) -> Maybe HModule ! Renames
-renameModule base p = renameModuleIn base Nothing p
-
--- The same, the program's file in the directory `dir`.
-@pub
-renameModuleIn : (base : Rn) -> (dir : Maybe String) -> (p : Program) -> Maybe HModule ! Renames
-renameModuleIn base dir p = renamePackage base "Main" ((Nil, p, dir) :: Nil) Nil firstUser
-
--- A package renamed after the prelude (`rename_package`): every module of
--- it at once, each with its path in the package (the root's empty, first),
--- so that any may mention any other, and the directory of its file;
--- what the packages it depends on give
--- reached through their names, and only what they make `@pub`; its own
--- things named from `first` on. `Nothing` if anything was wrong.
+-- A package renamed (`rename_package`): every module of it at once, each
+-- with its path in the package (the root's empty, first), so that any may
+-- mention any other, and the directory of its file; what the prelude
+-- gives (see `preludeModule`) in a scope of its own under every module's,
+-- for it to shadow; what the packages it depends on give reached through
+-- their names, and only what they make `@pub`; its own things named from
+-- `first` on. `Nothing` if anything was wrong.
 @pub
 renamePackage
-   : (base : Rn)
-  -> (name : String)
+   : (name : String)
   -> (modules : List (List String, Program, Maybe String))
   -> (deps : List (String, PackageNames))
   -> (first : Int)
   -> Maybe HModule ! Renames
-renamePackage base name modules deps first =
-  renamePart base name modules deps first True (packageMentionsVisibility modules) Nil
+renamePackage name modules deps first =
+  renamePart name modules deps first True (packageMentionsVisibility modules) Nil
 
 -- Whether any module of a package, or one written inside it, says how
 -- visible something is (`package_mentions_visibility`).
@@ -2490,8 +2423,7 @@ packageMentionsVisibility modules = anyMentionsVisibility (pairsOf modules)
 -- module of the whole package says how visible something is.
 @pub
 renamePart
-   : (base : Rn)
-  -> (name : String)
+   : (name : String)
   -> (modules : List (List String, Program, Maybe String))
   -> (deps : List (String, PackageNames))
   -> (first : Int)
@@ -2499,8 +2431,8 @@ renamePart
   -> (visMentioned : Bool)
   -> (siblings : List PackageNames)
   -> Maybe HModule ! Renames
-renamePart base name modules deps first root visMentioned siblings =
-  let r = copyRn base
+renamePart name modules deps first root visMentioned siblings =
+  let r = newRn ()
   in let _ = setRef r.rPackage name
   in let all = lifted r modules 0
   in let ms = pairsOf all
@@ -2525,11 +2457,28 @@ renamePart base name modules deps first root visMentioned siblings =
              then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> Just e; (ds, e) -> e })
              else Nothing)
   in let bound = bindModules r ms 0 rootDecls
-  in -- twice, since a `@pub use` may give on what another module's `use`
+  in -- what their `use`s bring: the prelude's own first, if it is among
+  -- them, since what it gives is in scope in the rest. Then all of them
+  -- twice, since a `@pub use` may give on what another module's `use`
   -- brings it; only the second time reports
-  let mark = getRef r.rErrs
+  let prelude = preludeModule r
+  in let _ =
+           (case prelude of
+             Just i ->
+               if i < lengthL ms
+                 then (let mark = getRef r.rErrs
+                       in let _ = enter r i
+                       in let _ =
+                                useAll r (case nth ms i of {
+                                  Just (path, p) -> p.uses; Nothing -> Nil })
+                       in let _ = leave r in setRef r.rErrs mark)
+                 else ()
+             Nothing -> ())
+  in let _ = setPrelude r (preludeScope r prelude)
+  in let mark = getRef r.rErrs
   in let _ = useModules r ms 0
   in let _ = setRef r.rErrs mark
+  in let _ = setPrelude r (preludeScope r prelude)
   in let _ = useModules r ms 0
   in let w0 =
            sayModules r ms bound 0 rootBody (Whole {
@@ -2552,6 +2501,7 @@ renamePart base name modules deps first root visMentioned siblings =
       mbody = w.wBody,
       mmain = w.wMain,
       mlinear = p.linear,
+      mprelude = (case getRef r.rBase of { s :: rest -> s; Nil -> M.empty }),
       mqualifiers = getRef r.rQualifiers,
       mpackage = name,
       mversion = Nothing,
@@ -2563,6 +2513,38 @@ renamePart base name modules deps first root visMentioned siblings =
       mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)),
       mjudged = ownKeys 0 (M.toList (getRef r.rJudged))
     })
+
+-- The module that says what is in scope with no `use`: `Prelude` of the
+-- package `Std`, which gives on with `@pub use` what every module of
+-- every package has, and defines nothing (`prelude_module`). The
+-- package's own, in Std (one of its modules, or of its earlier parts),
+-- and otherwise its dependency `Std`'s; none if there is no such module.
+preludeModule : (r : Rn) -> Maybe Int ! Renames
+preludeModule r =
+  let package =
+        (if getRef r.rPackage == "Std"
+          then Just 0
+          else (case depIndex "Std" (getRef r.rDeps) 0 of {
+            Just k -> Just (k + 1); Nothing -> Nothing }))
+  in case package of
+    Just k -> moduleAtFrom (getRef r.rMods) k ("Prelude" :: Nil) 0
+    Nothing -> Nothing
+
+-- What the prelude, module `prelude`, gives: its public names
+-- (`prelude_scope`).
+preludeScope : (r : Rn) -> (prelude : Maybe Int) -> Scope ! Renames
+preludeScope r (Just i) = publicOf (M.toList (getMod r i).moExports) M.empty
+preludeScope r Nothing = M.empty
+
+publicOf : (xs : List (String, (Int, Visibility))) -> (acc : Scope) -> Scope
+publicOf Nil acc = acc
+publicOf ((x, (u, Public)) :: rest) acc = publicOf rest (M.insert x u acc)
+publicOf ((x, (u, vis)) :: rest) acc = publicOf rest acc
+
+-- The prelude's scope, over the builtins', under every module's.
+setPrelude : (r : Rn) -> (s : Scope) -> () ! Renames
+setPrelude r s =
+  let base = s :: globalScope :: Nil in let _ = setRef r.rOuter base in setRef r.rBase base
 
 -- The modules of the package's earlier parts, its own: each with what it
 -- gives.
@@ -2664,7 +2646,8 @@ namesGiven
 namesGiven r ms own ds es =
   PackageNames {
     pnModules = pathsOf ms,
-    pnExports = exportsOf (takeL (lengthL ms) (getRef r.rMods)),
+    pnExports =
+      appendL (exportsOf False (takeL (lengthL ms) (getRef r.rMods))) (exportsOf True (takeL (lengthL ms) (getRef r.rMods))),
     pnTypes = ownTypes r own ds,
     pnEffectOps = ownOps r own es,
     pnFields = ownIn own (dataUniques ds) (getRef r.rFields),
@@ -2692,16 +2675,25 @@ takeL : {a : Type} -> (n : Int) -> (xs : List a) -> List a
 takeL n Nil = Nil
 takeL n (x :: rest) = if n <= 0 then Nil else x :: takeL (n - 1) rest
 
-exportsOf : (ms : List Mod) -> List (List String, String, Int, Visibility)
-exportsOf Nil = Nil
-exportsOf (m :: rest) = appendL (exportsOne m.moPath (M.toList m.moExports)) (exportsOf rest)
+-- Each module's names, those it declares (`on` false) or those it only
+-- gives on (`on`): those declared come first, so that a name's first is
+-- where it is declared.
+exportsOf : (on : Bool) -> (ms : List Mod) -> List (List String, String, Int, Visibility)
+exportsOf on Nil = Nil
+exportsOf on (m :: rest) =
+  appendL (exportsOne on m.moGivenOn m.moPath (M.toList m.moExports)) (exportsOf on rest)
 
 exportsOne
-   : (path : List String)
+   : (on : Bool)
+  -> (givenOn : Map Int Bool)
+  -> (path : List String)
   -> (xs : List (String, (Int, Visibility)))
   -> List (List String, String, Int, Visibility)
-exportsOne path Nil = Nil
-exportsOne path ((x, (u, vis)) :: rest) = (path, x, u, vis) :: exportsOne path rest
+exportsOne on givenOn path Nil = Nil
+exportsOne on givenOn path ((x, (u, vis)) :: rest) =
+  if M.member u givenOn == on
+    then (path, x, u, vis) :: exportsOne on givenOn path rest
+    else exportsOne on givenOn path rest
 
 dataUniques : (ds : List HData) -> List Int
 dataUniques Nil = Nil

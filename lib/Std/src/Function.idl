@@ -2,6 +2,21 @@
 
 use Std.Num.Nat (Nat)
 
+-- `x |> f` is `f x`, so that a pipeline reads in the order it runs; `f <| x`
+-- is `f x` too, and saves a pair of parentheses. Both are looser than every
+-- other operator.
+@pub
+infixl 1 |>
+infixr 0 <|
+
+@pub
+(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e
+x |> f = f x
+
+@pub
+(<|) : {a b : Type} -> {r : Grade} -> (f : (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
+f <| x = f x
+
 -- The function that gives back what it is given.
 @pub
 id : {a : Type} -> a -> a
