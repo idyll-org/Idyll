@@ -9,13 +9,13 @@ producers = 4
 each : Int
 each = 50000
 
-send : (ch : [] Channel Int) -> (base : [] Int) -> (i : [] Int) -> () ! Thread
+send : Channel Int -> Int -> Int -> () ! Thread
 send ch base i = if i >= each then () else let u = Thread.send ch (base + i) in send ch base (i + 1)
 
-drain : (ch : [] Channel Int) -> (n : [] Int) -> (acc : [] Int) -> Int ! Thread
+drain : Channel Int -> Int -> (acc : [] Int) -> Int ! Thread
 drain ch n acc = if n <= 0 then acc else drain ch (n - 1) (acc + Thread.receive ch)
 
-start : (ch : [] Channel Int) -> (p : [] Int) -> () ! Thread
+start : Channel Int -> Int -> () ! Thread
 start ch p =
   if p >= producers
     then ()
