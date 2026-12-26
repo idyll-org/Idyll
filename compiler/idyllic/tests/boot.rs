@@ -183,6 +183,10 @@ const PARSE_CORNERS: &[&str] = &[
     "x = { p | y }\nz = { p | y, w = 2 }",
     "trait C a where\n  m : a -> Int\n  n x = 1",
     "trait C (f : Type -> Type) => D a where\n  Elem : Type\n  get : a -> Elem\n  def : Int\n  def = 1",
+    // several traits, a list or a chain; one in parentheses; a list in a list; a trait of a tuple; a tuple before `->`; a comma at the end
+    "f : (C a, D b) => a\ng : {a : Type} -> C a => (D a, E a, F a) => a ! Div\nh : (C a) => a\ni : ((C a, D a), (E a, F a)) => a\nj : (C (a, b), D a) => a\nk : (C a, D a) -> a\nl : ((C a, D a) => a) -> a",
+    "trait (C a, D a) => E a where\n  m : a\ninstance (C a, D b) => E (a, b) where\n  m = 1\ninstance named : (C a, D b) => E (a, b) where\n  m = 1",
+    "f : (C a, D a,) => a",
     "trait 3 where\n  m : Int",
     "instance C Int where\n  m : Int",
     "instance C Int where\n  m x = 1\n  m x y = 2",
@@ -643,6 +647,8 @@ fn boot_checks_std_as_a_package_as_this_compiler_does() {
 /// `main`, and what nothing handles; sized numbers and floats, sequences,
 /// names with several meanings, and modules inside a file.
 const TYPE_CORNERS: &[&str] = &[
+    // types that want several traits, shown with their list; one alone, ones apart, and one with a name
+    "f : {a : Type} -> PartialEq a => Debug a => Display (a, a) => Int\nf = 1\ng : {a : Type} -> (PartialEq a, Debug a) => {b : Type} -> Debug b => {auto d : Display b} -> Int\ng = 1\nh : {a : Type} -> ((Debug a, PartialEq a) => a) -> Int\nh x = 1",
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
     "pair : {a : Type} -> a -> (a, a)\npair x = (x, x)\nfirst : {a b : Type} -> (a, b) -> a\nfirst p = case p of\n  (x, y) -> x",

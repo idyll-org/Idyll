@@ -95,8 +95,7 @@ readWord u =
 @pub
 promptUntil
    : {a b c : Type}
-  -> Display a
-  => Display b
+  -> (Display a, Display b)
   => a
   -> b
   -> (String -> Maybe c ! Console)

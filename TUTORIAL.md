@@ -998,10 +998,10 @@ instance, `fromInt` (`Floating`'s `fromFloat`, for one with a point), so
 code written once for every integer type may still say `0`:
 
 ```idris
-> factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n ! Div
+> factorial : {n : Type} -> (Integer n, PartialEq n, Sub n, Mul n) => (k : [] n) -> n ! Div
 factorial k = if k == 0 then 1 else k * factorial (k - 1)
 
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : n) -> n ! Div
+factorial : {n : Type} -> (Integer n, PartialEq n, Sub n, Mul n) => (k : n) -> n ! Div
 > (factorial 20, factorial (toUInt8 5))
 (2432902008176640000, 120) : (Int, UInt8)
 ```
@@ -1353,6 +1353,20 @@ instance Loud Int where
 louder : {a : Type} -> Loud a => a -> String
 louder x = shout x ++ " (" ++ describe x ++ ")"
 ```
+
+What wants several traits lists them in parentheses, before one `=>`: a
+signature, an instance, or a trait with several superclasses.
+
+```idris
+instance (Describe a, Describe b) => Describe (a, b) where
+  describe (x, y) = describe x ++ " and " ++ describe y
+
+introduce : {a b : Type} -> (Describe a, Loud b) => a -> b -> String
+introduce x y = describe x ++ ", " ++ shout y
+```
+
+`(C a, D b) => t` is the same type as `C a => D b => t`, an argument for
+each trait in the order of the list, and is how the type is shown.
 
 An instance may be written anywhere in its module, before or after what
 wants it: one for a type whose fields are of a type written later finds

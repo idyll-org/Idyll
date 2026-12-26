@@ -573,12 +573,32 @@ impl fmt::Display for Core {
                     write!(f, "}} -> ")?;
                     go(cod, 0, f)
                 }),
-                // an auto binder with no name is a constraint, `C a => b`
+                // an auto binder with no name is a constraint, `C a => b`;
+                // several in a row are a list of them, `(C a, D b) => c`
                 Core::Pi { name, icit: Icit::Auto, grade, dom, cod, .. } if name == "_" && grade.is_grade(Grade::DEFAULT) => {
+                    let mut more = Vec::new();
+                    let mut rest = cod;
+                    while let Core::Pi { name, icit: Icit::Auto, grade, dom, cod, .. } = &**rest {
+                        if name != "_" || !grade.is_grade(Grade::DEFAULT) {
+                            break;
+                        }
+                        more.push(dom);
+                        rest = cod;
+                    }
                     paren(prec > 0, f, |f| {
-                        go(dom, 1, f)?;
+                        if more.is_empty() {
+                            go(dom, 1, f)?;
+                        } else {
+                            write!(f, "(")?;
+                            go(dom, 0, f)?;
+                            for d in more {
+                                write!(f, ", ")?;
+                                go(d, 0, f)?;
+                            }
+                            write!(f, ")")?;
+                        }
                         write!(f, " => ")?;
-                        go(cod, 0, f)
+                        go(rest, 0, f)
                     })
                 }
                 Core::Pi { name, icit: Icit::Auto, grade, in_type, dom, cod } => paren(prec > 0, f, |f| {

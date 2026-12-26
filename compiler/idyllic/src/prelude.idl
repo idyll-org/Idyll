@@ -109,7 +109,7 @@ instance PartialOrd String where
 instance PartialEq () where
   x == y = True
 
-instance PartialEq a => PartialEq b => PartialEq (a, b) where
+instance (PartialEq a, PartialEq b) => PartialEq (a, b) where
   p == q = case p of (a, b) -> case q of (c, d) -> if a == c then b == d else False
 
 instance PartialEq a => PartialEq (List a) where
@@ -258,7 +258,7 @@ instance Display Bool where
 instance Display () where
   display u = "()"
 
-instance Display a => Display b => Display (a, b) where
+instance (Display a, Display b) => Display (a, b) where
   display p = case p of (x, y) -> "(" ++ display x ++ ", " ++ display y ++ ")"
 
 instance Debug Int where
@@ -276,7 +276,7 @@ instance Debug Bool where
 instance Debug () where
   debug u = "()"
 
-instance Debug a => Debug b => Debug (a, b) where
+instance (Debug a, Debug b) => Debug (a, b) where
   debug p = case p of (x, y) -> "(" ++ debug x ++ ", " ++ debug y ++ ")"
 
 -- a list as its literal is written, `#[1, 2]`
