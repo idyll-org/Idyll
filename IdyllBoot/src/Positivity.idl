@@ -21,6 +21,7 @@ use Hir.HEffect.*
 use Hir.HOp.*
 use State as T
 use Eval (force, apply, eval, quote, splitComp, pushVars)
+use Around (namesIn)
 use OrdMap as M
 use OrdMap (Map)
 
@@ -324,9 +325,45 @@ mentions t l v0 target =
     Row r ->
       mentionsAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
     Rigid k n sp -> if isParam target k then Just k else spineMentions t l sp target
-    Opaque u n sp -> if isType target u then Just u else spineMentions t l sp target
+    Opaque u n sp ->
+      if isType target u
+        then Just u
+        else (case spineMentions t l sp target of
+          Just f -> Just f
+          Nothing -> madeOf t u target M.empty)
     Flex m sp -> spineMentions t l sp target
     _ -> Nothing
+
+-- The same of what the constant `u` is, where it is a recursion written
+-- inside a type: `let { f : Nat -> Type; f Z = Bad -> Void; .. } in f n ->
+-- Bad` has `Bad` in it, though `f` is all there is of it while `n` is a
+-- variable. (What is around it is what it is applied to; and one that is
+-- not inside a type of the group's comes before them, or is of a
+-- definition after them, which no type of theirs names.)
+madeOf : (t : Tc) -> (u : Int) -> (target : Target) -> (seen : Map Int Bool) -> Maybe Int ! Checks
+madeOf t u target seen =
+  case target of
+    Param k -> Nothing
+    Types types ->
+      if M.member u seen
+        then Nothing
+        else (case namesIn t u of
+          Nothing -> Nothing
+          Just constants -> madeOfAny t constants target (M.insert u True seen))
+
+madeOfAny
+   : (t : Tc)
+  -> (cs : List Int)
+  -> (target : Target)
+  -> (seen : Map Int Bool)
+  -> Maybe Int ! Checks
+madeOfAny t Nil target seen = Nothing
+madeOfAny t (c :: rest) target seen =
+  if isType target c
+    then Just c
+    else (case madeOf t c target seen of
+      Just f -> Just f
+      Nothing -> madeOfAny t rest target seen)
 
 mentionsAll : (t : Tc) -> (l : Int) -> (vs : List Value) -> (target : Target) -> Maybe Int ! Checks
 mentionsAll t l Nil target = Nothing
@@ -448,7 +485,8 @@ written t l v target =
            C.transform (\(c : Core) (d : Int) ->
              let here =
                    (case c of
-                     Core.Opaque u n -> if isType target u then Just u else Nothing
+                     Core.Opaque u n ->
+                       if isType target u then Just u else madeOf t u target M.empty
                      Var i n ->
                        if i >= d and isParam target (l + d - i - 1)
                          then Just (l + d - i - 1)
