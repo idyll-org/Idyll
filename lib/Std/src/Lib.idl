@@ -16,7 +16,7 @@
 --   Ops               a trait for each arithmetic operator: Add, Sub, Mul,
 --                     Divide, Rem
 --   Display, Debug    a value as text: for its reader, and for its writer
---   Num               Integer and Floating, what the number types share
+--   Num               Num, Integer and Floating, what the number types share
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
 --   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
 --                     in Idyll, from the four operations
@@ -40,17 +40,22 @@
 --   Collections.Tree  an unbalanced binary search tree, by `<`
 --   Collections.UnionFind
 --                     disjoint sets, persistent: find, union, groups
+--   Collections.Graph directed graphs, persistent: strongly connected
+--                     components, topological order, paths, what can be got to
 --   Collections.Array arrays, and indices whose type says they are in
 --                     range
 --   Collections.Sequence
 --                     what a `#[..]` can build besides a list
---   Collections.HashTable
---                     a hash table written in place, linear, as `St` is
---   Collections.MArray
---                     arrays used linearly, so always changed in place
+--   Collections.HashMap, Collections.Map, Collections.Set
+--                     persistent maps, by hash and in order, and sets
 --   Collections.Vector
 --                     a persistent RRB vector, which `#[..]` builds
 --                     where one is wanted
+--   Collections.Mut.Array, Collections.Mut.Vector,
+--   Collections.Mut.HashMap, Collections.Mut.UnionFind
+--                     the collections changed in place, each named as its
+--                     persistent twin is, and linear: every operation takes
+--                     the one there is and gives it back
 --
 -- Each collection, and Maybe, has `forEach f xs`: `f` of each element in
 -- turn, in the collection's order, for what it does.
@@ -91,7 +96,7 @@
 -- each parameter's grade is worked out from its definition, as anywhere,
 -- the tightest of 1, 0..1 and [] its body allows (`length` takes its list
 -- with [0..1], `sum` with 1). Proofs take what only the types need with
--- [0]. The few that are linear are `Collections.MArray` and `St`, whose
+-- [0]. The few that are linear are `Collections.Mut.Array` and `St`, whose
 -- arrays are changed in place and taken once, and those of the traits the
 -- operators and literals are (`Ops`, `Num`, `Display`, `Debug`). (Std was linear until 2026-10-17, then
 -- unrestricted; ROADMAP.md says why.)

@@ -557,7 +557,12 @@ checkEntry (Base base ctx00) deps o entry =
       in let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses)
       in let _ = closeDefinition t ctx
       in let ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False })
-      in let symbols = symbolsIn (packageLabel m) m (allBinds o.oGroups)
+      in let declared = symbolsIn (packageLabel m) m (allBinds o.oGroups)
+      in -- an instance with no name is called after what it is an instance
+      -- of (its own is only to tell it from the others: see `Items`)
+      let instances =
+            instanceNames t m.mqualifiers (symbolPath declared deps) (allBinds o.oGroups) M.empty
+      in let symbols = renamedInstances instances declared
       in let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain symbols
       in let ahead = aheadOf (V.reverseL (T.aheadUses t))
       in let toplevel = toplevelOf (plainGroups o.oGroups) wraps
@@ -582,7 +587,7 @@ checkEntry (Base base ctx00) deps o entry =
                }
       in (case getRef t.unsup of
         Just why -> ("(unsupported " ++ why ++ ")", ck, ahead)
-        Nothing -> (dump t o bodyType, ck, ahead))
+        Nothing -> (dump t o bodyType instances, ck, ahead))
 
 -- (what is left of them is to run, or to show: see `Around`)
 recsWithoutAround : (t : Tc) -> (ds : List RecDef) -> List RecDef ! Checks
@@ -711,6 +716,130 @@ bindSymbols
 bindSymbols home Nil = Nil
 bindSymbols home ((b, v, h) :: rest) =
   V.appendL (symbolOf (bindId b) (home (bindId b))) (bindSymbols home rest)
+
+-- What an instance with no name of its own is called (`instance_names.rs`):
+-- `#instance@Trait-Type`, what it is an instance of, each name in it with
+-- its package and its path there (`#instance@App/Size-Prelude/List Int`),
+-- under its module's qualifier. Where in its file it is says nothing of it.
+instanceNames
+   : (t : Tc)
+  -> (q : Map Int String)
+  -> (path : (u : Int) -> Maybe String)
+  -> (bs : List (HBind, Bool, Bool))
+  -> (acc : Map Int String)
+  -> Map Int String ! Checks
+instanceNames t q path Nil acc = acc
+instanceNames t q path ((b, v, h) :: rest) acc =
+  let x = bindId b
+  in let named =
+           (if idUnique x >= 0 and S.startsWith "#instance@" (idText x)
+             then (case M.lookup (idUnique x) (getRef t.recorded) of
+               Just ty ->
+                 M.insert (idUnique x) (qualifiedAs q x (instanceName path (withoutAround t ty))) acc
+               Nothing -> acc)
+             else acc)
+  in instanceNames t q path rest named
+
+renamedInstances
+   : (names : Map Int String)
+  -> (ss : List (Int, (String, String)))
+  -> List (Int, (String, String))
+renamedInstances names Nil = Nil
+renamedInstances names ((u, (package, path)) :: rest) =
+  (u, (package, M.getOr path u names)) :: renamedInstances names rest
+
+-- A declared name's package and path, `Prelude/List`: this package's, or
+-- a dependency's.
+symbolPath
+   : (own : List (Int, (String, String)))
+  -> (deps : List Package)
+  -> (u : Int)
+  -> Maybe String
+symbolPath own deps u =
+  case symbolIn u own of
+    Just (package, path) -> Just (package ++ "/" ++ path)
+    Nothing ->
+      (case deps of
+        Nil -> Nothing
+        p :: more -> symbolPath p.pkCode.cdSymbols more u)
+
+symbolIn : (u : Int) -> (ss : List (Int, (String, String))) -> Maybe (String, String)
+symbolIn u Nil = Nothing
+symbolIn u ((v, at) :: rest) = if u == v then Just at else symbolIn u rest
+
+-- The name of the instance of type `ty` (which is closed): past what it is
+-- for any of, the trait and each argument, those given as implicit ones too.
+instanceName : (path : (u : Int) -> Maybe String) -> (ty : Core) -> String ! {Mut, Div}
+instanceName path ty =
+  case pastBinders ty 0 of
+    (head0, depth) ->
+      let seen = newRef Nil
+      in -- (what it is for any of is numbered as it comes, whatever it is
+      -- called)
+      let head =
+            C.transform (\(c : Core) (inner : Int) ->
+              (case c of
+                Opaque u x ->
+                  Just (Opaque u (writtenPath (case path u of { Just p -> p; Nothing -> x })))
+                Var i x ->
+                  if i >= inner and i - inner < depth
+                    then Just (Var i ("_" ++ showInt (numbered (i - inner) seen)))
+                    else Nothing
+                _ -> Nothing)) 0 head0
+      in -- (in a linear module as in any other)
+      (case spineOf head Nil of
+        (trait, args) -> "#instance@" ++ C.showCore False trait ++ argsWritten args)
+
+pastBinders : (c : Core) -> (depth : Int) -> (Core, Int)
+pastBinders (Pi x Implicit g t dom cod) depth = pastBinders cod (depth + 1)
+pastBinders (Pi x Auto g t dom cod) depth = pastBinders cod (depth + 1)
+pastBinders c depth = (c, depth)
+
+-- Which of those seen `v` is, counting from 0, it seen now if not before.
+numbered : (v : Int) -> (seen : Ref (List Int)) -> Int ! Mut
+numbered v seen =
+  case positionIn v (getRef seen) 0 of
+    Just n -> n
+    Nothing ->
+      let before = getRef seen
+      in let _ = setRef seen (V.appendL before (v :: Nil)) in V.lengthL before
+
+positionIn : (v : Int) -> (xs : List Int) -> (i : Int) -> Maybe Int
+positionIn v Nil i = Nothing
+positionIn v (x :: rest) i = if x == v then Just i else positionIn v rest (i + 1)
+
+spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
+spineOf (App f a) args = spineOf f (a :: args)
+spineOf c args = (c, args)
+
+argsWritten : (args : List Core) -> String ! Div
+argsWritten Nil = ""
+argsWritten (a :: rest) =
+  (if standsAlone a
+    then "-" ++ C.showCore False a
+    else "-(" ++ C.showCore False a ++ ")") ++ argsWritten rest
+
+-- Whether an argument needs no parentheses for the `-` after it to be seen
+-- to end it, as `Int -> Int` does.
+standsAlone : (c : Core) -> Bool
+standsAlone (App f a) = standsAlone f
+standsAlone (Core.Universe n) = True
+standsAlone (Core.LitTy b) = True
+standsAlone (Core.Lit l) = True
+standsAlone (Var i x) = True
+standsAlone (Opaque u x) = True
+standsAlone c = False
+
+-- A path as it goes in a name: in parentheses if it ends in an operator,
+-- which may have a `-` in it. (A byte past ASCII is taken to be of a
+-- letter.)
+writtenPath : (path : String) -> String
+writtenPath path =
+  let n = S.byteLength path
+  in let c = (case S.byteAt path (n - 1) of { Just b -> b; Nothing -> 97 })
+  in let plain =
+           (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 39 or c >= 128
+  in if n == 0 or plain then path else "(" ++ path ++ ")"
 
 usedToo : (u : Usage) -> (xs : List Int) -> Usage
 usedToo u Nil = u
@@ -900,14 +1029,19 @@ checkMain t ctx m world =
 
 -- The dump: each declaration with its type, the expression's, and the
 -- errors by kind, sorted.
-dump : (t : Tc) -> (o : Ordered) -> (bodyType : Maybe Core) -> String ! Checks
-dump t o bodyType =
+dump
+   : (t : Tc)
+  -> (o : Ordered)
+  -> (bodyType : Maybe Core)
+  -> (instances : Map Int String)
+  -> String ! Checks
+dump t o bodyType instances =
   let lin = o.oModule.mlinear
   in let rec = recordedWithoutAround t (M.toList (getRef t.recorded)) M.empty
   in let q = o.oModule.mqualifiers
   in let datas = dataLines q lin rec o.oModule.mdatas
   in let binds =
-           V.appendL (effectLines q lin rec o.oModule.meffects) (bindLines q lin rec (allBinds o.oGroups))
+           V.appendL (effectLines q lin rec o.oModule.meffects) (bindLines q lin rec instances (allBinds o.oGroups))
   in let body =
            (case bodyType of {
              Just ty -> ("body : " ++ C.showCore lin (withoutAround t ty)) :: Nil; Nothing -> Nil })
@@ -919,10 +1053,14 @@ dump t o bodyType =
 -- A name as the dump writes it: one of a module other than the root under
 -- that module's.
 qualified : (q : Map Int String) -> (x : Id) -> String
-qualified q x =
+qualified q x = qualifiedAs q x (idText x)
+
+-- (`x` called `text`)
+qualifiedAs : (q : Map Int String) -> (x : Id) -> (text : String) -> String
+qualifiedAs q x text =
   case M.lookup (idUnique x) q of
-    Just m -> m ++ "." ++ idText x
-    Nothing -> idText x
+    Just m -> m ++ "." ++ text
+    Nothing -> text
 
 dataLines
    : (q : Map Int String)
@@ -980,13 +1118,16 @@ bindLines
    : (q : Map Int String)
   -> (lin : Bool)
   -> (rec : Map Int Core)
+  -> (instances : Map Int String)
   -> (bs : List (HBind, Bool, Bool))
   -> List String ! Div
-bindLines q lin rec Nil = Nil
-bindLines q lin rec ((b, v, h) :: rest) =
+bindLines q lin rec instances Nil = Nil
+bindLines q lin rec instances ((b, v, h) :: rest) =
   case M.lookup (bindUnique b) rec of
-    Just ty -> (qualified q (bindId b) ++ " : " ++ C.showCore lin ty) :: bindLines q lin rec rest
-    Nothing -> bindLines q lin rec rest
+    Just ty ->
+      let name = M.getOr (qualified q (bindId b)) (bindUnique b) instances
+      in (name ++ " : " ++ C.showCore lin ty) :: bindLines q lin rec instances rest
+    Nothing -> bindLines q lin rec instances rest
 
 errorLines : (es : List String) -> List String
 errorLines Nil = Nil

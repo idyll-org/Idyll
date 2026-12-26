@@ -7,7 +7,8 @@
 //! `IdyllBoot/` is built once a run, as native code, by this compiler
 //! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
 //! none, the tests say so and pass, except on CI (`CI` set), where they fail.
-//! `IDYLL_BOOT_SKIP` says not to try.
+//! `IDYLL_BOOT_SKIP` says not to try, and `IDYLL_BOOT_BUILT` names one built
+//! already: CI builds it in one job for the several that run these tests.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,6 +35,10 @@ fn boot() -> Result<PathBuf, String> {
         .get_or_init(|| {
             if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
                 return Err("no runtime wanted here (IDYLL_BOOT_SKIP): IdyllBoot/ was not built".to_string());
+            }
+            if let Some(built) = std::env::var_os("IDYLL_BOOT_BUILT") {
+                let exe = PathBuf::from(built);
+                return if exe.is_file() { Ok(exe) } else { Err(format!("no IdyllBoot at {} (IDYLL_BOOT_BUILT)", exe.display())) };
             }
             Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Silo))
                 .arg("--version")
@@ -68,8 +73,12 @@ fn cfg_key() -> &'static str {
     KEY.get_or_init(|| harness_cfg().key())
 }
 
-/// Every program of the corpora, and `IdyllBoot/`'s own sources.
+/// Every program of the corpora, and `IdyllBoot/`'s own sources; none if they
+/// are to be compared with nothing (`IDYLL_BOOT_SKIP`).
 fn programs() -> Vec<(String, String)> {
+    if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
+        return Vec::new();
+    }
     let mut out = corpus();
     let repo = repo();
     let mut files = Vec::new();
@@ -963,7 +972,7 @@ const VIEW_CORNERS: &[&str] = &[
     "data N = Zz | Ss N\n\nuse N.*\n\nadd : N -> N -> N\nadd Zz m = m\nadd (Ss n) m = Ss (add n m)\n\n@match_pattern\nsucc1 : N -> N\nsucc1 n = add n (Ss Zz)\n\nname : N -> String\nname Zz = \"zero\"\nname (succ1 k) = \"more\"\n\nname (Ss Zz)\n",
 ];
 
-/// The natives of mutable arrays, as `Std.Collections.MArray` declares
+/// The natives of mutable arrays, as `Std.Collections.Mut.Array` declares
 /// them, and its functions, for a corner checked as a module of Std.
 const MARRAY: &str = "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayLen : {a : Type} -> MArray a -> (Int [], MArray a)\n@native\nmarraySet : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nnew : {a : Type} -> Int -> (x : [] a) -> MArray a\nnew n x = marrayNew n x\nwrite : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\nwrite m i x = marraySet m i x\nfreeze : {a : Type} -> MArray a -> Array a\nfreeze m = marrayFreeze m\n";
 
@@ -1211,57 +1220,70 @@ fn shared_programs() -> Vec<(String, String)> {
 }
 
 /// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
-/// what it takes (about a minute, nearly all of it checking Std, which
-/// every run does now that the prelude is in it) and below what it took
-/// when it spelled them out (many minutes, or for ever), on its
-/// own, so that one that regresses is named and stopped; and then as this
-/// compiler checks it.
+/// what it takes (under a second) and below what it took when it spelled
+/// them out (many minutes, or for ever); and then as this compiler checks
+/// it. They are checked in one run, since a run checks Std first, which
+/// takes a minute or more: IdyllBoot/ names each program as it comes to it
+/// (`== <file>`), so one that regresses is named, and stopped.
 #[test]
 fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
     let programs = shared_programs();
-    if let Ok(exe) = boot() {
-        let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a directory for the programs");
-        for (file, text) in std_files() {
-            std::fs::write(dir.join(file), text).expect("Std written");
-        }
-        let most = std::time::Duration::from_secs(180);
-        for (name, src) in &programs {
-            let file = format!("{name}.idl");
-            std::fs::write(dir.join(&file), src).expect("a program written");
-            let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
-            let mut child = Command::new(&exe)
-                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt", &file])
-                .current_dir(&dir)
-                .stdout(out)
-                .spawn()
-                .expect("IdyllBoot/ starts");
-            let start = std::time::Instant::now();
-            let status = loop {
-                if let Some(status) = child.try_wait().expect("IdyllBoot/ is waited for") {
-                    break status;
-                }
-                if start.elapsed() > most {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = std::fs::remove_dir_all(&dir);
-                    panic!("IdyllBoot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            };
-            assert!(status.success(), "IdyllBoot/ failed ({status}) on {name}");
-            eprintln!("{name}: {:.2?}", start.elapsed());
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+    let theirs = boot().and_then(|exe| dumps_in(&checked_in_time(&exe, &programs), &programs));
+    agree_with("types", theirs, &programs, |src| typed(src), |d| renumbered_by(d, '?'));
+}
+
+/// What IdyllBoot/ writes of `programs` checked with Std, each in no more than
+/// two minutes.
+fn checked_in_time(exe: &std::path::Path, programs: &[(String, String)]) -> String {
+    use std::io::BufRead;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the programs");
+    for (file, text) in std_files() {
+        std::fs::write(dir.join(file), text).expect("Std written");
     }
-    agree_on(
-        boot(),
-        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
-        &borrowed(&std_files()),
-        &programs,
-        |src| typed(src),
-        |d| renumbered_by(d, '?'),
-    );
+    let files: Vec<String> = programs.iter().map(|(name, _)| format!("{name}.idl")).collect();
+    for (file, (_, src)) in files.iter().zip(programs) {
+        std::fs::write(dir.join(file), src).expect("a program written");
+    }
+    let mut child = Command::new(exe)
+        .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt"])
+        .args(&files)
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("IdyllBoot/ starts");
+    let out = std::io::BufReader::new(child.stdout.take().expect("its output"));
+    let (say, said) = channel();
+    std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| say.send(line)));
+    let mut text = String::new();
+    // what it is on, since when, and for how long it may be
+    let (mut on, mut since, mut most) = ("Std".to_string(), Instant::now(), Duration::from_secs(900));
+    loop {
+        match said.recv_timeout(most.saturating_sub(since.elapsed())) {
+            Ok(line) => {
+                if let Some(file) = line.strip_prefix("== ").filter(|f| files.iter().any(|g| g == f)) {
+                    eprintln!("{on}: {:.2?}", since.elapsed());
+                    (on, since, most) = (file.to_string(), Instant::now(), Duration::from_secs(120));
+                }
+                text.push_str(&line);
+                text.push('\n');
+            }
+            // (its output has ended, and so has it)
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_dir_all(&dir);
+                panic!("IdyllBoot/ took more than {most:?} to check {on}, which it shares as Rust's checker does");
+            }
+        }
+    }
+    let status = child.wait().expect("IdyllBoot/ is waited for");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.success(), "IdyllBoot/ failed ({status}) on {on}");
+    text
 }
 
 /// What the corpus has few of, of a program checked with Std as its
@@ -1392,13 +1414,13 @@ const SOUNDNESS_STD_CORNERS: &[&str] = &[
     "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug (L.reverse ks))\n",
     "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\n@terminating\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug (L.reverse ks))\n",
     "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug ks)\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\ng : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\ng ()\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then () else ()) with\n  return u -> Tree.Leaf (freeze (write m 0 1))\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> k True\n\nf (new 2 0)\n",
-    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\ng : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\ng ()\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then () else ()) with\n  return u -> Tree.Leaf (freeze (write m 0 1))\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> k True\n\nf (new 2 0)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n",
 ];
 
 #[test]
@@ -1632,20 +1654,26 @@ fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
     }
 }
 
+// (all of them at once: each run of IdyllBoot/ checks Std first, which is
+// nearly all it does here)
 #[test]
 fn boot_checks_the_cfg_corners_as_this_compiler_does() {
-    for (_, cfg) in cfgs() {
-        let from = Reading { cfg: cfg.clone(), dir: None };
-        let key = cfg.key();
-        agree_on(
-            boot(),
-            &["types", "--cfg", &key, "--with", "_Std.txt"],
-            &borrowed(&std_files()),
-            &cfg_programs(),
-            |src| typed_in(&from, src),
-            |d| renumbered_by(d, '?'),
-        );
-    }
+    std::thread::scope(|s| {
+        for (_, cfg) in cfgs() {
+            s.spawn(move || {
+                let from = Reading { cfg: cfg.clone(), dir: None };
+                let key = cfg.key();
+                agree_on(
+                    boot(),
+                    &["types", "--cfg", &key, "--with", "_Std.txt"],
+                    &borrowed(&std_files()),
+                    &cfg_programs(),
+                    |src| typed_in(&from, src),
+                    |d| renumbered_by(d, '?'),
+                );
+            });
+        }
+    });
 }
 
 /// A Std whose prelude gives on names that `@cfg` picks among: by a flag,
@@ -1893,8 +1921,10 @@ fn boot_lowers_as_this_compiler_does() {
 
 /// What the corpus has none of, lowered: the natives with no primitive
 /// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
-/// `make_ffi`), the runtime's tuples made and taken apart; and a nested
-/// type indexed by a sum, shown (`typer.rs`'s `apart`).
+/// `make_ffi`), the runtime's tuples made and taken apart; a nested type
+/// indexed by a sum, shown (`typer.rs`'s `apart`); Std's pipes; and small
+/// functions of a trait at a known instance, made the calls they make and
+/// not (`lower/wrappers.rs`).
 const LOWER_CORNERS: &[&str] = &[
     // a nested type indexed by a natural number written with an addition:
     // only `Zero` at the depth its index says (`nats_apart`)
@@ -1911,6 +1941,19 @@ const LOWER_CORNERS: &[&str] = &[
     // and where what is piped and what it is piped to both do something:
     // `x |> f` computes `x` first, `f <| x` computes `f` first
     "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
+    // a small function of a trait at a known instance, the call it makes
+    // (`lower/wrappers.rs`): `toUInt8` at `Int`, through another such, a
+    // superclass and a method the instance writes out, and given only what
+    // computes nothing
+    "trait Num a => Twice (a : Type) where\n  half : a -> a\n\ninstance Twice Int where\n  half n = n / 2\n\nback : {a : Type} -> Twice a => a -> a\nback x = half (x + x)\n\nagain : {a : Type} -> Twice a => a -> a\nagain x = half (back x)\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nf : Int -> UInt8\nf k = toUInt8 (k + 1)\n\ng : Int -> Int\ng n = again n + none n\n\n(f 3, g 3)\n",
+    // and where it stays the call it is: a body that does more than apply
+    // things, a method that is a function defined inside its instance, an
+    // instance with a field that computes, more than a few calls
+    "clamp : {a : Type} -> Integer a => a -> a\nclamp x = if x < 0 then 0 else x\n\ntrait Desc (a : Type) where\n  desc : a -> Int\n\ninstance Desc Int where\n  desc = go where\n    go : Int -> Int\n    go n = if n <= 0 then 5 else go (n - 1)\n\ndesc2 : {a : Type} -> Desc a => a -> Int\ndesc2 x = desc x\n\ntrait Unit (a : Type) where\n  one : a\n  plus3 : a -> a -> a -> a\n\ninstance Unit Int where\n  one = 6 / 6\n  plus3 x y z = x + y + z\n\nthree : {a : Type} -> Unit a => a -> a\nthree x = plus3 one one one\n\nd0 : {n : Type} -> Num n => n -> n\nd0 x = x + x\n\nd1 : {n : Type} -> Num n => n -> n\nd1 x = d0 x + d0 x\n\nd2 : {n : Type} -> Num n => n -> n\nd2 x = d1 x + d1 x\n\nd3 : {n : Type} -> Num n => n -> n\nd3 x = d2 x + d2 x\n\nd4 : {n : Type} -> Num n => n -> n\nd4 x = d3 x + d3 x\n\n(clamp (3 : Int), desc2 (3 : Int), three (0 : Int), d4 (1 : Int))\n",
+    // and where what it is given would be computed at another time, or
+    // twice, or never: a method that does something before it is given all
+    // its arguments, an argument it drops
+    "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2) + none (say 3)))\n",
 ];
 
 #[test]

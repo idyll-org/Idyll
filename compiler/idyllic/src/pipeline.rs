@@ -8,6 +8,8 @@
 
 use idyllic_diagnostics::{self as diagnostics, Diagnostic, OutputStyle};
 use idyllic_span::{LineIndex, SourceMap, Span, Spanned};
+use crate::order;
+pub use crate::order::ordered_and_checked;
 use crate::runtime::{self, Outcome, Running};
 use {
     idyllic_layout as layout, idyllic_lexer as lexer, idyllic_parser as parser,
@@ -404,13 +406,16 @@ fn literate_problems(literate: &crate::literate::Literate) -> Vec<Diagnostic> {
 /// Parse a file lexed, its operators grouped by `fixities`, and what its
 /// `@cfg`s leave out under `cfg` gone.
 pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cfg, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
-    match parser::parse_file_cfg(lexed.base, lexed.end, &lexed.tokens, fixities, cfg) {
-        Ok(program) => Some(program),
-        Err(errs) => {
-            diagnostics.extend(errs);
-            None
-        }
-    }
+    reported(parser::parse_file_cfg(lexed.base, lexed.end, &lexed.tokens, fixities, cfg), diagnostics)
+}
+
+/// The same, for what a derive wrote (see [`parser::parse_derived`]).
+pub(crate) fn parse_derived(within: &str, lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cfg, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+    reported(parser::parse_derived(within, lexed.base, lexed.end, &lexed.tokens, fixities, cfg), diagnostics)
+}
+
+fn reported(parsed: Result<idyllic_ast::Program, Vec<Diagnostic>>, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+    parsed.map_err(|errs| diagnostics.extend(errs)).ok()
 }
 
 /// How a package's operators group (see `idyllic_parser::fixity`): a
@@ -1044,9 +1049,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
     let node_count = renamed.spans.len();
     let placed = places(package, deps.debug_info, &sources, &renamed.spans);
-    let (module, mut checked) = ordered_and_checked(renamed.module, prepare, |module| {
-        typecheck::check_module_placed(module, node_count, entry, deps.all, placed.clone())
-    });
+    let check = |module: &idyllic_hir::Module| typecheck::check_module_placed(module, node_count, entry, deps.all, placed.clone());
+    let order::Checked { module, mut checked, .. } = ordered_and_checked(renamed.module, prepare, check, None);
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.fixities = own_fixities;
         compiled.embedded = renamed.embedded.clone();
@@ -1060,33 +1064,6 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
     let declarations = declarations(&checked, &renamed.spans, &sources);
     Ok(Front { diagnostics, sources, module, spans: renamed.spans, checked, decls, declarations, parted: false })
-}
-
-/// A renamed module put in dependency order, given what `prepare` says of
-/// it, and checked with `check`. If a search there took one of the
-/// package's hints before that hint was checked (see the checker's
-/// `TypeCheckResult::ahead`), the order missed a dependency, which a search
-/// finds where nothing names it: the module is put in order again with
-/// those as dependencies, each hint before what needs it (or with it, if
-/// they need each other), and checked again, as what was checked first
-/// cannot be trusted to end or to run. Only a module whose hints are
-/// written after what needs them is checked twice.
-pub fn ordered_and_checked(
-    renamed: idyllic_hir::Module,
-    prepare: impl Fn(&mut idyllic_hir::Module),
-    check: impl Fn(&idyllic_hir::Module) -> typecheck::TypeCheckResult,
-) -> (idyllic_hir::Module, typecheck::TypeCheckResult) {
-    let again = renamed.clone();
-    let mut module = scc::scc_module(renamed);
-    prepare(&mut module);
-    let checked = check(&module);
-    if checked.ahead.is_empty() {
-        return (module, checked);
-    }
-    let mut module = scc::scc_module_with(again, &checked.ahead);
-    prepare(&mut module);
-    let checked = check(&module);
-    (module, checked)
 }
 
 /// A package as an editor reads it: every module renamed together, in one
@@ -1199,7 +1176,8 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let node_count = renamed.spans.len();
     let (module, checked) = match check {
         true => {
-            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module_judged(module, node_count, entry, deps.all));
+            let check = |module: &idyllic_hir::Module| typecheck::check_module_judged(module, node_count, entry, deps.all);
+            let order::Checked { module, checked, .. } = ordered_and_checked(renamed.module, |_| (), check, None);
             diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
             (module, Some(checked))
         }
@@ -1323,7 +1301,7 @@ fn parted(
 ) -> Front {
     let programs: Vec<&idyllic_ast::Program> = asts.iter().collect();
     let visibility_mentioned = rename::package_mentions_visibility(&programs);
-    let inputs = PartInputs { package, asts, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info, judge: false };
+    let inputs = PartInputs { package, asts, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info, judge: false, prelude: None, order: None };
     if deps.parallel_parts && parts.len() * PART_WINDOW <= PACKAGE_SLOT {
         let salts = PartSalts { fixity: &fixity_salts, debugged: debugged_salt(deps), store: deps.parts.map_or(0, |s| s.salt()) };
         if let Some(done) = parted_at_once(&inputs, deps, parts, &salts) {
@@ -1412,6 +1390,11 @@ pub(crate) struct PartInputs<'a> {
     /// whether to say which grades `[]` were not needed (see
     /// [`Analysis::grade_unneeded`])
     pub(crate) judge: bool,
+    /// Std's `Prelude`, for a part of Std read without it (see
+    /// [`rename::PartOf::prelude`])
+    pub(crate) prelude: Option<&'a idyllic_ast::Program>,
+    /// what the last check of the part found of the order it is checked in
+    pub(crate) order: Option<&'a order::Found>,
 }
 
 /// A part of a package, checked.
@@ -1428,6 +1411,10 @@ pub(crate) struct PartChecked {
     decls: Vec<(usize, String, String)>,
     /// the unique after the last it named anything with
     pub(crate) end: usize,
+    /// what there is for the next check to start from, and how many times
+    /// this one checked the part (see [`order::ordered_and_checked`])
+    pub(crate) found: Option<order::Found>,
+    pub(crate) times: usize,
     /// every name written in it, bound or used (see [`Analysis::occurrences`])
     pub(crate) occurrences: Vec<rename::Occurrence>,
 }
@@ -1443,7 +1430,7 @@ pub(crate) fn check_part(
     imported: &[&CompiledPackage],
     first: usize,
 ) -> PartChecked {
-    let PartInputs { package, asts, sources, visibility_mentioned, entry, debug_info, judge } = *inputs;
+    let PartInputs { package, asts, sources, visibility_mentioned, entry, debug_info, judge, prelude, order } = *inputs;
     let dirs: Vec<Option<std::path::PathBuf>> = part.modules.iter().map(|&i| package.module_dir(i)).collect();
     let modules: Vec<rename::ModuleSource<'_>> = part
         .modules
@@ -1452,19 +1439,18 @@ pub(crate) fn check_part(
         .map(|(&i, dir)| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i], dir: dir.as_deref() })
         .collect();
     let siblings: Vec<&idyllic_hir::PackageNames> = imported.iter().map(|p| &p.names).collect();
-    let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned };
+    let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned, prelude };
     let mut renamed = rename::rename_part(&package.name, &modules, direct, first, package.linear, at);
     renamed.module.version = package.version.clone();
     let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
     let all: Vec<&CompiledPackage> = all.iter().copied().chain(imported.iter().copied()).collect();
     let node_count = renamed.spans.len();
     let placed = places(package, debug_info, sources, &renamed.spans);
-    let (module, mut checked) = ordered_and_checked(renamed.module, |_| (), |module| {
-        match judge {
-            true => typecheck::check_module_judged(module, node_count, entry && part.root, &all),
-            false => typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone()),
-        }
-    });
+    let check = |module: &idyllic_hir::Module| match judge {
+        true => typecheck::check_module_judged(module, node_count, entry && part.root, &all),
+        false => typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone()),
+    };
+    let order::Checked { module, mut checked, found, times } = ordered_and_checked(renamed.module, |_| (), check, order);
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.embedded = renamed.embedded.clone();
     }
@@ -1474,7 +1460,7 @@ pub(crate) fn check_part(
     let decls = checked.decl_types.iter().map(|(id, x, ty)| (renamed.spans.get(*id).map_or(usize::MAX, |s| s.start), x.clone(), ty.to_string())).collect();
     let mut occurrences = renamed.occurrences;
     occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
-    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end, occurrences }
+    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end, found, times, occurrences }
 }
 
 /// What a part built to be debugged is keyed by besides (see

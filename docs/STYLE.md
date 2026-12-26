@@ -434,7 +434,7 @@ with commas between them, and not as a chain of `=>`.
 Before:
 
 ```idris
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n
+sumText : {n : Type} -> Num n => Display n => List n -> String
 
 instance Hash a => Hash b => Hash (a, b) where
 ```
@@ -442,7 +442,7 @@ instance Hash a => Hash b => Hash (a, b) where
 After:
 
 ```idris
-factorial : {n : Type} -> (Integer n, PartialEq n, Sub n, Mul n) => n -> n
+sumText : {n : Type} -> (Num n, Display n) => List n -> String
 
 instance (Hash a, Hash b) => Hash (a, b) where
 ```

@@ -160,8 +160,9 @@ binder that nothing after it names, with no implicit or `auto` binder
 right after it, and neither that binder nor what follows it is a type or
 a type the file declares in `Type 1` or above. `|>`'s `a` and `b` are type
 parameters that may be shared, which the checker gives no linear type: so
-no step's type may mention `MArray`, `StArray`, `HashTable` or a type the
-file declares that holds one. `replicate` given `n`, of
+no step's type may mention `MArray`, `StArray`, a type of a
+`Std.Collections.Mut` module the file names, or a type the file declares
+that holds one. `replicate` given `n`, of
 `(n : Nat) -> a -> Vec n a`, is a step; `vec : (n : Nat) -> Vec n Int` is
 not. Grades and effects pass through `|>` as they are. Where the checker
 has nothing to say, the rule is quiet. A type declared above `Type`, or

@@ -420,7 +420,7 @@ use Maybe.*"),
             "might use it twice. Each write gives the array back.",
         ],
         examples: &[
-            ok("use Std.Collections.MArray (MArray, new, write, freeze)"),
+            ok("use Std.Collections.Mut.Array (MArray, new, write, freeze)"),
             rejected(
                 "twice : MArray Int -> (Array Int, Array Int)\ntwice m = (freeze (write m 0 1), freeze m)",
                 "a linear value used more than once",
@@ -539,10 +539,10 @@ use Maybe.*"),
             "variable, it is read through the variable's `Integer` instance,",
             "`fromInt` (`Floating`'s `fromFloat`, for one with a point), so",
             "code written once for every integer type may still say `2`. What",
-            "wants several traits lists them, `(Integer n, Mul n) =>`.",
+            "wants several traits lists them, `(Integer n, Display n) =>`.",
         ],
         examples: &[
-            ok("double : {n : Type} -> (Integer n, Mul n) => n -> n
+            ok("double : {n : Type} -> Integer n => n -> n
 double k = 2 * k"),
             ok("(double 21, double (toUInt8 200), double (toInt16 4))"),
         ],
