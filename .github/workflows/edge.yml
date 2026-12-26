@@ -5,7 +5,7 @@
 # newer one; `idyllup install nightly` goes back.
 #
 # The builds are `release.yml`'s, as a nightly's are, tested on Glade's and
-# Silo's own edge builds. `idyll --version` says `0.1.0-alpha-edge (<day>
+# Silo's own edge builds. `idyll --version` says `0.1.0-edge (<day>
 # <commit>)`. The release is named `nightly <day> <commit>`, as `idyllup` tells one build of a
 # moving tag from the next by a name of that shape.
 #

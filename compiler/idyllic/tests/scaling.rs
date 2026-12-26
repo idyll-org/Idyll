@@ -5,7 +5,7 @@
 //! the builtins, the standard library and every definition before it. What
 //! costs the size of the scope at each step (copying a context, a meta
 //! taking a copy of the types in scope, walking every slot to find one)
-//! makes a program of `N` definitions cost `N²`: `boot/` took minutes, and
+//! makes a program of `N` definitions cost `N²`: `IdyllBoot/` took minutes, and
 //! 2000 small definitions 16 seconds and 1.7 GB. This keeps it linear,
 //! comparing a program with four times the definitions of another, which
 //! does not depend on how fast the machine is.

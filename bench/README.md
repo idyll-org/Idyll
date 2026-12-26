@@ -168,10 +168,10 @@ request overtaken by a cancel or a later key is not analysed for.
 | --- | ---: | ---: | ---: | ---: |
 | `lib/Std/src/Bool.idl` | 24.5 | 0.23 | 2.6 | 0.31 |
 | `lib/Std/src/Collections/Vector.idl` | | 0.51 | | 0.56 |
-| `boot/src/Parse.idl` | 90.9 | 0.91 | 44.8 | 0.93 |
-| `boot/src/Elab.idl` | | 9.1 | | 9.0 |
+| `IdyllBoot/src/Parse.idl` | 90.9 | 0.91 | 44.8 | 0.93 |
+| `IdyllBoot/src/Elab.idl` | | 9.1 | | 9.0 |
 
-`Elab.idl` is in the 14 modules of boot/'s checker, which import each other
+`Elab.idl` is in the 14 modules of IdyllBoot/'s checker, which import each other
 in a circle and so are one part: what is left of its time is that part
 checked (about 7 s). Checking only what of a part the edited module needs,
 and reusing the rest from before, as Meadow's language server did with a

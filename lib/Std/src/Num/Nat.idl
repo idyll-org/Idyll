@@ -149,7 +149,7 @@ bits (S fuel) n
   | otherwise = plus (if n % 2 == 1 then S Z else Z) (double (bits fuel (n / 2)))
 
 sixtyFour : Nat
-sixtyFour = double (double (double (double (double (double (S Z))))))
+sixtyFour = S Z |> double |> double |> double |> double |> double |> double
 
 -- What a literal is read through where a `Nat` is wanted: `2` is
 -- `fromInt 2`, `S (S Z)`, so `Vec (n + 1) a` says what it means, and a

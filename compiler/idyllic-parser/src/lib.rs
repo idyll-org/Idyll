@@ -143,8 +143,8 @@ enum Attribute {
     Vis(Visibility),
     /// `@native`, on a signature
     Native,
-    /// `@terminating`, on a signature: the definition ends, whatever the
-    /// termination checker can see
+    /// `@terminating`, on a signature or an instance: the definition ends,
+    /// whatever the termination checker can see
     Terminating,
     /// `@test`, on a signature: the definition is a test, `() -> ()`, which
     /// `idyll test` runs
@@ -259,7 +259,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Some(at), _) => return Err((at, "@native goes on a signature, f : a".into())),
     };
     if let Some(at) = terminating {
-        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. }) | Item::Instance(..)) {
             return Err((at, "@terminating goes on a definition's signature, f : a".into()));
         }
     }
@@ -777,6 +777,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
         uses: Vec::new(),
         visibility: Vec::new(),
         terminating: Vec::new(),
+        judged: Vec::new(),
         tests: Vec::new(),
         exports: Vec::new(),
         extracts: Vec::new(),
@@ -820,6 +821,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 program.datas.push(d);
                 for i in instances {
                     match i {
+                        // (taken to end)
                         Item::Instance(decls, name, _) => {
                             program.hints.push(name.clone());
                             program.terminating.push(name.clone());
@@ -878,13 +880,15 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
             }
             Item::Use(u) => program.uses.push(u),
             Item::Fixity => {}
-            // an instance is a hint, unless it is named, and ends: what it
-            // refers to of itself is under its methods' lambdas
+            // an instance is a hint, unless it is named
             Item::Instance(decls, name, named) => {
                 if !named {
                     program.hints.push(name.clone());
                 }
                 program.terminating.push(name.clone());
+                if !terminating {
+                    program.judged.push(name.clone());
+                }
                 program.visibility.extend(vis.map(|v| (name.clone(), v)));
                 program.decls.extend(decls);
             }

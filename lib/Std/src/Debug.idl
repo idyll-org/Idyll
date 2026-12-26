@@ -13,7 +13,7 @@ instance Debug Int where
   debug n = showInt n
 
 instance Debug String where
-  debug s = "\"" ++ escapedChars (arrayToList (stringToChars s)) ++ "\""
+  debug s = "\"" ++ (s |> stringToChars |> arrayToList |> escapedChars) ++ "\""
 
 instance Debug Char where
   debug c = "'" ++ escaped c ++ "'"

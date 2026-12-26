@@ -20,8 +20,9 @@ A type that ranges over types is bigger than they are. `Int -> Int` is in
 
 ## Your turn
 
-What is the type of `(a : [0] Type) -> a -> a`? Answer with a type, at the
-prompt: `:answer TYPE`.
+What is the type of `(a : [0] Type) -> a -> a`? Answer with a type in the
+answer box at the bottom (`Tab` goes to it): it is checked as you type, and
+turns green when you have it.
 
 Once you have answered, `:t (a : [0] Type) -> a -> a` at the prompt shows
 what the checker says.

@@ -86,14 +86,14 @@ const MACRO_CORNERS: &[&str] = &[
     "s : String\ns = \"${quote!(a + b)} and ${x} and some more text, long enough that the line is over a hundred columns wide\"\n",
 ];
 
-/// The corpus, the formatter's corners, and boot/'s modules, which the
+/// The corpus, the formatter's corners, and IdyllBoot/'s modules, which the
 /// formatter is run over though the corpus has no place for them.
 fn to_set_out() -> Vec<(String, String)> {
     let mut programs = corpus();
     programs.extend(FORMAT_CORNERS.iter().enumerate().map(|(i, src)| (format!("format-corner-{i}"), src.to_string())));
     let repo = repo();
     let mut files = Vec::new();
-    idl_files(&repo.join("boot"), &mut files);
+    idl_files(&repo.join("IdyllBoot"), &mut files);
     files.sort();
     for f in files {
         let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
