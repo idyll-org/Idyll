@@ -1382,28 +1382,11 @@ impl Ctx {
         let mut ctx =
             Ctx { lvl: 0, env: Env::empty(), vars: Env::empty(), binders: Default::default(), names: Default::default(), types: Types::new(), bound: Default::default(), autos: Default::default(), splits: HashMap::new() };
         for b in Builtin::ALL {
-            // `Div` is an effect; the rest are types
-            let ty = match b {
-                Builtin::Div => Value::LitTy(Builtin::Effect),
-                _ => Value::Type(0),
-            };
-            ctx = ctx.extend(Some(b.unique()), b.name(), Rc::new(ty), BinderInfo::Defined, Rc::new(Value::LitTy(b)));
+            let ty = tc.eval(&Env::empty(), &builtin_type(b));
+            ctx = ctx.extend(Some(b.unique()), b.name(), ty, BinderInfo::Defined, Rc::new(Value::LitTy(b)));
         }
         for p in Prim::ALL {
-            // A primitive consumes each argument exactly once, so the default
-            // (linear) arrow is the right one: `Int -> Int -> Int`.
-            let (args, ret) = p.signature();
-            let ty = args.iter().rev().fold(Rc::new(Core::LitTy(ret)), |acc, a| {
-                Rc::new(Core::Pi {
-                    name: "_".into(),
-                    icit: Icit::Explicit,
-                    grade: Core::grade(Grade::ONE),
-                    in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
-                    dom: Rc::new(Core::LitTy(*a)),
-                    cod: acc,
-                })
-            });
-            let ty = tc.eval(&Env::empty(), &ty);
+            let ty = tc.eval(&Env::empty(), &prim_type(p));
             ctx = ctx.extend(Some(p.unique()), p.name(), ty, BinderInfo::Defined, Rc::new(Value::Prim(p, Vec::new())));
         }
         ctx
@@ -2067,6 +2050,31 @@ pub struct TypeCheckResult {
     /// The checker, kept to work out the types of the program's terms
     /// again for whoever lowers it (see [`typer`]).
     pub typer: typer::Typer,
+}
+
+/// The type of one of the compiler's own types: `Int : Type`. `Div` is an
+/// effect; the rest are types.
+pub fn builtin_type(b: Builtin) -> Rc<Core> {
+    Rc::new(match b {
+        Builtin::Div => Core::LitTy(Builtin::Effect),
+        _ => Core::Type(0),
+    })
+}
+
+/// The type of a primitive operation: it consumes each argument exactly
+/// once, so the default (linear) arrow is the right one, `Int -> Int -> Int`.
+pub fn prim_type(p: Prim) -> Rc<Core> {
+    let (args, ret) = p.signature();
+    args.iter().rev().fold(Rc::new(Core::LitTy(ret)), |acc, a| {
+        Rc::new(Core::Pi {
+            name: "_".into(),
+            icit: Icit::Explicit,
+            grade: Core::grade(Grade::ONE),
+            in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+            dom: Rc::new(Core::LitTy(*a)),
+            cod: acc,
+        })
+    })
 }
 
 /// Type check a renamed, SCC-ordered module.  Never fails: every problem

@@ -327,11 +327,14 @@ impl Kind {
 }
 
 /// Where the checker keeps a binder's type: the node it is bound at, or the
-/// domain of the function type of a lambda that binds it.
+/// domain of the function type of a lambda that binds it; or, for a binder of
+/// a signature or a parameter of a declared type, the domain of that many
+/// arrows into the type of what is declared, `a` in `id : {a : Type} -> a -> a`.
 #[derive(Clone, Copy, Debug)]
 enum TypeAt {
     Node(NodeId),
     Domain(NodeId),
+    Nth(NodeId, usize),
     Nowhere,
 }
 
@@ -549,8 +552,8 @@ fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap
     // what is bound inside them
     let mut walker = Walker { info: &mut info };
     for d in &module.datas {
-        for (x, k) in &d.params {
-            walker.bind(x, Kind::Parameter, TypeAt::Nowhere);
+        for (i, (x, k)) in d.params.iter().enumerate() {
+            walker.bind(x, Kind::Parameter, TypeAt::Nth(d.id, i));
             if let Some(k) = k {
                 walker.term(k);
             }
@@ -561,27 +564,28 @@ fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap
         for c in &d.ctors {
             match &c.shape {
                 hir::CtorShape::Fields(ts) => ts.iter().for_each(|t| walker.term(t)),
-                hir::CtorShape::Sig(t) => walker.term(t),
+                // (a constructor takes its type's parameters first)
+                hir::CtorShape::Sig(t) => walker.signature(t, c.id, d.params.len()),
             }
         }
     }
     for e in &module.effects {
-        for (x, k) in &e.params {
-            walker.bind(x, Kind::Parameter, TypeAt::Nowhere);
+        for (i, (x, k)) in e.params.iter().enumerate() {
+            walker.bind(x, Kind::Parameter, TypeAt::Nth(e.id, i));
             if let Some(k) = k {
                 walker.term(k);
             }
         }
         for op in &e.ops {
-            walker.term(&op.ty);
+            walker.signature(&op.ty, op.id, e.params.len());
         }
     }
     for n in &module.natives {
-        walker.term(&n.ty);
+        walker.signature(&n.ty, n.id, 0);
     }
     for b in module.groups.iter().flat_map(hir::BindGroup::binds) {
         if let Some(t) = &b.ty {
-            walker.term(t);
+            walker.signature(t, b.id, 0);
         }
         walker.term(&b.rhs);
     }
@@ -612,6 +616,19 @@ impl Walker<'_> {
         if let Some(u) = x.unique {
             self.info.entry(u).or_insert(Info { kind, text: x.text.clone(), at, parent: None });
         }
+    }
+
+    /// The signature `t` of what is declared at `id`, whose type starts with
+    /// `before` arrows that `t` does not write.
+    fn signature(&mut self, t: &hir::Term, id: NodeId, before: usize) {
+        let (mut rest, mut n) = (t, before);
+        while let hir::TermKind::Pi(x, _, _, _, cod) = &rest.kind {
+            if let Some(x) = x {
+                self.bind(x, Kind::Parameter, TypeAt::Nth(id, n));
+            }
+            (rest, n) = (cod, n + 1);
+        }
+        self.term(t);
     }
 
     fn grade(&mut self, g: &Option<hir::GradeAnn>) {
@@ -663,7 +680,7 @@ impl Walker<'_> {
                 for b in groups.iter().flat_map(hir::BindGroup::binds) {
                     self.bind(&b.name, Kind::Let, TypeAt::Node(b.id));
                     if let Some(ty) = &b.ty {
-                        self.term(ty);
+                        self.signature(ty, b.id, 0);
                     }
                     self.term(&b.rhs);
                 }
@@ -808,26 +825,43 @@ fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, S
     out
 }
 
-/// The type of what `at` names, as the compiler's diagnostics print one;
-/// none where the checker could not work it out.
-fn shown(checked: &TypeCheckResult, at: TypeAt) -> Option<String> {
-    let ty = match at {
-        TypeAt::Node(id) => checked.node_types.get(id.0)?.clone()?,
-        TypeAt::Domain(id) => match &*checked.node_types.get(id.0)?.clone()? {
+/// The type of what `info` is of, as the checker kept it; none where it
+/// could not work it out.
+fn kept(checked: &TypeCheckResult, info: &Info) -> Option<Rc<Core>> {
+    let node = |id: NodeId| checked.node_types.get(id.0)?.clone();
+    let ty = match info.at {
+        TypeAt::Node(id) => node(id)?,
+        TypeAt::Domain(id) => match &*node(id)? {
             Core::Pi { dom, .. } => dom.clone(),
             _ => return None,
         },
+        TypeAt::Nth(id, n) => {
+            let mut ty = node(id)?;
+            for _ in 0..n {
+                ty = match &*ty {
+                    Core::Pi { cod, .. } => cod.clone(),
+                    _ => return None,
+                };
+            }
+            match &*ty {
+                // (by its name too, as what is declared may have a type
+                // with more arrows than its signature writes)
+                Core::Pi { name, dom, .. } if *name == info.text => dom.clone(),
+                _ => return None,
+            }
+        }
         TypeAt::Nowhere => return None,
     };
     let ty = ty.zonked(&checked.meta_solutions);
-    (!ty.mentions_error()).then(|| ty.to_string())
+    (!ty.mentions_error()).then_some(ty)
 }
 
-/// The type of a name another package gives, from what it compiled.
-fn imported_type(compiled: &[(&str, &CompiledPackage)], u: usize) -> Option<String> {
+/// The type of a name another package gives, from what it compiled, or of
+/// one of the compiler's own.
+fn imported_type(compiled: &[(&str, &CompiledPackage)], u: usize) -> Option<Rc<Core>> {
     // (a derive's is that of the function it runs)
     let u = compiled.iter().flat_map(|(_, p)| &p.names.derives).find(|(d, ..)| *d == u).map_or(u, |(_, _, f)| *f);
-    compiled.iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.to_string())
+    compiled.iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.clone()).or_else(|| builtin(u).map(|b| b.2))
 }
 
 /// One name the file binds.
@@ -867,33 +901,18 @@ pub fn names(read: &Read) -> Names {
     names_in(read, &analysis, &index, read.this)
 }
 
-/// The type of the name `u`, as the checker worked it out, or as the package
-/// that gives it compiled it.
+/// The type of the name `u`, as the compiler's diagnostics print one: see
+/// [`core_type_of`].
 pub fn type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -> Option<String> {
-    match index.info.get(&u) {
-        Some(i) => analysis.checked.as_ref().and_then(|c| shown(c, i.at)),
-        None => imported_type(&read.compiled_in(analysis), u),
-    }
+    core_type_of(read, analysis, index, u).map(|t| t.to_string())
 }
 
 /// The type of the name `u`, as the checker worked it out (for a name the
 /// package binds) or as the package that gives it compiled it.
 pub fn core_type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -> Option<Rc<Core>> {
     match index.info.get(&u) {
-        Some(i) => {
-            let checked = analysis.checked.as_ref()?;
-            let ty = match i.at {
-                TypeAt::Node(id) => checked.node_types.get(id.0)?.clone()?,
-                TypeAt::Domain(id) => match &*checked.node_types.get(id.0)?.clone()? {
-                    Core::Pi { dom, .. } => dom.clone(),
-                    _ => return None,
-                },
-                TypeAt::Nowhere => return None,
-            };
-            let ty = ty.zonked(&checked.meta_solutions);
-            (!ty.mentions_error()).then_some(ty)
-        }
-        None => read.compiled_in(analysis).iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.clone()),
+        Some(i) => kept(analysis.checked.as_ref()?, i),
+        None => imported_type(&read.compiled_in(analysis), u),
     }
 }
 
@@ -911,10 +930,14 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
     let base = analysis.sources.file(this).base;
     let checked = analysis.checked.as_ref();
     let type_of = |u: usize| -> Option<String> {
-        match index.info.get(&u) {
-            Some(i) => checked.and_then(|c| shown(c, i.at)),
+        let ty = match index.info.get(&u) {
+            // (a signature's binder is left without one: it has its type
+            // written beside it, or, `data Tree a`, wants no hint of it)
+            Some(Info { at: TypeAt::Nth(..), .. }) => None,
+            Some(i) => checked.and_then(|c| kept(c, i)),
             None => imported_type(&compiled, u),
-        }
+        };
+        ty.map(|t| t.to_string())
     };
 
     // the file's errors
@@ -1006,7 +1029,7 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
                     // (bound nowhere it is written: the parser's)
                     (None, Some(_)) => continue,
                     (None, None) => match builtin(o.unique) {
-                        Some((x, k)) => ("Prelude".to_string(), x, k),
+                        Some((x, k, _)) => ("Prelude".to_string(), x, k),
                         None => continue,
                     },
                 };
@@ -1040,13 +1063,16 @@ fn same(a: &Target, b: &Target) -> bool {
     }
 }
 
-/// A builtin type or primitive, by its unique.
-fn builtin(u: usize) -> Option<(String, Kind)> {
+/// One of the compiler's own types, effects or primitives, by its unique:
+/// its name, what it is and its type.
+pub fn builtin(u: usize) -> Option<(String, Kind, Rc<Core>)> {
     use idyllic_builtins::{Builtin, Prim};
-    if let Some(b) = Builtin::ALL.iter().find(|b| b.unique() == u) {
-        return Some((b.name().to_string(), Kind::Type));
+    use idyllic_typecheck::{builtin_type, prim_type};
+    if let Some(b) = Builtin::ALL.into_iter().find(|b| b.unique() == u) {
+        let kind = if b == Builtin::Div { Kind::Effect } else { Kind::Type };
+        return Some((b.name().to_string(), kind, builtin_type(b)));
     }
-    Prim::ALL.iter().find(|p| p.unique() == u).map(|p| (p.name().to_string(), Kind::Value))
+    Prim::ALL.into_iter().find(|p| p.unique() == u).map(|p| (p.name().to_string(), Kind::Value, prim_type(p)))
 }
 
 /// Whether a name is an operator: written between its arguments, and in
