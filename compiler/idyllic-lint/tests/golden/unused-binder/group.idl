@@ -1,0 +1,9 @@
+data Vec : Int -> Type -> Type where
+  Nil : {a : Type} -> Vec 0 a
+  Cons : {a : Type} -> {n : Int} -> (x : a) -> (xs : Vec n a) -> Vec (n + 1) a
+
+pick : (x y z : Int) -> Int
+pick x y z = x + y + z
+
+sized : (n m k : Int) -> Vec m Int -> Int
+sized n m k v = n + k

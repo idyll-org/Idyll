@@ -1,7 +1,7 @@
-//! The differential harness: another compiler -- `boot/`, the compiler
+//! The differential harness: another compiler -- `IdyllBoot/`, the compiler
 //! written in Idyll -- run on every program of the corpus, its dumps
 //! compared with what this compiler makes of the same programs, written the
-//! same way (`tokens`, `parsed`, `renamed` below). Shared by boot/'s
+//! same way (`tokens`, `parsed`, `renamed` below). Shared by IdyllBoot/'s
 //! pass-by-pass tests (`tests/boot.rs`) and by `tests/closing.rs`, which
 //! reads the corpus; each declares the `tutorial_examples` module this reads
 //! the tutorial with.
@@ -87,7 +87,7 @@ pub fn idl_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// What another compiler writes for each program, run as `<exe> <args>
-/// <files>` -- boot/'s executable, or why there is none: its programs
+/// <files>` -- IdyllBoot/'s executable, or why there is none: its programs
 /// written to files of a directory of the test's own (with `extra` files
 /// beside them, which `args` may name), and the compiler run on them a few
 /// hundred at a time, its output cut at each `== <file>` line.
@@ -241,9 +241,9 @@ pub fn agree_on(
 
 /// What every program is parsed with, on both sides, unless a test says
 /// otherwise: not this machine's (`Cfg::host()`), so that what a `@cfg`
-/// leaves out is the same wherever the tests run, but boot/'s fixed one
+/// leaves out is the same wherever the tests run, but IdyllBoot/'s fixed one
 /// (`Cfg.fixed`): Linux on x86_64, a debug build on Glade, not a test, no
-/// flags. boot/ is given it as `--cfg <key>`.
+/// flags. IdyllBoot/ is given it as `--cfg <key>`.
 pub fn harness_cfg() -> idyllic_parser::Cfg {
     idyllic_parser::Cfg { os: "linux".to_string(), arch: "x86_64".to_string(), ..idyllic_parser::Cfg::host() }
 }
@@ -300,7 +300,7 @@ pub fn renumbered_by(dump: &str, mark: char) -> String {
     out
 }
 
-/// The tokens this compiler's lexer and layout make of `src`, as boot/
+/// The tokens this compiler's lexer and layout make of `src`, as IdyllBoot/
 /// writes them: each as the text it covers, the virtual ones as «{» «;» «}»,
 /// a space between each two.
 pub fn tokens(src: &str) -> String {
@@ -444,7 +444,7 @@ pub mod w {
             Term::RecordLit(r, fs) => with(["record".to_string(), r.node.clone()], fields(fs, term)),
             Term::Proj(e, f) => sx(["proj".into(), term(e), f.node.clone()]),
             Term::Update(e, fs) => with(["update".to_string(), term(e)], fields(fs, term)),
-            // (boot/ reads no codata yet: see docs/CODATA-PORT.md)
+            // (IdyllBoot/ reads no codata yet: see docs/CODATA-PORT.md)
             Term::Cocase(alts) => with(
                 ["cocase"],
                 alts.iter().map(|a| sx([a.dtor.node.clone(), sx(a.pats.iter().map(pat)), rhs(&a.rhs)])).collect(),
@@ -592,7 +592,7 @@ pub mod w {
 
 // --- the rename, written out --------------------------------------------------
 //
-// As boot/'s `Hir.idl` writes it: the program's own part of the module, a line
+// As IdyllBoot/'s `Hir.idl` writes it: the program's own part of the module, a line
 // for each declaration, every name `text@unique`. `renumbered` then numbers
 // the uniques in the order they first appear, on both sides, so that what is
 // compared is which use is of which binder, not how each renamer counts.
@@ -600,7 +600,7 @@ pub mod w {
 /// Where a program is read as from: what its `@cfg`s are tested against,
 /// and the directory its file is in, which `includeStr` reads beside
 /// (`ModuleSource.dir`; none, as the harness's programs have, reads from
-/// where the test runs). boot/ is given them as `--cfg` and `--dir`.
+/// where the test runs). IdyllBoot/ is given them as `--cfg` and `--dir`.
 #[derive(Clone)]
 pub struct Reading {
     pub cfg: idyllic_parser::Cfg,
@@ -614,7 +614,7 @@ impl Default for Reading {
 }
 
 impl Reading {
-    /// The arguments that tell boot/ the same, after the pass.
+    /// The arguments that tell IdyllBoot/ the same, after the pass.
     pub fn args(&self) -> Vec<String> {
         let mut args = vec!["--cfg".to_string(), self.cfg.key()];
         if let Some(dir) = &self.dir {
@@ -664,7 +664,7 @@ pub fn scced_in(from: &Reading, prelude: &idyllic_ast::Program, src: &str) -> St
 
 // --- the types, written out ---------------------------------------------------
 //
-// As front/'s `Check.mw` wrote them, and boot/'s `Check.idl` does: a line
+// As front/'s `Check.mw` wrote them, and IdyllBoot/'s `Check.idl` does: a line
 // each, sorted, for each of the program's declarations with its type (`name :
 // type`), the type of its expression (`body : type`), and each error, by the
 // name of its kind (`error: Mismatch`). Metavariables are numbered by first
@@ -733,7 +733,7 @@ pub fn std_modules() -> Vec<(Vec<String>, String)> {
 /// What the harness checks a program that uses Std against. (The driver
 /// checks Std in parts, with macros run, and merges them: what a dependent
 /// is checked against is the same interface.) Read with the platform alone,
-/// as the driver reads Std (`Cfg::platform`), as boot/ reads a package
+/// as the driver reads Std (`Cfg::platform`), as IdyllBoot/ reads a package
 /// named `Std`.
 pub fn std_checked(prelude: &idyllic_ast::Program) -> Option<idyllic_typecheck::TypeCheckResult> {
     let modules = std_modules();
@@ -754,7 +754,7 @@ pub fn std_checked(prelude: &idyllic_ast::Program) -> Option<idyllic_typecheck::
 /// A package of the files given, each module with its path in the package
 /// (the root's empty, first), its file, and that file's text, read with
 /// `cfg`: renamed together, each beside its own file (`module_dir`), and
-/// checked, written out as [`typed`] writes a program. What boot/'s
+/// checked, written out as [`typed`] writes a program. What IdyllBoot/'s
 /// `package` makes of a manifest that names those files.
 pub fn typed_package(
     prelude: &idyllic_ast::Program,
@@ -787,7 +787,7 @@ pub fn typed_package(
 /// A package of `modules` (each with its path in it, the root's empty and
 /// first) called `name`, depending on nothing, renamed together and checked
 /// as [`std_checked`] checks Std, and compiled: its interface, for
-/// [`typed_with`]. `None` if it does not rename. What boot/'s `types
+/// [`typed_with`]. `None` if it does not rename. What IdyllBoot/'s `types
 /// --with` makes of a manifest that names those modules
 /// ([`manifest`]).
 pub fn package_compiled(
@@ -847,7 +847,7 @@ pub fn typed_std_package(prelude: &idyllic_ast::Program) -> String {
     }
 }
 
-/// The manifest boot/ reads a package from (`IdyllBoot package`, `types
+/// The manifest IdyllBoot/ reads a package from (`IdyllBoot package`, `types
 /// --with`): its name on the first line, then each module's path (`-` for
 /// the root) and file, a line each; and the files, named after the paths.
 pub fn manifest(name: &str, modules: &[(Vec<String>, String)]) -> (String, Vec<(String, String)>) {
@@ -896,7 +896,7 @@ pub mod h {
 
     std::thread_local! {
         /// the module's overloaded names, by node, while it is written out:
-        /// each as boot/'s HIR has it, `(overload x@u x@v)`
+        /// each as IdyllBoot/'s HIR has it, `(overload x@u x@v)`
         static OVERLOADS: std::cell::RefCell<std::collections::HashMap<NodeId, Vec<usize>>> = Default::default();
     }
 
@@ -1262,7 +1262,7 @@ pub fn findings(p: &idyllic_cut::Program) -> String {
     out.join("\n")
 }
 
-/// Core written out whole, every note and name in it, as boot/ writes it
+/// Core written out whole, every note and name in it, as IdyllBoot/ writes it
 /// (`Link.idl`): what a lowering reads.
 pub mod k {
     use idyllic_typecheck::core::{Core, Head, Note};
