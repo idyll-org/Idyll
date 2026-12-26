@@ -7051,92 +7051,90 @@ tupleDefs l s defs pair =
 -- `#[1; 2]`, `#[1;]`, `#[;]`.
 arrayShow : (l : Lw) -> (s : Scope) -> (array : Value) -> (elem : Value) -> Maybe Symbol ! Checks
 arrayShow l s array elem =
-  case Y.typeKey l.lwTy s array of
-    Nothing -> Nothing
-    Just key0 ->
-      let key = shownAs l s key0 array
-      in (case M.lookup key (getRef l.lwShows) of
-        Just known -> (case known of { Just d -> Just d.sdShow; Nothing -> Nothing })
-        Nothing ->
-          let showS = named l.lwPackage "show" key
-          in let items = named l.lwPackage "items" key
-          in let _ =
-                   setRef l.lwShows (M.insert key (Just (ShowDefs {
-                     sdShow = showS,
-                     sdAtom = Nothing,
-                     sdItems = Just items
-                   })) (getRef l.lwShows))
-          in -- the items from `i` up to `n`, separated by "; "
-          let xs = name l "xs"
-          in let i = name l "i"
-          in let n = name l "n"
-          in let k = name l "k"
-          in let e = name l "e"
-          in let se = name l "s"
-          in let j = name l "j"
-          in let restV = name l "s"
-          in (case flatRep l s elem of
-            Nothing -> Nothing
-            Just r ->
-              let kv = Consumer.Var k
-              in let more =
+  -- (as a data type's is: an element whose type a field before it says,
+  -- `Array (VNode a _)`, is shown however that field has it)
+  let key0 = Y.shownKey l.lwTy s array
+  in let key = shownAs l s key0 array
+  in (case M.lookup key (getRef l.lwShows) of
+    Just known -> (case known of { Just d -> Just d.sdShow; Nothing -> Nothing })
+    Nothing ->
+      let showS = named l.lwPackage "show" key
+      in let items = named l.lwPackage "items" key
+      in let _ =
+               setRef l.lwShows (M.insert key (Just (ShowDefs {
+                 sdShow = showS,
+                 sdAtom = Nothing,
+                 sdItems = Just items
+               })) (getRef l.lwShows))
+      in -- the items from `i` up to `n`, separated by "; "
+      let xs = name l "xs"
+      in let i = name l "i"
+      in let n = name l "n"
+      in let k = name l "k"
+      in let e = name l "e"
+      in let se = name l "s"
+      in let j = name l "j"
+      in let restV = name l "s"
+      in (case flatRep l s elem of
+        Nothing -> Nothing
+        Just r ->
+          let kv = Consumer.Var k
+          in let more =
+                   Call
+                     items
+                     (Var xs :: Var j :: Var n :: Nil)
+                     (strBinder restV (concat (Var se :: Producer.Str "; " :: Var restV :: Nil) kv) :: Nil)
+          in let lastS = Statement.Cut (Var se) kv
+          in let u1 = name l "u"
+          in let u2 = name l "u"
+          in let next =
+                   Prim
+                     "add"
+                     (Var i :: Producer.Int 1 :: Nil)
+                     (MuTilde (bnd j I64) (Prim "eq" (Var j :: Var n :: Nil) (unitBinder u1 more :: unitBinder u2 lastS :: Nil)) :: Nil)
+          in (case showValue l s elem (Var e) (strBinder se next) False of
+            Nothing -> let _ = setRef l.lwShows (M.insert key Nothing (getRef l.lwShows)) in Nothing
+            Just shownS ->
+              let body = Prim "arrayGet" (Var xs :: Var i :: Nil) (MuTilde (bnd e r) shownS :: Nil)
+              in let _ =
+                       setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def {
+                         dfSymbol = items,
+                         dfRepVars = Nil,
+                         dfEffectVars = Nil,
+                         dfParams = bnd xs Ptr :: bnd i I64 :: bnd n I64 :: Nil,
+                         dfConts = k :: Nil,
+                         dfRow = Just noEffects,
+                         dfBody = body
+                       }))
+              in -- the whole: brackets, and a `;` after one element alone
+              let xs2 = name l "xs"
+              in let n2 = name l "n"
+              in let k2 = name l "k"
+              in let t2 = name l "s"
+              in let kv2 = Consumer.Var k2
+              in let one = concat (Producer.Str "#[" :: Var t2 :: Producer.Str ";]" :: Nil) kv2
+              in let many = concat (Producer.Str "#[" :: Var t2 :: Producer.Str "]" :: Nil) kv2
+              in let u3 = name l "u"
+              in let u4 = name l "u"
+              in let bracket =
+                       Prim
+                         "eq"
+                         (Var n2 :: Producer.Int 1 :: Nil)
+                         (unitBinder u3 many :: unitBinder u4 one :: Nil)
+              in let nonempty =
                        Call
                          items
-                         (Var xs :: Var j :: Var n :: Nil)
-                         (strBinder restV (concat (Var se :: Producer.Str "; " :: Var restV :: Nil) kv) :: Nil)
-              in let lastS = Statement.Cut (Var se) kv
-              in let u1 = name l "u"
-              in let u2 = name l "u"
-              in let next =
+                         (Var xs2 :: Producer.Int 0 :: Var n2 :: Nil)
+                         (strBinder t2 bracket :: Nil)
+              in let empty = Statement.Cut (Producer.Str "#[;]") kv2
+              in let u5 = name l "u"
+              in let u6 = name l "u"
+              in let body2 =
                        Prim
-                         "add"
-                         (Var i :: Producer.Int 1 :: Nil)
-                         (MuTilde (bnd j I64) (Prim "eq" (Var j :: Var n :: Nil) (unitBinder u1 more :: unitBinder u2 lastS :: Nil)) :: Nil)
-              in (case showValue l s elem (Var e) (strBinder se next) False of
-                Nothing ->
-                  let _ = setRef l.lwShows (M.insert key Nothing (getRef l.lwShows)) in Nothing
-                Just shownS ->
-                  let body =
-                        Prim "arrayGet" (Var xs :: Var i :: Nil) (MuTilde (bnd e r) shownS :: Nil)
-                  in let _ =
-                           setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def {
-                             dfSymbol = items,
-                             dfRepVars = Nil,
-                             dfEffectVars = Nil,
-                             dfParams = bnd xs Ptr :: bnd i I64 :: bnd n I64 :: Nil,
-                             dfConts = k :: Nil,
-                             dfRow = Just noEffects,
-                             dfBody = body
-                           }))
-                  in -- the whole: brackets, and a `;` after one element alone
-                  let xs2 = name l "xs"
-                  in let n2 = name l "n"
-                  in let k2 = name l "k"
-                  in let t2 = name l "s"
-                  in let kv2 = Consumer.Var k2
-                  in let one = concat (Producer.Str "#[" :: Var t2 :: Producer.Str ";]" :: Nil) kv2
-                  in let many = concat (Producer.Str "#[" :: Var t2 :: Producer.Str "]" :: Nil) kv2
-                  in let u3 = name l "u"
-                  in let u4 = name l "u"
-                  in let bracket =
-                           Prim
-                             "eq"
-                             (Var n2 :: Producer.Int 1 :: Nil)
-                             (unitBinder u3 many :: unitBinder u4 one :: Nil)
-                  in let nonempty =
-                           Call
-                             items
-                             (Var xs2 :: Producer.Int 0 :: Var n2 :: Nil)
-                             (strBinder t2 bracket :: Nil)
-                  in let empty = Statement.Cut (Producer.Str "#[;]") kv2
-                  in let u5 = name l "u"
-                  in let u6 = name l "u"
-                  in let body2 =
-                           Prim
-                             "arrayLen"
-                             (Var xs2 :: Nil)
-                             (MuTilde (bnd n2 I64) (Prim "eq" (Var n2 :: Producer.Int 0 :: Nil) (unitBinder u5 nonempty :: unitBinder u6 empty :: Nil)) :: Nil)
-                  in let _ = pushShow l showS xs2 k2 body2 in Just showS)))
+                         "arrayLen"
+                         (Var xs2 :: Nil)
+                         (MuTilde (bnd n2 I64) (Prim "eq" (Var n2 :: Producer.Int 0 :: Nil) (unitBinder u5 nonempty :: unitBinder u6 empty :: Nil)) :: Nil)
+              in let _ = pushShow l showS xs2 k2 body2 in Just showS)))
 
 -- What escapes a string as the REPL shows one, made the first time it is
 -- wanted.
