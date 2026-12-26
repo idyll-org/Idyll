@@ -1601,6 +1601,38 @@ fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
     );
 }
 
+// The same where the handler that resumes it twice is inside what holds the
+// value: the handler has taken the effect away, and the array is written
+// twice all the same.
+#[test]
+fn a_handler_that_resumes_twice_uses_no_linear_value_from_around_it() {
+    let m = "use Std.Collections.MArray (MArray, new, write, freeze)\n\n\
+             effect Choose where\n  @many flip : () -> Bool\n\n\
+             data Tree = Leaf (Array Int) | Node Tree Tree\n\n";
+    let held = |src: &str| rejected(src).iter().filter(|e| e.contains("held where an operation may be resumed more than once")).count();
+    let twice = "flip _ k -> Tree.Node (k True) (k False)";
+    let f = |body: &str, clauses: &str| format!("{m}f : (m : MArray Int) -> Tree\nf m = handle {body} with\n  {clauses}\n\nf (new 2 0)\n");
+    // in what is handled, after the operation
+    assert_eq!(held(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {twice}"))), 1);
+    // in the `return` clause, which each resumption ends with
+    assert_eq!(held(&f("(if flip () then () else ())", &format!("return u -> Tree.Leaf (freeze (write m 0 1))\n  {twice}"))), 1);
+    // and so with one bound by a `let` around it
+    let bound = format!("{m}g : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  {twice}\n\ng ()\n");
+    assert_eq!(held(&bound), 1);
+    // resumed once, it is used once
+    let once = "flip _ k -> k True";
+    assert_eq!(value(&f("(if flip () then freeze (write m 0 1) else freeze m)", &format!("return x -> Tree.Leaf x\n  {once}"))), "Leaf #[1; 0]");
+    // and so in a function that performs it, whoever handles it
+    let run = "run : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\n";
+    assert_eq!(held(&format!("{m}{run}f : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n")), 1);
+    assert_eq!(held(&f("t ()", &format!("return x -> Tree.Leaf x\n  {twice}")).replace("f m = ", "f m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in ")), 1);
+    // and nothing is said of one that is made inside, or is not linear
+    assert_eq!(
+        value(&format!("{m}{run}f : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n")),
+        "Node (Leaf #[5; 0]) (Leaf #[6; 0])"
+    );
+}
+
 #[test]
 fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
     // a function or constructor generic in the type of what it erases,

@@ -22,10 +22,11 @@ Every release is meant to have an Apple-silicon build
 (`idyll-aarch64-apple-darwin.tar.gz` and
 `idyll-fmt-aarch64-apple-darwin.tar.gz`). GitHub's macOS arm64 runners are
 at times too few, and a job that no runner takes is cancelled after a
-quarter of an hour. A nightly or edge build is therefore made for Apple
-silicon on an Intel Mac, since one is nearly always free: it is built and
-checked there, but not run, as the Android build is. A version is built and
-tested on Apple silicon itself. So that one missing runner does not stop a
+quarter of an hour. Every build is therefore made for Apple silicon on an
+Intel Mac, since one is nearly always free: it is built and checked there,
+but not run, as the Android build is. A version's is then run on Apple
+silicon by a job of its own (`apple-check`), which the release does not wait
+for: look at it after a release, and cut the next version if it failed. So that one missing runner does not stop a
 release, `release.yml` builds Apple silicon in a job of its own (`apple`),
 and when that job is cancelled, the release is still published with the
 other targets, as long as each required one (x86_64 Linux and Windows) and
@@ -36,8 +37,8 @@ holds the release up, as a required target's failure does.
 `apple.yml` then fills it in. Every half hour, whenever `edge`, `nightly` or
 `release` finishes, and by hand (for one tag, or all), it looks for an
 `edge`, `nightly` or `v*` release (a version's only if its commit is on
-`master`) that lacks the Apple-silicon archives, builds them on the runner
-`release.yml` would from the commit the release's tag points at, with the same
+`master`) that lacks the Apple-silicon archives, builds them on an Intel Mac
+from the commit the release's tag points at, with the same
 steps as `release.yml` (`.github/actions/build`) and the same version string
 (the channel, and the day and commit of the release's name), and, in a job
 of its own that alone may write, attaches them to that release by its id,
@@ -93,7 +94,10 @@ So a stable Idyll never depends on a moving nightly.
        gh workflow run cut-release.yml --repo idyll-org/Glade -f version=0.1.0
 
 2. In this repository, in one pull request: set `version` in
-   `idyll-driver/Cargo.toml`, and `release/requires.stable` to the runtimes
+   `idyll-driver/Cargo.toml`, `idyll-eval/Cargo.toml` and
+   `compiler/Cargo.toml` (and their `Cargo.lock`s), write
+   `release/notes/X.Y.Z.md` if the version wants more said than the list of
+   its pull requests, and set `release/requires.stable` to the runtimes
    of step 1.
 3. Once it has merged, cut it from `master`:
 
@@ -122,11 +126,14 @@ So a stable Idyll never depends on a moving nightly.
 - the Glade and Silo that `release/requires.stable` names are released.
 
 It builds every target, smoke-tests the builds it can run, and publishes the
-release (without Apple silicon's archives, which follow, when no macOS arm64
-runner was free; see above) with GitHub's list of the pull requests merged since the version
-before. A version with a pre-release part (`0.2.0-beta.1`) is published as a
-pre-release, which `idyllup install` does not take; any other becomes the
-latest.
+release (without Apple silicon's archives, which follow, when no Mac was free; see
+above) as the latest. Its notes are `release/notes/X.Y.Z.md`, if that is
+there, then GitHub's list of the pull requests merged since the version
+before.
+
+There are no alphas, betas or release candidates: what comes before a
+version is a nightly or an edge build, and `release.yml` refuses a version
+with a pre-release part (`0.2.0-beta.1`).
 
 idyllup is released the same way from its repository (its `release.yml`
 checks that the tag is its `Cargo.toml` version).
@@ -134,4 +141,5 @@ checks that the tag is its `Cargo.toml` version).
 ## The alpha
 
 `v0.1.0-alpha` was a rolling release: one tag, moved and rebuilt by hand.
-It is left as it is; the first version is the release after it.
+It is left as it is, and there will not be another; the first version,
+0.1.0, is the release after it.

@@ -715,7 +715,7 @@ impl Checker {
                 self.neutral_sort(ty, sp)
             }
             Value::Opaque(u, _, sp) => {
-                let ty = self.constants.get(u)?.clone();
+                let (ty, sp) = self.constant_at(*u, sp)?;
                 self.neutral_sort(ty, sp)
             }
             _ => None,
@@ -723,7 +723,7 @@ impl Checker {
     }
 
     /// The universe of a neutral type, from the type of its head.
-    fn neutral_sort(&self, mut ty: Rc<Value>, sp: &Spine) -> Option<Level> {
+    fn neutral_sort(&self, mut ty: Rc<Value>, sp: &[Elim]) -> Option<Level> {
         for elim in sp {
             let forced = self.force(ty);
             ty = match (elim, &*forced) {

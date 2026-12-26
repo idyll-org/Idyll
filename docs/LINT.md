@@ -36,7 +36,7 @@ finds nothing.
 | `ctor-prefix` | constructors don't repeat their type's name | warning | rename, private types only |
 | `codata-case` | codata destructors are upper case | warning | rename, private types only |
 | `compare-plus-one` | `x < y + 1` on `Int` is `x <= y` | warning | safe on a literal, unsafe otherwise |
-| `pipe` | a chain of three or more calls on one value is written with `\|>` | warning | safe where the steps are given values, unsafe otherwise |
+| `pipe` | a chain of three or more calls on one value is written with `\|>` | warning, hint without a safe fix | safe where the steps are given values, unsafe otherwise |
 | `unused-binder` | a type names an argument only when a later part of it uses the name | warning | safe |
 | `default-grade` | the grade `[]` is written only where the binder wouldn't have it anyway | warning | safe |
 
@@ -111,6 +111,25 @@ piped, and that call is the chain's value, when it is:
   index, a count or an offset into them, as `i` in `S.take s i`. An `Int`
   that is the data, `n |> abs |> showInt`, is piped.
 
+Further out, a call is given the data the calls work on, as a method is
+called on its object, and the chain on the data stops at a call that is
+given something else, which is then the value (the chains the sweep kept
+nested, Chris, 2026-12-26: "Tighten the pipe lint"):
+
+- a function, a predicate or a handler: `comma (runUntil isComma)`,
+  `router (V.singleton (Router.get "/" handler))`;
+- an `Int` or a `Nat` given beside other arguments, a bound or an index:
+  `V.range 0 (V.len xs)`, so `V.range 0 (V.len xs) |> V.map f |> V.toArray`
+  pipes the range, not its length;
+- given beside another value of its type: `combine a b`, `alt p q`;
+- given beside a value of the type the call gives, which it adds to: the
+  element in `V.pushBack acc x`, `arraySet xs i v`;
+- for the innermost call, given beside a name of a type of its own that is
+  not a function's: `c` in `preCompare v c`.
+
+A literal, a constructor and a function given beside it are none of these:
+`S.join "" xs`, `V.map f xs`.
+
 What is left has to be three calls still. The value has to be a name, a
 call or a field: `f x` checks `x` against what `f` takes, where `x |> f`
 works out `x`'s type from `x` alone, which a lambda, a sequence or an
@@ -172,8 +191,10 @@ lambda bound by `let` or `where`, an equation with no signature): the
 checker works its effects out from its body, and `|>`'s effect, a variable
 of its own, would be left unknown there.
 
-`pipe` is a warning, and CI does not deny it yet: it will once its sweep
-of idyll-org has merged, as for the other rules.
+`pipe` is a warning only where its fix is safe, so that `idyll lint --fix`
+makes what it asks for; where the fix is unsafe, or there is none, it is a
+hint. Its sweep of idyll-org has merged, and Idyll's CI denies it over
+`lib`, `examples` and `bindings`, what the sweep covered.
 
 ### `repeated-path`
 

@@ -87,8 +87,9 @@
 //!   for good.  That is what keeps unification terminating, and it is why
 //!   the SCC pass runs first: only genuinely recursive definitions pay the
 //!   price, while non-recursive definitions stay transparent.  A recursive
-//!   definition nested under a binder is identified by its binding site,
-//!   so two instantiations of it are not told apart, and it never unfolds.
+//!   definition nested under a binder is identified by its binding site and
+//!   what it goes by of what is around it (see [`around`]), and it never
+//!   unfolds.
 //!
 //! * Pattern matching is dependent (see [`matching`]), except that a
 //!   `case` with no expected type has a result type that does not depend
@@ -101,6 +102,7 @@
 //!
 //! * There is no syntax for giving an implicit argument explicitly.
 
+mod around;
 mod auto;
 mod closing;
 mod compact;
@@ -109,7 +111,9 @@ pub mod grade;
 mod elab;
 mod eval;
 mod exports;
+mod follow;
 pub mod handlers;
+mod judging;
 mod linear;
 mod literals;
 mod nats;
@@ -550,11 +554,17 @@ pub enum TypeErrorKind {
     /// the type of a `let`'s body mentions a variable whose definition has
     /// effects, and so has no value the type could mean
     EffectfulLetEscapes(String),
+    /// a part of what is there (`part`: an alternative, a handler's clause)
+    /// has effects told by what is bound in it alone, `Exn t` with the `t` of
+    /// what was matched, which mean nothing outside it
+    EffectEscapes { part: &'static str, effects: Rc<Core> },
     /// a recursive definition the termination checker cannot see ending,
     /// whose type does not say `! Div`
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
     MayNotTerminate(String, termination::Counted),
+    /// an instance, of this, a method of which is not seen to end
+    InstanceMayNotTerminate(Rc<Core>),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -683,6 +693,73 @@ pub fn diagnostics(errors: &[TypeError], spans: &SpanTable) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+impl TypeErrorKind {
+    /// Each type (or grade, or row) it shows.
+    fn each_type(&mut self, f: &mut dyn FnMut(&mut Rc<Core>)) {
+        use TypeErrorKind::*;
+        match self {
+            Mismatch { expected: a, actual: b }
+            | BinderMismatch { expected: a, given: b }
+            | BinderGradeMismatch { expected: a, given: b, .. }
+            | DotMismatch { expected: a, given: b }
+            | HoleSolved { ty: a, solution: b }
+            | UsageMismatch { used: a, allowed: b, .. }
+            | FieldUsage { used: a, allowed: b, .. }
+            | LinearUsage { ty: a, used: b, .. }
+            | IndexUnificationStuck { lhs: a, rhs: b }
+            | EffectNotAllowed { effects: a, allowed: b }
+            | EffectTwice { first: a, second: b, .. } => {
+                f(a);
+                f(b);
+            }
+            NotAFunction(a)
+            | NoImplicitArgument(a)
+            | NoInstance { wanted: a, .. }
+            | AmbiguousInstance { wanted: a, .. }
+            | UnknownInstance(a)
+            | NoAutoArgument(a)
+            | OrphanInstance { instance: a, .. }
+            | OverlappingInstances { instance: a, .. }
+            | NotOneOfTheRecords { ty: a, .. }
+            | HoleUnsolved(a)
+            | LinearBox(a)
+            | LinearAcrossMany { ty: a, .. }
+            | LinearInstance { ty: a, .. }
+            | Uncompactable { ty: a, .. }
+            | LinearTopLevel { ty: a, .. }
+            | NotABox(a)
+            | NotADataType(a)
+            | NotAConstructorOf { data: a, .. }
+            | NotCodata(a)
+            | NoSuchDestructor { data: a, .. }
+            | TooManyPatterns(a)
+            | CannotSplit(a)
+            | DataKindNotType(a)
+            | UniverseTooLarge { solution: a, .. }
+            | MayHaveEffect { row: a, .. }
+            | ImpureType(a)
+            | ImpureArgument { effects: a, .. }
+            | UnhandledEffects(a)
+            | AmbiguousHandler { row: a, .. }
+            | ResumedEffects { row: a, .. }
+            | ManyEffectsInRow { row: a, .. }
+            | NotASequence(a)
+            | MainType(a)
+            | TestType { ty: a, .. } => f(a),
+            SignatureLeavesOut { ty, .. } => ty.iter_mut().for_each(f),
+            NoMeaning { wanted, .. } | AmbiguousName { wanted, .. } => wanted.iter_mut().for_each(f),
+            Goal { ty, context, .. } => {
+                f(ty);
+                for (_, ty, grade) in context {
+                    f(ty);
+                    grade.iter_mut().for_each(&mut *f);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl TypeError {
@@ -1032,6 +1109,9 @@ impl TypeError {
             TypeErrorKind::EffectfulLetEscapes(name) => Diagnostic::error("a type cannot depend on this")
                 .label(here, format!("the type of this depends on {name}, whose definition has effects"))
                 .help("give the whole a type annotation that does not mention it"),
+            TypeErrorKind::EffectEscapes { part, effects } => Diagnostic::error("effects known only inside")
+                .label(here, format!("{part} has the effects {effects}, and what that is, is known only inside it"))
+                .help("handle them inside it"),
             TypeErrorKind::MayNotTerminate(name, counted) => {
                 let d = Diagnostic::error(format!("{name} may not terminate")).label(
                     here,
@@ -1057,6 +1137,9 @@ impl TypeError {
                     termination::Counted::Up | termination::Counted::No => div,
                 })
             }
+            TypeErrorKind::InstanceMayNotTerminate(of) => Diagnostic::error(format!("instance {of} may not terminate"))
+                .label(here, "a method of it calls itself, or may, and no argument gets smaller on every round")
+                .help("a method that may not end says so in the trait, with ! Div on its type; @terminating before the instance says that this one does end, though it cannot be seen to"),
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))
@@ -1226,10 +1309,11 @@ enum Entry {
     /// A context slot, by level.  Several names can share one: see
     /// [`Binder::key`].
     Local(Lvl),
-    /// A recursive definition: a constant, with no slot. The constant's own
-    /// unique is the name's, but for a copy of one (see
+    /// A recursive definition: a constant, with no slot; and, of one inside
+    /// another, what a reference to it is applied to first (see [`around`]).
+    /// The constant's own unique is the name's, but for a copy of one (see
     /// [`Checker::declare_recursive`]).
-    Opaque(usize, VTy),
+    Opaque(usize, VTy, around::Around),
 }
 
 /// The typing context.
@@ -1436,10 +1520,10 @@ impl Ctx {
 
     /// Declare a recursive definition, the constant `unique`: nameable, but
     /// with no slot and no value.
-    fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy) -> Ctx {
+    fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy, around: around::Around) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(unique, ty));
+            next.names.insert(u, Entry::Opaque(unique, ty, around));
         }
         next
     }
@@ -1459,7 +1543,14 @@ impl Ctx {
             Entry::Local(lvl) => {
                 (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), self.slot_ty(*lvl).clone(), self.binders[*lvl].key.unwrap_or(unique))
             }
-            Entry::Opaque(constant, ty) => (Rc::new(Core::Opaque(*constant, x.text.clone())), ty.clone(), unique),
+            Entry::Opaque(constant, ty, around) => {
+                let given = |l: &Option<Lvl>| match l {
+                    Some(l) => Core::Var(self.lvl - l - 1, self.slot_name(*l).clone()),
+                    None => Core::Lit(idyllic_ast::Lit::Unit),
+                };
+                let constant = Rc::new(Core::Opaque(*constant, x.text.clone()));
+                (around.iter().fold(constant, |f, l| Rc::new(Core::App(f, Rc::new(given(l))))), ty.clone(), unique)
+            }
         })
     }
 
@@ -1524,6 +1615,22 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: persistent::Shared<Vec<RecDef>>,
+    /// where each is in that, as far as was looked; those of the packages
+    /// depended on; and what was found of them (see [`judging`])
+    rec_index: std::cell::RefCell<(usize, HashMap<usize, usize>)>,
+    recursions: Rc<Vec<judging::Recursions>>,
+    definitions: std::cell::RefCell<HashMap<usize, Rc<judging::Definition>>>,
+    /// whether a group's calls are being looked for now
+    judged: std::cell::Cell<bool>,
+    /// the recursive definitions inside others, this package's and those it
+    /// depends on, with something around them: how much a reference to each
+    /// is applied to first (see [`around`])
+    around: persistent::Shared<HashMap<usize, usize>>,
+    /// the types of those of the packages it depends on that give types, as
+    /// functions of what is around them
+    families: persistent::Shared<HashMap<usize, Rc<Value>>>,
+    /// this package's, where each is
+    inner: persistent::PMap<Rc<around::Inner>>,
     /// the next of the module's uniques, for what checking makes more of (see
     /// [`Checker::declare_recursive`])
     next_unique: usize,
@@ -1700,13 +1807,13 @@ pub struct Checker {
     hint_heads: Rc<std::cell::RefCell<auto::HintHeads>>,
     deferred_autos: Vec<auto::DeferredAuto>,
     /// The package's hints declared by their signatures before any
-    /// definition is checked, and not yet checked themselves; the
-    /// top-level group being checked; and each time a search there took
-    /// one of them, the group's definitions with it (see
-    /// [`TypeCheckResult::ahead`]).
-    ahead: HashSet<usize>,
+    /// definition is checked, and whether each is still to be checked
+    /// itself; the top-level group being checked; and each time a search
+    /// there took one of them, the group's definitions with it, and whether
+    /// it was (see [`TypeCheckResult::ahead`]).
+    ahead: HashMap<usize, bool>,
     top_group: Vec<usize>,
-    ahead_uses: Vec<(usize, usize)>,
+    ahead_uses: Vec<(usize, usize, bool)>,
     /// how many of those at the front are known to wait still (see
     /// [`auto::Waiting`])
     autos_waiting: auto::Waiting,
@@ -1948,9 +2055,9 @@ pub struct TypeCheckResult {
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
-    /// Each search that took one of the package's hints before that hint
-    /// was checked, as the definition it was made in and the hint: a
-    /// definition and the hint it needs, which the dependency order did not
+    /// Each search that took one of the package's hints, as the definition
+    /// it was made in and the hint, if one took a hint before that hint was
+    /// checked: a definition and the hint it needs, which the dependency order did not
     /// see, as a search finds what nothing names. Hints are declared by
     /// their signatures before anything is checked, so that what wants one
     /// finds it whatever order they are written in; but what uses a hint
@@ -2045,6 +2152,13 @@ fn check_module_as(
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new().into(),
+        rec_index: Default::default(),
+        recursions: Default::default(),
+        definitions: Default::default(),
+        judged: Default::default(),
+        around: HashMap::new().into(),
+        families: HashMap::new().into(),
+        inner: persistent::PMap::new(),
         next_unique: m.uniques.1,
         ctors: HashMap::new().into(),
         dtors: HashMap::new().into(),
@@ -2053,7 +2167,7 @@ fn check_module_as(
         positive_params: HashMap::new().into(),
         covariant_params: HashMap::new().into(),
         natives: HashMap::new(),
-        terminating: m.terminating.clone(),
+        terminating: m.terminating.difference(&m.judged).copied().collect(),
         linear: false,
         constants: HashMap::new().into(),
         linear_datas: HashMap::new(),
@@ -2103,7 +2217,7 @@ fn check_module_as(
         match_patterns: m.match_patterns.clone(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
-        ahead: HashSet::new(),
+        ahead: HashMap::new(),
         top_group: Vec::new(),
         ahead_uses: Vec::new(),
         autos_waiting: Default::default(),
@@ -2261,7 +2375,7 @@ fn check_module_as(
             // (its type shown with what is not known of it as unknown)
             tc.settle_definition();
             let ty = tc.quote(ctx.lvl, ty);
-            tc.close_definition(&ctx, &[]);
+            tc.close_definition(&ctx, &[], &[]);
             Some((core, ty))
         }
         // `main ()`
@@ -2291,7 +2405,7 @@ fn check_module_as(
     // instances of traits: where they live, and that no two overlap
     tc.check_instances(&ctx, m);
     tc.linear_top_level(&ctx, &m.groups, &owed, uses);
-    tc.close_definition(&ctx, &[]);
+    tc.close_definition(&ctx, &[], &[]);
     // the prelude's own definitions, which come first
     let prelude_lets: Vec<(String, Rc<Core>)> = m
         .groups
@@ -2330,7 +2444,7 @@ fn check_module_as(
     let catalog: Vec<Declared> = declared
         .iter()
         .filter_map(|(id, name, unique, kind, prelude)| {
-            let ty = tc.node_types.get(id.0)?.clone()?;
+            let ty = tc.without_around(tc.node_types.get(id.0)?.as_ref()?);
             Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty, prelude: *prelude })
         })
         .collect();
@@ -2398,8 +2512,14 @@ fn check_module_as(
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
-    let rec_defs = std::mem::take(&mut tc.rec_defs).into_inner();
+    let mut rec_defs = std::mem::take(&mut tc.rec_defs).into_inner();
     let mut compiled = tc.compile_package(m, &ctx, &lets, body, &rec_defs, meta_solutions.clone());
+    // (what is left of it is to run, or to show: see [`around`])
+    rec_defs.iter_mut().for_each(|d| d.core = tc.without_around(&d.core));
+    let program = program.map(|p| tc.without_around(&p));
+    let body_type = body_type.map(|ty| tc.without_around(&ty));
+    let prelude_lets = prelude_lets.into_iter().map(|(x, rhs)| (x, tc.without_around(&rhs))).collect();
+    let meta_solutions = meta_solutions.iter().map(|c| c.as_ref().map(|c| tc.without_around(c))).collect();
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
     compiled.symbols = symbols
@@ -2420,7 +2540,7 @@ fn check_module_as(
     let ctors = (*tc.ctors).clone();
     let dtors = (*tc.dtors).clone();
     let ops = (*tc.ops).clone();
-    let node_types = tc.node_types.iter().cloned().collect();
+    let node_types = tc.node_types.iter().map(|ty| ty.as_ref().map(|ty| tc.without_around(ty))).collect();
     let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
     let metas = tc.metas.iter().cloned().collect();
     let mut errors = std::mem::take(&mut tc.errors);
@@ -2429,6 +2549,7 @@ fn check_module_as(
             *expected = tc.solved_in(expected);
             *actual = tc.solved_in(actual);
         }
+        tc.show_as_written(&mut e.kind);
     }
     TypeCheckResult {
         body_type,
@@ -2455,7 +2576,10 @@ fn check_module_as(
         extracts: m.extracts.clone(),
         pure,
         catalog,
-        ahead: std::mem::take(&mut tc.ahead_uses),
+        ahead: match std::mem::take(&mut tc.ahead_uses) {
+            uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
+            _ => Vec::new(),
+        },
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }

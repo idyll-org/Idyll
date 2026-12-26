@@ -1181,6 +1181,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
                 uses: Vec::new(),
                 visibility: Vec::new(),
                 terminating: Vec::new(),
+                judged: Vec::new(),
                 tests: Vec::new(),
                 exports: Vec::new(),
                 extracts: Vec::new(),
