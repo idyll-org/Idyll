@@ -441,14 +441,16 @@ says which step the cursor is in, `tour · step 7 of 68`.
 
 **The try box.** At the bottom, above the prompt, as a lesson's answer box
 is, a box for code to try. As it is typed, its type is said in the box's
-title (`: Int`, or what a declaration declares), its border neutral; the
-worker is asked one question at a time, and an answer about text since
-typed over is dropped and the box's text then asked about, so keys never
-wait. `Enter` runs it as the prompt runs an entry, in the prompt's session
+title (`: Int`, or what a declaration declares), its border neutral, and
+the code is coloured as a cell's is; the worker is asked one question at a
+time, and an answer about text since typed over is dropped and the box's
+text then asked about (what it still begins with keeps its colours
+meanwhile), so keys never wait. `Enter` runs it as the prompt runs an entry, in the prompt's session
 (the section's code, and what was tried before, so a declaration tried is
 kept): the border turns green (`✓ ran`) when it ran, and red, with the
 first line of why, when it did not, until it is changed, and what it came
-to is shown above the box, as an entry's is. The text stays, to change and
+to is shown above the box, as an entry's is (`42 : Int`, coloured as the
+line REPL colours it, as an `eval` cell's output is). The text stays, to change and
 run again; `↑` `↓` go through what was tried, and `:t E` works there too.
 Nothing runs before `Enter`, so code with effects (`putStrLn`,
 `intBetween`) runs only when asked. While it runs, the title says so;

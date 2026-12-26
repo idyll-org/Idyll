@@ -47,7 +47,9 @@ from the document goes to it, `Tab` in it to the prompt, `Esc` back to the
 document. As it is typed, the worker is asked its type at once, one
 question at a time, an answer about text since typed over dropped and the
 box's text then asked (and asked again when the notebook is read again): the title shows `: T` while it checks, and nothing while it
-does not (yet); the border stays neutral. `Enter` runs it, as the prompt
+does not (yet); the border stays neutral. The answer brings the box's
+tokens too, so what is typed is coloured as a cell is (what the text still
+begins with keeps its colours until the next answer). `Enter` runs it, as the prompt
 runs an entry, in the prompt's session (the section's code, and what was
 tried before): the border turns green when it ran, red when it did not,
 with the first line of why in the title, and what it came to is shown
