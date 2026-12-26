@@ -1,14 +1,14 @@
-//! boot/'s table of natives (`boot/src/Natives.idl`) is written out from
+//! IdyllBoot/'s table of natives (`IdyllBoot/src/Natives.idl`) is written out from
 //! `Native::all()`: this test writes it out again and holds the file to it,
 //! so that a native added or changed here is added or changed there in the
-//! same change, rather than found later by boot/'s differential tests.
+//! same change, rather than found later by IdyllBoot/'s differential tests.
 //!
 //! Only the table is written out (the lines after `table =`, to `Nil`), set
-//! out as `idyll fmt` sets it out; the rest of the file is boot/'s own. To write it out again:
+//! out as `idyll fmt` sets it out; the rest of the file is IdyllBoot/'s own. To write it out again:
 //!
 //!     IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table
 //!
-//! It needs neither `silo` nor a build of boot/.
+//! It needs neither `silo` nor a build of IdyllBoot/.
 
 use std::path::PathBuf;
 
@@ -17,7 +17,7 @@ use idyllic_builtins::Native;
 /// The widest a line of the table is, `" ++` and all.
 const WIDTH: usize = 100;
 
-/// What a native is, as boot/'s `NativeKind` has it.
+/// What a native is, as IdyllBoot/'s `NativeKind` has it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Kind {
     is_type: bool,
@@ -81,7 +81,7 @@ fn render() -> String {
     set_out(&out)
 }
 
-/// The table as `idyll fmt` sets it out, as it is in boot/, which CI holds
+/// The table as `idyll fmt` sets it out, as it is in IdyllBoot/, which CI holds
 /// to `idyll fmt --check`.
 fn set_out(table: &str) -> String {
     let item = format!("table =\n{table}");
@@ -91,7 +91,7 @@ fn set_out(table: &str) -> String {
 
 #[test]
 fn boots_table_of_natives_is_native_all() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../boot/src/Natives.idl");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../IdyllBoot/src/Natives.idl");
     let file = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("no {} ({e})", path.display()));
     let start = file.find("\ntable =\n").map(|i| i + "\ntable =\n".len());
     let start = start.unwrap_or_else(|| panic!("{}: no line `table =`", path.display()));
@@ -116,8 +116,8 @@ fn boots_table_of_natives_is_native_all() {
     }
     let first = old.lines().zip(new.lines()).position(|(a, b)| a != b).unwrap_or(old.lines().count().min(new.lines().count()));
     panic!(
-        "boot/src/Natives.idl's table of natives is not `Native::all()` (idyllic-builtins): a native \
-         was added or changed in Rust and not in boot/.\nFirst difference, at line {} of the table:\n  \
+        "IdyllBoot/src/Natives.idl's table of natives is not `Native::all()` (idyllic-builtins): a native \
+         was added or changed in Rust and not in IdyllBoot/.\nFirst difference, at line {} of the table:\n  \
          file:     {}\n  expected: {}\nTo write the table out again (the rest of the file is kept), from compiler/:\n  \
          IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table",
         first + 1,

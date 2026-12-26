@@ -1,21 +1,21 @@
-# Porting codata and copatterns to boot/
+# Porting codata and copatterns to IdyllBoot/
 
 *Written 2026-12-23, with Phases B and C of [CODATA.md](CODATA.md) built in
-the Rust compiler (`compiler/`). This is the list of what boot/ needs to match
-it, file by file. Nothing here is built in boot/ yet.*
+the Rust compiler (`compiler/`). This is the list of what IdyllBoot/ needs to match
+it, file by file. Nothing here is built in IdyllBoot/ yet.*
 
 The Rust change is one feature cut across every stage, so the port goes in
 the same order: each stage below can be compared with the Rust compiler's
 (`tests/boot.rs`) once the stages before it agree. **None of the shared
 corpus (`compiler/idyllic/tests/corpus/*.txt`), TUTORIAL.md's sessions,
 `lib/`, `examples/` or `bench/` uses codata yet,** so the comparisons stay
-green while boot/ has none of it. The first program with `codata` added to
+green while IdyllBoot/ has none of it. The first program with `codata` added to
 any of those breaks them until this port lands. The Rust tests of the
 feature are `compiler/idyllic/tests/codata.rs` and
 `idyll-eval/tests/codata.rs`; their programs are the ones to add to the
-corpus when boot/ has caught up.
+corpus when IdyllBoot/ has caught up.
 
-Two things change for every program, codata or not, and boot/ has to
+Two things change for every program, codata or not, and IdyllBoot/ has to
 follow them first:
 
 - **`codata` and `cocase` are keywords**, so a program that used either as
@@ -343,7 +343,7 @@ lambdas use.
 ## The reference interpreter
 
 `idyll-eval` is Rust only, and has `Value::Object { env, methods }`,
-`Value::Dtor`, `Frame::Proj` for codata. boot/ has nothing to port there.
+`Value::Dtor`, `Frame::Proj` for codata. IdyllBoot/ has nothing to port there.
 
 ## Order and checks
 

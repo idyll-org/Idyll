@@ -24,7 +24,14 @@
 //! arguments (`S.take s i`), that call is the value ([`is_data`]). The
 //! value is a name, a call or a field: `f x` checks `x` against what `f`
 //! takes, but `x |> f` works out `x`'s type from `x` alone, which a lambda,
-//! a sequence or an operator such as `::` may not give.
+//! a sequence or an operator such as `::` may not give. Further out, the
+//! chain stops at a call given something other than the data: a function,
+//! a bound or an index beside other arguments, a second value of a kind, or
+//! an element added to what the call gives ([`takes_data`]; Chris,
+//! 2026-12-26: "Tighten the pipe lint").
+//!
+//! A finding is a warning where its fix is safe, and a hint otherwise, so
+//! that CI denying the rule asks only for what `idyll lint --fix` makes.
 //!
 //! Two places the checker would not take a chain the types allow: a call
 //! of the function the chain is in is no step (given to `|>`, it is a
@@ -60,7 +67,7 @@
 
 use crate::syntax::{self, column, is_token, kids, reindent, text, unwrap};
 use crate::{Context, Facts};
-use idyllic_diagnostics::{Applicability, Diagnostic, Edit, Fix};
+use idyllic_diagnostics::{Applicability, Diagnostic, Edit, Fix, Severity};
 use idyllic_format::tree::{Branch, Kind, Syntax};
 use idyllic_span::Span;
 use std::collections::HashSet;
@@ -391,10 +398,18 @@ fn chain<'t>(cx: &Rule<'_>, app: &'t Branch, defs: &[&str]) -> Option<Chain<'t>>
         return None;
     }
     written.truncate(typed);
-    // (what the innermost call is given is no data the calls work on, so it
-    // is not piped: that call is the value, `S.take n i |> S.toInt |> ..`)
-    while written.len() >= LEAST && !is_data(cx, written.last()?.1, &written.last()?.0) {
-        written.pop();
+    // (what a call is given is no data the calls work on: the chain on the
+    // data stops at that call, which is the value, `S.take n i |> S.toInt
+    // |> ..`; what is inside it may be a chain of its own)
+    let whole = Syntax::Branch(app.clone());
+    while let Some(k) = (0..written.len()).find(|&k| {
+        let at = if k == 0 { &whole } else { written[k - 1].1 };
+        !takes_data(cx, at, &written[k].0, written[k].1, k + 1 == written.len())
+    }) {
+        written.truncate(k);
+        if written.len() < LEAST {
+            return None;
+        }
     }
     if written.len() < LEAST {
         return None;
@@ -451,6 +466,92 @@ fn is_data(cx: &Rule<'_>, value: &Syntax, first: &Step<'_>) -> bool {
         Some("Int" | "Nat") => first.args.is_empty(),
         _ => true,
     }
+}
+
+/// Whether the call `at`, the step `step` given `input`, takes the data
+/// the calls work on as `input`, as an object language's method is called
+/// on the object (Chris, 2026-12-24, and the chains he kept nested when the
+/// sweep made them: docs/LINT.md). Not where `input` is:
+///
+/// - for the innermost call, no data ([`is_data`]), or given beside a value
+///   of a type of its own that is not a function's: `preCompare v c`'s `v`;
+/// - a function, a predicate or a handler: `comma (runUntil isComma)`;
+/// - an `Int` or a `Nat` given beside other arguments, a bound or an index:
+///   `V.range 0 (V.len xs)`, `V.getOr d kids (fst r)`;
+/// - given beside another value of its type: `combine a b`, `alt p q`;
+/// - given beside a value of the type the call gives, which it adds to:
+///   `V.pushBack acc x`, `arraySet xs i v`.
+///
+/// A literal, a constructor and a function given beside it are none of
+/// these: `S.join "" xs`, `M.insert k v m` with a `String` key, `V.map f xs`.
+fn takes_data(cx: &Rule<'_>, at: &Syntax, step: &Step<'_>, input: &Syntax, innermost: bool) -> bool {
+    let src = cx.cx.text;
+    if innermost && !is_data(cx, input, step) {
+        return false;
+    }
+    let Some(given) = type_of(cx, input) else { return true };
+    if is_function(&given) {
+        return false;
+    }
+    if matches!(short(&given), "Int" | "Nat") && !step.args.is_empty() {
+        return false;
+    }
+    let gives = type_of(cx, at);
+    for a in &step.args {
+        if literalish(src, a) {
+            continue;
+        }
+        let Some(t) = type_of(cx, a) else { continue };
+        if is_function(&t) {
+            continue;
+        }
+        if t == given {
+            return false;
+        }
+        if gives.as_deref() == Some(t.as_str()) && t != given {
+            return false;
+        }
+        let bare = unwrap(syntax::unparen(a, src));
+        if innermost && bare.kind() == Kind::Name && !primitive(&t) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The checker's type of `s`, if it has one.
+fn type_of(cx: &Rule<'_>, s: &Syntax) -> Option<String> {
+    let bare = unwrap(syntax::unparen(s, cx.cx.text));
+    cx.cx.facts.type_at(Span::new(syntax::start(bare), syntax::end(bare))).map(|t| t.trim().to_string())
+}
+
+/// Whether a printed type is a function's: an arrow at its top.
+fn is_function(ty: &str) -> bool {
+    binders(ty).len() > 1
+}
+
+/// A printed type's name without its module's path.
+fn short(ty: &str) -> &str {
+    ty.rsplit('.').next().unwrap_or(ty)
+}
+
+/// Whether a printed type is one of the builtin types of plain values.
+fn primitive(ty: &str) -> bool {
+    matches!(short(ty), "Int" | "Nat" | "Bool" | "Char" | "Float" | "String" | "Byte" | "Unit" | "()")
+}
+
+/// Whether `s` is written as a constant: a literal, or a constructor alone
+/// or given arguments.
+fn literalish(src: &str, s: &Syntax) -> bool {
+    let bare = unwrap(syntax::unparen(s, src));
+    if matches!(bare.kind(), Kind::Number | Kind::CharLit | Kind::StrLit | Kind::SeqA) || matches!(text(bare, src), "()" | "[]") {
+        return true;
+    }
+    let head = match syntax::branch(bare) {
+        Some(b) if b.kind == Kind::App => kids(b).first().copied(),
+        _ => Some(bare),
+    };
+    head.is_some_and(|h| is_constructor(src, h))
 }
 
 /// What a parenthesised argument holds, if it is nothing but an
@@ -784,15 +885,18 @@ fn report(cx: &Rule<'_>, app: &Branch, parent: Option<&Branch>, chain: &Chain<'_
     let commented = !syntax::comments(app, src).is_empty();
     if commented {
         d = d.help("a comment sits inside the chain: move it, and the fix can be made");
+        d.severity = Severity::Hint;
         out.push(d);
         return;
     }
     if scope.inferred {
         d = d.help("it is in a function with no signature, whose effects `|>` would leave unknown: give it one, and the fix can be made");
+        d.severity = Severity::Hint;
         out.push(d);
         return;
     }
     let Some(new) = piped(src, app, chain, parens) else {
+        d.severity = Severity::Hint;
         out.push(d);
         return;
     };
@@ -800,6 +904,7 @@ fn report(cx: &Rule<'_>, app: &Branch, parent: Option<&Branch>, chain: &Chain<'_
     let safe = chain.steps.iter().all(|s| s.values);
     if !safe {
         d = d.help("unsafe: a step is given a call, which would be made after the value rather than before it");
+        d.severity = Severity::Hint;
     }
     d = d.fix(Fix {
         title: "Pipe the value through the calls".into(),
