@@ -18,16 +18,25 @@ The pattern macros of the macro layer ([MACROS.md](MACROS.md)) still name a
 pattern by its syntax; what they write is checked only once written, and so
 can have no coverage or types of its own.
 
-What is built: both, in the Rust compiler (`compiler/idyllic/tests/views.rs`),
-the formatter, and the tutorial; and both in IdyllBoot/, but for a formatter,
-which it has none of yet (see the end).
+Both are built, in the Rust compiler (`compiler/idyllic/tests/views.rs`), the
+formatter and IdyllBoot/ ([below](#for-idyllboot)); TUTORIAL.md teaches them.
 
 ## Views and `with`
 
 ```idris
+data Nat = Z | S Nat
+
+use Nat.*
+
+double : Nat -> Nat
+double Z = Z
+double (S n) = S (S (double n))
+
 data Parity : Nat -> Type where
   Even : (k : Nat) -> Parity (double k)
   Odd : (k : Nat) -> Parity (S (double k))
+
+use Parity.*
 
 parity : (n : Nat) -> Parity n
 parity Z = Even Z
@@ -95,8 +104,8 @@ call under a `with` is held to the termination checker as any is: in
 the next line. A `with` is an equation's when it is not the first thing on
 its line, no `handle` waits for it since the last line at the margin, and
 nothing before it on the line is `=`, `->` or `<-` or leaves a bracket open.
-Anything else is a handler's. The scrutinee is one line; braces after it,
-`f n with g n { .. }`, write the block out by hand.
+Anything else is a handler's. The scrutinee is one line; braces that start
+the next line write the block out by hand.
 
 ### How it is built
 
@@ -183,31 +192,21 @@ as one with the wrong number of patterns is, so nothing else is said of it.
 
 ## For IdyllBoot/
 
-IdyllBoot/ matches each of these, pass by pass (2026-12-22): every dump
+IdyllBoot/ matches each of these, pass by pass: every dump
 `compiler/idyllic/tests/boot.rs` compares agrees on the corners of
 `LEXICAL_CORNERS`, `PARSE_CORNERS`, `RENAME_CORNERS`, `SCC_CORNERS` and
 `VIEW_CORNERS` that use them, and on `MATCH_PATTERN_PROGRAMS`, checked with
-a package of match patterns as their dependency. The corpus has none of
-them yet, and the tutorial shows both in blocks that are not sessions
-(sessions would show the REPL's answers as well). What IdyllBoot/ ported:
+a package of match patterns as their dependency. The shared corpus has none
+of them, and TUTORIAL.md shows both in blocks that are not sessions. Where
+each is:
 
-1. **Layout** (`Layout.idl`): the equation `with` rule above, with the
-   pending-`handle` count reset at each line at the margin.
-2. **Parser** (`Parse.idl`, `Syntax.idl`): `Rhs.With`, `WithClause` with an
-   optional left-hand side, `...` (an operator token `...`), exactly `d`
-   `| p` at depth `d` (up to 4) for a spelt-out left-hand side and one after
-   `...`; `impossible` after the last pattern (`... | False impossible`,
-   where `False` and `True` stay literals); a lower-case or qualified name
-   applied to patterns as a constructor pattern, and a qualified lower-case
-   name alone; the error for an equation naming another function; and
-   `@match_pattern` on signatures, in `Program.match_patterns` (and, on
-   both sides, a `(match_pattern x)` line in the parse dump).
-3. **Renamer** (`Rename.idl`): `...` renamed again from the equation above's
-   syntax, its own scope; `Module.match_patterns` and the packages' lists; a
-   name bound by no pattern when it means one of them.
-4. **Checker** (`Elab.idl`, the matcher): `with_of`, `with_problems`, the
-   variable case, `abstract_over` (structural equality on Core, as
-   `Core`'s own `PartialEq`), `tops` on each problem, and
-   `unfold_match_patterns` with its three errors.
-5. **Formatter**, if IdyllBoot/ gets one: the four nodes. Not yet: IdyllBoot/ has no
-   formatter.
+- **Layout** (`Layout.idl`): `equationWith` and `markEquationWith`.
+- **Parser** (`Parse.idl`, `Items.idl`, `Syntax.idl`): `Rhs.With` and
+  `WithClause`, to the same depth of 4; `@match_pattern` on a signature, in
+  `Program`'s `matchPatterns`.
+- **Renamer** (`Rename.idl`): `...` renamed again from the equation above's
+  syntax, in its own scope; `HModule`'s `mmatchPatterns` and the packages'
+  lists.
+- **Checker** (`Elab.idl`): `withOf`, `withProblems`, `abstractOver` and
+  `unfoldMatchPatterns`, with its three errors.
+- **Formatter**: IdyllBoot/ has none.

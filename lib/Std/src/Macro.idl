@@ -383,6 +383,7 @@ readDatum d = fromDatum d
 -- `@derive(Reflect)`: a type's values as data a macro can leave behind and
 -- read back, each constructor a `Tag` of its name and its fields.
 @pub
+@derive_macro(Reflect)
 deriveReflect : Data -> List Decl ! E.Elab
 deriveReflect d =
   Source (reflectInstance (E.dataName d) (paramNames (E.dataParams d)) (E.dataCtors d)) :: Nil

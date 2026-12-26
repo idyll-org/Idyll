@@ -202,6 +202,27 @@ fn a_call_whose_result_is_thrown_away_is_a_call() {
 }
 
 /// `go` calls what is around it, which `call` is given.
+/// The same where it is an equation chosen by a match that throws it away:
+/// what a function is given is run before it is known which that is.
+#[test]
+fn a_call_thrown_away_by_a_match_is_a_call() {
+    let g = "g : Bool -> Int -> Int\ng True x = 3\ng False x = x\n\n";
+    let first = "data P = P Int Int\n\nfirst : P -> Int\nfirst (P.P a b) = a\n\n";
+    let later = "later : Bool -> Int -> Int\nlater True = \\x -> 3\nlater False = \\x -> x\n\n";
+    let or_else = "orElse : Int -> Maybe Int -> Int\norElse d Nothing = d\norElse d (Just x) = x\n\n";
+    let row = "record R = { yes : Bool }\n\nr : Bool -> R\nr b = R { yes = b }\n\npick : R -> Int -> Int\npick r x = g r.yes x\n\n";
+    for (with, call) in [(g, "g True ({})"), (first, "first (P.P 3 ({}))"), (later, "later True ({})"), (or_else, "orElse ({}) (Just 3)"), (g, "g True (g False ({}))")] {
+        let f = |of: &str| format!("{with}f : List Int -> Int\nf Nil = 0\nf (x :: xs) = {}\n", call.replace("{}", &format!("f {of}")));
+        refused(&f("(x :: xs)"), &["f"]);
+        accepted(&f("xs"));
+    }
+    let picked = |of: &str| format!("{g}{row}f : List Int -> Int\nf Nil = 0\nf (x :: xs) = pick (r True) (f {of})\n");
+    refused(&picked("(x :: xs)"), &["f"]);
+    accepted(&picked("xs"));
+    // a function given is not run, nor is one that the match does not run
+    accepted(&format!("{g}h : (Int -> Int) -> Int\nh k = 3\n\nf : List Int -> Int\nf Nil = 0\nf (x :: xs) = h (\\y -> g True (f xs))\n"));
+}
+
 #[test]
 fn a_definition_given_to_a_recursion_inside_another_is_called_by_it() {
     let f = |go: &str, arg: &str| format!("{N}call : {{b : Type}} -> (N -> b) -> N -> b\ncall k n = go n\n  where\n    go : N -> b\n    go Z = k {go}\n    go (S m) = go m\n\nf : N -> Int\nf Z = 0\nf (S n) = call f {arg}\n");

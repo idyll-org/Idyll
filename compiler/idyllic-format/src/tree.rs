@@ -641,11 +641,23 @@ impl Reader {
                 _ if r.macro_call_at(0) && r.call_is_item() => r.macro_call(),
                 _ if r.fixity_at() => r.fixity_decl(),
                 _ if r.at_soft(Soft::Record) && r.nth_upper(1) => r.record_decl(),
-                _ if r.at_soft(Soft::Trait) && r.nth_upper(1) => r.trait_decl(),
-                _ if r.at_soft(Soft::Instance) && (r.nth_upper(1) || r.nth_lower(1)) => r.instance_decl(),
+                _ if r.at_soft(Soft::Trait) && (r.nth_upper(1) || r.wanting_at()) => r.trait_decl(),
+                _ if r.at_soft(Soft::Instance) && (r.nth_upper(1) || r.nth_lower(1) || r.wanting_at()) => r.instance_decl(),
                 _ => r.line(),
             }
         })
+    }
+
+    /// Whether a trait's or an instance's head starts with what it wants in
+    /// parentheses, `trait (Eq a, Show a) => Key a where`: a `where` comes
+    /// before any `=`, as it does not in an equation of a function that is
+    /// called `trait`, `trait (Just x) = ..`.
+    fn wanting_at(&self) -> bool {
+        self.nth_is(1, Token::LParen)
+            && (2..)
+                .map_while(|n| self.nth(n))
+                .find(|t| matches!(t, Token::Where | Token::Eq | Token::Semi | Token::VSemi | Token::RBrace | Token::VRBrace))
+                .is_some_and(|t| *t == Token::Where)
     }
 
     /// Whether a macro's call starts `n` tokens ahead: a name touching a `!`
@@ -774,14 +786,15 @@ impl Reader {
         })
     }
 
-    /// A literal (`@token("+")`), `name`, `name = Ctor`, `name = "text"`
+    /// A literal (`@token("+")`), `name`, `Mod.Name` (`@derive(Scythe.Lexer)`), `name = Ctor`, `name = "text"`
     /// (`@cfg(os = "linux")`), or `name(args)` (`@cfg(all(unix, not(test)))`).
     fn attr_arg(&mut self) -> Read {
         self.node(Kind::AttrArg, |r| {
             // a word (`@pub(pkg)`, `@seq(nil = ..)`), or a literal, which a
             // derive reads (`@token("+")`)
             let literal = matches!(r.nth(0), Some(Token::Str(_) | Token::Int(_) | Token::Char(_) | Token::Float(_)));
-            if !r.nth_lower(0) && !r.nth_upper(0) && !literal {
+            let path = matches!(r.nth(0), Some(Token::QualUpper(_)));
+            if !r.nth_lower(0) && !r.nth_upper(0) && !path && !literal {
                 return Err(r.stuck());
             }
             r.advance();
@@ -1087,7 +1100,7 @@ impl Reader {
 
     fn instance_decl(&mut self) -> Read {
         self.node(Kind::InstanceDecl, |r| {
-            r.advance_as(if r.nth_upper(1) { Kind::Instance } else { Kind::InstanceNamed });
+            r.advance_as(if r.nth_lower(1) { Kind::InstanceNamed } else { Kind::Instance });
             if r.nth_lower(0) && r.nth_is(1, Token::Colon) {
                 r.node(Kind::InstanceName, |r| {
                     r.advance();
