@@ -10,6 +10,7 @@ use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Collections.List as L
 use Std.Bool (not)
+use Std.Maybe as Maybe
 use Std.Hash (hash)
 use Std.Sort (sort)
 use Std.Test (assertEq, assertTrue, failure)
@@ -56,11 +57,11 @@ numberOf : Int -> List (Int, Int) -> Maybe Int
 numberOf v ns = L.lookup (\(a : Int) (b : Int) -> a == b) v ns
 
 lowOf : Int -> Tarjan -> Int
-lowOf v (Tarjan.Tarjan index low stack out) = Std.Maybe.withDefault 0 (numberOf v low)
+lowOf v (Tarjan.Tarjan index low stack out) = Maybe.withDefault 0 (numberOf v low)
 
 lower : Int -> Int -> Tarjan -> Tarjan
 lower v x (Tarjan.Tarjan index low stack out) =
-  let old = Std.Maybe.withDefault x (numberOf v low)
+  let old = Maybe.withDefault x (numberOf v low)
   in Tarjan.Tarjan index ((v, if x < old then x else old) :: low) stack out
 
 @terminating
@@ -69,21 +70,25 @@ textbook g (Tarjan.Tarjan index low stack out) v =
   let i = L.length index
       start = Tarjan.Tarjan ((v, i) :: index) ((v, i) :: low) (v :: stack) out
   in case L.foldl (textbookEdge g v) start (G.successors v g) of
-    Tarjan.Tarjan index2 low2 stack2 out2 ->
-      if Std.Maybe.withDefault 0 (numberOf v low2) == i
-        then (case popTo v Nil stack2 of (c, rest) -> Tarjan.Tarjan index2 low2 rest (c :: out2))
-        else Tarjan.Tarjan index2 low2 stack2 out2
+    Tarjan.Tarjan index2 low2 stack2 out2
+      | Maybe.withDefault 0 (numberOf v low2) == i ->
+        case popTo v Nil stack2 of (c, rest) -> Tarjan.Tarjan index2 low2 rest (c :: out2)
+      | otherwise -> Tarjan.Tarjan index2 low2 stack2 out2
 
 @terminating
 textbookEdge : Graph () -> Int -> Tarjan -> Int -> Tarjan
 textbookEdge g v t@(Tarjan.Tarjan index low stack out) w =
   case numberOf w index of
     Nothing -> let t2 = textbook g t w in lower v (lowOf w t2) t2
-    Just iw -> if has w stack then lower v iw t else t
+    Just iw
+      | has w stack -> lower v iw t
+      | otherwise -> t
 
 popTo : Int -> List Int -> List Int -> (List Int, List Int)
 popTo v c Nil = (c, Nil)
-popTo v c (w :: rest) = if w == v then (w :: c, rest) else popTo v (w :: c) rest
+popTo v c (w :: rest)
+  | w == v = (w :: c, rest)
+  | otherwise = popTo v (w :: c) rest
 
 textbookAll : Graph () -> List (List Int)
 textbookAll g =
@@ -118,7 +123,9 @@ once xs = L.foldr (\(x : Int) (acc : List Int) -> if has x acc then acc else x :
 
 placeOf : Int -> List (List Int) -> Int -> Int
 placeOf v Nil i = 0 - 1
-placeOf v (c :: rest) i = if has v c then i else placeOf v rest (i + 1)
+placeOf v (c :: rest) i
+  | has v c = i
+  | otherwise = placeOf v rest (i + 1)
 
 -- Whether each vertex has an edge to the one after it.
 @terminating
@@ -263,6 +270,14 @@ inducedKeepsWhatItIsGiven u =
     let b = assertEq (G.induced (G.vertices g) g) g "all of it"
     in assertEq (G.size (G.induced Nil g)) 0 "none of it")
 
+removingTakesOutThatEdge : () -> () ! Test
+removingTakesOutThatEdge u =
+  every (\(g : Graph ()) ->
+    let v = P.between 0 (G.size g)
+        w = P.between 0 (G.size g)
+        kept = L.filter (\(e : (Int, Int)) -> e != (v, w)) (G.edges g)
+    in assertEq (G.removeEdge v w g) (G.fromEdges (G.size g) kept) "the rest as they were")
+
 -- --- searching ---------------------------------------------------------------------
 
 searchesGoDepthFirst : () -> () ! Test
@@ -294,7 +309,7 @@ pathsAreShortest u =
         far = G.distances s g
     in L.forEach (\(v : Int) ->
       let want = (if G.member s g then stepsTo g (s :: Nil) v 0 else Nothing)
-          d = assertEq (Std.Maybe.withDefault Nothing (V.get far v)) want "distance"
+          d = assertEq (Maybe.withDefault Nothing (V.get far v)) want "distance"
       in case G.path s v g of
         Nothing -> assertEq want Nothing "no path"
         Just p ->
@@ -385,8 +400,7 @@ deep n =
     L.length (G.postorder (0 :: Nil) c),
     (case G.topSort c of { Ok order -> L.length order; Err cycle -> 0 - 1 }),
     (case G.topSort r of { Ok order -> 0 - 1; Err cycle -> L.length cycle }),
-    Std.Maybe.withDefault (0 - 1) (Std.Maybe.map (\(p : List Int) ->
-      L.length p) (G.path 0 (n - 1) c)),
+    Maybe.withDefault (0 - 1) (Maybe.map (\(p : List Int) -> L.length p) (G.path 0 (n - 1) c)),
     L.length (G.components c) + L.length (G.stronglyConnected star) + G.edgeCount (G.transpose star) + G.size (G.condense c)
     )
 
@@ -409,6 +423,7 @@ checks u =
     :: run "listsAndEdgesMakeTheSame" listsAndEdgesMakeTheSame
     :: run "transposeTurnsEveryEdge" transposeTurnsEveryEdge
     :: run "inducedKeepsWhatItIsGiven" inducedKeepsWhatItIsGiven
+    :: run "removingTakesOutThatEdge" removingTakesOutThatEdge
     :: run "searchesGoDepthFirst" searchesGoDepthFirst
     :: run "pathsAreShortest" pathsAreShortest
     :: run "componentsComeDependenciesFirst" componentsComeDependenciesFirst

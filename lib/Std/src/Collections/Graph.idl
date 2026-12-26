@@ -54,6 +54,7 @@ use Std.Collections.MArray as M
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Bool (not)
+use Std.Maybe as Maybe
 use Std.Hash (Hash, hash, combine)
 use Std.Sort (sort)
 
@@ -108,7 +109,7 @@ addEdge u v g@(Graph values outs count)
 removeEdge : {a : Type} -> Int -> Int -> Graph a -> Graph a
 removeEdge u v g@(Graph values outs count) =
   let old = V.getOr V.empty outs u
-      kept = V.fromList (L.filter (\(w : Int) -> w != v) (V.toList old))
+      kept = old |> V.toList |> L.filter (\(w : Int) -> w != v) |> V.fromList
       gone = V.len old - V.len kept
   in if gone == 0 then g else Graph values (V.set outs u kept) (count - gone)
 
@@ -162,8 +163,11 @@ gathered : Int -> List (Int, Int) -> Vector (Vector Int)
 gathered n es =
   let ends = M.freeze (runningTotals (counted es (M.new (n + 1) 0)) 0 (n + 1) 0)
       seconds = M.freeze (put es (M.thaw ends) (M.new (L.length es) 0))
-  in V.map (\(u : Int) ->
-    V.fromArray (arraySlice seconds (A.getOr 0 ends u) (A.getOr 0 ends (u + 1)))) (V.fromArray (below n))
+  in n
+    |> below
+    |> V.fromArray
+    |> V.map (\(u : Int) ->
+      V.fromArray (arraySlice seconds (A.getOr 0 ends u) (A.getOr 0 ends (u + 1))))
 
 -- How many firsts are `u`, at `u + 1`.
 counted : List (Int, Int) -> MArray Int -> MArray Int
@@ -217,7 +221,7 @@ setValue v x (Graph values outs count) = Graph (V.set values v x) outs count
 -- The vertices, in order.
 @pub
 vertices : {a : Type} -> Graph a -> List Int
-vertices g = arrayToList (below (size g))
+vertices g = g |> size |> below |> arrayToList
 
 -- What each vertex holds, in order.
 @pub
@@ -276,7 +280,7 @@ induced vs g@(Graph held outs count) =
   let (kept, places) = renumbered g vs
       entries =
         L.filterMap (\(v : Int) ->
-          Std.Maybe.map (\(x : a) ->
+          Maybe.map (\(x : a) ->
             (x, L.filter (\(w : Int) ->
               w >= 0) (L.map (A.getOr (-1) places) (successors v g)))) (V.get held v)) kept
   in fromList entries
@@ -383,7 +387,7 @@ measured (v :: rest) before far =
       in measured rest before (M.modify far2 v (\(old : [] Maybe Int) ->
         case old of
           Just k -> Just k
-          Nothing -> Std.Maybe.map (\(k : Int) -> k + 1) d))
+          Nothing -> Maybe.map (\(k : Int) -> k + 1) d))
 
 -- A shortest way from `u` to `v`: the vertices along it, both ends among
 -- them, or `Nothing` if there is none. Of ways as short, it is the one whose
@@ -575,7 +579,7 @@ sources : Vector (Vector Int) -> List (Int, Int)
 sources ins =
   L.concatMap (\(v : Int) ->
     L.map (\(u : Int) ->
-      (u, v)) (V.toList (V.getOr V.empty ins v))) (arrayToList (below (V.len ins)))
+      (u, v)) (V.toList (V.getOr V.empty ins v))) (ins |> V.len |> below |> arrayToList)
 
 -- One of each run of the same number.
 distinct : Vector Int -> Vector Int
@@ -659,7 +663,7 @@ cycleIn g Nil = Nil
 cycleIn g (Nil :: rest) = cycleIn g rest
 cycleIn g ((v :: others) :: rest)
   | L.isEmpty others and not (hasEdge v v g) = cycleIn g rest
-  | otherwise = Std.Maybe.withDefault Nil (way g v v Nil)
+  | otherwise = Maybe.withDefault Nil (way g v v Nil)
 
 -- A binary heap, the least first: `n` numbers at the front of an array with
 -- room for them all, each no greater than the two at twice its place and one
