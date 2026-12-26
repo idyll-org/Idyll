@@ -40,6 +40,8 @@
 --   Collections.Tree  an unbalanced binary search tree, by `<`
 --   Collections.UnionFind
 --                     disjoint sets, persistent: find, union, groups
+--   Collections.Graph directed graphs, persistent: strongly connected
+--                     components, topological order, paths, what can be got to
 --   Collections.Array arrays, and indices whose type says they are in
 --                     range
 --   Collections.Sequence

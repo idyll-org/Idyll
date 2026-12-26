@@ -1,0 +1,40 @@
+//! `Std.Collections.Graph`, persistent directed graphs: its tests are in
+//! Idyll (`std/Graph.idl`), examples worked out by hand and properties of
+//! any graph, each run on Glade and on Silo.
+
+use idyllic::pipeline::{self, Evaluation, Options};
+use idyllic::runtime::Runtime;
+use idyllic_diagnostics::OutputStyle;
+
+const OPTS: Options = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+
+const TESTS: &str = include_str!("std/Graph.idl");
+
+/// What `e` is, with the tests' definitions in scope, on `runtime`.
+fn value(e: &str, runtime: Runtime) -> String {
+    let src = format!("{TESTS}\n{e}\n");
+    let package = pipeline::PackageSource::single("Main", "Main.idl", &src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), runtime);
+    assert!(out.diagnostics.is_empty(), "{e}\n{:#?}", out.diagnostics);
+    match out.evaluation {
+        Some(Evaluation::Value(v)) => v,
+        other => panic!("{e}\nran to {other:?}"),
+    }
+}
+
+/// Every check in the file: those that fail say which, and what they got.
+#[test]
+fn graphs_answer_as_the_plainest_way_does() {
+    for runtime in [Runtime::Glade, Runtime::Silo] {
+        assert_eq!(value("checks ()", runtime), "Nil", "on {runtime:?}");
+    }
+}
+
+/// A chain, a ring and a star of 100,000 vertices: a search as deep as the
+/// graph is large runs out of no stack, and takes time in proportion.
+#[test]
+fn a_graph_may_be_as_deep_as_it_is_large() {
+    for runtime in [Runtime::Glade, Runtime::Silo] {
+        assert_eq!(value("deep 100000", runtime), "(100000, 1, 100000, 100000, 100000, 100000, 300001)", "on {runtime:?}");
+    }
+}
