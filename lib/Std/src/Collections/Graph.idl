@@ -16,9 +16,11 @@
 --     -- Ok #[0, 1]
 --
 -- What is here answers one question each: what can be got to (`reachable`),
--- how (`path`), in what order things that need each other can be done
--- (`topSort`, `postorder`), what goes round in circles (`stronglyConnected`)
--- and what is left when each circle is made one vertex (`condense`).
+-- how (`path`), in what order to take things so that every edge goes forward
+-- (`topSort`) or back (`postorder`), what goes round in circles
+-- (`stronglyConnected`) and what is left when each circle is made one vertex
+-- (`condense`). When an edge goes from what needs to what is needed, the
+-- order to do things in is one where it goes back.
 --
 -- Every answer is the same each time, and its order is part of what each
 -- function promises. A search looks at a vertex's successors in the order
@@ -29,8 +31,10 @@
 -- `Vector` of them for each vertex. So a graph made by adding an edge shares
 -- all but a few small arrays with the one it was made from, and an edge
 -- costs the same to add whether its vertex has three or a million. A search
--- keeps what it has seen in a mutable array nobody else can see, and takes
--- time linear in the vertices and edges. (Kept as a `Map` or `HashMap` of
+-- keeps what it has seen in a mutable array nobody else can see, as long as
+-- the graph has vertices, and takes time linear in the vertices and edges;
+-- `topSort` and `components` sort too, for a logarithm more. `hasEdge` and
+-- `removeEdge` look through one vertex's successors. (Kept as a `Map` or `HashMap` of
 -- keys, each step of a search would be a lookup by key; the inductive graphs
 -- of Haskell's `fgl` keep every edge at both ends and take the graph apart
 -- to search it; both were several times slower here. An expression that says
@@ -42,8 +46,8 @@
 -- or from one is not added, and a search from one finds nothing.
 --
 -- A search's stack is a list, so a graph may be as deep as it is large. The
--- loops follow that stack, or count up to a size, neither of which the
--- checker sees getting smaller: `@terminating` says they end.
+-- loops follow that stack, count up to a size, or go up or down a heap, none
+-- of which the checker sees getting smaller: `@terminating` says they end.
 
 use Std.Collections.Array as A
 use Std.Collections.HashMap (HashMap)
@@ -213,6 +217,12 @@ member v g = isBelow (size g) v
 value : {a : Type} -> Int -> Graph a -> Maybe a
 value v (Graph values outs count) = V.get values v
 
+-- The first vertex whose value passes the test, looking at each in turn: the
+-- number of a key, in what `fromKeyed` made.
+@pub
+find : {a : Type} -> (a -> Bool ! e) -> Graph a -> Maybe Int ! e
+find test (Graph held outs count) = V.findIndex test held
+
 -- `v` holding `x` instead.
 @pub
 setValue : {a : Type} -> Int -> a -> Graph a -> Graph a
@@ -271,9 +281,10 @@ transpose g@(Graph held outs count) = Graph held (gathered (size g) (turned (edg
 turned : List (Int, Int) -> List (Int, Int)
 turned es = L.map (\(u, v) -> (v, u)) es
 
--- The vertices in `vs` alone, with the edges there are between them. Each is
--- numbered by its place in `vs`: for `#[4, 2]`, vertex 0 is what 4 was, and
--- vertex 1 what 2 was. One that comes again, or is no vertex, is passed over.
+-- The vertices in `vs` alone, with the edges there are between them, numbered
+-- in the order they come there: for `#[4, 2]`, vertex 0 is what 4 was, and
+-- vertex 1 what 2 was. What comes again, or is no vertex, is passed over and
+-- takes no number.
 @pub
 induced : {a : Type} -> List Int -> Graph a -> Graph a
 induced vs g@(Graph held outs count) =
@@ -313,9 +324,11 @@ reachable : {a : Type} -> List Int -> Graph a -> List Int
 reachable roots g = case walk g roots of (met, left) -> L.reverse met
 
 -- The same vertices, in the order the search is done with them: each after
--- all that can be got to from it, but for what leads back to it. When an
--- edge goes from what needs to what is needed, that is an order to do them
--- in, with no more in it than `roots` need.
+-- all that was new through its successors. So where no cycle can be got to
+-- from `roots`, each comes after everything it leads to, and this is what
+-- `roots` need and an order to do it in, when an edge goes from what needs to
+-- what is needed. (Where one can, no order has every edge going back;
+-- `stronglyConnected` has all but those within a component.)
 @pub
 postorder : {a : Type} -> List Int -> Graph a -> List Int
 postorder roots g = case walk g roots of (met, left) -> L.reverse left
@@ -330,8 +343,8 @@ use Step.*
 walk : {a : Type} -> Graph a -> List Int -> (List Int, List Int)
 walk g roots = walkOn g roots Nil (M.new (size g) False) Nil Nil
 
--- `steps` is the way from a root to where the search is, the end of it
--- first.
+-- The third argument is the way from a root to where the search is, the end
+-- of it first.
 @terminating
 walkOn
    : {a : Type}
@@ -372,7 +385,7 @@ walkOn g roots (Step v outs i :: up) seen met left
 distances : {a : Type} -> Int -> Graph a -> Vector (Maybe Int)
 distances u g
   | member u g =
-    let (order, before) = spread g u
+    let (order, before) = spread g u (-1)
     in V.fromArray (M.freeze (measured order before (M.write (M.new (size g) Nothing) u (Just 0))))
   | otherwise = copies (size g) Nothing
 
@@ -404,7 +417,7 @@ path u v g
 -- are the same, up to but not including `v`; and after it `end`.
 way : {a : Type} -> Graph a -> Int -> Int -> List Int -> Maybe (List Int)
 way g u v end =
-  let (order, before) = spread g u
+  let (order, before) = spread g u v
       last = A.getOr (-1) before v
   in if last < 0 then Nothing else Just (traced before u last end)
 
@@ -417,9 +430,10 @@ traced before u v acc
 
 -- What is met going out from `u`, the nearest first; and for each vertex,
 -- the one it was first met from, or -1. `u` counts as met only if something
--- leads back to it.
-spread : {a : Type} -> Graph a -> Int -> (List Int, Array Int)
-spread g u = spreadFrom g (u :: Nil) Nil (M.new (size g) (-1)) Nil
+-- leads back to it. It goes no further once `goal` is met, if that is a
+-- vertex.
+spread : {a : Type} -> Graph a -> Int -> Int -> (List Int, Array Int)
+spread g u goal = spreadFrom g goal (u :: Nil) Nil (M.new (size g) (-1)) Nil
 
 -- `now` are those to go on from, and `next` those they have led to, the
 -- latest first; `met` is all of them so far, the latest first.
@@ -427,16 +441,22 @@ spread g u = spreadFrom g (u :: Nil) Nil (M.new (size g) (-1)) Nil
 spreadFrom
    : {a : Type}
   -> Graph a
+  -> Int
   -> List Int
   -> List Int
   -> MArray Int
   -> List Int
   -> (List Int, Array Int)
-spreadFrom g Nil Nil before met = (L.reverse met, M.freeze before)
-spreadFrom g Nil next before met = spreadFrom g (L.reverse next) Nil before met
-spreadFrom g (v :: now) next before met =
-  case spreadOver v (outOf g v) 0 next before met of
-    (next2, before2, met2) -> spreadFrom g now next2 before2 met2
+spreadFrom g goal Nil Nil before met = (L.reverse met, M.freeze before)
+spreadFrom g goal Nil next before met = spreadFrom g goal (L.reverse next) Nil before met
+spreadFrom g goal (v :: now) next before met =
+  case M.readOr (-1) before goal of
+    (b, before2) ->
+      let [from] = b
+      in if from >= 0
+        then spreadFrom g goal Nil Nil before2 met
+        else case spreadOver v (outOf g v) 0 next before2 met of
+          (next2, before3, met2) -> spreadFrom g goal now next2 before3 met2
 
 @terminating
 spreadOver
@@ -602,9 +622,11 @@ components g@(Graph held outs count) =
 -- ---------------------------------------------------------------------------
 
 -- The vertices in an order where every edge goes forward: of all such, the
--- one that has the smallest vertex it can each time. Or, if there is none, a
--- cycle that is why: its vertices in order, the last with an edge to the
--- first.
+-- one that has the smallest vertex it can each time. (An order to do things
+-- in, when an edge goes from what comes first to what comes after; when it
+-- goes from what needs to what is needed, `postorder` is.) Or, if there is
+-- none, a cycle that is why: its vertices in order, the last with an edge to
+-- the first.
 @pub
 topSort : {a : Type} -> Graph a -> Result (List Int) (List Int)
 topSort g =

@@ -31,10 +31,10 @@ fn graphs_answer_as_the_plainest_way_does() {
 }
 
 /// A chain, a ring and a star of 100,000 vertices: a search as deep as the
-/// graph is large runs out of no stack, and takes time in proportion.
+/// graph is large runs out of no stack, nor of the time a test may take.
 #[test]
 fn a_graph_may_be_as_deep_as_it_is_large() {
     for runtime in [Runtime::Glade, Runtime::Silo] {
-        assert_eq!(value("deep 100000", runtime), "(100000, 1, 100000, 100000, 100000, 100000, 300001)", "on {runtime:?}");
+        assert_eq!(value("deep 100000", runtime), "(100000, 1, 100000, 100000, 100000, 100000, 600001)", "on {runtime:?}");
     }
 }

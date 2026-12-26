@@ -12,6 +12,7 @@ use Std.Collections.List as L
 use Std.Bool (not)
 use Std.Maybe as Maybe
 use Std.Hash (hash)
+use Std.Num.Nat (fromInt)
 use Std.Sort (sort)
 use Std.Test (assertEq, assertTrue, failure)
 use Std.Test.Property as P
@@ -152,11 +153,12 @@ dressing =
     :: Nil)
 
 -- Up to nine vertices, and edges between them, now and then from or to one
--- there is not.
+-- there is not. (Now and then a graph with more in it than a vector keeps in
+-- one piece, too.)
 anyEdges : () -> (Int, List (Int, Int)) ! P.Gen
 anyEdges u =
   let n = P.between 0 10
-      es = P.vector 24 (\(w : ()) -> (P.between 0 (n + 1), P.between 0 (n + 1)))
+      es = P.vector 24 (\(w : ()) -> (P.between (0 - 1) (n + 1), P.between (0 - 1) (n + 1)))
   in (n, V.toList es)
 
 anyGraph : () -> Graph () ! P.Gen
@@ -164,6 +166,25 @@ anyGraph u = case anyEdges () of (n, es) -> G.fromEdges n es
 
 every : (Graph () -> () ! {P.Gen, Test}) -> () ! Test
 every prop = P.forAll anyGraph prop
+
+-- As many edges as asked for among `n` vertices, from the smaller to the
+-- larger, and then each vertex given another number: a graph with no cycle,
+-- whose order is not its numbers'.
+@terminating
+acyclicEdges : Int -> Int -> List (Int, Int) -> List (Int, Int) ! P.Gen
+acyclicEdges n m acc
+  | m <= 0 = acc
+  | otherwise =
+    let u = P.between 0 (n - 1)
+        v = P.between (u + 1) n
+    in acyclicEdges n (m - 1) ((u * 77 % n, v * 77 % n) :: acc)
+
+-- (77 and 60 have no factor in common, so no two numbers become one)
+acyclic : () -> Graph () ! P.Gen
+acyclic u = G.fromEdges 60 (acyclicEdges 60 (P.between 0 120) Nil)
+
+few : P.Config
+few = { P.standard | runs = 8 }
 
 chain : Int -> Graph ()
 chain n = G.fromEdges n (L.map (\(i : Int) -> (i, i + 1)) (upTo (n - 1)))
@@ -228,6 +249,9 @@ keysNameVertices u =
   let a =
         assertEq (G.values dressing) ("shoes" :: "trousers" :: "belt" :: "jacket" :: "shirt" :: "tie" :: Nil) "in their order"
       b = assertEq (G.successors 4 dressing) (2 :: 5 :: Nil) "a key that is none is passed over"
+      d =
+        assertEq (G.find (\(s : String) -> s == "tie") dressing, G.find (\(s : String) ->
+          s == "hat") dressing) (Just 5, Nothing) "a key's vertex"
       c =
         assertEq (G.values (G.map (\(s : String) ->
           stringByteLength s) dressing)) (5 :: 8 :: 4 :: 6 :: 5 :: 3 :: Nil) "map"
@@ -384,7 +408,45 @@ sortingTakesTheSmallestReady u =
       (Err cycle, (want, left)) ->
         let e = assertTrue (not (L.isEmpty left)) "there is a cycle"
             f = assertEq (once cycle) cycle "each vertex once"
-        in assertTrue (linked g (L.append cycle (L.take (Std.Num.Nat.fromInt 1) cycle)) and not (L.isEmpty cycle)) "it goes round")
+        in assertTrue (linked g (L.append cycle (L.take (fromInt 1) cycle)) and not (L.isEmpty cycle)) "it goes round")
+
+sortingWhatHasNoCycle : () -> () ! Test
+sortingWhatHasNoCycle u =
+  let a = assertEq (G.topSort (G.make 40 ())) (Ok (upTo 40)) "nothing waits"
+  in P.forAllWith few acyclic (\(g : Graph ()) ->
+    let (want, left) = readyFirst g (G.vertices g) Nil
+        b = assertEq (G.topSort g) (Ok want) "the smallest ready"
+        back = G.postorder (G.vertices g) g
+        c =
+          L.forEach (\(e : (Int, Int)) ->
+            assertTrue (indexOf (snd e) back 0 < indexOf (fst e) back 0) "each after what it leads to") (G.edges g)
+        d =
+          assertEq (G.stronglyConnected g) (L.map (\(v : Int) ->
+            v :: Nil) back) "each alone, in the same order"
+    in assertEq (sort back) (G.vertices g) "all of them")
+
+indexOf : Int -> List Int -> Int -> Int
+indexOf x Nil i = 0 - 1
+indexOf x (y :: rest) i
+  | x == y = i
+  | otherwise = indexOf x rest (i + 1)
+
+-- A graph too large for its vectors to be in one piece, one vertex with many
+-- successors.
+moreThanAChunk : () -> () ! Test
+moreThanAChunk u =
+  let n = 100
+      es = L.concatMap (\(i : Int) -> (0, i) :: (i, (i * 7 + 1) % n) :: Nil) (upTo n)
+      g = G.fromEdges n es
+      one =
+        L.foldl (\(acc : Graph ()) (e : (Int, Int)) ->
+          G.addEdge (fst e) (snd e) acc) (G.make n ()) es
+      a = assertEq g one "one at a time"
+      b = assertEq (G.successors 0 g) (0 :: 1 :: L.drop (fromInt 1) (upTo n)) "successors"
+      c = assertEq (G.stronglyConnected g) (textbookAll g) "components"
+      d =
+        assertEq (G.edgeCount (G.removeEdge 0 50 g), G.hasEdge 0 50 (G.removeEdge 0 50 g)) (199, False) "removed"
+  in assertEq (g |> G.transpose |> G.transpose |> G.transpose) (G.transpose g) "transposed"
 
 -- --- the shape of a graph is not a limit -------------------------------------------------
 
@@ -401,7 +463,7 @@ deep n =
     (case G.topSort c of { Ok order -> L.length order; Err cycle -> 0 - 1 }),
     (case G.topSort r of { Ok order -> 0 - 1; Err cycle -> L.length cycle }),
     Maybe.withDefault (0 - 1) (Maybe.map (\(p : List Int) -> L.length p) (G.path 0 (n - 1) c)),
-    L.length (G.components c) + L.length (G.stronglyConnected star) + G.edgeCount (G.transpose star) + G.size (G.condense c)
+    L.length (G.components c) + L.length (G.stronglyConnected star) + G.edgeCount (G.transpose star) + G.size (G.condense c) + L.length (G.reachable (0 :: Nil) c) + V.len (G.distances 0 c) + G.size (G.induced (upTo n) c)
     )
 
 -- --- all of them -----------------------------------------------------------------------------
@@ -430,4 +492,6 @@ checks u =
     :: run "condensingLeavesNoCycle" condensingLeavesNoCycle
     :: run "componentsIgnoreDirection" componentsIgnoreDirection
     :: run "sortingTakesTheSmallestReady" sortingTakesTheSmallestReady
+    :: run "sortingWhatHasNoCycle" sortingWhatHasNoCycle
+    :: run "moreThanAChunk" moreThanAChunk
     :: Nil)

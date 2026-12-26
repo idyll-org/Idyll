@@ -61,9 +61,11 @@ Others that fit, each a choice:
 - `reaching` in `Parts.idl` (what leads to the root) is
   `G.reachable #[0] (G.transpose g)`, in one pass rather than one for each
   step of the longest way.
-- `emit` in `Scc.idl` is `G.postorder firsts c`, for the graph `c` of the
-  components with each one's edges in the order `emit` finds them. (Not
-  `G.condense`'s, whose edges are smallest first.)
+- `orderDatas` in `Scc.idl` is `G.postorder (G.vertices g) g`.
+- `earlyFirst` in `Scc.idl` is a `G.postorder` too, over the graph of the
+  components with each one's edges in the order `emit` finds them, from the
+  components of `firsts` and then every component. (Not `G.condense`'s graph,
+  whose edges are smallest first.)
 - `kahn` in `Scc.idl` is `G.topSort`, which takes the least vertex that is
   ready, if the vertices are numbered by place; but where there is a cycle
   `topSort` answers the cycle, and `kahn` goes on, so it needs `condense`
