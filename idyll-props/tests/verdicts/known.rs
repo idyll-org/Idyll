@@ -84,3 +84,13 @@ fn known_bug_a_parameter_hides_a_definition() {
 fn known_bug_a_type_is_shown_as_it_is_written() {
     accepted(&["f : (n : [1] Int) -> Int\nf n = n\n\nf 1\n", "f : (_ : [1] Int) -> Int\nf n = n\n\nf 1\n"]);
 }
+
+/// `n |> from` uses `n` once, as `from n` and `from <| n` do, and as the
+/// checker finds where no grade is written.
+#[test]
+#[ignore = "known bug: `n |> f` in an observation is said to use `n` up to twice, where `f n` uses it once"]
+fn known_bug_an_observation_gives_what_it_was_given_with_a_pipe() {
+    let program = |call: &str| format!("codata S where\n  Hd : S -> Int\n  Tl : S -> S\n\nfrom : (n : [1] Int) -> S\n(from n).Hd = n\n(from n).Tl = {call}\n\n(from 3).Tl.Hd\n");
+    let programs: Vec<String> = ["from n", "from <| n", "n |> from"].map(program).into();
+    accepted(&programs.iter().map(String::as_str).collect::<Vec<_>>());
+}

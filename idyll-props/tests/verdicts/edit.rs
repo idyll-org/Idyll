@@ -188,8 +188,9 @@ fn small(w: &Written, ty: &str) -> bool {
         let of = |d: &idyllic_ast::Data| d.kind.as_ref().is_some_and(|k| w.at(k.span).contains("Type 1")) || ((d.is_trait || d.fields.is_some()) && d.ctors.iter().any(|(_, c)| holds_one(c)));
         w.program.datas.iter().any(|d| d.node.name.node == x && of(&d.node))
     };
-    // (and what a function works out may be one: `Ei a b = (c : Type) -> ..`)
-    let gives_one = |x: &str| w.signature(x).is_some_and(|t| w.at(t.span).contains("Type 1"));
+    // (and what a function works out may be one: `Ei a b = (c : Type) -> ..`;
+    // or a variable stand for one)
+    let gives_one = |x: &str| w.signature(x).is_some_and(|t| w.at(t.span).contains("Type 1")) || w.text.contains(&format!("{x} : Type 1"));
     !words(ty).any(|x| x == "Type" || x == "Effect" || large(x) || gives_one(x))
 }
 
@@ -221,10 +222,12 @@ fn of_an_effect(w: &Written, ty: Span) -> bool {
 
 /// Whether what is called is a function of the program's own whose type does
 /// not go by what it is given, as those `|>` takes: and does nothing `@many`,
-/// which its row does not allow.
+/// which its row does not allow. Nor is it one that does not use what it is
+/// given, which `|>` does; and nothing is written to be used once, as what
+/// `|>` is given may be used more.
 fn plain(w: &Written, f: Span) -> bool {
     let Some(mut ty) = words(w.at(f)).next().and_then(|name| w.signature(name)) else { return false };
-    if w.has("many") || !words(w.at(f)).next().is_some_and(|name| is_one(w, name)) || !small(w, w.at(ty.span)) {
+    if w.has("many") || w.text.contains("[1]") || w.at(ty.span).contains("[0]") || !words(w.at(f)).next().is_some_and(|name| is_one(w, name)) || !small(w, w.at(ty.span)) {
         return false;
     }
     while let Term::Pi(x, _, _, _, cod) = &ty.node {
@@ -300,6 +303,10 @@ fn by_another(how: How, w: &Written, at: usize) -> Option<String> {
         }
         ty = cod;
     }
+    // (a signature may call two things it takes by one name)
+    let mut given: Vec<&str> = words(&args).collect();
+    given.sort_unstable();
+    given.windows(2).all(|two| two[0] != two[1]).then_some(())?;
     let called = w.put(Span::new(f.start, f.start + name.len()), &g);
     Some(with(&called, &format!("{g} : {sig}\n{g}{args} = {name}{found}{args}\n"), 0))
 }
@@ -377,6 +384,9 @@ fn signed(w: &Written, at: usize) -> Option<Done> {
         // (what is unknown yet or has no name a program could use, and what
         // is given to what takes it implicitly, which is shown with no braces)
         let said = !ty.contains(['?', '#', '\n', '\\']) && !ty.contains("(instance ") && !words(&ty).any(|x| x == "_" && !ty.contains("(_ : ") || implicit(w, x) || from_std(&ty, x));
+        // (nor that what goes into a `|>` is used once:
+        // `known_bug_an_observation_gives_what_it_was_given_with_a_pipe`)
+        let said = said && !(ty.contains("[1]") && w.text.contains("|>"));
         // (nor a constructor by its bare name, where that is not in scope)
         let bare = |d: &idyllic_ast::Data| !w.text.contains(&format!("use {}.*", d.name.node)) && d.ctors.iter().any(|(c, _)| words(&ty).any(|x| x == c.node) && c.node != d.name.node);
         (said && !w.program.datas.iter().any(|d| bare(&d.node))).then_some((i, ty))
