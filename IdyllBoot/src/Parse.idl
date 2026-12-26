@@ -1114,7 +1114,7 @@ withWhere : (r : Rhs) -> (local : Maybe (List Line)) -> Rhs
 withWhere r Nothing = r
 withWhere (Plain e) (Just ls) = Plain (letLines Nil ls e)
 -- When the last guard always holds, the next equation is never tried, so
--- the guards are an `if` chain, and the `where` is put around it once:
+-- the guards are one term, and the `where` is put around it once:
 -- what it binds is computed once, before the first guard, not again in
 -- each guard.
 withWhere (Guarded gs) (Just ls) =
@@ -1139,16 +1139,12 @@ lastGuardHolds Nil = False
 lastGuardHolds ((c, b) :: Nil) = alwaysHolds c
 lastGuardHolds (g :: rest) = lastGuardHolds rest
 
--- Guards whose last one always holds, as the `if` chain they are:
--- `| g = a | h = b | otherwise = c` is
--- `if g then a else if h then b else c`.
+-- Guards whose last one always holds, as one term: a `case` on `()` with
+-- the guards as its one alternative's (`| g = a | h = b | otherwise = c`),
+-- so that each guard, the last too, is still checked as a term, and the
+-- matcher ends the chain at the guard that holds.
 guardChain : (gs : List (Term, Term)) -> Term
-guardChain Nil = Hole
-guardChain ((c, b) :: Nil) = b
-guardChain ((c, b) :: rest) =
-  Case
-    c
-    (Alt (Pat.Lit (Lit.Bool True)) (Plain b) :: Alt (Pat.Lit (Lit.Bool False)) (Plain (guardChain rest)) :: Nil)
+guardChain gs = Case (Term.Lit Lit.Unit) (Alt (Pat.Lit Lit.Unit) (Guarded gs) :: Nil)
 
 -- A guard that always holds, `True` or `otherwise`: left as it is where a
 -- pattern is bound, so that it is still seen to hold.

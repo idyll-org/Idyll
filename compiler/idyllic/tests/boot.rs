@@ -434,6 +434,8 @@ const RENAME_CORNERS: &[&str] = &[
     // `otherwise`, patterns, strings' holes, `@derive`, `main`, attributes
     "otherwise = False\nf x | otherwise = 1\n    | True = 2",
     "f x | otherwise = 1\n    | True = 2",
+    // the last guard before a `where`, an `otherwise`, is renamed as the others
+    "f x | x > y = 1\n    | otherwise = y\n  where y = 0",
     "data N = Z | S N\nuse N.*\ndata V : N -> Type where\n  VN : V Z\n  VC : {n : N} -> Int -> V n -> V (S n)\nuse V.*\nlen : {n : N} -> V n -> N\nlen {n} v = n\nf : (n : N) -> V n -> Int\nf .(Z) VN = 0\nf m (VC x rest) = x\ng all@(S k) = all\ng Z = Z",
     "x = 3\ns = \"a ${x} b ${x :?}\"",
     "@derive(Display, Debug, PartialEq, PartialOrd)\ndata T a = A | B a Int\nv = A == B 1 2",
