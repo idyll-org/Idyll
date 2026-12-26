@@ -1,6 +1,6 @@
 # What IdyllBoot/ needs for the prelude in Std
 
-(For the port only: this file goes before the branch merges.)
+(What the port was asked for, and has done: `IdyllBoot/README.md` says how.)
 
 There is no `compiler/idyllic/src/prelude.idl` any more. What every module has
 in scope with no `use` is what Std's module `Prelude`
@@ -8,8 +8,8 @@ in scope with no `use` is what Std's module `Prelude`
 definition is in the module of Std it belongs to, seven of them new:
 `Collections.Sequence`, `Debug`, `Display`, `Eff`, `Num`, `Num.Sized`, `Ops`.
 
-`compiler/idyllic/tests/boot.rs` on this branch asks IdyllBoot/ for what follows,
-and fails until it does it (`cargo test -p idyllic --test boot`).
+`compiler/idyllic/tests/boot.rs` checks that IdyllBoot/ does what follows
+(`cargo test -p idyllic --test boot`).
 
 ## The commands
 

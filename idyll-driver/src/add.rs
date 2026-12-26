@@ -179,6 +179,9 @@ fn source_of(what: &str, reference: &GitRef, from: &Path) -> Result<DepSource, S
         };
         return Ok(DepSource::Path(rel));
     }
+    if is_path(what) {
+        return Err(format!("there is no directory `{what}`, seen from {}", crate::workspace::shown(&crate::package::canonical(from))));
+    }
     let url = url_of(what)?;
     // Nothing was asked for by name, so the dependency takes the release the
     // repository is at -- and, from then on, whatever later release does not
@@ -214,6 +217,12 @@ fn release_now(url: &str) -> Result<Option<crate::semver::Req>, String> {
             Ok(None)
         }
     }
+}
+
+/// Whether `what` is written as a path, and so is no GitHub `owner/name`,
+/// whatever it is that is not there.
+fn is_path(what: &str) -> bool {
+    what.starts_with(['.', '/', '~']) || (what.contains('\\') && !what.contains("://")) || Path::new(what).is_absolute()
 }
 
 /// The URL `what` means.

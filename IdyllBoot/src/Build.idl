@@ -265,6 +265,7 @@ emptyAst =
     decls = Nil,
     vis = Nil,
     terminating = Nil,
+    judged = Nil,
     hints = Nil,
     matchPatterns = Nil,
     body = Nothing,

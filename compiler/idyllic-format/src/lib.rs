@@ -396,6 +396,34 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_traits_is_one_entry_of_its_signature() {
+        assert_eq!(once("f : (Eq a, Show a)=>a -> a\n"), "f : (Eq a, Show a) => a -> a\n");
+        let long = "promptUntil : {a b c : Type} -> (Display a, Display b) => a -> b -> (String -> Maybe c ! Console) -> Maybe c ! {Console, Div}\n";
+        assert_eq!(
+            once(long),
+            "promptUntil\n   : {a b c : Type}\n  -> (Display a, Display b)\n  => a\n  -> b\n  -> (String -> Maybe c ! Console)\n  -> Maybe c ! {Console, Div}\n"
+        );
+    }
+
+    #[test]
+    fn an_instance_and_a_trait_may_start_with_a_list_of_traits() {
+        // (their blocks set out as any other's: they are read as what they are)
+        assert_eq!(
+            once("instance (PartialEq k, PartialEq v)=>PartialEq (P k v) where\n     a == b = True\n"),
+            "instance (PartialEq k, PartialEq v) => PartialEq (P k v) where\n  a == b = True\n"
+        );
+        assert_eq!(once("instance (Eq a) => Eq (List a) where\n     eq a b = True\n"), "instance (Eq a) => Eq (List a) where\n  eq a b = True\n");
+        assert_eq!(
+            once("trait (Eq a, Show a)=>Key a where\n     key : a -> Int\n"),
+            "trait (Eq a, Show a) => Key a where\n  key : a -> Int\n"
+        );
+        // and functions of those names are still functions
+        for f in ["trait (Just x) = y\n  where\n    y = x\n", "instance (a, b)\n  | a = b\n  | otherwise = c\n  where\n    c = a\n", "trait (a, b) = a\n"] {
+            assert_eq!(once(f), f);
+        }
+    }
+
+    #[test]
     fn a_long_pipe_chain_is_a_step_a_line() {
         let long = "long xs = xs |> filter (\\x -> x % 2 == 0) |> map (\\x -> x * x * x * x + 1) |> map (\\x -> x + 1000000) |> map (\\x -> x + 1) |> sum\n";
         assert_eq!(
@@ -461,6 +489,8 @@ mod tests {
     fn an_attribute_is_a_line_of_its_own() {
         assert_eq!(once("@pub\nx = 1\n"), "@pub\nx = 1\n");
         assert_eq!(once("@pub x = 1\n"), "@pub\nx = 1\n");
+        assert_eq!(once("@pub @derive_macro(Lexer)\nf : Int\nf = 1\n"), "@pub\n@derive_macro(Lexer)\nf : Int\nf = 1\n");
+        assert_eq!(once("@derive(Scythe.Lexer, Debug)\ndata T = A\n"), "@derive(Scythe.Lexer, Debug)\ndata T = A\n");
         assert_eq!(once("@pub(pkg)\n@terminating\nx : Int\nx = 1\n"), "@pub(pkg)\n@terminating\nx : Int\nx = 1\n");
     }
 

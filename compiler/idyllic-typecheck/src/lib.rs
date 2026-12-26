@@ -130,6 +130,7 @@ mod termination;
 mod tests;
 pub mod typer;
 mod unify;
+mod unwritten;
 pub mod value;
 
 use self::core::{Core, Lvl, MetaVar};
@@ -1382,28 +1383,11 @@ impl Ctx {
         let mut ctx =
             Ctx { lvl: 0, env: Env::empty(), vars: Env::empty(), binders: Default::default(), names: Default::default(), types: Types::new(), bound: Default::default(), autos: Default::default(), splits: HashMap::new() };
         for b in Builtin::ALL {
-            // `Div` is an effect; the rest are types
-            let ty = match b {
-                Builtin::Div => Value::LitTy(Builtin::Effect),
-                _ => Value::Type(0),
-            };
-            ctx = ctx.extend(Some(b.unique()), b.name(), Rc::new(ty), BinderInfo::Defined, Rc::new(Value::LitTy(b)));
+            let ty = tc.eval(&Env::empty(), &builtin_type(b));
+            ctx = ctx.extend(Some(b.unique()), b.name(), ty, BinderInfo::Defined, Rc::new(Value::LitTy(b)));
         }
         for p in Prim::ALL {
-            // A primitive consumes each argument exactly once, so the default
-            // (linear) arrow is the right one: `Int -> Int -> Int`.
-            let (args, ret) = p.signature();
-            let ty = args.iter().rev().fold(Rc::new(Core::LitTy(ret)), |acc, a| {
-                Rc::new(Core::Pi {
-                    name: "_".into(),
-                    icit: Icit::Explicit,
-                    grade: Core::grade(Grade::ONE),
-                    in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
-                    dom: Rc::new(Core::LitTy(*a)),
-                    cod: acc,
-                })
-            });
-            let ty = tc.eval(&Env::empty(), &ty);
+            let ty = tc.eval(&Env::empty(), &prim_type(p));
             ctx = ctx.extend(Some(p.unique()), p.name(), ty, BinderInfo::Defined, Rc::new(Value::Prim(p, Vec::new())));
         }
         ctx
@@ -1856,6 +1840,9 @@ pub struct Checker {
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
+    /// Which grades `[]` need not have been written, if that was asked (see
+    /// [`unwritten`]).
+    unwritten: Option<unwritten::Unwritten>,
 }
 
 /// A parameter's grade being worked out: how many variables its meta is
@@ -2059,9 +2046,39 @@ pub struct TypeCheckResult {
     /// and a hint and what needs each other in one recursive group, and
     /// checked again: see `idyllic::pipeline`.
     pub ahead: Vec<(usize, usize)>,
+    /// The grades `[]` that need not have been written, each by the node of
+    /// the grade, with whether it is so: the binder has the grade without
+    /// it, and every type stays as it is. Empty unless
+    /// [`check_module_judged`] was asked.
+    pub unneeded_grades: HashMap<NodeId, bool>,
     /// The checker, kept to work out the types of the program's terms
     /// again for whoever lowers it (see [`typer`]).
     pub typer: typer::Typer,
+}
+
+/// The type of one of the compiler's own types: `Int : Type`. `Div` is an
+/// effect; the rest are types.
+pub fn builtin_type(b: Builtin) -> Rc<Core> {
+    Rc::new(match b {
+        Builtin::Div => Core::LitTy(Builtin::Effect),
+        _ => Core::Type(0),
+    })
+}
+
+/// The type of a primitive operation: it consumes each argument exactly
+/// once, so the default (linear) arrow is the right one, `Int -> Int -> Int`.
+pub fn prim_type(p: Prim) -> Rc<Core> {
+    let (args, ret) = p.signature();
+    args.iter().rev().fold(Rc::new(Core::LitTy(ret)), |acc, a| {
+        Rc::new(Core::Pi {
+            name: "_".into(),
+            icit: Icit::Explicit,
+            grade: Core::grade(Grade::ONE),
+            in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+            dom: Rc::new(Core::LitTy(*a)),
+            cod: acc,
+        })
+    })
 }
 
 /// Type check a renamed, SCC-ordered module.  Never fails: every problem
@@ -2076,6 +2093,13 @@ pub struct TypeCheckResult {
 /// come in an order where each follows those it depends on.
 pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&packages::CompiledPackage]) -> TypeCheckResult {
     check_module_placed(m, node_count, entry, deps, None)
+}
+
+/// [`check_module`], for an editor or a linter: also saying which grades
+/// `[]` need not have been written ([`TypeCheckResult::unneeded_grades`]).
+/// Each definition with one is checked again without it.
+pub fn check_module_judged(m: &hir::Module, node_count: usize, entry: bool, deps: &[&packages::CompiledPackage]) -> TypeCheckResult {
+    check_module_as(m, node_count, entry, deps, None, true)
 }
 
 /// Where a program to be debugged was written: the span of each node, and
@@ -2107,6 +2131,17 @@ pub fn check_module_placed(
     entry: bool,
     deps: &[&packages::CompiledPackage],
     places: Option<Rc<Places>>,
+) -> TypeCheckResult {
+    check_module_as(m, node_count, entry, deps, places, false)
+}
+
+fn check_module_as(
+    m: &hir::Module,
+    node_count: usize,
+    entry: bool,
+    deps: &[&packages::CompiledPackage],
+    places: Option<Rc<Places>>,
+    judge: bool,
 ) -> TypeCheckResult {
     // the types of what is checked, and of the answer, are printed as the
     // root module reads them (a group of another mode says so as it goes)
@@ -2203,6 +2238,7 @@ pub fn check_module_placed(
         nat_roles: Default::default(),
         nat_plus: Default::default(),
         auto_given: false,
+        unwritten: judge.then(unwritten::Unwritten::default),
     };
     for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
         if let Some(u) = b.name.unique.filter(|u| m.hints.contains(u)) {
@@ -2245,6 +2281,15 @@ pub fn check_module_placed(
         tc.name_meanings(m, deps);
     }
     let ctx = Ctx::initial(&tc);
+    // (the prelude's definitions with a slot, in order, which their code
+    // names by it: see `prelude_lets`)
+    let prelude_slots: Vec<(usize, String)> = (m.groups.iter())
+        .filter_map(|g| match g {
+            hir::BindGroup::NonRec(b) => b.name.unique.filter(|u| in_prelude.contains(u)).map(|u| (u, b.name.text.clone())),
+            _ => None,
+        })
+        .collect();
+    tc.recursions = Rc::new(deps.iter().map(|p| judging::Recursions::of(p, &ctx, &prelude_slots)).collect());
     let ctx = tc.import(&ctx, deps);
     // native types first, which the data types and effects may mention; and
     // native operations once those are known, as their types may mention them
@@ -2269,6 +2314,7 @@ pub fn check_module_placed(
     // the package's hints, by their signatures, for a search to find
     // whatever order they are checked in (see `TypeCheckResult::ahead`)
     let ctx = tc.declare_hints_ahead(&ctx, m);
+    tc.forget_met();
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
     // binder left to hold the final usage to account.
@@ -2363,6 +2409,7 @@ pub fn check_module_placed(
     } else {
         body
     };
+    tc.judge_declared(m.linear_body);
     let ran_main = m.body.is_none() && body.is_some();
     let program = body.as_ref().map(|(core, _)| Checker::wrap_lets(core.clone(), lets.clone()));
     let body_type = body.as_ref().map(|(_, ty)| ty.clone());
@@ -2533,6 +2580,7 @@ pub fn check_module_placed(
             uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
             _ => Vec::new(),
         },
+        unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }
 }

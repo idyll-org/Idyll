@@ -95,6 +95,13 @@ pushNew xs x = if L.any (\(y : String) -> y == x) xs then xs else L.append xs (x
 contains : (xs : List String) -> (x : String) -> Bool
 contains xs x = L.any (\(y : String) -> y == x) xs
 
+-- Whether a workspace's root manifest has something wrong with it.
+isVirtualWrong : (m : Manifest) -> Bool
+isVirtualWrong m =
+  case m.mWorkspace of
+    Just w -> if L.isEmpty m.mProblems then False else True
+    Nothing -> False
+
 -- The workspace whose root manifest is in `root0`: `Workspace::load`, or
 -- what is wrong with it.
 @pub
@@ -104,35 +111,40 @@ loadWorkspace root0 =
   in case loadManifest root of
     Err e -> Err ("could not read " ++ P.join root "Idyll.toml" ++ ": " ++ e)
     Ok Nothing -> Err (root ++ " has no Idyll.toml")
-    Ok (Just manifest) ->
-      (case manifest.mWorkspace of
-        Nothing -> Err (P.join root "Idyll.toml" ++ " has no `[workspace]` section")
-        Just ws ->
-          let excluded = L.concatMap (expand root) ws.wmExclude
-          in (case memberDirs root ws.wmMembers (if manifest.mIsPackage
-            then root :: Nil
-            else Nil) of
-            Err e -> Err e
-            Ok dirs0 ->
-              let dirs =
-                    L.filter (\(d : String) ->
-                      d == root or (if contains excluded d then False else True)) dirs0
-              in (case gatherMembers root manifest excluded dirs 0 Nil of
-                Err e -> Err e
-                Ok members ->
-                  (case twice root members of
-                    Just e -> Err e
-                    Nothing ->
-                      (case defaultsOf root members ws.wmDefaults Nil of
-                        Err e -> Err e
-                        Ok defaults ->
-                          Ok (Workspace {
-                            wsRoot = root,
-                            wsManifest = manifest,
-                            wsMembers = members,
-                            wsDefaults = defaults,
-                            wsExcluded = excluded
-                          }))))))
+    -- (a virtual root is no package of any build, so nothing else would say
+    -- what is wrong with it)
+    Ok (Just manifest)
+      | isVirtualWrong manifest ->
+        Err (P.join root "Idyll.toml" ++ ": " ++ S.join "; " manifest.mProblems)
+      | otherwise ->
+        (case manifest.mWorkspace of
+          Nothing -> Err (P.join root "Idyll.toml" ++ " has no `[workspace]` section")
+          Just ws ->
+            let excluded = L.concatMap (expand root) ws.wmExclude
+            in (case memberDirs root ws.wmMembers (if manifest.mIsPackage
+              then root :: Nil
+              else Nil) of
+              Err e -> Err e
+              Ok dirs0 ->
+                let dirs =
+                      L.filter (\(d : String) ->
+                        d == root or (if contains excluded d then False else True)) dirs0
+                in (case gatherMembers root manifest excluded dirs 0 Nil of
+                  Err e -> Err e
+                  Ok members ->
+                    (case twice root members of
+                      Just e -> Err e
+                      Nothing ->
+                        (case defaultsOf root members ws.wmDefaults Nil of
+                          Err e -> Err e
+                          Ok defaults ->
+                            Ok (Workspace {
+                              wsRoot = root,
+                              wsManifest = manifest,
+                              wsMembers = members,
+                              wsDefaults = defaults,
+                              wsExcluded = excluded
+                            }))))))
 
 memberDirs
    : (root : String)
