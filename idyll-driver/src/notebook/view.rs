@@ -5875,16 +5875,16 @@ mod tests {
         v.open_near(at, Mode::Normal);
         press(&mut v, " Tt");
         assert_eq!(v.answer_box.text(), "add (inc 1) 40", "{}", STEPS[5].title);
-        // an example that uses a name only an eval cell declares is not
-        // put in the box, which does not see it: the step says why
-        let n = STEPS.iter().position(|s| s.title == "Grade polymorphism").expect("the step");
-        let mut g = tour_view(Section::Grades).plain();
+        // where a step has none for the box, it stays empty: the step says
+        // why
+        let n = (0..STEPS.len()).find(|&n| super::super::tour::offered(n).is_err()).expect("a step whose examples are all in cells");
+        let mut g = tour_view(STEPS[n].section).plain();
         let at = super::super::tour::heading_in(&g.notebook.text, n).expect("its heading");
         g.open_near(at, Mode::Normal);
         press(&mut g, " Tt");
         assert_eq!(g.answer_box.text(), "", "nothing put in the box");
         assert_eq!(g.focus, Focus::Edit);
-        assert!(screen(&mut g, 100, 40)[39].contains("`app`, which an eval cell declares"), "{}", g.message);
+        assert!(screen(&mut g, 100, 40)[39].contains("this step's examples are in its cells"), "{}", g.message);
     }
 
     #[test]

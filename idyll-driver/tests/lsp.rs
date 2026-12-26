@@ -76,7 +76,9 @@ impl Server {
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
         std::fs::write(dir.join("src/Geometry.idl"), GEOMETRY).unwrap();
         for (name, text) in more {
-            std::fs::write(dir.join("src").join(name), text).unwrap();
+            let file = dir.join("src").join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
             .args(["lsp", "--stdio"])
@@ -562,6 +564,61 @@ firstOf xs n = n
     let map = items(&c).into_iter().find(|i| i["label"] == "map").unwrap();
     assert_eq!(map["textEdit"]["range"], range(line, 15, 15));
     s.stop();
+}
+
+/// `Std.Macro` gives a trait and a derive of one name, `Reflect`.
+#[test]
+fn a_derive_is_completed_and_gone_to() {
+    let mut s = Server::start("derives");
+    let labels = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    let text = "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(Reflect)\ndata Shape = Dot | Circle Int\n";
+    s.edit("Main", text);
+    // to the attribute that names the derive
+    let to = s.at("textDocument/definition", "Main", 3, 10, json!({}));
+    assert_eq!(to.as_array().unwrap().len(), 1, "{to}");
+    assert!(to[0]["uri"].as_str().unwrap().ends_with("/Macro.idl"), "{to}");
+    let line = |at: &Value| -> String {
+        let file = at["uri"].as_str().unwrap().strip_prefix("file://").unwrap().to_string();
+        std::fs::read_to_string(file).unwrap().lines().nth(at["range"]["start"]["line"].as_u64().unwrap() as usize).unwrap().to_string()
+    };
+    assert_eq!(line(&to[0]), "@derive_macro(Reflect)");
+    // from the `use`, to both that it brings
+    let both = s.at("textDocument/definition", "Main", 0, 16, json!({}));
+    let mut lines: Vec<String> = both.as_array().unwrap().iter().map(line).collect();
+    lines.sort();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0] == "@derive_macro(Reflect)" && lines[1].starts_with("trait Reflect"), "{lines:?}");
+    let hover = s.at("textDocument/hover", "Main", 3, 10, json!({}));
+    let said = hover["contents"]["value"].as_str().unwrap().to_string();
+    assert!(said.contains("*derive* in `Std.Macro`") && said.contains("a type's values as data a macro can leave behind"), "{said}");
+    // inside a `@derive`: the compiler's own, and those in scope
+    s.edit("Main", "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(PartialEq, Re)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 3, 21, json!({}))), ["Debug", "Display", "PartialEq", "PartialOrd", "Reflect"]);
+    s.edit("Main", "use Std.Macro as M\n\n@derive(M.R)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 2, 11, json!({}))), ["Reflect"]);
+    // and nowhere else
+    s.edit("Main", "use Std.Macro as M\n\nx : Int\nx = Ref\n");
+    assert!(!labels(&s.at("textDocument/completion", "Main", 3, 7, json!({}))).contains(&"Reflect".to_string()));
+}
+
+/// A derive a package gives at its root, written in a module of its own.
+#[test]
+fn a_derive_given_on_is_completed_where_it_is_given() {
+    let kit = [
+        ("../Idyll.toml", format!("{MANIFEST}\n[dependencies]\nKit = {{ path = \"Kit\" }}\n")),
+        ("../Kit/Idyll.toml", "[package]\nname = \"Kit\"\nversion = \"0.1.0\"\n".to_string()),
+        ("../Kit/src/Lib.idl", "@pub\nuse Kit.Derive (Count)\n".to_string()),
+        ("../Kit/src/Derive.idl", "use Std.Elab (Data, Decl, Elab)\n\n@pub\n@derive_macro(Count)\ncount : Data -> List Decl ! Elab\ncount d = Nil\n".to_string()),
+    ];
+    let files: Vec<(&str, &str)> = kit.iter().map(|(name, text)| (*name, text.as_str())).collect();
+    let mut s = Server::start_files("derives-given-on", &[], &files);
+    let labels = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    s.edit("Main", "use Kit\n\n@derive()\ndata Shape = Dot\n");
+    assert!(labels(&s.at("textDocument/completion", "Main", 2, 8, json!({}))).contains(&"Count".to_string()));
+    s.edit("Main", "use Kit as K\n\n@derive(K.C)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 2, 11, json!({}))), ["Count"]);
+    s.edit("Main", "use Kit (C)\n\nx = 1\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 0, 10, json!({}))), ["Count"]);
 }
 
 #[test]

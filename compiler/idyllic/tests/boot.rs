@@ -193,6 +193,25 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Show)\ndata T = A",
     "@derive(Display)\ndata T where\n  A : T",
     "@derive(Display)\nf : Int",
+    // a derive has its own name, and one with a path is another package's
+    "@pub\n@derive_macro(Lexer)\nf : Int\nf = 1\n@derive(Kit.Lexer, Debug)\ndata T = @token(\"+\") A",
+    "@derive_macro(Lexer)\ndata T = A",
+    "@derive_macro(Debug)\nf : Int\nf = 1",
+    "@derive_macro(Lexer)\n@derive_macro(Parser)\nf : Int\nf = 1",
+    "@derive_macro(lexer)\nf : Int\nf = 1",
+    // one that names no derive is another attribute, for a derive to read;
+    // a derive's name, not a path, and one of them
+    "@derive_macro\n@derive(Lexer)\ndata T = A",
+    "@derive_macro()\nf : Int",
+    "@derive_macro(Kit.Lexer)\nf : Int",
+    "@derive_macro(Lexer, Parser)\nf : Int",
+    "@derive_macro(Lexer)\n@native\nf : Int",
+    "@derive_macro(Lexer)\nmodule M where\n  x = 1",
+    "@derive_macro(Lexer)\nF : Int",
+    "@derive(Std.Kit.Lexer, Kit.Parser)\ndata T = @token(\"+\") A",
+    "@derive(Kit.Debug)\ndata T = @token(\"+\") A",
+    "@derive()\ndata T = A",
+    "@derive(Kit.lexer)\ndata T = A",
     // a parameter no field mentions wants nothing; a record is derived by
     // its constructor, after its projections, and a trait is not
     "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",
@@ -1524,6 +1543,9 @@ const CFG_CORNERS: &[&str] = &[
     "@cfg(windows)\nmacro m where\n  x\n\nx = 1",
     // other attributes, for a derive: on constructors, kept or left out with them, and on items
     "@derive(Show)\ndata T = @token(\"+\") A | B\n\nx = T.B",
+    // a derive named by its path, and a function that is one
+    "@derive(Kit.Show)\ndata T = @token(\"+\") A | B\n\nx = T.B",
+    "@pub\n@derive_macro(Show)\nf : Int\nf = 1\nx = f",
     "@derive(Show)\ndata T = @token(\"+\") @cfg(fast) A | @cfg(not(fast)) @skip B\n\nx = 1",
     "data T = @token(\"+\") A | B\n\nx = 1",
     "data T = @cfg(fast) @token(\"+\") A | B\n\nx = 1",

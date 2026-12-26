@@ -169,6 +169,9 @@ enum Attribute {
     /// instances are written for it, and the derives (functions, run by the
     /// pipeline) that write the rest
     Derive(Vec<Ident>),
+    /// `@derive_macro(Lexer)`, on a signature: the function is what
+    /// `@derive(Lexer)` runs, a derive others import by that name
+    DeriveMacro(Ident),
     /// `@cfg(condition)`, on anything but an expression or a fixity: it is
     /// compiled only where the condition holds (see [`cfg`])
     Cfg(cfg::CfgAttr),
@@ -185,10 +188,10 @@ pub const BUILTIN_DERIVES: &[&str] = &["Display", "Debug", "PartialEq", "Partial
 /// An item, how visible it is, whether `@terminating` is on it, whether
 /// `@linear` came before it (which is the module's, not the item's),
 /// whether `@hint` is on it, whether `@test` is, whether `@match_pattern`
-/// is, and the name C calls it
+/// is, the derive it is if `@derive_macro` is, and the name C calls it
 /// by if `@export` is (or, with `true`, the name its C has if `@extract` is),
 /// and the `@cfg`s on it, which must all hold for it to be compiled.
-type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, bool, Option<(Option<String>, bool)>, Vec<cfg::CfgAttr>);
+type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, bool, Option<Ident>, Option<(Option<String>, bool)>, Vec<cfg::CfgAttr>);
 
 fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (Span, String)> {
     let mut seq = None;
@@ -198,6 +201,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let mut test = None;
     let mut hint = None;
     let mut match_pattern = None;
+    let mut derive_macro = None;
     let mut linear = false;
     let mut derive = None;
     let mut export = None;
@@ -222,6 +226,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
             Attribute::Test if test.is_none() => test = Some(at),
             Attribute::Hint if hint.is_none() => hint = Some(at),
             Attribute::MatchPattern if match_pattern.is_none() => match_pattern = Some(at),
+            Attribute::DeriveMacro(name) if derive_macro.is_none() => derive_macro = Some((name, at)),
             Attribute::Export(name) if export.is_none() => export = Some(((name, false), at)),
             Attribute::Extract(name) if export.is_none() => export = Some(((name, true), at)),
             Attribute::Linear => linear = true,
@@ -237,6 +242,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
                 || terminating.is_some()
                 || hint.is_some()
                 || match_pattern.is_some()
+                || derive_macro.is_some()
                 || test.is_some()
                 || export.is_some()
                 || !cfgs.is_empty() =>
@@ -271,6 +277,14 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     if let Some(at) = match_pattern {
         if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
             return Err((at, "@match_pattern goes on a definition's signature, f : a".into()));
+        }
+    }
+    if let Some((name, at)) = &derive_macro {
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
+            return Err((*at, "@derive_macro goes on a function's signature, f : Data -> List Decl ! Elab".into()));
+        }
+        if BUILTIN_DERIVES.contains(&name.node.as_str()) {
+            return Err((name.span, format!("{} is a derive of the compiler's own", name.node)));
         }
     }
     if let Some(at) = test {
@@ -366,7 +380,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Item::Derived(d, instances), Some(projections)) => Item::Derived(d, projections.into_iter().map(Item::Decl).chain(instances).collect()),
         (item, _) => item,
     };
-    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), match_pattern.is_some(), test.is_some(), export.map(|(name, _)| name), cfgs))
+    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), match_pattern.is_some(), test.is_some(), derive_macro.map(|(name, _)| name), export.map(|(name, _)| name), cfgs))
 }
 
 /// The instance of trait `t` that `@derive` writes for the data type `d`,
@@ -783,6 +797,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
         extracts: Vec::new(),
         hints: Vec::new(),
         match_patterns: Vec::new(),
+        derive_macros: Vec::new(),
         linear: false,
         body: None,
         modules: Vec::new(),
@@ -795,7 +810,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
     let defined = |d: &LDecl| match &d.node {
         Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => x.clone(),
     };
-    while let Some((item, vis, terminating, linear, hint, match_pattern, test, export, cfgs)) = items.next() {
+    while let Some((item, vis, terminating, linear, hint, match_pattern, test, derive_macro, export, cfgs)) = items.next() {
         program.linear |= linear;
         // (gone before anything else looks at it: see [`cfg`]) A `@cfg` is
         // written on a definition's signature, or its first equation, and
@@ -867,6 +882,9 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 if test {
                     program.tests.push(defined(&d));
                 }
+                if let Some(name) = derive_macro {
+                    program.derive_macros.push((defined(&d), name));
+                }
                 if let Some((name, extract)) = &export {
                     let f = defined(&d);
                     let c = name.clone().unwrap_or_else(|| f.node.clone());
@@ -893,7 +911,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 program.decls.extend(decls);
             }
             Item::Module(name, inner) => {
-                if vis.is_some() || terminating || linear || hint || match_pattern || test || export.is_some() {
+                if vis.is_some() || terminating || linear || hint || match_pattern || test || derive_macro.is_some() || export.is_some() {
                     return Err(vec![Diagnostic::error("parse error")
                         .label(name.span, "a module takes no attribute: what is in it does")]);
                 }
@@ -982,16 +1000,23 @@ where
     let match_pattern =
         attribute_word("match_pattern").to(Attribute::MatchPattern);
     let linear = attribute_word("linear").to(Attribute::Linear);
-    // `@derive(Display, PartialEq)`
+    // `@derive(Display, PartialEq)`, `@derive(Scythe.Lexer)`
     let derive = attribute_word("derive")
         .ignore_then(
-            select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())) }
+            select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())), Token::QualUpper(s) = e => Spanned::new(s, span_of(e.span())) }
                 .separated_by(just(Token::Comma))
                 .at_least(1)
                 .collect::<Vec<Ident>>()
                 .delimited_by(just(Token::LParen), just(Token::RParen)),
         )
         .map(Attribute::Derive);
+    // `@derive_macro(Lexer)`
+    let derive_macro = attribute_word("derive_macro")
+        .ignore_then(
+            select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())) }
+                .delimited_by(just(Token::LParen), just(Token::RParen)),
+        )
+        .map(Attribute::DeriveMacro);
     let test = attribute_word("test").to(Attribute::Test);
     // `@export`, or `@export(c_name)`
     let export = attribute_word("export")
@@ -1014,6 +1039,7 @@ where
         match_pattern,
         linear,
         derive,
+        derive_macro,
         // (after every attribute Idyll reads, `@cfg` among them)
         other_attribute().map(Attribute::Other),
     ))
@@ -1056,7 +1082,7 @@ where
                 let at = if at == Span::at(0) { span_of(e.span()) } else { at };
                 emitter.emit(Rich::custom(SimpleSpan::from(at.range()), why));
                 // (reported; what is left is nothing)
-                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, false, None, Vec::new())
+                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, false, None, None, Vec::new())
             }
         })
     });
@@ -2754,6 +2780,31 @@ fn tuple_term(mut items: Vec<LTerm>, span: Span) -> LTerm {
     })
 }
 
+/// `wanted => body`: an auto binder with no name for the trait `wanted` is,
+/// or one for each of a list of them, `(C a, D b)`, in order. A list was
+/// read as the tuple it would be anywhere else; an auto argument that is a
+/// tuple is written `{auto p : (a, b)}`.
+fn constrained(wanted: &LTerm, body: LTerm, span: Span) -> LTerm {
+    fn traits<'t>(t: &'t LTerm, out: &mut Vec<&'t LTerm>) {
+        if let Term::App(f, rest) = &t.node {
+            if let Term::App(tuple, first) = &f.node {
+                if matches!(&tuple.node, Term::Var(x) if x.node == idyllic_ast::TUPLE) {
+                    traits(first, out);
+                    return traits(rest, out);
+                }
+            }
+        }
+        out.push(t);
+    }
+    let mut each = Vec::new();
+    traits(wanted, &mut each);
+    // (the first's from the parenthesis the list starts with)
+    each.iter().enumerate().rev().fold(body, |body, (i, &t)| {
+        let from = if i == 0 { span.start } else { t.span.start };
+        Spanned::new(Term::Pi(None, Icit::Auto, None, Box::new(t.clone()), Box::new(body)), Span::new(from, span.end))
+    })
+}
+
 /// The same, as a pattern.
 fn tuple_pattern(mut items: Vec<LPat>, span: Span) -> LPat {
     let last = items.pop().expect("at least one");
@@ -2995,12 +3046,14 @@ where
             });
 
         // `a -> b`; and `C a => b`, a constraint, which is an auto binder
-        // with no name: `{auto _ : C a} -> b`
+        // with no name: `{auto _ : C a} -> b`; and `(C a, D b) => t`,
+        // several, which is `C a => D b => t`
         let arrow = ann
             .then(choice((just(Token::RArrow).to(Icit::Explicit), just(Token::RFatArrow).to(Icit::Auto))).then(comp(term.clone())).or_not())
             .map_with(|(lhs, rhs), e| match rhs {
                 None => lhs,
                 // (from a parenthesis it starts with to one it ends with)
+                Some((Icit::Auto, rhs)) => constrained(&lhs, rhs, span_of(e.span())),
                 Some((icit, rhs)) => {
                     let span = span_of(e.span());
                     Spanned::new(Term::Pi(None, icit, None, Box::new(lhs), Box::new(rhs)), span)

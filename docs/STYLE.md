@@ -63,7 +63,7 @@ it, a level in.
 
 ```idris
 effect Ask where
-  ask : Int
+  ask : () -> Int
 ```
 
 A `case` or `where` block that something else follows on its line ends
@@ -220,10 +220,12 @@ A later line of a block can use an earlier one: a block's declarations are
 one group, and a line that binds a pattern, `(a, b) = e`, is in scope for
 the lines after it (`let_lines` in `compiler/idyllic-parser/src/lib.rs`).
 
+A step on a value takes a new name: `x = ..` and then `x = f x` in one block
+is one name declared twice, and `f x` in a nested `let x = f x` is that same
+`x`, a recursion.
+
 Keep a separate `let` only where one block can't say it:
 
-- **Shadowing.** `x = ..` and then `x = f x` in one block would be one
-  name declared twice. Pick a new name if you can; if not, nest the `let`.
 - **Capture.** A block's declarations are one recursive group, so every
   line sees every name the block binds. If an earlier line uses an outer
   name (a parameter, or a type variable in its signature) and a later line
@@ -266,9 +268,10 @@ f m =
     Nothing -> 0
 ```
 
-An `if` or `case` inside a larger expression stays. One caveat: a `where`
-that binds a value is copied into each guard, so the value is worked out
-again for each one. If that value is costly, keep the `if`.
+An `if` or `case` inside a larger expression stays. A `where` that binds a
+value costs nothing extra under guards that end in `otherwise`: the value is
+worked out once, before the first guard. (Guards that can all fail fall
+through to the next equation, and work it out again in each guard tried.)
 
 ### `use` a path you need more than once
 
@@ -304,6 +307,35 @@ use Std.Collections.Vector as V
 
 A path written once may stay a full path.
 
+### Import a derive by its own name
+
+*Chris*, 2026-12-25: derives import as they do in Rust.
+
+`use` the name written in `@derive`, not the function that writes the code.
+A package gives its derives at its root, with `@pub use` if they are written
+in another of its modules.
+
+Before:
+
+```idris
+use Scythe.Derive (deriveLexer)
+
+@derive(Lexer)
+data Token = @token("+") Plus
+```
+
+After:
+
+```idris
+use Scythe (Lexer)
+
+@derive(Lexer)
+data Token = @token("+") Plus
+```
+
+The function is marked with the name: `@derive_macro(Lexer)` over
+`deriveLexer : Data -> List Decl ! Elab` ([ELAB.md](ELAB.md)).
+
 ### Constructors are not prefixed
 
 *Chris*, 2026-10-02 and 2026-10-16 (ROADMAP's principles), and again
@@ -333,9 +365,8 @@ use Vis.*
 *Chris*, 2026-12-23.
 
 A `codata` type's destructors are written in upper case, and so are their
-uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`.
-(docs/CODATA.md still shows the earlier lower-case proposal; this decision
-replaces it.)
+uses: `v.VisitLeaf x`, and in a copattern `(leaf x).Walk v = ...`
+([CODATA.md](CODATA.md)).
 
 ### Packages, and their directories, are PascalCase
 
@@ -461,7 +492,8 @@ chain too long for its line puts each step on a line of its own (see
 build : () -> Result String Output ! Process
 build () =
   command "make"
-    |> withArgs #["-j", "4"]
+    |> withArgs #["-j", "4", "--keep-going"]
+    |> withEnv "CC" "clang"
     |> withDir "build"
     |> runCommand
 ```
@@ -503,7 +535,8 @@ Before you write or change Idyll code in any idyll-org repository:
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
    constructor, a name a type never uses, a `[]` that says nothing or nested
-   calls that should be a pipe.
+   calls that should be a pipe. `idyll lint` finds some of these
+   ([LINT.md](LINT.md)).
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.
 4. When Chris decides a new style rule, add it to section 2 with the date,

@@ -50,7 +50,7 @@ fn kind_token(k: Kind, name: &str, ty: Option<&str>) -> &'static str {
         Kind::Constructor => "enumMember",
         Kind::Field => "property",
         Kind::Method => "method",
-        Kind::Effect | Kind::Trait => "interface",
+        Kind::Effect | Kind::Trait | Kind::Derive => "interface",
         Kind::Type => "type",
     }
 }
@@ -541,22 +541,24 @@ impl Known<'_> {
         }
         let index = &self.facts.index;
         let others = self.others.get_or_init(|| {
+            // (a derive is a name only in an attribute: elsewhere it is the
+            // type or the trait that shares its name)
             let mut others = HashMap::new();
             for (u, info) in &index.info {
-                if !index.own.contains(u) && !info.kind.local() && info.kind != Kind::Instance {
+                if !index.own(*u) && !info.kind.local() && !matches!(info.kind, Kind::Instance | Kind::Derive) {
                     others.insert(names::short(&info.text).to_string(), *u);
                 }
             }
             let modules = imports(self.text);
             for (called, path) in &modules {
-                for (u, (_, name, _)) in index.external.iter().filter(|(_, (module, ..))| module == path) {
+                for (u, (_, name, _)) in index.external.iter().filter(|(_, (module, _, kind))| module == path && *kind != Kind::Derive) {
                     others.insert(format!("{called}.{name}"), *u);
                 }
             }
             // `use M (area, Shape)`, `M` another module of the package or not
             for (path, name) in listed(self.text) {
-                let external = || index.external.iter().find(|(_, (module, x, _))| module == path && x == name).map(|(u, _)| *u);
-                let own = || index.info.iter().find(|(u, i)| index.own.contains(u) && !i.kind.local() && i.text == name).map(|(u, _)| *u);
+                let external = || index.external.iter().find(|(_, (module, x, kind))| module == path && x == name && *kind != Kind::Derive).map(|(u, _)| *u);
+                let own = || index.info.iter().find(|(u, i)| index.own(**u) && !i.kind.local() && i.kind != Kind::Derive && i.text == name).map(|(u, _)| *u);
                 if let Some(u) = external().or_else(own) {
                     others.insert(name.to_string(), u);
                 }
