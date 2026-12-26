@@ -93,7 +93,8 @@ stepBetween lo hi s
   -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
   -- would overflow
   | otherwise =
-    let span = uint64FromInt hi - uint64FromInt lo in drawBetween 64 lo hi span ((uint64FromInt 0 - span) % span) s
+    let span = uint64FromInt hi - uint64FromInt lo
+    in drawBetween 64 lo hi span ((uint64FromInt 0 - span) % span) s
 
 -- The least `Int`, -2^63.
 leastInt : Int
