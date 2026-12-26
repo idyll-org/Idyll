@@ -1,6 +1,6 @@
 # What `master` has to pass: the Rust compiler's tests (compiler/, the
-# driver's and the reference interpreter's), boot/'s comparisons with the
-# Rust compiler (boot/, the compiler written in Idyll, built by the Rust
+# driver's and the reference interpreter's), IdyllBoot/'s comparisons with the
+# Rust compiler (IdyllBoot/, the compiler written in Idyll, built by the Rust
 # compiler), every program of the Cut corpus, as this commit lowers it, on
 # each of Idyll's runtimes, and on the back end's reference machines (the
 # reference interpreter's job, idyll-eval/tests/machines.rs).
@@ -13,7 +13,7 @@
 #
 # The jobs run side by side, each on a runner of its own. The runtimes are
 # their nightly builds (scripts/install.sh --runtimes-only), and the
-# compiler's tests, the reference interpreter's and boot/'s run programs on
+# compiler's tests, the reference interpreter's and IdyllBoot/'s run programs on
 # them.
 
 name: ci
@@ -64,6 +64,11 @@ jobs:
       - name: Idyll code is formatted
         working-directory: idyll-driver
         run: cargo run --locked --quiet -- fmt --check ..
+      # The lints whose sweep of idyll-org has merged are errors here
+      # (docs/LINT.md): `pipe`, over what its sweep covered
+      - name: Idyll code passes the swept lints
+        working-directory: idyll-driver
+        run: cargo run --locked --quiet -- lint --deny pipe ../lib ../examples ../bindings
 
   eval:
     name: The reference interpreter

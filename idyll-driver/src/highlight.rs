@@ -340,6 +340,30 @@ mod tests {
     }
 
     #[test]
+    fn an_operator_is_a_function_wherever_it_is() {
+        let mut session = Session::default();
+        let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+        let cell = "infixl 6 <+>\n\n(<+>) : Int -> Int -> Int\n(<+>) a b = a * 10 + b\n\nboth = 1 <+> 2";
+        let operators = |session: &Session, entry: &str| -> Vec<(String, &'static str)> {
+            of(session, entry).into_iter().filter(|(text, _)| names::is_operator(text) && !text.starts_with('"')).collect()
+        };
+        let all_functions = |got: &[(String, &str)], n: usize| {
+            assert_eq!(got.len(), n, "{got:?}");
+            assert!(got.iter().all(|(_, ty)| matches!(*ty, "function" | "method")), "{got:?}");
+        };
+        // as a notebook's cell is coloured: before the session holds what it
+        // defines, and after
+        all_functions(&operators(&session, cell), 6);
+        let entered = session.enter_in(cell, &opts, idyllic::pipeline::Mode::Lower);
+        assert!(!entered.output.has_errors());
+        all_functions(&operators(&session, cell), 6);
+        all_functions(&operators(&session, "1 <+> 2 + 3"), 2);
+        // the compiler's own, which has no declaration
+        all_functions(&operators(&session, "\"a\" ++ \"b\""), 1);
+        all_functions(&operators(&session, "let (<*>) a b = a * b in 2 <*> 3"), 3);
+    }
+
+    #[test]
     fn half_an_entry_is_coloured_by_spelling() {
         let session = Session::default();
         let decls: Vec<Decl> = Decl::all(&session.check(&idyllic::pipeline::Options {

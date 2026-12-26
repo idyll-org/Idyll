@@ -41,9 +41,9 @@
 # and edge, the commit passed `ci`. For a stable build, also: the tag is the
 # crate's version, its commit is on `master`, no release of that version is
 # there already, and the Glade and Silo it pins (`release/requires.stable`)
-# are released. A version with a pre-release part (`0.2.0-beta.1`) is
-# published as a pre-release; any other is what `/releases/latest`, and so
-# `idyllup install`, names.
+# are released. It is then what `/releases/latest`, and so `idyllup install`,
+# names. A version with a pre-release part (`0.2.0-beta.1`) is refused: Idyll
+# is stable, nightly or edge.
 #
 # **Nightly** is `nightly.yml`, and **edge** (`master` each time it moves) is
 # `edge.yml`; each calls this workflow for the builds and publishes them
@@ -51,17 +51,16 @@
 # version's tag with `channel: stable`, which publishes it as a push of the
 # tag does: what `cut-release.yml` starts.
 #
-# **Apple silicon** (`aarch64-apple-darwin`) does not hold a release up when
-# no runner takes it: GitHub's macOS arm64 runners are at times too few, and
-# a job none takes is cancelled after a quarter of an hour. The release is
+# **Apple silicon** (`aarch64-apple-darwin`) is built on an Intel Mac, since
+# one is nearly always free and GitHub's macOS arm64 runners are at times too
+# few: built and checked, but not run, as Android's is. A stable build is then
+# run on Apple silicon by `apple-check`, for which nothing waits. A job no
+# runner takes is cancelled after a quarter of an hour, and the release is
 # then published with every other target, as long as each required one (the
 # x86_64 Linux and Windows builds) and the extension were built, and its notes
 # say that the Apple-silicon build follows shortly. apple.yml builds it from
 # the release's commit when a runner is free and attaches it. An Apple build
 # that ran and failed holds the release up, as any required target's does.
-# A nightly or edge build is built for Apple silicon on an Intel Mac, since
-# one is nearly always free: built and checked, but not run, as Android's is.
-# A stable one is built and tested on Apple silicon itself.
 #
 # Every release carries `SHA256SUMS`, the SHA-256 of each of its archives and
 # of the extension (`sha256sum -c --ignore-missing SHA256SUMS` checks those
@@ -143,6 +142,12 @@ jobs:
             echo "the tag $TAG is not idyll-driver/Cargo.toml's version, $VERSION: set the version in a pull request first" >&2
             exit 1
           }
+          case "$VERSION" in
+            *-*)
+              echo "$VERSION is a pre-release: Idyll is stable, nightly or edge, and what comes before a version is a nightly" >&2
+              exit 1
+              ;;
+          esac
 
       - name: The commit is on master
         if: env.CHANNEL == 'stable'
@@ -222,16 +227,22 @@ jobs:
       fail-fast: false
       matrix:
         # Apple silicon (aarch64-apple-darwin) is `apple`, below.
+        #
+        # The Linux builds are made on the oldest Ubuntu there is a runner
+        # for: a program linked against a newer glibc than a system has says
+        # so each time it starts there (`weak version GLIBC_2.39 not found`),
+        # or does not start. When GitHub retires these runners, build in a
+        # container of an old enough system rather than on a newer one.
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           - target: x86_64-apple-darwin
             os: macos-15-intel
             experimental: true
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
             experimental: true
           # Android, which is what Termux on a phone is: built here with the runner's NDK (`cargo build --target`), and so
           # not run here. Experimental until it has run on a phone
@@ -281,22 +292,18 @@ jobs:
             idyll-*.zip
           if-no-files-found: error
 
-  # Apple silicon, built as the others are, but in a job of its own: GitHub's
-  # macOS arm64 runners are at times too few, and a job that no runner takes
-  # is cancelled after a quarter of an hour of waiting. A release is then
-  # published without these archives (`assets` says which way it went), and
-  # apple.yml builds them from the release's commit and attaches them when a
-  # runner is free. A build that ran and failed holds the release up as any
-  # other required target's does.
-  #
-  # A nightly or edge build is made on an Intel Mac instead, for which there
-  # is a runner within minutes, and so is not run there: `edge` moves many
-  # times a day, and waiting for an Apple-silicon one each time left most of
-  # its releases without this build for a while, and some for good.
+  # Apple silicon, in a job of its own, and made on an Intel Mac, for which
+  # there is a runner within minutes: GitHub's macOS arm64 runners are at times
+  # too few, and a job that no runner takes is cancelled after a quarter of an
+  # hour of waiting. So it is not run here (`apple-check`, below, does). If
+  # there is no Intel Mac either, the release is published without these
+  # archives (`assets` says which way it went), and apple.yml builds them from
+  # the release's commit and attaches them when a runner is free. A build that
+  # ran and failed holds the release up as any other required target's does.
   apple:
     name: aarch64-apple-darwin
     needs: checks
-    runs-on: ${{ (inputs.channel == 'nightly' || inputs.channel == 'edge') && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: macos-15-intel
     timeout-minutes: 90
     outputs:
       sums: ${{ steps.sums.outputs.sums }}
@@ -307,7 +314,7 @@ jobs:
       - uses: ./.github/actions/build
         with:
           target: aarch64-apple-darwin
-          cross: ${{ inputs.channel == 'nightly' || inputs.channel == 'edge' }}
+          cross: "true"
           channel: ${{ env.CHANNEL }}
           date: ${{ inputs.date }}
           commit: ${{ inputs.commit }}
@@ -337,6 +344,46 @@ jobs:
           name: idyll-aarch64-apple-darwin
           path: idyll-*.tar.gz
           if-no-files-found: error
+
+  # A version's Apple-silicon build, run on Apple silicon: a package made, run
+  # and tested with what is published. Nothing waits for it, since there may be
+  # no runner for it; one that fails is a reason to cut the next version.
+  apple-check:
+    name: aarch64-apple-darwin runs
+    needs: [checks, apple]
+    if: ${{ inputs.channel != 'nightly' && inputs.channel != 'edge' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: idyll-aarch64-apple-darwin
+          path: built
+      - name: Run it
+        env:
+          IDYLL_NO_BUILD_FALLBACK: "1"
+          GLADE: ${{ needs.checks.outputs.glade }}
+          SILO: ${{ needs.checks.outputs.silo }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = stable ]; then
+            export IDYLL_GLADE_RELEASE="v$GLADE" IDYLL_SILO_RELEASE="v$SILO"
+          fi
+          IDYLL_RUNTIME_RELEASE=nightly sh scripts/install.sh --runtimes-only
+          export PATH="$HOME/.idyll/bin:$PATH"
+          mkdir "$RUNNER_TEMP/idyll"
+          tar -xzf built/idyll-aarch64-apple-darwin.tar.gz -C "$RUNNER_TEMP/idyll"
+          idyll="$RUNNER_TEMP/idyll/idyll"
+          "$idyll" --version
+          cd "$RUNNER_TEMP"
+          "$idyll" new Smoke
+          cd Smoke
+          "$idyll" run | tail -1 | grep -qx 'Hello, world!'
+          "$idyll" run --release | tail -1 | grep -qx 'Hello, world!'
 
   # The VS Code extension, attached beside the binaries.
   extension:
@@ -519,12 +566,13 @@ jobs:
           APPLE: ${{ needs.assets.outputs.apple }}
         run: |
           name="stable $VERSION $(date -u +%Y-%m-%d) $(git rev-parse --short=7 HEAD)"
-          # A pre-release version is not what `/releases/latest` names.
-          case "$VERSION" in
-            *-*) which=--prerelease ;;
-            *) which=--latest ;;
-          esac
-          cat > notes.md <<NOTES
+          # What the version's own notes say comes first, if it has any.
+          : > notes.md
+          if [ -f "release/notes/$VERSION.md" ]; then
+            cat "release/notes/$VERSION.md" > notes.md
+            echo >> notes.md
+          fi
+          cat >> notes.md <<NOTES
           Idyll $VERSION, on Glade $GLADE and Silo $SILO.
 
           Install it, with the runtimes it runs on, with [idyllup](https://github.com/idyll-org/Idyllup): \`idyllup install\`, or \`idyllup update\` where Idyll is installed already.
@@ -534,13 +582,13 @@ jobs:
           if [ "$APPLE" != true ]; then
             cat >> notes.md <<NOTES
 
-          The build for Apple silicon (aarch64-apple-darwin) follows shortly: no macOS arm64 runner was free when this was built, and it is attached here once one is.
+          The build for Apple silicon (aarch64-apple-darwin) follows shortly: no Mac was free when this was built, and it is attached here once one is.
           NOTES
           fi
           gh release create "$TAG" $(find artifacts -type f) \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            "$which" \
+            --latest \
             --title "$name" \
             --notes-file notes.md \
             --generate-notes

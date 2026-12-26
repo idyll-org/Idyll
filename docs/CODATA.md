@@ -5,7 +5,7 @@ Rust compiler** (2026-12-23; see [What is built](#what-is-built) just
 below): codata is a Core form, copatterns are a result split, a codata
 value lowers to one Cut `cocase`, and productive corecursion is seen to be
 so by an observation slot in the size-change termination check. Phase A
-was skipped. boot/ has none of it yet:
+was skipped. IdyllBoot/ has none of it yet:
 [CODATA-PORT.md](CODATA-PORT.md) lists what it needs, file by file. The
 rest of this report is the proposal as written, before the decisions
 below; where they differ, the decisions win.*
@@ -131,7 +131,7 @@ Not built, or not yet:
 - **A type variable generalised before the value** in a destructor's
   signature: it must be bound after it, `{b : Type}`.
 - **Extraction** refuses a codata value.
-- **boot/**: see [CODATA-PORT.md](CODATA-PORT.md). Until it is ported, no
+- **IdyllBoot/**: see [CODATA-PORT.md](CODATA-PORT.md). Until it is ported, no
   codata program is in the shared corpus or in TUTORIAL.md's sessions.
 
 ## Summary

@@ -93,6 +93,9 @@ pub struct OpInfo {
     pub many: bool,
 }
 
+/// What [`Checker::leave_effects`] calls a handler's clause.
+const CLAUSE: &str = "this clause";
+
 /// The kind of a row that may hold operations resumed more than once,
 /// `Effect []`: an effect with an `@many` operation has it, and a row
 /// variable has it only if it says so.  `Effect` is the kind of a row whose
@@ -128,6 +131,10 @@ pub(super) enum Wanted {
     /// effect it handles, `label`, which it would answer at its own
     /// parameters: the same.
     Handled { label: Rc<Value>, given: Rc<Value> },
+    /// The effects of a `part` of a term, left for a context of `outer`
+    /// variables while something in them was still to be found: to be told
+    /// by nothing bound in it (see [`Checker::leave_effects`]).
+    Left { part: &'static str, effects: Rc<Value>, outer: Lvl },
     /// A value of type `ty`, a variable (`name`) or an argument, held
     /// where what follows has `effects`: if they may resume an operation
     /// more than once, a value of a linear type held there would be used
@@ -204,6 +211,9 @@ impl Checker {
                     let row = self.row([label.clone(), given.clone()].into_iter());
                     self.one_of_each_known(&w, &row, Some(label), w.ctx.lvl);
                 }
+                Wanted::Left { part, effects, outer } => {
+                    self.check_left(w.node, part, effects, *outer);
+                }
                 Wanted::Held { name, ty, effects } => {
                     if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) {
                         let ty = self.quote(w.ctx.lvl, ty.clone());
@@ -276,7 +286,7 @@ impl Checker {
     /// more than once: an effect of kind `Effect []`, or a row variable of
     /// that kind.  `types` are the types of the variables in scope.
     pub(super) fn row_is_many(&self, types: &super::Types, row: &Rc<Value>) -> bool {
-        let neutral = |this: &Self, mut ty: Rc<Value>, sp: &super::value::Spine| {
+        let neutral = |this: &Self, mut ty: Rc<Value>, sp: &[super::value::Elim]| {
             for elim in sp {
                 let forced = this.force(ty);
                 ty = match (elim, &*forced) {
@@ -288,7 +298,7 @@ impl Checker {
         };
         match &*self.force(row.clone()) {
             Value::Row(r) => r.labels.iter().chain(&r.tails).any(|(_, v)| self.row_is_many(types, v)),
-            Value::Opaque(u, _, sp) => self.constants.get(u).is_some_and(|ty| neutral(self, ty.clone(), sp)),
+            Value::Opaque(u, _, sp) => self.constant_at(*u, sp).is_some_and(|(ty, sp)| neutral(self, ty, sp)),
             Value::Rigid(k, _, sp) => types.get(*k).is_some_and(|(_, ty)| neutral(self, ty.clone(), sp)),
             Value::Flex(m, _) => match &self.metas[*m] {
                 super::MetaEntry::Unsolved(info) | super::MetaEntry::Solved(_, info) => {
@@ -464,6 +474,8 @@ impl Checker {
                     .collect(),
                 _ => unreachable!("matched above"),
             },
+            // (what the body does has been reported already)
+            [] if self.row_has_error(&row) => vec![Rc::new(Value::Error); info.kinds.len()],
             // the body does not have the effect: the handler does nothing,
             // but is still checked, at arguments nothing determines yet
             [] => (0..info.kinds.len())
@@ -529,6 +541,7 @@ impl Checker {
                 let inner = ctx.bind(Some(x), &x.text, body_ty.clone()).graded(&one);
                 let (c_body, mut usage) = self.check(&inner, &c.body, result.clone());
                 let c_body = self.placed(inner.lvl, c.body.id, c_body, &result);
+                self.leave_effects(&inner, ctx.lvl, c.id, CLAUSE, &mut usage);
                 self.leave_binder(&inner, c.id, x, one.clone(), &mut usage, false);
                 (self.lam(ctx, x.text.clone(), &one, &body_ty, c_body), usage)
             }
@@ -545,6 +558,8 @@ impl Checker {
         // `op x k -> ..`, for each operation in turn
         let mut ops = Vec::new();
         let mut ops_usage = Usage::none();
+        // whether a clause may resume its operation again
+        let mut resumes_again = false;
         for &op in &info.ops {
             let c = clause_for(op).next().expect("checked above");
             let op_info = self.ops[&op].clone();
@@ -625,10 +640,12 @@ impl Checker {
             // how often it resumes is how often it uses `k`, which is at
             // most once unless the operation says otherwise
             let unknown = usage.is_unknown();
+            self.leave_effects(&inner_k, ctx.lvl, c.id, CLAUSE, &mut usage);
             self.leave_binder(&inner_k, c.id, k, k_grade.clone(), &mut usage, false);
-            if !op_info.many && !unknown {
-                let resumes = self.to_poly(self.force(k_grade.clone())).as_constant();
-                if !resumes.is_some_and(|g| g.fits(Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"))) {
+            let resumes = self.to_poly(self.force(k_grade.clone())).as_constant();
+            if !unknown && !resumes.is_some_and(|g| g.fits(Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1"))) {
+                resumes_again = true;
+                if !op_info.many {
                     let effect = info.name.clone();
                     self.error(c.id, TypeErrorKind::ResumesTooOften { op: op_info.name.clone(), effect });
                 }
@@ -649,6 +666,17 @@ impl Checker {
             ops.push(OpClause { op, name: op_info.name.clone(), erased: erased.len(), body });
             // a clause runs as often as its operation is performed
             ops_usage = ops_usage + usage.scale(&super::value::Poly::constant(Grade::ANY));
+        }
+
+        // What the body and the `return` clause use of what is around the
+        // handler is held while the body runs, and an operation resumed
+        // again runs what is after it, and the `return` clause, again. (The
+        // clauses of the operations use what they do any number of times.)
+        if let ([(_, label)], true) = (ours.as_slice(), resumes_again) {
+            let mut uses = body_usage.clone() + ret_usage.clone();
+            uses.take_effects();
+            uses.add_effect(self.row(std::iter::once(label.clone())));
+            self.held_in(ctx, nid, &uses);
         }
 
         // What the handle expression does: the body's other effects, and

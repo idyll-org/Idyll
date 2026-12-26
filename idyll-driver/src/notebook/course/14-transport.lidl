@@ -38,7 +38,7 @@ use Eq.*
 ## Your turn
 
 Define `castVec : Eq n m -> Vec n a -> Vec m a`. Fill in the goal `?cast`:
-edit the cell below (`Enter`), then check it with `Space L k`.
+move into the cell below and press `i`, then check it with `Space L k`.
 
 ```idyll id=exercise
 castVec : Eq n m -> Vec n a -> Vec m a
