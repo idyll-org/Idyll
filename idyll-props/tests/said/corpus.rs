@@ -1,6 +1,6 @@
 //! What is said of every program of the corpora: of one it takes, the types
 //! of its declarations and of its expression; of one it refuses, each error,
-//! with its place and every word. The corpora are otherwise compared, one
+//! with its place and its words. The corpora are otherwise compared, one
 //! engine with another, and a program that began to be refused, or was
 //! refused in other words or in another place, went unseen.
 
@@ -46,7 +46,13 @@ fn told(d: &Diagnostic, sources: &SourceMap) -> String {
     };
     let mut out = format!("{severity}: {}\n", d.message);
     for l in &d.labels {
-        let _ = writeln!(out, "  {} {}", place(l.span, sources), set_in(&l.message, 4));
+        // (what the parser would have taken is another list with every form
+        // the grammar gains, in hundreds of these: `read-parser` has it)
+        let message = match d.message.as_str() {
+            "parse error" => l.message.split(" expected ").next().unwrap_or_default(),
+            _ => &l.message,
+        };
+        let _ = writeln!(out, "  {} {}", place(l.span, sources), set_in(message, 4));
     }
     for h in &d.help {
         let _ = writeln!(out, "  help: {}", set_in(h, 4));

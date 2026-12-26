@@ -5,10 +5,10 @@ What each kind of test is for, and where one goes.
 | | where | what it is for |
 |---|---|---|
 | examples | the crate's own `tests/`, and `compiler/idyllic/tests/` | one program, and exactly what is said of it |
-| the corpora | `compiler/idyllic/tests/corpus/*.txt` | programs every engine is run on: `boot/`, the reference interpreter, Glade, Silo, the back end's machines |
+| the corpora | `compiler/idyllic/tests/corpus/*.txt` | programs every engine is run on: `IdyllBoot/`, the reference interpreter, Glade, Silo, the back end's machines (`exhaustive.txt` is of layouts, and only read) |
 | properties | `idyll-props/tests/` | what holds of every program: made up, or changed at random |
 | snapshots | `idyll-props/tests/snapshots/` | what the compiler says, whole, so that a change to it is seen in review |
-| known bugs | beside the tests of what they are in, `#[ignore = "known bug: .."]` | a bug found and not fixed yet |
+| known bugs | in `idyll-props/tests/`, or `idyll-driver/` for what only it can reach, `#[ignore = "known bug: .."]` | a bug found and not fixed yet |
 
 **A bug that is fixed gets a test of its exact program**, in the pull
 request that fixes it. If the bug is one of a kind (a rule broken in one
@@ -39,7 +39,8 @@ once it is fixed, let them have it.
 
 The same cases are run every time, so that a pull request never fails, or
 passes, by luck. A failure says the smallest program it found, and the
-command that runs that case again:
+command that runs that case again. (A program is picked by its name, so one
+added to a corpus changes only the cases it takes itself.)
 
 ```
 on this, made smaller:
@@ -48,8 +49,11 @@ let x  = 1
     in x
 --------
 run it again, in idyll-props/:
-  PROPTEST_RNG_SEED=1 cargo test --release setting_a_changed_program_out_keeps_it
+  PROPTEST_RNG_SEED=1 cargo test --release setting_a_changed_program_out_keeps_it -- --include-ignored
 ```
+
+A property counts what it really looked at (`Looked`) and fails if that is
+fewer than it should be, so that it cannot pass by finding nothing to check.
 
 Each night `.github/workflows/properties.yml` runs twenty times as many
 cases, from a seed of its own. Put what it finds in a corpus or a test, with
@@ -86,7 +90,7 @@ fails `every_message_of_..`. A snapshot no test writes any more fails too.
 
 A test named `known_bug_..`, with `#[ignore = "known bug: .."]`, says what
 should happen and does not yet. It is not run on pull requests. The nightly
-run does run them, and names those that pass now, whose `#[ignore]` can go.
+run does run them (idyll-props' and idyll-driver's), and names those that pass now, whose `#[ignore]` can go.
 
 ```sh
 cargo test --release -- --ignored known_bug

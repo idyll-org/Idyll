@@ -90,7 +90,8 @@ fn unplaced(text: &str) -> String {
 }
 
 /// `f` of each item, in order, on as many threads as there are cores, each
-/// taking the next item there is: one slow program holds up nothing else.
+/// taking the next item there is: one slow program holds up nothing else. An
+/// item `f` panics on is said by its place, `families-0017`'s being 17.
 fn in_parallel<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = AtomicUsize::new(0);
@@ -98,7 +99,13 @@ fn in_parallel<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec
         let i = next.fetch_add(1, Ordering::Relaxed);
         items.get(i).map(|item| (i, item))
     };
-    let work = || std::iter::from_fn(take).map(|(i, item)| (i, f(item))).collect::<Vec<(usize, U)>>();
+    let one = |i: usize, item: &T| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item))).unwrap_or_else(|why| {
+            let said = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|s| s.to_string()));
+            panic!("program {i}, counting from 0, stops the compiler: {}", said.unwrap_or_default())
+        })
+    };
+    let work = || std::iter::from_fn(take).map(|(i, item)| (i, one(i, item))).collect::<Vec<(usize, U)>>();
     let mut done: Vec<(usize, U)> = std::thread::scope(|s| {
         // (the stack the commands run on: see .cargo/config.toml)
         let start = |_| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, work).expect("a thread");

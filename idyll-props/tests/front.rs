@@ -1,7 +1,7 @@
 //! What holds of the lexer, the layout, the parser, the formatter and the
 //! linter on any text: programs, and programs changed at random.
 
-use idyll_props::check::{each, holds_of_text};
+use idyll_props::check::{each, holds_of_text, Looked};
 use idyll_props::read::{first_difference, front, syntax, tokens, Front};
 use idyll_props::seeds;
 use idyllic_diagnostics::{render, Diagnostic, OutputStyle};
@@ -69,9 +69,10 @@ fn comments(src: &str) -> Vec<String> {
     out
 }
 
-/// Setting a program out gives the same program, with every comment it had.
+/// Setting a program out gives the same program, with every comment it had;
+/// `None` for one that cannot be, as it has errors.
 fn set_out(src: &str) -> Result<Option<String>, String> {
-    let Ok((once, _)) = idyllic_format::format_keeping(src) else { return Ok(None) };
+    let Ok(once) = idyllic_format::format(src) else { return Ok(None) };
     let same = |what: &str, a: &str, b: &str| if a == b { Ok(()) } else { Err(format!("{what}\n{}\n{once:?}", first_difference(a, b))) };
     match (syntax(src), syntax(&once)) {
         (Some(a), Some(b)) => same("set out, it is another program", &a, &b)?,
@@ -85,31 +86,49 @@ fn set_out(src: &str) -> Result<Option<String>, String> {
     Ok(Some(once))
 }
 
-/// `src` set out twice, if it can be: once, and that again.
+/// `src` set out twice, if it can be: once, and that again, which is the
+/// same program too.
 fn twice(src: &str) -> Result<Option<(String, String)>, String> {
     let Some(once) = set_out(src)? else { return Ok(None) };
-    match idyllic_format::format(&once) {
-        Ok(again) => Ok(Some((once, again))),
-        Err(_) => Err(format!("set out, it cannot be set out again\n{once:?}")),
+    match set_out(&once)? {
+        Some(again) => Ok(Some((once, again))),
+        None => Err(format!("set out, it cannot be set out again\n{once:?}")),
     }
 }
 
 /// The two ways setting a program out again is known to change it
 /// ([`known_bug_setting_out_again_changes_nothing`]).
 fn known_to_drift(once: &str, again: &str) -> bool {
-    // lines after the first of something kept as it was written move again
+    // the lines after the first of something it leaves as it was written move
+    // again, and nothing else does
     let but_for_indentation = once.lines().map(str::trim_start).eq(again.lines().map(str::trim_start));
-    // a `let` too long for a line only for the spaces in it, now on one
-    let joined = again.lines().count() < once.lines().count() && again.lines().any(|l| l.contains("let "));
+    // a `let` too long for a line only for the spaces in it is now on one
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined = words(once) == words(again)
+        && again.lines().filter(|l| !once.lines().any(|o| o == *l)).all(|l| l.contains("let ") || l.trim_start().starts_with("in "));
     but_for_indentation || joined
 }
 
 #[test]
 fn setting_a_changed_program_out_keeps_it() {
-    holds_of_text("setting_a_changed_program_out_keeps_it", 6_000, 4, |src| match twice(src)? {
-        Some((once, again)) if once != again && !known_to_drift(&once, &again) => Err(format!("set out again, it changes\n{once:?}\n{again:?}")),
-        _ => Ok(()),
+    let (looked, kept) = (Looked::default(), Looked::default());
+    holds_of_text("setting_a_changed_program_out_keeps_it", 6_000, 4, |src| {
+        let Some((once, again)) = twice(src)? else { return Ok(()) };
+        looked.at_one();
+        if idyllic_format::format_keeping(src).is_ok_and(|(_, kept)| !kept.is_empty()) {
+            kept.at_one();
+        }
+        if once != again && !known_to_drift(&once, &again) {
+            return Err(format!("set out again, it changes\n{once:?}\n{again:?}"));
+        }
+        Ok(())
     });
+    looked.at_least("setting_a_changed_program_out_keeps_it", 1_500);
+    // What the formatter would print as something else it keeps as it was
+    // written, so a rule of its that went wrong would show here alone. A
+    // changed program is kept now and then (an arrow on a line of its own,
+    // in a file whose first line is indented); the corpora's never are.
+    assert!(kept.count() * 100 <= looked.count(), "{} of {} programs have an item kept as it was written", kept.count(), looked.count());
 }
 
 #[test]
@@ -125,10 +144,17 @@ fn known_bug_setting_out_again_changes_nothing() {
     });
 }
 
+/// Most of the programs there are parse, and were looked at. (The count does
+/// not grow with the cases: each program is one.)
+fn assert_parsed(looked: &Looked, test: &str) {
+    looked.at_least_in_all(test, 950);
+}
+
 /// However its lines end, and with a byte order mark before them, a program
 /// is the same program.
 #[test]
 fn line_ends_do_not_change_a_program() {
+    let looked = Looked::default();
     each("line_ends_do_not_change_a_program", seeds::all(), |s| &s.name, |s| {
         let plain = syntax(&s.text);
         for (how, text) in [
@@ -142,17 +168,24 @@ fn line_ends_do_not_change_a_program() {
                 return Err(format!("{how}, {}", first_difference(plain.as_deref().unwrap_or("(error)"), read.as_deref().unwrap_or("(error)"))));
             }
         }
+        // (one that does not parse has not to parse the other ways either)
+        if plain.is_some() {
+            looked.at_one();
+        }
         Ok(())
     });
+    assert_parsed(&looked, "line_ends_do_not_change_a_program");
 }
 
 /// Blank lines and comments between a program's items do not change it.
 #[test]
 fn what_is_between_items_does_not_change_a_program() {
+    let looked = Looked::default();
     each("what_is_between_items_does_not_change_a_program", seeds::all(), |s| &s.name, |s| {
         // (a string or a macro's tokens may hold a line that looks like an
         // item's first, so only where the text around it is an item's)
         let Some(plain) = syntax(&s.text) else { return Ok(()) };
+        looked.at_one();
         let starts_an_item = |l: &str| l.starts_with(|c: char| c.is_ascii_alphabetic() || c == '@');
         for (how, between) in [("blank lines", "\n\n"), ("a comment", "-- a comment\n"), ("an indented comment", "\n      -- let x = (\n\n"), ("spaces", "   \n")] {
             let text: String = s.text.split_inclusive('\n').map(|l| if starts_an_item(l) { format!("{between}{l}") } else { l.to_string() }).collect();
@@ -163,12 +196,14 @@ fn what_is_between_items_does_not_change_a_program() {
         }
         Ok(())
     });
+    assert_parsed(&looked, "what_is_between_items_does_not_change_a_program");
 }
 
 /// Fixing what the linter finds comes to an end, in a program that still
 /// parses.
 #[test]
 fn lint_fixes_come_to_an_end() {
+    let looked = Looked::default();
     holds_of_text("lint_fixes_come_to_an_end", 2_000, 2, |src| {
         for unsafe_too in [false, true] {
             let mut text = src.to_string();
@@ -183,6 +218,7 @@ fn lint_fixes_come_to_an_end() {
                 if fixed.text == text || round > 20 {
                     return Err(format!("fixes do not end\n{text:?}"));
                 }
+                looked.at_one();
                 if syntax(&text).is_some() && syntax(&fixed.text).is_none() {
                     return Err(format!("fixed, it does not parse\n{:?}", fixed.text));
                 }
@@ -191,4 +227,5 @@ fn lint_fixes_come_to_an_end() {
         }
         Ok(())
     });
+    looked.at_least("lint_fixes_come_to_an_end", 450);
 }
