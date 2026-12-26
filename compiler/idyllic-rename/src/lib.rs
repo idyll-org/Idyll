@@ -920,7 +920,7 @@ impl Renamer {
             .map(|(name, d)| {
                 let ast::Decl::Native(_, ty) = &d.node else { unreachable!("only natives") };
                 let id = self.fresh_node(d.span);
-                hir::NativeDecl { id, name, ty: self.rename_sig(ty) }
+                hir::NativeDecl { id, name, ty: self.rename_sig(ty), linear: self.linear }
             })
             .collect();
         let binds = self.rename_defs(b.defs);
@@ -2410,7 +2410,7 @@ impl Renamer {
                     many: op.many,
                 })
                 .collect();
-            hir::EffectDecl { id, name, params, ops }
+            hir::EffectDecl { id, name, params, ops, linear: r.linear }
         })
     }
 

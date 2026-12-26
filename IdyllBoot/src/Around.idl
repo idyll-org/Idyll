@@ -1,0 +1,351 @@
+-- A recursive definition inside another is known by what is around it
+-- (`compiler/idyllic-typecheck/src/around.rs`).
+--
+-- Core has a recursive definition as a constant, which says nothing of the
+-- variables it is defined under. One at the top level has none; but in
+--
+--   k : (t : [] Nat) -> Nat -> Sigma t
+--   k t n = go n
+--     where
+--       go : Nat -> Sigma t
+--       go Z = Sigma t Refl
+--       go (S m) = go m
+--
+-- `go` is another function for each `t`, and with one constant for them all
+-- `k Z n` and `k (S Z) n` would be the same `go n`: a pair with `Z` first and
+-- `S Z` first, from which `Z = S Z`, and `Void`.
+--
+-- So a reference to one is applied to the variables around it, `go t n n`,
+-- as if they were its first parameters (`Elab.declareInner`). That is a term
+-- as any other: evaluated where `t` is `Z` it is of `Z`, and two are the
+-- same where what they are applied to is. Once its group is checked it is
+-- known which of them it goes by, itself or by the types, definitions and
+-- other recursions it uses; the others are `()` in a reference from there
+-- on, so that it is the same whatever they are (`knownBy`).
+--
+-- It is the types that need this. What runs, and the termination check,
+-- find what is around a definition where it is, and are given terms without
+-- it (`withoutAround`). (An error here is its kind alone, so nothing is
+-- shown as it is written, as `show_as_written` does.)
+--
+-- What each metavariable was solved with is here too (`zonk`, `solution`),
+-- for what a term goes by.
+
+use Core (Core, CaseAlt)
+use Core.Core (Var, Opaque, Meta, Pi, Lam, App, Let, Case, Error)
+use Core.CaseAlt.*
+use Core as C
+use Syntax.Lit (Unit)
+use Value (Value, Elim)
+use Value.Value (Rigid)
+use Value.Elim.*
+use Value as V
+use State (Tc, Checks, Ctx, MetaEntry, MetaInfo, Inner, RecDef)
+use State.MetaEntry.*
+use State.MetaInfo.*
+use State as T
+use Eval (force, apply, eval, quote, takeL, kidsOf)
+use Eval as E
+use Eval (withoutAround, withoutAroundOf, withAround, appSpine)
+use OrdMap as M
+use OrdMap (Map)
+
+-- ---------------------------------------------------------------------------
+-- What metavariables were solved with
+-- ---------------------------------------------------------------------------
+
+-- `core` with what each metavariable in it was solved with in its place.
+@pub
+zonk : (t : Tc) -> (core : Core) -> Core ! Checks
+zonk t core =
+  C.transform (\(c : Core) (d : Int) ->
+    (case c of
+      Meta m ->
+        (case T.metaEntry t m of
+          Solved v info -> Just (zonk t (solution t v info))
+          Unsolved info -> Nothing)
+      _ -> Nothing)) 0 core
+
+-- A metavariable's solution as a closed term: a function of the variables
+-- it was applied to where it was made.
+@pub
+solution : (t : Tc) -> (v : Value) -> (info : MetaInfo) -> Core ! Checks
+solution t v (MetaInfo origin mty spine) =
+  let deep = 1073741824
+  in case peelSolution t v spine Nil of
+    (names, body) ->
+      let params = takeL (V.lengthL names) spine
+      in let read =
+               C.transform (\(c : Core) (d : Int) ->
+                 readParam deep params c d) 0 (quote t deep body)
+      in lamsNamed (V.reverseL names) read
+
+peelSolution
+   : (t : Tc)
+  -> (body : Value)
+  -> (spine : List Int)
+  -> (names : List String)
+  -> (List String, Value) ! Checks
+peelSolution t body Nil names = (V.reverseL names, body)
+peelSolution t body (k :: rest) names =
+  case force t body of
+    Value.Lam x b -> peelSolution t (apply t b (Rigid k x Nil)) rest (x :: names)
+    _ -> (V.reverseL names, body)
+
+readParam : (deep : Int) -> (params : List Int) -> (c : Core) -> (d : Int) -> Maybe Core
+readParam deep params c d =
+  case c of
+    Var i x ->
+      (if i >= d
+        then let level = deep - 1 - (i - d)
+             in (case lastPosition level params 0 (0 - 1) of
+               p -> if p < 0 then Just Error else Just (Var (d + V.lengthL params - 1 - p) x))
+        else Nothing)
+    _ -> Nothing
+
+lastPosition : (x : Int) -> (xs : List Int) -> (i : Int) -> (found : Int) -> Int
+lastPosition x Nil i found = found
+lastPosition x (y :: rest) i found = lastPosition x rest (i + 1) (if x == y then i else found)
+
+-- (outermost first)
+lamsNamed : (names : List String) -> (body : Core) -> Core
+lamsNamed Nil body = body
+lamsNamed (x :: rest) body = lamsNamed rest (Lam x body)
+
+-- ---------------------------------------------------------------------------
+-- Terms with and without what is around
+-- ---------------------------------------------------------------------------
+
+-- What one of a recursive group is, `core`, as the termination check looks
+-- at it: a call of one of the group given only what is written after it,
+-- which is what its parameters are.
+@pub
+byOwnArguments : (t : Tc) -> (group : List (Int, Core)) -> (core : Core) -> Core ! Checks
+byOwnArguments t group core =
+  if anyAround (T.aroundOf t) group
+    then -- (a call may be in what a metavariable was solved with)
+    withoutAroundOf t (zonk t core) (\(u : Int) -> memberOf u group)
+    else core
+
+anyAround : (around : Map Int Int) -> (group : List (Int, Core)) -> Bool
+anyAround around Nil = False
+anyAround around ((u, c) :: rest) = M.member u around or anyAround around rest
+
+memberOf : (u : Int) -> (group : List (Int, Core)) -> Bool
+memberOf u Nil = False
+memberOf u ((v, c) :: rest) = u == v or memberOf u rest
+
+-- ---------------------------------------------------------------------------
+-- What a definition is applied to
+-- ---------------------------------------------------------------------------
+
+-- `ctx`, where a recursive group inside another definition has just been
+-- checked, `group` each member's name's unique and its constant, its
+-- `members` each with what it is: a reference from here on is applied only
+-- to what they go by.
+@pub
+knownBy
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (group : List (Int, Int))
+  -> (members : List (Int, Core))
+  -> Ctx ! Checks
+knownBy t ctx Nil members = ctx
+knownBy t ctx ((x0, u0) :: more) members =
+  case M.lookup u0 (T.innerOf t) of
+    Nothing -> ctx
+    Just first ->
+      (case first.inAround of
+        Nil -> ctx
+        a :: as ->
+          let by = goesBy first (uniquesOf ((x0, u0) :: more))
+          in let _ = goesMembers t by members
+          in if getRef by.gbUnknown
+            then ctx
+            else let vars = getRef by.gbVars
+                 in let around = keptAround first.inAround vars
+                 in redeclare t ctx ((x0, u0) :: more) around)
+
+uniquesOf : (group : List (Int, Int)) -> List Int
+uniquesOf Nil = Nil
+uniquesOf ((x, u) :: rest) = u :: uniquesOf rest
+
+goesMembers : (t : Tc) -> (by : GoesBy) -> (members : List (Int, Core)) -> () ! Checks
+goesMembers t by Nil = ()
+goesMembers t by ((u, core) :: rest) =
+  let _ = term t by core
+  in let _ =
+           (case M.lookup u (T.innerOf t) of
+             Just inner -> term t by (quote t inner.inCtx.lvl inner.inTy)
+             Nothing -> ())
+  in goesMembers t by rest
+
+keptAround : (around : List Int) -> (vars : Map Int Bool) -> List (Maybe Int)
+keptAround Nil vars = Nil
+keptAround (l :: rest) vars = (if M.member l vars then Just l else Nothing) :: keptAround rest vars
+
+redeclare
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (group : List (Int, Int))
+  -> (around : List (Maybe Int))
+  -> Ctx ! Checks
+redeclare t ctx Nil around = ctx
+redeclare t ctx ((x, u) :: rest) around =
+  case M.lookup u (getRef t.constants) of
+    Just ty -> redeclare t (T.declareOpaque ctx x u ty around) rest around
+    Nothing -> redeclare t ctx rest around
+
+-- The constants the recursive definition `u`, inside another or a type,
+-- goes by; `Nothing` if it is no such one of this package's.
+@pub
+namesIn : (t : Tc) -> (u : Int) -> Maybe (List Int) ! Checks
+namesIn t u =
+  case (M.lookup u (T.innerOf t), lastDef u (getRef t.recDefs) Nothing) of
+    (Just inner, Just core) ->
+      let by = goesBy inner Nil in let _ = term t by core in Just (M.keys (getRef by.gbConstants))
+    _ -> Nothing
+
+lastDef : (u : Int) -> (ds : List RecDef) -> (found : Maybe Core) -> Maybe Core
+lastDef u Nil found = found
+lastDef u (d :: rest) found = lastDef u rest (if d.rdUnique == u then Just d.rdCore else found)
+
+-- ---------------------------------------------------------------------------
+-- What a term goes by
+-- ---------------------------------------------------------------------------
+
+-- What a term goes by: the variables of the context it is in, through that
+-- context's definitions, and the constants. `gbOwn` are recursive
+-- definitions whose references are not looked into for what is around
+-- them; `gbUnknown` whether something in it is still to be found; and what
+-- each metavariable stands for, once worked out.
+record GoesBy = {
+  gbCtx : Ctx,
+  gbFrom : Int,
+  gbOwn : List Int,
+  gbVars : Ref (Map Int Bool),
+  gbConstants : Ref (Map Int Bool),
+  gbUnknown : Ref Bool,
+  gbSeen : Ref (Map Int Bool),
+  gbMetas : Ref (Map Int (Maybe (Core, Maybe Int)))
+}
+
+-- Nothing yet, of terms where `at` is defined.
+goesBy : (at : Inner) -> (own : List Int) -> GoesBy ! Checks
+goesBy at own =
+  GoesBy {
+    gbCtx = at.inCtx,
+    gbFrom = at.inFrom,
+    gbOwn = own,
+    gbVars = newRef M.empty,
+    gbConstants = newRef M.empty,
+    gbUnknown = newRef False,
+    gbSeen = newRef M.empty,
+    gbMetas = newRef M.empty
+  }
+
+-- `c`, a term of the context.
+term : (t : Tc) -> (by : GoesBy) -> (c : Core) -> () ! Checks
+term t by c = go t by c by.gbCtx.lvl
+
+-- The slot at `l`: itself, if it is a variable, and what it is by, if it is
+-- a definition.
+slot : (t : Tc) -> (by : GoesBy) -> (l : Int) -> () ! Checks
+slot t by l =
+  if l < by.gbFrom or l >= by.gbCtx.lvl or M.member l (getRef by.gbSeen)
+    then ()
+    else let _ = setRef by.gbSeen (M.insert l True (getRef by.gbSeen))
+         in let b = T.binderAt by.gbCtx l
+         in if T.unknownInfo b.bInfo
+           then setRef by.gbVars (M.insert l True (getRef by.gbVars))
+           else (case b.bDef of
+             Just def -> go t by def l
+             Nothing ->
+               term t by (quote t by.gbCtx.lvl (V.envGet by.gbCtx.env (by.gbCtx.lvl - l - 1))))
+
+-- `c`, under `lvl` variables. (Its notes are for what runs, and say nothing
+-- of what it is.)
+go : (t : Tc) -> (by : GoesBy) -> (c : Core) -> (lvl : Int) -> () ! Checks
+go t by c lvl =
+  case c of
+    Var i x -> slot t by (lvl - i - 1)
+    Opaque u n -> setRef by.gbConstants (M.insert u True (getRef by.gbConstants))
+    Meta m -> application t by c lvl
+    App f a -> application t by c lvl
+    Core.Runtime n inner -> go t by inner lvl
+    Pi x i g it dom cod ->
+      let _ = go t by g lvl
+      in let _ = go t by it lvl in let _ = go t by dom lvl in go t by cod (lvl + 1)
+    Lam x b -> go t by b (lvl + 1)
+    Let x e b -> let _ = go t by e lvl in go t by b (lvl + 1)
+    Case s alts -> let _ = go t by s lvl in goAlts t by alts lvl
+    -- (nothing else binds)
+    _ -> goAll t by (kidsOf c) lvl
+
+goAll : (t : Tc) -> (by : GoesBy) -> (cs : List Core) -> (lvl : Int) -> () ! Checks
+goAll t by Nil lvl = ()
+goAll t by (c :: rest) lvl = let _ = go t by c lvl in goAll t by rest lvl
+
+goAlts : (t : Tc) -> (by : GoesBy) -> (alts : List CaseAlt) -> (lvl : Int) -> () ! Checks
+goAlts t by Nil lvl = ()
+goAlts t by (CaseAlt h n vs body :: rest) lvl =
+  let _ = go t by body (lvl + V.lengthL vs) in goAlts t by rest lvl
+
+-- What is applied, and to what: a metavariable, which is given every
+-- variable in scope, by what its solution makes of them; and not what is
+-- around a definition of this group.
+application : (t : Tc) -> (by : GoesBy) -> (c : Core) -> (lvl : Int) -> () ! Checks
+application t by c lvl =
+  case appSpine c Nil of
+    (Meta m, args) ->
+      (case metaSolution t by m of
+        Nothing -> ()
+        Just (solved, at) ->
+          (case peelArgs solved args of
+            (body, rest) ->
+              let _ = go t by body (case at of { Just a -> a; Nothing -> lvl })
+              in goAll t by rest lvl))
+    (Opaque u n, args) ->
+      if elemI u by.gbOwn
+        then goAll t by (E.dropN (M.getOr 0 u (T.aroundOf t)) args) lvl
+        else let _ = go t by (Opaque u n) lvl in goAll t by args lvl
+    (head, args) -> let _ = go t by head lvl in goAll t by args lvl
+
+elemI : (x : Int) -> (xs : List Int) -> Bool
+elemI x Nil = False
+elemI x (y :: rest) = x == y or elemI x rest
+
+-- A solution's lambdas, each given the variable it is applied to.
+peelArgs : (body : Core) -> (args : List Core) -> (Core, List Core) ! Checks
+peelArgs (Lam x b) (Var j y :: rest) = peelArgs (instantiateVar b j y) rest
+peelArgs body args = (body, args)
+
+-- A lambda's body with its variable made `Var j` of the context the lambda
+-- is in.
+instantiateVar : (body : Core) -> (j : Int) -> (x : String) -> Core ! Checks
+instantiateVar body j x =
+  C.transform (\(c : Core) (d : Int) ->
+    (case c of
+      Var i n ->
+        if i == d then Just (Var (j + d) x) else if i > d then Just (Var (i - 1) n) else Nothing
+      _ -> Nothing)) 0 body
+
+-- What a metavariable was solved with, a closed term; or the term that was
+-- put off which it stands for, and how many variables that is under.
+metaSolution : (t : Tc) -> (by : GoesBy) -> (m : Int) -> Maybe (Core, Maybe Int) ! Checks
+metaSolution t by m =
+  case M.lookup m (getRef by.gbMetas) of
+    Just known -> known
+    Nothing ->
+      let found =
+            (case M.lookup m (getRef t.chosen) of
+              Just (term, at) -> Just (term, Just at)
+              Nothing ->
+                (case T.metaEntry t m of
+                  Solved v info ->
+                    if M.member m (getRef t.placeholders)
+                      then Nothing
+                      else Just (solution t v info, Nothing)
+                  Unsolved info -> Nothing))
+      in let _ = (case found of { Nothing -> setRef by.gbUnknown True; Just f -> () })
+      in let _ = setRef by.gbMetas (M.insert m found (getRef by.gbMetas)) in found

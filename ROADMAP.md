@@ -432,7 +432,8 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   metavariables, which is Idris's setting. So each candidate is elaborated
   against the type wanted, and the ones that fail are dropped. While the
   choice hangs on an unsolved metavariable, it is postponed, as a
-  constraint is. A name in a type is chosen before that type is computed
+  constraint is; but a candidate no solution could make fit, a `Q ?a` where
+  a `P Int` is given, is dropped at once (2026-12-26). A name in a type is chosen before that type is computed
   with, so conversion never meets an undecided name. The renamer in
   `front/` keeps candidates from the start.
 - [~] **The build system in `idyll-driver/`**: `Idyll.toml` (packages,
@@ -1446,16 +1447,17 @@ shows a type.
   buffers only, is proposed in [Proposal: scoped
   borrows](#proposal-scoped-borrows), below.
 - [ ] **Scoped borrows**: lending a linear value to a call, to look at
-  (`&`) or to change in place (`&mut`), with no lifetimes. A proposal, with
-  its syntax still to be chosen (Chris, 2026-12-25): [Proposal: scoped
-  borrows](#proposal-scoped-borrows), below. After 0.1.0.
+  (`&`) or to change in place (`&mut`), with no lifetimes, marked in the
+  type and at the call, `f &m` (Chris, 2026-12-25). Still a proposal:
+  [Proposal: scoped borrows](#proposal-scoped-borrows), below. After 0.1.0.
 
 ### Proposal: scoped borrows
 
-*A design to decide on, not built: none of the syntax here is accepted
-today. Asked for by Chris, 2026-12-25, after the discussions of 2026-09-30
-and 2026-10-16. What it says of Idyll as it is was checked by running it on
-that day's master. The questions for Chris are at the end.*
+*A design, not built: none of the syntax here is accepted today. Asked for
+by Chris, 2026-12-25, after the discussions of 2026-09-30 and 2026-10-16.
+He settled its syntax and the other choices it left the same day
+([Decided](#decided), at the end). What it says of Idyll as it is was
+checked by running it on that day's master.*
 
 A mutable array is linear: it is used once, so whatever looks at it has to
 give it back. Reading one is a `case`, a new name for the same array and a
@@ -1579,12 +1581,11 @@ generic function may say `&a` and be used at any type.
 
 #### Syntax
 
-Three ways to write it, on the same program.
-
-**A. Marks on the type and at the call** (suggested). `&` and `&mut`, as in
-Rust, before the parameter's type and before what is lent, as above. A
-block that lends one value under another name opens it as `let [x] = b`
-opens a box:
+**Marks on the type and at the call** (Chris, 2026-12-25). `&` and `&mut`,
+as in Rust, before the parameter's type and before what is lent, as above.
+Reads are marked as well as changes, so an unmarked array is always *given
+away*. A block that lends one value under another name opens it as
+`let [x] = b` opens a box:
 
 ```idris
 let &slots = table.slots in greatest &slots
@@ -1593,46 +1594,7 @@ let &slots = table.slots in greatest &slots
 A lambda's binder takes its mode from the function type wanted, as it takes
 its grade.
 
-**B. A mode where grades go, and nothing at the call.** The bracket already
-says how a function uses its argument:
-
-```idris
-tally : List Int -> (m : [&mut] MArray Int) -> ()
-greatest : (m : [&] MArray Int) -> Int
-
-counts xs =
-  let m = new 10 0
-      _ = tally xs m
-      top = greatest m
-  in (top, freeze m)
-```
-
-**C. A block that lends, and gives the owner back.** Only the block lends;
-a parameter says so with a word:
-
-```idris
-greatest : borrow MArray Int -> Int
-
-counts xs =
-  let (_, m) = borrow mut (new 10 0) as b in tally xs b
-      (top, done) = borrow m as b in greatest b
-  in (top, freeze done)
-```
-
-| | A: `&m` | B: `[&]` | C: `borrow .. as` |
-| --- | --- | --- | --- |
-| At a call, a reader sees | given, lent or changed | nothing | nothing, but the block says so |
-| A signature | short: no name needed | names every lent parameter, since a bracket needs a binder | short |
-| Fits with | Rust, Hylo | Idyll's grades | `handle .. with` |
-| New in the grammar | a prefix `&` | `&` in a bracket | two words that are keywords only there |
-| New in the checker | the scope rule, and the order of uses | the same | the scope rule: a block uses its owner once |
-| New names for one array | none | none | one a block, as today |
-
-A is suggested because the call is where a reader needs it: `tally xs m`
-in B may give the array away, read it or change it. C asks least of the
-checker, and keeps most of what makes today's code long.
-
-**A in today's grammar.** `&` is an ordinary operator character, so `f &m`
+**In today's grammar.** `&` is an ordinary operator character, so `f &m`
 reads today as `f & m`, and `(&m)` as a section. A `-` had the same trouble
 and its rule serves: a `&` with its operand right after it, and not itself
 right after an operand, is the prefix. `x & y` and `x&y` stay an operator
@@ -1649,6 +1611,31 @@ negative number. Four things to know:
   and `\&x` don't read as they look: write a space, and a lambda's binder
   as `\x` or `\(x : &T)`.
 - `@&`, which Lean writes, would look like an attribute here.
+
+**Considered instead**, on the same program:
+
+*A mode where grades go, and nothing at the call.* The bracket already says
+how a function uses its argument, so this fits Idyll's grades best. But
+`tally xs m` may then give the array away, read it or change it, and the
+call is where a reader needs to know. A signature also has to name every
+lent parameter, since a bracket needs a binder.
+
+```idris
+greatest : (m : [&] MArray Int) -> Int
+
+top = greatest m
+```
+
+*A block that lends, and gives the owner back.* It asks least of the
+checker, since a block uses its owner once and no order has to be followed.
+But each block gives the same array a new name, which is most of what makes
+today's code long.
+
+```idris
+greatest : borrow MArray Int -> Int
+
+(top, done) = borrow m as b in greatest b
+```
 
 #### How it meets the rest of the language
 
@@ -1719,8 +1706,8 @@ forEach : &(a -> () ! e) -> List a -> () ! e
 ```
 
 Marking every such parameter by hand would be a chore, so the mode of a
-*function* parameter that says nothing could be worked out from the body,
-as grades are: `map` only calls its function. No function may hold a `&mut`
+*function* parameter that says nothing is worked out from the body, as
+grades are: `map` only calls its function. No function may hold a `&mut`
 from outside it: calling it twice would have to thread the array through
 whoever calls it. `spawn` keeps its function, so nothing lent crosses to a
 thread.
@@ -1796,34 +1783,36 @@ next write, once the read no longer hands the array on.
    left over are looked at, and the handler has taken that one away.
 2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
    uses. `Std.Collections.MArray`, `Std.Collections.HashTable` and `Std.St`
-   read through it. *Done when* `examples/linear`'s sort reads without
-   threading.
+   read through it, and their reads that hand the array back go. *Done
+   when* `examples/linear`'s sort reads without threading.
 3. [ ] **Functions that are called, not kept**: `&(a -> b)`, local functions
-   that use a borrow, `k` in a handler, `let &x = ..`.
-4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`. *Done when* the
-   sort is written with it and its indices are proved.
+   that use a borrow, `k` in a handler, `let &x = ..`; and the mode of a
+   function parameter worked out where it says nothing.
+4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`, once step 3 has
+   shown whether they are worth it. *Done when* the sort is written with
+   them and its indices are proved.
 5. [ ] **`Std.Low`**: `withBuffer`, a linear `Buffer`, and the C it makes
    unchanged for `examples/buffers`.
 
 Steps 2 and 3 are useful without 4: reads stop threading, and writes go on
 as they are.
 
-#### Questions for Chris
+#### Decided
 
-1. **Which syntax?** A is suggested.
-2. **Should a read be marked at the call too?** With `&m` for reads and
-   `&mut m` for changes, an unmarked `m` always means *given away*. Hylo
-   marks only changes. Suggested: mark both.
-3. **`&mut` as well, or only `&`?** Suggested: decide after step 3, when Std
-   shows how much threading is left.
-4. **Should `Buffer` become linear?** Without it `Std.Low` gains nothing
-   from this. With it, `Std.Low`'s signatures and `examples/buffers` change.
-   Suggested: yes, in step 5.
-5. **Should Std's threading reads go, or stay beside the new ones?**
-   Suggested: go. Two ways to read an array is one too many.
-6. **Should a function parameter's mode be worked out where it says
-   nothing?** Suggested: yes, for functions only. For a linear type it
-   would change what a caller has to write without the signature saying so.
+Chris, 2026-12-25:
+
+- **The syntax** is marks in the type and at the call, for reads as well as
+  changes.
+- **`&` is built first.** Whether `&mut` follows is decided after step 3,
+  when Std shows how much threading is left. Step 5 counts for it, since
+  writing to a buffer that is lent needs `&mut`.
+- **`Buffer` becomes a linear type**, in step 5. `Std.Low`'s signatures and
+  `examples/buffers` change with it.
+- **Std's threading reads go** once `&` reads replace them, so that there is
+  one way to read an array.
+- **A function parameter's mode is worked out** where it says nothing. A
+  linear type's never is: that would change what a caller has to write
+  without the signature saying so.
 
 #### Prior art
 
