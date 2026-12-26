@@ -164,3 +164,20 @@ in a circle and so are one part: what is left of its time is that part
 checked (about 7 s). Checking only what of a part the edited module needs,
 and reusing the rest from before, is what would bring it down.
 
+Every module of Std has the prelude's names, so read as it is compiled the
+prelude and the 47 modules behind it are one part. An editor reads a module
+of Std with the modules whose names of the prelude's it writes instead
+(`parts_by_name` in `compiler/idyllic/src/parts.rs`), in parts of 23 modules
+and fewer; and the order a part is checked in, which takes checking it twice
+to find, is kept from one edit to the next (`compiler/idyllic/src/order.rs`).
+2026-12-26, seconds, with `lsp/std.py`, each the middle of three edits:
+
+| file of Std | a hover after an edit, before | after | what is wrong, before | after |
+| --- | ---: | ---: | ---: | ---: |
+| `Maybe.idl` | 2.4 | 0.65 | 8.4 | 4.6 |
+| `Bool.idl` | 2.4 | 0.61 | 8.3 | 4.4 |
+| `Console.idl` | 3.0 | 0.61 | 9.0 | 3.1 |
+| `Collections/Vector.idl` | 2.7 | 0.71 | 8.2 | 3.2 |
+| `Http.idl`, which nothing imports | 0.81 | 0.62 | 1.5 | 1.0 |
+
+(What is wrong is published once all that the edit reaches is checked.)

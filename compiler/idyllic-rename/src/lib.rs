@@ -499,7 +499,7 @@ pub fn rename_package(
     linear: bool,
 ) -> RenameResult {
     let programs: Vec<&ast::Program> = modules.iter().map(|m| m.program).collect();
-    let part = PartOf { siblings: &[], root: true, visibility_mentioned: package_mentions_visibility(&programs) };
+    let part = PartOf { siblings: &[], root: true, visibility_mentioned: package_mentions_visibility(&programs), prelude: None };
     rename_part(package, modules, deps, first_unique, linear, part)
 }
 
@@ -516,6 +516,10 @@ pub struct PartOf<'a> {
     /// whether any module of the whole package says how visible something
     /// in it is (see [`package_mentions_visibility`])
     pub visibility_mentioned: bool,
+    /// the package's `Prelude` as parsed, if it is in none of the parts
+    /// these modules are given: what its `use`s bring of the modules that
+    /// are here is in scope, and the rest is not (see `idyllic::editing`)
+    pub prelude: Option<&'a ast::Program>,
 }
 
 /// Whether any of a package's modules, or a module written inside one,
@@ -561,6 +565,11 @@ pub fn rename_part(
         }
         r.take_names(names);
     }
+    // a prelude read from outside its part is a module nothing is said of,
+    // and which is none of those this part gives
+    if part.prelude.is_some() && r.prelude_module().is_none() {
+        r.modules.push(ModuleState { package: 0, path: vec![PRELUDE.to_string()], ..ModuleState::default() });
+    }
     // what the packages depended on give
     for (i, (name, names)) in deps.iter().enumerate() {
         r.deps.push(name.to_string());
@@ -601,10 +610,10 @@ pub fn rename_part(
     // twice, since a `@pub use` may give on what another module's `use`
     // brings it; only the second time reports.
     let prelude = r.prelude_module();
-    if let Some(i) = prelude.filter(|&i| i < modules.len()) {
+    if let Some((i, program)) = prelude.and_then(|i| Some((i, modules.get(i).map(|m| m.program).or(part.prelude)?))) {
         let (mark, said) = (r.errors.len(), r.occurrences.len());
         r.enter(i);
-        for u in &modules[i].program.uses {
+        for u in &program.uses {
             r.rename_use(u);
         }
         r.leave();
