@@ -7,7 +7,7 @@
 -- Counting down from `n`: an `Int` that no match takes apart, so the
 -- checker can't see the recursion end, and says it may not (`Div`, which
 -- `Eff` has).
-countdown : (n : [] Int) -> () ! Eff
+countdown : Int -> () ! Eff
 countdown n = if n == 0 then putStrLn "liftoff!" else let u = printInt n in countdown (n - 1)
 
 -- Whom to greet: everyone named on the command line, or the world.
