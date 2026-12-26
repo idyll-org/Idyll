@@ -545,6 +545,22 @@ tupleIn lin rest acc =
         Nothing -> acc ++ go lin rest 0)
     _ -> acc ++ go lin rest 0
 
+-- Whether an auto binder is written `C a => b`: it has no name. One of a
+-- tuple is not (`{auto _ : (a, b)} -> c`), since a tuple before a `=>` is
+-- read as a list of constraints.
+isConstraint : (name : String) -> (g : Core) -> (dom : Core) -> Bool
+isConstraint name g dom = name == "_" and isGrade g G.any and isTuple dom == False
+
+isTuple : (t : Core) -> Bool
+isTuple (App g b) = case pairOf g of { Just a -> True; Nothing -> False }
+isTuple t = False
+
+-- The constraints straight after one, and what is left after them.
+constraintsOf : (c : Core) -> (List Core, Core)
+constraintsOf (Pi name Auto g t dom cod)
+  | isConstraint name g dom = case constraintsOf cod of { (more, rest) -> (dom :: more, rest) }
+constraintsOf c = (Nil, c)
+
 hasSpace : (s : String) -> Bool ! Div
 hasSpace s = S.contains " " s
 
@@ -618,10 +634,16 @@ go lin (Let x e b) prec =
   paren (prec > 0) ("let " ++ x ++ " = " ++ go lin e 0 ++ " in " ++ go lin b 0)
 go lin (Pi name Implicit g t dom cod) prec =
   paren (prec > 0) ("{" ++ binder lin name g t G.zero dom ++ "} -> " ++ go lin cod 0)
-go lin (Pi name Auto g t dom cod) prec =
-  if name == "_" and isGrade g G.any
-    then paren (prec > 0) (go lin dom 1 ++ " => " ++ go lin cod 0)
-    else paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
+-- an auto binder with no name is a constraint, `C a => b`; several in a
+-- row are a list of them, `(C a, D b) => c`
+go lin (Pi name Auto g t dom cod) prec
+  | isConstraint name g dom =
+    case constraintsOf cod of
+      (Nil, rest) -> paren (prec > 0) (go lin dom 1 ++ " => " ++ go lin rest 0)
+      (more, rest) ->
+        paren (prec > 0) ("(" ++ S.join ", " (goAll lin (dom :: more)) ++ ") => " ++ go lin rest 0)
+  | otherwise =
+    paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
 go lin (Pi name Explicit g t dom cod) prec =
   let deflt = (if lin then G.one else G.any)
   in if (name == "_" or madeUp name) and isGrade g deflt and isGrade t G.any

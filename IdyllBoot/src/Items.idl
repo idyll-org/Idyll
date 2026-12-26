@@ -423,7 +423,7 @@ mentioned fields Nil = Nil
 mentioned fields (p :: rest) =
   if mentionsAny fields p then p :: mentioned fields rest else mentioned fields rest
 
--- `C a => C b => C (T a b)`.
+-- `(C a, C b) => C (T a b)`.
 foldAuto : (t : String) -> (ps : List String) -> (body : Term) -> Term
 foldAuto t Nil body = body
 foldAuto t (p :: rest) body = Pi Nothing Auto Nothing (app (var t) (var p)) (foldAuto t rest body)

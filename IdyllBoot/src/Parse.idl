@@ -1506,14 +1506,34 @@ foldGroup Nil icit body = body
 foldGroup (Param x u g ty :: rest) icit body =
   Pi (Just x) icit g (case ty of { Just t -> t; Nothing -> Hole }) (foldGroup rest icit body)
 
--- `a -> b`, and `C a => b`, an auto binder with no name.
+-- `a -> b`; and `C a => b`, an auto binder with no name; and
+-- `(C a, D b) => t`, several, which is `C a => D b => t`.
 arrow : P Term
 arrow e i n =
   let arrowKind = orElse (via (just RArrow) (\t -> Explicit)) (via (just RFatArrow) (\t -> Auto))
   in (via (both ann (optional (both arrowKind comp))) (\p ->
-    case p of {
-      (lhs, r) ->
-        case r of { Just (icit, rhs) -> Pi Nothing icit Nothing lhs rhs; Nothing -> lhs } })) e i n
+    case p of
+      (lhs, Just (Auto, rhs)) -> constrained lhs rhs
+      (lhs, Just (icit, rhs)) -> Pi Nothing icit Nothing lhs rhs
+      (lhs, Nothing) -> lhs)) e i n
+
+-- `wanted => body`: an auto binder with no name for the trait `wanted` is,
+-- or one for each of a list of them, `(C a, D b)`, in order. A list was
+-- read as the tuple it would be anywhere else; an auto argument that is a
+-- tuple is written `{auto p : (a, b)}`.
+constrained : (wanted : Term) -> (body : Term) -> Term
+constrained wanted body = wanting (traitsOf wanted) body
+
+wanting : (traits : List Term) -> (body : Term) -> Term
+wanting Nil body = body
+wanting (t :: rest) body = Pi Nothing Auto Nothing t (wanting rest body)
+
+-- The traits of a list of them, a list in it flattened; anything else is
+-- one, a tuple inside a trait too.
+traitsOf : (t : Term) -> List Term
+traitsOf (App (App (Var x) first) rest)
+  | x == tuple = appendList (traitsOf first) (traitsOf rest)
+traitsOf t = t :: Nil
 
 lambda : P Term
 lambda e i n =
