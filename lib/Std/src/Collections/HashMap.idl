@@ -471,17 +471,17 @@ hashSum acc ((hk, key, val) :: rest) = hashSum (acc + combine hk (hash val)) res
 
 -- Two maps are equal when they hold the same keys with equal values,
 -- however they were built.
-instance PartialEq k => PartialEq v => PartialEq (HashMapBy k h v) where
+instance (PartialEq k, PartialEq v) => PartialEq (HashMapBy k h v) where
   (==) l r
     | entryCount l == entryCount r = allIn (hashedEntries l) (rootOf r)
     | otherwise = False
 
 -- A map as it could be built, `HashMap.fromList #[("one", 1)]`, its
 -- entries in the fold's order.
-instance Debug k => Debug v => Debug (HashMapBy k h v) where
+instance (Debug k, Debug v) => Debug (HashMapBy k h v) where
   debug m = "HashMap.fromList " ++ debug (unhashed (hashedEntries m))
 
 -- Each entry hashed and the hashes summed, so that the order the entries
 -- are kept in, which a collision's depends on, does not matter.
-instance PartialEq k => Hash v => Hash (HashMapBy k h v) where
+instance (PartialEq k, Hash v) => Hash (HashMapBy k h v) where
   hash m = hashSum 20 (hashedEntries m)

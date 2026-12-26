@@ -24,7 +24,7 @@ instance Debug Bool where
 instance Debug () where
   debug u = "()"
 
-instance Debug a => Debug b => Debug (a, b) where
+instance (Debug a, Debug b) => Debug (a, b) where
   debug p = case p of (x, y) -> "(" ++ debug x ++ ", " ++ debug y ++ ")"
 
 -- a list as its literal is written, `#[1, 2]`
