@@ -15,7 +15,7 @@
 -- build that reaches one is `Beyond`, unsupported.
 
 use Paths as P
-use Manifests (Manifest, Dependency, DepSource, ProfileConfig, loadManifest, findManifest, packageName, isPackageName, profileOf, cfgFlags, listed, noProfile)
+use Manifests (Manifest, Dependency, DepSource, ProfileConfig, loadManifest, findManifest, packageName, isPackageName, asPackageName, profileOf, cfgFlags, listed, noProfile)
 use Manifests.DepSource.*
 use Workspaces (Workspace, findWorkspace, declaresWorkspace, hasManifest)
 use Std.String as S
@@ -149,38 +149,83 @@ visitManifest bd canon manifest =
       in (case stdNamed name canon (L.isEmpty (getRef bd.bdStack)) of
         Just msg -> Stopped (diag msg here "here")
         Nothing ->
-          let _ = setRef bd.bdStack ((canon, name) :: getRef bd.bdStack)
-          in (case visitDeps bd canon name (case manifest of {
-            Just m -> m.mDeps; Nothing -> Nil }) Nil of
-            Done deps ->
-              let _ = setRef bd.bdStack (dropN 1 (getRef bd.bdStack))
-              in (case discoverModules canon name of
-                Stopped d -> Stopped d
-                Beyond w -> Beyond w
-                Done modules ->
-                  let id = L.length (getRef bd.bdPackages)
-                  in let pkg =
-                           GPackage {
-                             gpId = id,
-                             gpName = name,
-                             gpVersion = (case manifest of {
-                               Just m -> Just m.mVersion; Nothing -> Nothing }),
-                             gpOrigin = canon,
-                             gpRoot = canon,
-                             gpModules = modules,
-                             gpDeps = L.map (\(d : (Int, String, FeatureAsk)) ->
-                               (case d of { (i, n, a) -> i })) deps,
-                             gpDepNames = L.map (\(d : (Int, String, FeatureAsk)) ->
-                               (case d of { (i, n, a) -> n })) deps,
-                             gpDepAsks = L.map (\(d : (Int, String, FeatureAsk)) ->
-                               (case d of { (i, n, a) -> a })) deps,
-                             gpFeatures = (case manifest of {
-                               Just m -> m.mFeatures; Nothing -> Nil })
-                           }
-                  in let _ = setRef bd.bdPackages (L.append (getRef bd.bdPackages) (pkg :: Nil))
-                  in let _ = setRef bd.bdByRoot ((canon, id) :: getRef bd.bdByRoot) in Done id)
-            Stopped d -> Stopped d
-            Beyond w -> Beyond w))
+          (case checkDirectoryName canon name of
+            Just d -> Stopped d
+            Nothing -> visitPackage bd canon name manifest))
+
+-- The package at `canon`, named `name`, visited once its manifest has
+-- nothing to stop it: what it depends on, then its modules.
+visitPackage
+   : (bd : Bd)
+  -> (canon : String)
+  -> (name : String)
+  -> (manifest : Maybe Manifest)
+  -> Outcome Int ! Builds
+visitPackage bd canon name manifest =
+  let _ = setRef bd.bdStack ((canon, name) :: getRef bd.bdStack)
+  in (case visitDeps bd canon name (case manifest of { Just m -> m.mDeps; Nothing -> Nil }) Nil of
+    Done deps ->
+      let _ = setRef bd.bdStack (dropN 1 (getRef bd.bdStack))
+      in (case discoverModules canon name of
+        Stopped d -> Stopped d
+        Beyond w -> Beyond w
+        Done modules ->
+          let id = L.length (getRef bd.bdPackages)
+          in let pkg =
+                   GPackage {
+                     gpId = id,
+                     gpName = name,
+                     gpVersion = (case manifest of {
+                       Just m -> Just m.mVersion; Nothing -> Nothing }),
+                     gpOrigin = canon,
+                     gpRoot = canon,
+                     gpModules = modules,
+                     gpDeps = L.map (\(d : (Int, String, FeatureAsk)) ->
+                       (case d of { (i, n, a) -> i })) deps,
+                     gpDepNames = L.map (\(d : (Int, String, FeatureAsk)) ->
+                       (case d of { (i, n, a) -> n })) deps,
+                     gpDepAsks = L.map (\(d : (Int, String, FeatureAsk)) ->
+                       (case d of { (i, n, a) -> a })) deps,
+                     gpFeatures = (case manifest of { Just m -> m.mFeatures; Nothing -> Nil })
+                   }
+          in let _ = setRef bd.bdPackages (L.append (getRef bd.bdPackages) (pkg :: Nil))
+          in let _ = setRef bd.bdByRoot ((canon, id) :: getRef bd.bdByRoot) in Done id)
+    Stopped d -> Stopped d
+    Beyond w -> Beyond w)
+
+-- A package's directory is PascalCase, as the package's name is, wherever
+-- the directory's name was chosen in a repository
+-- (`check_directory_name`): inside a git repository, below its top. The
+-- top of a checkout and a directory outside any repository are not held
+-- to it, nor is a single-file package, named after its file. (Nor, in
+-- Rust, is what was fetched as a git dependency, or is under the cache of
+-- them: IdyllBoot/ fetches none, and stops at the first, `Beyond`.)
+checkDirectoryName : (canon : String) -> (name : String) -> Maybe Diagnostic ! {Fs, Div}
+checkDirectoryName canon name =
+  if isDir canon
+    then (case misnamedDirectory canon name of
+      Just msg -> Just (diag msg (P.join canon "Idyll.toml") "directory not PascalCase")
+      Nothing -> Nothing)
+    else Nothing
+
+-- What is wrong with `dir` as the directory of the package `name`, if
+-- anything (`misnamed_directory`): the repository's top is the nearest
+-- directory above it with a `.git` in it (a directory, or a file in a
+-- worktree), and the package's own `.git` makes it a checkout's top.
+misnamedDirectory : (dir : String) -> (name : String) -> Maybe String ! {Fs, Div}
+misnamedDirectory dir name =
+  case P.fileName dir of
+    Nothing -> Nothing
+    Just base ->
+      if isPackageName base or exists (P.join dir ".git")
+        then Nothing
+        else (case L.find (\(a : String) -> exists (P.join a ".git")) (dropN 1 (P.ancestors dir)) of
+          Nothing -> Nothing
+          Just top ->
+            let shown = (case P.stripBase dir top of { Just r -> r; Nothing -> dir })
+            in let wanted = (if isPackageName name then name else asPackageName base)
+            in let fixed = (case P.parent shown of { Just q -> P.join q wanted; Nothing -> wanted })
+            in Just ("`" ++ shown ++ "` holds the package `" ++ name ++ "`, and a package's directory is PascalCase, as its name is: rename it to `" ++ fixed ++ "`"))
 
 -- Each dependency resolved and visited, in the order written.
 visitDeps

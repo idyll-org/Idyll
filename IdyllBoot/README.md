@@ -20,8 +20,8 @@ come here (*front/'s features, to port*, below).
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 195 corners (36 of them views and match patterns, 21 natural numbers in types, 35 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 60 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum and 2 of the prelude's pipes, shown (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
-| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 448 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 13 cases of versions and requirements, 12 lockfiles, 449 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 250 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
-| The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 229 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 6 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
+| The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 472 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 13 cases of versions and requirements, 12 lockfiles, 473 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 260 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
+| The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 269 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 5 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
@@ -60,10 +60,10 @@ written the same way, with the harness in `tests/support/differential.rs`.
 
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
-cd IdyllBoot && idyll run -- tokens ../examples/hello/src/Main.idl
-cd IdyllBoot && idyll run -- parse ../examples/hello/src/Main.idl
-cd IdyllBoot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
-cd IdyllBoot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- tokens ../examples/Hello/src/Main.idl
+cd IdyllBoot && idyll run -- parse ../examples/Hello/src/Main.idl
+cd IdyllBoot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/Hello/src/Main.idl
+cd IdyllBoot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/Hello/src/Main.idl
 cd IdyllBoot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 cd IdyllBoot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 cd IdyllBoot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
@@ -82,8 +82,8 @@ cd IdyllBoot && idyll run -- workspace $PWD/case.txt     # find|load|select PATH
 cd IdyllBoot && idyll run -- resolve $PWD/case.txt       # entry PATH, feature F, release, cfg F, ..
 cd IdyllBoot && idyll run -- cut $PWD/case.txt           # the same case: the Cut of the build
 cd IdyllBoot && idyll run -- runcase $PWD/case.txt       # the same, run on Glade
-cd IdyllBoot && idyll run -- build --emit cut $PWD/../examples/hello
-cd IdyllBoot && idyll run -- run $PWD/../examples/hello -- Ada Grace
+cd IdyllBoot && idyll run -- build --emit cut $PWD/../examples/Hello
+cd IdyllBoot && idyll run -- run $PWD/../examples/Hello -- Ada Grace
 ```
 
 A package is named by a manifest: its name on the first line, then each
@@ -824,8 +824,9 @@ package model, is ported (`Driver.idl` writes each piece out for the tests):
   own go unread for, and `add_member`'s edit of the text.
 - `Graph.idl` is `package.rs`'s `PackageGraph` and `Builder` (dependencies
   first, one package however often reached, cycles, `Std` the standard
-  library's name alone), module discovery (`src/` or the directory, the
-  root `Main`, `Lib` or `Mod`, every name PascalCase), `lock::dir_for`,
+  library's name alone, a package's directory PascalCase inside a git
+  repository, below its top), module discovery (`src/` or the directory,
+  the root `Main`, `Lib` or `Mod`, every name PascalCase), `lock::dir_for`,
   `profile.rs`'s `Resolved`, and `pipeline.rs`'s `discover_with` and
   `configure` (which features are on, and the flags each package is built
   with).
@@ -842,12 +843,16 @@ of one for a `version` (`Resolver::release_for`), though the semver it
 rests on is here, and what is checked of a git checkout (its tree against
 the lockfile's, its path dependencies inside it). Nor is a manifest's file
 refused for being no regular file or too large (`package::read_text`), and
-`--locked` writes no lockfile here to refuse.
+`--locked` writes no lockfile here to refuse. A package's directory is held
+to PascalCase as Rust holds it, but for what Rust leaves alone because it
+was fetched (under the cache of git dependencies, or a checkout of one):
+nothing is fetched here, and a path into the cache is held to it.
 
 `tests/boot.rs` holds each to the driver (`support/driver.rs` writes the
 Rust side, and the packages: those of the driver's own tests, and corners
-of manifests, modules, manifests by other names, dependencies, workspaces
-and features), with every `Idyll.toml` of the repository:
+of manifests, modules, manifests by other names, dependencies, workspaces,
+features and package directories in a repository), with every
+`Idyll.toml` of the repository:
 `boot_reads_manifests_as_the_driver_does`,
 `boot_reads_versions_as_the_driver_does`,
 `boot_reads_lockfiles_as_the_driver_does`,

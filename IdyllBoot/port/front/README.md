@@ -226,7 +226,7 @@ meadow run . -- package --prelude p.idl Std ../lib/Std/src         # a whole pac
 meadow run . -- run --prelude p.idl f.idl     # its answer, steps and output, on the CEK machine
 meadow run . -- cut --prelude p.idl f.idl     # its Cut, which `meadow cut` runs
 meadow run . -- run --prelude p.idl --std ../lib/Std/src f.idl     # run and cut take --std too
-meadow run . -- build --prelude p.idl --std ../lib/Std/src ../examples/hello > hello.cut
+meadow run . -- build --prelude p.idl --std ../lib/Std/src ../examples/Hello > hello.cut
 meadow cut hello.cut                          # a whole package, built by front/, run
 meadow build --release                        # native, into target/release/native/silo/
 ```

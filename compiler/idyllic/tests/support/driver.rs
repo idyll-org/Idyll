@@ -743,6 +743,24 @@ fn corners(dir: &Path) {
     package(&dir.join("deps/badname"), "[package]\nname = \"bad-name\"\n", "Main.idl", "1\n");
     package(&dir.join("deps/usesbad"), "[package]\nname = \"UsesBad\"\n[dependencies]\nX = { path = \"../badname\" }\n", "Main.idl", "1\n");
     package(&dir.join("deps/usesvirtual"), "[package]\nname = \"UsesVirtual\"\n[dependencies]\nV = { path = \"../../../ws/shop\" }\n", "Main.idl", "1\n");
+    // directories in a repository (`check_directory_name`): one with a `.git`
+    // in it, under which a package's directory is PascalCase, and the
+    // package's name, or else its directory's respelt, is suggested; but not
+    // a checkout's top, nor a single file; and one whose `.git` is a file, as
+    // a worktree's is
+    std::fs::create_dir_all(dir.join("repo/.git")).expect("a directory");
+    package(&dir.join("repo/examples/miniml"), &manifest("MiniML"), "Main.idl", "1\n");
+    package(&dir.join("repo/examples/Calc"), &manifest("Calculator"), "Main.idl", "1\n");
+    package(&dir.join("repo/rps"), &manifest("RockPaperScissors"), "Main.idl", "1\n");
+    package(&dir.join("repo/MiniML"), &manifest("MiniML"), "Main.idl", "1\n");
+    w("repo/no-manifest/src/Main.idl", "1\n");
+    package(&dir.join("repo/App"), "[package]\nname = \"App\"\n[dependencies]\nLower = { path = \"../lower-dep\" }\n", "Main.idl", "1\n");
+    package(&dir.join("repo/lower-dep"), &manifest("Lower"), "Lib.idl", "1\n");
+    package(&dir.join("repo/csv"), &manifest("Csv"), "Lib.idl", "1\n");
+    std::fs::create_dir_all(dir.join("repo/csv/.git")).expect("a directory");
+    w("repo/tools/my-tool.idl", "1\n");
+    w("repo/wt/.git", "gitdir: elsewhere\n");
+    package(&dir.join("repo/wt/inner"), &manifest("Inner"), "Main.idl", "1\n");
     // workspaces
     let ws = dir.join("ws");
     w("ws/nomatch/Idyll.toml", "[workspace]\nmembers = [\"libs/*\", \"x?\"]\n");
@@ -843,7 +861,7 @@ pub fn resolve_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
             out.push((case_name("resolve", dir, d), format!("entry {}\n", d.display())));
         }
     }
-    for f in ["modules/lone/script.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
+    for f in ["modules/lone/script.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl", "corners/repo/tools/my-tool.idl"] {
         out.push((case_name("resolve-file", dir, &dir.join(f)), format!("entry {}\n", dir.join(f).display())));
     }
     for (i, d) in repo.iter().enumerate() {
