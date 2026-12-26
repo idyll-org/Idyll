@@ -98,8 +98,8 @@ impl Runner<'_, '_> {
     fn module(&mut self, path: &mut Vec<String>, program: &mut Program) {
         let datas: Vec<LData> = program.datas.iter().filter(|d| !d.node.derives.is_empty()).cloned().collect();
         for data in &datas {
-            for derive in &data.node.derives {
-                if let Some(written) = self.derive(path, data, derive) {
+            for (i, derive) in data.node.derives.iter().enumerate() {
+                if let Some(written) = self.derive(path, data, derive, i) {
                     add(program, written, derive.span, self.diagnostics);
                 }
             }
@@ -141,9 +141,10 @@ impl Runner<'_, '_> {
         None
     }
 
-    /// Run `@derive(name)` on `data`: the declarations it wrote, read, or
-    /// nothing if it gave up (and that is reported).
-    fn derive(&mut self, module: &[String], data: &LData, name: &Ident) -> Option<Program> {
+    /// Run `@derive(name)`, the `i`th of `data`'s derives, on it: the
+    /// declarations it wrote, read, or nothing if it gave up (and that is
+    /// reported).
+    fn derive(&mut self, module: &[String], data: &LData, name: &Ident, i: usize) -> Option<Program> {
         let (unique, function) = self.function(module, name)?;
         let at = name.span;
         let reflected = match reflect_data(&data.node, self.sources) {
@@ -206,7 +207,9 @@ impl Runner<'_, '_> {
                 let file = format!("<derived {} for {}>", short(&name.node), data.node.name.node);
                 let lexed = pipeline::lex(self.sources, &file, &written, self.diagnostics);
                 let before = self.diagnostics.len();
-                let program = pipeline::parse(&lexed, self.fixities, &self.package.cfg, self.diagnostics);
+                // a module has one type of this name, with one `i`th derive
+                let within = format!("{}:{i}", data.node.name.node);
+                let program = pipeline::parse_derived(&within, &lexed, self.fixities, &self.package.cfg, self.diagnostics);
                 if self.diagnostics.len() > before || program.is_none() {
                     self.diagnostics.push(
                         Diagnostic::error(format!("what @derive({}) wrote is not Idyll", name.node)).label(at, format!("{function} wrote {file}")),
