@@ -53,8 +53,7 @@ use Std.Collections.Array as A
 use Std.Collections.HashMap (HashMap)
 use Std.Collections.HashMap as H
 use Std.Collections.List as L
-use Std.Collections.MArray (MArray)
-use Std.Collections.MArray as M
+use Std.Collections.Mut.Array as M
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Bool (not)
@@ -174,12 +173,12 @@ gathered n es =
       V.fromArray (arraySlice seconds (A.getOr 0 ends u) (A.getOr 0 ends (u + 1))))
 
 -- How many firsts are `u`, at `u + 1`.
-counted : List (Int, Int) -> MArray Int -> MArray Int
+counted : List (Int, Int) -> M.Array Int -> M.Array Int
 counted Nil m = m
 counted ((u, v) :: rest) m = counted rest (M.modify m (u + 1) (\(k : [] Int) -> k + 1))
 
 @terminating
-runningTotals : MArray Int -> Int -> Int -> Int -> MArray Int
+runningTotals : M.Array Int -> Int -> Int -> Int -> M.Array Int
 runningTotals m i n total
   | i >= n = m
   | otherwise =
@@ -187,7 +186,7 @@ runningTotals m i n total
       (b, m2) -> let [k] = b in runningTotals (M.write m2 i (total + k)) (i + 1) n (total + k)
 
 -- Each second at the next place of its first's stretch.
-put : List (Int, Int) -> MArray Int -> MArray Int -> MArray Int
+put : List (Int, Int) -> M.Array Int -> M.Array Int -> M.Array Int
 put Nil next out = let done = M.freeze next in out
 put ((u, v) :: rest) next out =
   case M.readOr 0 next u of
@@ -300,7 +299,7 @@ induced vs g@(Graph held outs count) =
 renumbered : {a : Type} -> Graph a -> List Int -> (List Int, Array Int)
 renumbered g vs = renumberedFrom vs 0 (M.new (size g) (-1)) Nil
 
-renumberedFrom : List Int -> Int -> MArray Int -> List Int -> (List Int, Array Int)
+renumberedFrom : List Int -> Int -> M.Array Int -> List Int -> (List Int, Array Int)
 renumberedFrom Nil next places kept = (L.reverse kept, M.freeze places)
 renumberedFrom (v :: rest) next places kept =
   -- (what is no vertex reads as one that has been numbered)
@@ -351,7 +350,7 @@ walkOn
   -> Graph a
   -> List Int
   -> List Step
-  -> MArray Bool
+  -> M.Array Bool
   -> List Int
   -> List Int
   -> (List Int, List Int)
@@ -391,7 +390,7 @@ distances u g
 
 -- Each vertex of `order` one further than the one before it on its way,
 -- which comes earlier in `order`. (`u`, met again, is as far as it was.)
-measured : List Int -> Array Int -> MArray (Maybe Int) -> MArray (Maybe Int)
+measured : List Int -> Array Int -> M.Array (Maybe Int) -> M.Array (Maybe Int)
 measured Nil before far = far
 measured (v :: rest) before far =
   case M.readOr Nothing far (A.getOr (-1) before v) of
@@ -444,7 +443,7 @@ spreadFrom
   -> Int
   -> List Int
   -> List Int
-  -> MArray Int
+  -> M.Array Int
   -> List Int
   -> (List Int, Array Int)
 spreadFrom g goal Nil Nil before met = (L.reverse met, M.freeze before)
@@ -464,9 +463,9 @@ spreadOver
   -> Array Int
   -> Int
   -> List Int
-  -> MArray Int
+  -> M.Array Int
   -> List Int
-  -> (List Int, MArray Int, List Int)
+  -> (List Int, M.Array Int, List Int)
 spreadOver v outs i next before met
   | i >= arrayLen outs = (next, before, met)
   | otherwise =
@@ -519,7 +518,7 @@ tarjan
   -> Graph a
   -> Int
   -> List Visit
-  -> MArray Int
+  -> M.Array Int
   -> List Int
   -> Int
   -> List (List Int)
@@ -559,7 +558,7 @@ leadingBackTo low (Visit v number old outs i :: up) = Visit v number (lesser low
 
 -- The component `v` was the first met of: all that is open back to `v`, in
 -- the order met, and what is open without them.
-closed : Int -> List Int -> List Int -> MArray Int -> (List Int, List Int, MArray Int)
+closed : Int -> List Int -> List Int -> M.Array Int -> (List Int, List Int, M.Array Int)
 closed v Nil component marks = (component, Nil, marks)
 closed v (w :: open) component marks
   | w == v = (w :: component, open, M.write marks w settled)
@@ -586,11 +585,11 @@ condense g =
   in Graph (V.fromList parts) outs (V.sumBy (\(vs : Vector Int) -> V.len vs) outs)
 
 -- Each part's number, at each vertex in it.
-labelled : List (List Int) -> Int -> MArray Int -> MArray Int
+labelled : List (List Int) -> Int -> M.Array Int -> M.Array Int
 labelled Nil i labels = labels
 labelled (part :: rest) i labels = labelled rest (i + 1) (labelledAs part i labels)
 
-labelledAs : List Int -> Int -> MArray Int -> MArray Int
+labelledAs : List Int -> Int -> M.Array Int -> M.Array Int
 labelledAs Nil i labels = labels
 labelledAs (v :: rest) i labels = labelledAs rest i (M.write labels v i)
 
@@ -635,18 +634,18 @@ topSort g =
   in if L.length order == n then Ok order else Err (cycleIn g (stronglyConnected g))
 
 -- How many edges go to each vertex.
-awaited : List (Int, Int) -> MArray Int -> MArray Int
+awaited : List (Int, Int) -> M.Array Int -> M.Array Int
 awaited Nil waits = waits
 awaited ((u, v) :: rest) waits = awaited rest (M.modify waits v (\(k : [] Int) -> k + 1))
 
 -- How many edges each vertex still waits for, and the vertices that wait for
 -- none and have not been taken.
-data Ready = Ready (MArray Int) Heap
+data Ready = Ready (M.Array Int) Heap
 
 use Ready.*
 
 @terminating
-readied : Int -> Int -> MArray Int -> Heap -> Ready
+readied : Int -> Int -> M.Array Int -> Heap -> Ready
 readied v n waits heap
   | v >= n = Ready waits heap
   | otherwise =
@@ -665,13 +664,13 @@ sorted g (Ready waits heap) order =
         Nothing -> emptied waits heap2 (L.reverse order)
         Just v -> sorted g (released (successors v g) waits heap2) (v :: order)
 
-emptied : MArray Int -> Heap -> List Int -> List Int
+emptied : M.Array Int -> Heap -> List Int -> List Int
 emptied waits (Heap slots n) order =
   let a = M.freeze waits
       b = M.freeze slots
   in order
 
-released : List Int -> MArray Int -> Heap -> Ready
+released : List Int -> M.Array Int -> Heap -> Ready
 released Nil waits heap = Ready waits heap
 released (v :: rest) waits heap =
   case M.readOr 0 waits v of
@@ -690,7 +689,7 @@ cycleIn g ((v :: others) :: rest)
 -- A binary heap, the least first: `n` numbers at the front of an array with
 -- room for them all, each no greater than the two at twice its place and one
 -- or two more.
-data Heap = Heap (MArray Int) Int
+data Heap = Heap (M.Array Int) Int
 
 use Heap.*
 
@@ -699,7 +698,7 @@ push x (Heap slots n) = Heap (raised slots n x) (n + 1)
 
 -- `x` put at `i`, or above it, where what is over it is no greater.
 @terminating
-raised : MArray Int -> Int -> Int -> MArray Int
+raised : M.Array Int -> Int -> Int -> M.Array Int
 raised slots i x
   | i <= 0 = M.write slots 0 x
   | otherwise =
@@ -722,7 +721,7 @@ pop (Heap slots n)
 
 -- `x` put at `i`, or below it, where what is under it is no less.
 @terminating
-sunk : MArray Int -> Int -> Int -> Int -> MArray Int
+sunk : M.Array Int -> Int -> Int -> Int -> M.Array Int
 sunk slots n i x
   | 2 * i + 1 >= n = M.write slots i x
   | otherwise =
