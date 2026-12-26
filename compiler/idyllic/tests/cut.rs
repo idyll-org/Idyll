@@ -246,8 +246,9 @@ main () = putStrLn (first (listDir \".\"))
 
 /// The programs of type families, and of types a program has at run time
 /// and not, and those a tutorial of dependent types has: each lowers, or is refused for what `-- refused` says it does.
-/// What those that lower do on Glade and Silo is held to the reference
-/// interpreter by `idyll-eval`'s tests, and the Cut itself to front/'s.
+/// What those that lower do is held to the reference interpreter in
+/// `idyll-eval/`: on Glade by `tests/spec.rs`, on the back end's reference
+/// machines by `tests/machines.rs`, and on Glade and Silo by the Cut corpus.
 #[test]
 fn a_program_of_type_families_is_lowered_or_refused() {
     let mut wrong = Vec::new();
