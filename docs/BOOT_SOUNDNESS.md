@@ -59,7 +59,8 @@ Each has its programs in `compiler/idyllic/tests/`, `soundness.rs`,
   (`AROUND`): `judging.rs`.
 - Termination: `settled`, `made_of_pieces`, `terminates` for each loop and
   the nodes judged, and `follow` (`follow.rs`) where the group is not seen to
-  end by itself. A group only seen to end that way stays opaque.
+  end by itself. A group only seen to end that way stays opaque. How many
+  nodes it may have grows with the group (`most_nodes`, `most_of_one`).
 - Closing drops the edges to and from what is vouched for, and then follows.
 
 ### A recursion inside another, known by what is around it (`soundness_nested.rs`)
@@ -69,7 +70,9 @@ Each has its programs in `compiler/idyllic/tests/`, `soundness.rs`,
   carries them, `declare_opaque` takes them, looking one up applies it to
   them; the checker gains `around`, `families` and `inner`.
 - `declare_recursive` for a local group, and then `known_by`, which leaves
-  only what the group goes by.
+  only what the group goes by. It is applied to them if any is unknown to the
+  types, bound or the value of a computation; and a group with such around it,
+  past the top level (`is_inside`), does not unfold.
 - `sort_of`, `row_is_many` and `effect_key` ask `constant_at`.
 - Positivity: `mentions` and `written` go by `made_of`, so a type hidden in a
   recursion in a constructor's type is seen.
@@ -85,7 +88,9 @@ Each has its programs in `compiler/idyllic/tests/`, `soundness.rs`,
 
 ### A handler that resumes its own operation twice (`std.rs`)
 
+- `held_in` in `linear.rs`: what a function's body uses of what is around it
+  is held while its effects run (called in `close_effects`, and where a
+  lambda is inferred), as its own parameter is.
 - `handlers.rs`, at the end of `handle`: where a clause uses its resumption
-  more than once, each variable around the handler that the body or the
-  `return` clause uses is held across the handled effect (`note_held`), so
-  one of a linear type is `LinearAcrossMany`.
+  more than once, the same of what the body and the `return` clause use, with
+  the handled effect. One of a linear type is `LinearAcrossMany`.
