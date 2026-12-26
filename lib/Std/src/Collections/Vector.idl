@@ -334,7 +334,7 @@ fromArray xs
   | arrayLen xs == 0 = Empty
   | arrayLen xs <= width = Single xs
   | otherwise =
-    case buildUp (leavesOf (wholeOf xs)) of
+    case xs |> wholeOf |> leavesOf |> buildUp of
       Root h mid ->
         Full (arrayLen xs) h #[; ] #[; ] mid #[; ] (arraySlice xs (wholeCount xs) (arrayLen xs))
 
