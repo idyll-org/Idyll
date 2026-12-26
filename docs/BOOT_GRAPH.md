@@ -17,6 +17,8 @@ in the trial below).
     ("Collections.Graph", includeStr "../../lib/Std/src/Collections/Graph.idl") ::
 ```
 
+(And `README.md` counts Std's modules: they are one more, 77.)
+
 ## What it could use it for
 
 Tarjan's algorithm is written out three times, each over `Map Int` cells:
