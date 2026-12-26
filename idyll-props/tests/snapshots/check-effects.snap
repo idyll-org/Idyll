@@ -178,6 +178,43 @@ Error: a type cannot depend on this
    | Help: give the whole a type annotation that does not mention it
 ---'
 
+# EffectEscapes
+| effect Exn (e : Type) where
+|   throw : {a : Type} -> e -> a
+| data Pack : Type 1 where
+|   Mk : {t : Type} -> t -> Pack
+| f : Pack -> Int
+| f p = handle (case p of Pack.Mk x -> throw x) with
+|   throw e k -> 1
+
+Error: effects known only inside
+   ,-[ Main.idl:6:15 ]
+   |
+ 6 | f p = handle (case p of Pack.Mk x -> throw x) with
+   |               ^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^
+   |                              `---------------- an alternative of this has the effects Exn t, and what that is, is known only inside it
+   |
+   | Help: handle them inside it
+---'
+
+# InstanceMayNotTerminate
+| data Void
+| trait T (a : Type) where
+|   t : Int -> a
+| instance T Void where
+|   t n = t n
+
+Error: instance T Void may not terminate
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | ,-> instance T Void where
+ 5 | |->   t n = t n
+   | |
+   | `---------------- a method of it calls itself, or may, and no argument gets smaller on every round
+   |
+   |     Help: a method that may not end says so in the trait, with ! Div on its type; @terminating before the instance says that this one does end, though it cannot be seen to
+---'
+
 # MayNotTerminate
 | f : Bool -> Bool
 | f b = f b
