@@ -1034,6 +1034,13 @@ sign n
   | n == 0 = 0
   -- a comment between the guards
   | otherwise = 1
+
+twice : (n : Int) -> Int
+twice n
+  | m < 0 = 0
+  | otherwise = m
+  where
+    m = n * 2
 ";
     let defined = "\
 otherwise : Bool
@@ -1062,6 +1069,8 @@ pick n
     let (variable, default_library) = (5, 2);
     let prelude = seen(&mut s, text);
     assert!(prelude.contains(&(4, "otherwise".to_string(), variable, default_library)), "{prelude:?}");
+    // and as the last guard before a `where`
+    assert!(prelude.contains(&(9, "otherwise".to_string(), variable, default_library)), "{prelude:?}");
     let own = seen(&mut s, defined);
     assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
     s.stop();
