@@ -9,6 +9,55 @@ use Std.Ordering.Ordering.*
 use Std.Num.Nat as N
 
 @pub
+intNe : (x : [] Int) -> (y : [] Int) -> Bool
+intNe x y = if intEq x y then False else True
+
+@pub
+intGt : (x : [] Int) -> (y : [] Int) -> Bool
+intGt x y = intLt y x
+
+@pub
+intLe : (x : [] Int) -> (y : [] Int) -> Bool
+intLe x y = if intLt y x then False else True
+
+@pub
+intGe : (x : [] Int) -> (y : [] Int) -> Bool
+intGe x y = if intLt x y then False else True
+
+@pub
+showInt : (n : [] Int) -> String
+showInt n = if n < 0 then "-" ++ negativeDigits digitFuel n else negativeDigits digitFuel (0 - n)
+
+data DigitFuel = Spent | More DigitFuel
+
+digitFuel : DigitFuel
+digitFuel =
+  DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More (DigitFuel.More DigitFuel.Spent)))))))))))))))))))
+
+negativeDigits : (fuel : [] DigitFuel) -> (n : [] Int) -> String
+negativeDigits DigitFuel.Spent n = ""
+negativeDigits (DigitFuel.More fuel) n =
+  if (0 - 10) < n
+    then digitString (0 - n)
+    else negativeDigits fuel (n / 10) ++ digitString (0 - n % 10)
+
+digitString : (d : [] Int) -> String
+digitString d =
+  if d == 0
+    then "0"
+    else if d == 1
+      then "1"
+      else if d == 2
+        then "2"
+        else if d == 3
+          then "3"
+          else if d == 4
+            then "4"
+            else if d == 5
+              then "5"
+              else if d == 6 then "6" else if d == 7 then "7" else if d == 8 then "8" else "9"
+
+@pub
 negate : Int -> Int
 negate n = 0 - n
 

@@ -135,7 +135,10 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- each trait's superclass projections and methods, each method's field and
 -- how many parameters the trait has), effects, natives, bindings (each
 -- with whether `@terminating` and `@hint`), body, `main`, and whether the
--- root module is linear; and, of the package it is, its name, the uniques
+-- root module is linear; every name the prelude gives (Std's `Prelude`,
+-- which every module has in scope with no `use`), by its spelling: what
+-- the checker finds `List`, `fromInt` and `Eff` by, whatever the program
+-- calls so; and, of the package it is, its name, the uniques
 -- it named its own things with (from `mfirst` up to `mnext`), what it gives
 -- the packages that depend on it, and what C may call (`@export`), each
 -- with the name C calls it by; and the files `includeStr` embedded, each
@@ -152,6 +155,7 @@ record HModule = {
   mbody : Maybe HTerm,
   mmain : Maybe Int,
   mlinear : Bool,
+  mprelude : Map String Int,
   mqualifiers : Map Int String,
   mpackage : String,
   mversion : Maybe String,

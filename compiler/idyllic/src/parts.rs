@@ -11,7 +11,10 @@
 //! in one batch, as a whole package was.
 //!
 //! The graph is of files: a module written inside another's file (`module M
-//! where ..`) is in that file's part. An import is a `use` whose path starts
+//! where ..`) is in that file's part. Every module of Std imports its
+//! `Prelude`, whose names it has in scope as every module does, so the
+//! prelude and the modules it takes those names from are one part. An
+//! import is a `use` whose path starts
 //! with a module's, or a qualified name that does (`Collections.List.map`),
 //! read from the text: more edges than there are uses at worst, which only
 //! puts more modules in one part.
@@ -48,6 +51,7 @@ pub fn parts(package: &str, paths: &[Vec<String>], texts: &[&str]) -> Vec<Part> 
             (0..n)
                 .filter(|&j| j != i)
                 .filter(|&j| match paths[j].is_empty() {
+                    _ if package == idyllic_rename::STD && paths[j] == [idyllic_rename::PRELUDE] => true,
                     // the root, by the package's name alone
                     true => names_root(texts[i], package, &modules),
                     false => names(j).iter().any(|p| imports(texts[i], p)),

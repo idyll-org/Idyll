@@ -467,7 +467,7 @@ fn edit_file(file: &Path) -> Result<(), String> {
 /// in a file of its own named as Idyll, so that the editor colours it.
 fn in_editor(text: &str) -> Result<String, String> {
     let editor = editor();
-    let file = std::env::temp_dir().join(format!("idyll-notebook-{}-cell.idl", std::process::id()));
+    let file = std::env::temp_dir().join(format!("NotebookCell{}.idl", std::process::id()));
     std::fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
     // `$EDITOR` may carry its own arguments: `code --wait`
     let mut words = editor.split_whitespace();

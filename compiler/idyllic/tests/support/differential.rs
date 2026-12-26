@@ -27,7 +27,7 @@ pub fn repo() -> PathBuf {
 }
 
 
-/// Every program of the corpora, with a name for it; the prelude; and every
+/// Every program of the corpora, with a name for it; and every
 /// `.idl` file of the repository (the standard library, the examples, the
 /// benchmarks).
 pub fn corpus() -> Vec<(String, String)> {
@@ -43,7 +43,6 @@ pub fn corpus() -> Vec<(String, String)> {
             out.push((format!("{name}-{i:04}"), src.to_string()));
         }
     }
-    out.push(("prelude".to_string(), idyllic::pipeline::PRELUDE.to_string()));
     // every entry of the tutorial's sessions, as the program the session has
     // made by then
     let markdown = include_str!("../../../../TUTORIAL.md").replace("\r\n", "\n");
@@ -623,39 +622,64 @@ impl Reading {
         args
     }
 
-    /// `src` renamed after the prelude, as the root of package `Main`.
-    fn rename(&self, prelude: &idyllic_ast::Program, p: &idyllic_ast::Program) -> idyllic_rename::RenameResult {
+    /// `src` renamed as the root of package `Main`, which depends on Std
+    /// (whose prelude is in its scope) as every program does.
+    fn rename(&self, p: &idyllic_ast::Program) -> idyllic_rename::RenameResult {
+        let std = std_package();
         let source = idyllic_rename::ModuleSource { path: Vec::new(), program: p, dir: self.dir.as_deref() };
-        idyllic_rename::rename_package("Main", &[source], prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false)
+        idyllic_rename::rename_package("Main", &[source], &[("Std", &std.names)], after(&[&*std]), false)
     }
 }
 
-/// What this compiler's renamer makes of `src`, after the prelude, written
-/// out.
-pub fn renamed(prelude: &idyllic_ast::Program, src: &str) -> String {
-    renamed_in(&Reading::default(), prelude, src)
+/// What this compiler's renamer makes of `src`, written out.
+pub fn renamed(src: &str) -> String {
+    renamed_in(&Reading::default(), src)
 }
 
 /// The same, read as from `from`.
-pub fn renamed_in(from: &Reading, prelude: &idyllic_ast::Program, src: &str) -> String {
+pub fn renamed_in(from: &Reading, src: &str) -> String {
     let Some(p) = program_cfg(src, &from.cfg) else { return "(error)".to_string() };
-    let result = from.rename(prelude, &p);
+    let result = from.rename(&p);
     if !result.errors.is_empty() {
         return "(error)".to_string();
     }
     h::module(&result.module)
 }
 
-/// What this compiler makes of `src` after the prelude, renamed and then put
-/// in dependency order (`idyllic-scc`), written out with its groups.
-pub fn scced(prelude: &idyllic_ast::Program, src: &str) -> String {
-    scced_in(&Reading::default(), prelude, src)
+/// The names a package of `modules` (each with its path in it) called `name`,
+/// depending on nothing, gives, read with `cfg`.
+pub fn package_names(name: &str, modules: &[(Vec<String>, String)], cfg: &idyllic_parser::Cfg) -> idyllic_hir::PackageNames {
+    let programs: Vec<idyllic_ast::Program> = modules.iter().map(|(_, text)| program_cfg(text, cfg).expect("a module parses")).collect();
+    let sources: Vec<idyllic_rename::ModuleSource<'_>> =
+        modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p, dir: None }).collect();
+    let result = idyllic_rename::rename_package(name, &sources, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
+    assert!(result.errors.is_empty(), "{name} does not rename");
+    result.module.names
+}
+
+/// `src` renamed after a Std that gives `std`'s names, read with `cfg`, and
+/// written out as [`renamed`] writes it.
+pub fn renamed_after(std: &idyllic_hir::PackageNames, cfg: &idyllic_parser::Cfg, src: &str) -> String {
+    let Some(p) = program_cfg(src, cfg) else { return "(error)".to_string() };
+    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
+    // (its uniques after any such package's)
+    let result = idyllic_rename::rename_package("Main", &[source], &[("Std", std)], idyllic_builtins::FIRST_USER_UNIQUE + 1000, false);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    h::module(&result.module)
+}
+
+/// What this compiler makes of `src`, renamed and then put in dependency
+/// order (`idyllic-scc`), written out with its groups.
+pub fn scced(src: &str) -> String {
+    scced_in(&Reading::default(), src)
 }
 
 /// The same, read as from `from`.
-pub fn scced_in(from: &Reading, prelude: &idyllic_ast::Program, src: &str) -> String {
+pub fn scced_in(from: &Reading, src: &str) -> String {
     let Some(p) = program_cfg(src, &from.cfg) else { return "(error)".to_string() };
-    let result = from.rename(prelude, &p);
+    let result = from.rename(&p);
     if !result.errors.is_empty() {
         return "(error)".to_string();
     }
@@ -670,43 +694,37 @@ pub fn scced_in(from: &Reading, prelude: &idyllic_ast::Program, src: &str) -> St
 // name of its kind (`error: Mismatch`). Metavariables are numbered by first
 // appearance on both sides (`renumbered_by(d, '?')`).
 
-/// What this compiler's checker makes of `src`, after the prelude, written
-/// out. Against the prelude alone; or, if it does not rename so (it `use`s
-/// Std, say), with Std as its dependency, as [`std_package`] checks it.
-pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
-    typed_in(&Reading::default(), prelude, src)
+/// What this compiler's checker makes of `src`, written out: checked with
+/// Std ([`std_package`]) as its dependency, as the driver checks a program.
+pub fn typed(src: &str) -> String {
+    typed_in(&Reading::default(), src)
 }
 
 /// The same, read as from `from`.
-pub fn typed_in(from: &Reading, prelude: &idyllic_ast::Program, src: &str) -> String {
+pub fn typed_in(from: &Reading, src: &str) -> String {
     let Some(p) = program_cfg(src, &from.cfg) else { return "(error)".to_string() };
-    let result = from.rename(prelude, &p);
-    if !result.errors.is_empty() {
-        return typed_after_std(from, prelude, &p);
-    }
-    // (put in order again if a search took a hint before it was checked,
-    // as the pipeline does)
-    let node_count = result.spans.len();
-    let (_, checked) =
-        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
-    checked_dump(&checked)
+    checked_after(from.rename(&p), false, &[&*std_package()]).map_or_else(|| "(error)".to_string(), |c| checked_dump(&c))
 }
 
-/// A program checked with Std as its dependency, as the driver checks one
-/// (`pipeline::with_std`): renamed as package `Main` with Std's names, its
-/// own uniques after Std's, and checked against Std compiled.
-fn typed_after_std(from: &Reading, prelude: &idyllic_ast::Program, p: &idyllic_ast::Program) -> String {
-    let Some(std) = std_package(prelude) else { return "(error)".to_string() };
-    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: p, dir: from.dir.as_deref() };
-    let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
-    let result = idyllic_rename::rename_package("Main", &[source], prelude, &[("Std", &std.names)], first, false);
-    if !result.errors.is_empty() {
-        return "(error)".to_string();
+/// What has been renamed, checked against `deps`, or `None` if it did not
+/// rename. (Put in order again if a search took a hint before it was
+/// checked, as the pipeline does.)
+fn checked_after(
+    renamed: idyllic_rename::RenameResult,
+    entry: bool,
+    deps: &[&idyllic_typecheck::packages::CompiledPackage],
+) -> Option<idyllic_typecheck::TypeCheckResult> {
+    if !renamed.errors.is_empty() {
+        return None;
     }
-    let node_count = result.spans.len();
-    let (_, checked) =
-        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[&*std]));
-    checked_dump(&checked)
+    let node_count = renamed.spans.len();
+    let check = |module: &idyllic_hir::Module| idyllic_typecheck::check_module(module, node_count, entry, deps);
+    Some(idyllic::pipeline::ordered_and_checked(renamed.module, |_| (), check).1)
+}
+
+/// The first unique a program that depends on `deps` may take.
+fn after(deps: &[&idyllic_typecheck::packages::CompiledPackage]) -> usize {
+    deps.iter().map(|d| d.uniques.end).fold(idyllic_builtins::FIRST_USER_UNIQUE, usize::max)
 }
 
 /// Std's modules (`idyllic::stdlib::MODULES`), each with its path in the
@@ -735,20 +753,13 @@ pub fn std_modules() -> Vec<(Vec<String>, String)> {
 /// is checked against is the same interface.) Read with the platform alone,
 /// as the driver reads Std (`Cfg::platform`), as IdyllBoot/ reads a package
 /// named `Std`.
-pub fn std_checked(prelude: &idyllic_ast::Program) -> Option<idyllic_typecheck::TypeCheckResult> {
+pub fn std_checked() -> Option<idyllic_typecheck::TypeCheckResult> {
     let modules = std_modules();
     let platform = harness_cfg().platform();
     let programs: Vec<idyllic_ast::Program> = modules.iter().map(|(_, text)| program_cfg(text, &platform)).collect::<Option<_>>()?;
     let sources: Vec<idyllic_rename::ModuleSource<'_>> =
         modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p, dir: None }).collect();
-    let result = idyllic_rename::rename_package("Std", &sources, prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
-    if !result.errors.is_empty() {
-        return None;
-    }
-    let node_count = result.spans.len();
-    let (_, checked) =
-        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
-    Some(checked)
+    checked_after(idyllic_rename::rename_package("Std", &sources, &[], idyllic_builtins::FIRST_USER_UNIQUE, false), false, &[])
 }
 
 /// A package of the files given, each module with its path in the package
@@ -757,7 +768,6 @@ pub fn std_checked(prelude: &idyllic_ast::Program) -> Option<idyllic_typecheck::
 /// checked, written out as [`typed`] writes a program. What IdyllBoot/'s
 /// `package` makes of a manifest that names those files.
 pub fn typed_package(
-    prelude: &idyllic_ast::Program,
     name: &str,
     modules: &[(Vec<String>, PathBuf, String)],
     cfg: &idyllic_parser::Cfg,
@@ -774,74 +784,54 @@ pub fn typed_package(
             dir: file.parent().filter(|d| !d.as_os_str().is_empty()),
         })
         .collect();
-    let result = idyllic_rename::rename_package(name, &sources, prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
-    if !result.errors.is_empty() {
-        return "(error)".to_string();
-    }
-    let node_count = result.spans.len();
-    let (_, checked) =
-        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
-    checked_dump(&checked)
+    let std = std_package();
+    let renamed = idyllic_rename::rename_package(name, &sources, &[("Std", &std.names)], after(&[&*std]), false);
+    checked_after(renamed, false, &[&*std]).map_or_else(|| "(error)".to_string(), |c| checked_dump(&c))
 }
 
 /// A package of `modules` (each with its path in it, the root's empty and
-/// first) called `name`, depending on nothing, renamed together and checked
+/// first) called `name`, depending on Std, renamed together and checked
 /// as [`std_checked`] checks Std, and compiled: its interface, for
 /// [`typed_with`]. `None` if it does not rename. What IdyllBoot/'s `types
 /// --with` makes of a manifest that names those modules
 /// ([`manifest`]).
 pub fn package_compiled(
-    prelude: &idyllic_ast::Program,
     name: &str,
     modules: &[(Vec<String>, String)],
 ) -> Option<idyllic_typecheck::packages::CompiledPackage> {
     let programs: Vec<idyllic_ast::Program> = modules.iter().map(|(_, text)| program(text)).collect::<Option<_>>()?;
     let sources: Vec<idyllic_rename::ModuleSource<'_>> =
         modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p, dir: None }).collect();
-    let result = idyllic_rename::rename_package(name, &sources, prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
-    if !result.errors.is_empty() {
-        return None;
-    }
-    let node_count = result.spans.len();
-    let (_, checked) =
-        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
-    checked.compiled
+    let std = std_package();
+    let renamed = idyllic_rename::rename_package(name, &sources, &[("Std", &std.names)], after(&[&*std]), false);
+    checked_after(renamed, false, &[&*std])?.compiled
 }
 
 /// `src` checked as [`typed`] checks it, but with the package `dep` (as
-/// [`package_compiled`] compiled it, and called `name`), not Std, as its
-/// dependency where it does not rename after the prelude alone.
-pub fn typed_with(prelude: &idyllic_ast::Program, name: &str, dep: &idyllic_typecheck::packages::CompiledPackage, src: &str) -> String {
+/// [`package_compiled`] compiled it, and called `name`) as a dependency
+/// beside Std.
+pub fn typed_with(name: &str, dep: &idyllic_typecheck::packages::CompiledPackage, src: &str) -> String {
     let Some(p) = program(src) else { return "(error)".to_string() };
-    let result = Reading::default().rename(prelude, &p);
-    if result.errors.is_empty() {
-        return typed(prelude, src);
-    }
+    let std = std_package();
+    let deps = [&*std, dep];
     let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
-    let first = dep.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
-    let result = idyllic_rename::rename_package("Main", &[source], prelude, &[(name, &dep.names)], first, false);
-    if !result.errors.is_empty() {
-        return "(error)".to_string();
-    }
-    let node_count = result.spans.len();
-    let (_, checked) =
-        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[dep]));
-    checked_dump(&checked)
+    let renamed = idyllic_rename::rename_package("Main", &[source], &[("Std", &std.names), (name, &dep.names)], after(&deps), false);
+    checked_after(renamed, false, &deps).map_or_else(|| "(error)".to_string(), |c| checked_dump(&c))
 }
 
 /// What [`std_checked`] compiled Std to, once a thread: its interface, for
-/// its dependents. `None` if it does not rename.
-pub fn std_package(prelude: &idyllic_ast::Program) -> Option<std::rc::Rc<idyllic_typecheck::packages::CompiledPackage>> {
+/// its dependents.
+pub fn std_package() -> std::rc::Rc<idyllic_typecheck::packages::CompiledPackage> {
     std::thread_local! {
-        static STD: std::cell::OnceCell<Option<std::rc::Rc<idyllic_typecheck::packages::CompiledPackage>>> = const { std::cell::OnceCell::new() };
+        static STD: std::cell::OnceCell<std::rc::Rc<idyllic_typecheck::packages::CompiledPackage>> = const { std::cell::OnceCell::new() };
     }
-    STD.with(|cell| cell.get_or_init(|| std_checked(prelude).and_then(|c| c.compiled).map(std::rc::Rc::new)).clone())
+    STD.with(|cell| cell.get_or_init(|| std::rc::Rc::new(std_checked().and_then(|c| c.compiled).expect("Std checks"))).clone())
 }
 
 /// Std checked whole ([`std_checked`]), written out as [`typed`] writes a
 /// program.
-pub fn typed_std_package(prelude: &idyllic_ast::Program) -> String {
-    match std_checked(prelude) {
+pub fn typed_std_package() -> String {
+    match std_checked() {
         Some(checked) => checked_dump(&checked),
         None => "(error)".to_string(),
     }
@@ -862,25 +852,22 @@ pub fn manifest(name: &str, modules: &[(Vec<String>, String)]) -> (String, Vec<(
     (text, files)
 }
 
-/// `src` checked as `typed` checks it, but as a module of Std, the one
-/// package that may declare natives (`MArray` and its operations, say).
-pub fn typed_std(prelude: &idyllic_ast::Program, src: &str) -> String {
+/// `src` checked as `typed` checks it, but as a module of a package called
+/// Std, the one package that may declare natives (`MArray` and its
+/// operations, say).
+pub fn typed_std(src: &str) -> String {
     let Some(p) = program(src) else { return "(error)".to_string() };
+    let std = std_package();
     let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
-    let result = idyllic_rename::rename_package("Std", &[source], prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
-    if !result.errors.is_empty() {
-        return "(error)".to_string();
-    }
-    let module = idyllic_scc::scc_module(result.module);
-    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]);
-    checked_dump(&checked)
+    let renamed = idyllic_rename::rename_package("Std", &[source], &[("Std", &std.names)], after(&[&*std]), false);
+    checked_after(renamed, false, &[&*std]).map_or_else(|| "(error)".to_string(), |c| checked_dump(&c))
 }
 
 /// A checked module written out: its own declarations with their types, its
 /// expression's type, and its errors by kind, a line each, sorted.
 pub fn checked_dump(checked: &idyllic_typecheck::TypeCheckResult) -> String {
     let mut lines: Vec<String> =
-        checked.catalog.iter().filter(|d| !d.prelude).map(|d| format!("{} : {}", d.name, d.ty)).collect();
+        checked.catalog.iter().map(|d| format!("{} : {}", d.name, d.ty)).collect();
     lines.extend(checked.body_type.iter().map(|ty| format!("body : {ty}")));
     for e in &checked.errors {
         let kind = format!("{:?}", e.kind);
@@ -1130,41 +1117,22 @@ pub mod h {
 
 /// `src` checked as the program to run (`check_module`'s `entry`, as the
 /// pipeline checks one: a module with a `main` and no expression runs
-/// `main ()`), against the prelude alone or, if it does not rename so,
-/// with Std as its dependency (as [`typed`] checks it), and linked with
-/// Std if it uses it (`pipeline::to_link`): what is lowered. `Err` is the
-/// dump of one that is not: `(error)` for one that does not check, `(no
+/// `main ()`), with Std as its dependency (as [`typed`] checks it), and
+/// linked with it (`pipeline::to_link`): what is lowered. `Err` is the dump
+/// of one that is not: `(error)` for one that does not check, `(no
 /// expression)` for one with nothing to run.
-pub fn checked_to_run(prelude: &idyllic_ast::Program, src: &str) -> Result<idyllic_typecheck::TypeCheckResult, String> {
+pub fn checked_to_run(src: &str) -> Result<idyllic_typecheck::TypeCheckResult, String> {
     let from = Reading::default();
     let Some(p) = program_cfg(src, &from.cfg) else { return Err("(error)".to_string()) };
-    let result = from.rename(prelude, &p);
-    let (mut checked, std) = if result.errors.is_empty() {
-        let node_count = result.spans.len();
-        let (_, checked) =
-            idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, true, &[]));
-        (checked, None)
-    } else {
-        let Some(std) = std_package(prelude) else { return Err("(error)".to_string()) };
-        let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
-        let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
-        let result = idyllic_rename::rename_package("Main", &[source], prelude, &[("Std", &std.names)], first, false);
-        if !result.errors.is_empty() {
-            return Err("(error)".to_string());
-        }
-        let node_count = result.spans.len();
-        let (_, checked) = idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| {
-            idyllic_typecheck::check_module(module, node_count, true, &[&*std])
-        });
-        (checked, Some(std))
-    };
+    let std = std_package();
+    let Some(mut checked) = checked_after(from.rename(&p), true, &[&*std]) else { return Err("(error)".to_string()) };
     if !checked.errors.is_empty() {
         return Err("(error)".to_string());
     }
     if checked.program.is_none() {
         return Err("(no expression)".to_string());
     }
-    if let Some(std) = std.filter(|std| idyllic_typecheck::packages::uses(&checked, std)) {
+    if !checked.ran_main || idyllic_typecheck::packages::uses(&checked, &std) {
         idyllic_typecheck::packages::link(&mut checked, &[&*std]);
     }
     Ok(checked)
@@ -1176,8 +1144,8 @@ pub fn checked_to_run(prelude: &idyllic_ast::Program, src: &str) -> Result<idyll
 /// kept where the answer is shown. Each top-level definition a line, `-`
 /// for one left out, then the expression, then each recursive definition
 /// kept, by unique.
-pub fn linked_core(prelude: &idyllic_ast::Program, src: &str) -> String {
-    let mut tc = match checked_to_run(prelude, src) {
+pub fn linked_core(src: &str) -> String {
+    let mut tc = match checked_to_run(src) {
         Ok(tc) => tc,
         Err(dump) => return dump,
     };
@@ -1213,8 +1181,8 @@ pub fn linked_core(prelude: &idyllic_ast::Program, src: &str) -> String {
 
 /// What `src` ([`checked_to_run`]) is lowered to, as Cut's text; or `(not
 /// lowered)` and each reason, a line each.
-pub fn lowered(prelude: &idyllic_ast::Program, src: &str) -> String {
-    let mut tc = match checked_to_run(prelude, src) {
+pub fn lowered(src: &str) -> String {
+    let mut tc = match checked_to_run(src) {
         Ok(tc) => tc,
         Err(dump) => return dump,
     };
@@ -1226,8 +1194,8 @@ pub fn lowered(prelude: &idyllic_ast::Program, src: &str) -> String {
 
 /// What the checks of Cut find of what `src` is lowered to (`lowered`):
 /// [`findings`], or what `lowered` says where there is no Cut.
-pub fn held(prelude: &idyllic_ast::Program, src: &str) -> String {
-    let mut tc = match checked_to_run(prelude, src) {
+pub fn held(src: &str) -> String {
+    let mut tc = match checked_to_run(src) {
         Ok(tc) => tc,
         Err(dump) => return dump,
     };

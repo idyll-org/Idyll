@@ -182,7 +182,7 @@ fn leaves<'t>(node: &'t tree::Node, source: &'t str, within: (bool, bool), out: 
         return;
     }
     let within = (
-        within.0 || matches!(node.kind.as_str(), "AttrLine" | "CtorAttr" | "OpAttr"),
+        within.0 || matches!(node.kind.as_str(), "AttrLine" | "UseAttr" | "CtorAttr" | "OpAttr"),
         within.1 || matches!(node.kind.as_str(), "MacroDecl" | "MacroCall"),
     );
     for c in &node.children {

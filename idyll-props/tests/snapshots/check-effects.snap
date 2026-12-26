@@ -42,7 +42,7 @@ Error: effects not allowed
    |
  5 | f u = let t = Thread.spawn (\v -> let n = ask () in ()) in ()
    |                             ^^^^^^^^^^^^^|^^^^^^^^^^^^
-   |                                          `-------------- this has the effects Ask, but its type allows {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+   |                                          `-------------- this has the effects Ask, but its type allows {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
    |
    | Help: nothing handles Ask here: a thread, as `main`, starts with no handlers, so it may do only what the runtime answers; handle Ask inside it, or start the thread with Std.Thread.spawnHosted, so that the thread that spawns it performs them for it
 ---'

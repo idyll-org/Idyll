@@ -4,133 +4,6 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 ---
 # (the prelude)
 != : {a : Type} -> {auto self : PartialEq a} -> (x : a) -> (y : a) -> Bool
-#instance@ : Add Float
-#instance@ : Add Float32
-#instance@ : Add Int
-#instance@ : Add Int16
-#instance@ : Add Int32
-#instance@ : Add Int8
-#instance@ : Add UInt16
-#instance@ : Add UInt32
-#instance@ : Add UInt64
-#instance@ : Add UInt8
-#instance@ : Debug ()
-#instance@ : Debug Bool
-#instance@ : Debug Char
-#instance@ : Debug Float
-#instance@ : Debug Float32
-#instance@ : Debug Int
-#instance@ : Debug Int16
-#instance@ : Debug Int32
-#instance@ : Debug Int8
-#instance@ : Debug String
-#instance@ : Debug UInt16
-#instance@ : Debug UInt32
-#instance@ : Debug UInt64
-#instance@ : Debug UInt8
-#instance@ : Display ()
-#instance@ : Display Bool
-#instance@ : Display Char
-#instance@ : Display Float
-#instance@ : Display Float32
-#instance@ : Display Int
-#instance@ : Display Int16
-#instance@ : Display Int32
-#instance@ : Display Int8
-#instance@ : Display String
-#instance@ : Display UInt16
-#instance@ : Display UInt32
-#instance@ : Display UInt64
-#instance@ : Display UInt8
-#instance@ : Divide Float
-#instance@ : Divide Float32
-#instance@ : Divide Int
-#instance@ : Divide Int16
-#instance@ : Divide Int32
-#instance@ : Divide Int8
-#instance@ : Divide UInt16
-#instance@ : Divide UInt32
-#instance@ : Divide UInt64
-#instance@ : Divide UInt8
-#instance@ : Floating Float
-#instance@ : Floating Float32
-#instance@ : Integer Int
-#instance@ : Integer Int16
-#instance@ : Integer Int32
-#instance@ : Integer Int8
-#instance@ : Integer UInt16
-#instance@ : Integer UInt32
-#instance@ : Integer UInt64
-#instance@ : Integer UInt8
-#instance@ : Mul Float
-#instance@ : Mul Float32
-#instance@ : Mul Int
-#instance@ : Mul Int16
-#instance@ : Mul Int32
-#instance@ : Mul Int8
-#instance@ : Mul UInt16
-#instance@ : Mul UInt32
-#instance@ : Mul UInt64
-#instance@ : Mul UInt8
-#instance@ : PartialEq ()
-#instance@ : PartialEq Bool
-#instance@ : PartialEq Char
-#instance@ : PartialEq Float
-#instance@ : PartialEq Float32
-#instance@ : PartialEq Int
-#instance@ : PartialEq Int16
-#instance@ : PartialEq Int32
-#instance@ : PartialEq Int8
-#instance@ : PartialEq String
-#instance@ : PartialEq UInt16
-#instance@ : PartialEq UInt32
-#instance@ : PartialEq UInt64
-#instance@ : PartialEq UInt8
-#instance@ : PartialOrd Char
-#instance@ : PartialOrd Float
-#instance@ : PartialOrd Float32
-#instance@ : PartialOrd Int
-#instance@ : PartialOrd Int16
-#instance@ : PartialOrd Int32
-#instance@ : PartialOrd Int8
-#instance@ : PartialOrd String
-#instance@ : PartialOrd UInt16
-#instance@ : PartialOrd UInt32
-#instance@ : PartialOrd UInt64
-#instance@ : PartialOrd UInt8
-#instance@ : Rem Int
-#instance@ : Rem Int16
-#instance@ : Rem Int32
-#instance@ : Rem Int8
-#instance@ : Rem UInt16
-#instance@ : Rem UInt32
-#instance@ : Rem UInt64
-#instance@ : Rem UInt8
-#instance@ : Sub Float
-#instance@ : Sub Float32
-#instance@ : Sub Int
-#instance@ : Sub Int16
-#instance@ : Sub Int32
-#instance@ : Sub Int8
-#instance@ : Sub UInt16
-#instance@ : Sub UInt32
-#instance@ : Sub UInt64
-#instance@ : Sub UInt8
-#instance@ : {a : Type} -> Debug a => Debug (Array a)
-#instance@ : {a : Type} -> Debug a => Debug (List a)
-#instance@ : {a : Type} -> Debug a => Debug (Maybe a)
-#instance@ : {a : Type} -> Display a => Display (Maybe a)
-#instance@ : {a : Type} -> PartialEq a => PartialEq (Array a)
-#instance@ : {a : Type} -> PartialEq a => PartialEq (List a)
-#instance@ : {a : Type} -> PartialEq a => PartialEq (Maybe a)
-#instance@ : {a : Type} -> PartialOrd a => PartialOrd (Maybe a)
-#instance@ : {a : Type} -> {b : Type} -> Debug a => Debug b => Debug (a, b)
-#instance@ : {a : Type} -> {b : Type} -> Display a => Display b => Display (a, b)
-#instance@ : {a : Type} -> {b : Type} -> PartialEq a => PartialEq b => PartialEq (a, b)
-#instance@ : {e : Type} -> {a : Type} -> Debug e => Debug a => Debug (Result e a)
-#instance@ : {e : Type} -> {a : Type} -> Display e => Display a => Display (Result e a)
-#instance@ : {e : Type} -> {a : Type} -> PartialEq e => PartialEq a => PartialEq (Result e a)
-#instance@ : {e : Type} -> {a : Type} -> PartialOrd e => PartialOrd a => PartialOrd (Result e a)
 % : {a : Type} -> {auto self : Rem a} -> (_ : [1] a) -> (_ : [1] a) -> a
 * : {a : Type} -> {auto self : Mul a} -> (_ : [1] a) -> (_ : [1] a) -> a
 + : {a : Type} -> {auto self : Add a} -> (_ : [1] a) -> (_ : [1] a) -> a
@@ -142,59 +15,52 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 == : {a : Type} -> {auto self : PartialEq a} -> (x : a) -> (y : a) -> Bool
 > : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
 >= : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
-Add.+ : {a : Type} -> (self : [0..1] Add a) -> (_ : [1] a) -> (_ : [1] a) -> a
-Debug.debug : {a : Type} -> (self : [0..1] Debug a) -> (x : a) -> String
-Display.display : {a : Type} -> (self : [0..1] Display a) -> (x : a) -> String
-Divide./ : {a : Type} -> (self : [0..1] Divide a) -> (_ : [1] a) -> (_ : [1] a) -> a
+Array : (a : [1] Type) -> Type
+Channel : (a : [1] Type) -> Type
 Eff : Effect
 Element : (t : [0] Type) -> {auto self : Sequence t} -> Type
+EnvVar : Type
+FfiAnswer : Type
+FfiArg : Type
 FileMeta.isDir : (self : [0..1] FileMeta) -> Bool
 FileMeta.isFile : (self : [0..1] FileMeta) -> Bool
 FileMeta.len : (self : [0..1] FileMeta) -> Int
 FileMeta.modified : (self : [0..1] FileMeta) -> Int
 FileMeta.readonly : (self : [0..1] FileMeta) -> Bool
 Float64 : Type
-Floating.floor : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] a) -> Int
-Floating.fromFloat : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] Float) -> a
-Floating.toFloat32 : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] a) -> Float32
-Floating.toFloat64 : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] a) -> Float
 Int64 : Type
-Integer.fromInt : {a : Type} -> (self : [0..1] Integer a) -> (n : Int) -> a
-Integer.toFloat : {a : Type} -> (self : [0..1] Integer a) -> (_ : [1] a) -> Float
-Integer.toInt : {a : Type} -> (self : [0..1] Integer a) -> (_ : [1] a) -> Int
-Mul.* : {a : Type} -> (self : [0..1] Mul a) -> (_ : [1] a) -> (_ : [1] a) -> a
-PartialEq.!= : {a : Type} -> (self : [0..1] PartialEq a) -> (x : a) -> (y : a) -> Bool
-PartialEq.#!= : {a : Type} -> {auto self : PartialEq a} -> (x : a) -> (y : a) -> Bool
-PartialEq.== : {a : Type} -> (self : [0..1] PartialEq a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.#<= : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
-PartialOrd.#> : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
-PartialOrd.#>= : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
-PartialOrd.#super0 : {a : Type} -> (self : [0..1] PartialOrd a) -> PartialEq a
-PartialOrd.< : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.<= : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.> : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.>= : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-Rem.% : {a : Type} -> (self : [0..1] Rem a) -> (_ : [1] a) -> (_ : [1] a) -> a
+ProcessOutput : Type
+Ref : (a : [1] Type) -> Type
 Runtime : Effect
-Sequence.Element : {t : Type} -> (self : [0..1] Sequence t) -> Type
-Sequence.fromList : {t : Type} -> (self : [0..1] Sequence t) -> (items : List (Element t self)) -> t
-Sub.- : {a : Type} -> (self : [0..1] Sub a) -> (_ : [1] a) -> (_ : [1] a) -> a
-args : (_ : [1] ()) -> List String ! Process
+TVar : (a : [1] Type) -> Type
+Task : (a : [1] Type) -> Type
+args : (u : [1] ()) -> List String ! Process
+arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen a xs)) -> a
+arrayConcat : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
+arrayFromList : {a : Type} -> (items : [1] List a) -> Array a
 arrayGet : {a : Type} -> (xs : Array a) -> (i : Int) -> a ! Abort
-arrayGetIf : {a : Type} -> (xs : Array a) -> (i : Int) -> (lo : [1] Bool) -> (hi : [0..1] Bool) -> (isLo : [0] (_ : [1] So lo) -> So (-1 < i)) -> (isHi : [0] (_ : [1] So hi) -> So (i < arrayLen a xs)) -> a ! Abort
+arrayGetOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
 arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (arrayLen a xs))
-backslashed : (k : Int) -> String
-boundsOf : {i : Int} -> {n : Int} -> (lo : [1] Bool) -> (hi : [0..1] Bool) -> (isLo : [0] (_ : [1] So lo) -> So (-1 < i)) -> (isHi : [0] (_ : [1] So hi) -> So (i < n)) -> Maybe (InBounds i n)
+arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
+arrayPop : {a : Type} -> (xs : [0..1] Array a) -> Array a
+arrayPush : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
+arraySet : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
+arraySlice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
+arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
+channelNew : {a : Type} -> (u : [1] ()) -> Channel a ! Thread
+channelReceive : {a : Type} -> (channel : [1] Channel a) -> a ! Thread
+channelSend : {a : Type} -> (channel : [1] Channel a) -> (x : a) -> () ! Thread
+charCode : (c : [1] Char) -> Int
+charFromCode : (code : [1] Int) -> Char
 charGe : (x : Char) -> (y : Char) -> Bool
 charGt : (x : Char) -> (y : Char) -> Bool
 charLe : (x : Char) -> (y : Char) -> Bool
 charLt : (x : Char) -> (y : Char) -> Bool
 charString : (c : Char) -> String
+charsToString : (cs : [0..1] Array Char) -> String
 checkBounds : (i : Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
 constructor Add.Add : {a : Type} -> (+ : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Add a
 constructor Debug.Debug : {a : Type} -> (debug : [1] (x : a) -> String) -> Debug a
-constructor DigitFuel.More : (_ : [1] DigitFuel) -> DigitFuel
-constructor DigitFuel.Spent : DigitFuel
 constructor Display.Display : {a : Type} -> (display : [1] (x : a) -> String) -> Display a
 constructor Divide.Divide : {a : Type} -> (/ : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Divide a
 constructor FileMeta.FileMeta : (isFile : [1] Bool) -> (isDir : [1] Bool) -> (len : [1] Int) -> (readonly : [1] Bool) -> (modified : [1] Int) -> FileMeta
@@ -217,10 +83,6 @@ constructor So.Oh : So True
 constructor Sub.Sub : {a : Type} -> (- : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Sub a
 constructor TerminalEvent.TerminalEvent : (_ : [1] Int) -> (_ : [1] String) -> (_ : [1] Int) -> TerminalEvent
 debug : {a : Type} -> {auto self : Debug a} -> (x : a) -> String
-debugElements : {a : Type} -> {auto d : Debug a} -> (xs : List a) -> String
-debugItems : {a : Type} -> {auto d : Debug a} -> (xs : List a) -> String
-digitFuel : DigitFuel
-digitString : (d : Int) -> String
 display : {a : Type} -> {auto self : Display a} -> (x : a) -> String
 effect Abort : Effect
 effect Console : Effect
@@ -237,111 +99,195 @@ effect Terminal : Effect
 effect Test : Effect
 effect Thread : Effect
 effect Time : Effect
-escaped : (c : Char) -> String
-escapedChars : (cs : List Char) -> String
+envVar : (name : [1] String) -> (value : [1] String) -> EnvVar
+ffiAnswerFloat : (answer : [1] FfiAnswer) -> Float
+ffiAnswerInt : (answer : [1] FfiAnswer) -> Int
+ffiAnswerText : (answer : [1] FfiAnswer) -> String
+ffiArg : (kind : [1] Int) -> (whole : [1] Int) -> (real : [1] Float) -> (text : [1] String) -> FfiArg
+float32Add : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
+float32Div : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
+float32Eq : (x : Float32) -> (y : Float32) -> Bool
+float32Floor : (_ : [1] Float32) -> Int
 float32Ge : (x : Float32) -> (y : Float32) -> Bool
 float32Gt : (x : Float32) -> (y : Float32) -> Bool
 float32Le : (x : Float32) -> (y : Float32) -> Bool
+float32Lt : (x : Float32) -> (y : Float32) -> Bool
+float32Mul : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
+float32Show : (x : Float32) -> String
+float32Sub : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
+float32ToFloat : (_ : [1] Float32) -> Float
+floatAdd : (x : [1] Float) -> (y : [1] Float) -> Float
+floatDiv : (x : [1] Float) -> (y : [1] Float) -> Float
+floatEq : (x : Float) -> (y : Float) -> Bool
+floatFloor : (x : [1] Float) -> Int
 floatGe : (x : Float) -> (y : Float) -> Bool
 floatGt : (x : Float) -> (y : Float) -> Bool
 floatLe : (x : Float) -> (y : Float) -> Bool
+floatLt : (x : Float) -> (y : Float) -> Bool
+floatMul : (x : [1] Float) -> (y : [1] Float) -> Float
+floatShow : (x : Float) -> String
+floatSub : (x : [1] Float) -> (y : [1] Float) -> Float
+floatToFloat32 : (_ : [1] Float) -> Float32
 floor : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Int
 fromFloat : {a : Type} -> {auto self : Floating a} -> (_ : [1] Float) -> a
 fromInt : {a : Type} -> {auto self : Integer a} -> (n : Int) -> a
 fromList : {t : Type} -> {auto self : Sequence t} -> (items : List (Element t self)) -> t
+getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
 holds : (b : [1] Bool) -> Maybe (So b)
+int16Add : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
+int16Div : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
+int16Eq : (x : Int16) -> (y : Int16) -> Bool
+int16FromInt : (_ : [1] Int) -> Int16
 int16Ge : (x : Int16) -> (y : Int16) -> Bool
 int16Gt : (x : Int16) -> (y : Int16) -> Bool
 int16Le : (x : Int16) -> (y : Int16) -> Bool
+int16Lt : (x : Int16) -> (y : Int16) -> Bool
+int16Mod : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
+int16Mul : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
+int16Show : (x : Int16) -> String
+int16Sub : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
+int16ToFloat : (_ : [1] Int16) -> Float
+int16ToInt : (_ : [1] Int16) -> Int
+int32Add : (_ : [1] Int32) -> (_ : [1] Int32) -> Int32
+int32Div : (_ : [1] Int32) -> (_ : [1] Int32) -> Int32
+int32Eq : (x : Int32) -> (y : Int32) -> Bool
+int32FromInt : (_ : [1] Int) -> Int32
 int32Ge : (x : Int32) -> (y : Int32) -> Bool
 int32Gt : (x : Int32) -> (y : Int32) -> Bool
 int32Le : (x : Int32) -> (y : Int32) -> Bool
+int32Lt : (x : Int32) -> (y : Int32) -> Bool
+int32Mod : (_ : [1] Int32) -> (_ : [1] Int32) -> Int32
+int32Mul : (_ : [1] Int32) -> (_ : [1] Int32) -> Int32
+int32Show : (x : Int32) -> String
+int32Sub : (_ : [1] Int32) -> (_ : [1] Int32) -> Int32
+int32ToFloat : (_ : [1] Int32) -> Float
+int32ToInt : (_ : [1] Int32) -> Int
+int8Add : (_ : [1] Int8) -> (_ : [1] Int8) -> Int8
+int8Div : (_ : [1] Int8) -> (_ : [1] Int8) -> Int8
+int8Eq : (x : Int8) -> (y : Int8) -> Bool
+int8FromInt : (_ : [1] Int) -> Int8
 int8Ge : (x : Int8) -> (y : Int8) -> Bool
 int8Gt : (x : Int8) -> (y : Int8) -> Bool
 int8Le : (x : Int8) -> (y : Int8) -> Bool
+int8Lt : (x : Int8) -> (y : Int8) -> Bool
+int8Mod : (_ : [1] Int8) -> (_ : [1] Int8) -> Int8
+int8Mul : (_ : [1] Int8) -> (_ : [1] Int8) -> Int8
+int8Show : (x : Int8) -> String
+int8Sub : (_ : [1] Int8) -> (_ : [1] Int8) -> Int8
+int8ToFloat : (_ : [1] Int8) -> Float
+int8ToInt : (_ : [1] Int8) -> Int
 intGe : (x : Int) -> (y : Int) -> Bool
 intGt : (x : Int) -> (y : Int) -> Bool
 intLe : (x : Int) -> (y : Int) -> Bool
 intNe : (x : Int) -> (y : Int) -> Bool
-negativeDigits : (fuel : DigitFuel) -> (n : Int) -> String
-operation abort : {a : Type} -> (_ : [1] String) -> a ! Abort
+intToFloat : (n : [1] Int) -> Float
+newRef : {a : Type} -> (x : a) -> Ref a ! Mut
+operation abort : {a : Type} -> (message : [1] String) -> a ! Abort
 operation appendString : (path : String) -> (text : String) -> Result String () ! Fs
-operation argv : (_ : [1] ()) -> Array String ! Process
-operation conflictSignal : {a : Type} -> (_ : [1] ()) -> a ! Stm
+operation argv : (u : [1] ()) -> Array String ! Process
+operation conflictSignal : {a : Type} -> (u : [1] ()) -> a ! Stm
 operation copy : (from : String) -> (to : String) -> Result String Int ! Fs
 operation createDir : (path : String) -> Result String () ! Fs
 operation createDirAll : (path : String) -> Result String () ! Fs
-operation currentDir : (_ : [1] ()) -> String ! Process
-operation currentExe : (_ : [1] ()) -> String ! Process
-operation currentPid : (_ : [1] ()) -> Int ! Process
+operation currentDir : (u : [1] ()) -> String ! Process
+operation currentExe : (u : [1] ()) -> String ! Process
+operation currentPid : (u : [1] ()) -> Int ! Process
 operation exists : (path : String) -> Bool ! Fs
-operation exit : (_ : [1] Int) -> () ! Process
-operation fail : (_ : [1] String) -> () ! Test
-operation ffiAlloc : (_ : [1] Int) -> Int ! Process
-operation ffiCall : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Array FfiArg) -> Result String FfiAnswer ! Process
-operation ffiFailure : (_ : [1] ()) -> String ! Process
-operation ffiFree : (_ : [1] Int) -> () ! Process
-operation ffiOpen : (_ : [1] String) -> Result String Int ! Process
-operation ffiReadFloats : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Int) -> Result String (Array Float) ! Process
-operation ffiReadInts : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Bool) -> (_ : [1] Int) -> Result String (Array Int) ! Process
-operation ffiReadText : (_ : [1] Int) -> (_ : [1] Int) -> String ! Process
-operation ffiSymbol : (_ : [1] Int) -> (_ : [1] String) -> Result String Int ! Process
-operation ffiWriteFloats : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Array Float) -> Result String () ! Process
-operation ffiWriteInts : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Array Int) -> Result String () ! Process
-operation getEnv : (_ : [1] String) -> Maybe String ! Process
+operation exit : (status : [1] Int) -> () ! Process
+operation fail : (message : [1] String) -> () ! Test
+operation ffiAlloc : (bytes : [1] Int) -> Int ! Process
+operation ffiCall : (function : [1] Int) -> (answer : [1] Int) -> (arguments : [1] Array FfiArg) -> Result String FfiAnswer ! Process
+operation ffiFailure : (u : [1] ()) -> String ! Process
+operation ffiFree : (at : [1] Int) -> () ! Process
+operation ffiOpen : (path : [1] String) -> Result String Int ! Process
+operation ffiReadFloats : (at : [1] Int) -> (width : [1] Int) -> (count : [1] Int) -> Result String (Array Float) ! Process
+operation ffiReadInts : (at : [1] Int) -> (width : [1] Int) -> (signed : [1] Bool) -> (count : [1] Int) -> Result String (Array Int) ! Process
+operation ffiReadText : (at : [1] Int) -> (bytes : [1] Int) -> String ! Process
+operation ffiSymbol : (library : [1] Int) -> (name : [1] String) -> Result String Int ! Process
+operation ffiWriteFloats : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Float) -> Result String () ! Process
+operation ffiWriteInts : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Int) -> Result String () ! Process
+operation getEnv : (name : [1] String) -> Maybe String ! Process
 operation intBetween : (lo : Int) -> (hi : Int) -> Int ! Random
 operation isDir : (path : String) -> Bool ! Fs
 operation isFile : (path : String) -> Bool ! Fs
-operation isTerminal : (_ : [1] Int) -> Bool ! Process
+operation isTerminal : (stream : [1] Int) -> Bool ! Process
 operation listDir : (path : String) -> Result String (Array String) ! Fs
 operation logAt : (level : Int) -> (message : String) -> () ! Log
 operation metadata : (path : String) -> Result String FileMeta ! Fs
-operation monotonic : (_ : [1] ()) -> Int ! Time
-operation netResolve : (_ : [1] String) -> Result String (Array String) ! Net
-operation nextInt : (_ : [1] ()) -> Int ! Random
-operation nextSeed : (_ : [1] ()) -> Int ! Random
-operation now : (_ : [1] ()) -> Int ! Time
-operation putErr : (_ : [1] String) -> () ! Console
-operation putStr : (_ : [1] String) -> () ! Console
+operation monotonic : (u : [1] ()) -> Int ! Time
+operation netResolve : (host : [1] String) -> Result String (Array String) ! Net
+operation nextInt : (u : [1] ()) -> Int ! Random
+operation nextSeed : (u : [1] ()) -> Int ! Random
+operation now : (u : [1] ()) -> Int ! Time
+operation putErr : (text : [1] String) -> () ! Console
+operation putStr : (text : [1] String) -> () ! Console
 operation rawMode : (on : Bool) -> Bool ! Terminal
 operation readBytes : (path : String) -> Result String (Array UInt8) ! Fs
 operation readExact : (n : Int) -> Maybe String ! Stdin
-operation readKey : (_ : [1] ()) -> TerminalEvent ! Terminal
-operation readLine : (_ : [1] ()) -> Maybe String ! Console
+operation readKey : (u : [1] ()) -> TerminalEvent ! Terminal
+operation readLine : (u : [1] ()) -> Maybe String ! Console
 operation readToString : (path : String) -> Result String String ! Fs
 operation removeDir : (path : String) -> Result String () ! Fs
 operation removeDirAll : (path : String) -> Result String () ! Fs
-operation removeEnv : (_ : [1] String) -> () ! Process
+operation removeEnv : (name : [1] String) -> () ! Process
 operation removeFile : (path : String) -> Result String () ! Fs
 operation rename : (from : String) -> (to : String) -> Result String () ! Fs
-operation retrySignal : {a : Type} -> (_ : [1] ()) -> a ! Stm
+operation retrySignal : {a : Type} -> (u : [1] ()) -> a ! Stm
 operation secureBytes : (n : Int) -> Array UInt8 ! Entropy
-operation setEnv : (_ : [1] String) -> (_ : [1] String) -> () ! Process
+operation setEnv : (name : [1] String) -> (value : [1] String) -> () ! Process
 operation sleep : (ms : Int) -> () ! Time
-operation spawnCaptured : (_ : [1] String) -> (_ : [1] Array String) -> (_ : [1] Maybe String) -> (_ : [1] Array EnvVar) -> Result String ProcessOutput ! Process
-operation spawnInherited : (_ : [1] String) -> (_ : [1] Array String) -> (_ : [1] Maybe String) -> (_ : [1] Array EnvVar) -> Result String Int ! Process
-operation tcpAccept : (_ : [1] Int) -> Result String (Int, String) ! Net
-operation tcpClose : (_ : [1] Int) -> () ! Net
-operation tcpConnect : (_ : [1] String) -> (_ : [1] Int) -> Result String Int ! Net
-operation tcpListen : (_ : [1] String) -> (_ : [1] Int) -> Result String Int ! Net
-operation tcpLocalPort : (_ : [1] Int) -> Result String Int ! Net
-operation tcpRead : (_ : [1] Int) -> (_ : [1] Int) -> Result String (Array UInt8) ! Net
-operation tcpTimeout : (_ : [1] Int) -> (_ : [1] Int) -> Result String () ! Net
-operation tcpWrite : (_ : [1] Int) -> (_ : [1] Array UInt8) -> Result String Int ! Net
-operation terminalSize : (_ : [1] ()) -> (Int, Int) ! Terminal
-operation tlsAccept : (_ : [1] Int) -> (_ : [1] String) -> (_ : [1] String) -> Result String Int ! Net
-operation tlsConnect : (_ : [1] Int) -> (_ : [1] String) -> (_ : [1] String) -> Result String Int ! Net
+operation spawnCaptured : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String ProcessOutput ! Process
+operation spawnInherited : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String Int ! Process
+operation tcpAccept : (listener : [1] Int) -> Result String (Int, String) ! Net
+operation tcpClose : (socket : [1] Int) -> () ! Net
+operation tcpConnect : (host : [1] String) -> (port : [1] Int) -> Result String Int ! Net
+operation tcpListen : (host : [1] String) -> (port : [1] Int) -> Result String Int ! Net
+operation tcpLocalPort : (socket : [1] Int) -> Result String Int ! Net
+operation tcpRead : (socket : [1] Int) -> (most : [1] Int) -> Result String (Array UInt8) ! Net
+operation tcpTimeout : (socket : [1] Int) -> (millis : [1] Int) -> Result String () ! Net
+operation tcpWrite : (socket : [1] Int) -> (bytes : [1] Array UInt8) -> Result String Int ! Net
+operation terminalSize : (u : [1] ()) -> (Int, Int) ! Terminal
+operation tlsAccept : (socket : [1] Int) -> (certificate : [1] String) -> (key : [1] String) -> Result String Int ! Net
+operation tlsConnect : (socket : [1] Int) -> (server : [1] String) -> (authority : [1] String) -> Result String Int ! Net
 operation writeBytes : (path : String) -> (bytes : Array UInt8) -> Result String () ! Fs
 operation writeString : (path : String) -> (text : String) -> Result String () ! Fs
 otherwise : Bool
 printInt : (n : Int) -> () ! Console
+processStatus : (output : [1] ProcessOutput) -> Int
+processStderr : (output : [1] ProcessOutput) -> String
+processStdout : (output : [1] ProcessOutput) -> String
 putStrLn : (_ : [1] String) -> () ! Console
 readDir : (path : String) -> Result String (List String) ! Fs
+setRef : {a : Type} -> (r : [1] Ref a) -> (x : a) -> () ! Mut
 showInt : (n : Int) -> String
+stmBegin : (u : [1] ()) -> () ! Thread
+stmCommit : (u : [1] ()) -> Bool ! Thread
+stmMerge : (u : [1] ()) -> () ! Stm
+stmNest : (u : [1] ()) -> () ! Stm
+stmNew : {a : Type} -> (x : a) -> TVar a ! Stm
+stmNewIO : {a : Type} -> (x : a) -> TVar a ! Thread
+stmRead : {a : Type} -> (tv : [1] TVar a) -> Maybe a ! Stm
+stmRollback : (u : [1] ()) -> () ! Stm
+stmWait : (u : [1] ()) -> () ! Thread
+stmWrite : {a : Type} -> (tv : [1] TVar a) -> (x : a) -> () ! Stm
+stringByteAt : (s : [0..1] String) -> (i : [1] Int) -> Int
+stringByteLength : (s : [0..1] String) -> Int
+stringCompare : (a : [0..1] String) -> (b : [0..1] String) -> Int
 stringGe : (x : String) -> (y : String) -> Bool
 stringGt : (x : String) -> (y : String) -> Bool
+stringIndexOf : (s : [0..1] String) -> (needle : [0..1] String) -> (from : [1] Int) -> Int
 stringLe : (x : String) -> (y : String) -> Bool
 stringLt : (x : String) -> (y : String) -> Bool
+stringSlice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
+stringToChars : (s : [0..1] String) -> Array Char
+threadAwait : {a : Type} -> (task : [1] Task a) -> a ! Thread
+threadCancel : {a : Type} -> (task : [1] Task a) -> () ! Thread
+threadCancelled : (u : [1] ()) -> Bool ! Thread
+threadDefer : (release : (u : ()) -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! Thread
+threadFail : {a : Type} -> (message : [1] String) -> a ! Thread
+threadSpawn : {a : Type} -> (body : (u : ()) -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Task a ! Thread
+threadTake : (key : [1] Int) -> (ran : [1] Bool) -> Maybe ((u : ()) -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) ! Thread
+threadYield : (u : [1] ()) -> () ! Thread
 toFloat : {a : Type} -> {auto self : Integer a} -> (_ : [1] a) -> Float
 toFloat32 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float32
 toFloat64 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float
@@ -356,7 +302,6 @@ toUInt64 : {a : Type} -> Integer a => (_ : [1] a) -> UInt64
 toUInt8 : {a : Type} -> Integer a => (_ : [1] a) -> UInt8
 type Add : (a : Type) -> Type
 type Debug : (a : Type) -> Type
-type DigitFuel : Type
 type Display : (a : Type) -> Type
 type Divide : (a : Type) -> Type
 type FileMeta : Type
@@ -372,21 +317,65 @@ type PartialOrd : (a : Type) -> Type
 type Rem : (a : Type) -> Type
 type Result : (e : Type) -> (a : Type) -> Type
 type Sequence : (t : Type) -> Type 1
-type So : (_ : [1] Bool) -> Type
+type So : (b : [1] Bool) -> Type
 type Sub : (a : Type) -> Type
 type TerminalEvent : Type
+uint16Add : (_ : [1] UInt16) -> (_ : [1] UInt16) -> UInt16
+uint16Div : (_ : [1] UInt16) -> (_ : [1] UInt16) -> UInt16
+uint16Eq : (x : UInt16) -> (y : UInt16) -> Bool
+uint16FromInt : (_ : [1] Int) -> UInt16
 uint16Ge : (x : UInt16) -> (y : UInt16) -> Bool
 uint16Gt : (x : UInt16) -> (y : UInt16) -> Bool
 uint16Le : (x : UInt16) -> (y : UInt16) -> Bool
+uint16Lt : (x : UInt16) -> (y : UInt16) -> Bool
+uint16Mod : (_ : [1] UInt16) -> (_ : [1] UInt16) -> UInt16
+uint16Mul : (_ : [1] UInt16) -> (_ : [1] UInt16) -> UInt16
+uint16Show : (x : UInt16) -> String
+uint16Sub : (_ : [1] UInt16) -> (_ : [1] UInt16) -> UInt16
+uint16ToFloat : (_ : [1] UInt16) -> Float
+uint16ToInt : (_ : [1] UInt16) -> Int
+uint32Add : (_ : [1] UInt32) -> (_ : [1] UInt32) -> UInt32
+uint32Div : (_ : [1] UInt32) -> (_ : [1] UInt32) -> UInt32
+uint32Eq : (x : UInt32) -> (y : UInt32) -> Bool
+uint32FromInt : (_ : [1] Int) -> UInt32
 uint32Ge : (x : UInt32) -> (y : UInt32) -> Bool
 uint32Gt : (x : UInt32) -> (y : UInt32) -> Bool
 uint32Le : (x : UInt32) -> (y : UInt32) -> Bool
+uint32Lt : (x : UInt32) -> (y : UInt32) -> Bool
+uint32Mod : (_ : [1] UInt32) -> (_ : [1] UInt32) -> UInt32
+uint32Mul : (_ : [1] UInt32) -> (_ : [1] UInt32) -> UInt32
+uint32Show : (x : UInt32) -> String
+uint32Sub : (_ : [1] UInt32) -> (_ : [1] UInt32) -> UInt32
+uint32ToFloat : (_ : [1] UInt32) -> Float
+uint32ToInt : (_ : [1] UInt32) -> Int
+uint64Add : (_ : [1] UInt64) -> (_ : [1] UInt64) -> UInt64
+uint64Div : (_ : [1] UInt64) -> (_ : [1] UInt64) -> UInt64
+uint64Eq : (x : UInt64) -> (y : UInt64) -> Bool
+uint64FromInt : (_ : [1] Int) -> UInt64
 uint64Ge : (x : UInt64) -> (y : UInt64) -> Bool
 uint64Gt : (x : UInt64) -> (y : UInt64) -> Bool
 uint64Le : (x : UInt64) -> (y : UInt64) -> Bool
+uint64Lt : (x : UInt64) -> (y : UInt64) -> Bool
+uint64Mod : (_ : [1] UInt64) -> (_ : [1] UInt64) -> UInt64
+uint64Mul : (_ : [1] UInt64) -> (_ : [1] UInt64) -> UInt64
+uint64Show : (x : UInt64) -> String
+uint64Sub : (_ : [1] UInt64) -> (_ : [1] UInt64) -> UInt64
+uint64ToFloat : (_ : [1] UInt64) -> Float
+uint64ToInt : (_ : [1] UInt64) -> Int
+uint8Add : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
+uint8Div : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
+uint8Eq : (x : UInt8) -> (y : UInt8) -> Bool
+uint8FromInt : (_ : [1] Int) -> UInt8
 uint8Ge : (x : UInt8) -> (y : UInt8) -> Bool
 uint8Gt : (x : UInt8) -> (y : UInt8) -> Bool
 uint8Le : (x : UInt8) -> (y : UInt8) -> Bool
+uint8Lt : (x : UInt8) -> (y : UInt8) -> Bool
+uint8Mod : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
+uint8Mul : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
+uint8Show : (x : UInt8) -> String
+uint8Sub : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
+uint8ToFloat : (_ : [1] UInt8) -> Float
+uint8ToInt : (_ : [1] UInt8) -> Int
 |> : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (x : [r] a) -> (f : [1] (y : [r] a) -> b ! e) -> b ! e
 
 # Std.Bench
@@ -485,6 +474,12 @@ LawfulOrd.compareFlip : {a : Type} -> {o : Ord a} -> (self : [0..1] LawfulOrd a 
 LawfulOrd.compareSelf : {a : Type} -> {o : Ord a} -> (self : [0..1] LawfulOrd a o) -> (x : a) -> Eq Ordering (compare a o x x) Equal
 LawfulOrd.compareTrans : {a : Type} -> {o : Ord a} -> (self : [0..1] LawfulOrd a o) -> (x : a) -> (y : a) -> (z : a) -> Eq Ordering (compare a o x y) Less -> Eq Ordering (compare a o y z) Less -> Eq Ordering (compare a o x z) Less
 Ord.compare : {a : Type} -> (self : [0..1] Ord a) -> a -> a -> Ordering
+PartialEq.!= : {a : Type} -> (self : [0..1] PartialEq a) -> (x : a) -> (y : a) -> Bool
+PartialEq.== : {a : Type} -> (self : [0..1] PartialEq a) -> (x : a) -> (y : a) -> Bool
+PartialOrd.< : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
+PartialOrd.<= : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
+PartialOrd.> : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
+PartialOrd.>= : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
 clamp : {a : Type} -> Ord a => a -> a -> a -> a
 clampBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> a -> a
 compare : {a : Type} -> {auto self : Ord a} -> a -> a -> Ordering
@@ -497,6 +492,27 @@ comparing : {a : Type} -> {b : Type} -> (a -> b) -> (_ : [1] b -> b -> Ordering)
 constructor LawfulOrd.LawfulOrd : {a : Type} -> {o : Ord a} -> (compareSelf : [1] (x : a) -> Eq Ordering (compare a o x x) Equal) -> (compareFlip : [1] (x : a) -> (y : a) -> Eq Ordering (compare a o y x) (invert (compare a o x y))) -> (compareTrans : [1] (x : a) -> (y : a) -> (z : a) -> Eq Ordering (compare a o x y) Less -> Eq Ordering (compare a o y z) Less -> Eq Ordering (compare a o x z) Less) -> (compareEqual : [1] (x : a) -> (y : a) -> Eq Ordering (compare a o x y) Equal -> Eq a x y) -> LawfulOrd a o
 constructor Ord.Ord : {a : Type} -> (#super0 : [1] PartialOrd a) -> (compare : [1] a -> a -> Ordering) -> Ord a
 equalBy : {a : Type} -> (_ : [1] a -> a -> Ordering) -> a -> a -> Bool
+instance Ord Char
+instance Ord Int
+instance Ord Int16
+instance Ord Int32
+instance Ord Int8
+instance Ord String
+instance Ord UInt16
+instance Ord UInt32
+instance Ord UInt64
+instance Ord UInt8
+instance PartialEq ()
+instance PartialEq Bool
+instance PartialEq Char
+instance PartialEq Int
+instance PartialEq String
+instance PartialOrd Char
+instance PartialOrd Int
+instance PartialOrd String
+instance {a : Type} -> PartialEq a => PartialEq (Array a)
+instance {a : Type} -> PartialEq a => PartialEq (List a)
+instance {a : Type} -> {b : Type} -> PartialEq a => PartialEq b => PartialEq (a, b)
 lessBy : {a : Type} -> (_ : [1] a -> a -> Ordering) -> a -> a -> Bool
 lexicographic : {a : Type} -> (a -> a -> Ordering) -> List a -> List a -> Ordering
 max : {a : Type} -> Ord a => a -> a -> a
@@ -575,6 +591,9 @@ fromVec : {k : Type} -> {v : Type} -> {auto h : Hash k} -> Vector (k, v) -> Hash
 getOr : {k : Type} -> {v : Type} -> {auto h : Hash k} -> (_ : [0..1] v) -> k -> HashMapBy k h v -> v
 insert : {k : Type} -> {v : Type} -> {auto h : Hash k} -> k -> (_ : [0..1] v) -> HashMapBy k h v -> HashMapBy k h v
 insertWith : {e : Effect} -> {k : Type} -> {v : Type} -> {auto h : Hash k} -> (_ : [0..1] v -> v -> v ! e) -> k -> v -> HashMapBy k h v -> HashMapBy k h v ! e
+instance {k : Type} -> {v : Type} -> {h : Hash k} -> Debug k => Debug v => Debug (HashMapBy k h v)
+instance {k : Type} -> {v : Type} -> {h : Hash k} -> PartialEq k => Hash v => Hash (HashMapBy k h v)
+instance {k : Type} -> {v : Type} -> {h : Hash k} -> PartialEq k => PartialEq v => PartialEq (HashMapBy k h v)
 isEmpty : {k : Type} -> {v : Type} -> {auto h : Hash k} -> HashMapBy k h v -> Bool
 keys : {k : Type} -> {v : Type} -> {auto h : Hash k} -> HashMapBy k h v -> Vector k
 lookup : {k : Type} -> {v : Type} -> {auto h : Hash k} -> k -> HashMapBy k h v -> Maybe v
@@ -689,6 +708,9 @@ fromVec : {k : Type} -> {v : Type} -> {auto o : Ord k} -> Vector (k, v) -> MapBy
 getOr : {k : Type} -> {v : Type} -> {auto o : Ord k} -> (_ : [0..1] v) -> k -> MapBy k o v -> v
 insert : {k : Type} -> {v : Type} -> {auto o : Ord k} -> k -> (_ : [1] v) -> MapBy k o v -> MapBy k o v
 insertWith : {e : Effect} -> {k : Type} -> {v : Type} -> {auto o : Ord k} -> (_ : [0..1] v -> v -> v ! e) -> k -> v -> MapBy k o v -> MapBy k o v ! e
+instance {k : Type} -> {v : Type} -> {o : Ord k} -> Debug k => Debug v => Debug (MapBy k o v)
+instance {k : Type} -> {v : Type} -> {o : Ord k} -> Hash k => Hash v => Hash (MapBy k o v)
+instance {k : Type} -> {v : Type} -> {o : Ord k} -> PartialEq k => PartialEq v => PartialEq (MapBy k o v)
 keys : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> Vector k
 lookup : {k : Type} -> {v : Type} -> {auto o : Ord k} -> k -> MapBy k o v -> Maybe v
 map : {e : Effect} -> {k : Type} -> {a : Type} -> {b : Type} -> {auto o : Ord k} -> (a -> b ! e) -> MapBy k o a -> MapBy k o b ! e
@@ -702,6 +724,10 @@ toVec : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> Vector (k
 type MapBy : (k : Type) -> (o : Ord k) -> (v : Type) -> Type
 values : {k : Type} -> {v : Type} -> {auto o : Ord k} -> MapBy k o v -> Vector v
 
+# Std.Collections.Sequence
+Sequence.Element : {t : Type} -> (self : [0..1] Sequence t) -> Type
+Sequence.fromList : {t : Type} -> (self : [0..1] Sequence t) -> (items : List (Element t self)) -> t
+
 # Std.Collections.Set
 Set : (a : Type) -> {auto o : Ord a} -> Type
 constructor SetBy.Leaf : {a : Type} -> {o : Ord a} -> SetBy a o
@@ -713,6 +739,9 @@ forEach : {e : Effect} -> {a : Type} -> {auto o : Ord a} -> (a -> () ! e) -> Set
 fromList : {a : Type} -> {auto o : Ord a} -> List a -> SetBy a o
 fromVec : {a : Type} -> {auto o : Ord a} -> Vector a -> SetBy a o
 insert : {a : Type} -> {auto o : Ord a} -> a -> SetBy a o -> SetBy a o
+instance {a : Type} -> {o : Ord a} -> Debug a => Debug (SetBy a o)
+instance {a : Type} -> {o : Ord a} -> Hash a => Hash (SetBy a o)
+instance {a : Type} -> {o : Ord a} -> PartialEq a => PartialEq (SetBy a o)
 intersect : {a : Type} -> {auto o : Ord a} -> SetBy a o -> SetBy a o -> SetBy a o
 maxElem : {a : Type} -> {auto o : Ord a} -> SetBy a o -> Maybe a
 member : {a : Type} -> {auto o : Ord a} -> a -> SetBy a o -> Bool
@@ -726,8 +755,6 @@ type SetBy : (a : Type) -> (o : Ord a) -> Type
 union : {a : Type} -> {auto o : Ord a} -> SetBy a o -> SetBy a o -> SetBy a o
 
 # Std.Collections.Tree
-#instance@ : {a : Type} -> Debug a => Debug (Tree a)
-#instance@ : {a : Type} -> Display a => Display (Tree a)
 constructor Tree.Leaf : {a : Type} -> Tree a
 constructor Tree.Node : {a : Type} -> (_ : [1] Tree a) -> (_ : [1] a) -> (_ : [1] Tree a) -> Tree a
 delete : {a : Type} -> {auto o : PartialOrd a} -> a -> Tree a -> Tree a
@@ -738,6 +765,11 @@ forEach : {e : Effect} -> {a : Type} -> (a -> () ! e) -> Tree a -> () ! e
 fromList : {a : Type} -> {auto o : PartialOrd a} -> List a -> Tree a
 fromVec : {a : Type} -> {auto o : PartialOrd a} -> Vector a -> Tree a
 insert : {a : Type} -> {auto o : PartialOrd a} -> a -> Tree a -> Tree a
+instance {a : Type} -> Debug a => Debug (Tree a)
+instance {a : Type} -> Display a => Display (Tree a)
+instance {a : Type} -> Hash a => Hash (Tree a)
+instance {a : Type} -> PartialEq a => PartialEq (Tree a)
+instance {a : Type} -> PartialOrd a => PartialOrd (Tree a)
 map : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> Tree a -> Tree b ! e
 maxElem : {a : Type} -> Tree a -> Maybe a
 member : {a : Type} -> {auto o : PartialOrd a} -> a -> Tree a -> Bool
@@ -824,6 +856,10 @@ get : {a : Type} -> Vector a -> Int -> Maybe a
 getOr : {a : Type} -> (_ : [0..1] a) -> Vector a -> Int -> a
 head : {a : Type} -> Vector a -> Maybe a
 inRange : {a : Type} -> Vector a -> Int -> Bool
+instance {a : Type} -> Debug a => Debug (Vector a)
+instance {a : Type} -> Hash a => Hash (Vector a)
+instance {a : Type} -> PartialEq a => PartialEq (Vector a)
+instance {a : Type} -> Sequence (Vector a)
 isEmpty : {a : Type} -> Vector a -> Bool
 last : {a : Type} -> Vector a -> Maybe a
 len : {a : Type} -> (_ : [0..1] Vector a) -> Int
@@ -868,6 +904,8 @@ zipWith : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c
 Compact : Type -> Type
 add : {a : Type} -> {b : Type} -> Compact a -> b -> Compact b
 get : {a : Type} -> Compact a -> a
+instance {a : Type} -> Hash a => Hash (Compact a)
+instance {a : Type} -> PartialEq a => PartialEq (Compact a)
 make : {a : Type} -> a -> Compact a
 size : {a : Type} -> Compact a -> Int
 
@@ -889,6 +927,17 @@ withInput : {e : Effect} -> {a : Type} -> Vector String -> (_ : [1] () -> a ! {C
 withOutput : {e : Effect} -> {a : Type} -> (_ : [1] () -> a ! {Console | e}) -> (a, String) ! {Console | e}
 withStdin : {e : Effect} -> {a : Type} -> String -> (_ : [1] () -> a ! {Stdin | e}) -> a ! e
 
+# Std.Debug
+Debug.debug : {a : Type} -> (self : [0..1] Debug a) -> (x : a) -> String
+instance Debug ()
+instance Debug Bool
+instance Debug Char
+instance Debug Int
+instance Debug String
+instance {a : Type} -> Debug a => Debug (Array a)
+instance {a : Type} -> Debug a => Debug (List a)
+instance {a : Type} -> {b : Type} -> Debug a => Debug b => Debug (a, b)
+
 # Std.Dec
 constructor Dec.No : {p : Type} -> (_ : [1] p -> Void) -> Dec p
 constructor Dec.Yes : {p : Type} -> (_ : [1] p) -> Dec p
@@ -897,11 +946,16 @@ isYes : {p : Type} -> (_ : [0..1] Dec p) -> Bool
 toMaybe : {p : Type} -> (_ : [0..1] Dec p) -> Maybe p
 type Dec : (p : Type) -> Type
 
+# Std.Display
+Display.display : {a : Type} -> (self : [0..1] Display a) -> (x : a) -> String
+instance Display ()
+instance Display Bool
+instance Display Char
+instance Display Int
+instance Display String
+instance {a : Type} -> {b : Type} -> Display a => Display b => Display (a, b)
+
 # Std.Either
-#instance@ : {a : Type} -> {b : Type} -> Debug a => Debug b => Debug (Either a b)
-#instance@ : {a : Type} -> {b : Type} -> Display a => Display b => Display (Either a b)
-#instance@ : {a : Type} -> {b : Type} -> PartialEq a => PartialEq b => PartialEq (Either a b)
-#instance@ : {a : Type} -> {b : Type} -> PartialOrd a => PartialOrd b => PartialOrd (Either a b)
 andThen : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] b -> Either a c ! e) -> Either a b -> Either a c ! e
 bimap : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> {d : Type} -> (_ : [0..1] a -> c ! e) -> (_ : [0..1] b -> d ! e) -> Either a b -> Either c d ! e
 constructor Either.Left : {a : Type} -> {b : Type} -> (_ : [1] a) -> Either a b
@@ -911,6 +965,11 @@ fromLeft : {a : Type} -> {b : Type} -> (_ : [0..1] a) -> (_ : [0..1] Either a b)
 fromMaybe : {a : Type} -> {b : Type} -> (_ : [0..1] a) -> (_ : [1] Maybe b) -> Either a b
 fromResult : {a : Type} -> {b : Type} -> (_ : [1] Result a b) -> Either a b
 fromRight : {a : Type} -> {b : Type} -> (_ : [0..1] b) -> (_ : [0..1] Either a b) -> b
+instance {a : Type} -> {b : Type} -> Debug a => Debug b => Debug (Either a b)
+instance {a : Type} -> {b : Type} -> Display a => Display b => Display (Either a b)
+instance {a : Type} -> {b : Type} -> Hash a => Hash b => Hash (Either a b)
+instance {a : Type} -> {b : Type} -> PartialEq a => PartialEq b => PartialEq (Either a b)
+instance {a : Type} -> {b : Type} -> PartialOrd a => PartialOrd b => PartialOrd (Either a b)
 isLeft : {a : Type} -> {b : Type} -> (_ : [0..1] Either a b) -> Bool
 isRight : {a : Type} -> {b : Type} -> (_ : [0..1] Either a b) -> Bool
 leftToMaybe : {a : Type} -> {b : Type} -> (_ : [0..1] Either a b) -> Maybe a
@@ -925,20 +984,6 @@ toResult : {a : Type} -> {b : Type} -> (_ : [1] Either a b) -> Result a b
 type Either : (a : Type) -> (b : Type) -> Type
 
 # Std.Elab
-#instance@ : Debug Attr
-#instance@ : Debug Failure
-#instance@ : Debug Icit
-#instance@ : Debug Lit
-#instance@ : Debug Name
-#instance@ : Debug Pat
-#instance@ : Debug Visibility
-#instance@ : PartialEq Attr
-#instance@ : PartialEq Failure
-#instance@ : PartialEq Icit
-#instance@ : PartialEq Lit
-#instance@ : PartialEq Name
-#instance@ : PartialEq Pat
-#instance@ : PartialEq Visibility
 apps : (_ : [1] Term) -> List Term -> Term
 arrow : (_ : [1] Term) -> (_ : [1] Term) -> Term
 attrArgs : (_ : [0..1] Attr) -> List Lit
@@ -1010,6 +1055,20 @@ elab : {a : Type} -> (_ : [1] () -> a ! Elab) -> Int -> (Result Failure a, List 
 fun : (_ : [1] List Attr) -> String -> (_ : [1] Term) -> (_ : [1] List Clause) -> List Decl
 global : String -> Term
 hasAttr : String -> List Attr -> Bool
+instance Debug Attr
+instance Debug Failure
+instance Debug Icit
+instance Debug Lit
+instance Debug Name
+instance Debug Pat
+instance Debug Visibility
+instance PartialEq Attr
+instance PartialEq Failure
+instance PartialEq Icit
+instance PartialEq Lit
+instance PartialEq Name
+instance PartialEq Pat
+instance PartialEq Visibility
 int : (_ : [1] Int) -> Term
 local : (_ : [1] String) -> Term
 operation fail : {a : Type} -> String -> a ! Elab
@@ -1148,6 +1207,25 @@ Hash.hash : {a : Type} -> (self : [0..1] Hash a) -> a -> Int
 combine : Int -> Int -> Int
 constructor Hash.Hash : {a : Type} -> (#super0 : [1] PartialEq a) -> (hash : [1] a -> Int) -> Hash a
 hash : {a : Type} -> {auto self : Hash a} -> a -> Int
+instance Hash ()
+instance Hash Bool
+instance Hash Char
+instance Hash Float
+instance Hash Float32
+instance Hash Int
+instance Hash Int16
+instance Hash Int32
+instance Hash Int8
+instance Hash String
+instance Hash UInt16
+instance Hash UInt32
+instance Hash UInt64
+instance Hash UInt8
+instance {a : Type} -> Hash a => Hash (Array a)
+instance {a : Type} -> Hash a => Hash (List a)
+instance {a : Type} -> Hash a => Hash (Maybe a)
+instance {a : Type} -> {b : Type} -> Hash a => Hash b => Hash (a, b)
+instance {e : Type} -> {a : Type} -> Hash e => Hash a => Hash (Result e a)
 type Hash : (a : Type) -> Type
 
 # Std.Http
@@ -1178,7 +1256,7 @@ get : {e : Effect} -> String -> Result String Response ! {Net | e}
 header : String -> Vector (String, String) -> Maybe String
 html : (_ : [1] Int) -> (_ : [0..1] String) -> Response
 json : (_ : [1] Int) -> (_ : [0..1] String) -> Response
-onItsOwn : (_ : [1] () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread}
+onItsOwn : (_ : [1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 parseUrl : String -> Result String Url
 post : {e : Effect} -> String -> String -> String -> Result String Response ! {Net | e}
 readRequest : {e : Effect} -> Stream -> Array UInt8 -> Result String (Request, Array UInt8, Bool) ! {Net | e}
@@ -1190,16 +1268,16 @@ requestText : (_ : [0..1] Request) -> String
 requestWith : {e : Effect} -> Limits -> String -> String -> Vector (String, String) -> Array UInt8 -> Result String Response ! {Net | e}
 response : (_ : [1] Int) -> String -> (_ : [0..1] String) -> Response
 responseHeaders : (_ : [0..1] Response) -> Vector (String, String)
-serve : String -> Int -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Result String () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveOn : Listener -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveOnWith : Limits -> Listener -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveOne : Listener -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveOneWith : Limits -> Listener -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveTls : String -> Int -> String -> String -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Result String () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveTlsWith : Limits -> String -> Int -> String -> String -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Result String () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-serveWith : Limits -> String -> Int -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Result String () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+serve : String -> Int -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Result String () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveOn : Listener -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveOnWith : Limits -> Listener -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveOne : Listener -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveOneWith : Limits -> Listener -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveTls : String -> Int -> String -> String -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Result String () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveTlsWith : Limits -> String -> Int -> String -> String -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Result String () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+serveWith : Limits -> String -> Int -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Result String () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 text : (_ : [1] Int) -> (_ : [0..1] String) -> Response
-tlsOn : Limits -> Listener -> String -> String -> (Request -> Response ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+tlsOn : Limits -> Listener -> String -> String -> (Request -> Response ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 type Limits : Type
 type Request : Type
 type Response : Type
@@ -1212,8 +1290,6 @@ withHeader : (_ : [1] String) -> (_ : [1] String) -> Response -> Response
 writeResponse : {e : Effect} -> Stream -> Response -> Bool -> Result String () ! {Net | e}
 
 # Std.Json
-#instance@ : Debug Json
-#instance@ : PartialEq Json
 asArray : (_ : [0..1] Json) -> Maybe (Vector Json)
 asBool : (_ : [0..1] Json) -> Maybe Bool
 asFloat : (_ : [0..1] Json) -> Maybe Float
@@ -1229,6 +1305,8 @@ constructor Json.Object : (_ : [1] Vector (String, Json)) -> Json
 constructor Json.String : (_ : [1] String) -> Json
 get : String -> Json -> Maybe Json
 index : Int -> Json -> Maybe Json
+instance Debug Json
+instance PartialEq Json
 isNull : (_ : [0..1] Json) -> Bool
 jArray : (_ : [1] Vector Json) -> Json
 jBool : (_ : [1] Bool) -> Json
@@ -1245,8 +1323,6 @@ renderIndented : Json -> String
 type Json : Type
 
 # Std.Log
-#instance@ : Debug Level
-#instance@ : PartialEq Level
 atLeast : {e : Effect} -> {a : Type} -> Level -> (_ : [1] () -> a ! {Log | e}) -> a ! {Log | e}
 captured : {e : Effect} -> {a : Type} -> (_ : [1] () -> a ! {Log | e}) -> (a, List (Level, String)) ! e
 constructor Level.Debug : Level
@@ -1257,6 +1333,8 @@ debug : String -> () ! Log
 error : String -> () ! Log
 forward : {e : Effect} -> {r : Effect} -> {a : Type} -> Remote {Log | e} -> (_ : [1] () -> a ! {Log | r}) -> a ! {Thread | r}
 info : String -> () ! Log
+instance Debug Level
+instance PartialEq Level
 levelOf : Int -> Level
 log : Level -> String -> () ! Log
 rank : (_ : [1] Level) -> Int
@@ -1265,12 +1343,6 @@ type Level : Type
 warn : String -> () ! Log
 
 # Std.Low
-#instance@ : Debug Fault
-#instance@ : Debug Origin
-#instance@ : Debug Status
-#instance@ : PartialEq Fault
-#instance@ : PartialEq Origin
-#instance@ : PartialEq Status
 alloca : {a : Type} -> Integer a => a -> (len : UInt32) -> Buffer a len ! Mem
 constructor Block.Block : (_ : [1] Origin) -> (_ : [1] Status) -> (_ : [1] Vector Int) -> Block
 constructor Buffer.Buffer : {a : Type} -> {len : UInt32} -> (_ : [1] Address a len) -> Buffer a len
@@ -1294,6 +1366,12 @@ effect Mem : Effect
 emptyHeap : Heap
 free : {a : Type} -> {len : UInt32} -> (b : [1] Buffer a len) -> () ! Mem
 index : {a : Type} -> {len : UInt32} -> Integer a => (_ : [1] Buffer a len) -> (i : UInt32) -> (ok : [0] So (uint32Lt i len)) -> a ! Mem
+instance Debug Fault
+instance Debug Origin
+instance Debug Status
+instance PartialEq Fault
+instance PartialEq Origin
+instance PartialEq Status
 leaked : Heap -> List Int
 length : {a : Type} -> {len : [] UInt32} -> (b : [0] Buffer a len) -> UInt32
 live : {a : Type} -> {len : UInt32} -> Heap -> (_ : [1] Buffer a len) -> Bool
@@ -1332,10 +1410,6 @@ type CBuffer : (a : Type) -> Type
 write : {a : Type} -> Integer a => CBuffer a -> List a -> Result String () ! Process
 
 # Std.Macro
-#instance@ : Debug Delim
-#instance@ : Debug Loc
-#instance@ : PartialEq Delim
-#instance@ : PartialEq Loc
 Reflect.fromDatum : {a : Type} -> (self : [0..1] Reflect a) -> Datum -> Result String a
 Reflect.toDatum : {a : Type} -> (self : [0..1] Reflect a) -> a -> Datum
 ToTokens.toTokens : {a : Type} -> (self : [0..1] ToTokens a) -> a -> List TokenTree
@@ -1390,6 +1464,21 @@ field : String -> List (String, Datum) -> Result String Datum
 filled : List (String, Took) -> List TokenTree -> List TokenTree ! Expand
 fromDatum : {a : Type} -> {auto self : Reflect a} -> Datum -> Result String a
 inside : TokenTree -> Maybe (List TokenTree)
+instance Debug Delim
+instance Debug Loc
+instance PartialEq Delim
+instance PartialEq Loc
+instance Reflect Bool
+instance Reflect Datum
+instance Reflect Int
+instance Reflect String
+instance ToTokens Bool
+instance ToTokens Int
+instance ToTokens String
+instance ToTokens TokenTree
+instance {a : Type} -> Reflect a => Reflect (List a)
+instance {a : Type} -> Reflect a => Reflect (Maybe a)
+instance {a : Type} -> ToTokens a => ToTokens (List a)
 isPunct : String -> TokenTree -> Bool
 isWord : String -> TokenTree -> Bool
 lookupAs : {a : Type} -> {auto r : Reflect a} -> String -> Result String a ! Expand
@@ -1437,6 +1526,10 @@ word : (_ : [0..1] TokenTree) -> Maybe String
 # Std.Maybe
 andThen : {e : Effect} -> {a : Type} -> {b : Type} -> (_ : [0..1] a -> Maybe b ! e) -> Maybe a -> Maybe b ! e
 forEach : {e : Effect} -> {a : Type} -> (_ : [0..1] a -> () ! e) -> Maybe a -> () ! e
+instance {a : Type} -> Debug a => Debug (Maybe a)
+instance {a : Type} -> Display a => Display (Maybe a)
+instance {a : Type} -> PartialEq a => PartialEq (Maybe a)
+instance {a : Type} -> PartialOrd a => PartialOrd (Maybe a)
 isJust : {a : Type} -> (_ : [0..1] Maybe a) -> Bool
 isNothing : {a : Type} -> (_ : [0..1] Maybe a) -> Bool
 map : {e : Effect} -> {a : Type} -> {b : Type} -> (_ : [0..1] a -> b ! e) -> Maybe a -> Maybe b ! e
@@ -1447,16 +1540,16 @@ toResult : {a : Type} -> {b : Type} -> (_ : [0..1] a) -> (_ : [1] Maybe b) -> Re
 withDefault : {a : Type} -> (_ : [0..1] a) -> (_ : [1] Maybe a) -> a
 
 # Std.Net
-#instance@ : Debug Listener
-#instance@ : Debug Stream
-#instance@ : PartialEq Listener
-#instance@ : PartialEq Stream
 accept : {e : Effect} -> (_ : [1] Listener) -> Result String (Stream, String) ! {Net | e}
 close : {e : Effect} -> (_ : [1] Stream) -> () ! {Net | e}
 closeListener : {e : Effect} -> (_ : [1] Listener) -> () ! {Net | e}
 connect : {e : Effect} -> (_ : [1] String) -> (_ : [1] Int) -> Result String Stream ! {Net | e}
 constructor Listener.Listener : (_ : [1] Int) -> Listener
 constructor Stream.Stream : (_ : [1] Int) -> Stream
+instance Debug Listener
+instance Debug Stream
+instance PartialEq Listener
+instance PartialEq Stream
 listen : {e : Effect} -> (_ : [1] String) -> (_ : [1] Int) -> Result String Listener ! {Net | e}
 lookup : {e : Effect} -> String -> Result String (Vector String) ! {Net | e}
 port : {e : Effect} -> (_ : [1] Listener) -> Result String Int ! {Net | e}
@@ -1469,20 +1562,18 @@ type Stream : Type
 write : {e : Effect} -> (_ : [0..1] Stream) -> (_ : [0..1] Array UInt8) -> Result String () ! {Net | e}
 writeText : {e : Effect} -> (_ : [0..1] Stream) -> (_ : [0..1] String) -> Result String () ! {Net | e}
 
+# Std.Num
+Floating.floor : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] a) -> Int
+Floating.fromFloat : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] Float) -> a
+Floating.toFloat32 : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] a) -> Float32
+Floating.toFloat64 : {a : Type} -> (self : [0..1] Floating a) -> (_ : [1] a) -> Float
+Integer.fromInt : {a : Type} -> (self : [0..1] Integer a) -> (n : Int) -> a
+Integer.toFloat : {a : Type} -> (self : [0..1] Integer a) -> (_ : [1] a) -> Float
+Integer.toInt : {a : Type} -> (self : [0..1] Integer a) -> (_ : [1] a) -> Int
+instance Floating Float
+instance Integer Int
+
 # Std.Num.BigInt
-#instance@ : Add BigInt
-#instance@ : Bits BigInt
-#instance@ : Debug BigInt
-#instance@ : Display BigInt
-#instance@ : Divide BigInt
-#instance@ : Hash BigInt
-#instance@ : Integer BigInt
-#instance@ : Mul BigInt
-#instance@ : Ord BigInt
-#instance@ : PartialEq BigInt
-#instance@ : PartialOrd BigInt
-#instance@ : Rem BigInt
-#instance@ : Sub BigInt
 abs : (_ : [1] BigInt) -> BigInt
 add : (_ : [1] BigInt) -> (_ : [1] BigInt) -> BigInt
 andBits : (_ : [1] BigInt) -> (_ : [1] BigInt) -> BigInt
@@ -1498,6 +1589,19 @@ fromInt : Int -> BigInt
 fromString : String -> Maybe BigInt
 fromStringRadix : Int -> String -> Maybe BigInt
 gcd : (_ : [1] BigInt) -> (_ : [1] BigInt) -> BigInt
+instance Add BigInt
+instance Bits BigInt
+instance Debug BigInt
+instance Display BigInt
+instance Divide BigInt
+instance Hash BigInt
+instance Integer BigInt
+instance Mul BigInt
+instance Ord BigInt
+instance PartialEq BigInt
+instance PartialOrd BigInt
+instance Rem BigInt
+instance Sub BigInt
 isEven : (_ : [1] BigInt) -> Bool
 isNegative : (_ : [1] BigInt) -> Bool
 isOdd : (_ : [1] BigInt) -> Bool
@@ -1551,6 +1655,14 @@ bitXor : {a : Type} -> {auto self : Bits a} -> a -> a -> a
 clearBit : Int -> Int -> Int
 constructor Bits.Bits : {a : Type} -> (bitAnd : [1] a -> a -> a) -> (bitOr : [1] a -> a -> a) -> (bitXor : [1] a -> a -> a) -> (bitNot : [1] a -> a) -> (shl : [1] a -> Int -> a) -> (shr : [1] a -> Int -> a) -> (ushr : [1] a -> Int -> a) -> (popCount : [1] a -> Int) -> Bits a
 flipBit : Int -> Int -> Int
+instance Bits Int
+instance Bits Int16
+instance Bits Int32
+instance Bits Int8
+instance Bits UInt16
+instance Bits UInt32
+instance Bits UInt64
+instance Bits UInt8
 lowMask : Int -> Int
 popCount : {a : Type} -> {auto self : Bits a} -> a -> Int
 setBit : Int -> Int -> Int
@@ -1585,6 +1697,14 @@ cos : Float -> Float
 exp : Float -> Float
 fromDecimal : String -> Int -> Float
 hypot : Float -> Float -> Float
+instance Add Float
+instance Debug Float
+instance Display Float
+instance Divide Float
+instance Mul Float
+instance PartialEq Float
+instance PartialOrd Float
+instance Sub Float
 isFinite : Float -> Bool
 isNaN : Float -> Bool
 ln : Float -> Float
@@ -1619,12 +1739,6 @@ succ : (_ : [1] Int) -> Int
 toNat : Int -> Nat
 
 # Std.Num.Nat
-#instance@ : Add Nat
-#instance@ : Integer Nat
-#instance@ : LawfulOrd Nat (Ord Nat (instance PartialOrd Nat) compare)
-#instance@ : Ord Nat
-#instance@ : PartialEq Nat
-#instance@ : PartialOrd Nat
 compare : (_ : [0..1] Nat) -> (_ : [0..1] Nat) -> Ordering
 compareEqual : (n : [0..1] Nat) -> (m : [0..1] Nat) -> (_ : [0..1] Eq Ordering (compare n m) Equal) -> Eq Nat n m
 compareFlip : (n : [0..1] Nat) -> (m : [0..1] Nat) -> Eq Ordering (compare m n) (invert (compare n m))
@@ -1636,6 +1750,12 @@ decEq : (n : [0..1] Nat) -> (m : [0..1] Nat) -> Dec (Eq Nat n m)
 double : (_ : [1] Nat) -> Nat
 equal : (_ : [0..1] Nat) -> (_ : [0..1] Nat) -> Bool
 fromInt : Int -> Nat
+instance Add Nat
+instance Integer Nat
+instance LawfulOrd Nat (Ord Nat (instance PartialOrd Nat) compare)
+instance Ord Nat
+instance PartialEq Nat
+instance PartialOrd Nat
 isZero : (_ : [0..1] Nat) -> Bool
 lessThan : (_ : [0..1] Nat) -> (_ : [0..1] Nat) -> Bool
 max : (_ : [1] Nat) -> (_ : [1] Nat) -> Nat
@@ -1653,6 +1773,99 @@ times : (_ : [1] Nat) -> Nat -> Nat
 toInt : (_ : [1] Nat) -> Int
 type Nat : Type
 zeroNotSucc : {m : Nat} -> (_ : [1] Eq Nat Z (S m)) -> Void
+
+# Std.Num.Sized
+instance Add Float32
+instance Add Int16
+instance Add Int32
+instance Add Int8
+instance Add UInt16
+instance Add UInt32
+instance Add UInt64
+instance Add UInt8
+instance Debug Float32
+instance Debug Int16
+instance Debug Int32
+instance Debug Int8
+instance Debug UInt16
+instance Debug UInt32
+instance Debug UInt64
+instance Debug UInt8
+instance Display Float32
+instance Display Int16
+instance Display Int32
+instance Display Int8
+instance Display UInt16
+instance Display UInt32
+instance Display UInt64
+instance Display UInt8
+instance Divide Float32
+instance Divide Int16
+instance Divide Int32
+instance Divide Int8
+instance Divide UInt16
+instance Divide UInt32
+instance Divide UInt64
+instance Divide UInt8
+instance Floating Float32
+instance Integer Int16
+instance Integer Int32
+instance Integer Int8
+instance Integer UInt16
+instance Integer UInt32
+instance Integer UInt64
+instance Integer UInt8
+instance Mul Float32
+instance Mul Int16
+instance Mul Int32
+instance Mul Int8
+instance Mul UInt16
+instance Mul UInt32
+instance Mul UInt64
+instance Mul UInt8
+instance PartialEq Float32
+instance PartialEq Int16
+instance PartialEq Int32
+instance PartialEq Int8
+instance PartialEq UInt16
+instance PartialEq UInt32
+instance PartialEq UInt64
+instance PartialEq UInt8
+instance PartialOrd Float32
+instance PartialOrd Int16
+instance PartialOrd Int32
+instance PartialOrd Int8
+instance PartialOrd UInt16
+instance PartialOrd UInt32
+instance PartialOrd UInt64
+instance PartialOrd UInt8
+instance Rem Int16
+instance Rem Int32
+instance Rem Int8
+instance Rem UInt16
+instance Rem UInt32
+instance Rem UInt64
+instance Rem UInt8
+instance Sub Float32
+instance Sub Int16
+instance Sub Int32
+instance Sub Int8
+instance Sub UInt16
+instance Sub UInt32
+instance Sub UInt64
+instance Sub UInt8
+
+# Std.Ops
+Add.+ : {a : Type} -> (self : [0..1] Add a) -> (_ : [1] a) -> (_ : [1] a) -> a
+Divide./ : {a : Type} -> (self : [0..1] Divide a) -> (_ : [1] a) -> (_ : [1] a) -> a
+Mul.* : {a : Type} -> (self : [0..1] Mul a) -> (_ : [1] a) -> (_ : [1] a) -> a
+Rem.% : {a : Type} -> (self : [0..1] Rem a) -> (_ : [1] a) -> (_ : [1] a) -> a
+Sub.- : {a : Type} -> (self : [0..1] Sub a) -> (_ : [1] a) -> (_ : [1] a) -> a
+instance Add Int
+instance Divide Int
+instance Mul Int
+instance Rem Int
+instance Sub Int
 
 # Std.Ordering
 andThen : (_ : [1] Ordering) -> (_ : [1] Ordering) -> Ordering
@@ -1740,6 +1953,10 @@ swap : {a : Type} -> Ref a -> a -> a ! Mut
 # Std.Result
 andThen : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] b -> Result a c ! e) -> Result a b -> Result a c ! e
 fold : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] a -> c ! e) -> (_ : [0..1] b -> c ! e) -> Result a b -> c ! e
+instance {e : Type} -> {a : Type} -> Debug e => Debug a => Debug (Result e a)
+instance {e : Type} -> {a : Type} -> Display e => Display a => Display (Result e a)
+instance {e : Type} -> {a : Type} -> PartialEq e => PartialEq a => PartialEq (Result e a)
+instance {e : Type} -> {a : Type} -> PartialOrd e => PartialOrd a => PartialOrd (Result e a)
 isErr : {a : Type} -> {b : Type} -> (_ : [0..1] Result a b) -> Bool
 isOk : {a : Type} -> {b : Type} -> (_ : [0..1] Result a b) -> Bool
 map : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [0..1] b -> c ! e) -> Result a b -> Result a c ! e
@@ -1883,10 +2100,6 @@ unwords : (_ : [1] List String) -> String
 words : String -> List String
 
 # Std.String.Parse
-#instance@ : {s : Type} -> Debug s => Debug (ErrorItem s)
-#instance@ : {s : Type} -> Debug s => Debug (ParseError s)
-#instance@ : {s : Type} -> PartialEq s => PartialEq (ErrorItem s)
-#instance@ : {s : Type} -> PartialEq s => PartialEq (ParseError s)
 Stream.Token : {s : Type} -> (self : [0..1] Stream s) -> Type
 Stream.chunkEmpty : {s : Type} -> (self : [0..1] Stream s) -> s -> Bool
 Stream.chunkLength : {s : Type} -> (self : [0..1] Stream s) -> s -> Int
@@ -1934,6 +2147,12 @@ fail : {s : Type} -> {a : Type} -> (_ : [1] String) -> Parser s a
 getInput : {s : Type} -> Parser s s
 getOffset : {s : Type} -> Parser s Int
 hidden : {s : Type} -> {a : Type} -> Parser s a -> Parser s a
+instance Stream String
+instance {s : Type} -> Debug s => Debug (ErrorItem s)
+instance {s : Type} -> Debug s => Debug (ParseError s)
+instance {s : Type} -> PartialEq s => PartialEq (ErrorItem s)
+instance {s : Type} -> PartialEq s => PartialEq (ParseError s)
+instance {t : Type} -> Display t => Stream (Vector t)
 keep : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s (a -> b) -> Parser s b
 label : {s : Type} -> {a : Type} -> (_ : [0..1] String) -> Parser s a -> Parser s a
 lift2 : {s : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c) -> Parser s a -> Parser s b -> Parser s c
@@ -2045,10 +2264,6 @@ symbolCI : {a : Type} -> Parser String a -> String -> Parser String String
 type IndentOpt : (a : Type) -> (b : Type) -> Type
 
 # Std.Terminal
-#instance@ : Debug Code
-#instance@ : Debug Event
-#instance@ : PartialEq Code
-#instance@ : PartialEq Event
 Key.alt : (self : [0..1] Key) -> Bool
 Key.code : (self : [0..1] Key) -> Code
 Key.ctrl : (self : [0..1] Key) -> Bool
@@ -2077,6 +2292,12 @@ constructor Event.Resized : Event
 constructor Key.Key : (code : [1] Code) -> (ctrl : [1] Bool) -> (alt : [1] Bool) -> (shift : [1] Bool) -> Key
 ctrl : (_ : [1] String) -> Key
 enterRaw : {e : Effect} -> () -> Bool ! {Terminal | e}
+instance Debug Code
+instance Debug Event
+instance Debug Key
+instance PartialEq Code
+instance PartialEq Event
+instance PartialEq Key
 key : (_ : [1] Code) -> Key
 keyAlt : (_ : [0..1] Key) -> Bool
 keyCode : (_ : [0..1] Key) -> Code
@@ -2103,12 +2324,12 @@ didFail : {e : Effect} -> {a : Type} -> (_ : [0..1] () -> a ! {Test | e}) -> Boo
 failWith : (_ : [1] String) -> () ! Test
 failure : {e : Effect} -> {a : Type} -> (_ : [0..1] () -> a ! {Test | e}) -> (Bool, String) ! e
 refuteThat : (_ : [1] Bool) -> (_ : [0..1] String) -> () ! Test
-testAt : Int -> Int -> String -> (_ : [0..1] () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Int ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-testCase : String -> (_ : [1] () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Int ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-testWanted : () -> Int ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-testsBegin : Int -> Int -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-testsDone : Int -> Int -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-testsEnd : Int -> Int -> Int -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+testAt : Int -> Int -> String -> (_ : [0..1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+testCase : String -> (_ : [1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+testWanted : () -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+testsBegin : Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+testsDone : Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+testsEnd : Int -> Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 testsStart : Int -> () ! Console
 
 # Std.Test.Fuzz
@@ -2153,26 +2374,26 @@ await : {a : Type} -> (t : Task a) -> a ! Thread
 awaitAll : {a : Type} -> List (Task a) -> List a ! Thread
 awaitAllHosted : {a : Type} -> {e : Effect} -> List (Guest e a) -> List a ! {Thread | e}
 awaitHosted : {a : Type} -> {e : Effect} -> Guest e a -> a ! {Thread | e}
-both : {a : Type} -> {b : Type} -> (() -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> (() -> b ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> (a, b) ! Thread
-bracket : {e : Effect} -> {r : Type} -> {a : Type} -> (() -> r ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread | e}) -> (r -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread}) -> (act : r -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread | e}) -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread | e}
+both : {a : Type} -> {b : Type} -> (() -> a ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> (() -> b ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> (a, b) ! Thread
+bracket : {e : Effect} -> {r : Type} -> {a : Type} -> (() -> r ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time | e}) -> (r -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> (act : r -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time | e}) -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time | e}
 cancel : {a : Type} -> (t : Task a) -> () ! Thread
 cancelled : () -> Bool ! Thread
 constructor Guest.Guest : {e : Effect} -> {a : Type} -> (_ : [1] Task a) -> (_ : [1] TVar Bool) -> (_ : [1] Channel (Request e)) -> Guest e a
 constructor Host.Host : {e : Effect} -> (_ : [1] Channel (Request e)) -> Host e
 constructor Remote.Remote : {e : Effect} -> (_ : [1] Channel (Request e)) -> Remote e
-defer : (() -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread}) -> () ! Thread
-finally : {e : Effect} -> {a : Type} -> (() -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread}) -> (() -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread | e}) -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread | e}
+defer : (() -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> () ! Thread
+finally : {e : Effect} -> {a : Type} -> (() -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> (() -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time | e}) -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time | e}
 host : {e : Effect} -> () -> Host e ! Thread
 newChannel : {a : Type} -> () -> Channel a ! Thread
-parMap : {a : Type} -> {b : Type} -> (a -> b ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> List a -> List b ! Thread
-parMapHosted : {a : Type} -> {b : Type} -> {e : Effect} -> (Remote e -> a -> b ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> List a -> List b ! {Thread | e}
-race : {a : Type} -> {b : Type} -> (() -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> (() -> b ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Either a b ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread}
+parMap : {a : Type} -> {b : Type} -> (a -> b ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> List a -> List b ! Thread
+parMapHosted : {a : Type} -> {b : Type} -> {e : Effect} -> (Remote e -> a -> b ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> List a -> List b ! {Thread | e}
+race : {a : Type} -> {b : Type} -> (() -> a ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> (() -> b ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Either a b ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 receive : {a : Type} -> (ch : Channel a) -> a ! Thread
 remote : {r : Type} -> {e : Effect} -> (p : Remote e) -> (() -> r ! e) -> r ! Thread
 send : {a : Type} -> (ch : Channel a) -> a -> () ! Thread
-spawn : {a : Type} -> (() -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Task a ! Thread
-spawnHosted : {a : Type} -> {e : Effect} -> Host e -> (Remote e -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Guest e a ! Thread
-timeout : {a : Type} -> Int -> (() -> a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}) -> Maybe a ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Thread}
+spawn : {a : Type} -> (() -> a ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Task a ! Thread
+spawnHosted : {a : Type} -> {e : Effect} -> Host e -> (Remote e -> a ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Guest e a ! Thread
+timeout : {a : Type} -> Int -> (() -> a ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Maybe a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 type Guest : (e : Effect) -> (a : Type) -> Type
 type Host : (e : Effect) -> Type
 type Remote : (e : Effect) -> Type

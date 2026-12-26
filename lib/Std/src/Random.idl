@@ -1,6 +1,6 @@
--- Random numbers: the prelude's `Random` effect,
--- which with no handler the runtime answers with real entropy, and a pure
--- generator to handle it with when the same numbers are wanted twice:
+-- Random numbers: the `Random` effect, which with no handler the runtime
+-- answers with real entropy, and a pure generator to handle it with when the
+-- same numbers are wanted twice:
 -- `withSeed 42 (\u -> between 1 7)` is the same roll every time, which is
 -- what makes code that rolls dice testable.
 --
@@ -9,8 +9,8 @@
 -- shuffling, sampling and tests; not cryptographic -- not for keys, tokens
 -- or anything an adversary should not be able to guess.
 --
--- For those, `secureBytes` (the prelude's), and `secureToken`, `secureInt`
--- and `secureBetween` here over it: bytes from the operating system's
+-- For those, `secureBytes`, and `secureToken`, `secureInt` and
+-- `secureBetween` over it: bytes from the operating system's
 -- secure generator, under an effect of their own, `Entropy`, which
 -- `withSeed` does not touch.
 --
@@ -25,6 +25,23 @@ use Std.Bytes (bytesToHex, bytesGetU64BE)
 use Std.Num.Bits (Bits, bitXor, bitOr, ushr)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
+
+@pub
+effect Random where
+  nextInt : (u : [1] ()) -> Int
+  intBetween : (lo : [] Int) -> (hi : [] Int) -> Int
+  nextSeed : (u : [1] ()) -> Int
+
+-- Bytes no one can predict, from the operating system's secure generator
+-- (`getrandom` on Linux and Android, `getentropy` on macOS,
+-- `BCryptGenRandom` on Windows): an effect of its own, so that no handler
+-- of `Random` -- `withSeed` among them -- ever answers it.
+-- `secureBytes n` is `n` of them; the runtime stops the program for a
+-- negative `n`, more than a mebibyte (1048576), or a system that cannot
+-- answer. `secureToken`, `secureInt` and `secureBetween` are over it.
+@pub
+effect Entropy where
+  secureBytes : (n : [] Int) -> Array UInt8
 
 -- --- the pure generator ------------------------------------------------------
 --

@@ -3,6 +3,9 @@
 -- part after those it imports, the root's part last (it takes in every
 -- part that reaches the root). An import is read from a module's text: a
 -- `use` whose path starts with a module's, or a name qualified with one.
+-- Every module of Std imports its `Prelude`, whose names it has in scope
+-- as every module does, so the prelude and the modules it takes those
+-- names from are one part.
 
 use Paths as P
 use Syntax (Program)
@@ -48,9 +51,11 @@ parts package paths texts =
              in L.filter (\(j : Int) ->
                if j == i
                  then False
-                 else if L.isEmpty (nthOr Nil paths j)
-                   then namesRoot text package modules
-                   else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n)
+                 else if package == "Std" and nthOr "" joined j == "Prelude"
+                   then True
+                   else if L.isEmpty (nthOr Nil paths j)
+                     then namesRoot text package modules
+                     else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n)
   in let edges = M.fromList (L.zip (countFrom 0 n) edgeList)
   in let comps = tarjan edges n
   in -- each module's place in an order where it comes after those it imports

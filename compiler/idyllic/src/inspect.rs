@@ -121,7 +121,7 @@ pub fn inspect(earlier: &str, entry: &str, opts: &Options, wanted: &[&str]) -> I
     let entry_defs: Vec<_> = checked
         .catalog
         .iter()
-        .filter(|d| !d.prelude && d.kind == DeclKind::Value && ours(spans.get(d.node)))
+        .filter(|d| d.kind == DeclKind::Value && ours(spans.get(d.node)))
         .cloned()
         .collect();
     checked.roots = entry_defs.iter().filter_map(|d| d.unique).collect::<HashSet<usize>>();
@@ -525,7 +525,7 @@ pub fn package_stage(
     let sources = &analysis.sources;
     let Some(checked) = analysis.checked.as_mut() else { return Err("the package was not checked".into()) };
     let mine = |d: &idyllic_typecheck::Declared| {
-        !d.prelude && spans.get(d.node).and_then(|s| sources.locate(s.start)).is_some_and(|(f, _)| f == file)
+        spans.get(d.node).and_then(|s| sources.locate(s.start)).is_some_and(|(f, _)| f == file)
     };
     let defs: Vec<_> = checked.catalog.iter().filter(|d| mine(d) && d.kind == DeclKind::Value).cloned().collect();
     if stage == "core" {

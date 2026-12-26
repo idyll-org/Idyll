@@ -499,6 +499,24 @@ define ty s name rhs =
     then bindIn s name t
     else growLater ty s name t rhs
 
+-- `define`, of a top-level definition the program was pruned of (so pure:
+-- see `Link.prune`), whose unique is `u`: its type is the one its package
+-- gives it, where that is known, rather than worked out from `rhs` again.
+-- A program is linked with all of Std, and uses little of it
+-- (`define_unused`).
+@pub
+defineUnused
+   : (ty : Typer)
+  -> (s : Scope)
+  -> (u : Int)
+  -> (name : String)
+  -> (rhs : Core)
+  -> Scope ! Checks
+defineUnused ty s u name rhs =
+  case constantTy ty u of
+    Just t -> growLater ty s name t rhs
+    Nothing -> define ty s name rhs
+
 -- (its value worked out only if a type asks for it)
 growLater
    : (ty : Typer)

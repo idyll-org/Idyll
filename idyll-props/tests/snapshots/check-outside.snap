@@ -6,14 +6,14 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 | @native
 | stringLength : String -> Int
 
-Error: @native is for the prelude and Std
+Error: @native is for Std
    ,-[ Main.idl:2:1 ]
    |
  2 | stringLength : String -> Int
    | ^^^^^^^^^^^^^^|^^^^^^^^^^^^^
    |               `--------------- a native is whatever its declaration says it is, so a program declares none of its own: stringLength as another type could prove anything
    |
-   | Help: the prelude and Std declare every native there is; use theirs
+   | Help: Std declares every native there is; use its
 ---'
 
 # UnknownNative

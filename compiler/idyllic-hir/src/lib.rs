@@ -315,13 +315,13 @@ pub struct Module {
     /// pass). Empty: every one first.
     pub data_after: Vec<usize>,
     pub effects: Vec<EffectDecl>,
-    /// the prelude's, then the modules' in order
+    /// the modules', in order
     pub natives: Vec<NativeDecl>,
     pub groups: Vec<BindGroup>,
     pub body: Option<Term>,
-    /// Every name the prelude declares, by its spelling.  The prelude's
-    /// declarations come first in the others; the program may shadow these
-    /// names, and these are still the prelude's.
+    /// Every name the prelude gives (Std's `Prelude`, which every module
+    /// has in scope with no `use`), by its spelling: what the checker finds
+    /// `List`, `Integer` and `Eff` by, whatever the program calls so.
     pub prelude: std::collections::HashMap<String, usize>,
     /// the root module's `main`, if it has one: what running the package
     /// runs
@@ -398,7 +398,9 @@ pub struct PackageNames {
     pub methods: Vec<(usize, (usize, usize, usize))>,
     /// its modules' paths, the root's empty
     pub modules: Vec<Vec<String>>,
-    /// each module's names: module, name, unique, and how visible it is
+    /// each module's names: module, name, unique, and how visible it is.
+    /// Those a module declares are before those one gives on with `@pub
+    /// use`, so a name's first is where it is declared
     pub exports: Vec<(Vec<String>, String, usize, idyllic_ast::Visibility)>,
     /// its data types, by unique, with their names and constructors
     pub types: Vec<(usize, String, Members)>,
@@ -436,6 +438,26 @@ pub fn derive_unique(function: usize) -> usize {
 /// from: its own, or a derive's function's.
 pub fn numbered(unique: usize) -> usize {
     unique & !DERIVE
+}
+
+impl PackageNames {
+    /// The module that declares each name given: the first that gives it
+    /// (see `exports`), and, for what is under a type, an effect or a
+    /// record, the one that is in.
+    pub fn homes(&self) -> std::collections::HashMap<usize, &[String]> {
+        let mut homes: std::collections::HashMap<usize, &[String]> = std::collections::HashMap::new();
+        for (path, _, u, _) in &self.exports {
+            homes.entry(*u).or_insert(path);
+        }
+        let members = self.types.iter().map(|(u, _, ms)| (u, ms)).chain(self.effect_ops.iter().chain(&self.fields).map(|(u, ms)| (u, ms)));
+        for (owner, ms) in members {
+            let Some(&home) = homes.get(owner) else { continue };
+            for (_, u) in ms {
+                homes.insert(*u, home);
+            }
+        }
+        homes
+    }
 }
 
 /// A type's constructors, or an effect's operations: each name, with its

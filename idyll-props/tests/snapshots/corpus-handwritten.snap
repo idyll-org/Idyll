@@ -647,8 +647,8 @@ sum3 : () -> Int ! {Div, Ask}
 |
 | main : () -> () ! Eff
 | main () = let u = putStr "counting: " in count 3
-count : (n : Int) -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
-main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+count : (n : Int) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 | greet : () -> () ! Console
 | greet () = let u = putStrLn "hello" in putStrLn "world"
@@ -669,7 +669,7 @@ error: putStrLn is not an operation
 |   Just s -> putStrLn s
 |   Nothing -> exit 4
 roll : (n : Int) -> () ! {Div, Console, Random}
-main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 | store : Int -> Int -> Int ! Calc
 | store a b = add2 a b
@@ -789,7 +789,7 @@ table : (xs : List Int) -> (ys : List Int) -> List (List Int)
 |   let u10 = printInt (stringIndexOf "a,b,c" "," 2) in
 |   putStrLn (charsToString #[charFromCode 955; 'x'])
 kind : (c : Char) -> String
-main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 | use Std.String (split, words, lines, trim, toInt, toUpper, startsWith, endsWith, contains, indexOf, chars, fromChars, charLength, charAt, equal, compare, join, repeat, byteAt)
 | use Std.Char (isDigit, isSpace, digitToInt, code, fromCode)
@@ -1737,7 +1737,7 @@ error: this is not a function
 |
 | main : () -> () ! Eff
 | main u = let a = Log.info "starting" in let b = Log.error "something went wrong" in putStrLn "done"
-main : () -> () ! {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 | -- a constructor with an implicit argument boxed inside a pair: given its argument, then boxed
 | x : (Maybe Int [], Int)
@@ -1764,7 +1764,7 @@ x : (Maybe Int [], Int)
 error: ambiguous `Just`: 2 of the candidates in scope fit `?0`
   10:27-33 which one is meant?
   help: candidates in scope:
-      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude  (fits)
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from `Prelude`  (fits)
       Box.Just : (_ : [1] Int) -> Box, from this module  (fits)
     say which with a type annotation, or write it in full, as `Maybe.Just`
 error: unsolved metavariable
@@ -1786,7 +1786,7 @@ error: unsolved metavariable
 error: ambiguous `Just`: 2 of the candidates in scope fit here
   10:5-9 which one is meant?
   help: candidates in scope:
-      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude  (fits)
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from `Prelude`  (fits)
       Box.Just : (_ : [1] Int) -> Box, from this module  (fits)
     say which with a type annotation, or write it in full, as `Maybe.Just`
 
@@ -1806,7 +1806,7 @@ error: ambiguous `Just`: 2 of the candidates in scope fit here
 error: no `Just` in scope has the type needed here, `Bool`
   13:4-8 used here
   help: candidates in scope:
-      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from `Prelude`
       Box.Just : (_ : [1] Int) -> Box, from this module
 
 | use Maybe.*
@@ -1826,7 +1826,7 @@ error: no `Just` in scope has the type needed here, `Bool`
 error: no `Just` in scope has the type needed here, `Bool`
   11:4-10 used here
   help: candidates in scope:
-      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from the prelude
+      Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a, from `Prelude`
       Box.Just : (_ : [1] Int) -> Box, from this module
 
 | use Maybe.*
@@ -2041,9 +2041,9 @@ error: L cannot be built with #[..]
 | arrayLen : {a : Type} -> Array a -> Int -> Int
 |
 | 1
-error: @native is for the prelude and Std
+error: @native is for Std
   2:1-47 a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything
-  help: the prelude and Std declare every native there is; use theirs
+  help: Std declares every native there is; use its
 
 | main : Int
 | main = 3
@@ -2205,12 +2205,12 @@ error: duplicate binding of go
 error: duplicate binding of thing
   5:1-6 bound again here
   2:1-6 first bound here
-error: @native is for the prelude and Std
+error: @native is for Std
   2:1-12 a native is whatever its declaration says it is, so a program declares none of its own: thing as another type could prove anything
-  help: the prelude and Std declare every native there is; use theirs
-error: @native is for the prelude and Std
+  help: Std declares every native there is; use its
+error: @native is for Std
   5:1-12 a native is whatever its declaration says it is, so a program declares none of its own: thing as another type could prove anything
-  help: the prelude and Std declare every native there is; use theirs
+  help: Std declares every native there is; use its
 
 | -- a library's linear definition, which any module could use twice
 | use Std.Collections.MArray (MArray, new)
@@ -3029,9 +3029,9 @@ error: type mismatch
 | boom = arrayLen #[1; 2]
 |
 | 1
-error: @native is for the prelude and Std
+error: @native is for Std
   5:1-55 a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything
-  help: the prelude and Std declare every native there is; use theirs
+  help: Std declares every native there is; use its
 
 | -- an operation with an erased argument: performed, given part of what it takes, and handled
 | effect Ask where

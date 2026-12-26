@@ -151,7 +151,7 @@ pub(crate) fn last_before_blank(text: &str, kids: &[Syntax]) -> Option<usize> {
 /// The name an item declares or defines: the first name in it after its
 /// attributes (`f` of `f : Int -> Int` and of `f x = x`, `T` of `data T`).
 fn item_name(text: &str, item: &Branch) -> Option<String> {
-    let first = item.kids.iter().find(|k| !k.is_trivia() && k.kind() != Kind::AttrLine)?;
+    let first = item.kids.iter().find(|k| !k.is_trivia() && !matches!(k.kind(), Kind::AttrLine | Kind::UseAttr))?;
     let mut name = None;
     first_leaf(first, &mut |kind, from, to| {
         if name.is_none() && matches!(kind, Kind::Lower | Kind::Upper) {
