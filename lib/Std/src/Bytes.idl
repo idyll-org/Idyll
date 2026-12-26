@@ -52,12 +52,12 @@ bytesGetOr default b i = arrayGetOr default b i
 -- `b` with byte `i` set to the low 8 bits of `v`, which may be any integer.
 @pub
 bytesSet : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSet b i v = arraySet b i (toUInt8 (toInt v))
+bytesSet b i v = arraySet b i (uint8FromInt (toInt v))
 
 -- `b` with the low 8 bits of `v` after it.
 @pub
 bytesPush : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> n -> Array UInt8
-bytesPush b v = arrayPush b (toUInt8 (toInt v))
+bytesPush b v = arrayPush b (uint8FromInt (toInt v))
 
 @pub
 bytesPop : {a : Type} -> Array a -> Array a
@@ -75,7 +75,7 @@ bytesConcat x y = arrayConcat x y
 -- --- reads of several bytes (a byte past the end reads as 0) ------------------
 
 at : Array UInt8 -> Int -> Int
-at b i = toInt (arrayGetOr (toUInt8 0) b i)
+at b i = toInt (arrayGetOr (uint8FromInt 0) b i)
 
 -- `n` bytes from `i`, the first the least significant.
 @terminating
@@ -96,27 +96,27 @@ bigFrom b i n acc
 
 @pub
 bytesGetU16LE : Array UInt8 -> Int -> UInt16
-bytesGetU16LE b i = toUInt16 (little b i 2)
+bytesGetU16LE b i = uint16FromInt (little b i 2)
 
 @pub
 bytesGetU16BE : Array UInt8 -> Int -> UInt16
-bytesGetU16BE b i = toUInt16 (big b i 2)
+bytesGetU16BE b i = uint16FromInt (big b i 2)
 
 @pub
 bytesGetU32LE : Array UInt8 -> Int -> UInt32
-bytesGetU32LE b i = toUInt32 (little b i 4)
+bytesGetU32LE b i = uint32FromInt (little b i 4)
 
 @pub
 bytesGetU32BE : Array UInt8 -> Int -> UInt32
-bytesGetU32BE b i = toUInt32 (big b i 4)
+bytesGetU32BE b i = uint32FromInt (big b i 4)
 
 @pub
 bytesGetU64LE : Array UInt8 -> Int -> UInt64
-bytesGetU64LE b i = toUInt64 (little b i 8)
+bytesGetU64LE b i = uint64FromInt (little b i 8)
 
 @pub
 bytesGetU64BE : Array UInt8 -> Int -> UInt64
-bytesGetU64BE b i = toUInt64 (big b i 8)
+bytesGetU64BE b i = uint64FromInt (big b i 8)
 
 -- --- writes of several bytes, each a new byte array -----------------------------
 
@@ -125,14 +125,14 @@ bytesGetU64BE b i = toUInt64 (big b i 8)
 putLittle : Array UInt8 -> Int -> Int -> Int -> Array UInt8
 putLittle b i n v
   | n <= 0 = b
-  | otherwise = putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
+  | otherwise = putLittle (arraySet b i (uint8FromInt v)) (i + 1) (n - 1) (shr v 8)
 
 -- The same, the most significant first.
 @terminating
 putBig : Array UInt8 -> Int -> Int -> Int -> Array UInt8
 putBig b i n v
   | n <= 0 = b
-  | otherwise = putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
+  | otherwise = putBig (arraySet b (i + n - 1) (uint8FromInt v)) i (n - 1) (shr v 8)
 
 @pub
 bytesSetU16LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8

@@ -1,6 +1,7 @@
--- What the number types have in common: `Integer`, which every integer type
--- is, and `Floating`, which both float types are. Each type has a module of
--- its own (`Std.Num.Int`, `Std.Num.Float`, `Std.Num.Sized`, ...).
+-- What the number types have in common: `Num`, which all of them are,
+-- `Integer`, which every integer type is, and `Floating`, which both float
+-- types are. Each type has a module of its own (`Std.Num.Int`,
+-- `Std.Num.Float`, `Std.Num.Sized`, ...).
 
 @linear
 
@@ -21,30 +22,43 @@ Int64 = Int
 Float64 : Type
 Float64 = Float
 
--- An integer type: what its conversions go through; and what an integer
+-- A type with `+`, `-` and `*`. It has no method of its own, so its instance
+-- is a line, `instance Num V2 where`, after those of the three operators.
+-- It says nothing of comparing: not all that is added and multiplied can be,
+-- as functions cannot. And no literal is read through it: an integer is
+-- `Integer`'s and a number with a point `Floating`'s.
+@pub
+trait Add a => Sub a => Mul a => Num (a : Type) where
+
+-- An integer type, a `Num` in order, so code for any integer type asks for
+-- this alone. It is what its conversions go through; and what an integer
 -- literal is read through at a type variable, or at a type of a program's
 -- own with an instance, Std's `Nat` (`fromInt`). Its `Int` may be used any
 -- number of times, as counting one out takes (`Nat`'s does), and a literal
 -- is a constant.
 @pub
-trait Integer (a : Type) where
+trait Num a => PartialOrd a => Integer (a : Type) where
   toInt : a -> Int
   toFloat : a -> Float
   fromInt : (n : [] Int) -> a
 
--- A float type; and what a literal with a point is read through at a type
+-- A float type, a `Num`; and what a literal with a point is read through at a type
 -- variable (`fromFloat`).
 @pub
-trait Floating (a : Type) where
+trait Num a => Floating (a : Type) where
   toFloat64 : a -> Float
   toFloat32 : a -> Float32
   floor : a -> Int
   fromFloat : Float -> a
 
+instance Num Int where
+
 instance Integer Int where
   toInt n = n
   toFloat = intToFloat
   fromInt n = n
+
+instance Num Float where
 
 instance Floating Float where
   toFloat64 x = x
