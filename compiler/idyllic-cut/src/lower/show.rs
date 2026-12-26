@@ -379,7 +379,9 @@ impl Lower<'_> {
 
     /// `#[1; 2]`, `#[1;]`, `#[;]`: the elements in turn, then the brackets.
     fn array_show(&mut self, s: &Scope, array: &Rc<Value>, elem: &Rc<Value>) -> Option<Symbol> {
-        let key = self.typer.type_key(s, array)?;
+        // (as a data type's is: an element whose type a field before it
+        // says, `Array (VNode a _)`, is shown however that field has it)
+        let key = self.typer.shown_key(s, array);
         let key = self.shown_as(s, key, array);
         if let Some(known) = self.shows.get(&key) {
             return known.clone().map(|d| d.show);
