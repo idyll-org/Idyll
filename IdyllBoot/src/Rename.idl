@@ -1280,13 +1280,10 @@ renameTerm r (Goal n) = HTerm.Goal n
 renameTerm r Inf = HTerm.Inf
 renameTerm r (Term.Lit l) = HTerm.Lit l
 renameTerm r (Var x) =
-  -- `otherwise` is `True`, unless it has been defined to be something else
-  if x == "otherwise" and isNothingM (lookup r x)
-    then HTerm.Lit (Lit.Bool True)
-    -- `includeStr` with no path, unless something of that name is in scope
-    else if x == "includeStr" and isNothingM (lookup r x)
-      then let _ = complain r in HTerm.Lit (Str "")
-      else let i = useName r x in HTerm.Var i (takeMeanings r)
+  -- `includeStr` with no path, unless something of that name is in scope
+  if x == "includeStr" and isNothingM (lookup r x)
+    then let _ = complain r in HTerm.Lit (Str "")
+    else let i = useName r x in HTerm.Var i (takeMeanings r)
 renameTerm r (App f a) =
   if isIncludeStr r f
     then includeStr r a
@@ -1603,7 +1600,7 @@ freeVars
   -> (out : List String)
   -> List String ! Renames
 freeVars r (Var x) bound out =
-  if lowerName x and notB (elemS x bound) and notB (elemS x out) and x != "otherwise" and isNothingM (lookup r x)
+  if lowerName x and notB (elemS x bound) and notB (elemS x out) and isNothingM (lookup r x)
     then x :: out
     else out
 freeVars r (Term.Pi x i g dom cod) bound out =
