@@ -234,8 +234,9 @@ fn plain(w: &Written, f: Span) -> bool {
         return false;
     }
     while let Term::Pi(x, _, _, dom, cod) = &ty.node {
-        // (nor one that takes a function whose own type does)
-        if w.at(w.whole(dom.span)).contains(" : ") {
+        // (nor one that takes a function, whose own type may, and which has to
+        // use what it is given just as often as is written)
+        if w.at(w.whole(dom.span)).contains("->") {
             return false;
         }
         if x.as_ref().is_some_and(|x| words(w.at(cod.span)).any(|w| w == x.node)) {

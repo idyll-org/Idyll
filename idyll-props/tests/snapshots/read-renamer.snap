@@ -168,6 +168,42 @@ Error: T is a type, and only a module takes an alias
 ---'
 
 | module M where
+|   @pub
+|   @derive_macro(D)
+|   f : Int -> Int
+|   f x = x
+| use M.D as E
+
+Error: M.D is a derive, and only a module takes an alias
+   ,-[ Main.idl:6:1 ]
+   |
+ 6 | use M.D as E
+   | ^^^^^^|^^^^^
+   |       `------- bring it by its own name
+---'
+
+| @derive_macro(D)
+| f : Int -> Int
+| f x = x
+| @derive_macro(D)
+| g : Int -> Int
+| g x = x
+
+Error: duplicate binding of the derive D
+   ,-[ Main.idl:4:15 ]
+   |
+ 4 | @derive_macro(D)
+   |               |
+   |               `-- bound again here
+   |
+   |-[ Main.idl:4:15 ]
+   |
+ 1 | @derive_macro(D)
+   |               |
+   |               `-- first bound here
+---'
+
+| module M where
 |   @pub(super)
 |   x = 1
 |   y = 2

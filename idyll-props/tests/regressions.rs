@@ -104,6 +104,7 @@ use Std.Elab as E
 -- `labelT`, what the `@label` of `T`'s first constructor says: once as a term
 -- and once as text to be read
 @pub
+@derive_macro(Label)
 deriveLabel : Data -> List Decl ! Elab
 deriveLabel d =
   case E.dataCtors d of
@@ -134,7 +135,7 @@ fn a_dollar_in_a_derives_string_is_no_hole() {
         out.checked.take().and_then(|c| c.compiled).expect("a package that checks is compiled")
     };
     let derives = compiled(&PackageSource::single("Derives", "Derives.idl", DERIVES), Deps { first_unique: first(0), ..Deps::default() }, false);
-    let src = "use Derives (deriveLabel)\n\nx : Int\nx = 1\n\n\
+    let src = "use Derives (Label)\n\nx : Int\nx = 1\n\n\
                @derive(Label)\ndata T = @label(\"cost \\$x, \\${x} and \\\"\\\\\\n\") A\n\n\
                (labelT, sourceT)\n";
     let deps = Deps { all: &[&derives], direct: &[("Derives", &derives)], first_unique: first(1), ..Deps::default() };

@@ -467,6 +467,28 @@ Error: parse error
    |   `-- @derive writes instances for constructors given by their fields, `C a b`
 ---'
 
+| @derive_macro(D)
+| data T = A
+
+Error: parse error
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | @derive_macro(D)
+   | ^^^^^^^^|^^^^^^^
+   |         `--------- @derive_macro goes on a function's signature, f : Data -> List Decl ! Elab
+---'
+
+| @derive_macro(Debug)
+| f : Data -> List Decl
+
+Error: parse error
+   ,-[ Main.idl:1:15 ]
+   |
+ 1 | @derive_macro(Debug)
+   |               ^^|^^
+   |                 `---- Debug is a derive of the compiler's own
+---'
+
 | @cfg(unix)
 | infixl 6 <+>
 
