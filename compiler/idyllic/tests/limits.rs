@@ -70,7 +70,7 @@ fn a_program_nested_too_deeply_is_refused_with_a_diagnostic() {
         ("pattern", 100_000),
     ];
     for (kind, n) in cases {
-        let file = dir.join(format!("{}.idl", idyllic::naming::pascal_case(kind)));
+        let file = dir.join(format!("{}.idl", idyllic::naming::pascal_case(kind).expect("a name")));
         std::fs::write(&file, nested(kind, n)).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_idyllic")).arg("--no-color").arg(&file).output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
