@@ -109,3 +109,14 @@ fn known_bug_glade_tells_the_two_zeros_apart() {
     assert_eq!(ran(Runtime::Silo, &["-O0"], cut).as_ref(), Ok(&wanted));
     assert_eq!(ran(Runtime::Glade, &[], cut), Ok(wanted));
 }
+
+/// `M.insert` compares keys as the program runs, and the order it is given
+/// here is erased by then: the program is refused, or it is kept.
+#[test]
+#[ignore = "known bug: an erased instance given to what uses it as the program runs is accepted: \"no arm of the case matches\""]
+fn known_bug_an_erased_instance_is_not_used() {
+    let text = "use Std.Cmp (Ord)\nuse Std.Collections.Map (MapBy)\nuse Std.Collections.Map as M\n\nbuild : {k : Type} -> {o : Ord k} -> k -> k -> MapBy k o Int\nbuild x y = M.insert x 1 (M.insert y 2 M.empty)\n\nM.size (build 1 2)\n";
+    if let Ok(out) = compiled(text) {
+        assert_eq!(reference(&out), Ok(Some("2".to_string())), "{text}");
+    }
+}
