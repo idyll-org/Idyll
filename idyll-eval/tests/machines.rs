@@ -224,21 +224,23 @@ fn check(name: &str, src: &str, out: &Output, tally: &mut Tally) {
     if want.printed || want.nondeterministic || want.status != 0 || program.answer != cut::Answer::Str {
         return;
     }
-    tally.on_the_machine += 1;
     let optimized = cut::lower::optimized(&program);
     for (how, p) in [("as written", program), ("optimized", optimized)] {
         match on_the_machine(p) {
             Ok(got) if got == answer => {}
             Ok(got) => tally.machine_failures.push((name.into(), src.into(), format!("{how}, answers {got:?}, the specification {answer:?}"))),
             // the machine performs what is printed and nothing else of the
-            // world: a program that asks more of it is one for a runtime
-            Err(e) if e.starts_with("unhandled effect") => {
+            // world: a program that asks more of it is one for a runtime. (An
+            // effect of the program's own that nothing handles is a handler
+            // lost.)
+            Err(e) if e.strip_prefix("unhandled effect ").is_some_and(|op| text.contains(&format!("perform idyll:Prelude/{}", op.trim()))) => {
                 tally.unhandled += 1;
                 return;
             }
             Err(e) => tally.machine_failures.push((name.into(), src.into(), format!("{how}, stops: {e}"))),
         }
     }
+    tally.on_the_machine += 1;
 }
 
 /// Hold what the programs of `sources` came to, all told, to no more being

@@ -29,7 +29,7 @@ pub struct Program {
 
 impl Program {
     /// Whether the compiler is known to refuse to lower it (`-- refused` and
-    /// why): it checks, and only the interpreter runs it.
+    /// why): it checks, and there is no Cut of it to run.
     pub fn is_refused(&self) -> bool {
         self.source.starts_with("-- refused")
     }
@@ -141,7 +141,11 @@ pub fn each<I: Send + 'static, T: Send + 'static>(items: Vec<I>, f: fn(&I) -> T)
     drop(send);
     let mut all: Vec<Option<T>> = (0..count).map(|_| None).collect();
     for (i, made) in receive {
-        all[i] = Some(made.unwrap_or_else(|why| std::panic::resume_unwind(why)));
+        all[i] = Some(made.unwrap_or_else(|why| {
+            let said = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|s| s.to_string()));
+            // (a program of a corpus is named by its place: `families-0017`)
+            panic!("program {i}, counting from 0, stops the compiler: {}", said.unwrap_or_default())
+        }));
     }
     all.into_iter().map(|made| made.expect("each is answered")).collect()
 }
