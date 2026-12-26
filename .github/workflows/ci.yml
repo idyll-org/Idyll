@@ -76,6 +76,7 @@ jobs:
         working-directory: idyll-driver
         env:
           CC_aarch64_linux_android: clang
+          AR_aarch64_linux_android: ar
           CFLAGS_aarch64_linux_android: --target=aarch64-linux-android24
         run: |
           rustup target add aarch64-linux-android
