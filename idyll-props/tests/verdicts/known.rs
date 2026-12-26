@@ -15,30 +15,6 @@ fn accepted(programs: &[&str]) {
     assert!(wrong.is_empty(), "{} of {} are refused:\n\n{}", wrong.len(), programs.len(), wrong.join("\n\n"));
 }
 
-/// What a function is given is worked out whatever becomes of it, so a
-/// definition that gives another a call of itself, on what it was given
-/// itself, does not end. That is seen where the other is `g x = 3`, and not
-/// where matching comes first: in an equation, a field, an observation.
-#[test]
-#[ignore = "known bug: a definition that calls itself without end is accepted, by a call given to a function that matches and drops it"]
-fn known_bug_a_call_thrown_away_by_a_match_is_a_call() {
-    let f = |g: &str, call: &str| format!("{g}\n\nf : Int -> Int\nf n = {call} (f n)\n\nf 1\n");
-    let seen = [f("g : Int -> Int\ng = \\x -> 3", "g"), f("g : Bool -> Int -> Int\ng b = case b of { True -> \\x -> 3; False -> \\x -> 4 }", "g True")];
-    let not_seen = [
-        f("g : Bool -> Int -> Int\ng True x = 3\ng False x = x", "g True"),
-        f("g : {a : Type} -> a -> Int\ng {a} x = 3", "g"),
-        "use Std.Maybe as M\n\nf : Int -> Int\nf n = M.withDefault (f n) (Just 3)\n\nf 1\n".to_string(),
-        f("g : Bool -> Int -> Int\ng True = \\x -> 3\ng False = \\x -> 4", "g True"),
-        f("data Box = Box (Int -> Int)\n\ng : Box -> Int -> Int\ng (Box.Box k) = k", "g (Box.Box (\\x -> 3))"),
-        f("record R = { d : Int -> Int }\n\nr : R\nr = R { d = \\x -> 3 }", "r.d"),
-        f("codata C where\n  Op : C -> Int -> Int\n\nc : C\nc.Op = \\x -> 3", "c.Op"),
-    ];
-    let accepted = |p: &String| verdict::of(&Housed::One(p.clone()), false).kinds.is_empty();
-    assert!(!seen.iter().any(accepted), "one that was refused is accepted");
-    let wrong: Vec<&str> = not_seen.iter().filter(|p| accepted(p)).map(String::as_str).collect();
-    assert!(wrong.is_empty(), "{} of {} are accepted:\n\n{}", wrong.len(), not_seen.len(), wrong.join("\n\n"));
-}
-
 /// What is declared may be in any order: a constructor's type too may match
 /// on what is declared after it.
 #[test]

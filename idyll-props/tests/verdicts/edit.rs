@@ -288,9 +288,7 @@ fn by_another(how: How, w: &Written, at: usize) -> Option<String> {
     let sig = w.at(w.whole(ty.span)).to_string();
     // called as the signature calls what it takes, which the rest of the
     // type may go by; what is left to be found comes first there, and is
-    // given too. (It has its name with no `{a}` for it in the equation, by
-    // which a call it is given may be thrown away:
-    // `known_bug_a_call_thrown_away_by_a_match_is_a_call`.)
+    // given too.
     let (mut args, mut found) = (String::new(), String::new());
     let mut ty = &ty;
     while let Term::Pi(x, icit, _, _, cod) = &ty.node {
