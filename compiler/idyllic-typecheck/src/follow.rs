@@ -384,7 +384,7 @@ impl Graph<'_> {
 
     /// What `u` is given, with each thing around it an argument.
     fn around_first(&self, u: usize, mut args: Vec<Rc<Core>>) -> Option<Vec<Rc<Core>>> {
-        if self.body_of(u).is_some() || self.chk.definition(u)?.around.is_empty() {
+        if self.body_of(u).is_some() || !self.chk.says_around(u, &*self.chk.definition(u)?) {
             return Some(args);
         }
         let first = args.first().filter(|a| is_around(a))?.clone();

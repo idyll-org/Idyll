@@ -409,7 +409,7 @@ impl Checker {
             match at {
                 Core::App(f, a) => {
                     args.push(a);
-                    if Rc::strong_count(f) > 1 && !matches!(**f, Core::Opaque(..)) {
+                    if Rc::strong_count(f) > 1 && !matches!(**f, Core::Opaque(..)) && !self.is_given_around(f) {
                         break self.eval_part(env, f);
                     }
                     at = f;
@@ -417,6 +417,11 @@ impl Checker {
                 // (given what is around it already)
                 Core::Opaque(u, n) if args.last().is_some_and(|a| is_around(a)) => {
                     break Rc::new(Value::Opaque(*u, n.clone(), Vec::new()));
+                }
+                // (what it is given for the types' sake is left out)
+                Core::Opaque(u, _) if self.given_around(*u) > 0 => {
+                    args.truncate(args.len().saturating_sub(self.given_around(*u)));
+                    break self.eval(env, at);
                 }
                 head => break self.eval(env, head),
             }
@@ -433,6 +438,21 @@ impl Checker {
             return ran.fold(v, |then, (v, _)| self.kept_first(v, then));
         }
         self.vapps(f, &mut args.into_iter().map(|a| self.eval_part(env, a)))
+    }
+
+    /// Whether an application is of a definition to some of what is around
+    /// it, which is to be left out.
+    fn is_given_around(&self, mut c: &Core) -> bool {
+        if !self.judged.get() {
+            return false;
+        }
+        while let Core::App(f, a) = c {
+            if is_around(a) {
+                return false;
+            }
+            c = f;
+        }
+        matches!(c, Core::Opaque(u, _) if self.given_around(*u) > 0)
     }
 
     /// `f` applied to each of `args` in turn: a head that is stuck takes
@@ -675,8 +695,8 @@ impl Checker {
         match &*v {
             Value::Lam(_, body) => return format!("\\{}", self.effect_key_under(&self.apply(body, x()), depth + 1)),
             Value::Opaque(u, _, sp) if depth > 0 || self.transparent.contains_key(u) => {
-                let mut kind = self.constants.get(u).cloned();
-                for e in sp.iter() {
+                let (mut kind, sp) = self.constant_at(*u, sp).map_or((None, &sp[..]), |(kind, sp)| (Some(kind), sp));
+                for e in sp {
                     let Elim::App(a) = e else { break };
                     kind = kind.and_then(|k| match &*self.force(k) {
                         Value::Pi { cod, .. } => Some(self.apply(cod, a.clone())),

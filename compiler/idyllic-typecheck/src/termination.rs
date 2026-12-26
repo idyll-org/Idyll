@@ -299,15 +299,16 @@ impl Checker {
         // made through them are seen; what is shared kept so, as inlined
         // it may be exponentially many times over, and each call of one
         // made once of the same arguments (see the module docs)
-        let judged = Group::of(ctx, members, members);
+        let written: Vec<(usize, Rc<Core>)> = members.iter().map(|(u, core)| (*u, self.by_own_arguments(members, core))).collect();
+        let judged = Group::of(ctx, &written, &written);
         let bodies: Vec<Rc<Core>> = self.judging(judged.clone(), || {
-            self.sharing(|| self.consing(|| members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect()))
+            self.sharing(|| self.consing(|| written.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect()))
         });
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =
             members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
         let ended = self.all_end(ctx.lvl, &group);
-        let followed = !ended.ends && self.follow(ctx, judged, members);
+        let followed = !ended.ends && self.follow(ctx, judged, &written);
         Ends { ends: ended.ends || followed, unknown, followed, ..ended }
     }
 

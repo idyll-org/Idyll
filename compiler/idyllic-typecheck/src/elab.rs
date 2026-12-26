@@ -98,7 +98,7 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty)
+        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty, Rc::new([]))
     }
 
     /// Declare `x`, of a recursive group, about to be checked: the context
@@ -110,17 +110,22 @@ impl Checker {
     /// so each is another definition, with a unique of its own: everything
     /// kept of a definition is kept by that, what it is, how it unfolds,
     /// whether it ends. (What is said of the name is said of all of them.)
+    ///
+    /// One inside another definition is known by what is around it too (see
+    /// [`super::around`]).
     fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> (Ctx, Option<usize>) {
-        let Some(u) = x.unique.filter(|u| self.lets > 0 && self.constants.contains_key(u)) else {
+        let Some(u) = x.unique.filter(|_| self.lets > 0) else {
             return (self.declare_constant(ctx, x, ty), x.unique);
         };
+        if !self.constants.contains_key(&u) {
+            return (self.declare_inner(ctx, x, u, ty), Some(u));
+        }
         let copy = self.next_unique;
         self.next_unique += 1;
         if self.terminating.contains(&u) {
             self.terminating.insert(copy);
         }
-        self.constants.insert(copy, ty.clone());
-        (ctx.declare_opaque(x, copy, ty), Some(copy))
+        (self.declare_inner(ctx, x, copy, ty), Some(copy))
     }
 
     /// Elaborate an explicit `_`: a meta for its value, remembered so it can
@@ -2016,6 +2021,12 @@ impl Checker {
                     let quoted = self.quote(ctx_rec.lvl, ty.value.clone());
                     self.record(b.id, quoted);
                 }
+                let ctx_rec = if self.lets > 0 {
+                    let group: Vec<(&hir::Ident, usize)> = bs.iter().zip(&own).filter_map(|(b, u)| Some((&b.name, (*u)?))).collect();
+                    self.known_by(&ctx_rec, &group, &members)
+                } else {
+                    ctx_rec
+                };
                 // (its uses are counted by its name)
                 let uniques = bs.iter().map(|b| b.name.unique).collect();
                 (ctx_rec, Pending::Rec { uniques, rhs }, None)
@@ -3371,7 +3382,7 @@ impl Checker {
             let shown = self.quote(ctx.lvl, ty.clone());
             self.record(c.id, shown);
             ctx = self.declare_constant(&ctx, &c.name, ty.clone());
-            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty);
+            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty, Rc::new([]));
             if let (Some(u), Some(data), true) = (c.name.unique, d.name.unique, fine) {
                 let info = super::DtorInfo { name: c.name.text.clone(), data, data_name: d.name.text.clone(), index, params: n };
                 self.dtors.insert(u, info);

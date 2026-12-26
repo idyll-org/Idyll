@@ -433,6 +433,23 @@ impl Checker {
         }
     }
 
+    /// How many of the arguments that the recursive definition `u` is given
+    /// where it is written are what is around it for the types (see
+    /// [`super::around`]), while a group is judged: they are left out, for
+    /// what it is given by [`Checker::caught`].
+    pub(super) fn given_around(&self, u: usize) -> usize {
+        let as_written = |j: &RefCell<Option<Judging>>| j.borrow().as_ref().is_none_or(|j| j.group.as_written.contains(&u));
+        match self.around.get(&u) {
+            Some(&n) if self.judged.get() && !JUDGING.with(as_written) => n,
+            _ => 0,
+        }
+    }
+
+    /// Whether a reference to `u`, defined so, says what is around it.
+    pub(super) fn says_around(&self, u: usize, d: &Definition) -> bool {
+        !d.around.is_empty() || self.around.contains_key(&u)
+    }
+
     /// What the recursive definition `u`, one inside another, is given of
     /// what is around it in `env`, while a group is judged.
     pub(super) fn caught(&self, u: usize, env: &Env) -> Spine {
@@ -443,7 +460,7 @@ impl Checker {
         if JUDGING.with(as_written) || self.transparent.contains_key(&u) {
             return Vec::new();
         }
-        let Some(d) = self.definition(u).filter(|d| !d.around.is_empty()) else { return Vec::new() };
+        let Some(d) = self.definition(u).filter(|d| self.says_around(u, d)) else { return Vec::new() };
         let from = d.before;
         let around = d.around.iter().map(|at| {
             let v = env.len().checked_sub(from + at + 1).and_then(|i| env.get(i, self));
@@ -456,7 +473,7 @@ impl Checker {
     /// is known: a definition its lambdas, and a native what its type says.
     fn takes(&self, u: usize) -> Option<usize> {
         if let Some(d) = self.definition(u) {
-            return Some(d.arity + usize::from(!d.around.is_empty()));
+            return Some(d.arity + usize::from(self.says_around(u, &d)));
         }
         let mut ty = self.constants.get(&u)?.clone();
         let mut n = 0;
@@ -562,7 +579,8 @@ impl Checker {
         let (found, closed) = match self.recursion(u) {
             Some(at) => {
                 let d = &self.rec_defs[at];
-                let around = around(d, &|v| self.recursion(v).map(|at| self.rec_defs[at].clone()));
+                let written = |d: &RecDef| RecDef { core: self.without_around(&d.core), ..d.clone() };
+                let around = around(&written(d), &|v| self.recursion(v).map(|at| written(&self.rec_defs[at])));
                 (Definition { core: d.core.clone(), before: d.from, local: d.lvl - d.from, around, arity: super::termination::arity(&d.core) }, at < self.rec_closed)
             }
             None => {
@@ -570,7 +588,7 @@ impl Checker {
                 let closed = |v: usize| p.defs.get(&v).map(|d| RecDef { core: p.closed(d), ..d.clone() });
                 let d = closed(u)?;
                 let around = around(&d, &closed);
-                (Definition { before: 0, local: d.lvl - d.from, around, arity: super::termination::arity(&d.core), core: d.core }, true)
+                (Definition { before: 0, local: d.lvl - d.from, around, arity: super::termination::arity(&d.core), core: self.with_around(&d.core) }, true)
             }
         };
         let found = Rc::new(found);
