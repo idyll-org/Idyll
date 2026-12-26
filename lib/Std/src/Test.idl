@@ -29,8 +29,8 @@ assertEq
    : {a : Type}
   -> {auto e : PartialEq a}
   -> {auto d : Debug a}
-  -> (actual : [] a)
-  -> (expected : [] a)
+  -> a
+  -> a
   -> String
   -> () ! Test
 assertEq actual expected msg
@@ -42,8 +42,8 @@ assertNeq
    : {a : Type}
   -> {auto e : PartialEq a}
   -> {auto d : Debug a}
-  -> (actual : [] a)
-  -> (unexpected : [] a)
+  -> a
+  -> a
   -> String
   -> () ! Test
 assertNeq actual unexpected msg

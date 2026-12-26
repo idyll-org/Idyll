@@ -44,7 +44,7 @@ rank Level.Error = 3
 
 -- The level of a rank, the nearest where it is out of range.
 @pub
-levelOf : (n : [] Int) -> Level
+levelOf : Int -> Level
 levelOf n
   | n <= 0 = Level.Debug
   | n == 1 = Level.Info
@@ -106,5 +106,5 @@ atLeast least body =
 -- by the host `p` reaches, with the host's handlers: those a test captures
 -- are captured, and in the order the host is asked.
 @pub
-forward : {a : Type} -> (p : [] Remote (With Log e)) -> (() -> a ! {Log | r}) -> a ! {Thread | r}
+forward : {a : Type} -> Remote (With Log e) -> (() -> a ! {Log | r}) -> a ! {Thread | r}
 forward p body = handle body () with logAt n message k -> k (remote p (\u -> logAt n message))

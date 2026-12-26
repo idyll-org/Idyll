@@ -45,6 +45,7 @@ mod style;
 pub mod tree;
 
 use idyllic_diagnostics::Diagnostic;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use idyllic_span::{LineIndex, Span, Spanned};
 use std::collections::HashSet;
@@ -208,7 +209,7 @@ fn without_macros(tokens: &[Spanned<Token>]) -> Vec<Spanned<Token>> {
     let mut i = 0;
     while i < tokens.len() {
         let starts = out.last().is_none_or(|t| matches!(t.node, Token::VSemi | Token::Semi | Token::VLBrace));
-        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == "macro");
+        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == Soft::Macro.word());
         let declared = is_macro
             && lower(tokens.get(i + 1))
             && tokens.get(i + 2).is_some_and(|t| t.node == Token::Where)

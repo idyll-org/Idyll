@@ -58,17 +58,17 @@ printInt n = putStrLn (showInt n)
 -- A value with no newline after it, as `display` writes it: `print 42`
 -- writes `42`, and `print "hi"` writes `hi`, not `"hi"`.
 @pub
-print : {a : Type} -> Display a => (value : [] a) -> () ! Console
+print : {a : Type} -> Display a => a -> () ! Console
 print value = putStr (display value)
 
 -- `print`, then a newline.
 @pub
-println : {a : Type} -> Display a => (value : [] a) -> () ! Console
+println : {a : Type} -> Display a => a -> () ! Console
 println value = putStr (display value ++ "\n")
 
 -- A value and a newline, to standard error.
 @pub
-eprintln : {a : Type} -> Display a => (value : [] a) -> () ! Console
+eprintln : {a : Type} -> Display a => a -> () ! Console
 eprintln value = putErr (display value ++ "\n")
 
 -- Each string on a line of its own.
@@ -90,7 +90,7 @@ printBool b = putStrLn (if b then "True" else "False")
 
 -- `message` with no newline after it, then a line read.
 @pub
-prompt : {a : Type} -> Display a => (message : [] a) -> Maybe String ! Console
+prompt : {a : Type} -> Display a => a -> Maybe String ! Console
 prompt message = let u = print message in readLine ()
 
 -- The next line, or `fallback` at the end of the input.
@@ -119,8 +119,8 @@ promptUntil
    : {a b c : Type}
   -> Display a
   => Display b
-  => (message : [] a)
-  -> (retry : [] b)
+  => a
+  -> b
   -> (String -> Maybe c ! Console)
   -> Maybe c ! {Console, Div}
 promptUntil message retry parse =

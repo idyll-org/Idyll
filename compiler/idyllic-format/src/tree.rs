@@ -13,6 +13,7 @@
 //! around it, and otherwise into the node being read.
 
 use idyllic_layout::LayoutOutput;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::{LexOutput, Token};
 
 /// What a node or a token is, as far as a formatter's rules can tell. Every
@@ -516,8 +517,8 @@ impl Reader {
         matches!(self.nth(n), Some(Token::OpIdent(_) | Token::ConOpIdent(_) | Token::BacktickIdent(_) | Token::And | Token::Or))
     }
 
-    fn at_word(&self, word: &str) -> bool {
-        matches!(self.nth(0), Some(Token::LowerIdent(w)) if w == word)
+    fn at_soft(&self, k: Soft) -> bool {
+        matches!(self.nth(0), Some(Token::LowerIdent(w)) if w == k.word())
     }
 
     /// Where reading stopped.
@@ -639,9 +640,9 @@ impl Reader {
                 _ if r.macro_decl_at() => r.macro_decl(),
                 _ if r.macro_call_at(0) && r.call_is_item() => r.macro_call(),
                 _ if r.fixity_at() => r.fixity_decl(),
-                _ if r.at_word("record") && r.nth_upper(1) => r.record_decl(),
-                _ if r.at_word("trait") && r.nth_upper(1) => r.trait_decl(),
-                _ if r.at_word("instance") && (r.nth_upper(1) || r.nth_lower(1)) => r.instance_decl(),
+                _ if r.at_soft(Soft::Record) && r.nth_upper(1) => r.record_decl(),
+                _ if r.at_soft(Soft::Trait) && r.nth_upper(1) => r.trait_decl(),
+                _ if r.at_soft(Soft::Instance) && (r.nth_upper(1) || r.nth_lower(1)) => r.instance_decl(),
                 _ => r.line(),
             }
         })
@@ -707,7 +708,7 @@ impl Reader {
     /// Whether a pattern macro's declaration starts here: `macro name where`
     /// and a block laid out by its lines.
     fn macro_decl_at(&self) -> bool {
-        self.at_word("macro") && self.nth_lower(1) && self.nth_is(2, Token::Where) && self.nth_is(3, Token::VLBrace)
+        self.at_soft(Soft::Macro) && self.nth_lower(1) && self.nth_is(2, Token::Where) && self.nth_is(3, Token::VLBrace)
     }
 
     /// `macro name where` and its rules, to the layout's close of their block.
@@ -1171,7 +1172,7 @@ impl Reader {
 
     /// Whether a fixity declaration starts here: `infixl` before a number.
     fn fixity_at(&self) -> bool {
-        ["infixl", "infixr", "infix"].iter().any(|w| self.at_word(w)) && matches!(self.nth(1), Some(Token::Int(_)))
+        [Soft::Infixl, Soft::Infixr, Soft::Infix].iter().any(|k| self.at_soft(*k)) && matches!(self.nth(1), Some(Token::Int(_)))
     }
 
     /// `infixl 6 <+>, (<->)`

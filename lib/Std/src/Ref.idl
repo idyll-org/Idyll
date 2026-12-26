@@ -53,7 +53,7 @@ modify r f = setRef r (f (getRef r))
 
 -- `x` put in the cell, and what it held given back.
 @pub
-swap : {a : Type} -> Ref a -> (x : [] a) -> a ! Mut
+swap : {a : Type} -> Ref a -> a -> a ! Mut
 swap r x =
   let old = getRef r
       ignored = setRef r x
