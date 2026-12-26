@@ -566,7 +566,8 @@ checkEntry (Base base ctx00) deps o entry =
                  ckTc = t,
                  ckCtx = ctx,
                  ckProgram = (case body of {
-                   Just (c, q) -> Just (withoutAround t (wrapAllLets c (justs wraps))); Nothing -> Nothing }),
+                   Just (c, q) -> Just (withoutAround t (wrapAllLets c (justs wraps))); Nothing ->
+                     Nothing }),
                  ckBodyType = (case body of {
                    Just (c, q) -> Just (withoutAround t q); Nothing -> Nothing }),
                  ckRanMain = ranMain,
