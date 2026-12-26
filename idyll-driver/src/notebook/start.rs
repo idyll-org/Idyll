@@ -70,6 +70,9 @@ pub struct Start {
     /// whether letters are typed at the prompt; if not (after Esc), `h`
     /// `j` `k` `l` choose, as the arrows do
     typing: bool,
+    /// whether a click opened this screen and the mouse has not moved since,
+    /// so that the second of a double click opens nothing on it
+    just_clicked: bool,
     prompt: Prompt,
     answer: Option<(String, String)>,
     message: String,
@@ -114,6 +117,7 @@ impl Start {
             rows: Rect::default(),
             top: 0,
             typing: true,
+            just_clicked: false,
             prompt: Prompt::default(),
             answer: None,
             message: String::new(),
@@ -144,6 +148,13 @@ impl Start {
     #[cfg(test)]
     pub fn recent_in(mut self, file: PathBuf) -> Self {
         self.recent = Some(file);
+        self
+    }
+
+    /// Opened from another start screen, by a click it may be: the next one,
+    /// if the mouse has not moved, only chooses.
+    pub fn after_click(mut self) -> Self {
+        self.just_clicked = true;
         self
     }
 
@@ -241,9 +252,11 @@ impl Start {
             if click {
                 self.message = format!("kept {}", Self::file_name(path));
                 self.deleting = None;
+                self.backspace_asks = true;
             }
             return step;
         }
+        let second = std::mem::take(&mut self.just_clicked) && click;
         let last = self.items.len().saturating_sub(usize::from(self.rows.height)).max(self.first());
         match mouse.kind {
             MouseEventKind::ScrollDown if self.rows.contains(at) => self.top = (self.top + 1).min(last),
@@ -254,7 +267,9 @@ impl Start {
         }
         if let Some(i) = self.item_at(at) {
             self.choose(i);
-            if click {
+            // (a Backspace now is about what the mouse chose, not the prompt)
+            self.backspace_asks = true;
+            if click && !second {
                 step.chosen = Some(self.items[i].clone());
             }
         }
@@ -429,10 +444,12 @@ impl Start {
 
     pub fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        // (an answer leaves room for what is chosen from)
+        let room = usize::from(area.height).saturating_sub(14).clamp(1, 7);
         let below: Vec<Line<'static>> = match &self.answer {
             Some((entry, said)) => {
                 let mut out = vec![Line::styled(format!("─ > {entry} {}", "─".repeat((area.width as usize).saturating_sub(entry.len() + 5))), self.dim())];
-                out.extend(said.trim_end().lines().take(7).map(|l| Line::raw(format!(" {l}"))));
+                out.extend(said.trim_end().lines().take(room).map(|l| Line::raw(format!(" {l}"))));
                 out
             }
             None => Vec::new(),
@@ -456,6 +473,11 @@ impl Start {
             self.draw_lessons(frame, body);
         } else {
             self.places = Places::new(body, self.items.len() - BOXES);
+            if self.selected >= BOXES && self.places.list.height < 3 {
+                // no room for both: only the list, while a notebook is chosen
+                self.places.boxes = [Rect::default(); BOXES];
+                self.places.list = body;
+            }
             for i in 0..BOXES {
                 self.draw_box(frame, i);
             }
@@ -890,12 +912,54 @@ mod tests {
             assert_eq!(mouse_on(&mut s, size, "Learn Dependent Types", CLICK).chosen, Some(Item::Learn), "{size:?}");
             assert_eq!(mouse_on(&mut s, size, "Book2", CLICK).chosen, Some(Item::Open(PathBuf::from("/nowhere/books/Book2.lidl"))), "{size:?}");
             // the title is on nothing
-            assert!(mouse_on(&mut s, size, "notebooks", CLICK).chosen.is_none());
+            assert!(mouse_on(&mut s, size, "Recent notebooks", CLICK).chosen.is_none());
             assert_eq!(chosen(&s), "Book2");
         }
         let mut c = Start::contents(Vec::new()).plain();
         let second = &crate::notebook::learn::course().lessons[1].title;
         assert_eq!(mouse_on(&mut c, (100, 30), second, CLICK).chosen, Some(Item::Lesson(1)));
+    }
+
+    #[test]
+    fn the_second_of_a_double_click_opens_nothing_on_the_screen_the_first_opened() {
+        let second = &crate::notebook::learn::course().lessons[1].title;
+        let opened = || Start::contents(Vec::new()).plain().after_click();
+        let mut c = opened();
+        assert!(mouse_on(&mut c, (100, 30), second, CLICK).chosen.is_none());
+        assert_eq!(mouse_on(&mut c, (100, 30), second, CLICK).chosen, Some(Item::Lesson(1)), "only the first");
+        let mut c = opened();
+        mouse_on(&mut c, (100, 30), second, MouseEventKind::Moved);
+        assert_eq!(mouse_on(&mut c, (100, 30), second, CLICK).chosen, Some(Item::Lesson(1)), "and not once it moves");
+    }
+
+    #[test]
+    fn backspace_asks_about_a_notebook_the_mouse_chose_after_typing() {
+        let mut s = over(2);
+        s.key(key(KeyCode::Char('x')));
+        s.key(key(KeyCode::Backspace));
+        mouse_on(&mut s, (100, 26), "Book2", MouseEventKind::Moved);
+        s.key(key(KeyCode::Backspace));
+        assert!(asked(&mut s));
+        mouse_on(&mut s, (100, 26), "Tour", CLICK);
+        assert!(!asked(&mut s));
+        s.key(key(KeyCode::Backspace));
+        assert!(asked(&mut s), "and again, the click having been the answer");
+    }
+
+    #[test]
+    fn an_answer_leaves_the_notebook_chosen_on_the_screen() {
+        for (width, height) in [(60, 16), (40, 14), (60, 10), (80, 12), (50, 8)] {
+            let mut s = over(9);
+            s.reply(Reply::Answered { entry: "xs".into(), said: "a\n".repeat(20), declares: false });
+            at(&mut s, width, height);
+            s.key(key(KeyCode::Tab));
+            for _ in 0..9 {
+                let rows = at(&mut s, width, height);
+                assert!(rows.iter().any(|r| r.contains(&format!("› {}", chosen(&s)))), "{width}x{height}:\n{}", rows.join("\n"));
+                s.key(key(KeyCode::Down));
+            }
+            assert!(s.selected < BOXES || s.places.beside, "on to the boxes again");
+        }
     }
 
     #[test]

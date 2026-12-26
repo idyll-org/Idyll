@@ -332,9 +332,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         Some(Item::New) => next = Some(new_notebook(opts)),
                         Some(Item::Learn) => {
                             let _ = to_worker.send(start.load());
-                            *start = plain_if(opts, Start::contents(learn::done()));
+                            *start = plain_if(opts, Start::contents(learn::done())).after_click();
                         }
-                        Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())),
+                        Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())).after_click(),
                         Some(Item::Lesson(n)) => next = Some(lesson(opts, n)),
                         Some(Item::Open(path)) => {
                             next = Some(if idyllic::literate::is_literate(&path) {
@@ -424,6 +424,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
         }
     })();
     execute!(out, event::DisableMouseCapture, cursor::SetCursorStyle::DefaultUserShape, cursor::Show, terminal::LeaveAlternateScreen)?;
+    // what the mouse did last may still be on its way, and is not for the
+    // line REPL, or the shell, to read as typed
+    while event::poll(Duration::from_millis(10)).unwrap_or(false) && event::read().is_ok() {}
     terminal::disable_raw_mode()?;
     result
 }
