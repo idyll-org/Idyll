@@ -19,13 +19,14 @@ length u
   | bool () = withDefault 0 (element (V.fromList #[32, 64, 1024, 1056, 2048])) - 1 + between 0 3
   | otherwise = between 0 40
 
--- What can be done to a vector.
+-- What can be done to a vector. Pushes and pops come in runs, since it takes a
+-- node's worth of them to fill a buffer at an end, or to come to the end of one.
 @derive(Debug)
 data Step
   = PushBack Int
-  | PopBack
+  | PopBack Int
   | PushFront Int
-  | PopFront
+  | PopFront Int
   | Set Int Int
   | Take Int
   | Drop Int
@@ -44,12 +45,17 @@ index u
   | bool () = length ()
   | otherwise = between (0 - 2) 45
 
+run : () -> Int ! Gen
+run u
+  | bool () = 1
+  | otherwise = between 1 80
+
 step : () -> Step ! Gen
 step u
-  | kind < 4 = PushBack (between 0 100)
-  | kind < 7 = PopBack
-  | kind == 7 = PushFront (between 0 100)
-  | kind < 10 = PopFront
+  | kind < 3 = PushBack (run ())
+  | kind < 5 = PopBack (run ())
+  | kind < 7 = PushFront (run ())
+  | kind < 10 = PopFront (run ())
   | kind == 10 = Set (index ()) (between 0 100)
   | kind == 11 = Take (index ())
   | kind == 12 = Drop (index ())
@@ -66,13 +72,20 @@ step u
 counted : Int -> List Int
 counted k = M.count 0 k |> M.each (\i -> 3 * i + 1)
 
+-- `f` of `v` with `k - 1`, and of that with one less, down to 0.
+@terminating
+again : Int -> (Vector Int -> Int -> Vector Int) -> Vector Int -> Vector Int
+again k f v
+  | k <= 0 = v
+  | otherwise = again (k - 1) f (f v (k - 1))
+
 onVector : Vector Int -> Step -> Vector Int
 onVector v s =
   case s of
-    PushBack x -> V.pushBack v x
-    PopBack -> V.popBack v
-    PushFront x -> V.pushFront v x
-    PopFront -> V.popFront v
+    PushBack k -> again k (\w i -> V.pushBack w i) v
+    PopBack k -> again k (\w i -> V.popBack w) v
+    PushFront k -> again k (\w i -> V.pushFront w i) v
+    PopFront k -> again k (\w i -> V.popFront w) v
     Set i x -> V.set v i x
     Take n -> V.take v n
     Drop n -> V.drop v n
@@ -86,10 +99,10 @@ onVector v s =
 onList : List Int -> Step -> List Int
 onList xs s =
   case s of
-    PushBack x -> M.join xs (x :: Nil)
-    PopBack -> M.firsts xs (M.size xs - 1)
-    PushFront x -> x :: xs
-    PopFront -> M.past xs 1
+    PushBack k -> M.join xs (M.count 0 k |> M.backward)
+    PopBack k -> M.firsts xs (M.size xs - k)
+    PushFront k -> M.join (M.count 0 k) xs
+    PopFront k -> M.past xs k
     Set i x -> M.put xs i x
     Take n -> M.firsts xs n
     Drop n -> M.past xs n
