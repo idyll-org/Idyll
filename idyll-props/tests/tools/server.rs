@@ -104,10 +104,11 @@ impl Editor {
     }
 
     /// The next thing the server says, while we wait for `what`. One that
-    /// says nothing for two minutes is stuck, and the cases after this one
-    /// are asked of another.
+    /// says nothing for ten minutes is stuck, and the cases after this one
+    /// are asked of another. (On a machine with much else to do, it has
+    /// taken more than two.)
     fn next(&mut self, what: &str) -> Value {
-        let m = self.from.recv_timeout(Duration::from_secs(120)).unwrap_or_else(|why| {
+        let m = self.from.recv_timeout(Duration::from_secs(600)).unwrap_or_else(|why| {
             let status = self.child.try_wait();
             *self = Editor::start();
             panic!("no {what} from the server: {why} ({status:?})")
