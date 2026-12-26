@@ -1,5 +1,5 @@
--- `Std.Time`'s dates against a calendar kept by counting: the days of each
--- month and which years are leap ones, a day at a time.
+-- `Std.Time`'s dates against a calendar of our own: which years are leap
+-- ones, and the days of the months before a date, counted a month at a time.
 
 use StdProperties (forEvery)
 use StdProperties.Strings (integer)

@@ -163,7 +163,7 @@ impl Edit {
             InModule | InFile | InPackage => return housed(self.how, w, at).map(Done::Housed),
             SetOut => idyllic_format::format(&w.text).ok().filter(|t| *t != w.text)?,
         };
-        Some(Done::Text(text))
+        (text != w.text).then_some(Done::Text(text))
     }
 }
 
@@ -373,9 +373,10 @@ fn signed(w: &Written, at: usize) -> Option<Done> {
     let typed = |i: Item| {
         let name = i.defines.as_ref()?;
         let ty = types.get(name)?.clone();
+        let from_std = |ty: &str, x: &str| x.starts_with(|c: char| c.is_ascii_lowercase()) && w.signature(x).is_none() && !binds(ty, x);
         // (what is unknown yet or has no name a program could use, and what
         // is given to what takes it implicitly, which is shown with no braces)
-        let said = !ty.contains(['?', '#', '\n', '\\']) && !ty.contains("(instance ") && !words(&ty).any(|x| x == "_" && !ty.contains("(_ : ") || implicit(w, x));
+        let said = !ty.contains(['?', '#', '\n', '\\']) && !ty.contains("(instance ") && !words(&ty).any(|x| x == "_" && !ty.contains("(_ : ") || implicit(w, x) || from_std(&ty, x));
         // (nor a constructor by its bare name, where that is not in scope)
         let bare = |d: &idyllic_ast::Data| !w.text.contains(&format!("use {}.*", d.name.node)) && d.ctors.iter().any(|(c, _)| words(&ty).any(|x| x == c.node) && c.node != d.name.node);
         (said && !w.program.datas.iter().any(|d| bare(&d.node))).then_some((i, ty))
@@ -390,7 +391,8 @@ fn signed(w: &Written, at: usize) -> Option<Done> {
         ty = ty.replacen("(_ : ", &format!("({name} : "), 1);
         called.push((name, "_".to_string()));
     }
-    let done = |text| Some(Done::Renamed { text, called });
+    // (what it has already is no change)
+    let done = |text: String| (text != w.text).then_some(Done::Renamed { text, called });
     let name = item.defines?;
     if let Some(old) = w.signature(&name) {
         return done(w.put(w.whole(old.span), &ty));
@@ -402,6 +404,12 @@ fn signed(w: &Written, at: usize) -> Option<Done> {
     // (an attribute goes before both)
     let before = w.at(item.span).split_inclusive('\n').take_while(|l| l.starts_with('@')).map(str::len).sum::<usize>();
     done(w.put(Span::at(item.span.start + before), &format!("{name} : {ty}\n")))
+}
+
+/// Whether the type shown binds `x`: a function in it that is not the
+/// program's own is Std's, and may take what is not written.
+fn binds(ty: &str, x: &str) -> bool {
+    ["(", "{", " "].iter().any(|before| ty.contains(&format!("{before}{x} :")))
 }
 
 /// Whether something of the program's own called `x` takes what is not

@@ -250,4 +250,5 @@ eithersAreSorted u =
         _ =
           assertEq (ls, rs) (E.lefts es, E.rights es) "`partitionEithers`, against `lefts` and `rights`"
         _ = assertEq (M.size ls + M.size rs) (M.size es) "none lost"
-    in assertEq (M.each E.Either.Left (E.lefts es)) (M.keep E.isLeft es) "`lefts`, in order")
+        _ = assertEq (M.each E.Either.Left (E.lefts es)) (M.keep E.isLeft es) "`lefts`, in order"
+    in assertEq (M.each E.Either.Right (E.rights es)) (M.keep E.isRight es) "`rights`, in order")

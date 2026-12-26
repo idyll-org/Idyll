@@ -16,7 +16,7 @@ use proptest::test_runner::{Config, RngSeed, TestCaseError, TestError, TestRunne
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -48,30 +48,49 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// How long one program may take before it is said to be stuck.
+/// How long reading or checking one program may take before it is said to be
+/// stuck.
 const STUCK: Duration = Duration::from_secs(120);
 
-/// `f` of `what`, which is shown, and the run stopped, if it does not end:
-/// a hang would else be told only by the job's own limit, which names no
-/// program.
-fn watched<T>(test: &str, what: &str, f: impl FnOnce() -> T) -> T {
-    static RUNNING: OnceLock<Mutex<HashMap<ThreadId, (Instant, String)>>> = OnceLock::new();
+/// The same of a case of any property, which may build many programs and run
+/// them.
+const CASE_STUCK: Duration = Duration::from_secs(900);
+
+/// What a thread is at: until when it may take, and what it is.
+type Running = Mutex<HashMap<ThreadId, (Instant, String)>>;
+
+/// `f` of `what`, which is shown, and the run stopped, if it does not end
+/// `within` so long: a hang would else be told only by the job's own limit,
+/// which names no program.
+fn watched<T>(test: &str, what: &str, within: Duration, f: impl FnOnce() -> T) -> T {
+    static RUNNING: OnceLock<Running> = OnceLock::new();
+    /// What the thread was at before, which it is at again after: if `f`
+    /// panics too.
+    struct Before(Option<(Instant, String)>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            let mut running = RUNNING.get().expect("it is made").lock().unwrap_or_else(PoisonError::into_inner);
+            let me = std::thread::current().id();
+            match self.0.take() {
+                Some(before) => running.insert(me, before),
+                None => running.remove(&me),
+            };
+        }
+    }
     let running = RUNNING.get_or_init(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(5));
-            let running = RUNNING.get().expect("it is made").lock().expect("not poisoned");
-            if let Some((_, what)) = running.values().find(|(since, _)| since.elapsed() > STUCK) {
-                eprintln!("still running after {STUCK:?}: {what}");
+            let running = RUNNING.get().expect("it is made").lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, what)) = running.values().find(|(until, _)| Instant::now() > *until) {
+                eprintln!("stuck: {what}");
                 std::process::abort();
             }
         });
         Mutex::default()
     });
-    let me = std::thread::current().id();
-    running.lock().expect("not poisoned").insert(me, (Instant::now(), format!("{test}, on\n--------\n{what}\n--------")));
-    let result = f();
-    running.lock().expect("not poisoned").remove(&me);
-    result
+    let now = (Instant::now() + within, format!("still running after {within:?}: {test}, on\n--------\n{what}\n--------"));
+    let _before = Before(running.lock().unwrap_or_else(PoisonError::into_inner).insert(std::thread::current().id(), now));
+    f()
 }
 
 /// How many cases a property really looked at, so that one that finds
@@ -119,8 +138,13 @@ fn said<T>(property: &impl Fn(T) -> Result<(), String>, value: T) -> Result<(), 
 
 /// Hold `property` to `cases` values `values` makes. The test fails with the
 /// smallest value it finds that it does not hold of, shown by `show`, and with
-/// how to run it again.
+/// how to run it again. A case that does not end stops the run, and is shown.
 pub fn holds<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::Value) -> String, property: impl Fn(&S::Value) -> Result<(), String>) {
+    let property = |v: &S::Value| watched(test, &format!("{}\n\n{}", show(v), again(test)), CASE_STUCK, || property(v));
+    run(test, cases, values, &show, property);
+}
+
+fn run<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::Value) -> String, property: impl Fn(&S::Value) -> Result<(), String>) {
     let mut runner = TestRunner::new(config(cases));
     let result = runner.run(&values, |v| said(&|v: &S::Value| property(v), &v).map_err(TestCaseError::fail));
     match result {
@@ -136,14 +160,14 @@ pub fn holds<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::V
 /// first line.
 pub fn holds_of_text(test: &str, cases: u32, edits: usize, property: impl Fn(&str) -> Result<(), String>) {
     let kind = |r: &Result<(), String>| r.as_ref().err().map(|why| why.lines().next().unwrap_or("").to_string());
-    let property = |text: &str| watched(test, text, || property(text));
+    let property = |text: &str| watched(test, text, STUCK, || property(text));
     let show = |m: &Mutant| {
         let text = m.text();
         let first = kind(&said(&property, text.as_str()));
         let small = mutate::minimized(&text, |t| kind(&said(&property, t)) == first);
         format!("on this, made smaller:\n--------\n{small}\n--------\n{small:?}\n(from {}, {} edits)", m.seed().name, m.edits.len())
     };
-    holds(test, cases, mutate::mutant(edits), show, |m| property(&m.text()));
+    run(test, cases, mutate::mutant(edits), show, |m| property(&m.text()));
 }
 
 /// Hold `property` to every one of `items`, and say how many it does not
@@ -153,7 +177,7 @@ pub fn each<'a, T: 'a>(test: &str, items: impl IntoIterator<Item = &'a T>, name:
     let mut wrong = Vec::new();
     for item in items {
         total += 1;
-        if let Err(why) = said(&|v: &T| watched(test, name(v), || property(v)), item) {
+        if let Err(why) = said(&|v: &T| watched(test, name(v), STUCK, || property(v)), item) {
             wrong.push(format!("{}: {why}", name(item)));
         }
     }

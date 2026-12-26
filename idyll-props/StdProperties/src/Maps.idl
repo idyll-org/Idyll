@@ -1,5 +1,5 @@
--- `Map` and `Set` against a sorted list, and `HashMap` and `HashTable`
--- against the same list in any order. Only what the modules give is used:
+-- `Map` and `Set` against a sorted list, and `HashMap` against the same list
+-- in any order (`HashTable` is in `Tables`). Only what the modules give is used:
 -- how a map is balanced is its own affair, and what holds here holds of any
 -- way it is done.
 
@@ -8,7 +8,6 @@ use StdProperties.Model as M
 use Std.Bool (not)
 use Std.Collections.HashMap (HashMap)
 use Std.Collections.HashMap as H
-use Std.Collections.HashTable as T
 use Std.Collections.Map (Map)
 use Std.Collections.Map as K
 use Std.Collections.Set (Set)
@@ -32,6 +31,7 @@ held : Int -> Maybe Int -> List (Int, Int) -> List (Int, Int)
 held key Nothing rows = rows
 held key (Just v) rows = (key, v) :: rows
 
+@pub
 found : Int -> List (Int, Int) -> Maybe Int
 found key Nil = Nothing
 found key ((k, v) :: rest)
@@ -46,6 +46,7 @@ valuesOf rows = M.each (\p -> case p of (k, v) -> v) rows
 
 -- --- the steps -----------------------------------------------------------------
 
+@pub
 @derive(Debug)
 data Step
   = Insert Int Int
@@ -60,6 +61,7 @@ use Step.*
 
 -- Few enough keys that most steps meet one that is there, and runs of them
 -- in order, which make a tree that does not balance itself a list.
+@pub
 step : () -> Step ! Gen
 step u
   | kind < 4 = Insert (key ()) (between 0 1000)
@@ -75,10 +77,12 @@ step u
 key : () -> Int ! Gen
 key u = between (0 - 30) 31
 
+@pub
 least : List (Int, Int) -> Int
 least Nil = 0
 least ((k, v) :: rest) = k
 
+@pub
 onRows : List (Int, Int) -> Step -> List (Int, Int)
 onRows rows s =
   case s of
@@ -89,6 +93,11 @@ onRows rows s =
     DeleteLeast -> altered (\old -> Nothing) (least rows) rows
     InsertRun k n -> M.count k n |> foldInto (\acc i -> altered (\old -> Just (i * i)) i acc) rows
     DeleteRun k n -> M.count k n |> foldInto (\acc i -> altered (\old -> Nothing) i acc) rows
+
+@pub
+rowsAfter : List (Int, Int) -> List Step -> List (Int, Int)
+rowsAfter rows Nil = rows
+rowsAfter rows (s :: rest) = rowsAfter (onRows rows s) rest
 
 -- The new value is given first, and the old, so that swapping them shows.
 withOld : Int -> Maybe Int -> Int
@@ -196,6 +205,7 @@ mapIsSortedPairs u =
 
 -- A `HashMap` keeps its entries in an order of its own, so what it lists is
 -- put in the order of the keys by the model before it is compared.
+@pub
 sorted : List (Int, Int) -> List (Int, Int)
 sorted Nil = Nil
 sorted ((k, v) :: rest) = altered (\old -> Just v) k (sorted rest)
@@ -259,69 +269,6 @@ hashMapKeepsKeysThatClash : () -> () ! {Test, Process}
 hashMapKeepsKeysThatClash u =
   forEvery 100 (\v -> V.toList (vector 25 step)) (\steps ->
     hashMapFollows Clash number Nil H.empty steps)
-
--- --- the table written in place --------------------------------------------------
-
-onTable : List (Int, Int) -> T.HashTable Int Int -> Step -> T.HashTable Int Int
-onTable rows t s =
-  case s of
-    Insert k v -> T.insert k v t
-    InsertWith k v -> T.insertWith (\(new : Int) (old : Int) -> new * 10 - old) k v t
-    Adjust k -> T.adjust k (\(v : Int) -> v * 2 + 1) t
-    Delete k -> T.delete k t
-    DeleteLeast -> T.delete (least rows) t
-    InsertRun k n -> insertAll (M.count k n) t
-    DeleteRun k n -> deleteAll (M.count k n) t
-
-insertAll : List Int -> T.HashTable Int Int -> T.HashTable Int Int
-insertAll Nil t = t
-insertAll (i :: rest) t = insertAll rest (T.insert i (i * i) t)
-
-deleteAll : List Int -> T.HashTable Int Int -> T.HashTable Int Int
-deleteAll Nil t = t
-deleteAll (i :: rest) t = deleteAll rest (T.delete i t)
-
--- What a lookup of each of `keys` finds, and then how many entries the
--- table says it has and what they are: a table is used up by being read
--- through, so all of it is asked at the end of the steps.
-answers
-   : List (Int, Int)
-  -> List Step
-  -> List Int
-  -> T.HashTable Int Int
-  -> (List (Int, Maybe Int), (Int, List (Int, Int)))
-answers rows (s :: rest) keys t = answers (onRows rows s) rest keys (onTable rows t s)
-answers rows Nil keys t = asked keys Nil t
-
-asked
-   : List Int
-  -> List (Int, Maybe Int)
-  -> T.HashTable Int Int
-  -> (List (Int, Maybe Int), (Int, List (Int, Int)))
-asked (k :: rest) acc t =
-  case T.lookup k t of (b, t2) -> let [answer] = b in asked rest ((k, answer) :: acc) t2
-asked Nil acc t =
-  case T.size t of (b, t2) -> let [n] = b in let [all] = T.entries t2 in (acc, (n, V.toList all))
-
-rowsAfter : List (Int, Int) -> List Step -> List (Int, Int)
-rowsAfter rows Nil = rows
-rowsAfter rows (s :: rest) = rowsAfter (onRows rows s) rest
-
-@test
-hashTableIsPairs : () -> () ! {Test, Process}
-hashTableIsPairs u =
-  forEvery 300 (\v -> V.toList (vector 40 step)) (\steps ->
-    let rows = rowsAfter Nil steps
-        every = M.count (0 - 32) 110
-    in case answers Nil steps every (T.new ()) of
-      (looked, (n, all)) ->
-        let _ =
-              assertEq (M.keep (\p ->
-                case p of
-                  (k, v) -> v != found k rows) looked) Nil "the keys whose `lookup` is wrong"
-            _ = assertEq n (M.size rows) "the size"
-            _ = assertEq (M.size all) n "how many it lists"
-        in assertEq (sorted all) rows "the entries")
 
 -- --- sets --------------------------------------------------------------------------
 

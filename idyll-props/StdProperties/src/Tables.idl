@@ -1,0 +1,69 @@
+-- `HashTable`, which is written in place, against the sorted list of pairs
+-- that `Maps` holds the others to. What a table's own functions give back is
+-- known here and nowhere else.
+
+use StdProperties (forEvery)
+use StdProperties.Maps (Step, found, least, onRows, rowsAfter, sorted, step)
+use StdProperties.Maps.Step.*
+use StdProperties.Model as M
+use Std.Collections.HashTable as T
+use Std.Collections.Vector as V
+use Std.Test (assertEq)
+use Std.Test.Property (vector)
+
+onTable : List (Int, Int) -> T.HashTable Int Int -> Step -> T.HashTable Int Int
+onTable rows t s =
+  case s of
+    Insert k v -> T.insert k v t
+    InsertWith k v -> T.insertWith (\(new : Int) (old : Int) -> new * 10 - old) k v t
+    Adjust k -> T.adjust k (\(v : Int) -> v * 2 + 1) t
+    Delete k -> T.delete k t
+    DeleteLeast -> T.delete (least rows) t
+    InsertRun k n -> insertAll (M.count k n) t
+    DeleteRun k n -> deleteAll (M.count k n) t
+
+insertAll : List Int -> T.HashTable Int Int -> T.HashTable Int Int
+insertAll Nil t = t
+insertAll (i :: rest) t = insertAll rest (T.insert i (i * i) t)
+
+deleteAll : List Int -> T.HashTable Int Int -> T.HashTable Int Int
+deleteAll Nil t = t
+deleteAll (i :: rest) t = deleteAll rest (T.delete i t)
+
+-- What a lookup of each of `keys` finds, and then how many entries the
+-- table says it has and what they are: a table is used up by being read
+-- through, so all of it is asked at the end of the steps.
+answers
+   : List (Int, Int)
+  -> List Step
+  -> List Int
+  -> T.HashTable Int Int
+  -> (List (Int, Maybe Int), (Int, List (Int, Int)))
+answers rows (s :: rest) keys t = answers (onRows rows s) rest keys (onTable rows t s)
+answers rows Nil keys t = asked keys Nil t
+
+asked
+   : List Int
+  -> List (Int, Maybe Int)
+  -> T.HashTable Int Int
+  -> (List (Int, Maybe Int), (Int, List (Int, Int)))
+asked (k :: rest) acc t =
+  case T.lookup k t of (b, t2) -> let [answer] = b in asked rest ((k, answer) :: acc) t2
+asked Nil acc t =
+  case T.size t of (b, t2) -> let [n] = b in let [all] = T.entries t2 in (acc, (n, V.toList all))
+
+@test
+hashTableIsPairs : () -> () ! {Test, Process}
+hashTableIsPairs u =
+  forEvery 300 (\v -> V.toList (vector 40 step)) (\steps ->
+    let rows = rowsAfter Nil steps
+        every = M.count (0 - 32) 110
+    in case answers Nil steps every (T.new ()) of
+      (looked, (n, all)) ->
+        let _ =
+              assertEq (M.keep (\p ->
+                case p of
+                  (k, v) -> v != found k rows) looked) Nil "the keys whose `lookup` is wrong"
+            _ = assertEq n (M.size rows) "the size"
+            _ = assertEq (M.size all) n "how many it lists"
+        in assertEq (sorted all) rows "the entries")

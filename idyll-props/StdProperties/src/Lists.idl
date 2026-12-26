@@ -142,18 +142,22 @@ vectorGoesThrough u =
         odd = \x -> not (even x)
         high = \x -> x > 97
         _ = assertEq (V.toList (V.zip v w)) (M.both xs ys) "zip"
-        _ = assertEq (V.unzip (V.zip v w)) (V.take v m, V.take w n) "unzip"
+        (left, right) = V.unzip (V.zip v w)
+        _ = assertEq (V.toList left, V.toList right) (M.firsts xs m, M.firsts ys n) "unzip"
         _ = assertEq (V.splitAt v i) (V.take v i, V.drop v i) "splitAt"
         _ = assertEq (V.toList (V.updateAt v i (\x -> 0 - x))) (updated xs i) "updateAt"
-        _ = assertEq (V.partition even v) (V.filter even v, V.filter odd v) "partition"
+        (evens, odds) = V.partition even v
+        _ = assertEq (V.toList evens, V.toList odds) (M.keep even xs, M.keep odd xs) "partition"
         _ = assertEq (V.sum v) (M.total xs) "sum"
         _ = assertEq (V.sumBy (\x -> x * 2) v) (M.total xs * 2) "sumBy"
         _ = assertEq (V.findIndex high v, V.find high v) (halves (M.firstOf high xs)) "find"
         _ =
           assertEq (V.append (V.takeWhile (\x -> x < 90) v) (V.dropWhile (\x -> x < 90) v)) v
                 "takeWhile, then dropWhile"
-        _ = assertEq (V.maximum v) (L.maximum xs) "maximum"
-        _ = assertEq (V.minimum v) (L.minimum xs) "minimum"
+        largest = M.foremost (\x y -> x > y) xs
+        smallest = M.foremost (\x y -> x < y) xs
+        _ = assertEq (V.maximum v, L.maximum xs) (largest, largest) "maximum"
+        _ = assertEq (V.minimum v, L.minimum xs) (smallest, smallest) "minimum"
         _ = assertEq (V.elem 97 v) (M.has 97 xs) "elem"
         _ = assertEq (V.notElem 97 v) (not (M.has 97 xs)) "notElem"
         _ = assertEq (V.toList (V.range (0 - 3) (m - 3))) (M.count (0 - 3) m) "range"

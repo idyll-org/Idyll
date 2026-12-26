@@ -4,7 +4,7 @@
 //! expression, and it is the same program: its syntax is compared.
 
 use idyll_props::read;
-use idyllic_ast::{Ctor, Decl, Icit, Ident, LPat, LTerm, Pat, Program, Rhs, Term};
+use idyllic_ast::{Ctor, Decl, Icit, Ident, LTerm, Pat, Program, Rhs, Term};
 use idyllic_lexer::token::Token;
 use idyllic_span::{LineIndex, Span};
 
@@ -333,11 +333,11 @@ impl Written {
         knows.then_some(At { ty: text, row })
     }
 
-    /// What is wanted, if a pattern binds none of the names in it.
-    fn not_hidden(&self, at: Option<At>, pat: &LPat) -> Option<At> {
+    /// What is wanted, if none of the names in it is one of `bound`.
+    fn not_hidden(&self, at: Option<At>, bound: &[String]) -> Option<At> {
         at.filter(|at| {
             let said = format!("{} {}", at.ty, at.row.as_deref().unwrap_or(""));
-            let hidden = binds(&pat.node).into_iter().any(|x| words(&said).any(|w| w == x));
+            let hidden = bound.iter().any(|x| words(&said).any(|w| w == x));
             !hidden
         })
     }
@@ -365,15 +365,19 @@ impl Written {
                     self.in_rhs(rhs, at, false, out);
                 }
             }
-            self.in_term(body, at.clone(), false, out);
+            let defined: Vec<String> = decls.iter().filter_map(|d| if let Decl::Def(x, ..) = &d.node { Some(x.node.clone()) } else { None }).collect();
+            self.in_term(body, self.not_hidden(at.clone(), &defined), false, out);
         }
         if before {
             out(e, at.as_ref(), whole);
         }
         match &e.node {
-            Term::Case(_, alts) => alts.iter().for_each(|a| self.in_rhs(&a.rhs, self.not_hidden(at.clone(), &a.pat), false, out)),
+            Term::Case(_, alts) => alts.iter().for_each(|a| self.in_rhs(&a.rhs, self.not_hidden(at.clone(), &binds(&a.pat.node)), false, out)),
             Term::Lam(_, body) => self.in_term(body, None, false, out),
-            Term::Handle(_, clauses) => clauses.iter().for_each(|c| self.in_term(&c.body, at.clone(), false, out)),
+            Term::Handle(_, clauses) => clauses.iter().for_each(|c| {
+                let given: Vec<String> = c.params.iter().map(|p| p.node.name.node.clone()).collect();
+                self.in_term(&c.body, self.not_hidden(at.clone(), &given), false, out);
+            }),
             Term::Cocase(alts) => alts.iter().for_each(|a| self.in_rhs(&a.rhs, None, false, out)),
             Term::App(_, a) => self.in_term(a, None, false, out),
             _ => {}

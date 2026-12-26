@@ -156,16 +156,26 @@ impl Editor {
         items.iter().map(|i| format!("{}  {}", word(i, "label"), word(i, "detail")).trim_end().to_string()).collect()
     }
 
-    /// What is wrong with each of `files`, once the server has been told
-    /// nothing for a while and has said it of them as they are now.
-    fn diagnostics(&mut self, files: &[&str]) -> Vec<Value> {
-        // whatever it said before it had read this far may be of the text before
+    /// What is wrong with each of `files`, each with the text it has, once the
+    /// server has been told nothing for a while and has said it of them as
+    /// they are now.
+    fn diagnostics(&mut self, files: &[(&str, &str)]) -> Vec<Value> {
+        // Whatever it said before it had read this far may be of the text
+        // before. It says a thing once, and may just have said this: a change
+        // to the same text makes it say it again, and look at nothing again.
         self.ask("textDocument/formatting", json!({ "textDocument": { "uri": "file:///nothing.idl" } }));
         self.published.clear();
-        while !files.iter().all(|f| self.published.iter().any(|(u, _)| u == f)) {
+        files.iter().for_each(|(f, text)| self.change(f, text));
+        while !files.iter().all(|(f, _)| self.published.iter().any(|(u, _)| u == f)) {
             self.next();
         }
-        files.iter().map(|f| self.published.iter().find(|(u, _)| u == f).expect("published").1.clone()).collect()
+        files.iter().map(|(f, _)| self.published.iter().find(|(u, _)| u == f).expect("published").1.clone()).collect()
+    }
+
+    /// Have the server forget what it has read of every package, the one with
+    /// this manifest among them: one that is closed it keeps, 31 MB of it.
+    fn forget(&mut self, manifest: &str) {
+        self.tell("workspace/didChangeWatchedFiles", json!({ "changes": [{ "uri": manifest, "type": 3 }] }));
     }
 
     /// Everything an editor asks of a file, with the cursor at each of `at`,
@@ -237,10 +247,10 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 /// A program, what is done to it, and where the cursor is after it.
-type Case = (usize, Vec<Step>, Vec<usize>);
+type Case = (u64, Vec<Step>, Vec<usize>);
 
 fn case() -> impl Strategy<Value = Case> {
-    (0..100_000usize, prop::collection::vec(step(), 1..5), prop::collection::vec(0..100_000usize, 4))
+    (any::<u64>(), prop::collection::vec(step(), 1..5), prop::collection::vec(0..100_000usize, 4))
 }
 
 /// `at`, each the start of a name of `text`'s code.
@@ -340,7 +350,7 @@ fn edited_is_fresh(
         between(editor, edited, i);
     }
     editor.open(fresh, last);
-    let wrong = editor.diagnostics(&[edited, fresh]);
+    let wrong = editor.diagnostics(&[(edited, last), (fresh, last)]);
     let last_code = code(last);
     let at = cursors(&last_code, at);
     let (was, is) = (editor.everything(edited, last, &at), editor.everything(fresh, last, &at));
@@ -412,7 +422,7 @@ fn an_edited_file_is_answered_about_as_one_just_opened() {
     let (dir, a, b) = two("edited");
     let editor = RefCell::new(Editor::take());
     let uris = (uri_of(&a.join("File.idl")), uri_of(&b.join("File.idl")));
-    let of = |(seed, steps, _): &Case| series(&seeds::short()[seed % seeds::short().len()].text, steps);
+    let of = |(seed, steps, _): &Case| series(&seeds::pick(*seed).text, steps);
     let reached = Reached::default();
     holds(test, 40, case(), |c| shown(&of(c), &c.2), |c| edited_is_fresh(&mut editor.borrow_mut(), (&uris.0, &uris.1), &of(c), &c.2, &reached, asked));
     editor.into_inner().give_back();
@@ -437,9 +447,8 @@ fn an_edited_literate_file_is_answered_about_as_one_just_opened() {
     let uris = (uri_of(&a.join("File.lidl")), uri_of(&b.join("File.lidl")));
     let of = |(seed, steps, _): &Case| -> Vec<String> {
         // (a program with a fence in it would end its cell)
-        let fits = |i: usize| !seeds::short()[i % seeds::short().len()].text.contains("```");
-        let seed = (*seed..).find(|i| fits(*i)).expect("a program");
-        series(&seeds::short()[seed % seeds::short().len()].text, steps).iter().map(|t| literate(t)).collect()
+        let fit = seeds::short().iter().filter(|s| !s.text.contains("```"));
+        series(&seeds::pick_of(fit, |s| &s.name, *seed).text, steps).iter().map(|t| literate(t)).collect()
     };
     let reached = Reached::default();
     // The file is analysed whole after each edit, as VS Code has it done by
@@ -500,13 +509,9 @@ fn an_edited_package_is_answered_about_as_one_just_opened() {
         format!("on\nMain.idl:\n{}\nShapes.idl:\n{}\nthese edits, in turn:\n{}\n(cursors {at:?})", MAINS[0], SHAPES[0], edits.iter().map(line).collect::<Vec<_>>().join("\n"))
     };
     let (round, both) = (Cell::new(0), Cell::new(0));
-    holds(test, 24, (edits, prop::collection::vec(0..100_000usize, 3)), show, |(edits, at)| {
-        let editor = &mut *editor.borrow_mut();
-        // a package is kept once read: one of its own for each case
-        round.set(round.get() + 1);
+    let case = |editor: &mut Editor, roots: &[PathBuf; 2], edits: &[(bool, usize)], at: &[usize]| {
         let mut files = Vec::new();
-        for of in [&a, &b] {
-            let root = of.join(format!("r{}", round.get()));
+        for root in roots {
             write(&root.join("Idyll.toml"), MANIFEST);
             write(&root.join("src/Main.idl"), MAINS[0]);
             write(&root.join("src/Shapes.idl"), SHAPES[0]);
@@ -528,7 +533,7 @@ fn an_edited_package_is_answered_about_as_one_just_opened() {
         for (uri, text) in files[1].iter().zip(now) {
             editor.open(uri, text);
         }
-        let all: Vec<&str> = files.iter().flatten().map(String::as_str).collect();
+        let all: Vec<(&str, &str)> = files.iter().flatten().map(String::as_str).zip(now.into_iter().chain(now)).collect();
         let wrong = editor.diagnostics(&all);
         let whole = now.iter().all(|t| parses(t));
         both.set(both.get() + usize::from(whole));
@@ -550,10 +555,24 @@ fn an_edited_package_is_answered_about_as_one_just_opened() {
                 return Err(format!("{} is not what it is of the package just opened\nedited: {:#}\nopened: {:#}", x.0, x.1, y.1));
             }
         }
-        for uri in all {
-            editor.close(uri);
-        }
         Ok(())
+    };
+    holds(test, 24, (edits, prop::collection::vec(0..100_000usize, 3)), show, |(edits, at)| {
+        let editor = &mut *editor.borrow_mut();
+        // a package is kept once read: one of its own for each case
+        round.set(round.get() + 1);
+        let roots = [&a, &b].map(|of| of.join(format!("r{}", round.get())));
+        let held = case(editor, &roots, edits, at);
+        for root in &roots {
+            for file in ["src/Main.idl", "src/Shapes.idl"] {
+                editor.close(&uri_of(&root.join(file)));
+            }
+        }
+        editor.forget(&uri_of(&roots[0].join("Idyll.toml")));
+        for root in &roots {
+            let _ = std::fs::remove_dir_all(root);
+        }
+        held
     });
     editor.into_inner().give_back();
     assert!(both.get() * 4 >= round.get(), "{test}: only {} of {} parsed", both.get(), round.get());

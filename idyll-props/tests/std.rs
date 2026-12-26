@@ -33,7 +33,7 @@ fn properties(of: Option<&str>) -> (String, usize) {
 /// The program run on `runtime`: `Err` is each test that failed, and what it
 /// said, or how the run ended if not by itself.
 fn ran(cut: &str, written: usize, runtime: Runtime) -> Result<(), String> {
-    let timeout = Some(Duration::from_secs(120 * check::times()));
+    let timeout = Some(Duration::from_secs(600 + 120 * check::times()));
     let ran = runtime::run(cut, &Running { runtime, timeout, ..Running::default() });
     let printed = ran.printed.replace("\r\n", "\n");
     if printed.contains(&format!("test result: ok. {written} passed; 0 failed")) {
