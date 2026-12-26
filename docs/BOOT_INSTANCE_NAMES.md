@@ -9,9 +9,8 @@ called after ..").
    the checker's dump, is `#instance@Trait-Type` rather than
    `#instance@<byte>`. The parser's key stays `#instance@<byte>`, and so do
    the parsed and renamed dumps.
-2. **Where.** `Check.idl`: `bindSymbols` (for the package's own instances and
-   for the prelude's, `pcSymbols`) and `bindLines`. Both have a binding whose
-   `bindId` text starts with `#instance@`. The name needs its checked type,
+2. **Where.** `Check.idl`: `bindSymbols` and `bindLines`. Both have a
+   binding whose `bindId` text starts with `#instance@`. The name needs its checked type,
    which `dump` reads with `recordedWithoutAround`. A module's qualifier goes
    in front as before: `Shows.#instance@App/Shows.Describe-Int`.
 3. **The name**, from the instance's `Core` type:
