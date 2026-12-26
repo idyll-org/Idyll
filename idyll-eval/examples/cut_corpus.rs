@@ -17,45 +17,43 @@
 //! computes: it lives here, beside the interpreter, so that no runtime is
 //! checked against itself. Programs with handlers of their own go in
 //! `handlers/`, those whose only effects are the world's in `world/`, and
-//! the rest in `pure/`; one that does not lower yet is listed, with why, in
+//! the rest in `pure/`; one that does not lower is listed, with why, in
 //! `not-lowered.txt`.
 
+use corpora::{FUEL, OPTIONS};
 use idyll_eval::EvalError;
-use idyllic::pipeline::{self, Mode, Options};
-use idyllic_diagnostics::OutputStyle;
+use idyllic::pipeline::{self, Mode};
 use idyllic_world::World;
 use std::path::PathBuf;
 
-/// Steps the interpreter is given, as `tests/spec.rs` gives them.
-const FUEL: u64 = 5_000_000;
-
-const CORPORA: [(&str, &str); 3] = [
-    ("handwritten", include_str!("../../compiler/idyllic/tests/corpus/handwritten.txt")),
-    ("exhaustive", include_str!("../../compiler/idyllic/tests/corpus/exhaustive.txt")),
-    ("tutorial", include_str!("../../compiler/idyllic/tests/corpus/tutorial.txt")),
-];
+#[path = "../tests/support/corpora.rs"]
+#[allow(dead_code)]
+mod corpora;
 
 #[path = "../../compiler/idyllic/tests/support/tutorial_examples.rs"]
 #[allow(dead_code)]
 mod tutorial_examples;
 
-/// What has been written, and what could not be.
-#[derive(Default)]
-struct Written {
-    counts: [usize; 3],
-    not_lowered: String,
+/// What is written of a program.
+enum Written {
+    /// nothing: it does not check, or running it comes to no answer
+    Nothing,
+    /// why it does not lower
+    NotLowered(String),
+    /// the group it goes in, its Cut, and what to expect
+    Cut { group: usize, cut: String, expect: String },
 }
+
+const GROUPS: [&str; 3] = ["pure", "world", "handlers"];
 
 fn main() {
     let Some(dir) = std::env::args().nth(1).map(PathBuf::from) else {
         eprintln!("usage: cut_corpus <directory>");
         std::process::exit(2);
     };
-    let opts = Options { debug: false, style: OutputStyle::PLAIN, live: false };
-    let mut written = Written::default();
     // what was written before goes first: a program the corpora no longer
     // give (or give under another name, as a tutorial example moved) is gone
-    for group in ["pure", "world", "handlers"] {
+    for group in GROUPS {
         for entry in std::fs::read_dir(dir.join(group)).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "cut" || e == "expect") {
@@ -63,61 +61,67 @@ fn main() {
             }
         }
     }
-    for (corpus, text) in CORPORA {
-        for (i, src) in text.replace("\r\n", "\n").split("\n%%%\n").enumerate() {
-            write(&dir, &format!("{corpus}-{i:04}"), src, &opts, &mut written);
-        }
+    let mut written: Vec<(String, Written)> = Vec::new();
+    for corpus in ["handwritten", "tutorial", "families", "idioms"] {
+        written.extend(corpora::each(corpora::corpus(corpus), |p| (p.name.clone(), what_is_written(&p.source))));
     }
     // and every entry of the tutorial's sessions that checks, as the program
     // the session has made by then
-    let markdown = include_str!("../../TUTORIAL.md").replace("\r\n", "\n");
-    let mut session = pipeline::Session::default();
-    let mut block = 0;
-    for ex in tutorial_examples::examples(&markdown) {
-        if ex.block != block {
-            session.reset();
-            block = ex.block;
-        }
-        let entered = session.enter_in(&ex.source, &opts, Mode::Lower);
-        if entered.output.has_errors() {
-            continue;
-        }
-        write(&dir, &format!("tutorial-md-{:04}", ex.line), &entered.source, &opts, &mut written);
+    let sessions = corpora::each(corpora::sessions(), |entries: &Vec<corpora::Program>| {
+        corpora::in_session(entries, |session, entry| {
+            let entered = session.enter_in(&entry.source, &OPTIONS, Mode::Lower);
+            // (compiled whole: an entry's own Cut names the session's earlier
+            // ones as packages of theirs)
+            let made = if entered.output.has_errors() { Written::Nothing } else { what_is_written(&entered.source) };
+            (entry.name.clone(), made)
+        })
+    });
+    written.extend(sessions.into_iter().flatten());
+    let mut counts = [0; 3];
+    let mut not_lowered = String::new();
+    for group in GROUPS {
+        std::fs::create_dir_all(dir.join(group)).expect("the directory can be made");
     }
-    std::fs::write(dir.join("not-lowered.txt"), &written.not_lowered).expect("the file can be written");
-    let [pure, world, handlers] = written.counts;
+    for (name, made) in &written {
+        match made {
+            Written::Nothing => {}
+            Written::NotLowered(why) => not_lowered.push_str(&format!("{name}: {why}\n")),
+            Written::Cut { group, cut, expect } => {
+                let at = dir.join(GROUPS[*group]);
+                std::fs::write(at.join(format!("{name}.cut")), cut).expect("the file can be written");
+                std::fs::write(at.join(format!("{name}.expect")), expect).expect("the file can be written");
+                counts[*group] += 1;
+            }
+        }
+    }
+    std::fs::write(dir.join("not-lowered.txt"), &not_lowered).expect("the file can be written");
+    let [pure, world, handlers] = counts;
     println!(
-        "{pure} pure programs, {world} with the world's effects, {handlers} with handlers, in {}; {} not lowered yet",
+        "{pure} pure programs, {world} with the world's effects, {handlers} with handlers, in {}; {} not lowered",
         dir.display(),
-        written.not_lowered.lines().count()
+        not_lowered.lines().count()
     );
 }
 
-/// One program, if it runs to an answer: its Cut, and what to expect.
-fn write(dir: &std::path::Path, name: &str, src: &str, opts: &Options, written: &mut Written) {
-    let out = pipeline::compile(src, opts);
+/// Program `src`, if it runs to an answer: its Cut, and what to expect.
+fn what_is_written(src: &str) -> Written {
+    let out = pipeline::compile(src, &OPTIONS);
     if out.has_errors() {
-        return;
+        return Written::Nothing;
     }
-    let Some(checked) = &out.checked else { return };
+    let Some(checked) = &out.checked else { return Written::Nothing };
     let mut world = World::captured();
     let result = idyll_eval::evaluate_in(checked, FUEL, &mut world);
     let printed = world.into_output();
     let (answer, exit) = match result {
-        Some(Ok(o)) => (o.answer.filter(|_| !out.ran_main), 0),
+        Some(Ok(o)) => (o.answer.filter(|_| !out.ran_main && !corpora::type_only(src)), 0),
         Some(Err(EvalError::Exited(code))) => (None, code),
         // (a program that runs out of steps, or stops, pins nothing down;
         // one that only declares has nothing to run)
-        _ => return,
+        _ => return Written::Nothing,
     };
-    let cut = match &out.cut {
-        Some(cut) => cut.clone(),
-        None => {
-            written.not_lowered.push_str(&format!("{name}: {}\n", out.not_lowered.join("; ")));
-            return;
-        }
-    };
-    let kind = match (cut.contains("handle {"), cut.contains("perform ")) {
+    let Some(cut) = &out.cut else { return Written::NotLowered(out.not_lowered.join("; ")) };
+    let group = match (cut.contains("handle {"), cut.contains("perform ")) {
         (true, _) => 2,
         (false, true) => 1,
         (false, false) => 0,
@@ -143,9 +147,5 @@ fn write(dir: &std::path::Path, name: &str, src: &str, opts: &Options, written: 
     if ["Random.", "Entropy.", "Time.now", "Time.monotonic"].iter().any(|op| cut.contains(&format!("perform idyll:Prelude/{op}"))) {
         expect.push_str("nondeterministic\n");
     }
-    let at = dir.join(["pure", "world", "handlers"][kind]);
-    std::fs::create_dir_all(&at).expect("the directory can be made");
-    std::fs::write(at.join(format!("{name}.cut")), cut).expect("the file can be written");
-    std::fs::write(at.join(format!("{name}.expect")), expect).expect("the file can be written");
-    written.counts[kind] += 1;
+    Written::Cut { group, cut: cut.clone(), expect }
 }
