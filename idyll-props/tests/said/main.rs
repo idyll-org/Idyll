@@ -120,6 +120,7 @@ fn every_snapshot_is_some_tests() {
     let wanted: BTreeSet<String> = names().into_iter().collect();
     let left: Vec<String> = there.difference(&wanted).map(|n| format!("  git rm idyll-props/tests/snapshots/{n}.snap")).collect();
     assert!(left.is_empty(), "no test writes these any more:\n{}", left.join("\n"));
-    let missing: Vec<&String> = wanted.difference(&there).collect();
+    // (one being written now may not be there yet)
+    let missing: Vec<&String> = wanted.difference(&there).filter(|_| std::env::var_os("INSTA_UPDATE").is_none()).collect();
     assert!(missing.is_empty(), "not written yet: {missing:?}. In idyll-props/:\n  INSTA_UPDATE=always cargo test --release --test said");
 }
