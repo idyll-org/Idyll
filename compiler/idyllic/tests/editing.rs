@@ -162,12 +162,12 @@ fn a_module_of_std_is_read_without_those_that_only_share_the_prelude() {
         assert!(modules.len() <= most, "{path} is read with {} modules", modules.len());
         assert!(analysis.diagnostics.is_empty(), "{path}: {:?}", analysis.diagnostics);
     }
-    // after an edit, its part alone is checked
+    // after an edit, its part alone is checked, once
     let mut edited = idyllic::stdlib::source();
     edited.modules[at("Maybe")].text.push_str("\nedited : Int\nedited = 1\n");
-    let before = memory.parts_checked();
+    let before = (memory.parts_checked(), memory.times_checked());
     editing::focus(&edited, Deps::default(), &mut memory, at("Maybe"));
-    assert_eq!(memory.parts_checked() - before, 1);
+    assert_eq!((memory.parts_checked() - before.0, memory.times_checked() - before.1), (1, 1));
 }
 
 /// An instance written after what needs it is found by checking the part
@@ -192,9 +192,8 @@ fn the_order_a_part_is_checked_in_is_found_once() {
     assert_eq!(check(colour, shade), (2, 0));
     assert_eq!(check(&format!("-- moved down\n\n{colour}"), shade), (1, 0));
     assert_eq!(check(colour, &format!("-- so is the instance\n\n{shade}")), (1, 0));
-    // `Paint`'s needs no other now: nothing takes what was taken
+    // `Paint`'s needs no other now, and may still come after it
     let named = colour.replace("= a == b", "= True");
-    assert_eq!(check(&named, shade), (2, 0));
     assert_eq!(check(&named, shade), (1, 0));
     // and one that is wrong is still wrong
     let gone = shade.replace("instance PartialEq Colour where\n  Red == Red = True\n  Blue == Blue = True\n  _ == _ = False\n", "");

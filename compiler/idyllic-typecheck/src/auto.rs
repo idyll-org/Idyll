@@ -440,7 +440,7 @@ impl Checker {
             let mark = self.mark();
             return match self.apply_candidate(ctx, node, core, ty, wanted, depth) {
                 Some(found) if self.errors.len() == mark.errors => {
-                    self.note_ahead(u);
+                    self.note_ahead(node, u);
                     Ok(found)
                 }
                 _ => {
@@ -461,7 +461,7 @@ impl Checker {
                 let core = self.called(ctx, u, core);
                 let found = self.apply_candidate(ctx, node, core, ty, wanted, depth);
                 if found.is_some() {
-                    self.note_ahead(u);
+                    self.note_ahead(node, u);
                 }
                 found.ok_or_else(|| TypeErrorKind::NoInstance { wanted: shown(), deep: false })
             }
