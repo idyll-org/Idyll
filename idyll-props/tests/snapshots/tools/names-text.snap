@@ -13,9 +13,9 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 1:13 uses type Shapes.Shape : Type
 1:20 uses trait Shapes.Sized : (a : Type) -> Type
 5:10 uses type Shapes.Shape : Type
-8:10 uses type Prelude.Int
-8:17 uses type Prelude.Int
+8:10 uses type Prelude.Int : Type
+8:17 uses type Prelude.Int : Type
 9:27 uses method Prelude.* : {a : Type} -> {auto self : Mul a} -> (_ : [1] a) -> (_ : [1] a) -> a
 11:7 uses type Prelude.List : (a : Type) -> Type
-11:12 uses type Prelude.Int
+11:12 uses type Prelude.Int : Type
 12:9 uses value Std.Collections.List.map : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e
