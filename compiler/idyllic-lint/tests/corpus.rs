@@ -17,7 +17,17 @@ use support::Checked;
 /// is not one: its fix changes the arithmetic on purpose (`a < 9 + 1` to
 /// `a <= 9`), and it is safe because a literal below the largest `Int` does
 /// not wrap, which its golden files show.
-const SAME_CUT: &[&str] = &["guards", "let-chain", "unused-binder", "default-grade"];
+const SAME_CUT: &[&str] = &["guards", "let-chain", "pipe", "unused-binder", "default-grade"];
+
+/// Whether this compiler lowers `x |> f` as the call `f x`
+/// (idyll-org/idyll#219). Before it does, a pipe is a call of the
+/// prelude's `|>` given `f` as a closure, so `pipe`'s fixes can't give the
+/// same Cut, and they are not compared: once #219 is in, they are.
+fn pipes_lowered_as_calls() -> bool {
+    let program = |main: &str| format!("inc : Int -> Int\ninc n = n + 1\n\n{main}\n");
+    let (piped, called) = (cut(&program("1 |> inc")), cut(&program("inc 1")));
+    piped.is_some() && piped == called
+}
 
 const CORPORA: &[&str] = &[
     include_str!("../../idyllic/tests/corpus/exhaustive.txt"),
@@ -106,10 +116,16 @@ fn each_program<R: Send>(f: impl Fn(&str) -> R + Sync) -> Vec<R> {
 
 #[test]
 fn every_safe_fix_in_the_corpora_gives_the_same_cut() {
+    let same_cut: Vec<&str> = if pipes_lowered_as_calls() {
+        SAME_CUT.to_vec()
+    } else {
+        eprintln!("pipes are not lowered as calls yet (idyll-org/idyll#219): `pipe` is not compared");
+        SAME_CUT.iter().copied().filter(|r| *r != "pipe").collect()
+    };
     // the rules that fixed it, whether it could be compared, and what is wrong
     let outcomes: Vec<(Vec<String>, bool, Option<String>)> = each_program(|src| {
         let mut found = lint(src, &Checked::new(src), &Config::default());
-        found.diagnostics.retain(|d| d.code.as_deref().is_some_and(|c| SAME_CUT.contains(&c)));
+        found.diagnostics.retain(|d| d.code.as_deref().is_some_and(|c| same_cut.contains(&c)));
         let safe = found.diagnostics.iter().filter(|d| d.fixes.iter().any(|f| f.applicability == Applicability::Safe));
         let rules: Vec<String> = safe.map(|d| d.code.clone().unwrap_or_default()).collect();
         if rules.is_empty() {

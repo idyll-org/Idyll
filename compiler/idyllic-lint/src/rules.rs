@@ -13,6 +13,7 @@ mod ctor_prefix;
 mod default_grade;
 mod guards;
 mod let_chain;
+mod pipe;
 mod repeated_path;
 mod unused_binder;
 
@@ -84,6 +85,13 @@ pub const RULES: &[Rule] = &[
         style: "\"`x < y + 1` is `x <= y`\"",
         anchor: "x--y--1-is-x--y",
         check: Some(compare_plus_one::check),
+    },
+    Rule {
+        name: "pipe",
+        summary: "a chain of calls on one value is written with `|>`",
+        style: "\"Pipes for a chain of calls on one value\"",
+        anchor: "pipes-for-a-chain-of-calls-on-one-value",
+        check: Some(pipe::check),
     },
     Rule {
         name: "unused-binder",

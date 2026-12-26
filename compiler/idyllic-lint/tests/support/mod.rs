@@ -65,6 +65,19 @@ impl Facts for Checked<'_> {
         analysis.grade_unneeded(Span::new(base + span.start, base + span.end))
     }
 
+    /// The file's own names and the prelude's, by the checker's catalog;
+    /// Std's, by what it compiled.
+    fn declared_type(&self, span: Span) -> Option<String> {
+        let analysis = self.analysed();
+        let checked = analysis.checked.as_ref()?;
+        let base = analysis.sources.file(0).base;
+        let o = analysis.occurrences.iter().find(|o| !o.binds && o.span.start <= base + span.start && o.span.end == base + span.end)?;
+        if let Some(d) = checked.catalog.iter().find(|d| d.unique == Some(o.unique)) {
+            return Some(d.ty.to_string());
+        }
+        idyllic::stdlib::compiled().constants.iter().find(|c| c.unique == o.unique).map(|c| c.ty.to_string())
+    }
+
     /// One file is the whole package, so every use is in it.
     fn uses_in_file(&self, binder: Span) -> Option<Vec<Span>> {
         let analysis = self.analysed();
