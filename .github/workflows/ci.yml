@@ -69,6 +69,18 @@ jobs:
       - name: Idyll code passes the swept lints
         working-directory: idyll-driver
         run: cargo run --locked --quiet -- lint --deny pipe ../lib ../examples ../bindings
+      # A release goes out without an Android build that fails, so whether
+      # `idyll` still builds for it is asked here: checked and not linked,
+      # which needs no NDK (clang assembles the one dependency not in Rust)
+      - name: It compiles for Android
+        working-directory: idyll-driver
+        env:
+          CC_aarch64_linux_android: clang
+          AR_aarch64_linux_android: ar
+          CFLAGS_aarch64_linux_android: --target=aarch64-linux-android24
+        run: |
+          rustup target add aarch64-linux-android
+          cargo check --locked --target aarch64-linux-android
 
   eval:
     name: The reference interpreter
