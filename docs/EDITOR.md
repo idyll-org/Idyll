@@ -552,12 +552,16 @@ module parses again.
   whole file as `idyll lint --fix` would write it (but for the package
   being checked again, which `--fix` does).
 - **Hover**: on a name, its type as the checker worked it out (or as the
-  package that gives it compiled it), what it is (`value`, `type`,
-  `constructor`, ... as `idyll names` has kinds), the module it is from if
-  it is not this one, and the `--` comment just above its declaration (above
-  its signature, for a value with one), in the package or in Std; a local's
-  comment is not looked for. Off a name, the type of the innermost term
-  over the cursor the checker gave one; over a space or a comment, nothing.
+  package that gives it compiled it), and so for a type its own
+  (`Int : Type`, `List : (a : Type) -> Type`, and `a : Type` for a
+  variable of a signature); what it is (`value`, `type`, `constructor`,
+  ... as `idyll names` has kinds, or `built-in type` for one of the
+  compiler's own); the module it is from if it is not this one; and the
+  `--` comment just above its declaration (above its signature, for a
+  value with one), in the package or in Std; a local's comment is not
+  looked for. Off a name, the type of the innermost term over the cursor
+  the checker gave one; over a space or a comment, nothing. VS Code leaves
+  room at the right of every hover, any language's, for its copy button.
 - **Definition**: where the name is bound: in the file, in another module
   of the package, or, for one from Std or the prelude, in its source,
   written out (once, unchanged after) to a directory of the user's cache

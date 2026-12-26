@@ -777,6 +777,13 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         let mut most = 0;
         while running.try_wait().expect("it runs").is_none() {
             let said = std::fs::read_to_string(&status).unwrap_or_default();
+            // (a process just started may still be seen with the memory of the
+            // one that started it, this test's, which is under that one's
+            // name: Linux tells the parent to go on before the child has let
+            // go of what the two share)
+            if !said.starts_with("Name:\tloop\n") {
+                continue;
+            }
             let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
             most = most.max(kb.unwrap_or(0));
             std::thread::sleep(std::time::Duration::from_millis(1));

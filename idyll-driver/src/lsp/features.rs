@@ -306,6 +306,9 @@ pub fn hover(at: &At) -> Value {
             if let Some(w) = whose {
                 out.push_str(&format!(" in `{w}`"));
             }
+        } else if let Some((_, k, _)) = names::builtin(u) {
+            // the compiler's own, in no module
+            out.push_str(&format!("\n\n*built-in {}*", k.as_str()));
         }
         let doc = match home_of(at, u).filter(|_| !kind.is_some_and(Kind::local)) {
             Some(Home::Module(m, span)) => doc_comment(&analysed_code(at.facts, m), span.0),
@@ -324,10 +327,14 @@ pub fn hover(at: &At) -> Value {
         return Value::Null;
     }
     match term_type(at) {
-        Some((span, ty)) => json!({
-            "contents": { "kind": "markdown", "value": format!("```idyll\n{ty}\n```") },
-            "range": lines.range(span),
-        }),
+        Some((span, ty)) => {
+            // (`Type` is a word of the language, but hovers as a type's name)
+            let shown = if at.text.get(span.0..span.1) == Some("Type") { format!("Type : {ty}") } else { ty };
+            json!({
+                "contents": { "kind": "markdown", "value": format!("```idyll\n{shown}\n```") },
+                "range": lines.range(span),
+            })
+        }
         None => Value::Null,
     }
 }

@@ -94,6 +94,10 @@ isSig : (i : Item) -> Bool
 isSig (Item.Decl (Sig f ty)) = True
 isSig _ = False
 
+isInstance : (i : Item) -> Bool
+isInstance (Instance ds name named) = True
+isInstance _ = False
+
 isUpperName : (x : String) -> Bool
 isUpperName x = stringByteLength x > 0 and stringByteAt x 0 >= 65 and stringByteAt x 0 <= 90
 
@@ -176,7 +180,7 @@ attributed attrs item =
       case nativeOf s item of
         Nothing -> Nothing
         Just item2 ->
-          if (s.sterm or s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport) and not (isSig item2)
+          if ((s.sterm and not (isSig item2 or isInstance item2)) or ((s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport) and not (isSig item2)))
             then Nothing
             else case visible s item2 of
               Nothing -> Nothing
@@ -1143,6 +1147,7 @@ empty =
     decls = Nil,
     vis = Nil,
     terminating = Nil,
+    judged = Nil,
     hints = Nil,
     matchPatterns = Nil,
     body = Nothing,
@@ -1237,11 +1242,15 @@ buildKept cfg a rest nested p =
       in buildFrom cfg Nothing rest nested p3
     Item.Use u -> buildFrom cfg Nothing rest nested { p | uses = snoc p.uses u }
     Fixity -> buildFrom cfg Nothing rest nested p
+    -- (an instance is a hint, unless it is named; and judged as any
+    -- definition is, unless `@terminating` vouches for it)
     Instance ds name named ->
       let p2 =
             { p | hints = (if named
               then p.hints
-              else snoc p.hints name), terminating = snoc p.terminating name, vis = (case a.avis of {
+              else snoc p.hints name), terminating = snoc p.terminating name, judged = (if a.aterm
+              then p.judged
+              else snoc p.judged name), vis = (case a.avis of {
               Just v -> snoc p.vis (name, v); Nothing -> p.vis }), decls = appendList p.decls ds }
       in buildFrom cfg Nothing rest nested p2
     Module name inner ->

@@ -402,13 +402,35 @@ unify t l t0 u0 =
     (Comp x e, Comp y f) -> unify t l x y and unify t l e f
     (Rigid k n sp, Rigid k2 n2 sp2) -> if k == k2 then unifySpine t l sp sp2 else rest t l a b t0 u0
     (Opaque x n sp, Opaque y n2 sp2) -> if x == y then unifySpine t l sp sp2 else rest t l a b t0 u0
-    (Flex m sp, Flex m2 sp2) -> if m == m2 then unifySpine t l sp sp2 else solve t l m sp u0
+    (Flex m sp, Flex m2 sp2) ->
+      if m == m2 then unifySpine t l sp sp2 else flexFlex t l m sp m2 sp2 t0 u0
     (Stuck h sp, Stuck h2 sp2) -> unify t l h h2 and unifySpine t l sp sp2
     (Prim p args, Prim p2 args2) ->
       if p == p2 and V.lengthL args == V.lengthL args2
         then unifyArgs t l args args2
         else rest t l a b t0 u0
     _ -> rest t l a b t0 u0
+
+-- Two different metas met. A grade being worked out from a definition's
+-- uses (a parameter whose signature says none) is settled from those uses
+-- alone: another meta met with it, as `|>`'s `r` is when the definition
+-- hands itself to `|>`, is solved by it, not it by that one, which nothing
+-- would settle. (The other way round, the left one is solved anyway.) Only
+-- if that one cannot be solved, its spine not a pattern, as before.
+flexFlex
+   : (t : Tc)
+  -> (l : Int)
+  -> (m : Int)
+  -> (sp : List Elim)
+  -> (m2 : Int)
+  -> (sp2 : List Elim)
+  -> (t0 : Value)
+  -> (u0 : Value)
+  -> Bool ! Checks
+flexFlex t l m sp m2 sp2 t0 u0
+  | M.member m2 (getRef t.inferred) = solve t l m sp u0
+  | M.member m (getRef t.inferred) = solve t l m2 sp2 t0 or solve t l m sp u0
+  | otherwise = solve t l m sp u0
 
 -- What is left once neither side's head matched the other's.
 rest
@@ -838,7 +860,7 @@ rowIsMany t types r =
     Value.Value.Row rr ->
       anyMany t types (V.appendL (secondsOf (V.rowLabels rr)) (secondsOf (V.rowTails rr)))
     Opaque u n sp ->
-      (case M.lookup u (getRef t.constants) of { Just ty -> neutralMany t ty sp; Nothing -> False })
+      (case E.constantAt t u sp of { Just (ty, sp2) -> neutralMany t ty sp2; Nothing -> False })
     Rigid k n sp ->
       (case T.typeAt types k of { Just (x, ty) -> neutralMany t ty sp; Nothing -> False })
     Flex m sp ->
@@ -876,8 +898,7 @@ sortOf t types v0 =
     Rigid k n sp ->
       (case T.typeAt types k of { Just (x, ty) -> neutralSort t ty sp; Nothing -> Nothing })
     Opaque u n sp ->
-      (case M.lookup u (getRef t.constants) of {
-        Just ty -> neutralSort t ty sp; Nothing -> Nothing })
+      (case E.constantAt t u sp of { Just (ty, sp2) -> neutralSort t ty sp2; Nothing -> Nothing })
     _ -> Nothing
 
 -- (Rust's `Option::max`: `None` is the least)
