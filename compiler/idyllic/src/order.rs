@@ -118,7 +118,10 @@ fn names(m: &Module) -> HashMap<usize, Name> {
     uniques.sort_unstable();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let named = uniques.into_iter().map(|(u, text)| {
-        let text = text.split_once("#instance@").map_or(text, |(path, _)| path);
+        let text = match text.split_once("#instance@") {
+            Some((path, at)) if at.bytes().all(|c| c.is_ascii_digit()) => path,
+            _ => text,
+        };
         let name = format!("{}.{text}", m.qualifiers.get(&u).map_or("", String::as_str));
         let nth = seen.entry(name.clone()).or_default();
         *nth += 1;
