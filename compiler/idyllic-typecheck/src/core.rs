@@ -777,7 +777,7 @@ impl Core {
 
     /// A lambda's body with its variable made `Var(j)` of the context the
     /// lambda is in.
-    fn instantiate(self: &Rc<Core>, j: usize, x: &str) -> Rc<Core> {
+    pub(crate) fn instantiate(self: &Rc<Core>, j: usize, x: &str) -> Rc<Core> {
         self.transform(0, &|c, d| match &**c {
             Core::Var(i, _) if *i == d => Some(Rc::new(Core::Var(j + d, x.to_string()))),
             Core::Var(i, n) if *i > d => Some(Rc::new(Core::Var(i - 1, n.clone()))),

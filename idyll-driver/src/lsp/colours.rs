@@ -36,6 +36,9 @@ fn token_type(name: &str) -> u32 {
 fn kind_token(k: Kind, name: &str, ty: Option<&str>) -> &'static str {
     match k {
         Kind::Parameter => "parameter",
+        // (an operator is one whether or not its type is known: the
+        // compiler's own, `++`, says none)
+        Kind::Let | Kind::Value if names::is_operator(name) => "function",
         // (a `let`'s or a `where`'s function is one, as at the top)
         Kind::Let if ty.is_some_and(|t| t.contains("->")) => "function",
         Kind::Pattern | Kind::Let | Kind::Instance => "variable",
@@ -456,8 +459,8 @@ impl Words<'_> {
             // (`..`, the `*` of grades), but where nothing is resolved: in
             // `infixl 6 <+>`, and in a text that does not parse.
             "OpIdent" | "ConOpIdent" => {
-                let in_fixity = self.leaves[..i].iter().rev().find(|l| l.kind == "Decimal" || l.ends_item()).is_some_and(|l| l.kind == "Decimal")
-                    && self.leaves[..i].iter().rev().take_while(|l| !l.ends_item()).last().is_some_and(|l| l.text.starts_with("infix"));
+                let first = (item_start(self.leaves, i)..i).find(|&j| !self.leaves[j].text.is_empty());
+                let in_fixity = matches!(first.and_then(|j| soft_at(self.leaves, j)), Some(Soft::Infixl | Soft::Infixr | Soft::Infix));
                 if in_fixity || !self.tree.errors.is_empty() { known().unwrap_or("operator") } else { "operator" }
             }
             _ if matches!(written, "True" | "False") => "boolean",

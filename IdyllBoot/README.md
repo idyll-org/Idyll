@@ -1,4 +1,4 @@
-# boot/: Idyll's compiler, in Idyll
+# IdyllBoot/: Idyll's compiler, in Idyll
 
 The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
 builds itself. It is the same compiler as the Rust one (`compiler/`),
@@ -25,9 +25,9 @@ come here (*front/'s features, to port*, below).
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
-tutorial's sessions), boot/'s own sources, and the corners of the lexical
+tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1938 programs (boot/'s sources grow
+checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
 with it), 153 corners of lexing and parsing, 110 of renaming, those 110
 with 28 more of dependency order, and 155 of checking; 29 of checking as
 Std, with Std's 64 modules; Std, as a package; 49 of checking with Std;
@@ -53,37 +53,37 @@ is shared*), each checked alone within a minute, and then compared.
 
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
 `== <file>`. `compiler/idyllic/tests/boot.rs`
-builds boot/ with the Rust compiler, as native code on Silo (`idyllic boot
+builds IdyllBoot/ with the Rust compiler, as native code on Silo (`idyllic boot
 -o ..`, which needs `silo` on the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
 written the same way, with the harness in `tests/support/differential.rs`.
 
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
-cd boot && idyll run -- tokens ../examples/hello/src/Main.idl
-cd boot && idyll run -- parse ../examples/hello/src/Main.idl
-cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
-cd boot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
-cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
-cd boot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
-cd boot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
-cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
-cd boot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast' $PWD/f.idl
-cd boot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
-cd boot && idyll run -- link --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
-cd boot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
-cd boot && idyll run -- held --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
-cd boot && idyll run -- cutheld $PWD/f.cut
-cd boot && idyll run -- cutread $PWD/f.cut
-cd boot && idyll run -- manifest $PWD/case.txt      # case.txt names a directory
-cd boot && idyll run -- semver $PWD/versions.txt   # a version or requirement a line
-cd boot && idyll run -- lock $PWD/Idyll.lock
-cd boot && idyll run -- workspace $PWD/case.txt     # find|load|select PATH .., add-member FILE M
-cd boot && idyll run -- resolve $PWD/case.txt       # entry PATH, feature F, release, cfg F, ..
-cd boot && idyll run -- cut $PWD/case.txt           # the same case: the Cut of the build
-cd boot && idyll run -- runcase $PWD/case.txt       # the same, run on Glade
-cd boot && idyll run -- build --emit cut $PWD/../examples/hello
-cd boot && idyll run -- run $PWD/../examples/hello -- Ada Grace
+cd IdyllBoot && idyll run -- tokens ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- parse ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd IdyllBoot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd IdyllBoot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd IdyllBoot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
+cd IdyllBoot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast' $PWD/f.idl
+cd IdyllBoot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd IdyllBoot && idyll run -- link --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- held --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- cutheld $PWD/f.cut
+cd IdyllBoot && idyll run -- cutread $PWD/f.cut
+cd IdyllBoot && idyll run -- manifest $PWD/case.txt      # case.txt names a directory
+cd IdyllBoot && idyll run -- semver $PWD/versions.txt   # a version or requirement a line
+cd IdyllBoot && idyll run -- lock $PWD/Idyll.lock
+cd IdyllBoot && idyll run -- workspace $PWD/case.txt     # find|load|select PATH .., add-member FILE M
+cd IdyllBoot && idyll run -- resolve $PWD/case.txt       # entry PATH, feature F, release, cfg F, ..
+cd IdyllBoot && idyll run -- cut $PWD/case.txt           # the same case: the Cut of the build
+cd IdyllBoot && idyll run -- runcase $PWD/case.txt       # the same, run on Glade
+cd IdyllBoot && idyll run -- build --emit cut $PWD/../examples/hello
+cd IdyllBoot && idyll run -- run $PWD/../examples/hello -- Ada Grace
 ```
 
 A package is named by a manifest: its name on the first line, then each
@@ -92,10 +92,10 @@ module's path in it (`-` for the root, first) and its file, a line each
 
 The options come after the pass, in any order. `--cfg KEY` is what `@cfg`
 conditions are tested against, written as `Cfg::key()` writes it
-(`os=..;arch=..;profile=..;backend=..;test=..;flags=a,b`); without it, boot/
+(`os=..;arch=..;profile=..;backend=..;test=..;flags=a,b`); without it, IdyllBoot/
 takes a fixed one (`Cfg.fixed`: Linux on x86_64, a debug build on Glade, not
 a test, no flags), which is what the tests give the Rust compiler too
-(`harness_cfg`), not the machine's, since boot/ cannot ask the machine yet.
+(`harness_cfg`), not the machine's, since IdyllBoot/ cannot ask the machine yet.
 The prelude, and a package named `Std`, are read with its platform alone
 (`Cfg::platform`). `--dir DIR` is where the files are, which `includeStr`
 reads beside; without it a path is taken as it is. A package's modules are
@@ -225,7 +225,7 @@ cleared by then): Std's `Attr (List Lit)` does not wait for `Term`, though
 `Lit` is one of `Term`'s constructors too.
 
 The Rust pass orders the whole module, the prelude's group with the
-program's; boot/'s renamer gives the program's part alone. All the
+program's; IdyllBoot/'s renamer gives the program's part alone. All the
 program's order wants of the prelude's is where its groups are, for a data
 type that mentions one of its definitions (`So (intNe 1 2)`): that is
 worked out once, from the prelude renamed as a program of its own after an
@@ -494,7 +494,7 @@ term was put off in is checked again from a copy of the checker taken
 before it, every name meaning what was chosen for it, and that check is the
 one kept (`checkedAgain`, counting the terms given a meaning in
 `Aside.aSettled`). A constructor in a pattern is the one of the type matched
-against. The Rust checker keeps what it chose by node, and boot/'s HIR has
+against. The Rust checker keeps what it chose by node, and IdyllBoot/'s HIR has
 no nodes: the renamer numbers each use of a name with several meanings
 instead, put in front of them, negative (`Hir.HTerm`), and the checker
 keeps its choices by that number (`Tc.overloads`). A module written inside
@@ -608,10 +608,10 @@ runtime's); what they use is used, as the program's expression's or
 *The harness*: Std is checked as one package called Std, its modules in
 the driver's order (the root, then each after those it uses: a module's
 instances are there for the searches of those that use it), by both
-checkers (`std_checked`; boot/: `IdyllBoot package`), and the two dumps
+checkers (`std_checked`; IdyllBoot/: `IdyllBoot package`), and the two dumps
 compared; each program that does not rename after the prelude alone is
 renamed as `Main` with Std as its dependency and checked against Std
-compiled (`typed`; boot/: `types --with`, which checks Std once, first, and
+compiled (`typed`; IdyllBoot/: `types --with`, which checks Std once, first, and
 keeps what it compiled to in memory). The programs of the corpus that
 use Std, some 140, refused by both before, now check. A search rolled back
 (`Elab.rollBack`) now gives up the terms it put off, as the Rust one
@@ -623,8 +623,8 @@ bound ones), a match's substitution built, or a context refined, is now
 kept as it grows (`Ctx.bound`, `Ctx.idEnv`, `State.Types`) or done from
 the first slot that changes. And `Std.Collections.Map` is a search tree
 that nothing balances, so keys added in order (metavariables, levels,
-uniques) made it a list: boot/ uses `OrdMap`, the same functions on an AVL
-tree. Std checks in boot/ in about half a minute (in Rust, in twelve
+uniques) made it a list: IdyllBoot/ uses `OrdMap`, the same functions on an AVL
+tree. Std checks in IdyllBoot/ in about half a minute (in Rust, in twelve
 seconds), and the corpus with it in a minute and a quarter.
 
 What is next: the checker is done, and the lowering to Cut (below); then
@@ -714,7 +714,7 @@ The natives the runtime has no primitive for (`lower/natives.rs`) are
 mutable ones, `stringByteAt`, `threadSpawn` told how the thread's answer
 is held, and the tuples `Std.Ffi` and `Std.Process` hand the runtime.
 
-What the Rust lowering refuses, boot/ refuses in the same words, `(not
+What the Rust lowering refuses, IdyllBoot/ refuses in the same words, `(not
 lowered)` and each, with the `def` it is in (`notLowered`, `refuse`,
 `untold`, `holds`). A program it lowers is held to its representations
 before it is given out (`Certain.idl`, `check.rs`'s `certain`): no
@@ -737,7 +737,7 @@ is `copies.rs`: each `def` followed for each set of descriptors it is
 called with and what it is given there, looking for a word given to
 `any`. And `CutRead.idl` is `parse.rs`, Cut's text read back, so that Cut
 written by hand can be checked as the lowering's is; a program's
-positions and names are read and left out, as boot/'s Cut has none, and
+positions and names are read and left out, as IdyllBoot/'s Cut has none, and
 what is not Cut is `(not read)`, without `parse.rs`'s message (it writes
 tokens as Rust's `Debug` does).
 
@@ -754,7 +754,7 @@ by hand to be wrong in each way the checks say (`CUT_CORNERS`),
 of those made wrong by writing one representation in it as another
 (`mutations`), which is where `certain` is shown to find what it should.
 
-Nothing of the corpus is left `(unsupported ..)`: boot/ agrees with the
+Nothing of the corpus is left `(unsupported ..)`: IdyllBoot/ agrees with the
 Rust lowering, byte for byte, on all 827 programs it lowers and the 21 it
 refuses. The natives only Std's `Ffi` and `Process` use, which no program
 of the corpus calls, are held to it in 2 corners (`LOWER_CORNERS`). What
@@ -840,7 +840,7 @@ program together.
   driver's do: the package at place k of the order at (k+1) *
   `PACKAGE_SLOT` (1 << 32, `incremental::slot`), whatever the packages
   before it came to. The first that does not compile stops the build.
-  (The driver compiles packages at once, on threads; boot/ one after
+  (The driver compiles packages at once, on threads; IdyllBoot/ one after
   another, which names them the same.)
 - A package's operators are grouped by what its modules, the prelude and
   the packages it depends on declare (`fixities`), two that disagree an
@@ -870,7 +870,7 @@ program together.
   `native.rs` runs it); `IdyllBoot run [--release] [DIR] [-- ARGS]` runs
   it, on Glade (`glade run`, what it printed, its answer and its exit told
   apart as `runtime::watched` and `Output::display` tell them) or as
-  Silo's executable. What boot/ makes goes in `target/<profile>/boot/`,
+  Silo's executable. What IdyllBoot/ makes goes in `target/<profile>/boot/`,
   beside what `idyll` makes, never over it.
 
 What is left out, as `(unsupported ..)`: a git dependency (as before); a
@@ -938,8 +938,8 @@ The order, each step checked before the next:
    Cut (done for the corpus).
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
-3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
-   builds boot/ again (stage 2); stage 2's Cut of boot/ is stage 1's,
+3. **Self-hosting.** The Rust compiler builds IdyllBoot/ (stage 1); stage 1
+   builds IdyllBoot/ again (stage 2); stage 2's Cut of IdyllBoot/ is stage 1's,
    byte for byte. From then on each release is built by the one before,
    with the Rust compiler as stage 0 until a release built without it has
    passed everything once.
@@ -950,7 +950,7 @@ behind the C interface they have now.
 
 ## Writing it
 
-boot/ is ordinary Idyll, and what writing a compiler in it turns up goes to
+IdyllBoot/ is ordinary Idyll, and what writing a compiler in it turns up goes to
 the language's roadmap. So far:
 
 - A `let` binding's next line goes on with it only if it is indented past
@@ -959,7 +959,7 @@ the language's roadmap. So far:
 - Every loop over an index is `! Div` (or `@terminating`): the checker sees
   a count up to a bound end only when the bound is tested in the same
   definition, and a lexer's bound is "the byte there is not one of these".
-- A native build of boot/ takes two minutes; it then parses all 1900
+- A native build of IdyllBoot/ takes two minutes; it then parses all 1900
   programs in eight seconds, and renames them in fifteen.
 - A `case` inside a `let` binding needs parentheses or braces: the `in`
   closes only the innermost block, which is the `case`'s.
@@ -971,7 +971,7 @@ the language's roadmap. So far:
   `via parser (\p -> ..)` works.
 - A constructor's field cannot be a tuple type written bare: `C (A, B)`.
 - A tuple was taken apart only by a `case` until lambdas and `let` took
-  patterns, `\(a, b) -> ..`, `let (a, b) = e in ..`; boot/ still has
+  patterns, `\(a, b) -> ..`, `let (a, b) = e in ..`; IdyllBoot/ still has
   `\(s : (Bool, Maybe a)) -> case s of ..` in places. A negative number
   was `0 - 1` until `-1` was one.
 - `++.` cannot be an operator's name.
@@ -1007,7 +1007,7 @@ the language's roadmap. So far:
   cell and a putting back of every one (`State.copyTc`, `restoreTc`), but
   for the flag that says the program is beyond the checker, which a trial
   must not lose.
-- A native build of boot/ with the checker takes six to eight minutes;
+- A native build of IdyllBoot/ with the checker takes six to eight minutes;
   checking all 1917 programs then takes about one.
 - `effect` is a keyword: it cannot name a variable (`eff`).
 - Two records with a field of one name (`Tc.effects`, `Usage.effects`)
@@ -1019,7 +1019,7 @@ the language's roadmap. So far:
   `aheads` too, and what the termination check's consing keeps; `Tc` has 59).
 - `Std.Collections.Map` is a binary search tree that nothing balances:
   keys added in order, as a counter gives them, make it a list, and each
-  lookup walks it. A checker's tables are keyed so; boot/ has its own,
+  lookup walks it. A checker's tables are keyed so; IdyllBoot/ has its own,
   balanced (`OrdMap`). Std's wants balancing.
 - What is linear in the size of a context, done each time a metavariable
   is made, is quadratic in a package of thousands of definitions: keep
@@ -1036,7 +1036,7 @@ the language's roadmap. So far:
   `by`, `ofv`).
 - Two definitions of one name in a module (`applyArgs` twice in
   `Lower.idl`) made the Rust compiler run past 8 GB checking the module,
-  rather than say so: when a build of boot/ eats memory, look for one.
+  rather than say so: when a build of IdyllBoot/ eats memory, look for one.
 - A lowering's continuations are closures, `(p : Producer) -> Statement !
   Checks`, as the Rust lowering's `Then`s are: each moves into the
   statement it makes, and the fresh names come out in the Rust order.
@@ -1059,14 +1059,14 @@ the language's roadmap. So far:
   one: two types read back with different names for one variable were two
   `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
   compares by address, names and all is the nearer.
-- All of boot/ runs on Glade too, `idyllic boot -- cut case.txt`: checked,
+- All of IdyllBoot/ runs on Glade too, `idyllic boot -- cut case.txt`: checked,
   lowered and started in about a minute, where a native build takes ten
-  or more. Std is compiled in boot/ on Glade in about a minute and a half,
+  or more. Std is compiled in IdyllBoot/ on Glade in about a minute and a half,
   so a few builds are tried so in minutes.
 - A module named as a type of another module it uses (`Front`, a module,
   and a record `Front`) is asking for trouble: the record is `Prep`.
-- A pass that needs few of boot/'s modules (the checks of Cut need
+- A pass that needs few of IdyllBoot/'s modules (the checks of Cut need
   `Cut.idl`, `OrdMap.idl` and what `Value.idl` stands on) is tried in
   seconds as a package of copies of those alone, with a `Main` of its own
   run on Glade (`idyllic DIR -- FILES`), and `effect Checks = {Mut, Div}`
-  for `State`'s: a native build of all of boot/ takes ten minutes.
+  for `State`'s: a native build of all of IdyllBoot/ takes ten minutes.

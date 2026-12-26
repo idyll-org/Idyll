@@ -135,6 +135,9 @@ struct Matcher {
     failed: bool,
 }
 
+/// What [`Checker::leave_effects`] calls an alternative.
+const ALTERNATIVE: &str = "an alternative of this";
+
 /// What to do with the first problem.
 enum Step {
     /// every pattern settled: this is the case
@@ -329,6 +332,7 @@ impl Checker {
                 let ctx2 = ctx.bind_keyed(key, "_", s_ty, grade);
                 let (core, mut usage) =
                     self.run_match(&ctx2, nid, clauses, problems(ctx.lvl), goal.clone(), vec![ctx.lvl], failed);
+                self.leave_effects(&ctx2, ctx.lvl, nid, ALTERNATIVE, &mut usage);
                 // what the scrutinee uses, as often as its variable is used
                 let mut n = usage.take(Some(key));
                 if let Some(m) = meta {
@@ -581,9 +585,14 @@ impl Checker {
                     self.note_held(&ctx2, m.node, Some(&hint), dom, &usage);
                 }
                 // what the equations do is what calling the function does
+                let div = self.says_div(&effects);
                 self.close_effects(&ctx2, m.node, &mut usage, effects);
                 self.leave_key(&ctx2, m.node, (Some(key), &hint), grade.clone(), &mut usage, false);
-                (self.lam(ctx, hint, grade, dom, body), usage)
+                let lam = self.lam(ctx, hint, grade, dom, body);
+                if div {
+                    self.note_div_part(&lam, super::elab::DivPart::Lambda);
+                }
+                (lam, usage)
             }
             // not known to be a function yet: make it one
             Value::Flex(..) => {
@@ -752,8 +761,7 @@ impl Checker {
             // says `! Div`, what the method does after its own lambdas need
             // not be seen to end (see `Checker::without_div_parts`)
             let lambdas = super::termination::arity(&body);
-            let says_div = |c: &Checker, row: &VTy| c.row_parts(row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
-            if (lambdas == 0 && says_div(self, &effects)) || self.declares_div(ctx.lvl, ty.clone(), lambdas) {
+            if (lambdas == 0 && self.says_div(&effects)) || self.declares_div(ctx.lvl, ty.clone(), lambdas) {
                 div.push((dtor, lambdas));
             }
             self.close_effects(ctx, m.node, &mut usage, effects);
@@ -1149,6 +1157,7 @@ impl Checker {
         let (problems, failed) = self.with_problems(parent, tops, w, clauses, &set_aside);
         args.push(w);
         let (core, mut usage) = self.run_match(&ctx2, scrutinee.id, clauses, problems, goal2, args, failed);
+        self.leave_effects(&ctx2, ctx.lvl, scrutinee.id, ALTERNATIVE, &mut usage);
         // what `e` uses, as often as `w` is used
         let mut n = usage.take(Some(key));
         if let Some(m) = meta {
@@ -1435,6 +1444,7 @@ impl Checker {
                                     if m.failed {
                                         u = Usage::unknown();
                                     }
+                                    self.leave_effects(&ctx2, ctx.lvl, m.node, ALTERNATIVE, &mut u);
                                     let whole = (!m.unnamed.contains(&k)).then(|| ctx.slot_name(k).clone());
                                     for (lvl, key, hint, grade) in delta.iter().rev().filter(|_| !absurd) {
                                         // a field that is a type (an associated type) is

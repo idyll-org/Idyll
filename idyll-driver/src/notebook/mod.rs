@@ -215,6 +215,8 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
         let path_of = |s: &Screen| if let Screen::Notebook(v) = s { Some(v.notebook.path.clone()) } else { None };
         let mut seen = path_of(&screen).and_then(|p| stamp(&p));
         let mut looked = Instant::now();
+        // the cursor's shape, as it was last set
+        let mut shape = cursor::SetCursorStyle::DefaultUserShape;
         loop {
             while let Ok(reply) = from_worker.try_recv() {
                 match &mut screen {
@@ -261,6 +263,11 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                 Screen::Start(s) => s.draw(f),
                 Screen::Notebook(v) => v.draw(f),
             })?;
+            let want = shape_of(&screen);
+            if want != shape {
+                execute!(std::io::stdout(), want)?;
+                shape = want;
+            }
             // short, while the worker has something to say
             let busy = matches!(&screen, Screen::Notebook(v) if v.busy());
             let wait = if busy { Duration::from_millis(50) } else { Duration::from_millis(150) };
@@ -311,7 +318,8 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                     }
                     if let Some(cell) = step.external {
                         // the terminal is the editor's until it is done
-                        execute!(std::io::stdout(), cursor::Show, terminal::LeaveAlternateScreen)?;
+                        shape = cursor::SetCursorStyle::DefaultUserShape;
+                        execute!(std::io::stdout(), shape, cursor::Show, terminal::LeaveAlternateScreen)?;
                         terminal::disable_raw_mode()?;
                         let edited = in_editor(view.notebook.cell_text(cell));
                         terminal::enable_raw_mode()?;
@@ -327,7 +335,8 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         if let Some(load) = view.save_now() {
                             let _ = to_worker.send(load);
                         }
-                        execute!(std::io::stdout(), cursor::Show, terminal::LeaveAlternateScreen)?;
+                        shape = cursor::SetCursorStyle::DefaultUserShape;
+                        execute!(std::io::stdout(), shape, cursor::Show, terminal::LeaveAlternateScreen)?;
                         terminal::disable_raw_mode()?;
                         let edited = edit_file(&file);
                         terminal::enable_raw_mode()?;
@@ -374,9 +383,24 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
             }
         }
     })();
-    execute!(out, cursor::Show, terminal::LeaveAlternateScreen)?;
+    execute!(out, cursor::SetCursorStyle::DefaultUserShape, cursor::Show, terminal::LeaveAlternateScreen)?;
     terminal::disable_raw_mode()?;
     result
+}
+
+/// The shape the terminal's cursor takes on `screen`: a block in the
+/// notebook's normal mode, a bar in its insert mode, and the user's own
+/// elsewhere (the prompt, the panes, the start screen).
+fn shape_of(screen: &Screen) -> ratatui::crossterm::cursor::SetCursorStyle {
+    use ratatui::crossterm::cursor::SetCursorStyle;
+    match screen {
+        Screen::Notebook(v) => match v.cursor_style() {
+            Some(editor::Mode::Normal) => SetCursorStyle::SteadyBlock,
+            Some(editor::Mode::Insert) => SetCursorStyle::SteadyBar,
+            None => SetCursorStyle::DefaultUserShape,
+        },
+        Screen::Start(_) => SetCursorStyle::DefaultUserShape,
+    }
 }
 
 /// `view` in place of what is on the screen, the file tree going on from
@@ -433,5 +457,25 @@ fn in_editor(text: &str) -> Result<String, String> {
         Ok(s) if s.success() => body.map_err(|e| format!("could not read the cell back: {e}")),
         Ok(s) => Err(format!("{editor} stopped with {s}, so the cell is as it was")),
         Err(e) => Err(format!("could not start {editor}: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::cursor::SetCursorStyle;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn the_cursor_is_a_block_in_normal_mode_and_a_bar_in_insert_mode() {
+        let mut screen = Screen::Notebook(View::new(Notebook::new(Path::new("T.lidl"), "# T\n".to_string()), None).plain());
+        assert_eq!(shape_of(&screen), SetCursorStyle::SteadyBlock);
+        let Screen::Notebook(v) = &mut screen else { unreachable!() };
+        v.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        assert_eq!(shape_of(&screen), SetCursorStyle::SteadyBar);
+        let Screen::Notebook(v) = &mut screen else { unreachable!() };
+        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        v.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(shape_of(&screen), SetCursorStyle::DefaultUserShape, "the prompt has the keys");
     }
 }

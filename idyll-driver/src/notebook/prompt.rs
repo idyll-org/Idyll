@@ -33,6 +33,11 @@ impl Prompt {
         &self.text
     }
 
+    /// Where the cursor is in the text, in characters.
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
     pub fn set(&mut self, text: impl Into<String>) {
         self.text = text.into();
         self.cursor = self.text.chars().count();
