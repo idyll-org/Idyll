@@ -116,9 +116,11 @@ fn the_repl_has_the_same_keywords_as_an_editor() {
             return Ok(());
         }
         let kinds = |spans: Spans| -> Vec<(usize, &'static str)> {
-            // (a path resolved may be cut otherwise than one that is not, so
-            // each byte of a name rather than each piece)
-            spans.into_iter().flat_map(|((s, e), ty)| (s..e).map(move |i| (i, what(ty)))).collect()
+            // (a path resolved may be cut otherwise than one that is not, its
+            // last dot in a colour or in none: so each byte of a name rather
+            // than each piece, and no dot of one)
+            let bytes = spans.into_iter().flat_map(|((s, e), ty)| (s..e).map(move |i| (i, what(ty))));
+            bytes.filter(|(i, ty)| *ty != "a name" || text.as_bytes()[*i] != b'.').collect()
         };
         let (repl, editor) = (kinds(highlight::tokens(&session, &spelled, text)), kinds(coloured(text)));
         match repl.iter().zip(&editor).find(|(a, b)| a != b) {
@@ -170,8 +172,8 @@ fn what_an_edit_left_alone_is_where_it_was_moved_to() {
         for t in &idyllic_lexer::tokenize(&old).tokens {
             let span = (t.span.start, t.span.end);
             let Some((a, b)) = shift.span_to_new(span) else { continue };
-            // (the bug below)
-            if span.0 == shift.start() {
+            // (the bug below; and the end of a string that has none is empty)
+            if span.0 == shift.start() || t.span.is_empty() {
                 continue;
             }
             if new.get(a..b) != old.get(span.0..span.1) {
