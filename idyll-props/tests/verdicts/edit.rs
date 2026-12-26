@@ -399,8 +399,10 @@ fn signed(w: &Written, at: usize) -> Option<Done> {
         ty = ty.replacen("(_ : ", &format!("({name} : "), 1);
         called.push((name, "_".to_string()));
     }
-    // (what it has already is no change)
-    let done = |text: String| (text != w.text).then_some(Done::Renamed { text, called });
+    // (what it has already is no change; and a constructor of Std's is shown
+    // by its own name, whatever is in scope)
+    let unknown = |text: &str| crate::verdict::of(&Housed::One(text.to_string()), false).kinds.iter().any(|k| k.contains("not in scope"));
+    let done = |text: String| (text != w.text && !unknown(&text)).then_some(Done::Renamed { text, called });
     let name = item.defines?;
     if let Some(old) = w.signature(&name) {
         return done(w.put(w.whole(old.span), &ty));

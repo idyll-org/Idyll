@@ -70,3 +70,23 @@ fn known_bug_an_observation_gives_what_it_was_given_with_a_pipe() {
     let programs: Vec<String> = ["from n", "from <| n", "n |> from"].map(program).into();
     accepted(&programs.iter().map(String::as_str).collect::<Vec<_>>());
 }
+
+/// A type that goes by a call of a recursive function is not worked out by
+/// running it on what the program is given: not where the function is an
+/// `if`, and so not where the same is in a `case`.
+#[test]
+#[ignore = "known bug: a type by `slow n` is worked out by running `slow` on 10^15, once its body is a `case`: the compiler does not end"]
+fn known_bug_a_type_by_a_long_loop_is_not_worked_out() {
+    let program = |body: &str| {
+        let types = "Of : Bool -> Type\nOf True = Int\nOf False = String\n\npick : (b : Bool) -> Of b\npick True = 1\npick False = \"no\"\n\nget : (b : Bool) -> Of b -> Int\nget True n = n + 1\nget False s = 0\n";
+        format!("{types}\nslow : Int -> Bool\nslow n = {body}\n\nf : (n : [] Int) -> Int\nf n = if n > 99 then 0 else get (slow n) (pick (slow n))\n\n(f 3, f 1000000000000000)\n")
+    };
+    for body in ["if n <= 0 then True else slow (n - 1)", "case (if n <= 0 then True else slow (n - 1)) of x -> x"] {
+        let one = Housed::One(program(body));
+        let (done, ended) = std::sync::mpsc::channel();
+        // (left behind if it does not end, until the tests do)
+        std::thread::spawn(move || done.send(verdict::of(&one, true).answer));
+        let answer = ended.recv_timeout(std::time::Duration::from_secs(60));
+        assert_eq!(answer, Ok(Some("(2, 0)\n".to_string())), "with `slow n = {body}`");
+    }
+}

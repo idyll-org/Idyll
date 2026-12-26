@@ -10,7 +10,7 @@ Usage: idyll [OPTIONS] [COMMAND]
 Commands:
   build     Check a package and everything it depends on; for a native build, compile it into an executable
   run       Build a package, then run it: its `main`, or its expression
-  test      Build a package and run its `@test` definitions: each a `() -> ()` that fails by performing `Test`'s `fail` (`Std.Test`'s assertions do), one failing not stopping the rest
+  test      Build a package and run its `@test` definitions: each a `() -> ()` that fails by performing `Test`'s `fail` (`Std.Test`'s assertions do), one failing not stopping the rest. At the root of a workspace, its members' (as `idyll build` takes them)
   repl      The REPL, inside a package: its root module's definitions, its modules and what it depends on are in scope, and it is read again when one of its files changes (or on `:reload`), keeping what was defined at the prompt. `idyll --plain` is the REPL outside any package
   notebook  A notebook: a literate module (`.lidl`) opened full-screen, its prose as text and each cell in a box of its own, with the REPL's prompt at the bottom. `Space r` runs an `idyll eval` cell against the code cells and writes what it came to into the file; the file is read again when another editor changes it. A file that is not there is made
   init      Create a package: an `Idyll.toml` and a `src/Main.idl` that runs. `idyll new DIR` is the same, in a new directory
@@ -109,7 +109,7 @@ Options:
   -h, --help                 Print help
 
 $ idyll test --help
-Build a package and run its `@test` definitions: each a `() -> ()` that fails by performing `Test`'s `fail` (`Std.Test`'s assertions do), one failing not stopping the rest
+Build a package and run its `@test` definitions: each a `() -> ()` that fails by performing `Test`'s `fail` (`Std.Test`'s assertions do), one failing not stopping the rest. At the root of a workspace, its members' (as `idyll build` takes them)
 
 Usage: idyll test [OPTIONS] [FILTER]
 
@@ -118,7 +118,10 @@ Arguments:
 
 Options:
       --exact                Run only the test whose whole name is the filter
-      --path <PATH>          Package directory (or a single `.idl` or `.lidl` file) [default: .]
+      --path <PATH>          Package directory (or a single `.idl` or `.lidl` file), or a workspace [default: .]
+  -p, --package <NAME>       In a workspace: the member to use, by name. Repeat it for more
+      --workspace            Every member of the workspace [alias: --all]
+      --exclude <NAME>       With `--workspace`: leave this member out. Repeat it for more
       --release              Build with the release profile: native code
       --debug                Build with the debug profile (the default)
       --backend <BACKEND>    Which of Idyll's runtimes runs the program: `glade` (its bytecode) or `silo` (native code, an executable built first). Debug builds default to `glade` and release builds to `silo`; `backend = "..."` in a `[profile.<name>]` of `Idyll.toml` overrides that, and this overrides both [possible values: glade, silo]
@@ -130,8 +133,8 @@ Options:
       --all-features         Turn every feature of the package on
   -j, --jobs <N>             How many packages are compiled at once: by default one per core (`0` too). `-j 1` compiles one at a time
       --parallel-parts       Check each part of a package (the modules that import each other in a circle, together) on a thread of its own, once the parts it imports are checked, rather than one after another
-      --timings              Say, once the build is done, how long each package it compiled took and how long the whole build did
       --offline              Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --timings              Say, once the build is done, how long each package it compiled took and how long the whole build did
       --locked               Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
       --no-color             Never colour output (the NO_COLOR environment variable also works)
       --ascii                Draw diagnostics with ASCII instead of box-drawing characters
