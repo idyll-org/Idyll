@@ -597,6 +597,28 @@ pub const MANIFEST_CORNERS: &[&str] = &[
     "[package]\nname = \"Build\"\n[build]\njobs = 99999999999999999999999\n",
     "[package]\nname = \"Build\"\n[build]\nparallel-parts = 1\n[build.more]\njobs = 5\n",
     "[workspace]\nmembers = []\n[build]\njobs = 1\nparallel-parts = off\n",
+    // what a mistake is told: where it is, and what to write (`manifest_errors.rs`)
+    "[package\nname = \"App\"\n",
+    "[package] x\nname = \"App\"\n",
+    "[package]\nname = \"App\"\n\n# why\ngarbage\n",
+    "[package]\nname =\n",
+    "[package]\nname = \"App\n",
+    "[package]\nname = \"App\" oops\n",
+    "[package]\nname = \"App\"\n= 1\n",
+    "[package]\nname = \"App\"\n[features]\nf = [\n  \"a\",\n\n[profile.debug]\ncfg = \"x\"\n",
+    "[package]\nname = \"App\"\n[dependencies]\nA = { path = \"../a\"\nB = { path = \"../b\" }\n",
+    "[]\nname = \"App\"\nabout = \"\"\"\nnever closed\n",
+    "\u{feff}[package]\r\nname = \"App\"\r\nabout = \"\"\"\r\nnot a key\r\n[not a section\r\n\"\"\"\r\nversion = \"0.1.0\"\r\n\r\n[features]\nf = [\n  \"a\", # one\n\n  \"b\",\n]\n\n[dependencies]\nA = {\n  path = \"../a\", # here\n  features = [\"x\"],\n}\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n[dependencies]\nA = { version = \"0.2.0\" }\nB = \"0.2\"\nC = { features = [\"x\"] }\nD = {}\nE = { versoin = \"1\" }\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n[dependencies]\nA = { git = \"https://e.com/x\", version = \">=1.2\" }\nB = { git = \"https://e.com/x\", version = \"*\" }\nC = { git = \"https://e.com/x\", version = \"0\" }\nD = { git = \"https://e.com/x\", branch = \"a\", tag = \"b\" }\nE = { git = \"https://e.com/a\", version = \"0.2\" }\nF = { git = \"https://e.com/a\", tga = \"v1\", junk = = }\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies.Dep]\npath = \"../dep\"\n[workspace.dependencies.U]\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\nversoin = \"1\"\nlicence = \"MIT\"\n[dependancies]\nA = { path = \"../a\" }\n[Features]\n[profile.relase]\nbackend = \"silo\"\n[metadata]\nanything = 1\n[[bin]]\nname = \"x\"\n[lints]\nall = \"deny\"\n",
+    "[package]\nname = \"App\"\nversion = \"0.1.0\"\n[dependencies]\nA = { path = \"../a\", versoin = \"1\" }\n[profile.release]\nbakend = \"glade\"\n[build]\njosb = 1\ntimings = true\n[lint]\nallow = []\ndenny = []\n[workspace]\nmember = []\n[workspace.package]\nname = \"x\"\n",
+    "[package]\nname = \"my-app\"\n",
+    "[package]\nname = \"std\"\n",
+    "[package]\nname = \"9\"\nversion = \"x\"\ngarbage\n",
+    "[workspace]\nmembers = [\"app\"]\nexclud = []\n",
+    "[workspace]\nmembers = [\"app\"]\n[workspace.dependencies]\nU = { version = \"1\" }\n",
 ];
 
 /// Lockfiles: their entries, versions, comments, and what is passed over.
@@ -630,6 +652,8 @@ pub const SEMVER_CORNERS: &[&str] = &[
     "1.0.0-rc.01\n1.0.0-rc.1\n1.0.0-rc..1\n1.0.0-rc.\n1.0.0-.\n1.0.0--\n1.0.0-a-b\n1.0.0-99999999999999999999999\n1.0.0-0",
     "^ 1.0.0\n^^1.0.0\n vv1.0.0\n1.0.0+\n1.0.0+a+b\n1.0.0-a+b-c\n1.0.0-é\n１.0.0\n v1.0.0 ",
     "1.0.0-rc.1\n1.0.0-rc.1\n1.0.0\n1.0.0+x\n1.0.1-rc.1\n1.1.0-rc.1",
+    // a shorter version, as Cargo's (`manifest_errors.rs`)
+    "1\n1.2\n^1.2\n0.2\n0.0\n v1.2 \n0\n1.\n1.x\n1.2-rc1\n01\n^0\nv0\n1.9.3\n2.0.0\n0.9.0\n0.2.7\n0.3.0",
 ];
 
 /// The corners: each of [`MANIFEST_CORNERS`] a package of its own, then

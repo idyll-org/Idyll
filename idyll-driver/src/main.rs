@@ -131,7 +131,8 @@ enum Cmd {
     },
     /// Build a package and run its `@test` definitions: each a `() -> ()`
     /// that fails by performing `Test`'s `fail` (`Std.Test`'s assertions
-    /// do), one failing not stopping the rest.
+    /// do), one failing not stopping the rest. At the root of a workspace,
+    /// its members' (as `idyll build` takes them).
     Test {
         /// Run only the tests whose name, `Module.test` (a bare `test` in the
         /// root module), contains this.
@@ -140,9 +141,11 @@ enum Cmd {
         /// Run only the test whose whole name is the filter.
         #[arg(long, requires = "filter")]
         exact: bool,
-        /// Package directory (or a single `.idl` or `.lidl` file).
+        /// Package directory (or a single `.idl` or `.lidl` file), or a workspace.
         #[arg(long, default_value = ".")]
         path: PathBuf,
+        #[command(flatten)]
+        packages: PackageArgs,
         #[command(flatten)]
         profile: ProfileArgs,
         #[command(flatten)]
@@ -369,9 +372,12 @@ impl PackageArgs {
 }
 
 /// What `selection` means at `path`, exiting with the reason when it means
-/// nothing -- after warning about any member profile the workspace ignores.
+/// nothing, or when nothing is there -- after warning about any member profile the workspace ignores.
 fn select(selection: &Selection, path: &Path) -> Selected {
     let selected = exit_on_error(selection.select(path));
+    if let Some(why) = selected.paths.iter().find_map(|p| idyll::package::missing(p)) {
+        exit_on_error(Err(why))
+    }
     if let Some(ws) = &selected.workspace {
         for m in ws.ignored_profiles(&selected.paths) {
             status::warning(format!(
@@ -625,10 +631,11 @@ fn command() -> ExitCode {
             let how = Ways { sampling, train };
             run(one, &cfg.config(resolved, None), &opts, cli.cut, &how, &args)
         }
-        Some(Cmd::Test { filter, exact, path, profile, cfg }) => {
+        Some(Cmd::Test { filter, exact, path, packages, profile, cfg }) => {
+            let selected = select(&packages.selection(), &path);
             let resolved = profile.resolve(&path);
             let selection = idyllic::pipeline::TestSelection { filter, exact };
-            test(&path, &cfg.config(resolved, None), &opts, &selection)
+            test(&selected.paths, &cfg.config(resolved, None), &opts, &selection)
         }
         Some(Cmd::Add { what, branch, tag, rev, rename, path }) => {
             let reference = match (branch, tag, rev) {
@@ -1142,23 +1149,56 @@ fn executable_for(
     Ok(exe)
 }
 
-/// `idyll test`: the package built with its tests for its program, and each
-/// test run in a process of its own (`idyll::testing`), on the profile's
-/// runtime: Glade, or an executable Silo builds of the tests; it fails if
-/// any did.
-fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
+/// `idyll test`: each package's tests, one package after another, the rest
+/// going on when one's fail. It fails if any did, or if a filter was given
+/// and no test of any of them met it.
+fn test(paths: &[PathBuf], config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
+    let mut names = Vec::new();
+    let (mut ran, mut failed) = (0, false);
+    for path in paths {
+        let (name, tests) = test_one(path, config, opts, selection);
+        names.push(format!("`{name}`"));
+        match tests {
+            Some(n) => ran += n,
+            None => failed = true,
+        }
+    }
+    if failed {
+        return ExitCode::FAILURE;
+    }
+    if let Some(filter) = selection.filter.as_ref().filter(|_| ran == 0) {
+        status::error(format!(
+            "no test of {} {}",
+            names.join(", "),
+            if selection.exact {
+                format!("is called `{filter}`: `--exact` takes a test's whole name, `Module.test`")
+            } else {
+                format!("has `{filter}` in its name")
+            }
+        ));
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// The package at `path` built with its tests for its program, and each test
+/// run in a process of its own (`idyll::testing`), on the profile's runtime:
+/// Glade, or an executable Silo builds of the tests. Its name, and how many
+/// tests ran, if all of them passed.
+fn test_one(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> (String, Option<usize>) {
     let profile = config.profile;
     let started = std::time::Instant::now();
     let out = pipeline::build_tests(path, config.clone(), opts, selection);
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
     if out.errors() > 0 {
-        return could_not_compile(&name, out.errors());
+        let _ = could_not_compile(&name, out.errors());
+        return (name, None);
     }
     let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
     let Some(cut) = linked.cut.as_deref() else {
         status::error(format!("`{name}`'s tests were not lowered to Cut: {}", linked.not_lowered.join("; ")));
-        return ExitCode::FAILURE;
+        return (name, None);
     };
     let mut profile = profile;
     let mut exe = None;
@@ -1171,7 +1211,7 @@ fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: 
             }
             Err(e) => {
                 status::error(e.to_string());
-                return ExitCode::FAILURE;
+                return (name, None);
             }
         }
     }
@@ -1183,13 +1223,15 @@ fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: 
     status::status("Running", format!("`{name}`'s tests"));
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     match idyll::testing::run_each_on(runner, threads) {
+        // (none, of those asked for by name, is for `test` to say)
+        Ok(told) if told.is_empty() && selection.filter.is_some() => (name, Some(0)),
         Ok(told) => {
             print!("{}", idyll::testing::report(&told));
-            if told.iter().all(|t| t.passed) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            (name, told.iter().all(|t| t.passed).then_some(told.len()))
         }
         Err(why) => {
             status::error(why);
-            ExitCode::FAILURE
+            (name, None)
         }
     }
 }
