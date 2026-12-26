@@ -2,10 +2,11 @@
 -- of it (a list, a sorted list of pairs, a list of characters) or to the
 -- laws it should keep, on values made up at random.
 --
---   idyll test idyll-props/StdProperties            all of them
---   idyll test idyll-props/StdProperties vector     those named so
+--   idyll test --path idyll-props/StdProperties          all of them
+--   idyll test --path idyll-props/StdProperties vector   those named so
 --
--- idyll-props/tests/std.rs runs them on a pull request, on Glade and Silo.
+-- idyll-props/tests/std.rs runs them on a pull request, on Glade, and those of
+-- numbers and text on Silo too.
 -- The values are the same every run. `PROPTEST_RNG_SEED` and
 -- `IDYLL_PROPS_TIMES` ask for others, and for more of them, as they do of
 -- every property there (docs/TESTING.md).
