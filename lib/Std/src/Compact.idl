@@ -52,20 +52,20 @@ use Std.Hash (Hash, hash, combine)
 Compact : Type -> Type
 
 @native
-compact : {a : Type} -> (x : [] a) -> Compact a
+compact : {a : Type} -> a -> Compact a
 
 @native
 getCompact : {a : Type} -> Compact a -> a
 
 @native
-compactAdd : {a : Type} -> {b : Type} -> Compact a -> (x : [] b) -> Compact b
+compactAdd : {a : Type} -> {b : Type} -> Compact a -> b -> Compact b
 
 @native
 compactSize : {a : Type} -> Compact a -> Int
 
 -- `x`, copied into a new compact region.
 @pub
-make : {a : Type} -> (x : [] a) -> Compact a
+make : {a : Type} -> a -> Compact a
 make x = compact x
 
 -- The value in the region. Nothing is copied back.
@@ -76,7 +76,7 @@ get c = getCompact c
 -- `x`, copied into `c`'s region, sharing what of it is there already. `c`
 -- is as it was.
 @pub
-add : {a : Type} -> {b : Type} -> Compact a -> (x : [] b) -> Compact b
+add : {a : Type} -> {b : Type} -> Compact a -> b -> Compact b
 add c x = compactAdd c x
 
 -- The bytes the region holds: all of it, so every `Compact` of one region

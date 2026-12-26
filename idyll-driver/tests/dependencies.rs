@@ -332,7 +332,7 @@ fn naming_two_ways_of_choosing_a_commit_is_refused() {
     .unwrap();
     let m = idyll::package::Manifest::load(&dir).unwrap().unwrap();
     assert!(m.deps.is_empty(), "{:?}", m.deps);
-    assert!(m.warnings.iter().any(|w| w.contains("only one of")), "{:?}", m.warnings);
+    assert!(m.problems.iter().any(|p| p.contains("only one of")), "{:?}", m.problems);
 }
 
 #[test]
@@ -484,6 +484,50 @@ fn a_version_takes_the_newest_release_that_does_not_break_it() {
     assert!(said(&out).is_empty(), "{:?}", said(&out));
     // 0.1.1, not 0.2.0: below 1.0 the minor is the breaking digit.
     assert_eq!(value(&out), "\"0.1.1\"");
+}
+
+/// `0.1` is `0.1.0`, and `1` is `1.0.0`: what is built, and what the
+/// lockfile says of it, which a `--locked` build then agrees with.
+#[test]
+fn a_shorter_version_takes_what_it_begins() {
+    let Some(repo) = released_repo("rel-short", &["0.1.0", "0.1.1", "0.2.0", "1.0.0", "1.3.0", "2.0.0"]) else {
+        return;
+    };
+    for (version, takes) in [("0.1", "0.1.1"), ("1", "1.3.0")] {
+        let app = app_wanting("rel-short-app", &repo, version);
+        let cache = scratch("cache-rel-short");
+        for locked in [false, true] {
+            let mut resolver = resolver_in(&app, &cache);
+            resolver.locked = locked;
+            let out = pipeline::build_resolved(&app, Profile::Debug, &common::OPTS, &mut resolver);
+            assert!(said(&out).is_empty(), "{version}: {:?}", said(&out));
+            assert_eq!(value(&out), format!("\"{takes}\""), "{version}");
+        }
+    }
+}
+
+/// What a repository's manifest says that this idyll does not know is no
+/// reason not to build what depends on it.
+#[test]
+fn a_git_dependency_may_say_what_this_idyll_does_not_know() {
+    let Some(repo) = dependency_repo("repo-newer", "from the future") else {
+        return;
+    };
+    let d = repo.display().to_string();
+    std::fs::write(
+        repo.join("Idyll.toml"),
+        "[package]\nname = \"Greet\"\nversion = \"0.1.0\"\nedition = \"2030\"\n\n[lints]\nall = \"deny\"\n\n[profile.release]\nspeed = 11\n\n\
+         [dependencies]\nInner = { path = \"inner\", public = true }\n",
+    )
+    .unwrap();
+    common::write(&repo.join("inner/Idyll.toml"), "[package]\nname = \"Inner\"\nversion = \"0.1.0\"\n");
+    common::write(&repo.join("inner/src/Lib.idl"), "@pub one : Int\none = 1\n");
+    if !(commit(&d, "newer") && git(&["-C", &d, "tag", "-f", "v1.0.0"])) {
+        return;
+    }
+    let out = build_in(&app_using("app-newer", &repo), "newer", |_| {});
+    assert!(said(&out).is_empty(), "{:?}", said(&out));
+    assert_eq!(value(&out), "\"from the future\"");
 }
 
 #[test]

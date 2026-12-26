@@ -49,6 +49,36 @@ const UTIL: &str = "@pub\ndouble : Int -> Int\ndouble n = n * 2\n\n\
                     @pub\ngreeting : String\ngreeting = \"hello\"\n\n\
                     secret : Int\nsecret = 7\n";
 
+/// A trait's default is its library's code, and what an instance that takes
+/// it as it is does. One that goes round is found, by whatever of the
+/// prelude's it does so; or the instance would be a proof of anything.
+#[test]
+fn a_default_of_another_package_that_goes_round_is_refused() {
+    let magic = |gives: &str, one: &str| {
+        let lib = format!("use Std.Void (Void)\n\n@pub\ntrait Magic (a : Type) where\n  size : a -> Int\n  one : a -> Int -> {gives}\n  one x n{one}\n");
+        library("Lib", &lib, &[], &[], 0)
+    };
+    let instance = "use Lib (Magic, one)\nuse Std.Void (Void)\n\ndata A = A\n\ninstance Magic A where\n  size x = 1\n\n";
+    for one in [
+        "\n    | size x < n = one x n\n    | otherwise = one x n",
+        " = if size x < n then one x n else one x n",
+        " = if n == size x then one x n else one x (n + 1)",
+        " = n |> one x",
+        " = one x (intMax n)\n\nintMax : Int -> Int\nintMax n = if n > 3 then n else 3",
+    ] {
+        let lib = magic("Void", one);
+        let said = diags(&program(&format!("{instance}bad : Void\nbad = one A 1\n\n1\n"), &[&lib], &[("Lib", &lib)]));
+        assert!(said.iter().any(|m| m.contains("instance Magic A may not terminate")), "{one}: {said:?}");
+    }
+    // and one that does not, by the same, is not
+    for one in ["\n    | size x < n = n\n    | otherwise = size x", " = n |> (\\m -> if m == size x then 5 else m)"] {
+        let lib = magic("Int", one);
+        let out = program(&format!("{instance}one A 5\n"), &[&lib], &[("Lib", &lib)]);
+        assert!(out.diagnostics.is_empty(), "{one}: {:?}", diags(&out));
+        assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v == "5"), "{one}: {:?}", out.evaluation);
+    }
+}
+
 /// Each program of the corpora of type families and of idioms, and one in three
 /// of those written by hand, compiled as a package and linked from what that gave
 /// alone, as a build does with a directory, is what it is as a file: refused
@@ -332,4 +362,35 @@ fn a_codata_type_is_observed_and_built_in_another_package() {
         Some(Evaluation::Failed(why)) if why.contains("glade") => {}
         _ => assert_eq!(out.printed, "8\n"),
     }
+}
+
+/// A recursion inside another package's definition is another for each thing
+/// that is given, hides nothing of it, and is of the universe it says.
+#[test]
+fn a_recursion_inside_another_packages_definition_is_known_by_what_is_around_it() {
+    let within = |f: &str, params: &str, ty: &str, zero: &str| {
+        format!("@pub\n{f} : {params} -> Nat -> {ty}\n{f} t n = g n\n  where\n    g : Nat -> {ty}\n    g Z = {zero}\n    g (S m) = g m\n\n")
+    };
+    let lib = format!(
+        "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\ndata Same : Nat -> Nat -> Type where\n  Refl : {{x : Nat}} -> Same x x\n\n{}{}{}",
+        within("neg", "(t : Type)", "Type", "t -> ()"),
+        within("big", "(t : Type)", "Type 1", "Type"),
+        within("at", "(t : Nat)", "Nat", "t"),
+    );
+    let lib = library("Lib", &lib, &[], &[], 1);
+    let says = |src: &str| diags(&program(&format!("use Lib (Nat, Same, neg, big, at)\n\nuse Nat.*\n\n{src}"), &[&lib], &[("Lib", &lib)]));
+    assert_eq!(
+        says("data D = MkD ((n : Nat) -> neg D n)\n"),
+        ["D is not strictly positive: it appears under a type it is not known to be positive in, in this field of MkD"]
+    );
+    assert_eq!(
+        says("data D : Type where\n  MkD : (n : Nat) -> big Nat n -> D\n"),
+        ["field too large for its data type: this field's type lives in Type 1, but D lives in Type"]
+    );
+    assert_eq!(
+        says("same : (n : Nat) -> Same (at Z n) (at (S Z) n)\nsame n = Same.Refl\n"),
+        ["type mismatch: expected Same (g Z n) (g (S Z) n), but this has type Same (g Z n) (g Z n)"]
+    );
+    assert_eq!(says("same : (n : Nat) -> Same (at Z n) (at Z n)\nsame n = Same.Refl\n"), [""; 0]);
+    assert_eq!(says("data D : Type where\n  MkD : (n : Nat) -> neg Nat n -> D\n"), [""; 0]);
 }

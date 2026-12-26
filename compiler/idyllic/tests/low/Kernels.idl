@@ -121,13 +121,13 @@ pattern b i =
 -- the tests run on the model and as C, and compare.
 @pub
 @extract
-fnvOf : (n : [] UInt32) -> UInt32 ! Mem
+fnvOf : (n : UInt32) -> UInt32 ! Mem
 fnvOf n =
   let b = malloc (0 : UInt8) n in let u = pattern b 0 in let h = fnv1a b in let v = free b in h
 
 @pub
 @extract
-adlerOf : (n : [] UInt32) -> UInt32 ! Mem
+adlerOf : (n : UInt32) -> UInt32 ! Mem
 adlerOf n =
   let b = malloc (0 : UInt8) n in let u = pattern b 0 in let h = adler32 b in let v = free b in h
 
@@ -135,7 +135,7 @@ adlerOf n =
 -- stack, in a frame.
 @pub
 @extract
-reversedOf : (n : [] UInt32) -> UInt32 ! Mem
+reversedOf : (n : UInt32) -> UInt32 ! Mem
 reversedOf n =
   withFrame (\(u : ()) ->
     let b = alloca (0 : UInt8) n in let v = pattern b 0 in let w = reverse b in fnv1a b)
@@ -143,7 +143,7 @@ reversedOf n =
 -- The squares below `n`, summed in a frame pushed and popped by hand.
 @pub
 @extract
-squaresOf : (n : [] UInt32) -> UInt32 ! Mem
+squaresOf : (n : UInt32) -> UInt32 ! Mem
 squaresOf n =
   let u = pushFrame ()
   in let b = alloca (0 : UInt32) n
@@ -172,7 +172,7 @@ fill w seed i =
 -- Faults: what the model stops at, and the C does too.
 @pub
 @extract
-pastTheEnd : (n : [] UInt32) -> UInt32 ! Mem
+pastTheEnd : (n : UInt32) -> UInt32 ! Mem
 pastTheEnd n = let b = malloc (1 : UInt32) n in read b n
 
 @pub
@@ -182,7 +182,7 @@ tooBig u = let b = malloc (1 : UInt32) (0 - 1) in sum b
 
 @pub
 @extract
-afterFree : (n : [] UInt32) -> UInt32 ! Mem
+afterFree : (n : UInt32) -> UInt32 ! Mem
 afterFree n = let b = malloc (1 : UInt32) n in let v = free b in sum b
 
 @pub

@@ -1,0 +1,6 @@
+@allow("guards")
+clamp : Int -> Int
+clamp n = if n < 0 then 0 else if n > 9 then 9 else n
+
+other : Int -> Int
+other n = if n < 0 then 0 else if n > 9 then 9 else n

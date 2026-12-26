@@ -1,0 +1,9 @@
+use Std.Collections.Array (length)
+use Std.Collections.Array as A
+
+-- `all` is a name of the file's own, so the fix gives the module an alias
+all : Int
+all = 1
+
+check : Array Int -> Bool
+check xs = A.all (\x -> x > all) xs and A.any (\x -> x < 0) xs

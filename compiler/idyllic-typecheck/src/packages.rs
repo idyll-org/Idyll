@@ -16,8 +16,8 @@
 //!
 //! **Its code**, for linking: the top-level definitions in the order they
 //! are computed, and the recursive ones.  Within a package a definition
-//! refers to the ones before it, and to the prelude's, by index, and to every
-//! other package's as a constant.  Linking nests every package's definitions
+//! refers to the ones before it by index, and to every other package's as a
+//! constant.  Linking nests every package's definitions
 //! in dependency order, so each is computed once, before what depends on it,
 //! as a program's modules are initialised in OCaml: and it renumbers each
 //! package's variables, and turns its constants for other packages'
@@ -25,8 +25,7 @@
 //!
 //! Every package of a build names its own things with uniques from a range
 //! of its own (see `idyllic-rename`), so packages linked together never share
-//! one.  The prelude is named the same in every package, so its types are
-//! the same types everywhere.
+//! one.
 
 use super::core::{Core, Lvl, Note};
 use super::handlers::{EffectInfo, OpInfo};
@@ -55,7 +54,7 @@ pub struct ImportedConstant {
 }
 
 /// What compiling a package makes: see the module docs.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CompiledPackage {
     pub name: String,
     /// the uniques it named its own things with
@@ -79,7 +78,7 @@ pub struct CompiledPackage {
     /// its natives, which its code may use
     pub natives: Vec<(usize, super::natives::NativeInfo)>,
     /// its code: where its own definitions start in its context (after the
-    /// builtins and the prelude's), then those definitions in order, its
+    /// builtins), then those definitions in order, its
     /// recursive ones, and its trailing expression with its type
     pub base: Lvl,
     pub lets: Vec<(usize, String, Rc<Core>)>,
@@ -93,6 +92,14 @@ pub struct CompiledPackage {
     pub symbols: Vec<(usize, String, String)>,
     /// what its metavariables were solved with, which its code may mention
     pub meta_solutions: Vec<Option<Rc<Core>>>,
+    /// its recursive definitions inside others that a type names applied to
+    /// what is around them, and to how much (see [`super::around`])
+    #[serde(default)]
+    pub around: Vec<(usize, usize)>,
+    /// the types of those inside others that give types, as functions of
+    /// what is around them
+    #[serde(default)]
+    pub families: Vec<(usize, Rc<Core>)>,
     /// its definitions offered to the search for an auto argument
     #[serde(default)]
     pub hints: Vec<usize>,
@@ -129,7 +136,7 @@ impl Checker {
         let empty = Env::empty();
         // the definitions already in the context (the builtins' and the
         // primitives'), by their names: what an exported right-hand side
-        // names them by (the prelude's are as they are entered)
+        // names them by
         for (level, b) in ctx.binders.iter().enumerate() {
             if let (Some(key), BinderInfo::Defined) = (b.key, b.info) {
                 if !self.globals.contains_key(&key) {
@@ -162,6 +169,11 @@ impl Checker {
             self.effects.extend(p.effects.iter().cloned());
             self.ops.extend(p.ops.iter().cloned());
             self.natives.extend(p.natives.iter().cloned());
+            self.around.extend(p.around.iter().copied());
+            for (u, family) in &p.families {
+                let family = self.eval(&empty, family);
+                self.families.insert(*u, family);
+            }
         }
         ctx
     }
@@ -206,8 +218,8 @@ impl Checker {
         rec_defs: &[RecDef],
         meta_solutions: Vec<Option<Rc<Core>>>,
     ) -> CompiledPackage {
-        // its own: named from its own range of uniques (not the builtins',
-        // the prelude's or another package's)
+        // its own: named from its own range of uniques (not the builtins'
+        // or another package's)
         let own = |u: &Option<usize>| u.is_some_and(|u| (m.uniques.0..m.uniques.1).contains(&u));
         let mut constants = Vec::new();
         // a constant with no slot: a data type, a constructor, an effect, an
@@ -264,7 +276,7 @@ impl Checker {
                 }
             }
             if let (hir::BindGroup::NonRec(b), Some((name, rhs))) = (group, wrap) {
-                code.extend(b.name.unique.map(|u| (u, name.clone(), rhs.clone())));
+                code.extend(b.name.unique.map(|u| (u, name.clone(), self.without_around(rhs))));
             }
         }
         let first_own = ctx.binders.iter().position(|b| own(&b.key));
@@ -288,6 +300,8 @@ impl Checker {
             natives: self.natives.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, n)| (*u, *n)).collect(),
             base,
             lets: code,
+            // (its code as it runs; what the types see of it says what is
+            // around a definition inside another)
             rec_defs: rec_defs
                 .iter()
                 .filter(|d| own_set.contains(&d.unique))
@@ -295,13 +309,23 @@ impl Checker {
                     // (a top-level one's type is its constant's)
                     let ty = self.constants.get(&d.unique).filter(|_| d.local);
                     let ty = ty.map(|ty| self.close_at(ctx, d.lvl, d.from, &self.quote(d.lvl, ty.clone())));
-                    RecDef { ty, ..d.clone() }
+                    let ty = ty.map(|ty| self.without_around(&ty));
+                    RecDef { ty, core: self.without_around(&d.core), ..d.clone() }
                 })
                 .collect(),
-            body,
+            body: body.map(|(core, ty)| (self.without_around(&core), self.without_around(&ty))),
             main: false,
             symbols: Vec::new(),
-            meta_solutions,
+            meta_solutions: meta_solutions.iter().map(|c| c.as_ref().map(|c| self.without_around(c))).collect(),
+            around: {
+                let mut around: Vec<(usize, usize)> = self.around.iter().filter(|(u, _)| own_set.contains(u)).map(|(u, n)| (*u, *n)).collect();
+                around.sort_unstable();
+                around
+            },
+            families: {
+                let inner = rec_defs.iter().filter(|d| d.local && own_set.contains(&d.unique));
+                inner.filter_map(|d| Some((d.unique, self.family(ctx, d.unique)?))).collect()
+            },
             hints: {
                 let mut hints: Vec<usize> = self.hints.iter().copied().filter(|u| own_set.contains(u)).collect();
                 hints.sort_unstable();
@@ -366,8 +390,8 @@ pub fn uses(root: &TypeCheckResult, dep: &CompiledPackage) -> bool {
         })
 }
 
-/// A program put together from a root package (checked, with its own code
-/// and the prelude's) and the compiled packages it depends on, directly or
+/// A program put together from a root package (checked, with its own code)
+/// and the compiled packages it depends on, directly or
 /// not, in an order where each comes after those it depends on.  Replaces
 /// the root's program, recursive definitions and tables with the whole
 /// program's; its metavariables are solved away.
@@ -399,30 +423,20 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
     };
     let mut lets: Vec<(String, Rc<Core>)> = Vec::new();
     let packages: Vec<&CompiledPackage> = deps.iter().copied().chain(std::iter::once(&own)).collect();
-    // the prelude's recursive definitions, which are the same in every
-    // package and no package's own: the root's, as its prelude `let`s are
-    let mut rec_defs: Vec<RecDef> =
-        root.rec_defs.iter().filter(|d| !packages.iter().any(|p| p.uniques.contains(&d.unique))).cloned().collect();
+    let mut rec_defs: Vec<RecDef> = Vec::new();
     for (p, &offset) in packages.iter().zip(&offsets) {
         for (k, (_, name, rhs)) in p.lets.iter().enumerate() {
             lets.push((name.clone(), relocate(p, offset, p.base + k, rhs)));
         }
         for d in &p.rec_defs {
-            let lvl = if d.lvl < p.base { d.lvl } else { d.lvl - p.base + offset };
-            rec_defs.push(RecDef { lvl, core: relocate(p, offset, d.lvl, &d.core), ..d.clone() });
+            let moved = |l: Lvl| if l < p.base { l } else { l - p.base + offset };
+            rec_defs.push(RecDef { lvl: moved(d.lvl), from: moved(d.from), core: relocate(p, offset, d.lvl, &d.core), ..d.clone() });
         }
     }
     let Some((body, ty)) = &own.body else { return };
     let at = own.base + own.lets.len();
     let body = relocate(&own, *offsets.last().expect("the root"), at, body);
-    // the prelude's own definitions, outermost: they are the same in every
-    // package, and the root's are taken
-    let prelude_lets = root.prelude_lets.clone();
-    let program = prelude_lets
-        .into_iter()
-        .chain(lets)
-        .rev()
-        .fold(body, |acc, (name, rhs)| Rc::new(Core::Let(name, rhs, acc)));
+    let program = lets.into_iter().rev().fold(body, |acc, (name, rhs)| Rc::new(Core::Let(name, rhs, acc)));
     // (the root's own are among its tables already, unless it is linked
     // from its compiled package alone)
     for p in deps.iter().copied().chain(std::iter::once(&own)) {
@@ -452,9 +466,8 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
             root.typer.declare_local(d.unique, d.lvl, &zonk(p, ty), |l| if l < p.base { l } else { l - p.base + offset });
         }
     }
-    // the top-level `let`s: the prelude's, then each package's in order
-    let prelude = root.prelude_lets.len();
-    root.toplevel = root.toplevel.iter().take(prelude).copied().chain(packages.iter().flat_map(|p| p.lets.iter().map(|(u, ..)| *u))).collect();
+    // the top-level `let`s: each package's in order
+    root.toplevel = packages.iter().flat_map(|p| p.lets.iter().map(|(u, ..)| *u)).collect();
     // (a package's definition has a value exactly when computing it has no
     // effects)
     root.pure.extend(packages.iter().flat_map(|p| p.constants.iter().filter(|c| c.value.is_some()).map(|c| c.unique)));
@@ -514,6 +527,8 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             rec_defs: _, // relocated above
             body: _, // relocated above
             instance_fields: _, // zonked above
+            around,
+            families,
             uniques,
             names,
             constants,
@@ -535,7 +550,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             exports,
             embedded,
         } = &p;
-        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns, codatas } = names;
+        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns, codatas, derives } = names;
         out.names.modules.extend(modules.iter().cloned());
         out.names.exports.extend(name_exports.iter().cloned());
         out.exports.extend(exports.iter().cloned());
@@ -547,6 +562,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.names.methods.extend(methods.iter().cloned());
         out.names.match_patterns.extend(match_patterns.iter().copied());
         out.names.codatas.extend(codatas.iter().copied());
+        out.names.derives.extend(derives.iter().cloned());
         out.uniques = out.uniques.start.min(uniques.start)..out.uniques.end.max(uniques.end);
         out.constants.extend(constants.iter().cloned());
         out.ctors.extend(ctors.iter().cloned());
@@ -559,6 +575,8 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.effects.extend(effects.iter().cloned());
         out.ops.extend(ops.iter().cloned());
         out.natives.extend(natives.iter().cloned());
+        out.around.extend(around.iter().copied());
+        out.families.extend(families.iter().cloned());
         out.lets.extend(lets);
         out.rec_defs.extend(rec_defs);
         out.body = body;

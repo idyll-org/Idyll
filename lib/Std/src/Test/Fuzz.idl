@@ -70,7 +70,7 @@ fuzzWith c corpus words prop =
 @pub
 mutated : Vector String -> Vector String -> String ! Gen
 mutated corpus words =
-  let start = charsOf (M.withDefault "" (element corpus))
+  let start = corpus |> element |> M.withDefault "" |> charsOf
   in S.fromChars (V.toList (changes corpus words start (pick 9)))
 
 charsOf : String -> Vector Char
@@ -95,7 +95,7 @@ changed corpus words cs
   | kind == 2 =
     V.concat (V.fromList (V.take cs at :: charsOf (M.withDefault "" (element words)) :: V.drop cs at :: Nil))
   | kind == 3 =
-    let other = charsOf (M.withDefault "" (element corpus))
+    let other = corpus |> element |> M.withDefault "" |> charsOf
         from = pick (V.len other + 1)
     in V.concat (V.fromList (V.take cs at :: V.slice other from (from + n) :: V.drop cs at :: Nil))
   | kind == 4 =

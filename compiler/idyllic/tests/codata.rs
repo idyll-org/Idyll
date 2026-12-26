@@ -309,8 +309,7 @@ fn a_productive_definition_unfolds_under_its_projections_only() {
 
 #[test]
 fn a_linear_variable_is_used_once_in_each_method() {
-    // the t13/t14 example of docs/CODATA.md: a record of closures counts
-    // `x` twice; a `cocase` counts it as a `case`'s alternatives do
+    // a record of closures counts `x` twice; a `cocase` counts it as a `case`'s alternatives do
     let choice = "codata Choice where\n  Left : Choice -> () -> Int\n  Right : Choice -> () -> Int\n\n\
                   pick : (x : [1] Int) -> Choice\npick x = cocase\n  Left u -> x\n  Right u -> x + 1\n\n";
     assert_eq!(answer(&format!("{choice}(pick 3).Right ()\n")), "4");

@@ -29,7 +29,7 @@
 -- told apart, as are Tab and Shift-Tab, and Alt with a key is that key with
 -- `alt`. A character arrives whole however many bytes it is.
 --
--- All of it is the prelude's `Terminal` effect (`rawMode`, `readKey`,
+-- All of it is the `Terminal` effect (`rawMode`, `readKey`,
 -- `terminalSize`), which the runtime answers and `Eff` includes, so it is
 -- handled like any other: `withEvents` runs a function with a list of
 -- events for its input and no terminal at all, which is how a program that
@@ -41,6 +41,22 @@
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Num.Bits (testBit)
+
+-- What the functions here are written over: raw mode on or off, whether it
+-- took; the next event, as its code, its text and what was held; and the
+-- columns and rows.
+-- The runtime's `Console` does them; an effect of their own, so that a
+-- handler of `Console` need not take them.
+@pub
+effect Terminal where
+  rawMode : (on : [] Bool) -> Bool
+  readKey : (u : [1] ()) -> TerminalEvent
+  terminalSize : (u : [1] ()) -> (Int, Int)
+
+-- An event as the runtime gives it: a code, the text
+-- with it, and the keys held, as bits.
+@pub
+data TerminalEvent = TerminalEvent Int String Int
 
 -- What was pressed. A character is its text: one letter, or one emoji.
 @pub
@@ -175,8 +191,8 @@ fed events body =
 
 -- --- what crosses to the runtime ---------------------------------------------
 --
--- An event is `(code, text, modifiers)` there, the prelude's
--- `TerminalEvent`: the runtime's numbers.
+-- An event is `(code, text, modifiers)` there, a `TerminalEvent`: the
+-- runtime's numbers.
 
 decode : TerminalEvent -> Event
 decode (TerminalEvent.TerminalEvent n text held)

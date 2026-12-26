@@ -6,7 +6,7 @@
 //! the entry is renamed and checked after what the session holds
 //! ([`Session::analyse`]), as it will be when it is entered, and its names
 //! are read off that ([`names::names_in_context`]) and cut into tokens by
-//! the server's own [`features::classified`].  So `id` is a function at the
+//! the server's own [`colours::classified`].  So `id` is a function at the
 //! prompt where it is one in an editor, and a name the entry itself binds
 //! (`x` in `id x = x`) is coloured as it is bound.  While the entry does not
 //! read yet, a name is coloured by what the session has under its spelling.
@@ -18,7 +18,7 @@
 
 use crate::editor::names::{self, Context, Index};
 use crate::find::{Decl, Kind};
-use crate::lsp::features;
+use crate::lsp::colours::{self, written_function};
 use idyllic::pipeline::Session;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -43,11 +43,8 @@ impl Spelled {
                 Kind::Type | Kind::Alias => "type",
                 Kind::Effect => "interface",
             };
-            // an operator is coloured as one, whatever it means
             for name in [&d.name, &d.spelling] {
-                if name.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-                    by_name.entry(name.clone()).or_insert(ty);
-                }
+                by_name.entry(name.trim_start_matches('(').trim_end_matches(')').to_string()).or_insert(ty);
             }
         }
         Spelled { by_name }
@@ -59,8 +56,8 @@ impl Spelled {
 }
 
 /// `entry` cut into stretches, each with the token type an editor would
-/// give it (one of [`features::TOKEN_TYPES`]), in order: see
-/// [`features::classified`].  A command's name is a keyword, and what
+/// give it (one of [`colours::TOKEN_TYPES`]), in order: see
+/// [`colours::classified`].  A command's name is a keyword, and what
 /// follows it is code.
 pub fn tokens(session: &Session, spelled: &Spelled, entry: &str) -> Vec<((usize, usize), &'static str)> {
     if let Some(rest) = entry.strip_prefix(':') {
@@ -80,7 +77,7 @@ fn code_tokens(session: &Session, spelled: &Spelled, code: &str) -> Vec<((usize,
     // A compiler that gives up on half an entry leaves it coloured by
     // spelling: whatever is wrong with it is said when it is entered.
     let meant = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resolved(session, code))).unwrap_or_default();
-    features::classified(code, &meant, &|name| spelled.of(name)).into_iter().map(|(span, ty, _)| (span, ty)).collect()
+    colours::classified(code, &meant, &|name| spelled.of(name)).into_iter().map(|(span, ty, _)| (span, ty)).collect()
 }
 
 type Resolved = std::collections::BTreeMap<(usize, usize), (&'static str, u32)>;
@@ -111,29 +108,18 @@ fn resolved(session: &Session, code: &str) -> Resolved {
         let index = Index::in_context(&context, &analysis);
         let mut names = names::names_in_context(&context, &analysis, &index, 0);
         for d in &mut names.definitions {
-            if d.kind == names::Kind::Value && d.ty.is_none() && written_function(code, &d.name) {
+            let written = match d.kind {
+                names::Kind::Value => Some(code),
+                // (from where the `let` binds it)
+                names::Kind::Let => d.span.0.checked_sub(start).and_then(|at| code.get(at..)),
+                _ => None,
+            };
+            if d.ty.is_none() && written.is_some_and(|code| written_function(code, &d.name)) {
                 d.ty = Some("_ -> _".into());
             }
         }
         let end = start + code.len();
-        features::resolved(&names, |(a, b)| (a >= start && b <= end).then(|| (a - start, b - start)))
-    })
-}
-
-/// Whether `code` defines `name` as a function, by what is written: a
-/// signature with an arrow in it (`f : Int -> Int`), or an equation with
-/// a parameter (`f x = ...`), at the start of a line.
-fn written_function(code: &str, name: &str) -> bool {
-    code.lines().any(|line| {
-        let Some(rest) = line.strip_prefix(name) else { return false };
-        if rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '\'') {
-            return false;
-        }
-        let rest = rest.trim_start();
-        match rest.strip_prefix(':') {
-            Some(ty) => ty.contains("->") || ty.contains('→'),
-            None => rest.split('=').next().is_some_and(|params| !params.trim().is_empty()) && rest.contains('='),
-        }
+        colours::resolved(&names, |(a, b)| (a >= start && b <= end).then(|| (a - start, b - start)))
     })
 }
 
@@ -239,7 +225,7 @@ impl Theme {
     pub fn type_text(&self, ty: &str) -> String {
         let types = |name: &str| name.starts_with(char::is_uppercase).then_some("type");
         let tokens: Vec<((usize, usize), &'static str)> =
-            features::classified(ty, &Resolved::new(), &types).into_iter().map(|(span, t, _)| (span, t)).collect();
+            colours::classified(ty, &Resolved::new(), &types).into_iter().map(|(span, t, _)| (span, t)).collect();
         self.colour(ty, &tokens)
     }
 
@@ -344,11 +330,37 @@ mod tests {
         assert!(got.contains(&("id".to_string(), "function")), "{got:?}");
         assert!(got.contains(&("Type".to_string(), "keyword")) || got.contains(&("Type".to_string(), "type")), "{got:?}");
         assert!(got.contains(&("x".to_string(), "parameter")), "{got:?}");
+        let got = of(&session, "four = let twice n = n * 2 in twice 2");
+        assert_eq!(got.iter().filter(|t| **t == ("twice".to_string(), "function")).count(), 2, "{got:?}");
         let got = of(&session, "Just (\\n -> id n + 1)");
         assert!(got.contains(&("Just".to_string(), "enumMember")), "{got:?}");
         assert!(got.contains(&("id".to_string(), "function")), "{got:?}");
         assert!(got.contains(&("1".to_string(), "number")), "{got:?}");
         assert!(got.contains(&("n".to_string(), "parameter")), "{got:?}");
+    }
+
+    #[test]
+    fn an_operator_is_a_function_wherever_it_is() {
+        let mut session = Session::default();
+        let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+        let cell = "infixl 6 <+>\n\n(<+>) : Int -> Int -> Int\n(<+>) a b = a * 10 + b\n\nboth = 1 <+> 2";
+        let operators = |session: &Session, entry: &str| -> Vec<(String, &'static str)> {
+            of(session, entry).into_iter().filter(|(text, _)| names::is_operator(text) && !text.starts_with('"')).collect()
+        };
+        let all_functions = |got: &[(String, &str)], n: usize| {
+            assert_eq!(got.len(), n, "{got:?}");
+            assert!(got.iter().all(|(_, ty)| matches!(*ty, "function" | "method")), "{got:?}");
+        };
+        // as a notebook's cell is coloured: before the session holds what it
+        // defines, and after
+        all_functions(&operators(&session, cell), 6);
+        let entered = session.enter_in(cell, &opts, idyllic::pipeline::Mode::Lower);
+        assert!(!entered.output.has_errors());
+        all_functions(&operators(&session, cell), 6);
+        all_functions(&operators(&session, "1 <+> 2 + 3"), 2);
+        // the compiler's own, which has no declaration
+        all_functions(&operators(&session, "\"a\" ++ \"b\""), 1);
+        all_functions(&operators(&session, "let (<*>) a b = a * b in 2 <*> 3"), 3);
     }
 
     #[test]
@@ -369,6 +381,7 @@ mod tests {
     fn a_definition_is_a_function_by_what_is_written() {
         assert!(written_function("id : {a : Type} -> a -> a", "id"));
         assert!(written_function("double x = x * 2", "double"));
+        assert!(written_function("absurd v impossible", "absurd"));
         assert!(!written_function("answer = 42", "answer"));
         assert!(!written_function("answer : Int", "answer"));
         assert!(!written_function("identity x = x", "id"));

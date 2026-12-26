@@ -1,0 +1,11 @@
+inc : Int -> Int
+inc n = n + 1
+
+-- a comment inside the chain: no fix
+commented : Int -> Int
+commented n =
+  inc
+    ( inc
+        -- why twice
+        (inc n)
+      )

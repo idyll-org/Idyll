@@ -13,6 +13,7 @@
 //! around it, and otherwise into the node being read.
 
 use idyllic_layout::LayoutOutput;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::{LexOutput, Token};
 
 /// What a node or a token is, as far as a formatter's rules can tell. Every
@@ -24,6 +25,8 @@ pub enum Kind {
     Item,
     ModuleDecl,
     AttrLine,
+    /// `@pub` on a `use`, in front of it: `@pub use M (x)`
+    UseAttr,
     AttrArgs,
     AttrArg,
     AttrValue,
@@ -514,8 +517,8 @@ impl Reader {
         matches!(self.nth(n), Some(Token::OpIdent(_) | Token::ConOpIdent(_) | Token::BacktickIdent(_) | Token::And | Token::Or))
     }
 
-    fn at_word(&self, word: &str) -> bool {
-        matches!(self.nth(0), Some(Token::LowerIdent(w)) if w == word)
+    fn at_soft(&self, k: Soft) -> bool {
+        matches!(self.nth(0), Some(Token::LowerIdent(w)) if w == k.word())
     }
 
     /// Where reading stopped.
@@ -627,7 +630,7 @@ impl Reader {
     fn item(&mut self) -> Read {
         self.node(Kind::Item, |r| {
             while r.at(Token::At) && r.nth_lower(1) {
-                r.attr_line()?;
+                r.attribute(if r.at_pub_use() { Kind::UseAttr } else { Kind::AttrLine })?;
             }
             match r.nth(0) {
                 Some(Token::Module) => r.module_decl(),
@@ -637,12 +640,24 @@ impl Reader {
                 _ if r.macro_decl_at() => r.macro_decl(),
                 _ if r.macro_call_at(0) && r.call_is_item() => r.macro_call(),
                 _ if r.fixity_at() => r.fixity_decl(),
-                _ if r.at_word("record") && r.nth_upper(1) => r.record_decl(),
-                _ if r.at_word("trait") && r.nth_upper(1) => r.trait_decl(),
-                _ if r.at_word("instance") && (r.nth_upper(1) || r.nth_lower(1)) => r.instance_decl(),
+                _ if r.at_soft(Soft::Record) && r.nth_upper(1) => r.record_decl(),
+                _ if r.at_soft(Soft::Trait) && (r.nth_upper(1) || r.wanting_at()) => r.trait_decl(),
+                _ if r.at_soft(Soft::Instance) && (r.nth_upper(1) || r.nth_lower(1) || r.wanting_at()) => r.instance_decl(),
                 _ => r.line(),
             }
         })
+    }
+
+    /// Whether a trait's or an instance's head starts with what it wants in
+    /// parentheses, `trait (Eq a, Show a) => Key a where`: a `where` comes
+    /// before any `=`, as it does not in an equation of a function that is
+    /// called `trait`, `trait (Just x) = ..`.
+    fn wanting_at(&self) -> bool {
+        self.nth_is(1, Token::LParen)
+            && (2..)
+                .map_while(|n| self.nth(n))
+                .find(|t| matches!(t, Token::Where | Token::Eq | Token::Semi | Token::VSemi | Token::RBrace | Token::VRBrace))
+                .is_some_and(|t| *t == Token::Where)
     }
 
     /// Whether a macro's call starts `n` tokens ahead: a name touching a `!`
@@ -705,7 +720,7 @@ impl Reader {
     /// Whether a pattern macro's declaration starts here: `macro name where`
     /// and a block laid out by its lines.
     fn macro_decl_at(&self) -> bool {
-        self.at_word("macro") && self.nth_lower(1) && self.nth_is(2, Token::Where) && self.nth_is(3, Token::VLBrace)
+        self.at_soft(Soft::Macro) && self.nth_lower(1) && self.nth_is(2, Token::Where) && self.nth_is(3, Token::VLBrace)
     }
 
     /// `macro name where` and its rules, to the layout's close of their block.
@@ -740,7 +755,11 @@ impl Reader {
     }
 
     fn attr_line(&mut self) -> Read {
-        self.node(Kind::AttrLine, |r| {
+        self.attribute(Kind::AttrLine)
+    }
+
+    fn attribute(&mut self, kind: Kind) -> Read {
+        self.node(kind, |r| {
             r.advance();
             r.advance();
             if r.at(Token::LParen) {
@@ -767,14 +786,15 @@ impl Reader {
         })
     }
 
-    /// A literal (`@token("+")`), `name`, `name = Ctor`, `name = "text"`
+    /// A literal (`@token("+")`), `name`, `Mod.Name` (`@derive(Scythe.Lexer)`), `name = Ctor`, `name = "text"`
     /// (`@cfg(os = "linux")`), or `name(args)` (`@cfg(all(unix, not(test)))`).
     fn attr_arg(&mut self) -> Read {
         self.node(Kind::AttrArg, |r| {
             // a word (`@pub(pkg)`, `@seq(nil = ..)`), or a literal, which a
             // derive reads (`@token("+")`)
             let literal = matches!(r.nth(0), Some(Token::Str(_) | Token::Int(_) | Token::Char(_) | Token::Float(_)));
-            if !r.nth_lower(0) && !r.nth_upper(0) && !literal {
+            let path = matches!(r.nth(0), Some(Token::QualUpper(_)));
+            if !r.nth_lower(0) && !r.nth_upper(0) && !path && !literal {
                 return Err(r.stuck());
             }
             r.advance();
@@ -976,6 +996,23 @@ impl Reader {
     /// Whether the attribute that starts here, `@name` or `@name(..)`, has
     /// a `;` after it, written or the layout's.
     fn attr_alone(&self) -> bool {
+        self.after_attr().is_some_and(|i| matches!(self.nth(i), Some(Token::Semi | Token::VSemi)))
+    }
+
+    /// Whether the attribute that starts here is the `@pub` of a `use`,
+    /// which may be on the line under it, though with no comment between.
+    fn at_pub_use(&self) -> bool {
+        let publicly = matches!(self.nth(1), Some(Token::LowerIdent(w)) if w == "pub");
+        let Some(mut i) = self.after_attr().filter(|_| publicly) else { return false };
+        while matches!(self.nth(i), Some(Token::Semi | Token::VSemi)) {
+            i += 1;
+        }
+        let Some(&the_use) = self.tokens.get(self.pos + i).filter(|_| self.nth_is(i, Token::Use)) else { return false };
+        !self.lexemes[self.tokens[self.pos]..the_use].iter().any(|l| l.kind == Kind::Comment)
+    }
+
+    /// How far on what follows the attribute that starts here is.
+    fn after_attr(&self) -> Option<usize> {
         let mut i = 2;
         if self.nth_is(i, Token::LParen) {
             let mut depth = 0;
@@ -988,14 +1025,14 @@ impl Reader {
                             break;
                         }
                     }
-                    None => return false,
+                    None => return None,
                     _ => {}
                 }
                 i += 1;
             }
             i += 1;
         }
-        matches!(self.nth(i), Some(Token::Semi | Token::VSemi))
+        Some(i)
     }
 
     fn ctor_name(&mut self) -> Read {
@@ -1063,7 +1100,7 @@ impl Reader {
 
     fn instance_decl(&mut self) -> Read {
         self.node(Kind::InstanceDecl, |r| {
-            r.advance_as(if r.nth_upper(1) { Kind::Instance } else { Kind::InstanceNamed });
+            r.advance_as(if r.nth_lower(1) { Kind::InstanceNamed } else { Kind::Instance });
             if r.nth_lower(0) && r.nth_is(1, Token::Colon) {
                 r.node(Kind::InstanceName, |r| {
                     r.advance();
@@ -1148,7 +1185,7 @@ impl Reader {
 
     /// Whether a fixity declaration starts here: `infixl` before a number.
     fn fixity_at(&self) -> bool {
-        ["infixl", "infixr", "infix"].iter().any(|w| self.at_word(w)) && matches!(self.nth(1), Some(Token::Int(_)))
+        [Soft::Infixl, Soft::Infixr, Soft::Infix].iter().any(|k| self.at_soft(*k)) && matches!(self.nth(1), Some(Token::Int(_)))
     }
 
     /// `infixl 6 <+>, (<->)`

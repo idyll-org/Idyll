@@ -1,0 +1,11 @@
+-- only one has the prefix
+data Colour = Red | ColourMix
+
+-- what is left would start lower case
+data Shape = Square | Circle
+
+-- sharing the type's name is fine
+data Pair = Pair Int Int
+
+-- taking it off would give another constructor's name
+data Dir = DUp | Up

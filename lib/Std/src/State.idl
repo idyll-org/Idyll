@@ -64,11 +64,7 @@ threaded body =
 -- them; for a change no other comes into, ask for it whole with
 -- `remote p (\u -> modify f)`.
 @pub
-forward
-   : {s a : Type}
-  -> (p : [] Remote (With (State s) e))
-  -> (() -> a ! {State s | r})
-  -> a ! {Thread | r}
+forward : {s a : Type} -> Remote (With (State s) e) -> (() -> a ! {State s | r}) -> a ! {Thread | r}
 forward p body =
   handle body () with
     get u k -> k (remote p (\v -> get ()))

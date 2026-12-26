@@ -76,7 +76,9 @@ impl Server {
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
         std::fs::write(dir.join("src/Geometry.idl"), GEOMETRY).unwrap();
         for (name, text) in more {
-            std::fs::write(dir.join("src").join(name), text).unwrap();
+            let file = dir.join("src").join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
             .args(["lsp", "--stdio"])
@@ -169,7 +171,22 @@ impl Server {
     /// The diagnostics published for `module`, waiting until there are
     /// some that `wanted` says are the ones looked for.
     fn diagnostics(&mut self, module: &str, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
-        let uri = self.uri(module);
+        self.published(&self.uri(module), wanted)
+    }
+
+    /// The file at `path` opened and closed, and what the compiler says is
+    /// wrong with it (not what the linter would have otherwise).
+    fn opened(&mut self, path: &Path) -> Vec<Value> {
+        let text = std::fs::read_to_string(path).expect("the file reads");
+        self.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri(path), "languageId": "idyll", "version": 1, "text": text } }));
+        let said = self.published(&uri(path), |_| true);
+        self.tell("textDocument/didClose", json!({ "textDocument": { "uri": uri(path) } }));
+        self.kept.clear();
+        said.into_iter().filter(|d| d["source"] != "idyll lint").collect()
+    }
+
+    /// [`Server::diagnostics`], for a file by its URI.
+    fn published(&mut self, uri: &str, wanted: impl Fn(&[Value]) -> bool) -> Vec<Value> {
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             let found: Option<Vec<Value>> = self
@@ -473,6 +490,137 @@ fn semantic_tokens_of_a_long_file_take_little_time() {
     s.stop();
 }
 
+/// After `x |>`, the offers are ranked by how they take `x`: what takes its
+/// own type alone or last first, then what takes it first of several, then
+/// what takes any type; the module of `x`'s type is offered under the
+/// file's alias for it (`V.map` after a `Vector`), filtered by its last
+/// segment; implicit and `auto` binders, grades and effects don't hide a
+/// function that fits; and after `x |> V.`, `V`'s functions are ranked the
+/// same way.
+#[test]
+fn it_completes_after_a_pipe_by_the_values_type() {
+    let mut s = Server::start("completion-pipe-types");
+    let items = |v: &Value| -> Vec<Value> {
+        let mut items = v["items"].as_array().unwrap().clone();
+        items.sort_by_key(|i| i["sortText"].as_str().unwrap_or("").to_string());
+        items
+    };
+    let labels = |v: &Value| -> Vec<String> { items(v).iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    let at = |l: &[String], x: &str| l.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} not in {l:?}"));
+    let head = "\
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Collections.List (map, foldl)
+
+vs : Vector Int
+vs = V.fromList #[1, 2]
+
+xs : List Int
+xs = #[1, 2]
+
+shown : {a : Type} -> {auto d : Display a} -> (x : a) -> String
+shown x = show x
+
+loud : (s : String) -> () ! Console
+loud s = putStrLn s
+
+firstOf : (xs : List Int) -> (n : Int) -> Int
+firstOf xs n = n
+
+";
+    let line = head.lines().count() as u32;
+    // a Vector: its module's functions, under the file's alias, before what
+    // takes any type
+    s.edit("Main", &format!("{head}demo = vs |> "));
+    let c = s.at("textDocument/completion", "Main", line, 13, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(at(&l, "V.length") < at(&l, "shown") && at(&l, "V.map") < at(&l, "shown"), "{l:?}");
+    // (a function of a List is not offered for a Vector, nor one that takes
+    // a Vector nowhere)
+    assert!(!l.contains(&"V.fromList".to_string()) && !l.contains(&"foldl".to_string()) && !l.contains(&"loud".to_string()), "{l:?}");
+    // (nor what the module keeps to itself, which is not `@pub`)
+    assert!(!l.contains(&"V.nodeUpdate".to_string()), "{l:?}");
+    let vmap = items(&c).into_iter().find(|i| i["label"] == "V.map").unwrap();
+    assert_eq!(vmap["filterText"], "map");
+    assert_eq!(vmap["textEdit"]["newText"], "V.map");
+    // a List: what takes it last (`map f`), or alone, before what takes it
+    // first of several (`firstOf`, still to be given `n`), before `shown`,
+    // which takes any type and asks for `Display` by an `auto` binder
+    s.edit("Main", &format!("{head}demo = xs |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", line, 13, json!({})));
+    assert!(at(&l, "map") < at(&l, "firstOf") && at(&l, "foldl") < at(&l, "firstOf") && at(&l, "firstOf") < at(&l, "shown"), "{l:?}");
+    // a String: an effectful step fits as a pure one does
+    s.edit("Main", &format!("{head}demo = \"hi\" |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", line, 15, json!({})));
+    assert!(at(&l, "loud") < at(&l, "shown"), "{l:?}");
+    // after `vs |> V.`: what of `V` takes a Vector, by its last segment
+    s.edit("Main", &format!("{head}demo = vs |> V."));
+    let c = s.at("textDocument/completion", "Main", line, 15, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(l.contains(&"map".to_string()) && l.contains(&"length".to_string()) && !l.contains(&"fromList".to_string()), "{l:?}");
+    assert!(!l.contains(&"nodeUpdate".to_string()), "{l:?}");
+    let map = items(&c).into_iter().find(|i| i["label"] == "map").unwrap();
+    assert_eq!(map["textEdit"]["range"], range(line, 15, 15));
+    s.stop();
+}
+
+/// `Std.Macro` gives a trait and a derive of one name, `Reflect`.
+#[test]
+fn a_derive_is_completed_and_gone_to() {
+    let mut s = Server::start("derives");
+    let labels = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    let text = "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(Reflect)\ndata Shape = Dot | Circle Int\n";
+    s.edit("Main", text);
+    // to the attribute that names the derive
+    let to = s.at("textDocument/definition", "Main", 3, 10, json!({}));
+    assert_eq!(to.as_array().unwrap().len(), 1, "{to}");
+    assert!(to[0]["uri"].as_str().unwrap().ends_with("/Macro.idl"), "{to}");
+    let line = |at: &Value| -> String {
+        let file = at["uri"].as_str().unwrap().strip_prefix("file://").unwrap().to_string();
+        std::fs::read_to_string(file).unwrap().lines().nth(at["range"]["start"]["line"].as_u64().unwrap() as usize).unwrap().to_string()
+    };
+    assert_eq!(line(&to[0]), "@derive_macro(Reflect)");
+    // from the `use`, to both that it brings
+    let both = s.at("textDocument/definition", "Main", 0, 16, json!({}));
+    let mut lines: Vec<String> = both.as_array().unwrap().iter().map(line).collect();
+    lines.sort();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0] == "@derive_macro(Reflect)" && lines[1].starts_with("trait Reflect"), "{lines:?}");
+    let hover = s.at("textDocument/hover", "Main", 3, 10, json!({}));
+    let said = hover["contents"]["value"].as_str().unwrap().to_string();
+    assert!(said.contains("*derive* in `Std.Macro`") && said.contains("a type's values as data a macro can leave behind"), "{said}");
+    // inside a `@derive`: the compiler's own, and those in scope
+    s.edit("Main", "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(PartialEq, Re)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 3, 21, json!({}))), ["Debug", "Display", "PartialEq", "PartialOrd", "Reflect"]);
+    s.edit("Main", "use Std.Macro as M\n\n@derive(M.R)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 2, 11, json!({}))), ["Reflect"]);
+    // and nowhere else
+    s.edit("Main", "use Std.Macro as M\n\nx : Int\nx = Ref\n");
+    assert!(!labels(&s.at("textDocument/completion", "Main", 3, 7, json!({}))).contains(&"Reflect".to_string()));
+}
+
+/// A derive a package gives at its root, written in a module of its own.
+#[test]
+fn a_derive_given_on_is_completed_where_it_is_given() {
+    let kit = [
+        ("../Idyll.toml", format!("{MANIFEST}\n[dependencies]\nKit = {{ path = \"Kit\" }}\n")),
+        ("../Kit/Idyll.toml", "[package]\nname = \"Kit\"\nversion = \"0.1.0\"\n".to_string()),
+        ("../Kit/src/Lib.idl", "@pub\nuse Kit.Derive (Count)\n".to_string()),
+        ("../Kit/src/Derive.idl", "use Std.Elab (Data, Decl, Elab)\n\n@pub\n@derive_macro(Count)\ncount : Data -> List Decl ! Elab\ncount d = Nil\n".to_string()),
+    ];
+    let files: Vec<(&str, &str)> = kit.iter().map(|(name, text)| (*name, text.as_str())).collect();
+    let mut s = Server::start_files("derives-given-on", &[], &files);
+    let labels = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect() };
+    s.edit("Main", "use Kit\n\n@derive()\ndata Shape = Dot\n");
+    assert!(labels(&s.at("textDocument/completion", "Main", 2, 8, json!({}))).contains(&"Count".to_string()));
+    s.edit("Main", "use Kit as K\n\n@derive(K.C)\ndata Shape = Dot\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 2, 11, json!({}))), ["Count"]);
+    s.edit("Main", "use Kit (C)\n\nx = 1\n");
+    assert_eq!(labels(&s.at("textDocument/completion", "Main", 0, 10, json!({}))), ["Count"]);
+}
+
 #[test]
 fn it_completes_after_a_pipe_a_use_and_a_type() {
     let mut s = Server::start("completion-kinds");
@@ -598,7 +746,7 @@ fn it_answers_as_the_protocol_asks() {
     );
     let m = hints.as_array().unwrap().iter().find(|h| h["position"]["character"] == 15).unwrap().clone();
     assert_eq!(m["label"][1]["value"], "List", "{m}");
-    assert!(m["label"][1]["location"]["uri"].as_str().unwrap().ends_with("prelude.idl"), "{m}");
+    assert!(m["label"][1]["location"]["uri"].as_str().unwrap().ends_with("Collections/List.idl"), "{m}");
     s.stop();
 }
 
@@ -645,6 +793,15 @@ biggest x y = x
 
 both : Bool -> Bool -> Bool
 both p q = p and q
+
+effect Log where
+  log : String -> ()
+
+quiet : {a : Type} -> (() -> a ! {Log}) -> a
+quiet body =
+  handle body () with
+    return x -> x
+    log m k -> k ()
 ";
     s.edit("Main", text);
     let main = s.uri("Main");
@@ -660,9 +817,88 @@ both p q = p and q
         seen.push((lines[line][col..col + t[2] as usize].to_string(), t[3]));
     }
     let keyword = 10;
-    for word in ["use", "as", "auto", "and"] {
+    for word in ["use", "as", "auto", "and", "handle", "with", "return"] {
         assert!(seen.contains(&(word.to_string(), keyword)), "`{word}` is a keyword: {seen:?}");
     }
+    s.stop();
+}
+
+#[test]
+fn it_says_what_idyll_lint_finds_and_answers_for_code_actions() {
+    let mut s = Server::start("lint");
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"gaurds\")\n"));
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    let d = &found[0];
+    assert_eq!(d["source"], "idyll lint");
+    assert_eq!(d["code"], "unknown-lint");
+    assert_eq!(d["severity"], 2);
+    assert_eq!(d["range"], range(4, 7, 15));
+    assert!(d["message"].as_str().unwrap().starts_with("no lint is called `gaurds`"), "{d}");
+    // nothing to fix, and an answer that says so
+    let main = s.uri("Main");
+    let actions = s.ask(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": main }, "range": range(4, 0, 16), "context": { "diagnostics": found } }),
+    );
+    assert_eq!(actions, json!([]));
+    // and once the name is right, nothing to say
+    s.edit("Main", &MAIN.replace("-- Twice a number.\n", "-- Twice a number.\n@allow(\"guards\")\n"));
+    assert_eq!(s.diagnostics("Main", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+}
+
+#[test]
+fn a_lint_with_a_fix_is_a_quick_fix() {
+    let mut s = Server::start("quickfix");
+    let text = format!("{MAIN}\nclamp : Int -> Int\nclamp n = if n < 0 then 0 else if n > 9 then 9 else n\n");
+    s.edit("Main", &text);
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "guards");
+    assert_eq!(found[0]["codeDescription"]["href"], "https://github.com/idyll-org/Idyll/blob/master/docs/STYLE.md#guards-over-if-and-case");
+    let main = s.uri("Main");
+    let actions = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(18, 10, 12), "context": { "diagnostics": found } }));
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 2, "{actions:?}");
+    assert_eq!(actions[0]["kind"], "quickfix");
+    assert_eq!(actions[0]["isPreferred"], true);
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], "\n  | n < 0 = 0\n  | n > 9 = 9\n  | otherwise = n");
+    assert_eq!(actions[1]["kind"], "source.fixAll.idyll");
+    // asked only for what fixes the whole file
+    let all = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(0, 0, 0), "context": { "diagnostics": [], "only": ["source.fixAll"] } }));
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert!(all[0]["edit"]["changes"][&main][0]["newText"].as_str().unwrap().contains("  | otherwise = n\n"), "{all}");
+    s.stop();
+}
+
+#[test]
+fn a_lint_that_asks_for_types_has_the_checkers() {
+    let mut s = Server::start("typed-lint");
+    let text = format!("{MAIN}\nnear : Int -> Int -> Bool\nnear a b = a < b + 1\n\nnearly : Float -> Float -> Bool\nnearly a b = a < b + 1.0\n");
+    s.edit("Main", &text);
+    let found = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "compare-plus-one");
+    assert_eq!(found[0]["range"], range(18, 11, 20));
+    let main = s.uri("Main");
+    let actions = s.ask("textDocument/codeAction", json!({ "textDocument": { "uri": main }, "range": range(18, 11, 12), "context": { "diagnostics": found } }));
+    assert_eq!(actions[0]["title"], "Write `a <= b` (unsafe: check what it does)", "{actions}");
+    assert_eq!(actions[0]["isPreferred"], false);
+    s.stop();
+}
+
+#[test]
+fn a_grade_that_says_nothing_is_a_lint() {
+    let mut s = Server::start("default-grade-lint");
+    // (`x` is used twice, and has `[]` anyway; `y` once, and needs it)
+    let text = format!("{MAIN}\ngraded : (x : [] Int) -> (y : [] Int) -> Int\ngraded x y = x + x + y\n");
+    s.edit("Main", &text);
+    let found: Vec<Value> = s.diagnostics("Main", |d| !d.is_empty()).into_iter().filter(|d| d["code"] == "default-grade").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let line = MAIN.matches('\n').count() as u32 + 1;
+    assert_eq!(found[0]["range"], range(line, 14, 16));
     s.stop();
 }
 
@@ -753,14 +989,15 @@ fn it_answers_about_a_literate_module_where_its_code_is() {
     let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["twiceArea"]);
 
-    // every coloured token is in the code cell, lines 5 to 9
+    // every coloured token is in a cell: the code, lines 5 to 9, or the
+    // sketch, line 15
     let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": notes } }));
     let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
     assert!(!data.is_empty());
     let mut line = 0;
     for t in data.chunks(5) {
         line += t[0];
-        assert!((5..=9).contains(&line), "a token on line {line}: {data:?}");
+        assert!((5..=9).contains(&line) || line == 15, "a token on line {line}: {data:?}");
     }
 
     // a mistake, where it is
@@ -828,4 +1065,290 @@ pick n
     let own = seen(&mut s, defined);
     assert!(own.contains(&(5, "otherwise".to_string(), variable, 0)), "{own:?}");
     s.stop();
+}
+
+/// A module with every way to write the name of a type.
+const KINDS: &str = "\
+use Std.Collections.Vector (Vector)
+use Std.Exn (Exn)
+
+data Tree a = Leaf | Node (Tree a) a (Tree a)
+
+record Point = { x : Float, y : Float }
+
+Count : Type
+Count = Int
+
+Pair : Type -> Type
+Pair a = (a, a)
+
+trait Draw (a : Type) where
+  draw : a -> String
+
+effect Log where
+  log : String -> ()
+
+builtins : Int -> String -> Bool -> UInt8 -> ()
+builtins a b c d = ()
+
+given : Vector Int -> List Int -> Array Int -> Int64 -> ()
+given a b c d = ()
+
+own : Draw b => Tree b -> Point -> Count -> Pair Int -> ()
+own a b c d = ()
+
+rows : {e : Effect} -> (() -> () ! {Log, Exn String, Div | e}) -> ()
+rows f = ()
+
+graded : {t : Type} -> {r : Grade} -> ((x : [r] t) -> Int) -> ()
+graded f = ()
+";
+
+/// What hovering over `name` says, where it is first a whole word after
+/// `after` in [`KINDS`]: the code of the hover, and the line under it.
+fn said_of(s: &mut Server, after: &str, name: &str) -> (String, String) {
+    let from = KINDS.find(after).unwrap_or_else(|| panic!("no {after}")) + after.len();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let at = KINDS[from..]
+        .match_indices(name)
+        .map(|(i, _)| from + i)
+        .find(|&i| !KINDS[..i].ends_with(word) && !KINDS[i + name.len()..].starts_with(word))
+        .unwrap_or_else(|| panic!("no {name} after {after}"));
+    let line = KINDS[..at].matches('\n').count();
+    let column = at - KINDS[..at].rfind('\n').map_or(0, |i| i + 1);
+    let h = s.at("textDocument/hover", "Kinds", line as u32, column as u32, json!({}));
+    let shown = h["contents"]["value"].as_str().unwrap_or_else(|| panic!("nothing over {name} after {after}: {h}")).to_string();
+    let (code, rest) = shown.strip_prefix("```idyll\n").and_then(|t| t.split_once("\n```")).unwrap_or_else(|| panic!("{shown}"));
+    (code.to_string(), rest.trim().lines().next().unwrap_or_default().to_string())
+}
+
+#[test]
+fn hovering_over_a_type_says_its_kind() {
+    let mut s = Server::start_files("kinds", &[], &[("Kinds.idl", KINDS)]);
+    let problems = s.diagnostics("Kinds", |_| true);
+    assert!(problems.iter().all(|d| d["severity"] != 1), "{problems:?}");
+
+    // the compiler's own, which no module declares
+    for name in ["Int", "String", "Bool", "UInt8"] {
+        let (code, what) = said_of(&mut s, "builtins : ", name);
+        assert_eq!((code, what.as_str()), (format!("{name} : Type"), "*built-in type*"));
+    }
+    assert_eq!(said_of(&mut s, "{ x : ", "Float").0, "Float : Type");
+    assert_eq!(said_of(&mut s, "{e : ", "Effect").0, "Effect : Type");
+    assert_eq!(said_of(&mut s, "{r : ", "Grade").0, "Grade : Type");
+    assert_eq!(said_of(&mut s, "Exn String, ", "Div"), ("Div : Effect".into(), "*built-in effect*".into()));
+    assert_eq!(said_of(&mut s, "Count : ", "Type").0, "Type : Type 1");
+
+    // Std's and the prelude's
+    for name in ["Vector", "List"] {
+        assert_eq!(said_of(&mut s, "given : ", name).0, format!("{name} : (a : Type) -> Type"));
+    }
+    assert!(said_of(&mut s, "given : ", "Array").0.ends_with("-> Type"));
+    assert_eq!(said_of(&mut s, "given : ", "Int64").0, "Int64 : Type");
+    assert_eq!(said_of(&mut s, "{Log, ", "Exn").0, "Exn : (e : Type) -> Effect");
+
+    // the package's
+    assert_eq!(said_of(&mut s, "own : ", "Draw").0, "Draw : (a : Type) -> Type");
+    assert_eq!(said_of(&mut s, "own : ", "Tree").0, "Tree : (a : Type) -> Type");
+    assert_eq!(said_of(&mut s, "own : ", "Point").0, "Point : Type");
+    assert_eq!(said_of(&mut s, "own : ", "Count").0, "Count : Type");
+    assert_eq!(said_of(&mut s, "own : ", "Pair").0, "Pair : Type -> Type");
+    assert_eq!(said_of(&mut s, "! {", "Log").0, "Log : Effect");
+    s.stop();
+}
+
+#[test]
+fn hovering_over_a_type_variable_says_its_kind() {
+    let mut s = Server::start_files("variables", &[], &[("Kinds.idl", KINDS)]);
+    // bound in a signature, where it is bound and where it is used
+    assert_eq!(said_of(&mut s, "graded : ", "t").0, "t : Type");
+    assert_eq!(said_of(&mut s, "(x : [r] ", "t").0, "t : Type");
+    assert_eq!(said_of(&mut s, "(x : [", "r").0, "r : Grade");
+    assert_eq!(said_of(&mut s, "Div | ", "e").0, "e : Effect");
+    // one a signature mentions and does not bind
+    assert_eq!(said_of(&mut s, "own : Draw b => Tree ", "b").0, "b : Type");
+    // a data type's, a trait's
+    assert_eq!(said_of(&mut s, "Node (Tree a) ", "a").0, "a : Type");
+    assert_eq!(said_of(&mut s, "trait Draw (", "a").0, "a : Type");
+
+    // and none is hinted where it is bound: `data Tree a` has room for no more
+    let kinds = s.uri("Kinds");
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 99, "character": 0 } });
+    let hints = s.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": kinds }, "range": whole }));
+    let on: Vec<u64> = hints.as_array().unwrap().iter().map(|h| h["position"]["line"].as_u64().unwrap()).collect();
+    let signature = |l: &u64| {
+        let line = KINDS.lines().nth(*l as usize).unwrap();
+        line.contains(" : ") || line.starts_with("data") || line.starts_with("trait")
+    };
+    assert!(!on.iter().any(signature), "{hints}");
+    s.stop();
+}
+
+/// The tokens of `Main`, each its text and its type's name.
+fn coloured(s: &mut Server, text: &str) -> Vec<(String, &'static str)> {
+    let main = s.uri("Main");
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+    let data: Vec<usize> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut line, mut col) = (0, 0);
+    let mut out = Vec::new();
+    for t in data.chunks(5) {
+        line += t[0];
+        col = if t[0] == 0 { col + t[1] } else { t[1] };
+        out.push((lines[line][col..col + t[2]].to_string(), idyll::lsp::colours::TOKEN_TYPES[t[3]]));
+    }
+    out
+}
+
+#[test]
+fn it_colours_a_file_that_never_parsed_as_it_would_one_that_does() {
+    let start = "\
+use Std.Collections.List as L
+use Geometry (area)
+
+data Shape = Circle Int | Square Int
+
+all : List Int
+all = L.map area #[1, 2]
+
+size : Shape -> Int
+size s = area 3";
+    // (a parameter is a variable where nothing says it is one)
+    let plain = |tokens: Vec<(String, &'static str)>| -> Vec<(String, &'static str)> {
+        tokens.into_iter().map(|(t, ty)| (t, if ty == "parameter" { "variable" } else { ty })).collect()
+    };
+    let mut s = Server::start("never-parsed");
+    let whole = format!("{start}\n");
+    s.edit("Main", &whole);
+    let parsed = plain(coloured(&mut s, &whole));
+    for (name, ty) in [("L", "namespace"), ("map", "function"), ("area", "function"), ("Circle", "enumMember"), ("all", "variable")] {
+        assert!(parsed.contains(&(name.to_string(), ty)), "{name}: {parsed:?}");
+    }
+    s.stop();
+    let broken = format!("{start} + (\n");
+    let mut s = Server::start_files("never-parsed-2", &[], &[]);
+    s.edit("Main", &broken);
+    let unparsed = plain(coloured(&mut s, &broken));
+    assert_eq!(unparsed[..parsed.len()], parsed[..]);
+    s.stop();
+}
+
+#[test]
+fn it_colours_a_local_function_as_a_function() {
+    let text = "\
+plus : Int -> Int
+plus n = helper n
+  where
+    helper m = m + 1
+
+nine : Int
+nine =
+  let triple x = x * 3
+      start = 1
+  in triple (triple start)
+";
+    let mut s = Server::start("local-functions");
+    s.edit("Main", text);
+    let got = coloured(&mut s, text);
+    let of = |name: &str| -> Vec<&str> { got.iter().filter(|(t, _)| t == name).map(|(_, ty)| *ty).collect() };
+    assert_eq!(of("helper"), ["function"; 2]);
+    assert_eq!(of("triple"), ["function"; 3]);
+    assert_eq!(of("start"), ["variable"; 2]);
+    s.stop();
+}
+
+/// Every `.idl` file under `dir`.
+fn modules_in(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("a directory").filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(modules_in(&path));
+        } else if path.extension().is_some_and(|e| e == "idl") {
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn nothing_is_wrong_with_std_opened_in_the_repository() {
+    let mut s = Server::start("std-repo");
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src").canonicalize().unwrap();
+    let files = modules_in(&std);
+    assert!(files.iter().any(|f| f.ends_with("Prelude.idl")), "{files:?}");
+    for file in files {
+        assert_eq!(s.opened(&file), Vec::<Value>::new(), "{}", file.display());
+    }
+    s.stop();
+}
+
+/// Going to what Std defines lands in a copy of Std's source, which is one
+/// of Std's modules as much as the original is: read as a program of its
+/// own, each `@native` in it was an error.
+#[cfg(unix)]
+#[test]
+fn nothing_is_wrong_with_std_where_going_to_a_definition_lands() {
+    let cache = scratch("std-copy-cache");
+    let mut s = Server::start_with("std-copy", &[("XDG_CACHE_HOME", &cache), ("HOME", &cache)]);
+    s.edit("Main", "f : Int -> Bool\nf n = intNe n 2\n");
+    let place = s.at("textDocument/definition", "Main", 1, 7, json!({}));
+    let first = PathBuf::from(place[0]["uri"].as_str().expect("a file").trim_start_matches("file://"));
+    assert!(first.ends_with("Num/Int.idl"), "{place}");
+    assert_eq!(s.opened(&first), Vec::<Value>::new());
+    // and with every other module, which one may go on to from there
+    let dir = first.ancestors().nth(2).expect("the copy").to_path_buf();
+    let files = modules_in(&dir);
+    assert!(files.iter().any(|f| f.ends_with("Prelude.idl")), "{files:?}");
+    for file in files {
+        assert_eq!(s.opened(&file), Vec::<Value>::new(), "{}", file.display());
+    }
+    // a copy that an earlier `idyll` made, and an editor still has open
+    let old = dir.with_file_name("std-0123456789abcdef").join("prelude.idl");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "@native\nintNe : Int -> Int -> Bool\n").unwrap();
+    assert_eq!(s.opened(&old), Vec::<Value>::new());
+    s.stop();
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn a_module_with_a_lower_case_name_is_said_to_have_one() {
+    let mut s = Server::start("lower-case");
+    let alone = scratch("lower-case-alone");
+    let places = [
+        (s.dir.join("src/helpers.idl"), "must be PascalCase, since each is a name in a `use` path — rename `helpers.idl` to `Helpers.idl`"),
+        (alone.join("helpers.idl"), "a module's name is PascalCase: rename it to Helpers.idl"),
+    ];
+    for (file, wanted) in places {
+        std::fs::write(&file, "x : Int\nx = 1\n").unwrap();
+        let said = s.opened(&file);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0]["message"].as_str().unwrap().contains(wanted), "{said:?}");
+        assert_eq!((&said[0]["severity"], &said[0]["range"]["start"]), (&json!(1), &json!({ "line": 0, "character": 0 })));
+    }
+    let _ = std::fs::remove_dir_all(&alone);
+    s.stop();
+}
+
+#[test]
+fn going_to_a_name_given_on_lands_where_it_is_declared() {
+    // whatever the modules are called and whichever comes first: a package's
+    // own `Prelude` declares what it gives, as only Std's does not
+    let prelude = "@pub\nshowIt : Int -> String\nshowIt n = display n\n\n@pub\ndata Colour = Red | Blue\n";
+    let facade = "@pub use Prelude (showIt, Colour)\n@pub use Prelude.Colour.*\n\n@pub\none : Int\none = 1\n";
+    let zoo = "use Facade (showIt, Colour, Red)\n\nshown : String\nshown = showIt 1\n\nred : Colour\nred = Red\n";
+    // `Facade` in no cycle with `Prelude`, and then in one, which is
+    // compiled as one
+    for (who, prelude) in [("given-on", prelude.to_string()), ("given-on-cycle", format!("use Facade (one)\n{prelude}\n@pub\ntwo : Int\ntwo = one + one\n"))] {
+        let mut s = Server::start_files(who, &[], &[("Prelude.idl", &prelude), ("Facade.idl", facade), ("Zoo.idl", zoo)]);
+        let line = |text: &str| prelude.lines().position(|l| l.starts_with(text)).unwrap() as u64;
+        for (at, declared) in [((3, 9), "showIt n"), ((5, 6), "data Colour"), ((6, 6), "data Colour")] {
+            let d = s.at("textDocument/definition", "Zoo", at.0, at.1, json!({}));
+            assert_eq!(d[0]["uri"], json!(s.uri("Prelude")), "{who} {declared}: {d}");
+            assert_eq!(d[0]["range"]["start"]["line"], json!(line(declared)), "{who}: {d}");
+        }
+        s.stop();
+    }
 }

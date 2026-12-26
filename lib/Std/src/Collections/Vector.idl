@@ -25,7 +25,7 @@
 -- as often as wanted, as anything in Std may.
 --
 -- A sequence literal is a vector where one is wanted, `(#[1, 2, 3] : Vector
--- Int)`, through the instance of the prelude's `Sequence` at the end: it is
+-- Int)`, through the instance of `Sequence` at the end: it is
 -- `fromList` of the literal's list. It is no pattern.
 --
 -- The loops count an index up to a length, or follow the tree down by an
@@ -724,11 +724,11 @@ forEach f v = A.forEach f (toArray v)
 
 @pub
 filter : {a : Type} -> (a -> Bool ! e) -> Vector a -> Vector a ! e
-filter keep v = fromArray (A.filter keep (toArray v))
+filter keep v = v |> toArray |> A.filter keep |> fromArray
 
 @pub
 reverse : {a : Type} -> Vector a -> Vector a
-reverse v = fromArray (A.reverse (toArray v))
+reverse v = v |> toArray |> A.reverse |> fromArray
 
 -- The integers from `lo` up to but not including `hi`.
 @pub

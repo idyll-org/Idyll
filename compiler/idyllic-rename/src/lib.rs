@@ -57,6 +57,8 @@ pub enum RenameError {
     NotAType { path: String, span: Span },
     /// `use T as A`: only a module can be given another name
     AliasForType { path: String, span: Span },
+    /// `use M.X as A` where `X` is a derive, and nothing else
+    AliasForDerive { path: String, span: Span },
     /// a name another module has, but does not let this one see
     NotVisible { name: String, module: String, span: Span },
     /// `M.x` or `use M (x)` where module `M` has no `x`
@@ -130,7 +132,11 @@ impl RenameError {
                 Diagnostic::error(format!("{path} is a type, and only a module takes an alias"))
                     .label(*span, "write the type's constructors as they are, or bring them with use T.*")
             }
+            RenameError::AliasForDerive { path, span } => {
+                Diagnostic::error(format!("{path} is a derive, and only a module takes an alias")).label(*span, "bring it by its own name")
+            }
             RenameError::Duplicate { name, first, again } => {
+                let name = &name.strip_prefix(DERIVE).map_or(name.clone(), |x| format!("the derive {x}"));
                 Diagnostic::error(format!("duplicate binding of {name}"))
                     .label(*again, "bound again here")
                     .label(*first, "first bound here")
@@ -148,6 +154,38 @@ impl RenameError {
     }
 }
 
+/// What the name of a derive is bound under: a derive has a namespace of
+/// its own, as Rust's macros have, so that `Reflect` may be a trait and the
+/// derive that writes its instances, and one `use` bring both. No name that
+/// is written has a `#` in it.
+pub const DERIVE: &str = "#derive@";
+
+/// `Lexer`, or `Scythe.Lexer`, as a derive's name is bound.
+pub fn derive_key(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((path, x)) => format!("{path}.{DERIVE}{x}"),
+        None => format!("{DERIVE}{name}"),
+    }
+}
+
+/// See [`RenameResult::derives`].
+pub type DerivesUsed = HashMap<(Vec<String>, Span), Result<usize, NoDerive>>;
+
+/// Why `@derive(X)` finds no derive to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoDerive {
+    /// nothing brought one of that name in: the modules a `use` could bring
+    /// one from, nearest first
+    NotInScope { from: Vec<String> },
+    /// one that its module keeps to itself, or its package
+    Private { name: String, module: String },
+    /// several, each as a path says it
+    Ambiguous { paths: Vec<String> },
+    /// one of the package's own: a derive is run while the package using it
+    /// is compiled, so it comes from another
+    Own,
+}
+
 pub struct RenameResult {
     pub module: hir::Module,
     pub spans: SpanTable,
@@ -157,6 +195,10 @@ pub struct RenameResult {
     /// renames (`idyll names`, `idyll rename`). The passes after this one
     /// do not read it.
     pub occurrences: Vec<Occurrence>,
+    /// What each name in a `@derive(..)` that is not the compiler's own
+    /// means, by the module it is in and where it is written (a macro may
+    /// write one token in two): the function to run.
+    pub derives: DerivesUsed,
     /// The files `includeStr` embedded, each as it was read (made absolute
     /// where it could be) with [`embedded_digest`] of its text: inputs of
     /// the build that its modules' own text does not show, for a build
@@ -291,6 +333,8 @@ struct ModuleState {
     /// what other modules may take from it: its declarations, each with how
     /// visible it is, and what it gives on with `@pub use`
     exports: HashMap<String, (usize, Visibility)>,
+    /// which of those it only gives on, another module declaring them
+    given_on: HashSet<usize>,
     /// every meaning its `use`s bring each name, in order: `imports` keeps
     /// the last, and two or more make the name an overload
     brought: HashMap<String, Vec<usize>>,
@@ -324,6 +368,8 @@ struct Renamer {
     codatas: std::collections::HashSet<usize>,
     /// the definitions marked `@terminating`
     terminating: std::collections::HashSet<usize>,
+    /// the instances of those that nothing vouches for
+    judged: std::collections::HashSet<usize>,
     /// the definitions marked `@test`, in order
     tests: Vec<usize>,
     exports: Vec<(usize, String)>,
@@ -392,6 +438,13 @@ struct Renamer {
     occurrences: Vec<Occurrence>,
     /// see [`RenameResult::embedded`]
     embedded: Vec<(String, u64)>,
+    /// the derives, this package's and those the packages it depends on
+    /// give: each one's name, and the function it runs
+    derives: HashMap<usize, (String, usize)>,
+    /// see [`RenameResult::derives`]
+    derives_used: DerivesUsed,
+    /// where the package's own names start
+    first_unique: usize,
 }
 
 /// What binding a module's names leaves to do once every module's are bound.
@@ -418,11 +471,13 @@ enum Target {
     Name(usize),
 }
 
-/// Rename a whole program, one module: its declarations become the
-/// top-level bindings and its trailing expression, if any, the body.
-pub fn rename_module(prog: &ast::Program, prelude: &ast::Program) -> RenameResult {
-    rename_package("Main", &[ModuleSource { path: Vec::new(), program: prog, dir: None }], prelude, &[], FIRST_USER_UNIQUE, false)
-}
+/// What the standard library is called, and the module of it that says what
+/// every module of every package has in scope with no `use`: what `Prelude`
+/// gives on with `@pub use`, and nothing it defines, since it defines
+/// nothing. Std's own modules have it too, those it takes the names from
+/// among them.
+pub const STD: &str = "Std";
+pub const PRELUDE: &str = "Prelude";
 
 /// Rename a package: every module of it at once, so that any may mention
 /// any other, even one that mentions it.  Each module is its own namespace,
@@ -431,22 +486,21 @@ pub fn rename_module(prog: &ast::Program, prelude: &ast::Program) -> RenameResul
 /// whose `main` is run.  For the sake of one-liners, a root that is nothing
 /// but `let ... in body` is taken as those declarations and that body.
 ///
-/// The prelude's declarations come first, in scopes of their own, for every
-/// module's to shadow.  What packages it depends on give is reached through
-/// their names, `use Util (double)`, and only what they make `@pub`.  The
-/// package names its own things with uniques from `first_unique` on (the
-/// prelude's are the same in every package).
+/// What the prelude gives (see [`PRELUDE`]) is in a scope of its own, under
+/// every module's, for it to shadow: there is a prelude if `Std` is among
+/// `deps`, or is the package.  What packages it depends on give is reached
+/// through their names, `use Util (double)`, and only what they make `@pub`.
+/// The package names its own things with uniques from `first_unique` on.
 pub fn rename_package(
     package: &str,
     modules: &[ModuleSource<'_>],
-    prelude: &ast::Program,
     deps: &[(&str, &hir::PackageNames)],
     first_unique: usize,
     linear: bool,
 ) -> RenameResult {
     let programs: Vec<&ast::Program> = modules.iter().map(|m| m.program).collect();
     let part = PartOf { siblings: &[], root: true, visibility_mentioned: package_mentions_visibility(&programs) };
-    rename_part(package, modules, prelude, deps, first_unique, linear, part)
+    rename_part(package, modules, deps, first_unique, linear, part)
 }
 
 /// Where the modules being renamed are in their package, when they are one
@@ -477,7 +531,6 @@ pub fn package_mentions_visibility(programs: &[&ast::Program]) -> bool {
 pub fn rename_part(
     package: &str,
     modules: &[ModuleSource<'_>],
-    prelude: &ast::Program,
     deps: &[(&str, &hir::PackageNames)],
     first_unique: usize,
     linear: bool,
@@ -490,20 +543,10 @@ pub fn rename_part(
     let mut r = Renamer::new(package);
     r.errors = errors;
     r.linear_package = linear;
-    // the prelude's names get scopes of their own (what it brings in with
-    // `use`, then what it declares), so that redefining a builtin shadows it
-    // rather than clashing with it
+    // what the prelude gives gets a scope of its own, over the builtins',
+    // so that a module's own name shadows it rather than clashing with it:
+    // empty until what it gives is known, below
     r.scopes.push(Scope::new());
-    r.scopes.push(Scope::new());
-    r.linear = prelude.linear;
-    let bound = r.bind_program(prelude, &prelude.decls);
-    for u in &prelude.uses {
-        r.rename_use(u);
-    }
-    let (mut datas, mut effects, mut natives, prelude_binds) = r.rename_program(prelude, bound);
-    r.linear = false;
-    let n = r.scopes.len();
-    let names = r.scopes[n - 2..].iter().flatten().map(|(x, &(u, _))| (x.clone(), u)).collect();
     r.base = std::mem::take(&mut r.scopes);
     r.visibility_mentioned = part.visibility_mentioned;
     r.modules = modules
@@ -534,6 +577,7 @@ pub fn rename_part(
     }
     r.next_unique = r.next_unique.max(first_unique);
     let first = r.next_unique;
+    r.first_unique = first;
     let parts: Vec<(&[ast::LDecl], Option<&LTerm>)> = modules
         .iter()
         .enumerate()
@@ -552,9 +596,23 @@ pub fn rename_part(
         r.leave();
         bound.push(b);
     }
-    // 2. what their `use`s bring.  Twice, since a `@pub use` may give on
-    // what another module's `use` brings it; only the second time reports.
+    // 2. what their `use`s bring: the prelude's own first, if it is among
+    // them, since what it gives is in scope in the rest.  Then all of them
+    // twice, since a `@pub use` may give on what another module's `use`
+    // brings it; only the second time reports.
+    let prelude = r.prelude_module();
+    if let Some(i) = prelude.filter(|&i| i < modules.len()) {
+        let (mark, said) = (r.errors.len(), r.occurrences.len());
+        r.enter(i);
+        for u in &modules[i].program.uses {
+            r.rename_use(u);
+        }
+        r.leave();
+        r.errors.truncate(mark);
+        r.occurrences.truncate(said);
+    }
     for quiet in [true, false] {
+        r.base[1] = r.prelude_scope(prelude);
         let mark = r.errors.len();
         let said = r.occurrences.len();
         for (i, m) in modules.iter().enumerate() {
@@ -570,7 +628,7 @@ pub fn rename_part(
         }
     }
     // 3. what each of them says
-    let mut binds = Vec::new();
+    let (mut datas, mut effects, mut natives, mut binds) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut body = None;
     let mut main = None;
     for (i, (m, b)) in modules.iter().zip(bound).enumerate() {
@@ -587,17 +645,18 @@ pub fn rename_part(
         }
         r.leave();
     }
-    let groups = [prelude_binds, binds].into_iter().filter(|bs| !bs.is_empty()).map(hir::BindGroup::Rec).collect();
+    let groups = [binds].into_iter().filter(|bs| !bs.is_empty()).map(hir::BindGroup::Rec).collect();
     // what it gives other packages
     let own = |u: &Option<usize>| u.is_some_and(|u| u >= first);
+    let exports_of = |on: bool| {
+        r.modules.iter().take(modules.len()).flat_map(move |m| {
+            let given = m.exports.iter().filter(move |(_, (u, _))| m.given_on.contains(u) == on);
+            given.map(|(x, &(u, vis))| (m.path.clone(), x.clone(), u, vis))
+        })
+    };
     let names_given = hir::PackageNames {
         modules: modules.iter().map(|m| m.path.clone()).collect(),
-        exports: r
-            .modules
-            .iter()
-            .take(modules.len())
-            .flat_map(|m| m.exports.iter().map(|(x, &(u, vis))| (m.path.clone(), x.clone(), u, vis)))
-            .collect(),
+        exports: exports_of(false).chain(exports_of(true)).collect(),
         types: datas
             .iter()
             .filter(|d: &&hir::DataDecl| own(&d.name.unique))
@@ -634,6 +693,15 @@ pub fn rename_part(
             own.sort_unstable();
             own
         },
+        derives: {
+            // (those it gives on as well: who uses one may not depend on the
+            // package that has it)
+            let given: HashSet<usize> = r.modules.iter().take(modules.len()).flat_map(|m| m.exports.values().map(|e| e.0)).collect();
+            let mut derives: Vec<(usize, String, usize)> =
+                r.derives.iter().filter(|(d, _)| given.contains(*d)).map(|(d, (x, f))| (*d, x.clone(), *f)).collect();
+            derives.sort_unstable();
+            derives
+        },
     };
     let module = hir::Module {
         datas,
@@ -642,13 +710,14 @@ pub fn rename_part(
         natives,
         groups,
         body,
-        prelude: names,
+        prelude: r.base[1].iter().map(|(x, &(u, _))| (x.clone(), u)).collect(),
         main,
         qualifiers: r.qualifiers,
         package: package.to_string(),
         names: names_given,
         uniques: (first, r.next_unique),
         terminating: r.terminating,
+        judged: r.judged,
         tests: r.tests,
         exports: r.exports,
         extracts: r.extracts,
@@ -662,7 +731,47 @@ pub fn rename_part(
         version: None,
         linear_body: linear || modules.first().is_some_and(|m| m.program.linear),
     };
-    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences, embedded: r.embedded }
+    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences, derives: r.derives_used, embedded: r.embedded }
+}
+
+/// What each `@derive(..)` in a package means (see [`RenameResult::derives`]):
+/// its `use`s read as renaming the package reads them, before the package
+/// has what its derives write, and so before it can be renamed.
+pub fn find_derives(
+    package: &str,
+    modules: &[ModuleSource<'_>],
+    deps: &[(&str, &hir::PackageNames)],
+    first_unique: usize,
+) -> DerivesUsed {
+    /// a module's `use`s, the derives it has and those it uses
+    fn outline(p: &ast::Program) -> ast::Program {
+        let datas = p.datas.iter().filter(|d| !d.node.derives.is_empty()).map(|d| {
+            let node = ast::Data { ctors: Vec::new(), ctor_attrs: Vec::new(), seq: None, fields: None, params: Vec::new(), kind: None, defaults: Vec::new(), attrs: Vec::new(), ..d.node.clone() };
+            Spanned::new(node, d.span)
+        });
+        ast::Program {
+            datas: datas.collect(),
+            effects: Vec::new(),
+            decls: Vec::new(),
+            uses: p.uses.clone(),
+            visibility: p.visibility.clone(),
+            terminating: Vec::new(),
+            tests: Vec::new(),
+            exports: Vec::new(),
+            extracts: Vec::new(),
+            hints: Vec::new(),
+            match_patterns: Vec::new(),
+            derive_macros: p.derive_macros.clone(),
+            linear: false,
+            judged: Vec::new(),
+            body: None,
+            modules: p.modules.iter().map(|(x, inner)| (x.clone(), outline(inner))).collect(),
+        }
+    }
+    let outlines: Vec<ast::Program> = modules.iter().map(|m| outline(m.program)).collect();
+    let modules: Vec<ModuleSource<'_>> =
+        modules.iter().zip(&outlines).map(|(m, program)| ModuleSource { path: m.path.clone(), program, dir: m.dir }).collect();
+    rename_package(package, &modules, deps, first_unique, false).derives
 }
 
 /// Every module of a package, and each module written inside one of their
@@ -728,6 +837,7 @@ impl Renamer {
             fields: HashMap::new(),
             codatas: Default::default(),
             terminating: Default::default(),
+            judged: Default::default(),
             tests: Vec::new(),
             exports: Vec::new(),
             extracts: Vec::new(),
@@ -754,7 +864,23 @@ impl Renamer {
             meanings: None,
             occurrences: Vec::new(),
             embedded: Vec::new(),
+            derives: HashMap::new(),
+            derives_used: HashMap::new(),
+            first_unique: FIRST_USER_UNIQUE,
         }
+    }
+
+    /// The module that says what is in scope with no `use` (see
+    /// [`PRELUDE`]): the package's own, in Std, and otherwise its `Std`'s.
+    fn prelude_module(&self) -> Option<usize> {
+        let package = if self.package == STD { 0 } else { self.deps.iter().position(|d| d == STD)? + 1 };
+        self.module_at(package, &[PRELUDE])
+    }
+
+    /// What the prelude, module `prelude`, gives.
+    fn prelude_scope(&self, prelude: Option<usize>) -> Scope {
+        let given = prelude.into_iter().flat_map(|p| &self.modules[p].exports);
+        given.filter(|(_, (_, vis))| *vis == Visibility::Public).map(|(x, &(u, _))| (x.clone(), (u, Span::at(0)))).collect()
     }
 
     /// Put module `i`'s names in scope: the prelude's, then what it uses,
@@ -851,6 +977,9 @@ impl Renamer {
             if let (Some(u), true) = (name.unique, prog.terminating.iter().any(|x| x.node == name.text)) {
                 self.terminating.insert(u);
             }
+            if let (Some(u), true) = (name.unique, prog.judged.iter().any(|x| x.node == name.text)) {
+                self.judged.insert(u);
+            }
             if let (Some(u), true) = (name.unique, prog.tests.iter().any(|x| x.node == name.text)) {
                 if !self.tests.contains(&u) {
                     self.tests.push(u);
@@ -873,6 +1002,16 @@ impl Renamer {
                 self.match_patterns.insert(u);
             }
         }
+        // the derives the program has, each named by its attribute
+        for (f, x) in &prog.derive_macros {
+            // (what `find_derives` renames has no definitions, and neither
+            // has a signature with nothing after it)
+            let function = self.scopes.last().and_then(|s| s.get(&f.node)).map(|&(u, _)| u);
+            let function = function.unwrap_or_else(|| self.fresh_unique());
+            let u = hir::derive_unique(function);
+            self.bind_as(&Spanned::new(derive_key(&x.node), x.span), u);
+            self.derives.insert(u, (x.node.clone(), function));
+        }
         Bound { datas, data_names, effect_names, defs, natives }
     }
 
@@ -893,7 +1032,7 @@ impl Renamer {
             .map(|(name, d)| {
                 let ast::Decl::Native(_, ty) = &d.node else { unreachable!("only natives") };
                 let id = self.fresh_node(d.span);
-                hir::NativeDecl { id, name, ty: self.rename_sig(ty) }
+                hir::NativeDecl { id, name, ty: self.rename_sig(ty), linear: self.linear }
             })
             .collect();
         let binds = self.rename_defs(b.defs);
@@ -915,6 +1054,13 @@ impl Renamer {
         for name in b.defs.iter().map(|(_, name, _)| name).chain(b.natives.iter().map(|(name, _)| name)) {
             let vis = declared.get(name.text.as_str()).copied().unwrap_or_default();
             exports.push((name.clone(), vis));
+        }
+        // a derive is as visible as the function it runs
+        for (f, x) in &prog.derive_macros {
+            let key = derive_key(&x.node);
+            let unique = self.scopes.last().and_then(|s| s.get(&key)).map(|&(u, _)| u);
+            let vis = declared.get(f.node.as_str()).copied().unwrap_or_default();
+            exports.push((Ident { unique, text: key }, vis));
         }
         let qualifier = self.modules[i].path.join(".");
         for (x, vis) in exports {
@@ -971,6 +1117,7 @@ impl Renamer {
         self.methods.extend(names.methods.iter().cloned());
         self.match_patterns.extend(names.match_patterns.iter().copied());
         self.codatas.extend(names.codatas.iter().copied());
+        self.derives.extend(names.derives.iter().map(|(d, x, f)| (*d, (x.clone(), *f))));
     }
 
     /// May the current module see something of module `owner`'s, that is
@@ -1134,6 +1281,11 @@ impl Renamer {
     /// same scope.
     fn bind_name(&mut self, name: &ast::Ident) -> Ident {
         let u = self.fresh_unique();
+        self.bind_as(name, u)
+    }
+
+    /// Bind a name to this unique in the innermost scope.
+    fn bind_as(&mut self, name: &ast::Ident, u: usize) -> Ident {
         // `_` binds a slot nothing can refer to
         if name.node == "_" {
             return Ident { unique: Some(u), text: name.node.clone() };
@@ -1313,19 +1465,18 @@ impl Renamer {
     }
 
     /// The prelude's `Pair`, which a tuple is made of: the type in a type,
-    /// the constructor elsewhere. (In the prelude itself, its own.)
+    /// the constructor elsewhere.
     fn tuple(&mut self, span: Span) -> Ident {
-        let found = self.base.iter().rev().find_map(|s| s.get("Pair")).map(|&(u, _)| u).or_else(|| self.lookup("Pair"));
+        let found = self.base.iter().rev().find_map(|s| s.get("Pair")).map(|&(u, _)| u);
         if found.is_none() {
             self.errors.push(RenameError::Unbound { name: "Pair".into(), span });
         }
         Ident { unique: found.map(|u| self.as_written(u)), text: "Pair".into() }
     }
 
-    /// A name of the prelude's, as it is there: from the prelude's scopes,
-    /// or, in the prelude itself, its own.
+    /// A name of the prelude's, whatever else is in scope by that name.
     fn prelude_name(&mut self, text: &str, span: Span) -> Ident {
-        let found = self.base.iter().rev().find_map(|s| s.get(text)).map(|&(u, _)| u).or_else(|| self.lookup(text));
+        let found = self.base.iter().rev().find_map(|s| s.get(text)).map(|&(u, _)| u);
         if found.is_none() {
             self.errors.push(RenameError::Unbound { name: text.into(), span });
         }
@@ -1418,6 +1569,7 @@ impl Renamer {
             if let Some(c) = self.current {
                 if public {
                     self.modules[c].exports.insert(x.clone(), (u, Visibility::Public));
+                    self.modules[c].given_on.insert(u);
                 }
                 let brought = self.modules[c].brought.entry(x.clone()).or_default();
                 if !brought.contains(&u) {
@@ -1436,6 +1588,30 @@ impl Renamer {
         let path = segments.join(".");
         let at = u.span;
         let public = u.node.public;
+        if let (true, Some(last)) = (u.node.names.is_none() && !u.node.glob && segments.len() > 1, u.node.path.last()) {
+            // `use Scythe.Lexer`, the one name: a derive, and whatever else
+            // is called that
+            let said = self.errors.len();
+            let derive = self.resolve_path(&derive_key(&path).split('.').collect::<Vec<_>>(), at);
+            let private = self.errors.drain(said..).find(|e| matches!(e, RenameError::NotVisible { .. }));
+            if let Some(Target::Name(d)) = derive {
+                let alone = self.quietly(|r| r.resolve_path(&segments, at)).is_none();
+                match (private, &u.node.alias) {
+                    (Some(RenameError::NotVisible { module, .. }), _) if alone => {
+                        self.errors.push(RenameError::NotVisible { name: last.node.clone(), module, span: at });
+                    }
+                    (None, Some(_)) if alone => self.errors.push(RenameError::AliasForDerive { path: path.clone(), span: at }),
+                    (None, None) => {
+                        self.written(last.span, Some(d));
+                        self.import(derive_key(&last.node), d, last.span, public);
+                    }
+                    _ => {}
+                }
+                if alone {
+                    return;
+                }
+            }
+        }
         let Some(target) = self.resolve_path(&segments, at) else { return };
         let listed = |names: &Option<Vec<ast::Ident>>| -> Vec<(String, Span)> {
             names.iter().flatten().map(|n| (n.node.clone(), n.span)).collect()
@@ -1461,7 +1637,24 @@ impl Renamer {
                 };
                 let listing = u.node.names.is_some();
                 for (name, span) in wanted {
+                    // a name listed is a derive's too, if the module has one
+                    // of that name: of the two, what may be seen is brought
+                    // (and of the two, what anyone may see is what a `@pub
+                    // use` gives anyone, if either is)
+                    let derive = listing.then(|| derive_key(&name)).and_then(|key| Some((self.modules[m].exports.get(&key).copied()?, key)));
+                    let of_two = |vis: Visibility, other: Option<Visibility>| public && (vis == Visibility::Public || other != Some(Visibility::Public));
+                    let derive_vis = derive.as_ref().map(|((_, vis), _)| *vis);
+                    let name_vis = self.modules[m].exports.get(&name).map(|&(_, vis)| vis);
+                    let derived = match derive {
+                        Some(((d, vis), key)) if self.visible(m, vis) => {
+                            self.written(span, Some(d));
+                            self.import(key, d, span, of_two(vis, name_vis));
+                            Some(true)
+                        }
+                        other => other.map(|_| false),
+                    };
                     match self.modules[m].exports.get(&name).copied() {
+                        Some((_, vis)) if derived == Some(true) && !self.visible(m, vis) => {}
                         Some((v, vis)) => {
                             if !self.visible(m, vis) {
                                 self.errors.push(RenameError::NotVisible { name: name.clone(), module: path.clone(), span });
@@ -1469,8 +1662,10 @@ impl Renamer {
                             if listing {
                                 self.written(span, Some(v));
                             }
-                            self.import(name, v, span, public);
+                            self.import(name, v, span, of_two(vis, derive_vis));
                         }
+                        None if derived == Some(true) => {}
+                        None if derived.is_some() => self.errors.push(RenameError::NotVisible { name, module: path.clone(), span }),
                         None => self.errors.push(RenameError::NotInModule { module: path.clone(), name, span }),
                     }
                 }
@@ -1520,6 +1715,77 @@ impl Renamer {
                 }
             }
         }
+    }
+
+    /// What `f` finds, and nothing said where it finds nothing: any error
+    /// it reports is that it found nothing.
+    fn quietly<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let said = self.errors.len();
+        let found = f(self);
+        let wrong = self.errors.len() > said;
+        self.errors.truncate(said);
+        found.filter(|_| !wrong)
+    }
+
+    /// The derive a name in `@derive(..)` means, for the pipeline to run
+    /// and an editor to follow (see [`RenameResult::derives`]). Not finding
+    /// one is the pipeline's to report, which runs it first.
+    fn use_derive(&mut self, name: &ast::Ident) {
+        let key = derive_key(&name.node);
+        let said = self.errors.len();
+        let (found, private) = if name.node.contains('.') {
+            let target = self.resolve_path(&key.split('.').collect::<Vec<_>>(), name.span);
+            let private = self.errors.drain(said..).find_map(|e| match e {
+                RenameError::NotVisible { name, module, .. } => Some((name, module)),
+                _ => None,
+            });
+            (match target { Some(Target::Name(u)) => vec![u], _ => Vec::new() }, private)
+        } else {
+            (self.meanings(&key).unwrap_or_else(|| self.lookup(&key).into_iter().collect()), None)
+        };
+        // one of the package's own cannot be run here: another is meant
+        // (its function's number says whose it is)
+        let imported = |u: &usize| self.derives.get(u).is_some_and(|(_, f)| *f < self.first_unique);
+        let mut found = found;
+        if found.iter().any(imported) {
+            found.retain(imported);
+        }
+        let meant = match (&found[..], private) {
+            (_, Some((x, module))) => Err(NoDerive::Private { name: x.trim_start_matches(DERIVE).to_string(), module }),
+            ([], None) => {
+                let x = name.node.rsplit('.').next().unwrap_or(&name.node);
+                Err(NoDerive::NotInScope { from: self.modules_giving(|m| m.exports.get(&derive_key(x)).map(|e| e.0)) })
+            }
+            ([u], None) if !imported(u) => Err(NoDerive::Own),
+            ([u], None) => Ok(self.derives.get(u).map_or(*u, |(_, f)| *f)),
+            (several, None) => {
+                let path = |u: &usize| {
+                    let (x, _) = self.derives.get(u)?;
+                    let from = self.modules_giving(|m| m.exports.get(&derive_key(x)).map(|e| e.0).filter(|v| v == u));
+                    Some(from.first().map_or(x.clone(), |m| format!("{m}.{x}")))
+                };
+                Err(NoDerive::Ambiguous { paths: several.iter().filter_map(path).collect() })
+            }
+        };
+        if let Some(&u) = found.first() {
+            self.written(name.span, Some(u));
+        }
+        let module = self.current.map_or_else(Vec::new, |c| self.modules[c].path.clone());
+        self.derives_used.insert((module, name.span), meant);
+    }
+
+    /// The other packages' modules that give anyone what `has` finds in
+    /// them, as a `use` names them: the shortest paths first.
+    fn modules_giving(&self, has: impl Fn(&ModuleState) -> Option<usize>) -> Vec<String> {
+        let gives = |m: &ModuleState| {
+            has(m).is_some_and(|u| m.exports.values().any(|&(v, vis)| v == u && vis == Visibility::Public))
+        };
+        let mut found: Vec<(usize, String)> = (0..self.modules.len())
+            .filter(|&i| self.modules[i].package != 0 && gives(&self.modules[i]))
+            .map(|i| (self.modules[i].path.len(), self.module_name(i)))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, m)| m).collect()
     }
 
     /// The record a name written as a record's names: its type's unique,
@@ -2310,6 +2576,9 @@ impl Renamer {
             .zip(names)
             .map(|(d, (name, ctor_names))| {
                 let id = self.fresh_node(d.span);
+                for derive in &d.node.derives {
+                    self.use_derive(derive);
+                }
                 self.scoped(|r| {
                     // a parameter's kind can mention the parameters before it
                     let params = d
@@ -2383,7 +2652,7 @@ impl Renamer {
                     many: op.many,
                 })
                 .collect();
-            hir::EffectDecl { id, name, params, ops }
+            hir::EffectDecl { id, name, params, ops, linear: r.linear }
         })
     }
 

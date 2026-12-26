@@ -1,0 +1,760 @@
+-- The sized integers, `Int8` to `UInt64`, and `Float32`: their operations,
+-- each a native, and the instances made of them. Each integer wraps at its
+-- width. (`Int`, 64 bits and signed, is `Std.Num.Int`'s, and `Float`
+-- `Std.Num.Float`'s.)
+
+@linear
+
+-- The other comparisons of each ordered type, named, so that a known
+-- instance's is called as itself and not through its dictionary (`(>)` at
+-- `Float` is `floatGt`), as `Int`'s always were.
+
+@pub
+int8Gt : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Gt x y = int8Lt y x
+
+@pub
+int8Le : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Le x y = if int8Lt y x then False else True
+
+@pub
+int8Ge : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Ge x y = if int8Lt x y then False else True
+
+@pub
+int16Gt : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Gt x y = int16Lt y x
+
+@pub
+int16Le : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Le x y = if int16Lt y x then False else True
+
+@pub
+int16Ge : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Ge x y = if int16Lt x y then False else True
+
+@pub
+int32Gt : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Gt x y = int32Lt y x
+
+@pub
+int32Le : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Le x y = if int32Lt y x then False else True
+
+@pub
+int32Ge : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Ge x y = if int32Lt x y then False else True
+
+@pub
+uint8Gt : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Gt x y = uint8Lt y x
+
+@pub
+uint8Le : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Le x y = if uint8Lt y x then False else True
+
+@pub
+uint8Ge : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Ge x y = if uint8Lt x y then False else True
+
+@pub
+uint16Gt : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Gt x y = uint16Lt y x
+
+@pub
+uint16Le : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Le x y = if uint16Lt y x then False else True
+
+@pub
+uint16Ge : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Ge x y = if uint16Lt x y then False else True
+
+@pub
+uint32Gt : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Gt x y = uint32Lt y x
+
+@pub
+uint32Le : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Le x y = if uint32Lt y x then False else True
+
+@pub
+uint32Ge : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Ge x y = if uint32Lt x y then False else True
+
+@pub
+uint64Gt : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Gt x y = uint64Lt y x
+
+@pub
+uint64Le : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Le x y = if uint64Lt y x then False else True
+
+@pub
+uint64Ge : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Ge x y = if uint64Lt x y then False else True
+
+@pub
+float32Gt : (x : [] Float32) -> (y : [] Float32) -> Bool
+float32Gt x y = float32Lt y x
+
+@pub
+float32Le : (x : [] Float32) -> (y : [] Float32) -> Bool
+float32Le x y = if float32Lt x y then True else float32Eq x y
+
+@pub
+float32Ge : (x : [] Float32) -> (y : [] Float32) -> Bool
+float32Ge x y = if float32Lt y x then True else float32Eq x y
+
+@pub
+@native
+int8Add : Int8 -> Int8 -> Int8
+
+@pub
+@native
+int8Sub : Int8 -> Int8 -> Int8
+
+@pub
+@native
+int8Mul : Int8 -> Int8 -> Int8
+
+@pub
+@native
+int8Div : Int8 -> Int8 -> Int8
+
+@pub
+@native
+int8Mod : Int8 -> Int8 -> Int8
+
+@pub
+@native
+int8Eq : (x : [] Int8) -> (y : [] Int8) -> Bool
+
+@pub
+@native
+int8Lt : (x : [] Int8) -> (y : [] Int8) -> Bool
+
+@pub
+@native
+int8Show : (x : [] Int8) -> String
+
+@pub
+@native
+int8ToInt : Int8 -> Int
+
+@pub
+@native
+int8FromInt : Int -> Int8
+
+@pub
+@native
+int8ToFloat : Int8 -> Float
+
+instance Add Int8 where
+  (+) = int8Add
+
+instance Sub Int8 where
+  (-) = int8Sub
+
+instance Mul Int8 where
+  (*) = int8Mul
+
+instance Divide Int8 where
+  (/) = int8Div
+
+instance Rem Int8 where
+  (%) = int8Mod
+
+instance PartialEq Int8 where
+  (==) = int8Eq
+
+instance PartialOrd Int8 where
+  (<) = int8Lt
+  (>) = int8Gt
+  (<=) = int8Le
+  (>=) = int8Ge
+
+instance Display Int8 where
+  display = int8Show
+
+instance Debug Int8 where
+  debug = int8Show
+
+instance Integer Int8 where
+  toInt = int8ToInt
+  toFloat = int8ToFloat
+  fromInt = int8FromInt
+
+@pub
+toInt8 : {a : Type} -> Integer a => a -> Int8
+toInt8 x = int8FromInt (toInt x)
+
+@pub
+@native
+int16Add : Int16 -> Int16 -> Int16
+
+@pub
+@native
+int16Sub : Int16 -> Int16 -> Int16
+
+@pub
+@native
+int16Mul : Int16 -> Int16 -> Int16
+
+@pub
+@native
+int16Div : Int16 -> Int16 -> Int16
+
+@pub
+@native
+int16Mod : Int16 -> Int16 -> Int16
+
+@pub
+@native
+int16Eq : (x : [] Int16) -> (y : [] Int16) -> Bool
+
+@pub
+@native
+int16Lt : (x : [] Int16) -> (y : [] Int16) -> Bool
+
+@pub
+@native
+int16Show : (x : [] Int16) -> String
+
+@pub
+@native
+int16ToInt : Int16 -> Int
+
+@pub
+@native
+int16FromInt : Int -> Int16
+
+@pub
+@native
+int16ToFloat : Int16 -> Float
+
+instance Add Int16 where
+  (+) = int16Add
+
+instance Sub Int16 where
+  (-) = int16Sub
+
+instance Mul Int16 where
+  (*) = int16Mul
+
+instance Divide Int16 where
+  (/) = int16Div
+
+instance Rem Int16 where
+  (%) = int16Mod
+
+instance PartialEq Int16 where
+  (==) = int16Eq
+
+instance PartialOrd Int16 where
+  (<) = int16Lt
+  (>) = int16Gt
+  (<=) = int16Le
+  (>=) = int16Ge
+
+instance Display Int16 where
+  display = int16Show
+
+instance Debug Int16 where
+  debug = int16Show
+
+instance Integer Int16 where
+  toInt = int16ToInt
+  toFloat = int16ToFloat
+  fromInt = int16FromInt
+
+@pub
+toInt16 : {a : Type} -> Integer a => a -> Int16
+toInt16 x = int16FromInt (toInt x)
+
+@pub
+@native
+int32Add : Int32 -> Int32 -> Int32
+
+@pub
+@native
+int32Sub : Int32 -> Int32 -> Int32
+
+@pub
+@native
+int32Mul : Int32 -> Int32 -> Int32
+
+@pub
+@native
+int32Div : Int32 -> Int32 -> Int32
+
+@pub
+@native
+int32Mod : Int32 -> Int32 -> Int32
+
+@pub
+@native
+int32Eq : (x : [] Int32) -> (y : [] Int32) -> Bool
+
+@pub
+@native
+int32Lt : (x : [] Int32) -> (y : [] Int32) -> Bool
+
+@pub
+@native
+int32Show : (x : [] Int32) -> String
+
+@pub
+@native
+int32ToInt : Int32 -> Int
+
+@pub
+@native
+int32FromInt : Int -> Int32
+
+@pub
+@native
+int32ToFloat : Int32 -> Float
+
+instance Add Int32 where
+  (+) = int32Add
+
+instance Sub Int32 where
+  (-) = int32Sub
+
+instance Mul Int32 where
+  (*) = int32Mul
+
+instance Divide Int32 where
+  (/) = int32Div
+
+instance Rem Int32 where
+  (%) = int32Mod
+
+instance PartialEq Int32 where
+  (==) = int32Eq
+
+instance PartialOrd Int32 where
+  (<) = int32Lt
+  (>) = int32Gt
+  (<=) = int32Le
+  (>=) = int32Ge
+
+instance Display Int32 where
+  display = int32Show
+
+instance Debug Int32 where
+  debug = int32Show
+
+instance Integer Int32 where
+  toInt = int32ToInt
+  toFloat = int32ToFloat
+  fromInt = int32FromInt
+
+@pub
+toInt32 : {a : Type} -> Integer a => a -> Int32
+toInt32 x = int32FromInt (toInt x)
+
+@pub
+@native
+uint8Add : UInt8 -> UInt8 -> UInt8
+
+@pub
+@native
+uint8Sub : UInt8 -> UInt8 -> UInt8
+
+@pub
+@native
+uint8Mul : UInt8 -> UInt8 -> UInt8
+
+@pub
+@native
+uint8Div : UInt8 -> UInt8 -> UInt8
+
+@pub
+@native
+uint8Mod : UInt8 -> UInt8 -> UInt8
+
+@pub
+@native
+uint8Eq : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+
+@pub
+@native
+uint8Lt : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+
+@pub
+@native
+uint8Show : (x : [] UInt8) -> String
+
+@pub
+@native
+uint8ToInt : UInt8 -> Int
+
+@pub
+@native
+uint8FromInt : Int -> UInt8
+
+@pub
+@native
+uint8ToFloat : UInt8 -> Float
+
+instance Add UInt8 where
+  (+) = uint8Add
+
+instance Sub UInt8 where
+  (-) = uint8Sub
+
+instance Mul UInt8 where
+  (*) = uint8Mul
+
+instance Divide UInt8 where
+  (/) = uint8Div
+
+instance Rem UInt8 where
+  (%) = uint8Mod
+
+instance PartialEq UInt8 where
+  (==) = uint8Eq
+
+instance PartialOrd UInt8 where
+  (<) = uint8Lt
+  (>) = uint8Gt
+  (<=) = uint8Le
+  (>=) = uint8Ge
+
+instance Display UInt8 where
+  display = uint8Show
+
+instance Debug UInt8 where
+  debug = uint8Show
+
+instance Integer UInt8 where
+  toInt = uint8ToInt
+  toFloat = uint8ToFloat
+  fromInt = uint8FromInt
+
+@pub
+toUInt8 : {a : Type} -> Integer a => a -> UInt8
+toUInt8 x = uint8FromInt (toInt x)
+
+@pub
+@native
+uint16Add : UInt16 -> UInt16 -> UInt16
+
+@pub
+@native
+uint16Sub : UInt16 -> UInt16 -> UInt16
+
+@pub
+@native
+uint16Mul : UInt16 -> UInt16 -> UInt16
+
+@pub
+@native
+uint16Div : UInt16 -> UInt16 -> UInt16
+
+@pub
+@native
+uint16Mod : UInt16 -> UInt16 -> UInt16
+
+@pub
+@native
+uint16Eq : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+
+@pub
+@native
+uint16Lt : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+
+@pub
+@native
+uint16Show : (x : [] UInt16) -> String
+
+@pub
+@native
+uint16ToInt : UInt16 -> Int
+
+@pub
+@native
+uint16FromInt : Int -> UInt16
+
+@pub
+@native
+uint16ToFloat : UInt16 -> Float
+
+instance Add UInt16 where
+  (+) = uint16Add
+
+instance Sub UInt16 where
+  (-) = uint16Sub
+
+instance Mul UInt16 where
+  (*) = uint16Mul
+
+instance Divide UInt16 where
+  (/) = uint16Div
+
+instance Rem UInt16 where
+  (%) = uint16Mod
+
+instance PartialEq UInt16 where
+  (==) = uint16Eq
+
+instance PartialOrd UInt16 where
+  (<) = uint16Lt
+  (>) = uint16Gt
+  (<=) = uint16Le
+  (>=) = uint16Ge
+
+instance Display UInt16 where
+  display = uint16Show
+
+instance Debug UInt16 where
+  debug = uint16Show
+
+instance Integer UInt16 where
+  toInt = uint16ToInt
+  toFloat = uint16ToFloat
+  fromInt = uint16FromInt
+
+@pub
+toUInt16 : {a : Type} -> Integer a => a -> UInt16
+toUInt16 x = uint16FromInt (toInt x)
+
+@pub
+@native
+uint32Add : UInt32 -> UInt32 -> UInt32
+
+@pub
+@native
+uint32Sub : UInt32 -> UInt32 -> UInt32
+
+@pub
+@native
+uint32Mul : UInt32 -> UInt32 -> UInt32
+
+@pub
+@native
+uint32Div : UInt32 -> UInt32 -> UInt32
+
+@pub
+@native
+uint32Mod : UInt32 -> UInt32 -> UInt32
+
+@pub
+@native
+uint32Eq : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+
+@pub
+@native
+uint32Lt : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+
+@pub
+@native
+uint32Show : (x : [] UInt32) -> String
+
+@pub
+@native
+uint32ToInt : UInt32 -> Int
+
+@pub
+@native
+uint32FromInt : Int -> UInt32
+
+@pub
+@native
+uint32ToFloat : UInt32 -> Float
+
+instance Add UInt32 where
+  (+) = uint32Add
+
+instance Sub UInt32 where
+  (-) = uint32Sub
+
+instance Mul UInt32 where
+  (*) = uint32Mul
+
+instance Divide UInt32 where
+  (/) = uint32Div
+
+instance Rem UInt32 where
+  (%) = uint32Mod
+
+instance PartialEq UInt32 where
+  (==) = uint32Eq
+
+instance PartialOrd UInt32 where
+  (<) = uint32Lt
+  (>) = uint32Gt
+  (<=) = uint32Le
+  (>=) = uint32Ge
+
+instance Display UInt32 where
+  display = uint32Show
+
+instance Debug UInt32 where
+  debug = uint32Show
+
+instance Integer UInt32 where
+  toInt = uint32ToInt
+  toFloat = uint32ToFloat
+  fromInt = uint32FromInt
+
+@pub
+toUInt32 : {a : Type} -> Integer a => a -> UInt32
+toUInt32 x = uint32FromInt (toInt x)
+
+@pub
+@native
+uint64Add : UInt64 -> UInt64 -> UInt64
+
+@pub
+@native
+uint64Sub : UInt64 -> UInt64 -> UInt64
+
+@pub
+@native
+uint64Mul : UInt64 -> UInt64 -> UInt64
+
+@pub
+@native
+uint64Div : UInt64 -> UInt64 -> UInt64
+
+@pub
+@native
+uint64Mod : UInt64 -> UInt64 -> UInt64
+
+@pub
+@native
+uint64Eq : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+
+@pub
+@native
+uint64Lt : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+
+@pub
+@native
+uint64Show : (x : [] UInt64) -> String
+
+@pub
+@native
+uint64ToInt : UInt64 -> Int
+
+@pub
+@native
+uint64FromInt : Int -> UInt64
+
+@pub
+@native
+uint64ToFloat : UInt64 -> Float
+
+instance Add UInt64 where
+  (+) = uint64Add
+
+instance Sub UInt64 where
+  (-) = uint64Sub
+
+instance Mul UInt64 where
+  (*) = uint64Mul
+
+instance Divide UInt64 where
+  (/) = uint64Div
+
+instance Rem UInt64 where
+  (%) = uint64Mod
+
+instance PartialEq UInt64 where
+  (==) = uint64Eq
+
+instance PartialOrd UInt64 where
+  (<) = uint64Lt
+  (>) = uint64Gt
+  (<=) = uint64Le
+  (>=) = uint64Ge
+
+instance Display UInt64 where
+  display = uint64Show
+
+instance Debug UInt64 where
+  debug = uint64Show
+
+instance Integer UInt64 where
+  toInt = uint64ToInt
+  toFloat = uint64ToFloat
+  fromInt = uint64FromInt
+
+@pub
+toUInt64 : {a : Type} -> Integer a => a -> UInt64
+toUInt64 x = uint64FromInt (toInt x)
+
+@pub
+@native
+float32Add : Float32 -> Float32 -> Float32
+
+@pub
+@native
+float32Sub : Float32 -> Float32 -> Float32
+
+@pub
+@native
+float32Mul : Float32 -> Float32 -> Float32
+
+@pub
+@native
+float32Div : Float32 -> Float32 -> Float32
+
+@pub
+@native
+float32Eq : (x : [] Float32) -> (y : [] Float32) -> Bool
+
+@pub
+@native
+float32Lt : (x : [] Float32) -> (y : [] Float32) -> Bool
+
+@pub
+@native
+float32Show : (x : [] Float32) -> String
+
+instance Add Float32 where
+  (+) = float32Add
+
+instance Sub Float32 where
+  (-) = float32Sub
+
+instance Mul Float32 where
+  (*) = float32Mul
+
+instance Divide Float32 where
+  (/) = float32Div
+
+instance PartialEq Float32 where
+  (==) = float32Eq
+
+instance PartialOrd Float32 where
+  (<) = float32Lt
+  (>) = float32Gt
+  (<=) = float32Le
+  (>=) = float32Ge
+
+instance Display Float32 where
+  display = float32Show
+
+instance Debug Float32 where
+  debug = float32Show
+
+@pub
+@native
+floatToFloat32 : Float -> Float32
+
+@pub
+@native
+float32ToFloat : Float32 -> Float
+
+@pub
+@native
+float32Floor : Float32 -> Int
+
+instance Floating Float32 where
+  toFloat64 = float32ToFloat
+  toFloat32 x = x
+  floor = float32Floor
+  fromFloat = floatToFloat32

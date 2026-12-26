@@ -1,6 +1,6 @@
 //! Conditional compilation, `@cfg(..)`: what a declaration's condition
 //! leaves out under a package's [`Cfg`] is gone before anything else reads
-//! it (see `idyllic_parser::cfg`). boot/ reads `@cfg` too, and is compared
+//! it (see `idyllic_parser::cfg`). IdyllBoot/ reads `@cfg` too, and is compared
 //! with this compiler on its own corners of it (`tests/boot.rs`'s
 //! `CFG_CORNERS`), each under several configurations.
 
@@ -391,7 +391,7 @@ fn an_expression_or_a_fixity_takes_no_cfg() {
 
 #[test]
 fn a_file_with_no_cfg_parses_as_it_did() {
-    // what boot/ is compared on: the same program, whatever the flags
+    // what IdyllBoot/ is compared on: the same program, whatever the flags
     let src =
         "data T = A | B\n\nf : T -> Int\nf T.A = 1\nf T.B = 2\n\nmain () = printInt (f T.B)\n";
     assert_eq!(

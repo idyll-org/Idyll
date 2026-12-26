@@ -1,0 +1,12 @@
+sieve : (n : Int) -> (i : Int) -> Int -> Int ! Div
+sieve n i acc
+  | i * i > n = acc
+  | otherwise = sieve n (i + 1) (acc + i)
+
+twice : (x y : Int) -> Int
+twice x y = x + x + y + y
+
+unit : (u : ()) -> Int
+unit u = 3
+
+plain (x : Int) : Int = x + x

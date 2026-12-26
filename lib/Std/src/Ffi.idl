@@ -1,4 +1,4 @@
--- Calling C, over the prelude's `Process` operations that Glade and Silo
+-- Calling C, over the `Process` operations that Glade and Silo
 -- do (`ffiOpen`, `ffiCall`, ...):
 --
 --   use Std.Ffi (Arg, open, function, callFloat)
@@ -49,6 +49,37 @@
 
 use Std.Collections.List as L
 use Std.Bytes (stringToBytes)
+
+-- An argument of a call of C, and what one answers, as the runtime has them
+-- (`Process`'s `ffiCall`): `Std.Ffi` makes the one and reads the other.
+@pub
+@native
+FfiArg : Type
+
+@pub
+@native
+ffiArg
+   : (kind : [1] Int)
+  -> (whole : [1] Int)
+  -> (real : [1] Float)
+  -> (text : [1] String)
+  -> FfiArg
+
+@pub
+@native
+FfiAnswer : Type
+
+@pub
+@native
+ffiAnswerInt : (answer : [1] FfiAnswer) -> Int
+
+@pub
+@native
+ffiAnswerFloat : (answer : [1] FfiAnswer) -> Float
+
+@pub
+@native
+ffiAnswerText : (answer : [1] FfiAnswer) -> String
 
 -- A library, opened.
 @pub
@@ -127,7 +158,7 @@ wire (Arg.Float32 x) = ffiArg 3 0 x ""
 -- A call, answered as the kind `answer` says: 0 nothing, 1 an integer, 2 a
 -- `double`, 3 a string, 4 a `float`.
 invoke : Function -> Int -> List Arg -> Result String FfiAnswer ! Process
-invoke (Function.Function at) answer args = ffiCall at answer (arrayFromList (L.map wire args))
+invoke (Function.Function at) answer args = args |> L.map wire |> arrayFromList |> ffiCall at answer
 
 -- Call a function that answers nothing.
 @pub

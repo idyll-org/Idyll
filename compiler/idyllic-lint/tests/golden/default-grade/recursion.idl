@@ -1,0 +1,11 @@
+swap : (x : [] Int) -> (y : [] Int) -> Int ! Div
+swap 0 y = y
+swap x y = swap (x - 1) y
+
+total : (n : [] Int) -> Int ! Div
+total n = go 0 0
+  where
+    go : (i : [] Int) -> (acc : [] Int) -> Int ! Div
+    go i acc
+      | i > n = acc
+      | otherwise = go (i + 1) (acc + i)

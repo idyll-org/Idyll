@@ -1,0 +1,40 @@
+step : String -> String -> String
+step k s = s ++ k
+
+-- written over lines, but it fits on one piped
+long : String -> String
+long s =
+  s |> step "50000005" |> step "40000004" |> step "30000003" |> step "20000002" |> step "10000001"
+
+-- written on one line, but too wide for one piped
+wide : String -> String
+wide s =
+  s
+    |> step "60000006"
+    |> step "50000005"
+    |> step "40000004"
+    |> step "30000003"
+    |> step "20000002"
+    |> step "10000001"
+
+-- inside a line: piped on it, where it fits
+inside : String -> (String, String)
+inside s =
+  (s |> step "40000004" |> step "30000003" |> step "20000002" |> step "10000001", step "50000005" s)
+
+-- inside parentheses, where it would not fit: `idyll fmt` would break it
+-- over lines inside them, so it is left as it is
+insideWide : String -> (String, String)
+insideWide s =
+  ( step "100000001" (step "200000002" (step "300000003" (step "400000004" (step "500000005" s))))
+    , s
+    )
+
+-- an argument, and an operand, the same
+argument : String -> (String -> String -> String) -> String
+argument s f =
+  f (step "10000001" (step "20000002" (step "30000003" (step "40000004" (step "50000005" s))))) "!"
+
+operand : String -> String
+operand s =
+  "begun" ++ step "10000001" (step "20000002" (step "30000003" (step "40000004" (step "50000005" s)))) ++ "!"

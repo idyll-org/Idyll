@@ -45,6 +45,7 @@ mod style;
 pub mod tree;
 
 use idyllic_diagnostics::Diagnostic;
+use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use idyllic_span::{LineIndex, Span, Spanned};
 use std::collections::HashSet;
@@ -98,6 +99,26 @@ pub fn format_keeping(src: &str) -> Result<(String, Vec<usize>), Vec<Diagnostic>
             )]);
         }
     }
+}
+
+/// `src` as the lossless tree, or what is wrong with it: what `idyll lint`
+/// reads (`idyllic-lint`). Like [`format`], it reads only a program the
+/// parser accepts.
+pub fn tree_of(src: &str) -> Result<tree::Syntax, Vec<Diagnostic>> {
+    let lexed = idyllic_lexer::tokenize(src);
+    let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
+    let mut problems = lexed.diagnostics.clone();
+    problems.extend(laid.errors.iter().map(|e| e.to_diagnostic()));
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    idyllic_parser::parse(src.len(), &without_macros(&laid.tokens))?;
+    tree::read(src, &lexed, &laid).map_err(|at| {
+        vec![Diagnostic::error("this cannot be read as a tree").label(
+            Span::at(at),
+            "the parser reads this, but the formatter's grammar has no rule for it",
+        )]
+    })
 }
 
 /// Where each of the file's items starts.
@@ -188,7 +209,7 @@ fn without_macros(tokens: &[Spanned<Token>]) -> Vec<Spanned<Token>> {
     let mut i = 0;
     while i < tokens.len() {
         let starts = out.last().is_none_or(|t| matches!(t.node, Token::VSemi | Token::Semi | Token::VLBrace));
-        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == "macro");
+        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == Soft::Macro.word());
         let declared = is_macro
             && lower(tokens.get(i + 1))
             && tokens.get(i + 2).is_some_and(|t| t.node == Token::Where)
@@ -375,6 +396,34 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_traits_is_one_entry_of_its_signature() {
+        assert_eq!(once("f : (Eq a, Show a)=>a -> a\n"), "f : (Eq a, Show a) => a -> a\n");
+        let long = "promptUntil : {a b c : Type} -> (Display a, Display b) => a -> b -> (String -> Maybe c ! Console) -> Maybe c ! {Console, Div}\n";
+        assert_eq!(
+            once(long),
+            "promptUntil\n   : {a b c : Type}\n  -> (Display a, Display b)\n  => a\n  -> b\n  -> (String -> Maybe c ! Console)\n  -> Maybe c ! {Console, Div}\n"
+        );
+    }
+
+    #[test]
+    fn an_instance_and_a_trait_may_start_with_a_list_of_traits() {
+        // (their blocks set out as any other's: they are read as what they are)
+        assert_eq!(
+            once("instance (PartialEq k, PartialEq v)=>PartialEq (P k v) where\n     a == b = True\n"),
+            "instance (PartialEq k, PartialEq v) => PartialEq (P k v) where\n  a == b = True\n"
+        );
+        assert_eq!(once("instance (Eq a) => Eq (List a) where\n     eq a b = True\n"), "instance (Eq a) => Eq (List a) where\n  eq a b = True\n");
+        assert_eq!(
+            once("trait (Eq a, Show a)=>Key a where\n     key : a -> Int\n"),
+            "trait (Eq a, Show a) => Key a where\n  key : a -> Int\n"
+        );
+        // and functions of those names are still functions
+        for f in ["trait (Just x) = y\n  where\n    y = x\n", "instance (a, b)\n  | a = b\n  | otherwise = c\n  where\n    c = a\n", "trait (a, b) = a\n"] {
+            assert_eq!(once(f), f);
+        }
+    }
+
+    #[test]
     fn a_long_pipe_chain_is_a_step_a_line() {
         let long = "long xs = xs |> filter (\\x -> x % 2 == 0) |> map (\\x -> x * x * x * x + 1) |> map (\\x -> x + 1000000) |> map (\\x -> x + 1) |> sum\n";
         assert_eq!(
@@ -440,7 +489,21 @@ mod tests {
     fn an_attribute_is_a_line_of_its_own() {
         assert_eq!(once("@pub\nx = 1\n"), "@pub\nx = 1\n");
         assert_eq!(once("@pub x = 1\n"), "@pub\nx = 1\n");
+        assert_eq!(once("@pub @derive_macro(Lexer)\nf : Int\nf = 1\n"), "@pub\n@derive_macro(Lexer)\nf : Int\nf = 1\n");
+        assert_eq!(once("@derive(Scythe.Lexer, Debug)\ndata T = A\n"), "@derive(Scythe.Lexer, Debug)\ndata T = A\n");
         assert_eq!(once("@pub(pkg)\n@terminating\nx : Int\nx = 1\n"), "@pub(pkg)\n@terminating\nx : Int\nx = 1\n");
+    }
+
+    #[test]
+    fn a_use_given_on_is_written_pub_use() {
+        assert_eq!(once("@pub use M (x)\n@pub\nuse N.*\n"), "@pub use M (x)\n@pub use N.*\n");
+        assert_eq!(once("@cfg(fast)\n@pub\nuse M (x)\n"), "@cfg(fast)\n@pub use M (x)\n");
+        assert_eq!(once("module M where\n  @pub\n  use N\n"), "module M where\n  @pub use N\n");
+        // but not over a comment
+        assert_eq!(once("@pub\n-- why\nuse M\n"), "@pub\n-- why\nuse M\n");
+        assert_eq!(once("@pub -- why\nuse M\n"), "@pub -- why\nuse M\n");
+        // and names on lines of their own stay on them
+        assert_eq!(once("@pub\nuse M (\n  a,\n  b\n)\n"), "@pub use M (\n  a,\n  b\n  )\n");
     }
 
     #[test]

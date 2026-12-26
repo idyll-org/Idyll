@@ -16,7 +16,7 @@
 --
 -- `index` and `update` take a proof that the index is in bounds, at grade
 -- `0`, which is gone when the program runs: here the test the loop makes
--- anyway gives it (`holds`, the prelude's). `read` and `write` take none,
+-- anyway gives it (`holds`). `read` and `write` take none,
 -- and check.
 --
 -- `runMem` runs such a computation against a model of memory written in

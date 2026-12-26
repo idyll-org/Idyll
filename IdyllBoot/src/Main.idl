@@ -1,0 +1,605 @@
+-- IdyllBoot: Idyll's compiler, written in Idyll. For now its passes'
+-- dumps, each after a line `== <file>`, for the tests that hold each pass
+-- to the Rust compiler's
+-- (`compiler/idyllic/tests/boot.rs`):
+--
+--   IdyllBoot tokens FILES...    each file's tokens, laid out
+--   IdyllBoot parse FILES...     each file's program, as the parser reads it
+--   IdyllBoot rename --with MANIFEST FILES...
+--                                each file's program renamed, as the root
+--                                of a package `Main` that depends on the
+--                                package MANIFEST names (Std, whose
+--                                `Prelude` says what is in its scope)
+--   IdyllBoot scc --with MANIFEST FILES...
+--                                each file's program renamed, and put in
+--                                dependency order
+--   IdyllBoot types --with MANIFEST FILES...
+--                                each file's program checked: its
+--                                declarations' types, its expression's,
+--                                and its errors by kind
+--   IdyllBoot types --std --with MANIFEST FILES...
+--                                the same, each file checked as a module of
+--                                a package called Std, which may declare
+--                                natives
+--   IdyllBoot package --with MANIFEST MANIFESTS...
+--                                each package checked, its modules renamed
+--                                and checked together, written out as a
+--                                file's types are; one called Std depends
+--                                on nothing, and any other on the packages
+--                                `--with` names
+--
+-- A manifest names a package: its name on the first line, then each
+-- module's path in it (`-` for the root, first) and its file, a line each.
+-- `--with` may be given more than once: the packages are read in order, a
+-- package called Std depending on nothing and any other on those before
+-- it, and a program depends on them all.
+--   IdyllBoot link --with MANIFEST FILES...
+--                                each file checked as the program to run,
+--                                linked with the packages it is to be
+--                                (`pipeline::to_link`), and written out as
+--                                the Core that is lowered
+--   IdyllBoot lower --with MANIFEST FILES...
+--                                the same, lowered to Cut, written as its
+--                                text
+--   IdyllBoot held --with MANIFEST FILES...
+--                                the same, and what the checks of Cut find
+--                                of it (`check`, `each_place`, `certain`,
+--                                `copies`), each after a line with its
+--                                name and how many
+--   IdyllBoot cutheld FILES...   each file read as Cut, and what the
+--                                checks of Cut find of it; `(not read)`
+--                                if it is not Cut
+--   IdyllBoot cutread FILES...   each file read as Cut, and written out
+--                                again, without its positions and names
+--
+-- And the driver's package model (`Driver.idl`), each file a case that
+-- says what to do:
+--   IdyllBoot manifest FILES...  the manifest of the directory each names
+--   IdyllBoot semver FILES...    each line read as a version and as a
+--                                requirement, and how they compare and meet
+--   IdyllBoot lock FILES...      each file read as a lockfile, and written
+--   IdyllBoot workspace FILES... workspaces found and loaded, what a
+--                                command selects, a member added
+--   IdyllBoot resolve FILES...   the package graph of a build of the
+--                                entries each names, and each package's
+--                                flags; `(unsupported ..)` where it reaches
+--                                a git dependency
+--   IdyllBoot cut FILES...       what a build of the entries each names
+--                                (as `resolve` reads them) comes to: the
+--                                Cut of the program the root package is,
+--                                as `idyll build --emit cut` writes it, or
+--                                `(error) NAME`, `(stopped) ..`,
+--                                `(nothing to run)`, `(not lowered) ..`,
+--                                `(unsupported ..)`
+--
+-- And the driver's commands, on the package in DIR (or here):
+--   IdyllBoot build [--release] [--emit cut,exe] [DIR]
+--                                the package built: its Cut written, and
+--                                for a build Silo makes, its executable,
+--                                under `target/<profile>/boot/`
+--   IdyllBoot run [--release] [DIR] [-- ARGS...]
+--                                the package built and run: on Glade, its
+--                                answer shown after what it printed, or as
+--                                Silo's executable
+--
+-- The options come after the pass, in any order:
+--   --cfg KEY      what `@cfg` conditions are tested against, as
+--                  `Cfg::key()` writes it,
+--                  `os=linux;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast,feature=gpu`;
+--                  without it, that with no flags (`Cfg.fixed`). Std's
+--                  modules are read with its platform alone.
+--   --dir DIR      where the files are, for `includeStr`'s paths; without
+--                  it, they are taken as they are. A package's modules
+--                  are each beside their file, as the manifest names it.
+--   --with MANIFEST, --std   as above
+
+use Lex (lex, lexed, Lexed)
+use Layout (layout, laidOut, St)
+use Token (Kind, Tok)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
+use Parse (Env, declared, negatives)
+use Parse.Res.*
+use Items (top, build)
+use Cfg (Cfg, fixed, platform, cfgOfKey)
+use Literal as L
+use Dump as D
+use Syntax (Program)
+use Rename (renamePackage, firstUser)
+use Hir (HModule, PackageNames, moduleDump, orderedDump)
+use Scc (Ordered, sccModule, sccModuleWith)
+use Check (Base, newBase, checkPackage, checkEntry)
+use Packages (Package, Checked, emptyPackage, checkedErrors)
+use Link (linked, linkedDump)
+use Lower (loweredDump, loweredProgram, Outcome)
+use Lower.Outcome (Text)
+use Graph.Outcome.*
+use Cut as K
+use Certain (checkCut, eachPlace, certain)
+use Copies (copiesCheck)
+use CutRead (readProgram)
+use Front (Parsed, parsedOf)
+use Front.Parsed.*
+use Build (Ready, ready, cutCase)
+use Run (buildPackage, runPackage, runCase)
+use Driver (manifestCase, semverCase, lockCase, workspaceCase, resolveCase)
+use Std.Collections.Vector as V
+use Std.String as S
+
+-- A token as the dumps write it: its text, the virtual ones as «{» «;» «}».
+shown : (src : String) -> (t : Tok) -> String
+shown src t =
+  if t.kind == VLBrace
+    then "«{»"
+    else if t.kind == VSemi
+      then "«;»"
+      else if t.kind == VRBrace then "«}»" else stringSlice src t.start t.stop
+
+-- The tokens of `src`, laid out, a space between each two.
+@pub
+tokensDump : (src : String) -> String ! Div
+tokensDump src = S.join " " (V.toList (V.map (shown src) (layout src (lex src))))
+
+-- `src` parsed, written out; `(error)` if the lexer, the layout or the
+-- parser has anything to say, as the tests write a program the Rust parser
+-- refuses.
+@pub
+parseDump : (cfg : Cfg) -> (src : String) -> String ! Div
+parseDump cfg src =
+  case parsedOf cfg src of
+    Refused -> "(error)"
+    Parsed p -> D.program p
+
+-- `src` renamed as the root of package `Main`, which depends on `deps`,
+-- written out; `(error)` if it does not parse or the renamer finds
+-- anything wrong.
+renameDump : (o : Opts) -> (deps : List Package) -> (src : String) -> String ! {Mut, Div, Fs}
+renameDump o deps src =
+  case parsedOf o.oCfg src of
+    Refused -> "(error)"
+    Parsed p ->
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Nothing -> "(error)"
+        Just m -> moduleDump m)
+
+-- `src` renamed and put in dependency order, written out; `(error)` if it
+-- does not parse or the renamer finds anything wrong.
+sccDump : (o : Opts) -> (deps : List Package) -> (src : String) -> String ! {Mut, Div, Fs}
+sccDump o deps src =
+  case parsedOf o.oCfg src of
+    Refused -> "(error)"
+    Parsed p ->
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Nothing -> "(error)"
+        Just m -> let o = sccModule m in orderedDump o.oModule o.oAfter o.oGroups)
+
+-- What each package gives, by its name.
+namesOf : (deps : List Package) -> List (String, PackageNames)
+namesOf Nil = Nil
+namesOf (d :: rest) = (d.pkName, d.pkNames) :: namesOf rest
+
+-- The first unique a package that depends on `deps` may name its own
+-- things with: after all of theirs.
+after : (deps : List Package) -> Int
+after Nil = firstUser
+after (d :: rest) = let a = after rest in if d.pkEnd > a then d.pkEnd else a
+
+-- Each file's dump, after a line naming it.
+dumpAll : (dump : (src : String) -> String ! {Mut, Div, Fs}) -> (files : List String) -> () ! Eff
+dumpAll dump Nil = ()
+dumpAll dump (f :: rest) =
+  let _ = putStrLn ("== " ++ f) in let _ = dumpOne dump f (readToString f) in dumpAll dump rest
+
+dumpOne
+   : (dump : (src : String) -> String ! {Mut, Div, Fs})
+  -> (f : String)
+  -> (read : Result String String)
+  -> () ! Eff
+dumpOne dump f (Ok src) = putStrLn (dump src)
+dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
+
+usage : String
+usage =
+  "usage: IdyllBoot (tokens | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types | link | lower | held) [--cfg KEY] [--dir DIR] --with MANIFEST [--with MANIFEST] FILES... | IdyllBoot types --std --with MANIFEST FILES... | IdyllBoot package --with MANIFEST MANIFESTS..."
+
+-- The options after the pass.
+record Opts = { oCfg : Cfg, oDir : Maybe String, oWith : List String, oStd : Bool, oBad : Bool }
+
+-- The options at the front of `args`, and what is after them.
+options : (args : List String) -> (o : Opts) -> (Opts, List String) ! Div
+options ("--cfg" :: key :: rest) o =
+  (case cfgOfKey key of
+    Just c -> options rest { o | oCfg = c }
+    Nothing -> options rest { o | oBad = True })
+options ("--dir" :: dir :: rest) o =
+  options rest { o | oDir = (if dir == "" then Nothing else Just dir) }
+options ("--with" :: manifest :: rest) o = options rest { o | oWith = snocS o.oWith manifest }
+options ("--std" :: rest) o = options rest { o | oStd = True }
+options rest o = (o, rest)
+
+snocS : (xs : List String) -> (x : String) -> List String
+snocS Nil x = x :: Nil
+snocS (y :: rest) x = y :: snocS rest x
+
+noOptions : Opts
+noOptions = Opts { oCfg = fixed, oDir = Nothing, oWith = Nil, oStd = False, oBad = False }
+
+main : () -> () ! Eff
+main () =
+  case args () of
+    "build" :: rest -> buildPackage rest
+    "run" :: rest -> runPackage rest
+    pass :: rest ->
+      (case options rest noOptions of
+        (o, files) -> if o.oBad then badUsage () else run pass o files)
+    _ -> badUsage ()
+
+badUsage : (u : ()) -> () ! Eff
+badUsage u = let _ = putErr (usage ++ "\n") in exit 2
+
+run : (pass : String) -> (o : Opts) -> (files : List String) -> () ! Eff
+run "tokens" o files = dumpAll tokensDump files
+run "parse" o files = dumpAll (parseDump o.oCfg) files
+run "rename" o files =
+  withDeps o False (\(deps : List Package) -> dumpAll (renameDump o deps) files)
+run "scc" o files = withDeps o False (\(deps : List Package) -> dumpAll (sccDump o deps) files)
+run "types" o files =
+  withDeps o True (\(deps : List Package) ->
+    dumpInputs o (typesDump o o.oStd deps) (\(u : ()) -> deps) (filesIn files))
+run "package" o manifests =
+  dumpInputs o (\(src : String) -> "(error)") (\(u : ()) -> checkedDeps o) (packagesIn manifests)
+run "link" o files =
+  withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o linkDump deps) files)
+run "lower" o files =
+  withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o lowerDump deps) files)
+run "held" o files =
+  withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o heldDump deps) files)
+run "cutheld" o files = dumpAll cutHeldDump files
+run "cutread" o files = dumpAll cutReadDump files
+run "manifest" o files = dumpAll manifestCase files
+run "semver" o files = dumpAll semverCase files
+run "lock" o files = dumpAll lockCase files
+run "workspace" o files = dumpAll workspaceCase files
+run "resolve" o files = dumpAll resolveCase files
+run "cut" o files = cutAll files
+run "runcase" o files = runAll files
+run pass o files = badUsage ()
+
+-- What is done with the packages `--with` names, read in order (see
+-- `withPackages`): checked, or with `check` false only renamed, for what
+-- their names are; refused with none, and stopped if one does not read.
+withDeps : (o : Opts) -> (check : Bool) -> (k : (deps : List Package) -> () ! Eff) -> () ! Eff
+withDeps o check k =
+  case o.oWith of
+    Nil -> badUsage ()
+    ms ->
+      (case withPackages o check ms Nil of
+        Just deps -> k deps
+        Nothing -> exit 2)
+
+-- The packages `--with` names, checked; none if one does not read.
+checkedDeps : (o : Opts) -> List Package ! Eff
+checkedDeps o = case withPackages o True o.oWith Nil of { Just deps -> deps; Nothing -> Nil }
+
+-- Each package a manifest names, read in order, after those read before
+-- it (`done`): one called Std depending on nothing, and any other on
+-- those. Checked, or with `check` false only renamed: what it gives, and
+-- the uniques it names its own things with.
+withPackages
+   : (o : Opts)
+  -> (check : Bool)
+  -> (ms : List String)
+  -> (done : List Package)
+  -> Maybe (List Package) ! Eff
+withPackages o check Nil done = Just done
+withPackages o check (m :: rest) done =
+  let read = (if check then packageOf o (\(u : ()) -> done) m else renamedPackageOf o done m)
+  in case read of
+    Just (d, pk) ->
+      if d == "(error)"
+        then let _ = putErr ("the package " ++ m ++ " does not rename\n") in Nothing
+        else withPackages o check rest (snocP done pk)
+    Nothing -> let _ = putErr ("the package " ++ m ++ " does not read\n") in Nothing
+
+snocP : (xs : List Package) -> (x : Package) -> List Package
+snocP Nil x = x :: Nil
+snocP (y :: rest) x = y :: snocP rest x
+
+-- `src` renamed, put in dependency order and checked, as the root of a
+-- package `Main` that depends on `deps`, its own things named after
+-- theirs; or with `std`, as a module of a package called Std (which may
+-- declare natives) that depends on them. Written out; `(error)` if it does
+-- not parse or rename.
+typesDump
+   : (o : Opts)
+  -> (std : Bool)
+  -> (deps : List Package)
+  -> (src : String)
+  -> String ! {Mut, Div, Fs}
+typesDump o std deps src =
+  case parsedOf o.oCfg src of
+    Refused -> "(error)"
+    Parsed p ->
+      (case renamePackage (if std
+        then "Std"
+        else "Main") ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Just m -> checkOrdered deps m
+        Nothing -> "(error)")
+
+-- A program put in order and checked; and if a search took a hint before
+-- it was checked, put in order again with what that found and checked
+-- again, as `idyllic::pipeline::ordered_and_checked` does.
+checkOrdered : (deps : List Package) -> (m : HModule) -> String ! {Mut, Div, Fs}
+checkOrdered deps m = case orderedPackage deps m of (dump, pk) -> dump
+
+-- The same, for a package: its dump, and what it compiled to.
+orderedPackage : (deps : List Package) -> (m : HModule) -> (String, Package) ! {Mut, Div, Fs}
+orderedPackage deps m =
+  let base = newBase ()
+  in case checkPackage base deps (sccModule m) of
+    (dump, pk, Nil) -> (dump, pk)
+    (dump, pk, ahead) ->
+      (case checkPackage base deps (sccModuleWith m ahead) of (again, pk2, more) -> (again, pk2))
+
+-- ---------------------------------------------------------------------------
+-- Programs to run: linked, and lowered
+-- ---------------------------------------------------------------------------
+
+-- `src` checked as the program to run, as the root of a package `Main`
+-- that depends on `deps`, and what `dump` makes of it: `(error)` if it
+-- does not parse, rename or check.
+toRunDump
+   : (o : Opts)
+  -> (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs})
+  -> (deps : List Package)
+  -> (src : String)
+  -> String ! {Mut, Div, Fs}
+toRunDump o dump deps src =
+  case parsedOf o.oCfg src of
+    Refused -> "(error)"
+    Parsed p ->
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Just m -> checkedToRun dump deps m
+        Nothing -> "(error)")
+
+-- A program put in order and checked as the program to run, as
+-- `checkOrdered` checks one, and what `dump` makes of it.
+checkedToRun
+   : (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs})
+  -> (deps : List Package)
+  -> (m : HModule)
+  -> String ! {Mut, Div, Fs}
+checkedToRun dump deps m =
+  let base = newBase ()
+  in let first = checkEntry base deps (sccModule m) True
+  in let again =
+           (case first of
+             (d, ck, Nil) -> first
+             (d, ck, ahead) -> checkEntry base deps (sccModuleWith m ahead) True)
+  in case again of
+    (d, ck, ahead) ->
+      if S.startsWith "(unsupported" d
+        then d
+        else (case checkedErrors ck of
+          Nil -> dump ck deps
+          es -> "(error)")
+
+-- The Core a program is lowered from (`linked_core`).
+linkDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs}
+linkDump ck deps =
+  case ck.ckProgram of
+    Nothing -> "(no expression)"
+    Just p -> linkedDump (linked ck deps)
+
+-- What a program is lowered to, as Cut's text (`lowered`).
+lowerDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs}
+lowerDump ck deps =
+  case ck.ckProgram of
+    Nothing -> "(no expression)"
+    Just p -> loweredDump (linked ck deps)
+
+-- What the checks of Cut find of what a program is lowered to
+-- (`held`), or what `lower` says of it where there is no Cut.
+heldDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs}
+heldDump ck deps =
+  case ck.ckProgram of
+    Nothing -> "(no expression)"
+    Just p ->
+      (case loweredProgram (linked ck deps) of
+        Text s -> s
+        Outcome.Cut cut -> findings cut)
+
+-- What the checks of Cut find of the Cut `text` is; `(not read)` if it is
+-- none.
+cutHeldDump : (text : String) -> String ! {Mut, Div, Fs}
+cutHeldDump text =
+  case readProgram text of
+    Just p -> findings p
+    Nothing -> "(not read)"
+
+-- The Cut `text` is, read and written out again, without its positions
+-- and names; `(not read)` if it is not Cut.
+cutReadDump : (text : String) -> String ! {Mut, Div, Fs}
+cutReadDump text =
+  case readProgram text of
+    Just p -> K.program p
+    Nothing -> "(not read)"
+
+-- Each check's findings, after a line with its name and how many
+-- (`tests/support/differential.rs`'s `findings`): `check.rs`'s `check`
+-- (each place, then where functions go), `each_place` alone, `certain`,
+-- and `copies.rs`'s `check`.
+findings : (p : K.Program) -> String ! {Mut, Div}
+findings p =
+  let whole =
+        section "check" (checkCut p) ++ "\n" ++ section "each place" (eachPlace p) ++ "\n" ++ section "certain" (certain p) ++ "\n" ++ section "copies" (copiesCheck p)
+  in whole
+
+section : (name : String) -> (found : List String) -> String
+section name found = S.join "\n" ((name ++ ": " ++ showInt (countOf found)) :: indented found)
+
+countOf : (xs : List String) -> Int
+countOf Nil = 0
+countOf (x :: rest) = 1 + countOf rest
+
+indented : (xs : List String) -> List String
+indented Nil = Nil
+indented (x :: rest) = ("  " ++ x) :: indented rest
+
+-- What each case's build comes to (`Build.cutCase`), after Std is
+-- compiled, once.
+cutAll : (files : List String) -> () ! Eff
+cutAll files =
+  case ready () of
+    Done rd -> dumpAll (cutCase rd.rdPrep rd.rdStd) files
+    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
+    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+
+-- What each case's build comes to when it is run on Glade (`Run.runCase`).
+runAll : (files : List String) -> () ! Eff
+runAll files =
+  case ready () of
+    Done rd -> dumpAllEff (runCase rd) files
+    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
+    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+
+-- Each file's dump, after a line naming it, by a dump that may run other
+-- programs.
+dumpAllEff : (dump : (src : String) -> String ! Eff) -> (files : List String) -> () ! Eff
+dumpAllEff dump Nil = ()
+dumpAllEff dump (f :: rest) =
+  let _ = putStrLn ("== " ++ f)
+  in let _ =
+           (case readToString f of
+             Ok src -> putStrLn (dump src)
+             Err e -> putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n"))
+  in dumpAllEff dump rest
+
+-- ---------------------------------------------------------------------------
+-- Packages
+-- ---------------------------------------------------------------------------
+
+-- What `types` checks: a file, as a program; or a manifest, as a package.
+data Input = File String | Manifest String
+
+use Input.*
+
+filesIn : (fs : List String) -> List Input
+filesIn Nil = Nil
+filesIn (f :: rest) = File f :: filesIn rest
+
+packagesIn : (fs : List String) -> List Input
+packagesIn Nil = Nil
+packagesIn (f :: rest) = Manifest f :: packagesIn rest
+
+-- Each input's dump, after a line naming it: a file's by `dump`, and a
+-- package's as `packageOf` checks it, after the packages it may depend on
+-- (`deps`, read only if one does).
+dumpInputs
+   : (o : Opts)
+  -> (dump : (src : String) -> String ! {Mut, Div, Fs})
+  -> (deps : (u : ()) -> List Package ! Eff)
+  -> (inputs : List Input)
+  -> () ! Eff
+dumpInputs o dump deps Nil = ()
+dumpInputs o dump deps (File f :: rest) =
+  let _ = putStrLn ("== " ++ f)
+  in let _ = dumpOne dump f (readToString f) in dumpInputs o dump deps rest
+dumpInputs o dump deps (Manifest f :: rest) =
+  let _ = putStrLn ("== " ++ f)
+  in let _ = putStrLn (case packageOf o deps f of { Just (d, pk) -> d; Nothing -> "(error)" })
+  in dumpInputs o dump deps rest
+
+-- The package a manifest names, renamed and checked as one: its dump and
+-- what it compiled to; or nothing, if a file cannot be read, or does not
+-- parse. One called Std depends on nothing, and is read with the platform
+-- alone, as the driver builds it; any other depends on `deps`, its own
+-- things named after theirs.
+packageOf
+   : (o : Opts)
+  -> (deps : (u : ()) -> List Package ! Eff)
+  -> (manifest : String)
+  -> Maybe (String, Package) ! Eff
+packageOf o deps manifest =
+  case readToString manifest of
+    Err e -> Nothing
+    Ok text ->
+      (case S.split "\n" text of
+        name0 :: lines ->
+          let name = S.trim name0
+          in let std = name == "Std"
+          in (case modulesOf (if std then platform o.oCfg else o.oCfg) lines of
+            Just ms ->
+              let ds = (if std then Nil else deps ())
+              in (case renamePackage name ms (namesOf ds) (after ds) of
+                Just m -> Just (orderedPackage ds m)
+                Nothing -> Just ("(error)", emptyPackage))
+            Nothing -> Nothing)
+        Nil -> Nothing)
+
+-- The package a manifest names, as `packageOf` reads it, renamed and not
+-- checked: what it gives, and the uniques it names its own things with.
+renamedPackageOf
+   : (o : Opts)
+  -> (deps : List Package)
+  -> (manifest : String)
+  -> Maybe (String, Package) ! Eff
+renamedPackageOf o deps manifest =
+  case readToString manifest of
+    Err e -> Nothing
+    Ok text ->
+      (case S.split "\n" text of
+        name0 :: lines ->
+          let name = S.trim name0
+          in let std = name == "Std"
+          in (case modulesOf (if std then platform o.oCfg else o.oCfg) lines of
+            Just ms ->
+              let ds = (if std then Nil else deps)
+              in (case renamePackage name ms (namesOf ds) (after ds) of
+                Just m ->
+                  Just ("", { emptyPackage |
+                    pkName = name,
+                      pkFirst = m.mfirst,
+                      pkNext = m.mnext,
+                      pkNames = m.mnames,
+                      pkEnd = m.mnext })
+                Nothing -> Nothing)
+            Nothing -> Nothing)
+        Nil -> Nothing)
+
+-- Each module a manifest names, read and parsed, with its path, and the
+-- directory of its file (`module_dir`: none for a file named alone).
+modulesOf
+   : (cfg : Cfg)
+  -> (lines : List String)
+  -> Maybe (List (List String, Program, Maybe String)) ! Eff
+modulesOf cfg Nil = Just Nil
+modulesOf cfg (line :: rest) =
+  if S.isEmpty (S.trim line)
+    then modulesOf cfg rest
+    else (case S.split " " (S.trim line) of
+      path :: file :: Nil ->
+        (case readToString file of
+          Ok src ->
+            (case parsedOf cfg src of
+              Parsed p ->
+                (case modulesOf cfg rest of
+                  Just ms -> Just ((pathOf path, p, dirOf file) :: ms)
+                  Nothing -> Nothing)
+              Refused -> Nothing)
+          Err e -> Nothing)
+      _ -> Nothing)
+
+-- The directory part of a file's path, `Path::parent`'s; none if empty.
+dirOf : (file : String) -> Maybe String ! Div
+dirOf file =
+  case lastSlash file (stringByteLength file - 1) of
+    Just 0 -> Just "/"
+    Just at -> Just (stringSlice file 0 at)
+    Nothing -> Nothing
+
+lastSlash : (s : String) -> (i : Int) -> Maybe Int ! Div
+lastSlash s i =
+  if i < 0 then Nothing else if stringByteAt s i == 47 then Just i else lastSlash s (i - 1)
+
+pathOf : (path : String) -> List String
+pathOf path = if path == "-" then Nil else S.split "." path
