@@ -40,6 +40,7 @@ use Value (Value, Elim, Closure, Poly, Row, NatSum)
 use Value.Value (Universe, LitTy, Pi, BoxTy, Flex, Rigid, Opaque, Unsup, Delayed)
 use Value.Closure.*
 use Value as V
+use Natives as N
 use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided, LeftOut, Inner)
 use State.Want.*
 use State.LeftOut.*
@@ -7420,7 +7421,9 @@ fits t ctx e node u wanted =
              Just ty -> (case check t ctx e ty of { (c, us) -> () })
              Nothing -> (case infer t ctx e of { (c, ty, us) -> () }))
   in -- a question the trial put off that can be answered by its end, and is
-  -- answered no, is a mismatch as much as one said at once
+  -- answered no, is a mismatch as much as one said at once: `Box Int` is
+  -- no `Tagged ?a`, once `?a` is `Int`; and one that has only one answer,
+  -- whatever is found out later, is answered now: `P Int` is no `Q ?a`
   let trialPut = dropPostponed mark (getRef t.postponed)
   in let _ = setRef t.postponed (takePostponed mark (getRef t.postponed))
   in let ok = errorCount t == before and (if refusedAny t trialPut then False else True)
@@ -7438,9 +7441,55 @@ refusedAny : (t : Tc) -> (ps : List Postponed) -> Bool ! Checks
 refusedAny t Nil = False
 refusedAny t (Postponed l actual expected :: rest) =
   ((if subtype t l actual expected then False else True)
-    and (if stuckWithin t l actual 3 then False else True)
-    and (if stuckWithin t l expected 3 then False else True))
+    and (differ t l actual expected
+      or (if stuckWithin t l actual 3 then False else True)
+        and (if stuckWithin t l expected 3 then False else True)))
     or refusedAny t rest
+
+-- Whether two types differ whatever their metas turn out to be: each is
+-- headed by a type that is settled, and not by the same one, or something
+-- they hold in the same place differs (`List (P Int)` and `List (Q ?a)`).
+-- What may still compute to another type, `Col ?p a`, differs from nothing
+-- yet. (A pure type may be wanted with effects: a computation's type is
+-- the type it gives.)
+differ : (t : Tc) -> (lvl : Int) -> (a : Value) -> (b : Value) -> Bool ! Checks
+differ t lvl a b =
+  case (force t a, force t b) of
+    (Value.Comp a1 e1, Value.Comp b1 e2) -> differ t lvl a1 b1
+    (Value.Comp a1 e1, fb) -> differ t lvl a1 fb
+    (fa, Value.Comp b1 e2) -> differ t lvl fa b1
+    (Pi name i g it d1 c1, Pi name2 i2 g2 it2 d2 c2) ->
+      let x = V.vvar lvl name
+      in differ t lvl d1 d2 or differ t (lvl + 1) (apply t c1 x) (apply t c2 x)
+    (Opaque u n sa, Opaque v n2 sb) ->
+      if u == v then declared t u and differSpines t lvl sa sb else declared t u and declared t v
+    (LitTy x, LitTy y) -> x != y
+    (fa, fb) -> settled t fa and settled t fb
+
+-- Whether two spines of the same type hold types that differ in the same
+-- place.
+differSpines : (t : Tc) -> (lvl : Int) -> (sa : List Elim) -> (sb : List Elim) -> Bool ! Checks
+differSpines t lvl (Elim.App x :: ra) (Elim.App y :: rb) =
+  differ t lvl x y or differSpines t lvl ra rb
+differSpines t lvl (ea :: ra) (eb :: rb) = differSpines t lvl ra rb
+differSpines t lvl sa sb = False
+
+-- Whether a constant is a type of its own, and not a definition: data, or
+-- a native type.
+declared : (t : Tc) -> (u : Int) -> Bool ! Checks
+declared t u =
+  M.member u (getRef t.datas)
+    or (case M.lookup u (getRef t.natives) of
+      Just name -> (case N.nativeNamed name of { Just k -> k.nkType; Nothing -> False })
+      Nothing -> False)
+
+-- Whether a type is headed by one that is settled, which nothing found out
+-- later makes another.
+settled : (t : Tc) -> (v : Value) -> Bool ! Checks
+settled t (Opaque u n sp) = declared t u
+settled t (LitTy x) = True
+settled t (Pi name i g it dom cod) = True
+settled t v = False
 
 -- The meanings of the name heading `e` that fit.
 fitting
@@ -7470,7 +7519,9 @@ overloaded t ctx e wanted =
     Just (node, cands) ->
       Just (case fitting t ctx e node cands wanted of
         u :: Nil -> elaborateAs t ctx e node u wanted
-        Nil -> let _ = err t "NoMeaning" in failed
+        Nil ->
+          let _ = err t "NoMeaning"
+          in let _ = (case wanted of { Just ty -> abandon t ty; Nothing -> () }) in failed
         -- more than one: wait for the rest of the definition to say
         _ ->
           let ty =
