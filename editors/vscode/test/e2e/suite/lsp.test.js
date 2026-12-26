@@ -129,6 +129,10 @@ describe("Idyll language server, in VS Code", function () {
     const p = await commands.executeCommand("vscode.executeHoverProvider", mainUri, new Position(5, 11));
     show("hover on parameter `n`", hoverText(p));
     assert.ok(hoverText(p).includes("n : Int") && !hoverText(p).includes("Twice"), hoverText(p));
+
+    const t = await commands.executeCommand("vscode.executeHoverProvider", mainUri, new Position(4, 10));
+    show("hover on the type `Int`", hoverText(t));
+    assert.ok(hoverText(t).includes("Int : Type"), hoverText(t));
   });
 
   it("definition: into another module, and into Std", async function () {

@@ -166,7 +166,7 @@ after an operation that a handler resumes twice.
 | -------------- | ----------------------------------------------------------------------------------- |
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
-| `idyll-props/` | Property tests of the compiler ([TESTING.md](docs/TESTING.md))                      |
+| `idyll-props/` | Property and snapshot tests of the compiler ([TESTING.md](docs/TESTING.md))         |
 | `idyll-driver/`| `idyll`: the REPL, its tour, notebooks, the build system, the formatter, the language server |
 | `IdyllBoot/`   | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |

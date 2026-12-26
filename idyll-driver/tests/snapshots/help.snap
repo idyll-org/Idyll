@@ -1,0 +1,517 @@
+---
+source: tests/help.rs
+description: "If the change is meant, in idyll-driver/: INSTA_UPDATE=always cargo test --test help"
+---
+$ idyll --help
+The idyll command: the REPL, and the home of the build system
+
+Usage: idyll [OPTIONS] [COMMAND]
+
+Commands:
+  build     Check a package and everything it depends on; for a native build, compile it into an executable
+  run       Build a package, then run it: its `main`, or its expression
+  test      Build a package and run its `@test` definitions: each a `() -> ()` that fails by performing `Test`'s `fail` (`Std.Test`'s assertions do), one failing not stopping the rest
+  repl      The REPL, inside a package: its root module's definitions, its modules and what it depends on are in scope, and it is read again when one of its files changes (or on `:reload`), keeping what was defined at the prompt. `idyll --plain` is the REPL outside any package
+  notebook  A notebook: a literate module (`.lidl`) opened full-screen, its prose as text and each cell in a box of its own, with the REPL's prompt at the bottom. `Space r` runs an `idyll eval` cell against the code cells and writes what it came to into the file; the file is read again when another editor changes it. A file that is not there is made
+  init      Create a package: an `Idyll.toml` and a `src/Main.idl` that runs. `idyll new DIR` is the same, in a new directory
+  add       Add a dependency to a package's manifest
+  clean     Remove what a build wrote: the package's `target` directory, with the executables and incremental cache in it
+  fmt       Set `.idl` files out, in place, and the code cells of literate `.lidl` files, leaving their prose alone
+  lint      Point out the shapes `idyll fmt` can't fix: an `if` chain that should be guards, a chained `let`, a full path written twice (docs/LINT.md)
+  update    Bring a package's dependencies forward to what their branches and tags now name, rewriting `Idyll.lock`
+  tree      The lossless tree of an `.idl` file, for an editor: its every token, space and comment, in the nodes of the grammar, after what is wrong with it. Only the file is read: nothing is built or checked. Of a literate `.lidl` file, the tree is of its code cells, at their places in it, its prose read as space
+  lsp       The language server: an editor's, on standard input and output (docs/EDITOR.md). Each file is read as a module of its package, offline
+  dap       The debugger: an editor's, over the Debug Adapter Protocol on standard input and output (docs/DEBUGGER.md). The launch names a package or a file, which is built to be debugged and handed to Glade's debugger (`glade dap`)
+  names     Every name a file binds and uses, with each one's type: what an editor shows of a name, its definition and uses (see docs/EDITOR.md). The file is read as a module of its package, offline
+  rename    Rename the name written at a byte of a file, wherever it is meant: in the file, and for a `@pub` name in the rest of its package. Says the edits; `--write` makes them
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --debug     In the REPL: dump the HIR (after renaming and the SCC pass) for each entry
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+  -V, --version   Print version
+
+$ idyll build --help
+Check a package and everything it depends on; for a native build, compile it into an executable
+
+Usage: idyll build [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Package directory (or a single `.idl` or `.lidl` file), or a workspace [default: .]
+
+Options:
+      --emit <KIND>          What to write, in place of what a build writes by default -- an executable, for a release build: `cut` (the program as Cut, which Idyll's runtimes run) or `exe`. Comma-separated, or repeated [possible values: cut, exe]
+  -p, --package <NAME>       In a workspace: the member to use, by name. Repeat it for more
+      --workspace            Every member of the workspace [alias: --all]
+      --exclude <NAME>       With `--workspace`: leave this member out. Repeat it for more
+      --release              Build with the release profile: native code
+      --debug                Build with the debug profile (the default)
+      --backend <BACKEND>    Which of Idyll's runtimes runs the program: `glade` (its bytecode) or `silo` (native code, an executable built first). Debug builds default to `glade` and release builds to `silo`; `backend = "..."` in a `[profile.<name>]` of `Idyll.toml` overrides that, and this overrides both [possible values: glade, silo]
+      --silo                 `--backend silo`
+      --glade                `--backend glade`
+      --cfg <FLAG>           Turn a `@cfg` flag on, in every package built: `--cfg fast`, `--cfg feature=gpu`. Repeat it for more
+      --features <FEATURES>  Turn these features of the package on, beside its default ones. Comma-separated, or repeated
+      --no-default-features  Leave the package's default features off
+      --all-features         Turn every feature of the package on
+  -j, --jobs <N>             How many packages are compiled at once: by default one per core (`0` too). `-j 1` compiles one at a time
+      --parallel-parts       Check each part of a package (the modules that import each other in a circle, together) on a thread of its own, once the parts it imports are checked, rather than one after another
+      --timings              Say, once the build is done, how long each package it compiled took and how long the whole build did
+      --offline              Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --target <TRIPLE>      Build for another system, by its triple: a phone's (`aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`) or a desktop's (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, ...). Silo builds it, into `target/<profile>/<triple>/`: an executable, or the library of what the program exports (`libName.so` for Android, a static `libName.a` for iOS). Its path is printed on standard output
+      --debug-info           Build it to be debugged: its Cut (`--emit cut`) says where each step of it was written and what the source calls its names, for a debugger. It runs as it would without
+      --locked               Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color             Never colour output (the NO_COLOR environment variable also works)
+      --ascii                Draw diagnostics with ASCII instead of box-drawing characters
+      --cut                  Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain                `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help                 Print help
+
+$ idyll run --help
+Build a package, then run it: its `main`, or its expression
+
+Usage: idyll run [OPTIONS] [PATH] [-- <ARGS>...]
+
+Arguments:
+  [PATH]     Package directory (or a single `.idl` or `.lidl` file), or a workspace [default: .]
+  [ARGS]...  Arguments for the program, after `--`: what `args ()` gives it. `idyll run -- in.txt -o out` passes `in.txt -o out`
+
+Options:
+  -p, --package <NAME>       In a workspace: the member to run
+      --release              Build with the release profile: native code
+      --debug                Build with the debug profile (the default)
+      --backend <BACKEND>    Which of Idyll's runtimes runs the program: `glade` (its bytecode) or `silo` (native code, an executable built first). Debug builds default to `glade` and release builds to `silo`; `backend = "..."` in a `[profile.<name>]` of `Idyll.toml` overrides that, and this overrides both [possible values: glade, silo]
+      --silo                 `--backend silo`
+      --glade                `--backend glade`
+      --cfg <FLAG>           Turn a `@cfg` flag on, in every package built: `--cfg fast`, `--cfg feature=gpu`. Repeat it for more
+      --features <FEATURES>  Turn these features of the package on, beside its default ones. Comma-separated, or repeated
+      --no-default-features  Leave the package's default features off
+      --all-features         Turn every feature of the package on
+  -j, --jobs <N>             How many packages are compiled at once: by default one per core (`0` too). `-j 1` compiles one at a time
+      --parallel-parts       Check each part of a package (the modules that import each other in a circle, together) on a thread of its own, once the parts it imports are checked, rather than one after another
+      --timings              Say, once the build is done, how long each package it compiled took and how long the whole build did
+      --target <TRIPLE>      This system's triple, which is all a program can run on here: a build for another is `idyll build --target`'s
+      --profile-to <FILE>    Sample where the program spends itself, on Glade, and write folded stacks to this file -- one line a stack, outermost frame first, then how often it was seen -- for `flamegraph.pl` or speedscope. `profile = true` in `[profile.<name>]` of `Idyll.toml` samples every run into `target/<profile>/profile.folded`
+      --sample-every <N>     Block entries between samples, with `--profile-to`: a profile of work rather than of time, the same from run to run
+      --offline              Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --sample-hz <HZ>       Samples a second, for the profile of time
+      --locked               Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --train                Run a release build counted, and keep what it did as a profile in `target/release/pgo.profdata`, which every later release build of the package is guided by: profile-guided optimisation
+      --no-color             Never colour output (the NO_COLOR environment variable also works)
+      --ascii                Draw diagnostics with ASCII instead of box-drawing characters
+      --cut                  Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain                `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help                 Print help
+
+$ idyll test --help
+Build a package and run its `@test` definitions: each a `() -> ()` that fails by performing `Test`'s `fail` (`Std.Test`'s assertions do), one failing not stopping the rest
+
+Usage: idyll test [OPTIONS] [FILTER]
+
+Arguments:
+  [FILTER]  Run only the tests whose name, `Module.test` (a bare `test` in the root module), contains this
+
+Options:
+      --exact                Run only the test whose whole name is the filter
+      --path <PATH>          Package directory (or a single `.idl` or `.lidl` file) [default: .]
+      --release              Build with the release profile: native code
+      --debug                Build with the debug profile (the default)
+      --backend <BACKEND>    Which of Idyll's runtimes runs the program: `glade` (its bytecode) or `silo` (native code, an executable built first). Debug builds default to `glade` and release builds to `silo`; `backend = "..."` in a `[profile.<name>]` of `Idyll.toml` overrides that, and this overrides both [possible values: glade, silo]
+      --silo                 `--backend silo`
+      --glade                `--backend glade`
+      --cfg <FLAG>           Turn a `@cfg` flag on, in every package built: `--cfg fast`, `--cfg feature=gpu`. Repeat it for more
+      --features <FEATURES>  Turn these features of the package on, beside its default ones. Comma-separated, or repeated
+      --no-default-features  Leave the package's default features off
+      --all-features         Turn every feature of the package on
+  -j, --jobs <N>             How many packages are compiled at once: by default one per core (`0` too). `-j 1` compiles one at a time
+      --parallel-parts       Check each part of a package (the modules that import each other in a circle, together) on a thread of its own, once the parts it imports are checked, rather than one after another
+      --timings              Say, once the build is done, how long each package it compiled took and how long the whole build did
+      --offline              Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked               Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color             Never colour output (the NO_COLOR environment variable also works)
+      --ascii                Draw diagnostics with ASCII instead of box-drawing characters
+      --cut                  Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain                `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help                 Print help
+
+$ idyll repl --help
+The REPL, inside a package: its root module's definitions, its modules and what it depends on are in scope, and it is read again when one of its files changes (or on `:reload`), keeping what was defined at the prompt. `idyll --plain` is the REPL outside any package.
+
+On a terminal, without `--plain`, the package opens as a project: a notebook (the one named, or the first in `notebooks/`) with the file tree at the package's root beside it, or the start screen if it has none.
+
+Usage: idyll repl [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          The package, or a directory or file inside it
+
+          [default: .]
+
+Options:
+      --offline
+          Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+
+      --locked
+          Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+
+      --no-color
+          Never colour output (the NO_COLOR environment variable also works)
+
+      --ascii
+          Draw diagnostics with ASCII instead of box-drawing characters
+
+      --cut
+          Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+
+      --plain
+          `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ idyll notebook --help
+A notebook: a literate module (`.lidl`) opened full-screen, its prose as text and each cell in a box of its own, with the REPL's prompt at the bottom. `Space r` runs an `idyll eval` cell against the code cells and writes what it came to into the file; the file is read again when another editor changes it. A file that is not there is made
+
+Usage: idyll notebook [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  The notebook's file
+
+Options:
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+
+$ idyll init --help
+Create a package: an `Idyll.toml` and a `src/Main.idl` that runs. `idyll new DIR` is the same, in a new directory.
+
+Inside a workspace, the new package is added to its `members`.
+
+Usage: idyll init [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          Where to put it, created if it does not exist
+
+          [default: .]
+
+Options:
+      --name <NAME>
+          The package's name. Defaults to the directory's
+
+      --workspace
+          Create a workspace instead: an `Idyll.toml` with an empty `[workspace]`, for packages made inside it to join
+
+      --offline
+          Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+
+      --locked
+          Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+
+      --no-color
+          Never colour output (the NO_COLOR environment variable also works)
+
+      --ascii
+          Draw diagnostics with ASCII instead of box-drawing characters
+
+      --cut
+          Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+
+      --plain
+          `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ idyll add --help
+Add a dependency to a package's manifest.
+
+Takes a git URL, a GitHub `owner/name`, or a directory. There is no registry to look a name up in, so the repository is fetched and its own `Idyll.toml` says what the package is called.
+
+Usage: idyll add [OPTIONS] <WHAT>
+
+Arguments:
+  <WHAT>
+          `https://github.com/owner/name`, `owner/name`, or `../a/directory`
+
+Options:
+      --branch <NAME>
+          Take this branch. Without one, the repository's default branch
+
+      --tag <NAME>
+          Take this tag
+
+      --rev <COMMIT>
+          Take this commit, which cannot come to mean anything else
+
+      --rename <NAME>
+          Call it this, rather than what it calls itself
+
+      --path <DIR>
+          The package to add it to
+
+          [default: .]
+
+      --offline
+          Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+
+      --locked
+          Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+
+      --no-color
+          Never colour output (the NO_COLOR environment variable also works)
+
+      --ascii
+          Draw diagnostics with ASCII instead of box-drawing characters
+
+      --cut
+          Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+
+      --plain
+          `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ idyll clean --help
+Remove what a build wrote: the package's `target` directory, with the executables and incremental cache in it.
+
+Sources, `Idyll.toml` and `Idyll.lock` are not touched, and neither is anything fetched into the dependency cache, which other packages share.
+
+Usage: idyll clean [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          The package, or a workspace, whose `target` to remove
+
+          [default: .]
+
+Options:
+      --profile <NAME>
+          Only this profile's, rather than all of them
+
+      --dry-run
+          Say what would be removed without removing it
+
+      --offline
+          Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+
+      --locked
+          Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+
+      --no-color
+          Never colour output (the NO_COLOR environment variable also works)
+
+      --ascii
+          Draw diagnostics with ASCII instead of box-drawing characters
+
+      --cut
+          Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+
+      --plain
+          `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ idyll fmt --help
+Set `.idl` files out, in place, and the code cells of literate `.lidl` files, leaving their prose alone
+
+Usage: idyll fmt [OPTIONS] [PATHS]...
+
+Arguments:
+  [PATHS]...  Files or directories. A directory means every `.idl` and `.lidl` under it, but for what is built (`target`) and what is hidden [default: .]
+
+Options:
+      --check     Change nothing: say which files are not set out, and fail if any is not
+      --stdout    Write the result to standard output, not back to the file
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+
+$ idyll lint --help
+Point out the shapes `idyll fmt` can't fix: an `if` chain that should be guards, a chained `let`, a full path written twice (docs/LINT.md).
+
+Each lint is a rule of docs/STYLE.md. A package's `[lint]` table turns lints off (`allow`) or makes them errors (`deny`), and `@allow("rule")` above a declaration turns one off there.
+
+Usage: idyll lint [OPTIONS] [PATHS]...
+
+Arguments:
+  [PATHS]...
+          Files or directories. A directory means every `.idl` under it, but for what is built (`target`) and what is hidden
+
+          [default: .]
+
+Options:
+      --fix
+          Make each finding's safe fix: one shown to give the same program. A fix is kept only if the package still checks with it
+
+      --unsafe-fixes
+          With `--fix`, make the unsafe fixes too: those that may change what a program does, or choose a name
+
+      --deny <WHAT>
+          `warnings`, to fail on any warning (a hint never fails), or a lint whose warnings are to be errors. Repeated, or comma-separated
+
+      --json
+          Write what was found as JSON (`idyll-lint/1`) on standard output
+
+      --offline
+          Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+
+      --locked
+          Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+
+      --no-color
+          Never colour output (the NO_COLOR environment variable also works)
+
+      --ascii
+          Draw diagnostics with ASCII instead of box-drawing characters
+
+      --cut
+          Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+
+      --plain
+          `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ idyll update --help
+Bring a package's dependencies forward to what their branches and tags now name, rewriting `Idyll.lock`.
+
+The manifest is not touched: a dependency keeps the branch or tag it follows.
+
+Usage: idyll update [OPTIONS] [NAME]...
+
+Arguments:
+  [NAME]...
+          Only these, by name. Without any, every git dependency
+
+Options:
+      --path <DIR>
+          The package, or a member of the workspace holding the lockfile
+
+          [default: .]
+
+      --dry-run
+          Say what would change without changing it
+
+      --offline
+          Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+
+      --locked
+          Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+
+      --no-color
+          Never colour output (the NO_COLOR environment variable also works)
+
+      --ascii
+          Draw diagnostics with ASCII instead of box-drawing characters
+
+      --cut
+          Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+
+      --plain
+          `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ idyll tree --help
+The lossless tree of an `.idl` file, for an editor: its every token, space and comment, in the nodes of the grammar, after what is wrong with it. Only the file is read: nothing is built or checked. Of a literate `.lidl` file, the tree is of its code cells, at their places in it, its prose read as space
+
+Usage: idyll tree [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  The `.idl` or `.lidl` file
+
+Options:
+      --json      Write it as JSON (`idyll-tree/1`, docs/EDITOR.md), with the file's declarations
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+
+$ idyll lsp --help
+The language server: an editor's, on standard input and output (docs/EDITOR.md). Each file is read as a module of its package, offline
+
+Usage: idyll lsp [OPTIONS]
+
+Options:
+      --stdio     What an editor's client adds for a server it talks to on its standard streams, which is the only way this one talks
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+
+$ idyll dap --help
+The debugger: an editor's, over the Debug Adapter Protocol on standard input and output (docs/DEBUGGER.md). The launch names a package or a file, which is built to be debugged and handed to Glade's debugger (`glade dap`)
+
+Usage: idyll dap [OPTIONS]
+
+Options:
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+
+$ idyll names --help
+Every name a file binds and uses, with each one's type: what an editor shows of a name, its definition and uses (see docs/EDITOR.md). The file is read as a module of its package, offline
+
+Usage: idyll names [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  The `.idl` or `.lidl` file
+
+Options:
+      --json      Write JSON, for an editor to read
+      --offline   Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked    Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color  Never colour output (the NO_COLOR environment variable also works)
+      --ascii     Draw diagnostics with ASCII instead of box-drawing characters
+      --cut       Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain     `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help      Print help
+
+$ idyll rename --help
+Rename the name written at a byte of a file, wherever it is meant: in the file, and for a `@pub` name in the rest of its package. Says the edits; `--write` makes them
+
+Usage: idyll rename [OPTIONS] --at <BYTE> --to <NEW> <FILE>
+
+Arguments:
+  <FILE>  The `.idl` or `.lidl` file
+
+Options:
+      --at <BYTE>  The byte, from 0, of the name in the file
+      --to <NEW>   Its new name
+      --json       Write JSON, for an editor to read
+      --write      Make the edits, in place
+      --offline    Never fetch a dependency. What is already in the cache is used; anything else is an error saying what would have had to be fetched
+      --locked     Refuse anything that would change `Idyll.lock`. What CI wants: a build that quietly re-pins a dependency is a build of something nobody reviewed
+      --no-color   Never colour output (the NO_COLOR environment variable also works)
+      --ascii      Draw diagnostics with ASCII instead of box-drawing characters
+      --cut        Print the Cut each program is lowered to before its result: what Idyll's runtimes are given
+      --plain      `idyll` alone and `idyll repl`: the line REPL, rather than the notebooks' start screen or the project's notebook. Without a terminal it is the line REPL anyway
+  -h, --help       Print help

@@ -21,7 +21,7 @@ use idyll::live::{self, Live};
 use idyll::find::{Decl, Index};
 use idyll::finder::{self, Catalog};
 use idyll::highlight;
-use crate::tour::{self, Section, STEPS};
+use idyll::tour::{self, Section, STEPS};
 use idyll::viewer::{self, Tab, Viewer};
 use idyllic::inspect;
 use idyllic::pipeline::{self, Mode, Options, Session};
@@ -1194,8 +1194,7 @@ pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
     run_starting(opts, cut, package, None)
 }
 
-/// The same, with `first` entered before the first prompt, as if typed
-/// (`:tour`, from the notebooks' start screen).
+/// The same, with `first` entered before the first prompt, as if typed.
 pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Option<&str>) -> ExitCode {
     let package = match package {
         None => None,
@@ -1408,6 +1407,66 @@ mod tests {
         // (read either way, it is the same signature)
         assert!(shown[1] == "f : Int\n  -> Int" || shown[1] == "f : Int\n-> Int");
         assert_eq!(shown[2], "h : Int -> Int\nh x = x + \"s\"");
+    }
+
+    /// How each of `entries` is read, after what `before` defines.
+    fn read_after(before: &'static [&'static str], entries: &'static [&'static str]) -> Vec<String> {
+        std::thread::scope(|s| {
+            // (the REPL runs the compiler on this much stack)
+            let worker = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || {
+                let opts = Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+                let mut repl = Repl::new(&opts, false, None);
+                for b in before {
+                    let done = repl.session.enter_in(b, &opts, Mode::Check);
+                    assert!(!done.output.has_errors(), "{b}: {:?}", done.output.diagnostics);
+                    repl.enter(b, false, false);
+                }
+                entries.iter().map(|e| repl.read_as_shown(e)).collect()
+            });
+            worker.expect("a thread").join().unwrap()
+        })
+    }
+
+    #[test]
+    #[ignore = "known bug: an instance or a `where` indented by two loses what is in it"]
+    fn known_bug_a_block_typed_two_in_stays_a_block() {
+        let before = &["trait Named (a : Type) where\n    name : a -> String\n    name x = \"?\"", "data Foo = Foo"];
+        // moved left, each checks: the block is empty, and what was in it is
+        // a definition of its own
+        let entries = &["instance Named Foo where\n  name x = \"foo\"", "f n = y where\n  y = 1"];
+        assert_eq!(read_after(before, entries), entries);
+    }
+
+    #[test]
+    #[ignore = "known bug: a signature with a `=>` in it is submitted before its equation is typed"]
+    fn known_bug_a_signature_with_a_constraint_waits_for_its_equation() {
+        assert!(needs_continuation("same : a -> a -> Bool"));
+        assert!(needs_continuation("same : Eq a => a -> a -> Bool"));
+    }
+
+    /// Every program of a corpus, typed as the prompt has it -- each line
+    /// under the first, the prompt's width in -- is the program again, and is
+    /// not submitted before its last line.
+    #[test]
+    fn a_program_typed_under_the_prompt_is_the_program() {
+        let corpus = include_str!("../../compiler/idyllic/tests/corpus/handwritten.txt").replace("\r\n", "\n");
+        let mut programs = 0;
+        for program in corpus.split("\n%%%\n").map(|p| p.trim_matches('\n')).filter(|p| p.contains('\n') && !p.starts_with(':')) {
+            let typed = program.replace('\n', &format!("\n{}", " ".repeat(PROMPT.len())));
+            assert_eq!(as_shown(&typed), program);
+            // where each of its characters is in what was typed
+            let every: Vec<_> = program.char_indices().filter(|(_, c)| *c != '\n').map(|(i, c)| ((i, i + c.len_utf8()), c)).collect();
+            for ((a, b), c) in shown_to_typed(&typed, program, every) {
+                assert_eq!(typed.get(a..b), Some(&*c.to_string()), "of {program:?}");
+            }
+            // (Enter on a line with nothing in it is what submits it)
+            for (at, _) in program.match_indices('\n').skip(1) {
+                let line = program[..at].rsplit('\n').next().unwrap_or("");
+                assert_eq!(needs_continuation(&program[..at]), !line.trim().is_empty(), "{:?}", &program[..at]);
+            }
+            programs += 1;
+        }
+        assert!(programs > 100, "only {programs} programs of several lines");
     }
 
     #[test]

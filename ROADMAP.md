@@ -432,7 +432,8 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   metavariables, which is Idris's setting. So each candidate is elaborated
   against the type wanted, and the ones that fail are dropped. While the
   choice hangs on an unsolved metavariable, it is postponed, as a
-  constraint is. A name in a type is chosen before that type is computed
+  constraint is; but a candidate no solution could make fit, a `Q ?a` where
+  a `P Int` is given, is dropped at once (2026-12-26). A name in a type is chosen before that type is computed
   with, so conversion never meets an undecided name. The renamer in
   `front/` keeps candidates from the start.
 - [~] **The build system in `idyll-driver/`**: `Idyll.toml` (packages,

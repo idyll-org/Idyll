@@ -1,0 +1,323 @@
+//! What the checker says of a program does not depend on how the program is
+//! written. A rule that is checked in one shape and not in another was how
+//! most holes in the checker were found, each by hand: a call thrown away, a
+//! recursion inside another, a constructor that is one of two by its name.
+//! Here the shapes are made: a program is changed in a way that changes
+//! nothing of what it means ([`edit`]), one that is refused has to be
+//! refused still, for the same kind of thing, and one that is not has to
+//! have the types it had, and come to what it came to.
+//!
+//! `refused.txt` has the programs that are to be refused, each once accepted
+//! or close to one that was; put the program of a new hole there.
+
+mod edit;
+mod known;
+mod verdict;
+mod written;
+
+use edit::{edits, Done, Edit, How, ACCEPTED, REFUSED};
+use idyll_props::check::{self, holds};
+use idyll_props::generate::{On, Programs};
+use idyll_props::seeds::{self, Seed};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use verdict::{alike, family, Housed, Verdict};
+use written::Written;
+
+/// The programs of a file here, each with its first line for a name.
+fn programs(text: &str) -> Vec<Seed> {
+    let program = |p: &str| {
+        let (name, text) = p.split_once('\n').expect("a program");
+        Seed { name: name.trim_start_matches("-- ").to_string(), text: text.to_string() }
+    };
+    text.replace("\r\n", "\n").split("\n%%%\n").map(program).collect()
+}
+
+/// A program that is to be refused: `theme, name: Kind, Kind`.
+struct Refused {
+    theme: String,
+    seed: Seed,
+    kinds: BTreeSet<String>,
+}
+
+fn refused() -> Vec<Refused> {
+    let read = |seed: Seed| {
+        let (name, kinds) = seed.name.rsplit_once(": ").expect("the kinds of error in it");
+        let theme = name.split(',').next().unwrap_or("").to_string();
+        Refused { theme, kinds: kinds.split(", ").map(String::from).collect(), seed }
+    };
+    programs(include_str!("refused.txt")).into_iter().map(read).collect()
+}
+
+/// A program changed: some of `edits`, those there was a place for.
+struct Changed {
+    program: Housed,
+    made: Vec<How>,
+    /// what is called something else, and what it was called
+    called: Vec<(String, String)>,
+}
+
+impl Changed {
+    /// `text` as it is called where it was not changed.
+    fn as_it_was(&self, text: &str) -> String {
+        self.called.iter().rev().fold(text.to_string(), |text, (new, old)| text.replace(new.as_str(), old))
+    }
+}
+
+/// `text` with `edits` made to it: first what is put in, then where what is
+/// declared goes, which is made once.
+///
+/// One there is no place for is left out, and one of the few after it among
+/// `hows` made, so that most programs are changed.
+fn changed(text: &str, edits: &[Edit], hows: &[How]) -> Result<Changed, String> {
+    let mut at = Written::new(text).ok_or("the program does not read in braces")?;
+    let mut out = Changed { program: Housed::One(at.text.clone()), made: Vec::new(), called: Vec::new() };
+    let last = |e: &&Edit| matches!(e.how, How::InModule | How::InFile | How::InPackage | How::SetOut);
+    for e in edits.iter().filter(|e| !last(e)) {
+        let from = hows.iter().position(|h| *h == e.how).unwrap_or(0);
+        let next = hows.iter().cycle().skip(from).take(5).map(|&how| Edit { how, ..*e });
+        let Some((e, done)) = next.filter(|e| !last(&e)).find_map(|e| Some((e, e.apply(&at)?))) else { continue };
+        let text = match done {
+            Done::Text(text) => text,
+            Done::Renamed { text, called } => {
+                out.called.extend(called);
+                text
+            }
+            Done::Housed(_) => continue,
+        };
+        out.made.push(e.how);
+        at = Written::again(text.clone()).ok_or_else(|| format!("{:?} makes something that is not a program\n{text}", e.how))?;
+    }
+    out.program = Housed::One(at.text.clone());
+    if let Some(e) = edits.iter().find(last) {
+        if let Some(done) = e.apply(&at) {
+            out.made.push(e.how);
+            out.program = match done {
+                Done::Text(text) | Done::Renamed { text, .. } => Housed::One(text),
+                Done::Housed(housed) => housed,
+            };
+        }
+    }
+    Ok(out)
+}
+
+/// How many cases there were something to say of, and what was done in them:
+/// to a program changed in no way, or that is refused as it is, nothing is
+/// held.
+#[derive(Default)]
+struct Counted {
+    asked: Cell<usize>,
+    compared: Cell<usize>,
+    made: RefCell<BTreeMap<How, usize>>,
+}
+
+impl Counted {
+    fn one(&self, made: &[How]) {
+        self.compared.set(self.compared.get() + 1);
+        made.iter().for_each(|h| *self.made.borrow_mut().entry(*h).or_default() += 1);
+    }
+
+    /// Most cases have to be compared, and most ways to change a program
+    /// made: each, with a night's cases.
+    fn enough(&self, test: &str, hows: &[How]) {
+        let (asked, compared, made) = (self.asked.get(), self.compared.get(), self.made.borrow());
+        eprintln!("{test}: compared {compared} of {asked}: {made:?}");
+        assert!(compared * 10 >= asked * 7, "{test}: only {compared} of {asked} programs were compared");
+        let of = if check::times() > 1 { hows.len() - 3 } else { hows.len() * 6 / 10 };
+        assert!(made.len() >= of, "{test}: only these changes were made: {made:?}");
+    }
+}
+
+fn families(kinds: &BTreeSet<String>) -> BTreeSet<&str> {
+    kinds.iter().map(|k| family(k)).collect()
+}
+
+/// How a program that is refused for `kinds` is refused otherwise as it is
+/// changed, if it is.
+fn still_refused(kinds: &BTreeSet<String>, changed: &Changed) -> Result<(), String> {
+    let now = verdict::of(&changed.program, false);
+    let (was, is) = (families(kinds), families(&now.kinds));
+    let why = |what: &str| Err(format!("{what}\nit is changed to ({:?}):\n{}\nand of that is said:\n{}", changed.made, changed.program.shown(), now.said));
+    if is.is_empty() {
+        return why("a program that is to be refused is accepted");
+    }
+    // a name that is two things may not say which it is, wherever it is
+    // used; and a package with an error in it stops those that use it
+    let some = changed.made.iter().any(|h| matches!(h, How::Overloaded));
+    let fewer = changed.made.iter().any(|h| matches!(h, How::InFile | How::InPackage));
+    if some || is == was || (fewer && is.is_subset(&was)) {
+        return Ok(());
+    }
+    why(&format!("a program refused for {was:?} is refused for {is:?}"))
+}
+
+fn show(name: &str, text: &str, edits: &[Edit]) -> String {
+    format!("on this, {name}, changed so: {edits:?}\n--------\n{}\n--------", text.trim_end())
+}
+
+/// Hold the programs of a theme to being refused, changed in `cases` ways.
+fn stay_refused(test: &str, theme: &str, cases: u32) {
+    let programs: Vec<Refused> = refused().into_iter().filter(|r| r.theme == theme).collect();
+    assert!(programs.len() >= 10, "only {} programs for {theme}", programs.len());
+    let counted = Counted::default();
+    let values = (0..programs.len(), edits(REFUSED.to_vec(), 3));
+    let show = |(n, edits): &(usize, Vec<Edit>)| show(&programs[*n].seed.name, &programs[*n].seed.text, edits);
+    holds(test, cases, values, show, |(n, edits)| {
+        counted.asked.set(counted.asked.get() + 1);
+        let changed = changed(&programs[*n].seed.text, edits, REFUSED)?;
+        if changed.made.is_empty() {
+            return Ok(());
+        }
+        still_refused(&programs[*n].kinds, &changed)?;
+        counted.one(&changed.made);
+        Ok(())
+    });
+    counted.enough(test, REFUSED);
+}
+
+#[test]
+fn what_may_not_terminate_stays_refused() {
+    stay_refused("what_may_not_terminate_stays_refused", "termination", 90);
+}
+
+#[test]
+fn what_is_not_positive_stays_refused() {
+    stay_refused("what_is_not_positive_stays_refused", "positivity", 60);
+}
+
+#[test]
+fn effects_not_allowed_stay_refused() {
+    stay_refused("effects_not_allowed_stay_refused", "effects", 90);
+}
+
+#[test]
+fn linear_values_used_twice_stay_refused() {
+    stay_refused("linear_values_used_twice_stay_refused", "linear", 60);
+}
+
+#[test]
+fn uses_a_grade_does_not_allow_stay_refused() {
+    stay_refused("uses_a_grade_does_not_allow_stay_refused", "grades", 60);
+}
+
+#[test]
+fn what_has_no_type_stays_refused() {
+    stay_refused("what_has_no_type_stays_refused", "types", 70);
+}
+
+/// Each program is refused as it is, and for what `refused.txt` says.
+#[test]
+fn every_program_to_be_refused_is() {
+    let all = refused();
+    assert!(all.len() > 90, "only {} programs", all.len());
+    check::each("every_program_to_be_refused_is", &all, |r| &r.seed.name, |r| {
+        let is = verdict::of(&Housed::One(r.seed.text.clone()), false);
+        if is.kinds == r.kinds { Ok(()) } else { Err(format!("is refused for {:?}\n{}\n{}", is.kinds, r.seed.text, is.said)) }
+    });
+}
+
+/// How a program is another as it is changed, if it is.
+fn still_accepted(was: &Verdict, changed: &Changed) -> Result<(), String> {
+    let now = verdict::of(&changed.program, true);
+    let why = |what: &str| Err(format!("{what}\nit is changed to ({:?}):\n{}\n{}", changed.made, changed.program.shown(), now.said));
+    if !now.kinds.is_empty() {
+        return why("a program that is accepted is refused");
+    }
+    let answer = now.answer.as_deref().map(|a| changed.as_it_was(a));
+    if answer != was.answer {
+        return why(&format!("it comes to another answer\nit was: {:?}\nit is: {answer:?}", was.answer));
+    }
+    // (a type in which one name is two things is not compared: two types
+    // are, by which names in them are the same)
+    if changed.made.contains(&How::Hiding) {
+        return Ok(());
+    }
+    // (what is declared in another package is not among these)
+    for (name, ty) in &now.types {
+        let (name, ty) = (changed.as_it_was(name), changed.as_it_was(ty));
+        match was.types.get(&name) {
+            Some(was) if !alike(was, &ty) => return why(&format!("{name} has another type\nit was: {was}\nit is: {ty}")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Hold those of `programs` that are accepted to being what they are,
+/// changed in `cases` ways.
+fn stay_the_same(test: &str, programs: &[Seed], cases: u32) {
+    let counted = Counted::default();
+    let known: RefCell<HashMap<usize, Option<Verdict>>> = RefCell::new(HashMap::new());
+    let values = (0..programs.len(), edits(ACCEPTED.to_vec(), 3));
+    let show = |(n, edits): &(usize, Vec<Edit>)| show(&programs[*n].name, &programs[*n].text, edits);
+    holds(test, cases, values, show, |(n, edits)| {
+        let mut known = known.borrow_mut();
+        let was = known.entry(*n).or_insert_with(|| {
+            let read = Written::new(&programs[*n].text)?;
+            Some(verdict::of(&Housed::One(read.text), true)).filter(|v| v.kinds.is_empty())
+        });
+        let Some(was) = was else { return Ok(()) };
+        counted.asked.set(counted.asked.get() + 1);
+        let changed = changed(&programs[*n].text, edits, ACCEPTED)?;
+        if changed.made.is_empty() {
+            return Ok(());
+        }
+        still_accepted(was, &changed)?;
+        counted.one(&changed.made);
+        Ok(())
+    });
+    assert!(counted.asked.get() * 2 >= (cases * check::times() as u32) as usize, "{test}: only {} programs are accepted as they are", counted.asked.get());
+    counted.enough(test, ACCEPTED);
+}
+
+/// Those of a corpus that parse.
+fn corpus(name: &str) -> Vec<Seed> {
+    seeds::corpus(name).into_iter().filter(|s| idyll_props::read::syntax(&s.text).is_some()).collect()
+}
+
+#[test]
+fn ordinary_programs_stay_the_same() {
+    stay_the_same("ordinary_programs_stay_the_same", &programs(include_str!("accepted.txt")), 70);
+}
+
+#[test]
+fn families_stay_the_same() {
+    stay_the_same("families_stay_the_same", &corpus("families"), 50);
+}
+
+#[test]
+fn idioms_stay_the_same() {
+    stay_the_same("idioms_stay_the_same", &corpus("idioms"), 50);
+}
+
+#[test]
+fn programs_written_by_hand_stay_the_same() {
+    let mut programs = corpus("handwritten");
+    programs.extend(corpus("tutorial"));
+    stay_the_same("programs_written_by_hand_stay_the_same", &programs, 50);
+}
+
+/// And of programs made up, which have more in them, and stranger.
+#[test]
+fn made_up_programs_stay_the_same() {
+    let test = "made_up_programs_stay_the_same";
+    let counted = Counted::default();
+    let values = (Programs { each: 1, on: On::Any }, edits(ACCEPTED.to_vec(), 3));
+    let show = |(b, edits): &(idyll_props::generate::Batch, Vec<Edit>)| show("made up", &b.text(), edits);
+    holds(test, 40, values, show, |(b, edits)| {
+        counted.asked.set(counted.asked.get() + 1);
+        let text = b.text();
+        let was = verdict::of(&Housed::One(text.clone()), true);
+        if !was.kinds.is_empty() {
+            return Err(format!("a well-typed program is refused\n{}", was.said));
+        }
+        let changed = changed(&text, edits, ACCEPTED)?;
+        if changed.made.is_empty() {
+            return Ok(());
+        }
+        still_accepted(&was, &changed)?;
+        counted.one(&changed.made);
+        Ok(())
+    });
+    counted.enough(test, ACCEPTED);
+}

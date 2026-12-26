@@ -781,3 +781,22 @@ fn a_version_that_is_not_a_release_is_refused() {
     }
     assert!(stray.is_empty(), "{stray:?}");
 }
+
+/// What is pinned stays what it is until `idyll update`, whatever is
+/// released since: a build that changes nothing leaves the lock as it was.
+#[test]
+#[ignore = "known bug: the lock's version moves to a new release, and its commit stays"]
+fn known_bug_a_release_after_the_pin_leaves_the_lockfile_as_it_is() {
+    let repo = released_repo("repo-after-pin", &["1.0.0"]).expect("a usable git");
+    let app = app_wanting("app-after-pin", &repo, "1.0.0");
+    let cache = scratch("cache-after-pin");
+    let build = || pipeline::discover_with(&[&app], &mut resolver_in(&app, &cache)).map(|_| ()).map_err(|d| d.msg);
+    build().expect("a first build pins");
+    let lock = || std::fs::read_to_string(app.join("Idyll.lock")).unwrap();
+    let pinned = lock();
+    let d = repo.display().to_string();
+    std::fs::write(repo.join("Idyll.toml"), "[package]\nname = \"Widget\"\nversion = \"1.1.0\"\n").unwrap();
+    assert!(commit(&d, "1.1.0") && git(&["-C", &d, "tag", "v1.1.0"]));
+    build().expect("it builds again");
+    assert_eq!(lock(), pinned);
+}

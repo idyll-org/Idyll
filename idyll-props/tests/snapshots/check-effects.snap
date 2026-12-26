@@ -1,0 +1,359 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# EffectNotAllowed
+| f : () -> ()
+| f u = putStrLn "hello"
+
+Error: effects not allowed
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f u = putStrLn "hello"
+   | ^^^^^^^^^^^|^^^^^^^^^^
+   |            `------------ this has the effects Console, but its type allows none
+   |
+   | Help: a type with no row means none; say so with ! Console
+---'
+
+# EffectNotAllowed
+| effect Ask where
+|   ask : () -> Int
+| f : () -> Int ! Ask
+| f u = let v = putStrLn "hello" in ask ()
+
+Error: effects not allowed
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | f u = let v = putStrLn "hello" in ask ()
+   | ^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^
+   |                     `--------------------- this has the effects {Console, Ask}, but its type allows Ask
+---'
+
+# EffectNotAllowed
+| use Std.Thread as Thread
+| effect Ask where
+|   ask : () -> Int
+| f : () -> () ! Eff
+| f u = let t = Thread.spawn (\v -> let n = ask () in ()) in ()
+
+Error: effects not allowed
+   ,-[ Main.idl:5:29 ]
+   |
+ 5 | f u = let t = Thread.spawn (\v -> let n = ask () in ()) in ()
+   |                             ^^^^^^^^^^^^^|^^^^^^^^^^^^
+   |                                          `-------------- this has the effects Ask, but its type allows {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+   |
+   | Help: nothing handles Ask here: a thread, as `main`, starts with no handlers, so it may do only what the runtime answers; handle Ask inside it, or start the thread with Std.Thread.spawnHosted, so that the thread that spawns it performs them for it
+---'
+
+# EffectTwice
+| effect St s where
+|   get : () -> s
+| f : () -> Int ! {St Int, St Bool}
+| f u = 1
+
+Error: a row has one St at most
+   ,-[ Main.idl:3:17 ]
+   |
+ 3 | f : () -> Int ! {St Int, St Bool}
+   |                 ^^^^^^^^|^^^^^^^^
+   |                         `---------- this has both St Bool and St Int, and a handler of either would answer the operations of both
+   |
+   | Help: an operation is told by its name, not by its effect's parameters: keep the two in one St (of a pair, say), or make one of them an effect of its own
+---'
+
+# MayHaveEffect
+| effect St s where
+|   get : () -> s
+| f : (g : () -> Int ! e) -> Int ! e
+| f g = handle g () with
+|   get u k -> k 1
+
+Error: this handler would also answer what e does
+   ,-[ Main.idl:4:7 ]
+   |
+ 4 | ,-> f g = handle g () with
+ 5 | |->   get u k -> k 1
+   | |
+   | `--------------------- e may stand for effects that include St, at other parameters than this handler's, and a handler answers an operation by its name
+   |
+   |     Help: say that e has no St in it: put St beside it in a row of the signature that binds it, as Std.State's `threaded` takes `(body : () -> a ! {State s | e})`
+---'
+
+# MayHaveEffect
+| effect St s where
+|   get : () -> s
+| f : (g : () -> Int ! e) -> Int ! {St Int | e}
+| f g = get ()
+| h : (g : () -> Int ! r) -> (() -> Int ! {St Int | s}) -> Int
+| h g k = 1
+| i : (g : () -> Int ! r) -> Int
+| i g = h g (\u -> f g)
+
+Error: nothing says r has no St in it
+   ,-[ Main.idl:8:7 ]
+   |
+ 8 | i g = h g (\u -> f g)
+   |       |
+   |       `-- this puts r beside St, and a row has one St at most
+   |
+   | Help: say that r has no St in it: put St beside it in a row of the signature that binds it, as Std.State's `threaded` takes `(body : () -> a ! {State s | e})`
+---'
+Error: nothing says r has no St in it
+   ,-[ Main.idl:8:18 ]
+   |
+ 8 | i g = h g (\u -> f g)
+   |                  |
+   |                  `-- this puts r beside St, and a row has one St at most
+   |
+   | Help: say that r has no St in it: put St beside it in a row of the signature that binds it, as Std.State's `threaded` takes `(body : () -> a ! {State s | e})`
+---'
+
+# ImpureType
+| data T : Int -> Type where
+|   A : T 1
+| n : () -> Int ! Div
+| n u = n u
+| f : T (n ()) -> Int
+| f t = 1
+
+Error: a type must be pure
+   ,-[ Main.idl:5:5 ]
+   |
+ 5 | f : T (n ()) -> Int
+   |     ^^^^^^^|^^^^^^^
+   |            `--------- computing this type has the effects Div
+   |
+   | Help: only total code runs in types; a function that may not terminate has the effect Div
+---'
+
+# ImpureArgument
+| n : () -> Int ! Div
+| n u = n u
+| f : (x : [0] Int) -> Int
+| f x = 1
+| y : () -> Int ! Div
+| y u = f (n ())
+
+Error: an erased argument must be pure
+   ,-[ Main.idl:6:10 ]
+   |
+ 6 | y u = f (n ())
+   |          ^^|^
+   |            `--- this has the effects Div, but it is never run, so they could not happen
+---'
+
+# ImpureArgument
+| data T : Int -> Type where
+|   A : (x : Int) -> T x
+| n : () -> Int ! Div
+| n u = n u
+| T.A (n ())
+
+Error: a type cannot depend on this
+   ,-[ Main.idl:5:6 ]
+   |
+ 5 | T.A (n ())
+   |      ^^|^
+   |        `--- the result type mentions this argument, which has the effects Div
+   |
+   | Help: bind it with let first, so that the types see a variable
+---'
+
+# EffectfulLetEscapes
+| data T : Int -> Type where
+|   A : (x : Int) -> T x
+| n : () -> Int ! Div
+| n u = n u
+| let x = n () in T.A x
+
+Error: a type cannot depend on this
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | let x = n () in T.A x
+   | ^^^^^^^^^^|^^^^^^^^^^
+   |           `------------ the type of this depends on x, whose definition has effects
+   |
+   | Help: give the whole a type annotation that does not mention it
+---'
+
+# EffectEscapes
+| effect Exn (e : Type) where
+|   throw : {a : Type} -> e -> a
+| data Pack : Type 1 where
+|   Mk : {t : Type} -> t -> Pack
+| f : Pack -> Int
+| f p = handle (case p of Pack.Mk x -> throw x) with
+|   throw e k -> 1
+
+Error: effects known only inside
+   ,-[ Main.idl:6:15 ]
+   |
+ 6 | f p = handle (case p of Pack.Mk x -> throw x) with
+   |               ^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^
+   |                              `---------------- an alternative of this has the effects Exn t, and what that is, is known only inside it
+   |
+   | Help: handle them inside it
+---'
+
+# InstanceMayNotTerminate
+| data Void
+| trait T (a : Type) where
+|   t : Int -> a
+| instance T Void where
+|   t n = t n
+
+Error: instance T Void may not terminate
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | ,-> instance T Void where
+ 5 | |->   t n = t n
+   | |
+   | `---------------- a method of it calls itself, or may, and no argument gets smaller on every round
+   |
+   |     Help: a method that may not end says so in the trait, with ! Div on its type; @terminating before the instance says that this one does end, though it cannot be seen to
+---'
+
+# MayNotTerminate
+| f : Bool -> Bool
+| f b = f b
+
+Error: f may not terminate
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f b = f b
+   | ^^^^|^^^^
+   |     `------ no argument gets smaller on every round of its recursion, so it has the effect Div
+   |
+   | Help: say so in its type, as in f : .. -> .. ! Div
+---'
+
+# MayNotTerminate
+| f : Int -> Int
+| f 0 = 0
+| f n = f (n - 1)
+
+Error: f may not terminate
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | ,-> f 0 = 0
+ 3 | |-> f n = f (n - 1)
+   | |
+   | `-------------------- no argument gets smaller on every round of its recursion, so it has the effect Div
+   | |
+   | |   Help: an Int counted down ends where a test stops it, as `if n <= 0 then .. else f (n - 1)` does; `n == 0` lets a negative n go on for ever. Or say so in its type, as in f : .. -> .. ! Div
+---'
+
+# MayNotTerminate
+| f : Int -> Int
+| f n = f (n + 1)
+
+Error: f may not terminate
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f n = f (n + 1)
+   | ^^^^^^^|^^^^^^^
+   |        `--------- no argument gets smaller on every round of its recursion, so it has the effect Div
+   |
+   | Help: say so in its type, as in f : .. -> .. ! Div
+---'
+
+# MayNotTerminate
+| f : Int -> Int -> Int
+| f i n = if i < n then f (i + 2) n else i
+
+Error: f may not terminate
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f i n = if i < n then f (i + 2) n else i
+   | ^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^
+   |                     `--------------------- no argument gets smaller on every round of its recursion, so it has the effect Div
+   |
+   | Help: an Int wraps, so a step that may take it past the largest or the smallest before the test stops it goes round and on: count up by 1 while it is below another parameter, as `if i < n then f (i + 1) n` does, or to a number at least the step from the end. Or say so in its type, as in f : .. -> .. ! Div
+---'
+
+# MayNotTerminate
+| f : Int -> Int -> Int
+| f n k = if n <= 0 then 0 else go k
+|   where
+|     go : Int -> Int
+|     go m = if m <= 0 then f (n - 1) k else go (m - 1)
+
+Error: go may not terminate
+   ,-[ Main.idl:5:5 ]
+   |
+ 5 |     go m = if m <= 0 then f (n - 1) k else go (m - 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^^^^^^
+   |                             `-------------------------- no argument gets smaller on every round of its recursion, so it has the effect Div
+   |
+   | Help: its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in go : .. -> .. ! Div
+---'
+Error: f may not terminate
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | ,-> f n k = if n <= 0 then 0 else go k
+   : :
+ 5 | |->     go m = if m <= 0 then f (n - 1) k else go (m - 1)
+   | |
+   | `---------------------------------------------------------- no argument gets smaller on every round of its recursion, so it has the effect Div
+   | |
+   | |   Help: its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in f : .. -> .. ! Div
+---'
+
+# MayNotTerminate
+| codata S where
+|   Hd : S -> Int
+| s : S
+| s.Hd = s.Hd
+
+Error: s may not terminate
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | s.Hd = s.Hd
+   | ^^^^^|^^^^^
+   |      `------- no argument gets smaller on every round of its recursion, and no round calls it under more destructors than observe what it gives, so it has the effect Div
+   |
+   | Help: a call under a destructor that does not observe it gives that destructor's answer first, as `(nats n).Tail = nats (n + 1)` does; `bad.Head = bad.Head` observes what it is defining, and goes on for ever. Or say so in the destructor's type, as in Tail : Stream a -> Stream a ! Div, or say so in its type, as in s : .. -> .. ! Div
+---'
+
+# EffectOutsideArrow
+| n : Int ! Div
+| n = n
+
+Error: effects belong to a function type
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | n : Int ! Div
+   |     ^^^^|^^^^
+   |         `------ write this after an arrow, as in a -> b ! e
+---'
+
+# UnhandledEffects
+| effect Ask where
+|   ask : () -> Int
+| ask ()
+
+Error: unhandled effects
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | ask ()
+   | ^^^|^^
+   |    `---- the program has the effects Ask, and nothing handles them
+   |
+   | Help: at the top of a program, only the effects in Eff are handled, by the runtime
+---'
+
+# MainType
+| main : Int
+| main = 3
+
+Error: main has the wrong type
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | main = 3
+   | ^^^^|^^^
+   |     `----- main is Int
+   |
+   | Help: main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff
+---'

@@ -59,6 +59,12 @@ impl Facts for Checked<'_> {
         std.names.exports.iter().find(|(_, _, u, _)| *u == o.unique).map(|(path, ..)| if path.is_empty() { name.to_string() } else { format!("{name}.{}", path.join(".")) })
     }
 
+    fn grade_unneeded(&self, span: Span) -> Option<bool> {
+        let analysis = self.analysed();
+        let base = analysis.sources.file(0).base;
+        analysis.grade_unneeded(Span::new(base + span.start, base + span.end))
+    }
+
     /// The file's own names and the prelude's, by the checker's catalog;
     /// Std's, by what it compiled.
     fn declared_type(&self, span: Span) -> Option<String> {
