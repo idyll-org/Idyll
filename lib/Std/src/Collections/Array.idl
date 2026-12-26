@@ -23,7 +23,7 @@ use Std.Num.Nat (Nat)
 use Std.Maybe (isJust, isNothing)
 
 -- An array: elements in a row, each found by its index from 0 in constant
--- time, written `#[1, 2, 3]`. `Std.Collections.Array` has what works on one.
+-- time, written `#[1, 2, 3]`.
 @pub
 @native
 Array : (a : [1] Type) -> Type

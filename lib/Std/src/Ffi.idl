@@ -1,4 +1,4 @@
--- Calling C, over the prelude's `Process` operations that Glade and Silo
+-- Calling C, over the `Process` operations that Glade and Silo
 -- do (`ffiOpen`, `ffiCall`, ...):
 --
 --   use Std.Ffi (Arg, open, function, callFloat)

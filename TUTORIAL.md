@@ -974,12 +974,13 @@ Error: usage mismatch
 A type is printed as the module it is in reads it: there, `(x : Int)` is
 linear, and an unrestricted binder is written `(x : [] Int)`. Nothing is
 worked out in a linear module: a parameter that says nothing is linear.
-The prelude is a linear module, so that the data types it declares
-(`List`, `Maybe`, `Result`, pairs) can hold anything, resources too. The
-standard library is not: its parameters' grades are worked out as any
-definition's are, and `Std.Collections.MArray`, whose arrays are changed
-in place, is the one linear module of it (see [The standard
-library](#the-standard-library)).
+The standard library's modules are not linear, but for a few: their
+parameters' grades are worked out as any definition's are. A data type's
+fields need no grades worked out: `List`, `Maybe`, `Result` and pairs can
+hold anything, resources too. The few are `Std.Collections.MArray` and
+`Std.St`, whose arrays are changed in place, and the modules of the traits
+the operators and literals are, `Std.Ops` and `Std.Num` among them (see
+[The standard library](#the-standard-library)).
 
 ### Literals at a type variable
 
@@ -1357,10 +1358,10 @@ so a search never has two to choose from. And an instance lives with its
 trait or with its type, the package that declares one of them, so that two
 packages cannot each give the same one. A *named* instance, `instance
 loud : Describe Int where ..`, is the exception: it may live anywhere and
-overlap anything, because it is never searched for. (The prelude's types,
-`Int`, `List`, `Array` and the rest, are the prelude's, so only it gives
-their instances of its traits: a package wanting another `Debug (Array a)`
-names it.) It is only given by
+overlap anything, because it is never searched for. (The built-in types
+and the prelude's, `Int`, `List`, `Array` and the rest, are Std's, so only
+it gives their instances of its traits: a package wanting another
+`Debug (Array a)` names it.) It is only given by
 hand, with `@{..}`, which gives a function its next auto argument:
 
 ```idris
@@ -2198,11 +2199,12 @@ array, is no proof for another; the types tell them apart. Until it is
 given the proof, `arrayAt xs i` is a function like any other, and reads
 nothing.
 
-`Array` and its operations are declared in the prelude as **natives**:
+`Array` and its operations are declared in `Std.Collections.Array` as
+**natives**:
 `@native`, on a signature with no equations, declares something each
 back end implements itself, so the declaration is only its type. That
-type is taken at its word, so only the prelude and the standard library
-may declare one: in a program, `@native` is an error.
+type is taken at its word, so only the standard library may declare one:
+in a program, `@native` is an error.
 
 | Native | Type (all `{a : Type} -> ..`) |
 | --- | --- |
@@ -3493,7 +3495,7 @@ sum3 : () -> Int ! {Div, Ask}
 ### The world and `main`
 
 The effects a program's top level may still have are the ones the
-runtime handles itself: everything in `Eff`, which the prelude declares as
+runtime handles itself: everything in `Eff`, which `Std.Eff` declares as
 
 ```idris
 effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
@@ -4444,12 +4446,17 @@ declaration that is left out still runs.
 ## The standard library
 
 Every package has Idyll's standard library, `Std`, with no
-`[dependencies]` line, and so do a lone file and the REPL. None of it is
-in scope until a `use` brings it, so a program's own `map` or `Nat` never
-clashes with its; or a name can be written in full,
+`[dependencies]` line, and so do a lone file and the REPL. None of it but
+the prelude is in scope until a `use` brings it, so a program's own `map`
+or `Nat` never clashes with its; or a name can be written in full,
 `Std.Collections.List.map`. Its source is in `lib/Std/src/`, one module
-to a file, and the compiler carries it, so there
-is nothing to install.
+to a file, and the compiler carries it, so there is nothing to install.
+
+The **prelude** is the module `Std.Prelude`, whose names every module has
+with no `use`. It defines nothing: each line of it is a `@pub use` of
+another module of Std, where the name is defined (`Maybe` in `Std.Maybe`,
+`putStr` in `Std.Console`), so going to a name's definition lands beside
+what works on it.
 
 | Module | What it has |
 | --- | --- |
@@ -4457,6 +4464,10 @@ is nothing to install.
 | `Std.Bool` | `not`, `and`, `or`, `xor`, `implies`, `show` |
 | `Std.Ordering` | `Ordering` (`Less`, `Equal`, `Greater`), `invert`, `andThen` |
 | `Std.Cmp` | `Ord` (for `Int`, `Char`, `String` and each integer width), `min`, `max`, `clamp`; comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
+| `Std.Ops` | the operators' traits: `Add` (`+`), `Sub` (`-`), `Mul` (`*`), `Divide` (`/`), `Rem` (`%`) |
+| `Std.Display`, `Std.Debug` | the traits of `display` and `debug`, a value as text |
+| `Std.Num` | `Integer` and `Floating`, the traits of the integer and the float types, and conversions: `toInt`, `toFloat`, `fromInt`, `floor`, ... |
+| `Std.Num.Sized` | `Int8` to `UInt64` and `Float32`: their operations and instances |
 | `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
 | `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
 | `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
@@ -4465,15 +4476,16 @@ is nothing to install.
 | `Std.Eq` | `Eq x y` with its one proof `Refl`; `sym`, `trans`, `cong`, `cong2`, `subst` |
 | `Std.Void` | `Void`, `absurd`, and `neg p`, which is `p -> Void` |
 | `Std.Dec` | `Dec p`: `Yes` with a proof of `p`, or `No` with a proof there is none |
-| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `forEach`, `toList`, `toResult`, `toMaybe`, ... |
+| `Std.Maybe`, `Std.Result` | `Maybe a`, `Result e a`, and on them `map`, `andThen`, `withDefault`, `orElse`, `forEach`, `toList`, `toResult`, `toMaybe`, ... |
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
-| `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
+| `Std.Tuple` | `Pair a b`, which [tuples](#tuples) are, and on it `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
 | `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
 | `Std.Num.BigInt` | `BigInt`, an integer as large as memory allows, which never wraps: `fromInt`, `fromString`, `fromHex`, `fromStringRadix`, `show`, `toHex`, `toStringRadix`, `toIntExact`, `toFloat`; `+ - * / %` (rounding toward zero, as `Int`'s), `divMod`, `floorDiv`, `floorMod`, `negate`, `abs`, `signum`, `pow`, `gcd`, `lcm`, `sqrt`; `==`, `<`, `compare`, `hash`, `Std.Num.Bits`'s operations in two's complement, and `Integer`, so a literal is one where a `BigInt` is wanted |
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `forEach`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
-| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
+| `Std.Collections.Sequence` | `Sequence`, the trait of what a `#[..]` literal can build besides a list |
+| `Std.Collections.Array` | [arrays](#arrays): `Array`, its natives, and the rest, none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
 | `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
 | `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
@@ -4490,21 +4502,22 @@ is nothing to install.
 | `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digitChar`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
 | `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
 | `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `readText`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there; `withStdin` (the bytes `readExact` reads given) |
+| `Std.Eff` | `Eff` and `Runtime`, the effects the runtime does itself, named together |
 | `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ...; `run "git" #["status"]`, another program run to its end, its `Output`'s `status`, `stdout` and `stderr` kept, `runOk`, `runInherit`, and a `Command` built with `command`, `withArgs`, `withDir` and `withEnv` and run with `runCommand` |
 | `Std.Terminal` | the terminal a key at a time: `Event` (`Pressed`, `Pasted`, `Resized`, `Closed`), `Key` (`code`, `ctrl`, `alt`, `shift`; `keyCode`, ... from other modules), `Code`; `nextEvent`, `nextKey`, `withRawMode`, `enterRaw`, `leaveRaw`, `size`, `key`, `ctrl`, `alt`; and `withEvents` (the events read given, with no terminal) |
 | `Std.Net`, `Std.Tls` | TCP: `Listener`, `Stream`, `listen`, `accept`, `connect`, `read`, `readText`, `write`, `writeText`, `close`, `closeListener`, `setTimeout`, `port`, `lookup`; and a stream made a TLS session, `Tls.connect`, `Tls.connectTrusting`, `Tls.accept` (rustls, from PEM files) |
 | `Std.Http` | HTTP/1.1, over `Std.Net` and `Std.Tls`: `Request` (`method`, `path`, `query`, `headers`, `body`), `Response` (`status`, `headers`, `body`), `text`, `html`, `json`, `response`, `withHeader`, `header`, `bodyText`, `requestText`, `reason`; a server, each connection on a thread of its own, `serve`, `serveWith`, `serveOn`, `serveOne`, `serveTls`, within `Limits` (`defaultLimits`), refusing what is not plainly one request; and a client, `get`, `post`, `request`, `requestWith` (`defaultClientLimits`), `parseUrl` |
 | `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
-| `Std.Log` | the prelude's `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
-| `Std.Exn` | an effect: `throw` (which fits where any type is wanted), and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure`; for a failure nothing recovers from, the prelude's `abort` |
-| `Std.Ref` | shared mutable cells: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
+| `Std.Log` | the effect `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
+| `Std.Exn` | an effect: `throw` (which fits where any type is wanted), and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure`; for a failure nothing recovers from, the effect `Abort` and its `abort` |
+| `Std.Ref` | shared mutable cells: `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`), and over them `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN` |
 | `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.Compact` | compact regions: `Compact a`, a value copied into memory the collector treats as one object, for data built once and read for long: `make`, `get`, `add` (into the same region, sharing what is there), `size`; and `==` and `hash` by what it holds. What could hold a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function is refused where its type is known, and at run time otherwise |
 | `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Stream` | consumers and transformers of what is yielded: `toVec`, `toList`, `forEach`, `fold`, `sum`, `count`, `take`, `takeWhile`, `first`, `any`, `all`, `find`, `map`, `filter`; and producers, `range`, `repeat`, `iterate`, `ofList`, `ofVec` |
-| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the prelude's `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
+| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the effect `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
 | `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
 | `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
 | `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
@@ -5298,7 +5311,7 @@ input can still be checked.
 | `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted, also as a pattern; or a type with a `Sequence` instance, a `Vector` |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
-| `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
+| `@native f : t` | something each back end implements, declared with its type: arrays, say. Only for `Std` |
 | `@terminating` | before a signature: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |

@@ -1,6 +1,6 @@
--- Random numbers: the prelude's `Random` effect,
--- which with no handler the runtime answers with real entropy, and a pure
--- generator to handle it with when the same numbers are wanted twice:
+-- Random numbers: the `Random` effect, which with no handler the runtime
+-- answers with real entropy, and a pure generator to handle it with when the
+-- same numbers are wanted twice:
 -- `withSeed 42 (\u -> between 1 7)` is the same roll every time, which is
 -- what makes code that rolls dice testable.
 --
@@ -9,8 +9,8 @@
 -- shuffling, sampling and tests; not cryptographic -- not for keys, tokens
 -- or anything an adversary should not be able to guess.
 --
--- For those, `secureBytes` (the prelude's), and `secureToken`, `secureInt`
--- and `secureBetween` here over it: bytes from the operating system's
+-- For those, `secureBytes`, and `secureToken`, `secureInt` and
+-- `secureBetween` over it: bytes from the operating system's
 -- secure generator, under an effect of their own, `Entropy`, which
 -- `withSeed` does not touch.
 --

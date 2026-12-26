@@ -1,9 +1,8 @@
--- Assertions for tests. A failure is the prelude's
--- `Test` effect, not a value given back, so an assertion in a helper five
--- calls down still stops the test and still says what it was. With no
--- handler in the way the runtime takes `fail` as the program failing; a
--- `handle` comes first, which is how `didFail` checks that something does
--- fail.
+-- Assertions for tests. A failure is the `Test` effect, not a value given
+-- back, so an assertion in a helper five calls down still stops the test and
+-- still says what it was. With no handler in the way the runtime takes
+-- `fail` as the program failing; a `handle` comes first, which is how
+-- `didFail` checks that something does fail.
 
 @pub
 effect Test where

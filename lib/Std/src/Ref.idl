@@ -8,8 +8,8 @@
 --     let ignored = repeatN n (\(u : ()) -> modify r (\(x : Int) -> x + 1)) in
 --     getRef r
 --
--- `Ref`, `newRef`, `getRef` and `setRef` are the prelude's, and always in
--- scope; this module is the handful of things made of them.
+-- `Ref`, `newRef`, `getRef` and `setRef` are in scope everywhere, through
+-- the prelude; the handful of things made of them a `use` brings.
 --
 -- Every one of them is the effect `Mut`, so a function that changes a cell
 -- says so in its type, and one that does not still reads as pure. A cell may

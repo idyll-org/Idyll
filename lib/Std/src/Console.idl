@@ -1,7 +1,7 @@
--- The console: writing, reading, and running a
--- program with the console handled by its own code rather than the
--- runtime's. The prelude has the `Console` effect itself (`putStr`,
--- `putErr`, `readLine`), and `putStrLn` and `printInt`.
+-- The console: writing, reading, and running a program with the console
+-- handled by its own code rather than the runtime's. The `Console` effect
+-- itself (`putStr`, `putErr`, `readLine`), and `putStrLn` and `printInt`,
+-- are in scope everywhere, through the prelude; a `use` brings the rest.
 --
 --   use Std.Console (prompt, println)
 --
@@ -19,8 +19,8 @@
 -- it rather than by catching anything.
 --
 -- What is framed by its length rather than by a newline, a message of the
--- Language Server Protocol after its `Content-Length`, is read with the
--- prelude's `readExact n`: exactly `n` bytes, as text, or `Nothing` if the
+-- Language Server Protocol after its `Content-Length`, is read with
+-- `readExact n`: exactly `n` bytes, as text, or `Nothing` if the
 -- input ends before there are that many (and what there was of them is
 -- gone, as it is at the end of the input anyway). It is the `Stdin`
 -- effect's, not `Console`'s, so that a handler of `Console` need not take

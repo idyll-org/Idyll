@@ -702,7 +702,6 @@ mean of ten runs:
 | File | Size | Text | `--json` |
 |---|---|---|---|
 | `lib/Std/src/String/Parse.idl`, Std's largest | 32 KB | 34 ms | 31 ms |
-| `compiler/idyllic/src/prelude.idl` | 32 KB | 27 ms | 27 ms |
 | `boot/src/Rename.idl` | 77 KB | 60 ms | 69 ms |
 | an empty file (starting `idyll`) | 0 | 3 ms | 3 ms |
 

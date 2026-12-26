@@ -1,6 +1,6 @@
--- The running program, beyond the prelude's `Process` effect (`exit`,
--- `argv`, `args`, `getEnv`, `currentExe`, `currentDir`, ...), and other
--- programs run from it.
+-- The running program: the `Process` effect (`exit`, `argv`, `args`,
+-- `getEnv`, `currentExe`, `currentDir`, ...), which is in scope everywhere,
+-- what is made of it, and other programs run from it.
 --
 --   use Std.Process (Output, run)
 --

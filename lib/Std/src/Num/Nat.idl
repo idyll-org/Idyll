@@ -21,7 +21,7 @@ plus : Nat -> Nat -> Nat
 plus Z m = m
 plus (S n) m = S (plus n m)
 
--- `n + m` is `plus n m`, as the prelude's `Add` has it: so a length is
+-- `n + m` is `plus n m`, as `Std.Ops`'s `Add` has it: so a length is
 -- written as it is said, `Vec (n + m) a`, and `Z + m` is `m` in a type.
 -- (Not `*`: an instance takes its operands once each, as the primitives
 -- do, and `times` uses its second more often than that.)

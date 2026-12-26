@@ -44,10 +44,8 @@ use Std.Either (Either)
 use Std.Either.Either.*
 use Std.Stm as Stm
 
--- Green threads (`Std.Thread` is written over these): each
--- with a heap of its own, run on every core by the runtime. Starting one,
--- waiting for one and a channel's sending and receiving are the effect
--- `Thread`, which the runtime does itself, as it does `Mut`'s. Threads
+-- What starting a thread, waiting for one and a channel's sending and
+-- receiving are: the effect `Thread`, which the runtime does itself, as it does `Mut`'s. Threads
 -- share nothing mutable: what crosses -- the function a thread is started
 -- with and what it captures, a message, an answer -- is copied, and a
 -- `Ref` or a mutable array that would cross is refused when it runs; what
@@ -354,7 +352,7 @@ timeout ms act =
 -- * **Copies.** A request and its answer cross between threads, so they
 --   are copies, unrestricted (`[]`), as anything sent is. An operation that
 --   takes a mutable array, or any value its handler may use only once (as
---   the prelude's own operations take theirs: `putStr`'s string), is not
+--   the runtime's own operations take theirs: `putStr`'s string), is not
 --   forwarded, a type error; one that gives a mutable array, or a `Ref` in
 --   either, is refused when it runs, as an answer from `await` is.
 -- * **Resumed once.** The guest goes on from where it asked, once: an

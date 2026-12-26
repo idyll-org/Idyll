@@ -1,5 +1,5 @@
--- The functions of a `Float` a program draws or simulates with:
--- square roots, sines and cosines, angles, exponentials and
+-- `Float`: its operations, each a native, which the prelude gives on, and
+-- the functions a program draws or simulates with: square roots, sines and cosines, angles, exponentials and
 -- logarithms, written in Idyll from the four operations, so every runtime
 -- answers the same.
 --
@@ -11,8 +11,8 @@
 -- Each is good to a unit or two in the last place where its argument is not
 -- huge: `sin` and `cos` reduce theirs by π/2 in three parts, which stays
 -- exact while it is under a million or so, and grows less so after. `floor`
--- is the prelude's, from any float to an `Int`; `ceil` and `round` are
--- here, to the same.
+-- is `Std.Num`'s, from any float to an `Int`; `ceil` and `round` are here,
+-- to the same.
 
 use Std.Bool (not)
 

@@ -1,7 +1,6 @@
 -- `Maybe a`: `Nothing`, or `Just` an `a`; and what works on one.
 
--- An `a` that may not be there: `Nothing`, or `Just` one. `Std.Maybe` has
--- what works on one.
+-- An `a` that may not be there: `Nothing`, or `Just` one.
 @pub
 @derive(Display, Debug, PartialEq, PartialOrd)
 data Maybe a = Nothing | Just a

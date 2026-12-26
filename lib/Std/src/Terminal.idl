@@ -29,7 +29,7 @@
 -- told apart, as are Tab and Shift-Tab, and Alt with a key is that key with
 -- `alt`. A character arrives whole however many bytes it is.
 --
--- All of it is the prelude's `Terminal` effect (`rawMode`, `readKey`,
+-- All of it is the `Terminal` effect (`rawMode`, `readKey`,
 -- `terminalSize`), which the runtime answers and `Eff` includes, so it is
 -- handled like any other: `withEvents` runs a function with a list of
 -- events for its input and no terminal at all, which is how a program that
@@ -191,8 +191,8 @@ fed events body =
 
 -- --- what crosses to the runtime ---------------------------------------------
 --
--- An event is `(code, text, modifiers)` there, the prelude's
--- `TerminalEvent`: the runtime's numbers.
+-- An event is `(code, text, modifiers)` there, a `TerminalEvent`: the
+-- runtime's numbers.
 
 decode : TerminalEvent -> Event
 decode (TerminalEvent.TerminalEvent n text held)

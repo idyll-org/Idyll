@@ -2,7 +2,6 @@
 -- what the world's operations give back.
 
 -- What may go wrong: `Ok` with the answer, or `Err` with what went wrong.
--- `Std.Result` has what works on one.
 @pub
 @derive(Display, Debug, PartialEq, PartialOrd)
 data Result e a = Err e | Ok a

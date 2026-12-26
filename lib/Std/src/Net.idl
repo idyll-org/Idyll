@@ -15,7 +15,7 @@
 -- program. `Std.Tls` makes a stream encrypted; the same `read` and `write`
 -- then carry it, so code over a `Stream` does not care which it has.
 --
--- The effect is the prelude's `Net` (`tcpListen`, `tcpRead`, ...), which
+-- The effect is `Net` (`tcpListen`, `tcpRead`, ...), which
 -- the runtime answers and `Eff` and a thread's `Runtime` include.
 --
 -- An operation that waits -- an accept, a read -- holds up the thread that

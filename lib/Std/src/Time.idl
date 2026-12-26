@@ -1,8 +1,7 @@
--- The clock: the prelude's `Time` effect, which
--- with no handler the runtime answers from the real clock; and with
--- `withClock`, from whatever time you say, which is the point: code that
--- looks at the time is usually the hardest to test, and here it is a
--- two-line handler.
+-- The clock: the `Time` effect, which with no handler the runtime answers
+-- from the real clock; and with `withClock`, from whatever time you say,
+-- which is the point: code that looks at the time is usually the hardest to
+-- test, and here it is a two-line handler.
 --
 -- All times are `Int`s. `now` is milliseconds since the Unix epoch
 -- (1970-01-01 UTC) and can jump backwards if the system clock is changed;

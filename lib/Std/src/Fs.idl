@@ -1,6 +1,7 @@
--- The file system, beyond the prelude's `Fs` effect (`readToString`,
--- `writeString`, `readBytes`, `writeBytes`, `listDir`, `readDir`, `exists`,
--- `metadata`, ...): the shapes a program usually wants.
+-- The file system: the `Fs` effect (`readToString`, `writeString`,
+-- `readBytes`, `writeBytes`, `listDir`, `readDir`, `exists`, `metadata`,
+-- ...), which is in scope everywhere, and the shapes a program usually
+-- wants, which a `use` brings.
 
 use Std.Result (withDefault)
 
