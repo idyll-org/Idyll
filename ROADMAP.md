@@ -9,7 +9,10 @@ The phases are ordered by what depends on what, so each one only builds on
 phases before it. Each ends with a **done when**: the programs or tests
 that show the phase working, often an example package in `examples/`.
 
-Progress is marked `[x]` done, `[~]` in progress, `[ ]` not started.
+Progress is marked `[x]` done, `[~]` in progress, `[ ]` not started. A date
+in brackets is when it landed. "Both compilers" are the Rust one and the one
+written in Idyll, `IdyllBoot/`; in entries from before 2026-12-21, the Rust
+one and `front/`, the earlier compiler, since removed (see its section).
 
 ## Principles
 
@@ -138,8 +141,9 @@ Not ports, but needed before later phases can promise anything.
   (`Type 1`), with `Type` meaning `Type 0`; a function type lives in the
   larger of its sides' universes; cumulative at the top only (a `Type` is
   accepted where a `Type 1` is wanted). A data type lives in `Type`, so its
-  fields must be types in `Type`. Level variables come later: the standard
-  library will need them as soon as it declares `List`.
+  fields must be types in `Type`, but one whose kind says so may live
+  higher. Levels are numbers: there are no level variables yet, so `List`
+  holds only types in `Type`.
 - [x] **Typed metavariables.** A metavariable made for an implicit
   argument or a hole records its type, and a solution from too large a
   universe is rejected: with `id : {a : Type} -> a -> a`, `id Type` is an
@@ -181,7 +185,7 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   against a type declared `@seq(nil = .., cons = ..)`, built from its
   constructors, and the same as a pattern; a `List` (the prelude's, which is
   declared `@seq`) when nothing says which. Layout is suspended inside the
-  brackets. The contiguous half waits for traits (phase 4).
+  brackets. The contiguous half is a trait's, `Sequence` (phase 5).
   (`compiler/idyllic/tests/sequences.rs`)
 - [x] **Arrays**, `#[a; b]` (`#[x;]`, `#[;]`), and **natives**: `@native
   f : t` declares something every back end implements itself
@@ -191,11 +195,9 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   `arrayPop`, `arraySlice`, `arrayConcat`, `arrayFromList`,
   `arrayToList`; `Std.Collections.Mut.Array` the mutable ones. Arrays are
   persistent and changed in place when unique: a native consumes its
-  arguments (AxCut's `extern` otherwise does not), so a count of `0` makes
-  it the native's. The AxCut machine, the C runtime (big arrays outside the
-  size-classed free lists), the reference interpreter and Cut
-  (`arrayGet` and the rest are the runtime's prims; a literal is a Cut
-  array) all have them. An index outside an array stops the program. No
+  arguments, so a count of `0` makes it the native's. In Cut, `arrayGet` and
+  the rest are the runtime's prims, and a literal is a Cut array. An index
+  outside an array stops the program. No
   array patterns yet. The world's `listDir` and `argv` answer arrays, and
   `readDir` and `args` are prelude functions over them.
 - [x] **Reads that cannot fail, or say they may** (2026-12-10): a pure
@@ -234,24 +236,37 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   Agda's does (size-change: structural, mutual and lexicographic
   recursion). Recursive definitions that pass become transparent at the
   type level, unfolding only when their case tree can choose a branch;
-  those that do not stay opaque, as they are today.
+  those that do not stay opaque. A recursion on an `Int` ends where a test
+  bounds what it counts (see *Termination measures*, below), and a
+  definition by copatterns has to be productive.
+- [x] **Views, `with`, and patterns by name** (2026-12-22, both compilers):
+  `f n with e` matches on what `e` is, which refines the arguments' types,
+  and a definition marked `@match_pattern` may be named in a pattern
+  (docs/VIEWS.md, `compiler/idyllic/tests/views.rs`).
+- [x] **Codata and copatterns** (2026-12-23, the Rust compiler): a `codata`
+  type is given by its destructors, a value by a `cocase` or by an equation
+  for each, `(nats n).Head = n`, and corecursion is checked to be productive
+  (docs/CODATA.md, `compiler/idyllic/tests/codata.rs`). IdyllBoot/ has none
+  of it yet: docs/CODATA-PORT.md is what it needs.
+- [x] **Natural numbers in types compared as numbers** (2026-12-23, both
+  compilers): a type made like `Std.Num.Nat`'s `Nat` is, in types, a number
+  and a sum, so `n + 1` and `1 + n` are the same length
+  (`idyllic-typecheck/src/nats.rs`, `compiler/idyllic/tests/nats.rs`).
 
 Two decisions for this phase:
 
 - **Axiom K** stays: it is simpler, and gives uniqueness of identity proofs.
   Dropping it only matters for homotopy type theory.
 - **Matching and grades**: a grade-`0` value cannot be matched on, because it
-  does not exist at run time, unless its constructor is forced by an index.
-  The fields of a matched value inherit its grade. (Done. The forced
-  exception landed with phase 2, since it is only sound once everything
-  erased is total.)
+  does not exist at run time, unless its constructor is forced by an index
+  (sound since everything erased is total). The fields of a matched value
+  inherit its grade.
 
 *Done when:* `append : Vec n a -> Vec m a -> Vec (n + m) a` checks with a
 user-defined `+`, `head : Vec (S n) a -> a` needs no `Nil` case, and
-`examples/euler`, Project Euler's first ten problems, runs. **Done**
-(`compiler/idyllic/tests/matching.rs`, `idyll-driver/tests/examples.rs`;
-`head` takes its vector at `[0..1]`, since it drops the tail), and so are
-sequence literals.
+`examples/Euler`, Project Euler's first ten problems, runs. **Done**
+(`compiler/idyllic/tests/matching.rs`, `idyll-driver/tests/examples.rs`),
+and so are sequence literals.
 
 ## Phase 2: Effects
 
@@ -263,13 +278,12 @@ sequence literals.
   implicitly like any other free variable of a signature.
 - [x] **`effect` declarations and deep handlers**:
   `handle … with { op x k -> …, return x -> … }`, written as a layout block
-  after `with`. A handler handles all the operations of one effect;
-  operations take one argument.
+  after `with`. A handler handles all the operations of one effect.
 - [x] **The purity rule** at dependent application and `let`, and for types
   themselves: nothing with effects is computed in a type, passed where the
   result type depends on it, or passed at grade `0`. A type that would
-  escape a `let` whose right-hand side is effectful is rejected until
-  phase 4 gives us dependent pairs.
+  escape a `let` whose right-hand side is effectful is rejected (lifting
+  that is phase 4's, *Records*).
 - [x] **Composing functions with different effects** (Chris, 2026-10-16).
   `compose`'s one row `e`, for `f` and `g` both, is right, as in Koka. Now
   `compose logged addAsk`, with `logged : Int -> Int ! Log` and
@@ -298,35 +312,22 @@ sequence literals.
   checking is kinds: a row variable of kind `Effect` takes no effect
   resumed more than once, however it comes to be filled. It is checked
   that way still, and said once.
-- [~] **Graded continuations**. The grade of `k` is inferred from each clause
-  (`0`, `1`, `0..1`, more), and every grade works: Idyll's AxCut machine
-  keeps the handlers in force on a stack of its own, and a resumption is an
-  ordinary heap consumer, so resuming twice is just invoking it twice
-  (the machine, `idyllic-seq`, retired 2026-10-19: the reference
-  interpreter `idyll-eval` agrees, and Glade and Silo run every grade
-  through Cut). Native code compiled every grade too: a program
-  with a handler is compiled with its continuations on the heap, as the
-  AxCut paper has them, so every call is a tail call and a resumption can
-  outlive the stack; the runtime keeps the handlers in force, a handler is
-  a table of clauses keyed by operation, and `perform` captures the
-  handlers above the one it finds into the resumption
-  (`idyllic-llvm` and `rts/idyll_rt.c`, retired 2026-10-19). Programs without a handler
-  keep stack continuations. An operation says how often its handlers may
+- [x] **Graded continuations**. The grade of `k` is inferred from each clause
+  (`0`, `1`, `0..1`, more), and every grade works, on Glade, on Silo and on
+  the reference interpreter. An operation says how often its handlers may
   resume it: unmarked, at most once, and `@many` for more, which a clause is
   checked against (decided with Chris, for the back end, which needs
-  it where the operation is performed). Left: using the grade natively,
-  with evidence passing and a fast path for tail-resumptive
-  clauses. `[0]` and `[0..1]` take the runtimes'
-  one-shot paths; `[0..∞]` needs a continuation that can be resumed twice,
-  which Silo's stack segments cannot be, so it is a heap-allocated consumer,
-  as Idyll's AxCut machine has them. Under way in the runtimes (2026-11-07):
-  every `def` and closure method says in its Cut what it may perform, a
-  row (`! {Choose | e}`), worked out from its body's calls by both
-  compilers (`Typer::performs`), so that the runtimes can keep on the heap only
-  the continuations a `@many` operation may be performed under, and give
-  everything else stack frames, where today one `@many` anywhere puts every
-  continuation of the program on the heap. Emitted once the runtimes'
-  reader for rows is in a nightly; their grading from them follows.
+  it where the operation is performed). A continuation resumed at most once
+  is a stack frame; one a `@many` operation may be performed under is on the
+  heap, since it may be resumed twice. Which is which the runtimes read off
+  the Cut: every `def` and closure method says there what it may perform, a
+  row (`! {Choose | e}`), worked out from its body's calls by both compilers
+  (`Typer::performs`), so one `@many` in a program puts on the heap only
+  what can reach it. A clause that resumes last, `ask u k -> k 1`, is
+  entered where the operation is performed, with nothing captured. Left, to
+  Silo: a handler that carries a parameter, for a clause that resumes inside
+  a function it gives back, as `Std.State`'s does (bench/README.md,
+  *Handlers*).
 - [x] **`Div`**, wired to the termination checker: a recursive group it
   cannot prove must declare `! Div` on the arrow its recursion goes round.
   (A case on a stuck comparison used to evaluate to the error value, which
@@ -344,11 +345,10 @@ sequence literals.
   names each (`writeString path text k -> ..`).
 - [x] **`main`'s allowed effects** checked statically, so an unhandled effect
   is a compile-time error rather than a run-time one. The prelude
-  declares the effects the runtime handles:
-  `effect Eff = {Console, Fs, Process, Random, Time, Test, Div}`, with
-  the runtimes' operations (less `readExact`, `readBytes`/`writeBytes`,
-  `metadata`, `spawn`/`status`, `currentExe` and `nextFloat`, which need
-  bytes, records, vectors or floats), and `Maybe` and `Result` for them to
+  declares the effects the runtime handles, `Runtime`, and `Eff`, which is
+  those and `Abort`: `Console`, `Stdin`, `Terminal`, `Fs`, `Process`, `Net`,
+  `Random`, `Entropy`, `Time`, `Test`, `Log`, `Mut`, `Div` and `Thread`, with
+  the runtimes' operations, and `Maybe` and `Result` for them to
   give back. A program's top level may have those effects and no others. A
   program with a `main` and no expression of its own runs `main ()`, and
   `main` must be `() -> () ! Eff` (or fewer effects), inferred or written.
@@ -362,12 +362,12 @@ sequence literals.
   String -> a`), in `Eff`: unhandled, its message goes to standard error
   (`Console.putErr`) and the exit status is 1 (decided with Chris: on
   Glade and Silo the runtime adds only `Console.writeError`, and Idyll's
-  front end handles `Abort` itself over it and `exit`). `Mut`
-  is not an effect here (see phase 5), and `Thread` waits for phase 7.
+  front end handles `Abort` itself over it and `exit`). `Mut` and `Thread`
+  have no operations, so no handler takes them (phases 5 and 7).
 
 *Done when:* programs that declare and handle effects of their own run,
 generators and streams among them, and a multi-shot backtracking example
-runs. They do: `examples/effects` (a log kept, printed or thrown away,
+runs. They do: `examples/Effects` (a log kept, printed or thrown away,
 backtracking with an `@many` operation, and Std's `State`, `Exn` and
 `Yield`; `idyll-driver/tests/examples.rs`), `Std.Yield` and `Std.Stream`
 (`compiler/idyllic/tests/std.rs`), and `compiler/idyllic/tests/effects.rs`.
@@ -397,9 +397,8 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   definitions in dependency order, as OCaml initialises modules. A module
   may be written inside another's file, `module M where` and an indented
   block (or braces): it is the module `M` under the file's, lifted out by
-  the renamer, in front/ too (done
-  2026-10-20). Two types of one name in an error say which package each is
-  from: "`Shape` is two types here: the one expected is
+  the renamer (done 2026-10-20). Two types of one name in an error say which
+  package each is from: "`Shape` is two types here: the one expected is
   from `Shapes@0.1.0`, this one from `Figures@0.1.0`" (2026-10-20).
   (`compiler/idyllic/tests/modules.rs`, `packages.rs`)
 - [x] **One name from several `use`s, chosen by type**, after Idris
@@ -413,8 +412,7 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   several put the term off behind a placeholder until the definition has
   been checked, when it is tried again against what its type has become
   and the placeholder is written over. A constructor in a pattern is
-  chosen by its scrutinee's type. front/ does the same (2026-10-21). It used to be that a later `use` of a name silently
-  replaced an earlier one. Instead, a module's own top-level
+  chosen by its scrutinee's type. A module's own top-level
   names and what its `use`s bring in are one layer, where a clash is an
   *overload*: the renamer keeps every candidate, and the elaborator takes
   the one whose type fits where the name is used. The rules:
@@ -432,17 +430,18 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   metavariables, which is Idris's setting. So each candidate is elaborated
   against the type wanted, and the ones that fail are dropped. While the
   choice hangs on an unsolved metavariable, it is postponed, as a
-  constraint is. A name in a type is chosen before that type is computed
-  with, so conversion never meets an undecided name. The renamer in
-  `front/` keeps candidates from the start.
-- [~] **The build system in `idyll-driver/`**: `Idyll.toml` (packages,
+  constraint is; but a candidate no solution could make fit, a `Q ?a` where
+  a `P Int` is given, is dropped at once (2026-12-26). A name in a type is
+  chosen before that type is computed with, so conversion never meets an
+  undecided name.
+- [x] **The build system in `idyll-driver/`**: `Idyll.toml` (packages,
   `[dependencies]`,
   `[profile.*]`, `[workspace]` with patterns, `exclude`, `default-members`,
-  inherited versions and dependencies), `idyll init`, `build`, `run`, `add`,
-  `update`, `clean`, `idyll.lock`, git dependencies by branch, tag, rev or
-  semver requirement (one release shared by everything that can share it;
-  two copies, and two types, only where requirements cannot meet), a fetch
-  cache in `~/.idyll/git`, `--offline`/`--locked`, `-p`/`--workspace`/
+  inherited versions and dependencies), `idyll init` (`new`), `build`, `run`,
+  `test`, `add`, `update`, `clean`, `Idyll.lock`, git dependencies by branch,
+  tag, rev or semver requirement (one release shared by everything that can
+  share it; two copies, and two types, only where requirements cannot meet), a
+  fetch cache in `~/.idyll/git`, `--offline`/`--locked`, `-p`/`--workspace`/
   `--exclude`, compiled Std kept in `~/.idyll/cache` for each compiler
   binary (2026-11-06: a run no longer checks Std first, which took seconds),
   and incremental builds by fingerprint: each package that
@@ -459,20 +458,17 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   rebuilt only when its package's fingerprint changes. Idyll hands the
   program's Cut to `glade` or `silo`, each found by `IDYLL_GLADE` or
   `IDYLL_SILO`, beside `idyll`, or on the path, and Silo links the
-  executable. The language server is there: `idyll lsp` (2026-12-21,
-  docs/EDITOR.md); and the debugger, `idyll dap` (2026-12-22,
-  docs/DEBUGGER.md).
-  (`idyll-driver/tests/`)
-  `includeStr "path"` (2026-12-21, from Meadow): a file's text, read by
-  the renamer, beside the module's own file, into a string literal; a
-  compiled package (and each part of one) records the files it embedded
-  and a digest of each, a cache of it is read back only while they read
-  the same, and its dependents' and its executable's fingerprints take
+  executable. `--target` builds for another system, a phone's among them
+  (docs/MOBILE.md). (`idyll-driver/tests/`) `includeStr "path"` (2026-12-21):
+  a file's text, read by the renamer, beside the module's own file, into a
+  string literal; a compiled package (and each part of one) records the files
+  it embedded and a digest of each, a cache of it is read back only while they
+  read the same, and its dependents' and its executable's fingerprints take
   them in, so that editing one rebuilds what it reaches
   (`compiler/idyllic/tests/embed.rs`, `idyll-driver/tests/incremental.rs`).
 
 - [x] **Conditional compilation, `@cfg(..)`, and package features**
-  (2026-12-21, Meadow's, ported): a declaration, a `module M where`, a
+  (2026-12-21): a declaration, a `module M where`, a
   record's field, a constructor or an operation is compiled only where its
   condition holds, and is gone in the parser, before anything else reads
   it (`idyllic-parser/src/cfg.rs`): `os`, `arch`, `family`/`unix`/
@@ -489,22 +485,18 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   package embedded in the compiler (`compiler/idyllic/src/stdlib.rs`),
   compiled once a process and given to every package, lone file and REPL as
   an implicit dependency called `Std`, linked only into programs that use
-  it. Nothing of it is in scope until a `use` brings it. Modules: Function,
-  Bool, Ordering, Cmp, Num.{Int, Nat, Fin}, Eq, Void, Dec, Maybe, Result,
-  Either, Tuple, Sigma, Collections.{List, Vec, Array, Vector}, Collections.Mut.Array, Sort,
-  String, Console, Fs, Process, Exn, State, Yield. `Collections.Vector` is
+  it. Nothing of it is in scope until a `use` brings it. `lib/Std/src/Lib.idl`
+  lists its modules; phase 5 has how they came. `Collections.Vector` is
   an RRB vector (two-level buffers at
   each end, balanced and relaxed branches; `append` and `splitAt` rebuild),
   tested at 100,000 elements natively; `Collections.Array`
   indexes with a `Fin (size xs)` that `checkIndex` gives. Dependent types
   where they say more: vectors indexed by length (`zip` of
-  equal lengths, `append` into `plus n m`, `splitAt`, `fromList` into the
+  equal lengths, `append` into `n + m`, `splitAt`, `fromList` into the
   list's `size`), `Fin` indices (`Vec.index`, and `List.nth` on a
   `Fin (size xs)`), propositional equality with proofs about `Nat`
-  (`plusComm`, `plusAssoc`, ...), `Dec` and `Nat.decEq`, dependent pairs. (Its signatures gave grades
-  throughout until 2026-10-17, when Std became unrestricted: see the
-  principles.) Its traits, records, maps and string
-  operations came with those features (phases 4 and 5). Writing it found and fixed, in the
+  (`plusComm`, `plusAssoc`, ...), `Dec` and `Nat.decEq`, dependent pairs.
+  Writing it found and fixed, in the
   checker: data types ordered by their kinds across modules; constraints on a
   meta applied to something postponed until the definition is checked (so
   `Sigma Z Nil` infers its family); rows and effect fitting pairing
@@ -515,12 +507,14 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   entry that submits itself once it is whole, with continuation lines
   indented; the `Ctrl-F` finder (ratatui), searching by name
   with nucleo and by type as Hoogle does (`find.rs`);
-  `:t`, `:module`, `:time` and `:find`; entries run on Glade. Idyll's own:
-  proof search (`:prove T`, and `?` in the finder), which proposes terms
-  from the goal's shape and shows only what the checker accepts
-  (`prove.rs`); and `:ir`, a pop-up with every stage of the compiler for a
-  block of code: tokens, AST, HIR, Core, Cut, and what the runtimes make of
-  the Cut, through `glade emit` and `silo emit llvm`: the Cut inlined, its
+  `:t`, `:module`, `:time`, `:goals` and `:find`; entries run on Glade; inside
+  a package, `idyll repl --plain` has its definitions in scope and reads it
+  again as its files change. Idyll's own: proof search (`:prove T`, and `?` in
+  the finder), which proposes terms from the goal's shape and shows only what
+  the checker accepts (`prove.rs`); and `:ir`, a pop-up with every stage of
+  the compiler for a block of code: tokens, AST, HIR, Core, Cut, and what the
+  runtimes make of the Cut, through `glade emit` and `silo emit llvm`: the Cut
+  inlined, its
   AxCut, and Silo's LLVM IR (`compiler/idyllic/src/inspect.rs`).
 
 - [x] **A package is checked a module SCC at a time** (2026-10-21).
@@ -550,7 +544,7 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
 *Done when:* a workspace with a git dependency builds, a second build reuses
 what it can, and the lockfile pins the dependency. **Met:** a second build
 of an unchanged workspace compiles nothing, and `--offline --locked` builds
-from what `idyll.lock` pinned.
+from what `Idyll.lock` pinned.
 
 ## Phase 4: Records and traits
 
@@ -603,8 +597,7 @@ from what `idyll.lock` pinned.
   fit. A search whose type still has a meta waits behind a placeholder
   until the definition has been checked, and is reported if it never
   becomes known. Hints are checked before everything that does not lead to
-  them (scc), and a package's hints are in its interface. front/ does all
-  of it too (2026-10-21).
+  them (scc), and a package's hints are in its interface.
 - [x] **Traits as sugar**: a trait is a record, a constraint is an
   auto-implicit binder, an instance is a hint. Superclasses are fields;
   methods can have defaults. Done 2026-10-20 in the Rust compiler, the
@@ -624,8 +617,6 @@ from what `idyll.lock` pinned.
   instance is not needed to make itself), a superclass found by search.
   A search goes through an auto binder's superclasses too, and hints and
   superclass projections are checked before what does not lead to them.
-  front/ does all of it too, and agrees on the corpus's trait programs
-  pass by pass, its Cut running on Glade and Silo (2026-10-21).
 - [x] **Grades on auto binders**: default `[]`, since a dictionary is used at
   run time (plain braced implicits default to `0`). `{auto p : [0] LTE n m}`
   is an erased proof, and so must be total.
@@ -646,11 +637,11 @@ from what `idyll.lock` pinned.
   an orphan; `instance name : ..` is not a hint, and `f @{name}` gives the
   next auto argument by hand, the implicit ones before it worked out.
 - [x] **Giving implicit arguments by hand**: `f {Int}` for an ordinary
-  implicit and `f @{name}` for an auto one. Both done (2026-10-20), `f
-  {Int}` in front/ too: the argument in braces is the one the next
-  implicit binder of `f`'s type takes, and what is not given is worked
-  out (`compiler/idyllic/tests/decls.rs`, `traits.rs`).
-- [~] **Instance-sensitive collections take the instance in their type**, so
+  implicit and `f @{name}` for an auto one. Both done (2026-10-20): the
+  argument in braces is the one the next implicit binder of `f`'s type takes,
+  and what is not given is worked out (`compiler/idyllic/tests/decls.rs`,
+  `traits.rs`).
+- [x] **Instance-sensitive collections take the instance in their type**, so
   a `Map` built with the default `Ord` and used with a named one fails to
   unify instead of silently breaking its invariants.
   The way to say it done 2026-10-27, in both compilers: implicit and auto
@@ -799,7 +790,7 @@ from what `idyll.lock` pinned.
   field could not name a type alias or a type family (`data T = T Span`
   with `Span = (Int, Int)`). Now the SCC pass puts each data type after
   the definitions it mentions, and what mentions it after that
-  (`idyllic_scc::interleave`, front `Scc.interleave`); the rest come first,
+  (`idyllic_scc::interleave`); the rest come first,
   as before. (`compiler/idyllic/tests/data.rs`)
 - [ ] **Associated data types** (later, beside associated types): a
   trait's field that is a type the instance *declares*, `data Elem =
@@ -837,7 +828,8 @@ from what `idyll.lock` pinned.
   `Result` are derived. (Superclass projections are now checked before
   hints, so that an instance early in a module can find a superclass
   through one.) `Ord` done the same day: Std's `Cmp` has it,
-  `compare` a default from `<`, with `min`, `max` and `clamp`; `Int`,
+  `compare` a default from `<`, with `min`, `max` and `clamp` (and, apart
+  from it, `LawfulOrd a o`, the laws of an order proved, 2026-12-24); `Int`,
   `Char` and `String` are `Ord`, and Std's `Nat` has `PartialEq`,
   `PartialOrd` and `Ord` of its own (`equal`, `lessThan`, `compare`).
   Integer types and floats done 2026-10-21 in both compilers:
@@ -845,18 +837,18 @@ from what `idyll.lock` pinned.
   `Float32`, builtins after `Char`. A number literal is read at the type
   wanted (`Lit::Word`, `Lit::Float32`), an `Int` or a `Float` if nothing
   says, and one checked against a type still unknown waits behind a
-  placeholder as an auto argument does (`literals.rs`, front/'s
-  `Literals`), so `1 + x` at `Int8` checks; a literal too big for its
-  type is an error. Each type's operations are natives, one a type
-  (`int8Add`, `floatLt`, `uint64FromInt`: `Native::Num`), each a runtime
-  primitive (`add` at the width, `addF`, `toUInt64`, `display`), and the
-  prelude's instances of `Add` .. `Rem`, `PartialEq`, `PartialOrd`,
+  placeholder as an auto argument does (`literals.rs`), so `1 + x` at `Int8`
+  checks; a literal too big for its type is an error. Each type's operations
+  are natives, one a type (`int8Add`, `floatLt`, `uint64FromInt`:
+  `Native::Num`), each a runtime primitive (`add` at the width, `addF`,
+  `toUInt64`, `display`), and the prelude's instances of `Add` .. `Rem`,
+  `PartialEq`, `PartialOrd`,
   `Display` and `Debug` are made of them; `Integer` (`toInt`, `toFloat`)
   and `Floating` (`toFloat64`, `toFloat32`, `floor`) are traits, and
   `toInt8` .. `toUInt64` and `toInt64` go through `toInt`. Cut writes a
   sized or `Float32` literal as an `Int` or `Float` converted; a number
   is shown by the runtime's `display`. The reference interpreter computes
-  as the runtimes do (`idyllic_builtins::num`; front/'s `Num`). There is
+  as the runtimes do (`idyllic_builtins::num`). There is
   no `+.`: `+` is a trait's method, which a float has.
 - [x] **Arithmetic is a trait, so it works on `Nat` in types** (Chris,
   2026-10-16). `+`, `*` and the rest become a trait's methods: `Int`'s
@@ -876,9 +868,9 @@ from what `idyll.lock` pinned.
   elaborated, never left to conversion, and an instance is transparent.
   The search is erased where the type is erased.
 
-  Later, `n + 1` at `Nat` needs a literal to be read at the type wanted,
-  through the trait as Idris's `fromInteger` does. A run-time `Nat`'s
-  `+` is still `plus`: unary, and slow.
+  `n + 1` at `Nat` reads its literal at the type wanted, through a trait,
+  as Idris's `fromInteger` does (phase 5). A run-time `Nat`'s
+  `+` is `plus`: unary, and slow.
 
   This is a trait, not the overloading of one name across `use`s (phase
   3). The prelude is shadowed rather than overloaded, so a module's own
@@ -901,8 +893,7 @@ from what `idyll.lock` pinned.
   synthesizes instances, so `2 + 2` and `Z + m` compute in types. Std
   checks in 311 ms, from 290. Grade arithmetic reads the methods as it
   read the primitives. Literals are read through the trait at `Nat` too
-  (2026-11-04: below, "Literals in generic code"). Left: comparisons,
-  which are still the primitives until `Cmp`.
+  (2026-11-04: below, "Literals in generic code").
 
 *Done when:* traits, instances and user-defined operators work as
 `compiler/idyllic/tests/traits.rs` and `operators.rs` check them, a named
@@ -911,14 +902,14 @@ one `Ord` is rejected when used with another (`std.rs`).
 
 ## Phase 5: Standard library
 
-- [~] **Port `lib/Std` in dependency order**: `Bool`, `Maybe`, `Either`,
+- [x] **`lib/Std`, in dependency order**: `Bool`, `Maybe`, `Either`,
   `Result`, `Tuple`, `Function`, `Ordering`, `Cmp` (done, without traits:
   comparisons are passed along); then `String` and `Char` (done, on the
-  prelude's string natives and a builtin `Char`), `Bytes`
-  (done, on the runtimes' four byte primitives as natives) and the parsers
-  (`String.Parse`, megaparsec's combinators, with `String.Parse.Char` and
-  `String.Parse.Lexer`, done, with megaparsec's messages, hints and spans;
-  one `Stream` trait for what is parsed, its
+  prelude's string natives and a builtin `Char`), `Bytes` (done, on the
+  runtimes' four byte primitives as natives) and the parsers (`String.Parse`,
+  megaparsec's combinators, with `String.Parse.Char` and `String.Parse.Lexer`,
+  done, with megaparsec's messages, hints and spans; one `Stream` trait for
+  what is parsed, its
   `Token` an associated type, and the character and lexeme parsers are for
   `String` streams, Idyll's traits saying no "token is a `Char`"); then collections (`List`, `Array`, `Vector`, `Map`, `Set` done;
   `Hash`, and `Num.Bits`, the bit operations at each
@@ -931,32 +922,25 @@ one `Ord` is rejected when used with another (`std.rs`).
   compute it);
   then `Json` (done: a byte scanner first, a grammar
   where the scanner gives up; its constructors named
-  as types are, `Json.Int`, are written qualified, a type and a
-  constructor sharing Idyll's one namespace). (The prelude already
-  declares `Maybe`, `Result` and the world's effects themselves; what is
-  left of those modules is their functions, and the operations phase 2
-  left out.)
+  as types are, `Json.Int`, are written qualified, a type and a constructor
+  sharing Idyll's one namespace). (The prelude declares `Maybe`, `Result` and
+  the world's effects themselves; those modules are the functions over them.)
   `Path`, paths as strings, is done too (2026-10-29), and `Log`
   (2026-10-29): the prelude declares the effect, `logAt`, which both
   lowerings map to the runtimes' `Log.logAt` (a line on standard error,
   with the time and level, as `IDYLL_LOG` lets it), and `Std.Log` has the
   levels and the handlers `captured`, `silenced` and `atLeast`.
-  Secure randomness is done too (2026-12-21, from Meadow): the prelude's
+  Secure randomness is done too (2026-12-21): the prelude's
   `Entropy`, its one operation `secureBytes`, which both lowerings map to
   the runtimes' `Entropy.secureBytes` (the operating system's generator,
   which Glade and Silo already had) and the reference interpreter answers
   the same way, in `Eff` and `Runtime`; and `Std.Random`'s `secureToken`,
   `secureInt` and `secureBetween` over it, which `withSeed` leaves alone.
-  Meadow's check of a handler of `Entropy` outside a test (a warning in
-  the package being built, an error in a dependency, `@handlesEntropy` to
-  say it is meant) is not ported: it wants a new attribute, which IdyllBoot/'s
-  parser and renamer would have to match, and a package's place in its
-  workspace in the checker.
-  The operator traits and `effect Eff` are the prelude's own, not Std
-  modules (`Eff` has `Log`, `Thread` since
-  phase 7's threads, and not yet `Net`, whose runtime's natives are not bound).
-  `Num.Float`, `Collections.Tree`, `Test.Property` and `Test.Fuzz` are
-  done as well (2026-10-29), each with tests of it (`std.rs`);
+  Nothing yet checks for a handler of `Entropy` outside a test, which would
+  make a secure token no such thing: that wants an attribute to say it is
+  meant. The operator traits and `effect Eff` are the prelude's own, not Std
+  modules. `Num.Float`, `Collections.Tree`, `Test.Property` and `Test.Fuzz`
+  are done as well (2026-10-29), each with tests of it (`std.rs`);
   of `Test.Fuzz`, `fuzz` only, since `fuzzGuided` steers by the runtime's
   `Process.covered`, which Idyll does not bind yet.
   So are `Bench` and `Collections.Mut.HashMap`, the table written in place:
@@ -968,22 +952,22 @@ one `Ord` is rejected when used with another (`std.rs`).
   (which was `Collections.HashTable`), `Mut.Vector`, contiguous and growing
   by doubling as Rust's `Vec` does, and `Mut.UnionFind`, whose `find`
   compresses paths. `MArray` stays the native's name.
-  Std's other modules are not placed yet: `Terminal`, whose raw mode,
-  keys and size are Console operations Cut does not offer yet, and those
-  on the runtimes' larger natives (`Net`, `Http`, `Tls`, `Macro`; `Ffi`,
-  `Thread` and `Stm` are placed since, the last two in phase 7).
+  On the runtimes' larger natives there are `Terminal` (raw mode, keys and
+  size), `Net`, `Tls` and `Http`, `Ffi`, which calls C, with `@export` for C
+  to call Idyll (2026-12-16), `Compact` (below), and `Thread` and `Stm` (phase
+  7); and `Elab` and `Macro` are what derives and macros are written with
+  (phase 7).
 - [x] **Adapt rather than copy**: `St` becomes linear mutable references
   and arrays (`MArray`, and a cell beside it) rather than an effect: a
   linear value is never shared, so changing it in place is never seen, and
   no `runSt` is needed to keep it from escaping. `Ref` and `Mut` stay as
   well (Chris, 2026-10-28), for cells that are shared:
-  MiniML's type variables are `Ref`s held all over the type tree, a
-  union-find, and its `let rec` ties the knot through a `Ref` closures
-  hold, which no linear reference can be. `Ref` and `Mut` are done: the
-  prelude's `Ref`, `newRef`, `getRef` and `setRef` are natives, the runtimes'
-  primitives, the only ones whose types end in an effect, `Mut`, which has
-  no operations and so no handler; `Std.Ref` has helpers over them.
-  `Std.St` is done too, linear: an array (`StArray`, `MArray`) and a cell
+  MiniML's `let rec` ties the knot through a `Ref` closures hold, which no
+  linear reference can be. `Ref` and `Mut` are done: the prelude's `Ref`,
+  `newRef`, `getRef` and `setRef` are natives, the runtimes' primitives, the
+  only ones whose types end in an effect, `Mut`, which has no operations and
+  so no handler; `Std.Ref` has helpers over them. `Std.St` is done too,
+  linear: an array (`StArray`, `MArray`) and a cell
   (`StRef`, a one-place mutable array at first; a box, and no longer
   linear, since 2026-12-10, so that reading one cannot fail), each
   operation giving it back, and `forRange` and `while` threading it through
@@ -1009,7 +993,7 @@ one `Ord` is rejected when used with another (`std.rs`).
   unrestricted parameter; and it instantiates only a type parameter its
   callee uses at most once (`Pair`'s, whose fields are linear, but not
   that of a function taking `(x : [] a)`). Done
-  (`idyllic-typecheck/src/linear.rs`, and front/'s `Elab.mw`): a binder
+  (`idyllic-typecheck/src/linear.rs`): a binder
   of one that says no grade is `[1]`; a value of one is copied out of only
   for its fields of linear types; a program's top-level definition of one
   is used at most once, counted as a `let`'s are, and a library has none.
@@ -1041,17 +1025,17 @@ one `Ord` is rejected when used with another (`std.rs`).
   `maximumNumber`; `Fin`'s; and `Cmp`'s `Ord` for each integer width, so
   `min`, `max` and `clamp` work on an `Int8`.
 
-*Done when:* `examples/tour`, `examples/miniml` and
-`examples/rps` run, the last tested by feeding it input.
-All three run (2026-10-28), in `examples/`; their tests, until `@test`,
-are what `idyll-driver/tests/examples.rs` expects each to print:
-- `tour`, its sieve written in a linear array, threaded through, rather
-  than in a `runSt`; its `BigInt` line since `Std.Num.BigInt` (2026-12-21).
-- `rps`, fed its moves both by `Std.Console.withInput` (`--demo`, the
-  machine's moves seeded) and on its standard input.
-- `miniml`, in four passes, type variables `Ref`s; two unbound
-  variables are the same cell when their ids are, as Idyll's `Ref` has no
-  `==`. Its `--demo` session gives every answer its tests expect.
+*Done when:* `examples/Tour`, `examples/MiniML` and
+`examples/RockPaperScissors` run, the last tested by feeding it input. All
+three run (2026-10-28), held to what `idyll-driver/tests/examples.rs` expects
+each to print, and with tests of their own:
+- `Tour`, its sieve written in a linear array, threaded through, rather
+  than in a `runSt`.
+- `RockPaperScissors`, fed its moves both by `Std.Console.withInput`
+  (`--demo`, the machine's moves seeded) and on its standard input.
+- `MiniML`, in four passes, its type variables kept in a
+  `Std.Collections.UnionFind`. Its `--demo` session gives every answer its
+  tests expect.
 
 On the way: `Std.Console` (`print`, `println`, `prompt`,
 `promptUntil`, `readAll`, `withInput`, `withOutput`), whose handlers take
@@ -1070,73 +1054,55 @@ accepted when what it does fits within what resuming was found to.
   kept, its program being the tests) with `Std.Test`'s runner for its
   program: `testsStart`, then `testCase` over each test (its `Test`
   handled, a line said), then `testsDone`, which exits with status 1 if
-  any failed. The examples carry tests of their own (MiniML's 23 among
-  them). front/ reads `@test` and checks where it is; running tests is the
-  Rust driver's. Each test runs in a process of its own
-  (2026-11-03, `idyll-driver/src/testing.rs`): the program is asked
-  for its tests' names, then run once a test with its number, several at a
-  time, so a test stopped by an error of its own (dividing by zero) fails
-  alone, and what a test printed is shown with its failure. With no
-  argument the program still runs them all in turn.
-- [~] **The formatter**, written with Lingua's `format!` over front/'s
-  grammar (Chris, 2026-10-28: the build tools are Lingua's eDSLs, and so
-  is this). `Idyll fmt [--check]
-  files` (front/'s driver) sets files out in place, within 100 columns, a
-  level two spaces. A block's items each start a line at its column, after
-  what opens it or under it a level in. A body that does not fit after its
-  `=` or `->` goes under it, and guards go a line each. Comments and one
-  blank line are kept. A program with errors is left as it is. The trivia
-  is in front/'s lossless tree for it, and a block's virtual close stands
-  where its last token ends. Every corpus program comes out as the same
-  program, and formatting it again changes nothing
-  (`front_formats_every_program_as_the_same_program`). A long signature
-  is broken as the principles above set it out (`format!`'s `indent N(..)`
-  and `nogroup`, which Lingua added for it). `idyll fmt [--check] [--stdout]
-  [paths]` is the same formatter in the Rust driver (`idyllic-format`: the
-  grammar as a lossless tree, the `format!` rules and what lays them out, and
-  Pretty's printer, each following what it is ported from): a directory is
-  every `.idl` under it, and the two set every corpus program out alike,
-  and `lib/` and `examples/` when run by hand. An attribute is a line of its
-  own, and a sequence fits on a line or is an item a line. A file's opening
-  comment keeps its column (Lingua f51cd9f, and the same in `idyllic-format`).
-  A string with holes, a macro's call and a pattern macro's declaration are
-  kept as they were written, and what is set out is read again: if its
-  tokens, the layout's among them, are not the source's, the item where they
-  first differ is kept as it was written (`format_keeping`; the corpus's
-  tests ask that none is).
-- [~] **The language server**, written with Lingua's `lsp!` over a
-  `database!` of front/'s queries (front/README.md, "The editor"), as the
-  formatter is written with `format!`. `Idyll lsp`:
-  - publishes what is wrong with each open file, the renamer's and the
-    checker's problems at the nodes they are about, in its package and
-    against the packages that package depends on, by path or by a git
-    repository already fetched;
-  - says a term's type on hover;
-  - goes to a name's definition, and finds every place it is named;
-  - completes names, the variables in scope at the cursor and the
-    program's and the prelude's, with their types, and after a module's
-    alias or path and a `.`, what that module gives;
-  - gives an outline of the program's own declarations;
-  - colours a file from its tree, and formats it.
-
-  Each answer is worked out again only when an edit changes what it read.
-  For that, front/'s renamer, checker and lowering keep their state in `St`
-  cells, since a query may perform nothing but asking other queries. Still
-  to come:
-  - hover, definitions and completion kept in the session, rather than
-    the file checked again for each.
-- [~] **The VS Code extension** (`editors/vscode`): a
+  any failed. The examples carry tests of their own (MiniML's 23 among them).
+  Each test runs in a process of its own (2026-11-03,
+  `idyll-driver/src/testing.rs`): the program is asked for its tests' names,
+  then run once a test with its number, several at a time, so a test stopped
+  by an error of its own (dividing by zero) fails alone, and what a test
+  printed is shown with its failure. With no argument the program still runs
+  them all in turn.
+- [x] **The formatter**, `idyll fmt [--check] [--stdout] [paths]`
+  (2026-11-01, `idyllic-format`): sets files out in place, within 100
+  columns, a level two spaces; a directory is every `.idl` and `.lidl` under
+  it. A block's items each start a line at its column, after what opens it or
+  under it a level in. A body that does not fit after its `=` or `->` goes
+  under it, and guards go a line each. A long signature is broken as the
+  principles above set it out, and a pipe chain a step to a line. An
+  attribute is a line of its own, and a sequence fits on a line or is an
+  item a line. Comments and one blank line are kept, and a program with
+  errors is left as it is. A string with holes, a macro's call and a pattern
+  macro's declaration are kept as they were written, and what is set out is
+  read again: if its tokens, the layout's among them, are not the source's,
+  the item where they first differ is kept as it was written
+  (`format_keeping`; the corpus's tests ask that none is). CI fails on a
+  file of this repository it would change. (docs/STYLE.md, section 1)
+- [~] **The linter**, `idyll lint` (2026-12-24, `idyllic-lint`,
+  docs/LINT.md): the rules of docs/STYLE.md that a formatter, which moves
+  only space, can't make: guards, one `let` block, `use` for a path written
+  twice, constructors without prefixes, no name in a type that nothing uses,
+  pipes for a chain of calls. Each has a fix where one is safe to make, on the
+  command line (`--fix`) and in the editor. CI denies `pipe`. Left: its denying
+  the other rules, each once the code has been swept for it.
+- [x] **The language server**, `idyll lsp` (2026-12-21,
+  `idyll-driver/src/lsp/`; docs/EDITOR.md, section 4). It reads each file as a
+  module of its package, and answers from the edited module's part of the
+  package alone (2026-12-24), so that an answer in Std takes a fraction of a
+  second. It gives diagnostics, the linter's with their fixes among them;
+  hover, with doc comments; definitions, into Std's and the prelude's sources
+  too; references and rename; completion, by type after a `|>`; symbols,
+  searched by name or type; semantic colouring; inlay hints; Test and Debug
+  lenses; formatting; and a definition's IR. Left: going to a definition
+  another package gives, and code actions on a goal (proof search, a case
+  split).
+- [x] **The VS Code extension** (`editors/vscode`): a
   client that starts `idyll lsp`, with a TextMate grammar and
-  indentation rules for `.idl` that work without it. `build.sh` packages
-  it (`idyll-<version>.vsix`). It finds the server
-  (`src/resolve.js`, 2026-11-03): `PATH`, then `$IDYLL_HOME/bin`
-  and `~/.idyll/bin`, then a checkout's own
-  build, each asked whether it serves before it is chosen (front/'s did,
-  and the Rust driver's does, since 2026-12-21). Still to come: a
-  release that ships the `.vsix`.
+  indentation rules for `.idl` that work without it, colour themes, and the
+  debugger. `build.sh` packages it (`idyll-<version>.vsix`), and every
+  release ships it. It finds the server (`src/resolve.js`): `PATH`, then
+  `$IDYLL_HOME/bin` and `~/.idyll/bin`, then a checkout's own
+  build, each asked whether it serves before it is chosen.
 - [x] **Named holes, for type-driven development** (Chris, 2026-10-16), as
-  Idris and Agda have them. Done, in both compilers (the differentials
-  agree on the corpus's goals):
+  Idris and Agda have them. Done, in both compilers:
   - `?name` is a token and a term of its own;
   - the checker elaborates a goal to `Runtime(Note::Goal(name), Error)`, so
     to the checker it is anything, and its usage is unknown, so no grade
@@ -1145,10 +1111,10 @@ accepted when what it does fits within what resuming was found to.
     definition, each with its type and grade;
   - reaching one at run time writes `reached the goal ?name` on standard
     error and exits 1, on the CEK machine and through Cut alike;
-  - both REPLs have `:goals`, and front/'s server shows goals as warnings.
+  - the REPL has `:goals`, the language server shows goals as warnings, and
+    the notebook has a pane of them.
 
-  Proof search on a goal (`:prove ?name`) and tactic mode (`:tactic
-  ?name`) are done too, in front/'s REPL (below).
+  Tactic mode fills one a step at a time (below).
   `_` is a hole the checker fills in, as it does today. `?name` is a goal
   left for later:
   - it is reported with its type and its context: the variables in scope,
@@ -1157,10 +1123,8 @@ accepted when what it does fits within what resuming was found to.
     checks, and what is around them can be worked on;
   - it may be run up to, and stops the program if it is reached.
 
-  The REPL lists the goals (`:goals`), proof search runs on one
-  (`:prove ?name`), and tactic mode opens on one and puts what it builds
-  in its place.
-- [x] **A harness for agents** (Chris, 2026-10-16): an MCP server, or a
+  Left: proof search on a goal in the line REPL (`:prove ?name`).
+- [ ] **A harness for agents** (Chris, 2026-10-16): an MCP server, or a
   harness like it, so that an agent does type-driven development and
   proofs as a person does at the REPL, but in structured form. It would:
   - check a file, and answer with structured diagnostics;
@@ -1172,156 +1136,47 @@ accepted when what it does fits within what resuming was found to.
     goals left, undo, finish;
   - fill a goal with a term, editing the source.
 
-  It is the same functions the REPL and the language server use: one
-  search, one proof search, one tactic engine in `front/`, three ways to
-  reach them. Its natural home is beside Lingua's `repl!` and `lsp!`.
-
-  **Done** (2026-10-30): `Idyll agent` is an `mcp!` (Lingua's, written for
-  it, beside `repl!` and `lsp!`) over the same session. Its tools are
-  `check`, `goals`, `typeAt`, `search`, `prove`, `tactic` and `fill`
-  (`Harness.mw`), each answered as JSON. Each reads its file when called;
-  `tactic` and `fill` answer the program with the step taken, and write
-  the file only when asked, so an agent may try a step first and keep its
-  own history to undo.
-- [~] **front/'s REPL**, `Idyll repl`, a Lingua `repl!` over the language
-  server's session. It works as the Rust REPL does:
-  - the declarations entered so far are kept as source, and each entry is
-    checked after them;
-  - an entry of declarations alone extends them and says their types;
-  - an expression runs on the CEK machine, and its value and type are
-    said;
-  - an entry that ends in a signature waits for its equations.
-
-  Its commands are `:type`, `:reset` and `:declarations`, and, as the Rust
-  REPL's say them (2026-11-04), `:module` (`:browse`), `:find` and `:time`;
-  Tab completes names, and Ctrl-F finds what has been declared. Still to
-  come of the Rust REPL's: the tour. `:ir` shows an entry at each stage,
-  tokens, parse, rename, types and Cut, in a pane of a page a stage
-  (Lingua's `Reply.Pages`, pinned 07cbed8, with Cut e2e4bd1). It runs
-  expressions on Glade (2026-10-30), as a program runs, the CEK machine
-  where Glade cannot be run.
-  - [x] `:learn` (2026-12-10), a course on dependent types in twenty
-    lessons (`Course.mw`). The tour shows what is there; the course has the
-    learner work it out, from types as values to a well-typed
-    little language. Each lesson asks one thing: a definition to write or
-    fix, checked by the checker against the type wanted and then by tests,
-    or a question answered with `:answer`, a type compared by the checker.
-    `:hint`, `:solution`, `:check`, `:next` and `:back` go with it; a
-    lesson declares what it uses, and the lessons done are kept in
-    `~/.idyll/learn`. `Idyll replay` takes every lesson.
-- [~] **Searching and proving in the REPL**, for the REPL `front/` gets
-  from Lingua's `repl!` (Chris, 2026-10-16). The Rust REPL already has
-  the first two, which carry over; the third is new. **The finder is
-  done** in front/: `repl!`'s `search` (`Find.mw`, a port of `find.rs`)
-  reads a query by name, with Lingua's ranking, or by type, as Hoogle
-  does. It searches a `catalog` query of the session, kept until a
-  declaration is entered. **Proof search is done** too: `:prove T`, and
-  `?T` in the finder (`Prove.mw`, a port of `prove.rs`). It proposes terms
-  from the goal's shape and verifies them with the checker, in batches.
-  `:prove ?name` searches for the goal of that name: its definition's
-  variables are in scope, and each term is checked in the goal's place.
-  **Tactic mode is done** (`Tactic.mw`, 2026-10-29): `:tactic ?name`
-  begins on a goal, `:by TACTIC` takes a step, `:qed` keeps what was
-  built in the declarations. Each tactic writes source in the goal's place
-  (`intro`, `intros`, `exact`, `refine`, `apply`, `cases`, `search`,
-  `undo`), its new goals named after it, and the program is checked again:
-  the step is taken only if the checker takes it, and the new goals are
-  what the checker says of them. `induction` and `rewrite` (2026-10-30):
-  a case on a variable, the recursive call on a field its hypothesis; and
-  a case on a proof of an equality, whose `Refl` refines the goal.
-  - **A finder like Hoogle**: Ctrl-F searches by name, fuzzily, or by type.
-    A type query finds what fits it up to the order of arguments,
-    instantiation, implicits and grades, the closest first. Today's
-    `find.rs` is the model.
-  - **Proof search**: `:prove T`, and `?` in the finder, proposing terms
-    from the goal's shape and showing only what the checker accepts
-    (today's `prove.rs`). It needs a time limit, and a way to stop it.
-  - **A tactic mode**: `:tactic` (or a hole, `?name`) opens a goal. Tactics
-    refine it until nothing is left, at which point the term built is
-    checked and handed back to be put in the program. The goal is shown
-    as its context and its type. Its tactics: `intro`, `exact`, `apply`,
-    `refine` with holes, `cases` and `induction` (dependent matching, so
-    the cases are the checker's), `rewrite` along `Eq`, `search` (proof
-    search, above), and `undo`.
-
-  What Lingua's `repl!` needs for these, as the Lingua session would build
-  it (2026-10-16; none of it started then):
-  - **`search`**: the finder calls `db -> Int -> String -> [Found]` on
-    every keystroke, and shows what the language ranks. `Found` holds a
-    name, a signature, where it is from, a doc, the text to put in, and
-    an entry to run first (a `use`). Lingua exports its fuzzy ranker for
-    name queries. The language says which queries are types, and searches
-    a cached index of declarations in the database. **Written**: Lingua
-    PR 19 (`finder-search`, a401c9e), open, waiting on Chris. Its hits
-    are `Lingua.Repl.Hit name kind from doc insert before`, and
-    `ranked`/`declared` are the fuzzy ranking for name queries.
-  - **`Reply.Edit text`**: a command puts text on the line to edit. This
-    needs LineEditor to start an entry from given text.
-  - **`status`**: a pane redrawn after every entry, for the goal.
-  - **Modes**: named sub-prompts with their own eval, grammar, completion
-    and commands. `Reply.Mode` enters one, and `Reply.Back term` leaves it,
-    handing the term back. Tactics are a small `syntax!` grammar. The goal
-    stack is an input of the database.
-
-  In place of a hook per feature (2026-10-16), Lingua is to have two
-  separate things: **panes** and **modes**.
-  - **A pane** is a pop-up a language declares: how it opens (a key or a
-    `:` command), its state, a key function (go on, put text on the line,
-    enter text, or close) and a Doodle drawing. The finder becomes Lingua's
-    own pane, with `search` as its query. `:ir`, proof search's results
-    and docs would be Idyll's panes, written in `front/`.
-  - **A mode** is a whole REPL state, such as the tactic mode: a sub-prompt
-    with `repl!`'s own features, its own panes and history. A command
-    enters it, and leaving hands text back. Modes stack, and a mode's
-    *standing* pane (the goal) stays on screen.
-
-  Agreed with the Lingua session, which builds them in this order: panes,
-  with the finder moved onto them; then modes; then standing panes. A
-  pane's state is packed behind closures (`pane open key draw` gives an
-  `Opened` with `key` and `draw`), so each pane keeps a state type of its
-  own. `Put` carries an entry to run first, as `search`'s hits do. A pane
-  opens from a key, or from a command with `Reply.Open`. `Reply.Edit` and
-  `Reply.Back` need LineEditor to start an entry from given text. A
-  standing pane is reprinted above the prompt until LineEditor draws a
-  footer.
-
-  **Panes are written**: Lingua PR 20, stacked on PR 19, with LineEditor
-  PR 5 (`readEntryFrom`, 0.2.2) for putting text back on the line. PR 19
-  is queued to merge and PR 20 follows; LineEditor PR 5 is not merged yet. `| panes = idyllPanes` takes `[(opening, pane)]`,
-  where an opening is a key (`"ctrl-x"`) or a command (`":ir"`), and each
-  pane is `Lingua.Repl.pane open key draw`. Until LineEditor 0.2.2, what a
-  pane opened by a command puts on the line is entered instead. Modes are
-  next.
-
-  **Modes are written** too: Lingua PR 21. Search, panes and modes are all
-  merged (Lingua 833e1a5, with LineEditor 0.2.2); `front/` moves to it
-  when it grows a REPL, and once Cut has moved its Lingua there too. A mode is a `repl!` written `for Session mode`, with
-  `repl!`'s own features plus `start` (set up the goal from the text) and
-  `status` (written above every line: the context and the goal's type);
-  modes nest. A command enters one with `Reply.Mode "tactic" goal`, and the
-  mode's `:done` answers `Reply.Back term`, so the next entry below starts
-  with the term, ready to edit. The goal stack is a database input. Left:
-  a status drawn in a fixed place (a footer in LineEditor) and a standing
-  pane, not only status text. `Reply.Edit` now puts text at the start of
-  the next entry, and a pane opened by a command does the same with what
-  it puts.
-
-  Proof search is the `search` callback noticing `?`, and a `:prove`
-  command. It checks a deadline (`Std.Time.monotonic`) between candidates
-  until `repl!` can interrupt a running entry. One search function in
-  `front/` serves the finder, `:prove`, and a code action on a hole in an
-  editor, through `lsp!`'s `requests`.
+  It is the same functions the REPL, the notebook and the language server
+  use: one search, one proof search, one tactic engine. front/ had one
+  (2026-10-30), `idyll agent`, a Model Context Protocol server with the tools
+  `check`, `goals`, `typeAt`, `search`, `prove`, `tactic` and `fill`, each
+  answered as JSON. It went with front/, and is to come back in Idyll, from
+  its source (`IdyllBoot/port/README.md`).
+- [~] **Searching and proving at the prompt** (Chris, 2026-10-16):
+  - [x] **A finder like Hoogle** (`find.rs`): Ctrl-F searches by name,
+    fuzzily, or by type. A type query finds what fits it up to the order of
+    arguments, instantiation, implicits and grades, the closest first.
+  - [x] **Proof search** (`prove.rs`): `:prove T`, and `?` in the finder,
+    proposing terms from the goal's shape and showing only what the checker
+    accepts. Left: a way to stop it, since the prompt waits on it.
+  - [x] **A tactic mode** (2026-12-24, in the notebook, `notebook/tactic.rs`):
+    `:tactic ?name` opens a goal, and tactics refine it until nothing is left.
+    Each writes source in the goal's place, and the step is taken only if the
+    checker takes the program, so the new goals are what the checker says of
+    them: `intro`, `intros`, `exact`, `refine`, `apply`, `cases`, `induction`,
+    `search` and `undo`; `:qed` and `:abandon` leave it.
+  - [ ] `rewrite` along an equality.
+- [x] **Literate modules** (2026-12-24, docs/LITERATE.md): a module written
+  as Markdown with its code in fenced cells, `Name.lidl`, read by the
+  compiler, the formatter, the language server and the debugger as a `.idl`
+  is, with cells that are run and keep what they came to.
+- [~] **Notebooks** (2026-12-24, docs/NOTEBOOK.md): `idyll notebook
+  File.lidl` opens a literate module full-screen in the terminal, its cells
+  edited and run in place, with hover, definitions, goals and tactic mode.
+  `idyll` alone opens a start screen, and `idyll repl` a package as a
+  project. docs/NOTEBOOK.md's *Not built yet* is what is left; a GUI is last.
+  - [x] **The course**: twenty-one notebooks on dependent types, from types
+    as values to a well-typed little language and what it buys, each asking
+    for a definition or an answer that the checker marks.
 
 *Done when:* `idyll test` runs a package's tests, and hovering in VS Code
 shows a type.
 
 ## Phase 7: Later
 
-- [ ] **Concurrency**: green threads, channels, STM, parallelism. The APIs
-  are effects and handlers, and the runtimes already
-  schedule green threads (Glade's per-thread heaps and work stealing, Silo's
-  coroutines); what is left is the language's side of it.
-  Threads, channels and STM are done (2026-12-17), in both compilers:
+- [x] **Concurrency**: green threads, channels, STM, parallelism, on the
+  green threads the runtimes schedule (Glade's per-thread heaps and work
+  stealing, Silo's coroutines). Done (2026-12-17), in both compilers:
   `Std.Thread` (`spawn`, `await`, `send`, `receive`, `cancel`, `parMap`, ...)
   and `Std.Stm` (`atomically`, `retry`, `orElse`, `TVar`s), over the
   runtimes' primitives, which the prelude declares as natives (`Task`,
@@ -1329,15 +1184,14 @@ shows a type.
   effect with no operations as `Mut` is, or `Stm`, whose two operations,
   never resumed, `atomically` and `orElse` handle. A spawned function has
   at most `Eff`, what the runtime answers (`Runtime`) and `abort`, and
-  what crosses to a thread is unrestricted. `examples/threads` and
+  what crosses to a thread is unrestricted. `examples/Threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
-  the reference interpreter and front/'s CEK machine stop at a thread's
-  first operation. A thread's releases, `race`, `timeout` and an `abort`
-  in a thread are done too (2026-12-21): `bracket`, `finally` and `defer`
-  over the runtimes' release stack (the natives `threadDefer` and
-  `threadTake`), run newest first where their bracket ends or on the
-  thread's way out, however it ends; `race` and `timeout` over them, as
-  Meadow had them; and `spawn` takes `Eff`, handling `abort` in the thread
+  the reference interpreter stops at a thread's first operation. A thread's
+  releases, `race`, `timeout` and an `abort` in a thread are done too
+  (2026-12-21): `bracket`, `finally` and `defer` over the runtimes' release
+  stack (the natives `threadDefer` and `threadTake`), run newest first where
+  their bracket ends or on the thread's way out, however it ends; `race` and
+  `timeout` over them; and `spawn` takes `Eff`, handling `abort` in the thread
   by failing it (the native `threadFail`, the runtime's `abort`), so its
   releases run and `await` fails with the message. In the first thread, a
   program that uses releases stops by the runtime's `abort` too, after
@@ -1352,7 +1206,18 @@ shows a type.
   an operation whose arguments its handler may use only once, as the
   prelude's are (`putStr`'s string), which would need a way to copy an
   immutable value out of a linear binding.
-- [ ] **Macros**.
+- [x] **Derives written in Idyll** (2026-12-21, the Rust compiler;
+  docs/ELAB.md): `@derive(Lexer)` runs a function of a package depended on,
+  `Data -> List Decl ! Elab`, while compiling, and what it answers is checked
+  as code written by hand is (`compiler/idyllic/tests/derives.rs`). One is
+  imported by its own name, `use Scythe (Lexer)` (2026-12-25).
+- [~] **Macros** (2026-12-21, the Rust compiler; docs/MACROS.md):
+  `name!( .. )` where a declaration, an expression or a pattern goes runs an
+  Idyll function on its tokens, with `quote!` to write what it answers;
+  `macro name where` gives one as patterns; `@derive(Reflect)` lets one keep
+  values of its own types for later calls to look up
+  (`compiler/idyllic/tests/macros.rs`). Next: notation, syntax a program adds
+  to the parser's own. IdyllBoot/ runs neither derives nor macros yet.
 - [x] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
   writes with positions and names, started by `idyll dap` and VS Code's F5
   (design: `docs/DEBUGGER.md`; 2026-12-22). Breakpoints by line and by
@@ -1368,7 +1233,10 @@ shows a type.
   (the stable build), `idyllup install nightly` or `edge`, `idyllup
   default` and `idyllup update`, each build a toolchain of its own, with
   the Glade and Silo it needs.
-- [ ] **Low-level code: C's memory model as an effect, with its own
+- [~] **Phones** (docs/MOBILE.md): the toolchain is built for Termux on
+  Android, and `idyll build --release --target <triple>` builds a package
+  for an Android or iOS app to carry. Neither has run on a phone yet.
+- [~] **Low-level code: C's memory model as an effect, with its own
   compiler** (Chris, 2026-10-17), as F*'s Low\* has it, compiled to C by
   KaRaMeL, which HACL\* and EverCrypt are written in. Idyll stays high level:
   this is a fenced-off part of it, provably safe, not a second way to write
@@ -1376,7 +1244,7 @@ shows a type.
   order of work and the open questions, is `docs/LOW.md`. Step 1 is done
   (2026-12-06): `Std.Low`, the effect and a model of memory that runs it,
   catching at run time what later steps prove away (`docs/LOW.md`, "Step 1,
-  as built"; `examples/buffers`). Step 4 is done too (2026-12-17):
+  as built"; `examples/Buffers`). Step 4 is done too (2026-12-17):
   `idyllic --extract` makes plain C of functions marked `@extract`, with a
   library of it and a typed binding the rest of a program calls it through
   ("Step 4, as built"); and step 2's bounds proofs as far as tests give
@@ -1402,10 +1270,9 @@ shows a type.
   - **The fragment, and its compiler.** A module marked for it (say
     `@extract`) must be first-order, monomorphic once erased, closure-free,
     and use only `Mem`'s data and machine integers. A back end of its own
-    lowers it to C or LLVM; the retired `idyllic-llvm` (in git history
-    before 2026-10-19) is half of that already. Code in
-    it is called from the rest through a foreign interface; everything else
-    stays on Cut, Glade and Silo.
+    lowers it to C (`idyllic-extract`, built). Code in it is called from the
+    rest through a foreign interface; everything else stays on Cut, Glade and
+    Silo.
 
   **For Glade and Silo written in Idyll** (2026-10-26). Why: the runtimes
   are to be written in Idyll, so that they have the performance of
@@ -1438,16 +1305,17 @@ shows a type.
   buffers only, is proposed in [Proposal: scoped
   borrows](#proposal-scoped-borrows), below.
 - [ ] **Scoped borrows**: lending a linear value to a call, to look at
-  (`&`) or to change in place (`&mut`), with no lifetimes. A proposal, with
-  its syntax still to be chosen (Chris, 2026-12-25): [Proposal: scoped
-  borrows](#proposal-scoped-borrows), below. After 0.1.0.
+  (`&`) or to change in place (`&mut`), with no lifetimes, marked in the
+  type and at the call, `f &m` (Chris, 2026-12-25). Still a proposal:
+  [Proposal: scoped borrows](#proposal-scoped-borrows), below. After 0.1.0.
 
 ### Proposal: scoped borrows
 
-*A design to decide on, not built: none of the syntax here is accepted
-today. Asked for by Chris, 2026-12-25, after the discussions of 2026-09-30
-and 2026-10-16. What it says of Idyll as it is was checked by running it on
-that day's master. The questions for Chris are at the end.*
+*A design, not built: none of the syntax here is accepted today. Asked for
+by Chris, 2026-12-25, after the discussions of 2026-09-30 and 2026-10-16.
+He settled its syntax and the other choices it left the same day
+([Decided](#decided), at the end). What it says of Idyll as it is was
+checked by running it on that day's master.*
 
 A mutable array is linear: it is used once, so whatever looks at it has to
 give it back. Reading one is a `case`, a new name for the same array and a
@@ -1571,12 +1439,11 @@ generic function may say `&a` and be used at any type.
 
 #### Syntax
 
-Three ways to write it, on the same program.
-
-**A. Marks on the type and at the call** (suggested). `&` and `&mut`, as in
-Rust, before the parameter's type and before what is lent, as above. A
-block that lends one value under another name opens it as `let [x] = b`
-opens a box:
+**Marks on the type and at the call** (Chris, 2026-12-25). `&` and `&mut`,
+as in Rust, before the parameter's type and before what is lent, as above.
+Reads are marked as well as changes, so an unmarked array is always *given
+away*. A block that lends one value under another name opens it as
+`let [x] = b` opens a box:
 
 ```idris
 let &slots = table.slots in greatest &slots
@@ -1585,46 +1452,7 @@ let &slots = table.slots in greatest &slots
 A lambda's binder takes its mode from the function type wanted, as it takes
 its grade.
 
-**B. A mode where grades go, and nothing at the call.** The bracket already
-says how a function uses its argument:
-
-```idris
-tally : List Int -> (m : [&mut] MArray Int) -> ()
-greatest : (m : [&] MArray Int) -> Int
-
-counts xs =
-  let m = new 10 0
-      _ = tally xs m
-      top = greatest m
-  in (top, freeze m)
-```
-
-**C. A block that lends, and gives the owner back.** Only the block lends;
-a parameter says so with a word:
-
-```idris
-greatest : borrow MArray Int -> Int
-
-counts xs =
-  let (_, m) = borrow mut (new 10 0) as b in tally xs b
-      (top, done) = borrow m as b in greatest b
-  in (top, freeze done)
-```
-
-| | A: `&m` | B: `[&]` | C: `borrow .. as` |
-| --- | --- | --- | --- |
-| At a call, a reader sees | given, lent or changed | nothing | nothing, but the block says so |
-| A signature | short: no name needed | names every lent parameter, since a bracket needs a binder | short |
-| Fits with | Rust, Hylo | Idyll's grades | `handle .. with` |
-| New in the grammar | a prefix `&` | `&` in a bracket | two words that are keywords only there |
-| New in the checker | the scope rule, and the order of uses | the same | the scope rule: a block uses its owner once |
-| New names for one array | none | none | one a block, as today |
-
-A is suggested because the call is where a reader needs it: `tally xs m`
-in B may give the array away, read it or change it. C asks least of the
-checker, and keeps most of what makes today's code long.
-
-**A in today's grammar.** `&` is an ordinary operator character, so `f &m`
+**In today's grammar.** `&` is an ordinary operator character, so `f &m`
 reads today as `f & m`, and `(&m)` as a section. A `-` had the same trouble
 and its rule serves: a `&` with its operand right after it, and not itself
 right after an operand, is the prefix. `x & y` and `x&y` stay an operator
@@ -1641,6 +1469,31 @@ negative number. Four things to know:
   and `\&x` don't read as they look: write a space, and a lambda's binder
   as `\x` or `\(x : &T)`.
 - `@&`, which Lean writes, would look like an attribute here.
+
+**Considered instead**, on the same program:
+
+*A mode where grades go, and nothing at the call.* The bracket already says
+how a function uses its argument, so this fits Idyll's grades best. But
+`tally xs m` may then give the array away, read it or change it, and the
+call is where a reader needs to know. A signature also has to name every
+lent parameter, since a bracket needs a binder.
+
+```idris
+greatest : (m : [&] MArray Int) -> Int
+
+top = greatest m
+```
+
+*A block that lends, and gives the owner back.* It asks least of the
+checker, since a block uses its owner once and no order has to be followed.
+But each block gives the same array a new name, which is most of what makes
+today's code long.
+
+```idris
+greatest : borrow MArray Int -> Int
+
+(top, done) = borrow m as b in greatest b
+```
 
 #### How it meets the rest of the language
 
@@ -1711,8 +1564,8 @@ forEach : &(a -> () ! e) -> List a -> () ! e
 ```
 
 Marking every such parameter by hand would be a chore, so the mode of a
-*function* parameter that says nothing could be worked out from the body,
-as grades are: `map` only calls its function. No function may hold a `&mut`
+*function* parameter that says nothing is worked out from the body, as
+grades are: `map` only calls its function. No function may hold a `&mut`
 from outside it: calling it twice would have to thread the array through
 whoever calls it. `spawn` keeps its function, so nothing lent crosses to a
 thread.
@@ -1788,34 +1641,36 @@ next write, once the read no longer hands the array on.
    left over are looked at, and the handler has taken that one away.
 2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
    uses. `Std.Collections.Mut.Array`, `Std.Collections.Mut.HashMap` and `Std.St`
-   read through it. *Done when* `examples/linear`'s sort reads without
-   threading.
+   read through it, and their reads that hand the array back go. *Done
+   when* `examples/Linear`'s sort reads without threading.
 3. [ ] **Functions that are called, not kept**: `&(a -> b)`, local functions
-   that use a borrow, `k` in a handler, `let &x = ..`.
-4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`. *Done when* the
-   sort is written with it and its indices are proved.
+   that use a borrow, `k` in a handler, `let &x = ..`; and the mode of a
+   function parameter worked out where it says nothing.
+4. [ ] **`&mut`** and `:=`, by threading, and `SizedArray`, once step 3 has
+   shown whether they are worth it. *Done when* the sort is written with
+   them and its indices are proved.
 5. [ ] **`Std.Low`**: `withBuffer`, a linear `Buffer`, and the C it makes
-   unchanged for `examples/buffers`.
+   unchanged for `examples/Buffers`.
 
 Steps 2 and 3 are useful without 4: reads stop threading, and writes go on
 as they are.
 
-#### Questions for Chris
+#### Decided
 
-1. **Which syntax?** A is suggested.
-2. **Should a read be marked at the call too?** With `&m` for reads and
-   `&mut m` for changes, an unmarked `m` always means *given away*. Hylo
-   marks only changes. Suggested: mark both.
-3. **`&mut` as well, or only `&`?** Suggested: decide after step 3, when Std
-   shows how much threading is left.
-4. **Should `Buffer` become linear?** Without it `Std.Low` gains nothing
-   from this. With it, `Std.Low`'s signatures and `examples/buffers` change.
-   Suggested: yes, in step 5.
-5. **Should Std's threading reads go, or stay beside the new ones?**
-   Suggested: go. Two ways to read an array is one too many.
-6. **Should a function parameter's mode be worked out where it says
-   nothing?** Suggested: yes, for functions only. For a linear type it
-   would change what a caller has to write without the signature saying so.
+Chris, 2026-12-25:
+
+- **The syntax** is marks in the type and at the call, for reads as well as
+  changes.
+- **`&` is built first.** Whether `&mut` follows is decided after step 3,
+  when Std shows how much threading is left. Step 5 counts for it, since
+  writing to a buffer that is lent needs `&mut`.
+- **`Buffer` becomes a linear type**, in step 5. `Std.Low`'s signatures and
+  `examples/Buffers` change with it.
+- **Std's threading reads go** once `&` reads replace them, so that there is
+  one way to read an array.
+- **A function parameter's mode is worked out** where it says nothing. A
+  linear type's never is: that would change what a caller has to write
+  without the signature saying so.
 
 #### Prior art
 
@@ -1891,8 +1746,8 @@ repository.
     symbols, to the spec's form (done with step 3: `typer.rs` reads a
     representation off any term's type, arrays included, and every name has
     a symbol, `idyll:Pkg/Mod.name`);
-  - [x] Idyll's corpus as AxCut for the back end to test against
-    (`axcut-corpus/`).
+  - [x] Idyll's corpus as AxCut for the back end to test against (since
+    replaced by `cut-corpus/`).
 - [~] **Step 2**: the upper IR's text format spec,
   `docs/CUT.md` in Glade's repository: draft v0, revised with Idyll's
   review (data declarations, entry and answer, top-level `val`s, handler
@@ -1901,39 +1756,33 @@ repository.
   segments, `prim if`, the `i64` semantics). Frozen once the primitive and
   runtime-operation tables are generated from the runtimes' and the parser's
   concrete syntax is quoted.
-- [x] **Step 3**: the upper IR; Idyll lowers to its text and runs
-  its corpus through the reference interpreter, keeping `idyllic-llvm`.
-  Idyll's side, so far: program lambdas carry their binder's type
-  (`Note::Binds`), the checker is kept as a type oracle (`typer.rs`: the
-  type of any term again, and the representation read off it), the checker
-  records a symbol for every name (`idyll:Pkg/Mod.name`), and
+- [x] **Step 3**: the upper IR; Idyll lowers to its text and runs its corpus
+  through the reference interpreter. Idyll's side: program lambdas carry their
+  binder's type (`Note::Binds`), the checker is kept as a type oracle
+  (`typer.rs`: the type of any term again, and the representation read off
+  it), the checker records a symbol for every name (`idyll:Pkg/Mod.name`), and
   `compiler/idyllic-cut` holds Cut as data, its printer, and the lowering:
   `def`s, `val`s, data declarations with representation variables, roles,
   natives, effects with `@many`, `case`, `prim if`, handlers binding `r` and
   `k`, `perform`, partial applications as objects, and descriptor
-  parameters for type parameters. Every corpus program lowers or says what
-  is not lowered yet (`compiler/idyllic/tests/cut.rs`). `copy` answers the
-  bytes copied, as `Fs.copy` does, and `listDir` and `argv` are the
-  runtime's `Fs.readDir` and `Process.argv`. A program's answer is written
-  out in Cut as the REPL writes it, and answered as a string
-  (`idyllic-cut/src/lower/show.rs`: monomorphic show `def`s per type, the
-  prelude's `showInt`, tuples, lists, arrays, boxes; strings quoted but
-  not escaped). The back end's Cut parser and reference interpreter run
-  Idyll's Cut (2026-10-02). Also done: effect variables
-  on `def`s (`<e: Effect>`, `<e: ManyEffect>`); a package's version in its
-  symbols (`idyll:Util@0.1.0/double`, from the manifest); the natives with
+  parameters for type parameters. Every corpus program lowers
+  (`compiler/idyllic/tests/cut.rs`). `copy` answers the bytes copied, as
+  `Fs.copy` does, and `listDir` and `argv` are the runtime's `Fs.readDir` and
+  `Process.argv`. A program's answer is written out in Cut as the REPL writes
+  it, and answered as a string (`idyllic-cut/src/lower/show.rs`: monomorphic
+  show `def`s per type, the prelude's `showInt`, tuples, lists, arrays, boxes,
+  strings escaped). The back end's Cut parser and reference interpreter run
+  Idyll's Cut (2026-10-02). Also done: effect variables on `def`s
+  (`<e: Effect>`, `<e: ManyEffect>`); a package's version in its symbols
+  (`idyll:Util@0.1.0/double`, from the manifest); the natives with
   no runtime primitive (`arrayToList`, `arrayFromList`, the mutable arrays)
   as generic `def`s of the program's own; and `abort`, which no runtime
   operation does, as a handler around the entry writing the message with
-  `putErr` and exiting 1. `cut-corpus/` holds every program of the test
-  corpora and the tutorial's sessions that runs (188 of them, every one
-  lowering) as Cut, with what it prints, its answer and its exit status
-  (`idyll-eval/examples/cut_corpus.rs`, the reference interpreter's
-  answers). Run through the back end's reference interpreter, **all 188
-  agree** (2026-10-02), once Idyll escaped strings in answers as its REPL
-  does and marked programs using `Random` or the clock `nondeterministic`,
-  and the back end let a resumption be applied as a function and added
-  `stringByteAt`.
+  `putErr` and exiting 1. `cut-corpus/` holds the programs of the test corpora
+  and the tutorial's sessions as Cut, with what each prints, its answer and
+  its exit status (`idyll-eval/examples/cut_corpus.rs`, the reference
+  interpreter's answers), and the back end's reference interpreter agrees with
+  all of them (2026-10-02).
   - [x] Local recursion is lifted, since Cut has none: a recursive
     definition inside another becomes a `def` of its own, named under the
     one it was in (`Main/rev.go`), whose first parameters are what it uses
@@ -1949,16 +1798,13 @@ repository.
     never uses (`idyllic-typecheck/src/prune.rs`), so the prelude costs
     nothing when it isn't called.
 - [x] **Step 4**: a shared corpus, on which the reference interpreter,
-  Glade and Silo agree in CI. `cut-corpus/` is it (241 programs: 216 pure,
-  6 with the world's effects, 19 with handlers), its answers the reference
-  interpreter's (`idyll-eval/examples/cut_corpus.rs`). Glade and Silo agree
-  with all 241 on each (2026-10-19; 221 of them
-  since 2026-10-18, after the runtimes' lowering of Cut and its fix to
-  handlers, and Idyll's own fixes to representation variables and array
-  elements).
+  Glade and Silo agree in CI. `cut-corpus/` is it (380 programs on
+  2026-12-25: 338 pure, 11 with the world's effects, 31 with handlers), its
+  answers the reference interpreter's. CI writes it again as the compiler
+  lowers it that day and runs it on Glade and on Silo.
   `idyll-eval/tests/spec.rs` holds Glade to the interpreter on the whole
-  test corpus and tutorial too. Both run in CI: the corpus in a job of its
-  own on Glade and Silo, and `spec.rs` in the reference interpreter's.
+  test corpus and tutorial too, and `idyll-eval/tests/machines.rs` the back
+  end's own two machines, Cut's and AxCut's (2026-12-25).
 - [x] **Step 5**: Idyll's build tool on Glade (debug) and Silo (release),
   done 2026-10-19. Every program is lowered to Cut and handed to a
   runtime (`compiler/idyllic/src/runtime.rs`; since 2026-12-21 `glade`
@@ -1968,22 +1814,23 @@ repository.
   and `silo`. Idyll's own runtimes are gone: the AxCut machine and its
   inliner (`idyllic-seq`), the LLVM back end (`idyllic-llvm`), the C
   runtime (`rts/`) and `axcut-corpus/`. The reference interpreter stays as
-  the specification, which `idyll-eval/tests/spec.rs` now holds Glade to.
-  Found on the way, and fixed: a program linked from its compiled package
-  alone lowered what its recursive definitions answer as `any`; a mutable
-  array was Cut's persistent array, which a write copies, and is the
-  runtimes' `st` array now, written in place; and, in the runtimes,
+  the specification. Found on the way, and fixed: a program linked from its
+  compiled package alone lowered what its recursive definitions answer as
+  `any`; a mutable array was Cut's persistent array, which a write copies, and
+  is the runtimes' `st` array now, written in place; and, in the runtimes,
   `Process.argv` gave a vector to a program without vector roles, and a val that performs was
   never run unless read. The benchmarks, rerun on Silo (2026-11-03,
-  `bench/README.md`): on Silo, `fib` runs in 1.6× C's time, where the LLVM back end had it in C's.
-- [ ] **Step 6**: calling between languages.
+  `bench/README.md`), have `fib` in 1.6× C's time, where the LLVM back end had
+  it in C's.
+- [ ] **Step 6**: calling between languages that compile to Cut. (C is
+  called, and calls Idyll, through `Std.Ffi` and `@export`.)
 - [~] **Arrays**: `Array a` and `#[a; b]` literals are done (see phase 1),
   natively and in Cut. Left: array patterns, and an `Array n a` sized in
   its type.
 - [x] **One integer semantics.** Decided with Chris: `Int` is the runtime's
   primitive 64-bit integer, untagged, wrapping, in registers.
-  Idyll's REPL, AxCut machine (since retired), reference interpreter and type checker all
-  compute that way now (`Prim::on_ints` in `idyllic-builtins`); a literal
+  Idyll's runtimes, reference interpreter and type checker all
+  compute that way (`Prim::on_ints` in `idyllic-builtins`); a literal
   that does not fit is a parse error. `BigInt` is a type of its own,
   `Std.Num.BigInt` (2026-12-21), written in Idyll over arrays of 31-bit
   limbs; Glade and Silo have big integers of their own, which it could be
@@ -1998,11 +1845,12 @@ same answers as the back end's reference interpreter (`cut-corpus/`,
 **Removed 2026-12-21** (Chris): front/ is gone from
 the repository, the Rust driver (`idyll-driver/`) is the `idyll` released
 and installed, and the compiler written in Idyll (`IdyllBoot/`, below) takes
-over from front/ as the second compiler held to the Rust one. What front/
-had and the Rust compiler has not (the language server, the agent server,
-tactic mode, the course, a few REPL commands) is listed in IdyllBoot/'s section,
-to be ported there, from front/'s source, moved unbuilt to `IdyllBoot/port/front/`
-(`IdyllBoot/port/README.md`). What follows is the record of front/ as it was.
+over from front/ as the second compiler held to the Rust one. Of what only
+front/ had, the Rust driver has the language server, tactic mode and the
+course since; the rest is listed in IdyllBoot/'s section. front/'s source is
+kept, unbuilt, in `IdyllBoot/port/front/` (`IdyllBoot/port/README.md`).
+What follows is the record of front/ as it was on that day: nothing in it is
+in the repository, or to be done.
 
 **Decided 2026-10-15** (Chris): Idyll's compiler is written again, with
 [Lingua](https://github.com/idyll-org/Lingua), as the package `front/`. It
@@ -2206,30 +2054,28 @@ written in Idyll, the runtimes matching the Rust ones exactly in the
 low-level fragment). Idyll's compiler written again in Idyll, so that Idyll
 builds itself: the package `IdyllBoot/` (`IdyllBoot`), ported from the Rust
 compiler pass by pass and held to it by `compiler/idyllic/tests/boot.rs`,
-on the corpus front/ was held to, with IdyllBoot/ built by the Rust compiler as
-native code. `IdyllBoot/README.md` has it pass by pass.
+on the test corpora, Std, the examples and its own sources, with IdyllBoot/
+built by the Rust compiler as native code. `IdyllBoot/README.md` has it pass
+by pass, with the counts. Every pass from tokens to Cut agrees, and it builds
+and runs packages; it does not build itself yet.
 
 - [x] **Tokens and layout** (`Lex.idl`, `Layout.idl`): logos's longest
   match and priorities written out by hand, strings with holes as the Rust
-  lexer reads them, and `idyllic-layout` as it is. Every program agrees,
-  token for token: the corpus, IdyllBoot/'s own sources and the corners of the
-  lexical grammar (1893).
+  lexer reads them, and `idyllic-layout` as it is. Every program agrees, token
+  for token: the corpus, IdyllBoot/'s own sources and the corners of the
+  lexical grammar.
 - [x] **Parsing** (`Parse.idl`, `Items.idl`; 2026-12-19): chumsky's
   combinators written again with the same meaning (backtracking
   alternatives, `validate`'s errors counted and given up with the
   alternative they were found in), and the grammar and its desugarings
-  rule for rule. Every program agrees with `idyllic-parser`, the 593 it
-  refuses among them, and 78 corners of attributes, separators, traits,
-  instances and `@derive`. Two of Std's floats (30 and 17 digits) are
-  left `(unsupported)`, for want of arithmetic past 64 bits to read them.
+  rule for rule. Every program agrees with `idyllic-parser`, the ones it
+  refuses among them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
 - [x] `@cfg(..)` (2026-12-21; in IdyllBoot/ 2026-12-22): read and evaluated
   as `idyllic-parser` does (`src/cfg.rs`, `Cfg.idl`), against a
   configuration given to IdyllBoot/ (`--cfg KEY`; the harness gives both sides
   a fixed one, not the machine's), with the attributes for a derive
-  (#93's) on items and constructors. No corpus program and no REPL
-  example of TUTORIAL.md has one (the tutorial's are file listings, which
-  the harness does not read): 83 corners are compared under six
+  (#93's) on items and constructors. 83 corners are compared under six
   configurations. What it waits on in the driver (features, `--target`,
   fingerprints) is IdyllBoot/port/README.md's.
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
@@ -2238,9 +2084,7 @@ native code. `IdyllBoot/README.md` has it pass by pass.
   their `use`s, aliases and visibility, signatures paired and their free
   names bound, records, traits' defaults and sequences desugared, a name
   two `use`s give kept with both meanings. Every program agrees with
-  `idyllic-rename`, the 805 it refuses among them, and 71 corners of
-  overloads, records, modules and refusals; the one renamed program with a
-  float the parser cannot yet print is left `(unsupported)`.
+  `idyllic-rename`, the ones it refuses among them.
 - [x] **`includeStr`** in the renamer (the Rust one's since 2026-12-21;
   IdyllBoot/'s since 2026-12-22, `--dir` naming the files' directory, 31
   corners and a package compared; what is recorded of the files embedded,
@@ -2250,7 +2094,7 @@ native code. `IdyllBoot/README.md` has it pass by pass.
   while renaming, a string literal from then on; any other use of the
   bare name is an error (`includeStr takes a path written out in full`),
   and so is a file that cannot be read (`cannot embed <path>: ..`, `no
-  such file`). No program of the corpora uses it.
+  such file`).
 - [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
   Tarjan's components over free uniques in the Rust one's order, groups
   made non-recursive as it makes them, superclass projections and hints
@@ -2258,50 +2102,35 @@ native code. `IdyllBoot/README.md` has it pass by pass.
   and placed among the groups by the definitions they mention, the
   prelude's (whose groups are found from the prelude renamed on its own)
   among them. Its dump shows each `let`'s and the program's groups and
-  where each data type goes. Every program agrees with `idyllic-scc`, and
-  93 corners (the renamer's, and 22 of grouping, hints, superclasses and
-  data types among definitions).
+  where each data type goes. Every program agrees with `idyllic-scc`.
 - [x] **Views, `with` and `@match_pattern`** (the Rust compiler's since
   2026-12-22, #139; IdyllBoot/'s since 2026-12-22): every pass as
   docs/VIEWS.md's *For IdyllBoot/* lists it, the equation `with` in the layout
   to `abstract_over` and the unfolding of match patterns in the matcher,
-  across packages too. No corpus program uses them yet: 13 corners of
-  layout, 25 of parsing, 10 of renaming, 3 of dependency order, 35 checked
-  and 6 checked with a package of match patterns agree.
-- [ ] **Types**: the checker, ported in slices, a program a slice cannot
-  check yet counted `(unsupported ..)`.
-  - [x] The first slice (`Grades.idl` .. `Check.idl`; 2026-12-21): the
-    core language, values and normalisation by evaluation, unification
-    with pattern unification and pruning, grades and usage with grades
-    worked out from uses, generalised signatures, literals at their types,
-    implicit and auto arguments with instances, data types, strict
-    positivity, dependent matching, termination by size change (local
-    recursion too), unfolding in types, the prelude checked once as a
-    program of its own (what it cannot check, its effects, left
-    unavailable). Every program it checks agrees with
-    `idyllic-typecheck`'s types and errors: 850 of the corpus (and the 815
-    refused before it) and 17 corners; 246 left unsupported, nearly all
-    for effects.
-  - [ ] Effects and handlers, `main`; sized numbers and floats;
-    sequences; overloaded names and modules; linear types; Std.
-- [ ] **Cut**: the lowering, its output run on Glade and Silo.
-- [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
-- [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had
-  and the Rust compiler has not, ported from front/'s source (moved to
-  `IdyllBoot/port/front/`, `IdyllBoot/port/README.md`) once the passes they stand on
-  are here; what stands on none, first:
-  - [ ] the language server, `idyll lsp`, which the VS Code extension
-    starts wherever an `idyll` serves it (it highlights until then): its
-    protocol and the errors of the passes there are first, an error with
-    no place of its own put on the name it is about (what idyll-org/Idyll's
-    PR 77 was to do in front/);
+  across packages too. No corpus program uses them yet: corners written for each
+  pass agree.
+- [x] **Types** (`Grades.idl` .. `Check.idl`): the checker, ported in slices
+  since 2026-12-21: the core language, unification, dependent matching and
+  termination; effects and handlers, and `main`; sized numbers, sequences and
+  overloaded names; linear types; packages, and Std. Every program agrees with
+  `idyllic-typecheck`'s types and errors, and so does Std as one package.
+- [x] **Cut** (`Typer.idl`, `Lower.idl`, and the checks of it): the lowering,
+  the same Cut byte for byte on every program of the corpus that lowers.
+- [~] **The driver** (`Driver.idl`, `Build.idl`, ..): the package model
+  (manifests, versions, lockfiles, workspaces, features) and builds, a
+  package's parts and Std among them, agree with `idyll-driver`'s, and
+  `IdyllBoot build` and `run` hand the Cut to Silo and Glade. Left: git
+  dependencies and `update`, `@export`, builds to be debugged, the
+  incremental cache, `idyll test`, and derives and macros.
+- [ ] **What the Rust compiler has had since**: codata (docs/CODATA-PORT.md),
+  derives and macros, and what `IdyllBoot/port/README.md` lists.
+- [ ] **The tools, and front/'s features**, once IdyllBoot/ builds itself: the
+  REPL, the language server, the formatter, the linter and the notebook, which
+  the Rust driver has. What front/ had and neither has yet, to be ported from
+  its source (`IdyllBoot/port/README.md`):
   - [ ] the agent server, `idyll agent` (MCP);
-  - [ ] the REPL's tactic mode (`:tactic`, `:by`, `:qed`) (the Rust
-    driver has it now, in the notebook: docs/NOTEBOOK.md, without
-    `rewrite`);
-  - [ ] the course, `:learn`, with its check of what a proof rests on
-    (the Rust driver has it now, as lesson notebooks: docs/NOTEBOOK.md;
-    its check of what a proof rests on is goals and `@terminating` only);
+  - [ ] tactic mode's `rewrite`, and a check of what a proof rests on that
+    sees natives (the course's sees goals and `@terminating` only);
   - [ ] `:prove ?goal`, `:declarations`, `:theme`, the session checked as
     one program, entries run on the CEK machine where no runtime is;
   - [ ] `check` and `replay`.
@@ -2319,23 +2148,26 @@ Phase 7).
   place. Only its row unification was worth taking, for phase 2.
 - **A run-time one-shot check** (a `Once` flag on a resumption): the grade
   on the continuation makes it static.
-- **The `Mut`, `St` and `Compact` effects**.
+- **`St` and `Compact` as effects**: linear arrays and references, and pure
+  functions over regions, take their place (phase 5).
 
 ## Alongside: Idyll's own work
 
 They will come up along the way:
 
-- **Termination measures** (Chris, 2026-10-16). The termination checker
-  accepts a recursive call only when an argument is a piece matched out of
-  the one before. So a loop that counts an index up to a bound cannot be
-  shown to end: Std's 41 `@terminating`s are nearly all
-  `mapFrom f xs (i + 1) ..` under `i < arrayLen xs`, and are promised, not
-  proved. A *measure* is a quantity that shrinks at every recursive call,
-  and cannot shrink forever: here `arrayLen xs - i`. In three steps:
-  1. **The counting loop, recognised.** A call under a guard `i < b`, with
-     `i + 1` for `i` and `b` unchanged, is accepted with nothing written.
-     The guard also rules out `i + 1` wrapping. Std's `@terminating`s go,
-     the ones this does not cover excepted.
+- **Termination measures** (Chris, 2026-10-16). A *measure* is a quantity that
+  shrinks at every recursive call, and cannot shrink forever: where nothing is
+  matched out of an argument, `n - i` in a loop that counts an index up to a
+  bound. In three steps:
+  1. **The counting loop, recognised.** Done (2026-11-19, both compilers;
+     `idyllic-typecheck/src/termination.rs`): a call under a test that
+     bounds it, `i < n`, with `i + 1` for `i` and `n` a number or a parameter
+     passed on as it is, or one that counts down to a number, is accepted
+     with nothing written, where the step cannot wrap. A bound that is worked
+     out is not covered: Std's loops over an array or a string, `mapFrom f
+     xs (i + 1) ..` where `arrayIndex xs i` has something, still say
+     `@terminating`, promised and not proved (Std has 270 on 2026-12-25, its
+     parsers' and its big integers' among them).
   2. **A measure written down**, `@decreasing (arrayLen xs - i)` on the
      signature. At each recursive call, the measure must be smaller and
      must have been positive, given the guards in scope. A small decision
@@ -2347,20 +2179,13 @@ They will come up along the way:
 
   What none of these covers stays `@terminating`, or says `Div`.
 
-- **Grades suggested, not demanded** (Chris, 2026-10-16). The checker
-  checks the grades it is given and works none out. Writing an exact count
-  means knowing the body, so most signatures say `[]` and give up what an
-  exact one says. Instead, the checker works out the tightest grade each
-  binder needs, which is TUTORIAL.md's *Working out grades* done
-  mechanically: the given grades of what a function is handed, and the
-  smallest solution of what each use demands. It offers that grade as a
-  suggestion, a code action in an editor and `:grades` in the REPL:
-  "`x` is used exactly once: this could be `[1]`". Nothing is required, and
-  a signature changes only when it is taken up. The everyday grades stay
-  `0`, `1`, `0..1` and `[]`. Exact counts come from types (a `Nat` as a
-  grade, below) and from these suggestions, which also give proof search
-  the precise goals that let grades prune it (Hughes and Orchard,
-  synthesis from graded types, 2020).
+- **Grades worked out, not demanded** (Chris, 2026-10-16). Done 2026-10-19,
+  in both compilers: a parameter that says no grade gets the tightest of the
+  everyday ones its body allows, `1`, `0..1` or `[]`, and its type says so
+  (TUTORIAL.md, *Worked-out grades*). Exact counts are not worked out: they
+  come from what is written, and would from types (a `Nat` as a grade,
+  below), which would also give proof search the precise goals that let
+  grades prune it (Hughes and Orchard, synthesis from graded types, 2020).
 - **A `Nat` as a grade** (Chris, 2026-10-16), as Granule has it, where a
   vector's length and a grade are both `Nat`s. Granule's `StdLib/Vec.gr`
   gives the function `map` takes the grade `[n]`, since it is called once
@@ -2370,8 +2195,8 @@ They will come up along the way:
   map : {n : Nat} -> {a b : Type} -> (f : [n] (a -> b)) -> (v : [1] Vec n a) -> Vec n b
   ```
 
-  Std's `map`, `foldr` and `foldl` say `[]` for it today, which is true
-  but less than they know. That needs two things:
+  Std's `map`, `foldr` and `foldl` have `[]` for it today, which is true but
+  less than they know. That needs two things:
   - **A `Nat` read as a grade where a grade is wanted**, `n` as `n..n`:
     `Z` is `0`, `S m` is `m + 1`.
   - **The grade algebra to see through it**, which comes with the first.
@@ -2408,14 +2233,11 @@ They will come up along the way:
 - **Proof search that splits cases**, as Agda's `auto` does: a goal
   over a data type could be met by a `case` on an argument of it, and the
   checker would still decide.
-- **Redefinition in the REPL.** A session is one growing program, so
-  defining a name twice is an error, and retaking the tour needs `:reset`.
-  GHCi's behaviour, where a new definition shadows the old one and earlier
-  definitions keep referring to the old, needs each entry to be a scope of
-  its own.
+- **Redefinition in the REPL.** Done (2026-12-23): each entry is a scope of
+  its own, so a new definition shadows the old one, and earlier definitions
+  keep referring to the old, as in GHCi.
 - **Rough edges the examples found** (2026-10-19), fixed the same day,
-  each with a test and, where it is a program, a corpus entry front/ is
-  held to:
+  each with a test and, where it is a program, a corpus entry:
   - a resumption handed to a row-polymorphic function ("which Search?"),
     a lambda inside a lambda handed to one `map` ("effects not allowed"),
     and `(\f -> f 1) (\n -> True)`: metavariables made inside a binder
@@ -2435,13 +2257,11 @@ They will come up along the way:
   - a string could not be looked inside: `Char`, the prelude's string
     natives, and `Std.String` and `Std.Char`.
 
-  One is left, and is a question of design rather than a bug: in a module
-  that says nothing about grades, a binder is unrestricted, so a Std
-  function that uses its argument once (`Std.Tuple.mapSnd`) still takes it
-  at `[]`, and `mapSnd f (k ())` in a handler counts the resumption `k` as
-  used without limit, which an operation resumed at most once forbids.
-  Inferring the tightest grade of each binder (*Grades suggested, not
-  demanded*, above) would answer it.
+  One is left, and is a question of design rather than a bug: `mapSnd f (k
+  ())` in a handler counts the resumption `k` as used without limit, which
+  an operation resumed at most once forbids, since `Std.Tuple.mapSnd`'s `f`
+  may use its argument so. A `mapSnd` generic in the grade `f` uses its
+  argument at would answer it.
 - **Rough edges a course on dependent types found** (2026-12-12), fixed in
   both compilers, each with a test and a corpus entry:
   - a case no equation covers was missing even where the type of a later
@@ -2456,11 +2276,11 @@ They will come up along the way:
     `the signature leaves something out`, since one metavariable for a `G a`
     at every `a` would prove anything. (A metavariable's solution is checked
     for its universe and its row's kind, not its type. Checking that as well
-    would be a second line of defence, in `Strata.Unify` and `unify.rs`.)
+    would be a second line of defence, in `unify.rs`.)
   - a later declaration could settle what an earlier one left open, after it
     had been found strictly positive, or to end. An unknown no longer outlives
     its declaration, and what judges one does it once it is closed
-    (`closing.rs`, `front/src/Closing.mw`). So a definition with no signature
+    (`closing.rs`). So a definition with no signature
     has to be settled by its own body.
   - equations with no signature that did nothing, `f () = 3`, were refused for
     "the effects of this function": they have none.
@@ -2476,4 +2296,3 @@ They will come up along the way:
     `f x = 1 + (case x of N a b -> f a; ..)`.
   - an equation that matches nothing was "unreachable", covered by the cases
     before it, though there were none.
-  - `rewrite` took only a proof with a variable on one side (front/ only).

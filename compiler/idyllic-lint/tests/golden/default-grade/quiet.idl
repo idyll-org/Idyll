@@ -1,0 +1,31 @@
+use Std.Collections.Mut.Array (MArray, freeze, new)
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+
+once : (x : [] Int) -> Int
+once x = x + 1
+
+perhaps : (b : [] Bool) -> (x : [] Int) -> Int
+perhaps b x = if b then x else 0
+
+unused : (x : [] Int) -> Int
+unused x = 0
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {a : Type} -> {n : Nat} -> (x : [] a) -> Vec n a -> Vec (S n) a
+
+len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat
+len {n} v = n
+
+codata Counter where
+  Count : (c : [] Counter) -> Int
+
+frozen : (m : [] MArray Int) -> Array Int
+frozen m = freeze m
+
+usingArray : ((m : [] MArray Int) -> Int) -> Int
+usingArray f = f (new 1 0)
+
+lifted : Int -> Int
+lifted = \(x : [] Int) -> x

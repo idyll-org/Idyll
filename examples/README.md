@@ -26,4 +26,4 @@ builds it into native code.
 `idyll-driver/tests/examples.rs` builds every package here and checks what
 each prints. The tests that hold `IdyllBoot/` to the Rust compiler
 (`compiler/idyllic/tests/boot.rs`) take every `.idl` file here as a program
-as well.
+as well, and run the packages.

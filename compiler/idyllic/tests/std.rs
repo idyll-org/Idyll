@@ -50,6 +50,25 @@ fn rejected(src: &str) -> Vec<String> {
     out.diagnostics.iter().map(|d| d.message.clone()).collect()
 }
 
+/// A type of a program's own is `Ord` by its `<` and no more said, as `Int`
+/// is. Whether that ends is judged by `Ord`'s own `compare`, which is another
+/// package's code: what it names of the prelude (`<`) is the prelude's, and
+/// not a definition of that package's that is as far along.
+#[test]
+fn a_type_is_ord_by_its_less_than() {
+    let w = "use Std.Cmp (Ord, compare, max)\nuse Std.Ordering (Ordering, isLess)\nuse Std.Ordering.Ordering.*\n\n\
+             data W = W Int\n\n\
+             instance PartialEq W where\n  W x == W y = x == y\n\n";
+    let by = |less: &str| format!("{w}instance PartialOrd W where\n{less}\n\ninstance Ord W where\n\n");
+    let own = by("  W x < W y = x < y");
+    assert_eq!(value(&format!("{own}(compare (W 1) (W 2), compare (W 2) (W 1), compare (W 1) (W 1))")), "(Less, Greater, Equal)");
+    assert_eq!(value(&format!("{own}max (W 1) (W 2)")), "W 2");
+    assert_eq!(value(&format!("{}compare (W 1) (W 2)", by("  W x < W y = False"))), "Equal");
+    // one whose `<` is by `compare`, which is by `<`, is not
+    let round = rejected(&format!("{}compare (W 1) (W 2)", by("  x < y = isLess (compare x y)")));
+    assert!(round.iter().any(|m| m.contains("may not terminate")), "{round:?}");
+}
+
 #[test]
 fn std_compiles_without_a_diagnostic() {
     let out = pipeline::check_package_with(&idyllic::stdlib::source(), pipeline::Deps::default(), &OPTS, false);
