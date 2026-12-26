@@ -24,7 +24,7 @@ are in `idyll-driver/src/package.rs`, `semver.rs`, `git.rs` and
   suggested.
 - `req 1: 1.0.0` where it was `none` (`semver.rs`).
 
-## 2. The type checker (branch `soundness`)
+## 2. The type checker (branch `soundness-holes`)
 
 Each has its programs in `compiler/idyllic/tests/`, `soundness.rs`,
 `soundness_ends.rs`, `soundness_nested.rs`, and `std.rs`.
