@@ -541,7 +541,7 @@ use Maybe.*"),
             "code written once for every integer type may still say `2`.",
         ],
         examples: &[
-            ok("double : {n : Type} -> Integer n => Mul n => n -> n
+            ok("double : {n : Type} -> Integer n => n -> n
 double k = 2 * k"),
             ok("(double 21, double (toUInt8 200), double (toInt16 4))"),
         ],

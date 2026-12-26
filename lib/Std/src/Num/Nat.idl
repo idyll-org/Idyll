@@ -23,8 +23,6 @@ plus (S n) m = S (plus n m)
 
 -- `n + m` is `plus n m`, as `Std.Ops`'s `Add` has it: so a length is
 -- written as it is said, `Vec (n + m) a`, and `Z + m` is `m` in a type.
--- (Not `*`: an instance takes its operands once each, as the primitives
--- do, and `times` uses its second more often than that.)
 @pub
 instance Add Nat where
   (+) = plus
@@ -40,6 +38,29 @@ minus : Nat -> Nat -> Nat
 minus n Z = n
 minus Z (S m) = Z
 minus (S n) (S m) = minus n m
+
+-- `n - m` is `minus n m`, so `2 - 5` is `Z`, and `n * m` is `times n m`.
+-- An operator takes its operands once each, as the primitives do, and those
+-- two use their second more often than that, or not at all, so it is given
+-- as a copy. In a type both compute as `minus` and `times` do, by the same
+-- equations, but for the copy: `S n * m` is `m` counted out again plus
+-- `n * m`. Where that is in the way, `minusIs` and `timesIs` below say that
+-- they are `minus` and `times`.
+@pub
+instance Sub Nat where
+  n - m = let [k] = copied m in minus n k
+
+@pub
+instance Mul Nat where
+  n * m = let [k] = copied m in times n k
+
+@pub
+instance Num Nat where
+
+-- `m` counted out again, to be used as often as wanted.
+copied : (m : [1] Nat) -> Nat []
+copied Z = [Z]
+copied (S m) = let [k] = copied m in [S k]
 
 @pub
 pred : Nat -> Nat
@@ -166,6 +187,19 @@ plusComm (S n) m = trans (cong S (plusComm n m)) (sym (plusSucc m n))
 plusAssoc : (n : Nat) -> (m : [0] Nat) -> (k : [0] Nat) -> Eq ((n + m) + k) (n + (m + k))
 plusAssoc Z m k = Refl
 plusAssoc (S n) m k = cong S (plusAssoc n m k)
+
+-- `-` and `*` are `minus` and `times` (see `instance Sub Nat`).
+@pub
+minusIs : (n : Nat) -> (m : Nat) -> Eq (n - m) (minus n m)
+minusIs n m = cong (minus n) (copiedIs m)
+
+@pub
+timesIs : (n : Nat) -> (m : Nat) -> Eq (n * m) (times n m)
+timesIs n m = cong (times n) (copiedIs m)
+
+copiedIs : (m : Nat) -> Eq (let [k] = copied m in k) m
+copiedIs Z = Refl
+copiedIs (S m) = cong S (copiedIs m)
 
 -- `Z` is no successor.
 @pub

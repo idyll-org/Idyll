@@ -1202,12 +1202,14 @@ fn shared_programs() -> Vec<(String, String)> {
     ]
 }
 
-/// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
-/// what it takes (about a minute, nearly all of it checking Std, which
-/// every run does now that the prelude is in it) and below what it took
-/// when it spelled them out (many minutes, or for ever), on its
-/// own, so that one that regresses is named and stopped; and then as this
-/// compiler checks it.
+/// [`shared_programs`] checked by IdyllBoot/ in no more than twice what it
+/// takes to check `1`, which is nearly all of what they take: Std, which
+/// every run checks now that the prelude is in it (a minute and a half on one
+/// machine, three on a slower one, so no number of seconds is right on
+/// both). It is far below what they took when it spelled them out (many
+/// minutes, or for ever). They run together, which checks Std once; and each
+/// on its own if that takes too long, so that one that regresses is named.
+/// And then as this compiler checks them.
 #[test]
 fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
     let programs = shared_programs();
@@ -1217,32 +1219,42 @@ fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
         for (file, text) in std_files() {
             std::fs::write(dir.join(file), text).expect("Std written");
         }
-        let most = std::time::Duration::from_secs(180);
+        let file = |name: &str| format!("{name}.idl");
+        std::fs::write(dir.join(file("one")), "1\n").expect("a program written");
         for (name, src) in &programs {
-            let file = format!("{name}.idl");
-            std::fs::write(dir.join(&file), src).expect("a program written");
-            let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
+            std::fs::write(dir.join(file(name)), src).expect("a program written");
+        }
+        // how long these take; `None` if they are not done within `most`
+        let checked = |names: &[&str], most: Option<std::time::Duration>| {
+            let out = std::fs::File::create(dir.join("dump.out")).expect("a file for the dump");
             let mut child = Command::new(&exe)
-                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt", &file])
+                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt"])
+                .args(names.iter().map(|name| file(name)))
                 .current_dir(&dir)
                 .stdout(out)
                 .spawn()
                 .expect("IdyllBoot/ starts");
             let start = std::time::Instant::now();
-            let status = loop {
+            loop {
                 if let Some(status) = child.try_wait().expect("IdyllBoot/ is waited for") {
-                    break status;
+                    assert!(status.success(), "IdyllBoot/ failed ({status}) on {names:?}");
+                    eprintln!("{names:?}: {:.2?}", start.elapsed());
+                    return Some(start.elapsed());
                 }
-                if start.elapsed() > most {
+                if most.is_some_and(|most| start.elapsed() > most) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = std::fs::remove_dir_all(&dir);
-                    panic!("IdyllBoot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
+                    return None;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
-            };
-            assert!(status.success(), "IdyllBoot/ failed ({status}) on {name}");
-            eprintln!("{name}: {:.2?}", start.elapsed());
+            }
+        };
+        let most = checked(&["one"], None).expect("no bound on it") * 2;
+        let names: Vec<&str> = programs.iter().map(|(name, _)| name.as_str()).collect();
+        if checked(&names, Some(most)).is_none() {
+            let long: Vec<&str> = names.iter().copied().filter(|name| checked(&[name], Some(most)).is_none()).collect();
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("IdyllBoot/ took more than {most:?}, twice what `1` takes, to check what it shares as Rust's checker does: {long:?} each on its own, of {names:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1885,8 +1897,10 @@ fn boot_lowers_as_this_compiler_does() {
 
 /// What the corpus has none of, lowered: the natives with no primitive
 /// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
-/// `make_ffi`), the runtime's tuples made and taken apart; and a nested
-/// type indexed by a sum, shown (`typer.rs`'s `apart`).
+/// `make_ffi`), the runtime's tuples made and taken apart; a nested type
+/// indexed by a sum, shown (`typer.rs`'s `apart`); Std's pipes; and small
+/// functions of a trait at a known instance, made the calls they make and
+/// not (`lower/wrappers.rs`).
 const LOWER_CORNERS: &[&str] = &[
     // a nested type indexed by a natural number written with an addition:
     // only `Zero` at the depth its index says (`nats_apart`)
@@ -1903,6 +1917,19 @@ const LOWER_CORNERS: &[&str] = &[
     // and where what is piped and what it is piped to both do something:
     // `x |> f` computes `x` first, `f <| x` computes `f` first
     "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
+    // a small function of a trait at a known instance, the call it makes
+    // (`lower/wrappers.rs`): `toUInt8` at `Int`, through another such, a
+    // superclass and a method the instance writes out, and given only what
+    // computes nothing
+    "trait Num a => Twice (a : Type) where\n  half : a -> a\n\ninstance Twice Int where\n  half n = n / 2\n\nback : {a : Type} -> Twice a => a -> a\nback x = half (x + x)\n\nagain : {a : Type} -> Twice a => a -> a\nagain x = half (back x)\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nf : Int -> UInt8\nf k = toUInt8 (k + 1)\n\ng : Int -> Int\ng n = again n + none n\n\n(f 3, g 3)\n",
+    // and where it stays the call it is: a body that does more than apply
+    // things, a method that is a function defined inside its instance, an
+    // instance with a field that computes, more than a few calls
+    "clamp : {a : Type} -> Integer a => a -> a\nclamp x = if x < 0 then 0 else x\n\ntrait Desc (a : Type) where\n  desc : a -> Int\n\ninstance Desc Int where\n  desc = go where\n    go : Int -> Int\n    go n = if n <= 0 then 5 else go (n - 1)\n\ndesc2 : {a : Type} -> Desc a => a -> Int\ndesc2 x = desc x\n\ntrait Unit (a : Type) where\n  one : a\n  plus3 : a -> a -> a -> a\n\ninstance Unit Int where\n  one = 6 / 6\n  plus3 x y z = x + y + z\n\nthree : {a : Type} -> Unit a => a -> a\nthree x = plus3 one one one\n\nd0 : {n : Type} -> Num n => n -> n\nd0 x = x + x\n\nd1 : {n : Type} -> Num n => n -> n\nd1 x = d0 x + d0 x\n\nd2 : {n : Type} -> Num n => n -> n\nd2 x = d1 x + d1 x\n\nd3 : {n : Type} -> Num n => n -> n\nd3 x = d2 x + d2 x\n\nd4 : {n : Type} -> Num n => n -> n\nd4 x = d3 x + d3 x\n\n(clamp (3 : Int), desc2 (3 : Int), three (0 : Int), d4 (1 : Int))\n",
+    // and where what it is given would be computed at another time, or
+    // twice, or never: a method that does something before it is given all
+    // its arguments, an argument it drops
+    "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2) + none (say 3)))\n",
 ];
 
 #[test]

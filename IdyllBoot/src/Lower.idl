@@ -50,6 +50,7 @@ use Eval as E
 use Value.Value (Universe, LitTy, Flex, Rigid, Unsup, Shared, Delayed)
 use Link (prepared, spineOf, nthL)
 use Pipes (direct)
+use Wrappers (unwrapped)
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
@@ -4879,19 +4880,31 @@ listLiteral l c items =
 -- How many erased (implicit) arguments a native takes before the ones it
 -- takes at run time: its type's leading implicit binders.
 nativeParams : (l : Lw) -> (u : Int) -> Int ! Checks
-nativeParams l u =
-  case Y.constantTy l.lwTy u of
-    Just t -> implicitsOf l t
+nativeParams l u = paramsOfNative l.lwTy u
+
+paramsOfNative : (ty : Typer) -> (u : Int) -> Int ! Checks
+paramsOfNative ty u =
+  case Y.constantTy ty u of
+    Just t -> implicitsOf ty t
     Nothing -> 0
 
-implicitsOf : (l : Lw) -> (t : Value) -> Int ! Checks
-implicitsOf l t =
-  case E.force l.lwTy.tyTc t of
+implicitsOf : (ty : Typer) -> (t : Value) -> Int ! Checks
+implicitsOf ty t =
+  case E.force ty.tyTc t of
     Value.Pi x ic g it d cod ->
       (case ic of
-        Implicit -> 1 + implicitsOf l (E.apply l.lwTy.tyTc cod (V.vvar 0 x))
+        Implicit -> 1 + implicitsOf ty (E.apply ty.tyTc cod (V.vvar 0 x))
         _ -> 0)
     _ -> 0
+
+-- How many arguments, erased ones too, the native `u` is given before it
+-- does anything, if it is one (what `Wrappers.unwrapped` asks of the
+-- natives).
+nativeTakes : (ty : Typer) -> (u : Int) -> Maybe Int ! Checks
+nativeTakes ty u =
+  case Y.nativeName ty u of
+    Just nn -> Just (paramsOfNative ty u + nativeArity nn + nativeProofs nn)
+    Nothing -> Nothing
 
 -- A numeric native's type and operation, by its name: `int8Add` is
 -- `Int8`'s `Add`.
@@ -7691,17 +7704,19 @@ loweredMarked ck0 mark =
   case prepared ck0 of
     Nothing -> Text "(no expression)"
     Just (ck1, program1, live1) ->
-      (case direct ck1 program1 live1 of
-        (ck, program, live) ->
-          let ty = newTyper ck.ckTc ck.ckCtx
-          in let learned =
-                   Learned {
-                     lnWants = newRef M.empty,
-                     lnKnown = newRef M.empty,
-                     lnCopies = newRef M.empty,
-                     lnAgain = newRef False
-                   }
-          in roundsFrom ck ty learned program live mark 0)
+      (case unwrapped ck1 program1 live1 (nativeTakes (newTyper ck1.ckTc ck1.ckCtx)) of
+        (ck2, program2, live2) ->
+          (case direct ck2 program2 live2 of
+            (ck, program, live) ->
+              let ty = newTyper ck.ckTc ck.ckCtx
+              in let learned =
+                       Learned {
+                         lnWants = newRef M.empty,
+                         lnKnown = newRef M.empty,
+                         lnCopies = newRef M.empty,
+                         lnAgain = newRef False
+                       }
+              in roundsFrom ck ty learned program live mark 0))
 
 roundsFrom
    : (ck : Checked)

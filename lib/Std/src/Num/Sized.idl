@@ -179,6 +179,8 @@ instance Display Int8 where
 instance Debug Int8 where
   debug = int8Show
 
+instance Num Int8 where
+
 instance Integer Int8 where
   toInt = int8ToInt
   toFloat = int8ToFloat
@@ -261,6 +263,8 @@ instance Display Int16 where
 
 instance Debug Int16 where
   debug = int16Show
+
+instance Num Int16 where
 
 instance Integer Int16 where
   toInt = int16ToInt
@@ -345,6 +349,8 @@ instance Display Int32 where
 instance Debug Int32 where
   debug = int32Show
 
+instance Num Int32 where
+
 instance Integer Int32 where
   toInt = int32ToInt
   toFloat = int32ToFloat
@@ -427,6 +433,8 @@ instance Display UInt8 where
 
 instance Debug UInt8 where
   debug = uint8Show
+
+instance Num UInt8 where
 
 instance Integer UInt8 where
   toInt = uint8ToInt
@@ -511,6 +519,8 @@ instance Display UInt16 where
 instance Debug UInt16 where
   debug = uint16Show
 
+instance Num UInt16 where
+
 instance Integer UInt16 where
   toInt = uint16ToInt
   toFloat = uint16ToFloat
@@ -593,6 +603,8 @@ instance Display UInt32 where
 
 instance Debug UInt32 where
   debug = uint32Show
+
+instance Num UInt32 where
 
 instance Integer UInt32 where
   toInt = uint32ToInt
@@ -677,6 +689,8 @@ instance Display UInt64 where
 instance Debug UInt64 where
   debug = uint64Show
 
+instance Num UInt64 where
+
 instance Integer UInt64 where
   toInt = uint64ToInt
   toFloat = uint64ToFloat
@@ -752,6 +766,8 @@ float32ToFloat : Float32 -> Float
 @pub
 @native
 float32Floor : Float32 -> Int
+
+instance Num Float32 where
 
 instance Floating Float32 where
   toFloat64 = float32ToFloat

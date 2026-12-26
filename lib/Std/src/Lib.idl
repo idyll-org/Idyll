@@ -16,7 +16,7 @@
 --   Ops               a trait for each arithmetic operator: Add, Sub, Mul,
 --                     Divide, Rem
 --   Display, Debug    a value as text: for its reader, and for its writer
---   Num               Integer and Floating, what the number types share
+--   Num               Num, Integer and Floating, what the number types share
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
 --   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
 --                     in Idyll, from the four operations

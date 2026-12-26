@@ -30,7 +30,7 @@ use Std.Test (assertEq, assertTrue)
 -- Written once, for any integer type: a literal is read at whichever it
 -- is (`fromInt`, `Integer`'s).
 @terminating
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n
+factorial : {n : Type} -> Integer n => n -> n
 factorial k = if k == 0 then 1 else k * factorial (k - 1)
 
 -- --- mutation in place -------------------------------------------------------
