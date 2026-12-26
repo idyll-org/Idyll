@@ -142,7 +142,9 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- it named its own things with (from `mfirst` up to `mnext`), what it gives
 -- the packages that depend on it, and what C may call (`@export`), each
 -- with the name C calls it by; and the files `includeStr` embedded, each
--- path as read, with its text.
+-- path as read, with its text. And the instances of those `@terminating`
+-- (`terminating` in `mbinds`) that nothing vouches for, which are judged as
+-- any definition is (`hir::Module::judged`), which the dump does not write.
 @pub
 record HModule = {
   mdatas : List HData,
@@ -162,7 +164,8 @@ record HModule = {
   mnames : PackageNames,
   mexports : List (Int, String),
   membedded : List (String, String),
-  mmatchPatterns : List Int
+  mmatchPatterns : List Int,
+  mjudged : List Int
 }
 
 -- What a package gives the packages that depend on it, for their `use`s

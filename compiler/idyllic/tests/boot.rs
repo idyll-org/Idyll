@@ -1039,6 +1039,54 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     );
 }
 
+/// The holes in the checker the tests of `soundness.rs`,
+/// `soundness_ends.rs` and `soundness_nested.rs` close, which the corpus
+/// has none of: what an alternative, a handler's clause or a `let` leaves
+/// of effects told by what is bound in it; an instance not seen to end, and
+/// a call made of what a function throws away; and a recursion inside
+/// another, known by what is around it, in a type and in what it shows.
+/// Checked as [`TYPE_CORNERS`] are, after them.
+const SOUNDNESS_CORNERS: &[&str] = &[
+    // an effect that names what is bound inside (`soundness.rs`)
+    "effect State (s : Type) where\n  get : () -> s\n  put : s -> ()\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> (t -> Int) -> Pack\n\nuse Pack.*\n\nf : Pack -> Pack -> Int\nf p q = (handle ((case p of Mk x g -> let u = put x in 1) + (case q of Mk y g -> g (get ()))) with\n  return x -> \\s -> x\n  get _ k -> \\s -> k s s\n  put s k -> \\r -> k () s) 0\n\nf (Mk 7 (\\n -> n)) (Mk \"hello\" stringByteLength)\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Run : Type 1 where\n  Go : {e : Effect} -> (() -> Int ! e) -> Run\n\nf : Run -> Int\nf r = case r of Run.Go g -> g ()\n\nf (Run.Go (\\u -> ask ()))\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Same : Int -> Int -> Type where\n  Refl : {x : Int} -> Same x x\n\nf : () -> Int ! Ask\nf u = let [n] = [ask ()] in let [m] = [ask ()] in let p = (Same.Refl : Same n m) in m - n\n\nhandle f () with\n  ask _ k -> k 1\n",
+    "effect At (n : Int) where\n  at : () -> Int\n\neffect Pick where\n  pick : Int -> Int\n\nf : () -> Int\nf u = handle (handle pick 3 with\n    pick n k -> at {n} ()) with\n  at _ k -> 1\n\nf ()\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Same : Int -> Int -> Type where\n  Refl : {x : Int} -> Same x x\n\nf : () -> Int ! Ask\nf u = let p = (let [n] = ([ask ()] : Int []) in (Same.Refl : Same n n)) in 1\n\nhandle f () with\n  ask _ k -> k 1\n",
+    "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> Pack\n\nuse Pack.*\n\npack : Int -> Pack\npack n = Mk \"hello\"\n\nf : Pack -> Int\nf p = handle (case p of Mk x -> throw Nothing) with\n  throw e k -> case e of { Nothing -> 1; Just n -> n + 1 }\n\nf (pack 0)\n",
+    "effect Ask where\n  ask : () -> Int\n\ndata Run : Type 1 where\n  Go : {e : Effect} -> (() -> Int ! e) -> Run\n\nf : Run -> Int\nf r = handle (case r of Run.Go g -> g ()) with\n  ask _ k -> k 1\n\nf (Run.Go (\\u -> ask ()))\n",
+    "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> Pack\n\nuse Pack.*\n\npack : Int -> Pack\npack n = Mk \"hello\"\n\nf : Pack -> Int\nf p = handle (1 + (let (Mk x) = pack 1 in throw x)) with\n  throw e k -> k e\n\nf (pack 0)\n",
+    "effect At (n : Int) where\n  at : () -> Int\n\nf : (Int, Int) -> Int\nf p = handle ((\\(a, b) -> at {a} ()) p) with\n  at _ k -> 1\n\nf (1, 2)\n",
+    // instances not seen to end, and calls thrown away (`soundness_ends.rs`)
+    "trait Two (a : Type) where\n  one : a -> Int\n  two : a -> Int\n  one x = two x\n  two x = one x\n\ninstance Two Int where\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ntrait Run (a : Type) where\n  run : a -> Int ! Div\n\nloop : N -> Int ! Div\nloop n = run n\n\ninstance Run N where\n  run n = loop n\n",
+    "data N = Z | S N\n\nuse N.*\n\ncall : {b : Type} -> (N -> b) -> N -> b\ncall k n = go n\n  where\n    go : N -> b\n    go Z = k (S n)\n    go (S m) = go m\n\nf : N -> Int\nf Z = 0\nf (S n) = call f n\n",
+    "data N = Z | S N\n\nuse N.*\n\nfirst : {a b : Type} -> a -> b -> a\nfirst x y = x\n\nf : N -> Int\nf Z = 0\nf (S n) = first 3 (f (S n))\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ncall : {a b : Type} -> N -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\neach : {a b : Type} -> (a -> b) -> List a -> List b\neach f Nil = Nil\neach f (x :: xs) = f x :: each f xs\n\njoin : List String -> String\njoin Nil = \"\"\njoin (x :: xs) = x ++ join xs\n\ncall2 : {a b : Type} -> N -> (a -> a -> b) -> a -> a -> b\ncall2 Z f x y = f y y\ncall2 (S n) f x y = call2 n f y x\n\ntrait P (a : Type) where\n  p : a -> a -> Int\n\ninstance P N where\n  p (S a) (S b) = call2 Z p a (S b)\n  p a b = 0\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\nf : Int -> Void\nf n = magic n\n\ninstance Magic Void where\n  magic n = f n\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\n@terminating\ninstance Magic Void where\n  magic n = magic n\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ndata A = A B\n\ndata B = B A\n\ninstance Down A where\n  down a = down (B.B a)\n\ninstance Down B where\n  down b = down (A.A b)\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ntrait Eq (a : Type) where\n  eq : a -> a -> Bool\n\ntrait Eq a => Cmp (a : Type) where\n  cmp : a -> a -> Int\n  same : a -> a -> Bool\n  same x y = eq x y\n\ninstance Eq N where\n  eq x y = cmp x y == 0\n\ninstance Cmp N where\n  cmp Z Z = 0\n  cmp (S a) (S b) = cmp a b\n  cmp a b = 1\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\ntrait M (a : Type) where\n  m : a -> N -> Int\n\ninstance M Int where\n  m x n = go n\n    where\n      go : N -> Int\n      go Z = x\n      go (S k) = 1 + m x n\n",
+    "trait Run (a : Type) where\n  run : a -> Int ! Div\n\ninstance Run Int where\n  run n = run n\n",
+    "data Void\n\ndata N = Z | S N\n\nuse N.*\n\ntrait Magic (a : Type) where\n  magic : Int -> a\n\ntrait Down (a : Type) where\n  down : a -> Void\n\n@terminating\ninstance mv : Magic Void where\n  magic n = magic @{mv} n\n",
+    "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (a, T.L)\n",
+    "trait Run (a : Type) where\n  run : a -> Int ! Div\n\ninstance Run Int where\n  run n = go n\n    where\n      go : Int -> Int ! Div\n      go k = run k\n",
+    "trait Show (a : Type) where\n  show : a -> String\n\ninstance Show Int where\n  show n = showInt n\n\ninstance Show a => Show (List a) where\n  show Nil = \"\"\n  show (x :: xs) = show x ++ show xs\n\ndata A = A (List B)\n\ndata B = B (List A)\n\ninstance Show A where\n  show (A.A bs) = show bs\n\ninstance Show B where\n  show b = show (A.A (b :: Nil) :: Nil)\n",
+    "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (b, b)\n",
+    "data N = Z | S N\n\nuse N.*\n\ndata T = L | P T T\n\nside : N -> (T, T) -> Int\nside Z (a, b) = f a + f b\nside (S n) p = side n p\n\nf : T -> Int\nf T.L = 0\nf (T.P a b) = side (S Z) (a, b)\n",
+    // a recursion inside another, known by what is around it (`soundness_nested.rs`)
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata T = A | B | C\n\nuse T.*\n\ntrait Num2 (a : Type) where\n  num : Nat2\n\ninstance ia : Num2 Int where\n  num = Z\n\ninstance ib : Num2 Int where\n  num = S Z\n\ntrait Tr (a : Type) where\n  base : a -> Nat2\n  f : a -> Nat2 -> Nat2\n  f x m = let { g : Nat2 -> Nat2; g Z = base x; g (S k) = g k } in g m\n\ninstance Tr T where\n  base _ = Z\n\ninstance Tr Nat2 where\n  base _ = S Z\n\ne : (m : Nat2) -> Same (f A m) (f Z m)\ne m = Same.Refl\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\nap : (Nat2 -> Void) -> Nat2 -> Void\nap k n = go n\n  where\n    go : Nat2 -> Void\n    go Z = k n\n    go (S m) = go m\n\nf : Nat2 -> Void\nf n = ap f n\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\nf : Nat2 -> Nat2 -> Nat2\nf n m = let { g : Nat2 -> Nat2; g Z = n; g (S k) = g k } in g m\n\ne : (m : Nat2) -> Same (f Z m) (f (S Z) m)\ne m = Same.Refl\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\neffect Choose where\n  @many flip : () -> Nat2\n\ncall : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\nr = handle (let n = flip () in let { g : Nat2 -> Nat2; g Z = n; g (S m) = call m g m } in Sg.Sg (g Z) Same.Refl) with\n  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }\n\ncase r of { (a, b) -> b }\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata D : Type where\n  MkD : let { f : Nat2 -> Type; f Z = D; f (S m) = f m } in (n : Nat2) -> f n -> D\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\neffect Choose where\n  @many flip : () -> Nat2\n\ncall : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\ncase (handle (let n = flip () in let { g : Nat2 -> Nat2; g Z = n; g (S m) = call m g m } in Sg.Sg (g Z) Same.Refl) with\n  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }\n) of { (a, b) -> b }\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata T = A | B | C\n\nuse T.*\n\ntrait Num2 (a : Type) where\n  num : Nat2\n\ninstance ia : Num2 Int where\n  num = Z\n\ninstance ib : Num2 Int where\n  num = S Z\n\ntrait Tr (a : Type) where\n  base : a -> Nat2\n  f : a -> Nat2 -> Nat2\n  f x m = let { g : Nat2 -> Nat2; g Z = base x; g (S k) = g k } in g m\n\ninstance Tr T where\n  base _ = Z\n\ninstance Tr Nat2 where\n  base _ = S Z\n\ne : (m : Nat2) -> Same (f A m) (f A m)\ne m = Same.Refl\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\neffect E where\n  get : let { f : Nat2 -> Type; f Z = (() -> Void ! E) -> Void; f (S m) = f m } in (n : Nat2) -> f n -> Void\n",
+    "data Void\n\ndata Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Same x x\n\ndata Sg : Nat2 -> Type where\n  Sg : {t : Nat2} -> (r : Nat2) -> Same r t -> Sg t\n\neffect Choose where\n  @many flip : () -> Nat2\n\ncall : {a b : Type} -> Nat2 -> (a -> b) -> a -> b\ncall Z f x = f x\ncall (S n) f x = call n f x\n\nf : () -> Int\nf u = case (handle (let n = flip () in let { g : Nat2 -> Nat2; g Z = n; g (S m) = g m } in Sg.Sg (g Z) Same.Refl) with\n  return x -> (x, 0)\n  flip _ k -> case k Z of { (a, u) -> case k (S Z) of { (b, w) -> (a, 1) } }\n) of { (a, b) -> b }\n",
+];
+
 #[test]
 fn boot_checks_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> = TYPE_CORNERS
@@ -1046,6 +1094,7 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         .chain(VIEW_CORNERS)
         .map(|src| src.to_string())
         .chain(NAT_CORNERS.iter().map(|src| format!("{NATS}{src}")))
+        .chain(SOUNDNESS_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src))
         .collect();
@@ -1307,6 +1356,24 @@ const STD_VEC_CORNERS: &[&str] = &[
     "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",
 ];
 
+/// The holes in the checker `soundness_ends.rs` and `std.rs` close with
+/// Std: instances of Std's traits that call Std's functions, which are
+/// followed into; and a handler that resumes its operation more than once
+/// while a linear value is held. Checked as [`PACKAGE_CORNERS`] are, after
+/// them.
+const SOUNDNESS_STD_CORNERS: &[&str] = &[
+    "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug (L.reverse ks))\n",
+    "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\n@terminating\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug (L.reverse ks))\n",
+    "use Std.Collections.List as L\nuse Std.String as Str\n\ndata X = Leaf String | Node String (List X)\n\ninstance Debug X where\n  debug (X.Leaf s) = s\n  debug (X.Node s ks) = s ++ Str.join \",\" (L.map debug ks)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\ng : () -> Tree\ng u = let m = new 2 0 in handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\ng ()\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = let t = \\(u : ()) -> if flip () then freeze (write m 0 1) else freeze m in handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then () else ()) with\n  return u -> Tree.Leaf (freeze (write m 0 1))\n  flip _ k -> Tree.Node (k True) (k False)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (m : MArray Int) -> Tree\nf m = run (\\u -> if flip () then freeze (write m 0 1) else freeze m)\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : (m : MArray Int) -> Tree\nf m = handle (if flip () then freeze (write m 0 1) else freeze m) with\n  return x -> Tree.Leaf x\n  flip _ k -> k True\n\nf (new 2 0)\n",
+    "use Std.Collections.MArray (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n",
+];
+
 #[test]
 fn boot_checks_programs_with_std_as_this_compiler_does() {
     let files = std_files();
@@ -1314,6 +1381,7 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         .iter()
         .map(|src| src.to_string())
         .chain(STD_VEC_CORNERS.iter().map(|src| format!("{STD_VEC}{src}")))
+        .chain(SOUNDNESS_STD_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("package-corner-{i:02}"), src))
         .collect();

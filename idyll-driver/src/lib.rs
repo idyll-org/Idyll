@@ -46,6 +46,7 @@ pub mod std_copy;
 pub mod target;
 pub mod testing;
 pub mod toml_text;
+pub mod tour;
 pub mod update;
 pub mod user_dirs;
 pub mod viewer;
