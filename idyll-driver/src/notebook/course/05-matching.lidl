@@ -33,7 +33,7 @@ use Vec.*
 ## Your turn
 
 Define `tail : Vec (S n) a -> Vec n a`: all but the first element. Fill in
-the goal `?rest`: edit the cell below (`Enter`), then check it with
+the goal `?rest`: move into the cell below and press `i`, then check it with
 `Space L k`.
 
 ```idyll id=exercise
