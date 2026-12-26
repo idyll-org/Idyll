@@ -1,0 +1,24 @@
+---
+source: tests/tools/snapshots.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test tools"
+---
+a name begun: mine = dou$
+  double  (_ : [1] Int) -> Int
+
+after a module's dot: mine = L.fil$
+  filter  {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> List a -> List a ! e
+  filterMap  {e : Effect} -> {a : Type} -> {b : Type} -> (a -> Maybe b ! e) -> List a -> List b ! e
+
+after a pipe: mine = all |> $
+  map  {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> List a -> List b ! e
+  arrayFromList  {a : Type} -> (_ : [1] List a) -> Array a
+  debugElements  {a : Type} -> {auto d : Debug a} -> (xs : List a) -> String
+  debugItems  {a : Type} -> {auto d : Debug a} -> (xs : List a) -> String
+  Err  {e : Type} -> {a : Type} -> (_ : [1] e) -> Result e a
+  Just  {a : Type} -> (_ : [1] a) -> Maybe a
+
+a type begun: other : Sh$
+  Shape  Type
+  showInt  (n : Int) -> String
+
+in a use: use Shapes (S$)

@@ -30,7 +30,12 @@ idyllic-typecheck = { path = "../compiler/idyllic-typecheck" }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+# the driver's tools: the language server, the build, the lock (tests/tools)
+idyll-driver = { path = "../idyll-driver" }
 idyllic-lint = { path = "../compiler/idyllic-lint" }
+# with no `cargo insta`: INSTA_UPDATE=always writes them (docs/TESTING.md)
+insta = { version = "1.49", default-features = false }
+serde_json = "1"
 
 # Many programs a test: optimised, and with the checks a debug build has. An
 # index that wraps is a wrong answer in a release and a panic here.

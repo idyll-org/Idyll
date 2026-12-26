@@ -73,7 +73,8 @@ pub fn mutant(most: usize) -> impl Strategy<Value = Mutant> {
         .prop_map(|(seed, edits)| Mutant { seed: seed.index(seeds::short().len()), edits })
 }
 
-fn edit() -> impl Strategy<Value = Edit> {
+/// Any one change.
+pub fn edit() -> impl Strategy<Value = Edit> {
     let place = 0usize..100_000;
     let what = 0..WORDS.len();
     prop_oneof![
