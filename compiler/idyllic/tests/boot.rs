@@ -1202,12 +1202,14 @@ fn shared_programs() -> Vec<(String, String)> {
     ]
 }
 
-/// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
-/// what it takes (about a minute, nearly all of it checking Std, which
-/// every run does now that the prelude is in it) and below what it took
-/// when it spelled them out (many minutes, or for ever), on its
-/// own, so that one that regresses is named and stopped; and then as this
-/// compiler checks it.
+/// [`shared_programs`] checked by IdyllBoot/ in no more than twice what it
+/// takes to check `1`, which is nearly all of what they take: Std, which
+/// every run checks now that the prelude is in it (a minute and a half on one
+/// machine, three on a slower one, so no number of seconds is right on
+/// both). It is far below what they took when it spelled them out (many
+/// minutes, or for ever). They run together, which checks Std once; and each
+/// on its own if that takes too long, so that one that regresses is named.
+/// And then as this compiler checks them.
 #[test]
 fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
     let programs = shared_programs();
@@ -1217,32 +1219,42 @@ fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
         for (file, text) in std_files() {
             std::fs::write(dir.join(file), text).expect("Std written");
         }
-        let most = std::time::Duration::from_secs(180);
+        let file = |name: &str| format!("{name}.idl");
+        std::fs::write(dir.join(file("one")), "1\n").expect("a program written");
         for (name, src) in &programs {
-            let file = format!("{name}.idl");
-            std::fs::write(dir.join(&file), src).expect("a program written");
-            let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
+            std::fs::write(dir.join(file(name)), src).expect("a program written");
+        }
+        // how long these take; `None` if they are not done within `most`
+        let checked = |names: &[&str], most: Option<std::time::Duration>| {
+            let out = std::fs::File::create(dir.join("dump.out")).expect("a file for the dump");
             let mut child = Command::new(&exe)
-                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt", &file])
+                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt"])
+                .args(names.iter().map(|name| file(name)))
                 .current_dir(&dir)
                 .stdout(out)
                 .spawn()
                 .expect("IdyllBoot/ starts");
             let start = std::time::Instant::now();
-            let status = loop {
+            loop {
                 if let Some(status) = child.try_wait().expect("IdyllBoot/ is waited for") {
-                    break status;
+                    assert!(status.success(), "IdyllBoot/ failed ({status}) on {names:?}");
+                    eprintln!("{names:?}: {:.2?}", start.elapsed());
+                    return Some(start.elapsed());
                 }
-                if start.elapsed() > most {
+                if most.is_some_and(|most| start.elapsed() > most) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = std::fs::remove_dir_all(&dir);
-                    panic!("IdyllBoot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
+                    return None;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
-            };
-            assert!(status.success(), "IdyllBoot/ failed ({status}) on {name}");
-            eprintln!("{name}: {:.2?}", start.elapsed());
+            }
+        };
+        let most = checked(&["one"], None).expect("no bound on it") * 2;
+        let names: Vec<&str> = programs.iter().map(|(name, _)| name.as_str()).collect();
+        if checked(&names, Some(most)).is_none() {
+            let long: Vec<&str> = names.iter().copied().filter(|name| checked(&[name], Some(most)).is_none()).collect();
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("IdyllBoot/ took more than {most:?}, twice what `1` takes, to check what it shares as Rust's checker does: {long:?} each on its own, of {names:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

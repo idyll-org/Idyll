@@ -34,6 +34,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Char", include_str!("../../../lib/Std/src/Char.idl")),
     ("Cmp", include_str!("../../../lib/Std/src/Cmp.idl")),
     ("Collections.Array", include_str!("../../../lib/Std/src/Collections/Array.idl")),
+    ("Collections.Graph", include_str!("../../../lib/Std/src/Collections/Graph.idl")),
     ("Collections.HashMap", include_str!("../../../lib/Std/src/Collections/HashMap.idl")),
     ("Collections.HashTable", include_str!("../../../lib/Std/src/Collections/HashTable.idl")),
     ("Collections.List", include_str!("../../../lib/Std/src/Collections/List.idl")),

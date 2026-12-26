@@ -13,6 +13,7 @@ stdSources =
     ("Char", includeStr "../../lib/Std/src/Char.idl") ::
     ("Cmp", includeStr "../../lib/Std/src/Cmp.idl") ::
     ("Collections.Array", includeStr "../../lib/Std/src/Collections/Array.idl") ::
+    ("Collections.Graph", includeStr "../../lib/Std/src/Collections/Graph.idl") ::
     ("Collections.HashMap", includeStr "../../lib/Std/src/Collections/HashMap.idl") ::
     ("Collections.HashTable", includeStr "../../lib/Std/src/Collections/HashTable.idl") ::
     ("Collections.List", includeStr "../../lib/Std/src/Collections/List.idl") ::

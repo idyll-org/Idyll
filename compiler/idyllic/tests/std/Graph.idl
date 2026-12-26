@@ -1,0 +1,497 @@
+-- Tests of `Std.Collections.Graph`: what it answers for graphs small enough
+-- to work out by hand, and what holds of any graph, against the plainest way
+-- of working the same thing out. Each check that fails says which it was.
+
+use Std.Collections.Graph (Graph)
+use Std.Collections.Graph as G
+use Std.Collections.UnionFind (UnionFind)
+use Std.Collections.UnionFind as UF
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Collections.List as L
+use Std.Bool (not)
+use Std.Maybe as Maybe
+use Std.Hash (hash)
+use Std.Num.Nat (fromInt)
+use Std.Sort (sort)
+use Std.Test (assertEq, assertTrue, failure)
+use Std.Test.Property as P
+use Std.Tuple (fst, snd)
+
+-- --- the plainest way of each --------------------------------------------------
+
+upTo : Int -> List Int
+upTo n = G.vertices (G.make n ())
+
+has : Int -> List Int -> Bool
+has x xs = L.any (\(y : Int) -> x == y) xs
+
+-- Everything `seen` leads to, `seen` too: one step more until there is none.
+@terminating
+closure : Graph () -> List Int -> List Int
+closure g seen =
+  let next =
+        L.filter (\(v : Int) -> not (has v seen)) (L.concatMap (\(v : Int) ->
+          G.successors v g) seen)
+  in case next of
+    Nil -> sort seen
+    v :: rest -> closure g (v :: seen)
+
+leads : Graph () -> Int -> Int -> Bool
+leads g u v = has v (closure g (u :: Nil))
+
+-- Depth-first search by recursion: what was seen, the latest first, and what
+-- was finished, the latest first.
+@terminating
+visit : Graph () -> (List Int, List Int) -> Int -> (List Int, List Int)
+visit g (seen, done) v
+  | has v seen = (seen, done)
+  | otherwise =
+    case L.foldl (visit g) (v :: seen, done) (G.successors v g) of
+      (seen2, done2) -> (seen2, v :: done2)
+
+-- Tarjan's algorithm as it is written in books, and in IdyllBoot/: what each
+-- vertex's number and low link are, the stack, and the components so far.
+data Tarjan = Tarjan (List (Int, Int)) (List (Int, Int)) (List Int) (List (List Int))
+
+numberOf : Int -> List (Int, Int) -> Maybe Int
+numberOf v ns = L.lookup (\(a : Int) (b : Int) -> a == b) v ns
+
+lowOf : Int -> Tarjan -> Int
+lowOf v (Tarjan.Tarjan index low stack out) = Maybe.withDefault 0 (numberOf v low)
+
+lower : Int -> Int -> Tarjan -> Tarjan
+lower v x (Tarjan.Tarjan index low stack out) =
+  let old = Maybe.withDefault x (numberOf v low)
+  in Tarjan.Tarjan index ((v, if x < old then x else old) :: low) stack out
+
+@terminating
+textbook : Graph () -> Tarjan -> Int -> Tarjan
+textbook g (Tarjan.Tarjan index low stack out) v =
+  let i = L.length index
+      start = Tarjan.Tarjan ((v, i) :: index) ((v, i) :: low) (v :: stack) out
+  in case L.foldl (textbookEdge g v) start (G.successors v g) of
+    Tarjan.Tarjan index2 low2 stack2 out2
+      | Maybe.withDefault 0 (numberOf v low2) == i ->
+        case popTo v Nil stack2 of (c, rest) -> Tarjan.Tarjan index2 low2 rest (c :: out2)
+      | otherwise -> Tarjan.Tarjan index2 low2 stack2 out2
+
+@terminating
+textbookEdge : Graph () -> Int -> Tarjan -> Int -> Tarjan
+textbookEdge g v t@(Tarjan.Tarjan index low stack out) w =
+  case numberOf w index of
+    Nothing -> let t2 = textbook g t w in lower v (lowOf w t2) t2
+    Just iw
+      | has w stack -> lower v iw t
+      | otherwise -> t
+
+popTo : Int -> List Int -> List Int -> (List Int, List Int)
+popTo v c Nil = (c, Nil)
+popTo v c (w :: rest)
+  | w == v = (w :: c, rest)
+  | otherwise = popTo v (w :: c) rest
+
+textbookAll : Graph () -> List (List Int)
+textbookAll g =
+  let step =
+        \(t : Tarjan) (v : Int) ->
+          case t of
+            Tarjan.Tarjan index low stack out ->
+              case numberOf v index of { Nothing -> textbook g t v; Just i -> t }
+  in case L.foldl step (Tarjan.Tarjan Nil Nil Nil Nil) (G.vertices g) of
+    Tarjan.Tarjan index low stack out -> L.reverse out
+
+-- The first vertex left that nothing left leads to, over and over; and what
+-- is left when there is none.
+@terminating
+readyFirst : Graph () -> List Int -> List Int -> (List Int, List Int)
+readyFirst g left done =
+  let waits = \(v : Int) -> L.any (\(u : Int) -> has v (G.successors u g)) left
+  in case L.find (\(v : Int) -> not (waits v)) left of
+    Just v -> readyFirst g (L.filter (\(u : Int) -> u != v) left) (v :: done)
+    Nothing -> (L.reverse done, left)
+
+-- How many steps from `u` to `v`, trying 0, 1, 2 and so on.
+@terminating
+stepsTo : Graph () -> List Int -> Int -> Int -> Maybe Int
+stepsTo g at v k
+  | has v at = Just k
+  | k > G.size g = Nothing
+  | otherwise = stepsTo g (L.concatMap (\(u : Int) -> once (G.successors u g)) (once at)) v (k + 1)
+
+once : List Int -> List Int
+once xs = L.foldr (\(x : Int) (acc : List Int) -> if has x acc then acc else x :: acc) Nil xs
+
+placeOf : Int -> List (List Int) -> Int -> Int
+placeOf v Nil i = 0 - 1
+placeOf v (c :: rest) i
+  | has v c = i
+  | otherwise = placeOf v rest (i + 1)
+
+-- Whether each vertex has an edge to the one after it.
+@terminating
+linked : Graph () -> List Int -> Bool
+linked g Nil = True
+linked g (u :: Nil) = True
+linked g (u :: v :: rest) = G.hasEdge u v g and linked g (v :: rest)
+
+-- --- graphs --------------------------------------------------------------------
+
+-- 0 -> 1 -> 2 -> 0, 2 -> 3, 3 -> 4 -> 3, and 5 -> 5; 6 alone.
+seven : Graph ()
+seven = G.fromEdges 7 ((0, 1) :: (1, 2) :: (2, 3) :: (2, 0) :: (3, 4) :: (4, 3) :: (5, 5) :: Nil)
+
+-- Getting dressed: nothing goes round.
+dressing : Graph String
+dressing =
+  G.fromKeyed (("shoes", Nil)
+    :: ("trousers", "shoes" :: "belt" :: Nil)
+    :: ("belt", "jacket" :: Nil)
+    :: ("jacket", Nil)
+    :: ("shirt", "belt" :: "tie" :: "scarf" :: Nil)
+    :: ("tie", "jacket" :: Nil)
+    :: Nil)
+
+-- Up to nine vertices, and edges between them, now and then from or to one
+-- there is not. (Now and then a graph with more in it than a vector keeps in
+-- one piece, too.)
+anyEdges : () -> (Int, List (Int, Int)) ! P.Gen
+anyEdges u =
+  let n = P.between 0 10
+      es = P.vector 24 (\(w : ()) -> (P.between (0 - 1) (n + 1), P.between (0 - 1) (n + 1)))
+  in (n, V.toList es)
+
+anyGraph : () -> Graph () ! P.Gen
+anyGraph u = case anyEdges () of (n, es) -> G.fromEdges n es
+
+every : (Graph () -> () ! {P.Gen, Test}) -> () ! Test
+every prop = P.forAll anyGraph prop
+
+-- As many edges as asked for among `n` vertices, from the smaller to the
+-- larger, and then each vertex given another number: a graph with no cycle,
+-- whose order is not its numbers'.
+@terminating
+acyclicEdges : Int -> Int -> List (Int, Int) -> List (Int, Int) ! P.Gen
+acyclicEdges n m acc
+  | m <= 0 = acc
+  | otherwise =
+    let u = P.between 0 (n - 1)
+        v = P.between (u + 1) n
+    in acyclicEdges n (m - 1) ((u * 77 % n, v * 77 % n) :: acc)
+
+-- (77 and 60 have no factor in common, so no two numbers become one)
+acyclic : () -> Graph () ! P.Gen
+acyclic u = G.fromEdges 60 (acyclicEdges 60 (P.between 0 120) Nil)
+
+few : P.Config
+few = { P.standard | runs = 8 }
+
+chain : Int -> Graph ()
+chain n = G.fromEdges n (L.map (\(i : Int) -> (i, i + 1)) (upTo (n - 1)))
+
+ring : Int -> Graph ()
+ring n = G.addEdge (n - 1) 0 (chain n)
+
+-- --- making and reading ----------------------------------------------------------
+
+emptyHasNothing : () -> () ! Test
+emptyHasNothing u =
+  let g = (G.empty : Graph Int)
+      a = assertEq (G.size g, G.edgeCount g) (0, 0) "sizes"
+      b = assertEq (G.vertices g, G.edges g, G.values g) (Nil, Nil, Nil) "contents"
+      c =
+        assertEq (G.stronglyConnected g, G.components g, G.topSort g) (Nil, Nil, Ok Nil) "searches"
+      d = assertEq (G.size (G.make 0 1), G.size (G.make (0 - 3) 1)) (0, 0) "none made"
+  in assertEq (G.transpose g == g, G.toList g) (True, Nil) "transposed"
+
+verticesAreAdded : () -> () ! Test
+verticesAreAdded u =
+  case G.add "a" G.empty of
+    (a, g1) ->
+      case G.add "b" g1 of
+        (b, g2) ->
+          let g3 = G.addEdge a b g2
+              x = assertEq (a, b, G.size g3, G.edgeCount g3) (0, 1, 2, 1) "numbers"
+              y =
+                assertEq (G.value a g3, G.value b g3, G.value 2 g3) (Just "a", Just "b", Nothing) "values"
+              z = assertEq (G.values (G.setValue 1 "c" g3)) ("a" :: "c" :: Nil) "set"
+              w =
+                assertEq (G.member 1 g3, G.member 2 g3, G.member (0 - 1) g3) (True, False, False) "member"
+          in assertEq (G.successors a g3, G.successors b g3, G.successors 9 g3) (1 :: Nil, Nil, Nil) "successors"
+
+edgesKeepTheirOrder : () -> () ! Test
+edgesKeepTheirOrder u =
+  let g = G.make 4 () |> G.addEdge 0 3 |> G.addEdge 0 1 |> G.addEdge 2 0 |> G.addEdge 0 3
+      a = assertEq (G.successors 0 g) (3 :: 1 :: 3 :: Nil) "as added, twice if twice"
+      b = assertEq (G.edges g) ((0, 3) :: (0, 1) :: (0, 3) :: (2, 0) :: Nil) "by vertex"
+      c =
+        assertEq (G.hasEdge 0 1 g, G.hasEdge 1 0 g, G.hasEdge 7 0 g) (True, False, False) "hasEdge"
+      d = G.removeEdge 0 3 g
+      e = assertEq (G.successors 0 d, G.edgeCount d) (1 :: Nil, 2) "both taken out"
+      f =
+        assertEq (G.removeEdge 1 1 g == g, G.removeEdge 9 0 g == g) (True, True) "none to take out"
+  in assertEq (G.edgeCount g) 4 "the old graph is as it was"
+
+endsMustBeThere : () -> () ! Test
+endsMustBeThere u =
+  let g = G.make 2 ()
+      a =
+        assertEq (G.addEdge 0 2 g == g, G.addEdge 2 0 g == g, G.addEdge (0 - 1) 0 g == g) (True, True, True) "added"
+      b =
+        assertEq (G.fromEdges 2 ((0, 5) :: (0 - 1, 1) :: (1, 0) :: Nil)) (G.addEdge 1 0 g) "from edges"
+      c =
+        assertEq (G.fromList (((), 1 :: 7 :: Nil) :: ((), (0 - 1) :: Nil) :: Nil)) (G.addEdge 0 1 g) "from a list"
+      d = assertEq (G.setValue 5 () g == g) True "set"
+  in assertEq (G.reachable (5 :: 1 :: Nil) g, G.postorder (5 :: Nil) g, G.path 5 5 g) (1 :: Nil, Nil, Nothing) "searched"
+
+keysNameVertices : () -> () ! Test
+keysNameVertices u =
+  let a =
+        assertEq (G.values dressing) ("shoes" :: "trousers" :: "belt" :: "jacket" :: "shirt" :: "tie" :: Nil) "in their order"
+      b = assertEq (G.successors 4 dressing) (2 :: 5 :: Nil) "a key that is none is passed over"
+      d =
+        assertEq (G.find (\(s : String) -> s == "tie") dressing, G.find (\(s : String) ->
+          s == "hat") dressing) (Just 5, Nothing) "a key's vertex"
+      c =
+        assertEq (G.values (G.map (\(s : String) ->
+          stringByteLength s) dressing)) (5 :: 8 :: 4 :: 6 :: 5 :: 3 :: Nil) "map"
+  in assertEq (G.toList (G.fromKeyed ((1, 2 :: 1 :: Nil) :: (2, Nil) :: (1, Nil) :: Nil))) ((1, 1 :: 2 :: Nil) :: (2, Nil) :: (1, Nil) :: Nil) "a key's last vertex is the one it names"
+
+graphsCompareAndShow : () -> () ! Test
+graphsCompareAndShow u =
+  let g = G.fromList (("a", 1 :: Nil) :: ("b", Nil) :: Nil)
+      a = assertEq (debug g) "Graph.fromList #[(\"a\", #[1]), (\"b\", #[])]" "debug"
+      b =
+        assertEq (g == G.addEdge 0 1 (G.fromList (("a", Nil) :: ("b", Nil) :: Nil))) True "however made"
+      c = assertEq (hash g == hash (G.fromList (G.toList g))) True "hash"
+  in assertEq (g == G.setValue 0 "c" g, g == G.removeEdge 0 1 g) (False, False) "different"
+
+listsAndEdgesMakeTheSame : () -> () ! Test
+listsAndEdgesMakeTheSame u =
+  P.forAll anyEdges (\(ne : (Int, List (Int, Int))) ->
+    let g = G.fromEdges (fst ne) (snd ne)
+        one =
+          L.foldl (\(acc : Graph ()) (e : (Int, Int)) ->
+            G.addEdge (fst e) (snd e) acc) (G.make (fst ne) ()) (snd ne)
+        a = assertEq g one "one at a time"
+        b = assertEq (G.fromList (G.toList g)) g "through a list"
+        c = assertEq (G.fromEdges (G.size g) (G.edges g)) g "through its edges"
+    in assertEq (G.edgeCount g) (L.length (G.edges g)) "counted")
+
+transposeTurnsEveryEdge : () -> () ! Test
+transposeTurnsEveryEdge u =
+  every (\(g : Graph ()) ->
+    let t = G.transpose g
+        turned = L.map (\(e : (Int, Int)) -> (snd e, fst e)) (G.edges g)
+        a = assertEq t (G.fromEdges (G.size g) turned) "turned"
+    in assertEq (G.edgeCount t) (G.edgeCount g) "as many")
+
+inducedKeepsWhatItIsGiven : () -> () ! Test
+inducedKeepsWhatItIsGiven u =
+  let a =
+        assertEq (G.induced (3 :: 1 :: 9 :: 2 :: 3 :: Nil) dressing) (G.fromList (("jacket", Nil) :: ("trousers", 2 :: Nil) :: ("belt", 0 :: Nil) :: Nil)) "numbered by place, each once"
+  in every (\(g : Graph ()) ->
+    let b = assertEq (G.induced (G.vertices g) g) g "all of it"
+    in assertEq (G.size (G.induced Nil g)) 0 "none of it")
+
+removingTakesOutThatEdge : () -> () ! Test
+removingTakesOutThatEdge u =
+  every (\(g : Graph ()) ->
+    let v = P.between 0 (G.size g)
+        w = P.between 0 (G.size g)
+        kept = L.filter (\(e : (Int, Int)) -> e != (v, w)) (G.edges g)
+    in assertEq (G.removeEdge v w g) (G.fromEdges (G.size g) kept) "the rest as they were")
+
+-- --- searching ---------------------------------------------------------------------
+
+searchesGoDepthFirst : () -> () ! Test
+searchesGoDepthFirst u =
+  let a = assertEq (G.reachable (1 :: Nil) seven) (1 :: 2 :: 3 :: 4 :: 0 :: Nil) "met"
+      b = assertEq (G.postorder (1 :: Nil) seven) (4 :: 3 :: 0 :: 2 :: 1 :: Nil) "left"
+      c = assertEq (G.reachable (4 :: 5 :: 3 :: Nil) seven) (4 :: 3 :: 5 :: Nil) "from several"
+  in every (\(g : Graph ()) ->
+    let roots = P.between 0 (G.size g + 1) :: P.between 0 (G.size g + 1) :: Nil
+        there = L.filter (\(v : Int) -> G.member v g) roots
+    in case L.foldl (visit g) (Nil, Nil) there of
+      (seen, done) ->
+        let d = assertEq (G.reachable roots g) (L.reverse seen) "met, by recursion"
+            e = assertEq (G.postorder roots g) (L.reverse done) "left, by recursion"
+        in assertEq (sort (G.reachable roots g)) (closure g (once there)) "all there is")
+
+pathsAreShortest : () -> () ! Test
+pathsAreShortest u =
+  let a = assertEq (G.path 0 4 seven) (Just (0 :: 1 :: 2 :: 3 :: 4 :: Nil)) "a path"
+      b =
+        assertEq (G.path 4 0 seven, G.path 6 6 seven, G.path 5 5 seven) (Nothing, Just (6 :: Nil), Just (5 :: Nil)) "none, and none needed"
+      two = G.fromEdges 4 ((0, 2) :: (0, 1) :: (1, 3) :: (2, 3) :: Nil)
+      h =
+        assertEq (G.path 0 3 two) (Just (0 :: 2 :: 3 :: Nil)) "of two as short, through the earlier successor"
+      c =
+        assertEq (V.toList (G.distances 1 seven)) (Just 2 :: Just 0 :: Just 1 :: Just 2 :: Just 3 :: Nothing :: Nothing :: Nil) "distances"
+  in every (\(g : Graph ()) ->
+    let s = P.between 0 (G.size g)
+        far = G.distances s g
+    in L.forEach (\(v : Int) ->
+      let want = (if G.member s g then stepsTo g (s :: Nil) v 0 else Nothing)
+          d = assertEq (Maybe.withDefault Nothing (V.get far v)) want "distance"
+      in case G.path s v g of
+        Nothing -> assertEq want Nothing "no path"
+        Just p ->
+          let e = assertEq (Just (L.length p - 1)) want "as long as it must be"
+              f = assertEq (L.head p, L.last p) (Just s, Just v) "from end to end"
+          in assertTrue (linked g p) "along edges") (G.vertices g))
+
+-- --- components ----------------------------------------------------------------------
+
+componentsComeDependenciesFirst : () -> () ! Test
+componentsComeDependenciesFirst u =
+  let a =
+        assertEq (G.stronglyConnected seven) ((3 :: 4 :: Nil) :: (0 :: 1 :: 2 :: Nil) :: (5 :: Nil) :: (6 :: Nil) :: Nil) "by hand"
+      b =
+        assertEq (G.stronglyConnected (G.fromEdges 4 ((0, 2) :: (0, 1) :: (2, 3) :: (3, 2) :: Nil))) ((2 :: 3 :: Nil) :: (1 :: Nil) :: (0 :: Nil) :: Nil) "edges in order"
+  in every (\(g : Graph ()) ->
+    let cs = G.stronglyConnected g
+        c = assertEq (sort (L.concat cs)) (G.vertices g) "each vertex once"
+        d =
+          L.forEach (\(e : (Int, Int)) ->
+            assertTrue (placeOf (snd e) cs 0 <= placeOf (fst e) cs 0) "after what it reaches") (G.edges g)
+        f =
+          L.forEach (\(v : Int) ->
+            L.forEach (\(w : Int) ->
+              assertEq (placeOf v cs 0 == placeOf w cs 0) (leads g v w and leads g w v) "together") (G.vertices g)) (G.vertices g)
+    in assertEq cs (textbookAll g) "the textbook's order, components and members")
+
+condensingLeavesNoCycle : () -> () ! Test
+condensingLeavesNoCycle u =
+  let a =
+        assertEq (G.condense seven) (G.fromList ((3 :: 4 :: Nil, Nil) :: (0 :: 1 :: 2 :: Nil, 0 :: Nil) :: (5 :: Nil, Nil) :: (6 :: Nil, Nil) :: Nil)) "by hand"
+  in every (\(g : Graph ()) ->
+    let c = G.condense g
+        cs = G.stronglyConnected g
+        b = assertEq (G.values c) cs "the components"
+        d =
+          L.forEach (\(e : (Int, Int)) ->
+            assertTrue (snd e < fst e) "numbered after what they reach") (G.edges c)
+        f =
+          L.forEach (\(v : Int) ->
+            assertEq (G.successors v c) (once (sort (G.successors v c))) "each once, in order") (G.vertices c)
+    in L.forEach (\(p : Int) ->
+      L.forEach (\(q : Int) ->
+        let joined =
+              L.any (\(e : (Int, Int)) ->
+                placeOf (fst e) cs 0 == p and placeOf (snd e) cs 0 == q) (G.edges g)
+        in assertEq (G.hasEdge p q c) (joined and p != q) "an edge where there was one") (G.vertices c)) (G.vertices c))
+
+componentsIgnoreDirection : () -> () ! Test
+componentsIgnoreDirection u =
+  let a =
+        assertEq (G.components seven) ((0 :: 1 :: 2 :: 3 :: 4 :: Nil) :: (5 :: Nil) :: (6 :: Nil) :: Nil) "by hand"
+  in every (\(g : Graph ()) ->
+    let uf =
+          L.foldl (\(acc : UnionFind ()) (e : (Int, Int)) ->
+            UF.union (fst e) (snd e) acc) (UF.make (G.size g) ()) (G.edges g)
+    in assertEq (G.components g) (UF.groups uf) "as a union-find has them")
+
+-- --- sorting -------------------------------------------------------------------------
+
+sortingTakesTheSmallestReady : () -> () ! Test
+sortingTakesTheSmallestReady u =
+  let a = assertEq (G.topSort dressing) (Ok (1 :: 0 :: 4 :: 2 :: 5 :: 3 :: Nil)) "by hand"
+      b = assertEq (G.topSort seven) (Err (3 :: 4 :: Nil)) "a cycle"
+      c = assertEq (G.topSort (G.fromEdges 2 ((1, 1) :: Nil))) (Err (1 :: Nil)) "a cycle of one"
+      d =
+        assertEq (G.topSort (G.fromEdges 3 ((2, 0) :: (2, 0) :: Nil))) (Ok (1 :: 2 :: 0 :: Nil)) "an edge there twice"
+  in every (\(g : Graph ()) ->
+    case (G.topSort g, readyFirst g (G.vertices g) Nil) of
+      (Ok order, (want, left)) ->
+        let e = assertEq left Nil "none left" in assertEq order want "the smallest ready"
+      (Err cycle, (want, left)) ->
+        let e = assertTrue (not (L.isEmpty left)) "there is a cycle"
+            f = assertEq (once cycle) cycle "each vertex once"
+        in assertTrue (linked g (L.append cycle (L.take (fromInt 1) cycle)) and not (L.isEmpty cycle)) "it goes round")
+
+sortingWhatHasNoCycle : () -> () ! Test
+sortingWhatHasNoCycle u =
+  let a = assertEq (G.topSort (G.make 40 ())) (Ok (upTo 40)) "nothing waits"
+  in P.forAllWith few acyclic (\(g : Graph ()) ->
+    let (want, left) = readyFirst g (G.vertices g) Nil
+        b = assertEq (G.topSort g) (Ok want) "the smallest ready"
+        back = G.postorder (G.vertices g) g
+        c =
+          L.forEach (\(e : (Int, Int)) ->
+            assertTrue (indexOf (snd e) back 0 < indexOf (fst e) back 0) "each after what it leads to") (G.edges g)
+        d =
+          assertEq (G.stronglyConnected g) (L.map (\(v : Int) ->
+            v :: Nil) back) "each alone, in the same order"
+    in assertEq (sort back) (G.vertices g) "all of them")
+
+indexOf : Int -> List Int -> Int -> Int
+indexOf x Nil i = 0 - 1
+indexOf x (y :: rest) i
+  | x == y = i
+  | otherwise = indexOf x rest (i + 1)
+
+-- A graph too large for its vectors to be in one piece, one vertex with many
+-- successors.
+moreThanAChunk : () -> () ! Test
+moreThanAChunk u =
+  let n = 100
+      es = L.concatMap (\(i : Int) -> (0, i) :: (i, (i * 7 + 1) % n) :: Nil) (upTo n)
+      g = G.fromEdges n es
+      one =
+        L.foldl (\(acc : Graph ()) (e : (Int, Int)) ->
+          G.addEdge (fst e) (snd e) acc) (G.make n ()) es
+      a = assertEq g one "one at a time"
+      b = assertEq (G.successors 0 g) (0 :: 1 :: L.drop (fromInt 1) (upTo n)) "successors"
+      c = assertEq (G.stronglyConnected g) (textbookAll g) "components"
+      d =
+        assertEq (G.edgeCount (G.removeEdge 0 50 g), G.hasEdge 0 50 (G.removeEdge 0 50 g)) (199, False) "removed"
+  in assertEq (g |> G.transpose |> G.transpose |> G.transpose) (G.transpose g) "transposed"
+
+-- --- the shape of a graph is not a limit -------------------------------------------------
+
+-- A chain as deep as it is long, and a ring; and a vertex with as many edges.
+deep : Int -> (Int, Int, Int, Int, Int, Int, Int)
+deep n =
+  let c = chain n
+      r = ring n
+      star = G.fromEdges n (L.map (\(i : Int) -> (0, i)) (upTo n))
+  in (
+    L.length (G.stronglyConnected c),
+    L.length (G.stronglyConnected r),
+    L.length (G.postorder (0 :: Nil) c),
+    (case G.topSort c of { Ok order -> L.length order; Err cycle -> 0 - 1 }),
+    (case G.topSort r of { Ok order -> 0 - 1; Err cycle -> L.length cycle }),
+    Maybe.withDefault (0 - 1) (Maybe.map (\(p : List Int) -> L.length p) (G.path 0 (n - 1) c)),
+    L.length (G.components c) + L.length (G.stronglyConnected star) + G.edgeCount (G.transpose star) + G.size (G.condense c) + L.length (G.reachable (0 :: Nil) c) + V.len (G.distances 0 c) + G.size (G.induced (upTo n) c)
+    )
+
+-- --- all of them -----------------------------------------------------------------------------
+
+run : String -> (() -> () ! Test) -> List String
+run name test =
+  case failure test of
+    (False, why) -> Nil
+    (True, why) -> (name ++ ": " ++ why) :: Nil
+
+checks : () -> List String
+checks u =
+  L.concat (run "emptyHasNothing" emptyHasNothing
+    :: run "verticesAreAdded" verticesAreAdded
+    :: run "edgesKeepTheirOrder" edgesKeepTheirOrder
+    :: run "endsMustBeThere" endsMustBeThere
+    :: run "keysNameVertices" keysNameVertices
+    :: run "graphsCompareAndShow" graphsCompareAndShow
+    :: run "listsAndEdgesMakeTheSame" listsAndEdgesMakeTheSame
+    :: run "transposeTurnsEveryEdge" transposeTurnsEveryEdge
+    :: run "inducedKeepsWhatItIsGiven" inducedKeepsWhatItIsGiven
+    :: run "removingTakesOutThatEdge" removingTakesOutThatEdge
+    :: run "searchesGoDepthFirst" searchesGoDepthFirst
+    :: run "pathsAreShortest" pathsAreShortest
+    :: run "componentsComeDependenciesFirst" componentsComeDependenciesFirst
+    :: run "condensingLeavesNoCycle" condensingLeavesNoCycle
+    :: run "componentsIgnoreDirection" componentsIgnoreDirection
+    :: run "sortingTakesTheSmallestReady" sortingTakesTheSmallestReady
+    :: run "sortingWhatHasNoCycle" sortingWhatHasNoCycle
+    :: run "moreThanAChunk" moreThanAChunk
+    :: Nil)

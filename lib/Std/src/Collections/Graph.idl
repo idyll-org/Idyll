@@ -1,0 +1,756 @@
+-- Directed graphs, persistent like the rest of Std's collections. A graph's
+-- vertices are the integers `0` to `size - 1`, as a `UnionFind`'s elements
+-- are, each holding a value; and each has a list of successors, the vertices
+-- its edges go to, in the order they were added.
+--
+--   use Std.Collections.Graph as G
+--
+--   G.stronglyConnected (G.fromEdges 4 #[(0, 1), (1, 0), (2, 0)])
+--     -- #[#[0, 1], #[2], #[3]]
+--
+-- `fromKeyed` makes one of things that have names of their own, each with
+-- the names it leads to; the vertices are numbered as they come, and hold
+-- their names:
+--
+--   G.topSort (G.fromKeyed #[("shirt", #["tie"]), ("tie", #[])])
+--     -- Ok #[0, 1]
+--
+-- What is here answers one question each: what can be got to (`reachable`),
+-- how (`path`), in what order to take things so that every edge goes forward
+-- (`topSort`) or back (`postorder`), what goes round in circles
+-- (`stronglyConnected`) and what is left when each circle is made one vertex
+-- (`condense`). When an edge goes from what needs to what is needed, the
+-- order to do things in is one where it goes back.
+--
+-- Every answer is the same each time, and its order is part of what each
+-- function promises. A search looks at a vertex's successors in the order
+-- the vertex has them, and where it may start anywhere it starts from the
+-- smallest vertex it has not seen.
+--
+-- Underneath, the values are a `Vector`, and so are the successors, a
+-- `Vector` of them for each vertex. So a graph made by adding an edge shares
+-- all but a few small arrays with the one it was made from, and an edge
+-- costs the same to add whether its vertex has three or a million. A search
+-- keeps what it has seen in a mutable array nobody else can see, as long as
+-- the graph has vertices, and takes time linear in the vertices and edges;
+-- `topSort` and `components` sort too, for a logarithm more. `hasEdge` and
+-- `removeEdge` look through one vertex's successors. (Kept as a `Map` or `HashMap` of
+-- keys, each step of a search would be a lookup by key; the inductive graphs
+-- of Haskell's `fgl` keep every edge at both ends and take the graph apart
+-- to search it; both were several times slower here. An expression that says
+-- how the graph was made, as Haskell's `alga` has, must be made into
+-- something like this to be searched.)
+--
+-- An edge may be there twice, and may go from a vertex to itself. A number
+-- that is no vertex, below 0 or not below `size`, has no edges: an edge to
+-- or from one is not added, and a search from one finds nothing.
+--
+-- A search's stack is a list, so a graph may be as deep as it is large. The
+-- loops follow that stack, count up to a size, or go up or down a heap, none
+-- of which the checker sees getting smaller: `@terminating` says they end.
+
+use Std.Collections.Array as A
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.Collections.List as L
+use Std.Collections.MArray (MArray)
+use Std.Collections.MArray as M
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Bool (not)
+use Std.Maybe as Maybe
+use Std.Hash (Hash, hash, combine)
+use Std.Sort (sort)
+
+-- What each vertex holds, each one's successors, and how many edges.
+@pub
+data Graph (a : Type) = Graph (Vector a) (Vector (Vector Int)) Int
+
+use Graph.*
+
+-- ---------------------------------------------------------------------------
+-- Making one
+-- ---------------------------------------------------------------------------
+
+-- A graph with no vertices.
+@pub
+empty : {a : Type} -> Graph a
+empty = Graph V.empty V.empty 0
+
+-- The vertices `0` to `n - 1`, each holding `x`, and no edges.
+@pub
+make : {a : Type} -> Int -> a -> Graph a
+make n x
+  | n < 1 = empty
+  | otherwise = Graph (copies n x) (copies n V.empty) 0
+
+-- `n` copies of `x`, made in place.
+copies : {a : Type} -> Int -> a -> Vector a
+copies n x = V.fromArray (M.freeze (M.new n x))
+
+-- The numbers below `n`, made in place.
+below : Int -> Array Int
+below n = M.generate n 0 (\(i : [] Int) -> i)
+
+-- A new vertex holding `x`: it is the number `size` was, given with the
+-- graph that has it.
+@pub
+add : {a : Type} -> a -> Graph a -> (Int, Graph a)
+add x (Graph values outs count) =
+  (V.len values, Graph (V.pushBack values x) (V.pushBack outs V.empty) count)
+
+-- An edge from `u` to `v`, after those `u` has.
+@pub
+addEdge : {a : Type} -> Int -> Int -> Graph a -> Graph a
+addEdge u v g@(Graph values outs count)
+  | member u g and member v g =
+    Graph values (V.updateAt outs u (\(vs : Vector Int) -> V.pushBack vs v)) (count + 1)
+  | otherwise = g
+
+-- The graph without its edges from `u` to `v`, all of them if there is more
+-- than one.
+@pub
+removeEdge : {a : Type} -> Int -> Int -> Graph a -> Graph a
+removeEdge u v g@(Graph values outs count) =
+  let old = V.getOr V.empty outs u
+      kept = old |> V.toList |> L.filter (\(w : Int) -> w != v) |> V.fromList
+      gone = V.len old - V.len kept
+  in if gone == 0 then g else Graph values (V.set outs u kept) (count - gone)
+
+-- Each vertex's value and successors, from vertex 0 on: what `toList` gives.
+@pub
+fromList : {a : Type} -> List (a, List Int) -> Graph a
+fromList entries =
+  let values = V.fromList (L.map (\(x, vs) -> x) entries)
+      n = V.len values
+      outs = entries |> L.map (\(x, vs) -> V.fromList (L.filter (isBelow n) vs)) |> V.fromList
+  in Graph values outs (V.sumBy (\(vs : Vector Int) -> V.len vs) outs)
+
+-- The vertices `0` to `n - 1`, holding nothing, and these edges, each from
+-- its first to its second.
+@pub
+fromEdges : Int -> List (Int, Int) -> Graph ()
+fromEdges n es
+  | n < 1 = empty
+  | otherwise =
+    let there = L.filter (\(u, v) -> isBelow n u and isBelow n v) es
+    in Graph (copies n ()) (gathered n there) (L.length there)
+
+-- A vertex for each key, holding it, in the order they come, with an edge to
+-- each of the keys it is given with: `fromKeyed #[("a", #["b"]), ("b", #[])]`.
+-- A key that is no vertex's is passed over, and one that is more than one
+-- vertex's names the last of them.
+@pub
+fromKeyed : {k : Type} -> {auto h : Hash k} -> List (k, List k) -> Graph k
+fromKeyed entries =
+  let places = placed 0 entries H.empty
+      found = L.filterMap (\(key : k) -> H.lookup key places)
+  in fromList (L.map (\(key, tos) -> (key, found tos)) entries)
+
+placed
+   : {k : Type}
+  -> {auto h : Hash k}
+  -> Int
+  -> List (k, List k)
+  -> HashMap k Int
+  -> HashMap k Int
+placed i Nil acc = acc
+placed i ((key, tos) :: rest) acc = placed (i + 1) rest (H.insert key i acc)
+
+isBelow : Int -> Int -> Bool
+isBelow n v = v >= 0 and v < n
+
+-- The seconds of `es`, whose firsts and seconds are all below `n`, by their
+-- firsts, in order. They are counted, so that each first's have a stretch of
+-- one array to themselves, then put there, and the stretches cut out.
+gathered : Int -> List (Int, Int) -> Vector (Vector Int)
+gathered n es =
+  let ends = M.freeze (runningTotals (counted es (M.new (n + 1) 0)) 0 (n + 1) 0)
+      seconds = M.freeze (put es (M.thaw ends) (M.new (L.length es) 0))
+  in n
+    |> below
+    |> V.fromArray
+    |> V.map (\(u : Int) ->
+      V.fromArray (arraySlice seconds (A.getOr 0 ends u) (A.getOr 0 ends (u + 1))))
+
+-- How many firsts are `u`, at `u + 1`.
+counted : List (Int, Int) -> MArray Int -> MArray Int
+counted Nil m = m
+counted ((u, v) :: rest) m = counted rest (M.modify m (u + 1) (\(k : [] Int) -> k + 1))
+
+@terminating
+runningTotals : MArray Int -> Int -> Int -> Int -> MArray Int
+runningTotals m i n total
+  | i >= n = m
+  | otherwise =
+    case M.readOr 0 m i of
+      (b, m2) -> let [k] = b in runningTotals (M.write m2 i (total + k)) (i + 1) n (total + k)
+
+-- Each second at the next place of its first's stretch.
+put : List (Int, Int) -> MArray Int -> MArray Int -> MArray Int
+put Nil next out = let done = M.freeze next in out
+put ((u, v) :: rest) next out =
+  case M.readOr 0 next u of
+    (b, next2) -> let [i] = b in put rest (M.write next2 u (i + 1)) (M.write out i v)
+
+-- ---------------------------------------------------------------------------
+-- Looking at one
+-- ---------------------------------------------------------------------------
+
+-- How many vertices.
+@pub
+size : {a : Type} -> Graph a -> Int
+size (Graph values outs count) = V.len values
+
+-- How many edges.
+@pub
+edgeCount : {a : Type} -> Graph a -> Int
+edgeCount (Graph values outs count) = count
+
+-- Whether `v` is a vertex.
+@pub
+member : {a : Type} -> Int -> Graph a -> Bool
+member v g = isBelow (size g) v
+
+-- What `v` holds, if it is a vertex.
+@pub
+value : {a : Type} -> Int -> Graph a -> Maybe a
+value v (Graph values outs count) = V.get values v
+
+-- The first vertex whose value passes the test, looking at each in turn: the
+-- number of a key, in what `fromKeyed` made.
+@pub
+find : {a : Type} -> (a -> Bool ! e) -> Graph a -> Maybe Int ! e
+find test (Graph held outs count) = V.findIndex test held
+
+-- `v` holding `x` instead.
+@pub
+setValue : {a : Type} -> Int -> a -> Graph a -> Graph a
+setValue v x (Graph values outs count) = Graph (V.set values v x) outs count
+
+-- The vertices, in order.
+@pub
+vertices : {a : Type} -> Graph a -> List Int
+vertices g = g |> size |> below |> arrayToList
+
+-- What each vertex holds, in order.
+@pub
+values : {a : Type} -> Graph a -> List a
+values (Graph held outs count) = V.toList held
+
+-- The vertices `v`'s edges go to, in the order they were added.
+@pub
+successors : {a : Type} -> Int -> Graph a -> List Int
+successors v g = arrayToList (outOf g v)
+
+-- Whether there is an edge from `u` to `v`.
+@pub
+hasEdge : {a : Type} -> Int -> Int -> Graph a -> Bool
+hasEdge u v g = A.any (\(w : Int) -> w == v) (outOf g u)
+
+-- Every edge, vertex 0's first, each vertex's in its order.
+@pub
+edges : {a : Type} -> Graph a -> List (Int, Int)
+edges g = L.concatMap (\(u : Int) -> L.map (\(v : Int) -> (u, v)) (successors u g)) (vertices g)
+
+-- Each vertex's value and successors, from vertex 0 on.
+@pub
+toList : {a : Type} -> Graph a -> List (a, List Int)
+toList (Graph held outs count) =
+  L.zip (V.toList held) (L.map (\(vs : Vector Int) -> V.toList vs) (V.toList outs))
+
+-- `v`'s successors, as an array, which a search steps through.
+outOf : {a : Type} -> Graph a -> Int -> Array Int
+outOf (Graph held outs count) v = V.toArray (V.getOr V.empty outs v)
+
+-- ---------------------------------------------------------------------------
+-- Another made of one
+-- ---------------------------------------------------------------------------
+
+-- `f` of what each vertex holds, the edges as they were.
+@pub
+map : {a b : Type} -> (a -> b ! e) -> Graph a -> Graph b ! e
+map f (Graph held outs count) = Graph (V.map f held) outs count
+
+-- Every edge turned round. Each vertex's successors, which were what led to
+-- it, are in order, smallest first.
+@pub
+transpose : {a : Type} -> Graph a -> Graph a
+transpose g@(Graph held outs count) = Graph held (gathered (size g) (turned (edges g))) count
+
+turned : List (Int, Int) -> List (Int, Int)
+turned es = L.map (\(u, v) -> (v, u)) es
+
+-- The vertices in `vs` alone, with the edges there are between them, numbered
+-- in the order they come there: for `#[4, 2]`, vertex 0 is what 4 was, and
+-- vertex 1 what 2 was. What comes again, or is no vertex, is passed over and
+-- takes no number.
+@pub
+induced : {a : Type} -> List Int -> Graph a -> Graph a
+induced vs g@(Graph held outs count) =
+  let (kept, places) = renumbered g vs
+      entries =
+        L.filterMap (\(v : Int) ->
+          Maybe.map (\(x : a) ->
+            (x, L.filter (\(w : Int) ->
+              w >= 0) (L.map (A.getOr (-1) places) (successors v g)))) (V.get held v)) kept
+  in fromList entries
+
+-- The vertices of `vs`, each once, and each vertex's place among them, or -1.
+renumbered : {a : Type} -> Graph a -> List Int -> (List Int, Array Int)
+renumbered g vs = renumberedFrom vs 0 (M.new (size g) (-1)) Nil
+
+renumberedFrom : List Int -> Int -> MArray Int -> List Int -> (List Int, Array Int)
+renumberedFrom Nil next places kept = (L.reverse kept, M.freeze places)
+renumberedFrom (v :: rest) next places kept =
+  -- (what is no vertex reads as one that has been numbered)
+  case M.readOr 0 places v of
+    (b, places2) ->
+      let [place] = b
+      in if place < 0
+        then renumberedFrom rest (next + 1) (M.write places2 v next) (v :: kept)
+        else renumberedFrom rest next places2 kept
+
+-- ---------------------------------------------------------------------------
+-- Searching, depth first
+-- ---------------------------------------------------------------------------
+
+-- The vertices that can be got to from `roots`, themselves among them, in
+-- the order a depth-first search meets them: a vertex, then all that is new
+-- through its first successor, then through its second, and the roots in
+-- turn.
+@pub
+reachable : {a : Type} -> List Int -> Graph a -> List Int
+reachable roots g = case walk g roots of (met, left) -> L.reverse met
+
+-- The same vertices, in the order the search is done with them: each after
+-- all that was new through its successors. So where no cycle can be got to
+-- from `roots`, each comes after everything it leads to, and this is what
+-- `roots` need and an order to do it in, when an edge goes from what needs to
+-- what is needed. (Where one can, no order has every edge going back;
+-- `stronglyConnected` has all but those within a component.)
+@pub
+postorder : {a : Type} -> List Int -> Graph a -> List Int
+postorder roots g = case walk g roots of (met, left) -> L.reverse left
+
+-- Where a search is: a vertex, its successors, and which is next.
+data Step = Step Int (Array Int) Int
+
+use Step.*
+
+-- What a search from `roots` meets, and what it is done with, the latest
+-- first.
+walk : {a : Type} -> Graph a -> List Int -> (List Int, List Int)
+walk g roots = walkOn g roots Nil (M.new (size g) False) Nil Nil
+
+-- The third argument is the way from a root to where the search is, the end
+-- of it first.
+@terminating
+walkOn
+   : {a : Type}
+  -> Graph a
+  -> List Int
+  -> List Step
+  -> MArray Bool
+  -> List Int
+  -> List Int
+  -> (List Int, List Int)
+walkOn g Nil Nil seen met left = let done = M.freeze seen in (met, left)
+walkOn g (v :: roots) Nil seen met left =
+  -- (what is no vertex reads as one that has been seen)
+  case M.readOr True seen v of
+    (b, seen2) ->
+      let [old] = b
+      in if old
+        then walkOn g roots Nil seen2 met left
+        else walkOn g roots (Step v (outOf g v) 0 :: Nil) (M.write seen2 v True) (v :: met) left
+walkOn g roots (Step v outs i :: up) seen met left
+  | i >= arrayLen outs = walkOn g roots up seen met (v :: left)
+  | otherwise =
+    let w = arrayGetOr 0 outs i
+    in case M.readOr True seen w of
+      (b, seen2) ->
+        let [old] = b
+        in if old
+          then walkOn g roots (Step v outs (i + 1) :: up) seen2 met left
+          else walkOn g roots (Step w (outOf g w) 0 :: Step v outs (i + 1) :: up) (M.write seen2 w True) (w :: met) left
+
+-- ---------------------------------------------------------------------------
+-- Searching, breadth first
+-- ---------------------------------------------------------------------------
+
+-- How many edges the shortest way from `u` to each vertex has: 0 for `u`,
+-- `Nothing` for what can't be got to.
+@pub
+distances : {a : Type} -> Int -> Graph a -> Vector (Maybe Int)
+distances u g
+  | member u g =
+    let (order, before) = spread g u (-1)
+    in V.fromArray (M.freeze (measured order before (M.write (M.new (size g) Nothing) u (Just 0))))
+  | otherwise = copies (size g) Nothing
+
+-- Each vertex of `order` one further than the one before it on its way,
+-- which comes earlier in `order`. (`u`, met again, is as far as it was.)
+measured : List Int -> Array Int -> MArray (Maybe Int) -> MArray (Maybe Int)
+measured Nil before far = far
+measured (v :: rest) before far =
+  case M.readOr Nothing far (A.getOr (-1) before v) of
+    (b, far2) ->
+      let [d] = b
+      in measured rest before (M.modify far2 v (\(old : [] Maybe Int) ->
+        case old of
+          Just k -> Just k
+          Nothing -> Maybe.map (\(k : Int) -> k + 1) d))
+
+-- A shortest way from `u` to `v`: the vertices along it, both ends among
+-- them, or `Nothing` if there is none. Of ways as short, it is the one whose
+-- vertices come first among their successors, the first of them before the
+-- rest.
+@pub
+path : {a : Type} -> Int -> Int -> Graph a -> Maybe (List Int)
+path u v g
+  | not (member u g and member v g) = Nothing
+  | u == v = Just (u :: Nil)
+  | otherwise = way g u v (v :: Nil)
+
+-- A shortest way from `u` to `v` of one edge at least, round a cycle if they
+-- are the same, up to but not including `v`; and after it `end`.
+way : {a : Type} -> Graph a -> Int -> Int -> List Int -> Maybe (List Int)
+way g u v end =
+  let (order, before) = spread g u v
+      last = A.getOr (-1) before v
+  in if last < 0 then Nothing else Just (traced before u last end)
+
+-- Back from `v` to `u`, each vertex put in front of those after it.
+@terminating
+traced : Array Int -> Int -> Int -> List Int -> List Int
+traced before u v acc
+  | v == u = u :: acc
+  | otherwise = traced before u (A.getOr u before v) (v :: acc)
+
+-- What is met going out from `u`, the nearest first; and for each vertex,
+-- the one it was first met from, or -1. `u` counts as met only if something
+-- leads back to it. It goes no further once `goal` is met, if that is a
+-- vertex.
+spread : {a : Type} -> Graph a -> Int -> Int -> (List Int, Array Int)
+spread g u goal = spreadFrom g goal (u :: Nil) Nil (M.new (size g) (-1)) Nil
+
+-- `now` are those to go on from, and `next` those they have led to, the
+-- latest first; `met` is all of them so far, the latest first.
+@terminating
+spreadFrom
+   : {a : Type}
+  -> Graph a
+  -> Int
+  -> List Int
+  -> List Int
+  -> MArray Int
+  -> List Int
+  -> (List Int, Array Int)
+spreadFrom g goal Nil Nil before met = (L.reverse met, M.freeze before)
+spreadFrom g goal Nil next before met = spreadFrom g goal (L.reverse next) Nil before met
+spreadFrom g goal (v :: now) next before met =
+  case M.readOr (-1) before goal of
+    (b, before2) ->
+      let [from] = b
+      in if from >= 0
+        then spreadFrom g goal Nil Nil before2 met
+        else case spreadOver v (outOf g v) 0 next before2 met of
+          (next2, before3, met2) -> spreadFrom g goal now next2 before3 met2
+
+@terminating
+spreadOver
+   : Int
+  -> Array Int
+  -> Int
+  -> List Int
+  -> MArray Int
+  -> List Int
+  -> (List Int, MArray Int, List Int)
+spreadOver v outs i next before met
+  | i >= arrayLen outs = (next, before, met)
+  | otherwise =
+    let w = arrayGetOr 0 outs i
+    in case M.readOr 0 before w of
+      (b, before2) ->
+        let [from] = b
+        in if from < 0
+          then spreadOver v outs (i + 1) (w :: next) (M.write before2 w v) (w :: met)
+          else spreadOver v outs (i + 1) next before2 met
+
+-- ---------------------------------------------------------------------------
+-- What goes round
+-- ---------------------------------------------------------------------------
+
+-- The strongly connected components: two vertices are in one exactly when
+-- each can be got to from the other, so a vertex on no cycle is alone in
+-- its own.
+--
+-- Each component comes after every other it leads to, dependencies first
+-- when an edge goes from what needs to what is needed; and its vertices are
+-- in the order the search met them. That is Tarjan's algorithm, begun from
+-- the smallest vertex not yet seen each time, and taking each vertex's
+-- successors in order: a graph has one answer, which this promises.
+@pub
+stronglyConnected : {a : Type} -> Graph a -> List (List Int)
+stronglyConnected g = tarjan g 0 Nil (M.new (size g) unseen) Nil 1 Nil
+
+-- What Tarjan's algorithm marks each vertex with: its number, counted from 1
+-- as they are met, once it is; and when its component is known, a number
+-- past any of those, so that an edge to it says nothing.
+unseen : Int
+unseen = 0
+
+settled : Int
+settled = 9223372036854775807
+
+-- Where the search is: a vertex, its number, the least number it is known to
+-- lead back to, its successors, and which is next.
+data Visit = Visit Int Int Int (Array Int) Int
+
+use Visit.*
+
+-- `root` is the first vertex that may not have been seen; `visits` the way
+-- to where the search is, the end of it first; `open` the vertices met whose
+-- component is not known, the latest first; `next` the next number.
+@terminating
+tarjan
+   : {a : Type}
+  -> Graph a
+  -> Int
+  -> List Visit
+  -> MArray Int
+  -> List Int
+  -> Int
+  -> List (List Int)
+  -> List (List Int)
+tarjan g root Nil marks open next found
+  | root >= size g = let done = M.freeze marks in L.reverse found
+  | otherwise =
+    case M.readOr settled marks root of
+      (b, marks2) ->
+        let [mark] = b
+        in if mark == unseen
+          then tarjan g (root + 1) (Visit root next next (outOf g root) 0 :: Nil) (M.write marks2 root next) (root :: open) (next + 1) found
+          else tarjan g (root + 1) Nil marks2 open next found
+tarjan g root (Visit v number low outs i :: up) marks open next found
+  | i < arrayLen outs =
+    let w = arrayGetOr 0 outs i
+    in case M.readOr settled marks w of
+      (b, marks2) ->
+        let [mark] = b
+        in if mark == unseen
+          then tarjan g root (Visit w next next (outOf g w) 0 :: Visit v number low outs (i + 1) :: up) (M.write marks2 w next) (w :: open) (next + 1) found
+          else tarjan g root (Visit v number (lesser low mark) outs (i + 1) :: up) marks2 open next found
+  | low == number =
+    case closed v open Nil marks of
+      (component, open2, marks2) -> tarjan g root up marks2 open2 next (component :: found)
+  | otherwise = tarjan g root (leadingBackTo low up) marks open next found
+
+lesser : Int -> Int -> Int
+lesser x y
+  | x < y = x
+  | otherwise = y
+
+-- The visit a finished one was made from, which leads back as far as it did.
+leadingBackTo : Int -> List Visit -> List Visit
+leadingBackTo low Nil = Nil
+leadingBackTo low (Visit v number old outs i :: up) = Visit v number (lesser low old) outs i :: up
+
+-- The component `v` was the first met of: all that is open back to `v`, in
+-- the order met, and what is open without them.
+closed : Int -> List Int -> List Int -> MArray Int -> (List Int, List Int, MArray Int)
+closed v Nil component marks = (component, Nil, marks)
+closed v (w :: open) component marks
+  | w == v = (w :: component, open, M.write marks w settled)
+  | otherwise = closed v open (w :: component) (M.write marks w settled)
+
+-- The graph with each strongly connected component made one vertex, which
+-- holds the vertices that were in it: vertex `i` is the `i`th of
+-- `stronglyConnected`, so every edge goes to a smaller number, and there is
+-- no cycle. There is one edge between two where there was any, and none from
+-- one to itself; a vertex's successors are in order, smallest first.
+@pub
+condense : {a : Type} -> Graph a -> Graph (List Int)
+condense g =
+  let parts = stronglyConnected g
+      n = L.length parts
+      partOf = M.freeze (labelled parts 0 (M.new (size g) 0))
+      part = A.getOr 0 partOf
+      between = edges g |> L.map (\(u, v) -> (part v, part u)) |> L.filter (\(v, u) -> u != v)
+      -- (gathered by where each goes, in order, and then by where it is
+      -- from: so each vertex's are in order, and those that are the same
+      -- together)
+      sorted = sources (gathered n between)
+      outs = V.map (\(vs : Vector Int) -> distinct vs) (gathered n sorted)
+  in Graph (V.fromList parts) outs (V.sumBy (\(vs : Vector Int) -> V.len vs) outs)
+
+-- Each part's number, at each vertex in it.
+labelled : List (List Int) -> Int -> MArray Int -> MArray Int
+labelled Nil i labels = labels
+labelled (part :: rest) i labels = labelled rest (i + 1) (labelledAs part i labels)
+
+labelledAs : List Int -> Int -> MArray Int -> MArray Int
+labelledAs Nil i labels = labels
+labelledAs (v :: rest) i labels = labelledAs rest i (M.write labels v i)
+
+-- Every `(u, v)` with `u` in the `v`th of `ins`, by `v`.
+sources : Vector (Vector Int) -> List (Int, Int)
+sources ins =
+  L.concatMap (\(v : Int) ->
+    L.map (\(u : Int) ->
+      (u, v)) (V.toList (V.getOr V.empty ins v))) (ins |> V.len |> below |> arrayToList)
+
+-- One of each run of the same number.
+distinct : Vector Int -> Vector Int
+distinct vs =
+  V.foldl (\(acc : Vector Int) (v : Int) ->
+    if V.last acc == Just v then acc else V.pushBack acc v) V.empty vs
+
+-- The vertices in groups that no edge joins, whichever way it goes: each
+-- group in order, and the groups in order of their smallest. (With every edge
+-- going both ways, they are the strongly connected components.)
+@pub
+components : {a : Type} -> Graph a -> List (List Int)
+components g@(Graph held outs count) =
+  let es = edges g
+      both = gathered (size g) (L.append es (turned es))
+  in L.map sort (stronglyConnected (Graph held both (count * 2)))
+
+-- ---------------------------------------------------------------------------
+-- Sorting
+-- ---------------------------------------------------------------------------
+
+-- The vertices in an order where every edge goes forward: of all such, the
+-- one that has the smallest vertex it can each time. (An order to do things
+-- in, when an edge goes from what comes first to what comes after; when it
+-- goes from what needs to what is needed, `postorder` is.) Or, if there is
+-- none, a cycle that is why: its vertices in order, the last with an edge to
+-- the first.
+@pub
+topSort : {a : Type} -> Graph a -> Result (List Int) (List Int)
+topSort g =
+  let n = size g
+      order = sorted g (readied 0 n (awaited (edges g) (M.new n 0)) (Heap (M.new n 0) 0)) Nil
+  in if L.length order == n then Ok order else Err (cycleIn g (stronglyConnected g))
+
+-- How many edges go to each vertex.
+awaited : List (Int, Int) -> MArray Int -> MArray Int
+awaited Nil waits = waits
+awaited ((u, v) :: rest) waits = awaited rest (M.modify waits v (\(k : [] Int) -> k + 1))
+
+-- How many edges each vertex still waits for, and the vertices that wait for
+-- none and have not been taken.
+data Ready = Ready (MArray Int) Heap
+
+use Ready.*
+
+@terminating
+readied : Int -> Int -> MArray Int -> Heap -> Ready
+readied v n waits heap
+  | v >= n = Ready waits heap
+  | otherwise =
+    case M.readOr 1 waits v of
+      (b, waits2) -> let [k] = b in readied (v + 1) n waits2 (if k == 0 then push v heap else heap)
+
+-- The least vertex that is ready taken, and those it was all that they
+-- waited for made ready, until there is none; `order` the latest first.
+@terminating
+sorted : {a : Type} -> Graph a -> Ready -> List Int -> List Int
+sorted g (Ready waits heap) order =
+  case pop heap of
+    (least, heap2) ->
+      let [found] = least
+      in case found of
+        Nothing -> emptied waits heap2 (L.reverse order)
+        Just v -> sorted g (released (successors v g) waits heap2) (v :: order)
+
+emptied : MArray Int -> Heap -> List Int -> List Int
+emptied waits (Heap slots n) order =
+  let a = M.freeze waits
+      b = M.freeze slots
+  in order
+
+released : List Int -> MArray Int -> Heap -> Ready
+released Nil waits heap = Ready waits heap
+released (v :: rest) waits heap =
+  case M.readOr 0 waits v of
+    (b, waits2) ->
+      let [k] = b in released rest (M.write waits2 v (k - 1)) (if k == 1 then push v heap else heap)
+
+-- A shortest cycle through the first vertex of the first of `parts` that has
+-- one.
+cycleIn : {a : Type} -> Graph a -> List (List Int) -> List Int
+cycleIn g Nil = Nil
+cycleIn g (Nil :: rest) = cycleIn g rest
+cycleIn g ((v :: others) :: rest)
+  | L.isEmpty others and not (hasEdge v v g) = cycleIn g rest
+  | otherwise = Maybe.withDefault Nil (way g v v Nil)
+
+-- A binary heap, the least first: `n` numbers at the front of an array with
+-- room for them all, each no greater than the two at twice its place and one
+-- or two more.
+data Heap = Heap (MArray Int) Int
+
+use Heap.*
+
+push : Int -> Heap -> Heap
+push x (Heap slots n) = Heap (raised slots n x) (n + 1)
+
+-- `x` put at `i`, or above it, where what is over it is no greater.
+@terminating
+raised : MArray Int -> Int -> Int -> MArray Int
+raised slots i x
+  | i <= 0 = M.write slots 0 x
+  | otherwise =
+    let over = (i - 1) / 2
+    in case M.readOr 0 slots over of
+      (b, slots2) ->
+        let [y] = b in if y <= x then M.write slots2 i x else raised (M.write slots2 i y) over x
+
+-- The least, if there is one, and the heap without it.
+pop : Heap -> (Maybe Int [], Heap)
+pop (Heap slots n)
+  | n < 1 = ([Nothing], Heap slots n)
+  | otherwise =
+    case M.readOr 0 slots 0 of
+      (b, slots2) ->
+        case M.readOr 0 slots2 (n - 1) of
+          (c, slots3) ->
+            let [least] = b
+            in let [last] = c in ([Just least], Heap (sunk slots3 (n - 1) 0 last) (n - 1))
+
+-- `x` put at `i`, or below it, where what is under it is no less.
+@terminating
+sunk : MArray Int -> Int -> Int -> Int -> MArray Int
+sunk slots n i x
+  | 2 * i + 1 >= n = M.write slots i x
+  | otherwise =
+    let under = 2 * i + 1
+    in case M.readOr settled slots under of
+      (b, slots2) ->
+        case M.readOr settled slots2 (if under + 1 < n then under + 1 else under) of
+          (c, slots3) ->
+            let [y] = b
+            in let [z] = c
+            in if x <= y and x <= z
+              then M.write slots3 i x
+              else if y <= z
+                then sunk (M.write slots3 i y) n under x
+                else sunk (M.write slots3 i z) n (under + 1) x
+
+-- ---------------------------------------------------------------------------
+-- Comparing, showing and hashing
+-- ---------------------------------------------------------------------------
+
+-- Two graphs are equal when their vertices hold the same and have the same
+-- successors, in the same order.
+instance PartialEq a => PartialEq (Graph a) where
+  (==) l r = toList l == toList r
+
+-- A graph as it could be built, `Graph.fromList #[("a", #[1]), ("b", #[])]`.
+instance Debug a => Debug (Graph a) where
+  debug g = "Graph.fromList " ++ debug (toList g)
+
+instance Hash a => Hash (Graph a) where
+  hash g = combine 24 (hash (toList g))
