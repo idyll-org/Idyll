@@ -420,13 +420,16 @@ fn literate_problems(literate: &crate::literate::Literate) -> Vec<Diagnostic> {
 /// Parse a file lexed, its operators grouped by `fixities`, and what its
 /// `@cfg`s leave out under `cfg` gone.
 pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cfg, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
-    match parser::parse_file_cfg(lexed.base, lexed.end, &lexed.tokens, fixities, cfg) {
-        Ok(program) => Some(program),
-        Err(errs) => {
-            diagnostics.extend(errs);
-            None
-        }
-    }
+    reported(parser::parse_file_cfg(lexed.base, lexed.end, &lexed.tokens, fixities, cfg), diagnostics)
+}
+
+/// The same, for what a derive wrote (see [`parser::parse_derived`]).
+pub(crate) fn parse_derived(within: &str, lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cfg, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+    reported(parser::parse_derived(within, lexed.base, lexed.end, &lexed.tokens, fixities, cfg), diagnostics)
+}
+
+fn reported(parsed: Result<idyllic_ast::Program, Vec<Diagnostic>>, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+    parsed.map_err(|errs| diagnostics.extend(errs)).ok()
 }
 
 /// How a package's operators group (see `idyllic_parser::fixity`): a

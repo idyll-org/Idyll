@@ -563,6 +563,9 @@ std::thread_local! {
     /// its name is where it is in its file (`#instance@<byte>`), whatever
     /// else was read before the file, as front/ names it.
     static BASE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Which text of its module is being parsed, when that is not the
+    /// module's file but what a derive wrote (see [`parse_derived`]).
+    static WITHIN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The operators' fixities, for the file being parsed: what its
     /// operator chains are grouped by.
     static FIXITIES: std::cell::RefCell<Fixities> = std::cell::RefCell::new(Fixities::new());
@@ -593,9 +596,11 @@ fn cfg_holds(attrs: &[cfg::CfgAttr]) -> bool {
 
 /// Where `at` is in the file being parsed, rather than in the source map:
 /// what a name made up for something written there is made of, as front/
-/// makes it.
-fn in_file(at: usize) -> usize {
-    at.saturating_sub(BASE.with(std::cell::Cell::get))
+/// makes it. In what a derive wrote, it says whose text that is too, since
+/// a module takes in many and all of them start at 0.
+fn in_file(at: usize) -> String {
+    let at = at.saturating_sub(BASE.with(std::cell::Cell::get));
+    WITHIN.with(|w| format!("{}{at}", w.borrow()))
 }
 
 /// The same, for a file whose first byte is at `base` in the source map
@@ -633,6 +638,16 @@ pub fn parse_file_cfg(base: usize, src_len: usize, tokens: &[Spanned<Token>], fi
             Err(errors)
         }
     }
+}
+
+/// The same, for what a derive wrote, which goes in the module of its data
+/// type: `within`, which no other text of that module has, is in the names
+/// made up from where something is written (`#instance@<within>:<byte>`).
+pub fn parse_derived(within: &str, base: usize, src_len: usize, tokens: &[Spanned<Token>], fixities: &Fixities, cfg: &Cfg) -> Result<Program, Vec<Diagnostic>> {
+    let outer = WITHIN.with(|w| w.replace(format!("{within}:")));
+    let parsed = parse_file_cfg(base, src_len, tokens, fixities, cfg);
+    WITHIN.with(|w| w.replace(outer));
+    parsed
 }
 
 /// Whether a token ends an operand: a name, a literal, a closing bracket.
@@ -1590,8 +1605,7 @@ fn instance_parts(name: Option<Ident>, head: LTerm, entries: Vec<LDecl>, span: S
         return Err((head.span, "an instance is of a trait applied to its arguments, as `Describe Int`".into()));
     };
     let named = name.is_some();
-    let offset = span.start.saturating_sub(BASE.with(std::cell::Cell::get));
-    let name = name.unwrap_or_else(|| Spanned::new(format!("#instance@{offset}"), head.span));
+    let name = name.unwrap_or_else(|| Spanned::new(format!("#instance@{}", in_file(span.start)), head.span));
     // each method's equations, in the order the first of each comes
     let mut methods: Vec<(Ident, Vec<(Vec<LPat>, Rhs)>)> = Vec::new();
     for d in entries {
