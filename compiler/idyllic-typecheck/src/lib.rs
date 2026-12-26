@@ -113,6 +113,7 @@ mod eval;
 mod exports;
 mod follow;
 pub mod handlers;
+mod instance_names;
 mod judging;
 mod linear;
 mod literals;
@@ -404,7 +405,8 @@ pub enum TypeErrorKind {
     OrphanInstance { instance: Rc<Core>, trait_name: String },
     /// two instances whose heads unify: which one a search should take
     /// cannot be told
-    OverlappingInstances { instance: Rc<Core>, other: String },
+    /// (the other, and where it is, if it is this package's)
+    OverlappingInstances { instance: Rc<Core>, other: String, at: Option<NodeId> },
     /// no meaning of an overloaded name fits where it is used: its
     /// spelling, the type wanted there if one was, and each meaning
     NoMeaning { name: String, wanted: Option<Rc<Core>>, candidates: Vec<String> },
@@ -849,9 +851,11 @@ impl TypeError {
                     .label(here, format!("neither {trait_name} nor the type it is for is this package's"))
                     .help("an instance lives with its trait or with its type, so that no two packages give the same one; a named instance, `instance name : ..`, may live anywhere, and is given by hand, `f @{name}`")
             }
-            TypeErrorKind::OverlappingInstances { instance, other } => {
-                Diagnostic::error(format!("this instance {instance} overlaps another"))
-                    .label(here, format!("{other} is for the same types"))
+            TypeErrorKind::OverlappingInstances { instance, other, at } => {
+                let error = Diagnostic::error(format!("this instance {instance} overlaps another")).label(here, format!("{other} is for the same types"));
+                let there = at.and_then(|node| spans.get(node));
+                there
+                    .map_or(error.clone(), |span| error.label(span, "the other is here"))
                     .help("two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand")
             }
             TypeErrorKind::NoAutoArgument(ty) => Diagnostic::error("no auto argument is taken here")
@@ -2443,28 +2447,6 @@ fn check_module_as(
         Some(q) => format!("{q}.{}", x.text),
         None => x.text.clone(),
     };
-    let in_prelude = |x: &hir::Ident| x.unique.is_some_and(|u| prelude.contains(&u));
-    let named = |id: NodeId, x: &hir::Ident, kind| (id, qualified(x), x.unique, kind, in_prelude(x));
-    for d in &m.datas {
-        declared.push(named(d.id, &d.name, DeclKind::Type));
-        let ctor = |c: &hir::CtorDecl| {
-            (c.id, format!("{}.{}", qualified(&d.name), c.name.text), c.name.unique, DeclKind::Constructor, in_prelude(&d.name))
-        };
-        declared.extend(d.ctors.iter().map(ctor));
-    }
-    for e in &m.effects {
-        declared.push(named(e.id, &e.name, DeclKind::Effect));
-        declared.extend(e.ops.iter().map(|op| named(op.id, &op.name, DeclKind::Operation)));
-    }
-    declared.extend(m.groups.iter().flat_map(hir::BindGroup::binds).map(|b| named(b.id, &b.name, DeclKind::Value)));
-    declared.sort_by_key(|(id, ..)| *id);
-    let catalog: Vec<Declared> = declared
-        .iter()
-        .filter_map(|(id, name, unique, kind, prelude)| {
-            let ty = tc.without_around(tc.node_types.get(id.0)?.as_ref()?);
-            Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty, prelude: *prelude })
-        })
-        .collect();
     // every name the program and the prelude declare, by unique, with the
     // package it is in and its path there, for the symbols a back end names
     // things by: `Math.double`, `Nat.Z`, `Console.putStr`
@@ -2497,7 +2479,52 @@ fn check_module_as(
         for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
             add(&b.name, qualified(&b.name));
         }
+        // an instance with no name is called after what it is an instance of
+        // (its own is only to tell it from the others: see `idyllic_parser`)
+        let written = |x: &hir::Ident| x.text.starts_with("#instance@");
+        let instances: Vec<(usize, String)> = {
+            let named = |u: usize| {
+                let own = symbols.get(&u).map(|(package, path)| format!("{package}/{path}"));
+                own.or_else(|| deps.iter().find_map(|p| p.symbols.iter().find(|(v, ..)| *v == u)).map(|(_, package, path)| format!("{package}/{path}")))
+            };
+            let unnamed = m.groups.iter().flat_map(hir::BindGroup::binds).filter(|b| written(&b.name));
+            let name = |b: &hir::Bind| {
+                let ty = tc.without_around(tc.node_types.get(b.id.0)?.as_ref()?);
+                let name = instance_names::name(&ty, &named);
+                let u = b.name.unique?;
+                Some((u, m.qualifiers.get(&u).map_or(name.clone(), |q| format!("{q}.{name}"))))
+            };
+            unnamed.filter_map(name).collect()
+        };
+        for (u, name) in instances {
+            symbols.entry(u).and_modify(|(_, path)| *path = name);
+        }
     }
+    let in_prelude = |x: &hir::Ident| x.unique.is_some_and(|u| prelude.contains(&u));
+    let named = |id: NodeId, x: &hir::Ident, kind| (id, qualified(x), x.unique, kind, in_prelude(x));
+    for d in &m.datas {
+        declared.push(named(d.id, &d.name, DeclKind::Type));
+        let ctor = |c: &hir::CtorDecl| {
+            (c.id, format!("{}.{}", qualified(&d.name), c.name.text), c.name.unique, DeclKind::Constructor, in_prelude(&d.name))
+        };
+        declared.extend(d.ctors.iter().map(ctor));
+    }
+    for e in &m.effects {
+        declared.push(named(e.id, &e.name, DeclKind::Effect));
+        declared.extend(e.ops.iter().map(|op| named(op.id, &op.name, DeclKind::Operation)));
+    }
+    declared.extend(m.groups.iter().flat_map(hir::BindGroup::binds).map(|b| {
+        let (id, name, u, kind, prelude) = named(b.id, &b.name, DeclKind::Value);
+        (id, u.and_then(|u| symbols.get(&u)).map_or(name, |(_, path)| path.clone()), u, kind, prelude)
+    }));
+    declared.sort_by_key(|(id, ..)| *id);
+    let catalog: Vec<Declared> = declared
+        .iter()
+        .filter_map(|(id, name, unique, kind, prelude)| {
+            let ty = tc.without_around(tc.node_types.get(id.0)?.as_ref()?);
+            Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty, prelude: *prelude })
+        })
+        .collect();
     // the unique of each top-level `let` of the program, in order
     let toplevel: Vec<usize> = m
         .groups

@@ -643,6 +643,9 @@ pub fn parse_file_cfg(base: usize, src_len: usize, tokens: &[Spanned<Token>], fi
 /// The same, for what a derive wrote, which goes in the module of its data
 /// type: `within`, which no other text of that module has, is in the names
 /// made up from where something is written (`#instance@<within>:<byte>`).
+/// Such a name only tells an instance from the module's others: what one is
+/// called in the end says its trait and type (`idyllic_typecheck`'s
+/// `instance_names`).
 pub fn parse_derived(within: &str, base: usize, src_len: usize, tokens: &[Spanned<Token>], fixities: &Fixities, cfg: &Cfg) -> Result<Program, Vec<Diagnostic>> {
     let outer = WITHIN.with(|w| w.replace(format!("{within}:")));
     let parsed = parse_file_cfg(base, src_len, tokens, fixities, cfg);
