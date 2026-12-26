@@ -42,11 +42,60 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      # (all but IdyllBoot/'s comparisons, which compare nothing with
+      # IDYLL_BOOT_SKIP set: they take twice as long as the rest, and have the
+      # next two jobs)
       - working-directory: compiler
+        env:
+          IDYLL_BOOT_SKIP: "1"
         run: cargo test --locked --workspace --no-fail-fast
 
-  # (these two apart from that one: together they outlast what the merge queue
-  # waits for a check, an hour)
+  # IdyllBoot/'s comparisons with the Rust compiler, in parts that run side by
+  # side (scripts/boot-tests.sh): the merge queue waits an hour for a check,
+  # and one after another they came close to it. Building IdyllBoot/ is most of
+  # ten minutes, so it is built once for all of them.
+  boot-build:
+    name: IdyllBoot, built
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: scripts/boot-tests.sh build "$RUNNER_TEMP/boot"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: boot
+          path: ${{ runner.temp }}/boot
+          if-no-files-found: error
+          retention-days: 1
+
+  boot:
+    name: IdyllBoot (${{ matrix.part }} of 3)
+    needs: boot-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install the runtimes (nightly)
+        run: |
+          sh scripts/install.sh --runtimes-only
+          echo "$HOME/.idyll/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: boot
+          path: ${{ runner.temp }}/boot
+      - run: scripts/boot-tests.sh part ${{ matrix.part }} "$RUNNER_TEMP/boot"
+
+  # (these two apart from the compiler's: together they outlast what the merge
+  # queue waits for a check)
   driver:
     name: The driver
     runs-on: ubuntu-latest
@@ -127,7 +176,7 @@ jobs:
   check:
     name: check
     if: always()
-    needs: [compiler, driver, eval, cut-corpus, editor]
+    needs: [compiler, boot-build, boot, driver, eval, cut-corpus, editor]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

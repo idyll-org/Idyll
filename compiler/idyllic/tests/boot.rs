@@ -7,7 +7,8 @@
 //! `IdyllBoot/` is built once a run, as native code, by this compiler
 //! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
 //! none, the tests say so and pass, except on CI (`CI` set), where they fail.
-//! `IDYLL_BOOT_SKIP` says not to try.
+//! `IDYLL_BOOT_SKIP` says not to try, and `IDYLL_BOOT_BUILT` names one built
+//! already: CI builds it in one job for the several that run these tests.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,6 +35,10 @@ fn boot() -> Result<PathBuf, String> {
         .get_or_init(|| {
             if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
                 return Err("no runtime wanted here (IDYLL_BOOT_SKIP): IdyllBoot/ was not built".to_string());
+            }
+            if let Some(built) = std::env::var_os("IDYLL_BOOT_BUILT") {
+                let exe = PathBuf::from(built);
+                return if exe.is_file() { Ok(exe) } else { Err(format!("no IdyllBoot at {} (IDYLL_BOOT_BUILT)", exe.display())) };
             }
             Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Silo))
                 .arg("--version")
@@ -68,8 +73,12 @@ fn cfg_key() -> &'static str {
     KEY.get_or_init(|| harness_cfg().key())
 }
 
-/// Every program of the corpora, and `IdyllBoot/`'s own sources.
+/// Every program of the corpora, and `IdyllBoot/`'s own sources; none if they
+/// are to be compared with nothing (`IDYLL_BOOT_SKIP`).
 fn programs() -> Vec<(String, String)> {
+    if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
+        return Vec::new();
+    }
     let mut out = corpus();
     let repo = repo();
     let mut files = Vec::new();
@@ -1203,57 +1212,70 @@ fn shared_programs() -> Vec<(String, String)> {
 }
 
 /// Each of [`shared_programs`] checked by IdyllBoot/ within a bound far above
-/// what it takes (about a minute, nearly all of it checking Std, which
-/// every run does now that the prelude is in it) and below what it took
-/// when it spelled them out (many minutes, or for ever), on its
-/// own, so that one that regresses is named and stopped; and then as this
-/// compiler checks it.
+/// what it takes (under a second) and below what it took when it spelled
+/// them out (many minutes, or for ever); and then as this compiler checks
+/// it. They are checked in one run, since a run checks Std first, which
+/// takes a minute or more: IdyllBoot/ names each program as it comes to it
+/// (`== <file>`), so one that regresses is named, and stopped.
 #[test]
 fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
     let programs = shared_programs();
-    if let Ok(exe) = boot() {
-        let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a directory for the programs");
-        for (file, text) in std_files() {
-            std::fs::write(dir.join(file), text).expect("Std written");
-        }
-        let most = std::time::Duration::from_secs(180);
-        for (name, src) in &programs {
-            let file = format!("{name}.idl");
-            std::fs::write(dir.join(&file), src).expect("a program written");
-            let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
-            let mut child = Command::new(&exe)
-                .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt", &file])
-                .current_dir(&dir)
-                .stdout(out)
-                .spawn()
-                .expect("IdyllBoot/ starts");
-            let start = std::time::Instant::now();
-            let status = loop {
-                if let Some(status) = child.try_wait().expect("IdyllBoot/ is waited for") {
-                    break status;
-                }
-                if start.elapsed() > most {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = std::fs::remove_dir_all(&dir);
-                    panic!("IdyllBoot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            };
-            assert!(status.success(), "IdyllBoot/ failed ({status}) on {name}");
-            eprintln!("{name}: {:.2?}", start.elapsed());
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+    let theirs = boot().and_then(|exe| dumps_in(&checked_in_time(&exe, &programs), &programs));
+    agree_with("types", theirs, &programs, |src| typed(src), |d| renumbered_by(d, '?'));
+}
+
+/// What IdyllBoot/ writes of `programs` checked with Std, each in no more than
+/// two minutes.
+fn checked_in_time(exe: &std::path::Path, programs: &[(String, String)]) -> String {
+    use std::io::BufRead;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the programs");
+    for (file, text) in std_files() {
+        std::fs::write(dir.join(file), text).expect("Std written");
     }
-    agree_on(
-        boot(),
-        &["types", "--cfg", cfg_key(), "--with", "_Std.txt"],
-        &borrowed(&std_files()),
-        &programs,
-        |src| typed(src),
-        |d| renumbered_by(d, '?'),
-    );
+    let files: Vec<String> = programs.iter().map(|(name, _)| format!("{name}.idl")).collect();
+    for (file, (_, src)) in files.iter().zip(programs) {
+        std::fs::write(dir.join(file), src).expect("a program written");
+    }
+    let mut child = Command::new(exe)
+        .args(["types", "--cfg", cfg_key(), "--with", "_Std.txt"])
+        .args(&files)
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("IdyllBoot/ starts");
+    let out = std::io::BufReader::new(child.stdout.take().expect("its output"));
+    let (say, said) = channel();
+    std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| say.send(line)));
+    let mut text = String::new();
+    // what it is on, since when, and for how long it may be
+    let (mut on, mut since, mut most) = ("Std".to_string(), Instant::now(), Duration::from_secs(900));
+    loop {
+        match said.recv_timeout(most.saturating_sub(since.elapsed())) {
+            Ok(line) => {
+                if let Some(file) = line.strip_prefix("== ").filter(|f| files.iter().any(|g| g == f)) {
+                    eprintln!("{on}: {:.2?}", since.elapsed());
+                    (on, since, most) = (file.to_string(), Instant::now(), Duration::from_secs(120));
+                }
+                text.push_str(&line);
+                text.push('\n');
+            }
+            // (its output has ended, and so has it)
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_dir_all(&dir);
+                panic!("IdyllBoot/ took more than {most:?} to check {on}, which it shares as Rust's checker does");
+            }
+        }
+    }
+    let status = child.wait().expect("IdyllBoot/ is waited for");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.success(), "IdyllBoot/ failed ({status}) on {on}");
+    text
 }
 
 /// What the corpus has few of, of a program checked with Std as its
@@ -1624,20 +1646,26 @@ fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
     }
 }
 
+// (all of them at once: each run of IdyllBoot/ checks Std first, which is
+// nearly all it does here)
 #[test]
 fn boot_checks_the_cfg_corners_as_this_compiler_does() {
-    for (_, cfg) in cfgs() {
-        let from = Reading { cfg: cfg.clone(), dir: None };
-        let key = cfg.key();
-        agree_on(
-            boot(),
-            &["types", "--cfg", &key, "--with", "_Std.txt"],
-            &borrowed(&std_files()),
-            &cfg_programs(),
-            |src| typed_in(&from, src),
-            |d| renumbered_by(d, '?'),
-        );
-    }
+    std::thread::scope(|s| {
+        for (_, cfg) in cfgs() {
+            s.spawn(move || {
+                let from = Reading { cfg: cfg.clone(), dir: None };
+                let key = cfg.key();
+                agree_on(
+                    boot(),
+                    &["types", "--cfg", &key, "--with", "_Std.txt"],
+                    &borrowed(&std_files()),
+                    &cfg_programs(),
+                    |src| typed_in(&from, src),
+                    |d| renumbered_by(d, '?'),
+                );
+            });
+        }
+    });
 }
 
 /// A Std whose prelude gives on names that `@cfg` picks among: by a flag,
