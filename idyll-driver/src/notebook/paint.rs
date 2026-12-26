@@ -44,25 +44,13 @@ pub fn coloured(text: &str, tokens: &[Token]) -> Vec<Span<'static>> {
 /// as they are, and the type as a type. Any other line (what was printed,
 /// an error, a line of one) is as it was.
 pub fn said(line: &str) -> Vec<Span<'static>> {
-    let Some(at) = colon(line).filter(|_| !line.starts_with(char::is_whitespace)) else { return vec![Span::raw(line.to_string())] };
-    let (what, ty) = (&line[..at], &line[at + 3..]);
     let theme = Theme::detect();
-    let mut out = if named(what) {
-        tokens_of(&theme.signature(what, ty))
-    } else {
-        // (a capitalised word in a value is a constructor, unless what it
-        // is is a type)
-        let mut value = tokens_of(&theme.type_text(what));
-        if !ty.ends_with("Type") {
-            for (_, ty) in &mut value {
-                if *ty == Some("type") {
-                    *ty = Some("enumMember");
-                }
-            }
-        }
-        value.push((" : ".to_string(), None));
-        value.extend(tokens_of(&theme.type_text(ty)));
-        value
+    // (a type, `Int`, is said with its type alone, as `:t` says it)
+    let typed = line.strip_prefix(": ").map(|ty| [vec![(": ".to_string(), None)], tokens_of(&theme.type_text(ty))].concat());
+    let mut out = match (typed, colon(line).filter(|_| !line.starts_with(char::is_whitespace))) {
+        (Some(out), _) => out,
+        (None, Some(at)) => what_and_type(&line[..at], &line[at + 3..]),
+        (None, None) => return vec![Span::raw(line.to_string())],
     };
     // (the classifier's text is the line's: should it not be, the line is
     // shown as it was)
@@ -72,11 +60,33 @@ pub fn said(line: &str) -> Vec<Span<'static>> {
     out.into_iter().map(|(text, ty)| ty.map_or_else(|| Span::raw(text.clone()), |ty| Span::styled(text.clone(), token_style(ty)))).collect()
 }
 
+/// `what : ty`, painted: see [`said`].
+fn what_and_type(what: &str, ty: &str) -> Vec<(String, Option<&'static str>)> {
+    let theme = Theme::detect();
+    if named(what) {
+        tokens_of(&theme.signature(what, ty))
+    } else {
+        // (a capitalised word in a value is a constructor, unless what it
+        // is is a type)
+        let mut value = tokens_of(&theme.type_text(what));
+        if !ty.rsplit("->").next().is_some_and(|last| last.trim_start().starts_with("Type")) {
+            for (_, ty) in &mut value {
+                if *ty == Some("type") {
+                    *ty = Some("enumMember");
+                }
+            }
+        }
+        value.push((" : ".to_string(), None));
+        value.extend(tokens_of(&theme.type_text(ty)));
+        value
+    }
+}
+
 /// Where the ` : ` between what a line says and its type is: the first not
 /// in brackets, a string or a character.
 fn colon(line: &str) -> Option<usize> {
     let mut depth = 0usize;
-    let mut chars = line.char_indices().peekable();
+    let mut chars = line.char_indices();
     let mut before = ' ';
     while let Some((i, c)) = chars.next() {
         match c {
@@ -188,6 +198,10 @@ mod tests {
         assert!(got.contains(&("Just".into(), fg("enumMember"))), "a constructor: {got:?}");
         assert!(got.contains(&("\"a : b\"".into(), fg("string"))), "the string whole: {got:?}");
         assert!(got.contains(&("Maybe".into(), fg("type"))) && got.contains(&("String".into(), fg("type"))), "{got:?}");
+        // a type is said with its type alone, as `:t` says it
+        let got = said(": List Int");
+        assert_eq!(got.iter().map(|s| s.content.as_ref()).collect::<String>(), ": List Int");
+        assert_eq!(painted(&got), vec![("List".into(), fg("type")), ("Int".into(), fg("type"))]);
     }
 
     #[test]
@@ -199,6 +213,8 @@ mod tests {
         assert_eq!(got.first(), Some(&("half".into(), fg("function"))), "the first ` : ` only: {got:?}");
         let got = painted(&said("answer : Int"));
         assert_eq!(got.first(), Some(&("answer".into(), fg("variable"))), "{got:?}");
+        let got = painted(&said("Pair : Type -> Type 1"));
+        assert_eq!(got.first(), Some(&("Pair".into(), fg("type"))), "a type declared: {got:?}");
     }
 
     #[test]
