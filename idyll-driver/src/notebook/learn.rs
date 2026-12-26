@@ -5,7 +5,7 @@
 //! the hints and the model solution, are kept apart from the notebook
 //! (`course/course.json`), so that the page gives nothing away.
 //!
-//! The lessons came from front/'s REPL (`boot/port/front/src/Course.mw`),
+//! The lessons came from front/'s REPL (`IdyllBoot/port/front/src/Course.mw`),
 //! where `:learn` was before front/ was removed. A lesson asks one thing:
 //!
 //! - **define**: write a declaration, `name : want`. It is checked by the

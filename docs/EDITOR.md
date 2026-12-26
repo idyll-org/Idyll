@@ -600,13 +600,24 @@ module parses again.
   location where it is declared (Std's and the prelude's in their sources,
   written out as for a definition).
 - **Semantic tokens** (`full`): keywords, comments, strings, numbers,
-  operators and attributes (`decorator`) from the tree; each name by what it
-  resolved to: `parameter`, `variable` (a `let`, a pattern's, a value that is
-  no function), `function`, `method`, `property` (a field), `enumMember` (a
-  constructor), `event` (an effect's operation), `type`, `interface` (a
-  trait, an effect), and a qualified name's path as `namespace`. Modifiers:
-  `declaration` where the name is bound, `defaultLibrary` for Std's and the
-  prelude's.
+  `True` and `False` (`boolean`), operators, and attributes and
+  goals, `?name` (`decorator`), from the tree. The keywords are the compiler's own list
+  (`compiler/idyllic-lexer/src/keyword.rs`): a reserved word anywhere, and a
+  soft one (`record`, `return`, `auto`) where the parser reads it as a
+  keyword. Each name by what it resolved to: `parameter`, `variable` (a
+  pattern's, a value or a `let` that is no function), `function`, `method`,
+  `property` (a field), `enumMember` (a constructor), `event` (an effect's
+  operation), `type`, `interface` (a trait, an effect), `macro` (a macro's
+  name where it is declared, and with its `!` where it is called), and
+  `namespace` (a module, where it is declared, used, or before a name; the
+  type a constructor is written under, `Shape.Circle`, is a `type`). A name
+  nothing resolved, as in a file that does not parse, is what the module
+  last knew it as, or what the file itself declares, or else a `variable` or
+  a `type` by its first letter, so that no name is without a token. A
+  literate file's run cells and sketches are coloured the same way.
+  Modifiers: `declaration` where the name is bound, `defaultLibrary` for
+  Std's and the prelude's. The VS Code grammar colours a file until the
+  first answer, with the same keywords.
 - **Inlay hints**: after each parameter and `let` that has no type written
   after it, the type the checker gave it, `: T` (cut at 60 characters, the
   whole in its tooltip), as label parts: each type named in it that is
@@ -703,7 +714,7 @@ mean of ten runs:
 |---|---|---|---|
 | `lib/Std/src/String/Parse.idl`, Std's largest | 32 KB | 34 ms | 31 ms |
 | `compiler/idyllic/src/prelude.idl` | 32 KB | 27 ms | 27 ms |
-| `boot/src/Rename.idl` | 77 KB | 60 ms | 69 ms |
+| `IdyllBoot/src/Rename.idl` | 77 KB | 60 ms | 69 ms |
 | an empty file (starting `idyll`) | 0 | 3 ms | 3 ms |
 
 Of the 32 KB file's, the parser (for its errors) is 10 ms, the tree 4 ms,

@@ -1,7 +1,7 @@
 -- fib 32, the naive way.
 use Std.Console (println)
 
-fib : (n : [] Int) -> Int ! Div
+fib : Int -> Int ! Div
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 main : () -> () ! Eff

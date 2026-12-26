@@ -12,17 +12,17 @@ fib : Int -> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 -- `n` numbers from `from` into `ch`.
-produce : (ch : [] Channel Int) -> (from : [] Int) -> (n : [] Int) -> () ! Thread
+produce : Channel Int -> Int -> Int -> () ! Thread
 produce ch from n =
   if n <= 0 then () else let u = Thread.send ch from in produce ch (from + 1) (n - 1)
 
 -- The sum of the next `n` numbers out of `ch`.
-drain : (ch : [] Channel Int) -> (n : [] Int) -> (acc : [] Int) -> Int ! Thread
+drain : Channel Int -> Int -> (acc : [] Int) -> Int ! Thread
 drain ch n acc = if n <= 0 then acc else drain ch (n - 1) (acc + Thread.receive ch)
 
 -- `amount` from one account to another, if the first has it; otherwise
 -- wait (`retry`) until it has.
-transfer : (from : [] TVar Int) -> (to : [] TVar Int) -> (amount : [] Int) -> () ! {Thread, Div}
+transfer : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
 transfer from to amount =
   Stm.atomically (\u ->
     let balance = Stm.readTVar from
@@ -31,7 +31,7 @@ transfer from to amount =
     in Stm.modifyTVar to (\b -> b + amount))
 
 -- `k` transfers of 1, each way round.
-shuffle : (a : [] TVar Int) -> (b : [] TVar Int) -> (k : [] Int) -> () ! {Thread, Div}
+shuffle : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
 shuffle a b k =
   if k <= 0
     then ()
@@ -79,11 +79,11 @@ main () =
     Just n -> putStrLn "the timeout waited an hour"
     Nothing -> putStrLn "an hour's sleep timed out after 20 ms"
 
-winner : (r : [] Either Int Int) -> String
+winner : Either Int Int -> String
 winner (Left n) = "the sleeper"
 winner (Right n) = "fib 10, " ++ showInt n
 
-showList : (xs : [] List Int) -> String
+showList : List Int -> String
 showList Nil = ""
 showList (x :: Nil) = showInt x
 showList (x :: xs) = showInt x ++ ", " ++ showList xs

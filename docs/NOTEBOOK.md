@@ -404,7 +404,7 @@ worded one by its words. `tests/learn.rs` replays the course: every model
 solution passes, a plausible wrong one does not, and no exercise passes as
 it starts.
 
-The lessons came from front/'s REPL (`boot/port/front/src/Course.mw`). The
+The lessons came from front/'s REPL (`IdyllBoot/port/front/src/Course.mw`). The
 one on tactic mode (15) now proves `doublePlus` rather than `plusOne`, which
 the checker proves with `Refl` alone, and three others were changed because the checker now knows addition (`plus n m` and
 `plus m n` are one), so `times` stands in for `plus` where a proof by

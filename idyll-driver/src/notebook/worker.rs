@@ -27,7 +27,7 @@ use std::path::PathBuf;
 const STACK: usize = 256 << 20;
 
 /// A token: where it is in a cell's text, and its token type (see
-/// [`crate::lsp::features::TOKEN_TYPES`]).
+/// [`crate::lsp::colours::TOKEN_TYPES`]).
 pub type Token = ((usize, usize), &'static str);
 
 pub enum Request {

@@ -519,7 +519,7 @@ install_extension() {
             || err "could not install $(basename "$vsix")"
         say ""
         say "The extension highlights Idyll; it has no language server until the"
-        say "compiler written in Idyll (boot/) has one."
+        say "compiler written in Idyll (IdyllBoot/) has one."
     else
         say ""
         say "\`code\` is not on PATH, so it was built but not installed:"

@@ -1,0 +1,33 @@
+use Std.Collections.Array as A
+
+map : (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+
+filter : (a -> Bool) -> List a -> List a
+filter p Nil = Nil
+filter p (x :: xs)
+  | p x = x :: filter p xs
+  | otherwise = filter p xs
+
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+
+even : Int -> Bool
+even n = n % 2 == 0
+
+sq : Int -> Int
+sq n = n * n
+
+-- the style guide's own example
+sumOfSquares : List Int -> Int
+sumOfSquares xs = sum (map sq (filter even xs))
+
+-- four calls, the last given more than the value
+shown : List Int -> String
+shown xs = showInt (sum (map sq (map (\x -> x + 1) xs)))
+
+-- a path in front of a name
+lengths : Array Int -> String
+lengths xs = showInt (Std.Collections.Array.length (A.map sq xs))

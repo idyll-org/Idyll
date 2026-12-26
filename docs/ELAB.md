@@ -267,10 +267,10 @@ capture are possible.
 
 ## Bootstrap
 
-`boot/` follows the same design once its type checker exists: the
+`IdyllBoot/` follows the same design once its type checker exists: the
 reflected types and `runDerive` are Std's, so they are shared, and what
-boot/ needs is the expansion step between its parser and renamer, and an
-evaluator for Core to run derives on. Until then, boot/ compiles programs
+IdyllBoot/ needs is the expansion step between its parser and renamer, and an
+evaluator for Core to run derives on. Until then, IdyllBoot/ compiles programs
 whose derives are only the four built in ones.
 
 ## Tooling
