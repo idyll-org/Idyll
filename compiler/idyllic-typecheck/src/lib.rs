@@ -1796,7 +1796,7 @@ pub struct Checker {
     /// it was (see [`TypeCheckResult::ahead`]).
     ahead: HashMap<usize, bool>,
     top_group: Vec<usize>,
-    ahead_uses: Vec<(usize, usize, bool)>,
+    ahead_uses: Vec<HintUse>,
     /// how many of those at the front are known to wait still (see
     /// [`auto::Waiting`])
     autos_waiting: auto::Waiting,
@@ -1970,6 +1970,18 @@ pub enum DeclKind {
     Operation,
 }
 
+/// A search that took a hint declared ahead (see [`TypeCheckResult::ahead`]).
+#[derive(Clone)]
+struct HintUse {
+    /// a definition of the group being checked
+    user: usize,
+    hint: usize,
+    /// whether the hint was still to be checked
+    unchecked: bool,
+    /// where the search was made
+    node: NodeId,
+}
+
 pub struct TypeCheckResult {
     /// The type of the module's trailing expression, if it has one.
     pub body_type: Option<Rc<Core>>,
@@ -2046,6 +2058,10 @@ pub struct TypeCheckResult {
     /// and a hint and what needs each other in one recursive group, and
     /// checked again: see `idyllic::pipeline`.
     pub ahead: Vec<(usize, usize)>,
+    /// Each search that took one of the package's hints, checked by then or
+    /// not: where it was made, and the hint. ([`Self::ahead`] says a hint is
+    /// needed by every definition checked together with the one it is in.)
+    pub hints_taken: Vec<(NodeId, usize)>,
     /// The grades `[]` that need not have been written, each by the node of
     /// the grade, with whether it is so: the binder has the grade without
     /// it, and every type stays as it is. Empty unless
@@ -2552,6 +2568,11 @@ fn check_module_as(
         }
         tc.show_as_written(&mut e.kind);
     }
+    let ahead = match tc.ahead_uses.iter().any(|u| u.unchecked) {
+        true => tc.ahead_uses.iter().map(|u| (u.user, u.hint)).collect(),
+        false => Vec::new(),
+    };
+    let hints_taken = tc.ahead_uses.iter().map(|u| (u.node, u.hint)).collect();
     TypeCheckResult {
         body_type,
         compiled,
@@ -2576,10 +2597,8 @@ fn check_module_as(
         extracts: m.extracts.clone(),
         pure,
         catalog,
-        ahead: match std::mem::take(&mut tc.ahead_uses) {
-            uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
-            _ => Vec::new(),
-        },
+        ahead,
+        hints_taken,
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }
@@ -2670,11 +2689,17 @@ impl Checker {
             let none = value::empty_row();
             self.unify(ctx.lvl, tail, none);
         }
+        // (a part of Std that an editor reads without `Eff` does not know
+        // what the runtime handles, but for its being the prelude's)
+        let unsaid = |v: &Rc<Value>| {
+            let the_preludes = |u: &usize| self.prelude.values().any(|p| p == u);
+            !self.prelude.contains_key("Eff") && matches!(&*self.force(v.clone()), Value::Opaque(head, ..) if the_preludes(head))
+        };
         let parts = self.row_parts(&effects);
         let left: Vec<Rc<Value>> = parts
             .labels
             .iter()
-            .filter(|(k, _)| !handled.labels.iter().any(|(k2, _)| k2 == k))
+            .filter(|(k, v)| !handled.labels.iter().any(|(k2, _)| k2 == k) && !unsaid(v))
             .chain(&parts.tails)
             .map(|(_, v)| v.clone())
             .collect();

@@ -17,6 +17,7 @@ pub mod extract;
 pub mod inspect;
 pub mod literate;
 pub mod naming;
+pub mod order;
 pub mod runtime;
 pub mod parts;
 pub mod pipeline;

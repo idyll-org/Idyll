@@ -637,6 +637,11 @@ fn in_scope(at: &At) -> Vec<Offer> {
         let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, *u);
         put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
     }
+    if at.facts.analysis.module.package == idyllic_rename::STD {
+        for (name, kind, ty) in names::prelude_kept(&at.pkg.memory.borrow()) {
+            put(&name, completion_kind(kind, ty.as_deref()), ty.as_deref(), "3", None);
+        }
+    }
     for k in idyllic_lexer::keyword::words() {
         put(k, 14, None, "4", None);
     }
