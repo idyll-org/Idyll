@@ -1,0 +1,75 @@
+-- `Std.Path`, on paths made of a few parts with either separator between.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use Std.Bool (not)
+use Std.Collections.Vector as V
+use Std.Maybe (map, withDefault)
+use Std.Path as P
+use Std.String as S
+use Std.Test (assert, assertEq)
+use Std.Test.Property (Gen, bool, element, vector)
+
+part : () -> String ! Gen
+part u = withDefault "a" (element #["a", "b.c", "..", ".", "..", ".git", "d.tar.gz", "é", "e."])
+
+separator : () -> String ! Gen
+separator u = withDefault "/" (element #["/", "/", "//", "\\"])
+
+path : () -> String ! Gen
+path u =
+  let front = if bool () then separator () else ""
+      parts = vector 5 (\v -> part () ++ separator ())
+      end = if bool () then part () else ""
+  in front ++ S.concatAll (V.toList parts) ++ end
+
+-- A path taken a component at a time, as a shell would walk it: where it is,
+-- innermost first, and how many levels above where it started.
+walk : Bool -> (List String, Int) -> List String -> (List String, Int)
+walk rooted (at, above) Nil = (at, above)
+walk rooted (at, above) (c :: rest)
+  | c == "." = walk rooted (at, above) rest
+  | c != ".." = walk rooted (c :: at, above) rest
+  | otherwise =
+    case at of
+      in_ :: out -> walk rooted (out, above) rest
+      Nil -> walk rooted (Nil, if rooted then 0 else above + 1) rest
+
+@test
+pathsNormalize : () -> () ! {Test, Process}
+pathsNormalize u =
+  forEvery 400 (\v -> (path (), path ())) (\(p, q) ->
+    let n = P.normalize p
+        steps = \s -> walk (P.isAbsolute s) (Nil, 0) (P.components s)
+        _ = assertEq (P.normalize n) n "`normalize`, twice"
+        _ = assertEq (steps n) (steps p) "it goes where it went"
+        _ = assertEq (P.isAbsolute n) (P.isAbsolute p) "from the root, or not, as it was"
+        _ = assertEq (S.contains "//" n or S.contains "\\" n) False "one `/` between each two parts"
+        _ = assertEq (P.isRelative p) (not (P.isAbsolute p)) "`isRelative`"
+        joined = P.join p q
+        _ =
+          assertEq (P.components joined) (if P.isAbsolute q
+            then P.components q
+            else M.join (P.components p) (P.components q))
+                "the components of a `join`"
+    in assertEq (P.joinAll #[p, q]) joined "`joinAll` of two")
+
+@test
+pathsComeApart : () -> () ! {Test, Process}
+pathsComeApart u =
+  forEvery 400 path (\p ->
+    let name = P.fileName p
+        stem = P.fileStem p
+        ext = P.extension p
+        _ = assertEq (P.hasExtension p) (ext != "") "`hasExtension`"
+        _ = assertEq (S.contains "/" name or S.contains "\\" name) False "no separator is in a name"
+        _ = assertEq (name == "." or name == "..") False "a name names a file"
+    in if name == ""
+      then ()
+      else let _ =
+                 assert (name == stem or name == "${stem}.${ext}") "the stem, a dot and the extension"
+               directory = \file -> P.parent file |> map P.normalize
+               _ = assertEq (P.fileName (P.withFileName p "new.txt")) "new.txt" "`withFileName`"
+               _ =
+                 assertEq (directory (P.withFileName p "new.txt")) (directory p) "`withFileName`, in the directory it was in"
+           in assertEq (P.extension (P.withExtension p "zip")) "zip" "`withExtension`")

@@ -1,0 +1,128 @@
+-- `Json`: any value written comes back, and what is read is what the grammar
+-- of RFC 8259 has. A text is read by a scanner first and by the grammar where
+-- the scanner gives up, so the two are held to each other as well.
+
+use StdProperties (forEvery)
+use StdProperties.Model as M
+use StdProperties.Strings (integer)
+use Std.Collections.Vector as V
+use Std.Json (Json, get, index, parse, path, render, renderIndented)
+use Std.Maybe (withDefault)
+use Std.Num.Int (pow)
+use Std.Num.Nat (fromInt)
+use Std.String as S
+use Std.Test (assertEq)
+use Std.Test.Property (Gen, anyChar, between, bool, element, vector)
+
+-- What JSON must escape, and what it need not.
+awkward : V.Vector Char
+awkward = V.fromList (S.chars "\"\\/\n\r\t\0\u{8}\u{c}\u{1f}\u{7f}é→😀 ")
+
+string : () -> String ! Gen
+string u =
+  let one = \v -> if bool () then anyChar () else withDefault 'a' (element awkward)
+  in vector 8 one |> V.toList |> S.fromChars
+
+-- A float with a few digits either side of the point, or many: always a
+-- finite one.
+float : () -> Float ! Gen
+float u = toFloat (integer ()) / toFloat (pow 10 (fromInt (between 0 19)))
+
+-- A value at most `deep` containers deep.
+@pub
+@terminating
+value : Int -> Json ! Gen
+value deep
+  | kind == 0 = Json.Null
+  | kind == 1 = Json.Bool (bool ())
+  | kind == 2 = Json.Int (integer ())
+  | kind == 3 = Json.Float (float ())
+  | kind == 4 = Json.String (string ())
+  | deep <= 0 = Json.Null
+  | kind == 5 = Json.Array (vector 5 (\v -> value (deep - 1)))
+  | otherwise = Json.Object (vector 5 (\v -> (string (), value (deep - 1))))
+  where
+    kind = between 0 7
+
+-- `json` with white space of every kind JSON has round each token, and each
+-- character of its strings written `\u0041`.
+@terminating
+spaced : Json -> String
+spaced json = " \t\r\n${body json}\n\r\t "
+
+@terminating
+body : Json -> String
+body json =
+  case json of
+    Json.Array items ->
+      "[" ++ S.join "," (M.each spaced (V.toList items)) ++ (if V.isEmpty items then " ]" else "]")
+    Json.Object members ->
+      "{" ++ S.join "," (M.each (\m ->
+        case m of (k, v) -> "\t${escaped k}\n:${spaced v}") (V.toList members)) ++ "}"
+    Json.String s -> escaped s
+    other -> render other
+
+escaped : String -> String
+escaped s = "\"" ++ (s |> S.chars |> M.each unit |> S.concatAll) ++ "\""
+
+-- A character past `\uffff` is written as a pair of surrogates.
+unit : Char -> String
+unit c =
+  let n = charCode c - 65536
+  in if n < 0
+    then "\\u${hex 4 (charCode c)}"
+    else "\\u${hex 4 (55296 + n / 1024)}\\u${hex 4 (56320 + n % 1024)}"
+
+@terminating
+hex : Int -> Int -> String
+hex digits n
+  | digits == 0 = ""
+  | otherwise = hex (digits - 1) (n / 16) ++ S.slice "0123456789abcDEF" (n % 16) (n % 16 + 1)
+
+@test
+jsonComesBack : () -> () ! {Test, Process}
+jsonComesBack u =
+  forEvery 400 (\v -> value 3) (\json ->
+    let _ = assertEq (parse (render json)) (Ok json) "read back"
+        _ =
+          assertEq (parse (renderIndented json)) (Ok json) "read back, written with a line for each element"
+    in assertEq (parse (spaced json)) (Ok json) "read, with white space round everything and every character escaped")
+
+-- Text cut short anywhere is not JSON: an array is not over until its end.
+@test
+jsonCutShortIsRefused : () -> () ! {Test, Process}
+jsonCutShortIsRefused u =
+  forEvery 300 (\v -> (vector 4 (\w -> value 2), between 0 1000)) (\(items, at) ->
+    let whole = render (Json.Array items)
+        cut = S.take whole (at % S.byteLength whole)
+    in case parse cut of
+      Err why -> ()
+      Ok json -> assertEq cut whole "read as ${json:?}")
+
+@test
+jsonIsLookedInto : () -> () ! {Test, Process}
+jsonIsLookedInto u =
+  forEvery 300 (\v ->
+    (vector 6 (\w -> (S.slice "abc" (between 0 3) 3, value 1)), value 1)) (\(members, extra) ->
+    let json = Json.Object members
+        pairs = V.toList members
+        lastOf = \k -> M.backward pairs |> M.firstOf (\m -> case m of (name, v) -> name == k)
+        held =
+          \k ->
+            case lastOf k of
+              Just (i, (name, v)) -> Just v
+              Nothing -> Nothing
+        every = #["abc", "bc", "c", "", "d"]
+        _ =
+          assertEq (M.each (\k ->
+            get k json) every) (M.each held every) "`get`, the last member of a name"
+        _ =
+          assertEq (path #["in", "c"] (Json.Object #[
+            ("in", json)
+          ])) (get "c" json) "`path`, a `get` after a `get`"
+    in assertEq (M.each (\i -> index i (Json.Array #[json, extra])) (M.count (0 - 1) 4)) #[
+      Nothing,
+      Just json,
+      Just extra,
+      Nothing
+    ] "`index`")

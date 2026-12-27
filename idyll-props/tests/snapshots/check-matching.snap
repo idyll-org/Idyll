@@ -1,0 +1,258 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# NotADataType
+| data T : Type where
+|   A : T
+|   B : (t : T) -> (case t of T.A -> Int) -> T
+
+Error: this cannot be matched on
+   ,-[ Main.idl:3:29 ]
+   |
+ 3 |   B : (t : T) -> (case t of T.A -> Int) -> T
+   |                             ^^^^^|^^^^
+   |                                  `------ it has type T, which is not a data type
+---'
+
+# NotAConstructor
+| f : Int -> Int
+| f (f x) = x
+
+Error: f is not a constructor
+   ,-[ Main.idl:2:4 ]
+   |
+ 2 | f (f x) = x
+   |    ^|^
+   |     `--- only a constructor can be matched on
+---'
+
+# NotAMatchPattern
+| f : Int -> Int
+| f (g n) = n
+| @match_pattern
+| g : Int -> Int
+| g n = n + 1
+
+Error: g cannot be matched on
+   ,-[ Main.idl:2:4 ]
+   |
+ 2 | f (g n) = n
+   |    ^|^
+   |     `--- it does not unfold to constructors, literals and its arguments
+   |
+   | Help: a definition `@match_pattern` lets a pattern name unfolds to constructors, literals and its arguments, each at most once
+---'
+
+# NotAMatchPattern
+| f : Int -> Int
+| f (g n) = n
+| @match_pattern
+| g : Int -> Int -> Int
+| g n m = n
+
+Error: g cannot be matched on
+   ,-[ Main.idl:2:4 ]
+   |
+ 2 | f (g n) = n
+   |    ^|^
+   |     `--- it takes 2 argument(s), and the pattern gives 1
+   |
+   | Help: a definition `@match_pattern` lets a pattern name unfolds to constructors, literals and its arguments, each at most once
+---'
+
+# NotAConstructorOf
+| f : Int -> Int
+| f (Maybe.Just n) = n
+
+Error: Just is not a constructor of this type
+   ,-[ Main.idl:2:4 ]
+   |
+ 2 | f (Maybe.Just n) = n
+   |    ^^^^^^|^^^^^
+   |          `------- what is being matched has type Int
+---'
+
+# WrongFieldCount
+| f : Maybe Int -> Int
+| f Maybe.Nothing = 0
+| f (Maybe.Just n m) = n
+
+Error: Just has 1 fields, not 2
+   ,-[ Main.idl:3:4 ]
+   |
+ 3 | f (Maybe.Just n m) = n
+   |    ^^^^^^^|^^^^^^
+   |           `-------- one pattern for each field
+---'
+
+# MissingCases
+| f : Bool -> Int
+| f True = 1
+
+Error: the patterns do not cover every case
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f True = 1
+   | ^^^^^|^^^^
+   |      `------ missing: False
+---'
+
+# MissingCases
+| f : Int -> Int
+| f 0 = 1
+
+Error: the patterns do not cover every case
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f 0 = 1
+   | ^^^|^^^
+   |    `----- missing: _
+---'
+
+# MissingCases
+| f : Maybe (Maybe Bool) -> Int
+| f (Maybe.Just (Maybe.Just True)) = 1
+
+Error: the patterns do not cover every case
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | f (Maybe.Just (Maybe.Just True)) = 1
+   | ^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^
+   |                   `------------------- missing: Nothing, Just _
+---'
+
+# UnreachableClause
+| f : Int -> Int
+| f n = 1
+| f 0 = 2
+
+Warning: unreachable
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f 0 = 2
+   | ^^^|^^^
+   |    `----- the cases before this one cover everything it matches
+---'
+
+# ImpossibleClause
+| data T : Bool -> Type where
+|   A : T True
+| f : (b : Bool) -> T b -> Int
+| f True _ = 1
+| f False T.A = 2
+
+Warning: impossible case
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | f False T.A = 2
+   | ^^^^^^^|^^^^^^^
+   |        `--------- no value matches these patterns, so this case cannot happen
+   |
+   | Help: say so with `impossible` in place of its right-hand side
+---'
+
+# ClauseArity
+| f : Int -> Int -> Int
+| f 0 = 1
+| f n m = 2
+
+Error: equations with different numbers of arguments
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f n m = 2
+   | ^^^^|^^^^
+   |     `------ this one has 2, but the first has 1
+---'
+Error: type mismatch
+   ,-[ Main.idl:2:7 ]
+   |
+ 2 | f 0 = 1
+   |       |
+   |       `-- expected Int -> Int, but this has type Int
+---'
+
+# TooManyPatterns
+| f : Int -> Int
+| f n 1 = 1
+
+Error: too many patterns
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | f n 1 = 1
+   |     |
+   |     `-- what is left to match has type Int, which is not a function
+---'
+
+# CannotSplit
+| data T : Bool -> Type where
+|   A : (b : Bool) -> T b
+| f : (g : Bool -> Bool) -> (b : Bool) -> T (g b) -> Int
+| f g b (T.A True) = 1
+| f g b (T.A c) = 2
+
+Error: this cannot be matched on
+   ,-[ Main.idl:4:12 ]
+   |
+ 4 | f g b (T.A True) = 1
+   |            ^^|^
+   |              `--- it is g b, which is neither a variable nor a constructor
+---'
+
+# IndexUnificationStuck
+| data T : Bool -> Type where
+|   A : T True
+| f : (g : Bool -> Bool) -> (b : Bool) -> T (g b) -> Int
+| f g b T.A = 1
+
+Error: cannot tell whether this pattern applies
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | f g b T.A = 1
+   | ^^^^^^|^^^^^^
+   |       `-------- it needs g b and True to be equal, and they are neither the same nor different
+---'
+
+# NotImpossible
+| f : Bool -> Int
+| f True = 1
+| f False impossible
+
+Error: not impossible
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | f False impossible
+   | ^^^^^^^^^|^^^^^^^^
+   |          `---------- some values match these patterns
+   |
+   | Help: give this equation a right-hand side
+---'
+
+# DotMismatch
+| data T = A | B
+| data Eq : T -> T -> Type where
+|   Refl : Eq x x
+| f : (a : T) -> (b : [0] T) -> Eq a b -> Int
+| f a .T.A Eq.Refl = 1
+
+Error: dot pattern does not match
+   ,-[ Main.idl:5:6 ]
+   |
+ 5 | f a .T.A Eq.Refl = 1
+   |      ^|^
+   |       `--- matching has worked out that this is a, not A
+---'
+
+# MisplacedImplicitPattern
+| f : Int -> Int
+| f {x} = x
+
+Error: no implicit argument is here to match
+   ,-[ Main.idl:2:3 ]
+   |
+ 2 | f {x} = x
+   |   ^|^
+   |    `--- `{p}` matches an implicit argument, and `@{p}` an auto one, where the type has one next
+   |
+   | Help: an implicit pattern goes where its binder is, in the order the type gives them
+---'

@@ -1,0 +1,204 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+# OpSignature
+| effect Ask where
+|   ask : Int
+
+Error: ask is not an operation's type
+   ,-[ Main.idl:2:3 ]
+   |
+ 2 |   ask : Int
+   |   ^|^
+   |    `--- an operation takes arguments and gives a result, as in a -> b; use () for none
+---'
+
+# NotAnOperation
+| f : Int -> Int
+| f x = x
+| handle 1 with
+|   f x k -> k 1
+
+Error: f is not an operation
+   ,-[ Main.idl:4:3 ]
+   |
+ 4 |   f x k -> k 1
+   |   |
+   |   `-- a handler's clauses are for the operations of an effect, and return
+---'
+
+# HandlerMixesEffects
+| effect Ask where
+|   ask : () -> Int
+| effect Tell where
+|   tell : Int -> ()
+| f : () -> Int ! {Ask, Tell}
+| f u = ask ()
+| g : () -> Int ! Tell
+| g v = handle f () with
+|   ask u k -> k 1
+|   tell n k -> k ()
+
+Error: one handler, one effect
+    ,-[ Main.idl:10:3 ]
+    |
+ 10 |   tell n k -> k ()
+    |   ^^|^
+    |     `--- this operation belongs to another effect than the clauses before it
+----'
+
+# HandlerHandlesNothing
+| handle 1 with
+|   return x -> x
+
+Error: this handler handles nothing
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | ,-> handle 1 with
+ 2 | |->   return x -> x
+   | |
+   | `-------------------- give it a clause for each operation of the effect it is for
+---'
+
+# MissingOperations
+| effect E where
+|   a : () -> Int
+|   b : () -> Int
+| handle a () with
+|   a u k -> k 1
+
+Error: the handler does not handle every operation
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | ,-> handle a () with
+ 5 | |->   a u k -> k 1
+   | |
+   | `------------------- missing: b
+---'
+
+# DuplicateOperation
+| effect E where
+|   a : () -> Int
+| handle a () with
+|   a u k -> k 1
+|   a u k -> k 2
+
+Error: a is handled twice
+   ,-[ Main.idl:5:3 ]
+   |
+ 5 |   a u k -> k 2
+   |   |
+   |   `-- this clause can never be taken
+---'
+
+# ClauseParams
+| effect E where
+|   a : () -> Int
+| handle a () with
+|   a k -> k 1
+
+Error: a's clause names 2 things
+   ,-[ Main.idl:4:3 ]
+   |
+ 4 |   a k -> k 1
+   |   |
+   |   `-- a x k -> .., for its argument and the resumption
+---'
+
+# ClauseParams
+| effect E where
+|   a : () -> Int
+| handle a () with
+|   return x y -> x
+|   a u k -> k 1
+
+Error: a return clause names one thing
+   ,-[ Main.idl:4:3 ]
+   |
+ 4 |   return x y -> x
+   |   ^^^|^^
+   |      `---- return x -> .., for the value it is given
+---'
+
+# AmbiguousHandler
+| effect St s where
+|   get : () -> s
+| f : () -> Int ! {St Int, St Bool}
+| f u = 1
+| handle f () with
+|   get u k -> k 1
+
+Error: a row has one St at most
+   ,-[ Main.idl:3:17 ]
+   |
+ 3 | f : () -> Int ! {St Int, St Bool}
+   |                 ^^^^^^^^|^^^^^^^^
+   |                         `---------- this has both St Bool and St Int, and a handler of either would answer the operations of both
+   |
+   | Help: an operation is told by its name, not by its effect's parameters: keep the two in one St (of a pair, say), or make one of them an effect of its own
+---'
+Error: which St?
+   ,-[ Main.idl:5:1 ]
+   |
+ 5 | ,-> handle f () with
+ 6 | |->   get u k -> k 1
+   | |
+   | `--------------------- the handled computation has the effects {St Bool, St Int}
+---'
+
+# ResumedEffects
+| effect St where
+|   get : () -> Int
+| f : () -> Int ! {St, Div}
+| f u = f ()
+| g : Int -> Int ! Div
+| g n = (handle f () with
+|   return x -> \(s : Int) -> x
+|   get u k -> \(s : Int) -> k s s) n
+
+Error: resuming this St handler does what its clauses may not
+   ,-[ Main.idl:6:8 ]
+   |
+ 6 | ,-> g n = (handle f () with
+   : :
+ 8 | |->   get u k -> \(s : Int) -> k s s) n
+   | |
+   | `---------------------------------------- resuming runs the rest of the handled computation, which has the effects Div
+   |
+   |     Help: a clause that gives back a function and resumes in it needs that function's type to allow them: give the handler a signature, as Std.State's `threaded` has
+---'
+
+# ResumesTooOften
+| effect E where
+|   a : () -> Int
+| handle a () with
+|   a u k -> k 1 + k 2
+
+Error: a is resumed more than once
+   ,-[ Main.idl:4:3 ]
+   |
+ 4 |   a u k -> k 1 + k 2
+   |   |
+   |   `-- this clause may resume a more than once, and E declares it to be resumed at most once
+   |
+   | Help: to let a handler resume it more than once, declare it `@many a : ..` in `effect E`
+---'
+
+# ManyEffectsInRow
+| effect Choose where
+|   @many flip : () -> Bool
+| call : (f : () -> Int ! e) -> Int ! e
+| call f = f ()
+| g : () -> Int ! Choose
+| g u = call (\v -> if flip () then 1 else 2)
+
+Error: these effects may be resumed more than once
+   ,-[ Main.idl:6:7 ]
+   |
+ 6 | g u = call (\v -> if flip () then 1 else 2)
+   |       ^^|^
+   |         `--- the implicit argument e stands for effects resumed at most once, and Choose has an operation declared @many
+   |
+   | Help: a row variable takes effects resumed at most once unless it says otherwise: bind it as {e : Effect []}
+---'
