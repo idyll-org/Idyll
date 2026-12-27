@@ -51,6 +51,7 @@ data Lexeme
   | Module
   | Use
   | Data
+  | Codata
   | TypeKeyword
   | Let
   | In
@@ -59,6 +60,7 @@ data Lexeme
   | Handle
   | With
   | Case
+  | Cocase
   | And
   | Or
   | Of
@@ -79,7 +81,7 @@ scytheLexemeLoops : String
 scytheLexemeLoops =
   "\x02\x02\x02\x02\x02\x03\x02\x02\x02\x03\x00\x03\x00\x00\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x03F\x00\x02FFF2\x02\x02FF\x02FFF::::::::::F\x02FFFFF22222222222222222222222222\x02D\x02F2\x0222222222222222222222222222\x02F\x02F\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00          \x00 \x00\x00                   \"  \"\"\",  \"\" \"\"\"}}}}}}}}}}\" \"\"\"\"\"<<<<<<,,,,,,,,,,,,,,,,,,,, \" \", <<<<<<,,,,,,,,,,,,,,,,,,,,0\"0\" \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00x\x00\x00\x00\x00\x00\x00\x00\x00\x7F\x7F~~~~~~||\x00\x00\x00\x00\x00\x00\x00||||||xxxxxxxxxxxxxxxxxxxx\x00\x00\x00\x00x\x00||||||xxxxxxxxxxxxxxxxxxxx\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 
--- 149 states, 73 classes.
+-- 158 states, 73 classes.
 @terminating
 scytheLexemeS0 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS0 c l input n i best =
@@ -183,7 +185,7 @@ scytheLexemeS0 c l input n i best =
 @terminating
 scytheLexemeS1 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS1 c l input n i best =
-  let here = i * 65536 + 62
+  let here = i * 65536 + 64
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -256,7 +258,7 @@ scytheLexemeS6 c l input n i best =
 @terminating
 scytheLexemeS7 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS7 c l input n i best =
-  let here = i * 65536 + 61
+  let here = i * 65536 + 63
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -310,7 +312,7 @@ scytheLexemeS11 c l input n i best =
 @terminating
 scytheLexemeS12 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS12 c l input n i best =
-  let here = i * 65536 + 61
+  let here = i * 65536 + 63
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -383,7 +385,7 @@ scytheLexemeS17 c l input n i best =
 @terminating
 scytheLexemeS18 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS18 c l input n i best =
-  let here = i * 65536 + 61
+  let here = i * 65536 + 63
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -407,7 +409,7 @@ scytheLexemeS19 c l input n i best =
 @terminating
 scytheLexemeS20 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS20 c l input n i best =
-  let here = i * 65536 + 61
+  let here = i * 65536 + 63
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -433,7 +435,7 @@ scytheLexemeS21 c l input n i best =
 @terminating
 scytheLexemeS22 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS22 c l input n i best =
-  let here = i * 65536 + 59
+  let here = i * 65536 + 61
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -445,7 +447,7 @@ scytheLexemeS22 c l input n i best =
 @terminating
 scytheLexemeS23 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS23 c l input n i best =
-  let here = i * 65536 + 59
+  let here = i * 65536 + 61
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -505,7 +507,7 @@ scytheLexemeS28 c l input n i best =
 @terminating
 scytheLexemeS29 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS29 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -517,7 +519,7 @@ scytheLexemeS29 c l input n i best =
 @terminating
 scytheLexemeS30 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS30 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -528,31 +530,33 @@ scytheLexemeS30 c l input n i best =
 @terminating
 scytheLexemeS31 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS31 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 35 then scytheLexemeS80 c l input n (i + 1) here else here
+           else if k == 35
+             then scytheLexemeS80 c l input n (i + 1) here
+             else if k == 47 then scytheLexemeS81 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS32 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS32 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 35 then scytheLexemeS81 c l input n (i + 1) here else here
+           else if k == 35 then scytheLexemeS82 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS33 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS33 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -560,25 +564,25 @@ scytheLexemeS33 c l input n i best =
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 41 or k == 42 or k == 43 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
            else if k == 40
-             then scytheLexemeS82 c l input n (i + 1) here
-             else if k == 44 then scytheLexemeS83 c l input n (i + 1) here else here
+             then scytheLexemeS83 c l input n (i + 1) here
+             else if k == 44 then scytheLexemeS84 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS34 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS34 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 35 then scytheLexemeS84 c l input n (i + 1) here else here
+           else if k == 35 then scytheLexemeS85 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS35 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS35 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -586,37 +590,37 @@ scytheLexemeS35 c l input n i best =
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
            else if k == 40
-             then scytheLexemeS85 c l input n (i + 1) here
-             else if k == 46 then scytheLexemeS86 c l input n (i + 1) here else here
+             then scytheLexemeS86 c l input n (i + 1) here
+             else if k == 46 then scytheLexemeS87 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS36 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS36 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS87 c l input n (i + 1) here else here
+           else if k == 39 then scytheLexemeS88 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS37 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS37 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 47 then scytheLexemeS88 c l input n (i + 1) here else here
+           else if k == 47 then scytheLexemeS89 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS38 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS38 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -624,37 +628,37 @@ scytheLexemeS38 c l input n i best =
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
            else if k == 40
-             then scytheLexemeS89 c l input n (i + 1) here
-             else if k == 49 then scytheLexemeS90 c l input n (i + 1) here else here
+             then scytheLexemeS90 c l input n (i + 1) here
+             else if k == 49 then scytheLexemeS91 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS39 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS39 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 42 then scytheLexemeS91 c l input n (i + 1) here else here
+           else if k == 42 then scytheLexemeS92 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS40 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS40 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 50 then scytheLexemeS92 c l input n (i + 1) here else here
+           else if k == 50 then scytheLexemeS93 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS41 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS41 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -662,8 +666,8 @@ scytheLexemeS41 c l input n i best =
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
            else if k == 42
-             then scytheLexemeS93 c l input n (i + 1) here
-             else if k == 43 then scytheLexemeS94 c l input n (i + 1) here else here
+             then scytheLexemeS94 c l input n (i + 1) here
+             else if k == 43 then scytheLexemeS95 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS42 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -695,7 +699,7 @@ scytheLexemeS45 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 60 then scytheLexemeS95 c l input n (i + 1) here else here
+         in if k == 60 then scytheLexemeS96 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS46 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -812,7 +816,7 @@ scytheLexemeS55 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 then scytheLexemeS96 c l input n (i + 1) here else here
+         in if k == 9 then scytheLexemeS97 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS56 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -830,7 +834,7 @@ scytheLexemeS57 c l input n i best =
          in if k == 0 or k == 1 or k == 5 or k == 6 or k == 7 or k == 8 or k == 9 or k == 10 or k == 11 or k == 12 or k == 13 or k == 14 or k == 15 or k == 16 or k == 17 or k == 18 or k == 19 or k == 20 or k == 21 or k == 22 or k == 23 or k == 24 or k == 25 or k == 26 or k == 27 or k == 28 or k == 30 or k == 31 or k == 32 or k == 33 or k == 34 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 53 or k == 55 or k == 56 or k == 57 or k == 58
            then scytheLexemeS55 c l input n (i + 1) here
            else if k == 29 or k == 52 or k == 54
-             then scytheLexemeS97 c l input n (i + 1) here
+             then scytheLexemeS98 c l input n (i + 1) here
              else if k == 65
                then scytheLexemeS58 c l input n (i + 1) here
                else if k == 66
@@ -934,21 +938,21 @@ scytheLexemeS65 c l input n i best =
            then scytheLexemeS65 c l input n (i + 1) here
            else let k = stringByteAt c b
                 in if k == 0 or k == 1 or k == 6 or k == 7 or k == 9 or k == 10 or k == 11 or k == 12 or k == 15 or k == 16 or k == 17 or k == 18 or k == 20 or k == 26 or k == 27 or k == 28 or k == 29 or k == 30 or k == 32 or k == 33 or k == 34 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55 or k == 56 or k == 58
-                  then scytheLexemeS98 c l input n (i + 1) here
+                  then scytheLexemeS99 c l input n (i + 1) here
                   else if k == 65
-                    then scytheLexemeS99 c l input n (i + 1) here
+                    then scytheLexemeS100 c l input n (i + 1) here
                     else if k == 66
-                      then scytheLexemeS100 c l input n (i + 1) here
+                      then scytheLexemeS101 c l input n (i + 1) here
                       else if k == 67 or k == 68
-                        then scytheLexemeS101 c l input n (i + 1) here
+                        then scytheLexemeS102 c l input n (i + 1) here
                         else if k == 69
-                          then scytheLexemeS102 c l input n (i + 1) here
+                          then scytheLexemeS103 c l input n (i + 1) here
                           else if k == 70
-                            then scytheLexemeS103 c l input n (i + 1) here
+                            then scytheLexemeS104 c l input n (i + 1) here
                             else if k == 71
-                              then scytheLexemeS104 c l input n (i + 1) here
+                              then scytheLexemeS105 c l input n (i + 1) here
                               else if k == 72
-                                then scytheLexemeS105 c l input n (i + 1) here
+                                then scytheLexemeS106 c l input n (i + 1) here
                                 else here
 
 @terminating
@@ -972,7 +976,7 @@ scytheLexemeS67 c l input n i best =
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 15 or k == 16 or k == 17 or k == 18
-           then scytheLexemeS106 c l input n (i + 1) here
+           then scytheLexemeS107 c l input n (i + 1) here
            else here
 
 @terminating
@@ -995,7 +999,7 @@ scytheLexemeS69 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 15 or k == 16 then scytheLexemeS107 c l input n (i + 1) here else here
+         in if k == 15 or k == 16 then scytheLexemeS108 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS70 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -1006,7 +1010,7 @@ scytheLexemeS70 c l input n i best =
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 15 or k == 16 or k == 17
-           then scytheLexemeS108 c l input n (i + 1) here
+           then scytheLexemeS109 c l input n (i + 1) here
            else here
 
 @terminating
@@ -1018,7 +1022,7 @@ scytheLexemeS71 c l input n i best =
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40
-           then scytheLexemeS109 c l input n (i + 1) here
+           then scytheLexemeS110 c l input n (i + 1) here
            else here
 
 @terminating
@@ -1076,15 +1080,15 @@ scytheLexemeS76 c l input n i best =
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 26 or k == 27 or k == 28 or k == 29
-           then scytheLexemeS110 c l input n (i + 1) here
+           then scytheLexemeS111 c l input n (i + 1) here
            else if k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-             then scytheLexemeS111 c l input n (i + 1) here
+             then scytheLexemeS112 c l input n (i + 1) here
              else here
 
 @terminating
 scytheLexemeS77 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS77 c l input n i best =
-  let here = i * 65536 + 59
+  let here = i * 65536 + 61
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1093,7 +1097,7 @@ scytheLexemeS77 c l input n i best =
            then scytheLexemeS22 c l input n (i + 1) here
            else if k == 14
              then scytheLexemeS76 c l input n (i + 1) here
-             else if k == 48 then scytheLexemeS112 c l input n (i + 1) here else here
+             else if k == 48 then scytheLexemeS113 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS78 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -1106,97 +1110,63 @@ scytheLexemeS78 c l input n i best =
            then scytheLexemeS78 c l input n (i + 1) here
            else let k = stringByteAt c b
                 in if k == 14
-                  then scytheLexemeS113 c l input n (i + 1) here
-                  else if k == 34 then scytheLexemeS114 c l input n (i + 1) here else here
+                  then scytheLexemeS114 c l input n (i + 1) here
+                  else if k == 34 then scytheLexemeS115 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS79 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS79 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 38 then scytheLexemeS115 c l input n (i + 1) here else here
+           else if k == 38 then scytheLexemeS116 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS80 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS80 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 50 then scytheLexemeS116 c l input n (i + 1) here else here
+           else if k == 50 then scytheLexemeS117 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS81 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS81 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 37
+             then scytheLexemeS118 c l input n (i + 1) here
+             else if k == 38 then scytheLexemeS119 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS82 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS82 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 51 then scytheLexemeS117 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS82 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS82 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 40 then scytheLexemeS118 c l input n (i + 1) here else here
+           else if k == 51 then scytheLexemeS120 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS83 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS83 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 50 then scytheLexemeS119 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS84 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS84 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 46 then scytheLexemeS120 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS85 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS85 c l input n i best =
-  let here = i * 65536 + 56
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else here
-
-@terminating
-scytheLexemeS86 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS86 c l input n i best =
-  let here = i * 65536 + 47
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1206,33 +1176,33 @@ scytheLexemeS86 c l input n i best =
            else if k == 40 then scytheLexemeS121 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS87 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS87 c l input n i best =
-  let here = i * 65536 + 60
+scytheLexemeS84 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS84 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 51 then scytheLexemeS122 c l input n (i + 1) here else here
+           else if k == 50 then scytheLexemeS122 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS88 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS88 c l input n i best =
-  let here = i * 65536 + 60
+scytheLexemeS85 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS85 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 38 then scytheLexemeS123 c l input n (i + 1) here else here
+           else if k == 46 then scytheLexemeS123 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS89 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS89 c l input n i best =
-  let here = i * 65536 + 55
+scytheLexemeS86 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS86 c l input n i best =
+  let here = i * 65536 + 58
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1242,9 +1212,45 @@ scytheLexemeS89 c l input n i best =
            else here
 
 @terminating
+scytheLexemeS87 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS87 c l input n i best =
+  let here = i * 65536 + 48
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 40 then scytheLexemeS124 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS88 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS88 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 51 then scytheLexemeS125 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS89 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS89 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 38 then scytheLexemeS126 c l input n (i + 1) here else here
+
+@terminating
 scytheLexemeS90 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS90 c l input n i best =
-  let here = i * 65536 + 54
+  let here = i * 65536 + 57
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1256,113 +1262,113 @@ scytheLexemeS90 c l input n i best =
 @terminating
 scytheLexemeS91 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS91 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 56
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS124 c l input n (i + 1) here else here
+           else here
 
 @terminating
 scytheLexemeS92 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS92 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS125 c l input n (i + 1) here else here
+           else if k == 39 then scytheLexemeS127 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS93 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS93 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS126 c l input n (i + 1) here else here
+           else if k == 39 then scytheLexemeS128 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS94 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS94 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 39 then scytheLexemeS129 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS95 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS95 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 51 then scytheLexemeS127 c l input n (i + 1) here else here
+           else if k == 51 then scytheLexemeS130 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS95 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS95 c l input n i best =
+scytheLexemeS96 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS96 c l input n i best =
   let here = if best % 65536 == 0 then i * 65536 else best
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 62 then scytheLexemeS128 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS96 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS96 c l input n i best =
-  let here = i * 65536 + 18 in if i >= n then here else let b = stringByteAt input i in here
+         in if k == 62 then scytheLexemeS131 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS97 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS97 c l input n i best =
+  let here = i * 65536 + 18 in if i >= n then here else let b = stringByteAt input i in here
+
+@terminating
+scytheLexemeS98 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS98 c l input n i best =
   let here = i * 65536 + 3
   in if i >= n
     then here
     else let b = stringByteAt input i
          in if Std.Num.Bits.bitAnd (stringByteAt l (256 + b)) 16 != 0
-           then scytheLexemeS97 c l input n (i + 1) here
+           then scytheLexemeS98 c l input n (i + 1) here
            else let k = stringByteAt c b
-                in if k == 9 then scytheLexemeS96 c l input n (i + 1) here else here
+                in if k == 9 then scytheLexemeS97 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS98 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS98 c l input n i best =
+scytheLexemeS99 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS99 c l input n i best =
   let here = i * 65536 + 1
   in if i >= n
     then here
     else let b = stringByteAt input i
          in if Std.Num.Bits.bitAnd (stringByteAt l (256 + b)) 32 != 0
-           then scytheLexemeS98 c l input n (i + 1) here
+           then scytheLexemeS99 c l input n (i + 1) here
            else let k = stringByteAt c b
                 in if k == 65
-                  then scytheLexemeS99 c l input n (i + 1) here
+                  then scytheLexemeS100 c l input n (i + 1) here
                   else if k == 66
-                    then scytheLexemeS100 c l input n (i + 1) here
+                    then scytheLexemeS101 c l input n (i + 1) here
                     else if k == 67 or k == 68
-                      then scytheLexemeS101 c l input n (i + 1) here
+                      then scytheLexemeS102 c l input n (i + 1) here
                       else if k == 69
-                        then scytheLexemeS102 c l input n (i + 1) here
+                        then scytheLexemeS103 c l input n (i + 1) here
                         else if k == 70
-                          then scytheLexemeS103 c l input n (i + 1) here
+                          then scytheLexemeS104 c l input n (i + 1) here
                           else if k == 71
-                            then scytheLexemeS104 c l input n (i + 1) here
-                            else if k == 72 then scytheLexemeS105 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS99 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS99 c l input n i best =
-  let here = if best % 65536 == 0 then i * 65536 else best
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 59 or k == 60 or k == 61 or k == 62 or k == 63
-           then scytheLexemeS98 c l input n (i + 1) here
-           else here
+                            then scytheLexemeS105 c l input n (i + 1) here
+                            else if k == 72 then scytheLexemeS106 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS100 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -1372,7 +1378,9 @@ scytheLexemeS100 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 63 then scytheLexemeS99 c l input n (i + 1) here else here
+         in if k == 59 or k == 60 or k == 61 or k == 62 or k == 63
+           then scytheLexemeS99 c l input n (i + 1) here
+           else here
 
 @terminating
 scytheLexemeS101 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -1382,9 +1390,7 @@ scytheLexemeS101 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 59 or k == 60 or k == 61 or k == 62 or k == 63
-           then scytheLexemeS99 c l input n (i + 1) here
-           else here
+         in if k == 63 then scytheLexemeS100 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS102 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -1394,8 +1400,8 @@ scytheLexemeS102 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 59 or k == 60 or k == 61 or k == 62
-           then scytheLexemeS99 c l input n (i + 1) here
+         in if k == 59 or k == 60 or k == 61 or k == 62 or k == 63
+           then scytheLexemeS100 c l input n (i + 1) here
            else here
 
 @terminating
@@ -1406,8 +1412,8 @@ scytheLexemeS103 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 61 or k == 62 or k == 63
-           then scytheLexemeS101 c l input n (i + 1) here
+         in if k == 59 or k == 60 or k == 61 or k == 62
+           then scytheLexemeS100 c l input n (i + 1) here
            else here
 
 @terminating
@@ -1418,8 +1424,8 @@ scytheLexemeS104 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 59 or k == 60 or k == 61 or k == 62 or k == 63
-           then scytheLexemeS101 c l input n (i + 1) here
+         in if k == 61 or k == 62 or k == 63
+           then scytheLexemeS102 c l input n (i + 1) here
            else here
 
 @terminating
@@ -1430,79 +1436,91 @@ scytheLexemeS105 c l input n i best =
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 59 or k == 60 then scytheLexemeS101 c l input n (i + 1) here else here
+         in if k == 59 or k == 60 or k == 61 or k == 62 or k == 63
+           then scytheLexemeS102 c l input n (i + 1) here
+           else here
 
 @terminating
 scytheLexemeS106 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS106 c l input n i best =
+  let here = if best % 65536 == 0 then i * 65536 else best
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 59 or k == 60 then scytheLexemeS102 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS107 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS107 c l input n i best =
   let here = i * 65536 + 16
   in if i >= n
     then here
     else let b = stringByteAt input i
          in if Std.Num.Bits.bitAnd (stringByteAt l (256 + b)) 64 != 0
-           then scytheLexemeS106 c l input n (i + 1) here
-           else here
-
-@terminating
-scytheLexemeS107 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS107 c l input n i best =
-  let here = i * 65536 + 12
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 1 != 0
            then scytheLexemeS107 c l input n (i + 1) here
            else here
 
 @terminating
 scytheLexemeS108 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS108 c l input n i best =
-  let here = i * 65536 + 13
+  let here = i * 65536 + 12
   in if i >= n
     then here
     else let b = stringByteAt input i
-         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 2 != 0
+         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 1 != 0
            then scytheLexemeS108 c l input n (i + 1) here
            else here
 
 @terminating
 scytheLexemeS109 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS109 c l input n i best =
-  let here = i * 65536 + 14
+  let here = i * 65536 + 13
   in if i >= n
     then here
     else let b = stringByteAt input i
-         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 4 != 0
+         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 2 != 0
            then scytheLexemeS109 c l input n (i + 1) here
            else here
 
 @terminating
 scytheLexemeS110 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS110 c l input n i best =
+  let here = i * 65536 + 14
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 4 != 0
+           then scytheLexemeS110 c l input n (i + 1) here
+           else here
+
+@terminating
+scytheLexemeS111 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS111 c l input n i best =
   let here = i * 65536 + 7
   in if i >= n
     then here
     else let b = stringByteAt input i
          in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 8 != 0
-           then scytheLexemeS110 c l input n (i + 1) here
+           then scytheLexemeS111 c l input n (i + 1) here
            else let k = stringByteAt c b
-                in if k == 14 then scytheLexemeS129 c l input n (i + 1) here else here
+                in if k == 14 then scytheLexemeS132 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS111 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS111 c l input n i best =
+scytheLexemeS112 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS112 c l input n i best =
   let here = i * 65536 + 8
   in if i >= n
     then here
     else let b = stringByteAt input i
          in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 16 != 0
-           then scytheLexemeS111 c l input n (i + 1) here
+           then scytheLexemeS112 c l input n (i + 1) here
            else here
 
 @terminating
-scytheLexemeS112 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS112 c l input n i best =
-  let here = i * 65536 + 59
+scytheLexemeS113 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS113 c l input n i best =
+  let here = i * 65536 + 61
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1511,29 +1529,29 @@ scytheLexemeS112 c l input n i best =
            then scytheLexemeS22 c l input n (i + 1) here
            else if k == 14
              then scytheLexemeS76 c l input n (i + 1) here
-             else if k == 39 then scytheLexemeS130 c l input n (i + 1) here else here
+             else if k == 39 then scytheLexemeS133 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS113 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS113 c l input n i best =
+scytheLexemeS114 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS114 c l input n i best =
   let here = if best % 65536 == 0 then i * 65536 else best
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS131 c l input n (i + 1) here
+           then scytheLexemeS134 c l input n (i + 1) here
            else here
-
-@terminating
-scytheLexemeS114 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS114 c l input n i best =
-  let here = i * 65536 + 9 in if i >= n then here else let b = stringByteAt input i in here
 
 @terminating
 scytheLexemeS115 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS115 c l input n i best =
-  let here = i * 65536 + 53
+  let here = i * 65536 + 9 in if i >= n then here else let b = stringByteAt input i in here
+
+@terminating
+scytheLexemeS116 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS116 c l input n i best =
+  let here = i * 65536 + 55
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1543,45 +1561,9 @@ scytheLexemeS115 c l input n i best =
            else here
 
 @terminating
-scytheLexemeS116 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS116 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS132 c l input n (i + 1) here else here
-
-@terminating
 scytheLexemeS117 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS117 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 35 then scytheLexemeS133 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS118 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS118 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS134 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS119 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS119 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1591,20 +1573,80 @@ scytheLexemeS119 c l input n i best =
            else if k == 39 then scytheLexemeS135 c l input n (i + 1) here else here
 
 @terminating
+scytheLexemeS118 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS118 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 35 then scytheLexemeS136 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS119 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS119 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 35 then scytheLexemeS137 c l input n (i + 1) here else here
+
+@terminating
 scytheLexemeS120 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS120 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 35 then scytheLexemeS138 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS121 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS121 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 39 then scytheLexemeS139 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS122 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS122 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 39 then scytheLexemeS140 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS123 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS123 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 38 then scytheLexemeS136 c l input n (i + 1) here else here
+           else if k == 38 then scytheLexemeS141 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS121 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS121 c l input n i best =
+scytheLexemeS124 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS124 c l input n i best =
   let here = i * 65536 + 40
   in if i >= n
     then here
@@ -1615,45 +1657,9 @@ scytheLexemeS121 c l input n i best =
            else here
 
 @terminating
-scytheLexemeS122 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS122 c l input n i best =
-  let here = i * 65536 + 46
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else here
-
-@terminating
-scytheLexemeS123 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS123 c l input n i best =
-  let here = i * 65536 + 41
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 52 then scytheLexemeS137 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS124 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS124 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 46 then scytheLexemeS138 c l input n (i + 1) here else here
-
-@terminating
 scytheLexemeS125 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS125 c l input n i best =
-  let here = i * 65536 + 43
+  let here = i * 65536 + 47
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1665,50 +1671,86 @@ scytheLexemeS125 c l input n i best =
 @terminating
 scytheLexemeS126 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS126 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 41
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 52 then scytheLexemeS142 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS127 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS127 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 46 then scytheLexemeS143 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS128 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS128 c l input n i best =
+  let here = i * 65536 + 43
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else here
+
+@terminating
+scytheLexemeS129 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS129 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 49 then scytheLexemeS139 c l input n (i + 1) here else here
+           else if k == 49 then scytheLexemeS144 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS127 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS127 c l input n i best =
-  let here = i * 65536 + 60
+scytheLexemeS130 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS130 c l input n i best =
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 42 then scytheLexemeS140 c l input n (i + 1) here else here
+           else if k == 42 then scytheLexemeS145 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS128 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS128 c l input n i best =
+scytheLexemeS131 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS131 c l input n i best =
   let here = i * 65536 + 39 in if i >= n then here else let b = stringByteAt input i in here
 
 @terminating
-scytheLexemeS129 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS129 c l input n i best =
+scytheLexemeS132 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS132 c l input n i best =
   let here = if best % 65536 == 0 then i * 65536 else best
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 26 or k == 27 or k == 28 or k == 29
-           then scytheLexemeS141 c l input n (i + 1) here
+           then scytheLexemeS146 c l input n (i + 1) here
            else if k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-             then scytheLexemeS111 c l input n (i + 1) here
+             then scytheLexemeS112 c l input n (i + 1) here
              else here
 
 @terminating
-scytheLexemeS130 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS130 c l input n i best =
-  let here = i * 65536 + 45
+scytheLexemeS133 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS133 c l input n i best =
+  let here = i * 65536 + 46
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1718,59 +1760,23 @@ scytheLexemeS130 c l input n i best =
            else if k == 14 then scytheLexemeS76 c l input n (i + 1) here else here
 
 @terminating
-scytheLexemeS131 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS131 c l input n i best =
+scytheLexemeS134 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS134 c l input n i best =
   let here = if best % 65536 == 0 then i * 65536 else best
   in if i >= n
     then here
     else let b = stringByteAt input i
          in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 32 != 0
-           then scytheLexemeS131 c l input n (i + 1) here
+           then scytheLexemeS134 c l input n (i + 1) here
            else let k = stringByteAt c b
                 in if k == 14
-                  then scytheLexemeS113 c l input n (i + 1) here
-                  else if k == 34 then scytheLexemeS114 c l input n (i + 1) here else here
-
-@terminating
-scytheLexemeS132 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS132 c l input n i best =
-  let here = i * 65536 + 52
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else here
-
-@terminating
-scytheLexemeS133 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS133 c l input n i best =
-  let here = i * 65536 + 44
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else here
-
-@terminating
-scytheLexemeS134 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS134 c l input n i best =
-  let here = i * 65536 + 60
-  in if i >= n
-    then here
-    else let b = stringByteAt input i
-         in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
-           then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 37 then scytheLexemeS142 c l input n (i + 1) here else here
+                  then scytheLexemeS114 c l input n (i + 1) here
+                  else if k == 34 then scytheLexemeS115 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS135 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS135 c l input n i best =
-  let here = i * 65536 + 58
+  let here = i * 65536 + 53
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1782,31 +1788,31 @@ scytheLexemeS135 c l input n i best =
 @terminating
 scytheLexemeS136 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS136 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 44 then scytheLexemeS143 c l input n (i + 1) here else here
+           else if k == 50 then scytheLexemeS147 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS137 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS137 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 44 then scytheLexemeS144 c l input n (i + 1) here else here
+           else if k == 51 then scytheLexemeS148 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS138 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS138 c l input n i best =
-  let here = i * 65536 + 57
+  let here = i * 65536 + 44
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1818,19 +1824,19 @@ scytheLexemeS138 c l input n i best =
 @terminating
 scytheLexemeS139 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS139 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS145 c l input n (i + 1) here else here
+           else if k == 37 then scytheLexemeS149 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS140 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS140 c l input n i best =
-  let here = i * 65536 + 51
+  let here = i * 65536 + 60
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1842,55 +1848,55 @@ scytheLexemeS140 c l input n i best =
 @terminating
 scytheLexemeS141 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS141 c l input n i best =
-  let here = i * 65536 + 7
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
-         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 64 != 0
-           then scytheLexemeS141 c l input n (i + 1) here
-           else let k = stringByteAt c b
-                in if k == 14 then scytheLexemeS129 c l input n (i + 1) here else here
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 44 then scytheLexemeS150 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS142 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS142 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 51 then scytheLexemeS146 c l input n (i + 1) here else here
+           else if k == 44 then scytheLexemeS151 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS143 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS143 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 59
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
-         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS147 c l input n (i + 1) here else here
+           else here
 
 @terminating
 scytheLexemeS144 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS144 c l input n i best =
-  let here = i * 65536 + 60
+  let here = i * 65536 + 62
   in if i >= n
     then here
     else let b = stringByteAt input i
          in let k = stringByteAt c b
          in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
            then scytheLexemeS30 c l input n (i + 1) here
-           else if k == 39 then scytheLexemeS148 c l input n (i + 1) here else here
+           else if k == 39 then scytheLexemeS152 c l input n (i + 1) here else here
 
 @terminating
 scytheLexemeS145 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS145 c l input n i best =
-  let here = i * 65536 + 48
+  let here = i * 65536 + 52
   in if i >= n
     then here
     else let b = stringByteAt input i
@@ -1902,6 +1908,78 @@ scytheLexemeS145 c l input n i best =
 @terminating
 scytheLexemeS146 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheLexemeS146 c l input n i best =
+  let here = i * 65536 + 7
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in if Std.Num.Bits.bitAnd (stringByteAt l (512 + b)) 64 != 0
+           then scytheLexemeS146 c l input n (i + 1) here
+           else let k = stringByteAt c b
+                in if k == 14 then scytheLexemeS132 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS147 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS147 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 39 then scytheLexemeS153 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS148 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS148 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 35 then scytheLexemeS154 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS149 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS149 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 51 then scytheLexemeS155 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS150 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS150 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 39 then scytheLexemeS156 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS151 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS151 c l input n i best =
+  let here = i * 65536 + 62
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else if k == 39 then scytheLexemeS157 c l input n (i + 1) here else here
+
+@terminating
+scytheLexemeS152 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS152 c l input n i best =
   let here = i * 65536 + 49
   in if i >= n
     then here
@@ -1912,8 +1990,32 @@ scytheLexemeS146 c l input n i best =
            else here
 
 @terminating
-scytheLexemeS147 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS147 c l input n i best =
+scytheLexemeS153 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS153 c l input n i best =
+  let here = i * 65536 + 54
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else here
+
+@terminating
+scytheLexemeS154 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS154 c l input n i best =
+  let here = i * 65536 + 45
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else here
+
+@terminating
+scytheLexemeS155 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS155 c l input n i best =
   let here = i * 65536 + 50
   in if i >= n
     then here
@@ -1924,8 +2026,20 @@ scytheLexemeS147 c l input n i best =
            else here
 
 @terminating
-scytheLexemeS148 : String -> String -> String -> Int -> Int -> Int -> Int
-scytheLexemeS148 c l input n i best =
+scytheLexemeS156 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS156 c l input n i best =
+  let here = i * 65536 + 51
+  in if i >= n
+    then here
+    else let b = stringByteAt input i
+         in let k = stringByteAt c b
+         in if k == 9 or k == 15 or k == 16 or k == 17 or k == 18 or k == 26 or k == 27 or k == 28 or k == 29 or k == 33 or k == 35 or k == 36 or k == 37 or k == 38 or k == 39 or k == 40 or k == 41 or k == 42 or k == 43 or k == 44 or k == 45 or k == 46 or k == 47 or k == 48 or k == 49 or k == 50 or k == 51 or k == 52 or k == 53 or k == 54 or k == 55
+           then scytheLexemeS30 c l input n (i + 1) here
+           else here
+
+@terminating
+scytheLexemeS157 : String -> String -> String -> Int -> Int -> Int -> Int
+scytheLexemeS157 c l input n i best =
   let here = i * 65536 + 42
   in if i >= n
     then here
@@ -1938,7 +2052,7 @@ scytheLexemeS148 c l input n i best =
 -- Whether a match of this number is one to leave out: a variant written
 -- `@skip`, or one of the type's own skipped patterns.
 scytheLexemeSkipped : Int -> Bool
-scytheLexemeSkipped id = id >= 61 or id == 0
+scytheLexemeSkipped id = id >= 63 or id == 0
 
 -- A token from its number and where it was.
 scytheLexemeMake : Int -> String -> Int -> Int -> Lexeme
@@ -2032,38 +2146,42 @@ scytheLexemeMake id input at upto =
                                                                                         else if id == 43
                                                                                           then Lexeme.Data
                                                                                           else if id == 44
-                                                                                            then Lexeme.TypeKeyword
+                                                                                            then Lexeme.Codata
                                                                                             else if id == 45
-                                                                                              then Lexeme.Let
+                                                                                              then Lexeme.TypeKeyword
                                                                                               else if id == 46
-                                                                                                then Lexeme.In
+                                                                                                then Lexeme.Let
                                                                                                 else if id == 47
-                                                                                                  then Lexeme.Where
+                                                                                                  then Lexeme.In
                                                                                                   else if id == 48
-                                                                                                    then Lexeme.Effect
+                                                                                                    then Lexeme.Where
                                                                                                     else if id == 49
-                                                                                                      then Lexeme.Handle
+                                                                                                      then Lexeme.Effect
                                                                                                       else if id == 50
-                                                                                                        then Lexeme.With
+                                                                                                        then Lexeme.Handle
                                                                                                         else if id == 51
-                                                                                                          then Lexeme.Case
+                                                                                                          then Lexeme.With
                                                                                                           else if id == 52
-                                                                                                            then Lexeme.And
+                                                                                                            then Lexeme.Case
                                                                                                             else if id == 53
-                                                                                                              then Lexeme.Or
+                                                                                                              then Lexeme.Cocase
                                                                                                               else if id == 54
-                                                                                                                then Lexeme.Of
+                                                                                                                then Lexeme.And
                                                                                                                 else if id == 55
-                                                                                                                  then Lexeme.If
+                                                                                                                  then Lexeme.Or
                                                                                                                   else if id == 56
-                                                                                                                    then Lexeme.Then
+                                                                                                                    then Lexeme.Of
                                                                                                                     else if id == 57
-                                                                                                                      then Lexeme.Else
+                                                                                                                      then Lexeme.If
                                                                                                                       else if id == 58
-                                                                                                                        then Lexeme.Upper
+                                                                                                                        then Lexeme.Then
                                                                                                                         else if id == 59
-                                                                                                                          then Lexeme.Lower
-                                                                                                                          else Lexeme.Op
+                                                                                                                          then Lexeme.Else
+                                                                                                                          else if id == 60
+                                                                                                                            then Lexeme.Upper
+                                                                                                                            else if id == 61
+                                                                                                                              then Lexeme.Lower
+                                                                                                                              else Lexeme.Op
 
 @terminating
 scytheLexemeNext

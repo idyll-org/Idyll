@@ -18,7 +18,7 @@
 -- and gone past as the Rust pass goes past it.
 
 use Token (Kind, Tok, tokAt)
-use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, Cocase, And, Or, Of, If, Then, Else)
 use Lex (byte)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -60,7 +60,7 @@ data Marked = Tok Tok | Open Int Bool Tok | Indent Int Tok
 use Marked (Open, Indent)
 
 isHerald : (k : Kind) -> Bool
-isHerald k = k == Let or k == Where or k == Of or k == With
+isHerald k = k == Let or k == Where or k == Of or k == With or k == Cocase
 
 skipNewlines : (toks : Vector Tok) -> (j : Int) -> Int ! Div
 skipNewlines toks j =

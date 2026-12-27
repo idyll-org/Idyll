@@ -12,7 +12,7 @@ come here (*front/'s features, to port*, below).
 
 | Pass | Module | Status |
 | --- | --- | --- |
-| Tokens | `Token.idl`, `Lex.idl`; beside it `LexMachine.idl` and `Scythe/Scan.idl`, written by Scythe from `lex/Token.scythe` | done: agrees with `idyllic-lexer` on every program, by its tokens and their kinds; Scythe's machine, run beside the hand lexer, agrees on every one too |
+| Tokens | `Token.idl`, `Lex.idl`, `LexMachine.idl` (written by Scythe from `lex/Token.scythe`), `Scythe/Scan.idl` | done: agrees with `idyllic-lexer` on every program, by its tokens and their kinds, `codata` and `cocase` among them |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl`, `Depth.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); on 15 programs nested deeper than it takes, each refused; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 35 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
@@ -28,7 +28,7 @@ come here (*front/'s features, to port*, below).
 tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
-with it), 171 corners of lexing and parsing, 110 of renaming, those 110
+with it), 181 corners of lexing and parsing, 110 of renaming, those 110
 with 28 more of dependency order, and 200 of checking; 29 of checking as
 Std, with Std's 79 modules; Std, as a package; 95 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
@@ -63,8 +63,7 @@ written the same way, with the harness in `tests/support/differential.rs`.
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
 cd IdyllBoot && idyll run -- tokens ../examples/Hello/src/Main.idl
-cd IdyllBoot && idyll run -- tokens-scythe ../examples/Hello/src/Main.idl   # lexed by Scythe's machine
-cd IdyllBoot && idyll run -- kinds ../examples/Hello/src/Main.idl           # and kinds-scythe
+cd IdyllBoot && idyll run -- kinds ../examples/Hello/src/Main.idl
 cd IdyllBoot && idyll run -- parse ../examples/Hello/src/Main.idl
 cd IdyllBoot && idyll run -- rename --with $PWD/Std.txt $PWD/../examples/Hello/src/Main.idl
 cd IdyllBoot && idyll run -- scc --with $PWD/Std.txt $PWD/../examples/Hello/src/Main.idl
@@ -120,22 +119,9 @@ Each pass ports the Rust pass: the Rust compiler is the reference.
 ## The lexer
 
 The Rust lexer is logos: at each place the longest match wins, and of two
-as long, the one of higher priority. `Lex.idl` writes that machine out by
-hand, a rule a byte at a time, each taking what its pattern would take
-(`Lex.idl`'s header lists them). Strings with holes, `"a ${x} b"`, are
-read by hand in the Rust lexer too, and ported as it has them: the text of
-each hole lexed again on its own.
-
-A token is its kind and its span (`Tok`); what a literal holds is read
-from the source when it is wanted. What went wrong is not said yet, only
-gone past as the Rust lexer goes past it: an error token, and lexing goes
-on.
-
-### Scythe
-
-The hand lexer is to be replaced by a machine written by
-[Scythe](https://github.com/idyll-org/scythe), an Idyll port of logos, from
-the Rust lexer's own patterns. For now the two run side by side:
+as long, the one of higher priority. IdyllBoot's is the same machine,
+written by [Scythe](https://github.com/idyll-org/scythe), an Idyll port of
+logos, from the Rust lexer's own patterns:
 
 - `lex/Token.scythe` declares the tokens: each pattern of
   `compiler/idyllic-lexer/src/token.rs` as it is written there, read over
@@ -144,8 +130,7 @@ the Rust lexer's own patterns. For now the two run side by side:
   the patterns are in priority order, and `@strict` makes the generator
   refuse the declaration if the two rules would differ anywhere. A Rust
   variant with several patterns is several here (`Lex.kindOf` maps them
-  back), and the pieces of a string with holes are not declared: they are
-  read by hand, as the Rust lexer reads them.
+  back).
 - `src/LexMachine.idl` is the machine, written by Scythe's generator and
   checked in: `scripts/lexer.sh` writes it again, and `scripts/lexer.sh
   --check` says whether it is what the declaration makes. They need
@@ -158,16 +143,24 @@ the Rust lexer's own patterns. For now the two run side by side:
   calls, copied, so that IdyllBoot needs nothing but Std. Scythe is MIT or
   Apache-2.0, at your option, as logos is: its notice and both licences are
   beside it (`src/Scythe/COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`).
-- `Lex.lexedScythe` lexes with the machine (`nextLexeme`), the holes of a
-  string read by the hand lexer's code, and an error where no pattern
-  matches is as far as the machine read (`reachLexeme`), rounded up to a
-  whole character, as logos makes it. `IdyllBoot tokens-scythe` and
-  `kinds-scythe` dump what it makes, `tokens` and `kinds` what the hand
-  lexer makes, and the tests hold all four to the Rust lexer (`kinds` is
-  each token's span and kind, before the layout).
+- `Lex.idl` runs the machine (`nextLexeme`) and does what it does not: an
+  error where no pattern matches is as far as the machine read
+  (`reachLexeme`), rounded up to a whole character, as logos makes it; and
+  strings with holes, `"a ${x} b"`, which the Rust lexer reads by hand too,
+  are read by hand as it has them, the text of each hole lexed again on its
+  own.
 
-`codata` and `cocase` are keywords to the Rust lexer and names to both of
-IdyllBoot's: `Token.Kind` has neither yet.
+A token is its kind and its span (`Tok`); what a literal holds is read
+from the source when it is wanted. What went wrong is not said yet, only
+gone past as the Rust lexer goes past it: an error token, and lexing goes
+on. `IdyllBoot tokens` dumps the tokens laid out, and `IdyllBoot kinds`
+each token's span and kind before the layout; the tests hold both to the
+Rust lexer.
+
+`codata` and `cocase` are keywords, as they are to the Rust lexer, and
+`cocase` opens a layout block; the parser reads no codata yet
+(docs/CODATA-PORT.md), so a program with either is refused, as the Rust
+parser refuses one that uses them as names.
 
 ## The layout
 

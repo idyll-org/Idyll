@@ -22,12 +22,8 @@
 -- and the virtual tokens the layout pass makes. The type is `Lexeme`, not
 -- `Token.Kind` itself: one variant to a pattern, `@strict` weighs each
 -- pattern at its own priority (an alternation of several is weighed at the
--- least of them), and `Token.Kind` stays as it is while the hand lexer is
--- the one every pass uses.
---
--- `codata` and `cocase` are keywords to the Rust lexer and not yet to
--- IdyllBoot's, so they are not declared here: they are names, as the hand
--- lexer has them.
+-- least of them), and `Token.Kind` has the pieces and the virtual tokens,
+-- which have no pattern.
 
 @derive(Lexer, PartialEq)
 @skip("[ \\t\\x05\\x0b]+")
@@ -81,6 +77,7 @@ data Lexeme
   | @token("module") Module
   | @token("use") Use
   | @token("data") Data
+  | @token("codata") Codata
   | @token("Type") TypeKeyword
   | @token("let") Let
   | @token("in") In
@@ -89,6 +86,7 @@ data Lexeme
   | @token("handle") Handle
   | @token("with") With
   | @token("case") Case
+  | @token("cocase") Cocase
   | @token("and") And
   | @token("or") Or
   | @token("of") Of
