@@ -279,11 +279,12 @@ is `idyllic-scc`'s, the next pass, and the dump shows them so.
 `idyllic-scc`'s `scc_module` (`Scc.idl`): each group the renamer left, the
 program's and every `let`'s wherever it is (in a type, a pattern's dot, a
 guard, a handler), split into its strongly connected components by
-Tarjan's algorithm over each binding's free uniques, its edges in order, so
-the components come out as the Rust ones do, dependencies first; a binding
-alone is non-recursive unless it uses itself, is defined by matching with a
-signature, or is a hint with one. Superclass projections, then hints, and
-what they need are moved as far forward as they go (`early_first`).
+Tarjan's algorithm (Std's `Collections.Graph`) over each binding's free
+uniques, its edges in order, so the components come out as the Rust ones
+do, dependencies first; a binding alone is non-recursive unless it uses
+itself, is defined by matching with a signature, or is a hint with one.
+Superclass projections, then hints, and what they need are moved as far
+forward as they go (`early_first`).
 `sccModuleWith` is `scc_module_with`: the same, with dependencies the
 checker found that nothing names (a definition and the hint a search in it
 took before that hint was checked), each an edge as a name would be. Data
@@ -1098,9 +1099,13 @@ the language's roadmap. So far:
   (the prelude renamed as a program, when it was the compiler's), so as
   not to touch a module
   another hand is changing; the two are then held together by name.
-- A graph algorithm (Tarjan's, a topological sort) reads well as cells of
+- A graph algorithm (a topological sort) reads well as cells of
   `Map Int ..` in a record, the Rust one's vectors indexed by place, and
-  `Map Int Bool` serves as a set of uniques.
+  `Map Int Bool` serves as a set of uniques. Tarjan's strongly connected
+  components are Std's (`Std.Collections.Graph`'s `stronglyConnected`,
+  in `Parts.idl`, `Scc.idl` and `Positivity.idl`), in the order Tarjan's
+  algorithm finds them, each the first met first; `Parts.idl` and
+  `Scc.idl` reverse each, to the order it is popped.
 - State that is changed all over, as a renamer's tables are, reads best as
   a record of `Ref`s and `effect Renames = {Mut, Div}`: each function is
   then the Rust one's, line for line. A function that is only `! Div` is
