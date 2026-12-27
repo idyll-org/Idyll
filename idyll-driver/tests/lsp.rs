@@ -384,6 +384,10 @@ fn it_sets_out_and_outlines_a_file() {
     let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["double", "all", "squares", "main"]);
     assert_eq!(symbols[0]["selectionRange"], range(4, 0, 6));
+    // each the whole of its declaration, from its attributes to the end of its
+    // last equation: an editor finds what the cursor is in by it
+    let lines = |x: &Value| (x["range"]["start"]["line"].as_u64().unwrap(), x["range"]["end"]["line"].as_u64().unwrap());
+    assert_eq!(symbols.as_array().unwrap().iter().map(lines).collect::<Vec<_>>(), [(4, 5), (7, 8), (10, 12), (14, 15)]);
 
     // a Test lens on the test, before its Debug lens; a Debug lens on each
     // function
@@ -1284,6 +1288,26 @@ fn nothing_is_wrong_with_std_opened_in_the_repository() {
     s.stop();
 }
 
+/// The prelude is in scope in each module of Std, though a module is read
+/// with what it uses of the prelude alone.
+#[test]
+fn a_module_of_std_completes_the_preludes_names() {
+    let mut s = Server::start("std-complete");
+    let void = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src/Void.idl").canonicalize().unwrap();
+    // (which is all of Std read once)
+    assert_eq!(s.opened(&void), Vec::<Value>::new());
+    let text = std::fs::read_to_string(&void).unwrap();
+    let at = json!({ "line": text.lines().count() + 1, "character": 8 });
+    let doc = json!({ "uri": uri(&void), "languageId": "idyll", "version": 2, "text": format!("{text}\nzz = put") });
+    s.tell("textDocument/didOpen", json!({ "textDocument": doc }));
+    let c = s.ask("textDocument/completion", json!({ "textDocument": { "uri": uri(&void) }, "position": at }));
+    let item = |name: &str| c["items"].as_array().unwrap().iter().filter(|i| i["label"] == name).collect::<Vec<_>>();
+    assert_eq!(item("putStrLn").len(), 1, "{c}");
+    assert!(item("putStrLn")[0]["detail"].as_str().is_some_and(|t| t.contains("String")), "{c}");
+    assert_eq!((item("Just").len(), item("Terminal").len()), (1, 1));
+    s.stop();
+}
+
 /// Going to what Std defines lands in a copy of Std's source, which is one
 /// of Std's modules as much as the original is: read as a program of its
 /// own, each `@native` in it was an error.
@@ -1351,4 +1375,59 @@ fn going_to_a_name_given_on_lands_where_it_is_declared() {
         }
         s.stop();
     }
+}
+
+/// Each inlay hint of a file: the text it is at the end of, and its label.
+fn hints_of(s: &mut Server, uri: &str, text: &str) -> Vec<(String, String)> {
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 99999, "character": 0 } });
+    let hints = s.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": uri }, "range": whole }));
+    let lines: Vec<&str> = text.lines().collect();
+    let hints = hints.as_array().unwrap_or_else(|| panic!("{hints}"));
+    hints
+        .iter()
+        .map(|h| {
+            let line = lines[h["position"]["line"].as_u64().unwrap() as usize];
+            let at = h["position"]["character"].as_u64().unwrap() as usize;
+            let label: String = h["label"].as_array().unwrap().iter().map(|p| p["value"].as_str().unwrap()).collect();
+            (line[..at].to_string(), label)
+        })
+        .collect()
+}
+
+const EQUATIONS: &str = "\
+withDefault : {a : Type} -> a -> Maybe a -> a
+withDefault d Nothing = d
+withDefault d (Just x) = x
+
+@terminating
+factorial : {n : Type} -> Integer n => n -> n
+factorial k = if k == 0 then 1 else k * factorial (k - 1)
+";
+
+/// A parameter of a definition written as equations is hinted as one
+/// written `f x = ..` is: each equation's, and not what a pattern takes
+/// apart. (Std is written that way nearly everywhere.)
+#[test]
+fn the_parameters_of_equations_are_hinted() {
+    let mut s = Server::start_files("equation-hints", &[], &[("Equations.idl", EQUATIONS)]);
+    let uri = s.uri("Equations");
+    let got = hints_of(&mut s, &uri, EQUATIONS);
+    assert!(got.contains(&("withDefault d".to_string(), ": a".to_string())), "{got:?}");
+    assert_eq!(got.iter().filter(|(at, _)| at.starts_with("withDefault d")).count(), 2, "{got:?}");
+    assert!(!got.iter().any(|(at, _)| at.ends_with("(Just x")), "{got:?}");
+    // a parameter after a constraint has the type after it, not the constraint
+    assert!(got.contains(&("factorial k".to_string(), ": n".to_string())), "{got:?}");
+    s.stop();
+}
+
+#[test]
+fn a_module_of_std_has_inlay_hints() {
+    let mut s = Server::start("std-hints");
+    let maybe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src/Maybe.idl").canonicalize().unwrap();
+    let text = std::fs::read_to_string(&maybe).unwrap();
+    s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri(&maybe), "languageId": "idyll", "version": 1, "text": text } }));
+    let got = hints_of(&mut s, &uri(&maybe), &text);
+    assert!(got.contains(&("withDefault d".to_string(), ": a".to_string())), "{got:?}");
+    assert!(got.contains(&("map f".to_string(), ": a -> b ! e".to_string())), "{got:?}");
+    s.stop();
 }

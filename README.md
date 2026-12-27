@@ -148,13 +148,13 @@ can capture one, and may itself be called any number of times, each call
 giving the same array again:
 
 ```idris
-use Std.Collections.MArray (MArray, new, write, freeze)
+use Std.Collections.Mut.Array as M
 
-hold : MArray Int -> () -> MArray Int
+hold : M.Array Int -> () -> M.Array Int
 hold m u = m
 
-let get = hold (new 2 0)
-in (freeze (write (get ()) 0 1), freeze (get ()))
+let get = hold (M.new 2 0)
+in (M.freeze (M.write (get ()) 0 1), M.freeze (get ()))
 ```
 
 The checker should refuse this and doesn't. It comes to
@@ -168,6 +168,7 @@ after an operation that a handler resumes twice.
 | -------------- | ----------------------------------------------------------------------------------- |
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
+| `idyll-props/` | Property and snapshot tests of the compiler ([TESTING.md](docs/TESTING.md))         |
 | `idyll-driver/`| `idyll`: the REPL, its tour, notebooks, the build system, the formatter, the language server |
 | `IdyllBoot/`   | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |

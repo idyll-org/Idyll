@@ -574,6 +574,9 @@ instance Display BigInt where
 instance Debug BigInt where
   debug = toString
 
+@pub
+instance Num BigInt where
+
 -- A literal at `BigInt` is `fromInt`'s; `toInt` keeps the low 64 bits, as
 -- a conversion to a sized integer does (`toIntExact` says whether it fits).
 @pub

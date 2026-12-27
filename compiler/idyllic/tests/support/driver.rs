@@ -652,6 +652,9 @@ pub const SEMVER_CORNERS: &[&str] = &[
     "1.0.0-rc.01\n1.0.0-rc.1\n1.0.0-rc..1\n1.0.0-rc.\n1.0.0-.\n1.0.0--\n1.0.0-a-b\n1.0.0-99999999999999999999999\n1.0.0-0",
     "^ 1.0.0\n^^1.0.0\n vv1.0.0\n1.0.0+\n1.0.0+a+b\n1.0.0-a+b-c\n1.0.0-é\n１.0.0\n v1.0.0 ",
     "1.0.0-rc.1\n1.0.0-rc.1\n1.0.0\n1.0.0+x\n1.0.1-rc.1\n1.1.0-rc.1",
+    // tails that are not semver's, and numbers in them past a `u64`
+    "1.9.0\n1.9.0+bad_extra\n1.9.0+a..b\n1.9.0+007\n1.9.0-00\n1.9.0-0a.-1\n1.9.0-rc.0+sha-1\n^1.9.0-rc.01",
+    "1.0.0-rc.0\n1.0.0-rc.2\n1.0.0-rc.10\n1.0.0-rc.18446744073709551615\n1.0.0-rc.18446744073709551616\n1.0.0-rc.99999999999999999999\n1.0.0-rc.a",
     // a shorter version, as Cargo's (`manifest_errors.rs`)
     "1\n1.2\n^1.2\n0.2\n0.0\n v1.2 \n0\n1.\n1.x\n1.2-rc1\n01\n^0\nv0\n1.9.3\n2.0.0\n0.9.0\n0.2.7\n0.3.0",
 ];
@@ -746,6 +749,24 @@ fn corners(dir: &Path) {
     package(&dir.join("deps/badname"), "[package]\nname = \"bad-name\"\n", "Main.idl", "1\n");
     package(&dir.join("deps/usesbad"), "[package]\nname = \"UsesBad\"\n[dependencies]\nX = { path = \"../badname\" }\n", "Main.idl", "1\n");
     package(&dir.join("deps/usesvirtual"), "[package]\nname = \"UsesVirtual\"\n[dependencies]\nV = { path = \"../../../ws/shop\" }\n", "Main.idl", "1\n");
+    // directories in a repository (`check_directory_name`): one with a `.git`
+    // in it, under which a package's directory is PascalCase, and the
+    // package's name, or else its directory's respelt, is suggested; but not
+    // a checkout's top, nor a single file; and one whose `.git` is a file, as
+    // a worktree's is
+    std::fs::create_dir_all(dir.join("repo/.git")).expect("a directory");
+    package(&dir.join("repo/examples/miniml"), &manifest("MiniML"), "Main.idl", "1\n");
+    package(&dir.join("repo/examples/Calc"), &manifest("Calculator"), "Main.idl", "1\n");
+    package(&dir.join("repo/rps"), &manifest("RockPaperScissors"), "Main.idl", "1\n");
+    package(&dir.join("repo/MiniML"), &manifest("MiniML"), "Main.idl", "1\n");
+    w("repo/no-manifest/src/Main.idl", "1\n");
+    package(&dir.join("repo/App"), "[package]\nname = \"App\"\n[dependencies]\nLower = { path = \"../lower-dep\" }\n", "Main.idl", "1\n");
+    package(&dir.join("repo/lower-dep"), &manifest("Lower"), "Lib.idl", "1\n");
+    package(&dir.join("repo/csv"), &manifest("Csv"), "Lib.idl", "1\n");
+    std::fs::create_dir_all(dir.join("repo/csv/.git")).expect("a directory");
+    w("repo/tools/my-tool.idl", "1\n");
+    w("repo/wt/.git", "gitdir: elsewhere\n");
+    package(&dir.join("repo/wt/inner"), &manifest("Inner"), "Main.idl", "1\n");
     // workspaces
     let ws = dir.join("ws");
     w("ws/nomatch/Idyll.toml", "[workspace]\nmembers = [\"libs/*\", \"x?\"]\n");
@@ -846,7 +867,7 @@ pub fn resolve_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
             out.push((case_name("resolve", dir, d), format!("entry {}\n", d.display())));
         }
     }
-    for f in ["modules/lone/Script.idl", "modules/lone/Tool.idl", "modules/lone/lower.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
+    for f in ["modules/lone/Script.idl", "modules/lone/Tool.idl", "modules/lone/lower.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl", "corners/repo/tools/my-tool.idl"] {
         out.push((case_name("resolve-file", dir, &dir.join(f)), format!("entry {}\n", dir.join(f).display())));
     }
     for (i, d) in repo.iter().enumerate() {

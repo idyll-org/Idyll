@@ -302,14 +302,14 @@ tour.
 
 ### The course
 
-`:learn` is a course on dependent types, from types as values to a
+`:learn` opens Learn Dependent Types, a course from types as values to a
 well-typed little language, twenty-one lessons in four parts. The last, "Why
 dependent types?", shows what they buy in an ordinary program: a check made
 once, when data is loaded, and never again. Each lesson is a notebook: the
 explanation in its text, what it uses in its code cells, and one exercise,
-which the checker marks. Run `idyll` on a terminal and choose **Learn**, or
-type `:learn` (or `:learn 4`) at the prompt there or in a notebook. (It isn't
-in `idyll --plain`.)
+which the checker marks. Run `idyll` on a terminal and choose
+**Learn Dependent Types**, or type `:learn` (or `:learn 4`) at the prompt there
+or in a notebook. (It isn't in `idyll --plain`.)
 
 A notebook is one document with one cursor in it: `j` and `k` move a line at a
 time through its text and cells alike, `i` types where the cursor is, `Esc`
@@ -1040,7 +1040,7 @@ linear, and an unrestricted binder is written `(x : [] Int)`. Nothing is
 worked out in a linear module: a parameter that says nothing is linear.
 Nearly all of the standard library is in modules that aren't linear, its
 parameters' grades worked out as any definition's are. The few that are
-linear are `Std.Collections.MArray`, whose arrays are changed in place,
+linear are `Std.Collections.Mut.Array`, whose arrays are changed in place,
 `Std.St`, which threads one through a computation, and the modules of the
 traits the operators and literals are, `Std.Ops` and `Std.Num` among them (see
 [The standard library](#the-standard-library)). A constructor's field is linear
@@ -1052,15 +1052,17 @@ too.
 A number literal takes the type wanted (see [Numbers](#numbers)). Where
 that is a type variable, it is read through the variable's `Integer`
 instance, `fromInt` (`Floating`'s `fromFloat`, for one with a point), so
-code written once for every integer type may still say `0`:
+code written once for every integer type may still say `0`. `Integer n` is
+all it asks for, since every `Integer` is a `Num` and a `PartialOrd` (see
+[Traits](#traits)), which give it `*`, `-` and `==`:
 
 ```idris
-> factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n ! Div
+> factorial : {n : Type} -> Integer n => n -> n ! Div
 factorial k
   | k == 0 = 1
   | otherwise = k * factorial (k - 1)
 
-factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n ! Div
+factorial : {n : Type} -> Integer n => n -> n ! Div
 > (factorial 20, factorial (toUInt8 5))
 (2432902008176640000, 120) : (Int, UInt8)
 ```
@@ -1070,10 +1072,10 @@ factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => n -> n !
 A grade belongs to a binder, and which binder a value ends up in is not
 up to the value. Some values must never be shared whatever binder holds
 them: a mutable array, written in place, would be seen changing through
-any other name for it. So a type can be linear itself. `MArray` is, and so
-is a data type with a field of a linear type, or applied to one (`Pair
-(Int []) (MArray Int)`), and an `Array` of them. In every module, linear or
-not:
+any other name for it. So a type can be linear itself. `MArray`, the mutable
+array, is, and so is a data type with a field of a linear type, or applied to
+one (`Pair (Int []) (MArray Int)`), and an `Array` of them. In every module,
+linear or not:
 
 - a variable of a linear type is used at most once, whatever its grade;
 - a binder of one that says no grade is `[1]`, so a constructor's field
@@ -1098,7 +1100,7 @@ A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
 
 ```idris
-> use Std.Collections.MArray (MArray, new, write, freeze)
+> use Std.Collections.Mut.Array (MArray, new, write, freeze)
 > twice : MArray Int -> (Array Int, Array Int)
 twice m = (freeze (write m 0 1), freeze m)
 
@@ -1475,6 +1477,22 @@ louder : {a : Type} -> Loud a => a -> String
 louder x = shout x ++ " (" ++ describe x ++ ")"
 ```
 
+What wants several traits lists them in parentheses, before one `=>`: a
+signature, an instance, or a trait with several superclasses.
+
+```idris
+instance (Describe a, Describe b) => Describe (a, b) where
+  describe (x, y) = describe x ++ " and " ++ describe y
+
+introduce : {a b : Type} -> (Describe a, Loud b) => a -> b -> String
+introduce x y = describe x ++ ", " ++ shout y
+```
+
+`(C a, D b) => t` is the same type as `C a => D b => t`, an argument for
+each trait in the order of the list, and is how the type is shown. The list
+is a way to write a signature, not a type: `Both a = (C a, D a)` names a
+tuple, which a search does not find.
+
 An instance may be written anywhere in its module, before or after what
 wants it: one for a type whose fields are of a type written later finds
 that type's, and two types that mention each other may have instances that
@@ -1524,6 +1542,36 @@ append (Cons x xs) ys = Cons x (append xs ys)
 
 append (Cons 1 Nil) (Cons 2 Nil)
 -- Cons 1 (Cons 2 Nil)
+```
+
+`Num a` asks for `+`, `-` and `*` in one, being a trait of those three
+superclasses and no method of its own: `Num a => ..` runs at any number
+type, but may say no literal and compare nothing. `Integer`, an integer
+type's trait, has `Num` and `PartialOrd` as superclasses, and `Floating`, a
+float type's, has `Num`. A type of your own is a `Num` once it says so,
+after its instances of the three:
+
+```idris
+data V2 = V2 Int Int
+
+use V2.*
+
+instance Add V2 where
+  (V2 a b) + (V2 c d) = V2 (a + c) (b + d)
+
+instance Sub V2 where
+  (V2 a b) - (V2 c d) = V2 (a - c) (b - d)
+
+instance Mul V2 where
+  (V2 a b) * (V2 c d) = V2 (a * c) (b * d)
+
+instance Num V2 where
+
+sumOfSquares : {a : Type} -> Num a => a -> a -> a
+sumOfSquares x y = x * x + y * y
+
+(sumOfSquares 3 4, sumOfSquares 0.5 1.0, sumOfSquares (V2 1 2) (V2 3 4))
+-- (25, 1.25, V2 10 20)
 ```
 
 So are comparisons: `==` and `!=` are `PartialEq`'s, and `<`, `>`, `<=`
@@ -2465,7 +2513,7 @@ nothing that was not so, and they stay pure.
 The standard library has the rest (see [The standard
 library](#the-standard-library)): `Std.Collections.Array` with `map`,
 folds, `get` giving a `Maybe`, and indices that carry their proof
-(`checkIndex`, `at`), none of which aborts; `Std.Collections.MArray`,
+(`checkIndex`, `at`), none of which aborts; `Std.Collections.Mut.Array`,
 arrays used linearly and so always changed in place, read with
 `tryRead`, `readOr`, or `read`, which aborts; and
 `Std.Collections.Vector`, persistent vectors built of arrays.
@@ -4904,10 +4952,10 @@ what works on it.
 | `Std.Cmp` | `Ord` (for `Int`, `Char`, `String` and each integer width), `min`, `max`, `clamp`; comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
 | `Std.Ops` | the operators' traits: `Add` (`+`), `Sub` (`-`), `Mul` (`*`), `Divide` (`/`), `Rem` (`%`) |
 | `Std.Display`, `Std.Debug` | the traits of `display` and `debug`, a value as text |
-| `Std.Num` | `Integer` and `Floating`, the traits of the integer and the float types, and conversions: `toInt`, `toFloat`, `fromInt`, `floor`, ... |
+| `Std.Num` | `Num`, the trait of every number type (`+`, `-` and `*`), `Integer` and `Floating`, those of the integer and the float types, and conversions: `toInt`, `toFloat`, `fromInt`, `floor`, ... |
 | `Std.Num.Sized` | `Int8` to `UInt64` and `Float32`: their operations and instances |
 | `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
-| `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
+| `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic (`-` stops at zero), `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `minusIs`, `timesIs`, `decEq` |
 | `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
 | `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, `Result`, pairs), and `combine`; Std's collections (`Array`, `Vector`, `Map`, `Set`, `HashMap`, `Tree`) and `Either` have theirs beside them, with `==` and `debug`, where their elements do |
 | `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `min`, `max`, `last`, `fromNat`, `enumerate` |
@@ -4924,15 +4972,18 @@ what works on it.
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
 | `Std.Collections.Sequence` | `Sequence`, the trait of what a `#[..]` literal can build besides a list |
 | `Std.Collections.Array` | [arrays](#arrays): `Array`, its natives, and the rest, none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
-| `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
 | `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
 | `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
 | `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `forEach`, `toList`, `fromList`, ... |
-| `Std.Collections.HashTable` | `HashTable k v`, a table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
 | `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
 | `Std.Collections.UnionFind` | `UnionFind a`, disjoint sets of `0` to `size - 1`, persistent, each group holding an `a`: `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue`, `groups` |
+| `Std.Collections.Graph` | `Graph a`, a directed graph of the vertices `0` to `size - 1`, persistent, each holding an `a`: `make`, `add`, `addEdge`, `removeEdge`, `fromEdges`, `fromKeyed` (from things with names), `fromList`, `successors`, `hasEdge`, `edges`, `map`, `transpose`, `induced`; `stronglyConnected`, each component after those it leads to, and `condense`; `topSort`, or the cycle that forbids it; `reachable`, `postorder`, `path`, `distances`, `components`; each answer in an order it promises |
+| `Std.Collections.Mut.Array` | `Array a` (`MArray a` in a type error), an array used linearly and so changed in place, its length fixed: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
+| `Std.Collections.Mut.Vector` | `Vector a`, contiguous and growing by doubling, as Rust's `Vec`; linear, as all of `Std.Collections.Mut` is: `new`, `withCapacity`, `reserve`, `capacity`, `replicate`, `pushBack`, `popBack`, `truncate`, `clear`, `len`, `get`, `getOr`, `last`, `set`, `updateAt`, `swap`, `foldl`, `fromArray`, `fromList`, `fromVec`, `toVec`, `freeze`, `done` |
+| `Std.Collections.Mut.HashMap` | `HashMap k v`, a hash table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
+| `Std.Collections.Mut.UnionFind` | `UnionFind a`, disjoint sets whose `find` compresses the path it takes: the persistent one's `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue` and `groups`, each giving the union-find back; and `new`, `done` |
 | `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
 | `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
 | `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |

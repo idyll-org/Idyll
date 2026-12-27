@@ -1,0 +1,15 @@
+---
+source: tests/tools/snapshots.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test tools"
+---
+.gitignore
+| /target/
+
+Idyll.toml
+| [package]
+| name = "TidalPool"
+| version = "0.1.0"
+
+src/Main.idl
+| main : () -> () ! Eff
+| main () = putStrLn "Hello, world!"

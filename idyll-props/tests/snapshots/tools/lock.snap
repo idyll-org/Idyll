@@ -1,0 +1,21 @@
+---
+source: tests/tools/snapshots.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test tools"
+---
+# Written by idyll. Commit this file: it is what makes a build on
+# another machine the build you tested. Change it with `idyll update`.
+
+version = 1
+
+[[package]]
+name = "Far"
+source = "git+<repositories>/Far?version=1.0.0"
+version = "1.2.0"
+rev = "3da3da906c91ab4f471641b25ef482f09b225f22"
+tree = "ad4b9b3b34b9e894f7ba2efef52380bea8173945"
+
+[[package]]
+name = "Near"
+source = "git+<repositories>/Near?branch=main"
+rev = "8c363aedd20ebf719de311ef4563f6e71b3e6055"
+tree = "fa5966ef96a45bba3730e93b02a4ee5d5fc9f168"

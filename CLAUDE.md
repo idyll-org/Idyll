@@ -6,9 +6,10 @@ settles layout, but it never changes a token, so the rules in the guide's
 section 2 (one `let` block instead of chained `let ... in let`, guards over
 `if`/`case`, `use` for a path written more than once, unprefixed
 constructors, upper-case codata destructors, PascalCase packages and their
-directories, no name in a type that nothing uses, no `[]` grade a binder has
-anyway, `|>` for a chain of calls on one value) are yours to keep. `idyll
-lint` finds some of what breaks them ([docs/LINT.md](docs/LINT.md)).
+directories, no name in a type that nothing uses, several traits as a list,
+`(C a, D a) =>`, no `[]` grade a binder has anyway, `|>` for a chain of calls
+on one value) are yours to keep. `idyll lint` finds some of what breaks them
+([docs/LINT.md](docs/LINT.md)).
 
 Before every push, run the formatter on what you changed and check the
 repository the way CI does:
@@ -28,6 +29,25 @@ in the same PR as the code that follows it.
 `IdyllBoot/` follows the guide too, but changes there belong to the bootstrap
 work: tell that work about a rule rather than rewriting `IdyllBoot/` from
 another task.
+
+## Tests
+
+[docs/TESTING.md](docs/TESTING.md) says what kind of test goes where. A bug
+you fix gets a test of its exact program in the same PR, and a property if it
+is one of a kind.
+
+CI holds `idyll-props/` to what it was: a change to an error's words, to a
+type as it is shown or to Std's public names fails a snapshot. If the change
+is meant, write the snapshots again, read the difference, and commit it:
+
+```sh
+cd idyll-props
+INSTA_UPDATE=always cargo test --release --test said --test tools
+git diff tests/snapshots
+```
+
+If a property fails, it says the smallest program and how to run that case
+again. Fix what it found; do not narrow the property to let it by.
 
 ## Releasing
 

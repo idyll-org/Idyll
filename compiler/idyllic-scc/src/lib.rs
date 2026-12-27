@@ -86,7 +86,7 @@ fn scc_effect(e: EffectDecl) -> EffectDecl {
 
 /// What a data type's declaration mentions: its parameters' kinds, its
 /// kind, and its constructors' types.
-fn data_uniques(d: &DataDecl) -> HashSet<usize> {
+pub fn data_uniques(d: &DataDecl) -> HashSet<usize> {
     let mut out = HashSet::new();
     for kind in d.params.iter().filter_map(|(_, k)| k.as_ref()).chain(d.kind.as_ref()) {
         out.extend(free_uniques(kind));

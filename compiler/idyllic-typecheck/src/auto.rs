@@ -440,7 +440,7 @@ impl Checker {
             let mark = self.mark();
             return match self.apply_candidate(ctx, node, core, ty, wanted, depth) {
                 Some(found) if self.errors.len() == mark.errors => {
-                    self.note_ahead(u);
+                    self.note_ahead(node, u);
                     Ok(found)
                 }
                 _ => {
@@ -461,7 +461,7 @@ impl Checker {
                 let core = self.called(ctx, u, core);
                 let found = self.apply_candidate(ctx, node, core, ty, wanted, depth);
                 if found.is_some() {
-                    self.note_ahead(u);
+                    self.note_ahead(node, u);
                 }
                 found.ok_or_else(|| TypeErrorKind::NoInstance { wanted: shown(), deep: false })
             }
@@ -897,7 +897,7 @@ impl Checker {
                 continue;
             }
             for j in 0..i {
-                let (v, _, s) = instances[j];
+                let (v, there, s) = instances[j];
                 if s != t {
                     continue;
                 }
@@ -905,7 +905,7 @@ impl Checker {
                     let x = hir::Ident { unique: Some(u), text: String::new() };
                     let instance = ctx.lookup(&x).map(|(_, ty, _)| self.quote(ctx.lvl, ty)).unwrap_or_else(|| Rc::new(Core::Error));
                     let other = self.hint_name(ctx, v);
-                    self.error(node, TypeErrorKind::OverlappingInstances { instance, other });
+                    self.error(node, TypeErrorKind::OverlappingInstances { instance, other, at: own(v).then_some(there) });
                     break;
                 }
             }

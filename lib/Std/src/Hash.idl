@@ -10,10 +10,11 @@
 -- program, and nothing secret goes into them. That is what lets every
 -- engine agree, and a `HashMap`'s order be the same each run; but it also
 -- means that whoever chooses the keys can choose many with one hash, and a
--- `HashMap` or a `HashTable` of those takes time that grows with the square
--- of how many there are. So keys that come from outside -- a request's headers or query,
--- a JSON object's names -- are no keys for one, unless how many there can
--- be is bounded first (`Std.Http` bounds a request's head and body).
+-- `HashMap` of those, persistent or mutable, takes time that grows with the
+-- square of how many there are. So keys that come from outside -- a
+-- request's headers or query, a JSON object's names -- are no keys for one,
+-- unless how many there can be is bounded first (`Std.Http` bounds a
+-- request's head and body).
 
 use Std.Num.Bits (Bits, bitXor, bitOr, shl, ushr)
 
@@ -122,9 +123,9 @@ instance Hash a => Hash (Maybe a) where
   hash Nothing = 11
   hash (Just x) = combine 12 (hash x)
 
-instance Hash a => Hash b => Hash (a, b) where
+instance (Hash a, Hash b) => Hash (a, b) where
   hash (x, y) = combine (combine 13 (hash x)) (hash y)
 
-instance Hash e => Hash a => Hash (Result e a) where
+instance (Hash e, Hash a) => Hash (Result e a) where
   hash (Err x) = combine 16 (hash x)
   hash (Ok y) = combine 17 (hash y)

@@ -1,0 +1,466 @@
+---
+source: tests/said/main.rs
+description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
+---
+| x = y
+
+Error: name not in scope: y
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = y
+   |     |
+   |     `-- used here
+---'
+
+| x = 1
+| y = 2
+| x = 3
+
+Error: duplicate binding of x
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | x = 3
+   | |
+   | `-- bound again here
+   |
+   |-[ Main.idl:3:1 ]
+   |
+ 1 | x = 1
+   | |
+   | `-- first bound here
+---'
+
+| f x x = 1
+
+Error: duplicate binding of x
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | f x x = 1
+   |   | |
+   |   `---- first bound here
+   |     |
+   |     `-- bound again here
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f x x = 1
+   | ^^^^|^^^^
+   |     `------ could not infer the type of the binder x
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+| f : Int -> Int
+
+Error: the signature for f has no definition
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f : Int -> Int
+   | |
+   | `-- declared here, but never defined
+   |
+   | Help: add an equation, as in f = ..; to annotate an expression instead, parenthesise it: (f : ..)
+---'
+
+| f [x] 0 = 1
+
+Error: this pattern is only allowed in a single equation of variables
+   ,-[ Main.idl:1:3 ]
+   |
+ 1 | f [x] 0 = 1
+   |   ^|^
+   |    `--- annotations, grades and unboxing are not supported in a definition by matching yet
+---'
+Error: the patterns do not cover every case
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f [x] 0 = 1
+   | ^^^^^|^^^^^
+   |      `------- missing: _ _
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f [x] 0 = 1
+   | ^^^^^|^^^^^
+   |      `------- could not infer the type of this argument
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+| data T = A
+| x = A
+
+Error: name not in scope: A
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = A
+   |     |
+   |     `-- a constructor lives under its type: T.A
+   |
+   | Help: write T.A, or bring the constructors into scope with use T.*
+---'
+
+| data T = A
+| x = T.B
+
+Error: T has no constructor B
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = T.B
+   |     ^|^
+   |      `--- used here
+---'
+
+| data T = A
+| use T (B)
+
+Error: T has no constructor B
+   ,-[ Main.idl:2:8 ]
+   |
+ 2 | use T (B)
+   |        |
+   |        `-- used here
+---'
+
+| use Nowhere
+
+Error: no module or type Nowhere
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | use Nowhere
+   | ^^^^^|^^^^^
+   |      `------- nothing of this name is in scope
+---'
+
+| use Std.Collections
+
+Error: Std.Collections has no module of its own
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | use Std.Collections
+   | ^^^^^^^^^|^^^^^^^^^
+   |          `----------- used here
+---'
+
+| effect E where
+|   op : () -> Int
+| use E.*
+
+Error: E has no constructors to bring
+   ,-[ Main.idl:3:1 ]
+   |
+ 3 | use E.*
+   | ^^^|^^^
+   |    `----- use T.* and use T (C) are for a data type's constructors
+---'
+
+| data T = A
+| use T as U
+
+Error: T is a type, and only a module takes an alias
+   ,-[ Main.idl:2:1 ]
+   |
+ 2 | use T as U
+   | ^^^^^|^^^^
+   |      `------ write the type's constructors as they are, or bring them with use T.*
+---'
+
+| module M where
+|   @pub
+|   @derive_macro(D)
+|   f : Int -> Int
+|   f x = x
+| use M.D as E
+
+Error: M.D is a derive, and only a module takes an alias
+   ,-[ Main.idl:6:1 ]
+   |
+ 6 | use M.D as E
+   | ^^^^^^|^^^^^
+   |       `------- bring it by its own name
+---'
+
+| @derive_macro(D)
+| f : Int -> Int
+| f x = x
+| @derive_macro(D)
+| g : Int -> Int
+| g x = x
+
+Error: duplicate binding of the derive D
+   ,-[ Main.idl:4:15 ]
+   |
+ 4 | @derive_macro(D)
+   |               |
+   |               `-- bound again here
+   |
+   |-[ Main.idl:4:15 ]
+   |
+ 1 | @derive_macro(D)
+   |               |
+   |               `-- first bound here
+---'
+
+| module M where
+|   @pub(super)
+|   x = 1
+|   y = 2
+| z = M.y
+
+Error: y is private to M
+   ,-[ Main.idl:5:5 ]
+   |
+ 5 | z = M.y
+   |     ^|^
+   |      `--- used here
+   |
+   | Help: mark it @pub(pkg) in M to let the rest of the package see it, or @pub for everyone
+---'
+
+| module A where
+|   x = 1
+| module B where
+|   @pub use A (x)
+| use B (x)
+
+Error: x is private to A
+   ,-[ Main.idl:4:15 ]
+   |
+ 4 |   @pub use A (x)
+   |               |
+   |               `-- used here
+   |
+   | Help: mark it @pub(pkg) in A to let the rest of the package see it, or @pub for everyone
+---'
+
+| module M where
+|   x = 1
+| y = M.z
+
+Error: M has no z
+   ,-[ Main.idl:3:5 ]
+   |
+ 3 | y = M.z
+   |     ^|^
+   |      `--- used here
+---'
+
+| module M where
+|   x = 1
+| use M (z)
+
+Error: M has no z
+   ,-[ Main.idl:3:8 ]
+   |
+ 3 | use M (z)
+   |        |
+   |        `-- used here
+---'
+
+| x = Std.Collections.List
+
+Error: Std.Collections.List is a module
+   ,-[ Main.idl:1:5 ]
+   |
+ 1 | x = Std.Collections.List
+   |     ^^^^^^^^^^|^^^^^^^^^
+   |               `----------- a module is not a value; name something in it, as in M.x
+---'
+
+| module M where
+|   x = 1
+| module M where
+|   y = 2
+
+Error: the package has a module M already
+   ,-[ Main.idl:3:8 ]
+   |
+ 3 | module M where
+   |        |
+   |        `-- a second module of this name
+   |
+   | Help: a module inside a file is the module under that file's: give it a name of its own
+---'
+
+| data T = A Int
+| x = T { n = 1 }
+
+Error: T is not a record
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = T { n = 1 }
+   |     |
+   |     `-- fields, `{ x = .. }`, are for a type declared with `record`
+---'
+
+| record P = { a : Int }
+| x = P { a = 1, b = 2 }
+
+Error: P has no field b
+   ,-[ Main.idl:2:16 ]
+   |
+ 2 | x = P { a = 1, b = 2 }
+   |                |
+   |                `-- its fields are a
+---'
+
+| record P = { a : Int }
+| x = P { a = 1, a = 2 }
+
+Error: the field a is given twice
+   ,-[ Main.idl:2:16 ]
+   |
+ 2 | x = P { a = 1, a = 2 }
+   |                |
+   |                `-- given again here
+---'
+
+| record P = { a : Int, b : Int }
+| x = P { a = 1 }
+
+Error: P is missing b
+   ,-[ Main.idl:2:5 ]
+   |
+ 2 | x = P { a = 1 }
+   |     ^^^^^|^^^^^
+   |          `------- a record is built with every one of its fields
+---'
+
+| f p = p.a
+
+Error: no record in scope has the field a
+   ,-[ Main.idl:1:9 ]
+   |
+ 1 | f p = p.a
+   |         |
+   |         `-- reads a record's fields, which this does not name
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f p = p.a
+   | ^^^^|^^^^
+   |     `------ could not infer the type of the binder p
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+| f p = { p | a = 1, b = 2 }
+
+Error: no record in scope has the fields a, b
+   ,-[ Main.idl:1:7 ]
+   |
+ 1 | f p = { p | a = 1, b = 2 }
+   |       ^^^^^^^^^^|^^^^^^^^^
+   |                 `----------- updates a record's fields, which this does not name
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f p = { p | a = 1, b = 2 }
+   | ^^^^^^^^^^^^^|^^^^^^^^^^^^
+   |              `-------------- could not infer the type of the binder p
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+| f s = s.Hd
+
+Error: no codata type in scope has the destructor Hd
+   ,-[ Main.idl:1:9 ]
+   |
+ 1 | f s = s.Hd
+   |         ^|
+   |          `-- reads a codata value's destructors, which this does not name
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | f s = s.Hd
+   | ^^^^^|^^^^
+   |      `------ could not infer the type of the binder s
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+| s.Hd = 1
+
+Error: no codata type in scope has the destructor Hd
+   ,-[ Main.idl:1:3 ]
+   |
+ 1 | s.Hd = 1
+   |   ^|
+   |    `-- a copattern names a codata type's destructor, which this is not
+---'
+Error: a copattern observes a value of a codata type
+   ,-[ Main.idl:1:3 ]
+   |
+ 1 | s.Hd = 1
+   |   ^|
+   |    `-- what is defined here is ?0, which no destructor observes
+---'
+Error: unsolved metavariable
+   ,-[ Main.idl:1:1 ]
+   |
+ 1 | s.Hd = 1
+   | ^^^^|^^^
+   |     `----- could not infer the result type of this function
+   |
+   | Help: add a type annotation to pin it down
+---'
+
+| x = includeStr 1
+
+Error: includeStr takes a path written out in full
+   ,-[ Main.idl:1:16 ]
+   |
+ 1 | x = includeStr 1
+   |                |
+   |                `-- not a string literal: the file is read while the program is compiled
+   |
+   | Help: write the path itself, as in includeStr "notes.txt"
+---'
+
+| x = includeStr "no-such-file.txt"
+
+Error: cannot embed <repo>/idyll-props/tests/said/no-such-file.txt: No such file or directory (os error 2)
+   ,-[ Main.idl:1:16 ]
+   |
+ 1 | x = includeStr "no-such-file.txt"
+   |                ^^^^^^^^^|^^^^^^^^
+   |                         `---------- no such file
+---'
+
+| x = includeStr "../said"
+
+Error: cannot embed <repo>/idyll-props/tests/said/../said: it is a directory
+   ,-[ Main.idl:1:16 ]
+   |
+ 1 | x = includeStr "../said"
+   |                ^^^^|^^^^
+   |                    `------ this file cannot be read as text
+---'
+
+| x = includeStr "latin-1.txt"
+
+Error: cannot embed <repo>/idyll-props/tests/said/latin-1.txt: stream did not contain valid UTF-8
+   ,-[ Main.idl:1:16 ]
+   |
+ 1 | x = includeStr "latin-1.txt"
+   |                ^^^^^^|^^^^^^
+   |                      `-------- this file cannot be read as text
+---'
+
+| x = includeStr "/dev/null"
+
+Error: cannot embed /dev/null: it is outside <repo>
+   ,-[ Main.idl:1:16 ]
+   |
+ 1 | x = includeStr "/dev/null"
+   |                ^^^^^|^^^^^
+   |                     `------- a file outside the repository this module is in
+   |
+   | Help: includeStr reads the files of the repository the module is in (or, outside one, of its package)
+---'

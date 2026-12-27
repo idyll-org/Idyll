@@ -551,9 +551,19 @@ unfoldDef t u sp =
           else (case takeApps sp arity env of
             Just env2 ->
               (case evalTree t env2 body of
-                Just v -> Just (applySpine t v (dropL arity sp))
+                Just v ->
+                  let th = applySpine t v (dropL arity sp)
+                  in if judgingNow t then Just (keptGiven t sp th) else Just th
                 Nothing -> Nothing)
             Nothing -> Nothing)
+
+-- `th`, with what a definition unfolded is given run before it, the first
+-- outermost, though the equation chosen throws it away, or what that gives
+-- does.
+keptGiven : (t : Tc) -> (sp : List Elim) -> (th : Value) -> Value ! Checks
+keptGiven t Nil th = th
+keptGiven t (App a :: rest) th = keptFirst t a (keptGiven t rest th)
+keptGiven t (e :: rest) th = keptGiven t rest th
 
 -- An instance a `case` waits on, unfolded, when the case reads a field a
 -- type may compute with: a type, or a superclass.

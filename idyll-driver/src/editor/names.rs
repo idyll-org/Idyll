@@ -22,6 +22,7 @@
 
 use crate::pipeline::Dependencies;
 use idyllic::pipeline::{self as compiler, Analysis, CompiledPackage, Deps, ModuleFile, PackageSource};
+use idyllic_ast::Icit;
 use idyllic_hir::{self as hir, NodeId};
 use idyllic_lexer::token::Token;
 use idyllic_typecheck::core::Core;
@@ -593,6 +594,7 @@ fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap
         if let Some(t) = &b.ty {
             walker.signature(t, b.id, 0);
         }
+        walker.equations(&b.rhs);
         walker.term(&b.rhs);
     }
     if let Some(body) = &module.body {
@@ -635,6 +637,19 @@ impl Walker<'_> {
             (rest, n) = (cod, n + 1);
         }
         self.term(t);
+    }
+
+    /// The parameters of a definition written as equations, `withDefault d
+    /// Nothing = d`: a variable an equation takes whole is a parameter as
+    /// much as `f x = ..`'s is, and not a pattern's (what a constructor's
+    /// pattern takes apart, `(Just x)`, stays one).
+    fn equations(&mut self, rhs: &hir::Term) {
+        let hir::TermKind::Match(clauses) = &rhs.kind else { return };
+        for p in clauses.iter().flat_map(|c| &c.pats) {
+            if let hir::PatKind::Var(x) | hir::PatKind::As(x, _) = &p.kind {
+                self.bind(x, Kind::Parameter, TypeAt::Node(p.id));
+            }
+        }
     }
 
     fn grade(&mut self, g: &Option<hir::GradeAnn>) {
@@ -688,6 +703,7 @@ impl Walker<'_> {
                     if let Some(ty) = &b.ty {
                         self.signature(ty, b.id, 0);
                     }
+                    self.equations(&b.rhs);
                     self.term(&b.rhs);
                 }
                 self.term(body);
@@ -756,8 +772,6 @@ impl Walker<'_> {
     }
 }
 
-/// What the packages depended on give, by unique: the module each name is
-/// in, as a `use` writes it, its name, and what it is.
 /// The names other packages give that anyone who depends on them may use:
 /// those declared `@pub`, by unique. ([`Index::external`] holds every name
 /// a package's modules bind, its private ones too.)
@@ -783,6 +797,25 @@ pub fn given_by(read: &Read) -> Vec<(String, usize)> {
     out
 }
 
+/// What Std's prelude gives, from the parts of Std that `memory` keeps: each
+/// name, what it is, and its type. A module of Std is read with what it uses
+/// of the prelude alone (see [`idyllic::editing`]), and may yet use the rest.
+pub fn prelude_kept(memory: &idyllic::editing::Memory) -> Vec<(String, Kind, Option<String>)> {
+    use idyllic_rename::{PRELUDE, STD};
+    let kept = memory.compiled();
+    let compiled: Vec<(&str, &CompiledPackage)> = kept.iter().map(|p| (STD, &**p)).collect();
+    let external = externals(&compiled);
+    let given = kept.iter().flat_map(|p| &p.names.exports);
+    let mut out: Vec<(String, Kind, Option<String>)> = given
+        .filter(|(path, _, _, v)| *path == [PRELUDE] && *v == idyllic_ast::Visibility::Public)
+        .filter_map(|(_, name, u, _)| Some((name.clone(), external.get(u)?.2, imported_type(&compiled, *u).map(|t| t.to_string()))))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// What the packages depended on give, by unique: the module each name is
+/// in, as a `use` writes it, its name, and what it is.
 fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, String, Kind)> {
     let mut out = HashMap::new();
     for (alias, p) in compiled {
@@ -836,10 +869,18 @@ fn kept(checked: &TypeCheckResult, info: &Info) -> Option<Rc<Core>> {
     let node = |id: NodeId| checked.node_types.get(id.0)?.clone();
     let ty = match info.at {
         TypeAt::Node(id) => node(id)?,
-        TypeAt::Domain(id) => match &*node(id)? {
-            Core::Pi { dom, .. } => dom.clone(),
-            _ => return None,
-        },
+        // (a lambda is explicit: the binders the checker put before it, a
+        // constraint's `Integer n =>` or `{n : Type}`, are not its domain)
+        TypeAt::Domain(id) => {
+            let mut ty = node(id)?;
+            loop {
+                ty = match &*ty {
+                    Core::Pi { icit: Icit::Explicit, dom, .. } => break dom.clone(),
+                    Core::Pi { cod, .. } => cod.clone(),
+                    _ => return None,
+                };
+            }
+        }
         TypeAt::Nth(id, n) => {
             let mut ty = node(id)?;
             for _ in 0..n {

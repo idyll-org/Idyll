@@ -113,6 +113,7 @@ mod eval;
 mod exports;
 mod follow;
 pub mod handlers;
+mod instance_names;
 mod judging;
 mod linear;
 mod literals;
@@ -404,7 +405,8 @@ pub enum TypeErrorKind {
     OrphanInstance { instance: Rc<Core>, trait_name: String },
     /// two instances whose heads unify: which one a search should take
     /// cannot be told
-    OverlappingInstances { instance: Rc<Core>, other: String },
+    /// (the other, and where it is, if it is this package's)
+    OverlappingInstances { instance: Rc<Core>, other: String, at: Option<NodeId> },
     /// no meaning of an overloaded name fits where it is used: its
     /// spelling, the type wanted there if one was, and each meaning
     NoMeaning { name: String, wanted: Option<Rc<Core>>, candidates: Vec<String> },
@@ -849,9 +851,11 @@ impl TypeError {
                     .label(here, format!("neither {trait_name} nor the type it is for is this package's"))
                     .help("an instance lives with its trait or with its type, so that no two packages give the same one; a named instance, `instance name : ..`, may live anywhere, and is given by hand, `f @{name}`")
             }
-            TypeErrorKind::OverlappingInstances { instance, other } => {
-                Diagnostic::error(format!("this instance {instance} overlaps another"))
-                    .label(here, format!("{other} is for the same types"))
+            TypeErrorKind::OverlappingInstances { instance, other, at } => {
+                let error = Diagnostic::error(format!("this instance {instance} overlaps another")).label(here, format!("{other} is for the same types"));
+                let there = at.and_then(|node| spans.get(node));
+                there
+                    .map_or(error.clone(), |span| error.label(span, "the other is here"))
                     .help("two instances of a trait may not be for types that unify: a search could not tell which to take; name one, `instance name : ..`, to give it by hand")
             }
             TypeErrorKind::NoAutoArgument(ty) => Diagnostic::error("no auto argument is taken here")
@@ -1773,6 +1777,9 @@ pub struct Checker {
     /// where each type and constructor is from, by unique: its package, for
     /// a message about two of one name
     homes: persistent::Shared<HashMap<usize, String>>,
+    /// where in it each type is, for two of one package's: its full path,
+    /// `Std.Collections.Mut.Vector.Vector`
+    paths: persistent::Shared<HashMap<usize, String>>,
     /// the uniques of this package's earlier parts (see `idyllic::parts`),
     /// which are its own as much as the module's are
     kin: Vec<std::ops::Range<usize>>,
@@ -1796,7 +1803,7 @@ pub struct Checker {
     /// it was (see [`TypeCheckResult::ahead`]).
     ahead: HashMap<usize, bool>,
     top_group: Vec<usize>,
-    ahead_uses: Vec<(usize, usize, bool)>,
+    ahead_uses: Vec<HintUse>,
     /// how many of those at the front are known to wait still (see
     /// [`auto::Waiting`])
     autos_waiting: auto::Waiting,
@@ -1970,6 +1977,18 @@ pub enum DeclKind {
     Operation,
 }
 
+/// A search that took a hint declared ahead (see [`TypeCheckResult::ahead`]).
+#[derive(Clone)]
+struct HintUse {
+    /// a definition of the group being checked
+    user: usize,
+    hint: usize,
+    /// whether the hint was still to be checked
+    unchecked: bool,
+    /// where the search was made
+    node: NodeId,
+}
+
 pub struct TypeCheckResult {
     /// The type of the module's trailing expression, if it has one.
     pub body_type: Option<Rc<Core>>,
@@ -2046,6 +2065,10 @@ pub struct TypeCheckResult {
     /// and a hint and what needs each other in one recursive group, and
     /// checked again: see `idyllic::pipeline`.
     pub ahead: Vec<(usize, usize)>,
+    /// Each search that took one of the package's hints, checked by then or
+    /// not: where it was made, and the hint. ([`Self::ahead`] says a hint is
+    /// needed by every definition checked together with the one it is in.)
+    pub hints_taken: Vec<(NodeId, usize)>,
     /// The grades `[]` that need not have been written, each by the node of
     /// the grade, with whether it is so: the binder has the grade without
     /// it, and every type stays as it is. Empty unless
@@ -2213,6 +2236,7 @@ fn check_module_as(
         written_as: HashMap::new().into(),
         origin: HashMap::new().into(),
         homes: HashMap::new().into(),
+        paths: HashMap::new().into(),
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new().into(),
@@ -2270,9 +2294,19 @@ fn check_module_as(
             let home = if in_prelude.contains(&u) { "the prelude".to_string() } else { this.clone() };
             tc.homes.insert(u, home);
         }
+        if let Some(u) = d.name.unique {
+            let path = m.qualifiers.get(&u).map_or_else(|| d.name.text.clone(), |q| format!("{q}.{}", d.name.text));
+            tc.paths.insert(u, format!("{}.{path}", m.package));
+        }
     }
     for p in deps {
-        for (u, package, _) in &p.symbols {
+        for (u, package, path) in &p.symbols {
+            // (a path is written with no version: `Shapes@0.1.0` is `Shapes`)
+            let last = path.rsplit('.').next().unwrap_or(path);
+            if last.starts_with(char::is_uppercase) {
+                let name = package.split('@').next().unwrap_or(package);
+                tc.paths.insert(*u, format!("{name}.{path}"));
+            }
             let home = if in_prelude.contains(u) { "the prelude".to_string() } else { format!("`{package}`") };
             tc.homes.insert(*u, home);
         }
@@ -2427,27 +2461,6 @@ fn check_module_as(
         Some(q) => format!("{q}.{}", x.text),
         None => x.text.clone(),
     };
-    let named = |id: NodeId, x: &hir::Ident, kind| (id, qualified(x), x.unique, kind);
-    for d in &m.datas {
-        declared.push(named(d.id, &d.name, DeclKind::Type));
-        let ctor = |c: &hir::CtorDecl| {
-            (c.id, format!("{}.{}", qualified(&d.name), c.name.text), c.name.unique, DeclKind::Constructor)
-        };
-        declared.extend(d.ctors.iter().map(ctor));
-    }
-    for e in &m.effects {
-        declared.push(named(e.id, &e.name, DeclKind::Effect));
-        declared.extend(e.ops.iter().map(|op| named(op.id, &op.name, DeclKind::Operation)));
-    }
-    declared.extend(m.groups.iter().flat_map(hir::BindGroup::binds).map(|b| named(b.id, &b.name, DeclKind::Value)));
-    declared.sort_by_key(|(id, ..)| *id);
-    let catalog: Vec<Declared> = declared
-        .iter()
-        .filter_map(|(id, name, unique, kind)| {
-            let ty = tc.without_around(tc.node_types.get(id.0)?.as_ref()?);
-            Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty })
-        })
-        .collect();
     // every name the program declares, by unique, with the package it is in
     // and its path there, for the symbols a back end names things by:
     // `Math.double`, `Nat.Z`. What the prelude gives is `Prelude`'s, by the
@@ -2483,6 +2496,51 @@ fn check_module_as(
             add(&b.name, None);
         }
     }
+    // an instance with no name is called after what it is an instance of (its
+    // own is only to tell it from the module's others: see `idyllic_parser`)
+    let path = |u: usize| {
+        let own = symbols.get(&u).map(|(package, path)| (package, path));
+        let (package, path) = own.or_else(|| deps.iter().find_map(|p| p.symbols.iter().find(|(v, ..)| *v == u)).map(|(_, package, path)| (package, path)))?;
+        Some(format!("{package}/{path}"))
+    };
+    let instances: HashMap<usize, String> = m
+        .groups
+        .iter()
+        .flat_map(hir::BindGroup::binds)
+        .filter(|b| b.name.text.starts_with("#instance@"))
+        .filter_map(|b| {
+            let ty = tc.without_around(tc.node_types.get(b.id.0)?.as_ref()?);
+            let text = instance_names::name(&ty, &path);
+            Some((b.name.unique?, qualified(&hir::Ident { unique: b.name.unique, text })))
+        })
+        .collect();
+    for (u, name) in &instances {
+        symbols.entry(*u).and_modify(|(_, path)| path.clone_from(name));
+    }
+    let named = |id: NodeId, x: &hir::Ident, kind| (id, qualified(x), x.unique, kind);
+    for d in &m.datas {
+        declared.push(named(d.id, &d.name, DeclKind::Type));
+        let ctor = |c: &hir::CtorDecl| {
+            (c.id, format!("{}.{}", qualified(&d.name), c.name.text), c.name.unique, DeclKind::Constructor)
+        };
+        declared.extend(d.ctors.iter().map(ctor));
+    }
+    for e in &m.effects {
+        declared.push(named(e.id, &e.name, DeclKind::Effect));
+        declared.extend(e.ops.iter().map(|op| named(op.id, &op.name, DeclKind::Operation)));
+    }
+    declared.extend(m.groups.iter().flat_map(hir::BindGroup::binds).map(|b| {
+        let instance = b.name.unique.and_then(|u| instances.get(&u));
+        (b.id, instance.cloned().unwrap_or_else(|| qualified(&b.name)), b.name.unique, DeclKind::Value)
+    }));
+    declared.sort_by_key(|(id, ..)| *id);
+    let catalog: Vec<Declared> = declared
+        .iter()
+        .filter_map(|(id, name, unique, kind)| {
+            let ty = tc.without_around(tc.node_types.get(id.0)?.as_ref()?);
+            Some(Declared { node: *id, unique: *unique, name: name.clone(), kind: *kind, ty })
+        })
+        .collect();
     // the unique of each top-level `let` of the program, in order
     let toplevel: Vec<usize> = m
         .groups
@@ -2552,6 +2610,11 @@ fn check_module_as(
         }
         tc.show_as_written(&mut e.kind);
     }
+    let ahead = match tc.ahead_uses.iter().any(|u| u.unchecked) {
+        true => tc.ahead_uses.iter().map(|u| (u.user, u.hint)).collect(),
+        false => Vec::new(),
+    };
+    let hints_taken = tc.ahead_uses.iter().map(|u| (u.node, u.hint)).collect();
     TypeCheckResult {
         body_type,
         compiled,
@@ -2576,10 +2639,8 @@ fn check_module_as(
         extracts: m.extracts.clone(),
         pure,
         catalog,
-        ahead: match std::mem::take(&mut tc.ahead_uses) {
-            uses if uses.iter().any(|(.., unchecked)| *unchecked) => uses.into_iter().map(|(user, hint, _)| (user, hint)).collect(),
-            _ => Vec::new(),
-        },
+        ahead,
+        hints_taken,
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }
@@ -2631,7 +2692,13 @@ impl Checker {
             for (v, other) in &theirs {
                 if name == other && u != v && !notes.iter().any(|n: &String| n.starts_with(&format!("`{name}` "))) {
                     let home = |u: &usize| self.homes.get(u).cloned().unwrap_or_else(|| "somewhere else".into());
-                    notes.push(format!("`{name}` is two types here: the one expected is from {}, this one from {}", home(u), home(v)));
+                    let (expected, this) = (home(u), home(v));
+                    // (two of one package's: the module says which is which)
+                    let paths = (expected == this).then(|| self.paths.get(u).zip(self.paths.get(v))).flatten();
+                    notes.push(match paths {
+                        Some((expected, this)) => format!("`{name}` is two types here: the one expected is `{expected}`, this one `{this}`"),
+                        None => format!("`{name}` is two types here: the one expected is from {expected}, this one from {this}"),
+                    });
                 }
             }
         }
@@ -2670,11 +2737,17 @@ impl Checker {
             let none = value::empty_row();
             self.unify(ctx.lvl, tail, none);
         }
+        // (a part of Std that an editor reads without `Eff` does not know
+        // what the runtime handles, but for its being the prelude's)
+        let unsaid = |v: &Rc<Value>| {
+            let the_preludes = |u: &usize| self.prelude.values().any(|p| p == u);
+            !self.prelude.contains_key("Eff") && matches!(&*self.force(v.clone()), Value::Opaque(head, ..) if the_preludes(head))
+        };
         let parts = self.row_parts(&effects);
         let left: Vec<Rc<Value>> = parts
             .labels
             .iter()
-            .filter(|(k, _)| !handled.labels.iter().any(|(k2, _)| k2 == k))
+            .filter(|(k, v)| !handled.labels.iter().any(|(k2, _)| k2 == k) && !unsaid(v))
             .chain(&parts.tails)
             .map(|(_, v)| v.clone())
             .collect();
