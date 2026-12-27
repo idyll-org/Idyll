@@ -47,7 +47,7 @@ fn known_bug_a_type_is_found_in_an_alternative() {
 fn known_bug_effects_found_under_a_pattern_are_told() {
     let state = "effect St (s : Type) where\n  get : () -> s\n\n";
     come_to(&[
-        ("(\\(y : Int) -> case (1, 2) of { (p, q) -> 1 |> (\\(_ : Int) -> 2) }) 0\n", "2"),
+        ("data T = L | N T\n\nf : T -> Int\nf x = let { h y = case x of { T.L -> 1; T.N a -> a |> f } } in h 3\n\nf (T.N T.L)\n", "1"),
         (&format!("{state}handle (let {{ a = get (); b = get () }} in get ()) with\n  return x -> x\n  get _ k -> k 3\n"), "3"),
     ]);
 }
