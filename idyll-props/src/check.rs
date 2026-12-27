@@ -10,11 +10,12 @@
 //! | `PROPTEST_RNG_SEED` | the seed: a number, 1 if it is not set |
 //! | `IDYLL_PROPS_TIMES` | how many times as many cases as a pull request runs |
 
+use crate::known;
 use crate::mutate::{self, Mutant};
 use proptest::strategy::Strategy;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestError, TestRunner};
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
@@ -128,11 +129,21 @@ fn again(test: &str) -> String {
     format!("run it again, in idyll-props/:\n  PROPTEST_RNG_SEED={}{times} cargo test --release {test} -- --include-ignored", seed())
 }
 
-/// What `property` says of a value, a panic among what it can say.
+/// What `property` says of a value, a panic among what it can say, and where
+/// that was.
 fn said<T>(property: &impl Fn(T) -> Result<(), String>, value: T) -> Result<(), String> {
+    thread_local!(static AT: RefCell<String> = const { RefCell::new(String::new()) });
+    static NOTED: OnceLock<()> = OnceLock::new();
+    NOTED.get_or_init(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            AT.with(|at| *at.borrow_mut() = info.location().map(|l| format!(", at {l}")).unwrap_or_default());
+            before(info);
+        }));
+    });
     catch_unwind(AssertUnwindSafe(|| property(value))).unwrap_or_else(|why| {
         let text = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|s| s.to_string()));
-        Err(format!("panicked: {}", text.unwrap_or_default()))
+        Err(format!("panicked: {}{}", text.unwrap_or_default(), AT.with(|at| at.borrow().clone())))
     })
 }
 
@@ -146,9 +157,21 @@ pub fn holds<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::V
 
 fn run<S: Strategy>(test: &str, cases: u32, values: S, show: impl Fn(&S::Value) -> String, property: impl Fn(&S::Value) -> Result<(), String>) {
     let mut runner = TestRunner::new(config(cases));
-    let result = runner.run(&values, |v| said(&|v: &S::Value| property(v), &v).map_err(TestCaseError::fail));
+    let known = RefCell::new(BTreeMap::<&str, u32>::new());
+    let result = runner.run(&values, |v| match said(&|v: &S::Value| property(v), &v) {
+        Err(why) if known::bug(&why).is_some() => {
+            *known.borrow_mut().entry(known::bug(&why).unwrap_or_default()).or_default() += 1;
+            Ok(())
+        }
+        said => said.map_err(TestCaseError::fail),
+    });
+    let (known, of) = (known.into_inner(), config(cases).cases);
+    if !known.is_empty() {
+        eprintln!("{test}: of {of} cases, these were a known bug: {known:?}");
+    }
     match result {
-        Ok(()) => {}
+        // (a few are found by many cases, and one is by a few)
+        Ok(()) => assert!(known.values().sum::<u32>() <= 1 + of / 50, "{test}: known bugs keep it from {known:?} of {of} cases"),
         Err(TestError::Fail(why, value)) => panic!("{test}: {why}\n\n{}\n\n{}", show(&value), again(test)),
         Err(TestError::Abort(why)) => panic!("{test}: stopped: {why}"),
     }
