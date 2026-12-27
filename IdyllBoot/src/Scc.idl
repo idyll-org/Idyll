@@ -21,6 +21,7 @@ use Hir.HEffect.*
 use Hir.HGroup.*
 use OrdMap as M
 use OrdMap (Map)
+use Std.Collections.Graph as G
 use Std.Sort (sort)
 
 -- A set of uniques.
@@ -300,82 +301,15 @@ sccLet : (bs : List HBind) -> List (HGroup HBind) ! {Mut, Div}
 sccLet bs = sccBinds M.empty M.empty M.empty (sccEach bs)
 
 -- ---------------------------------------------------------------------------
--- Tarjan's algorithm
+-- The strongly connected components
 -- ---------------------------------------------------------------------------
 
-record Tarjan = {
-  tIndex : Ref (Map Int Int),
-  tLow : Ref (Map Int Int),
-  tOn : Ref (Map Int Bool),
-  tStack : Ref (List Int),
-  tNext : Ref Int,
-  tComps : Ref (List (List Int))
-}
-
-lowOf : (t : Tarjan) -> (v : Int) -> Int ! {Mut, Div}
-lowOf t v = at (getRef t.tLow) v 0
-
-setLow : (t : Tarjan) -> (v : Int) -> (n : Int) -> () ! {Mut, Div}
-setLow t v n = setRef t.tLow (M.insert v n (getRef t.tLow))
-
-minI : (a : Int) -> (b : Int) -> Int
-minI a b = if a < b then a else b
-
-visit : (t : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
-visit t edges v =
-  let n = getRef t.tNext
-  in let _ = setRef t.tIndex (M.insert v n (getRef t.tIndex))
-  in let _ = setLow t v n
-  in let _ = setRef t.tNext (n + 1)
-  in let _ = setRef t.tStack (v :: getRef t.tStack)
-  in let _ = setRef t.tOn (M.insert v True (getRef t.tOn))
-  in let _ = visitEdges t edges v (at edges v Nil)
-  in if lowOf t v == n
-    then let comp = popTo t v Nil in setRef t.tComps (comp :: getRef t.tComps)
-    else ()
-
-visitEdges
-   : (t : Tarjan)
-  -> (edges : Map Int (List Int))
-  -> (v : Int)
-  -> (ws : List Int)
-  -> () ! {Mut, Div}
-visitEdges t edges v Nil = ()
-visitEdges t edges v (w :: rest) =
-  let _ =
-        (case M.lookup w (getRef t.tIndex) of
-          Nothing -> let _ = visit t edges w in setLow t v (minI (lowOf t v) (lowOf t w))
-          Just wi -> if at (getRef t.tOn) w False then setLow t v (minI (lowOf t v) wi) else ())
-  in visitEdges t edges v rest
-
--- The component whose root is `v`, off the stack, in the order popped.
-popTo : (t : Tarjan) -> (v : Int) -> (acc : List Int) -> List Int ! {Mut, Div}
-popTo t v acc =
-  case getRef t.tStack of
-    Nil -> reverseL acc
-    w :: rest ->
-      let _ = setRef t.tStack rest
-      in let _ = setRef t.tOn (M.insert w False (getRef t.tOn))
-      in if w == v then reverseL (w :: acc) else popTo t v (w :: acc)
-
--- The components, dependencies first, each in the order popped.
+-- The components, dependencies first, each in the order Tarjan's algorithm
+-- pops it, the last met first: Std's, each reversed.
 tarjan : (n : Int) -> (edges : Map Int (List Int)) -> List (List Int) ! {Mut, Div}
 tarjan n edges =
-  let t =
-        Tarjan {
-          tIndex = newRef M.empty,
-          tLow = newRef M.empty,
-          tOn = newRef M.empty,
-          tStack = newRef Nil,
-          tNext = newRef 0,
-          tComps = newRef Nil
-        }
-  in let _ = visitAll t edges (upTo n) in reverseL (getRef t.tComps)
-
-visitAll : (t : Tarjan) -> (edges : Map Int (List Int)) -> (vs : List Int) -> () ! {Mut, Div}
-visitAll t edges Nil = ()
-visitAll t edges (v :: rest) =
-  let _ = (if M.member v (getRef t.tIndex) then () else visit t edges v) in visitAll t edges rest
+  mapL (\(c : List Int) -> reverseL c) (G.stronglyConnected (G.fromList (mapL (\(v : Int) ->
+    ((), at edges v Nil)) (upTo n))))
 
 -- ---------------------------------------------------------------------------
 -- A group of bindings split: `scc_binds_with`
