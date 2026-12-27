@@ -20,6 +20,7 @@ come here (*front/'s features, to port*, below).
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 204 corners (36 of them views and match patterns, 21 natural numbers in types, 42 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 34 of codata (docs/CODATA-PORT.md), and the 83 of `@cfg` under each configuration and the 35 of `includeStr`; none but those is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 95 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close, 35 those the audit's fixes close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Wrappers.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum, 2 of Std's pipes and 3 of small functions of a trait at a known instance, shown (`LOWER_CORNERS`); and on the 34 corners of codata (`CODATA_CORNERS`), 17 lowered and 17 not; the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and the 34 of codata, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
+| Evaluation | `Machine.idl`, `World.idl` | done: the reference interpreter (`idyll-eval`), the machine that runs a macro's call and a derive written in Idyll, ported step for step, frames, order, erasure, steps counted and all, with the captured world of `idyllic-world` (`World.idl`); what every program does run on it, linked as `Linking` has it, in a million steps (what it printed, and printed as errors, its answer as the REPL shows it and the steps it took, or why it stopped, in the same words), agrees with `idyll_eval::evaluate_in` on every program, the 4 programs of `idyll-eval`'s `tests/codata.rs`, the 34 corners of codata, the corners of `LOWER_CORNERS` and 25 of its own (`EVAL_CORNERS`: handlers, the world, the natives, what stops a run, what is shown); and on those 25 with one step, 300, as many as each takes and one fewer, the run stopped for want of steps at the same step; the macro expander and the derives written in Idyll, which call it, are the next stage |
 | The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 472 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 15 cases of versions and requirements, 12 lockfiles, 473 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 262 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
 | The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 271 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 5 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`, and so does what 4 programs of codata do (`CODATA_RUNS`); `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
@@ -77,6 +78,7 @@ cd IdyllBoot && idyll run -- rename --dir $PWD --with $PWD/Std.txt $PWD/f.idl
 cd IdyllBoot && idyll run -- link --with $PWD/Std.txt $PWD/f.idl
 cd IdyllBoot && idyll run -- lower --with $PWD/Std.txt $PWD/f.idl
 cd IdyllBoot && idyll run -- held --with $PWD/Std.txt $PWD/f.idl
+cd IdyllBoot && idyll run -- evaluate --fuel 1000000 --with $PWD/Std.txt $PWD/f.idl
 cd IdyllBoot && idyll run -- cutheld $PWD/f.cut
 cd IdyllBoot && idyll run -- cutread $PWD/f.cut
 cd IdyllBoot && idyll run -- manifest $PWD/case.txt      # case.txt names a directory
@@ -742,6 +744,47 @@ solved away, and what nothing uses left out (`Link.prune`, `prune.rs`).
 as `tests/support/differential.rs`'s `linked_core` does
 (`boot_links_as_this_compiler_does`). A local definition's copy is named
 after the program's own uniques, as the Rust checker names it.
+
+## Evaluation
+
+The reference interpreter (`idyll-eval`) is what runs Idyll at compile
+time: a macro's call and a derive written in Idyll are evaluated by it,
+on the Core the checker made, linked (*Linking*). `Machine.idl` is it
+again, a CEK machine over the same Core: the same values, the same frames
+on the same continuation, a step at a time in a loop that takes no deeper
+stack with the run, so a program's steps are `idyll_eval`'s steps, one
+for one. `evaluateWatched` takes a checked program, how many steps it may
+take and a world, and every 65536 steps asks the caller's watch whether
+to go on (the compiler's watch is of memory); `evaluateIn` asks nothing.
+Steps are counted as Rust counts them: out of fuel when as many were
+taken as it was given, before the next, and an answer with the step that
+gave it counted. Types, grades and erased arguments are `Erased`; a match
+its type decides takes its one alternative; a constructor, an operation
+and a native gather their arguments, their type parameters not looked at;
+a recursive definition is evaluated in the environment it was defined in
+(`atLevel`); an operation looks for its handler down the continuation,
+the frames above it its resumption, and goes to the world if there is
+none. What Rust tells apart by an `Rc`'s address (a compact region counts
+what it holds once) the port tells apart by a number each value is given
+where Rust makes a new one. The natives are those of `idyll-eval`
+(`idyllic-builtins`' numbers, words, floats, bits, hashes and strings;
+arrays, cells, compact regions, bytes, characters), with the same words
+when one stops a run. `World.idl` is `idyllic-world`'s captured world:
+what is printed kept, standard input given, random numbers from the same
+seed, the log written as errors, `exit`, `fail` and `abort` stopping the
+run; the file system, the environment, the clock and processes are the
+machine's own.
+
+`IdyllBoot evaluate` writes what a program, checked and linked as
+`IdyllBoot link` has it, does run with a million steps (`--fuel N`, or a
+first line `-- fuel N`, for others): what it printed, and printed as
+errors, then its answer as the REPL shows it (`-` for one with nothing to
+show) and how many steps it took, or why it stopped; as
+`tests/support/differential.rs`'s `evaluated` does
+(`boot_evaluates_as_idyll_eval`, `boot_runs_out_of_fuel_as_idyll_eval`).
+Not ported, as nothing here can see it: Rust's tables of which
+characters `{:?}` escapes are the ASCII ones and a short list of the
+rest; `marrayNew`'s limit on memory is a fixed count of elements.
 
 ## Cut
 

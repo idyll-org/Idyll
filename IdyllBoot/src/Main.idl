@@ -49,6 +49,12 @@
 --                                of it (`check`, `each_place`, `certain`,
 --                                `copies`), each after a line with its
 --                                name and how many
+--   IdyllBoot evaluate --with MANIFEST [--fuel N] FILES...
+--                                the same, run on the reference machine
+--                                (`Machine.idl`) with N steps (a million
+--                                without `--fuel`): what it printed, and
+--                                printed as errors, then its answer and
+--                                how many steps it took, or why it stopped
 --   IdyllBoot cutheld FILES...   each file read as Cut, and what the
 --                                checks of Cut find of it; `(not read)`
 --                                if it is not Cut
@@ -124,6 +130,9 @@ use Front (Parsed, parsedOf)
 use Front.Parsed.*
 use Build (Ready, ready, cutCase)
 use Run (buildPackage, runPackage, runCase)
+use Machine (Evaluated, Val, evaluateIn, show, errorText)
+use Machine.Evaluated.*
+use World as W
 use Driver (manifestCase, semverCase, lockCase, workspaceCase, resolveCase)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -222,10 +231,17 @@ dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
 usage =
-  "usage: IdyllBoot (tokens | kinds | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types | link | lower | held) [--cfg KEY] [--dir DIR] --with MANIFEST [--with MANIFEST] FILES... | IdyllBoot types --std --with MANIFEST FILES... | IdyllBoot package --with MANIFEST MANIFESTS..."
+  "usage: IdyllBoot (tokens | kinds | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types | link | lower | held | evaluate) [--cfg KEY] [--fuel N] [--dir DIR] --with MANIFEST [--with MANIFEST] FILES... | IdyllBoot types --std --with MANIFEST FILES... | IdyllBoot package --with MANIFEST MANIFESTS..."
 
 -- The options after the pass.
-record Opts = { oCfg : Cfg, oDir : Maybe String, oWith : List String, oStd : Bool, oBad : Bool }
+record Opts = {
+  oCfg : Cfg,
+  oDir : Maybe String,
+  oWith : List String,
+  oStd : Bool,
+  oFuel : Int,
+  oBad : Bool
+}
 
 -- The options at the front of `args`, and what is after them.
 options : List String -> Opts -> (Opts, List String) ! Div
@@ -237,6 +253,10 @@ options ("--dir" :: dir :: rest) o =
   options rest { o | oDir = (if dir == "" then Nothing else Just dir) }
 options ("--with" :: manifest :: rest) o = options rest { o | oWith = snocS o.oWith manifest }
 options ("--std" :: rest) o = options rest { o | oStd = True }
+options ("--fuel" :: n :: rest) o =
+  (case L.integer n of
+    Just k -> options rest { o | oFuel = k }
+    Nothing -> options rest { o | oBad = True })
 options rest o = (o, rest)
 
 snocS : List String -> String -> List String
@@ -244,7 +264,8 @@ snocS Nil x = x :: Nil
 snocS (y :: rest) x = y :: snocS rest x
 
 noOptions : Opts
-noOptions = Opts { oCfg = fixed, oDir = Nothing, oWith = Nil, oStd = False, oBad = False }
+noOptions =
+  Opts { oCfg = fixed, oDir = Nothing, oWith = Nil, oStd = False, oFuel = 1000000, oBad = False }
 
 main : () -> () ! Eff
 main () =
@@ -279,6 +300,8 @@ run "lower" o files =
   withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o lowerDump deps) files)
 run "held" o files =
   withDeps o True (\(deps : List Package) -> dumpAll (toRunDump o heldDump deps) files)
+run "evaluate" o files =
+  withDeps o True (\(deps : List Package) -> dumpAllEff (evaluateDump o deps) files)
 run "cutheld" o files = dumpAll cutHeldDump files
 run "cutread" o files = dumpAll cutReadDump files
 run "manifest" o files = dumpAll manifestCase files
@@ -384,6 +407,15 @@ checkedToRun
   -> HModule
   -> String ! {Mut, Div, Fs}
 checkedToRun dump deps m =
+  case checkedOf deps m of
+    Ok ck -> dump ck deps
+    Err d -> d
+
+-- A program put in order and checked as the program to run, as
+-- `checkOrdered` checks one; or its dump, if it is not one: `(error)` if
+-- it does not check.
+checkedOf : List Package -> HModule -> Result String Checked ! {Mut, Div, Fs}
+checkedOf deps m =
   let base = newBase ()
       first = checkEntry base deps (sccModule m) True
       again =
@@ -392,11 +424,64 @@ checkedToRun dump deps m =
           (d, ck, ahead) -> checkEntry base deps (sccModuleWith m ahead) True)
   in case again of
     (d, ck, ahead)
-      | S.startsWith "(unsupported" d -> d
+      | S.startsWith "(unsupported" d -> Err d
       | otherwise ->
         case checkedErrors ck of
-          Nil -> dump ck deps
-          es -> "(error)"
+          Nil -> Ok ck
+          es -> Err "(error)"
+
+-- What `src`, checked as the program to run, does run on the reference
+-- machine, with `--fuel` steps (`evaluated`): what it printed, and
+-- printed as errors, a line each; then its answer as the REPL shows it
+-- (`-` for one with nothing to show) and how many steps it took, or why
+-- it stopped. A program whose first line is `-- fuel N` is given N steps.
+evaluateDump : Opts -> List Package -> String -> String ! Eff
+evaluateDump o deps src =
+  case parsedOf o.oCfg src of
+    Refused -> "(error)"
+    Parsed p ->
+      (case renamePackage "Main" ((Nil, p, o.oDir) :: Nil) (namesOf deps) (after deps) of
+        Just m ->
+          (case checkedOf deps m of
+            Ok ck -> evaluated (fuelOf src o.oFuel) ck deps
+            Err d -> d)
+        Nothing -> "(error)")
+
+-- The steps a program is given: `fuel`, or N if its first line is
+-- `-- fuel N`.
+fuelOf : String -> Int -> Int ! Div
+fuelOf src fuel
+  | S.startsWith "-- fuel " src =
+    let line = S.drop src 8
+        stop = S.indexOf "\n" line
+        n = (case stop of { Just k -> S.take line k; Nothing -> line })
+    in (case L.integer (S.trim n) of { Just k -> k; Nothing -> fuel })
+  | otherwise = fuel
+
+evaluated : Int -> Checked -> List Package -> String ! Eff
+evaluated fuel ck deps =
+  case ck.ckProgram of
+    Nothing -> "(no expression)"
+    Just p ->
+      let world = W.captured ()
+      in case evaluateIn (linked ck deps) fuel world of
+        Nothing -> "(no expression)"
+        Just outcome -> outcomeDump world outcome
+
+-- How a run ended, after what it printed (read once it has ended).
+outcomeDump : W.World -> Evaluated -> String ! {Mut, Div}
+outcomeDump world outcome =
+  let printed = "printed " ++ D.quoted (W.output world) ++ "\nerrors " ++ D.quoted (W.errors world)
+  in case outcome of
+    Answered v steps -> printed ++ "\nanswer " ++ answerText v ++ "\nsteps " ++ showInt steps
+    Failed e -> printed ++ "\nstopped " ++ errorText e
+
+-- An answer as the REPL shows it, `-` if it has nothing to show.
+answerText : Val -> String ! Div
+answerText v =
+  case show v of
+    Just s -> s
+    Nothing -> "-"
 
 -- The Core a program is lowered from (`linked_core`).
 linkDump : Checked -> List Package -> String ! {Mut, Div, Fs}

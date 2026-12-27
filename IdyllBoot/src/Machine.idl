@@ -1,0 +1,1630 @@
+-- The reference interpreter (`idyll-eval/src/lib.rs`): a CEK machine for
+-- elaborated Core, step for step. It is what the compiler runs what it
+-- runs at compile time on (a macro's call, a derive written in Idyll), and
+-- what it computes, and in how many steps, is held to `idyll-eval`'s by
+-- `compiler/idyllic/tests/boot.rs` (`boot_evaluates_as_idyll_eval`):
+-- running out of steps is something a program can be seen to do.
+--
+-- A state is a control (a term to evaluate in an environment, or a value
+-- being returned), an environment, and a continuation: a stack of frames
+-- saying what to do with the value once there is one. A step either takes
+-- a term apart, pushing a frame for what is left to do, or hands a value to
+-- the frame on top; so the machine never recurses, and a deep computation
+-- needs a long list of frames, not a deep stack.
+--
+-- What it means to run Core, as `idyll-eval` has it: call by value, left
+-- to right; types, grades and what is marked erased are `Erased` without
+-- being looked at; a recursive definition is evaluated again, in the
+-- context it was defined in, each time it is referred to; a metavariable
+-- stands for its solution; integers are 64 bits and wrap. Natives are what
+-- `idyllic_builtins::Native` says, an array a value holding its elements;
+-- the world's operations are `World.idl`'s.
+--
+-- Values that `idyll-eval` tells apart by where they are in memory (what a
+-- compact region counts once) carry a number of their own instead, a new
+-- one wherever `idyll-eval` makes a new one.
+
+use Syntax (Lit)
+use Core (Core, Note, Head, CaseAlt, OpClause, CoMethod)
+use Core.CaseAlt.*
+use Core.OpClause.*
+use Core.CoMethod.*
+use Core as C
+use State (Checks, CtorInfo, OpInfo, DtorInfo, RecDef)
+use State as T
+use Packages (Checked)
+use Natives (nativeNamed)
+use Typer (Typer, newTyper)
+use Lower (paramsOfNative)
+use Literal as L
+use World (World, Answer, Performed, Stop)
+use Std.Bytes (stringToBytes, bytesToString, bytesToHex, bytesFromHex)
+use World.Performed.*
+use World as W
+use OrdMap as M
+use OrdMap (Map)
+use Std.Bool (not)
+use Std.String as S
+use Std.Collections.List as Li
+use Std.Collections.Array as A
+use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, ushr, popCount)
+use Std.Hash (hash)
+
+-- ---------------------------------------------------------------------------
+-- Values and environments
+-- ---------------------------------------------------------------------------
+
+-- What a term evaluates to (`Value`).
+@pub
+data Val
+  = Int Int
+  -- a sized integer: its type's builtin, and its bits (as `Core.Lit.Word`)
+  | Word Int Int
+  | Float Float
+  | Float32 Float32
+  | Str String
+  -- a character, by its code
+  | Char Int
+  | Bool Bool
+  | Unit
+  -- a constructor applied to all its fields: its number, name, tag, fields
+  | Con Int String Int (List Val)
+  -- a promoted value, `[v]`
+  | Box Val
+  -- a lambda and the environment it was made in
+  | Closure Env Core
+  -- a codata value: what each destructor gives, worked out when it
+  -- observes the value, in the environment it was made in
+  | Object Env (List CoMethod)
+  -- a destructor given `seen` of its type's `params`: its unique, params,
+  -- seen
+  | Dtor Int Int Int
+  -- a primitive operation, waiting for the rest of its arguments
+  | Prim Int (List Val)
+  -- a constructor still waiting for arguments: `seen` of them have come,
+  -- the first `params` of which are erased; its fields so far, latest
+  -- first
+  | Ctor CtorInfo Int (List Val)
+  -- an operation still waiting for arguments: its unique, `seen`, and the
+  -- arguments after the erased ones, latest first
+  | Op Int OpInfo Int (List Val)
+  -- an array, by its number, of its elements
+  | Array Int (Array Val)
+  -- a native still waiting for arguments, as an operation is
+  | Native NativeOf Int (List Val)
+  -- the rest of a handled computation, from where it performed an
+  -- operation up to and including its handler: frames to put back, the
+  -- handler first
+  | Resumption (List Frame)
+  -- a mutable cell (`newRef`), which may be shared
+  | Cell (Ref Val)
+  -- a value in a compact region, and the region (`Std.Compact`): its
+  -- number, the value, the region
+  | Compact Int Val (Ref Region)
+  -- a type, a grade, or something never used: nothing at run time
+  | Erased
+
+-- What is known of a native: its name, how many erased arguments come
+-- before the ones it takes, how many it takes, and how many proofs after
+-- them (`NativeInfo`).
+@pub
+record NativeOf = { noName : String, noParams : Int, noArity : Int, noProofs : Int }
+
+-- What a compact region holds, as far as sizing it goes: the values
+-- counted already, by their numbers, and the slots of Glade's heap they
+-- would take.
+@pub
+record Region = { rgSeen : Map Int Bool, rgSlots : Int }
+
+-- An environment: a list of values, innermost first, so that a de Bruijn
+-- index counts along it, each cell with how many values the environment
+-- holds from it out.
+@pub
+data Env = Empty | Push Val Int Env
+
+-- What to do with a value, once there is one (`Frame`).
+@pub
+data Frame
+  -- a handled computation: what its value becomes, and what its
+  -- operations do
+  = Handle Core (List OpClause) Env
+  -- the function of an application has been evaluated; the argument is
+  -- next
+  | Arg Core Env
+  -- the argument has been evaluated too; now the call
+  | Call Val
+  -- the scrutinee of a `case`; the alternatives are next
+  | Case (List CaseAlt) Env
+  -- the right-hand side of a `let`; the body is next
+  | Let Core Env
+  -- the contents of a promotion `[e]`
+  | BoxIntro
+  -- what `unbox` is to take apart
+  | Unbox
+  -- what a destructor observes, by the unique of its name
+  | Proj Int
+
+-- The control: a term to evaluate, or a value to return.
+data Control
+  = Eval Core Env
+  | Return Val
+  -- an operation, given its arguments, looking for its handler
+  | Perform Int (List Val)
+  -- a resumption, given a value: its frames go back on
+  | Resume (List Frame) Val
+  -- a goal, `?name`, reached: the program stops, saying so
+  | Goal String
+
+-- Why evaluation stopped without an answer (`EvalError`).
+@pub
+data EvalError
+  -- still going after the steps it was given
+  = OutOfFuel
+  -- nowhere to go: a term that could not have type checked
+  | Stuck String
+  -- an error of the program's own: dividing by zero, an index outside an
+  -- array
+  | Stopped String
+  -- the program ended itself: `exit n`
+  | Exited Int
+  -- `fail message`: a test failed
+  | TestFailed String
+
+use Val (Word, Str, Unit, Con, Box, Closure, Object, Dtor, Prim, Ctor, Op, Native, Resumption, Cell, Compact, Erased)
+use Env.*
+use Frame.*
+use Control.*
+use EvalError.*
+
+-- An error as `idyll-eval` writes it.
+@pub
+errorText : EvalError -> String
+errorText OutOfFuel = "out of fuel"
+errorText (Stuck why) = "stuck: " ++ why
+errorText (Stopped why) = why
+errorText (Exited code) = "exited with " ++ showInt code
+errorText (TestFailed why) = "test failed: " ++ why
+
+-- How evaluation ended: the value and how many steps it took, or why it
+-- stopped.
+@pub
+data Evaluated = Answered Val Int | Failed EvalError
+
+use Evaluated.*
+
+envLen : Env -> Int
+envLen Empty = 0
+envLen (Push v n rest) = n
+
+push : Env -> Val -> Env
+push env v = Push v (envLen env + 1) env
+
+-- The value at de Bruijn index `i`.
+envGet : Env -> Int -> Maybe Val ! Div
+envGet Empty i = Nothing
+envGet (Push v n rest) i
+  | i == 0 = Just v
+  | otherwise = envGet rest (i - 1)
+
+-- The outermost `lvl` values: the environment as it was when it was that
+-- long, which is where a recursive definition's body belongs.
+atLevel : Env -> Int -> Maybe Env ! Div
+atLevel env lvl
+  | envLen env == lvl = Just env
+  | envLen env < lvl = Nothing
+  | otherwise =
+    case env of
+      Push v n rest -> atLevel rest lvl
+      Empty -> Nothing
+
+pushErased : Env -> Int -> Env ! Div
+pushErased env n
+  | n <= 0 = env
+  | otherwise = pushErased (push env Erased) (n - 1)
+
+pushAll : Env -> List Val -> Env
+pushAll env Nil = env
+pushAll env (v :: rest) = pushAll (push env v) rest
+
+-- ---------------------------------------------------------------------------
+-- The program
+-- ---------------------------------------------------------------------------
+
+-- What the machine needs to know about the program besides the term: the
+-- bodies of the recursive definitions, the constructors, the operations,
+-- the natives, the data types, the solutions of the metavariables, each
+-- destructor's type parameters; and the number the next value that has
+-- one gets.
+record Prog = {
+  pgRecs : Map Int RecDef,
+  pgCtors : Map Int CtorInfo,
+  pgOps : Map Int OpInfo,
+  pgNatives : Map Int NativeOf,
+  pgTypes : Map Int Bool,
+  pgSolutions : Map Int Core,
+  pgDtors : Map Int Int,
+  pgNext : Ref Int
+}
+
+programOf : Checked -> Prog ! {Mut, Div}
+programOf ck =
+  let t = ck.ckTc
+      ty = newTyper t ck.ckCtx
+      natives = M.toList (getRef t.natives)
+      codatas = M.toList (T.codatasOf t)
+      datas = M.toList (getRef t.datas)
+      types = natives |> typeNatives |> keysOf codatas |> keysOf datas
+  in Prog {
+    pgRecs = recsOf ck.ckRecDefs M.empty,
+    pgCtors = getRef t.ctors,
+    pgOps = getRef t.opInfos,
+    pgNatives = nativesOf ty natives M.empty,
+    pgTypes = Li.foldl (\(m : Map Int Bool) (u : Int) -> M.insert u True m) M.empty types,
+    pgSolutions = ck.ckSolutions,
+    pgDtors = dtorsOf (M.toList (T.dtorsOf t)) M.empty,
+    pgNext = newRef 0
+  }
+
+keysOf : {v : Type} -> List (Int, v) -> List Int -> List Int
+keysOf Nil acc = acc
+keysOf ((u, x) :: rest) acc = u :: keysOf rest acc
+
+typeNatives : List (Int, String) -> List Int
+typeNatives Nil = Nil
+typeNatives ((u, name) :: rest)
+  | isTypeNative name = u :: typeNatives rest
+  | otherwise = typeNatives rest
+
+recsOf : List RecDef -> Map Int RecDef -> Map Int RecDef
+recsOf Nil acc = acc
+recsOf (d :: rest) acc = recsOf rest (M.insert d.rdUnique d acc)
+
+-- Each native, with how many erased arguments come before the ones it
+-- takes: its type's leading implicit binders, as the checker counts them.
+nativesOf : Typer -> List (Int, String) -> Map Int NativeOf -> Map Int NativeOf ! Checks
+nativesOf ty Nil acc = acc
+nativesOf ty ((u, name) :: rest) acc =
+  let info =
+        (case nativeNamed name of
+          Just k ->
+            NativeOf {
+              noName = name,
+              noParams = paramsOfNative ty u,
+              noArity = k.nkArity,
+              noProofs = k.nkProofs
+            }
+          Nothing ->
+            NativeOf { noName = name, noParams = paramsOfNative ty u, noArity = 0, noProofs = 0 })
+  in nativesOf ty rest (M.insert u info acc)
+
+dtorsOf : List (Int, DtorInfo) -> Map Int Int -> Map Int Int
+dtorsOf Nil acc = acc
+dtorsOf ((u, info) :: rest) acc = dtorsOf rest (M.insert u info.diParams acc)
+
+isTypeNative : String -> Bool
+isTypeNative name =
+  case nativeNamed name of
+    Just k -> k.nkType
+    Nothing -> False
+
+-- A number no value has had.
+fresh : Prog -> Int ! Mut
+fresh p =
+  let n = getRef p.pgNext
+      _ = setRef p.pgNext (n + 1)
+  in n
+
+-- A copy of `v` made anew (`idyll-eval`'s `v.as_ref().clone()`): what
+-- holds its own number gets a new one.
+anew : Prog -> Val -> Val ! Mut
+anew p (Con n name tag fields) = Con (fresh p) name tag fields
+anew p (Val.Array n items) = Val.Array (fresh p) items
+anew p (Compact n inner region) = Compact (fresh p) inner region
+anew p v = v
+
+-- The context every program is elaborated in: the builtin types, then the
+-- primitive operations, in the order the Rust checker has them.
+initialEnv : Env ! Div
+initialEnv =
+  let types = pushErased Empty 17
+  in Li.foldl (\(env : Env) (prim : Int) -> push env (Prim prim Nil)) types C.primsInOrder
+
+-- ---------------------------------------------------------------------------
+-- Running
+-- ---------------------------------------------------------------------------
+
+-- How often, in steps, `evaluateWatched` asks its watch whether to go on.
+@pub
+watchedEvery : Int
+watchedEvery = 65536
+
+-- A checked program's expression evaluated, taking at most `fuel` steps,
+-- in `world`; nothing if it has no expression. Every `watchedEvery` steps
+-- `watch` is asked, with how many were taken, whether to go on: what it
+-- answers, if anything, is why not, and the run stops there.
+@pub
+evaluateWatched : Checked -> Int -> World -> (Int -> Maybe String ! Eff) -> Maybe Evaluated ! Eff
+evaluateWatched ck fuel world watch =
+  case ck.ckProgram of
+    Nothing -> Nothing
+    Just term -> Just (run (programOf ck) world watch fuel 0 (Eval term initialEnv) Nil)
+
+-- The same, asking nothing.
+@pub
+evaluateIn : Checked -> Int -> World -> Maybe Evaluated ! Eff
+evaluateIn ck fuel world = evaluateWatched ck fuel world (\(steps : Int) -> Nothing)
+
+-- What one step comes to: the next state, an answer, or an error.
+data Step = Next Control (List Frame) | Done Val | Halt EvalError
+
+use Step.*
+
+run
+   : Prog
+  -> World
+  -> (Int -> Maybe String ! Eff)
+  -> Int
+  -> Int
+  -> Control
+  -> List Frame
+  -> Evaluated ! Eff
+run p w watch fuel steps control kont
+  | steps == fuel = Failed OutOfFuel
+  | otherwise =
+    case watched watch steps of
+      Just why -> Failed (Stopped why)
+      Nothing ->
+        (case step p w control kont of
+          Next c k -> run p w watch fuel (steps + 1) c k
+          Done v -> Answered v (steps + 1)
+          Halt e -> Failed e)
+
+-- What the watch says, every `watchedEvery` steps.
+watched : (Int -> Maybe String ! Eff) -> Int -> Maybe String ! Eff
+watched watch steps
+  | steps % watchedEvery == watchedEvery - 1 = watch steps
+  | otherwise = Nothing
+
+step : Prog -> World -> Control -> List Frame -> Step ! Eff
+step p w control kont =
+  case control of
+    Eval term env -> eval p term env kont
+    Return v ->
+      (case kont of
+        Nil -> Done v
+        frame :: rest -> ret p v frame rest)
+    Perform op args -> perform p w op args kont
+    Resume frames v -> Next (Return v) (reversedOnto frames kont)
+    -- as a program that gives up does: said on standard error, then exit
+    -- status 1
+    Goal name -> let _ = W.printError w ("reached the goal ?" ++ name ++ "\n") in Halt (Exited 1)
+
+-- `xs`, reversed, in front of `acc`.
+reversedOnto : {a : Type} -> List a -> List a -> List a
+reversedOnto Nil acc = acc
+reversedOnto (x :: xs) acc = reversedOnto xs (x :: acc)
+
+value : Val -> List Frame -> Step
+value v kont = Next (Return v) kont
+
+stuck : String -> Step
+stuck why = Halt (Stuck why)
+
+-- Take a term apart: return what it is already, or start on its first
+-- part and push a frame for the rest. Types and grades are not there at
+-- run time.
+eval : Prog -> Core -> Env -> List Frame -> Step ! {Mut, Div}
+eval p term env kont =
+  case term of
+    Core.Universe l -> value Erased kont
+    Core.LitTy b -> value Erased kont
+    Core.Pi x i g t d c -> value Erased kont
+    Core.BoxTy g t -> value Erased kont
+    Core.GradeLit g -> value Erased kont
+    Core.GradeAdd a b -> value Erased kont
+    Core.GradeMul a b -> value Erased kont
+    Core.GradeRange a b -> value Erased kont
+    Core.Comp a e -> value Erased kont
+    Core.Row ls ts -> value Erased kont
+    Core.Handle body r ops -> Next (Eval body env) (Handle r ops env :: kont)
+    Core.Lit lit -> value (literal lit) kont
+    Core.Prim prim -> value (Prim prim Nil) kont
+    Core.Var i name ->
+      (case envGet env i of
+        Just v -> value v kont
+        Nothing -> stuck (name ++ " is not in the environment"))
+    Core.Opaque u name -> opaque p u name env kont
+    Core.Meta m ->
+      (case M.lookup m p.pgSolutions of
+        Just solution -> Next (Eval solution env) kont
+        Nothing -> stuck ("metavariable ?" ++ showInt m ++ " was never solved"))
+    Core.Runtime note inner -> noted p note inner env kont
+    Core.Lam x body -> value (Closure env body) kont
+    Core.App f a -> Next (Eval f env) (Arg a env :: kont)
+    Core.Case scrutinee alts -> Next (Eval scrutinee env) (Case alts env :: kont)
+    Core.Let x e body -> Next (Eval e env) (Let body env :: kont)
+    Core.BoxIntro e -> Next (Eval e env) (BoxIntro :: kont)
+    Core.Unbox e -> Next (Eval e env) (Unbox :: kont)
+    Core.Cocase methods -> value (Object env methods) kont
+    Core.Proj e d x -> Next (Eval e env) (Proj d :: kont)
+    Core.Error -> stuck "the program contains an error"
+
+literal : Lit -> Val ! Div
+literal Lit.Unit = Unit
+literal (Lit.Int n) = Val.Int n
+literal (Lit.Bool b) = Val.Bool b
+literal (Lit.Str s) = Str s
+literal (Lit.Char c) = Val.Char c
+literal (Lit.Float x) = Val.Float (L.floatValue x)
+literal (Lit.Float32 x) = Val.Float32 (x |> L.floatValue |> floatToFloat32)
+literal (Lit.Word b bits) = Word b bits
+
+-- A constant: a data type, a constructor, an operation, a native, a
+-- destructor (as a function: given its type's parameters, and then what
+-- it observes), or a recursive definition, whose body is evaluated where
+-- it was defined.
+opaque : Prog -> Int -> String -> Env -> List Frame -> Step ! {Mut, Div}
+opaque p u name env kont
+  | M.member u p.pgTypes = value Erased kont
+  | otherwise =
+    case M.lookup u p.pgCtors of
+      Just info -> value (saturate p info 0 Nil) kont
+      Nothing ->
+        (case M.lookup u p.pgOps of
+          Just info -> value (Op u info 0 Nil) kont
+          Nothing ->
+            (case M.lookup u p.pgNatives of
+              Just info -> value (Native info 0 Nil) kont
+              Nothing ->
+                (case M.lookup u p.pgDtors of
+                  Just params -> value (Dtor u params 0) kont
+                  Nothing -> recursive p u name env kont)))
+
+recursive : Prog -> Int -> String -> Env -> List Frame -> Step ! Div
+recursive p u name env kont =
+  case M.lookup u p.pgRecs of
+    Nothing -> stuck ("no definition of " ++ name)
+    Just def ->
+      (case atLevel env def.rdLvl of
+        Just outer -> Next (Eval def.rdCore outer) kont
+        Nothing -> stuck (name ++ " is used outside the context it was defined in"))
+
+-- What is under a note: an erased term is never looked at, so never
+-- computed.
+noted : Prog -> Note -> Core -> Env -> List Frame -> Step ! Div
+noted p note inner env kont =
+  case note of
+    Note.Erased -> value Erased kont
+    Note.Goal name -> Next (Goal name) kont
+    -- a match its type decides: the one alternative, all erased
+    Note.Forced ->
+      (case inner of
+        Core.Case s alts ->
+          (case alts of
+            CaseAlt h n vars body :: rest -> Next (Eval body (pushErased env (Li.length vars))) kont
+            Nil -> stuck "a case that cannot happen happened")
+        _ -> Next (Eval inner env) kont)
+    _ -> Next (Eval inner env) kont
+
+-- A constructor given `seen` arguments, of which these are the fields
+-- (latest first): the value itself once it has them all.
+saturate : Prog -> CtorInfo -> Int -> List Val -> Val ! Mut
+saturate p info seen fields
+  | seen == info.ciParams + info.ciFields = Con (fresh p) info.ciName info.ciTag (Li.reverse fields)
+  | otherwise = Ctor info seen fields
+
+-- Hand a value to the frame that was waiting for it: the handled
+-- computation's value to the `return` clause.
+ret : Prog -> Val -> Frame -> List Frame -> Step ! {Mut, Div}
+ret p v frame kont =
+  case frame of
+    Handle r ops env ->
+      (case underLambda r of
+        Just body -> Next (Eval body (push env v)) kont
+        Nothing -> notAClause)
+    Arg a env
+      | evaluatesArgument v -> Next (Eval a env) (Call v :: kont)
+      | otherwise -> apply p v Erased kont
+    Call fun -> apply p fun v kont
+    Case alts env -> matched p v alts env kont
+    Let body env -> Next (Eval body (push env v)) kont
+    BoxIntro -> value (Box v) kont
+    Unbox ->
+      (case v of
+        Box inner -> value inner kont
+        _ -> stuck "unboxing something that is not a box")
+    Proj d -> observe v d kont
+
+-- The alternative that matches `v`: it binds the constructor's erased
+-- arguments first, then its fields; the last field is the innermost
+-- binder.
+matched : Prog -> Val -> List CaseAlt -> Env -> List Frame -> Step ! Div
+matched p v alts env kont =
+  case alts of
+    Nil -> stuck "no alternative matches"
+    CaseAlt h n vars body :: rest ->
+      (case fieldsIf p h v of
+        Just fields ->
+          let erased = Li.length vars - Li.length fields
+          in Next (Eval body (pushAll (pushErased env erased) fields)) kont
+        Nothing -> matched p v rest env kont)
+
+fieldsIf : Prog -> Head -> Val -> Maybe (List Val)
+fieldsIf p (Head.Bool b) (Val.Bool c)
+  | b == c = Just Nil
+  | otherwise = Nothing
+fieldsIf p (Head.Con u) (Con n name tag fields) =
+  case M.lookup u p.pgCtors of
+    Just info
+      | info.ciTag == tag -> Just fields
+      | otherwise -> Nothing
+    Nothing -> Nothing
+fieldsIf p h v = Nothing
+
+-- Whether applying `fun` looks at its argument: a type applied to
+-- anything is still a type, and a constructor's type parameters are
+-- erased, as a native's are.
+evaluatesArgument : Val -> Bool
+evaluatesArgument Erased = False
+evaluatesArgument (Ctor info seen fields) = seen >= info.ciParams
+evaluatesArgument (Native info seen args) = seen >= info.noParams
+evaluatesArgument v = True
+
+-- What is under a lambda, looking through the note on it.
+underLambda : Core -> Maybe Core
+underLambda (Core.Lam x body) = Just body
+underLambda (Core.Runtime n inner) = underLambda inner
+underLambda c = Nothing
+
+notAClause : Step
+notAClause = stuck "a handler clause that is not a function"
+
+-- What the destructor `d` observes of `v`: its method, run where the
+-- value was made.
+observe : Val -> Int -> List Frame -> Step ! Div
+observe (Object env methods) d kont =
+  case Li.find (\(m : CoMethod) -> methodDtor m == d) methods of
+    Just m -> Next (Eval (methodBody m) env) kont
+    Nothing -> stuck "a codata value has no method for this destructor"
+observe v d kont = stuck "observing something that is not a codata value"
+
+methodDtor : CoMethod -> Int
+methodDtor (CoMethod d n b) = d
+
+methodBody : CoMethod -> Core
+methodBody (CoMethod d n b) = b
+
+apply : Prog -> Val -> Val -> List Frame -> Step ! {Mut, Div}
+apply p fun arg kont =
+  case fun of
+    Closure env body -> Next (Eval body (push env arg)) kont
+    Dtor d params seen
+      | seen < params -> value (Dtor d params (seen + 1)) kont
+      | otherwise -> observe arg d kont
+    Prim prim args -> applyPrim prim (Li.append args (arg :: Nil)) kont
+    Ctor info seen fields ->
+      value (saturate p info (seen + 1) (if seen >= info.ciParams
+        then arg :: fields
+        else fields)) kont
+    Op op info seen args
+      | seen < info.oiErased -> value (Op op info (seen + 1) args) kont
+      | Li.length args + 1 < info.oiArity -> value (Op op info (seen + 1) (arg :: args)) kont
+      | otherwise -> Next (Perform op (Li.reverse (arg :: args))) kont
+    Native info seen args
+      | seen < info.noParams -> value (Native info (seen + 1) args) kont
+      -- (a proof, `arrayAt`'s, comes after what it takes, and is waited
+      -- for, but not looked at)
+      | Li.length args + 1 < info.noArity + info.noProofs ->
+        value (Native info (seen + 1) (arg :: args)) kont
+      | otherwise -> nativeCalled p info (Li.reverse (arg :: args)) kont
+    Resumption frames -> Next (Resume frames arg) kont
+    Erased -> value Erased kont
+    _ -> stuck "applying something that is not a function"
+
+applyPrim : Int -> List Val -> List Frame -> Step ! Div
+applyPrim prim args kont =
+  case args of
+    Str a :: Str b :: Nil
+      | prim == 7 -> value (Str (a ++ b)) kont
+      | otherwise -> notIntegers prim
+    Val.Int a :: Val.Int b :: Nil ->
+      (case onInts prim a b of
+        Just v -> value v kont
+        Nothing -> Halt (Stopped "division by zero"))
+    a :: Nil -> value (Prim prim args) kont
+    _ -> notIntegers prim
+
+notIntegers : Int -> Step ! Div
+notIntegers prim = stuck (C.primName prim ++ " is applied to something that is not an integer")
+
+-- The primitive on two `Int`s (`Prim::on_ints`); nothing for a division
+-- by zero, or `++`.
+onInts : Int -> Int -> Int -> Maybe Val
+onInts prim a b
+  | prim == 0 = Just (Val.Int (a + b))
+  | prim == 1 = Just (Val.Int (a * b))
+  | prim == 2 = Just (Val.Int (a - b))
+  | prim == 5 = Just (Val.Bool (a < b))
+  | prim == 6 = Just (Val.Bool (a == b))
+  | prim == 7 or b == 0 = Nothing
+  -- (`wrapping_div` and `wrapping_rem`: the one division that overflows
+  -- wraps)
+  | b == 0 - 1 = Just (Val.Int (if prim == 3 then 0 - a else 0))
+  | prim == 3 = Just (Val.Int (a / b))
+  | otherwise = Just (Val.Int (a % b))
+
+-- A native given all it takes: what a compact holds is given back as
+-- itself, not a copy of it.
+nativeCalled : Prog -> NativeOf -> List Val -> List Frame -> Step ! {Mut, Div}
+nativeCalled p info args kont =
+  case (info.noName, args) of
+    ("getCompact", Compact n inner region :: Nil) -> value inner kont
+    _ ->
+      (case native p info.noName args of
+        Ok v -> value v kont
+        Err e -> Halt e)
+
+-- An operation performed: the frames down to its handler become the
+-- resumption, and the handler's clause runs where the handler's value
+-- goes. With no handler in the program, it is one of the world's.
+perform : Prog -> World -> Int -> List Val -> List Frame -> Step ! Eff
+perform p w op args kont =
+  case handlerOf op kont Nil of
+    Just (frames, OpClause o n erased body, env, below) ->
+      clause p erased args frames body env below
+    Nothing ->
+      let name = (case M.lookup op p.pgOps of { Just info -> info.oiName; Nothing -> "" })
+      in case W.perform w name (Li.map worldArg args) of
+        NotOurs -> stuck "an operation with no handler for it"
+        Ended (Stop.Exit code) -> Halt (Exited code)
+        Ended (Stop.Failed why) -> Halt (TestFailed why)
+        Ended (Stop.Refused why) -> Halt (Stopped why)
+        Gave answer -> value (answerValue p answer) kont
+
+-- The frames from the top down to the innermost handler of `op`, that
+-- handler first and the top last, the clause for `op`, the handler's
+-- environment, and the frames below it.
+handlerOf : Int -> List Frame -> List Frame -> Maybe (List Frame, OpClause, Env, List Frame) ! Div
+handlerOf op Nil above = Nothing
+handlerOf op (f :: rest) above =
+  case f of
+    Handle r ops env ->
+      (case Li.find (\(c : OpClause) -> clauseOp c == op) ops of
+        Just c -> Just (f :: above, c, env, rest)
+        Nothing -> handlerOf op rest (f :: above))
+    _ -> handlerOf op rest (f :: above)
+
+clauseOp : OpClause -> Int
+clauseOp (OpClause o n e b) = o
+
+-- The clause run: under its lambdas, its erased arguments, then the
+-- operation's, then the resumption.
+clause : Prog -> Int -> List Val -> List Frame -> Core -> Env -> List Frame -> Step ! Div
+clause p erased args frames body env kont
+  | erased > 0 =
+    case underLambda body of
+      Just b -> clause p (erased - 1) args frames b (push env Erased) kont
+      Nothing -> notAClause
+  | otherwise =
+    case (args, underLambda body) of
+      (a :: rest, Just b) -> clause p 0 rest frames b (push env a) kont
+      (Nil, Just b) -> Next (Eval b (push env (Resumption frames))) kont
+      (as, Nothing) -> notAClause
+
+-- One of the world's arguments, for a value.
+worldArg : Val -> W.Arg ! Div
+worldArg v =
+  case v of
+    Val.Int n -> W.Arg.Int n
+    Str s -> W.Arg.Str s
+    Val.Array n items -> W.Arg.Seq (Li.map worldArg (A.toList items))
+    -- a byte, of `writeBytes`'s array
+    Word b bits -> W.Arg.Int bits
+    Con n name tag fields ->
+      (case (name, fields) of
+        ("Nothing", Nil) -> W.Arg.Opt Nothing
+        ("Just", f :: Nil) -> W.Arg.Opt (Just (worldArg f))
+        _ -> W.Arg.Int 0)
+    -- `()`, and whatever else carries nothing an operation reads
+    _ -> W.Arg.Int 0
+
+-- A value, for one of the world's answers.
+answerValue : Prog -> Answer -> Val ! {Mut, Div}
+answerValue p answer =
+  case answer of
+    Answer.Unit -> Unit
+    Answer.Int n -> Val.Int n
+    Answer.Bool b -> Val.Bool b
+    Answer.Str s -> Str s
+    Answer.Con name tag fields -> Con (fresh p) name tag (Li.map (answerValue p) fields)
+    Answer.Array items -> Val.Array (fresh p) (A.fromList (Li.map (answerValue p) items))
+    Answer.Bytes bytes -> Val.Array (fresh p) (A.fromList (Li.map byte bytes))
+
+-- A byte, of a byte array: a `UInt8`.
+byte : Int -> Val
+byte b = Word 11 b
+
+-- ---------------------------------------------------------------------------
+-- Natives
+-- ---------------------------------------------------------------------------
+
+stopped : String -> Result EvalError Val
+stopped why = Err (Stopped why)
+
+stuckIn : String -> Result EvalError Val
+stuckIn why = Err (Stuck why)
+
+-- `Pair [a] b`: how a native gives back two things, the first boxed.
+pair : Prog -> Val -> Val -> Val ! Mut
+pair p a b = Con (fresh p) "Pair" 0 (Box a :: b :: Nil)
+
+nothingVal : Prog -> Val ! Mut
+nothingVal p = Con (fresh p) "Nothing" 0 Nil
+
+-- Where `i` is in an array of `len`, or the error that it is not.
+at : Int -> Int -> Result EvalError Int
+at len i
+  | i >= 0 and i < len = Ok i
+  | otherwise =
+    Err (Stopped ("index " ++ showInt i ++ " is out of bounds for an array of length " ++ showInt len))
+
+-- A native, given what it takes.
+native : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+native p n args =
+  case numNative n of
+    Just (t, op) -> numberNative n t op args
+    Nothing ->
+      (case nativeNamed n of
+        Just k
+          | k.nkType -> Ok Erased
+          | otherwise -> otherNative p n args
+        Nothing -> otherNative p n args)
+
+-- What the argument is, as an integer, a string, an array.
+intOf : String -> Val -> Result EvalError Int
+intOf n (Val.Int i) = Ok i
+intOf n v = Err (Stuck (n ++ " is given something that is not an integer"))
+
+textOf : String -> Val -> Result EvalError String
+textOf n (Str s) = Ok s
+textOf n v = Err (Stuck (n ++ " is given something that is not a string"))
+
+arrayOf : String -> Val -> Result EvalError (Array Val)
+arrayOf n (Val.Array k items) = Ok items
+arrayOf n v = Err (Stuck (n ++ " is given something that is not an array"))
+
+-- A byte array's bytes.
+bytesOf : String -> Val -> Result EvalError (Array UInt8) ! Div
+bytesOf n v =
+  case arrayOf n v of
+    Err e -> Err e
+    Ok items ->
+      (case bytesIn n (A.toList items) Nil of
+        Ok bs -> Ok (arrayFromList bs)
+        Err e -> Err e)
+
+bytesIn : String -> List Val -> List UInt8 -> Result EvalError (List UInt8) ! Div
+bytesIn n Nil acc = Ok (Li.reverse acc)
+bytesIn n (Word b bits :: rest) acc = bytesIn n rest (uint8FromInt bits :: acc)
+bytesIn n (v :: rest) acc = Err (Stuck (n ++ " is given something that is not a byte"))
+
+byteArray : Prog -> Array UInt8 -> Val ! {Mut, Div}
+byteArray p bs =
+  Val.Array (fresh p) (bs |> A.toList |> Li.map (\(b : UInt8) -> byte (uint8ToInt b)) |> A.fromList)
+
+threads : List String
+threads =
+  "threadSpawn" :: "threadAwait" :: "threadYield" :: "threadCancel" :: "threadCancelled" :: "threadDefer" :: "threadTake" :: "threadFail" :: "channelNew" :: "channelSend" :: "channelReceive" :: "stmNew" :: "stmNewIO" :: "stmRead" :: "stmWrite" :: "stmBegin" :: "stmCommit" :: "stmWait" :: "stmNest" :: "stmMerge" :: "stmRollback" :: Nil
+
+-- The natives that are not numbers' or types'.
+otherNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+otherNative p n args -- threads, channels and transactions are Glade's and Silo's alone
+  | Li.any (\(t : String) -> t == n) threads = stopped "threads run only on Glade and Silo"
+  | n == "ffiAnswerInt" or n == "ffiAnswerFloat" or n == "ffiAnswerText" =
+    stopped "the reference interpreter calls no C"
+  -- (an argument for C is its parts; a variable for a program run is
+  -- its name and value)
+  | n == "ffiArg" or n == "envVar" = Ok (Val.Array (fresh p) (A.fromList args))
+  | n == "processStatus" = processPart p 0 args
+  | n == "processStdout" = processPart p 1 args
+  | n == "processStderr" = processPart p 2 args
+  | S.startsWith "compact" n or n == "getCompact" = compactNative p n args
+  | n == "newRef" or n == "getRef" or n == "setRef" = refNative p n args
+  | S.startsWith "array" n = arrayNative p n args
+  | S.startsWith "marray" n = marrayNative p n args
+  | otherwise = textNative p n args
+
+processPart : Prog -> Int -> List Val -> Result EvalError Val ! {Mut, Div}
+processPart p i args =
+  case args of
+    Val.Array k parts :: Nil
+      | A.length parts == 3 -> Ok (anew p (A.getOr Erased parts i))
+    _ -> stuckIn "a program's output is given something that is not one"
+
+-- (nothing is copied: the value is checked, and the region counts what
+-- Glade's would hold)
+compactNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+compactNative p n args =
+  case (n, args) of
+    ("compact", v :: Nil) ->
+      let region = newRef (Region { rgSeen = M.empty, rgSlots = 0 })
+      in (case compactInto region v of
+        Nothing -> Ok (Compact (fresh p) v region)
+        Just e -> Err e)
+    ("getCompact", Compact k inner region :: Nil) -> Ok (anew p inner)
+    ("getCompact", args) -> stuckIn "getCompact is given something that is not a compact"
+    ("compactAdd", Compact k inner region :: v :: Nil) ->
+      (case compactInto region v of
+        Nothing -> Ok (Compact (fresh p) v region)
+        Just e -> Err e)
+    ("compactAdd", args) -> stuckIn "compactAdd is given something that is not a compact"
+    ("compactSize", Compact k inner region :: Nil) -> Ok (Val.Int ((getRef region).rgSlots * 8))
+    _ -> stuckIn "compactSize is given something that is not a compact"
+
+refNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+refNative p n args =
+  case (n, args) of
+    ("newRef", v :: Nil) -> Ok (Cell (newRef v))
+    ("getRef", Cell c :: Nil) -> Ok (anew p (getRef c))
+    ("getRef", args) -> stuckIn "getRef is given something that is not a cell"
+    ("setRef", Cell c :: v :: Nil) -> let _ = setRef c v in Ok Unit
+    _ -> stuckIn "setRef is given something that is not a cell"
+
+-- The `n`th argument (there always is one: a native is given all it
+-- takes).
+argAt : List Val -> Int -> Val ! Div
+argAt Nil i = Erased
+argAt (v :: rest) i
+  | i <= 0 = v
+  | otherwise = argAt rest (i - 1)
+
+arrayNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+arrayNative p n args =
+  let a0 = argAt args 0
+      a1 = argAt args 1
+      a2 = argAt args 2
+  in if n == "arrayLen"
+    then (case arrayOf n a0 of { Ok items -> Ok (Val.Int (A.length items)); Err e -> Err e })
+    else if n == "arrayAt"
+      then (case (arrayOf n a0, intOf n a1) of
+        (Err e, i) -> Err e
+        (Ok items, Err e) -> Err e
+        (Ok items, Ok i) ->
+          (case at (A.length items) i of
+            Ok j -> Ok (anew p (A.getOr Erased items j))
+            Err e -> Err e))
+      else if n == "arrayGetOr"
+        then (case (arrayOf n a1, intOf n a2) of
+          (Err e, i) -> Err e
+          (Ok items, Err e) -> Err e
+          (Ok items, Ok i) ->
+            (case at (A.length items) i of
+              Ok j -> Ok (anew p (A.getOr Erased items j))
+              Err e -> Ok (anew p a0)))
+        else if n == "arraySet"
+          then setNative p n a0 a1 a2
+          else if n == "arrayPush"
+            then (case arrayOf n a0 of {
+              Ok items -> Ok (Val.Array (fresh p) (A.push items a1)); Err e -> Err e })
+            else if n == "arrayPop"
+              then (case arrayOf n a0 of
+                Ok items
+                  | A.length items == 0 -> stopped "popping an empty array"
+                  | otherwise -> Ok (Val.Array (fresh p) (A.pop items))
+                Err e -> Err e)
+              else if n == "arraySlice"
+                then sliceNative p n a0 a1 a2
+                else if n == "arrayConcat"
+                  then (case (arrayOf n a0, arrayOf n a1) of
+                    (Ok xs, Ok ys) -> Ok (Val.Array (fresh p) (A.append xs ys))
+                    (Err e, ys) -> Err e
+                    (xs, Err e) -> Err e)
+                  else if n == "arrayFromList"
+                    then fromList p a0 Nil
+                    else if n == "arrayToList"
+                      then (case arrayOf n a0 of
+                        Ok items ->
+                          Ok (toList p (Li.reverse (A.toList items)) (Con (fresh p) "Nil" 0 Nil))
+                        Err e -> Err e)
+                      else textNative p n args
+
+setNative : Prog -> String -> Val -> Val -> Val -> Result EvalError Val ! {Mut, Div}
+setNative p n a0 a1 a2 =
+  case (arrayOf n a0, intOf n a1) of
+    (Err e, i) -> Err e
+    (Ok items, Err e) -> Err e
+    (Ok items, Ok i) ->
+      (case at (A.length items) i of
+        Ok j -> Ok (Val.Array (fresh p) (A.set items j a2))
+        Err e -> Err e)
+
+sliceNative : Prog -> String -> Val -> Val -> Val -> Result EvalError Val ! {Mut, Div}
+sliceNative p n a0 a1 a2 =
+  case (arrayOf n a0, intOf n a1, intOf n a2) of
+    (Ok items, Ok f, Ok t) ->
+      let len = A.length items
+          from = clamp 0 len f
+          to = clamp 0 len t
+      in Ok (Val.Array (fresh p) (A.slice items from (if to < from then from else to)))
+    (Err e, f, t) -> Err e
+    (items, Err e, t) -> Err e
+    (items, f, Err e) -> Err e
+
+clamp : Int -> Int -> Int -> Int
+clamp lo hi x
+  | x < lo = lo
+  | x > hi = hi
+  | otherwise = x
+
+-- A list's elements, as an array: along the list, by its tags.
+fromList : Prog -> Val -> List Val -> Result EvalError Val ! {Mut, Div}
+fromList p list acc =
+  case list of
+    Con n name tag fields
+      | tag == 0 -> Ok (Val.Array (fresh p) (A.fromList (Li.reverse acc)))
+      | tag == 1 ->
+        (case fields of
+          x :: rest :: Nil -> fromList p rest (x :: acc)
+          _ -> stuckIn "arrayFromList is given something that is not a list")
+    _ -> stuckIn "arrayFromList is given something that is not a list"
+
+-- The elements, last first, put on the front of `tail` one by one.
+toList : Prog -> List Val -> Val -> Val ! {Mut, Div}
+toList p Nil tail = tail
+toList p (x :: rest) tail = toList p rest (Con (fresh p) "::" 1 (x :: tail :: Nil))
+
+-- (a count no memory holds stops the program, as an error of its own)
+mostElements : Int
+mostElements = 1099511627776
+
+marrayNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+marrayNative p n args =
+  let a0 = argAt args 0
+      a1 = argAt args 1
+      a2 = argAt args 2
+  in if n == "marrayNew"
+    then (case intOf n a0 of
+      Ok c0 ->
+        let count = (if c0 < 0 then 0 else c0)
+        in if count > mostElements
+          then stopped ("marrayNew: no room for " ++ showInt count ++ " elements")
+          else Ok (Val.Array (fresh p) (A.fromList (replicate count a1 Nil)))
+      Err e -> Err e)
+    else if n == "marrayLen"
+      then (case arrayOf n a0 of {
+        Ok items -> Ok (pair p (Val.Int (A.length items)) a0); Err e -> Err e })
+      else if n == "marrayGet"
+        then (case (arrayOf n a0, intOf n a1) of
+          (Err e, i) -> Err e
+          (Ok items, Err e) -> Err e
+          (Ok items, Ok i) ->
+            (case at (A.length items) i of
+              Ok j -> Ok (pair p (A.getOr Erased items j) a0)
+              Err e -> Err e))
+        else if n == "marrayGetOr"
+          then (case (arrayOf n a1, intOf n a2) of
+            (Err e, i) -> Err e
+            (Ok items, Err e) -> Err e
+            (Ok items, Ok i) ->
+              (case at (A.length items) i of
+                Ok j -> Ok (pair p (A.getOr Erased items j) a1)
+                Err e -> Ok (pair p a0 a1)))
+          else if n == "marraySet"
+            then setNative p n a0 a1 a2
+            else if n == "marrayFreeze" or n == "marrayThaw"
+              then Ok (anew p a0)
+              else textNative p n args
+
+replicate : Int -> Val -> List Val -> List Val ! Div
+replicate n v acc
+  | n <= 0 = acc
+  | otherwise = replicate (n - 1) v (v :: acc)
+
+-- The natives of strings, characters, bytes and hashes.
+textNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
+textNative p n args =
+  let a0 = argAt args 0
+      a1 = argAt args 1
+      a2 = argAt args 2
+  in if n == "stringByteLength"
+    then (case textOf n a0 of { Ok s -> Ok (Val.Int (stringByteLength s)); Err e -> Err e })
+    else if n == "stringByteAt"
+      then (case (textOf n a0, intOf n a1) of
+        (Ok s, Ok i)
+          | i >= 0 and i < stringByteLength s -> Ok (Val.Int (stringByteAt s i))
+          | otherwise ->
+            stopped ("index " ++ showInt i ++ " is out of bounds for a string of " ++ showInt (stringByteLength s) ++ " bytes")
+        (Err e, i) -> Err e
+        (s, Err e) -> Err e)
+      else if n == "stringSlice"
+        then (case (textOf n a0, intOf n a1, intOf n a2) of
+          (Ok s, Ok f, Ok t) -> Ok (Str (stringSlice s f t))
+          (Err e, f, t) -> Err e
+          (s, Err e, t) -> Err e
+          (s, f, Err e) -> Err e)
+        else if n == "stringCompare"
+          then (case (textOf n a0, textOf n a1) of
+            (Ok a, Ok b) -> Ok (Val.Int (stringCompare a b))
+            (Err e, b) -> Err e
+            (a, Err e) -> Err e)
+          else if n == "stringIndexOf"
+            then (case (textOf n a0, textOf n a1, intOf n a2) of
+              (Ok h, Ok s, Ok f) -> Ok (Val.Int (stringIndexOf h s f))
+              (Err e, s, f) -> Err e
+              (h, Err e, f) -> Err e
+              (h, s, Err e) -> Err e)
+            else if n == "stringToChars"
+              then (case textOf n a0 of
+                Ok s ->
+                  Ok (Val.Array (fresh p) (A.fromList (Li.map (\(c : Char) ->
+                    Val.Char (charCode c)) (A.toList (stringToChars s)))))
+                Err e -> Err e)
+              else charNative p n a0
+
+charNative : Prog -> String -> Val -> Result EvalError Val ! {Mut, Div}
+charNative p n a0
+  | n == "charsToString" =
+    case arrayOf n a0 of
+      Ok items ->
+        (case codesOf (A.toList items) Nil of
+          Just codes -> Ok (Str (S.concatAll (Li.map L.encode codes)))
+          Nothing -> stuckIn "charsToString is given something that is not a character")
+      Err e -> Err e
+  | n == "charCode" =
+    case a0 of
+      Val.Char c -> Ok (Val.Int c)
+      _ -> stuckIn "charCode is given something that is not a character"
+  | n == "charFromCode" =
+    case intOf n a0 of
+      Ok code
+        | code >= 0 and code <= 1114111 and (code < 55296 or code > 57343) -> Ok (Val.Char code)
+        | otherwise -> stopped (showInt code ++ " is not a Unicode scalar value")
+      Err e -> Err e
+  | n == "stringHash" =
+    case textOf n a0 of
+      Ok s -> Ok (Val.Int (hash s))
+      Err e -> Err e
+  | n == "charHash" =
+    case a0 of
+      Val.Char c -> Ok (Val.Int (hash (charFromCode c)))
+      _ -> stuckIn "charHash is given something that is not a character"
+  | n == "boolHash" =
+    case a0 of
+      Val.Bool b -> Ok (Val.Int (hash b))
+      _ -> stuckIn "boolHash is given something that is not a truth value"
+  | otherwise = bytesNative p n a0
+
+codesOf : List Val -> List Int -> Maybe (List Int)
+codesOf Nil acc = Just (Li.reverse acc)
+codesOf (Val.Char c :: rest) acc = codesOf rest (c :: acc)
+codesOf (v :: rest) acc = Nothing
+
+bytesNative : Prog -> String -> Val -> Result EvalError Val ! {Mut, Div}
+bytesNative p n a0
+  | n == "stringToBytes" =
+    case textOf n a0 of
+      Ok s -> Ok (byteArray p (stringToBytes s))
+      Err e -> Err e
+  | n == "bytesToString" =
+    case bytesOf n a0 of
+      Ok bs -> Ok (Str (bytesToString bs))
+      Err e -> Err e
+  | n == "bytesToHex" =
+    case bytesOf n a0 of
+      Ok bs -> Ok (Str (bytesToHex bs))
+      Err e -> Err e
+  | n == "bytesFromHex" =
+    case textOf n a0 of
+      Ok s ->
+        (case bytesFromHex s of
+          Just bs -> Ok (Con (fresh p) "Just" 1 (byteArray p bs :: Nil))
+          Nothing -> Ok (nothingVal p))
+      Err e -> Err e
+  | otherwise = stuckIn ("no native " ++ n)
+
+-- ---------------------------------------------------------------------------
+-- Numbers (`idyllic_builtins::num`)
+-- ---------------------------------------------------------------------------
+
+-- A numeric native's type and operation, by its name: `int8Add` is
+-- `int8`'s `Add`.
+numNative : String -> Maybe (String, String) ! Div
+numNative nn =
+  numFrom nn ("float32" :: "float" :: "uint64" :: "uint32" :: "uint16" :: "uint8" :: "int32" :: "int16" :: "int8" :: "int" :: Nil)
+
+numFrom : String -> List String -> Maybe (String, String) ! Div
+numFrom nn Nil = Nothing
+numFrom nn (t :: rest)
+  | S.startsWith t nn =
+    let op = S.drop nn (S.byteLength t)
+    in if Li.any (\(o : String) -> o == op) numOps then Just (t, op) else numFrom nn rest
+  | otherwise = numFrom nn rest
+
+numOps : List String
+numOps =
+  "Add" :: "Sub" :: "Mul" :: "Div" :: "Mod" :: "Eq" :: "Lt" :: "Show" :: "ToInt" :: "FromInt" :: "ToFloat" :: "ToFloat32" :: "Floor" :: "BitAnd" :: "BitOr" :: "BitXor" :: "BitNot" :: "Shl" :: "Shr" :: "Ushr" :: "PopCount" :: "Hash" :: Nil
+
+-- The builtin of a sized integer type, by its small name; `0` for none.
+wordOf : String -> Int
+wordOf t
+  | t == "int8" = 8
+  | t == "int16" = 9
+  | t == "int32" = 10
+  | t == "uint8" = 11
+  | t == "uint16" = 12
+  | t == "uint32" = 13
+  | t == "uint64" = 14
+  | otherwise = 0
+
+-- How many bits a sized integer type has.
+widthOf : Int -> Int
+widthOf b
+  | b == 8 or b == 11 = 8
+  | b == 9 or b == 12 = 16
+  | b == 10 or b == 13 = 32
+  | otherwise = 64
+
+twoTo : Int -> Int ! Div
+twoTo k
+  | k <= 0 = 1
+  | otherwise = 2 * twoTo (k - 1)
+
+-- The number bits `bits` of a type narrower than 64 bits stand for:
+-- sign-extended for a signed one.
+valueOf : Int -> Int -> Int ! Div
+valueOf b bits
+  | b >= 8 and b <= 10 and bits >= twoTo (widthOf b - 1) = bits - twoTo (widthOf b)
+  | otherwise = bits
+
+-- A number as `Number`'s `Display` writes it.
+numberText : Val -> String ! Div
+numberText (Val.Int n) = showInt n
+numberText (Word b bits) = C.showWord b bits
+numberText (Val.Float x) = floatShow x
+numberText (Val.Float32 x) = float32Show x
+numberText v = "?"
+
+-- A float as Rust's `Display` writes one that is not finite.
+rawFloat : Float -> String ! Div
+rawFloat x
+  | x != x = "NaN"
+  | x > 0.0 = "inf"
+  | otherwise = "-inf"
+
+isNumber : Val -> Bool
+isNumber (Val.Int n) = True
+isNumber (Word b bits) = True
+isNumber (Val.Float x) = True
+isNumber (Val.Float32 x) = True
+isNumber v = False
+
+-- `op` at the type `t` on `args`, or the error it stops the program with.
+numberNative : String -> String -> String -> List Val -> Result EvalError Val ! Div
+numberNative n t op args
+  | Li.all isNumber args = numApply n t op args
+  | otherwise = stuckIn (n ++ " is given something that is not a number")
+
+numApply : String -> String -> String -> List Val -> Result EvalError Val ! Div
+numApply n t op args =
+  let wrong = stopped ("`" ++ n ++ "` was given " ++ S.join " and " (Li.map numberText args))
+      w = wordOf t
+  in if op == "BitAnd" or op == "BitOr" or op == "BitXor" or op == "BitNot" or op == "Shl" or op == "Shr" or op == "Ushr" or op == "PopCount"
+    then (case bitsOp t w op args of
+      Just v -> Ok v
+      Nothing -> wrong)
+    else if op == "Add" or op == "Sub" or op == "Mul" or op == "Div" or op == "Mod" or op == "Eq" or op == "Lt"
+      then (case (t, args) of
+        ("float", Val.Float x :: Val.Float y :: rest) -> floatOp op x y wrong
+        ("float32", Val.Float32 x :: Val.Float32 y :: rest) -> float32Op op x y wrong
+        (t2, Word b1 x :: Word b2 y :: rest)
+          | w > 0 -> wordOp w op x y
+          | otherwise -> wrong
+        _ -> wrong)
+      else case args of
+        a :: rest -> unaryOp t w op a wrong
+        Nil -> wrong
+
+floatOp : String -> Float -> Float -> Result EvalError Val -> Result EvalError Val
+floatOp op x y wrong
+  | op == "Add" = Ok (Val.Float (floatAdd x y))
+  | op == "Sub" = Ok (Val.Float (floatSub x y))
+  | op == "Mul" = Ok (Val.Float (floatMul x y))
+  | op == "Div" = Ok (Val.Float (floatDiv x y))
+  | op == "Eq" = Ok (Val.Bool (floatEq x y))
+  | op == "Lt" = Ok (Val.Bool (floatLt x y))
+  | otherwise = wrong
+
+float32Op : String -> Float32 -> Float32 -> Result EvalError Val -> Result EvalError Val
+float32Op op x y wrong
+  | op == "Add" = Ok (Val.Float32 (float32Add x y))
+  | op == "Sub" = Ok (Val.Float32 (float32Sub x y))
+  | op == "Mul" = Ok (Val.Float32 (float32Mul x y))
+  | op == "Div" = Ok (Val.Float32 (float32Div x y))
+  | op == "Eq" = Ok (Val.Bool (float32Eq x y))
+  | op == "Lt" = Ok (Val.Bool (float32Lt x y))
+  | otherwise = wrong
+
+-- A sized integer's arithmetic, on the numbers its bits stand for, wrapped
+-- to its width.
+wordOp : Int -> String -> Int -> Int -> Result EvalError Val ! Div
+wordOp b op x y
+  | op == "Add" = Ok (Word b (C.wrapWord b (x + y)))
+  | op == "Sub" = Ok (Word b (C.wrapWord b (x - y)))
+  | op == "Mul" = Ok (Word b (C.wrapWord b (x * y)))
+  | op == "Div" and y == 0 = stopped "division by zero"
+  | op == "Mod" and y == 0 = stopped "modulo by zero"
+  | op == "Div" and b == 14 =
+    Ok (Word b (uint64ToInt (uint64Div (uint64FromInt x) (uint64FromInt y))))
+  | op == "Mod" and b == 14 =
+    Ok (Word b (uint64ToInt (uint64Mod (uint64FromInt x) (uint64FromInt y))))
+  | op == "Div" = Ok (Word b (C.wrapWord b (valueOf b x / valueOf b y)))
+  | op == "Mod" = Ok (Word b (C.wrapWord b (valueOf b x % valueOf b y)))
+  | op == "Eq" = Ok (Val.Bool (x == y))
+  | b == 14 = Ok (Val.Bool (uint64Lt (uint64FromInt x) (uint64FromInt y)))
+  | otherwise = Ok (Val.Bool (valueOf b x < valueOf b y))
+
+-- A native of one number.
+unaryOp : String -> Int -> String -> Val -> Result EvalError Val -> Result EvalError Val ! Div
+unaryOp t w op a wrong
+  | op == "Show" = Ok (Str (numberText a))
+  | op == "ToInt" =
+    case a of
+      Val.Int k -> Ok (Val.Int k)
+      Word b bits -> Ok (Val.Int (if b == 14 then bits else valueOf b bits))
+      _ -> wrong
+  | op == "FromInt" =
+    case a of
+      Val.Int k
+        | w > 0 -> Ok (Word w (C.wrapWord w k))
+        | otherwise -> wrong
+      Word b bits
+        | w > 0 and b == 14 -> Ok (Word w (C.wrapWord w bits))
+        | w > 0 -> Ok (Word w (C.wrapWord w (valueOf b bits)))
+        | otherwise -> wrong
+      _ -> wrong
+  | op == "ToFloat" =
+    case a of
+      Val.Float32 x -> Ok (Val.Float (float32ToFloat x))
+      Val.Int k -> Ok (Val.Float (intToFloat k))
+      Word b bits
+        | b == 14 -> Ok (Val.Float (uint64ToFloat (uint64FromInt bits)))
+        | otherwise -> Ok (Val.Float (intToFloat (valueOf b bits)))
+      _ -> wrong
+  | op == "ToFloat32" =
+    case a of
+      Val.Float x -> Ok (Val.Float32 (floatToFloat32 x))
+      Val.Float32 x -> Ok (Val.Float32 x)
+      _ -> wrong
+  | op == "Floor" =
+    case a of
+      Val.Float x -> floored x
+      Val.Float32 x -> floored (float32ToFloat x)
+      _ -> wrong
+  | op == "Hash" = Ok (Val.Int (numberHash a))
+  | otherwise = wrong
+
+-- A float, rounded toward negative infinity, as an `Int`; an error if it is
+-- not finite.
+floored : Float -> Result EvalError Val ! Div
+floored x
+  | x - x == 0.0 = Ok (Val.Int (floatFloor x))
+  | otherwise = stopped ("`floor` of a non-finite Float: " ++ rawFloat x)
+
+-- A number's hash, the runtimes' `hash` primitive.
+numberHash : Val -> Int ! Div
+numberHash v =
+  case v of
+    Val.Int k -> hash k
+    Val.Float x -> hash x
+    Val.Float32 x -> hash (float32ToFloat x)
+    Word b bits
+      | b == 14 -> hash (uint64FromInt bits)
+      | otherwise -> hash (valueOf b bits)
+    _ -> 0
+
+-- A bitwise native, as the runtimes compute it; nothing if it was given
+-- the wrong numbers.
+bitsOp : String -> Int -> String -> List Val -> Maybe Val ! Div
+bitsOp t w op args =
+  case args of
+    Val.Int x :: Nil
+      | t == "int" and op == "BitNot" -> Just (Val.Int (bitNot x))
+      | t == "int" and op == "PopCount" -> Just (Val.Int (popCount x))
+      | otherwise -> Nothing
+    Val.Int x :: Val.Int y :: Nil
+      | t == "int" -> intBits op x y
+      | otherwise -> Nothing
+    Word b x0 :: Nil
+      | w > 0 and op == "BitNot" -> Just (Word w (bitAnd (bitNot (masked w x0)) (maskOf w)))
+      | w > 0 and op == "PopCount" -> Just (Val.Int (popCount (masked w x0)))
+      | otherwise -> Nothing
+    Word b x0 :: y :: Nil
+      | w > 0 ->
+        (case amountOf w y of
+          Just ybits -> wordBits w op (masked w x0) ybits
+          Nothing -> Nothing)
+      | otherwise -> Nothing
+    _ -> Nothing
+
+-- The bits of a sized integer's width, all set.
+maskOf : Int -> Int ! Div
+maskOf w
+  | widthOf w == 64 = 0 - 1
+  | otherwise = twoTo (widthOf w) - 1
+
+masked : Int -> Int -> Int ! Div
+masked w x = bitAnd x (maskOf w)
+
+-- What a sized integer is shifted or combined with, as bits of its width.
+amountOf : Int -> Val -> Maybe Int ! Div
+amountOf w (Word b bits) = Just (masked w bits)
+amountOf w (Val.Int n) = Just (C.wrapWord w n)
+amountOf w v = Nothing
+
+intBits : String -> Int -> Int -> Maybe Val
+intBits op x y
+  | op == "BitAnd" = Just (Val.Int (bitAnd x y))
+  | op == "BitOr" = Just (Val.Int (bitOr x y))
+  | op == "BitXor" = Just (Val.Int (bitXor x y))
+  -- (`wrapping_shl` and the rest: the amount taken modulo 64)
+  | op == "Shl" = Just (Val.Int (shl x (bitAnd y 63)))
+  | op == "Shr" = Just (Val.Int (shr x (bitAnd y 63)))
+  | op == "Ushr" = Just (Val.Int (ushr x (bitAnd y 63)))
+  | otherwise = Nothing
+
+wordBits : Int -> String -> Int -> Int -> Maybe Val ! Div
+wordBits w op x y =
+  let bits = widthOf w
+      -- (a shift amount is taken modulo the width, as the runtimes do)
+      s = (if bits == 64 then bitAnd y 63 else ((valueOf w y % bits) + bits) % bits)
+  in if op == "BitAnd"
+    then Just (Word w (bitAnd x y))
+    else if op == "BitOr"
+      then Just (Word w (bitOr x y))
+      else if op == "BitXor"
+        then Just (Word w (bitXor x y))
+        else if op == "Shl"
+          then Just (Word w (C.wrapWord w (shl x s)))
+          else if op == "Shr" and w >= 8 and w <= 10
+            then Just (Word w (C.wrapWord w (shr (valueOf w x) s)))
+            else if op == "Shr" or op == "Ushr" then Just (Word w (ushr x s)) else Nothing
+
+-- ---------------------------------------------------------------------------
+-- Compact regions
+-- ---------------------------------------------------------------------------
+
+-- Slots an object of `len` fields takes on Glade: a header of two words,
+-- and, unless its fields share one descriptor (`uniform`: an array), a
+-- word of descriptors for every 16 fields past the eighth; then the fields.
+objectSlots : Bool -> Int -> Int
+objectSlots uniform len
+  | uniform or len <= 8 = 2 + len
+  | otherwise = 2 + (len - 8 + 15) / 16 + len
+
+refused : String -> Maybe EvalError
+refused what =
+  Just (Stopped ("compact: cannot compact " ++ what ++ "; a compact region holds only immutable data"))
+
+-- Put `v` in `region`: check that it can go in, and count the slots it
+-- adds, each value once and nothing the region holds already. What cannot
+-- go in is anything that changes or runs: a cell, or a function. A refusal
+-- leaves the region as it was.
+compactInto : Ref Region -> Val -> Maybe EvalError ! {Mut, Div}
+compactInto region v =
+  let r = getRef region
+  in case counted r.rgSeen M.empty 0 (v :: Nil) of
+    Ok (new, slots) ->
+      let _ =
+            setRef region (Region {
+              rgSeen = M.foldr (\(k : Int) (b : Bool) (m : Map Int Bool) ->
+                M.insert k b m) r.rgSeen new,
+              rgSlots = r.rgSlots + slots
+            })
+      in Nothing
+    Err e -> e
+
+-- The values of `stack` and what they hold, counted: those not in `seen`
+-- and not counted already (`new`), and the slots they take.
+counted
+   : Map Int Bool
+  -> Map Int Bool
+  -> Int
+  -> List Val
+  -> Result (Maybe EvalError) (Map Int Bool, Int) ! Div
+counted seen new slots stack =
+  case stack of
+    Nil -> Ok (new, slots)
+    v :: rest ->
+      (case v of
+        Con n name tag fields
+          | first seen new n ->
+            let held = Li.filter (\(f : Val) -> not (isErased f)) fields
+            in counted seen (M.insert n True new) (slots + objectSlots False (Li.length held)) (reversedOnto held rest)
+          | otherwise -> counted seen new slots rest
+        Val.Array n items
+          | first seen new n ->
+            counted seen (M.insert n True new) (slots + objectSlots True (A.length items)) (reversedOnto (A.toList items) rest)
+          | otherwise -> counted seen new slots rest
+        Compact n inner r
+          | first seen new n ->
+            counted seen (M.insert n True new) (slots + objectSlots False 1) (inner :: rest)
+          | otherwise -> counted seen new slots rest
+        Box inner -> counted seen new slots (inner :: rest)
+        Cell c -> Err (refused "a Ref")
+        Closure env body -> Err (refused "a function")
+        Prim prim args -> Err (refused "a function")
+        Ctor info seenArgs fields -> Err (refused "a function")
+        Op op info seenArgs args -> Err (refused "a function")
+        Native info seenArgs args -> Err (refused "a function")
+        Resumption frames -> Err (refused "a function")
+        Object env methods -> Err (refused "a codata value")
+        Dtor d params seenArgs -> Err (refused "a codata value")
+        _ -> counted seen new slots rest)
+
+first : Map Int Bool -> Map Int Bool -> Int -> Bool
+first seen new n = not (M.member n seen) and not (M.member n new)
+
+isErased : Val -> Bool
+isErased Erased = True
+isErased v = False
+
+-- ---------------------------------------------------------------------------
+-- Showing the answer
+-- ---------------------------------------------------------------------------
+
+-- A value as the REPL shows it, if it is plain data: a function or a type
+-- has nothing worth showing, and neither has anything that contains one.
+@pub
+show : Val -> Maybe String ! Div
+show v =
+  case v of
+    Val.Int n -> Just (showInt n)
+    Word b bits -> Just (numberText v)
+    Val.Float x -> Just (numberText v)
+    Val.Float32 x -> Just (numberText v)
+    Str s -> Just (debugString s)
+    Val.Char c -> Just (showChar c)
+    Val.Bool b -> Just (if b then "True" else "False")
+    Unit -> Just "()"
+    Box inner -> mapShown (\(s : String) -> "[" ++ s ++ "]") (show inner)
+    -- a pair is a tuple, `(1, True)`, and one nested to the right a
+    -- longer one, `(1, 2, 3)`
+    Con n name tag (a :: b :: Nil)
+      | name == "Pair" -> tupled (a :: Nil) b
+      -- `x :: xs` is written the way it is read, along the list rather
+      -- than down it
+      | name == "::" -> listed (a :: Nil) b
+      | otherwise -> applied name (a :: b :: Nil)
+    Con n name tag fields -> applied name fields
+    -- `#[1; 2]`, as one is written
+    Val.Array n items ->
+      (case allShown (A.toList items) Nil of
+        Just Nil -> Just "#[;]"
+        Just (one :: Nil) -> Just ("#[" ++ one ++ ";]")
+        Just shown -> Just ("#[" ++ S.join "; " shown ++ "]")
+        Nothing -> Nothing)
+    _ -> Nothing
+
+mapShown : (String -> String) -> Maybe String -> Maybe String
+mapShown f (Just s) = Just (f s)
+mapShown f Nothing = Nothing
+
+allShown : List Val -> List String -> Maybe (List String) ! Div
+allShown Nil acc = Just (Li.reverse acc)
+allShown (v :: rest) acc =
+  case show v of
+    Just s -> allShown rest (s :: acc)
+    Nothing -> Nothing
+
+-- A field: one that is itself an application is parenthesised, and a list
+-- is one, `Just ("a" :: Nil)`.
+atom : Val -> Maybe String ! Div
+atom v =
+  case v of
+    Con n name tag (f :: fs)
+      | name != "Pair" -> mapShown (\(s : String) -> "(" ++ s ++ ")") (show v)
+      | otherwise -> show v
+    _ -> show v
+
+tupled : List Val -> Val -> Maybe String ! Div
+tupled items rest =
+  case rest of
+    Con n name tag (a :: b :: Nil)
+      | name == "Pair" -> tupled (a :: items) b
+      | otherwise -> tupleOf (rest :: items)
+    _ -> tupleOf (rest :: items)
+
+tupleOf : List Val -> Maybe String ! Div
+tupleOf items =
+  case allShown (Li.reverse items) Nil of
+    Just shown -> Just ("(" ++ S.join ", " shown ++ ")")
+    Nothing -> Nothing
+
+listed : List Val -> Val -> Maybe String ! Div
+listed items rest =
+  case rest of
+    Con n name tag (a :: b :: Nil)
+      | name == "::" -> listed (a :: items) b
+      | otherwise -> listOf items rest
+    _ -> listOf items rest
+
+listOf : List Val -> Val -> Maybe String ! Div
+listOf items rest =
+  case (allAtoms (Li.reverse items) Nil, show rest) of
+    (Just shown, Just last) -> Just (S.join " :: " (Li.append shown (last :: Nil)))
+    _ -> Nothing
+
+allAtoms : List Val -> List String -> Maybe (List String) ! Div
+allAtoms Nil acc = Just (Li.reverse acc)
+allAtoms (v :: rest) acc =
+  case atom v of
+    Just s -> allAtoms rest (s :: acc)
+    Nothing -> Nothing
+
+-- A constructor and its fields; what is not there at run time, as a
+-- pattern leaves it out, is `_`.
+applied : String -> List Val -> Maybe String ! Div
+applied name fields =
+  case fieldsShown fields Nil of
+    Just shown -> Just (S.concatAll (name :: shown))
+    Nothing -> Nothing
+
+fieldsShown : List Val -> List String -> Maybe (List String) ! Div
+fieldsShown Nil acc = Just (Li.reverse acc)
+fieldsShown (Erased :: rest) acc = fieldsShown rest (" _" :: acc)
+fieldsShown (v :: rest) acc =
+  case atom v of
+    Just s -> fieldsShown rest ((" " ++ s) :: acc)
+    Nothing -> Nothing
+
+-- A character as `show_char` writes it.
+showChar : Int -> String ! Div
+showChar c
+  | c == 39 = "'\\''"
+  | c == 34 = "'\"'"
+  | otherwise = "'" ++ escapedChar c ++ "'"
+
+-- A string as Rust's `{:?}` writes it.
+@pub
+debugString : String -> String ! Div
+debugString s =
+  "\"" ++ S.concatAll (Li.map escapedChar (Li.map charCode (A.toList (stringToChars s)))) ++ "\""
+
+-- A character as Rust's `{:?}` writes it in a string (`escape_debug_ext`,
+-- a grapheme extender escaped, and a single quote not).
+escapedChar : Int -> String ! Div
+escapedChar c
+  | c == 0 = "\\0"
+  | c == 9 = "\\t"
+  | c == 13 = "\\r"
+  | c == 10 = "\\n"
+  | c == 92 = "\\\\"
+  | c == 34 = "\\\""
+  | c >= 32 and c < 127 = L.encode c
+  | graphemeExtended c or not (printable c) = "\\u{" ++ hex c ++ "}"
+  | otherwise = L.encode c
+
+hex : Int -> String ! Div
+hex n
+  | n < 16 = hexDigit n
+  | otherwise = hex (n / 16) ++ hexDigit (n % 16)
+
+hexDigit : Int -> String ! Div
+hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
+
+within : Int -> List (Int, Int) -> Bool
+within c Nil = False
+within c ((lo, hi) :: rest) = (c >= lo and c <= hi) or within c rest
+
+-- The commonest characters Unicode marks `Grapheme_Extend`: combining
+-- marks, variation selectors, the zero-width non-joiner, the tags.
+graphemeExtended : Int -> Bool
+graphemeExtended c =
+  within c ((768, 879) :: (1155, 1161) :: (1425, 1469) :: (1552, 1562) :: (1611, 1631) :: (6832, 6911) :: (7616, 7679) :: (8204, 8204) :: (8400, 8432) :: (12330, 12335) :: (12441, 12442) :: (65024, 65039) :: (65056, 65071) :: (917536, 917631) :: (917760, 917999) :: Nil)
+
+-- Whether Rust's `is_printable` holds of a character past ASCII, for the
+-- commonest that it does not: controls, formatting characters, the line
+-- and paragraph separators, private use, and what is not a character.
+printable : Int -> Bool
+printable c =
+  not (within c ((127, 159) :: (173, 173) :: (1536, 1541) :: (1564, 1564) :: (1757, 1757) :: (1807, 1807) :: (6158, 6158) :: (8203, 8207) :: (8232, 8238) :: (8288, 8303) :: (57344, 63743) :: (65279, 65279) :: (65529, 65531) :: (65534, 65535) :: (917504, 917759) :: (983040, 1114111) :: Nil))

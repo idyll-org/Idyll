@@ -4699,6 +4699,7 @@ listLiteral l c items =
 nativeParams : Lw -> Int -> Int ! Checks
 nativeParams l u = paramsOfNative l.lwTy u
 
+@pub
 paramsOfNative : Typer -> Int -> Int ! Checks
 paramsOfNative ty u =
   case Y.constantTy ty u of
