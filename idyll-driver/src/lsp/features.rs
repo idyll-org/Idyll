@@ -91,19 +91,178 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
     if let Some(&(m, span)) = at.facts.index.binder.get(&u) {
         return Some(Home::Module(m, span));
     }
-    let (module, name, kind) = external(at, u)?;
+    let Some((module, name, kind)) = external(at, u) else { return built_in(at, u) };
     // (a name another part of the package gives, where the part asked
-    // about was read alone: where it is declared in that module)
-    if let Some(m) = own_module(at, &module) {
+    // about was read alone: where it is declared in that module; where it
+    // is bound, as the package read whole has it, is a definition's first
+    // equation, rather than its signature)
+    in_module(at, &module, |text, own| declared(text, &name, kind).map(|span| if own { equation(text, span, &name).unwrap_or(span) } else { span }))
+}
+
+/// Where `find` finds a place in the module `module` (`Std.Maybe`), as
+/// [`external`] names one: a module of the package, or of Std written out.
+/// `find` is told which.
+fn in_module(at: &At, module: &str, find: impl Fn(&str, bool) -> Option<(usize, usize)>) -> Option<Home> {
+    if let Some(m) = own_module(at, module) {
         let text = &at.facts.analysis.sources.file(m).text;
-        let span = declared(text, &name, kind)?;
-        // (where it is bound, as the package read whole has it: a
-        // definition's first equation, rather than its signature)
-        return Some(Home::Module(m, equation(text, span, &name).unwrap_or(span)));
+        return Some(Home::Module(m, find(text, true)?));
     }
-    let (file, text) = std_copy::file(&module)?;
-    let span = declared(&text, &name, kind)?;
+    let (file, text) = std_copy::file(module)?;
+    let span = find(&text, false)?;
     Some(Home::File(file, text, span))
+}
+
+/// Where `u`, if it is built in (`Int`, `intLt`), is said to be: its name in
+/// the prelude's comment that says what is.
+fn built_in(at: &At, u: usize) -> Option<Home> {
+    use idyllic_builtins::{Builtin, Prim};
+    let words = match (Builtin::ALL.into_iter().find(|b| b.unique() == u), Prim::from_unique(u)) {
+        (Some(b), _) => vec![b.name()],
+        (None, Some(p)) => vec![p.alias(), p.name()],
+        (None, None) => return None,
+    };
+    said_built_in(at, &words)
+}
+
+/// The first of `words` that the prelude's comment on what is built in
+/// names (as `` `Int` ``): where it does.
+fn said_built_in(at: &At, words: &[&str]) -> Option<Home> {
+    let prelude = format!("{}.Prelude", idyllic::stdlib::NAME);
+    in_module(at, &prelude, |text, _| {
+        words.iter().find_map(|w| text.find(&format!("`{w}`")).map(|i| (i + 1, i + 1 + w.len())))
+    })
+}
+
+/// Where `home` is, and the text there.
+fn text_at<'a>(at: &'a At, home: &'a Home) -> &'a str {
+    match home {
+        Home::Module(m, _) => &at.facts.analysis.sources.file(*m).text,
+        Home::File(_, text, _) => text,
+    }
+}
+
+/// `home`, at `span` of its text instead.
+fn moved_to(home: Home, span: (usize, usize)) -> Home {
+    match home {
+        Home::Module(m, _) => Home::Module(m, span),
+        Home::File(file, text, _) => Home::File(file, text, span),
+    }
+}
+
+/// Where the trait declares `method`, where the cursor is on what an
+/// instance of it gives for it (`hash` of `hash g = ..`).
+fn implemented(at: &At, method: &str) -> Option<Home> {
+    let t = tree::read("", at.text);
+    let instance = t.declarations.iter().find(|d| d.kind == "instance" && d.span.0 <= at.offset && at.offset < d.span.1)?;
+    let index = &at.facts.index;
+    let kind = |u: usize| index.info.get(&u).map(|i| i.kind).or_else(|| external(at, u).map(|e| e.2));
+    let head_end = at.text[instance.span.0..at.offset].find(" where").map_or(at.offset, |i| instance.span.0 + i);
+    let o = index.in_module(at.module).find(|o| instance.span.0 <= o.span.0 && o.span.1 <= head_end && kind(meaning(index, o)) == Some(Kind::Trait))?;
+    let home = home_of(at, meaning(index, o))?;
+    let span = declared(text_at(at, &home), method, Kind::Method)?;
+    Some(moved_to(home, span))
+}
+
+/// Where the record declares the field `field`, where the cursor is on it
+/// in a record made with its fields (`runs` of `Config { runs = 10 }`).
+fn field_given(at: &At, tokens: &[idyllic_span::Spanned<idyllic_lexer::token::Token>], start: usize, field: &str) -> Option<Home> {
+    use idyllic_lexer::token::Token;
+    let i = tokens.iter().position(|t| t.span.start == start)?;
+    if !matches!(tokens.get(i + 1).map(|t| &t.node), Some(Token::Eq)) {
+        return None;
+    }
+    // the brace it is in, and the record's name before it
+    let mut depth = 0;
+    let open = tokens[..i].iter().rposition(|t| match t.node {
+        Token::RBrace => {
+            depth += 1;
+            false
+        }
+        Token::LBrace if depth == 0 => true,
+        Token::LBrace => {
+            depth -= 1;
+            false
+        }
+        _ => false,
+    })?;
+    let record = tokens.get(open.checked_sub(1)?)?;
+    let index = &at.facts.index;
+    let o = index.in_module(at.module).find(|o| record.span.start <= o.span.0 && o.span.1 == record.span.end)?;
+    let home = home_of(at, meaning(index, o))?;
+    let span = declared(text_at(at, &home), field, Kind::Field)?;
+    Some(moved_to(home, span))
+}
+
+/// Where what the cursor is on is declared, where it is no name the
+/// package's names say anything of: the name of a module, in a path
+/// (`Collections` of `use Std.Collections.List`) or as a `use` calls it (`L`
+/// of `L.map`), where it starts; a type a constructor is written with
+/// (`Slot` of `Slot.Empty`); `otherwise`, as a guard has it; or what is
+/// written as a name and is the language's own (`True`, `and`).
+fn unnamed_home(at: &At) -> Option<Home> {
+    use idyllic_lexer::token::Token;
+    let lexed = idyllic_lexer::tokenize(at.text);
+    let tokens = &lexed.tokens;
+    let t = tokens.iter().find(|t| t.span.start <= at.offset && at.offset < t.span.end).or_else(|| tokens.iter().find(|t| t.span.end == at.offset))?;
+    let (path, lower) = match &t.node {
+        Token::UpperIdent(x) if x == "True" || x == "False" => return said_built_in(at, &[x]),
+        Token::And => return said_built_in(at, &["and"]),
+        Token::Or => return said_built_in(at, &["or"]),
+        Token::LowerIdent(x) if x == "otherwise" => {
+            return in_module(at, &format!("{}.Bool", idyllic::stdlib::NAME), |text, _| declared(text, x, Kind::Value));
+        }
+        Token::LowerIdent(x) => {
+            // (an equation's name starts its line)
+            let first = at.text[..t.span.start].rsplit('\n').next().is_some_and(|before| before.trim().is_empty());
+            return first.then(|| implemented(at, x)).flatten().or_else(|| field_given(at, tokens, t.span.start, x));
+        }
+        Token::UpperIdent(x) | Token::QualUpper(x) => (x.as_str(), false),
+        Token::QualLower(x) => (x.as_str(), true),
+        _ => return None,
+    };
+    let segments: Vec<&str> = path.split('.').collect();
+    // the segment the cursor is in, and the path up to it
+    let mut end = t.span.start;
+    let mut upto = segments.len();
+    for (i, x) in segments.iter().enumerate() {
+        end += x.len();
+        if at.offset <= end {
+            upto = i + 1;
+            break;
+        }
+        end += 1;
+    }
+    if lower && upto == segments.len() {
+        return None;
+    }
+    let mut wanted: Vec<String> = segments[..upto].iter().map(|x| x.to_string()).collect();
+    // what `use P as A` calls a module
+    for w in tokens.windows(4) {
+        if let [Token::Use, Token::UpperIdent(p) | Token::QualUpper(p), Token::LowerIdent(a), Token::UpperIdent(alias)] = [&w[0].node, &w[1].node, &w[2].node, &w[3].node] {
+            if a == "as" && *alias == wanted[0] {
+                wanted.splice(0..1, p.split('.').map(String::from));
+                break;
+            }
+        }
+    }
+    let module = wanted.join(".");
+    // (a module of the package, by its path in it, as its own `use`s write it)
+    if let Some(m) = at.pkg.read.modules.iter().position(|m| m.path.join(".") == module && !m.path.is_empty()) {
+        return Some(Home::Module(m, (0, 0)));
+    }
+    if let Some(home) = in_module(at, &module, |_, _| Some((0, 0))) {
+        return Some(home);
+    }
+    // the type of the constructor after it: declared where that is
+    if upto + 1 != segments.len() {
+        return None;
+    }
+    let after = t.span.start + path.rfind('.')? + 1;
+    let index = &at.facts.index;
+    let o = index.in_module(at.module).find(|o| o.span.0 == after)?;
+    let home = home_of(at, meaning(index, o))?;
+    let span = declared(text_at(at, &home), segments[upto - 1], Kind::Type)?;
+    Some(moved_to(home, span))
 }
 
 /// The module of the package that `module`, as [`external`] names one,
@@ -347,13 +506,15 @@ fn uri_for(disk: &Path, docs: &HashMap<PathBuf, String>) -> String {
 /// process (the notebook).
 pub fn definition_home(at: &At) -> Option<Home> {
     let index = &at.facts.index;
-    let o = occ_at(index, at.module, at.offset)?;
-    home_of(at, meaning(index, &o))
+    let Some(o) = occ_at(index, at.module, at.offset) else { return unnamed_home(at) };
+    home_of(at, meaning(index, &o)).or_else(|| unnamed_home(at))
 }
 
 pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
     let index = &at.facts.index;
-    let Some(o) = occ_at(index, at.module, at.offset) else { return Value::Null };
+    let Some(o) = occ_at(index, at.module, at.offset) else {
+        return unnamed_home(at).map_or(Value::Null, |home| Value::Array(vec![location(at, &home, docs)]));
+    };
     // (a `use` that brings a type and the derive of its name goes to both)
     let mut meant = vec![meaning(index, &o)];
     let derive = |u: usize| index.info.get(&u).map(|i| i.kind).or_else(|| external(at, u).map(|e| e.2)) == Some(Kind::Derive);
@@ -362,7 +523,10 @@ pub fn definition(at: &At, docs: &HashMap<PathBuf, String>) -> Value {
             meant.push(other.unique);
         }
     }
-    let homes: Vec<Value> = meant.into_iter().filter_map(|u| home_of(at, u)).map(|home| location(at, &home, docs)).collect();
+    let mut homes: Vec<Value> = meant.into_iter().filter_map(|u| home_of(at, u)).map(|home| location(at, &home, docs)).collect();
+    if homes.is_empty() {
+        homes.extend(unnamed_home(at).map(|home| location(at, &home, docs)));
+    }
     if homes.is_empty() { Value::Null } else { Value::Array(homes) }
 }
 

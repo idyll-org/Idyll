@@ -1494,3 +1494,171 @@ fn a_type_an_alias_renames_is_shown_as_the_file_writes_it() {
     assert!(home.ends_with("Mut/Array.idl"), "{hints}");
     s.stop();
 }
+
+/// Where going to the definition of `word`, as it is first written on the
+/// first line of `path` that has `line_has`, lands: each place's file, and
+/// the line there, trimmed.
+fn gone_to(s: &mut Server, path: &Path, line_has: &str, word: &str) -> Vec<(PathBuf, String)> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (line, at) = text.lines().enumerate().find(|(_, l)| l.contains(line_has)).unwrap_or_else(|| panic!("{line_has:?} in {}", path.display()));
+    // (the word as a whole: `map` in `mapped = L.map` is the second)
+    let name = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let whole = |i: usize| {
+        let before = line_has[..i].chars().next_back();
+        let after = line_has[i + word.len()..].chars().next();
+        !(word.starts_with(name) && before.is_some_and(name)) && !(word.ends_with(name) && after.is_some_and(name))
+    };
+    let i = line_has.match_indices(word).map(|(i, _)| i).find(|&i| whole(i)).unwrap_or_else(|| panic!("{word:?} in {line_has:?}"));
+    let column = at.find(line_has).unwrap() + i;
+    s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri(path), "languageId": "idyll", "version": 1, "text": text } }));
+    let places = s.ask("textDocument/definition", json!({ "textDocument": { "uri": uri(path) }, "position": { "line": line, "character": column } }));
+    s.tell("textDocument/didClose", json!({ "textDocument": { "uri": uri(path) } }));
+    s.kept.clear();
+    places
+        .as_array()
+        .map(|ps| {
+            ps.iter()
+                .map(|p| {
+                    let file = PathBuf::from(p["uri"].as_str().expect("a file").trim_start_matches("file://"));
+                    let to = p["range"]["start"]["line"].as_u64().expect("a line") as usize;
+                    let there = std::fs::read_to_string(&file).expect("the place reads");
+                    (file, there.lines().nth(to).unwrap_or("").trim().to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Each of `cases` gone to from a file under `from`: (the file, the line,
+/// the word) and where it lands, under `to` (the file, and what the line
+/// there starts with).
+fn goes_where_declared(s: &mut Server, from: &Path, to: &Path, cases: &[(&str, &str, &str, &str, &str)]) {
+    for &(file, line_has, word, home, starts) in cases {
+        let places = gone_to(s, &from.join(file), line_has, word);
+        let found = places.iter().any(|(f, l)| f.ends_with(to.join(home).strip_prefix("/").unwrap_or(&to.join(home))) && l.starts_with(starts));
+        assert!(found, "`{word}` in {file} ({line_has:?}) should go to {home}, at {starts:?}: went to {places:?}");
+    }
+}
+
+/// What a module of Std uses from the others, as it is in each place a
+/// module of Std is opened from: the copy going to a definition lands in,
+/// and the repository. (A name another module of Std gave was taken for
+/// whatever Std, read as a dependency of itself, had at its number.)
+#[cfg(unix)]
+#[test]
+fn going_to_a_definition_from_inside_std_lands_where_std_declares_it() {
+    let cache = scratch("std-inside-cache");
+    let mut s = Server::start_with("std-inside", &[("XDG_CACHE_HOME", &cache), ("HOME", &cache)]);
+    s.edit("Main", "f : Int -> Bool\nf n = intNe n 2\n");
+    let place = s.at("textDocument/definition", "Main", 1, 7, json!({}));
+    let first = PathBuf::from(place[0]["uri"].as_str().expect("a file").trim_start_matches("file://"));
+    // (opening one writes them all)
+    assert_eq!(s.opened(&first), Vec::<Value>::new());
+    let copy = first.ancestors().nth(2).expect("the copy").to_path_buf();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lib/Std/src").canonicalize().unwrap();
+    let cases = [
+        // a type, a constructor and a function of another module
+        ("Collections/Mut/Vector.idl", "last : {a : Type} -> Vector a -> (Maybe", "Maybe", "Maybe.idl", "data Maybe"),
+        ("Collections/Mut/Vector.idl", "| otherwise = Buffer", "Buffer", "Collections/Mut/Vector.idl", "data Vector"),
+        ("Collections/HashMap.idl", "if fst (arrayAt", "fst", "Tuple.idl", "fst"),
+        ("Collections/HashMap.idl", "use Std.Tuple (fst", "fst", "Tuple.idl", "fst"),
+        // what the prelude gives on
+        ("Char.idl", "use Std.Bool (not)", "not", "Bool.idl", "not"),
+        // a native
+        ("Collections/Mut/Vector.idl", "fromArray xs = Buffer (M.thaw xs) (arrayLen", "arrayLen", "Collections/Array.idl", "arrayLen"),
+        ("Collections/Mut/Array.idl", "thaw xs = marrayThaw", "marrayThaw", "Collections/Mut/Array.idl", "marrayThaw"),
+        // a trait, and its method
+        ("Char.idl", "use Std.Ordering (Ordering)", "Ordering)", "Ordering.idl", "data Ordering"),
+        // what is built in
+        ("Char.idl", "charLt x y = intLt", "intLt", "Prelude.idl", "--"),
+        ("Char.idl", "charLe x y = if intLt (charCode y) (charCode x) then False", "False", "Prelude.idl", "--"),
+        // a guard's `otherwise`, and the type a constructor is written with
+        ("Char.idl", "| otherwise = Nothing", "otherwise", "Bool.idl", "otherwise"),
+        ("Collections/Mut/HashMap.idl", "withCapacity n = HashMap.Table (M.new (capacityFor n) Slot.Empty", "Slot", "Collections/Mut/HashMap.idl", "data Slot"),
+        ("Collections/Mut/HashMap.idl", "withCapacity n = HashMap.Table (M.new (capacityFor n) Slot.Empty", "Empty", "Collections/Mut/HashMap.idl", "data Slot"),
+        // a method an instance gives, and a field a record is made with
+        ("Collections/Graph.idl", "hash g = combine", "hash", "Hash.idl", "hash :"),
+        ("Test/Fuzz.idl", "thorough = Config { runs = 1000, seed = 20261013, shrinks", "shrinks", "Test/Property.idl", "record Config"),
+        // a module, by its path and by what it is called
+        ("Collections/Mut/Vector.idl", "use Std.Collections.Mut.Array as M", "Array", "Collections/Mut/Array.idl", "-- Mutable arrays"),
+        ("Collections/Mut/Vector.idl", "data Vector (a : Type) = Buffer (M.Array", "M.", "Collections/Mut/Array.idl", "-- Mutable arrays"),
+    ];
+    for dir in [&copy, &repository] {
+        goes_where_declared(&mut s, dir, dir, &cases);
+    }
+    s.stop();
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// Every kind of name Std gives, gone to from a package of the user's,
+/// outside the repository.
+#[cfg(unix)]
+#[test]
+fn going_to_a_definition_std_gives_lands_where_it_is_declared() {
+    let cache = scratch("std-kinds-cache");
+    let kinds = "\
+use Std.Collections.List as L
+use Std.Collections.Mut.Array as M
+use Std.Ref (Ref, newRef)
+use Std.Cmp (Ord, compare)
+use Std.Ordering (Ordering)
+use Ordering.*
+
+maybe : Maybe Int
+maybe = Just 1
+
+mapped : List Int
+mapped = L.map (\\x -> x + 1) #[1, 2]
+
+ordered : {a : Type} -> Ord a => a -> a -> Ordering
+ordered x y = compare x y
+
+same : Ordering
+same = Equal
+
+made : Int -> Ref Int ! Mut
+made n = newRef n
+
+fresh : Int -> M.Array Int
+fresh n = M.marrayNew n 0
+
+good : Bool
+good = otherwise and True
+
+lt : Bool
+lt = intLt 1 2
+";
+    let mut s = Server::start_files("std-kinds", &[("XDG_CACHE_HOME", &cache), ("HOME", &cache)], &[("Kinds.idl", kinds)]);
+    let src = s.dir.join("src");
+    let mut copy = None;
+    for _ in 0..2 {
+        let place = gone_to(&mut s, &src.join("Kinds.idl"), "maybe = Just 1", "Just");
+        copy = place.first().map(|(f, _)| f.parent().expect("the copy").to_path_buf());
+    }
+    let copy = copy.expect("Std is gone to");
+    let cases = [
+        ("Kinds.idl", "maybe : Maybe Int", "Maybe", "Maybe.idl", "data Maybe"),
+        ("Kinds.idl", "maybe = Just 1", "Just", "Maybe.idl", "data Maybe"),
+        ("Kinds.idl", "mapped : List Int", "List", "Collections/List.idl", "data List"),
+        ("Kinds.idl", "mapped = L.map", "map", "Collections/List.idl", "map"),
+        ("Kinds.idl", "mapped = L.map (\\x -> x + 1)", "+", "Ops.idl", "(+)"),
+        ("Kinds.idl", "ordered : {a : Type} -> Ord a", "Ord", "Cmp.idl", "trait PartialOrd a => Ord"),
+        ("Kinds.idl", "ordered x y = compare", "compare", "Cmp.idl", "compare"),
+        ("Kinds.idl", "same = Equal", "Equal", "Ordering.idl", "data Ordering"),
+        ("Kinds.idl", "made : Int -> Ref Int", "Ref", "Ref.idl", "Ref"),
+        ("Kinds.idl", "made n = newRef", "newRef", "Ref.idl", "newRef"),
+        ("Kinds.idl", "fresh n = M.marrayNew", "marrayNew", "Collections/Mut/Array.idl", "marrayNew"),
+        ("Kinds.idl", "good = otherwise and", "otherwise", "Bool.idl", "otherwise"),
+        ("Kinds.idl", "good = otherwise and True", "and", "Prelude.idl", "--"),
+        ("Kinds.idl", "good = otherwise and True", "True", "Prelude.idl", "--"),
+        ("Kinds.idl", "lt = intLt", "intLt", "Prelude.idl", "--"),
+        ("Kinds.idl", "good : Bool", "Bool", "Prelude.idl", "--"),
+        ("Kinds.idl", "maybe : Maybe Int", "Int", "Prelude.idl", "--"),
+        ("Kinds.idl", "use Std.Collections.List as L", "List", "Collections/List.idl", "--"),
+        ("Kinds.idl", "use Std.Collections.List as L", "Std", "Lib.idl", "--"),
+        ("Kinds.idl", "mapped = L.map", "L.", "Collections/List.idl", "--"),
+    ];
+    goes_where_declared(&mut s, &src, &copy, &cases);
+    s.stop();
+    let _ = std::fs::remove_dir_all(&cache);
+}
