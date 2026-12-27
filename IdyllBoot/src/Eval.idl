@@ -85,25 +85,25 @@ forceHead t v unfold =
           | V.rowIsEmpty r -> forceHead t ty unfold
           | otherwise -> v
         _ -> v)
-    Opaque u n sp ->
-      -- a constructor of natural numbers, or their addition: a sum
-      (if (M.member u (getRef t.ctors) or (unfold and M.member u (getRef t.transparent))) and hasNatRole (natRole t u)
-        then (case natOf t u sp unfold of
+    Opaque u n sp -- a constructor of natural numbers, or their addition: a sum
+
+      | (M.member u (getRef t.ctors) or (unfold and M.member u (getRef t.transparent))) and hasNatRole (natRole t u) ->
+        case natOf t u sp unfold of
           Just r -> forceHead t r unfold
-          Nothing -> v)
-        -- a recursive definition that terminates, applied to enough to choose
-        -- a right-hand side; or a definition named before its value was known
-        -- (the prelude's, in a dependency's exported right-hand side)
-        else if unfold
-          then -- (but not given data, while it is judged: see `mayUnfold`)
-          (if M.member u (getRef t.transparent) and mayUnfold t sp
-            then (case unfoldDef t u sp of
-              Just r -> forceHead t r unfold
-              Nothing -> v)
-            else (case M.lookup u (T.globals t) of
-              Just g -> forceHead t (applySpine t g sp) unfold
-              Nothing -> v))
-          else v)
+          Nothing -> v
+      -- a recursive definition that terminates, applied to enough to choose
+      -- a right-hand side; or a definition named before its value was known
+      -- (the prelude's, in a dependency's exported right-hand side)
+      | unfold ->
+        -- (but not given data, while it is judged: see `mayUnfold`)
+        if M.member u (getRef t.transparent) and mayUnfold t sp
+          then (case unfoldDef t u sp of
+            Just r -> forceHead t r unfold
+            Nothing -> v)
+          else (case M.lookup u (T.globals t) of
+            Just g -> forceHead t (applySpine t g sp) unfold
+            Nothing -> v)
+      | otherwise -> v
     Unsup why -> let _ = T.unsupported t why in v
     _ -> v
 
@@ -2402,19 +2402,19 @@ isStill t c around =
         (head, args) ->
           let still =
                 (case head of
-                  Core.Opaque u x ->
-                    if M.member u (getRef t.ctors)
-                      then True
-                      else if givesInstance t u
-                        then (case madeWithIn t u around of { Nil -> True; k :: rest -> False })
-                        else -- (what is taken out of an instance was worked out as that was
-                        -- made; and what is no recursive definition, before anything
-                        -- here)
-                        let method = (case methodField t u of { Just k -> 1; Nothing -> 0 })
-                        in (case args of {
-                          Nil -> lacksJ (definition t u); a :: more ->
-                            False }) or (case takes t u of {
-                          Just n -> V.lengthL args < n + method; Nothing -> False })
+                  Core.Opaque u x
+                    | M.member u (getRef t.ctors) -> True
+                    | givesInstance t u ->
+                      case madeWithIn t u around of { Nil -> True; k :: rest -> False }
+                    | otherwise ->
+                      -- (what is taken out of an instance was worked out as that was
+                      -- made; and what is no recursive definition, before anything
+                      -- here)
+                      let method = (case methodField t u of { Just k -> 1; Nothing -> 0 })
+                      in (case args of {
+                        Nil -> lacksJ (definition t u); a :: more ->
+                          False }) or (case takes t u of {
+                        Just n -> V.lengthL args < n + method; Nothing -> False })
                   _ ->
                     (case args of {
                       Nil

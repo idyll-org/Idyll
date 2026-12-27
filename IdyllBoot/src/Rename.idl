@@ -857,16 +857,15 @@ renameUse r (Use public path glob alias names) =
     Just (Space k p) -> complain r
     Just (Module m) ->
       let c = current r
-      in let _ =
-               (case alias of
-                 Just a
-                   | c >= 0 ->
-                     let cm = getMod r c
-                     in setMod r c { cm | moAliases = M.insert a m cm.moAliases }
-                   | otherwise -> ()
-                 Nothing -> ())
-      in -- everything it gives, unless it has an alias or a list
-      let wanted =
+          _ =
+            (case alias of
+              Just a
+                | c >= 0 ->
+                  let cm = getMod r c in setMod r c { cm | moAliases = M.insert a m cm.moAliases }
+                | otherwise -> ()
+              Nothing -> ())
+          -- everything it gives, unless it has an alias or a list
+          wanted =
             (case names of
               Just ns -> ns
               Nothing
@@ -1404,14 +1403,12 @@ renameTerm r Term.Hole = Hole
 renameTerm r (Goal n) = HTerm.Goal n
 renameTerm r Inf = HTerm.Inf
 renameTerm r (Term.Lit l) = HTerm.Lit l
-renameTerm r (Var x) =
-  -- `otherwise` is `True`, unless it has been defined to be something else
-  if x == "otherwise" and isNothingM (lookup r x)
-    then HTerm.Lit (Lit.Bool True)
-    -- `includeStr` with no path, unless something of that name is in scope
-    else if x == "includeStr" and isNothingM (lookup r x)
-      then let _ = complain r in HTerm.Lit (Str "")
-      else let i = useName r x in HTerm.Var i (takeMeanings r)
+-- `otherwise` is `True`, unless it has been defined to be something else
+renameTerm r (Var x)
+  | x == "otherwise" and isNothingM (lookup r x) = HTerm.Lit (Lit.Bool True)
+  -- `includeStr` with no path, unless something of that name is in scope
+  | x == "includeStr" and isNothingM (lookup r x) = let _ = complain r in HTerm.Lit (Str "")
+  | otherwise = let i = useName r x in HTerm.Var i (takeMeanings r)
 renameTerm r (App f a)
   | isIncludeStr r f = includeStr r a
   | otherwise =
@@ -1538,10 +1535,12 @@ handlerClauses r Nil = Nil
 handlerClauses r (Clause op params body :: rest) =
   -- `return` is not a name
   let o = (if op == "return" then Nothing else Just (useName r op))
-  in -- each parameter's annotation sees those before it, as a lambda's does
-  let _ = push r
-  in let ps = clauseParams (bindParams r params)
-  in let b = renameTerm r body in let _ = pop r in HHandler o ps b :: handlerClauses r rest
+      -- each parameter's annotation sees those before it, as a lambda's does
+      _ = push r
+      ps = clauseParams (bindParams r params)
+      b = renameTerm r body
+      _ = pop r
+  in HHandler o ps b :: handlerClauses r rest
 
 clauseParams : List BoundParam -> List HParam
 clauseParams Nil = Nil
@@ -2606,46 +2605,46 @@ renamePart
   -> Maybe HModule ! Renames
 renamePart name modules deps first root visMentioned siblings =
   let r = newRn ()
-  in let _ = setRef r.rPackage name
-  in let all = lifted r modules 0
-  in let ms = pairsOf all
-  in let _ = setRef r.rVisMentioned visMentioned
-  in let _ =
-           setRef r.rMods (appendL (newMods all) (appendL (siblingMods siblings) (depMods deps 1)))
-  in let _ = setRef r.rDeps (depNames deps)
-  in let _ = takeAllNames r (siblingPairs siblings)
-  in let _ = takeAllNames r deps
-  in let _ = (if getRef r.rNext < first then setRef r.rNext first else ())
-  in let _ = (if getRef r.rNext < firstUser then setRef r.rNext firstUser else ())
-  in let own = getRef r.rNext
-  in let p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram })
-  in -- for the sake of one-liners, a root that is nothing but `let ... in
-  -- body` is taken as those declarations and that body
-  let rootDecls =
+      _ = setRef r.rPackage name
+      all = lifted r modules 0
+      ms = pairsOf all
+      _ = setRef r.rVisMentioned visMentioned
+      _ = setRef r.rMods (appendL (newMods all) (appendL (siblingMods siblings) (depMods deps 1)))
+      _ = setRef r.rDeps (depNames deps)
+      _ = takeAllNames r (siblingPairs siblings)
+      _ = takeAllNames r deps
+      _ = (if getRef r.rNext < first then setRef r.rNext first else ())
+      _ = (if getRef r.rNext < firstUser then setRef r.rNext firstUser else ())
+      own = getRef r.rNext
+      p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram })
+      -- for the sake of one-liners, a root that is nothing but `let ... in
+      -- body` is taken as those declarations and that body
+      rootDecls =
         (if root
           then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> ds; (ds, e) -> ds })
           else p.decls)
-  in let rootBody =
-           (if root
-             then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> Just e; (ds, e) -> e })
-             else Nothing)
-  in let bound = bindModules r ms 0 rootDecls
-  in -- what their `use`s bring: the prelude's own first, if it is among
-  -- them, since what it gives is in scope in the rest. Then all of them
-  -- twice, since a `@pub use` may give on what another module's `use`
-  -- brings it; only the second time reports
-  let prelude = preludeModule r
-  in let _ =
-           (case prelude of
-             Just i
-               | i < lengthL ms ->
-                 let mark = getRef r.rErrs
-                 in let _ = enter r i
-                 in let _ = useAll r (case nth ms i of { Just (path, p) -> p.uses; Nothing -> Nil })
-                 in let _ = leave r in setRef r.rErrs mark
-               | otherwise -> ()
-             Nothing -> ())
-  in let _ = setPrelude r (preludeScope r prelude)
+      rootBody =
+        (if root
+          then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> Just e; (ds, e) -> e })
+          else Nothing)
+      bound = bindModules r ms 0 rootDecls
+      -- what their `use`s bring: the prelude's own first, if it is among
+      -- them, since what it gives is in scope in the rest. Then all of them
+      -- twice, since a `@pub use` may give on what another module's `use`
+      -- brings it; only the second time reports
+      prelude = preludeModule r
+      _ =
+        (case prelude of
+          Just i
+            | i < lengthL ms ->
+              let mark = getRef r.rErrs
+                  _ = enter r i
+                  _ = useAll r (case nth ms i of { Just (path, p) -> p.uses; Nothing -> Nil })
+                  _ = leave r
+              in setRef r.rErrs mark
+            | otherwise -> ()
+          Nothing -> ())
+      _ = setPrelude r (preludeScope r prelude)
   in let mark = getRef r.rErrs
          _ = useModules r ms 0
          _ = setRef r.rErrs mark

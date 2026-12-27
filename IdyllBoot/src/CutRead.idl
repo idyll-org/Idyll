@@ -107,9 +107,9 @@ tokensFrom text i n acc
                      Nothing -> Nothing)
               else if isAlpha c or c == 95
                 then let e = wordEnd text i
-                     in let name = S.slice text i e
-                     in -- a symbol: `idyll:Json@1.2.0/parse."x'"`
-                     if name == "idyll" and byteAt text e == 58
+                         name = S.slice text i e
+                     -- a symbol: `idyll:Json@1.2.0/parse."x'"`
+                     in if name == "idyll" and byteAt text e == 58
                        then (case symbolAt text i of
                          Just (s, j) -> tokensFrom text j n (Sym s :: acc)
                          Nothing -> Nothing)

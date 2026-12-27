@@ -96,10 +96,12 @@ lookedAt p sure =
           ccAt = newRef Nothing,
           ccDescs = newRef M.empty
         }
-  in -- what each `def` gives its continuation, first: a jump is checked
-  -- against it
-  let _ = givesOf c p.pgDefs
-  in let _ = eachDef c p p.pgDefs in let _ = eachVal c p.pgVals in getRef c.ccErrors
+      -- what each `def` gives its continuation, first: a jump is checked
+      -- against it
+      _ = givesOf c p.pgDefs
+      _ = eachDef c p p.pgDefs
+      _ = eachVal c p.pgVals
+  in getRef c.ccErrors
 
 defsBy : List Def -> Map String Def -> Map String Def ! Div
 defsBy Nil acc = acc
@@ -159,17 +161,14 @@ eachDef : Ck -> Program -> List Def -> () ! Checks
 eachDef c p Nil = ()
 eachDef c p (d :: rest) =
   let _ = enter c d
-  in -- (the entry's is what is printed)
-  let entry =
+      -- (the entry's is what is printed)
+      entry =
         (case p.pgEntry of { Just e -> symbolText e == symbolText d.dfSymbol; Nothing -> False })
-  in let dest = (if entry and p.pgAnswerStr then Known Str else Dest.Result)
-  in let env =
-           Scope {
-             scVars = bndsInto d.dfParams M.empty,
-             scConts = firstCont d dest,
-             scHalt = Nothing
-           }
-  in let _ = statement c d.dfBody env (newRef Nil) in eachDef c p rest
+      dest = (if entry and p.pgAnswerStr then Known Str else Dest.Result)
+      env =
+        Scope { scVars = bndsInto d.dfParams M.empty, scConts = firstCont d dest, scHalt = Nothing }
+      _ = statement c d.dfBody env (newRef Nil)
+  in eachDef c p rest
 
 descsOf : List (String, String) -> Map String String -> Map String String
 descsOf Nil acc = acc
@@ -518,9 +517,9 @@ give c p held k env flows =
     Case arms -> let _ = check Ptr "what is matched on" in eachArm c arms env flows
     Consumer.Method m args conts ->
       let _ = check Ptr "what is called"
-      in let _ = producers c args env
-      in -- (what it gives back, its own code says)
-      methodConts c conts env flows
+          _ = producers c args env
+      -- (what it gives back, its own code says)
+      in methodConts c conts env flows
 
 methodConts : Ck -> List Consumer -> Scope -> Ref (List Given) -> () ! Checks
 methodConts c Nil env flows = ()
@@ -626,17 +625,17 @@ statement c s env flows =
           in callConts c f is conts env flows)
     Prim op args conts ->
       let held = heldAll c args env
-      in -- (a test given where to go either way gives neither anything)
-      let gives =
+          -- (a test given where to go either way gives neither anything)
+          gives =
             (case prim c op args held of
               Just r -> Just (if V.lengthL conts > 1 then Rep.Unit else r)
               Nothing -> Nothing)
-      in let _ =
-               (case gives of
-                 Nothing
-                   | anyToResult conts env -> push flows Unseen
-                   | otherwise -> ()
-                 Just r -> ())
+          _ =
+            (case gives of
+              Nothing
+                | anyToResult conts env -> push flows Unseen
+                | otherwise -> ()
+              Just r -> ())
       in giveAll c gives conts env flows
     Perform op args k ->
       (case M.lookup (symbolText op) c.ccOps of
@@ -685,41 +684,37 @@ callConts c f is (k :: rest) env flows =
 callCont : Ck -> Symbol -> Map String Rep -> Consumer -> Scope -> Ref (List Given) -> () ! Checks
 callCont c f is k env flows =
   let gives = results c f is (newRef Nil)
-  in let asAny = (if keeps f then Nothing else firstAsAny gives)
-  in let heldOnly = heldsOf gives
-  in -- (what it gives may differ from one alternative of it to another, as
-  -- `pick : (b : Bool) -> Of b`'s does: one of them is what is wanted, or
-  -- what that is is worked out as the program runs)
-  let wants =
+      asAny = (if keeps f then Nothing else firstAsAny gives)
+      heldOnly = heldsOf gives
+      -- (what it gives may differ from one alternative of it to another, as
+      -- `pick : (b : Bool) -> Of b`'s does: one of them is what is wanted, or
+      -- what that is is worked out as the program runs)
+      wants =
         (case k of
           MuTilde x s -> Just x.bnRep
           Consumer.Var j ->
             (case M.lookup j env.scConts of { Just (Known r) -> Just r; _ -> Nothing })
           _ -> Nothing)
-  in let _ =
-           (case wants of
-             Just w -> seenAsAny c Nothing asAny w ("what takes what " ++ symbolText f ++ " gives")
-             Nothing -> ())
-  in let held =
-           (case wants of
-             Nothing -> Nothing
-             Just (Var a) -> Nothing
-             Just w ->
-               -- (which of its ways is the one taken is not known)
-               if c.ccCertain
-                 then Nothing
-                 else if anyNone heldOnly
-                   then Nothing
-                   else -- (`()` is what is erased, too: no sign of another)
-                   let seen = somes heldOnly
-                   in let first =
-                            (case firstNonUnit seen of {
-                              Just r -> Just r; Nothing -> firstOf seen })
-                   in let chosen =
-                            (case firstFitting seen w of { Just r -> Just r; Nothing -> first })
-                   in (case chosen of
-                     Just (Var a) -> Nothing
-                     other -> other))
+      _ =
+        (case wants of
+          Just w -> seenAsAny c Nothing asAny w ("what takes what " ++ symbolText f ++ " gives")
+          Nothing -> ())
+      held =
+        (case wants of
+          Nothing -> Nothing
+          Just (Var a) -> Nothing
+          -- (which of its ways is the one taken is not known)
+          Just w
+            | c.ccCertain -> Nothing
+            | anyNone heldOnly -> Nothing
+            | otherwise ->
+              -- (`()` is what is erased, too: no sign of another)
+              let seen = somes heldOnly
+                  first = (case firstNonUnit seen of { Just r -> Just r; Nothing -> firstOf seen })
+                  chosen = (case firstFitting seen w of { Just r -> Just r; Nothing -> first })
+              in (case chosen of
+                Just (Var a) -> Nothing
+                other -> other))
   in give c Nothing held k env flows
 
 firstAsAny : List (Maybe Rep, Bool) -> Maybe Rep

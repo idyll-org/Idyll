@@ -62,13 +62,12 @@ parsedWith cfg table src =
     if literalOk src t then False else True) (Lexed.toks lx)
     then Refused
     else let written = V.filter (\(t : Tok) -> t.kind != Newline) laid.out
-         in let fixities = (case table of { Just t -> t; Nothing -> declared src written })
-         in let env =
-                  Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
-         in -- what would nest the parser deeper than the passes after it can
+             fixities = (case table of { Just t -> t; Nothing -> declared src written })
+             env = Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
+         -- what would nest the parser deeper than the passes after it can
          -- go is refused, and not parsed; and so is what, parsed, nests
          -- deeper than that (see `Depth`)
-         if D.tooDeepToParse src written (\(op : String) -> groupsRight op fixities)
+         in if D.tooDeepToParse src written (\(op : String) -> groupsRight op fixities)
            then Refused
            else case top env 0 0 of
              No -> Refused

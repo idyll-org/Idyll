@@ -1076,27 +1076,26 @@ termAlts
 termAlts w Nil lvl whole o test = ()
 termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
   let n = V.lengthL vs
-  in let _ =
-           (case h of {
-             Con c ->
-               setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); Head.Bool b ->
-               () })
-  in let fact =
-           (case (h, test) of
-             (Head.Bool True, Just (yes, no)) -> Just yes
-             (Head.Bool False, Just (yes, no)) -> Just no
-             _ -> Nothing)
-  in -- (each once: only whether one said it is asked)
-  let pushed =
+      _ =
+        (case h of {
+          Con c ->
+            setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); Head.Bool b ->
+            () })
+      fact =
+        (case (h, test) of
+          (Head.Bool True, Just (yes, no)) -> Just yes
+          (Head.Bool False, Just (yes, no)) -> Just no
+          _ -> Nothing)
+      -- (each once: only whether one said it is asked)
+      pushed =
         (case fact of
           Just f
             | anyFactIs f (getRef w.wFacts) -> False
             | otherwise -> let _ = setRef w.wFacts (f :: getRef w.wFacts) in True
           Nothing -> False)
-  in let _ = under w n o body lvl
-  in let _ = (if pushed then setRef w.wFacts (dropOne (getRef w.wFacts)) else ())
-  in let _ =
-           (case h of { Con c -> setRef w.wSplits (dropOne (getRef w.wSplits)); Head.Bool b -> () })
+      _ = under w n o body lvl
+      _ = (if pushed then setRef w.wFacts (dropOne (getRef w.wFacts)) else ())
+      _ = (case h of { Con c -> setRef w.wSplits (dropOne (getRef w.wSplits)); Head.Bool b -> () })
   in termAlts w rest lvl whole o test
 
 anyFactIs : Fact -> List Fact -> Bool
@@ -2037,9 +2036,9 @@ orderOf (l :: rest) fs =
 keyOf : Graph -> Int -> Ref (List Int) -> Ref Int -> Core -> Int -> Maybe String ! Checks
 keyOf g lvl free parts c0 depth =
   let _ = setRef parts (getRef parts + 1)
-  in let c = E.bareC c0
-  in -- (what is around it would not be found again)
-  let fine =
+      c = E.bareC c0
+      -- (what is around it would not be found again)
+      fine =
         (case E.spineC c of
           (Opaque u x, args) ->
             (case aroundFirst g u args of

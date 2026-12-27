@@ -764,16 +764,16 @@ parseManifest text dir =
 manifestStatement : Pm -> Statement -> Pm ! Div
 manifestStatement pm0 st =
   let line = st.stText
-  in let wrong = (case st.stFault of { Just f -> Just f; Nothing -> malformed line })
-  in let pm1 = { pm0 | pmLine = st.stLine }
-  in let inh = pm1.pmInherits
-  in let pm =
-           (case wrong of
-             Just why -> problem { pm1 | pmInherits = { inh | inMalformed = True } } why
-             Nothing -> pm1)
-  in -- (one that is not closed is still taken for the section it names, so
+      wrong = (case st.stFault of { Just f -> Just f; Nothing -> malformed line })
+      pm1 = { pm0 | pmLine = st.stLine }
+      inh = pm1.pmInherits
+      pm =
+        (case wrong of
+          Just why -> problem { pm1 | pmInherits = { inh | inMalformed = True } } why
+          Nothing -> pm1)
+  -- (one that is not closed is still taken for the section it names, so
   -- that what is under it is not told off for being somewhere else)
-  if S.startsWith "[" line
+  in if S.startsWith "[" line
     then (let section = header line
               pm2 = checkSection { pm | pmSection = section } section
           in if section == "package"
@@ -1075,10 +1075,10 @@ loadManifest dir =
                             { m0 | mProblems = snoc m0.mProblems ("a package's manifest is `Idyll.toml`; this one is `" ++ (case P.fileName file of {
                               Just n -> n; Nothing -> file }) ++ "`") }
                           Just e -> m0)
-                  in let read = (if inh.inMalformed then False else True)
-                  in -- (a virtual workspace has no name to be one, and what a line
-                  -- that could not be read would have said is not known)
-                  let m2 =
+                      read = (if inh.inMalformed then False else True)
+                      -- (a virtual workspace has no name to be one, and what a line
+                      -- that could not be read would have said is not known)
+                      m2 =
                         (if m1.mIsPackage and read and (if isPackageName m1.mName
                           then False
                           else True)
@@ -1087,13 +1087,13 @@ loadManifest dir =
                               "is `" ++ better ++ "` rather than `" ++ m1.mName ++ "`"; Nothing ->
                               "starts with a capital letter, and has only letters and digits after it" })) }
                           else m1)
-                  in let m3 =
-                           (if inh.inVersion or (if L.isEmpty inh.inDeps then False else True)
-                             then inherit m2 dir inh
-                             else m2)
-                  in -- the version names the package's cache files and its symbols,
+                      m3 =
+                        (if inh.inVersion or (if L.isEmpty inh.inDeps then False else True)
+                          then inherit m2 dir inh
+                          else m2)
+                  -- the version names the package's cache files and its symbols,
                   -- so it is a release, `1.2.0` or `1.2.0-rc.1`, and nothing else
-                  Ok (Just (if m3.mIsPackage and read and (if isPackageVersion m3.mVersion
+                  in Ok (Just (if m3.mIsPackage and read and (if isPackageVersion m3.mVersion
                     then False
                     else True)
                     then { m3 | mProblems = snoc m3.mProblems ("`" ++ escapeDebug m3.mVersion ++ "` is not a version: a package's version is a release, like `0.1.0`") }

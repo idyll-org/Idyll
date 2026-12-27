@@ -95,39 +95,34 @@ actual c _ = c.backend
 @pub
 @terminating
 holds : Cfg -> Cond -> Maybe Bool
-holds c (Word w) =
-  if w == "unix" or w == "windows"
-    then Just (family c == w)
-    else if w == "debug" or w == "release"
-      then Just (c.profile == w)
-      else if w == "test"
-        then Just c.test
-        -- a key that is asked about with a value, bare
-        else if w == "os" or w == "arch" or w == "family" or w == "profile" or w == "backend" or w == "feature"
-          then Nothing
-          -- any other word is a flag
-          else Just (hasFlag c w)
+holds c (Word w)
+  | w == "unix" or w == "windows" = Just (family c == w)
+  | w == "debug" or w == "release" = Just (c.profile == w)
+  | w == "test" = Just c.test
+  -- a key that is asked about with a value, bare
+  | w == "os" or w == "arch" or w == "family" or w == "profile" or w == "backend" or w == "feature" =
+    Nothing
+  -- any other word is a flag
+  | otherwise = Just (hasFlag c w)
 holds c (Value key v) =
   case known key of -- a key the build does not know is a flag, `feature=gpu` among them
     Nothing -> Just (hasFlag c (key ++ "=" ++ v))
     -- a value the key can never have
     Just allowed
       | elemS v allowed -> Just (actual c key == v)
+      -- no such combination
       | otherwise -> Nothing
-holds c (Call f args) =
-  -- (every argument read, so that an error in any is found)
-  if f == "all"
-    then allOf c args True
-    else if f == "any"
-      then anyOf c args False
-      else if f == "not"
-        then (case args of
-          one :: Nil ->
-            (case holds c one of { Just b -> Just (if b then False else True); Nothing -> Nothing })
-          -- `not` takes exactly one
-          _ -> Nothing)
-        -- no such combination
-        else Nothing
+-- (every argument read, so that an error in any is found)
+holds c (Call f args)
+  | f == "all" = allOf c args True
+  | f == "any" = anyOf c args False
+  | f == "not" =
+    case args of
+      one :: Nil ->
+        (case holds c one of { Just b -> Just (if b then False else True); Nothing -> Nothing })
+      -- `not` takes exactly one
+      _ -> Nothing
+  | otherwise = Nothing
 
 @terminating
 allOf : Cfg -> List Cond -> Bool -> Maybe Bool

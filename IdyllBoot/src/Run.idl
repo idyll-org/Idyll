@@ -190,21 +190,19 @@ record Said = { sdOut : String, sdErr : String, sdCode : Int }
 saidOf : Pr.Output -> Bool -> Maybe String -> Said ! Div
 saidOf out ranMain ty =
   let marked = lastIndex answerMark out.stdout 0 Nothing
-  in let printed0 = (case marked of { Just at -> S.slice out.stdout 0 at; Nothing -> out.stdout })
-  in let answer =
-           (case marked of {
-             Just at -> Just (S.drop out.stdout (at + S.byteLength answerMark)); Nothing ->
-               Nothing })
-  in let exited = S.endsWith exitMark printed0
-  in let printed =
-           (if exited
-             then S.slice printed0 0 (S.byteLength printed0 - S.byteLength exitMark)
-             else printed0)
-  in let lines =
-           L.filter (\(l : String) -> if buildLine l then False else True) (S.lines out.stderr)
-  in let lastSaid = lastSaying lines
-  in -- what it came to: an answer, an exit of its own, or a stop
-  let came =
+      printed0 = (case marked of { Just at -> S.slice out.stdout 0 at; Nothing -> out.stdout })
+      answer =
+        (case marked of {
+          Just at -> Just (S.drop out.stdout (at + S.byteLength answerMark)); Nothing -> Nothing })
+      exited = S.endsWith exitMark printed0
+      printed =
+        (if exited
+          then S.slice printed0 0 (S.byteLength printed0 - S.byteLength exitMark)
+          else printed0)
+      lines = L.filter (\(l : String) -> if buildLine l then False else True) (S.lines out.stderr)
+      lastSaid = lastSaying lines
+      -- what it came to: an answer, an exit of its own, or a stop
+      came =
         (if out.status == 0
           then (case answer of { Just a -> "value"; Nothing -> "opaque" })
           else if exited
@@ -216,36 +214,34 @@ saidOf out ranMain ty =
                   | otherwise -> "stopped"
                 Nothing -> "exited")
               else "exited")
-  in let why =
-           (case lastSaid of {
-             Just l -> (case P.stripPrefix "error: " l of { Just w -> w; Nothing -> l }); Nothing ->
-               "" })
-  in let errLines = (if came == "stopped" then dropLastSaying lines else lines)
-  in let text =
-           (case ty of
-             Just t ->
-               let head =
-                     (if ranMain
-                       then ""
-                       else (case answer of {
-                         Just a
-                           | came == "value" -> a ++ " "
-                           | otherwise -> ""; Nothing -> "" }) ++ ": " ++ t ++ "\n")
-               in let tail =
-                        (if came == "stopped"
-                          then "(stopped: " ++ why ++ ")\n"
-                          else if came == "exited" and (if ranMain then False else True)
-                            then "(exited with " ++ showInt out.status ++ ")\n"
-                            else if came == "failed"
-                              then "(could not be run: " ++ why ++ ")\n"
-                              else "")
-               in let all = head ++ tail
-               in if S.endsWith "\n" all then S.slice all 0 (S.byteLength all - 1) else all
-             Nothing -> "")
-  in let code =
-           (if came == "exited"
-             then out.status % 256
-             else if came == "stopped" or came == "failed" then 1 else 0)
+      why =
+        (case lastSaid of {
+          Just l -> (case P.stripPrefix "error: " l of { Just w -> w; Nothing -> l }); Nothing ->
+            "" })
+      errLines = (if came == "stopped" then dropLastSaying lines else lines)
+      text =
+        (case ty of
+          Just t ->
+            let head =
+                  (if ranMain
+                    then ""
+                    else (case answer of {
+                      Just a
+                        | came == "value" -> a ++ " "
+                        | otherwise -> ""; Nothing -> "" }) ++ ": " ++ t ++ "\n")
+                tail =
+                  (if came == "stopped"
+                    then "(stopped: " ++ why ++ ")\n"
+                    else if came == "exited" and (if ranMain then False else True)
+                      then "(exited with " ++ showInt out.status ++ ")\n"
+                      else if came == "failed" then "(could not be run: " ++ why ++ ")\n" else "")
+                all = head ++ tail
+            in if S.endsWith "\n" all then S.slice all 0 (S.byteLength all - 1) else all
+          Nothing -> "")
+      code =
+        (if came == "exited"
+          then out.status % 256
+          else if came == "stopped" or came == "failed" then 1 else 0)
   in Said {
     sdOut = printed ++ (if text == "" then "" else text ++ "\n"),
     sdErr = (if L.isEmpty errLines then "" else S.join "\n" errLines ++ "\n"),

@@ -195,14 +195,14 @@ piecesFrom s base end closed holes k from out =
               start = base + from,
               stop = base + open
             }
-      in let out2 = push out piece
-      in let hole = Tok { kind = Error, start = base + open, stop = base + close }
-      in let out3 =
-               if isBlankText s open close
-                 then push out2 hole
-                 else lexFrom (stringSlice s open close) (base + open) 0 out2
-      in -- a `${` never closed: the string ends with it
-      if k + 1 == V.len holes and close >= stringByteLength s
+          out2 = push out piece
+          hole = Tok { kind = Error, start = base + open, stop = base + close }
+          out3 =
+            if isBlankText s open close
+              then push out2 hole
+              else lexFrom (stringSlice s open close) (base + open) 0 out2
+      -- a `${` never closed: the string ends with it
+      in if k + 1 == V.len holes and close >= stringByteLength s
         then wrong out3
         else piecesFrom s base end closed holes (k + 1) close out3
 

@@ -681,28 +681,29 @@ interleave
   -> (List HData, List Int, List (HGroup (HBind, Bool, Bool))) ! {Mut, Div}
 interleave ds gs =
   let nd = lengthL ds
-  in let ng = lengthL gs
-  in let plain = mapL plainGroup gs
-  in let groupOf = groupPlaces plain 0 M.empty
-  in -- (of an overloaded name, only the meaning it was renamed to, here and in
-  -- the groups' needs: `scc_module_with` clears `MEANINGS` before it)
-  let mentions = mapL (\(d : HData) -> dataUniques False d) ds
+      ng = lengthL gs
+      plain = mapL plainGroup gs
+      groupOf = groupPlaces plain 0 M.empty
+      -- (of an overloaded name, only the meaning it was renamed to, here and in
+      -- the groups' needs: `scc_module_with` clears `MEANINGS` before it)
+      mentions = mapL (\(d : HData) -> dataUniques False d) ds
   in if anyMentioned groupOf mentions
     then let dataOf = ownersOf ds 0 M.empty
-         in -- nodes: the data types, then the groups
-         let groupNode = \(g : Int) -> nd + g
-         in let n = nd + ng
-         in let dataNeedsL = dataNodeNeeds groupOf groupNode dataOf mentions 0
-         in let groupNeedsL = groupNodeNeeds groupOf groupNode dataOf plain 0
-         in let needs = indexed (appendL dataNeedsL groupNeedsL)
-         in let places =
-                  indexed (appendL (mapL (\(m : Uniques) -> maxPlace groupOf m) mentions) (mapL (\(g
-                     : Int) ->
-                    2 * g + 1) (upTo ng)))
-         in let done = newRef (M.empty : Map Int Bool)
-         in let order = kahn n needs places done Nil
-         in let byData = indexed ds
-         in let byGroup = indexed gs in placed nd byData byGroup order 0 Nil Nil Nil
+             -- nodes: the data types, then the groups
+             groupNode = \(g : Int) -> nd + g
+             n = nd + ng
+             dataNeedsL = dataNodeNeeds groupOf groupNode dataOf mentions 0
+             groupNeedsL = groupNodeNeeds groupOf groupNode dataOf plain 0
+             needs = indexed (appendL dataNeedsL groupNeedsL)
+             places =
+               indexed (appendL (mapL (\(m : Uniques) -> maxPlace groupOf m) mentions) (mapL (\(g
+                  : Int) ->
+                 2 * g + 1) (upTo ng)))
+             done = newRef (M.empty : Map Int Bool)
+             order = kahn n needs places done Nil
+             byData = indexed ds
+             byGroup = indexed gs
+         in placed nd byData byGroup order 0 Nil Nil Nil
     else (ds, mapL (\(d : HData) -> 0) ds, gs)
 
 plainGroup : HGroup (HBind, Bool, Bool) -> HGroup HBind ! {Mut, Div}

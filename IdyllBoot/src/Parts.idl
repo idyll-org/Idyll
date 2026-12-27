@@ -42,47 +42,47 @@ intSet xs = M.keys (L.foldl (\(m : Map Int Bool) (x : Int) -> M.insert x True m)
 parts : String -> List (List String) -> List String -> List Part ! {Mut, Div}
 parts package paths texts =
   let n = L.length paths
-  in let joined = L.map (S.join ".") paths
-  in let modules =
-           L.map (S.join ".") (L.filter (\(p : List String) ->
-             if L.isEmpty p then False else True) paths)
-  in let edgeList =
-           L.map (\(i : Int) ->
-             let text = nthOr "" texts i
-             in L.filter (\(j : Int) ->
-               if j == i
-                 then False
-                 else if package == "Std" and nthOr "" joined j == "Prelude"
-                   then True
-                   else if L.isEmpty (nthOr Nil paths j)
-                     then namesRoot text package modules
-                     else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n)
-  in let edges = M.fromList (L.zip (countFrom 0 n) edgeList)
-  in let comps = tarjan edges n
-  in -- each module's place in an order where it comes after those it imports
-  let rank =
+      joined = L.map (S.join ".") paths
+      modules =
+        L.map (S.join ".") (L.filter (\(p : List String) ->
+          if L.isEmpty p then False else True) paths)
+      edgeList =
+        L.map (\(i : Int) ->
+          let text = nthOr "" texts i
+          in L.filter (\(j : Int) ->
+            if j == i
+              then False
+              else if package == "Std" and nthOr "" joined j == "Prelude"
+                then True
+                else if L.isEmpty (nthOr Nil paths j)
+                  then namesRoot text package modules
+                  else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n)
+      edges = M.fromList (L.zip (countFrom 0 n) edgeList)
+      comps = tarjan edges n
+      -- each module's place in an order where it comes after those it imports
+      rank =
         L.foldl (\(m : Map Int Int) (ic : (Int, List Int)) ->
           (case ic of {
             (i, c) ->
               L.foldl (\(m2 : Map Int Int) (x : Int) ->
                 M.insert x i m2) m c })) M.empty (L.zip (countFrom 0 (L.length comps)) comps)
-  in -- the root's part takes in every part that reaches it
-  let reaches = reaching edges n (M.insert 0 True M.empty)
-  in let kept =
-           L.filter (\(c : List Int) ->
-             if L.any (\(m : Int) -> M.member m reaches) c then False else True) comps
-  in let merged =
-           comps
-             |> L.filter (\(c : List Int) -> L.any (\(m : Int) -> M.member m reaches) c)
-             |> L.concat
-             |> intSet
-  in let all = L.append kept (merged :: Nil)
-  in let partOf =
-           L.foldl (\(m : Map Int Int) (kc : (Int, List Int)) ->
-             (case kc of {
-               (k, c) ->
-                 L.foldl (\(m2 : Map Int Int) (x : Int) ->
-                   M.insert x k m2) m c })) M.empty (L.zip (countFrom 0 (L.length all)) all)
+      -- the root's part takes in every part that reaches it
+      reaches = reaching edges n (M.insert 0 True M.empty)
+      kept =
+        L.filter (\(c : List Int) ->
+          if L.any (\(m : Int) -> M.member m reaches) c then False else True) comps
+      merged =
+        comps
+          |> L.filter (\(c : List Int) -> L.any (\(m : Int) -> M.member m reaches) c)
+          |> L.concat
+          |> intSet
+      all = L.append kept (merged :: Nil)
+      partOf =
+        L.foldl (\(m : Map Int Int) (kc : (Int, List Int)) ->
+          (case kc of {
+            (k, c) ->
+              L.foldl (\(m2 : Map Int Int) (x : Int) ->
+                M.insert x k m2) m c })) M.empty (L.zip (countFrom 0 (L.length all)) all)
   in partsOut paths edges rank partOf all 0 (L.length all) Nil
 
 partsOut

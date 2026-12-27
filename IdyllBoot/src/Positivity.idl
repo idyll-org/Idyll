@@ -258,14 +258,13 @@ positive t l v0 target =
         Row r ->
           positiveAll t l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))) target
         BoxTy g a -> positive t l a target
-        Opaque u n sp ->
-          (if isType target u
-            then notInArguments t l sp target
-            else if M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos)
-              -- (deciding which parameters a type may be widened in, the
-              -- other type's own that it may be)
-              then nestedPositive t l (M.lookup u (polarities t (tableOf target))) sp 0 target found
-              else Just found)
+        Opaque u n sp
+          | isType target u -> notInArguments t l sp target
+          | M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos) ->
+            -- (deciding which parameters a type may be widened in, the
+            -- other type's own that it may be)
+            nestedPositive t l (M.lookup u (polarities t (tableOf target))) sp 0 target found
+          | otherwise -> Just found
         Rigid k n sp
           | isParam target k -> notInArguments t l sp target
           | otherwise -> Just found

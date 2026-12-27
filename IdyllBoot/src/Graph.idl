@@ -129,9 +129,9 @@ visit bd path =
 visitManifest : Bd -> String -> Maybe Manifest -> Outcome Int ! Builds
 visitManifest bd canon manifest =
   let here = P.join canon "Idyll.toml"
-  in -- what it has to say, said before what stops it: a misspelt key is
-  -- often why
-  let _ =
+      -- what it has to say, said before what stops it: a misspelt key is
+      -- often why
+      _ =
         (case manifest of
           Just m ->
             L.forEach (\(w : String) ->
@@ -140,14 +140,14 @@ visitManifest bd canon manifest =
                 then ()
                 else setRef bd.bdWarnings (L.append (getRef bd.bdWarnings) (said :: Nil))) m.mWarnings
           Nothing -> ())
-  in let problem =
-           (case manifest of
-             Just m
-               | m.mIsPackage ->
-                 if L.isEmpty m.mProblems then Nothing else Just (S.join "; " m.mProblems)
-               | otherwise ->
-                 Just (canon ++ " is a workspace with no package of its own: build its members with `--workspace`, or one of them with `-p NAME`")
-             Nothing -> Nothing)
+      problem =
+        (case manifest of
+          Just m
+            | m.mIsPackage ->
+              if L.isEmpty m.mProblems then Nothing else Just (S.join "; " m.mProblems)
+            | otherwise ->
+              Just (canon ++ " is a workspace with no package of its own: build its members with `--workspace`, or one of them with `-p NAME`")
+          Nothing -> Nothing)
   in case problem of
     Just msg -> Stopped (diag msg here "here")
     Nothing ->

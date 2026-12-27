@@ -455,33 +455,32 @@ ctorSig t d params c sig indices shape =
           in (case slotsOf t sigV (T.typesList params) Nil of
             (binders, ty, types) ->
               let n = V.lengthL d.hparams
-              in let u = idUnique d.hname
-              in let forced =
-                       (case ty of
-                         Opaque v name sp
-                           | v == u and V.lengthL sp == n + indices and atParams sp shape.sParamsAt 0 n ->
-                             rigidLevels (dropS n sp)
-                           | otherwise -> let _ = err t "CtorResult" in Nil
-                         Error -> Nil
-                         _ -> let _ = err t "CtorResult" in Nil)
-              in let implicit = leadingImplicit binders
-              in let _ =
-                       (if allErased t (takeS implicit binders) and noImplicit (dropS implicit binders)
-                         then ()
-                         else err t "CtorImplicit")
-              in let fields = slotFields t d c binders forced shape.sFields
-              in let fields2 =
-                       (case ty of
-                         Opaque v name sp
-                           | v == u ->
-                             V.appendL fields (indexFields c (dropS n sp) (V.lengthL types))
-                           | otherwise -> fields
-                         _ -> fields)
-              in -- a field that holds a type of the constructor's own that its
-              -- result does not show may be shared, where it says no grade
-              let shared =
+                  u = idUnique d.hname
+                  forced =
+                    (case ty of
+                      Opaque v name sp
+                        | v == u and V.lengthL sp == n + indices and atParams sp shape.sParamsAt 0 n ->
+                          rigidLevels (dropS n sp)
+                        | otherwise -> let _ = err t "CtorResult" in Nil
+                      Error -> Nil
+                      _ -> let _ = err t "CtorResult" in Nil)
+                  implicit = leadingImplicit binders
+                  _ =
+                    (if allErased t (takeS implicit binders) and noImplicit (dropS implicit binders)
+                      then ()
+                      else err t "CtorImplicit")
+                  fields = slotFields t d c binders forced shape.sFields
+                  fields2 =
+                    (case ty of
+                      Opaque v name sp
+                        | v == u -> V.appendL fields (indexFields c (dropS n sp) (V.lengthL types))
+                        | otherwise -> fields
+                      _ -> fields)
+                  -- a field that holds a type of the constructor's own that its
+                  -- result does not show may be shared, where it says no grade
+                  shared =
                     sharedSlots t binders (hiddenIn t (slotLevels binders) ty) (V.appendL (falses extra) (writtenGrades sig))
-              in let sigC2 = (if anyTrue shared then sharedFields sigC shared else sigC)
+                  sigC2 = (if anyTrue shared then sharedFields sigC shared else sigC)
               in (sigC2, implicit, V.lengthL binders - implicit, { shape | sFields = fields2 })))
 
 slotsOf

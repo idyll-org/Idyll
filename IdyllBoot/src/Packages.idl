@@ -223,27 +223,27 @@ importEach : Tc -> Ctx -> List Package -> Ctx ! Checks
 importEach t ctx Nil = ctx
 importEach t ctx (p :: rest) =
   let ctx2 = importConstants t ctx p.pkConstants
-  in let tb = p.pkTables
-  in let _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors))
-  in let _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas))
-  in let _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams))
-  in let _ = T.setCovariant t (insertAll tb.tCovariant (T.covariantOf t))
-  in let _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs))
-  in let _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos))
-  in let _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos))
-  in let _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives))
-  in let _ = T.setDtors t (insertAll tb.tDtors (T.dtorsOf t))
-  in let _ = T.setCodatas t (insertAll tb.tCodatas (T.codatasOf t))
-  in -- (what `check_module` takes of each dependency: its hints, with the
-  -- names a type shows them by, its traits and its instances' fields; and
-  -- what its renamer would have handed on of its traits)
-  let _ = setRef t.hints (insertAll (truesOf p.pkHints) (getRef t.hints))
-  in let _ = setRef t.hintNames (insertAll p.pkHints (getRef t.hintNames))
-  in let _ = setRef t.traits (insertAll (trueEach p.pkTraits) (getRef t.traits))
-  in let _ = setRef t.instanceFields (insertAll p.pkInstanceFields (getRef t.instanceFields))
-  in let _ = setRef t.supers (insertAll p.pkSupers (getRef t.supers))
-  in let _ = setRef t.methods (insertAll (firstsOf p.pkMethods) (getRef t.methods))
-  in let _ = setRef t.methodNames (insertAll (secondsOf p.pkMethods) (getRef t.methodNames))
+      tb = p.pkTables
+      _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors))
+      _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas))
+      _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams))
+      _ = T.setCovariant t (insertAll tb.tCovariant (T.covariantOf t))
+      _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs))
+      _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos))
+      _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos))
+      _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives))
+      _ = T.setDtors t (insertAll tb.tDtors (T.dtorsOf t))
+      _ = T.setCodatas t (insertAll tb.tCodatas (T.codatasOf t))
+      -- (what `check_module` takes of each dependency: its hints, with the
+      -- names a type shows them by, its traits and its instances' fields; and
+      -- what its renamer would have handed on of its traits)
+      _ = setRef t.hints (insertAll (truesOf p.pkHints) (getRef t.hints))
+      _ = setRef t.hintNames (insertAll p.pkHints (getRef t.hintNames))
+      _ = setRef t.traits (insertAll (trueEach p.pkTraits) (getRef t.traits))
+      _ = setRef t.instanceFields (insertAll p.pkInstanceFields (getRef t.instanceFields))
+      _ = setRef t.supers (insertAll p.pkSupers (getRef t.supers))
+      _ = setRef t.methods (insertAll (firstsOf p.pkMethods) (getRef t.methods))
+      _ = setRef t.methodNames (insertAll (secondsOf p.pkMethods) (getRef t.methodNames))
   in importEach t ctx2 rest
 
 importConstants : Tc -> Ctx -> List Imported -> Ctx ! Checks
@@ -682,21 +682,21 @@ bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
         (case M.lookup u ctx.names of
           Just (Local level) ->
             let b = T.binderAt ctx level
-            in let closedTy = close ctx (quote t ctx.lvl b.bTy)
-            in -- its right-hand side, as it was written (closed over the
-            -- definitions before it, by their names): not what it computes to,
-            -- which takes in all it uses
-            let written =
+                closedTy = close ctx (quote t ctx.lvl b.bTy)
+                -- its right-hand side, as it was written (closed over the
+                -- definitions before it, by their names): not what it computes to,
+                -- which takes in all it uses
+                written =
                   (case (g, w) of
                     (NonRec b1, Just (name, rhsCore)) ->
                       Just (closeAt ctx level level (zonked sols rhsCore))
                     _ -> Nothing)
-            in let value =
-                     (if b.bInfo == Defined
-                       then (case written of
-                         Just c -> Just c
-                         Nothing -> Just (close ctx (quote t ctx.lvl (valueAt t ctx level))))
-                       else Nothing)
+                value =
+                  (if b.bInfo == Defined
+                    then (case written of
+                      Just c -> Just c
+                      Nothing -> Just (close ctx (quote t ctx.lvl (valueAt t ctx level))))
+                    else Nothing)
             in Imported {
               cUnique = u,
               cName = idText x,
@@ -764,11 +764,11 @@ emptyPackage =
 link : Checked -> List Package -> Checked ! Checks
 link ck deps =
   let own = ck.ckCompiled
-  in let t = ck.ckTc
-  in let base = own.pkCode.cdBase
-  in let packages = V.snoc deps own
-  in -- each package's definitions get the slots after those before it
-  case slotsOf packages base M.empty Nil of
+      t = ck.ckTc
+      base = own.pkCode.cdBase
+      packages = V.snoc deps own
+  -- each package's definitions get the slots after those before it
+  in case slotsOf packages base M.empty Nil of
     (slots, offsets) ->
       let lets = linkedLets packages offsets slots
           recs = linkedRecDefs packages offsets slots
@@ -776,18 +776,18 @@ link ck deps =
         Nothing -> ck
         Just (body0, ty) ->
           let at = base + V.lengthL own.pkCode.cdLets
-          in let body = relocate own (lastOf offsets base) slots at body0
-          in let program = wrapAll body lets
-          in -- a recursive definition inside another has a type that may
-          -- mention the variables of the one it is in, which have moved as
-          -- its body's have
-          -- the root's own constants, which its checker has not seen
-          -- when it is linked from its compiled package alone: without
-          -- them, what its recursive definitions answer has no type to
-          -- lower by
-          let known = (if anyUnknown t own.pkConstants then V.snoc deps own else deps)
-          in let _ = importPackages t ck.ckCtx known
-          in let _ = declareLocals t packages offsets
+              body = relocate own (lastOf offsets base) slots at body0
+              program = wrapAll body lets
+              -- a recursive definition inside another has a type that may
+              -- mention the variables of the one it is in, which have moved as
+              -- its body's have
+              -- the root's own constants, which its checker has not seen
+              -- when it is linked from its compiled package alone: without
+              -- them, what its recursive definitions answer has no type to
+              -- lower by
+              known = (if anyUnknown t own.pkConstants then V.snoc deps own else deps)
+              _ = importPackages t ck.ckCtx known
+              _ = declareLocals t packages offsets
           in { ck |
             ckProgram = Just program,
               ckRecDefs = recs,

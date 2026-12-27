@@ -811,17 +811,14 @@ repByHead ty s v0 =
     Pi n i g it d c -> Just Ptr
     BoxTy g a -> Just Ptr
     Value.Comp a e -> Just (repAs ty s a)
-    Opaque u n sp ->
-      if u == anyU or u == heapU
-        then Just Any
-        else if isData ty u
-          then Just Ptr
-          -- a codata value is an object, as a closure is
-          else if M.member u (T.codatasOf ty.tyTc)
-            then Just Ptr
-            else if nativeIsType ty u
-              then Just Ptr
-              else if isEffect ty u then Just TRep.Erased else fieldRepOf ty (Opaque u n sp)
+    Opaque u n sp
+      | u == anyU or u == heapU -> Just Any
+      | isData ty u -> Just Ptr
+      -- a codata value is an object, as a closure is
+      | M.member u (T.codatasOf ty.tyTc) -> Just Ptr
+      | nativeIsType ty u -> Just Ptr
+      | isEffect ty u -> Just TRep.Erased
+      | otherwise -> fieldRepOf ty (Opaque u n sp)
     Rigid l n sp
       | allApps sp ->
         if l < s.sCtx.lvl then Just (familyAt ty s l (slotTy s l) sp) else Just Computed
@@ -1680,45 +1677,41 @@ walkArgs ty s told wrapped constructor theirs held (a :: rest) i st =
   in case known ty s st.wsT of
     Pi name ic grade it dom cod ->
       let zero = isZeroGrade ty grade
-      in let n = former ty dom
-      in let isFormer = (case n of { Just k -> True; Nothing -> False })
-      in let v0 =
-               (if isFormer or (case cod of { Closure e b -> C.mentions b 0 })
-                 then eval ty.tyTc s.sCtx.env a
-                 else Error)
-      in let v1 = (if constructor and isFormer then dataIn ty s v0 else v0)
-      in let out0 =
-               { st.wsOut | wkArgs = V.snoc st.wsOut.wkArgs (if isFormer
-                 then Desc
-                 else rep ty s dom) }
-      in let isWrapped = (case nthOf wrapped i of { Just True -> True; _ -> False })
-      in let st1 =
-               (if (if isFormer
-                 then False
-                 else (if zero then False else (if isWrapped then False else True)))
-                 then (case here of
-                   Just (logical, hc)
-                     | (if constructor
-                       then st.wsOfValue
-                       else True) and converts ty s.sCtx.lvl dom ->
-                       { st | wsOut = { out0 | wkWraps = V.snoc out0.wkWraps (i, logical, dom) } }
-                     | otherwise -> { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom }
-                   Nothing -> { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom })
-                 else { st | wsOut = out0 })
-      in let st2 =
-               (case here of
-                 Just (hd, hc) -> { st1 | wsPlain = apply ty.tyTc hc v1 }
-                 Nothing -> st1)
-      in -- (a record with a family in it that computes)
-      let recorded = (if constructor or isFormer then Nothing else toldRecord ty s dom a)
-      in let st3 =
-               (case recorded of
-                 Just toldV ->
-                   { st2 | wsMarked = (case st2.wsMarked of {
-                     Just m -> Just m; Nothing -> Just (text ty s a) }) }
-                 Nothing -> st2)
-      in let v2 = (case recorded of { Just toldV -> toldV; Nothing -> v1 })
-      in let given = (if isFormer then fst (repOfKind ty s v2 dom) else Desc)
+          n = former ty dom
+          isFormer = (case n of { Just k -> True; Nothing -> False })
+          v0 =
+            (if isFormer or (case cod of { Closure e b -> C.mentions b 0 })
+              then eval ty.tyTc s.sCtx.env a
+              else Error)
+          v1 = (if constructor and isFormer then dataIn ty s v0 else v0)
+          out0 =
+            { st.wsOut | wkArgs = V.snoc st.wsOut.wkArgs (if isFormer then Desc else rep ty s dom) }
+          isWrapped = (case nthOf wrapped i of { Just True -> True; _ -> False })
+          st1 =
+            (if (if isFormer
+              then False
+              else (if zero then False else (if isWrapped then False else True)))
+              then (case here of
+                Just (logical, hc)
+                  | (if constructor then st.wsOfValue else True) and converts ty s.sCtx.lvl dom ->
+                    { st | wsOut = { out0 | wkWraps = V.snoc out0.wkWraps (i, logical, dom) } }
+                  | otherwise -> { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom }
+                Nothing -> { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom })
+              else { st | wsOut = out0 })
+          st2 =
+            (case here of
+              Just (hd, hc) -> { st1 | wsPlain = apply ty.tyTc hc v1 }
+              Nothing -> st1)
+          -- (a record with a family in it that computes)
+          recorded = (if constructor or isFormer then Nothing else toldRecord ty s dom a)
+          st3 =
+            (case recorded of
+              Just toldV ->
+                { st2 | wsMarked = (case st2.wsMarked of {
+                  Just m -> Just m; Nothing -> Just (text ty s a) }) }
+              Nothing -> st2)
+          v2 = (case recorded of { Just toldV -> toldV; Nothing -> v1 })
+          given = (if isFormer then fst (repOfKind ty s v2 dom) else Desc)
       in (case (if i >= theirs and isUnknown given
         then (if canTell ty given told then False else True)
         else False) of
@@ -2860,22 +2853,22 @@ shownCtors : Typer -> Scope -> Value -> List Int -> List ShownCtor ! Checks
 shownCtors ty s v Nil = Nil
 shownCtors ty s v (c :: rest) =
   let name = (case ctorInfo ty c of { Just i -> i.ciName; Nothing -> "" })
-  in -- (each asked of the type anew)
-  let fresh1 = freshened ty s v
-  in let here =
-           (case ctorFields ty s c fresh1 of
-             Just fields ->
-               let marked = freshened ty s (markedOf ty s fresh1)
-               in let held = (case ctorFields ty s c marked of { Just hs -> hs; Nothing -> Nil })
-               in let heldReps = repsOf ty s held
-               in let erased = erasedFields ty c
-               in ShownCtor {
-                 scUnique = c,
-                 scName = name,
-                 scFields = shownFieldsOf ty erased fields 0,
-                 scHeld = heldReps
-               } :: Nil
-             Nothing -> Nil)
+      -- (each asked of the type anew)
+      fresh1 = freshened ty s v
+      here =
+        (case ctorFields ty s c fresh1 of
+          Just fields ->
+            let marked = freshened ty s (markedOf ty s fresh1)
+                held = (case ctorFields ty s c marked of { Just hs -> hs; Nothing -> Nil })
+                heldReps = repsOf ty s held
+                erased = erasedFields ty c
+            in ShownCtor {
+              scUnique = c,
+              scName = name,
+              scFields = shownFieldsOf ty erased fields 0,
+              scHeld = heldReps
+            } :: Nil
+          Nothing -> Nil)
   in V.appendL here (shownCtors ty s v rest)
 
 repsOf : Typer -> Scope -> List Value -> List TRep ! Checks
@@ -3327,16 +3320,15 @@ tyOf ty s c =
       (case inner of
         Lam x body ->
           let domV = eval ty.tyTc s.sCtx.env dom
-          in let under = bindIn s x domV
-          in let bodyTy = (case tyOf ty under body of { Just v -> v; Nothing -> Error })
-          in -- with what calling it performs: a row of nothing known if that is
-          -- not known
-          let row =
+              under = bindIn s x domV
+              bodyTy = (case tyOf ty under body of { Just v -> v; Nothing -> Error })
+              -- with what calling it performs: a row of nothing known if that is
+              -- not known
+              row =
                 (case effectsOf ty under body Nil of { Just r -> V.rowValue r; Nothing -> Error })
-          in let cod = Closure s.sCtx.env (quote ty.tyTc under.sCtx.lvl (comp ty.tyTc bodyTy row))
-          in let gr =
-                   V.polyValue (V.polyConstant (case grade of { Just gg -> gg; Nothing -> G.any }))
-          in let inType = V.polyValue (V.polyConstant G.any)
+              cod = Closure s.sCtx.env (quote ty.tyTc under.sCtx.lvl (comp ty.tyTc bodyTy row))
+              gr = V.polyValue (V.polyConstant (case grade of { Just gg -> gg; Nothing -> G.any }))
+              inType = V.polyValue (V.polyConstant G.any)
           in Just (Pi x Explicit gr inType domV cod)
         -- what comes out of the box
         Unbox e -> Just (eval ty.tyTc s.sCtx.env dom)

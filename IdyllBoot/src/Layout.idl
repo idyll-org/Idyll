@@ -320,14 +320,13 @@ closedByIn ctx ms j
 open : Int -> Bool -> Tok -> Vector Marked -> Int -> St -> (Int, St) ! Div
 open c byIn at ms i st =
   case st.stack of
-    ctx :: rest ->
-      if c > ctx.col
-        then (i + 1, push (virtual st VLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
-        else if not byIn
-          then indent c at ms i (virtual (virtual st VLBrace at) VRBrace at)
-          -- a `let` nested no further right: an error, and the block around it is
-          -- given up
-          else (i + 1, pop (wrong st))
+    ctx :: rest
+      | c > ctx.col ->
+        (i + 1, push (virtual st VLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
+      | not byIn -> indent c at ms i (virtual (virtual st VLBrace at) VRBrace at)
+      -- a `let` nested no further right: an error, and the block around it is
+      -- given up
+      | otherwise -> (i + 1, pop (wrong st))
     Nil
       | c > 0 ->
         (i + 1, push (virtual st VLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
@@ -346,34 +345,28 @@ nextIs k ms i =
     Nothing -> Nothing
 
 token : Tok -> Vector Marked -> Int -> St -> (Int, St) ! Div
-token t ms i st =
-  if t.kind == RBrace
-    then closeExplicit t ms i st
-    -- `let {`: a block written out, but one a later `in` still closes
-    else if t.kind == Let
-      then (case nextIs LBrace ms i of
-        Just lb -> (i + 2, group (emit (emit st t) lb) Brace True)
-        Nothing -> plain t ms i st)
-      else if t.kind == LBrace
-        then (i + 1, group (emit st t) Brace False)
-        -- `#[`: a sequence literal, with layout suspended until its `]`
-        else if t.kind == Hash
-          then (case nextIs LBracket ms i of
-            Just lb -> (i + 2, group (emit (emit st t) lb) Seq False)
-            Nothing -> plain t ms i st)
-          else if t.kind == LBracket
-            then (i + 1, group (emit st t) Bracket False)
-            else if t.kind == LParen
-              then (i + 1, group (emit st t) Paren False)
-              else if t.kind == RBracket
-                then (i + 1, emit (closeGroup (\(o : Opened) -> o == Seq or o == Bracket) t st) t)
-                else if t.kind == RParen
-                  then (i + 1, emit (closeGroup (\(o : Opened) -> o == Paren) t st) t)
-                  -- a `,` separates the items of the group it is in, never of a block: the
-                  -- blocks opened since the item began are over
-                  else if t.kind == Comma
-                    then plain t ms i (if hasExplicit st.stack then closeAbove t st else st)
-                    else plain t ms i st
+token t ms i st
+  | t.kind == RBrace = closeExplicit t ms i st
+  -- `let {`: a block written out, but one a later `in` still closes
+  | t.kind == Let =
+    case nextIs LBrace ms i of
+      Just lb -> (i + 2, group (emit (emit st t) lb) Brace True)
+      Nothing -> plain t ms i st
+  | t.kind == LBrace = (i + 1, group (emit st t) Brace False)
+  -- `#[`: a sequence literal, with layout suspended until its `]`
+  | t.kind == Hash =
+    case nextIs LBracket ms i of
+      Just lb -> (i + 2, group (emit (emit st t) lb) Seq False)
+      Nothing -> plain t ms i st
+  | t.kind == LBracket = (i + 1, group (emit st t) Bracket False)
+  | t.kind == LParen = (i + 1, group (emit st t) Paren False)
+  | t.kind == RBracket =
+    (i + 1, emit (closeGroup (\(o : Opened) -> o == Seq or o == Bracket) t st) t)
+  | t.kind == RParen = (i + 1, emit (closeGroup (\(o : Opened) -> o == Paren) t st) t)
+  -- a `,` separates the items of the group it is in, never of a block: the
+  -- blocks opened since the item began are over
+  | t.kind == Comma = plain t ms i (if hasExplicit st.stack then closeAbove t st else st)
+  | otherwise = plain t ms i st
 
 -- A token that opens and closes nothing but, if it is an `in`, the `let`
 -- waiting for it.

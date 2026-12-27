@@ -888,29 +888,29 @@ block p = orElse (laidOut p) (braces p)
 dataItem : P Item
 dataItem e i n =
   let unit = via (both (just LParen) (just RParen)) (\x -> Term.Lit Lit.Unit)
-  in let parenthesised = mapP tupleTerm (parens (sepBy True False term (just Comma)))
-  in let field =
-           choice (via (namedAny (Upper :: Lower :: QualUpper :: QualLower :: Nil)) var :: via (just TypeKeyword) (\t ->
-             Universe) :: unit :: parenthesised :: Nil)
-  in let name = orElse upper (parens constructor)
-  in -- a constructor's attributes: its `@cfg`s, which say whether it is one
-  -- at all, and any other, for a derive to read, which go with it
-  let ctor =
+      parenthesised = mapP tupleTerm (parens (sepBy True False term (just Comma)))
+      field =
+        choice (via (namedAny (Upper :: Lower :: QualUpper :: QualLower :: Nil)) var :: via (just TypeKeyword) (\t ->
+          Universe) :: unit :: parenthesised :: Nil)
+      name = orElse upper (parens constructor)
+      -- a constructor's attributes: its `@cfg`s, which say whether it is one
+      -- at all, and any other, for a derive to read, which go with it
+      ctor =
         bind (both ctorAttrs (both name (many field))) (\p ->
           case p of { ((cfgs, others), (c, fs)) -> kept cfgs (c, Fields fs, others) })
-  in let ctors = right (just Eq) (sepBy True False ctor (just Bar))
-  in let sig =
-           bind (both ctorAttrs (both (left name (just Colon)) term)) (\p ->
-             case p of { ((cfgs, others), (c, ty)) -> kept cfgs (c, Ctor.Sig ty, others) })
-  in let sigs = items sig
-  in let body =
-           via (optional (orElse (via ctors (\cs ->
-             (True, cs))) (via (right (just Where) (orElse (braces sigs) (laidOut sigs))) (\cs ->
-             (False, cs))))) (\b ->
-             case b of { Just (fs, cs) -> (fs, justs cs); Nothing -> (False, Nil) })
-  in -- `codata T where D : T -> a`: a type of destructors, each written
-  -- with its whole type, the value observed its first explicit argument
-  let keyword = orElse (via (just Kind.Data) (\t -> False)) (via (just Codata) (\t -> True))
+      ctors = right (just Eq) (sepBy True False ctor (just Bar))
+      sig =
+        bind (both ctorAttrs (both (left name (just Colon)) term)) (\p ->
+          case p of { ((cfgs, others), (c, ty)) -> kept cfgs (c, Ctor.Sig ty, others) })
+      sigs = items sig
+      body =
+        via (optional (orElse (via ctors (\cs ->
+          (True, cs))) (via (right (just Where) (orElse (braces sigs) (laidOut sigs))) (\cs ->
+          (False, cs))))) (\b ->
+          case b of { Just (fs, cs) -> (fs, justs cs); Nothing -> (False, Nil) })
+      -- `codata T where D : T -> a`: a type of destructors, each written
+      -- with its whole type, the value observed its first explicit argument
+      keyword = orElse (via (just Kind.Data) (\t -> False)) (via (just Codata) (\t -> True))
   in (bind (both (both (both (both (both here keyword) upper) (many typeParam)) (optional (right (just Colon) term))) body) (\p ->
     case p of
       (((((at, co), name2), params), kind), (fs, cs)) ->
@@ -1271,18 +1271,18 @@ buildKept cfg a rest nested p =
     Item.Effect ef -> buildFrom cfg Nothing rest nested { p | effects = snoc p.effects ef }
     Item.Decl d ->
       let f = definedBy d
-      in let p2 =
-               { p | vis = (case a.avis of {
-                 Just v -> snoc p.vis (f, v); Nothing -> p.vis }), terminating = (if a.aterm
-                 then snoc p.terminating f
-                 else p.terminating), hints = (if a.ahint
-                 then snoc p.hints f
-                 else p.hints), matchPatterns = (if a.amatch
-                 then snoc p.matchPatterns f
-                 else p.matchPatterns), decls = snoc p.decls d }
-      in -- (what C may call, by the name it calls it by; `@extract` is for a
-      -- back end of its own)
-      let p3 =
+          p2 =
+            { p | vis = (case a.avis of {
+              Just v -> snoc p.vis (f, v); Nothing -> p.vis }), terminating = (if a.aterm
+              then snoc p.terminating f
+              else p.terminating), hints = (if a.ahint
+              then snoc p.hints f
+              else p.hints), matchPatterns = (if a.amatch
+              then snoc p.matchPatterns f
+              else p.matchPatterns), decls = snoc p.decls d }
+          -- (what C may call, by the name it calls it by; `@extract` is for a
+          -- back end of its own)
+          p3 =
             (case a.aexport of {
               Just (Just c, False) ->
                 { p2 | exports = snoc p2.exports (f, c) }; Just (Nothing, False) ->
