@@ -32,6 +32,13 @@ impl At<'_> {
     fn names(&self) -> std::rc::Rc<Names> {
         self.facts.names(&self.pkg.read, self.module)
     }
+
+    /// The type of the name `u`, as this file would write it (see
+    /// [`Names::shown`]).
+    fn type_of(&self, u: usize) -> Option<String> {
+        let index = &self.facts.index;
+        names::core_type_of(&self.pkg.read, &self.facts.analysis, index, u).map(|t| self.names().shown(&t))
+    }
 }
 
 /// Module `m`'s text as the analysis read it, as Idyll: a literate
@@ -220,7 +227,7 @@ pub fn hover(at: &At) -> Value {
         let u = meaning(index, &o);
         let written = &at.text[o.span.0..o.span.1];
         let kind = index.info.get(&u).map(|i| i.kind).or_else(|| external(at, u).map(|e| e.2));
-        let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, u);
+        let ty = at.type_of(u);
         let shown_name = if names::is_operator(written) { format!("({written})") } else { written.to_string() };
         let mut out = match &ty {
             Some(t) => format!("```idyll\n{shown_name} : {t}\n```"),
@@ -312,7 +319,7 @@ fn term_type(at: &At) -> Option<((usize, usize), String)> {
     if ty.mentions_error() {
         return None;
     }
-    Some(((s - base, e - base), ty.to_string()))
+    Some(((s - base, e - base), at.names().shown(&ty)))
 }
 
 // --- going to a definition, and its uses -------------------------------------
@@ -634,7 +641,7 @@ fn in_scope(at: &At) -> Vec<Offer> {
     for (name, u) in &at.facts.analysis.module.prelude {
         // (a constructor under its type is that type's to complete)
         let Some((_, _, kind)) = index.external.get(u).filter(|_| names::is_operator(name) || !name.contains('.')) else { continue };
-        let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, *u);
+        let ty = at.type_of(*u);
         put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
     }
     if at.facts.analysis.module.package == idyllic_rename::STD {
@@ -940,7 +947,7 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
     let on: HashSet<usize> = names::given_by(&at.pkg.read).into_iter().filter(|(m, _)| *m == path).map(|(_, u)| u).collect();
     for (u, (module, name, kind)) in given {
         if (*module == path && public.contains(u)) || on.contains(u) {
-            put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+            put(name, *kind, at.type_of(*u));
         }
     }
     // a type's constructors, `Shape.Circle`
@@ -951,7 +958,7 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
         }
         for (u, c) in &index.info {
             if c.kind == Kind::Constructor && c.parent == Some(*t) {
-                put(names::short(&c.text), c.kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+                put(names::short(&c.text), c.kind, at.type_of(*u));
             }
         }
     }
@@ -959,7 +966,7 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
         for (t, _, constructors) in &p.names.types {
             if index.external.get(t).is_some_and(|(_, name, _)| name == short) && public.contains(t) {
                 for (name, u) in constructors {
-                    put(name, Kind::Constructor, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+                    put(name, Kind::Constructor, at.type_of(*u));
                 }
             }
         }
@@ -1187,14 +1194,16 @@ fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>,
             None
         } else {
             homes
-                .entry(short.clone())
+                .entry(word.to_string())
                 .or_insert_with(|| {
+                    // the alias the file writes for a type, `StArray`, else
                     // the package's own type of that name, else the one the
                     // prelude gives, else one another package does
+                    let alias = at.names().renamed.values().find(|(x, _)| x == word).map(|(_, a)| *a);
                     let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own(**u)).map(|(u, _)| *u).next();
                     let prelude = || at.facts.analysis.module.prelude.get(&short).copied();
                     let other = || index.external.iter().filter(|(_, (_, x, k))| *k == Kind::Type && *x == short).map(|(u, _)| *u).next();
-                    let u = own.or_else(prelude).or_else(other)?;
+                    let u = alias.or(own).or_else(prelude).or_else(other)?;
                     home_of(at, u).map(|h| location(at, &h, docs))
                 })
                 .clone()
