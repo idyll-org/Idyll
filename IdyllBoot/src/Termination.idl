@@ -82,9 +82,14 @@ place (Slot k p q) n =
         then Just (2 * n + p)
         else if n <= mostGaps then Just (3 * n + p * n + q) else Nothing
 
--- A variable (by level) or a number, in a comparison: `-1` a number.
-data Fact = Fact Int Int
+-- A variable (by level) or a number, in a comparison.
+data Atom = Level Int | Number Int
 
+-- What a branch knows, of a test it is under: `lo < hi` (strict), or `lo
+-- <= hi`.
+data Fact = Fact Atom Atom Bool
+
+use Atom.*
 use Fact.*
 
 -- The walk over one definition's case tree. Of its parts noted as shared,
@@ -582,23 +587,27 @@ stepped w c lvl =
           else Nothing)
     _ -> Nothing
 
--- An atom of a comparison: a variable's level, or `-1` for a number.
-atomOf : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe Int ! Checks
+-- An atom of a comparison: a variable's level, or a number.
+atomOf : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe Atom ! Checks
 atomOf w c lvl =
   case settled c of
     Core.Runtime n inner -> atomOf w inner lvl
-    Var i x -> Just (lvl - i - 1)
+    Var i x -> Just (Level (lvl - i - 1))
     _ ->
       (case number w c of
-        Just k -> Just (0 - 1)
+        Just k -> Just (Number k)
         Nothing -> Nothing)
 
-factParam : (w : Walk) -> (a : Int) -> Maybe Int ! {Mut, Div}
-factParam w a =
-  if a < 0
-    then Nothing
-    else (case originAt w (a - w.wBase) of {
-      Just (p, r) -> if r == 1 then Just p else Nothing; Nothing -> Nothing })
+factParam : (w : Walk) -> (a : Atom) -> Maybe Int ! {Mut, Div}
+factParam w (Number k) = Nothing
+factParam w (Level a) =
+  case originAt w (a - w.wBase) of
+    Just (p, r) -> if r == 1 then Just p else Nothing
+    Nothing -> Nothing
+
+isNumber : (a : Atom) -> Bool
+isNumber (Number k) = True
+isNumber (Level l) = False
 
 -- What a test says where it is true, and where false.
 condition : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe (Fact, Fact) ! Checks
@@ -609,7 +618,7 @@ condition w c lvl =
       (case atomOf w a lvl of
         Just x ->
           (case atomOf w b lvl of
-            Just y -> Just (Fact x y, Fact y x)
+            Just y -> Just (Fact x y True, Fact y x False)
             Nothing -> Nothing)
         Nothing -> Nothing)
     Case s alts ->
@@ -628,28 +637,86 @@ gives b (CaseAlt (Head.Bool c) n vs body :: rest) =
   if b == c then (case body of { Core.Lit (Lit.Bool v) -> Just v; _ -> Nothing }) else gives b rest
 gives b (alt :: rest) = gives b rest
 
+-- An `Int` wraps: one past the largest is the smallest. So a step counts
+-- only where it cannot go past the end before the test stops it. Counting
+-- down by `k` under a test that `n` is above `c`, `c` (or `c + 1`, where
+-- the test is strict) less `k` must be an `Int`; counting up to a number,
+-- the same the other way. Counting up to another parameter, which may be
+-- the largest `Int`, the step must be `1` and the test strict, `i < n`.
+
+-- The largest `Int`, and the smallest.
+largest : Int
+largest = 9223372036854775807
+
+smallest : Int
+smallest = 0 - 9223372036854775807 - 1
+
+-- Whether a test around here says `p` is above a number.
 below : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}
 below w p =
-  anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> lo < 0 and factParam w hi == Just p)
+  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+    case f of { Fact lo hi strict -> isNumber lo and factParam w hi == Just p })
 
+-- Whether one says it is above a number far enough from the smallest `Int`
+-- that `p` less `k` is not past it. (None is above the largest: there,
+-- nothing is called.)
+belowBy : (w : Walk) -> (p : Int) -> (k : Int) -> Bool ! {Mut, Div}
+belowBy w p k =
+  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+    case f of
+      Fact (Number c) hi strict ->
+        factParam w hi == Just p and (if strict and c == largest
+          then True
+          else (if strict then c + 1 else c) >= smallest + k)
+      _ -> False)
+
+-- Whether one says it is below a number.
 above : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}
 above w p =
-  anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) -> factParam w lo == Just p and hi < 0)
+  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+    case f of { Fact lo hi strict -> factParam w lo == Just p and isNumber hi })
 
-underParam : (w : Walk) -> (p : Int) -> (q : Maybe Int) -> Bool ! {Mut, Div}
-underParam w p q =
-  anyFact w (getRef w.wFacts) (\(lo : Int) (hi : Int) ->
-    factParam w lo == Just p and (case q of {
-      Just qq -> factParam w hi == Just qq; Nothing ->
-        (case factParam w hi of { Just h -> True; Nothing -> False }) }))
+-- Whether one says it is below a number far enough from the largest `Int`
+-- that `p` plus `k` is not past it.
+aboveBy : (w : Walk) -> (p : Int) -> (k : Int) -> Bool ! {Mut, Div}
+aboveBy w p k =
+  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+    case f of
+      Fact lo (Number c) strict ->
+        factParam w lo == Just p and (if strict and c == smallest
+          then True
+          else (if strict then c - 1 else c) <= largest - k)
+      _ -> False)
+
+-- Whether one says it is below another parameter.
+underParam : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}
+underParam w p =
+  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+    case f of { Fact lo hi strict -> factParam w lo == Just p and isJustI (factParam w hi) })
+
+-- Whether one says, strictly, that it is below the parameter `q`, or below
+-- some other if there is none, so that `p` plus `k` is not past the largest
+-- `Int`, whatever that parameter is: where `k` is `1`.
+underParamBy : (w : Walk) -> (p : Int) -> (q : Maybe Int) -> (k : Int) -> Bool ! {Mut, Div}
+underParamBy w p q k =
+  k == 1 and anyFact w (getRef w.wFacts) (\(f : Fact) ->
+    case f of
+      Fact lo hi strict ->
+        strict and factParam w lo == Just p and (case q of
+          Just qq -> factParam w hi == Just qq
+          Nothing -> isJustI (factParam w hi)))
+
+isJustI : (m : Maybe Int) -> Bool
+isJustI (Just x) = True
+isJustI Nothing = False
 
 anyFact
    : (w : Walk)
   -> (fs : List Fact)
-  -> (p : (lo : Int) -> (hi : Int) -> Bool ! {Mut, Div})
+  -> (p : (f : Fact) -> Bool ! {Mut, Div})
   -> Bool ! {Mut, Div}
 anyFact w Nil p = False
-anyFact w (Fact lo hi :: rest) p = p lo hi or anyFact w rest p
+anyFact w (f :: rest) p = p f or anyFact w rest p
 
 nthC : (xs : List (Maybe Core)) -> (j : Int) -> Maybe Core ! Div
 nthC Nil j = Nothing
@@ -692,11 +759,17 @@ countEach w ((j, Just (p, k)) :: rest) =
   let _ =
         (if k < 0 and (if below w p then False else True)
           then setRef w.wCounted 1
-          else if k > 0 and (if above w p then False else True) and (if underParam w p Nothing
+          else if k > 0 and (if above w p then False else True) and (if underParam w p
             then False
             else True) and getRef w.wCounted == 0
             then setRef w.wCounted 2
-            else ())
+            else if getRef w.wCounted == 0
+              then (let bounded =
+                          (if k < 0
+                            then belowBy w p (0 - k)
+                            else aboveBy w p k or underParamBy w p Nothing k)
+                    in if bounded then () else setRef w.wCounted 3)
+              else ())
   in countEach w rest
 countEach w ((j, Nothing) :: rest) = countEach w rest
 
@@ -722,13 +795,15 @@ slotsSummary w m n origins params steps c total =
                        then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
                          (Just p, s) -> from (Slot 1 p 0) n 1
                          (Nothing, Just (p, kk)) ->
-                           if kk < 0 and below w p then from (Slot 1 p 0) n 2 else Nothing
+                           if kk < 0 and belowBy w p (0 - kk)
+                             then from (Slot 1 p 0) n 2
+                             else Nothing
                          _ -> Nothing)
                        else if k == 2
                          then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
                            (Just p, s) -> from (Slot 2 p 0) n 1
                            (Nothing, Just (p, kk)) ->
-                             if kk > 0 and above w p then from (Slot 2 p 0) n 2 else Nothing
+                             if kk > 0 and aboveBy w p kk then from (Slot 2 p 0) n 2 else Nothing
                            _ -> Nothing)
                          else (case M.getOr Nothing j params of
                            Just qq ->
@@ -753,7 +828,7 @@ gapStep
 gapStep w qq st n =
   case st of
     Just (p, k) ->
-      if p != qq and k > 0 and underParam w p (Just qq) then from (Slot 3 qq p) n 2 else Nothing
+      if p != qq and underParamBy w p (Just qq) k then from (Slot 3 qq p) n 2 else Nothing
     Nothing -> Nothing
 
 from : (s : Slot) -> (n : Int) -> (rel : Int) -> Maybe (Int, Int)
@@ -897,7 +972,12 @@ intKeys (x :: rest) = showInt x :: intKeys rest
 
 factKeys : (fs : List Fact) -> List String
 factKeys Nil = Nil
-factKeys (Fact lo hi :: rest) = (showInt lo ++ "<" ++ showInt hi) :: factKeys rest
+factKeys (Fact lo hi strict :: rest) =
+  (atomKey lo ++ (if strict then "<" else "<=") ++ atomKey hi) :: factKeys rest
+
+atomKey : (a : Atom) -> String
+atomKey (Level l) = showInt l
+atomKey (Number k) = "#" ++ showInt k
 
 sortStrings : (xs : List String) -> List String
 sortStrings Nil = Nil
@@ -947,8 +1027,14 @@ termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
   in termAlts w rest lvl whole o test
 
 anyFactIs : (f : Fact) -> (fs : List Fact) -> Bool
-anyFactIs (Fact a b) Nil = False
-anyFactIs (Fact a b) (Fact c d :: rest) = (a == c and b == d) or anyFactIs (Fact a b) rest
+anyFactIs f Nil = False
+anyFactIs (Fact a b s) (Fact c d s2 :: rest) =
+  (sameAtom a c and sameAtom b d and s == s2) or anyFactIs (Fact a b s) rest
+
+sameAtom : (a : Atom) -> (b : Atom) -> Bool
+sameAtom (Level x) (Level y) = x == y
+sameAtom (Number x) (Number y) = x == y
+sameAtom a b = False
 
 dropOne : {a : Type} -> (xs : List a) -> List a
 dropOne Nil = Nil

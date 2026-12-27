@@ -1445,7 +1445,8 @@ const SOUNDNESS_STD_CORNERS: &[&str] = &[
 ];
 
 /// The holes in the checker the audit's fixes close, with Std: a data type
-/// that may be written to is not widened (`graded.rs`). Checked as
+/// that may be written to is not widened (`graded.rs`); a step that may
+/// take an `Int` past its end is not counted (`matching.rs`). Checked as
 /// [`PACKAGE_CORNERS`] are, after [`SOUNDNESS_STD_CORNERS`].
 const AUDIT_CORNERS: &[&str] = &[
     // a data type that holds what may be written to is compared as written; one that holds an array, or whose effect takes what it is given, widens (`graded.rs`)
@@ -1459,6 +1460,15 @@ const AUDIT_CORNERS: &[&str] = &[
     "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Job (Maybe ((n : [1] Int) -> Int)) -> Job (Maybe (Int -> Int))\nloosen c = c\n",
     "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\ndata Talk a = Talk (() -> Int ! Say a)\n\nloosen : Row (Maybe ((n : [1] Int) -> Int)) -> Row (Maybe (Int -> Int))\nloosen c = c\n",
     "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\ndata Talk a = Talk (() -> Int ! Say a)\n\nloosen : Talk (Maybe ((n : [1] Int) -> Int)) -> Talk (Maybe (Int -> Int))\nloosen c = c\n",
+    // a step that may take an Int past its end before the test stops it does not end; one far enough from the end does (`matching.rs`)
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n\n1\n",
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 2) n else i\n\n1\n",
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if n < i then i else up (i + 1) n\n\n1\n",
+    "down : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807 - 1) then 0 else down (n - 4611686018427387904)\n\n1\n",
+    "down : (n : Int) -> Int\ndown n = if n < (0 - 9223372036854775807 - 1) then 0 else down (n - 1)\n\n1\n",
+    "upTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775806 then i else upTo (i + 2)\n\n1\n",
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 1) n else i\n\ndown : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807) then 0 else down (n - 1)\n\nupTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775805 then i else upTo (i + 2)\n\n(up 0 5, down (0 - 9223372036854775805), upTo 9223372036854775804)\n",
+    "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\nup : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n\nt : IEq (up 0 9223372036854775807) 0\nt = IRefl\n",
 ];
 
 #[test]
