@@ -25,6 +25,7 @@ use Parsed.*
 
 -- What a token's literal says is well formed: a string's and a
 -- character's escapes, a string piece's.
+@pub
 literalOk : String -> Tok -> Bool ! Div
 literalOk src t =
   let text = stringSlice src t.start t.stop
@@ -61,23 +62,30 @@ parsedWith cfg table src =
   in if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) ->
     if literalOk src t then False else True) (Lexed.toks lx)
     then Refused
-    else let written = V.filter (\(t : Tok) -> t.kind != Newline) laid.out
-             fixities = (case table of { Just t -> t; Nothing -> declared src written })
-             env = Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
-         -- what would nest the parser deeper than the passes after it can
-         -- go is refused, and not parsed; and so is what, parsed, nests
-         -- deeper than that (see `Depth`)
-         in if D.tooDeepToParse src written (\(op : String) -> groupsRight op fixities)
-           then Refused
-           else case top env 0 0 of
-             No -> Refused
-             Yes ats j n
-               | n > 0 -> Refused
-               | otherwise ->
-                 case build cfg ats False of {
-                   Just p
-                     | D.tooDeep p -> Refused
-                     | otherwise -> Parsed p; Nothing -> Refused }
+    else parsedLaid cfg table src (V.filter (\(t : Tok) -> t.kind != Newline) laid.out)
+
+-- Tokens laid out, their newlines left out, parsed: each token's text is
+-- `src`'s where it says it is (what macros wrote, put in place, is read
+-- so: `Macros.readable`).
+@pub
+parsedLaid : Cfg -> Maybe (List (String, Fixity)) -> String -> Vector Tok -> Parsed ! Div
+parsedLaid cfg table src written =
+  let fixities = (case table of { Just t -> t; Nothing -> declared src written })
+      env = Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
+  -- what would nest the parser deeper than the passes after it can go is
+  -- refused, and not parsed; and so is what, parsed, nests deeper than that
+  -- (see `Depth`)
+  in if D.tooDeepToParse src written (\(op : String) -> groupsRight op fixities)
+    then Refused
+    else case top env 0 0 of
+      No -> Refused
+      Yes ats j n
+        | n > 0 -> Refused
+        | otherwise ->
+          case build cfg ats False of {
+            Just p
+              | D.tooDeep p -> Refused
+              | otherwise -> Parsed p; Nothing -> Refused }
 
 -- The tokens of `src`, laid out, newlines left out: what the fixities it
 -- declares and the macros it calls are read from.

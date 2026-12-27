@@ -236,6 +236,57 @@ pub fn build_debuggable(entry: &Path, config: impl Into<BuildConfig>, opts: &Opt
     }
 }
 
+/// What each package of the build at `entry` expands its macros to
+/// (`idyllic::macros::expanded`), in the order they are compiled, each
+/// against what it depends on compiled: the package's name, and its
+/// expansion if it has macros. A package any of whose dependencies did not
+/// compile is passed over, and the first that does not compile is the last.
+/// What the bootstrap compiler's expansion is held to (`tests/boot.rs`).
+#[doc(hidden)]
+pub fn expansions(entry: &Path, config: impl Into<BuildConfig>, opts: &Options) -> Result<Vec<(String, Option<idyllic::macros::Expanded>)>, Diagnostic> {
+    let config = config.into();
+    let lock_dir = crate::lock::dir_for(entry);
+    let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
+    let mut graph = discover_with(&[entry], &mut resolver)?;
+    configure(&mut graph, &config, entry, false)?;
+    let n = graph.packages.len();
+    let mut packages: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
+    let mut out = Vec::new();
+    for (place, &pid) in graph.order().iter().enumerate() {
+        let closure: Vec<usize> = graph.closure(pid).into_iter().filter(|&id| id != pid).collect();
+        if !closure.iter().all(|&id| packages[id].is_some()) {
+            continue;
+        }
+        let pkg = &graph.packages[pid];
+        let all: Vec<&CompiledPackage> = closure.iter().map(|&id| packages[id].as_ref().expect("compiled")).collect();
+        let direct: Vec<(&str, &CompiledPackage)> =
+            pkg.deps.iter().zip(&pkg.dep_names).map(|(&d, alias)| (alias.as_str(), packages[d].as_ref().expect("compiled"))).collect();
+        let deps = Deps {
+            all: &all,
+            direct: &direct,
+            first_unique: incremental::slot(place),
+            parts: None,
+            tests: None,
+            extracting: false,
+            debug_info: None,
+            parallel_parts: graph.jobs.parallel_parts,
+        };
+        let source = pkg.source();
+        let expanded = idyllic::macros::expanded(&source, deps);
+        let compiled = pipeline::check_package_with(&source, deps, opts, true);
+        let failed = compiled.has_errors();
+        out.push((pkg.name.clone(), expanded));
+        if failed {
+            break;
+        }
+        packages[pid] = compiled.checked.and_then(|c| c.compiled);
+        if packages[pid].is_none() {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 /// The package at `entry` built to run its tests, those `tests` selects
 /// (`idyll test`): what runs is `Std.Test`'s runner over them, in order.
 pub fn build_tests(entry: &Path, config: impl Into<BuildConfig>, opts: &Options, tests: &pipeline::TestSelection) -> BuildOutput {

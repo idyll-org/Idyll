@@ -2961,6 +2961,67 @@ fn boot_builds_as_the_driver_does() {
     agree_on(boot(), &["cut"], &[], &cases, driver::cut_case, trimmed);
 }
 
+/// What each package of a build expands its macros to (docs/MACROS.md),
+/// held to the compiler's (`idyllic::macros::expanded`, by way of
+/// `idyll::pipeline::expansions`): the files the macros wrote, each where it
+/// starts and what it says; what the expansion said, each error and warning
+/// with its labels, where they are, and its help (of a macro's program that
+/// did not check, only that it could not be run: IdyllBoot/'s checker says
+/// no more than that it found an error); and each module's tokens,
+/// expanded, each where the compiler puts it. For a build of each package
+/// of the tree's `macros/` (`driver::expand_cases`): `tests/macros.rs`'s
+/// programs, and corners, those that run out of steps, nest too deep, write
+/// more than a package may, write what is not Idyll or call a macro of
+/// their own among them.
+#[test]
+fn boot_expands_macros_as_this_compiler_does() {
+    let t = DriverTree::new("expand");
+    agree_on(boot(), &["expand"], &[], &driver::expand_cases(&t.dir), expand_case, trimmed);
+}
+
+/// What `expand` writes of a case (see [`boot_expands_macros_as_this_compiler_does`]):
+/// a line `package NAME` for each package of the build that has macros, in
+/// the order they are compiled, and what its expansion came to; or what
+/// stopped the build.
+fn expand_case(text: &str) -> String {
+    let (entry, config) = driver::build_config(text);
+    let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+    let built = match idyll::pipeline::expansions(&entry, config, &opts) {
+        Ok(b) => b,
+        Err(d) => return format!("(stopped) {}", d.msg),
+    };
+    let mut out = Vec::new();
+    for (name, expanded) in built {
+        let Some(e) = expanded else { continue };
+        out.push(format!("package {name}"));
+        for (file, base, text) in &e.files {
+            out.push(format!("file {} {base} {}", plain_quoted(file), plain_quoted(text)));
+        }
+        for d in &e.diagnostics {
+            // (what the checker said of a macro's program that did not check)
+            let message = match d.message.find("! could not be run: ") {
+                Some(k) => d.message[..k + "! could not be run".len()].to_string(),
+                None => d.message.clone(),
+            };
+            let mut line = format!("{} {}", if d.is_error() { "error" } else { "warning" }, plain_quoted(&message));
+            for l in &d.labels {
+                line.push_str(&format!(" @{}-{} {}", l.span.start, l.span.end, plain_quoted(&l.message)));
+            }
+            if !d.message.contains("! could not be run: ") {
+                for h in &d.help {
+                    line.push_str(&format!(" help {}", plain_quoted(h)));
+                }
+            }
+            out.push(line);
+        }
+        for (k, tokens) in e.modules.iter().enumerate() {
+            let shown: Vec<String> = tokens.iter().map(|t| format!("{}-{}:{}", t.span.start, t.span.end, kind_name(&t.node))).collect();
+            out.push(format!("module {k} {}", shown.join(" ")));
+        }
+    }
+    out.join("\n")
+}
+
 /// What a build does when it is run on Glade, held to what `idyll run`
 /// shows (the Cut lowered marked, run by Glade, its answer and its exit
 /// told from what it printed): what it printed, its answer, its status, for

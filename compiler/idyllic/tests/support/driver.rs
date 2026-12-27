@@ -322,6 +322,7 @@ fn package(dir: &Path, manifest: &str, module: &str, text: &str) {
 /// and corners of manifests, modules, workspaces and features, written
 /// under `dir`.
 pub fn tree(dir: &Path) {
+    macros(&dir.join("macros"));
     let w = |rel: &str, text: &str| write(&dir.join(rel), text);
     // common::fixtures
     w("common/App/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
@@ -519,11 +520,260 @@ fn parted(dir: &Path) {
     );
 }
 
+/// `macros/`: `Macros`, a package of macros (`tests/macros.rs`'s, and
+/// more), and a package of each program that calls them, or calls none or
+/// a macro of its own: what `expand_cases` builds.
+fn macros(dir: &Path) {
+    package(&dir.join("Macros"), "[package]\nname = \"Macros\"\nversion = \"0.1.0\"\n", "Lib.idl", MACROS_LIB);
+    for (name, text) in MACRO_PROGRAMS {
+        package(&dir.join(name), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nMacros = { path = \"../Macros\" }\n", "Main.idl", text);
+    }
+}
+
+/// `expand` cases: a build of each package of `macros/`.
+pub fn expand_cases(dir: &Path) -> Vec<(String, String)> {
+    let at = dir.join("macros");
+    let mut out = vec![(case_name("expand", dir, &at.join("Macros")), format!("entry {}\n", at.join("Macros").display()))];
+    for (name, _) in MACRO_PROGRAMS {
+        out.push((case_name("expand", dir, &at.join(name)), format!("entry {}\n", at.join(name).display())));
+    }
+    out
+}
+
+/// The macros of `macros/Macros`.
+const MACROS_LIB: &str = r#"
+use Std.Macro (TokenTree, Expand, Loc, quote)
+use Std.Macro.TokenTree.*
+use Std.Macro.Datum (Sym, Rec, Tag)
+use Std.Macro.Loc.*
+use Std.Macro as M
+use Std.Collections.List as L
+use Std.String as S
+
+-- `vec![a, b, c]`: the list of them
+@pub
+vec : List TokenTree -> List TokenTree ! Expand
+vec ts = consed (M.splitOn "," ts)
+
+consed : List (List TokenTree) -> List TokenTree
+consed Nil = M.name "Nil" :: Nil
+consed (Nil :: Nil) = M.name "Nil" :: Nil
+consed (x :: rest) = M.parens x :: M.punct "::" :: consed rest
+
+-- `twice!(e)`: `vec![e, e]`, which is expanded in turn
+@pub
+twice : List TokenTree -> List TokenTree ! Expand
+twice ts = M.name "vec" :: M.punct "!" :: Group M.Delim.Bracket (L.append ts (M.punct "," :: ts)) Nowhere :: Nil
+
+-- `consts! { a = 1; b = 2 }`: `a : Int` and `a = 1`, and so on, each
+-- declared where the call is
+@pub
+consts : List TokenTree -> List TokenTree ! Expand
+consts ts = declaredAll (M.splitOn ";" ts)
+
+declaredAll : List (List TokenTree) -> List TokenTree ! Expand
+declaredAll Nil = Nil
+declaredAll (d :: rest) = L.append (declared d) (declaredAll rest)
+
+declared : List TokenTree -> List TokenTree ! Expand
+declared (Word n at :: Punct "=" eq :: value) = M.punct "@pub" :: M.punct ";" :: Word n at :: M.punct ":" :: M.name "Int" :: M.punct ";" :: Word n at :: Punct "=" eq :: L.append value (M.punct ";" :: Nil)
+declared Nil = Nil
+declared (t :: rest) = M.failAt (M.spanOf t) "expected name = value"
+
+-- `remember! { x = 5 }` leaves `x` defined; `recall!(x)` is what it was
+-- defined as, wherever in the package the two are
+@pub
+remember : List TokenTree -> List TokenTree ! Expand
+remember (Word n at :: Punct "=" eq :: Num v nat :: Nil) = let u = M.defineAs n v in Nil
+remember ts = M.fail "expected name = number"
+
+@pub
+recall : List TokenTree -> List TokenTree ! Expand
+recall (Word n at :: Nil) = case M.lookupAs n of
+  Ok v -> Num v at :: Nil
+  Err why -> M.failAt at why
+recall ts = M.fail "expected a name"
+
+-- `named!(go)`: a name no other expansion has, as a string
+@pub
+named : List TokenTree -> List TokenTree ! Expand
+named (Word n at :: Nil) = Str (M.fresh n) Nowhere :: Nil
+named ts = M.fail "expected a name"
+
+-- `noisy!(e)`: `e`, with a warning
+@pub
+noisy : List TokenTree -> List TokenTree ! Expand
+noisy ts = let u = M.warn "noisy" in ts
+
+-- what a block laid out by indentation comes to: how many items it has
+@pub
+items : List TokenTree -> List TokenTree ! Expand
+items (Laid xs at :: Nil) = Num (L.length xs) at :: Nil
+items (t :: rest) = items rest
+items Nil = M.fail "expected a laid-out block"
+
+-- `square!(e)`: `e * e`, written with `quote!`
+@pub
+square : List TokenTree -> List TokenTree ! Expand
+square ts = quote! { ($ts) * ($ts) }
+
+-- `getter! { name = 3 }`: `get_name : Int` returning it, from a quote with a
+-- name made up and one passed through
+@pub
+getter : List TokenTree -> List TokenTree ! Expand
+getter (Word n at :: Punct "=" eq :: value) = let g = Word ("get_" ++ n) at in quote! { @pub; $g : Int; $g = $(value) }
+getter ts = M.fail "expected name = value"
+
+-- `pair!(a, b)`: the pattern or expression `(a, b)`
+@pub
+pair : List TokenTree -> List TokenTree ! Expand
+pair ts = case M.splitOn "," ts of
+  (a :: b :: Nil) -> quote! { ($a, $b) }
+  _ -> M.fail "expected two"
+
+-- `labels!(a, b)`: a string of fresh names, one for each, through `L.map`,
+-- whose effects are a variable
+@pub
+labels : List TokenTree -> List TokenTree ! Expand
+labels ts = Str (S.join " " (L.map (\(t : TokenTree) -> M.fresh (M.text t)) (L.filter (\(t : TokenTree) -> M.isPunct "," t == False) ts))) Nowhere :: Nil
+
+-- `doubler! {}`: declares the pattern macro `twice`
+@pub
+doubler : List TokenTree -> List TokenTree ! Expand
+doubler ts = Code "-- written by doubler!\n\nmacro twice where\n  ($x:tt) => $x + $x\n" :: Nil
+
+-- `typed! { k = 7 }`: `k : Int` and `k = 7`, made up and passed through
+@pub
+typed : List TokenTree -> List TokenTree ! Expand
+typed (Word n at :: Punct "=" eq :: value) = Code "@pub" :: M.punct ";" :: Word n at :: Code ": Int" :: M.punct ";" :: Word n at :: Code "=" :: value
+typed ts = M.fail "expected name = value"
+
+-- `dollar!()`: a string with a `$` in it, which is not a hole
+@pub
+dollar : List TokenTree -> List TokenTree ! Expand
+dollar ts = Str "a \${b}" Nowhere :: Nil
+
+@pub
+notAMacro : Int
+notAMacro = 3
+
+-- `same!(..)`: what it is given, as it was
+@pub
+same : List TokenTree -> List TokenTree ! Expand
+same ts = ts
+
+-- `flood!()`: more words than a package's macros may write (2^18)
+@pub
+flood : List TokenTree -> List TokenTree ! Expand
+flood ts = Code (doubled "x " 18) :: Nil
+
+@terminating
+doubled : String -> Int -> String
+doubled s n = if n <= 0 then s else doubled (s ++ s) (n - 1)
+
+-- `spin!()`: never done in the steps a macro may take
+@pub
+spin : List TokenTree -> List TokenTree ! Expand
+spin ts = let n = countDown 1000000000 in ts
+
+@terminating
+countDown : Int -> Int
+countDown n = if n <= 0 then 0 else countDown (n - 1)
+
+-- `bad!()`: writes what is not Idyll
+@pub
+bad : List TokenTree -> List TokenTree ! Expand
+bad ts = Code "\"never closed" :: Nil
+
+-- `refuse!(..)`: gives up, at its first token, or at the call
+@pub
+refuse : List TokenTree -> List TokenTree ! Expand
+refuse (t :: rest) = M.failAt (M.spanOf t) "not this"
+refuse Nil = M.fail "nothing given"
+
+-- `failed!()`: a `Fail` in what it answers
+@pub
+failed : List TokenTree -> List TokenTree ! Expand
+failed ts = Fail "a failed token" Nowhere :: Nil
+
+-- `literals!()`: a token of every kind, made up
+@pub
+literals : List TokenTree -> List TokenTree ! Expand
+literals ts = Group M.Delim.Paren (Real 1.5 Nowhere :: Punct "+" Nowhere :: Real 2.0 Nowhere :: Punct "<" Nowhere :: Real 4.0 Nowhere :: Punct "," Nowhere :: Word "charCode" Nowhere :: Chr 'a' Nowhere :: Punct "," Nowhere :: Str "q\"u\\o\$te\n" Nowhere :: Punct "," Nowhere :: Num 42 Nowhere :: Nil) Nowhere :: Nil
+
+-- `block!(..)`: a block laid out by indentation, written back as braces
+@pub
+block : List TokenTree -> List TokenTree ! Expand
+block ts = Laid ((Word "x" Nowhere :: Punct "=" Nowhere :: Num 1 Nowhere :: Nil) :: (Word "y" Nowhere :: Punct "=" Nowhere :: Num 2 Nowhere :: Nil) :: Nil) Nowhere :: ts
+
+-- `again!(..)`: a call of `same!` around what it is given
+@pub
+again : List TokenTree -> List TokenTree ! Expand
+again ts = M.name "same" :: M.punct "!" :: Group M.Delim.Paren ts Nowhere :: Nil
+"#;
+
+/// The programs of `macros/`, each a package that depends on `Macros`.
+const MACRO_PROGRAMS: &[(&str, &str)] = &[
+    ("vec", "use Macros (vec)\n\nvec![1, 2 + 3, 4]\n"),
+    ("vec-empty", "use Macros (vec)\n\n(vec![] : List Int)\n"),
+    ("twice", "use Macros (twice, vec)\n\ntwice!(7)\n"),
+    ("consts", "use Macros (consts)\n\nconsts! { a = 1; b = a + 1 }\n\na + b\n"),
+    ("recall", "use Macros (remember, recall)\n\nrecall!(x) + 1\n\nremember! { x = 41 }\n"),
+    ("recall-never", "use Macros (recall)\n\nrecall!(y)\n"),
+    ("named", "use Macros (named)\n\n(named!(go), named!(go))\n"),
+    ("items", "use Macros (items)\n\nitems!(\n  case 1 of\n    1 -> 2\n    _ -> 3\n  )\n"),
+    ("noisy", "use Macros (noisy)\n\nnoisy!(1)\n"),
+    ("consts-wrong", "use Macros (consts)\n\nconsts! { a = 1; 2 }\n\na\n"),
+    ("no-macro", "main = vec![1]\n"),
+    ("not-a-macro", "use Macros (notAMacro)\n\nnotAMacro!(1)\n"),
+    ("vec-unclosed", "use Macros (vec)\n\nvec![)]\n"),
+    ("not-a-call", "f : Int -> Int\nf x = x + 1\n\nf 1\n"),
+    ("square", "use Macros (square)\n\nsquare!(2 + 1)\n"),
+    ("getter", "use Macros (getter)\n\ngetter! { answer = 6 * 7 }\n\nget_answer\n"),
+    ("pair", "use Macros (pair)\n\nf : (Int, Int) -> Int\nf p = case p of\n  pair!(a, b) -> a - b\n\nf (10, 3)\n"),
+    ("pair-inside", "use Macros (pair)\n\ng : Maybe (Int, Int) -> Int\ng m = case m of\n  Just pair!(a, b) -> a + b\n  Nothing -> 0\n\ng (Just (1, 2))\n"),
+    ("rules", "macro list where\n  () => Nil\n  ($x:term) => $x :: Nil\n  ($x:term, $($rest:term),*) => $x :: list!($($rest),*)\n\n(list![1, 2 + 3, 4] : List Int)\n"),
+    ("rules-declare", "macro numbers where\n  ($($n:ident = $v:lit);*) => $(@pub; $n : Int; $n = $v);*\n\nnumbers! { one = 1; two = 2 }\n\none + two\n"),
+    ("rules-cfg", "macro numbers where\n  ($($n:ident = $v:lit);*) => $(@cfg(not(fast)); $n : Int; $n = $v);*\n\nnumbers! { one = 1; two = 2 }\n\n@cfg(fast)\none : Int\none = 10\n\none + two\n"),
+    ("rules-cfg-on", "@cfg(fast)\nmacro two where\n  ($a:tt $b:tt) => $a + $b\n\nx : Int\nx = 1\n\nx\n"),
+    ("rules-none", "macro two where\n  ($a:tt $b:tt) => $a + $b\n\ntwo!(1)\n"),
+    ("labels", "use Macros (labels)\n\nlabels!(a, b)\n"),
+    ("doubler", "use Macros (doubler)\n\nsix : Int\nsix = twice!(3)\n\ndoubler! {}\n\nsix\n"),
+    ("typed", "use Macros (typed)\n\ntyped! { k = 7 }\n\nk\n"),
+    ("dollar", "use Macros (dollar)\n\nStd.String.byteLength dollar!()\n"),
+    ("same-laid", "use Macros (same)\n\nsame!(\n  case 1 of\n    1 -> 2\n    _ -> 3\n  )\n"),
+    ("same-strings", "use Macros (same)\n\nsame!(\"a ${showInt 1} b\" ++ \"c\\td\" ++ charsToString #['x', '\\n'])\n"),
+    ("same-numbers", "use Macros (same)\n\nsame!(0x1F + 0b11 + 0o7 + 1_000 + floor 2.5e1)\n"),
+    ("same-nested", "use Macros (same, vec)\n\nsame!(vec![1, 2])\n"),
+    ("again", "use Macros (again, vec)\n\nagain!(vec![3] ++ vec![4])\n"),
+    ("same-decls", "use Macros (same)\n\nsame! {\n  @pub\n  f : Int -> Int\n  f x = x * 2\n}\n\nf 21\n"),
+    ("literals", "use Macros (literals)\n\nliterals!()\n"),
+    ("block", "use Macros (block)\n\nf : Int\nf = let block!() in x + y\n\nf\n"),
+    ("spin", "use Macros (spin)\n\nspin!(1)\n"),
+    ("flood", "use Macros (flood)\n\nflood!()\n"),
+    ("bad", "use Macros (bad)\n\nbad!()\n"),
+    ("refuse", "use Macros (refuse)\n\n(refuse!(nope here), refuse!())\n"),
+    ("failed", "use Macros (failed)\n\nfailed!()\n"),
+    ("deep", "macro deep where\n  ($x:tt) => deep!($x)\n\ndeep!(1)\n"),
+    ("own", "use Std.Macro (TokenTree, Expand)\n\nmine : List TokenTree -> List TokenTree ! Expand\nmine ts = ts\n\nmine!(1)\n"),
+    ("qualified", "use Macros as M\n\nM.vec![5, 6]\n"),
+    ("aliased", "use Macros as Ms (vec)\nuse Std.Collections.List as L\n\nL.length (vec![1, 2, 3])\n"),
+    ("rules-written-wrong", "macro two\n\nx : Int\nx = 1\n\nx\n"),
+    ("rules-twice", "macro two where\n  ($a:tt) => $a\n\nmacro two where\n  ($a:tt) => $a + $a\n\ntwo!(1)\n"),
+    ("rules-waiting", "use Macros (doubler, recall, remember)\n\nv : Int\nv = recall!(z) + twice!(1)\n\ndoubler! {}\n\nremember! { z = 3 }\n\nv\n"),
+];
+
 /// `run` cases of the tree's own (the rest are the repository's,
 /// `repo_cases`): `parted/App`, which matches on the match patterns of each
-/// of a dependency's parts.
+/// of a dependency's parts, and programs of `macros/`.
 pub fn tree_run_cases(dir: &Path) -> Vec<(String, String)> {
-    vec![(case_name("run", dir, &dir.join("parted/App")), format!("entry {}\n", dir.join("parted/App").display()))]
+    let mut out = vec![(case_name("run", dir, &dir.join("parted/App")), format!("entry {}\n", dir.join("parted/App").display()))];
+    // and programs that call macros (docs/MACROS.md)
+    for name in ["vec", "consts", "recall", "getter", "rules-declare", "literals", "same-laid", "doubler"] {
+        let at = dir.join("macros").join(name);
+        out.push((case_name("run", dir, &at), format!("entry {}\n", at.display())));
+    }
+    out
 }
 
 /// `shop/`: a virtual workspace of `app`, which uses `text` and `util`,

@@ -102,6 +102,9 @@ record Mod = {
 record Rn = {
   rNext : Ref Int,
   rErrs : Ref Int,
+  -- what the first error said, as far as the macros ask (`name not in
+  -- scope: x`), or that there was one
+  rFirst : Ref (Maybe String),
   rOuter : Ref (List Scope),
   rBase : Ref (List Scope),
   rImports : Ref Scope,
@@ -352,6 +355,7 @@ newRn u =
   Rn {
     rNext = newRef firstUser,
     rErrs = newRef 0,
+    rFirst = newRef Nothing,
     rOuter = newRef (M.empty :: globalScope :: Nil),
     rBase = newRef (M.empty :: globalScope :: Nil),
     rImports = newRef M.empty,
@@ -397,7 +401,17 @@ fresh r =
 
 -- Something wrong, counted.
 complain : Rn -> () ! Renames
-complain r = setRef r.rErrs (getRef r.rErrs + 1)
+complain r =
+  let _ = (case getRef r.rFirst of { Nothing -> setRef r.rFirst (Just ""); Just s -> () })
+  in setRef r.rErrs (getRef r.rErrs + 1)
+
+-- A name nothing in scope has: an error, which says so.
+complainUnbound : Rn -> String -> () ! Renames
+complainUnbound r x =
+  let _ =
+        (case getRef r.rFirst of {
+          Nothing -> setRef r.rFirst (Just ("name not in scope: " ++ x)); Just s -> () })
+  in setRef r.rErrs (getRef r.rErrs + 1)
 
 current : Rn -> Int ! Renames
 current r = getRef r.rCurrent
@@ -579,7 +593,7 @@ useName r x =
               else if S.contains "." x and stringByteLength x > 1
                 then useQualified r x
                 else let found = typeVarFirst r x (lookup r x)
-                         _ = (if isNothingM found then complain r else ())
+                         _ = (if isNothingM found then complainUnbound r x else ())
                          ms = meaningsOf r x
                          _ = setRef r.rMeanings ms
                      in case ms of
@@ -611,14 +625,14 @@ tupleName : Rn -> Id ! Renames
 tupleName r =
   case lookupIn "Pair" (getRef r.rBase) of
     Just u -> Id "Pair" (asWritten r u)
-    Nothing -> let _ = complain r in Id "Pair" (0 - 1)
+    Nothing -> let _ = complainUnbound r "Pair" in Id "Pair" (0 - 1)
 
 -- A name of the prelude's, whatever else is in scope by that name.
 preludeName : Rn -> String -> Id ! Renames
 preludeName r text =
   case lookupIn text (getRef r.rBase) of
     Just u -> Id text u
-    Nothing -> let _ = complain r in Id text (0 - 1)
+    Nothing -> let _ = complainUnbound r text in Id text (0 - 1)
 
 -- `Nat.Z`, `M.double`: a name, from wherever its path says.
 useQualified : Rn -> String -> Id ! Renames
@@ -2604,6 +2618,21 @@ renamePart
   -> List PackageNames
   -> Maybe HModule ! Renames
 renamePart name modules deps first root visMentioned siblings =
+  case renameSaying name modules deps first root visMentioned siblings of (m, said) -> m
+
+-- `renamePart`, and what its first error said, as far as the macros ask:
+-- `name not in scope: x` if it was that (`macros.rs` reads it).
+@pub
+renameSaying
+   : String
+  -> List (List String, Program, Maybe String)
+  -> List (String, PackageNames)
+  -> Int
+  -> Bool
+  -> Bool
+  -> List PackageNames
+  -> (Maybe HModule, String) ! Renames
+renameSaying name modules deps first root visMentioned siblings =
   let r = newRn ()
       _ = setRef r.rPackage name
       all = lifted r modules 0
@@ -2638,16 +2667,20 @@ renamePart name modules deps first root visMentioned siblings =
           Just i
             | i < lengthL ms ->
               let mark = getRef r.rErrs
+                  said = getRef r.rFirst
                   _ = enter r i
                   _ = useAll r (case nth ms i of { Just (path, p) -> p.uses; Nothing -> Nil })
                   _ = leave r
+                  _ = setRef r.rFirst said
               in setRef r.rErrs mark
             | otherwise -> ()
           Nothing -> ())
       _ = setPrelude r (preludeScope r prelude)
   in let mark = getRef r.rErrs
+         said = getRef r.rFirst
          _ = useModules r ms 0
          _ = setRef r.rErrs mark
+         _ = setRef r.rFirst said
          _ = setPrelude r (preludeScope r prelude)
          _ = useModules r ms 0
          w0 =
@@ -2660,9 +2693,10 @@ renamePart name modules deps first root visMentioned siblings =
              wMain = Nothing
            })
          w = (if root then w0 else { w0 | wMain = Nothing })
+         firstSaid = (case getRef r.rFirst of { Just x -> x; Nothing -> "" })
   in if getRef r.rErrs > 0
-    then Nothing
-    else Just (HModule {
+    then (Nothing, firstSaid)
+    else (Just (HModule {
       mdatas = w.wDatas,
       mtraits = traitsOf r w.wDatas,
       meffects = w.wEffects,
@@ -2682,7 +2716,7 @@ renamePart name modules deps first root visMentioned siblings =
       membedded = getRef r.rEmbedded,
       mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)),
       mjudged = ownKeys 0 (M.toList (getRef r.rJudged))
-    })
+    }), firstSaid)
 
 -- The module that says what is in scope with no `use`: `Prelude` of the
 -- package `Std`, which gives on with `@pub use` what every module of

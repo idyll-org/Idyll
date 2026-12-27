@@ -1,0 +1,1608 @@
+-- Macros written in Idyll (`compiler/idyllic/src/macros.rs`, docs/MACROS.md):
+-- `pass! { … }` runs `pass`, an ordinary Idyll function of a package this
+-- one depends on, on the tokens between the brackets, and what it answers
+-- takes the call's place.
+--
+-- It happens after layout and before parsing, on each module's tokens:
+--
+-- 1. a call is a name touching a `!` touching an opening bracket; it stands
+--    where a declaration does if an item starts there, and otherwise where
+--    an expression does (`callsIn`);
+-- 2. its tokens are written as an Idyll expression that builds their
+--    `List Std.Macro.TokenTree` -- a block laid out by indentation as a
+--    `Laid` of its items -- each with the place it was written at
+--    (`reflect`);
+-- 3. a program of the module's `use`s of other packages and
+--    `Std.Macro.expanding .. name (..)` is checked against the package's
+--    dependencies, linked, and run on the reference machine (`Machine.idl`)
+--    with the steps a call may take, its memory watched;
+-- 4. the tokens it answers are written as text, a file of their own, laid
+--    out, and put in the call's place, each token the macro passed through
+--    given back the place it was written at (`write`).
+--
+-- A call that asks for a compile-time binding nothing has defined yet is
+-- set aside and run again once a round has defined something; when nothing
+-- more can be, it is answered that there is none.
+--
+-- Places are the compiler's: one address space for every file, each file
+-- one byte after the last, the package's modules first and then each file
+-- a macro wrote, in the order they were written. A token here keeps what it
+-- says, as the Rust lexer's does, apart from where it is: a token a macro
+-- passed through says what it was made to say, at the place it came from.
+
+use Token (Kind, Tok, kindName)
+use Token.Kind (Lower, QualLower, Bang, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Semi, At, Use, Where, Str, InterpStart, InterpEnd)
+use Lex (lexed, Lexed)
+use Layout (laidOut)
+use Front (Parsed, parsedWith, laidTokens, literalOk)
+use Front.Parsed.*
+use Parse (Fixity, declaredEach, fixityTable)
+use Rename (renameSaying, packageMentionsVisibility, firstUser)
+use Scc (sccModule, sccModuleWith)
+use Check (Base, checkEntry)
+use Packages (Package, Checked, checkedErrors)
+use Link (linked)
+use Machine (Val, Evaluated, EvalError, evaluateWatched, errorText)
+use Machine.EvalError (OutOfFuel)
+use Cfg (fixed)
+use Literal as Lt
+use Dump (showChar)
+use World as W
+use Std.Bool (not)
+use Std.String as S
+use Std.Collections.List as L
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+-- ---------------------------------------------------------------------------
+-- The limits
+-- ---------------------------------------------------------------------------
+
+-- The steps one call may take (`FUEL`): what runs at compile time runs in
+-- every build, so one that runs away is stopped, and said to have.
+@pub
+fuel : Int
+fuel = 200000000
+
+-- How many macro calls a package's expansion may make, each nested one
+-- counted, and how many tokens they may be given and write in all
+-- (`CALLS`, `TOKENS`). (The compiler's `IDYLL_MACRO_CALLS` and
+-- `IDYLL_MACRO_TOKENS` say otherwise; boot/ reads no environment.)
+callBudget : Int
+callBudget = 1000
+
+tokenBudget : Int
+tokenBudget = 200000
+
+-- How deep expansions may nest (`DEPTH`).
+depthLimit : Int
+depthLimit = 64
+
+-- How much more memory a compile-time run may take than the process held
+-- when it started, before it is stopped (`MEMORY`): 2 GiB.
+memoryLimit : Int
+memoryLimit = 2147483648
+
+-- How much memory the process holds, in bytes, where that can be read
+-- (`resident`): the second field of `/proc/self/statm`, in pages of 4096
+-- bytes.
+resident : () -> Maybe Int ! Eff
+resident u =
+  case readToString "/proc/self/statm" of
+    Ok statm ->
+      (case nthL (spaced statm) 1 of
+        Just pages -> (case Lt.integer pages of { Just n -> Just (n * 4096); Nothing -> Nothing })
+        Nothing -> Nothing)
+    Err e -> Nothing
+
+-- What watches a compile-time run (`watch`): asked every 65536 steps, it
+-- stops the run once the process holds `memoryLimit` more than it did when
+-- the run started. (It is this process's memory, as the compiler's is its
+-- own: the step a run is stopped at is not the compiler's.)
+@pub
+watch : () -> (Int -> Maybe String ! Eff) ! Eff
+watch u =
+  let start = resident ()
+  in \(steps : Int) ->
+    case (start, resident ()) of
+      (Just s, Just now)
+        | now > s + memoryLimit ->
+          Just ("it took more than " ++ showInt (memoryLimit / 1048576) ++ " MiB of memory")
+        | otherwise -> Nothing
+      _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Tokens
+-- ---------------------------------------------------------------------------
+
+-- A token as the expansion has it: its kind, what it says (its text where
+-- it was read), and where the compiler has it.
+@pub
+record MTok = { mtKind : Kind, mtText : String, mtStart : Int, mtEnd : Int }
+
+-- No token, past the end.
+noTok : MTok
+noTok = MTok { mtKind = Kind.Error, mtText = "", mtStart = 0, mtEnd = 0 }
+
+-- The token at `i`, or none.
+at : Vector MTok -> Int -> MTok
+at ts i = V.getOr noTok ts i
+
+-- A file's tokens, laid out, its newlines left out: each read from `text`,
+-- which starts at `base`.
+@pub
+tokensOf : String -> Int -> Vector Tok -> Vector MTok ! Div
+tokensOf text base toks =
+  let read =
+        \(t : Tok) ->
+          MTok {
+            mtKind = t.kind,
+            mtText = stringSlice text t.start t.stop,
+            mtStart = t.start + base,
+            mtEnd = t.stop + base
+          }
+  in toks |> V.toList |> L.filter (\(t : Tok) -> t.kind != Kind.Newline) |> L.map read |> V.fromList
+
+isOpen : Kind -> Bool
+isOpen k = k == LParen or k == LBracket or k == LBrace
+
+isClose : Kind -> Bool
+isClose k = k == RParen or k == RBracket or k == RBrace
+
+isSemi : Kind -> Bool
+isSemi k = k == VSemi or k == Semi
+
+-- Where an item starts after it: a call or a pattern macro there stands
+-- where a declaration does.
+startsItem : Kind -> Bool
+startsItem k = k == VSemi or k == Semi or k == VLBrace
+
+-- The tokens from `a` up to `b`.
+slice : Vector MTok -> Int -> Int -> List MTok ! Div
+slice ts a b
+  | a >= b = Nil
+  | otherwise = at ts a :: slice ts (a + 1) b
+
+-- `ts` with the tokens from `a` up to `b` replaced with `put`.
+replaced : Vector MTok -> Int -> Int -> List MTok -> Vector MTok ! Div
+replaced ts a b put = V.fromList (L.append (slice ts 0 a) (L.append put (slice ts b (V.len ts))))
+
+-- ---------------------------------------------------------------------------
+-- Calls
+-- ---------------------------------------------------------------------------
+
+-- A call (`Call`): the name's token, the `!`, and the bracketed run,
+-- `clStart` up to `clEnd` in the module's tokens; the name as written;
+-- where it is; and whether it stands where a declaration does.
+@pub
+record Call = {
+  clStart : Int,
+  clEnd : Int,
+  clName : String,
+  clFrom : Int,
+  clTo : Int,
+  clItem : Bool
+}
+
+-- The calls in `ts`, outermost (`calls_in`): one inside another's
+-- brackets is the outer macro's to pass on.
+@pub
+callsIn : Vector MTok -> List Call ! Div
+callsIn ts = callsFrom ts 0 Nil
+
+callsFrom : Vector MTok -> Int -> List Call -> List Call ! Div
+callsFrom ts i acc
+  | i + 2 >= V.len ts = L.reverse acc
+  | otherwise =
+    let t = at ts i
+        bang = at ts (i + 1)
+        named = t.mtKind == Lower or t.mtKind == QualLower
+        touching = bang.mtKind == Bang and bang.mtStart == t.mtEnd
+        close =
+          (if named and touching and isOpen (at ts (i + 2)).mtKind
+            then matching ts (i + 2)
+            else Nothing)
+    in case close of
+      Just c ->
+        let item = i == 0 or startsItem (at ts (i - 1)).mtKind
+            call =
+              Call {
+                clStart = i,
+                clEnd = c + 1,
+                clName = t.mtText,
+                clFrom = t.mtStart,
+                clTo = (at ts c).mtEnd,
+                clItem = item
+              }
+        in callsFrom ts (c + 1) (call :: acc)
+      Nothing -> callsFrom ts (i + 1) acc
+
+-- The token that closes the bracket at `open` (`matching`).
+matching : Vector MTok -> Int -> Maybe Int ! Div
+matching ts open = matchingFrom ts open 0
+
+matchingFrom : Vector MTok -> Int -> Int -> Maybe Int ! Div
+matchingFrom ts j depth
+  | j >= V.len ts = Nothing
+  | isOpen (at ts j).mtKind = matchingFrom ts (j + 1) (depth + 1)
+  | isClose (at ts j).mtKind and depth == 1 = Just j
+  | isClose (at ts j).mtKind = matchingFrom ts (j + 1) (depth - 1)
+  | otherwise = matchingFrom ts (j + 1) depth
+
+-- Where the `@cfg(..)`s right before the item at `i` start, a line of their
+-- own each or on its line, if there are any (`cfg_before`).
+cfgBefore : Vector MTok -> Int -> Maybe Int ! Div
+cfgBefore ts i = cfgFrom ts i Nothing
+
+cfgFrom : Vector MTok -> Int -> Maybe Int -> Maybe Int ! Div
+cfgFrom ts j start =
+  let k = (if j > 0 and isSemi (at ts (j - 1)).mtKind then j - 1 else j)
+  in if k == 0 or (at ts (k - 1)).mtKind != RParen
+    then start
+    else case parenOpening ts (k - 1) 0 of
+      Just open
+        | open >= 2 and (at ts (open - 2)).mtKind == At and (at ts (open - 1)).mtKind == Lower and (at ts (open - 1)).mtText == "cfg" ->
+          cfgFrom ts (open - 2) (Just (open - 2))
+        | otherwise -> start
+      Nothing -> start
+
+-- The `(` that the `)` before `open` closes, looking back.
+parenOpening : Vector MTok -> Int -> Int -> Maybe Int ! Div
+parenOpening ts open depth
+  | (at ts open).mtKind == RParen = parenBack ts open (depth + 1)
+  | (at ts open).mtKind == LParen and depth == 1 = Just open
+  | (at ts open).mtKind == LParen = parenBack ts open (depth - 1)
+  | otherwise = parenBack ts open depth
+
+parenBack : Vector MTok -> Int -> Int -> Maybe Int ! Div
+parenBack ts open depth
+  | open == 0 = Nothing
+  | otherwise = parenOpening ts (open - 1) depth
+
+-- Put what a call wrote in its place (`splice`).
+splice : Vector MTok -> Call -> List MTok -> Vector MTok ! Div
+splice ts call written =
+  let end =
+        (if call.clItem and L.isEmpty written and call.clEnd < V.len ts and isSemi (at ts call.clEnd).mtKind
+          then call.clEnd + 1
+          else call.clEnd)
+      put =
+        (if call.clItem
+          then written
+          else MTok {
+            mtKind = LParen,
+            mtText = "(",
+            mtStart = call.clFrom,
+            mtEnd = call.clFrom
+          } :: L.append written (MTok {
+            mtKind = RParen,
+            mtText = ")",
+            mtStart = call.clTo,
+            mtEnd = call.clTo
+          } :: Nil))
+  in replaced ts call.clStart end put
+
+-- ---------------------------------------------------------------------------
+-- What the expansion says, and the files it has
+-- ---------------------------------------------------------------------------
+
+-- A diagnostic: whether it is an error, what it says, its labels (from,
+-- to, what each says), its help.
+@pub
+data Diag = Diag Bool String (List (Int, Int, String)) (List String)
+
+use Diag.*
+
+-- A file of the address space: its name, its text, where it starts.
+@pub
+record SFile = { sfName : String, sfText : String, sfBase : Int }
+
+-- A package's expansion as it goes (`Expander`): what it is checked
+-- against, and the Refs of what it has so far.
+record Ex = {
+  exBase : Base,
+  exAll : List Package,
+  exDirect : List (String, Package),
+  exFirst : Int,
+  exPackage : String,
+  -- where the next expansion's `fresh` names are numbered from
+  exFresh : Ref Int,
+  -- the package's compile-time bindings so far: each name, and the Idyll
+  -- that builds its datum
+  exScope : Ref (List (String, String)),
+  -- the package's pattern macros: each name, and the Idyll that builds its
+  -- rules as tokens
+  exPatterns : Ref (List (String, String)),
+  -- how many calls have been run, and how many tokens they were given and
+  -- wrote
+  exCalls : Ref Int,
+  exTokens : Ref Int,
+  -- once one of those is more than a package may spend, why (until it is
+  -- said)
+  exSpent : Ref (Maybe (Maybe String)),
+  -- every file, in order
+  exFiles : Ref (List SFile),
+  -- what was said, latest first
+  exSaid : Ref (List Diag),
+  -- what boot/ cannot do, once a macro's program has it
+  exBeyond : Ref (Maybe String)
+}
+
+say : Ex -> Diag -> () ! Mut
+say ex d = setRef ex.exSaid (d :: getRef ex.exSaid)
+
+-- Where the next file starts: a byte after the last one.
+nextBase : List SFile -> Int ! Div
+nextBase Nil = 0
+nextBase (f :: Nil) = f.sfBase + stringByteLength f.sfText + 1
+nextBase (f :: rest) = nextBase rest
+
+-- The file an offset is in, and the offset within it (`locate`).
+locate : List SFile -> Int -> Maybe (SFile, Int) ! Div
+locate files offset =
+  case L.find (\(f : SFile) -> f.sfBase <= offset) (L.reverse files) of
+    Just f
+      | offset <= f.sfBase + stringByteLength f.sfText -> Just (f, offset - f.sfBase)
+      | otherwise -> Nothing
+    Nothing -> Nothing
+
+-- Whether `k` is where a character of `s` starts, or its end.
+boundary : String -> Int -> Bool ! Div
+boundary s k =
+  k == 0 or k == stringByteLength s or (k < stringByteLength s and (stringByteAt s k < 128 or stringByteAt s k >= 192))
+
+-- The text from `start` to `end` (`text_of`): none if it is not all in one
+-- file, or does not start and end where characters do.
+textOf : Ex -> Int -> Int -> String ! {Mut, Div}
+textOf ex start end =
+  case locate (getRef ex.exFiles) start of
+    Just (f, a)
+      | end >= start and a + (end - start) <= stringByteLength f.sfText and boundary f.sfText a and boundary f.sfText (a + (end - start)) ->
+        stringSlice f.sfText a (a + (end - start))
+      | otherwise -> ""
+    Nothing -> ""
+
+-- ---------------------------------------------------------------------------
+-- Characters
+-- ---------------------------------------------------------------------------
+
+-- Where the last character of `s` starts.
+lastStart : String -> Int -> Int ! Div
+lastStart s k
+  | k <= 0 = 0
+  | stringByteAt s k >= 128 and stringByteAt s k < 192 = lastStart s (k - 1)
+  | otherwise = k
+
+-- The last character of `s`, by its code.
+lastChar : String -> Maybe Int ! Div
+lastChar s
+  | stringByteLength s == 0 = Nothing
+  | otherwise = Just (Lt.codeAt s (lastStart s (stringByteLength s - 1)))
+
+-- Whether a character is a letter (`char::is_alphabetic`): ASCII's, and
+-- the letters of Latin, Greek, Cyrillic, CJK and Hangul (the rest of
+-- Unicode's are taken to be none).
+alphabetic : Int -> Bool ! Div
+alphabetic c =
+  (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 170 or c == 181 or c == 186 or (c >= 192 and c <= 214) or (c >= 216 and c <= 246) or (c >= 248 and c <= 705) or (c >= 880 and c <= 1327 and c != 894 and c != 903) or (c >= 19968 and c <= 40959) or (c >= 44032 and c <= 55203)
+
+-- Whether a character is a letter or a digit (`char::is_alphanumeric`).
+alphanumeric : Int -> Bool ! Div
+alphanumeric c = alphabetic c or (c >= 48 and c <= 57)
+
+-- Whether `s` ends with what a name ends with: a letter, a digit, `_` or
+-- `'`.
+endsName : String -> Bool ! Div
+endsName s =
+  case lastChar s of
+    Just c -> alphanumeric c or c == 95 or c == 39
+    Nothing -> False
+
+-- Whether a character is white space (`char::is_whitespace`, as far as
+-- source has it).
+white : Int -> Bool
+white c = c == 32 or (c >= 9 and c <= 13) or c == 133 or c == 160
+
+-- `s` split at its runs of white space (`split_whitespace`).
+spaced : String -> List String ! Div
+spaced s = L.filter (\(w : String) -> w != "") (spacedFrom s 0 0 Nil)
+
+spacedFrom : String -> Int -> Int -> List String -> List String ! Div
+spacedFrom s start i acc
+  | i >= stringByteLength s = L.reverse (stringSlice s start i :: acc)
+  | white (stringByteAt s i) = spacedFrom s (i + 1) (i + 1) (stringSlice s start i :: acc)
+  | otherwise = spacedFrom s start (i + 1) acc
+
+nthL : {a : Type} -> List a -> Int -> Maybe a ! Div
+nthL Nil k = Nothing
+nthL (x :: rest) k
+  | k <= 0 = Just x
+  | otherwise = nthL rest (k - 1)
+
+lastL : {a : Type} -> List a -> Maybe a ! Div
+lastL Nil = Nothing
+lastL (x :: Nil) = Just x
+lastL (x :: rest) = lastL rest
+
+-- `Lexer` of `Scythe.Lexer`.
+lastSegment : String -> String ! Div
+lastSegment name = case lastL (S.split "." name) of { Just s -> s; Nothing -> name }
+
+-- A path's file, without its directories (`short`).
+shortName : String -> String ! Div
+shortName path =
+  case path |> S.split "/" |> L.concatMap (S.split "\\") |> lastL of
+    Just f -> f
+    Nothing -> path
+
+-- `s` without the characters at its end that are neither letters nor
+-- digits (`trim_end_matches(|c| !c.is_alphanumeric())`).
+trimNonAlnum : String -> String ! Div
+trimNonAlnum s =
+  case lastChar s of
+    Just c
+      | alphanumeric c -> s
+      | otherwise -> trimNonAlnum (stringSlice s 0 (lastStart s (stringByteLength s - 1)))
+    Nothing -> s
+
+-- A string literal as Idyll reads it (`derive::quote`).
+@pub
+quote : String -> String ! Div
+quote s = "\"" ++ (s |> S.chars |> L.map quoteChar |> S.concatAll) ++ "\""
+
+quoteChar : Char -> String ! Div
+quoteChar c
+  | charCode c == 34 = "\\\""
+  | charCode c == 92 = "\\\\"
+  | charCode c == 36 = "\\$"
+  | charCode c == 10 = "\\n"
+  | charCode c == 9 = "\\t"
+  | charCode c < 32 or charCode c == 127 = "\\x" ++ hex2 (charCode c)
+  | otherwise = charString c
+
+hex2 : Int -> String ! Div
+hex2 n = hexDigit (n / 16) ++ hexDigit (n % 16)
+
+hexDigit : Int -> String ! Div
+hexDigit d
+  | d < 10 = showInt d
+  | otherwise = charString (charFromCode (55 + d))
+
+-- Items as the Idyll list of them (`list`).
+listOf : List String -> String ! Div
+listOf items = "(" ++ S.concatAll (L.map (\(x : String) -> "(" ++ x ++ ") :: ") items) ++ "Nil)"
+
+-- A whole number's text as Rust reads it (`parse_int`): `_`s left out, in
+-- the base its prefix says, if it fits in 64 bits.
+parseInt : String -> Maybe Int ! Div
+parseInt text =
+  let t = S.concatAll (S.split "_" text)
+  in if S.startsWith "0x" t
+    then signed (S.drop t 2) 16
+    else if S.startsWith "0o" t
+      then signed (S.drop t 2) 8
+      else if S.startsWith "0b" t then signed (S.drop t 2) 2 else signed t 10
+
+-- (`from_str_radix`: a sign, then digits of the base, at least one)
+signed : String -> Int -> Maybe Int ! Div
+signed t radix
+  | S.startsWith "-" t and stringByteLength t > 1 = negated (digitsOf t radix 1 0)
+  | S.startsWith "+" t and stringByteLength t > 1 = digitsOf t radix 1 0
+  | stringByteLength t == 0 = Nothing
+  | otherwise = digitsOf t radix 0 0
+
+negated : Maybe Int -> Maybe Int
+negated (Just n) = Just (0 - n)
+negated Nothing = Nothing
+
+-- The digits of `t` from `i`, in base `radix`, after `n`; none past
+-- 2^63 - 1.
+digitsOf : String -> Int -> Int -> Int -> Maybe Int ! Div
+digitsOf t radix i n
+  | i >= stringByteLength t = Just n
+  | otherwise =
+    let d = digitValue (stringByteAt t i)
+    in if d >= radix or n > (9223372036854775807 - d) / radix
+      then Nothing
+      else digitsOf t radix (i + 1) (n * radix + d)
+
+digitValue : Int -> Int
+digitValue b
+  | b >= 48 and b <= 57 = b - 48
+  | b >= 97 and b <= 122 = b - 87
+  | b >= 65 and b <= 90 = b - 55
+  | otherwise = 99
+
+-- A double as Rust writes it, with `.0` if it is whole (`float_text`).
+floatText : Float -> String
+floatText x = floatShow x
+
+-- ---------------------------------------------------------------------------
+-- Tokens as the Idyll that builds them
+-- ---------------------------------------------------------------------------
+
+-- What reflecting tokens came to: the trees and where it got to, or where
+-- it went wrong and why.
+data Reflected = Trees (List String) Int | Wrong Int Int String
+
+use Reflected.*
+
+-- Tokens, as the Idyll expression that builds their `List TokenTree`
+-- (`reflect`).
+reflect : Ex -> List MTok -> Reflected ! {Mut, Div}
+reflect ex toks =
+  let ts = V.fromList toks
+  in case trees ex ts 0 (V.len ts) Nothing Nil of
+    Trees out i -> Trees (listOf out :: Nil) i
+    w -> w
+
+loc : Int -> Int -> String
+loc a b = "(Std.Macro.Loc.At " ++ showInt a ++ " " ++ showInt b ++ ")"
+
+-- The trees from `i` up to the token that closes what is open, `close`,
+-- in the tokens up to `stop` (`trees`).
+trees : Ex -> Vector MTok -> Int -> Int -> Maybe Kind -> List String -> Reflected ! {Mut, Div}
+trees ex ts i stop close acc
+  | i >= stop =
+    (case close of
+      Just k ->
+        Wrong
+          (if stop > 0 then (at ts (stop - 1)).mtStart else 0)
+          (if stop > 0 then (at ts (stop - 1)).mtEnd else 0)
+          "a bracket that is not closed"
+      Nothing -> Trees (L.reverse acc) i)
+  | (case close of { Just k -> (at ts i).mtKind == k; Nothing -> False }) = Trees (L.reverse acc) i
+  | otherwise =
+    case tree ex ts i stop of
+      Trees one j -> trees ex ts j stop close (L.append (L.reverse one) acc)
+      w -> w
+
+-- The tree at `i`, and where it ends.
+tree : Ex -> Vector MTok -> Int -> Int -> Reflected ! {Mut, Div}
+tree ex ts i stop =
+  let t = at ts i
+      here = loc t.mtStart t.mtEnd
+  in if isOpen t.mtKind
+    then (let delim =
+                (if t.mtKind == LParen
+                  then "Paren"
+                  else if t.mtKind == LBracket then "Bracket" else "Brace")
+              closer =
+                (if t.mtKind == LParen
+                  then RParen
+                  else if t.mtKind == LBracket then RBracket else RBrace)
+          in case trees ex ts (i + 1) stop (Just closer) Nil of
+            Trees inner j ->
+              let end = (if j < stop then (at ts j).mtEnd else t.mtEnd)
+              in Trees
+                (("Std.Macro.TokenTree.Group Std.Macro.Delim." ++ delim ++ " " ++ listOf inner ++ " " ++ loc t.mtStart end) :: Nil)
+                (j + 1)
+            w -> w)
+    else if t.mtKind == VLBrace
+      then laid ex ts (i + 1) stop t.mtStart t.mtEnd Nil Nil
+      else if isClose t.mtKind or t.mtKind == VRBrace
+        then Wrong t.mtStart t.mtEnd "a closing bracket with no opening one"
+        else if t.mtKind == VSemi
+          then Trees (("Std.Macro.TokenTree.Punct \";\" " ++ here) :: Nil) (i + 1)
+          else if t.mtKind == Str
+            then Trees
+              (("Std.Macro.TokenTree.Str " ++ quote (stringValue t.mtText) ++ " " ++ here) :: Nil)
+              (i + 1)
+            else if t.mtKind == Kind.Char
+              then Trees
+                (("Std.Macro.TokenTree.Chr " ++ showChar (charValue t.mtText) ++ " " ++ here) :: Nil)
+                (i + 1)
+              else if t.mtKind == Kind.Int
+                then (let text = textOf ex t.mtStart t.mtEnd
+                      in case parseInt text of
+                        Just n ->
+                          Trees
+                            (("Std.Macro.TokenTree.Num " ++ showInt n ++ " " ++ here) :: Nil)
+                            (i + 1)
+                        Nothing ->
+                          Trees (("Std.Macro.TokenTree.Code " ++ quote text) :: Nil) (i + 1))
+                else if t.mtKind == Kind.Float
+                  then Trees
+                    (("Std.Macro.TokenTree.Real (" ++ Lt.float t.mtText ++ ") " ++ here) :: Nil)
+                    (i + 1)
+                  else if t.mtKind == InterpStart
+                    then (let j = interpEnd ts (i + 1) stop 1
+                              end = (if j > i + 1 then (at ts (j - 1)).mtEnd else t.mtEnd)
+                          in Trees
+                            (("Std.Macro.TokenTree.Code " ++ quote (textOf ex t.mtStart end)) :: Nil)
+                            j)
+                    else let text = textOf ex t.mtStart t.mtEnd
+                             word =
+                               (case S.chars text of {
+                                 c :: rest -> alphabetic (charCode c) or charCode c == 95; Nil ->
+                                   False })
+                         in Trees
+                           (("Std.Macro.TokenTree." ++ (if word
+                             then "Word "
+                             else "Punct ") ++ quote text ++ " " ++ here) :: Nil)
+                           (i + 1)
+
+-- Past a string with holes, from `j`, `depth` of them open.
+interpEnd : Vector MTok -> Int -> Int -> Int -> Int ! Div
+interpEnd ts j stop depth
+  | j >= stop or depth <= 0 = j
+  | (at ts j).mtKind == InterpStart = interpEnd ts (j + 1) stop (depth + 1)
+  | (at ts j).mtKind == InterpEnd = interpEnd ts (j + 1) stop (depth - 1)
+  | otherwise = interpEnd ts (j + 1) stop depth
+
+-- A laid-out block from `i`: its items, at each `VSemi`.
+laid
+   : Ex
+  -> Vector MTok
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> List String
+  -> List String
+  -> Reflected ! {Mut, Div}
+laid ex ts i stop start end items item
+  | i < stop and (at ts i).mtKind != VRBrace and (at ts i).mtKind == VSemi =
+    laid ex ts (i + 1) stop start end (listOf (L.reverse item) :: items) Nil
+  | i < stop and (at ts i).mtKind != VRBrace =
+    (case treeOne ex ts i stop of
+      Trees one j -> laid ex ts j stop start end items (L.append (L.reverse one) item)
+      w -> w)
+  | otherwise =
+    let items2 = (if L.isEmpty item then items else listOf (L.reverse item) :: items)
+        end2 = (if i < stop then maxI end (at ts i).mtEnd else end)
+    in Trees
+      (("Std.Macro.TokenTree.Laid " ++ listOf (L.reverse items2) ++ " " ++ loc start end2) :: Nil)
+      (i + 1)
+
+maxI : Int -> Int -> Int
+maxI a b
+  | a > b = a
+  | otherwise = b
+
+minI : Int -> Int -> Int
+minI a b
+  | a < b = a
+  | otherwise = b
+
+-- One tree at `i`, inside a laid-out block, up to its next item
+-- (`trees_one`): a bracket takes the whole bracketed run with it.
+treeOne : Ex -> Vector MTok -> Int -> Int -> Reflected ! {Mut, Div}
+treeOne ex ts i stop =
+  let k = (at ts i).mtKind
+      j =
+        (if isOpen k or k == VLBrace
+          then bracketsEnd ts i stop 0
+          else if k == InterpStart then holesEnd ts i stop 0 else i + 1)
+      upTo = minI j stop
+  in case trees ex ts i upTo Nothing Nil of
+    Trees out e -> Trees out upTo
+    w -> w
+
+bracketsEnd : Vector MTok -> Int -> Int -> Int -> Int ! Div
+bracketsEnd ts j stop depth
+  | j >= stop = j
+  | isOpen (at ts j).mtKind or (at ts j).mtKind == VLBrace = bracketsEnd ts (j + 1) stop (depth + 1)
+  | (isClose (at ts j).mtKind or (at ts j).mtKind == VRBrace) and depth == 1 = j + 1
+  | isClose (at ts j).mtKind or (at ts j).mtKind == VRBrace =
+    bracketsEnd ts (j + 1) stop (depth - 1)
+  | otherwise = bracketsEnd ts (j + 1) stop depth
+
+holesEnd : Vector MTok -> Int -> Int -> Int -> Int ! Div
+holesEnd ts j stop depth
+  | j >= stop = j
+  | (at ts j).mtKind == InterpStart = holesEnd ts (j + 1) stop (depth + 1)
+  | (at ts j).mtKind == InterpEnd and depth == 1 = j + 1
+  | (at ts j).mtKind == InterpEnd = holesEnd ts (j + 1) stop (depth - 1)
+  | otherwise = holesEnd ts (j + 1) stop depth
+
+-- What a string literal's text says (its escapes resolved).
+stringValue : String -> String ! Div
+stringValue text = case Lt.string text of { Just s -> s; Nothing -> text }
+
+-- The character a character literal's text is, by its code.
+charValue : String -> Int ! Div
+charValue text = case Lt.character text of { Just c -> c; Nothing -> 0 }
+
+-- ---------------------------------------------------------------------------
+-- Pattern macros
+-- ---------------------------------------------------------------------------
+
+-- Take each `macro name where …` declaration out of `ts`, keeping its rules
+-- (`take_patterns`).
+takePatterns : Ex -> Vector MTok -> Vector MTok ! Eff
+takePatterns ex ts = patternsFrom ex ts 0
+
+patternsFrom : Ex -> Vector MTok -> Int -> Vector MTok ! Eff
+patternsFrom ex ts i
+  | i + 3 >= V.len ts = ts
+  | otherwise =
+    let t = at ts i
+        n = at ts (i + 1)
+        starts = i == 0 or startsItem (at ts (i - 1)).mtKind
+    in if not (starts and t.mtKind == Lower and t.mtText == "macro" and n.mtKind == Lower)
+      then patternsFrom ex ts (i + 1)
+      else if (at ts (i + 2)).mtKind != Where or (at ts (i + 3)).mtKind != VLBrace
+        then let _ =
+                   say ex (Diag True ("macro " ++ n.mtText ++ " is written `macro " ++ n.mtText ++ " where` and its rules, one to a line") ((t.mtStart, n.mtEnd, "this macro") :: Nil) Nil)
+             in patternsFrom ex ts (i + 1)
+        else case cfgBefore ts i of
+          Just a ->
+            let _ =
+                  say ex (Diag True "@cfg goes on a declaration, not a macro: macros are expanded before any condition is read" (((at ts a).mtStart, n.mtEnd, "on macro " ++ n.mtText) :: Nil) Nil)
+            in patternTaken ex (replaced ts a i Nil) a
+          Nothing -> patternTaken ex ts i
+
+-- The pattern macro at `i` taken out of `ts`, its rules kept.
+patternTaken : Ex -> Vector MTok -> Int -> Vector MTok ! Eff
+patternTaken ex ts i =
+  let n = at ts (i + 1)
+      end = minI (blockEnd ts (i + 3) 0) (V.len ts - 1)
+      _ =
+        (case reflect ex (slice ts (i + 3) (end + 1)) of
+          Trees (block :: more) j ->
+            (case L.find (\(p : (String, String)) -> fstS p == n.mtText) (getRef ex.exPatterns) of
+              Just (x, b)
+                | b == block -> ()
+                | otherwise ->
+                  say ex (Diag True ("macro " ++ n.mtText ++ " is declared twice") ((n.mtStart, n.mtEnd, "again here") :: Nil) Nil)
+              Nothing ->
+                setRef ex.exPatterns (L.append (getRef ex.exPatterns) ((n.mtText, block) :: Nil)))
+          Trees Nil j -> ()
+          Wrong a b why -> say ex (Diag True why ((a, b, why) :: Nil) Nil))
+      cut = (if end + 1 < V.len ts and isSemi (at ts (end + 1)).mtKind then end + 2 else end + 1)
+  in patternsFrom ex (replaced ts i (minI cut (V.len ts)) Nil) i
+
+fstS : (String, String) -> String
+fstS (a, b) = a
+
+-- The block's closing brace, from `j`.
+blockEnd : Vector MTok -> Int -> Int -> Int ! Div
+blockEnd ts j depth
+  | j >= V.len ts = j
+  | (at ts j).mtKind == VLBrace = blockEnd ts (j + 1) (depth + 1)
+  | (at ts j).mtKind == VRBrace and depth == 1 = j
+  | (at ts j).mtKind == VRBrace = blockEnd ts (j + 1) (depth - 1)
+  | otherwise = blockEnd ts (j + 1) depth
+
+-- ---------------------------------------------------------------------------
+-- The `use`s a macro's program sees
+-- ---------------------------------------------------------------------------
+
+-- The text of the module's `use`s of other packages, which is what the
+-- program that runs a macro can see (`uses_in`): a `use` is kept if it
+-- starts at a package, or at a name one kept before gave.
+usesIn : Ex -> Vector MTok -> String ! {Mut, Div}
+usesIn ex ts =
+  usesFrom ex ts 0 (L.append (L.map (\(d : (String, Package)) ->
+    fstP d) ex.exDirect) ("Std" :: Nil)) ""
+
+fstP : (String, Package) -> String
+fstP (a, b) = a
+
+usesFrom : Ex -> Vector MTok -> Int -> List String -> String -> String ! {Mut, Div}
+usesFrom ex ts i heads out
+  | i >= V.len ts = out
+  | (i == 0 or (at ts (i - 1)).mtKind == VSemi or (at ts (i - 1)).mtKind == VLBrace) and (at ts i).mtKind == Use =
+    let j = useEnd ts (i + 1)
+        text = textOf ex (at ts i).mtStart (at ts (j - 1)).mtEnd
+        words = spaced text
+        path = (case nthL words 1 of { Just p -> p; Nothing -> "" })
+        head = (case S.split "." path of { h :: rest -> h; Nil -> "" })
+    in if L.any (\(h : String) -> h == head) heads
+      then let alias = aliasIn words
+               heads2 =
+                 (case alias of
+                   Just a -> L.append heads (trimNonAlnum a :: Nil)
+                   Nothing ->
+                     (case nthL words 1 of
+                       Just p -> L.append heads (lastSegment p :: Nil)
+                       Nothing -> heads))
+           in usesFrom ex ts j heads2 (out ++ text ++ "\n")
+      else usesFrom ex ts j heads out
+  | otherwise = usesFrom ex ts (i + 1) heads out
+
+-- The word after `as`, if there is one.
+aliasIn : List String -> Maybe String ! Div
+aliasIn Nil = Nothing
+aliasIn (w :: rest)
+  | w == "as" = nthL rest 0
+  | otherwise = aliasIn rest
+
+useEnd : Vector MTok -> Int -> Int ! Div
+useEnd ts j
+  | j >= V.len ts = j
+  | (at ts j).mtKind == VSemi or (at ts j).mtKind == VRBrace or (at ts j).mtKind == Semi = j
+  | otherwise = useEnd ts (j + 1)
+
+-- ---------------------------------------------------------------------------
+-- What a macro answered
+-- ---------------------------------------------------------------------------
+
+-- A token a macro answered, and where it was written if it was (`Tree`).
+data Tree
+  = Word String (Maybe (Int, Int))
+  | Punct String (Maybe (Int, Int))
+  | Str String (Maybe (Int, Int))
+  | Chr Int (Maybe (Int, Int))
+  | Num Int (Maybe (Int, Int))
+  | Real Float (Maybe (Int, Int))
+  | Group String (List Tree)
+  | Laid (List (List Tree))
+  | Code String
+
+use Tree (Chr, Num, Real)
+
+-- How many tokens trees are, about: a piece of code a word each (`count`).
+count : List Tree -> Int ! Div
+count Nil = 0
+count (Tree.Group d inside :: rest) = 2 + count inside + count rest
+count (Tree.Laid lines :: rest) = count (L.concat lines) + count rest
+count (Tree.Code c :: rest) = maxI 1 (L.length (spaced c)) + count rest
+count (t :: rest) = 1 + count rest
+
+-- What a macro's run came to (`Expansion`).
+data Expansion
+  = Answered (List Tree) (List (String, String)) (List String) Int
+  | Waiting
+  | Failed (Maybe (Int, Int)) String
+
+-- A constructor, by the last part of its name, and its fields.
+conOf : Val -> Maybe (String, List Val) ! Div
+conOf (Val.Con n name tag fields) = Just (lastSegment name, fields)
+conOf v = Nothing
+
+listVal : Val -> Maybe (List Val) ! Div
+listVal (Val.Con n name tag Nil) = Just Nil
+listVal (Val.Con n name tag (x :: rest :: Nil)) =
+  case listVal rest of
+    Just xs -> Just (x :: xs)
+    Nothing -> Nothing
+listVal v = Nothing
+
+strVal : Val -> Maybe String
+strVal (Val.Str s) = Just s
+strVal v = Nothing
+
+-- Each of `xs` read, if every one is.
+allOf : {a b : Type} -> (a -> Maybe b ! e) -> List a -> Maybe (List b) ! e
+allOf f Nil = Just Nil
+allOf f (x :: rest) =
+  case f x of
+    Just y -> (case allOf f rest of { Just ys -> Just (y :: ys); Nothing -> Nothing })
+    Nothing -> Nothing
+
+-- What `Std.Macro.expanding` answered (`read_expansion`).
+readExpansion : Val -> Maybe Expansion ! Div
+readExpansion v =
+  case conOf v of
+    Just ("Answered", ts :: ds :: ws :: n :: Nil) ->
+      (case (listVal ts, listVal ds, listVal ws, n) of
+        (Just tl, Just dl, Just wl, Val.Int next) ->
+          (case (allOf readTree tl, allOf readDefined dl, allOf strVal wl) of
+            (Just trs, Just defined, Just warnings) ->
+              Just (Expansion.Answered trs defined warnings next)
+            _ -> Nothing)
+        _ -> Nothing)
+    Just ("Waiting", x :: Nil) -> Just Expansion.Waiting
+    Just ("Failed", a :: why :: Nil) ->
+      (case (readLoc a, strVal why) of
+        (Just l, Just w) -> Just (Expansion.Failed l w)
+        _ -> Nothing)
+    _ -> Nothing
+
+readDefined : Val -> Maybe (String, String) ! Div
+readDefined p =
+  case conOf p of
+    Just (c, a :: b :: Nil) ->
+      (case (strVal a, strVal b) of
+        (Just x, Just y) -> Just (x, y)
+        _ -> Nothing)
+    _ -> Nothing
+
+-- A token answered (`read_tree`).
+readTree : Val -> Maybe Tree ! Div
+readTree v =
+  case conOf v of
+    Just ("Word", Val.Str w :: a :: Nil) -> located (\(l : Maybe (Int, Int)) -> Tree.Word w l) a
+    Just ("Punct", Val.Str p :: a :: Nil) -> located (\(l : Maybe (Int, Int)) -> Tree.Punct p l) a
+    Just ("Str", Val.Str x :: a :: Nil) -> located (\(l : Maybe (Int, Int)) -> Tree.Str x l) a
+    Just ("Chr", Val.Char c :: a :: Nil) -> located (\(l : Maybe (Int, Int)) -> Chr c l) a
+    Just ("Num", Val.Int n :: a :: Nil) -> located (\(l : Maybe (Int, Int)) -> Num n l) a
+    Just ("Real", Val.Float x :: a :: Nil) -> located (\(l : Maybe (Int, Int)) -> Real x l) a
+    Just ("Group", d :: ts :: x :: Nil) ->
+      (case (conOf d, listVal ts) of
+        (Just (dn, f), Just tl) ->
+          (case allOf readTree tl of
+            Just inside -> Just (Tree.Group (delimText dn) inside)
+            Nothing -> Nothing)
+        _ -> Nothing)
+    Just ("Laid", items :: x :: Nil) ->
+      (case listVal items of
+        Just il ->
+          (case allOf readLine il of
+            Just lines -> Just (Tree.Laid lines)
+            Nothing -> Nothing)
+        Nothing -> Nothing)
+    Just ("Code", Val.Str c :: Nil) -> Just (Tree.Code c)
+    -- (a `Fail` was turned into `Failed` before the answer came back)
+    _ -> Nothing
+
+delimText : String -> String
+delimText d
+  | d == "Paren" = "()"
+  | d == "Bracket" = "[]"
+  | otherwise = "{}"
+
+readLine : Val -> Maybe (List Tree) ! Div
+readLine item =
+  case listVal item of
+    Just ts -> allOf readTree ts
+    Nothing -> Nothing
+
+-- A token made where it was written, if that can be read.
+located : (Maybe (Int, Int) -> Tree) -> Val -> Maybe Tree ! Div
+located make a =
+  case readLoc a of
+    Just l -> Just (make l)
+    Nothing -> Nothing
+
+-- Where a token was written (`read_loc`): nowhere for anything but
+-- `At a b` of two places in order.
+readLoc : Val -> Maybe (Maybe (Int, Int)) ! Div
+readLoc v =
+  case conOf v of
+    Just ("At", Val.Int a :: Val.Int b :: Nil)
+      | a >= 0 and b >= a -> Just (Just (a, b))
+      | otherwise -> Just Nothing
+    Just other -> Just Nothing
+    Nothing -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Tokens written as text
+-- ---------------------------------------------------------------------------
+
+-- Tokens written as text (`Rendered`): what they say, whether the last
+-- thing written was a piece of code, and where in it each token that was
+-- written somewhere is, with where that was (latest first).
+record Rd = { rdText : String, rdAfterCode : Bool, rdPlaces : List ((Int, Int), (Int, Int)) }
+
+-- At the top of a call that stands where declarations do, a `;` and a
+-- piece of `Code` each end a declaration, so each goes on a line of its
+-- own; anywhere else, everything is on one line (`trees`).
+rendered : Rd -> List Tree -> Bool -> Rd ! Div
+rendered rd Nil items = rd
+rendered rd (t :: rest) items = rendered (renderedOne rd t items) rest items
+
+renderedOne : Rd -> Tree -> Bool -> Rd ! Div
+renderedOne rd t items =
+  case t of
+    Tree.Punct p a
+      | items and p == ";" -> { rd | rdText = rd.rdText ++ "\n", rdAfterCode = False }
+    Tree.Code c
+      | items ->
+        let gap =
+              (if rd.rdAfterCode and not (S.endsWith "\n" rd.rdText)
+                then "\n"
+                else if rd.rdText != "" and not (S.endsWith "\n" rd.rdText or S.endsWith " " rd.rdText)
+                  then " "
+                  else "")
+        in { rd | rdText = rd.rdText ++ gap ++ c, rdAfterCode = True }
+    _ ->
+      let gap =
+            (if rd.rdText != "" and not (S.endsWith "\n" rd.rdText or S.endsWith " " rd.rdText) and not (tight rd t)
+              then " "
+              else "")
+          after = treeText { rd | rdText = rd.rdText ++ gap } t
+      in { after | rdAfterCode = False }
+
+-- A token written, and where it was, if it was.
+token : Rd -> String -> Maybe (Int, Int) -> Rd ! Div
+token rd text place =
+  let start = stringByteLength rd.rdText
+      out = rd.rdText ++ text
+  in case place of
+    Just (a, b) ->
+      { rd | rdText = out, rdPlaces = ((start, stringByteLength out), (a, b)) :: rd.rdPlaces }
+    Nothing -> { rd | rdText = out }
+
+treeText : Rd -> Tree -> Rd ! Div
+treeText rd (Tree.Word w a) = token rd w a
+treeText rd (Tree.Punct p a) = token rd p a
+treeText rd (Tree.Str s a) = token rd (quote s) a
+treeText rd (Chr c a) = token rd (showChar c) a
+treeText rd (Num n a) = token rd (showInt n) a
+treeText rd (Real x a) = token rd (floatText x) a
+treeText rd (Tree.Code c) = { rd | rdText = rd.rdText ++ c }
+treeText rd (Tree.Group d ts) =
+  let inner = inline { rd | rdText = rd.rdText ++ stringSlice d 0 1 } ts True
+  in { inner | rdText = inner.rdText ++ stringSlice d 1 2 }
+treeText rd (Tree.Laid items) =
+  let inner = laidItems { rd | rdText = rd.rdText ++ "{ " } items True
+  in { inner | rdText = inner.rdText ++ " }" }
+
+laidItems : Rd -> List (List Tree) -> Bool -> Rd ! Div
+laidItems rd Nil first = rd
+laidItems rd (item :: rest) first =
+  let before = (if first then rd else { rd | rdText = rd.rdText ++ "; " })
+  in laidItems (inline before item True) rest False
+
+inline : Rd -> List Tree -> Bool -> Rd ! Div
+inline rd Nil first = rd
+inline rd (t :: rest) first =
+  let before = (if not first and not (tight rd t) then { rd | rdText = rd.rdText ++ " " } else rd)
+  in inline (treeText before t) rest False
+
+-- Whether `t` is written touching what is before it: the `!` of a macro
+-- call after its name, the brackets after that `!`, and an attribute's
+-- name after its `@` (`tight`).
+tight : Rd -> Tree -> Bool ! Div
+tight rd (Tree.Punct p a) = p == "!" and endsName rd.rdText
+tight rd (Tree.Word w a) = S.endsWith "@" rd.rdText
+tight rd (Tree.Group d ts) =
+  S.endsWith "!" rd.rdText and endsName (stringSlice rd.rdText 0 (stringByteLength rd.rdText - 1))
+tight rd t = False
+
+-- ---------------------------------------------------------------------------
+-- Running a call
+-- ---------------------------------------------------------------------------
+
+-- What a call came to (`Ran`).
+data Ran = Written (List MTok) | Waiting | Failed
+
+-- What a macro's program came to: checked, and linked; that it was not,
+-- with what the renamer said first if it said anything; or what boot/
+-- cannot do.
+data Checking = Ready Checked | Unread String | Beyond String
+
+use Checking (Ready, Unread)
+
+-- The program that runs a macro, checked against the package's
+-- dependencies and linked with them (`pipeline::build` at `Stage::Link`).
+programChecked : Ex -> String -> Checking ! Eff
+programChecked ex text =
+  let toks = laidTokens text
+      elsewhere = L.concatMap (\(p : Package) -> p.pkFixities) ex.exAll
+  in case fixityTable (L.append elsewhere (declaredEach text toks)) of
+    (table, True) -> Unread ""
+    (table, False) ->
+      (case parsedWith fixed (Just table) text of
+        Refused -> Unread ""
+        Parsed ast ->
+          let modules = (Nil, ast, Nothing) :: Nil
+              directNames =
+                L.map (\(np : (String, Package)) ->
+                  (case np of { (x, p) -> (x, p.pkNames) })) ex.exDirect
+          in (case renameSaying (ex.exPackage ++ "'macro") modules directNames (maxI ex.exFirst firstUser) True (packageMentionsVisibility modules) Nil of
+            (Nothing, said) -> Unread said
+            (Just m, said) ->
+              (case m.mexports of
+                e :: more -> Checking.Beyond "what C may call (`@export`)"
+                Nil ->
+                  let first = checkEntry ex.exBase ex.exAll (sccModule m) False
+                      again =
+                        (case first of
+                          (d, ck, Nil) -> first
+                          (d, ck, ahead) ->
+                            checkEntry ex.exBase ex.exAll (sccModuleWith m ahead) False)
+                  in (case again of
+                    (d, ck, ahead)
+                      | S.startsWith "(unsupported" d ->
+                        Checking.Beyond (S.drop (S.take d (S.byteLength d - 1)) 13)
+                      | otherwise ->
+                        (case checkedErrors ck of
+                          Nil -> Ready (linked ck ex.exAll)
+                          es -> Unread "")))))
+
+-- The type a macro has, as the errors say it.
+macroType : String
+macroType = "List Std.Macro.TokenTree -> List Std.Macro.TokenTree ! Std.Macro.Expand"
+
+-- Run one call, and anything its answer calls in turn (`call`).
+callOne : Ex -> Vector MTok -> Call -> String -> Bool -> Int -> Ran ! Eff
+callOne ex ts call uses settled depth =
+  case (getRef ex.exBeyond, getRef ex.exSpent) of
+    (Nothing, Nothing) ->
+      let _ = setRef ex.exCalls (getRef ex.exCalls + 1)
+      in if getRef ex.exCalls > callBudget
+        then let _ =
+                   setRef ex.exSpent (Just (Just ("made more than " ++ showInt callBudget ++ " macro calls")))
+             in Ran.Failed
+        else if depth > depthLimit
+          then let _ =
+                     say ex (Diag True (call.clName ++ "! expands into itself more than " ++ showInt depthLimit ++ " deep") ((call.clFrom, call.clTo, "this call") :: Nil) Nil)
+               in Ran.Failed
+          else let _ = setRef ex.exTokens (getRef ex.exTokens + (call.clEnd - call.clStart))
+               in if getRef ex.exTokens > tokenBudget
+                 then let _ =
+                            setRef ex.exSpent (Just (Just ("was given and wrote more than " ++ showInt tokenBudget ++ " tokens")))
+                      in Ran.Failed
+                 else case reflect ex (slice ts (call.clStart + 3) (call.clEnd - 1)) of
+                   Wrong a b why ->
+                     let _ = say ex (Diag True why ((a, b, why) :: Nil) Nil) in Ran.Failed
+                   Trees reflected j -> run ex call (S.concatAll reflected) uses settled depth
+    _ -> Ran.Failed
+
+-- The call run on what it was given, `input`.
+run : Ex -> Call -> String -> String -> Bool -> Int -> Ran ! Eff
+run ex call input uses settled depth =
+  let scope =
+        listOf (L.map (\(nd : (String, String)) ->
+          (case nd of { (n, d) -> "(" ++ quote n ++ ", " ++ d ++ ")" })) (getRef ex.exScope))
+      -- a pattern macro of the package is its rules; anything else, a
+      -- function its `use`s bring in
+      program =
+        (case L.find (\(p : (String, String)) -> fstS p == call.clName) (getRef ex.exPatterns) of
+          Just (n, block) -> "Std.Macro.rules " ++ quote n ++ " " ++ block
+          Nothing -> call.clName)
+      text =
+        uses ++ "\nStd.Macro.expanding " ++ (if settled
+          then "True"
+          else "False") ++ " " ++ scope ++ " " ++ showInt (getRef ex.exFresh) ++ " (" ++ program ++ ") " ++ input ++ "\n"
+      here = (call.clFrom, call.clTo, "this call")
+  in case programChecked ex text of
+    Checking.Beyond w -> let _ = setRef ex.exBeyond (Just w) in Ran.Failed
+    Unread problem ->
+      let simple = lastSegment call.clName
+          notFound = S.contains "not in scope" problem and S.contains simple problem
+      in if notFound and not settled
+        -- a macro's answer may still declare a pattern macro of that name
+        then Ran.Waiting
+        else let _ =
+                   (if notFound
+                     then say ex (Diag True ("no macro " ++ call.clName ++ " in scope") ((call.clFrom, call.clTo, "this runs " ++ call.clName ++ ", which is not in scope here") :: Nil) (("a macro is a function " ++ macroType ++ ", brought in with a `use` from a package this one depends on (docs/MACROS.md)") :: Nil))
+                     else say ex (Diag True (call.clName ++ "! could not be run: " ++ problem) ((call.clFrom, call.clTo, call.clName ++ " should be a " ++ macroType) :: Nil) Nil))
+             in Ran.Failed
+    Ready ck ->
+      let world = W.captured ()
+      in case evaluateWatched ck fuel world (watch ()) of
+        Nothing -> Ran.Failed
+        Just (Evaluated.Failed e) ->
+          let why =
+                (case e of {
+                  OutOfFuel -> "it took more than " ++ showInt fuel ++ " steps"; other ->
+                    errorText other })
+              _ = say ex (Diag True (call.clName ++ "! did not finish: " ++ why) (here :: Nil) Nil)
+          in Ran.Failed
+        Just (Evaluated.Answered v steps) ->
+          (case readExpansion v of
+            Just Expansion.Waiting -> Ran.Waiting
+            Just (Expansion.Failed place why) ->
+              let span = (case place of { Just ab -> ab; Nothing -> (call.clFrom, call.clTo) })
+                  labels =
+                    (case span of
+                      (a, b)
+                        | a == call.clFrom and b == call.clTo -> (a, b, why) :: Nil
+                        | otherwise ->
+                          (a, b, why) :: (call.clFrom, call.clTo, "the call that said so") :: Nil)
+                  _ = say ex (Diag True (call.clName ++ "!: " ++ why) labels Nil)
+              in Ran.Failed
+            Just (Expansion.Answered trs defined warnings next) ->
+              let _ = setRef ex.exFresh next
+                  _ = L.foldl (\(u : ()) (nd : (String, String)) -> define ex nd) () defined
+                  _ =
+                    L.foldl (\(u : ()) (w : String) ->
+                      say ex (Diag False (call.clName ++ "!: " ++ w) ((call.clFrom, call.clTo, w) :: Nil) Nil)) () warnings
+              in write ex trs call uses settled depth
+            Nothing ->
+              let _ =
+                    say ex (Diag True (call.clName ++ "! answered something that is not tokens") (here :: Nil) Nil)
+              in Ran.Failed)
+
+-- A binding defined, in place of any of its name before.
+define : Ex -> (String, String) -> () ! Mut
+define ex (name, datum) =
+  setRef ex.exScope (L.append (L.filter (\(nd : (String, String)) ->
+    fstS nd != name) (getRef ex.exScope)) ((name, datum) :: Nil))
+
+-- What a macro answered, as the tokens that go in the call's place
+-- (`write`).
+write : Ex -> List Tree -> Call -> String -> Bool -> Int -> Ran ! Eff
+write ex trs call uses settled depth =
+  let _ = setRef ex.exTokens (getRef ex.exTokens + count trs)
+  in if getRef ex.exTokens > tokenBudget
+    then let _ =
+               setRef ex.exSpent (Just (Just ("was given and wrote more than " ++ showInt tokenBudget ++ " tokens")))
+         in Ran.Failed
+    else let out =
+               rendered (Rd { rdText = "", rdAfterCode = False, rdPlaces = Nil }) trs call.clItem
+             files = getRef ex.exFiles
+             -- a place counts only if it is a place in what is being
+             -- compiled: one a macro made up is no place here
+             places =
+               L.filter (\(p : ((Int, Int), (Int, Int))) ->
+                 (case p of { (k, (a, b)) -> sameFile files a b })) (L.reverse out.rdPlaces)
+             (line, fileName) =
+               (case locate files call.clFrom of
+                 Just (f, a) ->
+                   (L.length (S.split "\n" (stringSlice f.sfText 0 (minI a (stringByteLength f.sfText)))), f.sfName)
+                 Nothing -> (0, ""))
+             name =
+               "<expanded " ++ call.clName ++ "! at " ++ shortName fileName ++ ":" ++ showInt line ++ ">"
+             base = nextBase files
+             _ =
+               setRef ex.exFiles (L.append files (SFile {
+                 sfName = name,
+                 sfText = out.rdText,
+                 sfBase = base
+               } :: Nil))
+             lay = laidOut out.rdText (Lexed.toks (lexed out.rdText))
+         in if readsBadly out.rdText
+           then let _ =
+                      say ex (Diag True ("what " ++ call.clName ++ "! wrote is not Idyll") ((call.clFrom, call.clTo, "it wrote " ++ name) :: Nil) Nil)
+                in Ran.Failed
+           else let placed =
+                      L.map (\(t : MTok) ->
+                        placedAt places base t) (V.toList (tokensOf out.rdText base lay.out))
+                    trimmed =
+                      placed
+                        |> unblocked
+                        |> dedupSemis
+                        |> L.reverse
+                        |> endSemis
+                        |> L.reverse
+                        |> endSemis
+                        |> V.fromList
+                    -- pattern macros it declared, for every call in the package
+                    taken = (if call.clItem then takePatterns ex trimmed else trimmed)
+                in written ex taken (callsIn taken) uses settled depth
+
+-- Whether two places are in one file.
+sameFile : List SFile -> Int -> Int -> Bool ! Div
+sameFile files a b =
+  case (locate files a, locate files b) of
+    (Just (f, x), Just (g, y)) -> f.sfBase == g.sfBase
+    _ -> False
+
+-- A token of what a macro wrote, where it was written if the macro passed
+-- it through.
+placedAt : List ((Int, Int), (Int, Int)) -> Int -> MTok -> MTok ! Div
+placedAt places base t =
+  case L.find (\(p : ((Int, Int), (Int, Int))) ->
+    (case p of { ((s, e), ab) -> s == t.mtStart - base and e == t.mtEnd - base })) places of
+    Just (k, (a, b)) -> { t | mtStart = a, mtEnd = b }
+    Nothing -> t
+
+-- The file's own block, which the call's place already has.
+unblocked : List MTok -> List MTok ! Div
+unblocked ts = ts |> withoutFirst VLBrace |> L.reverse |> withoutFirst VRBrace |> L.reverse
+
+-- `ts` without its first token if it is of kind `k`.
+withoutFirst : Kind -> List MTok -> List MTok ! Div
+withoutFirst k (t :: rest)
+  | t.mtKind == k = rest
+  | otherwise = t :: rest
+withoutFirst k Nil = Nil
+
+-- No `;` after another.
+dedupSemis : List MTok -> List MTok ! Div
+dedupSemis (a :: b :: rest)
+  | isSemi a.mtKind and isSemi b.mtKind = dedupSemis (a :: rest)
+  | otherwise = a :: dedupSemis (b :: rest)
+dedupSemis ts = ts
+
+-- No `;` at the front.
+endSemis : List MTok -> List MTok ! Div
+endSemis (t :: rest)
+  | isSemi t.mtKind = endSemis rest
+  | otherwise = t :: rest
+endSemis Nil = Nil
+
+-- What a macro wrote, the calls in it expanded in turn, from its end.
+written : Ex -> Vector MTok -> List Call -> String -> Bool -> Int -> Ran ! Eff
+written ex ts Nil uses settled depth = Ran.Written (V.toList ts)
+written ex ts inner uses settled depth =
+  case innerCalls ex ts inner uses settled depth Nil of
+    Just results ->
+      Ran.Written (V.toList (L.foldl (\(acc : Vector MTok) (cr : (Call, List MTok)) ->
+        (case cr of { (c, w) -> splice acc c w })) ts results))
+    Nothing -> Ran.Waiting
+
+-- The calls in what a macro wrote, run (the last first in what comes
+-- back); nothing if one waits.
+innerCalls
+   : Ex
+  -> Vector MTok
+  -> List Call
+  -> String
+  -> Bool
+  -> Int
+  -> List (Call, List MTok)
+  -> Maybe (List (Call, List MTok)) ! Eff
+innerCalls ex ts Nil uses settled depth acc = Just acc
+innerCalls ex ts (c :: rest) uses settled depth acc =
+  case callOne ex ts c uses settled (depth + 1) of
+    Ran.Written w -> innerCalls ex ts rest uses settled depth ((c, w) :: acc)
+    Ran.Failed -> innerCalls ex ts rest uses settled depth ((c, Nil) :: acc)
+    Ran.Waiting -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- A package's expansion
+-- ---------------------------------------------------------------------------
+
+-- What a package's expansion came to: nothing to expand; each module's
+-- tokens, expanded, whether each changed, what was said, and every file of
+-- the address space; or what boot/ cannot do.
+@pub
+data Expanded
+  = Untouched
+  | Expanded (List (Vector MTok)) (List Bool) (List Diag) (List SFile)
+  | Beyond String
+
+use Expanded (Untouched, Expanded)
+
+-- Whether a module has anything to expand: a call, or a `macro`.
+expands : Vector MTok -> Bool ! Div
+expands ts =
+  not (ts |> callsIn |> L.isEmpty) or V.any (\(t : MTok) ->
+    t.mtKind == Lower and t.mtText == "macro") ts
+
+-- Expand every macro call of a package's modules (`expand`): `files` are
+-- their names and texts, the root first, `laid` their tokens laid out; the
+-- package is checked against `all` and `direct`, naming its things from
+-- `first`.
+@pub
+expandPackage
+   : Base
+  -> String
+  -> List Package
+  -> List (String, Package)
+  -> Int
+  -> List (String, String)
+  -> List (Vector Tok)
+  -> Expanded ! Eff
+expandPackage base name all direct first files laid =
+  let sfiles = filesFrom files 0
+      modules =
+        L.map (\(fl : (SFile, Vector Tok)) ->
+          (case fl of { (f, ts) -> tokensOf f.sfText f.sfBase ts })) (L.zip sfiles laid)
+  in if not (L.any expands modules)
+    then Untouched
+    else let ex =
+               Ex {
+                 exBase = base,
+                 exAll = all,
+                 exDirect = direct,
+                 exFirst = first,
+                 exPackage = name,
+                 exFresh = newRef 0,
+                 exScope = newRef Nil,
+                 exPatterns = newRef Nil,
+                 exCalls = newRef 0,
+                 exTokens = newRef 0,
+                 exSpent = newRef Nothing,
+                 exFiles = newRef sfiles,
+                 exSaid = newRef Nil,
+                 exBeyond = newRef Nothing
+               }
+             -- the package's pattern macros, each taken out of its module: a
+             -- call to one is answered by its rules, wherever in the package
+             -- it is
+             taken = L.map (takePatterns ex) modules
+             uses = L.map (usesIn ex) taken
+             pending =
+               L.concatMap (\(kt : (Int, Vector MTok)) ->
+                 (case kt of {
+                   (k, ts) ->
+                     L.map (\(c : Call) ->
+                       (k, c)) (callsIn ts) })) (L.zip (upTo 0 (L.length taken)) taken)
+             done = rounds ex taken uses pending Nil False
+             sorted = sortDone done
+             final =
+               L.map (\(kt : (Int, Vector MTok)) ->
+                 (case kt of {
+                   (k, ts) ->
+                     spliceAll ts (L.filter (\(d : (Int, Call, List MTok)) ->
+                       doneIn d == k) sorted) })) (L.zip (upTo 0 (L.length taken)) taken)
+             changed = L.map expands modules
+         in case getRef ex.exBeyond of
+           Just w -> Expanded.Beyond w
+           Nothing -> Expanded final changed (L.reverse (getRef ex.exSaid)) (getRef ex.exFiles)
+
+-- The modules' files, each a byte after the last.
+filesFrom : List (String, String) -> Int -> List SFile ! Div
+filesFrom Nil b = Nil
+filesFrom ((n, t) :: rest) b =
+  SFile { sfName = n, sfText = t, sfBase = b } :: filesFrom rest (b + stringByteLength t + 1)
+
+upTo : Int -> Int -> List Int ! Div
+upTo lo hi
+  | lo >= hi = Nil
+  | otherwise = lo :: upTo (lo + 1) hi
+
+doneIn : (Int, Call, List MTok) -> Int
+doneIn (k, c, w) = k
+
+-- Each module's calls, in rounds until none waits on a name that could
+-- still be defined: what each call wrote.
+rounds
+   : Ex
+  -> List (Vector MTok)
+  -> List String
+  -> List (Int, Call)
+  -> List (Int, Call, List MTok)
+  -> Bool
+  -> List (Int, Call, List MTok) ! Eff
+rounds ex modules uses pending done settled =
+  let before = (L.length (getRef ex.exScope), L.length (getRef ex.exPatterns))
+      (waiting, done2) = roundOf ex modules uses pending settled Nil done
+  in if L.isEmpty waiting
+    then done2
+    else let after = (L.length (getRef ex.exScope), L.length (getRef ex.exPatterns))
+         -- nothing new was defined: what is waited on never will be
+         in rounds ex modules uses waiting done2 (settled or after == before)
+
+roundOf
+   : Ex
+  -> List (Vector MTok)
+  -> List String
+  -> List (Int, Call)
+  -> Bool
+  -> List (Int, Call)
+  -> List (Int, Call, List MTok)
+  -> (List (Int, Call), List (Int, Call, List MTok)) ! Eff
+roundOf ex modules uses Nil settled waiting done = (L.reverse waiting, done)
+roundOf ex modules uses ((k, call) :: rest) settled waiting done =
+  let ts = (case nthL modules k of { Just m -> m; Nothing -> V.empty })
+      u = (case nthL uses k of { Just x -> x; Nothing -> "" })
+      ran = callOne ex ts call u settled 0
+      -- the budget spent, said once, at the call written in the package
+      -- that spent the last of it
+      _ =
+        (case getRef ex.exSpent of
+          Just (Just why) ->
+            let _ = setRef ex.exSpent (Just Nothing)
+            in say ex (Diag True ("expanding " ++ call.clName ++ "! " ++ why) ((call.clFrom, call.clTo, "this call") :: Nil) (("a package's macros may make " ++ showInt callBudget ++ " calls, those their answers make included, and be given and write " ++ showInt tokenBudget ++ " tokens in all: one whose answer calls it again more than once, or doubles what it is given, never stops (docs/MACROS.md)") :: Nil))
+          _ -> ())
+  in case ran of
+    Ran.Written w ->
+      roundOf ex modules uses rest settled waiting (L.append done ((k, call, w) :: Nil))
+    Ran.Waiting -> roundOf ex modules uses rest settled ((k, call) :: waiting) done
+    Ran.Failed ->
+      roundOf ex modules uses rest settled waiting (L.append done ((k, call, Nil) :: Nil))
+
+-- What was written, by module, each from its last call to its first, so
+-- that what is before a call stays where it is.
+sortDone : List (Int, Call, List MTok) -> List (Int, Call, List MTok) ! Div
+sortDone ds =
+  L.foldl (\(acc : List (Int, Call, List MTok)) (d : (Int, Call, List MTok)) ->
+    insertDone d acc) Nil ds
+
+insertDone
+   : (Int, Call, List MTok)
+  -> List (Int, Call, List MTok)
+  -> List (Int, Call, List MTok) ! Div
+insertDone d Nil = d :: Nil
+insertDone d (e :: rest)
+  | goesBefore d e = d :: e :: rest
+  | otherwise = e :: insertDone d rest
+
+-- Whether `d` goes before `e`: an earlier module, or a later call.
+goesBefore : (Int, Call, List MTok) -> (Int, Call, List MTok) -> Bool
+goesBefore (k, c, w) (j, b, v) = k < j or (k == j and c.clStart > b.clStart)
+
+spliceAll : Vector MTok -> List (Int, Call, List MTok) -> Vector MTok ! Div
+spliceAll ts Nil = ts
+spliceAll ts ((k, c, w) :: rest) = spliceAll (splice ts c w) rest
+
+-- ---------------------------------------------------------------------------
+-- What the parser reads
+-- ---------------------------------------------------------------------------
+
+-- A module's tokens as the parser reads them: a source of their own, each
+-- token what it says, the next a space after it unless the compiler has
+-- the two touching (which is all the parser asks of where a token is: a
+-- `-` touching a number is its sign), and the laid-out tokens of no width
+-- (`Front.parsedLaid`).
+@pub
+readable : Vector MTok -> (String, Vector Tok) ! Div
+readable ts = readableFrom (V.toList ts) 0 Nothing Nil V.empty
+
+readableFrom
+   : List MTok
+  -> Int
+  -> Maybe Int
+  -> List String
+  -> Vector Tok
+  -> (String, Vector Tok) ! Div
+readableFrom Nil pos last text out = (S.concatAll (L.reverse text), out)
+readableFrom (t :: rest) pos last text out
+  | t.mtKind == VLBrace or t.mtKind == VSemi or t.mtKind == VRBrace =
+    readableFrom rest pos last text (V.pushBack out (Tok {
+      kind = t.mtKind,
+      start = pos,
+      stop = pos
+    }))
+  | otherwise =
+    let gap =
+          (case last of
+            Just e
+              | e == t.mtStart -> ""
+              | otherwise -> " "
+            Nothing -> "")
+        start = pos + stringByteLength gap
+        stop = start + stringByteLength t.mtText
+    in readableFrom rest stop (Just t.mtEnd) (t.mtText :: gap :: text) (V.pushBack out (Tok {
+      kind = t.mtKind,
+      start = start,
+      stop = stop
+    }))
+
+-- Whether the lexer or the layout has anything to say of `text`, which is
+-- what `Front.parsedWith` refuses a module for before it parses.
+@pub
+readsBadly : String -> Bool ! Div
+readsBadly text =
+  let lx = lexed text
+      lay = laidOut text (Lexed.toks lx)
+  in lx.errors > 0 or lay.errs > 0 or V.any (\(t : Tok) -> not (literalOk text t)) (Lexed.toks lx)
+
+-- ---------------------------------------------------------------------------
+-- What the tests compare
+-- ---------------------------------------------------------------------------
+
+-- What a package's expansion came to, as `tests/boot.rs`'s `expand_case`
+-- writes the compiler's: each file a macro wrote (those after the
+-- modules'), what was said, and each module's tokens, expanded.
+@pub
+expandedDump : Int -> Expanded -> String ! Div
+expandedDump modules (Expanded final changed said files) =
+  S.join "\n" (L.append (L.map fileLine (dropL modules files)) (L.append (L.map diagLine said) (L.map moduleLine (L.zip (upTo 0 (L.length final)) final))))
+expandedDump modules other = ""
+
+dropL : {a : Type} -> Int -> List a -> List a ! Div
+dropL k Nil = Nil
+dropL k (x :: rest)
+  | k <= 0 = x :: rest
+  | otherwise = dropL (k - 1) rest
+
+fileLine : SFile -> String ! Div
+fileLine f =
+  "file " ++ plainQuoted f.sfName ++ " " ++ showInt f.sfBase ++ " " ++ plainQuoted f.sfText
+
+diagLine : Diag -> String ! Div
+diagLine (Diag err message labels help) =
+  (if err
+    then "error "
+    else "warning ") ++ plainQuoted (couldNot message) ++ S.concatAll (L.map labelText labels) ++ (if S.contains "! could not be run: " message
+    then ""
+    else S.concatAll (L.map (\(h : String) -> " help " ++ plainQuoted h) help))
+
+-- (of a macro's program that did not check, only that it could not be run)
+couldNot : String -> String ! Div
+couldNot message =
+  case S.indexOf "! could not be run: " message of
+    Just k -> S.take message (k + stringByteLength "! could not be run")
+    Nothing -> message
+
+labelText : (Int, Int, String) -> String ! Div
+labelText (a, b, m) = " @" ++ showInt a ++ "-" ++ showInt b ++ " " ++ plainQuoted m
+
+moduleLine : (Int, Vector MTok) -> String ! Div
+moduleLine (k, ts) =
+  "module " ++ showInt k ++ S.concatAll (L.map (\(t : MTok) ->
+    " " ++ showInt t.mtStart ++ "-" ++ showInt t.mtEnd ++ ":" ++ kindName t.mtKind) (V.toList ts))
+
+-- Text in quotes as the harness's `plain_quoted` writes it.
+plainQuoted : String -> String ! Div
+plainQuoted s = "\"" ++ (s |> S.chars |> L.map plainChar |> S.concatAll) ++ "\""
+
+plainChar : Char -> String ! Div
+plainChar c
+  | charCode c == 92 = "\\\\"
+  | charCode c == 34 = "\\\""
+  | charCode c == 10 = "\\n"
+  | charCode c == 9 = "\\t"
+  | charCode c == 13 = "\\r"
+  | charCode c < 32 or charCode c == 127 = "\\u{" ++ hexOf (charCode c) ++ "}"
+  | otherwise = charString c
+
+hexOf : Int -> String ! Div
+hexOf n
+  | n < 16 = lowerHex n
+  | otherwise = hexOf (n / 16) ++ lowerHex (n % 16)
+
+lowerHex : Int -> String ! Div
+lowerHex d
+  | d < 10 = showInt d
+  | otherwise = charString (charFromCode (87 + d))

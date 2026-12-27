@@ -20,7 +20,7 @@ use Cfg (Cfg, platform, fixed)
 use Parse (Fixity, declaredEach, fixityTable, builtinFixity)
 use Token (Kind, Tok)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
-use Front (Parsed, parsedWith, laidTokens)
+use Front (Parsed, parsedWith, parsedLaid, laidTokens)
 use Front.Parsed.*
 use Syntax (Program)
 use Rename (renamePart, packageMentionsVisibility, firstUser)
@@ -45,13 +45,20 @@ use Std.String as S
 use Std.Collections.List as L
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
+use Macros (Expanded, Diag, expandPackage, expandedDump, readable, readsBadly)
+use Macros.Expanded (Untouched)
+use Macros.Diag.*
+use Std.Bool (not)
 
-effect Compiles = {Mut, Fs, Div}
+effect Compiles = Eff
 
 -- What every package is compiled from: a checker with the context of the
 -- builtins and primitives, made once.
 @pub
-record Prep = { frChecked : Base }
+--
+-- What each package's macros expanded to, as `expand` writes it
+-- (`Macros.expandedDump`), is kept in `frDump`, latest last.
+record Prep = { frChecked : Base, frDump : Ref (List String) }
 
 -- A package to compile (`PackageSource`): its name, its version, its
 -- modules (the root first), and what its `@cfg`s are tested against.
@@ -72,7 +79,7 @@ use Compiled (Failed)
 -- What every package is compiled from.
 @pub
 newPrep : () -> Prep ! Compiles
-newPrep u = Prep { frChecked = newBase () }
+newPrep u = Prep { frChecked = newBase (), frDump = newRef Nil }
 
 -- ---------------------------------------------------------------------------
 -- What boot/ cannot do yet
@@ -192,74 +199,130 @@ compileSource
   -> Compiled ! Compiles
 compileSource fr src all direct first entry parallel =
   let texts = L.map (\(m : ModuleSource) -> m.msText) src.soModules
-      paths = L.map (\(m : ModuleSource) -> m.msPath) src.soModules
       toks = L.map laidTokens texts
-  in if L.any (\(tt : (String, Vector Tok)) ->
-    (case tt of { (t, ts) -> macroIn t ts 0 })) (L.zip texts toks)
-    then Compiled.Beyond "a macro (`docs/MACROS.md`)"
-    else if L.any (\(tt : (String, Vector Tok)) ->
-      (case tt of { (t, ts) -> deriveIn t ts 0 })) (L.zip texts toks)
-      then Compiled.Beyond "a derive written in Idyll (`docs/ELAB.md`)"
-      else let n = L.length texts
-               ps = parts src.soName paths texts
-               elsewhere = L.concatMap (\(p : Package) -> p.pkFixities) all
-               declared =
-                 L.map (\(tt : (String, Vector Tok)) ->
-                   (case tt of { (t, ts) -> declaredEach t ts })) (L.zip texts toks)
-               fixWhole = fixityTable (L.append elsewhere (L.concat declared))
-               own = ownFixities (L.concat declared) Nil
-           in (case fixWhole of
-             (whole, True) -> Failed 0
-             (whole, False) ->
-               let partOf =
-                     L.foldl (\(m : Map Int Int) (kp : (Int, Part)) ->
-                       (case kp of {
-                         (k, p) ->
-                           L.foldl (\(m2 : Map Int Int) (i : Int) ->
-                             M.insert i k m2) m p.ptModules })) M.empty (L.zip (upTo 0 (L.length ps)) ps)
-                   tables =
-                     L.map (\(k : Int) ->
-                       (case fixityTable (L.append elsewhere (L.concatMap (\(q : Int) ->
-                         L.concatMap (\(i : Int) -> nthOf Nil declared i) (nthOf (Part {
-                           ptModules = Nil,
-                           ptImports = Nil,
-                           ptRoot = False
-                         }) ps q).ptModules) (reachedParts ps k))) of {
-                         (t, bad) -> t })) (upTo 0 (L.length ps))
-                   parsed =
-                     L.map (\(i : Int) ->
-                       parsedWith src.soCfg (Just (nthOf whole tables (M.getOr 0 i partOf))) (nthOf "" texts i)) (upTo 0 n)
-               in (case allParsed parsed Nil of
-                 Nothing -> Failed 0
-                 Just asts ->
-                   let dirs = L.map (\(m : ModuleSource) -> dirOf m.msFile) src.soModules
-                       firstOwn = maxInt first firstUser
-                   in if L.length ps > 1 and (if clash paths asts then False else True)
-                     then partedSource fr src all direct firstOwn entry parallel ps asts paths dirs own
-                     else let asts2 =
-                                (if L.length ps > 1
-                                  then (case allParsed (L.map (\(t : String) ->
-                                    parsedWith src.soCfg (Just whole) t) texts) Nil of {
-                                    Just w -> w; Nothing -> asts })
-                                  else asts)
-                              order =
-                                (case ps of
-                                  one :: Nil
-                                    | L.length one.ptModules == n -> one.ptModules
-                                    | otherwise -> upTo 0 n
-                                  _ -> upTo 0 n)
-                              modules =
-                                L.map (\(i : Int) ->
-                                  (nthOf Nil paths i, nthOf emptyAst asts2 i, nthOf Nothing dirs i)) order
-                              directNames =
-                                L.map (\(np : (String, Package)) ->
-                                  (case np of { (x, p) -> (x, p.pkNames) })) direct
-                          in (case renamePart src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
-                            Nothing -> Failed 0
-                            Just m0 ->
-                              (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
-                                Compiled.Done pk -> Compiled.Done { pk | pkFixities = own }
-                                other -> other))))
+      files = L.map (\(m : ModuleSource) -> (m.msFile, m.msText)) src.soModules
+      unread =
+        L.map (\(tt : (String, Vector Tok)) ->
+          (case tt of {
+            (t, ts) ->
+              Module { mText = t, mToks = ts, mMade = False, mBad = False } })) (L.zip texts toks)
+  in if not (L.any (\(tt : (String, Vector Tok)) ->
+    (case tt of { (t, ts) -> macroIn t ts 0 })) (L.zip texts toks))
+    then compileRead fr src all direct first entry parallel unread
+    -- the macros written in Idyll, run, and what they wrote put in their
+    -- calls' places (`docs/MACROS.md`)
+    else case expandPackage fr.frChecked src.soName all direct first files toks of
+      Untouched -> compileRead fr src all direct first entry parallel unread
+      Expanded.Beyond w -> Compiled.Beyond w
+      e@(Expanded.Expanded final changed said written) ->
+        let _ =
+              setRef fr.frDump (L.append (getRef fr.frDump) (("package " ++ src.soName) :: expandedDump (L.length files) e :: Nil))
+            modules =
+              L.map (\(mc : (Module, (Vector Macros.MTok, Bool))) ->
+                (case mc of
+                  (m, (ts, True)) ->
+                    (case readable ts of
+                      (g, gs) ->
+                        Module { mText = g, mToks = gs, mMade = True, mBad = readsBadly m.mText })
+                  (m, (ts, False)) -> m)) (L.zip unread (L.zip final changed))
+            compiled = compileRead fr src all direct first entry parallel modules
+        in if L.any (\(d : Diag) -> (case d of { Diag err m ls hs -> err })) said
+          -- what the expansion said is wrong is the package's error, as far
+          -- as it got
+          then (case compiled of
+            Compiled.Done pk -> Failed pk.pkEnd
+            Compiled.Beyond w -> Failed 0
+            other -> other)
+          else compiled
+
+-- A module as it is read: its text and its tokens laid out; or, once
+-- macros wrote into it, the text its tokens are read from
+-- (`Macros.readable`) and whether it was read well before they did.
+record Module = { mText : String, mToks : Vector Tok, mMade : Bool, mBad : Bool }
+
+-- A module parsed with `table`.
+parsedModule : Cfg -> List (String, Fixity) -> Module -> Parsed ! Div
+parsedModule cfg table m
+  | m.mBad = Refused
+  | m.mMade = parsedLaid cfg (Just table) m.mText m.mToks
+  | otherwise = parsedWith cfg (Just table) m.mText
+
+-- A package's modules, read, compiled (`compileSource`).
+compileRead
+   : Prep
+  -> Source
+  -> List Package
+  -> List (String, Package)
+  -> Int
+  -> Bool
+  -> Bool
+  -> List Module
+  -> Compiled ! Compiles
+compileRead fr src all direct first entry parallel mods =
+  let texts = L.map (\(m : ModuleSource) -> m.msText) src.soModules
+      paths = L.map (\(m : ModuleSource) -> m.msPath) src.soModules
+  in if L.any (\(m : Module) -> deriveIn m.mText m.mToks 0) mods
+    then Compiled.Beyond "a derive written in Idyll (`docs/ELAB.md`)"
+    else let n = L.length texts
+             ps = parts src.soName paths texts
+             elsewhere = L.concatMap (\(p : Package) -> p.pkFixities) all
+             declared = L.map (\(m : Module) -> declaredEach m.mText m.mToks) mods
+             fixWhole = fixityTable (L.append elsewhere (L.concat declared))
+             own = ownFixities (L.concat declared) Nil
+         in (case fixWhole of
+           (whole, True) -> Failed 0
+           (whole, False) ->
+             let partOf =
+                   L.foldl (\(m : Map Int Int) (kp : (Int, Part)) ->
+                     (case kp of {
+                       (k, p) ->
+                         L.foldl (\(m2 : Map Int Int) (i : Int) ->
+                           M.insert i k m2) m p.ptModules })) M.empty (L.zip (upTo 0 (L.length ps)) ps)
+                 tables =
+                   L.map (\(k : Int) ->
+                     (case fixityTable (L.append elsewhere (L.concatMap (\(q : Int) ->
+                       L.concatMap (\(i : Int) -> nthOf Nil declared i) (nthOf (Part {
+                         ptModules = Nil,
+                         ptImports = Nil,
+                         ptRoot = False
+                       }) ps q).ptModules) (reachedParts ps k))) of {
+                       (t, bad) -> t })) (upTo 0 (L.length ps))
+                 parsed =
+                   L.map (\(i : Int) ->
+                     parsedModule src.soCfg (nthOf whole tables (M.getOr 0 i partOf)) (nthOf noModule mods i)) (upTo 0 n)
+             in (case allParsed parsed Nil of
+               Nothing -> Failed 0
+               Just asts ->
+                 let dirs = L.map (\(m : ModuleSource) -> dirOf m.msFile) src.soModules
+                     firstOwn = maxInt first firstUser
+                 in if L.length ps > 1 and (if clash paths asts then False else True)
+                   then partedSource fr src all direct firstOwn entry parallel ps asts paths dirs own
+                   else let asts2 =
+                              (if L.length ps > 1
+                                then (case allParsed (L.map (parsedModule src.soCfg whole) mods) Nil of {
+                                  Just w -> w; Nothing -> asts })
+                                else asts)
+                            order =
+                              (case ps of
+                                one :: Nil
+                                  | L.length one.ptModules == n -> one.ptModules
+                                  | otherwise -> upTo 0 n
+                                _ -> upTo 0 n)
+                            modules =
+                              L.map (\(i : Int) ->
+                                (nthOf Nil paths i, nthOf emptyAst asts2 i, nthOf Nothing dirs i)) order
+                            directNames =
+                              L.map (\(np : (String, Package)) ->
+                                (case np of { (x, p) -> (x, p.pkNames) })) direct
+                        in (case renamePart src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
+                          Nothing -> Failed 0
+                          Just m0 ->
+                            (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
+                              Compiled.Done pk -> Compiled.Done { pk | pkFixities = own }
+                              other -> other))))
+
+noModule : Module
+noModule = Module { mText = "", mToks = V.empty, mMade = False, mBad = False }
 
 emptyAst : Program
 emptyAst =
@@ -711,35 +774,44 @@ digitsEnd s i
 @pub
 buildCut : Prep -> Package -> String -> Config -> Maybe String -> Made ! Compiles
 buildCut fr std entry config mark =
+  case graphBuilt fr std entry config of
+    Err s -> Not s
+    Ok (g, b) ->
+      (case b.bdFailed of
+        x :: more -> Not ("(error) " ++ x)
+        Nil ->
+          (case g.grRoots of
+            root :: others ->
+              let ids = closureOf g root
+                  rp = packageAt g root
+              in (case linkedProgram fr std (L.map (\(i : Int) ->
+                M.getOr emptyPkg i b.bdCompiled) ids) mark of
+                Made.Cut cut ranMain ty x y ->
+                  Made.Cut cut ranMain ty rp.gpName (targetRoot rp.gpRoot)
+                other -> other)
+            Nil -> Not "(nothing to run)"))
+
+-- The packages a build of the package at `entry` asks for, found and
+-- compiled under `config`; or, as the tests write it, why they were not:
+-- `(stopped) ..` if they could not be found, or `(unsupported ..)`.
+graphBuilt : Prep -> Package -> String -> Config -> Result String (Graph, Built) ! Compiles
+graphBuilt fr std entry config =
   case discover (entry :: Nil) of
-    Beyond w -> Not ("(unsupported " ++ w ++ ")")
-    Stopped d -> Not ("(stopped) " ++ d.dgMsg)
+    Beyond w -> Err ("(unsupported " ++ w ++ ")")
+    Stopped d -> Err ("(stopped) " ++ d.dgMsg)
     Done g ->
       (case configure g config entry of
-        Beyond w -> Not ("(unsupported " ++ w ++ ")")
-        Stopped d -> Not ("(stopped) " ++ d.dgMsg)
+        Beyond w -> Err ("(unsupported " ++ w ++ ")")
+        Stopped d -> Err ("(stopped) " ++ d.dgMsg)
         Done flags ->
           let backend = backendOf config.cfProfile entry
               cfgs = L.map (cfgFor config.cfProfile backend) flags
           in if L.any (\(p : GPackage) -> p.gpName == "Std") g.grPackages
-            then Not "(unsupported a package called Std)"
+            then Err "(unsupported a package called Std)"
             else (case compileGraph fr std g cfgs (parallelParts entry) of
-              Beyond w -> Not ("(unsupported " ++ w ++ ")")
-              Stopped d -> Not ("(stopped) " ++ d.dgMsg)
-              Done b ->
-                (case b.bdFailed of
-                  x :: more -> Not ("(error) " ++ x)
-                  Nil ->
-                    (case g.grRoots of
-                      root :: others ->
-                        let ids = closureOf g root
-                            rp = packageAt g root
-                        in (case linkedProgram fr std (L.map (\(i : Int) ->
-                          M.getOr emptyPkg i b.bdCompiled) ids) mark of
-                          Made.Cut cut ranMain ty x y ->
-                            Made.Cut cut ranMain ty rp.gpName (targetRoot rp.gpRoot)
-                          other -> other)
-                      Nil -> Not "(nothing to run)"))))
+              Beyond w -> Err ("(unsupported " ++ w ++ ")")
+              Stopped d -> Err ("(stopped) " ++ d.dgMsg)
+              Done b -> Ok (g, b)))
 
 -- Whether a build at `path` checks a package's parts at once
 -- (`Jobs::for_path`): what `[build] parallel-parts` says in its manifest,
@@ -798,6 +870,20 @@ caseLine (entries, c) line =
     "release" :: Nil -> (entries, { c | cfProfile = "release" })
     "cfg" :: f :: Nil -> (entries, { c | cfCfg = L.append c.cfCfg (f :: Nil) })
     _ -> (entries, c)
+
+-- `expand`: what each package of a build a case asks for expanded its
+-- macros to, in the order they were compiled, after a line naming it
+-- (`Macros.expandedDump`); or what stopped the build.
+@pub
+expandCase : Prep -> Package -> String -> String ! Compiles
+expandCase fr std text =
+  case caseConfig text of
+    (entry :: more, config) ->
+      let _ = setRef fr.frDump Nil
+      in (case graphBuilt fr std entry config of
+        Err s -> s
+        Ok gb -> S.join "\n" (getRef fr.frDump))
+    (Nil, config) -> "(no entry)"
 
 -- `cut`: what a build a case asks for comes to, its Cut or what it came to
 -- instead (`buildCut`).

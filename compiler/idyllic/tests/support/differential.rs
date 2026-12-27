@@ -357,7 +357,7 @@ pub fn kinds(src: &str) -> String {
 }
 
 /// A token's kind, by the name of `IdyllBoot/`'s `Token.Kind` for it.
-fn kind_name(t: &Token) -> &'static str {
+pub fn kind_name(t: &Token) -> &'static str {
     match t {
         Token::Error => "Error",
         Token::Newline => "Newline",
