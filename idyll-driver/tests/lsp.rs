@@ -1402,6 +1402,12 @@ withDefault d (Just x) = x
 @terminating
 factorial : {n : Type} -> Integer n => n -> n
 factorial k = if k == 0 then 1 else k * factorial (k - 1)
+
+trait Shout (a : Type) where
+  shout : a -> String
+
+instance Shout Int where
+  shout n = \"!\"
 ";
 
 /// A parameter of a definition written as equations is hinted as one
@@ -1417,6 +1423,8 @@ fn the_parameters_of_equations_are_hinted() {
     assert!(!got.iter().any(|(at, _)| at.ends_with("(Just x")), "{got:?}");
     // a parameter after a constraint has the type after it, not the constraint
     assert!(got.contains(&("factorial k".to_string(), ": n".to_string())), "{got:?}");
+    // an instance's method is written as equations too
+    assert!(got.contains(&("  shout n".to_string(), ": Int".to_string())), "{got:?}");
     s.stop();
 }
 
@@ -1429,5 +1437,60 @@ fn a_module_of_std_has_inlay_hints() {
     let got = hints_of(&mut s, &uri(&maybe), &text);
     assert!(got.contains(&("withDefault d".to_string(), ": a".to_string())), "{got:?}");
     assert!(got.contains(&("map f".to_string(), ": a -> b ! e".to_string())), "{got:?}");
+    s.stop();
+}
+
+const SIEVE: &str = "\
+use Std.St as St
+use Std.St (StArray)
+
+marked : Int -> Int
+marked n =
+  let marks = St.newArray n True
+  in n
+
+crossed : Int -> StArray Bool -> StArray Bool
+crossed i marks = marks
+";
+
+const QUALIFIED: &str = "\
+use Std.Collections.Mut.Array as M
+
+zeros : Int -> Int
+zeros n =
+  let made = M.new n 0
+  in n
+";
+
+/// A type alias that only renames a type, `StArray a = M.Array a`, is
+/// unfolded by the checker, down to the runtime's `MArray`; a hint and a
+/// hover show it as the file writes it instead: the alias it writes, or
+/// else the alias under the name it uses for the alias's module.
+#[test]
+fn a_type_an_alias_renames_is_shown_as_the_file_writes_it() {
+    let mut s = Server::start_files("aliases", &[], &[("Sieve.idl", SIEVE), ("Qualified.idl", QUALIFIED)]);
+    let sieve = s.uri("Sieve");
+    let got = hints_of(&mut s, &sieve, SIEVE);
+    assert!(got.contains(&("  let marks".to_string(), ": StArray Bool".to_string())), "{got:?}");
+    assert!(!got.iter().any(|(_, label)| label.contains("MArray")), "{got:?}");
+    let hover = s.at("textDocument/hover", "Sieve", 5, 19, json!({}));
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("-> StArray a"), "{shown}");
+    let hover = s.at("textDocument/hover", "Sieve", 9, 11, json!({}));
+    assert!(hover["contents"]["value"].as_str().unwrap().contains("marks : StArray Bool"), "{hover}");
+    // the name in the hint goes to the alias, not to the prelude's `Array`
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 99, "character": 0 } });
+    let hints = s.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": sieve }, "range": whole }));
+    let part = hints.as_array().unwrap().iter().flat_map(|h| h["label"].as_array().unwrap().clone()).find(|p| p["value"] == "StArray");
+    let home = part.as_ref().and_then(|p| p["location"]["uri"].as_str()).unwrap_or_default().to_string();
+    assert!(home.ends_with("St.idl"), "{hints}");
+
+    let qualified = s.uri("Qualified");
+    let got = hints_of(&mut s, &qualified, QUALIFIED);
+    assert!(got.contains(&("  let made".to_string(), ": M.Array Int".to_string())), "{got:?}");
+    let hints = s.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": qualified }, "range": whole }));
+    let part = hints.as_array().unwrap().iter().flat_map(|h| h["label"].as_array().unwrap().clone()).find(|p| p["value"] == "M.Array");
+    let home = part.as_ref().and_then(|p| p["location"]["uri"].as_str()).unwrap_or_default().to_string();
+    assert!(home.ends_with("Mut/Array.idl"), "{hints}");
     s.stop();
 }

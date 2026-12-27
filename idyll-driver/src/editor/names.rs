@@ -594,7 +594,6 @@ fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap
         if let Some(t) = &b.ty {
             walker.signature(t, b.id, 0);
         }
-        walker.equations(&b.rhs);
         walker.term(&b.rhs);
     }
     if let Some(body) = &module.body {
@@ -639,12 +638,11 @@ impl Walker<'_> {
         self.term(t);
     }
 
-    /// The parameters of a definition written as equations, `withDefault d
-    /// Nothing = d`: a variable an equation takes whole is a parameter as
-    /// much as `f x = ..`'s is, and not a pattern's (what a constructor's
-    /// pattern takes apart, `(Just x)`, stays one).
-    fn equations(&mut self, rhs: &hir::Term) {
-        let hir::TermKind::Match(clauses) = &rhs.kind else { return };
+    /// The parameters of a function written as equations, `withDefault d
+    /// Nothing = d` or an instance's method: a variable an equation takes
+    /// whole is a parameter as much as `f x = ..`'s is, and not a pattern's
+    /// (what a constructor's pattern takes apart, `(Just x)`, stays one).
+    fn equations(&mut self, clauses: &[hir::Clause]) {
         for p in clauses.iter().flat_map(|c| &c.pats) {
             if let hir::PatKind::Var(x) | hir::PatKind::As(x, _) = &p.kind {
                 self.bind(x, Kind::Parameter, TypeAt::Node(p.id));
@@ -703,7 +701,6 @@ impl Walker<'_> {
                     if let Some(ty) = &b.ty {
                         self.signature(ty, b.id, 0);
                     }
-                    self.equations(&b.rhs);
                     self.term(&b.rhs);
                 }
                 self.term(body);
@@ -712,7 +709,10 @@ impl Walker<'_> {
                 self.term(e);
                 clauses.iter().for_each(|c| self.clause(c));
             }
-            T::Match(clauses) => clauses.iter().for_each(|c| self.clause(c)),
+            T::Match(clauses) => {
+                self.equations(clauses);
+                clauses.iter().for_each(|c| self.clause(c));
+            }
             T::Row(labels, tail) => {
                 labels.iter().for_each(|l| self.term(l));
                 if let Some(t) = tail {
@@ -910,6 +910,145 @@ fn imported_type(compiled: &[(&str, &CompiledPackage)], u: usize) -> Option<Rc<C
     compiled.iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.clone()).or_else(|| builtin(u).map(|b| b.2))
 }
 
+/// What a type alias that only renames a type renames, and how many
+/// parameters it passes on: `Array a = MArray a` renames `MArray`, by one.
+/// (The checker unfolds an alias, so a type it worked out names what the
+/// alias renames, which may be a name no program writes.)
+fn renaming(rhs: &Core) -> Option<(usize, usize)> {
+    let (mut body, mut n) = (rhs, 0);
+    loop {
+        body = match body {
+            // (what it notes for the back ends is no part of it)
+            Core::Runtime(_, b) => b,
+            Core::Lam(_, b) => {
+                n += 1;
+                b
+            }
+            _ => break,
+        };
+    }
+    let mut args = 0;
+    while let Core::App(f, a) = body {
+        // (each parameter in order, the last innermost)
+        if !matches!(&**a, Core::Var(i, _) if *i == args) {
+            return None;
+        }
+        (body, args) = (f, args + 1);
+    }
+    match body {
+        Core::Opaque(u, _) if args == n => Some((*u, n)),
+        _ => None,
+    }
+}
+
+/// The same, of an alias in the HIR, by the unique of what it renames.
+fn renaming_hir(rhs: &hir::Term) -> Option<(usize, usize)> {
+    let (mut body, mut params) = (rhs, Vec::new());
+    while let hir::TermKind::Lam(x, _, None, b) = &body.kind {
+        params.push(x.unique?);
+        body = b;
+    }
+    let mut args = Vec::new();
+    while let hir::TermKind::App(f, a) = &body.kind {
+        let hir::TermKind::Var(x) = &a.kind else { return None };
+        args.push(x.unique?);
+        body = f;
+    }
+    args.reverse();
+    match &body.kind {
+        hir::TermKind::Var(h) if args == params => Some((h.unique?, params.len())),
+        _ => None,
+    }
+}
+
+/// For each type an alias that only renames it can be written as in file
+/// `this`, by the type's unique: how the file writes that alias (`StArray`,
+/// `M.Array`), or else the alias under the name the file uses for the
+/// alias's module; and the alias. A type the checker worked out is shown
+/// with these.
+fn renamed_in(analysis: &Analysis, index: &Index, compiled: &[(&str, &CompiledPackage)], this: usize) -> HashMap<usize, (String, usize)> {
+    let module = &analysis.module;
+    let text = &analysis.sources.file(this).text;
+    // every alias that renames, by what it renames
+    let mut renames: HashMap<usize, usize> = HashMap::new();
+    for c in compiled.iter().flat_map(|(_, p)| &p.constants) {
+        if let Some((target, _)) = c.value.as_ref().and_then(|v| renaming(v)) {
+            renames.insert(c.unique, target);
+        }
+    }
+    for b in module.groups.iter().flat_map(hir::BindGroup::binds) {
+        if let (Some(u), Some((target, _))) = (b.name.unique, renaming_hir(&b.rhs)) {
+            renames.insert(u, target);
+        }
+    }
+    // what each one comes to, past the aliases it renames
+    let last = |mut u: usize| {
+        for _ in 0..renames.len() {
+            match renames.get(&u) {
+                Some(&t) => u = t,
+                None => break,
+            }
+        }
+        u
+    };
+    // how the file writes a name: with what qualifies it, `M.` of `M.Array`
+    let written = |o: &Occ| -> String {
+        let before = &text[..o.span.0];
+        let path = &before[before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == '\'').len()..];
+        let path = if path.ends_with('.') { path.trim_start_matches(|c: char| !c.is_ascii_uppercase()) } else { "" };
+        format!("{path}{}", &text[o.span.0..o.span.1])
+    };
+    let mut out: HashMap<usize, (String, usize)> = HashMap::new();
+    let prefer = |alias: usize, shown: String, out: &mut HashMap<usize, (String, usize)>| {
+        // (one written bare over one qualified, then the first)
+        let better = |(old, _): &(String, usize)| !shown.contains('.') && old.contains('.');
+        match out.get(&last(alias)) {
+            Some(old) if !better(old) => {}
+            _ => {
+                out.insert(last(alias), (shown, alias));
+            }
+        }
+    };
+    let uses: Vec<&Occ> = index.in_module(this).filter(|o| !o.binds).collect();
+    for o in uses.iter().filter(|o| renames.contains_key(&o.unique)) {
+        prefer(o.unique, written(o), &mut out);
+    }
+    // an alias the file does not write, under how it writes its module
+    let module_of = |u: usize| index.external.get(&u).map(|(m, ..)| m.clone());
+    let mut qualifiers: HashMap<String, String> = HashMap::new();
+    for o in &uses {
+        let w = written(o);
+        if let (Some((q, _)), Some(m)) = (w.rsplit_once('.'), module_of(o.unique)) {
+            qualifiers.entry(m).or_insert_with(|| q.to_string());
+        }
+    }
+    let mut unwritten: Vec<usize> = renames.keys().copied().filter(|a| !out.contains_key(&last(*a))).collect();
+    unwritten.sort();
+    for alias in unwritten {
+        let shown = match index.external.get(&alias) {
+            Some((m, name, _)) => qualifiers.get(m).map(|q| format!("{q}.{name}")),
+            // the file's own
+            None => index.binder.get(&alias).filter(|(m, _)| *m == this).and_then(|_| index.info.get(&alias)).map(|i| short(&i.text).to_string()),
+        };
+        if let Some(shown) = shown {
+            prefer(alias, shown, &mut out);
+        }
+    }
+    out
+}
+
+/// A type as the file would write it: each type an alias renames under
+/// that alias (see [`renamed_in`]).
+fn as_written(ty: &Rc<Core>, renamed: &HashMap<usize, (String, usize)>) -> Rc<Core> {
+    if renamed.is_empty() {
+        return ty.clone();
+    }
+    ty.transform(0, &|c, _| match &**c {
+        Core::Opaque(u, _) => renamed.get(u).map(|(x, _)| Rc::new(Core::Opaque(*u, x.clone()))),
+        _ => None,
+    })
+}
+
 /// One name the file binds.
 pub struct Definition {
     pub name: String,
@@ -938,6 +1077,8 @@ pub struct Names {
     pub errors: Vec<((usize, usize), String)>,
     pub definitions: Vec<Definition>,
     pub references: Vec<Reference>,
+    /// how the file writes the types an alias renames (see [`renamed_in`])
+    pub renamed: HashMap<usize, (String, usize)>,
 }
 
 /// Every name `read`'s file binds and uses.
@@ -975,6 +1116,8 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
     let text = &analysis.sources.file(this).text;
     let base = analysis.sources.file(this).base;
     let checked = analysis.checked.as_ref();
+    let as_file_writes = renamed_in(analysis, index, compiled, this);
+    let renamed = &as_file_writes;
     let type_of = |u: usize| -> Option<String> {
         let ty = match index.info.get(&u) {
             // (a signature's binder is left without one: it has its type
@@ -983,7 +1126,7 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
             Some(i) => checked.and_then(|c| kept(c, i)),
             None => imported_type(&compiled, u),
         };
-        ty.map(|t| t.to_string())
+        ty.map(|t| as_written(&t, renamed).to_string())
     };
 
     // the file's errors
@@ -1093,7 +1236,7 @@ pub fn names_in_context(read: &Context<'_>, analysis: &Analysis, index: &Index, 
     }
     let references = kept;
     let file = if this == read.this { read.file.to_string() } else { read.modules[this].1.clone() };
-    Names { file, errors, definitions, references }
+    Names { file, errors, definitions, references, renamed: as_file_writes }
 }
 
 /// Whether two references say the same.
@@ -1156,6 +1299,12 @@ fn json_opt(s: &Option<String>) -> String {
 }
 
 impl Names {
+    /// A type the checker worked out, as the file would write it: under
+    /// the alias the file writes for what the checker unfolded it to.
+    pub fn shown(&self, ty: &Rc<Core>) -> String {
+        as_written(ty, &self.renamed).to_string()
+    }
+
     /// As JSON: see docs/EDITOR.md.
     pub fn json(&self) -> String {
         let mut out = String::new();
