@@ -371,6 +371,7 @@ mentions t l v0 target =
   let v = force t v0
   in case v of
     Handle env c -> written t l v target
+    Value.Cocase env ms -> written t l v target
     Prim p args -> mentionsAll t l args target
     Value.Nat s -> mentionsAll t l (V.natAtomValues s) target
     Stuck h sp ->
@@ -440,6 +441,7 @@ spineMentions t l (e :: rest) target =
         (case e of
           App a -> mentions t l a target
           Unbox -> Nothing
+          Proj d n -> Nothing
           Case env alts -> altsMention t l env alts target)
   in case here of
     Just f -> Just f

@@ -40,6 +40,12 @@ data CaseAlt = CaseAlt Head String (List String) Core
 @pub
 data OpClause = OpClause Int String Int Core
 
+-- A destructor's method in a `cocase`: the destructor, by its unique, its
+-- name, and what observing the value with it gives (a lambda for one that
+-- takes arguments). It binds nothing.
+@pub
+data CoMethod = CoMethod Int String Core
+
 @pub
 data Core
   = Universe Int
@@ -66,12 +72,18 @@ data Core
   | Comp Core Core
   | Row (List Core) (List Core)
   | Handle Core Core (List OpClause)
+  -- a value of a codata type: a method for each destructor, in the order
+  -- they are declared (docs/CODATA.md)
+  | Cocase (List CoMethod)
+  -- `e.D`: the destructor (its unique and name) observing `e`
+  | Proj Core Int String
   | Error
 
 use Note.*
 use Head (Con)
 use CaseAlt.*
 use OpClause.*
+use CoMethod.*
 use Core (Universe, LitTy, Prim, Var, Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle, Error)
 
 -- ---------------------------------------------------------------------------
@@ -293,6 +305,12 @@ opsSame (OpClause o n e b :: xs) (OpClause o2 n2 e2 b2 :: ys) =
   o == o2 and same b b2 and opsSame xs ys
 opsSame xs ys = False
 
+methodsSame : (xs : List CoMethod) -> (ys : List CoMethod) -> Bool ! Div
+methodsSame Nil Nil = True
+methodsSame (CoMethod d n b :: xs) (CoMethod d2 n2 b2 :: ys) =
+  d == d2 and same b b2 and methodsSame xs ys
+methodsSame xs ys = False
+
 @pub
 same : (a : Core) -> (b : Core) -> Bool ! Div
 same Error Error = True
@@ -320,6 +338,8 @@ same (Row l t) (Row l2 t2) = sames l l2 and sames t t2
 same (Handle b r ops) (Handle b2 r2 ops2) = same b b2 and same r r2 and opsSame ops ops2
 same (Case s alts) (Case s2 alts2) = same s s2 and altsSame alts alts2
 same (Let x a b) (Let y a2 b2) = same a a2 and same b b2
+same (Core.Cocase ms) (Core.Cocase ms2) = methodsSame ms ms2
+same (Core.Proj a d n) (Core.Proj b d2 n2) = d == d2 and same a b
 same a b = False
 
 -- ---------------------------------------------------------------------------
@@ -361,6 +381,8 @@ inside f d (Core.Runtime n a) = Core.Runtime (noteIn f d n) (transform f d a)
 inside f d (Comp a e) = Comp (transform f d a) (transform f d e)
 inside f d (Row ls ts) = Row (allIn f d ls) (allIn f d ts)
 inside f d (Handle b r ops) = Handle (transform f d b) (transform f d r) (opsIn f d ops)
+inside f d (Core.Cocase ms) = Core.Cocase (methodsIn f d ms)
+inside f d (Core.Proj a u n) = Core.Proj (transform f d a) u n
 inside f d c = c
 
 allIn
@@ -387,6 +409,14 @@ opsIn
   -> List OpClause ! {Mut, Div}
 opsIn f d Nil = Nil
 opsIn f d (OpClause o n e b :: rest) = OpClause o n e (transform f d b) :: opsIn f d rest
+
+methodsIn
+   : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
+  -> (d : Int)
+  -> (ms : List CoMethod)
+  -> List CoMethod ! {Mut, Div}
+methodsIn f d Nil = Nil
+methodsIn f d (CoMethod u n b :: rest) = CoMethod u n (transform f d b) :: methodsIn f d rest
 
 noteIn
    : (f : (c : Core) -> (d : Int) -> Maybe Core ! {Mut, Div})
@@ -422,6 +452,8 @@ mentions (Core.Runtime n a) i = noteMentions n i or mentions a i
 mentions (Comp a e) i = mentions a i or mentions e i
 mentions (Row ls ts) i = anyMentions ls i or anyMentions ts i
 mentions (Handle b r ops) i = mentions b i or mentions r i or opsMention ops i
+mentions (Core.Cocase ms) i = methodsMention ms i
+mentions (Core.Proj a u n) i = mentions a i
 mentions c i = False
 
 noteMentions : (n : Note) -> (i : Int) -> Bool ! Div
@@ -440,6 +472,11 @@ altsMention (CaseAlt h n vs b :: rest) i = mentions b (i + lengthS vs) or altsMe
 opsMention : (ops : List OpClause) -> (i : Int) -> Bool ! Div
 opsMention Nil i = False
 opsMention (OpClause o n e b :: rest) i = mentions b i or opsMention rest i
+
+@pub
+methodsMention : (ms : List CoMethod) -> (i : Int) -> Bool ! Div
+methodsMention Nil i = False
+methodsMention (CoMethod u n b :: rest) i = mentions b i or methodsMention rest i
 
 -- ---------------------------------------------------------------------------
 -- Printing, as the Rust `Display` for `Core` prints: for error messages and
@@ -592,6 +629,13 @@ opsShown lin Nil = ""
 opsShown lin (OpClause o name e body :: rest) =
   "; " ++ name ++ " " ++ go lin body 11 ++ opsShown lin rest
 
+methodsShown : (lin : Bool) -> (ms : List CoMethod) -> (first : Bool) -> String ! Div
+methodsShown lin Nil first = ""
+methodsShown lin (CoMethod u name body :: rest) first =
+  (if first
+    then ""
+    else ";") ++ " " ++ name ++ " -> " ++ go lin body 0 ++ methodsShown lin rest False
+
 go : (lin : Bool) -> (c : Core) -> (prec : Int) -> String ! Div
 go lin (Universe n) prec = if n == 0 then "Type" else paren (prec > 10) ("Type " ++ showInt n)
 go lin (LitTy b) prec = if b == bUnit then "()" else builtinName b
@@ -613,6 +657,9 @@ go lin (Row ls ts) prec =
         Nil -> False; _ -> True }) ++ "}"
 go lin (Case s alts) prec =
   paren (prec > 0) ("case " ++ go lin s 0 ++ " of { " ++ S.join "; " (altsShown lin alts) ++ " }")
+go lin (Core.Cocase ms) prec = paren (prec > 0) ("cocase {" ++ methodsShown lin ms True ++ " }")
+-- (tighter than application, as it is written)
+go lin (Core.Proj e u d) prec = go lin e 11 ++ "." ++ d
 go lin (BoxIntro e) prec = "[" ++ go lin e 0 ++ "]"
 go lin (BoxTy g a) prec =
   paren (prec > 10) (go lin a 10 ++ (if isGrade g G.any then " []" else " [" ++ go lin g 0 ++ "]"))
