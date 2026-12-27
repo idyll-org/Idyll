@@ -28,7 +28,7 @@ come here (*front/'s features, to port*, below).
 tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
-with it), 181 corners of lexing and parsing, 110 of renaming, those 110
+with it), 193 corners of lexing and parsing, 110 of renaming, those 110
 with 28 more of dependency order, and 200 of checking; 34 of codata,
 parsed, renamed, put in order, checked and lowered; 29 of checking as
 Std, with Std's 79 modules; Std, as a package; 95 of checking with Std;
