@@ -217,8 +217,9 @@ withCtx s ctx = Scope { sCtx = ctx, sMatched = matchedBelow ctx.lvl s.sMatched }
 
 matchedBelow : Int -> List (Int, Value) -> List (Int, Value)
 matchedBelow l Nil = Nil
-matchedBelow l ((k, v) :: rest) =
-  if k < l then (k, v) :: matchedBelow l rest else matchedBelow l rest
+matchedBelow l ((k, v) :: rest)
+  | k < l = (k, v) :: matchedBelow l rest
+  | otherwise = matchedBelow l rest
 
 -- The scope as it was when it had `lvl` variables.
 @pub
@@ -232,11 +233,11 @@ knownBefore ty s lvl = Known (knownFrom ty lvl s.sMatched)
 
 knownFrom : Typer -> Int -> List (Int, Value) -> List (Int, Core) ! Checks
 knownFrom ty lvl Nil = Nil
-knownFrom ty lvl ((l, v) :: rest) =
-  if l < lvl
-    then let c = quote ty.tyTc top v
-         in if allBefore lvl c then (l, c) :: knownFrom ty lvl rest else knownFrom ty lvl rest
-    else knownFrom ty lvl rest
+knownFrom ty lvl ((l, v) :: rest)
+  | l < lvl =
+    let c = quote ty.tyTc top v
+    in if allBefore lvl c then (l, c) :: knownFrom ty lvl rest else knownFrom ty lvl rest
+  | otherwise = knownFrom ty lvl rest
 
 allBefore : Int -> Core -> Bool ! Checks
 allBefore lvl c =
@@ -256,8 +257,9 @@ knownBoth (Known xs) (Known ys) = Known (bothIn xs ys)
 
 bothIn : List (Int, Core) -> List (Int, Core) -> List (Int, Core) ! Div
 bothIn Nil ys = Nil
-bothIn ((l, c) :: rest) ys =
-  if containsKnown l c ys then (l, c) :: bothIn rest ys else bothIn rest ys
+bothIn ((l, c) :: rest) ys
+  | containsKnown l c ys = (l, c) :: bothIn rest ys
+  | otherwise = bothIn rest ys
 
 containsKnown : Int -> Core -> List (Int, Core) -> Bool ! Div
 containsKnown l c Nil = False
@@ -285,7 +287,9 @@ knownHere ty lvl env ((l, c) :: rest) =
   let here =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
-            Var i n -> if i >= d then Just (Var (lvl + i - top) n) else Nothing
+            Var i n
+              | i >= d -> Just (Var (lvl + i - top) n)
+              | otherwise -> Nothing
             _ -> Nothing)) 0 c
   in (l, eval ty.tyTc env here) :: knownHere ty lvl env rest
 
@@ -302,7 +306,9 @@ identity : Int -> List Value ! Div
 identity lvl = identityFrom 0 lvl Nil
 
 identityFrom : Int -> Int -> List Value -> List Value ! Div
-identityFrom k lvl acc = if k >= lvl then acc else identityFrom (k + 1) lvl (V.vvar k "x" :: acc)
+identityFrom k lvl acc
+  | k >= lvl = acc
+  | otherwise = identityFrom (k + 1) lvl (V.vvar k "x" :: acc)
 
 -- Two terms alike, their names too: what a Rust `Rc` compared by
 -- address is (the Rust `Core`'s `==` is `C.same`, which ignores names).
@@ -441,21 +447,21 @@ unfoldStuck : Typer -> Int -> List Elim -> Maybe Value ! Checks
 unfoldStuck ty u sp =
   case M.lookup u (getRef ty.tyTc.transparent) of
     Nothing -> Nothing
-    Just (Unfold env arity body onCase) ->
-      if V.lengthL sp < arity
-        then Nothing
-        else (case takeApps sp arity env of
+    Just (Unfold env arity body onCase)
+      | V.lengthL sp < arity -> Nothing
+      | otherwise ->
+        case takeApps sp arity env of
           Just env2 ->
             Just (force ty.tyTc (applySpine ty.tyTc (eval ty.tyTc env2 body) (E.dropL arity sp)))
-          Nothing -> Nothing)
+          Nothing -> Nothing
 
 takeApps : List Elim -> Int -> List Value -> Maybe (List Value) ! Div
-takeApps sp n env =
-  if n <= 0
-    then Just env
-    else (case sp of
+takeApps sp n env
+  | n <= 0 = Just env
+  | otherwise =
+    case sp of
       App a :: rest -> takeApps rest (n - 1) (a :: env)
-      _ -> Nothing)
+      _ -> Nothing
 
 slotTy : Scope -> Int -> Value ! Div
 slotTy s l = (T.binderAt s.sCtx l).bTy
@@ -490,7 +496,9 @@ define ty s name rhs =
   in -- what performs something is worked out where it is, and is only the
   -- variable from there: a type told by it is not to do it again
   if (case effectsOf ty s rhs Nil of {
-    Just r -> if V.rowIsEmpty r then False else True; Nothing -> False })
+    Just r
+      | V.rowIsEmpty r -> False
+      | otherwise -> True; Nothing -> False })
     then bindIn s name t
     else growLater ty s name t rhs
 
@@ -544,16 +552,25 @@ rep : Typer -> Scope -> Value -> TRep ! Checks
 rep ty s v =
   let matched = (case s.sMatched of { Nil -> False; _ -> True })
   in case repAs ty s v of
-    Computed ->
-      if matched
-        then let v2 = matchedIn ty s v
-             in (case repAs ty s v2 of
-               Computed -> if stuck ty v2 then stuckAt ty v2 else Computed
-               known -> known)
-        else if stuck ty v then stuckAt ty v else Computed
-    TRep.Var l -> if matched then toldAgain ty s v (TRep.Var l) else TRep.Var l
-    Of at -> if matched then toldAgain ty s v (Of at) else Of at
-    Field l i -> if matched then toldAgain ty s v (Field l i) else Field l i
+    Computed
+      | matched ->
+        let v2 = matchedIn ty s v
+        in (case repAs ty s v2 of
+          Computed
+            | stuck ty v2 -> stuckAt ty v2
+            | otherwise -> Computed
+          known -> known)
+      | stuck ty v -> stuckAt ty v
+      | otherwise -> Computed
+    TRep.Var l
+      | matched -> toldAgain ty s v (TRep.Var l)
+      | otherwise -> TRep.Var l
+    Of at
+      | matched -> toldAgain ty s v (Of at)
+      | otherwise -> Of at
+    Field l i
+      | matched -> toldAgain ty s v (Field l i)
+      | otherwise -> Field l i
     r -> r
 
 toldAgain : Typer -> Scope -> Value -> TRep -> TRep ! Checks
@@ -600,7 +617,9 @@ indexOrPush r c =
 
 findExactly : Core -> List Core -> Int -> Maybe Int ! Div
 findExactly c Nil i = Nothing
-findExactly c (d :: rest) i = if C.same c d then Just i else findExactly c rest (i + 1)
+findExactly c (d :: rest) i
+  | C.same c d = Just i
+  | otherwise = findExactly c rest (i + 1)
 
 -- The type an `TRep.Stuck` is of, where `lvl` variables are in scope.
 @pub
@@ -610,13 +629,17 @@ stuckType ty at lvl =
     Just c ->
       C.transform (\(x : Core) (d : Int) ->
         (case x of
-          Var i n -> if i >= d then Just (Var (lvl + i - top) n) else Nothing
+          Var i n
+            | i >= d -> Just (Var (lvl + i - top) n)
+            | otherwise -> Nothing
           _ -> Nothing)) 0 c
     Nothing -> Core.Error
 
 nthOf : {a : Type} -> List a -> Int -> Maybe a ! Div
 nthOf Nil i = Nothing
-nthOf (x :: rest) i = if i == 0 then Just x else nthOf rest (i - 1)
+nthOf (x :: rest) i
+  | i == 0 = Just x
+  | otherwise = nthOf rest (i - 1)
 
 -- How values of the type `tc` (a term in `s`) are represented.
 @pub
@@ -673,10 +696,9 @@ matchedEach ty lvl ((l, is) :: rest) v =
   in matchedEach ty lvl rest (eval ty.tyTc env c)
 
 pushMatched : Int -> Int -> Int -> Value -> List Value -> List Value
-pushMatched k lvl l is env =
-  if k >= lvl
-    then env
-    else pushMatched (k + 1) lvl l is ((if k == l then is else V.vvar k "x") :: env)
+pushMatched k lvl l is env
+  | k >= lvl = env
+  | otherwise = pushMatched (k + 1) lvl l is ((if k == l then is else V.vvar k "x") :: env)
 
 -- `v` (in `s`) with its head worked out, and its effects left off.
 @pub
@@ -729,12 +751,12 @@ outside ty s inner v0 =
              c =
                C.transform (\(x : Core) (d : Int) ->
                  (case x of
-                   Var i n ->
-                     if i >= d and lvl + d - i > out
-                       then (case isMatchedVar ty out inner.sMatched (lvl + d - i - 1) of
+                   Var i n
+                     | i >= d and lvl + d - i > out ->
+                       case isMatchedVar ty out inner.sMatched (lvl + d - i - 1) of
                          Just l -> let _ = setRef moved True in Just (Var (lvl + d - l - 1) n)
-                         Nothing -> let _ = setRef lost True in Nothing)
-                       else Nothing
+                         Nothing -> let _ = setRef lost True in Nothing
+                     | otherwise -> Nothing
                    _ -> Nothing)) 0 (quote ty.tyTc lvl v)
          in if getRef lost
            then Nothing
@@ -742,15 +764,15 @@ outside ty s inner v0 =
 
 ownMatched : Int -> List (Int, Value) -> List (Int, Value)
 ownMatched out Nil = Nil
-ownMatched out ((l, v) :: rest) =
-  if l >= out then (l, v) :: ownMatched out rest else ownMatched out rest
+ownMatched out ((l, v) :: rest)
+  | l >= out = (l, v) :: ownMatched out rest
+  | otherwise = ownMatched out rest
 
 isMatchedVar : Typer -> Int -> List (Int, Value) -> Int -> Maybe Int ! Checks
 isMatchedVar ty out Nil k = Nothing
-isMatchedVar ty out ((l, v) :: rest) k =
-  if l < out and (case force ty.tyTc v of { Rigid r n Nil -> r == k; _ -> False })
-    then Just l
-    else isMatchedVar ty out rest k
+isMatchedVar ty out ((l, v) :: rest) k
+  | l < out and (case force ty.tyTc v of { Rigid r n Nil -> r == k; _ -> False }) = Just l
+  | otherwise = isMatchedVar ty out rest k
 
 -- The type of a scrutinee, as what is matched on says.
 dataIn : Typer -> Scope -> Value -> Value ! Checks
@@ -774,22 +796,16 @@ repAs ty s v =
 repByHead : Typer -> Scope -> Value -> Maybe TRep ! Checks
 repByHead ty s v0 =
   case force ty.tyTc v0 of
-    LitTy b ->
-      if b == C.bInt
-        then Just I64
-        else if b == C.bBool
-          then Just TRep.Bool
-          else if b == C.bUnit
-            then Just TRep.Unit
-            else if b == C.bStr
-              then Just Str
-              else if b == C.bChar
-                then Just TRep.Char
-                else if b == C.bFloat
-                  then Just F64
-                  else if b == C.bFloat32
-                    then Just F32
-                    else if C.isWord b then Just (Word b) else Just TRep.Erased
+    LitTy b
+      | b == C.bInt -> Just I64
+      | b == C.bBool -> Just TRep.Bool
+      | b == C.bUnit -> Just TRep.Unit
+      | b == C.bStr -> Just Str
+      | b == C.bChar -> Just TRep.Char
+      | b == C.bFloat -> Just F64
+      | b == C.bFloat32 -> Just F32
+      | C.isWord b -> Just (Word b)
+      | otherwise -> Just TRep.Erased
     Universe k -> Just TRep.Erased
     Value.Value.Row r -> Just TRep.Erased
     Pi n i g it d c -> Just Ptr
@@ -806,10 +822,10 @@ repByHead ty s v0 =
             else if nativeIsType ty u
               then Just Ptr
               else if isEffect ty u then Just TRep.Erased else fieldRepOf ty (Opaque u n sp)
-    Rigid l n sp ->
-      if allApps sp
-        then (if l < s.sCtx.lvl then Just (familyAt ty s l (slotTy s l) sp) else Just Computed)
-        else fieldRepOf ty (Rigid l n sp)
+    Rigid l n sp
+      | allApps sp ->
+        if l < s.sCtx.lvl then Just (familyAt ty s l (slotTy s l) sp) else Just Computed
+      | otherwise -> fieldRepOf ty (Rigid l n sp)
     v -> fieldRepOf ty v
 
 fieldRepOf : Typer -> Value -> Maybe TRep ! Checks
@@ -830,26 +846,25 @@ computed : Typer -> Scope -> Value -> Ref (List (Int, List (Maybe Core))) -> May
 computed ty s v0 seen =
   let v = force ty.tyTc v0
   in case v of
-    Opaque u n sp ->
-      if isTransparent ty u
-        then (case constantTy ty u of
+    Opaque u n sp
+      | isTransparent ty u ->
+        case constantTy ty u of
           Nothing -> Just Computed
           Just kind ->
             (case recursiveAt ty kind sp (V.lengthL (getRef seen)) 0 Nil Nil of
               Nothing -> Just Computed
-              Just (at, types) ->
-                if anySeen u types (getRef seen)
-                  then Nothing
-                  else if V.lengthL (getRef seen) > 8
-                    then Just Computed
-                    else (case unfoldStuck ty u at of
-                      Nothing -> Just Computed
-                      Just w ->
-                        let _ = setRef seen (V.snoc (getRef seen) (u, types))
-                            r = alternatives ty s w seen
-                            _ = setRef seen (dropLast (getRef seen))
-                        in r)))
-        else Just Computed
+              Just (at, types)
+                | anySeen u types (getRef seen) -> Nothing
+                | V.lengthL (getRef seen) > 8 -> Just Computed
+                | otherwise ->
+                  case unfoldStuck ty u at of
+                    Nothing -> Just Computed
+                    Just w ->
+                      let _ = setRef seen (V.snoc (getRef seen) (u, types))
+                          r = alternatives ty s w seen
+                          _ = setRef seen (dropLast (getRef seen))
+                      in r)
+      | otherwise -> Just Computed
     _ -> alternatives ty s v seen
 
 -- A recursive family's arguments at any values at all, and the types
@@ -936,24 +951,24 @@ alikeAll ty s (CaseAlt h n vs b :: alts) env rest seen all =
       body = force ty.tyTc (applySpine ty.tyTc (eval ty.tyTc env2 b) rest)
       r =
         (case body of
-          Rigid l x sp ->
-            if hasCase sp then alternatives ty s body seen else Just (headOr ty s body)
-          Value.Stuck h2 sp ->
-            if hasCase sp then alternatives ty s body seen else Just (headOr ty s body)
-          Opaque u x sp ->
-            if hasCase sp
-              then alternatives ty s body seen
-              else if isTransparent ty u then computed ty s body seen else Just (headOr ty s body)
+          Rigid l x sp
+            | hasCase sp -> alternatives ty s body seen
+            | otherwise -> Just (headOr ty s body)
+          Value.Stuck h2 sp
+            | hasCase sp -> alternatives ty s body seen
+            | otherwise -> Just (headOr ty s body)
+          Opaque u x sp
+            | hasCase sp -> alternatives ty s body seen
+            | isTransparent ty u -> computed ty s body seen
+            | otherwise -> Just (headOr ty s body)
           _ -> Just (headOr ty s body))
   in (case (all, r) of
     (Nothing, r2) -> alikeAll ty s alts env rest seen r2
     (r2, Nothing) -> alikeAll ty s alts env rest seen r2
-    (Just a, Just b2) ->
-      if repEq a b2
-        then alikeAll ty s alts env rest seen (Just a)
-        else if heapish a and heapish b2
-          then alikeAll ty s alts env rest seen (Just Any)
-          else Just Computed)
+    (Just a, Just b2)
+      | repEq a b2 -> alikeAll ty s alts env rest seen (Just a)
+      | heapish a and heapish b2 -> alikeAll ty s alts env rest seen (Just Any)
+      | otherwise -> Just Computed)
 
 headOr : Typer -> Scope -> Value -> TRep ! Checks
 headOr ty s v =
@@ -1008,8 +1023,9 @@ appliedTo ty l types =
 
 findApplied : Int -> List TRep -> List (Int, List TRep) -> Int -> Maybe Int ! Div
 findApplied l types Nil i = Nothing
-findApplied l types ((k, ts) :: rest) i =
-  if l == k and repsEq types ts then Just i else findApplied l types rest (i + 1)
+findApplied l types ((k, ts) :: rest) i
+  | l == k and repsEq types ts = Just i
+  | otherwise = findApplied l types rest (i + 1)
 
 -- The family an `TRep.Of` is of, and the types it is at.
 @pub
@@ -1108,22 +1124,22 @@ bareVariable ty s tc =
 fieldOf : Typer -> Value -> Int -> Maybe (Int, Int) ! Checks
 fieldOf ty v depth =
   case v of
-    Rigid l n (Elim.Case env (CaseAlt (Con ctor) name vs body :: Nil) :: given) ->
-      if allApps given
-        then (case peelRuntime body of
+    Rigid l n (Elim.Case env (CaseAlt (Con ctor) name vs body :: Nil) :: given)
+      | allApps given ->
+        case peelRuntime body of
           Var k x ->
             let field = V.lengthL vs - (k + 1)
             in if field >= 0 and anyFieldAt field (typeFields ty ctor)
               then Just (l, field)
               else Nothing
-          _ -> Nothing)
-        else Nothing
-    Opaque u n sp ->
-      if depth > 0
-        then (case unfoldStuck ty u sp of
+          _ -> Nothing
+      | otherwise -> Nothing
+    Opaque u n sp
+      | depth > 0 ->
+        case unfoldStuck ty u sp of
           Just w -> fieldOf ty w (depth - 1)
-          Nothing -> Nothing)
-        else Nothing
+          Nothing -> Nothing
+      | otherwise -> Nothing
     _ -> Nothing
 
 peelRuntime : Core -> Core
@@ -1164,17 +1180,19 @@ untoldBy : Typer -> Int -> Int -> List Elim -> List (Maybe Int) -> List (Maybe I
 untoldBy ty base params Nil out = out
 untoldBy ty base params (App a :: rest) out =
   case force ty.tyTc a of
-    Rigid l n Nil ->
-      if l >= base and l < base + params
-        then untoldBy ty base params rest (setNth out (l - base) Nothing)
-        else untoldBy ty base params rest out
+    Rigid l n Nil
+      | l >= base and l < base + params ->
+        untoldBy ty base params rest (setNth out (l - base) Nothing)
+      | otherwise -> untoldBy ty base params rest out
     _ -> untoldBy ty base params rest out
 untoldBy ty base params (e :: rest) out = untoldBy ty base params rest out
 
 @pub
 setNth : {a : Type} -> List a -> Int -> a -> List a
 setNth Nil i x = Nil
-setNth (y :: rest) i x = if i == 0 then x :: rest else y :: setNth rest (i - 1) x
+setNth (y :: rest) i x
+  | i == 0 = x :: rest
+  | otherwise = y :: setNth rest (i - 1) x
 
 @pub
 fst : {a b : Type} -> (a, b) -> a
@@ -1235,13 +1253,14 @@ fieldOfRecord ty record ctor field =
 
 fieldNameOr : Int -> List (Int, String) -> String
 fieldNameOr field Nil = "#f" ++ showInt field
-fieldNameOr field ((i, n) :: rest) = if i == field then n else fieldNameOr field rest
+fieldNameOr field ((i, n) :: rest)
+  | i == field = n
+  | otherwise = fieldNameOr field rest
 
 fieldVars : Int -> Int -> Int -> String -> List String ! Div
-fieldVars i n field name =
-  if i >= n
-    then Nil
-    else (if i == field then name else "#f" ++ showInt i) :: fieldVars (i + 1) n field name
+fieldVars i n field name
+  | i >= n = Nil
+  | otherwise = (if i == field then name else "#f" ++ showInt i) :: fieldVars (i + 1) n field name
 
 -- How a value of the type that field `field` of `record` holds is
 -- represented: what a descriptor passed with the record says.
@@ -1283,10 +1302,9 @@ toldRecord ty s v record =
 
 anyFields : Typer -> Scope -> Core -> Int -> List (Int, String) -> List Int ! Checks
 anyFields ty s record ctor Nil = Nil
-anyFields ty s record ctor ((f, n) :: rest) =
-  if repEq (fieldRep ty s record ctor f) Any
-    then f :: anyFields ty s record ctor rest
-    else anyFields ty s record ctor rest
+anyFields ty s record ctor ((f, n) :: rest)
+  | repEq (fieldRep ty s record ctor f) Any = f :: anyFields ty s record ctor rest
+  | otherwise = anyFields ty s record ctor rest
 
 recordArgs
    : Typer
@@ -1298,15 +1316,14 @@ recordArgs
   -> Int
   -> List Elim
   -> Maybe (List Elim) ! Checks
-recordArgs ty s record ctor any i n acc =
-  if i >= n
-    then Just acc
-    else if memberInt i any
-      then recordArgs ty s record ctor any (i + 1) n (V.snoc acc (App anyValue))
-      else (case fieldOfRecord ty record ctor i of
-        Just c ->
-          recordArgs ty s record ctor any (i + 1) n (V.snoc acc (App (eval ty.tyTc s.sCtx.env c)))
-        Nothing -> Nothing)
+recordArgs ty s record ctor any i n acc
+  | i >= n = Just acc
+  | memberInt i any = recordArgs ty s record ctor any (i + 1) n (V.snoc acc (App anyValue))
+  | otherwise =
+    case fieldOfRecord ty record ctor i of
+      Just c ->
+        recordArgs ty s record ctor any (i + 1) n (V.snoc acc (App (eval ty.tyTc s.sCtx.env c)))
+      Nothing -> Nothing
 
 -- Whether a binder of type `tc` (a term in `s`) is a type parameter, or a
 -- type family, and how many types it takes.
@@ -1332,8 +1349,9 @@ declareCopy ty u copy at movedTo =
       in setRef ty.tyTc.constants (M.insert copy (eval ty.tyTc env c) (getRef ty.tyTc.constants))
 
 movedEnv : Int -> Int -> (Int -> Int) -> List Value -> List Value ! Div
-movedEnv at l movedTo acc =
-  if l >= at then acc else movedEnv at (l + 1) movedTo (V.vvar (movedTo l) "x" :: acc)
+movedEnv at l movedTo acc
+  | l >= at = acc
+  | otherwise = movedEnv at (l + 1) movedTo (V.vvar (movedTo l) "x" :: acc)
 
 -- The name and kind of the effect variable at `lvl` in `s`.
 @pub
@@ -1371,7 +1389,9 @@ functionParams ty s c n =
     Just t -> paramsLoop ty s s t n Nil
 
 outerRep : Typer -> Scope -> TRep -> TRep ! Checks
-outerRep ty s r = if anyAtLeast s.sCtx.lvl (toldBy ty r) then Computed else r
+outerRep ty s r
+  | anyAtLeast s.sCtx.lvl (toldBy ty r) = Computed
+  | otherwise = r
 
 anyAtLeast : Int -> List Int -> Bool
 anyAtLeast lvl Nil = False
@@ -1385,9 +1405,9 @@ paramsLoop
   -> Int
   -> List (TRep, Maybe Int, Bool, Bool)
   -> (List (TRep, Maybe Int, Bool, Bool), TRep) ! Checks
-paramsLoop ty s inner t n out =
-  if V.lengthL out < n
-    then (case known ty inner t of
+paramsLoop ty s inner t n out
+  | V.lengthL out < n =
+    case known ty inner t of
       Pi name ic g it dom cod ->
         let isType = former ty dom
             erased = isZeroGrade ty g
@@ -1398,8 +1418,8 @@ paramsLoop ty s inner t n out =
                 else (case recordTypeFields ty dom of { Just x -> True; Nothing -> False }))
             lvl = inner.sCtx.lvl
         in paramsLoop ty s (bindIn inner name dom) (fst (splitComp ty.tyTc (apply ty.tyTc cod (V.vvar lvl name)))) n (V.snoc out (r, isType, erased, record))
-      _ -> (out, outerRep ty s (rep ty inner t)))
-    else (out, outerRep ty s (rep ty inner t))
+      _ -> (out, outerRep ty s (rep ty inner t))
+  | otherwise = (out, outerRep ty s (rep ty inner t))
 
 -- Whether a value of type `v` (in `s`) is a function that takes `n`
 -- values one after another, none a type, erased, a record with fields
@@ -1409,22 +1429,19 @@ takesValues : Typer -> Scope -> Value -> Int -> Bool ! Checks
 takesValues ty s v n = takesLoop ty s (fst (splitComp ty.tyTc v)) n
 
 takesLoop : Typer -> Scope -> Value -> Int -> Bool ! Checks
-takesLoop ty inner t n =
-  if n <= 0
-    then True
-    else (case known ty inner t of
-      Pi name ic g it dom cod ->
-        if isZeroGrade ty g
-          then False
-          else if (case former ty dom of { Just k -> True; Nothing -> False })
-            then False
-            else if (case recordTypeFields ty dom of { Just x -> True; Nothing -> False })
-              then False
-              else if plainRep (rep ty inner dom)
-                then let lvl = inner.sCtx.lvl
-                     in takesLoop ty (bindIn inner name dom) (fst (splitComp ty.tyTc (apply ty.tyTc cod (V.vvar lvl name)))) (n - 1)
-                else False
-      _ -> False)
+takesLoop ty inner t n
+  | n <= 0 = True
+  | otherwise =
+    case known ty inner t of
+      Pi name ic g it dom cod
+        | isZeroGrade ty g -> False
+        | (case former ty dom of { Just k -> True; Nothing -> False }) -> False
+        | (case recordTypeFields ty dom of { Just x -> True; Nothing -> False }) -> False
+        | plainRep (rep ty inner dom) ->
+          let lvl = inner.sCtx.lvl
+          in takesLoop ty (bindIn inner name dom) (fst (splitComp ty.tyTc (apply ty.tyTc cod (V.vvar lvl name)))) (n - 1)
+        | otherwise -> False
+      _ -> False
 
 plainRep : TRep -> Bool
 plainRep r =
@@ -1464,13 +1481,15 @@ expanded ty s whole head args =
 -- each argument to compute, with how many are before it
 computedArgs : Typer -> Scope -> List Core -> Int -> List (Int, Core) ! Checks
 computedArgs ty s Nil k = Nil
-computedArgs ty s (a :: rest) k =
-  if (if isThere a then False else (case typeArgs ty s a of { Just n -> False; Nothing -> True }))
-    then (k, a) :: computedArgs ty s rest (k + 1)
-    else computedArgs ty s rest k
+computedArgs ty s (a :: rest) k
+  | (if isThere a then False else (case typeArgs ty s a of { Just n -> False; Nothing -> True })) =
+    (k, a) :: computedArgs ty s rest (k + 1)
+  | otherwise = computedArgs ty s rest k
 
 givenScopes : Scope -> Int -> Scope ! Div
-givenScopes s n = if n <= 0 then s else givenScopes (bindUnknown s "given") (n - 1)
+givenScopes s n
+  | n <= 0 = s
+  | otherwise = givenScopes (bindUnknown s "given") (n - 1)
 
 expandBinds
    : Typer
@@ -1489,22 +1508,24 @@ expandBinds ty inner t base binds =
     _ -> binds
 
 shiftBy : Core -> Int -> Core ! Checks
-shiftBy c by =
-  if by == 0
-    then c
-    else C.transform (\(x : Core) (d : Int) ->
+shiftBy c by
+  | by == 0 = c
+  | otherwise =
+    C.transform (\(x : Core) (d : Int) ->
       (case x of
-        Var i n -> if i >= d then Just (Var (i + by) n) else Nothing
+        Var i n
+          | i >= d -> Just (Var (i + by) n)
+          | otherwise -> Nothing
         _ -> Nothing)) 0 c
 
 expandArgs : Core -> List Core -> List (Int, Core) -> Int -> Int -> Core ! Checks
 expandArgs body Nil lets all computed = body
 expandArgs body (a :: rest) lets all computed =
   case lets of
-    (k, c) :: more ->
-      if sameRef c a
-        then expandArgs (Core.App body (Var (all - (computed + 1)) "given")) rest more all (computed + 1)
-        else expandArgs (Core.App body (shiftBy a all)) rest lets all computed
+    (k, c) :: more
+      | sameRef c a ->
+        expandArgs (Core.App body (Var (all - (computed + 1)) "given")) rest more all (computed + 1)
+      | otherwise -> expandArgs (Core.App body (shiftBy a all)) rest lets all computed
     Nil -> expandArgs (Core.App body (shiftBy a all)) rest lets all computed
 
 -- (the Rust one compares by address: what `computedArgs` took is the
@@ -1622,14 +1643,14 @@ walk ty s told wrapped head args =
                   Nothing -> out1)
               out3 =
                 (case st.wsMarked of
-                  Just m ->
-                    if (if constructor then st.wsOfValue else True)
-                      then let seen = newRef Nil
-                               both = st.wsOfValue and st.wsOfType
-                           in if both or anySpoils ty lvl st.wsDoms st.wsSteady seen or restSpoils ty lvl t2 operation st.wsSteady seen
-                             then { out2 | wkSpoiled = Just m, wkBy = Nothing }
-                             else out2
-                      else out2
+                  Just m
+                    | (if constructor then st.wsOfValue else True) ->
+                      let seen = newRef Nil
+                          both = st.wsOfValue and st.wsOfType
+                      in if both or anySpoils ty lvl st.wsDoms st.wsSteady seen or restSpoils ty lvl t2 operation st.wsSteady seen
+                        then { out2 | wkSpoiled = Just m, wkBy = Nothing }
+                        else out2
+                    | otherwise -> out2
                   Nothing -> out2)
           in Just out3)
 
@@ -1676,10 +1697,12 @@ walkArgs ty s told wrapped constructor theirs held (a :: rest) i st =
                  then False
                  else (if zero then False else (if isWrapped then False else True)))
                  then (case here of
-                   Just (logical, hc) ->
-                     if (if constructor then st.wsOfValue else True) and converts ty s.sCtx.lvl dom
-                       then { st | wsOut = { out0 | wkWraps = V.snoc out0.wkWraps (i, logical, dom) } }
-                       else { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom }
+                   Just (logical, hc)
+                     | (if constructor
+                       then st.wsOfValue
+                       else True) and converts ty s.sCtx.lvl dom ->
+                       { st | wsOut = { out0 | wkWraps = V.snoc out0.wkWraps (i, logical, dom) } }
+                     | otherwise -> { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom }
                    Nothing -> { st | wsOut = out0, wsDoms = V.snoc st.wsDoms dom })
                  else { st | wsOut = out0 })
       in let st2 =
@@ -1722,11 +1745,11 @@ walkArgs ty s told wrapped constructor theirs held (a :: rest) i st =
                  in walkNext ty s told wrapped constructor theirs held rest i st4 cod v2 isFormer given
         False ->
           walkNext ty s told wrapped constructor theirs held rest i st3 cod v2 isFormer given)
-    _ ->
-      if (case here of { Nothing -> True; _ -> False }) or ((case st.wsMarked of {
-        Nothing -> True; _ -> False }) and (if st.wsHeap then False else True))
-        then Nothing
-        else Just { st | wsOut = { st.wsOut | wkApplied = Just i } }
+    _
+      | (case here of { Nothing -> True; _ -> False }) or ((case st.wsMarked of {
+        Nothing -> True; _ -> False }) and (if st.wsHeap then False else True)) ->
+        Nothing
+      | otherwise -> Just { st | wsOut = { st.wsOut | wkApplied = Just i } }
 
 walkNext
    : Typer
@@ -1754,8 +1777,12 @@ minBelow : Int -> List Int -> Maybe Int
 minBelow lvl Nil = Nothing
 minBelow lvl (l :: rest) =
   case minBelow lvl rest of
-    Just m -> if l < lvl and l < m then Just l else Just m
-    Nothing -> if l < lvl then Just l else Nothing
+    Just m
+      | l < lvl and l < m -> Just l
+      | otherwise -> Just m
+    Nothing
+      | l < lvl -> Just l
+      | otherwise -> Nothing
 
 -- Whether a constructor, what is left of whose type is `rest` of a family,
 -- has a field there when the program runs that is of it.
@@ -1765,10 +1792,9 @@ keeps ty s rest = keepsLoop ty (apply ty.tyTc rest anyValue) s.sCtx.lvl
 keepsLoop : Typer -> Value -> Int -> Bool ! Checks
 keepsLoop ty at lvl =
   case force ty.tyTc at of
-    Pi name ic grade it dom cod ->
-      if (if isZeroGrade ty grade then False else True) and toldAny ty lvl dom
-        then True
-        else keepsLoop ty (apply ty.tyTc cod (V.vvar lvl name)) (lvl + 1)
+    Pi name ic grade it dom cod
+      | (if isZeroGrade ty grade then False else True) and toldAny ty lvl dom -> True
+      | otherwise -> keepsLoop ty (apply ty.tyTc cod (V.vvar lvl name)) (lvl + 1)
     _ -> False
 
 -- Whether a type given, a family over values, is the same whatever is
@@ -1791,16 +1817,16 @@ steady ty s v =
 -- Whether something of type `v` (in a context of `lvl`) that mentions
 -- `anyU` has in it what is of it.
 spoils : Typer -> Int -> Value -> Bool -> Ref (List (Int, Int)) -> Bool ! Checks
-spoils ty lvl v steadyNow seen =
-  if toldAny ty lvl v
-    then (case force ty.tyTc v of
-      Opaque u n sp ->
-        if u == anyU
-          then False
-          else if isData ty u then spineSpoils ty lvl u sp 0 steadyNow seen else True
+spoils ty lvl v steadyNow seen
+  | toldAny ty lvl v =
+    case force ty.tyTc v of
+      Opaque u n sp
+        | u == anyU -> False
+        | isData ty u -> spineSpoils ty lvl u sp 0 steadyNow seen
+        | otherwise -> True
       Value.Comp a e -> toldAny ty lvl e or spoils ty lvl a steadyNow seen
-      _ -> True)
-    else False
+      _ -> True
+  | otherwise = False
 
 spineSpoils
    : Typer
@@ -1817,10 +1843,9 @@ spineSpoils ty lvl u (e :: rest) i steadyNow seen =
         (case e of
           App a ->
             (case force ty.tyTc a of
-              Opaque w n Nil ->
-                if w == anyU
-                  then ((if steadyNow then False else True) or holds ty u i seen)
-                  else (toldAny ty lvl a and takesType ty u i)
+              Opaque w n Nil
+                | w == anyU -> (if steadyNow then False else True) or holds ty u i seen
+                | otherwise -> toldAny ty lvl a and takesType ty u i
               _ -> toldAny ty lvl a and takesType ty u i)
           _ -> True)
   in here or spineSpoils ty lvl u rest (i + 1) steadyNow seen
@@ -1829,13 +1854,13 @@ spineSpoils ty lvl u (e :: rest) i steadyNow seen =
 -- what is `any` there, and nothing that has that inside it but other such
 -- functions.
 converts : Typer -> Int -> Value -> Bool ! Checks
-converts ty lvl v =
-  if toldAny ty lvl v
-    then let f = fst (splitComp ty.tyTc v)
-         in (case force ty.tyTc f of
-           Pi n i g it d c -> convertsLoop ty f lvl
-           _ -> False)
-    else False
+converts ty lvl v
+  | toldAny ty lvl v =
+    let f = fst (splitComp ty.tyTc v)
+    in (case force ty.tyTc f of
+      Pi n i g it d c -> convertsLoop ty f lvl
+      _ -> False)
+  | otherwise = False
 
 fits : Typer -> Value -> Bool ! Checks
 fits ty t0 =
@@ -1986,10 +2011,9 @@ takesType ty u place =
 takesTypeLoop : Typer -> Value -> Int -> Int -> Bool ! Checks
 takesTypeLoop ty k place i =
   case force ty.tyTc k of
-    Pi name ic g it dom cod ->
-      if i == place
-        then (case former ty dom of { Just x -> True; Nothing -> False })
-        else takesTypeLoop ty (apply ty.tyTc cod (V.vvar (fresh + i) name)) place (i + 1)
+    Pi name ic g it dom cod
+      | i == place -> case former ty dom of { Just x -> True; Nothing -> False }
+      | otherwise -> takesTypeLoop ty (apply ty.tyTc cod (V.vvar (fresh + i) name)) place (i + 1)
     _ -> True
 
 -- Whether `anyU` is anywhere in `v`.
@@ -2013,24 +2037,25 @@ holds ty dataU place seen =
       let base = ty.tyTop.sCtx.lvl
       in (case holdsKind ty kind base place 0 of
         True -> True
-        False ->
-          if anyPair dataU place (getRef seen)
-            then False
-            else let _ = setRef seen (V.snoc (getRef seen) (dataU, place))
-                 in anyCtorHolds ty base place seen (case dataCtors ty dataU of {
-                   Just cs -> cs; Nothing -> Nil }))
+        False
+          | anyPair dataU place (getRef seen) -> False
+          | otherwise ->
+            let _ = setRef seen (V.snoc (getRef seen) (dataU, place))
+            in anyCtorHolds ty base place seen (case dataCtors ty dataU of {
+              Just cs -> cs; Nothing -> Nil }))
 
 -- (a type, and not a family: its fields hold what is of it as it is)
 holdsKind : Typer -> Value -> Int -> Int -> Int -> Bool ! Checks
-holdsKind ty kind base place i =
-  if i > place
-    then False
-    else (case force ty.tyTc kind of
-      Pi name ic g it dom cod ->
-        if i == place and (case force ty.tyTc dom of { Pi n2 i2 g2 it2 d2 c2 -> False; _ -> True })
-          then True
-          else holdsKind ty (apply ty.tyTc cod (V.vvar (base + i) name)) base place (i + 1)
-      _ -> True)
+holdsKind ty kind base place i
+  | i > place = False
+  | otherwise =
+    case force ty.tyTc kind of
+      Pi name ic g it dom cod
+        | i == place and (case force ty.tyTc dom of {
+          Pi n2 i2 g2 it2 d2 c2 -> False; _ -> True }) ->
+          True
+        | otherwise -> holdsKind ty (apply ty.tyTc cod (V.vvar (base + i) name)) base place (i + 1)
+      _ -> True
 
 anyPair : Int -> Int -> List (Int, Int) -> Bool
 anyPair a b Nil = False
@@ -2054,10 +2079,9 @@ ctorHolds ty base place seen c =
           (case nthOf sp place of
             Just (App a) ->
               (case force ty.tyTc a of
-                Rigid l x Nil ->
-                  if l < base + params
-                    then fieldsSpoil ty cty base 0 arity params (l - base) seen
-                    else True
+                Rigid l x Nil
+                  | l < base + params -> fieldsSpoil ty cty base 0 arity params (l - base) seen
+                  | otherwise -> True
                 _ -> True)
             _ -> True)
         _ -> True)
@@ -2081,10 +2105,10 @@ fieldsSpoil
   -> Int
   -> Ref (List (Int, Int))
   -> Bool ! Checks
-fieldsSpoil ty t base i arity params own seen =
-  if i >= arity
-    then False
-    else (case force ty.tyTc t of
+fieldsSpoil ty t base i arity params own seen
+  | i >= arity = False
+  | otherwise =
+    case force ty.tyTc t of
       Pi name ic grade it dom cod ->
         let lvl = base + i
         in if i >= params and (if isZeroGrade ty grade
@@ -2094,7 +2118,7 @@ fieldsSpoil ty t base i arity params own seen =
           else fieldsSpoil ty (apply ty.tyTc cod (if i == own
             then anyValue
             else V.vvar lvl name)) base (i + 1) arity params own seen
-      _ -> True)
+      _ -> True
 
 -- ---------------------------------------------------------------------------
 -- Lambdas given, constructors, operations
@@ -2143,8 +2167,9 @@ annotateLoop ty s t (a :: rest) =
       let here =
             (case a of
               Lam x b -> annotated ty s a dom
-              Core.Runtime Erased inner ->
-                if bare a then Core.Runtime Erased (annotated ty s inner dom) else a
+              Core.Runtime Erased inner
+                | bare a -> Core.Runtime Erased (annotated ty s inner dom)
+                | otherwise -> a
               _ -> a)
       in here :: annotateLoop ty s (given ty s cod a) rest
     _ -> a :: rest
@@ -2222,8 +2247,12 @@ shapeLoop ty params held base s t i kinds fields =
           then shapeLoop ty params held base s2 next (i + 1) kinds (V.snoc fields Desc)
           else let r =
                      (case rep ty s dom of
-                       TRep.Var l -> if l >= base then TRep.Var (l - base) else Any
-                       Of at -> if allOwn base params held (toldBy ty (Of at)) then Of at else Any
+                       TRep.Var l
+                         | l >= base -> TRep.Var (l - base)
+                         | otherwise -> Any
+                       Of at
+                         | allOwn base params held (toldBy ty (Of at)) -> Of at
+                         | otherwise -> Any
                        Field l k -> Any
                        Computed -> Any
                        Stuck at -> Any
@@ -2332,10 +2361,10 @@ opTypesLoop
   -> Int
   -> List (Int, Int)
   -> List (Int, Int) ! Checks
-opTypesLoop ty info base theirs told t i types =
-  if i >= info.oiErased + info.oiArity
-    then types
-    else (case force ty.tyTc t of
+opTypesLoop ty info base theirs told t i types
+  | i >= info.oiErased + info.oiArity = types
+  | otherwise =
+    case force ty.tyTc t of
       Pi name ic g it dom cod ->
         let types2 =
               (if i >= info.oiErased
@@ -2354,12 +2383,13 @@ opTypesLoop ty info base theirs told t i types =
                   then (case former ty dom of { Just n -> V.snoc types (i, n); Nothing -> types })
                   else types)
         in opTypesLoop ty info base theirs told (apply ty.tyTc cod (V.vvar (base + i) name)) (i + 1) types2
-      _ -> types)
+      _ -> types
 
 keepTold : List (Int, Int) -> List Int -> List (Int, Int)
 keepTold Nil told = Nil
-keepTold ((i, n) :: rest) told =
-  if memberInt i told then (i, n) :: keepTold rest told else keepTold rest told
+keepTold ((i, n) :: rest) told
+  | memberInt i told = (i, n) :: keepTold rest told
+  | otherwise = keepTold rest told
 
 -- How many of a constructor's arguments are erased type parameters.
 @pub
@@ -2413,15 +2443,15 @@ indices ty s inner v (CaseAlt h name vs b) =
     _ -> inner
 
 madeOf : Typer -> Scope -> Value -> Int -> Int -> Maybe Value ! Checks
-madeOf ty inner made n i =
-  if i >= n
-    then Just made
-    else (case force ty.tyTc made of
-      Pi x ic g it dom cod ->
-        if n - 1 - i < inner.sCtx.lvl
-          then madeOf ty inner (apply ty.tyTc cod (E.slotValue ty.tyTc inner.sCtx.env (n - 1 - i))) n (i + 1)
-          else Nothing
-      _ -> Nothing)
+madeOf ty inner made n i
+  | i >= n = Just made
+  | otherwise =
+    case force ty.tyTc made of
+      Pi x ic g it dom cod
+        | n - 1 - i < inner.sCtx.lvl ->
+          madeOf ty inner (apply ty.tyTc cod (E.slotValue ty.tyTc inner.sCtx.env (n - 1 - i))) n (i + 1)
+        | otherwise -> Nothing
+      _ -> Nothing
 
 pairsLoop : Typer -> Scope -> Int -> Int -> Scope -> List (Value, Value) -> Scope ! Checks
 pairsLoop ty s own0 own1 inner Nil = inner
@@ -2430,10 +2460,9 @@ pairsLoop ty s own0 own1 inner ((made0, is0) :: rest) =
       is = resolved ty inner is0
       out = s.sCtx.lvl
   in case (made, is) of
-    (Rigid a x Nil, Rigid b y Nil) ->
-      if a == b
-        then pairsLoop ty s own0 own1 inner rest
-        else pairsRigid ty s own0 own1 inner rest made is
+    (Rigid a x Nil, Rigid b y Nil)
+      | a == b -> pairsLoop ty s own0 own1 inner rest
+      | otherwise -> pairsRigid ty s own0 own1 inner rest made is
     _ -> pairsRigid ty s own0 own1 inner rest made is
 
 pairsRigid
@@ -2451,26 +2480,21 @@ pairsRigid ty s own0 own1 inner rest made is =
   in if flexOrError made or flexOrError is
     then pairsLoop ty s own0 own1 inner rest
     else (case (made, is) of
-      (Rigid l x Nil, _) ->
-        if l >= own0 and l < own1
-          then pairsLoop ty s own0 own1 (learn ty inner l is) rest
-          else (case is of
-            Rigid k y Nil ->
-              if k < l and l < out
-                then pairsLoop ty s own0 own1 (learn ty inner l is) rest
-                else if k < out
-                  then pairsLoop ty s own0 own1 (learn ty inner k made) rest
-                  else if l < out
-                    then pairsLoop ty s own0 own1 (learn ty inner l is) rest
-                    else pairsLoop ty s own0 own1 inner rest
-            _ ->
-              if l < out
-                then pairsLoop ty s own0 own1 (learn ty inner l is) rest
-                else pairsLoop ty s own0 own1 inner rest)
-      (_, Rigid l y Nil) ->
-        if l < out
-          then pairsLoop ty s own0 own1 (learn ty inner l made) rest
-          else pairsOpaque ty s own0 own1 inner rest made is
+      (Rigid l x Nil, _)
+        | l >= own0 and l < own1 -> pairsLoop ty s own0 own1 (learn ty inner l is) rest
+        | otherwise ->
+          case is of
+            Rigid k y Nil
+              | k < l and l < out -> pairsLoop ty s own0 own1 (learn ty inner l is) rest
+              | k < out -> pairsLoop ty s own0 own1 (learn ty inner k made) rest
+              | l < out -> pairsLoop ty s own0 own1 (learn ty inner l is) rest
+              | otherwise -> pairsLoop ty s own0 own1 inner rest
+            _
+              | l < out -> pairsLoop ty s own0 own1 (learn ty inner l is) rest
+              | otherwise -> pairsLoop ty s own0 own1 inner rest
+      (_, Rigid l y Nil)
+        | l < out -> pairsLoop ty s own0 own1 (learn ty inner l made) rest
+        | otherwise -> pairsOpaque ty s own0 own1 inner rest made is
       _ -> pairsOpaque ty s own0 own1 inner rest made is)
 
 pairsOpaque
@@ -2485,10 +2509,10 @@ pairsOpaque
   -> Scope ! Checks
 pairsOpaque ty s own0 own1 inner rest made is =
   case (made, is) of
-    (Opaque a x xs, Opaque b y ys) ->
-      if a == b and V.lengthL xs == V.lengthL ys
-        then pairsLoop ty s own0 own1 inner (V.appendL (V.reverseL (appPairs xs ys)) rest)
-        else pairsLoop ty s own0 own1 inner rest
+    (Opaque a x xs, Opaque b y ys)
+      | a == b and V.lengthL xs == V.lengthL ys ->
+        pairsLoop ty s own0 own1 inner (V.appendL (V.reverseL (appPairs xs ys)) rest)
+      | otherwise -> pairsLoop ty s own0 own1 inner rest
     _ -> pairsLoop ty s own0 own1 inner rest
 
 appPairs : List Elim -> List Elim -> List (Value, Value)
@@ -2511,7 +2535,9 @@ resolvedEach : Typer -> List (Int, Value) -> Value -> Value ! Checks
 resolvedEach ty Nil v = v
 resolvedEach ty ((l, is) :: rest) v =
   resolvedEach ty rest (case v of
-    Rigid k x Nil -> if k == l then force ty.tyTc is else v
+    Rigid k x Nil
+      | k == l -> force ty.tyTc is
+      | otherwise -> v
     _ -> v)
 
 -- Know in `s` that the variable at `l` is `is`.
@@ -2524,23 +2550,23 @@ boolScope : Typer -> Scope -> Core -> Bool -> Scope ! Checks
 boolScope ty s scrutinee b =
   case matchedOn ty s scrutinee of
     Just l -> { s | sMatched = V.snoc s.sMatched (l, Value.Lit (Lit.Bool b)) }
-    Nothing ->
-      if b
-        then (case compared ty s scrutinee of
+    Nothing
+      | b ->
+        case compared ty s scrutinee of
           Just k -> { s | sMatched = V.snoc s.sMatched k }
-          Nothing -> s)
-        else s
+          Nothing -> s
+      | otherwise -> s
 
 -- The variable `test` compares with a number, and what it is if it is that.
 compared : Typer -> Scope -> Core -> Maybe (Int, Value) ! Checks
 compared ty s test =
   case test of
-    Core.App (Core.App (Prim p) ofv) (Core.Lit l) ->
-      if p == 6
-        then (case matchedOn ty s ofv of
+    Core.App (Core.App (Prim p) ofv) (Core.Lit l)
+      | p == 6 ->
+        case matchedOn ty s ofv of
           Just k -> Just (k, Value.Lit l)
-          Nothing -> Nothing)
-        else Nothing
+          Nothing -> Nothing
+      | otherwise -> Nothing
     _ -> Nothing
 
 -- The variable a scrutinee is, if it is one. (A `let`'s slot is no
@@ -2549,13 +2575,15 @@ compared ty s test =
 matchedOn : Typer -> Scope -> Core -> Maybe Int ! Checks
 matchedOn ty s scrutinee =
   case peelRuntime scrutinee of
-    Var i x ->
-      if i < s.sCtx.lvl
-        then (case V.envGet s.sCtx.env i of
-          Rigid l n Nil -> if l + i + 1 == s.sCtx.lvl then Just (s.sCtx.lvl - i - 1) else Nothing
+    Var i x
+      | i < s.sCtx.lvl ->
+        case V.envGet s.sCtx.env i of
+          Rigid l n Nil
+            | l + i + 1 == s.sCtx.lvl -> Just (s.sCtx.lvl - i - 1)
+            | otherwise -> Nothing
           Delayed n rhs env -> Nothing
-          _ -> Nothing)
-        else Nothing
+          _ -> Nothing
+      | otherwise -> Nothing
     _ -> Nothing
 
 -- How each of an alternative's variables is represented where it is held.
@@ -2570,8 +2598,9 @@ altReps ty s scrutinee alt =
       in repsFrom ty inner s.sCtx.lvl inner.sCtx.lvl
 
 repsFrom : Typer -> Scope -> Int -> Int -> List TRep ! Checks
-repsFrom ty inner l end =
-  if l >= end then Nil else rep ty inner (slotTy inner l) :: repsFrom ty inner (l + 1) end
+repsFrom ty inner l end
+  | l >= end = Nil
+  | otherwise = rep ty inner (slotTy inner l) :: repsFrom ty inner (l + 1) end
 
 -- A data type `v`, with `anyU` for each family it is given that computes.
 markedOf : Typer -> Scope -> Value -> Value ! Checks
@@ -2608,7 +2637,9 @@ altTypes ty s scrutinee alt =
   let inner = altScope ty s scrutinee alt in slotsFrom inner s.sCtx.lvl inner.sCtx.lvl
 
 slotsFrom : Scope -> Int -> Int -> List Value ! Div
-slotsFrom inner l end = if l >= end then Nil else slotTy inner l :: slotsFrom inner (l + 1) end
+slotsFrom inner l end
+  | l >= end = Nil
+  | otherwise = slotTy inner l :: slotsFrom inner (l + 1) end
 
 -- A type, as a value, in `s`.
 @pub
@@ -2620,7 +2651,9 @@ evalType ty s tc = eval ty.tyTc s.sCtx.env tc
 stuck : Typer -> Value -> Bool ! Checks
 stuck ty v =
   case force ty.tyTc v of
-    Opaque u n sp -> if isTransparent ty u then True else hasCase sp
+    Opaque u n sp
+      | isTransparent ty u -> True
+      | otherwise -> hasCase sp
     Rigid l n sp -> hasCase sp
     Value.Stuck h sp -> hasCase sp
     _ -> False
@@ -2641,13 +2674,13 @@ altCtxOf ty ctx sty (CaseAlt h n vs b) =
     _ -> inner
 
 untoldLevels : Typer -> Ctx -> Int -> Int -> Int -> List Int ! Checks
-untoldLevels ty inner base l hi =
-  if l >= hi
-    then Nil
-    else let rest = untoldLevels ty inner base (l + 1) hi
-         in if (case force ty.tyTc (E.valueAt ty.tyTc inner l) of { Flex m sp -> True; _ -> False })
-           then (l - base) :: rest
-           else rest
+untoldLevels ty inner base l hi
+  | l >= hi = Nil
+  | otherwise =
+    let rest = untoldLevels ty inner base (l + 1) hi
+    in if (case force ty.tyTc (E.valueAt ty.tyTc inner l) of { Flex m sp -> True; _ -> False })
+      then (l - base) :: rest
+      else rest
 
 -- The same, where each of the constructor's arguments at the places `own`
 -- is a variable.
@@ -2665,10 +2698,9 @@ altCtxWith ty ctx sty (CaseAlt h n vs b) own =
                   st = force ty.tyTc scrutTy
                   _ =
                     (case (result, st) of
-                      (Opaque a x xs, Opaque b2 y ys) ->
-                        if a == b2 and V.lengthL xs == V.lengthL ys
-                          then unifyApps ty inner.lvl xs ys
-                          else (let _ = unify ty.tyTc inner.lvl result st in ())
+                      (Opaque a x xs, Opaque b2 y ys)
+                        | a == b2 and V.lengthL xs == V.lengthL ys -> unifyApps ty inner.lvl xs ys
+                        | otherwise -> let _ = unify ty.tyTc inner.lvl result st in ()
                       _ -> let _ = unify ty.tyTc inner.lvl result st in ())
               in inner)
         _ -> unknownVars ctx vs)
@@ -2696,13 +2728,14 @@ altVars
 altVars ty inner t params own Nil i = Just (inner, t)
 altVars ty inner t params own (x :: rest) i =
   case force ty.tyTc t of
-    Pi name ic g it dom cod ->
-      if i < params and (if memberInt i own then False else True)
-        then let m = freshMeta ty.tyTc inner "a constructor's argument"
-                 v = eval ty.tyTc inner.env m
-             in altVars ty (T.extend inner Nothing x dom Defined v) (apply ty.tyTc cod v) params own rest (i + 1)
-        else let lvl = inner.lvl
-             in altVars ty (T.bind inner (0 - 1) x dom) (apply ty.tyTc cod (V.vvar lvl x)) params own rest (i + 1)
+    Pi name ic g it dom cod
+      | i < params and (if memberInt i own then False else True) ->
+        let m = freshMeta ty.tyTc inner "a constructor's argument"
+            v = eval ty.tyTc inner.env m
+        in altVars ty (T.extend inner Nothing x dom Defined v) (apply ty.tyTc cod v) params own rest (i + 1)
+      | otherwise ->
+        let lvl = inner.lvl
+        in altVars ty (T.bind inner (0 - 1) x dom) (apply ty.tyTc cod (V.vvar lvl x)) params own rest (i + 1)
     _ -> Nothing
 
 -- ---------------------------------------------------------------------------
@@ -2751,25 +2784,22 @@ shown : Typer -> Scope -> Value -> Shown ! Checks
 shown ty s v0 =
   let v = force ty.tyTc v0
   in case v of
-    LitTy b ->
-      if b == C.bInt
-        then Shown.Int
-        else if b == C.bBool
-          then Shown.Bool
-          else if b == C.bUnit
-            then Shown.Unit
-            else if b == C.bStr
-              then Shown.Str
-              else if b == C.bChar
-                then Shown.Char
-                else if C.isWord b or b == C.bFloat or b == C.bFloat32 then Number else Shown.Hidden
+    LitTy b
+      | b == C.bInt -> Shown.Int
+      | b == C.bBool -> Shown.Bool
+      | b == C.bUnit -> Shown.Unit
+      | b == C.bStr -> Shown.Str
+      | b == C.bChar -> Shown.Char
+      | C.isWord b or b == C.bFloat or b == C.bFloat32 -> Number
+      | otherwise -> Shown.Hidden
     BoxTy g a -> Box a
-    Opaque u name sp ->
-      if (case nativeName ty u of { Just n -> n == "Array"; Nothing -> False })
-        then (case sp of
+    Opaque u name sp
+      | (case nativeName ty u of { Just n -> n == "Array"; Nothing -> False }) ->
+        case sp of
           App a :: Nil -> Shown.Array a
-          _ -> Shown.Hidden)
-        else if isData ty u then shownData ty s v u else Shown.Hidden
+          _ -> Shown.Hidden
+      | isData ty u -> shownData ty s v u
+      | otherwise -> Shown.Hidden
     _ -> Shown.Hidden
 
 shownData : Typer -> Scope -> Value -> Int -> Shown ! Checks
@@ -2814,7 +2844,9 @@ metNumber met m =
 
 indexOfInt : Int -> List Int -> Int -> Maybe Int
 indexOfInt x Nil i = Nothing
-indexOfInt x (y :: rest) i = if x == y then Just i else indexOfInt x rest (i + 1)
+indexOfInt x (y :: rest) i
+  | x == y = Just i
+  | otherwise = indexOfInt x rest (i + 1)
 
 sortByTag : Typer -> List Int -> List Int ! Checks
 sortByTag ty cs = M.values (byTag ty cs M.empty)
@@ -2968,7 +3000,9 @@ freshFor ty s (m :: rest) =
 
 lookupPair : Int -> List (Int, Core) -> Maybe Core
 lookupPair m Nil = Nothing
-lookupPair m ((k, c) :: rest) = if k == m then Just c else lookupPair m rest
+lookupPair m ((k, c) :: rest)
+  | k == m = Just c
+  | otherwise = lookupPair m rest
 
 -- The types of the fields of constructor `c` making a value of `v`, if
 -- it can make one.
@@ -2984,10 +3018,10 @@ ctorFields ty s c v =
           let made = force ty.tyTc (fst (splitComp ty.tyTc result))
               want = force ty.tyTc v
           in (case (made, want) of
-            (Opaque a x xs, Opaque b y ys) ->
-              if a != b or V.lengthL xs != V.lengthL ys
-                then Nothing
-                else if indicesApart ty s.sCtx.lvl xs ys then Nothing else Just fields
+            (Opaque a x xs, Opaque b y ys)
+              | a != b or V.lengthL xs != V.lengthL ys -> Nothing
+              | indicesApart ty s.sCtx.lvl xs ys -> Nothing
+              | otherwise -> Just fields
             _ -> Nothing))
     _ -> Nothing
 
@@ -3000,24 +3034,23 @@ ctorFieldTypes
   -> Int
   -> List Value
   -> Maybe (Value, List Value) ! Checks
-ctorFieldTypes ty s cty params all i fields =
-  if i >= all
-    then Just (cty, fields)
-    else (case force ty.tyTc cty of
+ctorFieldTypes ty s cty params all i fields
+  | i >= all = Just (cty, fields)
+  | otherwise =
+    case force ty.tyTc cty of
       Pi name ic g it dom cod ->
         let m = freshMeta ty.tyTc s.sCtx "a constructor's argument"
             v = eval ty.tyTc s.sCtx.env m
         in ctorFieldTypes ty s (apply ty.tyTc cod v) params all (i + 1) (if i >= params
           then V.snoc fields dom
           else fields)
-      _ -> Nothing)
+      _ -> Nothing
 
 -- (argument by argument: one that does not unify and is apart says no)
 indicesApart : Typer -> Int -> List Elim -> List Elim -> Bool ! Checks
-indicesApart ty lvl (App x :: xs) (App y :: ys) =
-  if (if unify ty.tyTc lvl x y then False else apart ty x y)
-    then True
-    else indicesApart ty lvl xs ys
+indicesApart ty lvl (App x :: xs) (App y :: ys)
+  | (if unify ty.tyTc lvl x y then False else apart ty x y) = True
+  | otherwise = indicesApart ty lvl xs ys
 indicesApart ty lvl (x :: xs) (y :: ys) = indicesApart ty lvl xs ys
 indicesApart ty lvl xs ys = False
 
@@ -3026,12 +3059,15 @@ apart : Typer -> Value -> Value -> Bool ! Checks
 apart ty a b =
   let made = (\(u : Int) -> M.member u (getRef ty.tyTc.ctors) or isData ty u)
   in case (force ty.tyTc a, force ty.tyTc b) of
-    (Opaque x n xs, Opaque y m ys) ->
-      if made x and made y then (x != y or apartArgs ty xs ys) else False
+    (Opaque x n xs, Opaque y m ys)
+      | made x and made y -> x != y or apartArgs ty xs ys
+      | otherwise -> False
     -- (natural numbers: one is always more than the other can be)
     (Value.Nat s, _) -> E.natsApart ty.tyTc (V.natData s) a b
     (_, Value.Nat s) -> E.natsApart ty.tyTc (V.natData s) a b
-    (Value.Lit x, Value.Lit y) -> if C.litSame x y then False else True
+    (Value.Lit x, Value.Lit y)
+      | C.litSame x y -> False
+      | otherwise -> True
     (LitTy x, LitTy y) -> x != y
     (Opaque u n sp, LitTy x) -> made u
     (Opaque u n sp, Pi x i g it d c) -> made u
@@ -3073,11 +3109,12 @@ labelNames : Typer -> List (String, Value) -> List Int -> Maybe (List Int) ! Che
 labelNames ty Nil acc = Just acc
 labelNames ty ((k, v) :: rest) acc =
   case force ty.tyTc v of
-    LitTy b -> if b == C.bDiv then labelNames ty rest acc else Nothing
-    Opaque u n sp ->
-      if isEffect ty u
-        then labelNames ty rest (if memberInt u acc then acc else V.snoc acc u)
-        else Nothing
+    LitTy b
+      | b == C.bDiv -> labelNames ty rest acc
+      | otherwise -> Nothing
+    Opaque u n sp
+      | isEffect ty u -> labelNames ty rest (if memberInt u acc then acc else V.snoc acc u)
+      | otherwise -> Nothing
     _ -> Nothing
 
 tailLevels : Typer -> List (String, Value) -> List Int -> Maybe (List Int) ! Checks
@@ -3215,7 +3252,9 @@ countIs ty e ((k, v) :: rest) = (if isIt ty e v then 1 else 0) + countIs ty e re
 
 notIs : Typer -> Int -> List (String, Value) -> List (String, Value) ! Checks
 notIs ty e Nil = Nil
-notIs ty e ((k, v) :: rest) = if isIt ty e v then notIs ty e rest else (k, v) :: notIs ty e rest
+notIs ty e ((k, v) :: rest)
+  | isIt ty e v = notIs ty e rest
+  | otherwise = (k, v) :: notIs ty e rest
 
 clauseEffects : Typer -> Scope -> List OpClause -> List Int -> Row -> Maybe Row ! Checks
 clauseEffects ty s Nil resumptions row = Just row
@@ -3230,21 +3269,20 @@ underLambdas : Typer -> Scope -> Core -> Int -> List Int -> Bool -> Maybe Row ! 
 underLambdas ty s c n resumptions resumes = lambdasLoop ty s c n 0 resumptions resumes
 
 lambdasLoop : Typer -> Scope -> Core -> Int -> Int -> List Int -> Bool -> Maybe Row ! Checks
-lambdasLoop ty s c n i resumptions resumes =
-  if i >= n
-    then effectsOf ty s c resumptions
-    else let parts =
-               (case c of
-                 Core.Runtime (Binds g t) (Lam x body) -> Just (x, t, body)
-                 Lam x body -> Just (x, Nothing, body)
-                 _ -> Nothing)
-         in (case parts of
-           Nothing -> Nothing
-           Just (x, dom, body) ->
-             let rs =
-                   (if resumes and i + 1 == n then V.snoc resumptions s.sCtx.lvl else resumptions)
-                 d = (case dom of { Just t -> eval ty.tyTc s.sCtx.env t; Nothing -> Error })
-             in lambdasLoop ty (bindIn s x d) body n (i + 1) rs resumes)
+lambdasLoop ty s c n i resumptions resumes
+  | i >= n = effectsOf ty s c resumptions
+  | otherwise =
+    let parts =
+          (case c of
+            Core.Runtime (Binds g t) (Lam x body) -> Just (x, t, body)
+            Lam x body -> Just (x, Nothing, body)
+            _ -> Nothing)
+    in (case parts of
+      Nothing -> Nothing
+      Just (x, dom, body) ->
+        let rs = (if resumes and i + 1 == n then V.snoc resumptions s.sCtx.lvl else resumptions)
+            d = (case dom of { Just t -> eval ty.tyTc s.sCtx.env t; Nothing -> Error })
+        in lambdasLoop ty (bindIn s x d) body n (i + 1) rs resumes)
 
 -- ---------------------------------------------------------------------------
 -- The type of a term
@@ -3255,10 +3293,10 @@ tyOf : Typer -> Scope -> Core -> Maybe Value ! Checks
 tyOf ty s c =
   case c of -- (a definition with effects has them in its type, which what it gives
   -- has not)
-    Var i x ->
-      if s.sCtx.lvl - (i + 1) >= 0
-        then Just (fst (splitComp ty.tyTc (slotTy s (s.sCtx.lvl - (i + 1)))))
-        else Nothing
+    Var i x
+      | s.sCtx.lvl - (i + 1) >= 0 ->
+        Just (fst (splitComp ty.tyTc (slotTy s (s.sCtx.lvl - (i + 1)))))
+      | otherwise -> Nothing
     Core.Opaque u x ->
       (case constantTy ty u of
         Just t -> Just (fst (splitComp ty.tyTc t))
@@ -3274,7 +3312,9 @@ tyOf ty s c =
         Solved v info -> metaTyOf info
         Unsolved info -> metaTyOf info)
     Core.Universe n -> Just (Universe (n + 1))
-    Core.LitTy b -> if b == C.bDiv then Just (LitTy C.bEffect) else Just (Universe 0)
+    Core.LitTy b
+      | b == C.bDiv -> Just (LitTy C.bEffect)
+      | otherwise -> Just (Universe 0)
     Core.Pi x i g it d cod -> Just (Universe 0)
     Core.BoxTy g a -> Just (Universe 0)
     Comp a e -> Just (Universe 0)
@@ -3386,8 +3426,9 @@ caseType
 caseType ty s scrutinee Nil alike first =
   case first of
     Nothing -> Nothing
-    Just (t, there) ->
-      if alike then Just t else (case there of { Just th -> Just th; Nothing -> Just t })
+    Just (t, there)
+      | alike -> Just t
+      | otherwise -> case there of { Just th -> Just th; Nothing -> Just t }
 caseType ty s scrutinee (CaseAlt h n vs b :: rest) alike first =
   let inner = inside ty s scrutinee (CaseAlt h n vs b)
   in case tyOf ty inner b of
@@ -3395,14 +3436,14 @@ caseType ty s scrutinee (CaseAlt h n vs b :: rest) alike first =
     Just found ->
       (case outside ty s inner found of
         Nothing -> caseType ty s scrutinee rest alike first
-        Just t ->
-          if isUnknown (rep ty s t)
-            then (case first of
+        Just t
+          | isUnknown (rep ty s t) ->
+            case first of
               Just (t1, th) -> caseType ty s scrutinee rest (alike and same ty t1 t) first
               Nothing ->
                 let there = matchedIn ty (onlySince inner s) found
-                in caseType ty s scrutinee rest alike (Just (t, outside ty s inner there)))
-            else Just t)
+                in caseType ty s scrutinee rest alike (Just (t, outside ty s inner there))
+          | otherwise -> Just t)
 
 -- The metavariable an application is of, if it is of one.
 @pub
@@ -3416,7 +3457,9 @@ metaHead c = Nothing
 isRead : Core -> Bool
 isRead c =
   case c of
-    Core.Runtime n inner -> if isThere inner then isThere c else isRead inner
+    Core.Runtime n inner
+      | isThere inner -> isThere c
+      | otherwise -> isRead inner
     Case record (CaseAlt h n vs body :: Nil) ->
       (case peelRuntime body of
         Var i x -> i < V.lengthL vs and isRead record
