@@ -256,8 +256,9 @@ record Tc = {
   -- the recursive definitions known to terminate, which unfold
   transparent : Ref (Map Int Unfold),
   -- the auto arguments waiting for their types: the placeholder, the
-  -- context, what is wanted, whether put off till the end
-  deferredAutos : Ref (List (Int, Ctx, Value, Bool)),
+  -- context, what is wanted, whether put off till the end, and whether
+  -- what is found is used at run time
+  deferredAutos : Ref (List (Int, Ctx, Value, Bool, Bool)),
   -- what each placeholder was found to be, and the level it was made at
   chosen : Ref (Map Int (Core, Int)),
   -- each trait's superclass projections, by its record type

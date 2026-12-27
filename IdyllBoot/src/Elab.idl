@@ -515,9 +515,9 @@ settleSince : (t : Tc) -> (before : BeforeSig) -> (last : Bool) -> () ! Checks
 settleSince t before last =
   let since = metasOf before
   in let autos = getRef t.deferredAutos
-  in let olderAutos = filterL (\(d : (Int, Ctx, Value, Bool)) -> autoMeta d < since) autos
+  in let olderAutos = filterL (\(d : (Int, Ctx, Value, Bool, Bool)) -> autoMeta d < since) autos
   in let _ =
-           setRef t.deferredAutos (filterL (\(d : (Int, Ctx, Value, Bool)) ->
+           setRef t.deferredAutos (filterL (\(d : (Int, Ctx, Value, Bool, Bool)) ->
              autoMeta d >= since) autos)
   in let lits = getRef t.deferredLits
   in let older = filterL (\(d : DeferredLit) -> litMeta d < since) lits
@@ -537,8 +537,8 @@ takeL : {a : Type} -> (k : Int) -> (xs : List a) -> List a ! Div
 takeL k xs =
   if k <= 0 then Nil else (case xs of { Nil -> Nil; x :: rest -> x :: takeL (k - 1) rest })
 
-autoMeta : (d : (Int, Ctx, Value, Bool)) -> Int
-autoMeta (m, c, w, l) = m
+autoMeta : (d : (Int, Ctx, Value, Bool, Bool)) -> Int
+autoMeta (m, c, w, l, r) = m
 
 litMeta : (d : DeferredLit) -> Int
 litMeta (DeferredLit m ctx ty l) = m
@@ -1127,10 +1127,14 @@ lam t ctx name grade dom body =
 
 -- An argument given `grade` times: never computed if none.
 argument : (t : Tc) -> (grade : Value) -> (arg : Core) -> Core ! Checks
-argument t grade arg =
+argument t grade arg = if erased t grade then Core.Runtime Erased arg else arg
+
+-- Whether an argument for a parameter of grade `grade` is erased.
+erased : (t : Tc) -> (grade : Value) -> Bool ! Checks
+erased t grade =
   case constantOf t grade of
-    Just g -> if G.isZero g then Core.Runtime Erased arg else arg
-    Nothing -> arg
+    Just g -> G.isZero g
+    Nothing -> False
 
 -- Whether a type is small enough to solve `m` with.
 fitsMeta : (t : Tc) -> (ctx : Ctx) -> (m : Int) -> (ty : Value) -> Bool ! Checks
@@ -1188,9 +1192,10 @@ insert t ctx core ty u =
         (ty2, u2) -> insert t ctx (App core (argument t grade arg)) ty2 u2
     Pi name Auto grade it dom cod ->
       let later = mentionedAfter t ctx cod name
-      in let arg = autoArgumentIn t ctx dom later
+      in let arg = autoArgumentIn t ctx dom later (if erased t grade then False else True)
+      in let charged = chargeFound t ctx arg grade u
       in let argV = eval t ctx.env arg
-      in case given t cod argV u of
+      in case given t cod argV charged of
         (ty2, u2) -> insert t ctx (App core (argument t grade arg)) ty2 u2
     fty -> (core, fty, u)
 
@@ -2268,7 +2273,8 @@ inferPlain t ctx e =
     Update u us -> beyond t "an update of a field more than one record has"
     Search ->
       let tyv = eval t ctx.env (freshMeta t ctx "what to look for")
-      in (autoArgument t ctx tyv, tyv, uNone)
+      in let found = autoArgument t ctx tyv
+      in (found, tyv, chargeFound t ctx found (V.polyValue (V.polyConstant G.one)) uNone)
     HTerm.Hole ->
       let tyv = eval t ctx.env (freshMeta t ctx "the type of this hole")
       in (elabHole t ctx tyv, tyv, uNone)
@@ -2772,7 +2778,9 @@ checkIn t ctx e expected =
     (Omitted, _) -> (freshMetaWith t ctx (Inferred "this") (Just expected), uNone)
     (HTerm.Hole, _) -> (elabHole t ctx expected, uNone)
     (Goal name, _) -> (elabGoal t ctx name expected, uUnknown)
-    (Search, _) -> (autoArgument t ctx expected, uNone)
+    (Search, _) ->
+      let found = autoArgument t ctx expected
+      in (found, chargeFound t ctx found (V.polyValue (V.polyConstant G.one)) uNone)
     (LetBox x boxed body, _) ->
       (case unbox t ctx x boxed of
         Just (ctx2, grade, unboxed, bu) ->
@@ -6036,19 +6044,88 @@ autoDepth = 16
 -- The auto argument of type `wanted`.
 @pub
 autoArgument : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> Core ! Checks
-autoArgument t ctx wanted = autoArgumentIn t ctx wanted False
+autoArgument t ctx wanted = autoArgumentIn t ctx wanted False True
 
--- The same; put off till the end of the definition if `later`.
-autoArgumentIn : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> (later : Bool) -> Core ! Checks
-autoArgumentIn t ctx wanted later =
+-- The same; put off till the end of the definition if `later`. `runtime`
+-- if what is found is used at run time (see `chargeFound`).
+autoArgumentIn
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (wanted : Value)
+  -> (later : Bool)
+  -> (runtime : Bool)
+  -> Core ! Checks
+autoArgumentIn t ctx wanted later runtime =
   if later or (if known t ctx wanted then False else True)
     then let m = T.newMeta t (Inferred "an auto argument") Nothing Nil
          in let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders))
-         in let _ = setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later))
+         in let _ =
+                  setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later, runtime))
          in Meta m
     else (case search t ctx wanted 0 of
       Right found -> found
       Left kind -> let _ = err t kind in Error)
+
+-- Charge what `found`, an auto argument for a parameter of grade `grade`
+-- in `ctx`, uses of the auto binders in scope to them, in `u`, as a use of
+-- them written there would be (`charge_found`). One no name is charged for
+-- (bound for an auto parameter a lambda does not name) is held to its
+-- grade at once, as one whose search waited is.
+chargeFound
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (found : Core)
+  -> (grade : Value)
+  -> (u : Usage)
+  -> Usage ! Checks
+chargeFound t ctx found grade u =
+  let g = toPoly t grade
+  in if V.polyIsZero g then u else chargeEach t ctx (bindersFound t ctx found) g u
+
+chargeEach
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (ls : List Int)
+  -> (g : Poly)
+  -> (u : Usage)
+  -> Usage ! Checks
+chargeEach t ctx Nil g u = u
+chargeEach t ctx (l :: rest) g u =
+  case (T.binderAt ctx l).bKey of
+    Just key -> chargeEach t ctx rest g (uAdd u (uScale (uVar key) g))
+    Nothing -> let _ = foundUnseen t ctx l in chargeEach t ctx rest g u
+
+-- The auto binders of `ctx` that `found`, a term there, uses at run time,
+-- by level, once for each use: not where it is erased.
+bindersFound : (t : Tc) -> (ctx : Ctx) -> (found : Core) -> List Int ! Checks
+bindersFound t ctx found =
+  let used = newRef Nil
+  in let _ =
+           C.transform (\(x : Core) (d : Int) ->
+             (case x of
+               Core.Runtime Erased inner -> Just x
+               Var i n ->
+                 (let _ =
+                        (if i >= d and i - d < ctx.lvl and (T.binderAt ctx (ctx.lvl - (i - d) - 1)).bAuto
+                          then setRef used ((ctx.lvl - (i - d) - 1) :: getRef used)
+                          else ())
+                  in Nothing)
+               _ -> Nothing)) 0 found
+  in V.reverseL (getRef used)
+
+unseenEach : (t : Tc) -> (ctx : Ctx) -> (ls : List Int) -> () ! Checks
+unseenEach t ctx Nil = ()
+unseenEach t ctx (l :: rest) = let _ = foundUnseen t ctx l in unseenEach t ctx rest
+
+-- The auto binder at `l` of `ctx`, taken where its uses cannot be counted
+-- (they could be any number, for all that is known there): it is to allow
+-- as many as that.
+foundUnseen : (t : Tc) -> (ctx : Ctx) -> (l : Int) -> () ! Checks
+foundUnseen t ctx l =
+  case (T.binderAt ctx l).bGrade of
+    Nothing -> ()
+    Just allowed ->
+      if gradeFits t ctx (V.polyConstant G.any) allowed then () else err t "UsageMismatch"
 
 -- Whether a type is known enough to search for: no meta left in it.
 known : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> Bool ! Checks
@@ -6076,20 +6153,23 @@ searchEach
    : (t : Tc)
   -> (last : Bool)
   -> (mid : Bool)
-  -> (ds : List (Int, Ctx, Value, Bool))
+  -> (ds : List (Int, Ctx, Value, Bool, Bool))
   -> (progress : Bool)
   -> Bool ! Checks
 searchEach t last mid Nil progress = progress
-searchEach t last mid ((m, ctx, wanted, later) :: rest) progress =
+searchEach t last mid ((m, ctx, wanted, later, runtime) :: rest) progress =
   let isKnown = known t ctx wanted
   in if ((if isKnown then False else True) and (if last then False else True)) or (mid and later)
-    then let _ = setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later))
+    then let _ =
+               setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later, runtime))
          in searchEach t last mid rest progress
     else let found =
                (if isKnown
                  then (case search t ctx wanted 0 of {
                    Right f -> f; Left kind -> let _ = err t kind in Error })
                  else (let _ = err t "UnknownInstance" in Error))
+         in -- (the binders it uses were left before it was found)
+         let _ = (if runtime then unseenEach t ctx (bindersFound t ctx found) else ())
          in let value = eval t ctx.env found
          in let _ =
                   (case T.metaEntry t m of {
@@ -6575,9 +6655,10 @@ insertAutos
 insertAutos t ctx core ty u =
   case force t ty of
     Pi name Auto grade it dom cod ->
-      let arg = autoArgument t ctx dom
+      let arg = autoArgumentIn t ctx dom False (if erased t grade then False else True)
+      in let charged = chargeFound t ctx arg grade u
       in let argV = eval t ctx.env arg
-      in (case given t cod argV u of
+      in (case given t cod argV charged of
         (ty2, u2) -> insertAutos t ctx (App core (argument t grade arg)) ty2 u2)
     fty -> (core, fty, u)
 
@@ -7659,10 +7740,11 @@ seqThrough t ctx e expected =
                     Pi n2 Auto grade2 it2 dom2 cod2 ->
                       let instance = autoArgumentByHead t ctx dom2
                       in let instanceV = eval t ctx.env instance
+                      in let found = chargeFound t ctx instance grade2 uNone
                       in let f3 = App f2 (argument t grade2 instance)
                       in (case splitComp t (apply t cod2 instanceV) of
                         (fty3, e3) ->
-                          (case applyTo t ctx f3 fty3 uNone e of
+                          (case applyTo t ctx f3 fty3 found e of
                             (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected))
                     _ -> notASequence t))
             _ -> notASequence t)

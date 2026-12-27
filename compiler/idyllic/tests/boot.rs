@@ -1446,7 +1446,8 @@ const SOUNDNESS_STD_CORNERS: &[&str] = &[
 
 /// The holes in the checker the audit's fixes close, with Std: a data type
 /// that may be written to is not widened (`graded.rs`); a step that may
-/// take an `Int` past its end is not counted (`matching.rs`). Checked as
+/// take an `Int` past its end is not counted (`matching.rs`); and an auto
+/// binder a search finds is charged (`auto.rs`). Checked as
 /// [`PACKAGE_CORNERS`] are, after [`SOUNDNESS_STD_CORNERS`].
 const AUDIT_CORNERS: &[&str] = &[
     // a data type that holds what may be written to is compared as written; one that holds an array, or whose effect takes what it is given, widens (`graded.rs`)
@@ -1469,6 +1470,13 @@ const AUDIT_CORNERS: &[&str] = &[
     "upTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775806 then i else upTo (i + 2)\n\n1\n",
     "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 1) n else i\n\ndown : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807) then 0 else down (n - 1)\n\nupTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775805 then i else upTo (i + 2)\n\n(up 0 5, down (0 - 9223372036854775805), upTo 9223372036854775804)\n",
     "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\nup : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n\nt : IEq (up 0 9223372036854775807) 0\nt = IRefl\n",
+    // an auto binder a search finds is charged, as often as the parameter it is given for says (`auto.rs`)
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nerasedSay : {a : Type} -> {auto d : [0] Describe a} -> a -> String\nerasedSay x = say x\n\nerasedSay 42\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\ntwiceSay : {auto d : [1] Describe Int} -> Int -> String\ntwiceSay x = sayOnce x ++ sayOnce x\n\ntwiceSay 42\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\nonceSay : {auto d : [1] Describe Int} -> Int -> String\nonceSay x = sayOnce x\n\nonceSay 42\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\nerasedSay : {auto d : [0] Describe Int} -> Int -> String\nerasedSay x = sayOnce x\n\nerasedSay 42\n",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\nsmaller : (n : Nat) -> (m : Nat) -> {auto p : [0] LTE n m} -> Int\nsmaller n m = 1\n\nsmallerToo : (n : Nat) -> (m : Nat) -> {auto p : [0] LTE n m} -> Int\nsmallerToo n m = smaller n m\n\n@hint\nlteZero : {n : Nat} -> LTE Z n\nlteZero = LTEZero\n\nsmallerToo Z Z\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayLater : {a : Type} -> {auto d : [0] Describe a} -> a -> String\nsayLater x = let f = \\y -> say y in f x\n\nsayLater 42\n",
 ];
 
 #[test]
