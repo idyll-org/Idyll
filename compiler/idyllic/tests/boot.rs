@@ -1831,7 +1831,19 @@ fn embedded_files(name: &str) -> PathBuf {
     std::fs::write(dir.join("empty.txt"), "").unwrap();
     std::fs::write(dir.join("bad.bin"), [0x66, 0x6f, 0xff, 0xfe, 0x6f]).unwrap();
     std::fs::write(dir.join("code.txt"), "${not a hole} \\n {}").unwrap();
+    // and a file beside the directory, outside it
+    let far = far_of(&dir);
+    let _ = std::fs::remove_dir_all(&far);
+    std::fs::create_dir_all(&far).expect("a scratch directory");
+    std::fs::write(far.join("far.txt"), "from afar").unwrap();
     dir
+}
+
+/// The directory beside [`embedded_files`]'s, with a file outside it.
+fn far_of(dir: &std::path::Path) -> PathBuf {
+    let mut far = dir.as_os_str().to_owned();
+    far.push("-far");
+    PathBuf::from(far)
 }
 
 /// `includeStr` (#126), in the renamer: a file's text read beside the
@@ -1839,8 +1851,9 @@ fn embedded_files(name: &str) -> PathBuf {
 /// in a module written inside the file; and where it is not one, a name
 /// in scope by that name, of one's own, a `use`d one, a local, a parameter,
 /// a pattern's; and what is wrong: no path, a path not a literal, a file
-/// that is not there, a directory, one that is not UTF-8. `{DIR}` is the
-/// directory, whole.
+/// that is not there, a directory, one that is not UTF-8, one outside the
+/// directory, however the path gets there. `{DIR}` is the directory, whole,
+/// and `{NAME}` its last part.
 const EMBED_CORNERS: &[&str] = &[
     "includeStr \"note.txt\"",
     "note : String\nnote = includeStr (\"note.txt\")\n\nnote",
@@ -1875,6 +1888,11 @@ const EMBED_CORNERS: &[&str] = &[
     "includeStr \"{DIR}/nope.txt\"",
     "includeStr 3",
     "@cfg(windows)\nx = includeStr \"nope.txt\"\n@cfg(not(windows))\nx = includeStr \"note.txt\"\nx",
+    // a file outside the directory, which is no repository or package
+    "includeStr \"{DIR}-far/far.txt\"",
+    "includeStr \"../{NAME}-far/far.txt\"",
+    "includeStr \"sub/../../{NAME}-far/far.txt\"",
+    "includeStr \"{DIR}/sub/../../{NAME}-far/far.txt\"",
 ];
 
 /// [`EMBED_CORNERS`], `{DIR}` written as `dir`.
@@ -1882,7 +1900,10 @@ fn embed_programs(dir: &std::path::Path) -> Vec<(String, String)> {
     EMBED_CORNERS
         .iter()
         .enumerate()
-        .map(|(i, src)| (format!("embed-corner-{i:02}"), src.replace("{DIR}", &dir.to_string_lossy())))
+        .map(|(i, src)| {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (format!("embed-corner-{i:02}"), src.replace("{DIR}", &dir.to_string_lossy()).replace("{NAME}", &name))
+        })
         .collect()
 }
 
@@ -1940,6 +1961,7 @@ fn boot_embeds_as_this_compiler_does() {
         renumbered,
     );
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(far_of(&dir));
 }
 
 /// A package's modules each read beside their own file, as the manifest
@@ -1977,6 +1999,7 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(far_of(&dir));
 }
 
 /// What each program is lowered from, as this compiler checks one to run
