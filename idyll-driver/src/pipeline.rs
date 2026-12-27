@@ -450,6 +450,16 @@ pub struct Dependencies {
     pub reported: Vec<Reported>,
 }
 
+/// Fetch what the package at `entry` depends on into the cache, as a build
+/// would, so that [`dependencies`], which never fetches, finds it there.
+/// `--offline` and `--locked` hold as for a build; the lockfile is read, not
+/// written.
+pub fn fetch_dependencies(entry: &Path) -> Result<(), Diagnostic> {
+    let lock_dir = crate::lock::dir_for(entry);
+    let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
+    PackageGraph::build_all_with(&[entry], &mut resolver).map(|_| ())
+}
+
 /// The package at `entry` with its dependencies compiled, offline: see
 /// [`Dependencies`].
 pub fn dependencies(entry: &Path, profile: Profile) -> Result<Dependencies, Diagnostic> {

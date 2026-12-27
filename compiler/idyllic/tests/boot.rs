@@ -2176,7 +2176,8 @@ fn boot_lowers_as_this_compiler_does() {
 /// `make_ffi`), the runtime's tuples made and taken apart; a nested type
 /// indexed by a sum, shown (`typer.rs`'s `apart`); Std's pipes; and small
 /// functions of a trait at a known instance, made the calls they make and
-/// not (`lower/wrappers.rs`).
+/// not (`lower/wrappers.rs`). With them, [`CODATA_CORNERS`]: codata
+/// (docs/CODATA-PORT.md), which the corpus has none of yet.
 const LOWER_CORNERS: &[&str] = &[
     // a nested type indexed by a natural number written with an addition:
     // only `Zero` at the depth its index says (`nats_apart`)
@@ -2211,8 +2212,9 @@ const LOWER_CORNERS: &[&str] = &[
 #[test]
 fn boot_lowers_the_corners_as_this_compiler_does() {
     let files = std_files();
-    let programs: Vec<(String, String)> =
+    let mut programs: Vec<(String, String)> =
         LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
+    programs.extend(CODATA_CORNERS.iter().enumerate().map(|(i, src)| (format!("codata-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
         &["lower", "--cfg", cfg_key(), "--with", "_Std.txt"],
@@ -2236,6 +2238,7 @@ fn boot_holds_cut_as_this_compiler_does() {
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     programs.extend(LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
+    programs.extend(CODATA_CORNERS.iter().enumerate().map(|(i, src)| (format!("codata-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
         &["held", "--cfg", cfg_key(), "--with", "_Std.txt"],
@@ -2830,16 +2833,39 @@ fn boot_builds_as_the_driver_does() {
 /// shows (the Cut lowered marked, run by Glade, its answer and its exit
 /// told from what it printed): what it printed, its answer, its status, for
 /// every example of the repository and every benchmark but `bytes`, which
-/// runs for minutes on Glade.
+/// runs for minutes on Glade; and [`CODATA_RUNS`], which none of them has.
 #[test]
 fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
     let mut cases = driver::tree_run_cases(&t.dir);
     cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
+    let codata = t.dir.join("repo/codata");
+    std::fs::create_dir_all(&codata).unwrap();
+    for (i, src) in CODATA_RUNS.iter().enumerate() {
+        let file = codata.join(format!("Run{i:02}.idl"));
+        std::fs::write(&file, src).unwrap();
+        cases.push((format!("run-codata-{i:02}"), format!("entry {}\n", file.display())));
+    }
     // (what the harness reads of IdyllBoot/'s dump starts at its first line that
     // says something: a program that prints a line break first is read so)
     agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
+
+/// Codata run on Glade (`tests/codata.rs`'s programs that it runs): the
+/// tree walked by its visitors, streams by copatterns, a destructor as a
+/// function, and what a destructor's type says may not end.
+const CODATA_RUNS: &[&str] = &[
+    concat!(codata_tree!(), "main : () -> () ! Console\nmain u = let x = printInt (tree.Walk summing) in putStrLn (tree.Walk showing)\n"),
+    concat!(
+        codata_stream!(),
+        "@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\n@terminating\nones : Stream Int\nones = cocase\n  Head -> 1\n  Tail -> ones\n\ndata N = Z | S N\n\ntakeS : N -> Stream a -> List a\ntakeS N.Z s = Nil\ntakeS (N.S k) s = s.Head :: takeS k s.Tail\n\n(takeS (N.S (N.S (N.S (N.S N.Z)))) (nats 3), takeS (N.S (N.S N.Z)) ones)\n"
+    ),
+    "codata Lazy (a : Type) where\n  Head : Lazy a -> a\n  Tail : Lazy a -> Lazy a ! Div\n\nfrom : Int -> Lazy Int\nfrom n = cocase\n  Head -> n\n  Tail -> from (n + 1)\n\nones : Lazy Int\nones.Head = 1\nones.Tail = ones\n\n((from 5).Tail.Tail.Head + ones.Tail.Head)\n",
+    concat!(
+        codata_stream!(),
+        "codata Job where\n  Run : Job -> Int ! Div\n\napp : (a -> b) -> a -> b\napp f x = f x\n\n@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\nslow : Job\nslow = cocase\n  Run -> 3\n\nlocal : Int -> Int\nlocal k = s.Tail.Head + s.Head\n  where\n    s : Stream Int\n    s.Head = k\n    s.Tail = nats 10\n\nrun : () -> Int ! Div\nrun u = app Stream.Head (nats 4) + slow.Run + local 7\n\nrun ()\n"
+    ),
+];
 
 /// The driver's cases and what the driver makes of each, written to
 /// `$DRIVER_DIR/<pass>/` (`NAME.idl`, the case, and `NAME.want`), to run

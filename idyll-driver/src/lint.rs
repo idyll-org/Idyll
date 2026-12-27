@@ -48,6 +48,11 @@ impl Facts for Checked<'_> {
     }
 
     fn grade_unneeded(&self, span: idyllic_span::Span) -> Option<bool> {
+        // (where the file has an error, a definition can check against what
+        // the error stands for, and its grades say nothing)
+        if errors_in_module(self.analysis, self.module) > 0 {
+            return None;
+        }
         let base = self.analysis.sources.file(self.module).base;
         self.analysis.grade_unneeded(idyllic_span::Span::new(base + span.start, base + span.end))
     }
@@ -318,6 +323,23 @@ pub fn run(opts: &Options) -> Outcome {
             outcome.failed.push((path.clone(), format!("could not read it: {e}")));
         }
     }
+    // What each package depends on, fetched first: a package read without
+    // it is read alone, with Std, and the lints that ask the checker would
+    // go by a file whose names don't resolve.
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for file in &files {
+        let disk = file.canonicalize().unwrap_or_else(|_| file.clone());
+        if let Some(root) = crate::package::enclosing_root(&disk).filter(|r| crate::package::manifest_path(r).is_some()) {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    for root in &roots {
+        if let Err(d) = crate::pipeline::fetch_dependencies(root) {
+            outcome.problems.push(format!("{}: {}; it was linted without what it depends on", crate::workspace::shown(&root.join("Idyll.toml")), d.msg));
+        }
+    }
     let packages = Analysed::default();
     for file in files {
         let text = match std::fs::read_to_string(&file) {
@@ -385,11 +407,17 @@ fn fix(linted: &mut Linted, config: &Config, unsafe_too: bool, packages: &Analys
 fn errors_in(file: &Path, text: Option<String>) -> usize {
     let Ok(read) = names::read_as(file, text) else { return usize::MAX };
     let analysis = read.analyse(None, true);
+    errors_in_module(&analysis, read.this)
+}
+
+/// How many errors `analysis` has in its module `module` (counting one
+/// that says nowhere as anywhere).
+fn errors_in_module(analysis: &Analysis, module: usize) -> usize {
     analysis
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .filter(|d| d.labels.first().and_then(|l| analysis.sources.locate(l.span.start)).is_none_or(|(m, _)| m == read.this))
+        .filter(|d| d.labels.first().and_then(|l| analysis.sources.locate(l.span.start)).is_none_or(|(m, _)| m == module))
         .count()
 }
 
