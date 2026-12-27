@@ -192,10 +192,18 @@ stuck head e =
 applySpine : (t : Tc) -> (head : Value) -> (sp : List Elim) -> Value ! Checks
 applySpine t head Nil = head
 applySpine t head (e :: rest) =
-  case e of
-    App a -> applySpine t (vapp t head a) rest
+  case e of -- (a run of arguments at once: see `vappAll`)
+    App a ->
+      (case argumentsOf rest (a :: Nil) of {
+        (args, more) -> applySpine t (vappAll t head args) more })
     Unbox -> applySpine t (vunbox t head) rest
     Case env alts -> applySpine t (vcase t head env alts) rest
+
+-- The arguments a spine starts with, after `acc` (latest first), and what
+-- is after them.
+argumentsOf : (sp : List Elim) -> (acc : List Value) -> (List Value, List Elim)
+argumentsOf (App a :: rest) acc = argumentsOf rest (a :: acc)
+argumentsOf sp acc = (V.reverseL acc, sp)
 
 @pub
 eval : (t : Tc) -> (env : List Value) -> (c : Core) -> Value ! Checks
@@ -220,7 +228,10 @@ eval t env c =
       Pi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
     Core.Lam x b -> Lam x (Closure env b)
     Core.App f a ->
-      if judgingNow t then evalApps t env c else (let fv = eval t env f in vapp t fv (eval t env a))
+      if judgingNow t
+        then evalApps t env c
+        else (case calledWith c Nil of {
+          (head, args) -> vappAll t (eval t env head) (evalAll t env args) })
     Core.BoxTy g a -> BoxTy (eval t env g) (eval t env a)
     GradeLit g -> V.polyValue (V.polyConstant g)
     GradeAdd a b -> V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
@@ -281,7 +292,22 @@ anyMayRun t env (c :: rest) = mayRun t env c or anyMayRun t env rest
 @pub
 vappAll : (t : Tc) -> (f : Value) -> (vs : List Value) -> Value ! Checks
 vappAll t f Nil = f
-vappAll t f (v :: rest) = vappAll t (vapp t f v) rest
+vappAll t f (v :: rest) =
+  -- a head that is stuck takes all that are left in one spine, rather than
+  -- a copy of it for each (`eval.rs`'s `vapps`)
+  case f of
+    Flex m sp -> Flex m (V.appendL sp (argumentsAll (v :: rest)))
+    Rigid l n sp -> Rigid l n (V.appendL sp (argumentsAll (v :: rest)))
+    Opaque u n sp ->
+      if u == firstU
+        then vappAll t (vapp t f v) rest
+        else Opaque u n (V.appendL sp (argumentsAll (v :: rest)))
+    Stuck h sp -> Stuck h (V.appendL sp (argumentsAll (v :: rest)))
+    _ -> vappAll t (vapp t f v) rest
+
+argumentsAll : (vs : List Value) -> List Elim
+argumentsAll Nil = Nil
+argumentsAll (v :: rest) = App v :: argumentsAll rest
 
 zipVC : (vs : List Value) -> (cs : List Core) -> List (Value, Core)
 zipVC (v :: vs) (c :: cs) = (v, c) :: zipVC vs cs

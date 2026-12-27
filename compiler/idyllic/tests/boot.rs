@@ -331,13 +331,41 @@ fn boot_lexes_the_corners_as_this_compiler_does() {
     agree_on(boot(), &["tokens"], &[], &programs, tokens, |d| d.to_string());
 }
 
+/// Programs nested deeper than the parser takes (`limits.rs`): by brackets,
+/// by what nests without them, and by what only the program parsed nests
+/// (an operator chain, an application's arguments, a sequence's elements);
+/// each refused.
+fn deep_corners() -> Vec<String> {
+    let n = 24_500;
+    let many = |s: &str, sep: &str| vec![s; n].join(sep);
+    vec![
+        format!("#[{}]", many("1", ", ")),
+        format!("#[{};]", many("1", "; ")),
+        many("1", "+"),
+        format!("{}::Nil", many("1", "::")),
+        format!("{}1{}", "if True then ".repeat(n), " else 2".repeat(n)),
+        format!("f : Int -> Int\nf x = x\n\n{}1{}", "f (".repeat(n), ")".repeat(n)),
+        format!("f x = x\n\nf{}", " 1".repeat(n)),
+        format!("{}1{}", "#[".repeat(n), "]".repeat(n)),
+        format!("\"{}\"", "${1}".repeat(n)),
+        format!("{}1{}", "\"${".repeat(n), "}\"".repeat(n)),
+        format!("{}1{}", "(".repeat(n), ")".repeat(n)),
+        format!("{}x", "\\x -> ".repeat(n)),
+        format!("{}x", "let x = 1 in ".repeat(n)),
+        many("\"a\"", " ++ "),
+        format!("f : List Int -> Int\nf ({}xs) = 1\nf _ = 0\n\nf []", "x :: ".repeat(n)),
+    ]
+}
+
 #[test]
 fn boot_parses_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> = LEXICAL_CORNERS
         .iter()
         .chain(PARSE_CORNERS)
+        .map(|src| src.to_string())
+        .chain(deep_corners())
         .enumerate()
-        .map(|(i, src)| (format!("corner-{i:02}"), src.to_string()))
+        .map(|(i, src)| (format!("corner-{i:02}"), src))
         .collect();
     agree_on(boot(), &["parse", "--cfg", cfg_key()], &[], &programs, parsed, |d| d.to_string());
 }
@@ -1444,6 +1472,56 @@ const SOUNDNESS_STD_CORNERS: &[&str] = &[
     "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n",
 ];
 
+/// The holes in the checker the audit's fixes close, with Std: a data type
+/// that may be written to is not widened (`graded.rs`); a step that may
+/// take an `Int` past its end is not counted (`matching.rs`); an auto
+/// binder a search finds is charged (`auto.rs`); a row variable beside an
+/// effect is known to lack it, and nothing else (`effects.rs`), and an
+/// argument of a linear type is not held where an operation may be resumed
+/// twice (`std.rs`). Checked as
+/// [`PACKAGE_CORNERS`] are, after [`SOUNDNESS_STD_CORNERS`].
+const AUDIT_CORNERS: &[&str] = &[
+    // a data type that holds what may be written to is compared as written; one that holds an array, or whose effect takes what it is given, widens (`graded.rs`)
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Cell (Maybe (() -> Int)) -> Cell (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Cell (Maybe ((n : [1] Int) -> Int)) -> Cell (Maybe (Int -> Int))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Twice (Maybe (() -> Int)) -> Twice (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Twice (Maybe ((n : [1] Int) -> Int)) -> Twice (Maybe (Int -> Int))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Many (Maybe (() -> Int)) -> Many (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Many (Maybe ((n : [1] Int) -> Int)) -> Many (Maybe (Int -> Int))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Job (Maybe (() -> Int)) -> Job (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Job (Maybe ((n : [1] Int) -> Int)) -> Job (Maybe (Int -> Int))\nloosen c = c\n",
+    "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\ndata Talk a = Talk (() -> Int ! Say a)\n\nloosen : Row (Maybe ((n : [1] Int) -> Int)) -> Row (Maybe (Int -> Int))\nloosen c = c\n",
+    "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\ndata Talk a = Talk (() -> Int ! Say a)\n\nloosen : Talk (Maybe ((n : [1] Int) -> Int)) -> Talk (Maybe (Int -> Int))\nloosen c = c\n",
+    // a step that may take an Int past its end before the test stops it does not end; one far enough from the end does (`matching.rs`)
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n\n1\n",
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 2) n else i\n\n1\n",
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if n < i then i else up (i + 1) n\n\n1\n",
+    "down : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807 - 1) then 0 else down (n - 4611686018427387904)\n\n1\n",
+    "down : (n : Int) -> Int\ndown n = if n < (0 - 9223372036854775807 - 1) then 0 else down (n - 1)\n\n1\n",
+    "upTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775806 then i else upTo (i + 2)\n\n1\n",
+    "up : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 1) n else i\n\ndown : (n : Int) -> Int\ndown n = if n <= (0 - 9223372036854775807) then 0 else down (n - 1)\n\nupTo : (i : Int) -> Int\nupTo i = if i > 9223372036854775805 then i else upTo (i + 2)\n\n(up 0 5, down (0 - 9223372036854775805), upTo 9223372036854775804)\n",
+    "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\nup : (i : Int) -> (n : Int) -> Int\nup i n = if i < n then up (i + 4611686018427387904) n else i\n\nt : IEq (up 0 9223372036854775807) 0\nt = IRefl\n",
+    // an auto binder a search finds is charged, as often as the parameter it is given for says (`auto.rs`)
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nerasedSay : {a : Type} -> {auto d : [0] Describe a} -> a -> String\nerasedSay x = say x\n\nerasedSay 42\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\ntwiceSay : {auto d : [1] Describe Int} -> Int -> String\ntwiceSay x = sayOnce x ++ sayOnce x\n\ntwiceSay 42\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\nonceSay : {auto d : [1] Describe Int} -> Int -> String\nonceSay x = sayOnce x\n\nonceSay 42\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\nerasedSay : {auto d : [0] Describe Int} -> Int -> String\nerasedSay x = sayOnce x\n\nerasedSay 42\n",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\nsmaller : (n : Nat) -> (m : Nat) -> {auto p : [0] LTE n m} -> Int\nsmaller n m = 1\n\nsmallerToo : (n : Nat) -> (m : Nat) -> {auto p : [0] LTE n m} -> Int\nsmallerToo n m = smaller n m\n\n@hint\nlteZero : {n : Nat} -> LTE Z n\nlteZero = LTEZero\n\nsmallerToo Z Z\n",
+    "record Describe (a : Type) = { describe : a -> String }\n\n@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = \\(n : Int) -> showInt n }\n\n@hint\ndescribeBool : Describe Bool\ndescribeBool = Describe { describe = \\(b : Bool) -> if b then \"yes\" else \"no\" }\n\nsay : {a : Type} -> {auto d : Describe a} -> a -> String\nsay x = d.describe x\n\nsayLater : {a : Type} -> {auto d : [0] Describe a} -> a -> String\nsayLater x = let f = \\y -> say y in f x\n\nsayLater 42\n",
+    // a handler answers no more than its row variables are known to lack (`effects.rs`); a linear value is not held where an operation may be resumed twice, an argument given before one that performs it among them (`std.rs`)
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\npoly : (f : () -> Int ! e) -> Int ! e\npoly f = handle f () with\n  get u k -> k 1\n  put n k -> k ()\n",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\ncounting : (f : () -> Int ! e) -> Int ! e\ncounting f = handle get {Int} () + f () with\n  get u k -> k 1\n  put n k -> k ()\n",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\nthreadSt body = handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\nuser : (g : () -> Int ! {St String | r}) -> Int ! r\nuser g = runSt \"abc\" g\n\nrunSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\nthreadSt body = handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\nuser : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\nthreadSt body = handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\ng : (h : () -> Int ! r) -> () -> Int ! {St String | r}\ng h u = stringByteLength (get ()) + h ()\n\nouter : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nhandle 3 with\n  get u k -> k 1\n  put n k -> k ()",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : () -> Array Int ! Choose\nf u = let m = new 2 0 in if flip () then freeze (write m 0 1) else freeze m\n\nhandle f () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\ng : (m : MArray Int) -> Array Int ! Choose\ng m = if flip () then freeze (write m 0 1) else freeze m\n\n1\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : () -> Array Int ! Choose\nf u = freeze (write (new 2 0) 0 (if flip () then 1 else 2))\n\nhandle f () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : () -> Array Int ! Choose\nf u = if flip () then (let m = new 2 0 in freeze (write m 0 1)) else freeze (new 2 0)\n\nhandle f () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n",
+    "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\neffect Coin where\n  toss : () -> Bool\n\nf : () -> Array Int ! Coin\nf u = let m = new 2 0 in if toss () then freeze (write m 0 1) else freeze m\n\nhandle f () with\n  toss _ k -> k True\n",
+];
+
 #[test]
 fn boot_checks_programs_with_std_as_this_compiler_does() {
     let files = std_files();
@@ -1452,6 +1530,7 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         .map(|src| src.to_string())
         .chain(STD_VEC_CORNERS.iter().map(|src| format!("{STD_VEC}{src}")))
         .chain(SOUNDNESS_STD_CORNERS.iter().map(|src| src.to_string()))
+        .chain(AUDIT_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("package-corner-{i:02}"), src))
         .collect();
@@ -1752,7 +1831,19 @@ fn embedded_files(name: &str) -> PathBuf {
     std::fs::write(dir.join("empty.txt"), "").unwrap();
     std::fs::write(dir.join("bad.bin"), [0x66, 0x6f, 0xff, 0xfe, 0x6f]).unwrap();
     std::fs::write(dir.join("code.txt"), "${not a hole} \\n {}").unwrap();
+    // and a file beside the directory, outside it
+    let far = far_of(&dir);
+    let _ = std::fs::remove_dir_all(&far);
+    std::fs::create_dir_all(&far).expect("a scratch directory");
+    std::fs::write(far.join("far.txt"), "from afar").unwrap();
     dir
+}
+
+/// The directory beside [`embedded_files`]'s, with a file outside it.
+fn far_of(dir: &std::path::Path) -> PathBuf {
+    let mut far = dir.as_os_str().to_owned();
+    far.push("-far");
+    PathBuf::from(far)
 }
 
 /// `includeStr` (#126), in the renamer: a file's text read beside the
@@ -1760,8 +1851,9 @@ fn embedded_files(name: &str) -> PathBuf {
 /// in a module written inside the file; and where it is not one, a name
 /// in scope by that name, of one's own, a `use`d one, a local, a parameter,
 /// a pattern's; and what is wrong: no path, a path not a literal, a file
-/// that is not there, a directory, one that is not UTF-8. `{DIR}` is the
-/// directory, whole.
+/// that is not there, a directory, one that is not UTF-8, one outside the
+/// directory, however the path gets there. `{DIR}` is the directory, whole,
+/// and `{NAME}` its last part.
 const EMBED_CORNERS: &[&str] = &[
     "includeStr \"note.txt\"",
     "note : String\nnote = includeStr (\"note.txt\")\n\nnote",
@@ -1796,6 +1888,11 @@ const EMBED_CORNERS: &[&str] = &[
     "includeStr \"{DIR}/nope.txt\"",
     "includeStr 3",
     "@cfg(windows)\nx = includeStr \"nope.txt\"\n@cfg(not(windows))\nx = includeStr \"note.txt\"\nx",
+    // a file outside the directory, which is no repository or package
+    "includeStr \"{DIR}-far/far.txt\"",
+    "includeStr \"../{NAME}-far/far.txt\"",
+    "includeStr \"sub/../../{NAME}-far/far.txt\"",
+    "includeStr \"{DIR}/sub/../../{NAME}-far/far.txt\"",
 ];
 
 /// [`EMBED_CORNERS`], `{DIR}` written as `dir`.
@@ -1803,7 +1900,10 @@ fn embed_programs(dir: &std::path::Path) -> Vec<(String, String)> {
     EMBED_CORNERS
         .iter()
         .enumerate()
-        .map(|(i, src)| (format!("embed-corner-{i:02}"), src.replace("{DIR}", &dir.to_string_lossy())))
+        .map(|(i, src)| {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (format!("embed-corner-{i:02}"), src.replace("{DIR}", &dir.to_string_lossy()).replace("{NAME}", &name))
+        })
         .collect()
 }
 
@@ -1861,6 +1961,7 @@ fn boot_embeds_as_this_compiler_does() {
         renumbered,
     );
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(far_of(&dir));
 }
 
 /// A package's modules each read beside their own file, as the manifest
@@ -1898,6 +1999,7 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(far_of(&dir));
 }
 
 /// What each program is lowered from, as this compiler checks one to run

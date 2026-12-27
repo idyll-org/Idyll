@@ -1249,18 +1249,119 @@ isIncludeStr r f = False
 
 -- `includeStr "path"`: the file's text, read now, as a literal. The path
 -- is taken beside the file the module is written in (`moDir`), and an
--- absolute one as it is. What it read is recorded (`rEmbedded`; the Rust
--- renamer records its canonical path and a digest of its text). A path
--- that is not a string literal, or a file that cannot be read as text, is
--- an error, and the empty string.
+-- absolute one as it is; either way it is to be a file of the repository
+-- that file is in (see `includeRoot`), of at most `mostEmbedded` bytes. A
+-- module with no file, as the REPL's entries are, reads where it is. What
+-- it read is recorded (`rEmbedded`; the Rust renamer records its canonical
+-- path and a digest of its text). A path that is not a string literal, or a
+-- file that cannot be read as text, is an error, and the empty string.
+--
+-- (The Rust renamer resolves links and `..` with the file system; here
+-- there is nothing to resolve a link with, so `..` is resolved as written,
+-- and a link is what it says it is.)
 includeStr : (r : Rn) -> (arg : Term) -> HTerm ! Renames
 includeStr r (Term.Lit (Str path)) =
-  let at = besideDir (getMod r (current r)).moDir path
-  in (case readToString at of
-    Ok text ->
-      let _ = setRef r.rEmbedded (snoc (getRef r.rEmbedded) (at, text)) in HTerm.Lit (Str text)
-    Err why -> let _ = complain r in HTerm.Lit (Str ""))
+  let dir = (getMod r (current r)).moDir
+  in let at = besideDir dir path
+  in let within =
+           (case dir of {
+             Just d -> if d == "" then Nothing else Just (includeRoot d); Nothing -> Nothing })
+  in let inside =
+           (case within of {
+             Just root -> isUnder (normalPath at) (normalPath root); Nothing -> True })
+  in if (if inside then False else True) or (if isFile at then False else True) or tooBig at
+    then let _ = complain r in HTerm.Lit (Str "")
+    else (case readToString at of
+      Ok text ->
+        let _ = setRef r.rEmbedded (snoc (getRef r.rEmbedded) (at, text)) in HTerm.Lit (Str text)
+      Err why -> let _ = complain r in HTerm.Lit (Str ""))
 includeStr r other = let _ = complain r in HTerm.Lit (Str "")
+
+-- The most `includeStr` embeds of one file. A program's text is not that
+-- big; a file that is is refused, not read until memory runs out.
+mostEmbedded : Int
+mostEmbedded = 16 * 1024 * 1024
+
+tooBig : (at : String) -> Bool ! Renames
+tooBig at = case metadata at of { Ok m -> m.len > mostEmbedded; Err e -> False }
+
+-- Where `includeStr` in a module whose file is in `dir` may read: the
+-- repository the file is in (the nearest directory above it with a
+-- `.git`); outside one, its package (the nearest with an `Idyll.toml` or
+-- `Idyll.pkg`, or the one holding the `src` it is under); and failing both,
+-- `dir` itself (`include_root`).
+includeRoot : (dir : String) -> String ! Renames
+includeRoot dir =
+  let d = normalPath dir
+  in case ancestorWith d (\(a : String) -> exists (joinPath a ".git")) of
+    Just a -> a
+    Nothing ->
+      (case ancestorWith d (\(a : String) ->
+        isFile (joinPath a "Idyll.toml") or isFile (joinPath a "Idyll.pkg")) of
+        Just a -> a
+        Nothing ->
+          (case ancestorWith d (\(a : String) -> lastPart a == "src") of
+            Just a -> parentOf a
+            Nothing -> d))
+
+-- The nearest of `dir` and the directories above it that `ok` says is
+-- one, `dir` first.
+ancestorWith : (dir : String) -> (ok : (a : String) -> Bool ! Renames) -> Maybe String ! Renames
+ancestorWith dir ok =
+  if ok dir
+    then Just dir
+    else let up = parentOf dir in if up == dir then Nothing else ancestorWith up ok
+
+joinPath : (dir : String) -> (name : String) -> String
+joinPath dir name = if S.endsWith "/" dir then dir ++ name else dir ++ "/" ++ name
+
+-- What is above `path`: itself, at the top.
+parentOf : (path : String) -> String ! Div
+parentOf path =
+  case lastSlash path (stringByteLength path - 1) of
+    Nothing -> path
+    Just 0 -> if path == "/" then path else "/"
+    Just i -> stringSlice path 0 i
+
+lastPart : (path : String) -> String ! Div
+lastPart path =
+  case lastSlash path (stringByteLength path - 1) of
+    Nothing -> path
+    Just i -> stringSlice path (i + 1) (stringByteLength path)
+
+lastSlash : (s : String) -> (i : Int) -> Maybe Int ! Div
+lastSlash s i =
+  if i < 0 then Nothing else if stringSlice s i (i + 1) == "/" then Just i else lastSlash s (i - 1)
+
+-- `path`, its `.` and `..` and repeated `/`s resolved as written (with no
+-- trailing `/`): `..` of the top is the top, and a relative path keeps the
+-- `..`s it starts with.
+normalPath : (path : String) -> String
+normalPath path =
+  let absolute = S.startsWith "/" path
+  in let parts = normalParts (S.split "/" path) Nil absolute
+  in let joined = S.join "/" (reverseL parts)
+  in if absolute then "/" ++ joined else (if joined == "" then "." else joined)
+
+-- (the parts kept so far, last first)
+normalParts : (ps : List String) -> (kept : List String) -> (absolute : Bool) -> List String
+normalParts Nil kept absolute = kept
+normalParts (p :: rest) kept absolute =
+  if p == "" or p == "."
+    then normalParts rest kept absolute
+    else if p == ".."
+      then (case kept of
+        k :: more ->
+          if k == ".."
+            then normalParts rest (p :: kept) absolute
+            else normalParts rest more absolute
+        Nil -> normalParts rest (if absolute then Nil else p :: Nil) absolute)
+      else normalParts rest (p :: kept) absolute
+
+-- Whether `path` is `root` or under it, part by part.
+isUnder : (path : String) -> (root : String) -> Bool
+isUnder path root =
+  path == root or (if root == "/" then S.startsWith "/" path else S.startsWith (root ++ "/") path)
 
 -- `path` beside `dir`, as `Path::join` puts it: an absolute path as it
 -- is, and with no directory (or an empty one) as it is.

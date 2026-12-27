@@ -60,10 +60,12 @@ subtype t l actual0 expected0 =
       (a, Comp b e) -> subtype t l actual b
       -- A data type holds what its parameters are where it uses them strictly
       -- positively, so one of it fits where the same type is wanted with a
-      -- parameter its own fits; so does an array, never changed in place.
+      -- parameter its own fits; so does an array, never changed in place. Not
+      -- a native type that may be (a `Ref`), not a data type with one in it
+      -- (`data Cell a = Cell (Ref a)`), and not an index: see `covariantOf`.
       (Opaque u n sa, Opaque v n2 sb) ->
         if u == v and V.lengthL sa == V.lengthL sb and holdsItsParams t u and allApps sa and allApps sb
-          then subtypeArgs t l (case M.lookup u (getRef t.positiveParams) of {
+          then subtypeArgs t l (case M.lookup u (T.covariantOf t) of {
             Just ps -> ps; Nothing -> Nil }) sa sb
           else unify t l actual expected
       _ -> unify t l actual expected
@@ -577,13 +579,17 @@ solve t gamma m sp rhs =
     (Nil, Just (ctx, wanted, later)) -> solveDeferredAuto t gamma m ctx rhs
     _ -> solvePattern t gamma m sp rhs
 
-findAuto : (ds : List (Int, Ctx, Value, Bool)) -> (m : Int) -> Maybe (Ctx, Value, Bool)
+findAuto : (ds : List (Int, Ctx, Value, Bool, Bool)) -> (m : Int) -> Maybe (Ctx, Value, Bool)
 findAuto Nil m = Nothing
-findAuto ((n, ctx, w, l) :: rest) m = if n == m then Just (ctx, w, l) else findAuto rest m
+findAuto ((n, ctx, w, l, r) :: rest) m = if n == m then Just (ctx, w, l) else findAuto rest m
 
-removeAuto : (ds : List (Int, Ctx, Value, Bool)) -> (m : Int) -> List (Int, Ctx, Value, Bool)
+removeAuto
+   : (ds : List (Int, Ctx, Value, Bool, Bool))
+  -> (m : Int)
+  -> List (Int, Ctx, Value, Bool, Bool)
 removeAuto Nil m = Nil
-removeAuto ((n, ctx, w, l) :: rest) m = if n == m then rest else (n, ctx, w, l) :: removeAuto rest m
+removeAuto ((n, ctx, w, l, r) :: rest) m =
+  if n == m then rest else (n, ctx, w, l, r) :: removeAuto rest m
 
 identityMap : (k : Int) -> (n : Int) -> (acc : Map Int Int) -> Map Int Int ! Div
 identityMap k n acc = if k >= n then acc else identityMap (k + 1) n (M.insert k k acc)
