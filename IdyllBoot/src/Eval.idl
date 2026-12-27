@@ -85,8 +85,8 @@ forceHead t v unfold =
           | V.rowIsEmpty r -> forceHead t ty unfold
           | otherwise -> v
         _ -> v)
-    Opaque u n sp -- a constructor of natural numbers, or their addition: a sum
-
+    -- a constructor of natural numbers, or their addition: a sum
+    Opaque u n sp
       | (M.member u (getRef t.ctors) or (unfold and M.member u (getRef t.transparent))) and hasNatRole (natRole t u) ->
         case natOf t u sp unfold of
           Just r -> forceHead t r unfold
