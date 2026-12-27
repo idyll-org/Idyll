@@ -1103,13 +1103,19 @@ projectionsOf field ((t, fs) :: rest) =
     Nothing -> projectionsOf field rest
 
 -- `e.x`: the projection of the record with a field `x`, applied to `e`; of
--- several, each one's, as an overloaded name has.
+-- several, each one's, behind the number of this use, as an overloaded
+-- name has (`takeMeanings`).
 projection : (r : Rn) -> (e : Term) -> (field : String) -> Maybe HTerm ! Renames
 projection r e field =
   case projectionsOf field (recordsWith r (field :: Nil)) of
     Nil -> let _ = complain r in Nothing
     p :: rest ->
-      let ms = (case rest of { Nil -> Nil; _ -> p :: rest })
+      let ms =
+            (case rest of
+              Nil -> Nil
+              _ ->
+                let n = getRef r.rOverloads
+                in let _ = setRef r.rOverloads (n + 1) in (0 - 2 - n) :: p :: rest)
       in let e2 = renameTerm r e in Just (HTerm.App (HTerm.Var (Id field p) ms) e2)
 
 fieldNames : (values : List (String, Term)) -> List String

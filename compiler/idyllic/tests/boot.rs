@@ -806,6 +806,17 @@ const TYPE_CORNERS: &[&str] = &[
     "module A where\n  @pub\n  data Box = Just Int | Empty\n  @pub\n  get : Box -> Int\n  get b = 0\nmodule B where\n  @pub\n  get : Maybe Int -> Int\n  get m = 1\nuse A (get)\nuse B (get)\nuse A.Box.*\nuse Maybe.*\n(get (Just 1), let y = Just 2 in get y, get Nothing)",
     // an overloaded constructor in a pattern, of a type it fits and one it does not
     "use Maybe.*\nuse Box.*\ndata Box = Just Int | Empty\nf : Box -> Int\nf x = case x of\n  Just n -> n\n  Nothing -> 0\ng : Int -> Int\ng x = case x of\n  Just n -> n\n  _ -> 0",
+    // a field two records with a parameter share, chosen by the record it is of
+    // (`P Int` is no `Q ?a`), of a field, of what a `let` names, and compared;
+    // of something neither record, which no meaning fits, and of what nothing
+    // is known of, which is ambiguous
+    "record P (a : Type) = { key : a, x : Int }\nrecord Q (a : Type) = { key : a, y : Int }\n\nignore : {a : Type} -> a -> Int\nignore _ = 7\n\nf : P Int -> Int\nf p = ignore p.key\n\ng : Q Int -> Int\ng q = ignore q.key\n\ncmp : P Int -> Q Int -> Bool\ncmp p q = p.key == q.key\n\ndeep : P (Q Int) -> Int\ndeep p = ignore p.key.key\n\nlets : P Int -> Bool\nlets p = let q = p in p.key == q.key\n\n(f (P { key = 1, x = 2 }), g (Q { key = 3, y = 4 }))\n",
+    "record P (a : Type) = { key : a, x : Int }\nrecord Q (a : Type) = { key : a, y : Int }\n\nignore : {a : Type} -> a -> Int\nignore _ = 7\n\nf1 : Int -> Int\nf1 n = ignore n.key\n\nf2 : Maybe Int -> Int\nf2 n = ignore n.key\n\nf3 : (Int -> Int) -> Int\nf3 n = ignore n.key\n\nh = \\p -> ignore p.key\n\n1\n",
+    // a function two modules give, which differ only inside the list they take
+    "module Ps where\n  @pub\n  record P (a : Type) = { px : a }\n  @pub\n  count : {a : Type} -> List (P a) -> a -> a\n  count _ n = n\nmodule Qs where\n  @pub\n  record Q (a : Type) = { qx : a }\n  @pub\n  count : {a : Type} -> List (Q a) -> a -> a\n  count _ n = n\nuse Ps (P, count)\nuse Qs (Q, count)\n\nignore : {a : Type} -> a -> Int\nignore _ = 7\n\nf : List (P Int) -> Int\nf ps = ignore (count ps 1)\n\nf Nil\n",
+    // a field of a type still to be worked out, `Col ?p String`, which is no
+    // mismatch: chosen where the record is known, ambiguous where it is not
+    "use Expr.*\nuse Phase.*\n\ndata Expr a = Expr Int\ndata Phase = InQuery | Fetched\n\nCol : Phase -> Type -> Type\nCol InQuery a = Expr a\nCol Fetched a = a\n\nrecord User (p : Phase) = { name : Col p String, x : Int }\nrecord Order (p : Phase) = { name : Col p String, y : Int }\n\nasc : {a : Type} -> Expr a -> Int\nasc (Expr n) = n\n\nf : User InQuery -> Int\nf u = asc u.name\n\nby : (User InQuery -> Int) -> Int\nby g = g (User { name = Expr 5, x = 1 })\n\ng = \\u -> asc u.name\n\n(by f, by (\\u -> asc u.name))\n",
     // modules inside a file: their names qualified, effects and a nested module among them
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
@@ -1314,6 +1325,8 @@ const PACKAGE_CORNERS: &[&str] = &[
     "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Collections.Vec (Vec, head)\nuse Std.Collections.Vector (Vector)\nthree : Vec (S (S (S Z))) Int\nthree = #[1, 2, 3]\nfirst : Int\nfirst = head three\nsecond : Vec (S (S Z)) Int -> Int\nsecond #[a, b] = b\nv : Vector Int\nv = #[1, 2, 3]\nwrong : Vec (S Z) Int\nwrong = #[1, 2]",
     // names two of its modules give, chosen by type; paths into it, written in full and through an alias; its constructors brought by a glob
     "use Std.Collections.List (map)\nuse Std.Maybe (map, withDefault)\nuse Std.Collections.Map as M\nuse Std.Num.Nat.Nat.*\nxs : List Int\nxs = map (\\x -> x + 1) (1 :: 2 :: Nil)\nmx : Maybe Int\nmx = map (\\x -> x + 1) (Just 1)\nboth : Int\nboth = withDefault 0 (map (\\x -> x) Nothing)\ntable : M.Map Int String\ntable = M.insert 1 \"one\" M.empty\nfound : Maybe String\nfound = M.lookup 1 table\nn : Std.Num.Nat.Nat\nn = Std.Num.Nat.plus (S Z) Z\nambiguous = map",
+    // a function of an array and one of a list, chosen by which it is given
+    "use Std.Collections.List (length)\nuse Std.Collections.Array (length)\n\nofArray : Array String -> Int\nofArray xs = length xs\n\nofList : List String -> Int\nofList xs = length xs\n\n(ofArray #[\"a\"; \"b\"], ofList (\"c\" :: Nil))\n",
     // what Std does not make `@pub`
     "use Std.Hash (intHash)\nx : Int\nx = intHash 1",
     // a module of Std's named as Std's own root's
