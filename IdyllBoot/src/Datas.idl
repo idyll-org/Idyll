@@ -22,7 +22,7 @@ use Value (Value, Elim, Closure)
 use Value.Value (LitTy, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Row, Handle, Error, Unsup, Shared, Delayed)
 use Value.Elim (App, Unbox)
 use Value as V
-use State (Tc, Checks, Ctx, CtorInfo)
+use State (Tc, Checks, Ctx, CtorInfo, DtorInfo)
 use State as T
 use Eval (force, eval, quote, apply, constantOf)
 use Unify (sortOf)
@@ -37,14 +37,8 @@ use Std.String as S
 @pub
 declareDatas : (t : Tc) -> (ctx : Ctx) -> (datas : List HData) -> (Ctx, List DataShape) ! Checks
 declareDatas t ctx datas =
-  -- (codata is not checked here yet: docs/CODATA-PORT.md)
-  let _ = (if anyCodata datas then T.unsupported t "codata" else ())
-  in let inherited = inheritedLevels t datas
+  let inherited = inheritedLevels t datas
   in case kindsOf t ctx datas inherited Nil of (ctx2, kinds) -> ctorsOf t ctx2 datas kinds Nil
-
-anyCodata : (datas : List HData) -> Bool
-anyCodata Nil = False
-anyCodata (d :: rest) = if d.hcodata then True else anyCodata rest
 
 -- Each type's kind declared: the kinds of its parameters, and how many
 -- indices follow them.
@@ -66,7 +60,13 @@ kindsOf t ctx (d :: rest) inherited acc =
                    (case M.lookup u inherited of
                      Just n ->
                        let _ = setRef t.large (M.insert u n (getRef t.large)) in (Universe n, 0)
-                     Nothing -> (Universe 0, 0))
+                     -- a codata type one of whose destructors binds a type,
+                     -- `{a : Type} -> ..`, is as large as that: `Type 1`
+                     Nothing ->
+                       if d.hcodata and u >= 0 and quantifiesOverTypes d.hctors
+                         then (let _ = setRef t.large (M.insert u 1 (getRef t.large))
+                               in (Universe 1, 0))
+                         else (Universe 0, 0))
                  Just k ->
                    (case checkType t under k of
                      (kc0, kv) ->
@@ -90,9 +90,11 @@ kindsOf t ctx (d :: rest) inherited acc =
           in let tyv = eval t ctx.env ty
           in let ctx2 = declareConstant t ctx u tyv
           in let _ =
-                   (if u >= 0
-                     then setRef t.datas (M.insert u (ctorUniques d.hctors) (getRef t.datas))
-                     else ())
+                   (if u < 0
+                     then ()
+                     else if d.hcodata
+                       then T.setCodatas t (M.insert u (ctorUniques d.hctors) (T.codatasOf t))
+                       else setRef t.datas (M.insert u (ctorUniques d.hctors) (getRef t.datas)))
           in kindsOf t ctx2 rest inherited ((ks, indices) :: acc))
 
 paramKinds
@@ -151,9 +153,136 @@ ctorsOf t ctx (d :: rest) ((ks, indices) :: kinds) shapes =
              sParams = V.lengthL d.hparams,
              sFields = Nil
            }
-  in case ctorsOfData t ctx params d ks indices d.hctors 0 shape0 of
-    (ctx2, shape) -> let _ = declareSeq t d in ctorsOf t ctx2 rest kinds (V.snoc shapes shape)
+  in if d.hcodata
+    then (let _ =
+                (case (indices > 0, d.hkind) of {
+                  (True, Just k) -> err t "DataKindNotType"; _ -> () })
+          in case dtorsOfData t ctx params d ks d.hctors 0 shape0 of
+            (ctx2, shape) -> ctorsOf t ctx2 rest kinds (V.snoc shapes shape))
+    else (case ctorsOfData t ctx params d ks indices d.hctors 0 shape0 of
+      (ctx2, shape) -> let _ = declareSeq t d in ctorsOf t ctx2 rest kinds (V.snoc shapes shape))
 ctorsOf t ctx datas kinds shapes = (ctx, shapes)
+
+-- Whether a codata type's destructor binds a type after the value it
+-- observes, `Walk : Tree -> {a : Type} -> ..`: then the type is large.
+quantifiesOverTypes : (cs : List (Id, HCtor)) -> Bool
+quantifiesOverTypes Nil = False
+quantifiesOverTypes ((c, Sig sig) :: rest) = bindsTypeAfter sig True or quantifiesOverTypes rest
+quantifiesOverTypes ((c, shape) :: rest) = quantifiesOverTypes rest
+
+bindsTypeAfter : (sig : HTerm) -> (first : Bool) -> Bool
+bindsTypeAfter (HTerm.Pi x i g dom cod) first =
+  (if first then False else isUniverse dom) or bindsTypeAfter cod False
+bindsTypeAfter sig first = False
+
+isUniverse : (h : HTerm) -> Bool
+isUniverse HTerm.Universe = True
+isUniverse h = False
+
+-- A codata type's destructors (`elab.rs`'s `declare_dtors`): each declared
+-- with its type, its type's parameters implicit and erased before it, and
+-- its first explicit argument the value it observes, at the parameters.
+-- What it gives after that is as a constructor's field is to its data
+-- type: no larger than the type, and with the type only strictly
+-- positively in it. (A later destructor's type may observe the value with
+-- an earlier one, `Snd : (s : Sigma a b) -> b s.Fst`.)
+dtorsOfData
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (params : Ctx)
+  -> (d : HData)
+  -> (ks : List Core)
+  -> (cs : List (Id, HCtor))
+  -> (index : Int)
+  -> (shape : DataShape)
+  -> (Ctx, DataShape) ! Checks
+dtorsOfData t ctx params d ks Nil index shape = (ctx, shape)
+dtorsOfData t ctx params d ks ((c, Fields fs) :: rest) index shape =
+  let _ = err t "DtorSelf"
+  in dtorsOfData t (declareConstant t ctx (idUnique c) Error) params d ks rest (index + 1) shape
+dtorsOfData t ctx params d ks ((c, Sig sig) :: rest) index shape =
+  let before = beforeSig t
+  in case checkType t params sig of
+    (sigC0, sv) ->
+      (case generalise t params sig sigC0 before of
+        Signature sigC sigV extra ->
+          let _ = closeType t params True
+          in let n = V.lengthL d.hparams
+          in let types = T.typesList params
+          in let checked =
+                   (case force t sigV of
+                     Value.Pi name Explicit g it dom cod ->
+                       if extra == 0 and observesSelf t d dom shape.sParamsAt n
+                         then (let lvl = V.lengthL types
+                               in let rest2 = apply t cod (V.vvar lvl name)
+                               in let _ = dtorLarge t d (V.snoc types (name, dom)) rest2
+                               in (True, { shape | sFields = V.snoc shape.sFields (Field {
+                                 fCtor = idText c,
+                                 fPart = 0,
+                                 fLvl = lvl + 1,
+                                 fTy = rest2
+                               }) }))
+                         else (False, shape)
+                     Error -> (True, shape)
+                     _ -> (False, shape))
+          in (case checked of
+            (fine, shape2) ->
+              let _ = (if fine then () else err t "DtorSelf")
+              in let ty = implicitParams (V.reverseL (zipParams d.hparams ks)) sigC
+              in let tyv = (if fine then eval t ctx.env ty else Error)
+              in let u = idUnique c
+              in let _ = record t u (quote t ctx.lvl tyv)
+              in let ctx2 = declareConstant t ctx u tyv
+              in let params2 =
+                       T.declareOpaque params u (if u < 0 then 4611686018427387903 else u) tyv Nil
+              in let _ =
+                       (if fine and u >= 0 and idUnique d.hname >= 0
+                         then T.setDtors t (M.insert u (DtorInfo {
+                           diName = idText c,
+                           diData = idUnique d.hname,
+                           diDataName = idText d.hname,
+                           diIndex = index,
+                           diParams = n
+                         }) (T.dtorsOf t))
+                         else ())
+              in dtorsOfData t ctx2 params2 d ks rest (index + 1) shape2))
+
+-- Whether a destructor's first argument is its type at its parameters.
+observesSelf : (t : Tc) -> (d : HData) -> (dom : Value) -> (at : Int) -> (n : Int) -> Bool ! Checks
+observesSelf t d dom at n =
+  case force t dom of
+    Opaque v name sp -> v == idUnique d.hname and V.lengthL sp == n and forcedAtParams t sp at 0
+    _ -> False
+
+forcedAtParams : (t : Tc) -> (sp : List Elim) -> (at : Int) -> (j : Int) -> Bool ! Checks
+forcedAtParams t Nil at j = True
+forcedAtParams t (App a :: rest) at j =
+  (case force t a of {
+    Rigid l x Nil -> l == at + j; _ -> False }) and forcedAtParams t rest at (j + 1)
+forcedAtParams t (e :: rest) at j = False
+
+-- What a destructor takes and gives after the value, each no larger than
+-- its type (reported once).
+dtorLarge : (t : Tc) -> (d : HData) -> (types : List (String, Value)) -> (v : Value) -> () ! Checks
+dtorLarge t d types v =
+  let forced = force t v
+  in let piece = (case forced of { Value.Pi x i g it dom cod -> dom; Comp b e -> b; _ -> forced })
+  in case sortOf t (T.typesFromList types) piece of
+    Just level ->
+      if level > dataLevel t d then err t "LargeField" else dtorLargeNext t d types forced
+    Nothing -> dtorLargeNext t d types forced
+
+dtorLargeNext
+   : (t : Tc)
+  -> (d : HData)
+  -> (types : List (String, Value))
+  -> (forced : Value)
+  -> () ! Checks
+dtorLargeNext t d types forced =
+  case forced of
+    Value.Pi x i g it dom cod ->
+      let l = V.lengthL types in dtorLarge t d (V.snoc types (x, dom)) (apply t cod (V.vvar l x))
+    _ -> ()
 
 bindParams
    : (t : Tc)

@@ -1692,6 +1692,9 @@ termOf l env c k =
       let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet")
       in Error "a hole"
     Core.Error -> Error "this does not type check"
+    -- (codata is checked, not lowered yet: docs/CODATA-PORT.md)
+    Core.Cocase ms -> let _ = unsupported l "codata" in Error "unsupported"
+    Core.Proj e d n -> let _ = unsupported l "codata" in Error "unsupported"
     -- a type, a grade or an effect is nothing at run time
     _ -> Statement.Cut Producer.Unit k
 

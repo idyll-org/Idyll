@@ -336,8 +336,46 @@ record Aside = {
   aCovariant : Map Int (List Bool),
   aRowWants : List RowWant,
   aGivenApp : Maybe (List Value),
-  aLastGiven : List Value
+  aLastGiven : List Value,
+  aDtors : Map Int DtorInfo,
+  aCodatas : Map Int (List Int)
 }
+
+-- What is known of a destructor of a codata type (the Rust `DtorInfo`): its
+-- name, its type's unique and name, its place among the type's
+-- destructors, and how many (erased) type parameters come before the value
+-- it observes.
+@pub
+record DtorInfo = {
+  diName : String,
+  diData : Int,
+  diDataName : String,
+  diIndex : Int,
+  diParams : Int
+}
+
+-- Every declared destructor of a codata type, by unique (docs/CODATA.md).
+@pub
+dtorsOf : (t : Tc) -> Map Int DtorInfo ! Checks
+dtorsOf t = (getRef t.aside).aDtors
+
+@pub
+setDtors : (t : Tc) -> (m : Map Int DtorInfo) -> () ! Checks
+setDtors t m = let a = getRef t.aside in setRef t.aside { a | aDtors = m }
+
+-- Every declared codata type, by unique: its destructors, in order.
+@pub
+codatasOf : (t : Tc) -> Map Int (List Int) ! Checks
+codatasOf t = (getRef t.aside).aCodatas
+
+@pub
+setCodatas : (t : Tc) -> (m : Map Int (List Int)) -> () ! Checks
+setCodatas t m = let a = getRef t.aside in setRef t.aside { a | aCodatas = m }
+
+-- The destructor `u` is, if it is one.
+@pub
+dtorInfo : (t : Tc) -> (u : Int) -> Maybe DtorInfo ! Checks
+dtorInfo t u = M.lookup u (dtorsOf t)
 
 -- The recursive definitions of the packages depended on, as they compiled
 -- them, each closed but for the variables around it (`judging.rs`'s
@@ -808,7 +846,9 @@ newTc prelude firstUnique =
       aCovariant = M.empty,
       aRowWants = Nil,
       aGivenApp = Nothing,
-      aLastGiven = Nil
+      aLastGiven = Nil,
+      aDtors = M.empty,
+      aCodatas = M.empty
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -897,7 +937,9 @@ copyTc t =
       aCovariant = covariantOf t,
       aRowWants = rowWantsOf t,
       aGivenApp = (getRef t.aside).aGivenApp,
-      aLastGiven = (getRef t.aside).aLastGiven
+      aLastGiven = (getRef t.aside).aLastGiven,
+      aDtors = dtorsOf t,
+      aCodatas = codatasOf t
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -987,7 +1029,9 @@ restoreTc t s =
              aCovariant = covariantOf s,
              aRowWants = rowWantsOf s,
              aGivenApp = (getRef s.aside).aGivenApp,
-             aLastGiven = (getRef s.aside).aLastGiven
+             aLastGiven = (getRef s.aside).aLastGiven,
+             aDtors = dtorsOf s,
+             aCodatas = codatasOf s
            })
   in setRef t.autoGiven (getRef s.autoGiven)
 

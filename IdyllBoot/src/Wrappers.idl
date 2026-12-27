@@ -23,11 +23,12 @@
 -- literal may be used as often as the body likes. What a call comes to is
 -- no more than `largest` applications, or it stays as it was written.
 
-use Core (Core, Note, CaseAlt, OpClause)
+use Core (Core, Note, CaseAlt, OpClause, CoMethod)
 use Core.Core (Prim, Var, Opaque, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle)
 use Core.Note (Erased, Binds, Has)
 use Core.CaseAlt.*
 use Core.OpClause.*
+use Core.CoMethod.*
 use Core as C
 use State (Checks, CtorInfo, RecDef)
 use Packages (Checked)
@@ -627,7 +628,13 @@ applications c =
       Core.Runtime (Has t) a -> applications t + applications a
       Core.Runtime note a -> applications a
       Handle b r ops -> applications b + applications r + opApplications ops
+      Core.Proj a d n -> applications a
+      Core.Cocase ms -> methodApplications ms
       _ -> 0)
+
+methodApplications : (ms : List CoMethod) -> Int
+methodApplications Nil = 0
+methodApplications (CoMethod d name body :: rest) = applications body + methodApplications rest
 
 altApplications : (alts : List CaseAlt) -> Int
 altApplications Nil = 0

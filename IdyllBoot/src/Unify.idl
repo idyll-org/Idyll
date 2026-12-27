@@ -10,10 +10,11 @@ use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
-use Core (Core, CaseAlt, Head, OpClause)
+use Core (Core, CaseAlt, Head, OpClause, CoMethod)
 use Core.Core (Var, Meta, Let, GradeLit, GradeAdd, GradeMul)
 use Core.CaseAlt.*
 use Core.OpClause.*
+use Core.CoMethod.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row, NatSum)
 use Value.Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
@@ -28,7 +29,7 @@ use State.MetaTy.*
 use State.Origin.*
 use State as T
 use Eval as E
-use Eval (force, forceNamed, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, polyCore, secondsOf, pushVars)
+use Eval (force, forceNamed, eval, quote, apply, vapp, vproj, row, rowParts, toPoly, constantOf, rowKind, polyCore, secondsOf, pushVars)
 use OrdMap as M
 use OrdMap (Map)
 
@@ -388,6 +389,10 @@ unify t l t0 u0 =
     (Lam x ca, Lam y cb) -> unify t (l + 1) (apply t ca fresh) (apply t cb fresh)
     (Lam x ca, _) -> unify t (l + 1) (apply t ca fresh) (vapp t b fresh)
     (_, Lam y cb) -> unify t (l + 1) (vapp t a fresh) (apply t cb fresh)
+    -- two codata values are the same when each destructor observes the same
+    -- of both
+    (Value.Cocase e1 ms1, Value.Cocase e2 ms2) ->
+      V.lengthL ms1 == V.lengthL ms2 and methodsUnify t l e1 ms1 e2 ms2
     (Universe i, Universe j) -> i == j
     (LitTy x, LitTy y) -> x == y
     (Value.Lit x, Value.Lit y) -> litUnify t x y
@@ -451,6 +456,11 @@ rest t l a b t0 u0 =
     -- metavariable that is all one side has left solved
     (Value.Nat s, _) -> unifyNat t l (V.natData s) a b
     (_, Value.Nat s) -> unifyNat t l (V.natData s) a b
+    -- eta for codata, lazily: a `cocase` equals anything each of whose
+    -- observations equals its method's; only ever against a `cocase`
+    -- already there, never by expanding a value of a codata type
+    (Value.Cocase env ms, _) -> observedSame t l env ms b True
+    (_, Value.Cocase env ms) -> observedSame t l env ms a False
     (Comp x e, _) -> unify t l x b and unify t l e V.emptyRow
     (_, Comp y f) -> unify t l a y and unify t l V.emptyRow f
     (Value.Value.Row r, _) -> unifyRows t l a b True
@@ -458,6 +468,38 @@ rest t l a b t0 u0 =
     (Value.Grade p, _) -> gradesSame t a b
     (_, Value.Grade q) -> gradesSame t a b
     _ -> False
+
+methodsUnify
+   : (t : Tc)
+  -> (l : Int)
+  -> (e1 : List Value)
+  -> (ms1 : List CoMethod)
+  -> (e2 : List Value)
+  -> (ms2 : List CoMethod)
+  -> Bool ! Checks
+methodsUnify t l e1 Nil e2 ms2 = True
+methodsUnify t l e1 (CoMethod d n b :: rest) e2 ms2 =
+  case E.methodBody d ms2 of
+    Just b2 -> unify t l (eval t e1 b) (eval t e2 b2) and methodsUnify t l e1 rest e2 ms2
+    Nothing -> False
+
+-- Each method of a `cocase` against what its destructor observes of `other`
+-- (the `cocase` on the left if `left`).
+observedSame
+   : (t : Tc)
+  -> (l : Int)
+  -> (env : List Value)
+  -> (ms : List CoMethod)
+  -> (other : Value)
+  -> (left : Bool)
+  -> Bool ! Checks
+observedSame t l env Nil other left = True
+observedSame t l env (CoMethod d n b :: rest) other left =
+  let mine = eval t env b
+  in let theirs = vproj t other d n
+  in (if left
+    then unify t l mine theirs
+    else unify t l theirs mine) and observedSame t l env rest other left
 
 -- Whether two values of the natural numbers `d` are the same: their sums
 -- are, once what they have in common is taken away from both. A
@@ -523,6 +565,7 @@ unifySpine t l a b = if V.lengthL a != V.lengthL b then False else elimsSame t l
 elimsSame : (t : Tc) -> (l : Int) -> (a : List Elim) -> (b : List Elim) -> Bool ! Checks
 elimsSame t l (App x :: xs) (App y :: ys) = unify t l x y and elimsSame t l xs ys
 elimsSame t l (Unbox :: xs) (Unbox :: ys) = elimsSame t l xs ys
+elimsSame t l (Proj d n :: xs) (Proj d2 n2 :: ys) = d == d2 and elimsSame t l xs ys
 elimsSame t l (Case env alts :: xs) (Case env2 alts2 :: ys) =
   altsUnify t l env alts env2 alts2 and elimsSame t l xs ys
 elimsSame t l Nil Nil = True
@@ -1005,6 +1048,10 @@ rename t m pren v0 =
                 Nothing -> Nothing)
             Nothing -> Nothing)
         _ -> Nothing)
+    Value.Cocase env ms ->
+      (case renameMethods t m pren env ms of
+        Just ms2 -> Just (Core.Cocase ms2)
+        Nothing -> Nothing)
     Value.Value.Row r ->
       (case (renameAll t m pren (secondsOf (V.rowLabels r)), renameAll t m pren (secondsOf (V.rowTails r))) of
         (Just ls, Just ts) -> Just (Core.Row ls ts)
@@ -1023,6 +1070,21 @@ renameOps t m pren env (OpClause o n e b :: rest) =
     Just bc ->
       (case renameOps t m pren env rest of {
         Just more -> Just (OpClause o n e bc :: more); Nothing -> Nothing })
+    Nothing -> Nothing
+
+renameMethods
+   : (t : Tc)
+  -> (m : Int)
+  -> (pren : Pren)
+  -> (env : List Value)
+  -> (ms : List CoMethod)
+  -> Maybe (List CoMethod) ! Checks
+renameMethods t m pren env Nil = Just Nil
+renameMethods t m pren env (CoMethod d n b :: rest) =
+  case rename t m pren (eval t env b) of
+    Just bc ->
+      (case renameMethods t m pren env rest of {
+        Just more -> Just (CoMethod d n bc :: more); Nothing -> Nothing })
     Nothing -> Nothing
 
 both : (a : Maybe Core) -> (b : Maybe Core) -> (f : (x : Core) -> (y : Core) -> Core) -> Maybe Core
@@ -1098,6 +1160,7 @@ renameSpine t m pren head (e :: rest) =
       (case rename t m pren v of {
         Just c -> renameSpine t m pren (Core.App head c) rest; Nothing -> Nothing })
     Unbox -> renameSpine t m pren (Core.Unbox head) rest
+    Proj d n -> renameSpine t m pren (Core.Proj head d n) rest
     Case env alts ->
       (case renameAlts t m pren env alts of
         Just ralts -> renameSpine t m pren (Core.Case head ralts) rest

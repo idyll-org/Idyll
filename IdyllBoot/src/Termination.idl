@@ -21,7 +21,7 @@
 
 use Syntax (Lit)
 use Syntax.Lit (Str, Word)
-use Core (Core, CaseAlt, Head, Note, OpClause)
+use Core (Core, CaseAlt, Head, Note, OpClause, CoMethod)
 use Core.Core (Prim, Var, Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle)
 use Core.CaseAlt.*
 use Core.Head (Con)
@@ -232,6 +232,8 @@ hasMeta seen c =
     Comp a e -> hasMeta seen a or hasMeta seen e
     Row ls ts -> anyMeta seen ls or anyMeta seen ts
     Handle b r ops -> True
+    Core.Proj a d n -> hasMeta seen a
+    Core.Cocase ms -> anyMeta seen (E.methodBodies ms)
     _ -> False
 
 altsMeta : (seen : Ref (Map Int Bool)) -> (alts : List CaseAlt) -> Bool ! {Mut, Div}
@@ -268,6 +270,8 @@ childrenOf c =
     Core.Runtime n a -> a :: Nil
     Row ls ts -> V.appendL ls ts
     Handle b r ops -> b :: r :: opBodies ops
+    Core.Proj a d n -> a :: Nil
+    Core.Cocase ms -> E.methodBodies ms
     _ -> Nil
 
 altBodies : (alts : List CaseAlt) -> List Core
@@ -917,6 +921,11 @@ termHere w c lvl =
     BoxIntro a -> term w a lvl
     Unbox a -> term w a lvl
     Core.Runtime n a -> term w a lvl
+    Core.Proj a d n -> term w a lvl
+    -- a call in a method is made when the method is observed, and is a call
+    -- like any other here (productivity counts the observations it is
+    -- under: docs/CODATA-PORT.md, Phase C)
+    Core.Cocase ms -> termAll w (E.methodBodies ms) lvl
     _ -> ()
 
 -- Whether a term names a member of the group, as only such a term can
@@ -2099,6 +2108,8 @@ nodeKey c =
     GradeLit gr -> "g"
     App f a -> "@"
     Handle b r ops -> "h" ++ showInt (V.lengthL ops)
+    Core.Proj a d n -> "d" ++ showInt d
+    Core.Cocase ms -> methodsKey ms
     Row ls ts -> "r" ++ showInt (V.lengthL ls) ++ "," ++ showInt (V.lengthL ts)
     BoxIntro a -> "["
     Unbox a -> "u"
@@ -2109,6 +2120,10 @@ nodeKey c =
     Comp a b -> "!"
     Core.Error -> "e"
     _ -> ""
+
+methodsKey : (ms : List CoMethod) -> String
+methodsKey Nil = ""
+methodsKey (CoMethod.CoMethod d n b :: rest) = "o" ++ showInt d ++ methodsKey rest
 
 -- The calls of a term that is a call of a member of the group, or of
 -- something given one: whether it is.
@@ -2262,6 +2277,7 @@ isValue w g c lvl made =
             let still =
                   (case head of
                     Lam x b -> (case args of { Nil -> True; a :: more -> False })
+                    Core.Cocase ms -> (case args of { Nil -> True; a :: more -> False })
                     Opaque u x ->
                       if u == E.aroundU
                         then True

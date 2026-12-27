@@ -27,14 +27,15 @@ use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
-use Core (Core, CaseAlt)
+use Core (Core, CaseAlt, CoMethod)
 use Core as C
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
 
 @pub
-data Elim = App Value | Unbox | Case (List Value) (List CaseAlt)
+-- (`Proj`: observed by a destructor, by its unique and name)
+data Elim = App Value | Unbox | Case (List Value) (List CaseAlt) | Proj Int String
 
 @pub
 data Closure = Closure (List Value) Core
@@ -79,6 +80,8 @@ data Value
   | Comp Value Value
   | Row Row
   | Handle (List Value) Core
+  -- a `cocase`, and the environment its methods were found in
+  | Cocase (List Value) (List CoMethod)
   | Error
   | Unsup String
   | Shared Int Value
@@ -459,3 +462,4 @@ spineKey Nil = ""
 spineKey (App a :: rest) = " (" ++ atomKey a ++ ")" ++ spineKey rest
 spineKey (Unbox :: rest) = " unbox" ++ spineKey rest
 spineKey (Case env alts :: rest) = " case@" ++ C.unsure ++ spineKey rest
+spineKey (Proj d n :: rest) = " ." ++ showInt d ++ spineKey rest

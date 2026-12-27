@@ -836,9 +836,12 @@ repByHead ty s v0 =
         then Just Any
         else if isData ty u
           then Just Ptr
-          else if nativeIsType ty u
+          -- a codata value is an object, as a closure is
+          else if M.member u (T.codatasOf ty.tyTc)
             then Just Ptr
-            else if isEffect ty u then Just TRep.Erased else fieldRepOf ty (Opaque u n sp)
+            else if nativeIsType ty u
+              then Just Ptr
+              else if isEffect ty u then Just TRep.Erased else fieldRepOf ty (Opaque u n sp)
     Rigid l n sp ->
       if allApps sp
         then (if l < s.sCtx.lvl then Just (familyAt ty s l (slotTy s l) sp) else Just Computed)
@@ -3393,6 +3396,16 @@ effectsOf ty s c resumptions =
     Core.Runtime n inner -> effectsOf ty s inner resumptions
     BoxIntro inner -> effectsOf ty s inner resumptions
     Unbox inner -> effectsOf ty s inner resumptions
+    Core.Cocase ms -> Just emptyRowR
+    -- observing it does what its destructor's type says
+    Core.Proj e d n ->
+      (case effectsOf ty s e resumptions of
+        Nothing -> Nothing
+        Just re ->
+          (case observed ty s e d of
+            Just o ->
+              (case splitComp ty.tyTc o of { (r, eff) -> Just (union re (rowParts ty.tyTc eff)) })
+            Nothing -> Nothing))
     Core.App f a ->
       (case effectsOf ty s f resumptions of
         Nothing -> Nothing
@@ -3641,7 +3654,39 @@ tyOf ty s c =
             Pi n ic g it d cod ->
               Just (fst (splitComp ty.tyTc (apply ty.tyTc cod (V.vvar s.sCtx.lvl "x"))))
             _ -> Nothing))
+    -- (what it is of is said where it is used, as a lambda's is)
+    Core.Cocase ms -> Nothing
+    Core.Proj e d n ->
+      (case observed ty s e d of
+        Just o -> Just (fst (splitComp ty.tyTc o))
+        Nothing -> Nothing)
     Core.Error -> Nothing
+
+-- What the destructor `d` gives of `e`, with the effects of observing it:
+-- its type at the parameters `e`'s type gives, and at `e`.
+@pub
+observed : (ty : Typer) -> (s : Scope) -> (e : Core) -> (d : Int) -> Maybe Value ! Checks
+observed ty s e d =
+  case tyOf ty s e of
+    Nothing -> Nothing
+    Just ety ->
+      (case (known ty s ety, constantTy ty d) of
+        (Opaque u n sp, Just dty) ->
+          (case atSpine ty dty sp of
+            Just at ->
+              (case force ty.tyTc at of
+                Pi x i g it dom cod -> Just (given ty s cod e)
+                _ -> Nothing)
+            Nothing -> Nothing)
+        _ -> Nothing)
+
+atSpine : (ty : Typer) -> (t : Value) -> (sp : List Elim) -> Maybe Value ! Checks
+atSpine ty t Nil = Just t
+atSpine ty t (App a :: rest) =
+  case force ty.tyTc t of
+    Pi x i g it dom cod -> atSpine ty (apply ty.tyTc cod a) rest
+    _ -> Nothing
+atSpine ty t (e :: rest) = Nothing
 
 metaTyOf : (info : MetaInfo) -> Maybe Value
 metaTyOf (MetaInfo origin (Just (MetaTy types spine t)) bound) =

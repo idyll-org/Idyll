@@ -2585,12 +2585,28 @@ applyTo t ctx fc fty fu a before =
                       Core.Opaque u n -> M.member u (getRef t.ctors); _ -> False })
               in let charged = (if isType and built then V.polyConstant G.zero else toPoly t grade)
               in let u = uAdd (uAdd fu (uScale au charged)) (uEffect effects)
-              in (App fc (argument t grade ac), result, u)))
+              in (projected t (App fc (argument t grade ac)), result, u)))
     (fty1, Nothing) -> let _ = err t "NotAFunction" in failed
 
 headOf : (c : Core) -> Core
 headOf (App f a) = headOf f
 headOf c = c
+
+-- A destructor applied to its type's parameters and to the value it
+-- observes, `D {a} e`, as the projection it is, `e.D` (docs/CODATA.md);
+-- anything else as it is.
+projected : (t : Tc) -> (c : Core) -> Core ! Checks
+projected t c =
+  case (headOf c, c) of
+    (Core.Opaque u name, App f e) ->
+      (case T.dtorInfo t u of
+        Just d -> if d.diParams + 1 == appCount c then Core.Proj e u name else c
+        Nothing -> c)
+    _ -> c
+
+appCount : (c : Core) -> Int
+appCount (App f a) = 1 + appCount f
+appCount c = 0
 
 -- A function type for a head whose type is still to be found.
 freshPi : (t : Tc) -> (ctx : Ctx) -> (fty : Value) -> Maybe (Value, Value, Closure) ! Checks
@@ -7631,11 +7647,12 @@ differSpines t lvl (Elim.App x :: ra) (Elim.App y :: rb) =
 differSpines t lvl (ea :: ra) (eb :: rb) = differSpines t lvl ra rb
 differSpines t lvl sa sb = False
 
--- Whether a constant is a type of its own, and not a definition: data, or
--- a native type.
+-- Whether a constant is a type of its own, and not a definition: data,
+-- codata, or a native type.
 declared : (t : Tc) -> (u : Int) -> Bool ! Checks
 declared t u =
   M.member u (getRef t.datas)
+    or M.member u (T.codatasOf t)
     or (case M.lookup u (getRef t.natives) of
       Just name -> (case N.nativeNamed name of { Just k -> k.nkType; Nothing -> False })
       Nothing -> False)

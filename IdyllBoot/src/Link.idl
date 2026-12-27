@@ -8,12 +8,13 @@ use Syntax (Lit, Icit)
 use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades as G
-use Core (Core, Note, Head, CaseAlt, OpClause)
+use Core (Core, Note, Head, CaseAlt, OpClause, CoMethod)
 use Core.Core (Universe, LitTy, Prim, Var, Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle, Error)
 use Core.Note.*
 use Core.Head (Con)
 use Core.CaseAlt.*
 use Core.OpClause.*
+use Core.CoMethod.*
 use Core as C
 use State (Tc, Checks, RecDef, CtorInfo)
 use State as T
@@ -90,7 +91,19 @@ refers first next sols c =
     Handle b r ops ->
       refers first next sols b or refers first next sols r or opsRefer first next sols ops
     Row ls ts -> allRefer first next sols ls or allRefer first next sols ts
+    Core.Proj b d n -> inRange first next d or refers first next sols b
+    Core.Cocase ms -> methodsRefer first next sols ms
     _ -> False
+
+methodsRefer
+   : (first : Int)
+  -> (next : Int)
+  -> (sols : Map Int Core)
+  -> (ms : List CoMethod)
+  -> Bool ! Div
+methodsRefer first next sols Nil = False
+methodsRefer first next sols (CoMethod d n b :: rest) =
+  inRange first next d or refers first next sols b or methodsRefer first next sols rest
 
 altsRefer
    : (first : Int)
@@ -326,7 +339,20 @@ references c at depth levels opaques =
     Handle b r ops ->
       let _ = references b at depth levels opaques
       in let _ = references r at depth levels opaques in opReferences ops at depth levels opaques
+    Core.Proj a d n -> references a at depth levels opaques
+    Core.Cocase ms -> methodReferences ms at depth levels opaques
     _ -> ()
+
+methodReferences
+   : (ms : List CoMethod)
+  -> (at : Int)
+  -> (depth : Int)
+  -> (levels : Ref (Map Int Bool))
+  -> (opaques : Ref (Map Int Bool))
+  -> () ! Checks
+methodReferences Nil at depth levels opaques = ()
+methodReferences (CoMethod d n b :: rest) at depth levels opaques =
+  let _ = references b at depth levels opaques in methodReferences rest at depth levels opaques
 
 altReferences
    : (alts : List CaseAlt)
@@ -477,7 +503,14 @@ core c =
     Comp t e -> "(comp " ++ core t ++ " " ++ core e ++ ")"
     Row ls ts -> "(row (" ++ S.join " " (cores ls) ++ ") (" ++ S.join " " (cores ts) ++ "))"
     Handle b r ops -> "(handle " ++ core b ++ " " ++ core r ++ ops1 ops ++ ")"
+    Core.Cocase ms -> "(cocase" ++ methods1 ms ++ ")"
+    Core.Proj e d x -> "(proj " ++ core e ++ " #" ++ showInt d ++ " " ++ D.quoted x ++ ")"
     Error -> "(error)"
+
+methods1 : (ms : List CoMethod) -> String ! Div
+methods1 Nil = ""
+methods1 (CoMethod d x b :: rest) =
+  " (method #" ++ showInt d ++ " " ++ D.quoted x ++ " " ++ core b ++ ")" ++ methods1 rest
 
 icitText : (i : Icit) -> String
 icitText Explicit = "e"

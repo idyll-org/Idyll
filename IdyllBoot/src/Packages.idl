@@ -29,7 +29,7 @@ use Core.CaseAlt.*
 use Core as C
 use Value (Value)
 use Value as V
-use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, EffectInfo, OpInfo, Unfold, MetaEntry, RecDef)
+use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, DtorInfo, EffectInfo, OpInfo, Unfold, MetaEntry, RecDef)
 use State.Info.*
 use State.Entry.*
 use State.Unfold.*
@@ -150,7 +150,9 @@ record Tables = {
   tSeqs : List (Int, (Int, Int)),
   tEffects : List (Int, EffectInfo),
   tOps : List (Int, OpInfo),
-  tNatives : List (Int, String)
+  tNatives : List (Int, String),
+  tDtors : List (Int, DtorInfo),
+  tCodatas : List (Int, List Int)
 }
 
 -- ---------------------------------------------------------------------------
@@ -231,6 +233,8 @@ importEach t ctx (p :: rest) =
   in let _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos))
   in let _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos))
   in let _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives))
+  in let _ = T.setDtors t (insertAll tb.tDtors (T.dtorsOf t))
+  in let _ = T.setCodatas t (insertAll tb.tCodatas (T.codatasOf t))
   in -- (what `check_module` takes of each dependency: its hints, with the
   -- names a type shows them by, its traits and its instances' fields; and
   -- what its renamer would have handed on of its traits)
@@ -546,7 +550,9 @@ compileInterface t m ctx groups wraps sols =
       tSeqs = ownOf first next (M.toList (getRef t.seqs)),
       tEffects = ownOf first next (M.toList (getRef t.effectInfos)),
       tOps = ownOf first next (M.toList (getRef t.opInfos)),
-      tNatives = ownOf first next (M.toList (getRef t.natives))
+      tNatives = ownOf first next (M.toList (getRef t.natives)),
+      tDtors = ownOf first next (M.toList (T.dtorsOf t)),
+      tCodatas = ownOf first next (M.toList (T.codatasOf t))
     },
     pkHints = hintsOf first next (M.toList (getRef t.hints)) (getRef t.hintNames),
     pkTraits = traitsOf first next m.mdatas,
@@ -785,7 +791,9 @@ emptyPackage =
       tSeqs = Nil,
       tEffects = Nil,
       tOps = Nil,
-      tNatives = Nil
+      tNatives = Nil,
+      tDtors = Nil,
+      tCodatas = Nil
     },
     pkHints = Nil,
     pkTraits = Nil,
@@ -1131,7 +1139,9 @@ mergeOnto out (p :: rest) =
                  tSeqs = V.appendL tb.tSeqs tq.tSeqs,
                  tEffects = V.appendL tb.tEffects tq.tEffects,
                  tOps = V.appendL tb.tOps tq.tOps,
-                 tNatives = V.appendL tb.tNatives tq.tNatives
+                 tNatives = V.appendL tb.tNatives tq.tNatives,
+                 tDtors = V.appendL tb.tDtors tq.tDtors,
+                 tCodatas = V.appendL tb.tCodatas tq.tCodatas
                },
                pkHints = V.appendL out.pkHints p.pkHints,
                pkTraits = V.appendL out.pkTraits p.pkTraits,
