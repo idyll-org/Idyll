@@ -1,31 +1,24 @@
 # IdyllBoot and the linter
 
 On 2026-12-27 Chris asked that CI fail on lint warnings, so that nothing the
-linter finds merges. CI now runs `idyll lint --deny warnings` over all of this
-repository's Idyll code except `IdyllBoot/`, which belongs to the bootstrap work.
+linter finds merges. CI runs `idyll lint --deny warnings` over all of this
+repository's Idyll code, IdyllBoot/ with it: it was left out at first,
+while the bootstrap work swept it, and that is done.
 
-What `idyll lint IdyllBoot` finds on master at the time of writing:
+How IdyllBoot got there, for whoever sweeps a package as large:
 
-| Rule | Warnings | Hints |
-|---|---|---|
-| `unused-binder` | 11,740 | |
-| `let-chain` | 1,027 | |
-| `guards` | 148 | 1,231 |
-| `pipe` | 41 | 10 |
+1. `idyll lint --fix` and `idyll fmt`, run until nothing changed. Every fix
+   it makes is safe, shown to give the same program, and kept only if the
+   package still checks. Over the whole package it is slow (it checks the
+   package again for each file it fixes); naming the files that still have
+   fixes to make is quicker.
+2. A `let` chain or an `if` chain with a comment between its parts has no
+   fix: the comments were moved (to the binding or the guard they spoke
+   of), and `--fix` run again.
+3. `src/LexMachine.idl` is written by Scythe, and `scripts/lexer.sh` writes
+   a module-wide `@allow` of the lints Scythe's output breaks under its
+   header, so that `lexer.sh --check` and the linter both pass.
 
-What IdyllBoot needs, for CI to cover it too:
-
-1. Run `idyll lint --fix IdyllBoot` (repeat it until nothing changes: a fix
-   that overlaps another waits for the next run), then `idyll fmt IdyllBoot`.
-   Every fix it makes is safe, shown to give the same program, and kept only
-   if the package still checks.
-2. Fix by hand, or `@allow("rule")` with a reason, whatever has no safe fix.
-3. Add `../IdyllBoot` to the `lint --deny warnings` step in
-   `.github/workflows/ci.yml`.
-
-Also: IdyllBoot's parser refuses an attribute on a `data` declaration other
-than a derive (`@allow("ctor-prefix")` above `data Fin` makes the module
-"(error)"), where this compiler reads any attribute there. So Std turns
-`ctor-prefix` off in its `Idyll.toml` for now; once IdyllBoot reads any
-attribute on a `data`, as `otherAttr` does elsewhere, the `@allow` can go
-above `Fin` instead.
+IdyllBoot's parser now reads past `@allow` on any item, as the Rust parser
+does, so Std says `@allow("ctor-prefix")` above `data Fin` rather than
+turning the rule off in its `Idyll.toml`.
