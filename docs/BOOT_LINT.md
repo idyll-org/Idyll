@@ -22,3 +22,10 @@ What IdyllBoot needs, for CI to cover it too:
 2. Fix by hand, or `@allow("rule")` with a reason, whatever has no safe fix.
 3. Add `../IdyllBoot` to the `lint --deny warnings` step in
    `.github/workflows/ci.yml`.
+
+Also: IdyllBoot's parser refuses an attribute on a `data` declaration other
+than a derive (`@allow("ctor-prefix")` above `data Fin` makes the module
+"(error)"), where this compiler reads any attribute there. So Std turns
+`ctor-prefix` off in its `Idyll.toml` for now; once IdyllBoot reads any
+attribute on a `data`, as `otherAttr` does elsewhere, the `@allow` can go
+above `Fin` instead.

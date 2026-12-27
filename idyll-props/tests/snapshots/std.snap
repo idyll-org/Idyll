@@ -3,18 +3,18 @@ source: tests/said/main.rs
 description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
 ---
 # (the prelude)
-!= : {a : Type} -> {auto self : PartialEq a} -> (x : a) -> (y : a) -> Bool
+!= : {a : Type} -> {auto self : PartialEq a} -> a -> a -> Bool
 % : {a : Type} -> {auto self : Rem a} -> (_ : [1] a) -> (_ : [1] a) -> a
 * : {a : Type} -> {auto self : Mul a} -> (_ : [1] a) -> (_ : [1] a) -> a
 + : {a : Type} -> {auto self : Add a} -> (_ : [1] a) -> (_ : [1] a) -> a
 - : {a : Type} -> {auto self : Sub a} -> (_ : [1] a) -> (_ : [1] a) -> a
 / : {a : Type} -> {auto self : Divide a} -> (_ : [1] a) -> (_ : [1] a) -> a
-< : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
-<= : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
-<| : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (f : [1] (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
-== : {a : Type} -> {auto self : PartialEq a} -> (x : a) -> (y : a) -> Bool
-> : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
->= : {a : Type} -> {auto self : PartialOrd a} -> (x : a) -> (y : a) -> Bool
+< : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
+<= : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
+<| : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (_ : [1] (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
+== : {a : Type} -> {auto self : PartialEq a} -> a -> a -> Bool
+> : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
+>= : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
 Array : (a : [1] Type) -> Type
 Channel : (a : [1] Type) -> Type
 Eff : Effect
@@ -38,7 +38,7 @@ args : (u : [1] ()) -> List String ! Process
 arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen a xs)) -> a
 arrayConcat : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
 arrayFromList : {a : Type} -> (items : [1] List a) -> Array a
-arrayGet : {a : Type} -> (xs : Array a) -> (i : Int) -> a ! Abort
+arrayGet : {a : Type} -> Array a -> Int -> a ! Abort
 arrayGetOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
 arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (arrayLen a xs))
 arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
@@ -49,7 +49,7 @@ arraySlice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1
 arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
 channelNew : {a : Type} -> (u : [1] ()) -> Channel a ! Thread
 channelReceive : {a : Type} -> (channel : [1] Channel a) -> a ! Thread
-channelSend : {a : Type} -> (channel : [1] Channel a) -> (x : a) -> () ! Thread
+channelSend : {a : Type} -> (channel : [1] Channel a) -> a -> () ! Thread
 charCode : (c : [1] Char) -> Int
 charFromCode : (code : [1] Int) -> Char
 charGe : (x : Char) -> (y : Char) -> Bool
@@ -74,12 +74,12 @@ constructor Maybe.Nothing : {a : Type} -> Maybe a
 constructor Mul.Mul : {a : Type} -> (* : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Mul a
 constructor Num.Num : {a : Type} -> (#super0 : [1] Add a) -> (#super1 : [1] Sub a) -> (#super2 : [1] Mul a) -> Num a
 constructor Pair.Pair : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> (a, b)
-constructor PartialEq.PartialEq : {a : Type} -> (== : [1] (x : a) -> (y : a) -> Bool) -> (!= : [1] (x : a) -> (y : a) -> Bool) -> PartialEq a
-constructor PartialOrd.PartialOrd : {a : Type} -> (#super0 : [1] PartialEq a) -> (< : [1] (x : a) -> (y : a) -> Bool) -> (> : [1] (x : a) -> (y : a) -> Bool) -> (<= : [1] (x : a) -> (y : a) -> Bool) -> (>= : [1] (x : a) -> (y : a) -> Bool) -> PartialOrd a
+constructor PartialEq.PartialEq : {a : Type} -> (== : [1] a -> a -> Bool) -> (!= : [1] a -> a -> Bool) -> PartialEq a
+constructor PartialOrd.PartialOrd : {a : Type} -> (#super0 : [1] PartialEq a) -> (< : [1] a -> a -> Bool) -> (> : [1] a -> a -> Bool) -> (<= : [1] a -> a -> Bool) -> (>= : [1] a -> a -> Bool) -> PartialOrd a
 constructor Rem.Rem : {a : Type} -> (% : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Rem a
 constructor Result.Err : {e : Type} -> {a : Type} -> (_ : [1] e) -> Result e a
 constructor Result.Ok : {e : Type} -> {a : Type} -> (_ : [1] a) -> Result e a
-constructor Sequence.Sequence : {t : Type} -> (Element : [1] Type) -> (fromList : [1] (items : List Element) -> t) -> Sequence t
+constructor Sequence.Sequence : {t : Type} -> (Element : [1] Type) -> (fromList : [1] List Element -> t) -> Sequence t
 constructor So.Oh : So True
 constructor Sub.Sub : {a : Type} -> (- : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Sub a
 constructor TerminalEvent.TerminalEvent : (_ : [1] Int) -> (_ : [1] String) -> (_ : [1] Int) -> TerminalEvent
@@ -119,20 +119,20 @@ float32Sub : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
 float32ToFloat : (_ : [1] Float32) -> Float
 floatAdd : (x : [1] Float) -> (y : [1] Float) -> Float
 floatDiv : (x : [1] Float) -> (y : [1] Float) -> Float
-floatEq : (x : Float) -> (y : Float) -> Bool
+floatEq : Float -> Float -> Bool
 floatFloor : (x : [1] Float) -> Int
-floatGe : (x : Float) -> (y : Float) -> Bool
-floatGt : (x : Float) -> (y : Float) -> Bool
-floatLe : (x : Float) -> (y : Float) -> Bool
-floatLt : (x : Float) -> (y : Float) -> Bool
+floatGe : Float -> Float -> Bool
+floatGt : Float -> Float -> Bool
+floatLe : Float -> Float -> Bool
+floatLt : Float -> Float -> Bool
 floatMul : (x : [1] Float) -> (y : [1] Float) -> Float
-floatShow : (x : Float) -> String
+floatShow : Float -> String
 floatSub : (x : [1] Float) -> (y : [1] Float) -> Float
 floatToFloat32 : (_ : [1] Float) -> Float32
 floor : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Int
 fromFloat : {a : Type} -> {auto self : Floating a} -> (_ : [1] Float) -> a
 fromInt : {a : Type} -> {auto self : Integer a} -> (n : Int) -> a
-fromList : {t : Type} -> {auto self : Sequence t} -> (items : List (Element t self)) -> t
+fromList : {t : Type} -> {auto self : Sequence t} -> List (Element t self) -> t
 getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
 holds : (b : [1] Bool) -> Maybe (So b)
 int16Add : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
@@ -182,18 +182,18 @@ intGt : (x : Int) -> (y : Int) -> Bool
 intLe : (x : Int) -> (y : Int) -> Bool
 intNe : (x : Int) -> (y : Int) -> Bool
 intToFloat : (n : [1] Int) -> Float
-newRef : {a : Type} -> (x : a) -> Ref a ! Mut
+newRef : {a : Type} -> a -> Ref a ! Mut
 operation abort : {a : Type} -> (message : [1] String) -> a ! Abort
-operation appendString : (path : String) -> (text : String) -> Result String () ! Fs
+operation appendString : String -> String -> Result String () ! Fs
 operation argv : (u : [1] ()) -> Array String ! Process
 operation conflictSignal : {a : Type} -> (u : [1] ()) -> a ! Stm
-operation copy : (from : String) -> (to : String) -> Result String Int ! Fs
-operation createDir : (path : String) -> Result String () ! Fs
-operation createDirAll : (path : String) -> Result String () ! Fs
+operation copy : String -> String -> Result String Int ! Fs
+operation createDir : String -> Result String () ! Fs
+operation createDirAll : String -> Result String () ! Fs
 operation currentDir : (u : [1] ()) -> String ! Process
 operation currentExe : (u : [1] ()) -> String ! Process
 operation currentPid : (u : [1] ()) -> Int ! Process
-operation exists : (path : String) -> Bool ! Fs
+operation exists : String -> Bool ! Fs
 operation exit : (status : [1] Int) -> () ! Process
 operation fail : (message : [1] String) -> () ! Test
 operation ffiAlloc : (bytes : [1] Int) -> Int ! Process
@@ -208,13 +208,13 @@ operation ffiSymbol : (library : [1] Int) -> (name : [1] String) -> Result Strin
 operation ffiWriteFloats : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Float) -> Result String () ! Process
 operation ffiWriteInts : (at : [1] Int) -> (width : [1] Int) -> (values : [1] Array Int) -> Result String () ! Process
 operation getEnv : (name : [1] String) -> Maybe String ! Process
-operation intBetween : (lo : Int) -> (hi : Int) -> Int ! Random
-operation isDir : (path : String) -> Bool ! Fs
-operation isFile : (path : String) -> Bool ! Fs
+operation intBetween : Int -> Int -> Int ! Random
+operation isDir : String -> Bool ! Fs
+operation isFile : String -> Bool ! Fs
 operation isTerminal : (stream : [1] Int) -> Bool ! Process
-operation listDir : (path : String) -> Result String (Array String) ! Fs
-operation logAt : (level : Int) -> (message : String) -> () ! Log
-operation metadata : (path : String) -> Result String FileMeta ! Fs
+operation listDir : String -> Result String (Array String) ! Fs
+operation logAt : Int -> String -> () ! Log
+operation metadata : String -> Result String FileMeta ! Fs
 operation monotonic : (u : [1] ()) -> Int ! Time
 operation netResolve : (host : [1] String) -> Result String (Array String) ! Net
 operation nextInt : (u : [1] ()) -> Int ! Random
@@ -222,21 +222,21 @@ operation nextSeed : (u : [1] ()) -> Int ! Random
 operation now : (u : [1] ()) -> Int ! Time
 operation putErr : (text : [1] String) -> () ! Console
 operation putStr : (text : [1] String) -> () ! Console
-operation rawMode : (on : Bool) -> Bool ! Terminal
-operation readBytes : (path : String) -> Result String (Array UInt8) ! Fs
-operation readExact : (n : Int) -> Maybe String ! Stdin
+operation rawMode : Bool -> Bool ! Terminal
+operation readBytes : String -> Result String (Array UInt8) ! Fs
+operation readExact : Int -> Maybe String ! Stdin
 operation readKey : (u : [1] ()) -> TerminalEvent ! Terminal
 operation readLine : (u : [1] ()) -> Maybe String ! Console
-operation readToString : (path : String) -> Result String String ! Fs
-operation removeDir : (path : String) -> Result String () ! Fs
-operation removeDirAll : (path : String) -> Result String () ! Fs
+operation readToString : String -> Result String String ! Fs
+operation removeDir : String -> Result String () ! Fs
+operation removeDirAll : String -> Result String () ! Fs
 operation removeEnv : (name : [1] String) -> () ! Process
-operation removeFile : (path : String) -> Result String () ! Fs
-operation rename : (from : String) -> (to : String) -> Result String () ! Fs
+operation removeFile : String -> Result String () ! Fs
+operation rename : String -> String -> Result String () ! Fs
 operation retrySignal : {a : Type} -> (u : [1] ()) -> a ! Stm
-operation secureBytes : (n : Int) -> Array UInt8 ! Entropy
+operation secureBytes : Int -> Array UInt8 ! Entropy
 operation setEnv : (name : [1] String) -> (value : [1] String) -> () ! Process
-operation sleep : (ms : Int) -> () ! Time
+operation sleep : Int -> () ! Time
 operation spawnCaptured : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String ProcessOutput ! Process
 operation spawnInherited : (program : [1] String) -> (arguments : [1] Array String) -> (directory : [1] Maybe String) -> (variables : [1] Array EnvVar) -> Result String Int ! Process
 operation tcpAccept : (listener : [1] Int) -> Result String (Int, String) ! Net
@@ -250,27 +250,27 @@ operation tcpWrite : (socket : [1] Int) -> (bytes : [1] Array UInt8) -> Result S
 operation terminalSize : (u : [1] ()) -> (Int, Int) ! Terminal
 operation tlsAccept : (socket : [1] Int) -> (certificate : [1] String) -> (key : [1] String) -> Result String Int ! Net
 operation tlsConnect : (socket : [1] Int) -> (server : [1] String) -> (authority : [1] String) -> Result String Int ! Net
-operation writeBytes : (path : String) -> (bytes : Array UInt8) -> Result String () ! Fs
-operation writeString : (path : String) -> (text : String) -> Result String () ! Fs
+operation writeBytes : String -> Array UInt8 -> Result String () ! Fs
+operation writeString : String -> String -> Result String () ! Fs
 otherwise : Bool
-printInt : (n : Int) -> () ! Console
+printInt : Int -> () ! Console
 processStatus : (output : [1] ProcessOutput) -> Int
 processStderr : (output : [1] ProcessOutput) -> String
 processStdout : (output : [1] ProcessOutput) -> String
 putStrLn : (_ : [1] String) -> () ! Console
-readDir : (path : String) -> Result String (List String) ! Fs
-setRef : {a : Type} -> (r : [1] Ref a) -> (x : a) -> () ! Mut
-showInt : (n : Int) -> String
+readDir : String -> Result String (List String) ! Fs
+setRef : {a : Type} -> (r : [1] Ref a) -> a -> () ! Mut
+showInt : Int -> String
 stmBegin : (u : [1] ()) -> () ! Thread
 stmCommit : (u : [1] ()) -> Bool ! Thread
 stmMerge : (u : [1] ()) -> () ! Stm
 stmNest : (u : [1] ()) -> () ! Stm
-stmNew : {a : Type} -> (x : a) -> TVar a ! Stm
-stmNewIO : {a : Type} -> (x : a) -> TVar a ! Thread
+stmNew : {a : Type} -> a -> TVar a ! Stm
+stmNewIO : {a : Type} -> a -> TVar a ! Thread
 stmRead : {a : Type} -> (tv : [1] TVar a) -> Maybe a ! Stm
 stmRollback : (u : [1] ()) -> () ! Stm
 stmWait : (u : [1] ()) -> () ! Thread
-stmWrite : {a : Type} -> (tv : [1] TVar a) -> (x : a) -> () ! Stm
+stmWrite : {a : Type} -> (tv : [1] TVar a) -> a -> () ! Stm
 stringByteAt : (s : [0..1] String) -> (i : [1] Int) -> Int
 stringByteLength : (s : [0..1] String) -> Int
 stringCompare : (a : [0..1] String) -> (b : [0..1] String) -> Int
@@ -284,10 +284,10 @@ stringToChars : (s : [0..1] String) -> Array Char
 threadAwait : {a : Type} -> (task : [1] Task a) -> a ! Thread
 threadCancel : {a : Type} -> (task : [1] Task a) -> () ! Thread
 threadCancelled : (u : [1] ()) -> Bool ! Thread
-threadDefer : (release : (u : ()) -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! Thread
+threadDefer : (() -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! Thread
 threadFail : {a : Type} -> (message : [1] String) -> a ! Thread
-threadSpawn : {a : Type} -> (body : (u : ()) -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Task a ! Thread
-threadTake : (key : [1] Int) -> (ran : [1] Bool) -> Maybe ((u : ()) -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) ! Thread
+threadSpawn : {a : Type} -> (() -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Task a ! Thread
+threadTake : (key : [1] Int) -> (ran : [1] Bool) -> Maybe (() -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) ! Thread
 threadYield : (u : [1] ()) -> () ! Thread
 toFloat : {a : Type} -> {auto self : Integer a} -> (_ : [1] a) -> Float
 toFloat32 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float32
@@ -378,7 +378,7 @@ uint8Show : (x : UInt8) -> String
 uint8Sub : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
 uint8ToFloat : (_ : [1] UInt8) -> Float
 uint8ToInt : (_ : [1] UInt8) -> Int
-|> : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (x : [r] a) -> (f : [1] (y : [r] a) -> b ! e) -> b ! e
+|> : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (x : [r] a) -> (_ : [1] (y : [r] a) -> b ! e) -> b ! e
 
 # Std.Bench
 BenchConfig.sampleNanos : (self : [0..1] BenchConfig) -> Int
@@ -476,12 +476,12 @@ LawfulOrd.compareFlip : {a : Type} -> {o : Ord a} -> (self : [0..1] LawfulOrd a 
 LawfulOrd.compareSelf : {a : Type} -> {o : Ord a} -> (self : [0..1] LawfulOrd a o) -> (x : a) -> Eq Ordering (compare a o x x) Equal
 LawfulOrd.compareTrans : {a : Type} -> {o : Ord a} -> (self : [0..1] LawfulOrd a o) -> (x : a) -> (y : a) -> (z : a) -> Eq Ordering (compare a o x y) Less -> Eq Ordering (compare a o y z) Less -> Eq Ordering (compare a o x z) Less
 Ord.compare : {a : Type} -> (self : [0..1] Ord a) -> a -> a -> Ordering
-PartialEq.!= : {a : Type} -> (self : [0..1] PartialEq a) -> (x : a) -> (y : a) -> Bool
-PartialEq.== : {a : Type} -> (self : [0..1] PartialEq a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.< : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.<= : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.> : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
-PartialOrd.>= : {a : Type} -> (self : [0..1] PartialOrd a) -> (x : a) -> (y : a) -> Bool
+PartialEq.!= : {a : Type} -> (self : [0..1] PartialEq a) -> a -> a -> Bool
+PartialEq.== : {a : Type} -> (self : [0..1] PartialEq a) -> a -> a -> Bool
+PartialOrd.< : {a : Type} -> (self : [0..1] PartialOrd a) -> a -> a -> Bool
+PartialOrd.<= : {a : Type} -> (self : [0..1] PartialOrd a) -> a -> a -> Bool
+PartialOrd.> : {a : Type} -> (self : [0..1] PartialOrd a) -> a -> a -> Bool
+PartialOrd.>= : {a : Type} -> (self : [0..1] PartialOrd a) -> a -> a -> Bool
 clamp : {a : Type} -> Ord a => a -> a -> a -> a
 clampBy : {a : Type} -> (a -> a -> Ordering) -> a -> a -> a -> a
 compare : {a : Type} -> {auto self : Ord a} -> a -> a -> Ordering
@@ -814,7 +814,7 @@ withCapacity : {a : Type} -> (_ : [1] Int) -> Vector a
 
 # Std.Collections.Sequence
 Sequence.Element : {t : Type} -> (self : [0..1] Sequence t) -> Type
-Sequence.fromList : {t : Type} -> (self : [0..1] Sequence t) -> (items : List (Element t self)) -> t
+Sequence.fromList : {t : Type} -> (self : [0..1] Sequence t) -> List (Element t self) -> t
 
 # Std.Collections.Set
 Set : (a : Type) -> {auto o : Ord a} -> Type
