@@ -10,3 +10,9 @@ version = "0.1.0"
 #   use Std.Collections.List (map, foldr)
 #   use Std.Collections.Vector (Vector, pushBack)
 #   use Std.Num.Nat.Nat.*
+
+[lint]
+# `Fin`'s `FZ` and `FS` keep their prefix: `Z` and `S` are `Nat`'s, and `Fin` is
+# used beside it. (In Std/src/Num/Fin.idl an `@allow` above the type would
+# say so there, but IdyllBoot/ reads no attribute on a `data` but a derive.)
+allow = ["ctor-prefix"]

@@ -34,7 +34,7 @@ Ref : (a : [1] Type) -> Type
 -- A new cell holding `x`.
 @pub
 @native
-newRef : {a : Type} -> (x : [] a) -> Ref a ! Mut
+newRef : {a : Type} -> a -> Ref a ! Mut
 
 -- What a cell holds.
 @pub
@@ -44,7 +44,7 @@ getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
 -- Put `x` in a cell, in place of what it held.
 @pub
 @native
-setRef : {a : Type} -> (r : [1] Ref a) -> (x : [] a) -> () ! Mut
+setRef : {a : Type} -> (r : [1] Ref a) -> a -> () ! Mut
 
 -- `f` of what the cell holds, put in it.
 @pub

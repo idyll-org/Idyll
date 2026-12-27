@@ -525,6 +525,56 @@ mod tests {
     }
 
     #[test]
+    fn an_arrays_last_semicolon_closes_up_to_its_bracket() {
+        // nothing between a last `;` and the `]`: `#[;]` and `#[r;]`
+        assert_eq!(once("x = #[; ]\n"), "x = #[;]\n");
+        assert_eq!(once("x = #[;]\n"), "x = #[;]\n");
+        assert_eq!(once("x = #[1; ]\n"), "x = #[1;]\n");
+        assert_eq!(once("x = #[1 ;   ]\n"), "x = #[1;]\n");
+        assert_eq!(once("x = #[1; 2; 3]\n"), "x = #[1; 2; 3]\n");
+        assert_eq!(once("x = #[1;2;3]\n"), "x = #[1; 2; 3]\n");
+        assert_eq!(once("x = #[1, 2]\n"), "x = #[1, 2]\n");
+        assert_eq!(once("f : Int -> Array Int\nf r = g #[r; ] #[; ]\n"), "f : Int -> Array Int\nf r = g #[r;] #[;]\n");
+        // broken over lines, the `]` still on a line of its own
+        let a = "a".repeat(40);
+        let long = format!("x = #[\"{a}\"; \"{a}\"; \"{a}\"]\n");
+        assert_eq!(once(&long), format!("x =\n  #[\n    \"{a}\";\n    \"{a}\";\n    \"{a}\"\n  ]\n"));
+    }
+
+    #[test]
+    fn no_array_keeps_a_space_before_its_bracket() {
+        // every array of up to four elements, with and without a last `;`,
+        // with any spacing: never `; ]`, every `;` but a last one followed
+        // by a space, and set out the same twice
+        let gaps = ["", " ", "  "];
+        for n in 0..=4usize {
+            for last in [false, true] {
+                if n == 0 && !last {
+                    continue;
+                }
+                for g in gaps {
+                    let mut text = String::from("x = #[");
+                    for i in 0..n {
+                        text.push_str(&format!("{g}{}{g}", i + 1));
+                        if i + 1 < n || last {
+                            text.push(';');
+                        }
+                    }
+                    if n == 0 {
+                        text.push(';');
+                    }
+                    text.push_str(&format!("{g}]\n"));
+                    let out = once(&text);
+                    assert!(!out.contains("; ]"), "{text:?} set out as {out:?}");
+                    let want: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
+                    let want = format!("x = #[{}{}]\n", want.join("; "), if last { ";" } else { "" });
+                    assert_eq!(out, want, "{text:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_layout_block_ends_its_line_where_more_follows() {
         // a `case` of one alternative fits, but the `else` after it on its
         // line would be the alternative's

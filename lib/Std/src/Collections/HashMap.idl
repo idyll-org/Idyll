@@ -63,7 +63,7 @@ lastShift : Int
 lastShift = 60
 
 noSlots : {k v : Type} -> Array (HSlot k v)
-noSlots = #[; ]
+noSlots = #[;]
 
 @pub
 empty : {k v : Type} -> {auto h : Hash k} -> HashMap k v
@@ -394,7 +394,7 @@ mapNode : {k a b : Type} -> (a -> b ! e) -> HNode k a -> HNode k b ! e
 mapNode f (Collision ch pairs) =
   Collision
     ch
-    (A.foldl (\(acc : Array (k, b)) (p : (k, a)) -> arrayPush acc (fst p, f (snd p))) #[; ] pairs)
+    (A.foldl (\(acc : Array (k, b)) (p : (k, a)) -> arrayPush acc (fst p, f (snd p))) #[;] pairs)
 mapNode f (Bitmap bitmap slots) =
   Bitmap
     bitmap

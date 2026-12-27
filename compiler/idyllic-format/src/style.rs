@@ -238,7 +238,9 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         Kind::UseAttr => &[Tok("@"), TIGHT, Child(&[Kind::Lower], false), TIGHT, Child(&[Kind::AttrArgs], false), TIGHT, Child(&[Kind::Semi, Kind::LaidSep], false)],
         // a sequence on one line, or an item a line under what opens it
         Kind::SeqA => &[Tok("#"), TIGHT, Tok("["), IndentBy(UNIT, &[CUT, WHOLE, Child(&[Kind::SeqRest], true)]), CUT, Tok("]")],
-        Kind::SeqRest => &[NoGroup, TIGHT, Child(&[Kind::Comma, Kind::Semi], false), LINE, WHOLE],
+        // a separator with nothing after it, `#[r;]`, is closed up to the
+        // `]`: the space goes only before an element
+        Kind::SeqRest => &[NoGroup, TIGHT, Child(&[Kind::Comma, Kind::Semi], false), IndentBy(0, &[LINE, WHOLE])],
         Kind::Op => &[
             NoGroup,
             Child(&[Kind::Chain], false),

@@ -107,8 +107,8 @@ use Root.*
 -- An empty node: what stands in for a child an array does not have, which
 -- a branch's invariant says never happens.
 emptyAt : {h : [] Nat} -> {a : Type} -> VNode a h
-emptyAt {Z} = Leaf #[; ]
-emptyAt {S g} = Branch Nothing #[; ]
+emptyAt {Z} = Leaf #[;]
+emptyAt {S g} = Branch Nothing #[;]
 
 -- The most elements a balanced node `h` high can hold: `width` to the
 -- `h + 1`.
@@ -125,7 +125,7 @@ nodeLen {S g} (Branch Nothing kids)
 
 -- The running lengths of `kids`.
 sizesOf : {h : [] Nat} -> {a : Type} -> Array (VNode a h) -> Array Int
-sizesOf kids = A.foldl sizeAfter #[; ] kids
+sizesOf kids = A.foldl sizeAfter #[;] kids
 
 -- `run`, and after it the running length past `kid`.
 sizeAfter : {h : [] Nat} -> {a : Type} -> Array Int -> VNode a h -> Array Int
@@ -197,7 +197,7 @@ chunkEnd i n
 
 -- The array, in leaves of `width`.
 leavesOf : {a : Type} -> Array a -> Array (VNode a Z)
-leavesOf xs = leavesFrom xs 0 #[; ]
+leavesOf xs = leavesFrom xs 0 #[;]
 
 @terminating
 leavesFrom : {a : Type} -> Array a -> Int -> Array (VNode a Z) -> Array (VNode a Z)
@@ -208,7 +208,7 @@ leavesFrom xs i acc
 
 -- The nodes, in balanced branches of `width`.
 group : {h : [] Nat} -> {a : Type} -> Array (VNode a h) -> Array (VNode a (S h))
-group nodes = groupFrom nodes 0 #[; ]
+group nodes = groupFrom nodes 0 #[;]
 
 @terminating
 groupFrom
@@ -235,14 +235,14 @@ buildUp {h} nodes
 nodeToArray : {h : [] Nat} -> {a : Type} -> VNode a h -> Array a
 nodeToArray {Z} (Leaf xs) = xs
 nodeToArray {S g} {a} (Branch sizes kids) =
-  A.foldl (\(acc : Array a) (kid : VNode a g) -> arrayConcat acc (nodeToArray kid)) #[; ] kids
+  A.foldl (\(acc : Array a) (kid : VNode a g) -> arrayConcat acc (nodeToArray kid)) #[;] kids
 
 -- A whole chunk, onto the bottom right.
 
 -- A path down to a leaf of `chunk`.
 newSpine : {h : [] Nat} -> {a : Type} -> Array a -> VNode a h
 newSpine {Z} chunk = Leaf chunk
-newSpine {S g} chunk = Branch Nothing #[newSpine chunk; ]
+newSpine {S g} chunk = Branch Nothing #[newSpine chunk;]
 
 -- Whether a node has room for another chunk.
 fits : {h : [] Nat} -> {a : Type} -> VNode a h -> Bool
@@ -291,11 +291,11 @@ shrunk {S g} (Branch sizes kids)
 -- makes the branches relaxed.
 
 prependChunk : {h : [] Nat} -> {a : Type} -> VNode a (S h) -> Array a -> VNode a (S h)
-prependChunk {Z} (Branch sizes kids) chunk = relaxed (arrayConcat #[Leaf chunk; ] kids)
+prependChunk {Z} (Branch sizes kids) chunk = relaxed (arrayConcat #[Leaf chunk;] kids)
 prependChunk {S g} (Branch sizes kids) chunk
   | fits (arrayGetOr emptyAt kids 0) =
     relaxed (arraySet kids 0 (prependChunk (arrayGetOr emptyAt kids 0) chunk))
-  | otherwise = relaxed (arrayConcat #[newSpine chunk; ] kids)
+  | otherwise = relaxed (arrayConcat #[newSpine chunk;] kids)
 
 -- The first leaf's elements.
 firstChunk : {h : [] Nat} -> {a : Type} -> VNode a h -> Array a
@@ -323,7 +323,7 @@ empty = Empty
 
 @pub
 singleton : {a : Type} -> a -> Vector a
-singleton x = Single #[x; ]
+singleton x = Single #[x;]
 
 -- The elements of an array, in order. Only whole chunks go into the tree,
 -- which indexes by radix on the understanding that every leaf but the
@@ -336,7 +336,7 @@ fromArray xs
   | otherwise =
     case xs |> wholeOf |> leavesOf |> buildUp of
       Root h mid ->
-        Full (arrayLen xs) h #[; ] #[; ] mid #[; ] (arraySlice xs (wholeCount xs) (arrayLen xs))
+        Full (arrayLen xs) h #[;] #[;] mid #[;] (arraySlice xs (wholeCount xs) (arrayLen xs))
 
 -- How many elements of `xs` make whole chunks, and those.
 wholeCount : {a : Type} -> Array a -> Int
@@ -517,17 +517,17 @@ updateAt v i f =
 
 @pub
 pushBack : {a : Type} -> Vector a -> a -> Vector a
-pushBack Empty x = Single #[x; ]
+pushBack Empty x = Single #[x;]
 pushBack (Single xs) x
   | arrayLen xs < width = Single (arrayPush xs x)
-  | otherwise = Full (width + 1) Z xs #[; ] emptyAt #[; ] #[x; ]
+  | otherwise = Full (width + 1) Z xs #[;] emptyAt #[;] #[x;]
 pushBack (Full n h oF iF mid iB oB) x
   | arrayLen oB < width = Full (n + 1) h oF iF mid iB (arrayPush oB x)
-  | arrayLen iB == 0 = Full (n + 1) h oF iF mid oB #[x; ]
+  | arrayLen iB == 0 = Full (n + 1) h oF iF mid oB #[x;]
   -- the chunk goes into the root, or the root was full and the tree grows a
   -- level
-  | fits mid = Full (n + 1) h oF iF (appendChunk mid iB) oB #[x; ]
-  | otherwise = Full (n + 1) (S h) oF iF (appendChunk (Branch Nothing #[mid; ]) iB) oB #[x; ]
+  | fits mid = Full (n + 1) h oF iF (appendChunk mid iB) oB #[x;]
+  | otherwise = Full (n + 1) (S h) oF iF (appendChunk (Branch Nothing #[mid;]) iB) oB #[x;]
 
 -- The one shape an empty vector has, `Empty`, and the small one for what
 -- fits in a chunk: every way of emptying a vector comes through here.
@@ -552,26 +552,26 @@ popBack (Full n h oF iF mid iB oB)
   | 0 < arrayLen oB = normalize (Full (n - 1) h oF iF mid iB (aInit oB))
   -- a buffer one short is no chunk: it moves to the outer place, since
   -- what sits in an inner one is pushed into the tree whole
-  | 0 < arrayLen iB = normalize (Full (n - 1) h oF iF mid #[; ] (aInit iB))
+  | 0 < arrayLen iB = normalize (Full (n - 1) h oF iF mid #[;] (aInit iB))
   | 0 < nodeLen mid =
     case shrunk (popBackNode mid) of
-      Root g rest -> normalize (Full (n - 1) g oF iF rest #[; ] (aInit (lastChunk mid)))
-  | 0 < arrayLen iF = normalize (Full (n - 1) h oF #[; ] mid #[; ] (aInit iF))
-  | otherwise = normalize (Full (n - 1) h (aInit oF) #[; ] mid #[; ] #[; ])
+      Root g rest -> normalize (Full (n - 1) g oF iF rest #[;] (aInit (lastChunk mid)))
+  | 0 < arrayLen iF = normalize (Full (n - 1) h oF #[;] mid #[;] (aInit iF))
+  | otherwise = normalize (Full (n - 1) h (aInit oF) #[;] mid #[;] #[;])
 
 -- Pushing and popping at the front.
 
 @pub
 pushFront : {a : Type} -> Vector a -> a -> Vector a
-pushFront Empty x = Single #[x; ]
+pushFront Empty x = Single #[x;]
 pushFront (Single xs) x
-  | arrayLen xs < width = Single (arrayConcat #[x; ] xs)
-  | otherwise = Full (width + 1) Z #[x; ] #[; ] emptyAt #[; ] xs
+  | arrayLen xs < width = Single (arrayConcat #[x;] xs)
+  | otherwise = Full (width + 1) Z #[x;] #[;] emptyAt #[;] xs
 pushFront (Full n h oF iF mid iB oB) x
-  | arrayLen oF < width = Full (n + 1) h (arrayConcat #[x; ] oF) iF mid iB oB
-  | arrayLen iF == 0 = Full (n + 1) h #[x; ] oF mid iB oB
-  | fits mid = Full (n + 1) h #[x; ] oF (prependChunk mid iF) iB oB
-  | otherwise = Full (n + 1) (S h) #[x; ] oF (prependChunk (Branch Nothing #[mid; ]) iF) iB oB
+  | arrayLen oF < width = Full (n + 1) h (arrayConcat #[x;] oF) iF mid iB oB
+  | arrayLen iF == 0 = Full (n + 1) h #[x;] oF mid iB oB
+  | fits mid = Full (n + 1) h #[x;] oF (prependChunk mid iF) iB oB
+  | otherwise = Full (n + 1) (S h) #[x;] oF (prependChunk (Branch Nothing #[mid;]) iF) iB oB
 
 -- All but the first; an empty vector stays empty.
 @pub
@@ -580,18 +580,18 @@ popFront Empty = Empty
 popFront (Single xs) = normalize (Single (aTail xs))
 popFront (Full n h oF iF mid iB oB)
   | 0 < arrayLen oF = normalize (Full (n - 1) h (aTail oF) iF mid iB oB)
-  | 0 < arrayLen iF = normalize (Full (n - 1) h (aTail iF) #[; ] mid iB oB)
+  | 0 < arrayLen iF = normalize (Full (n - 1) h (aTail iF) #[;] mid iB oB)
   | 0 < nodeLen mid =
     case shrunk (popFrontNode mid) of
-      Root g rest -> normalize (Full (n - 1) g (aTail (firstChunk mid)) #[; ] rest iB oB)
-  | 0 < arrayLen iB = normalize (Full (n - 1) h (aTail iB) #[; ] mid #[; ] oB)
-  | otherwise = normalize (Full (n - 1) h (aTail oB) #[; ] mid #[; ] #[; ])
+      Root g rest -> normalize (Full (n - 1) g (aTail (firstChunk mid)) #[;] rest iB oB)
+  | 0 < arrayLen iB = normalize (Full (n - 1) h (aTail iB) #[;] mid #[;] oB)
+  | otherwise = normalize (Full (n - 1) h (aTail oB) #[;] mid #[;] #[;])
 
 -- Converting.
 
 @pub
 toArray : {a : Type} -> Vector a -> Array a
-toArray Empty = #[; ]
+toArray Empty = #[;]
 toArray (Single xs) = xs
 toArray (Full n h oF iF mid iB oB) =
   arrayConcat (arrayConcat (arrayConcat (arrayConcat oF iF) (nodeToArray mid)) iB) oB

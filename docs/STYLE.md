@@ -158,6 +158,9 @@ record H = {
 ```
 
 A sequence literal, `#[a, b, c]`, fits on its line or is an item a line.
+An array literal, `#[a; b; c]`, the same. A last `;` with nothing after it
+is closed up to the `]`: the empty array is `#[;]` and an array of one is
+`#[x;]`, never `#[; ]` or `#[x; ]` (Chris, 2026-12-26).
 
 ### Attributes
 

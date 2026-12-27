@@ -52,10 +52,10 @@ loop u =
     Just line -> answer (S.trim line)
 
 answer : String -> () ! {Console, Mut, Div}
-answer line =
-  if line == ""
-    then loop ()
-    else if line == ":q" then () else let _ = println (replLine line) in loop ()
+answer line
+  | line == "" = loop ()
+  | line == ":q" = ()
+  | otherwise = let _ = println (replLine line) in loop ()
 
 -- A session of every kind of answer, typed by `withInput`.
 demo : Vector String

@@ -34,15 +34,15 @@ floatDiv : (x : [1] Float) -> (y : [1] Float) -> Float
 
 @pub
 @native
-floatEq : (x : [] Float) -> (y : [] Float) -> Bool
+floatEq : Float -> Float -> Bool
 
 @pub
 @native
-floatLt : (x : [] Float) -> (y : [] Float) -> Bool
+floatLt : Float -> Float -> Bool
 
 @pub
 @native
-floatShow : (x : [] Float) -> String
+floatShow : Float -> String
 
 @pub
 @native
@@ -80,18 +80,18 @@ instance Debug Float where
   debug = floatShow
 
 @pub
-floatGt : (x : [] Float) -> (y : [] Float) -> Bool
+floatGt : Float -> Float -> Bool
 floatGt x y = floatLt y x
 
 -- A float's `<=` is `<` or `==`, and not `not (>)`: where either side is
 -- NaN, IEEE has every ordered comparison false (and only `!=` true), and
 -- `not (y < x)` would be true there.
 @pub
-floatLe : (x : [] Float) -> (y : [] Float) -> Bool
+floatLe : Float -> Float -> Bool
 floatLe x y = if floatLt x y then True else floatEq x y
 
 @pub
-floatGe : (x : [] Float) -> (y : [] Float) -> Bool
+floatGe : Float -> Float -> Bool
 floatGe x y = if floatLt y x then True else floatEq x y
 
 -- π, and the whole turn.

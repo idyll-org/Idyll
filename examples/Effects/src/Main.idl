@@ -28,7 +28,7 @@ mean xs = L.sum xs / L.length xs
 
 -- Generators: the Fibonacci numbers below `limit`, yielded one at a time.
 fibs : Int -> Int -> Int -> () ! {Yield Int, Div}
-fibs a b limit = if limit < a + 1 then () else let u = yield a in fibs b (a + b) limit
+fibs a b limit = if limit <= a then () else let u = yield a in fibs b (a + b) limit
 
 showResult : Result String Int -> String
 showResult (Ok n) = "Ok " ++ showInt n

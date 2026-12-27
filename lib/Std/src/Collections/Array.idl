@@ -41,7 +41,7 @@ data InBounds (i : Int) (n : Int) : Type where
 
 -- That `i` is an index of something `n` long, if it is.
 @pub
-checkBounds : (i : [] Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
+checkBounds : (i : Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
 checkBounds i n = boundsOf (intLt (intSub 0 1) i) (intLt i n) (\p -> p) (\p -> p)
 
 -- `checkBounds`, given its two tests, `lo` and `hi`, as variables, so that
@@ -77,7 +77,7 @@ arrayAt
 --     Just ok -> arrayAt xs i ok
 --     Nothing -> 0
 @pub
-arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : [] Int) -> Maybe (InBounds i (arrayLen xs))
+arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (arrayLen xs))
 arrayIndex xs i = checkBounds i (arrayLen xs)
 
 -- The element at `i`, checked: an index outside `xs` aborts, saying the
@@ -85,15 +85,15 @@ arrayIndex xs i = checkBounds i (arrayLen xs)
 -- of anything could be made of one that does: `arrayGet #[;] 0 : Void`),
 -- so this one has the effect `Abort`, and `arrayAt` is the pure one.
 @pub
-arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+arrayGet : {a : Type} -> Array a -> Int -> a ! Abort
 arrayGet xs i = arrayGetIf xs i (intLt (intSub 0 1) i) (intLt i (arrayLen xs)) (\p -> p) (\p -> p)
 
 -- `arrayGet`, given `arrayIndex`'s two tests, as `boundsOf` is: nothing is
 -- made for them.
 arrayGetIf
    : {a : Type}
-  -> (xs : [] Array a)
-  -> (i : [] Int)
+  -> (xs : Array a)
+  -> (i : Int)
   -> (lo : Bool)
   -> (hi : [0..1] Bool)
   -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
@@ -137,11 +137,11 @@ arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
 
 @pub
 empty : {a : Type} -> Array a
-empty = #[; ]
+empty = #[;]
 
 @pub
 singleton : {a : Type} -> a -> Array a
-singleton x = #[x; ]
+singleton x = #[x;]
 
 @pub
 length : {a : Type} -> Array a -> Int
@@ -239,7 +239,7 @@ toList xs = arrayToList xs
 -- `f` of each element, in order.
 @pub
 map : {a b : Type} -> (a -> b ! e) -> Array a -> Array b ! e
-map f xs = mapFrom f xs 0 #[; ]
+map f xs = mapFrom f xs 0 #[;]
 
 @terminating
 mapFrom : {a b : Type} -> (a -> b ! e) -> Array a -> Int -> Array b -> Array b ! e
@@ -280,7 +280,7 @@ forEach f xs = foldl (\(u : ()) (x : a) -> f x) () xs
 -- The elements that pass the test.
 @pub
 filter : {a : Type} -> (a -> Bool ! e) -> Array a -> Array a ! e
-filter keep xs = filterFrom keep xs 0 #[; ]
+filter keep xs = filterFrom keep xs 0 #[;]
 
 @terminating
 filterFrom : {a : Type} -> (a -> Bool ! e) -> Array a -> Int -> Array a -> Array a ! e
@@ -329,19 +329,19 @@ containsBy eq x xs = any (\(y : a) -> eq x y) xs
 -- The elements, last first.
 @pub
 reverse : {a : Type} -> Array a -> Array a
-reverse xs = foldr (\(x : a) (acc : Array a) -> arrayPush acc x) #[; ] xs
+reverse xs = foldr (\(x : a) (acc : Array a) -> arrayPush acc x) #[;] xs
 
 -- The integers from `lo` up to but not including `hi`.
 @pub
 range : Int -> Int -> Array Int
-range lo hi = rangeFrom lo hi #[; ]
+range lo hi = rangeFrom lo hi #[;]
 
 -- The integers from `lo` up to and including `hi`: none if `hi` is below
 -- `lo`. (`hi` may be the largest `Int`: nothing past it is counted to.)
 @pub
 rangeInclusive : Int -> Int -> Array Int
 rangeInclusive lo hi
-  | hi < lo = #[; ]
+  | hi < lo = #[;]
   | otherwise = arrayPush (range lo hi) hi
 
 @terminating
@@ -353,7 +353,7 @@ rangeFrom i hi acc
 -- `n` copies of `x`.
 @pub
 replicate : {a : Type} -> Int -> a -> Array a
-replicate n x = replicateOnto n x #[; ]
+replicate n x = replicateOnto n x #[;]
 
 @terminating
 replicateOnto : {a : Type} -> Int -> a -> Array a -> Array a
@@ -364,7 +364,7 @@ replicateOnto n x acc
 -- `f` of the elements in the same places, as many as the shorter has.
 @pub
 zipWith : {a b c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Array c ! e
-zipWith f xs ys = zipFrom f xs ys 0 #[; ]
+zipWith f xs ys = zipFrom f xs ys 0 #[;]
 
 @terminating
 zipFrom : {a b c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Int -> Array c -> Array c ! e
@@ -392,7 +392,7 @@ product xs = foldl (\(acc : Int) (x : Int) -> acc * x) 1 xs
 -- The arrays, one after another.
 @pub
 concat : {a : Type} -> Array (Array a) -> Array a
-concat xss = foldl (\(acc : Array a) (xs : Array a) -> arrayConcat acc xs) #[; ] xss
+concat xss = foldl (\(acc : Array a) (xs : Array a) -> arrayConcat acc xs) #[;] xss
 
 -- Indices the types check.
 

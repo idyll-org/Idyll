@@ -114,11 +114,12 @@ jobs:
       - name: Idyll code is formatted
         working-directory: idyll-driver
         run: cargo run --locked --quiet -- fmt --check ..
-      # The lints whose sweep of idyll-org has merged are errors here
-      # (docs/LINT.md): `pipe`, over what its sweep covered
-      - name: Idyll code passes the swept lints
+      # Every lint warning is an error (docs/LINT.md), over all the Idyll code
+      # but IdyllBoot/, which the bootstrap work sweeps (docs/BOOT_LINT.md).
+      # A hint never fails: `idyll lint --fix` makes the safe fixes
+      - name: Idyll code has no lint warnings
         working-directory: idyll-driver
-        run: cargo run --locked --quiet -- lint --deny pipe ../lib ../examples ../bindings ../idyll-props/StdProperties
+        run: cargo run --locked --quiet -- lint --deny warnings ../lib ../examples ../bindings ../idyll-props ../bench
       # A release goes out without an Android build that fails, so whether
       # `idyll` still builds for it is asked here: checked and not linked,
       # which needs no NDK (clang assembles the one dependency not in Rust)

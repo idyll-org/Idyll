@@ -40,11 +40,11 @@ TVar : (a : [1] Type) -> Type
 
 @pub
 @native
-stmNew : {a : Type} -> (x : [] a) -> TVar a ! Stm
+stmNew : {a : Type} -> a -> TVar a ! Stm
 
 @pub
 @native
-stmNewIO : {a : Type} -> (x : [] a) -> TVar a ! Thread
+stmNewIO : {a : Type} -> a -> TVar a ! Thread
 
 -- What a transaction sees in `tv`; `Nothing` if it was written since the
 -- transaction began, which is a conflict.
@@ -54,7 +54,7 @@ stmRead : {a : Type} -> (tv : [1] TVar a) -> Maybe a ! Stm
 
 @pub
 @native
-stmWrite : {a : Type} -> (tv : [1] TVar a) -> (x : [] a) -> () ! Stm
+stmWrite : {a : Type} -> (tv : [1] TVar a) -> a -> () ! Stm
 
 @pub
 @native

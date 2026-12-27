@@ -19,27 +19,27 @@ record FileMeta = { isFile : Bool, isDir : Bool, len : Int, readonly : Bool, mod
 -- uses `p` twice.
 @pub
 effect Fs where
-  readToString : (path : [] String) -> Result String String
+  readToString : String -> Result String String
   -- A file's bytes, whatever they are, and bytes written as they are.
-  readBytes : (path : [] String) -> Result String (Array UInt8)
-  writeString : (path : [] String) -> (text : [] String) -> Result String ()
-  writeBytes : (path : [] String) -> (bytes : [] Array UInt8) -> Result String ()
-  appendString : (path : [] String) -> (text : [] String) -> Result String ()
-  removeFile : (path : [] String) -> Result String ()
-  createDir : (path : [] String) -> Result String ()
-  createDirAll : (path : [] String) -> Result String ()
-  removeDir : (path : [] String) -> Result String ()
-  removeDirAll : (path : [] String) -> Result String ()
-  rename : (from : [] String) -> (to : [] String) -> Result String ()
-  copy : (from : [] String) -> (to : [] String) -> Result String Int
-  listDir : (path : [] String) -> Result String (Array String)
-  exists : (path : [] String) -> Bool
-  isFile : (path : [] String) -> Bool
-  isDir : (path : [] String) -> Bool
-  metadata : (path : [] String) -> Result String FileMeta
+  readBytes : String -> Result String (Array UInt8)
+  writeString : String -> String -> Result String ()
+  writeBytes : String -> Array UInt8 -> Result String ()
+  appendString : String -> String -> Result String ()
+  removeFile : String -> Result String ()
+  createDir : String -> Result String ()
+  createDirAll : String -> Result String ()
+  removeDir : String -> Result String ()
+  removeDirAll : String -> Result String ()
+  rename : String -> String -> Result String ()
+  copy : String -> String -> Result String Int
+  listDir : String -> Result String (Array String)
+  exists : String -> Bool
+  isFile : String -> Bool
+  isDir : String -> Bool
+  metadata : String -> Result String FileMeta
 
 @pub
-readDir : (path : [] String) -> Result String (List String) ! Fs
+readDir : String -> Result String (List String) ! Fs
 readDir path =
   case listDir path of
     Err e -> Err e
