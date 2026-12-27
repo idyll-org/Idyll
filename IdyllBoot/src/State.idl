@@ -66,7 +66,12 @@ record Binder = {
   bKey : Maybe Int,
   bGrade : Maybe Value,
   bAuto : Bool,
-  bDef : Maybe Core
+  bDef : Maybe Core,
+  -- for a row variable a function type binds, the effects that type has
+  -- beside it in a row, `State s` of `{State s | e}`: what it is known to
+  -- have none of, as every use of that type gives it a row without them
+  -- (see `RowWant`)
+  bBeside : Maybe (List Value)
 }
 
 -- How a name is referred to: a slot, by level; or a constant (a recursive
@@ -328,7 +333,10 @@ record Aside = {
   aInner : Map Int Inner,
   aHeld : List (Ctx, Value, Value),
   aRecursions : Map Int RecDef,
-  aCovariant : Map Int (List Bool)
+  aCovariant : Map Int (List Bool),
+  aRowWants : List RowWant,
+  aGivenApp : Maybe (List Value),
+  aLastGiven : List Value
 }
 
 -- The recursive definitions of the packages depended on, as they compiled
@@ -353,6 +361,49 @@ covariantOf t = (getRef t.aside).aCovariant
 @pub
 setCovariant : (t : Tc) -> (m : Map Int (List Bool)) -> () ! Checks
 setCovariant t m = let a = getRef t.aside in setRef t.aside { a | aCovariant = m }
+
+-- What is to have one effect of each head, checked once the definition is
+-- closed and every row variable in it found (`handlers.rs`'s `RowWant`),
+-- in the context it was noted in: the rows of a type a row variable was
+-- given in, each with the level it is read at (an effect of the same head
+-- at other parameters is one twice, and a row variable beside an effect is
+-- to be one known to have none of it, `bBeside`); or the row variables of
+-- what a handler handles, beside the effect it handles, which it would
+-- answer at its own parameters: the same.
+@pub
+data Wanted = Rows (List (Value, Int)) | Handled Value Value
+
+@pub
+data RowWant = RowWant Ctx Wanted
+
+-- Those noted, latest first.
+@pub
+rowWantsOf : (t : Tc) -> List RowWant ! Checks
+rowWantsOf t = (getRef t.aside).aRowWants
+
+@pub
+setRowWants : (t : Tc) -> (ws : List RowWant) -> () ! Checks
+setRowWants t ws = let a = getRef t.aside in setRef t.aside { a | aRowWants = ws }
+
+-- The arguments the last application was given (`handlers.rs`'s
+-- `last_given`), and those of the application just elaborated, for an
+-- argument it is given after (`given_before`): each is held while the next
+-- is computed (see `Elab.noteHeld`).
+@pub
+lastGivenOf : (t : Tc) -> List Value ! Checks
+lastGivenOf t = (getRef t.aside).aLastGiven
+
+@pub
+setLastGiven : (t : Tc) -> (vs : List Value) -> () ! Checks
+setLastGiven t vs = let a = getRef t.aside in setRef t.aside { a | aLastGiven = vs }
+
+@pub
+givenAppOf : (t : Tc) -> Maybe (List Value) ! Checks
+givenAppOf t = (getRef t.aside).aGivenApp
+
+@pub
+setGivenApp : (t : Tc) -> (vs : Maybe (List Value)) -> () ! Checks
+setGivenApp t vs = let a = getRef t.aside in setRef t.aside { a | aGivenApp = vs }
 
 -- The values held while something with effects runs (`handlers.rs`'s
 -- `Wanted::Held`), latest first: where, of what type, and the effects.
@@ -754,7 +805,10 @@ newTc prelude firstUnique =
       aInner = M.empty,
       aHeld = Nil,
       aRecursions = M.empty,
-      aCovariant = M.empty
+      aCovariant = M.empty,
+      aRowWants = Nil,
+      aGivenApp = Nothing,
+      aLastGiven = Nil
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -840,7 +894,10 @@ copyTc t =
       aInner = innerOf t,
       aHeld = heldOf t,
       aRecursions = recursionsOf t,
-      aCovariant = covariantOf t
+      aCovariant = covariantOf t,
+      aRowWants = rowWantsOf t,
+      aGivenApp = (getRef t.aside).aGivenApp,
+      aLastGiven = (getRef t.aside).aLastGiven
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -927,7 +984,10 @@ restoreTc t s =
              aInner = innerOf s,
              aHeld = heldOf s,
              aRecursions = recursionsOf s,
-             aCovariant = covariantOf s
+             aCovariant = covariantOf s,
+             aRowWants = rowWantsOf s,
+             aGivenApp = (getRef s.aside).aGivenApp,
+             aLastGiven = (getRef s.aside).aLastGiven
            })
   in setRef t.autoGiven (getRef s.autoGiven)
 
@@ -1027,7 +1087,8 @@ binderAt ctx l =
         bKey = Nothing,
         bGrade = Nothing,
         bAuto = False,
-        bDef = Nothing
+        bDef = Nothing,
+        bBeside = Nothing
       }
 
 -- The same with one slot more, of no name.
@@ -1044,7 +1105,8 @@ grow ctx hint ty info value =
       bKey = Nothing,
       bGrade = Nothing,
       bAuto = False,
-      bDef = Nothing
+      bDef = Nothing,
+      bBeside = Nothing
     }) ctx.binders,
     names = ctx.names,
     splits = ctx.splits,
@@ -1105,6 +1167,16 @@ graded ctx grade =
     then ctx
     else let b = binderAt ctx (ctx.lvl - 1)
          in { ctx | binders = M.insert (ctx.lvl - 1) { b | bGrade = Just grade } ctx.binders }
+
+-- What the innermost slot, a row variable, is known to have none of: what
+-- the type that bound it has beside it.
+@pub
+beside : (ctx : Ctx) -> (known : Maybe (List Value)) -> Ctx ! Div
+beside ctx known =
+  if ctx.lvl == 0
+    then ctx
+    else let b = binderAt ctx (ctx.lvl - 1)
+         in { ctx | binders = M.insert (ctx.lvl - 1) { b | bBeside = known } ctx.binders }
 
 @pub
 autoBound : (ctx : Ctx) -> Ctx ! Div
@@ -1226,7 +1298,8 @@ typesPush ts x ty =
       bKey = Nothing,
       bGrade = Nothing,
       bAuto = False,
-      bDef = Nothing
+      bDef = Nothing,
+      bBeside = Nothing
     }) ts.tySlots
   }
 

@@ -44,6 +44,9 @@ use Natives as N
 use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided, LeftOut, Inner)
 use State.Want.*
 use State.LeftOut.*
+use State (Wanted, RowWant)
+use State.Wanted.*
+use State.RowWant.*
 use State.Entry.*
 use State.Info.*
 use State.MetaEntry.*
@@ -57,7 +60,7 @@ use State.Hole.*
 use State as T
 use Eval (force, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, splitComp, comp, renormalise, secondsOf, blocked)
 use Eval as E
-use Unify (subtype, unify, effectsFit, oneOfEach, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows, rowIsMany)
+use Unify (subtype, unify, effectsFit, oneOfEach, effectHead, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows, rowIsMany)
 use Termination (Ends, checkTermination, lambdasOf, ends, allEnd, normalBodies, groupOf, follow, isInside)
 use Positivity (stronglyConnected)
 use Around (zonk, solution, knownBy)
@@ -1162,15 +1165,27 @@ insertImplicit
   -> (ty : Value)
   -> (u : Usage)
   -> (Core, Value, Usage) ! Checks
-insertImplicit t ctx core ty u =
+insertImplicit t ctx core ty u = implicitsBeside t ctx core ty u False
+
+-- (whether a row variable was given a row beside effects, `beside`)
+implicitsBeside
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (core : Core)
+  -> (ty : Value)
+  -> (u : Usage)
+  -> (beside : Bool)
+  -> (Core, Value, Usage) ! Checks
+implicitsBeside t ctx core ty u beside =
   case force t ty of
     Pi name Implicit grade it dom cod ->
       let arg = freshMetaWith t ctx (Inferred (implicitPrefix ++ name)) (Just dom)
       in let argV = eval t ctx.env arg
       in let _ = noteLinearWant t ctx name dom cod argV
+      in let beside2 = beside or isJustBeside (besideIn t ctx name dom cod)
       in case given t cod argV u of
-        (ty2, u2) -> insertImplicit t ctx (App core (argument t grade arg)) ty2 u2
-    fty -> (core, fty, u)
+        (ty2, u2) -> implicitsBeside t ctx (App core (argument t grade arg)) ty2 u2 beside2
+    fty -> let _ = (if beside then noteRows t ctx fty else ()) in (core, fty, u)
 
 -- What a term's type asks for that was not written: a meta for an
 -- implicit argument (an auto one is beyond this checker).
@@ -1182,22 +1197,37 @@ insert
   -> (ty : Value)
   -> (u : Usage)
   -> (Core, Value, Usage) ! Checks
-insert t ctx core ty u =
+insert t ctx core ty u = insertBeside t ctx core ty u False
+
+-- (whether a row variable was given a row beside effects, `beside`: what
+-- it was given is to have none of them, which is seen in the rows of what
+-- the type comes to, once the arguments after it are given too, as `State
+-- s` of `{e : Effect} -> {s : Type} -> .. {State s | e}` is)
+insertBeside
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (core : Core)
+  -> (ty : Value)
+  -> (u : Usage)
+  -> (beside : Bool)
+  -> (Core, Value, Usage) ! Checks
+insertBeside t ctx core ty u beside =
   case force t ty of
     Pi name Implicit grade it dom cod ->
       let arg = freshMetaWith t ctx (Inferred (implicitPrefix ++ name)) (Just dom)
       in let argV = eval t ctx.env arg
       in let _ = noteLinearWant t ctx name dom cod argV
+      in let beside2 = beside or isJustBeside (besideIn t ctx name dom cod)
       in case given t cod argV u of
-        (ty2, u2) -> insert t ctx (App core (argument t grade arg)) ty2 u2
+        (ty2, u2) -> insertBeside t ctx (App core (argument t grade arg)) ty2 u2 beside2
     Pi name Auto grade it dom cod ->
       let later = mentionedAfter t ctx cod name
       in let arg = autoArgumentIn t ctx dom later (if erased t grade then False else True)
       in let charged = chargeFound t ctx arg grade u
       in let argV = eval t ctx.env arg
       in case given t cod argV charged of
-        (ty2, u2) -> insert t ctx (App core (argument t grade arg)) ty2 u2
-    fty -> (core, fty, u)
+        (ty2, u2) -> insertBeside t ctx (App core (argument t grade arg)) ty2 u2 beside
+    fty -> let _ = (if beside then noteRows t ctx fty else ()) in (core, fty, u)
 
 -- ---------------------------------------------------------------------------
 -- Usage against grades
@@ -1708,6 +1738,8 @@ judgeClosed t =
   let _ = checkSolutions t (getRef t.closed) (getRef t.metaCount)
   in let _ = checkLinearWants t
   in let _ = checkLeftOut t
+  in let _ = checkRowWants t
+  in let _ = T.setGivenApp t Nothing
   in let _ = checkHeld t in let _ = checkUndecided t in setRef t.closed (getRef t.metaCount)
 
 -- What each meta since the last declaration was solved with, held to the
@@ -2307,14 +2339,15 @@ inferPlain t ctx e =
     IApp f a ->
       (case infer t ctx f of
         (fc, fty, fu) ->
-          (case force t fty of
-            Pi n Implicit g it d c -> applyTo t ctx fc fty fu a
+          let before = givenBefore t f
+          in (case force t fty of
+            Pi n Implicit g it d c -> applyTo t ctx fc fty fu a before
             -- `Box {Fs}`, where `Box` takes no implicit argument but an
             -- effect: the braces are a row of one effect, given as the
             -- explicit argument
             Pi n Explicit g it d c ->
               (case rowKind t d of
-                Just many -> applyTo t ctx fc (force t fty) fu a
+                Just many -> applyTo t ctx fc (force t fty) fu a before
                 Nothing -> let _ = err t "NoImplicitArgument" in failed)
             Value.Error -> failed
             _ -> let _ = err t "NoImplicitArgument" in failed))
@@ -2323,10 +2356,11 @@ inferPlain t ctx e =
       in (case infer t ctx f of
         (fc0, fty0, fu0) ->
           let _ = setRef t.autoGiven False
+          in let before = givenBefore t f
           in (case insertImplicit t ctx fc0 fty0 fu0 of
             (fc, fty, fu) ->
               (case force t fty of
-                Pi n Auto g it d c -> applyTo t ctx fc fty fu a
+                Pi n Auto g it d c -> applyTo t ctx fc fty fu a before
                 Value.Error -> failed
                 _ -> let _ = err t "NoAutoArgument" in failed)))
     HTerm.Pi mx icit ann dom cod -> inferPi t ctx spine mx icit ann dom cod
@@ -2435,23 +2469,44 @@ inferApp : (t : Tc) -> (ctx : Ctx) -> (f : HTerm) -> (a : HTerm) -> (Core, Value
 inferApp t ctx f a =
   let givenAuto = getRef t.autoGiven
   in let _ = setRef t.autoGiven False
+  in let _ = T.setGivenApp t Nothing
   in let head =
            (case (f, a) of
              (HTerm.Lit Lit.Unit, Box g) ->
                (case inferType t ctx f of { (c, v, l, u) -> (c, Universe 0, u) })
              _ -> infer t ctx f)
-  in case head of
-    (fc0, fty0, fu0) ->
-      (case insert t ctx fc0 fty0 fu0 of
-        (fc, fty, fu) ->
-          (case (fty, a) of
-            (Universe n, Box g) ->
-              (case checkGrade t ctx g of { (gc, gv) -> (Core.BoxTy gc fc, Universe n, fu) })
-            (Flex m sp, Box g) ->
-              (if unify t ctx.lvl fty (Universe 0)
-                then (case checkGrade t ctx g of { (gc, gv) -> (Core.BoxTy gc fc, Universe 0, fu) })
-                else applied t ctx fc fty fu a givenAuto)
-            _ -> applied t ctx fc fty fu a givenAuto))
+  in let before = givenBefore t f
+  in let r =
+           (case head of
+             (fc0, fty0, fu0) ->
+               (case insert t ctx fc0 fty0 fu0 of
+                 (fc, fty, fu) ->
+                   (case (fty, a) of
+                     (Universe n, Box g) ->
+                       (case checkGrade t ctx g of {
+                         (gc, gv) -> notApplied t (Core.BoxTy gc fc, Universe n, fu) })
+                     (Flex m sp, Box g) ->
+                       (if unify t ctx.lvl fty (Universe 0)
+                         then (case checkGrade t ctx g of {
+                           (gc, gv) -> notApplied t (Core.BoxTy gc fc, Universe 0, fu) })
+                         else applied t ctx fc fty fu a givenAuto before)
+                     _ -> applied t ctx fc fty fu a givenAuto before)))
+  in r
+
+-- (a type boxed, which was given nothing)
+notApplied : (t : Tc) -> (r : (Core, Value, Usage)) -> (Core, Value, Usage) ! Checks
+notApplied t r = let _ = T.setGivenApp t Nothing in r
+
+-- What an application `f`, just elaborated, was given, for an argument
+-- given it after (`given_before`): of none but an application.
+givenBefore : (t : Tc) -> (f : HTerm) -> List Value ! Checks
+givenBefore t f =
+  case f of
+    HTerm.App g b ->
+      (case T.givenAppOf t of
+        Just given -> let _ = T.setGivenApp t Nothing in given
+        Nothing -> Nil)
+    _ -> Nil
 
 applied
    : (t : Tc)
@@ -2461,16 +2516,20 @@ applied
   -> (fu : Usage)
   -> (a : HTerm)
   -> (givenAuto : Bool)
+  -> (before : List Value)
   -> (Core, Value, Usage) ! Checks
-applied t ctx fc fty fu a givenAuto =
-  case applyTo t ctx fc fty fu a of
+applied t ctx fc fty fu a givenAuto before =
+  case applyTo t ctx fc fty fu a before of
     (core0, ty0, u0) ->
-      let r = (if givenAuto then (core0, ty0, u0) else insertAutos t ctx core0 ty0 u0)
+      -- (what it was given, for an argument after it)
+      let given = T.lastGivenOf t
+      in let _ = T.setLastGiven t Nil
+      in let r = (if givenAuto then (core0, ty0, u0) else insertAutos t ctx core0 ty0 u0)
       in let _ =
                (case (getRef t.deferredAutos, getRef t.deferredLits) of
                  (Nil, Nil) -> False
                  _ -> settleAutosIn t False True)
-      in r
+      in let _ = T.setGivenApp t (case given of { Nil -> Nothing; g :: gs -> Just given }) in r
 
 -- `f a`, for an `f` elaborated, its implicit arguments inserted.
 applyTo
@@ -2480,8 +2539,9 @@ applyTo
   -> (fty : Value)
   -> (fu : Usage)
   -> (a : HTerm)
+  -> (before : List Value)
   -> (Core, Value, Usage) ! Checks
-applyTo t ctx fc fty fu a =
+applyTo t ctx fc fty fu a before =
   let param = (case fty of { Pi name i grade it dom cod -> name; _ -> "" })
   in let pi =
            (case fty of
@@ -2495,8 +2555,18 @@ applyTo t ctx fc fty fu a =
       let isType = (case force t dom of { Universe n -> True; _ -> False })
       in (case check t ctx a dom of
         (ac, au) ->
-          let av0 = (if isType or depends t ctx.lvl cod then eval t ctx.env ac else Value.Error)
+          -- the arguments `f` was given are held while this one is computed,
+          -- after them: of no linear type if that may resume an operation
+          -- more than once (see `noteHeld`)
+          let _ = (if au.unknown then () else heldBefore t ctx before au)
+          in let _ = T.setLastGiven t (V.snoc before dom)
+          in let av0 = (if isType or depends t ctx.lvl cod then eval t ctx.env ac else Value.Error)
           in let _ = noteLinearWant t ctx param dom cod av0
+          in -- (a row variable given a row: see `insert`)
+          let _ =
+                (if isJustBeside (besideIn t ctx param dom cod)
+                  then noteRows t ctx (apply t cod av0)
+                  else ())
           in let av =
                    (case effectsOf t au of
                      Just effects ->
@@ -2725,7 +2795,7 @@ checkUnder
   -> (cod : Closure)
   -> (Core, Usage) ! Checks
 checkUnder t ctx e name icit grade dom cod =
-  let ctx1 = T.graded (T.bind ctx (0 - 1) name dom) grade
+  let ctx1 = T.beside (T.graded (T.bind ctx (0 - 1) name dom) grade) (besideIn t ctx name dom cod)
   in let ctx2 = (if icit == Auto then T.autoBound ctx1 else ctx1)
   in case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
     (codV, allowed) ->
@@ -2843,7 +2913,8 @@ checkLam t ctx x ann tyAnn body pgrade pinType dom cod =
   let _ = writtenType t ctx tyAnn dom
   in let allowed = writtenGrades t ctx ann pgrade pinType
   in let name = idText x
-  in let ctx2 = T.graded (T.bind ctx (idUnique x) name dom) allowed
+  in let ctx2 =
+           T.beside (T.graded (T.bind ctx (idUnique x) name dom) allowed) (besideIn t ctx name dom cod)
   in case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
     (codV, effects) ->
       (case check t ctx2 body codV of
@@ -2945,7 +3016,8 @@ checkAgainstSig t ctx rhs sig vsig0 bound =
     Pi name Implicit grade it dom cod ->
       (if bound > 0 and (if namesImplicit rhs Implicit then False else True)
         then let key = T.freshKey t
-             in let ctx2 = T.bindKeyed ctx key name dom (Just grade)
+             in let ctx2 =
+                      T.beside (T.bindKeyed ctx key name dom (Just grade)) (besideIn t ctx name dom cod)
              in (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
                (codV, allowed) ->
                  (case checkAgainstSig t ctx2 rhs sig codV (bound - 1) of
@@ -2969,7 +3041,8 @@ sigBinder t ctx rhs sig vsig =
       (if sigIcit != Explicit and vicit != Explicit and (if namesImplicit rhs sigIcit
         then False
         else True)
-        then let ctx1 = T.graded (T.bind ctx (idUnique x) name dom) grade
+        then let ctx1 =
+                   T.beside (T.graded (T.bind ctx (idUnique x) name dom) grade) (besideIn t ctx name dom cod)
              in let ctx2 = (if sigIcit == Auto then T.autoBound ctx1 else ctx1)
              in (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
                (codV, allowed) ->
@@ -6550,7 +6623,7 @@ pastImplicit (Core.Pi x Auto g it d cod) = pastImplicit cod
 pastImplicit c = c
 
 -- How far the checker's growing state had grown, to go back to.
-data Mark = Mark Int Int Int Int Int Int Int Int Int Int
+data Mark = Mark Int Int Int Int Int Int Int Int Int Int Int
 
 markOf : (t : Tc) -> Mark ! Checks
 markOf t =
@@ -6565,16 +6638,18 @@ markOf t =
     (V.lengthL (T.undecided t))
     (V.lengthL (T.aheadUses t))
     (V.lengthL (T.deferred t))
+    (V.lengthL (T.rowWantsOf t))
 
 markErrors : (m : Mark) -> Int
-markErrors (Mark metas errors p o j l a ud h df) = errors
+markErrors (Mark metas errors p o j l a ud h df rw) = errors
 
 markMetas : (m : Mark) -> Int
-markMetas (Mark metas errors p o j l a ud h df) = metas
+markMetas (Mark metas errors p o j l a ud h df rw) = metas
 
 rollBack : (t : Tc) -> (mark : Mark) -> () ! Checks
-rollBack t (Mark metas errors p o j l a ud h df) =
+rollBack t (Mark metas errors p o j l a ud h df rw) =
   let _ = T.setUndecided t (takeL ud (T.undecided t))
+  in let _ = T.setRowWants t (E.dropL (V.lengthL (T.rowWantsOf t) - rw) (T.rowWantsOf t))
   in let _ = T.setAheadUses t (E.dropL (V.lengthL (T.aheadUses t) - h) (T.aheadUses t))
   in let _ = T.setDeferred t (takeL df (T.deferred t))
   in let _ = setRef t.metas (keepMetas (M.toList (getRef t.metas)) metas M.empty)
@@ -7744,7 +7819,7 @@ seqThrough t ctx e expected =
                       in let f3 = App f2 (argument t grade2 instance)
                       in (case splitComp t (apply t cod2 instanceV) of
                         (fty3, e3) ->
-                          (case applyTo t ctx f3 fty3 found e of
+                          (case applyTo t ctx f3 fty3 found e Nil of
                             (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected))
                     _ -> notASequence t))
             _ -> notASequence t)
@@ -7798,8 +7873,8 @@ buildSeq t ctx e (nil, cons) expected =
           (case insert t ctx fc0 fty0 fu0 of
             (fc, fty, fu) ->
               let _ = (case expected of { Just ex -> expectResult t ctx fty 2 ex; Nothing -> () })
-              in (case applyTo t ctx fc fty fu head of
-                (pc, pty, pu) -> applyTo t ctx pc pty pu rest)))
+              in (case applyTo t ctx fc fty fu head Nil of
+                (pc, pty, pu) -> applyTo t ctx pc pty pu rest Nil)))
     _ -> seqCtor t ctx nil
 
 -- A constructor, as a term.
@@ -8073,7 +8148,19 @@ handleBody t ctx body clauses expected eff info =
           in (case argsM of
             Nothing -> let _ = err t "AmbiguousHandler" in failed
             Just args ->
-              let handled = keysOf ours
+              -- its row variables may stand for more of the effect, which
+              -- this handler would answer too, at its own parameters: they are
+              -- to be known to have none (see `RowWant`)
+              let _ =
+                    (case V.rowTails parts of
+                      Nil -> ()
+                      tails ->
+                        let label =
+                              (case ours of
+                                (k, l) :: Nil -> l
+                                _ -> E.vappAll t (Opaque eff info.eiName Nil) args)
+                        in T.setRowWants t (RowWant ctx (Handled label (row t (secondsOf tails))) :: T.rowWantsOf t))
+              in let handled = keysOf ours
               in let rest =
                        row t (V.appendL (notKey handled (V.rowLabels parts)) (secondsOf (V.rowTails parts)))
               in let result =
@@ -8319,6 +8406,190 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
 -- `sharedFields`), and with a grade written that keeps it to a use it makes
 -- the data type linear; and no top-level definition is of a linear type.
 -- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- A row variable beside an effect (`handlers.rs`)
+--
+-- A handler answers an operation by its name, whatever its effect's
+-- parameters, so a row has one effect of each head. A row variable beside
+-- an effect, `{State s | e}`, is then to stand for effects with no `State`
+-- in them, and what a handler of `State` handles is to have none in its row
+-- variables but the one it handles. What says a row variable has none is
+-- the type that binds it: every use of `threaded : (body : () -> a ! {State
+-- s | e}) -> ..` gives its `e` a row without a `State` (`noteRows`), so
+-- inside, `e` is known to have none (`State.beside`), and `handle body ()
+-- with ..` answers only `body`'s own. A function that says nothing of its
+-- `e`, `(f : () -> Int ! e) -> Int ! e`, may be given any row for it, so it
+-- may not handle a `State` around `f` (`RowWant`).
+-- ---------------------------------------------------------------------------
+
+-- What a function type `(name : dom) -> cod` has beside its variable, if it
+-- binds a row variable and has anything beside it: the effects of each row
+-- whose variables include it, each read where it is, under the variable
+-- and the binders inside the type it is under.
+besideIn
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (name : String)
+  -> (dom : Value)
+  -> (cod : Closure)
+  -> Maybe (List Value) ! Checks
+besideIn t ctx name dom cod =
+  case rowKind t dom of
+    Nothing -> Nothing
+    Just many ->
+      let body = quote t (ctx.lvl + 1) (apply t cod (V.vvar ctx.lvl name))
+      in let found = newRef Nil
+      in let _ =
+               C.transform (\(c : Core) (d : Int) ->
+                 (case c of
+                   Core.Row labels tails ->
+                     (let _ =
+                            (if anyTailIs tails d
+                              then setRef found (V.appendL (V.reverseL (labelsAt labels d)) (getRef found))
+                              else ())
+                      in Nothing)
+                   _ -> Nothing)) 0 body
+      in (case V.reverseL (getRef found) of
+        Nil -> Nothing
+        labels -> let under = T.bind ctx (0 - 1) name dom in Just (besideValues t under labels))
+
+anyTailIs : (tails : List Core) -> (d : Int) -> Bool
+anyTailIs Nil d = False
+anyTailIs (tail :: rest) d =
+  (case headOf tail of { Var i x -> i == d; _ -> False }) or anyTailIs rest d
+
+labelsAt : (labels : List Core) -> (d : Int) -> List (Core, Int)
+labelsAt Nil d = Nil
+labelsAt (l :: rest) d = (l, d) :: labelsAt rest d
+
+besideValues : (t : Tc) -> (under : Ctx) -> (labels : List (Core, Int)) -> List Value ! Checks
+besideValues t under Nil = Nil
+besideValues t under ((label, d) :: rest) =
+  eval t (dummies under d).env label :: besideValues t under rest
+
+isJustBeside : (m : Maybe (List Value)) -> Bool
+isJustBeside (Just vs) = True
+isJustBeside Nothing = False
+
+-- `ctx` with `n` binders more, of nothing in particular: to read what is
+-- under binders, whose variables it may mention.
+dummies : (ctx : Ctx) -> (n : Int) -> Ctx ! Div
+dummies ctx n = if n <= 0 then ctx else dummies (T.bind ctx (0 - 1) "_" Value.Error) (n - 1)
+
+-- `ty`, a type whose row variables have just been given rows: each of its
+-- rows to have one effect of each head once they are known.
+noteRows : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> () ! Checks
+noteRows t ctx ty =
+  let core = quote t ctx.lvl ty
+  in let found = newRef Nil
+  in let _ =
+           C.transform (\(c : Core) (d : Int) ->
+             (case c of
+               Core.Row labels tails -> let _ = setRef found ((c, d) :: getRef found) in Nothing
+               _ -> Nothing)) 0 core
+  in let rows = rowsAt t ctx (V.reverseL (getRef found))
+  in T.setRowWants t (RowWant ctx (Rows rows) :: T.rowWantsOf t)
+
+rowsAt : (t : Tc) -> (ctx : Ctx) -> (rs : List (Core, Int)) -> List (Value, Int) ! Checks
+rowsAt t ctx Nil = Nil
+rowsAt t ctx ((r, d) :: rest) =
+  let at = dummies ctx d in (eval t at.env r, at.lvl) :: rowsAt t ctx rest
+
+-- Each row noted, now that every row variable in it is known.
+checkRowWants : (t : Tc) -> () ! Checks
+checkRowWants t =
+  let ws = T.rowWantsOf t in let _ = T.setRowWants t Nil in rowWantsEach t (V.reverseL ws)
+
+rowWantsEach : (t : Tc) -> (ws : List RowWant) -> () ! Checks
+rowWantsEach t Nil = ()
+rowWantsEach t (RowWant ctx wanted :: rest) =
+  let _ =
+        (case wanted of
+          Rows rows -> rowsKnown t ctx rows
+          Handled label given ->
+            let r = row t (label :: given :: Nil)
+            in let _ = oneOfEachKnown t ctx r (Just label) ctx.lvl in ())
+  in rowWantsEach t rest
+
+rowsKnown : (t : Tc) -> (ctx : Ctx) -> (rows : List (Value, Int)) -> () ! Checks
+rowsKnown t ctx Nil = ()
+rowsKnown t ctx ((r, lvl) :: rest) =
+  if oneOfEachKnown t ctx r Nothing lvl then rowsKnown t ctx rest else ()
+
+-- Whether `r`, read at `lvl`, has one effect of each head (or of the head
+-- of `only`, if given), its row variables (those of `ctx`) known to have
+-- none of the heads beside them; reported if not.
+oneOfEachKnown
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (r : Value)
+  -> (only : Maybe Value)
+  -> (lvl : Int)
+  -> Bool ! Checks
+oneOfEachKnown t ctx r only lvl =
+  if rowHasError t r
+    then True
+    else let parts = rowParts t r
+         in let onlyHead = (case only of { Just l -> effectHead t l; Nothing -> Nothing })
+         in eachKnown t ctx (secondsOf (V.rowLabels parts)) (secondsOf (V.rowTails parts)) only onlyHead
+
+eachKnown
+   : (t : Tc)
+  -> (ctx : Ctx)
+  -> (labels : List Value)
+  -> (tails : List Value)
+  -> (only : Maybe Value)
+  -> (onlyHead : Maybe (Bool, Int))
+  -> Bool ! Checks
+eachKnown t ctx Nil tails only onlyHead = True
+eachKnown t ctx (x :: rest) tails only onlyHead =
+  case effectHead t x of
+    Nothing -> eachKnown t ctx rest tails only onlyHead
+    Just h ->
+      let wanted = (case only of { Nothing -> True; Just l -> headIs onlyHead h })
+      in if (if wanted then False else True)
+        then eachKnown t ctx rest tails only onlyHead
+        else if twiceIn t h (E.effectKey t x) rest
+          then let _ = err t "EffectTwice" in False
+          else if tailsKnown t ctx h tails
+            then eachKnown t ctx rest tails only onlyHead
+            else let _ = err t "MayHaveEffect" in False
+
+-- Whether another of `ys` has the head `h` but is not `x` (by its key).
+twiceIn : (t : Tc) -> (h : (Bool, Int)) -> (key : String) -> (ys : List Value) -> Bool ! Checks
+twiceIn t h key Nil = False
+twiceIn t h key (y :: rest) =
+  (headIs (effectHead t y) h and E.effectKey t y != key) or twiceIn t h key rest
+
+-- Whether each row variable of `tails` that `ctx` binds is known to have
+-- none of the head `h` (a variable the type binds itself is that type's to
+-- say).
+tailsKnown : (t : Tc) -> (ctx : Ctx) -> (h : (Bool, Int)) -> (tails : List Value) -> Bool ! Checks
+tailsKnown t ctx h Nil = True
+tailsKnown t ctx h (tail :: rest) =
+  case force t tail of
+    Rigid k n sp ->
+      if k >= ctx.lvl
+        then tailsKnown t ctx h rest
+        else (case (T.binderAt ctx k).bBeside of
+          Just known -> if anyHead t h known then tailsKnown t ctx h rest else False
+          Nothing -> False)
+    _ -> tailsKnown t ctx h rest
+
+anyHead : (t : Tc) -> (h : (Bool, Int)) -> (ls : List Value) -> Bool ! Checks
+anyHead t h Nil = False
+anyHead t h (l :: rest) = headIs (effectHead t l) h or anyHead t h rest
+
+headIs : (m : Maybe (Bool, Int)) -> (h : (Bool, Int)) -> Bool
+headIs (Just (b, u)) (c, v) = b == c and u == v
+headIs Nothing h = False
+
+-- Each of `given`, the arguments given before one whose use is `u`, held
+-- while it is computed.
+heldBefore : (t : Tc) -> (ctx : Ctx) -> (given : List Value) -> (u : Usage) -> () ! Checks
+heldBefore t ctx Nil u = ()
+heldBefore t ctx (ty :: rest) u = let _ = noteHeld t ctx ty u in heldBefore t ctx rest u
 
 -- A value of type `ty` held while what `u` is of runs (`note_held`): if
 -- that may resume an operation more than once, it is to be of no linear
