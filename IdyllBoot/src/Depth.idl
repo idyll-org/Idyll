@@ -33,11 +33,7 @@ limit = 24000
 -- laid out (newlines left out); `right` says whether an operator groups to
 -- the right.
 @pub
-tooDeepToParse
-   : (src : String)
-  -> (toks : Vector Tok)
-  -> (right : (op : String) -> Bool ! Div)
-  -> Bool ! Div
+tooDeepToParse : String -> Vector Tok -> (String -> Bool ! Div) -> Bool ! Div
 tooDeepToParse src toks right = guarded src toks right 0 (0 :: Nil) 0 0 > limit
 
 -- How deep the parser nests on the tokens from `i`, at most: an upper
@@ -48,210 +44,190 @@ tooDeepToParse src toks right = guarded src toks right 0 (0 :: Nil) 0 0 > limit
 -- operator that groups to the left is read in a loop, as an application's
 -- arguments are: what that nests is `deepest`'s to say.)
 guarded
-   : (src : String)
-  -> (toks : Vector Tok)
-  -> (right : (op : String) -> Bool ! Div)
-  -> (i : Int)
-  -> (open : List Int)
-  -> (depth : Int)
-  -> (most : Int)
+   : String
+  -> Vector Tok
+  -> (String -> Bool ! Div)
+  -> Int
+  -> List Int
+  -> Int
+  -> Int
   -> Int ! Div
-guarded src toks right i open depth most =
-  if i >= V.length toks
-    then most
-    else case V.get toks i of
+guarded src toks right i open depth most
+  | i >= V.length toks = most
+  | otherwise =
+    case V.get toks i of
       Nothing -> most
       Just t ->
         (case stepOf src t right (Tok.kind t) open depth of
           (open2, depth2) ->
             guarded src toks right (i + 1) open2 depth2 (if depth2 > most then depth2 else most))
 
-stepOf
-   : (src : String)
-  -> (t : Tok)
-  -> (right : (op : String) -> Bool ! Div)
-  -> (k : Kind)
-  -> (open : List Int)
-  -> (depth : Int)
-  -> (List Int, Int) ! Div
-stepOf src t right k open depth =
-  if k == LParen or k == LBrace or k == LBracket or k == VLBrace or k == InterpStart
-    then (0 :: open, depth + 1)
-    else if k == RParen or k == RBrace or k == RBracket or k == VRBrace or k == InterpEnd
-      then (case open of
-        n :: Nil -> (open, depth)
-        n :: rest -> (rest, depth - 1 - n)
-        Nil -> (open, depth))
-      else if k == Comma or k == Semi or k == VSemi or k == InterpMid
-        then (case open of
-          n :: rest -> (0 :: rest, depth - n)
-          Nil -> (open, depth))
-        else if nests k or (isOperator k and right (opText src t))
-          then (case open of
-            n :: rest -> ((n + 1) :: rest, depth + 1)
-            Nil -> (open, depth))
-          else (open, depth)
+stepOf : String -> Tok -> (String -> Bool ! Div) -> Kind -> List Int -> Int -> (List Int, Int) ! Div
+stepOf src t right k open depth
+  | k == LParen or k == LBrace or k == LBracket or k == VLBrace or k == InterpStart =
+    (0 :: open, depth + 1)
+  | k == RParen or k == RBrace or k == RBracket or k == VRBrace or k == InterpEnd =
+    case open of
+      n :: Nil -> (open, depth)
+      n :: rest -> (rest, depth - 1 - n)
+      Nil -> (open, depth)
+  | k == Comma or k == Semi or k == VSemi or k == InterpMid =
+    case open of
+      n :: rest -> (0 :: rest, depth - n)
+      Nil -> (open, depth)
+  | nests k or (isOperator k and right (opText src t)) =
+    case open of
+      n :: rest -> ((n + 1) :: rest, depth + 1)
+      Nil -> (open, depth)
+  | otherwise = (open, depth)
 
-nests : (k : Kind) -> Bool
+nests : Kind -> Bool
 nests k =
   k == If or k == Let or k == Case or k == Handle or k == BackSlash or k == RArrow or k == RFatArrow or k == Colon or k == Bang or k == And or k == Or
 
-isOperator : (k : Kind) -> Bool
+isOperator : Kind -> Bool
 isOperator k = k == Op or k == ConOp or k == Backtick
 
 -- An operator's name: a backticked name without its backticks.
-opText : (src : String) -> (t : Tok) -> String
-opText src t =
-  if Tok.kind t == Backtick
-    then stringSlice src (t.start + 1) (t.stop - 1)
-    else stringSlice src t.start t.stop
+opText : String -> Tok -> String
+opText src t
+  | Tok.kind t == Backtick = stringSlice src (t.start + 1) (t.stop - 1)
+  | otherwise = stringSlice src t.start t.stop
 
 -- One node of a program, to be measured.
 data Node = Term Term | Pat Pat
 
 -- Whether `program` nests deeper than `limit`.
 @pub
-tooDeep : (program : Program) -> Bool ! Div
+tooDeep : Program -> Bool ! Div
 tooDeep program = walk (pushProgram program Nil) 0 > limit
 
 -- How deep what is in `todo` nests, each at the depth it is at, deeper
 -- than `most`.
-walk : (todo : List (Node, Int)) -> (most : Int) -> Int ! Div
+walk : List (Node, Int) -> Int -> Int ! Div
 walk Nil most = most
 walk ((node, depth) :: rest) most =
   case children node (depth + 1) rest of
     (todo, more) -> let here = depth + 1 + more in walk todo (if here > most then here else most)
 
 -- The same of each of `xs`, at `depth`.
-terms : (xs : List Term) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+terms : List Term -> Int -> List (Node, Int) -> List (Node, Int)
 terms Nil depth todo = todo
 terms (x :: rest) depth todo = terms rest depth ((Node.Term x, depth) :: todo)
 
-pats : (xs : List Pat) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+pats : List Pat -> Int -> List (Node, Int) -> List (Node, Int)
 pats Nil depth todo = todo
 pats (x :: rest) depth todo = pats rest depth ((Node.Pat x, depth) :: todo)
 
-maybeTerm : (m : Maybe Term) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+maybeTerm : Maybe Term -> Int -> List (Node, Int) -> List (Node, Int)
 maybeTerm (Just x) depth todo = (Node.Term x, depth) :: todo
 maybeTerm Nothing depth todo = todo
 
-fieldTerms
-   : (xs : List (String, Term))
-  -> (depth : Int)
-  -> (todo : List (Node, Int))
-  -> List (Node, Int)
+fieldTerms : List (String, Term) -> Int -> List (Node, Int) -> List (Node, Int)
 fieldTerms Nil depth todo = todo
 fieldTerms ((x, e) :: rest) depth todo = fieldTerms rest depth ((Node.Term e, depth) :: todo)
 
-fieldPats
-   : (xs : List (String, Pat))
-  -> (depth : Int)
-  -> (todo : List (Node, Int))
-  -> List (Node, Int)
+fieldPats : List (String, Pat) -> Int -> List (Node, Int) -> List (Node, Int)
 fieldPats Nil depth todo = todo
 fieldPats ((x, p) :: rest) depth todo = fieldPats rest depth ((Node.Pat p, depth) :: todo)
 
 -- A sequence's elements, built with its constructors: each inside the one
 -- before it.
-seqTerms : (xs : List Term) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+seqTerms : List Term -> Int -> List (Node, Int) -> List (Node, Int)
 seqTerms Nil depth todo = todo
 seqTerms (x :: rest) depth todo = seqTerms rest (depth + 1) ((Node.Term x, depth) :: todo)
 
-seqPats : (xs : List Pat) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+seqPats : List Pat -> Int -> List (Node, Int) -> List (Node, Int)
 seqPats Nil depth todo = todo
 seqPats (x :: rest) depth todo = seqPats rest (depth + 1) ((Node.Pat x, depth) :: todo)
 
-lengthOf : {a : Type} -> (xs : List a) -> (n : Int) -> Int
+lengthOf : {a : Type} -> List a -> Int -> Int
 lengthOf Nil n = n
 lengthOf (x :: rest) n = lengthOf rest (n + 1)
 
-pushProgram : (program : Program) -> (todo : List (Node, Int)) -> List (Node, Int) ! Div
+pushProgram : Program -> List (Node, Int) -> List (Node, Int) ! Div
 pushProgram program todo =
   modulesOf program.modules (bodyOf program (declsOf program.decls (effectsOf program.effects (datasOf program.datas todo))))
 
-bodyOf : (program : Program) -> (todo : List (Node, Int)) -> List (Node, Int)
+bodyOf : Program -> List (Node, Int) -> List (Node, Int)
 bodyOf program todo = maybeTerm program.body 0 todo
 
-modulesOf : (ms : List (String, Program)) -> (todo : List (Node, Int)) -> List (Node, Int) ! Div
+modulesOf : List (String, Program) -> List (Node, Int) -> List (Node, Int) ! Div
 modulesOf Nil todo = todo
 modulesOf ((x, m) :: rest) todo = modulesOf rest (pushProgram m todo)
 
-kinds : (ps : List (String, Maybe Term)) -> (todo : List (Node, Int)) -> List (Node, Int)
+kinds : List (String, Maybe Term) -> List (Node, Int) -> List (Node, Int)
 kinds Nil todo = todo
 kinds ((x, k) :: rest) todo = kinds rest (maybeTerm k 0 todo)
 
-datasOf : (ds : List Data) -> (todo : List (Node, Int)) -> List (Node, Int)
+datasOf : List Data -> List (Node, Int) -> List (Node, Int)
 datasOf Nil todo = todo
 datasOf (d :: rest) todo =
   datasOf rest (ctorsOf d.ctors (maybeTerm d.kind 0 (kinds d.dparams todo)))
 
-ctorsOf : (cs : List (String, Ctor)) -> (todo : List (Node, Int)) -> List (Node, Int)
+ctorsOf : List (String, Ctor) -> List (Node, Int) -> List (Node, Int)
 ctorsOf Nil todo = todo
 ctorsOf ((x, Ctor.Fields fields) :: rest) todo = ctorsOf rest (terms fields 0 todo)
 ctorsOf ((x, Ctor.Sig ty) :: rest) todo = ctorsOf rest ((Node.Term ty, 0) :: todo)
 
-effectsOf : (es : List Effect) -> (todo : List (Node, Int)) -> List (Node, Int)
+effectsOf : List Effect -> List (Node, Int) -> List (Node, Int)
 effectsOf Nil todo = todo
 effectsOf (e :: rest) todo = effectsOf rest (opsOf e.ops (kinds e.eparams todo))
 
-opsOf : (os : List OpSig) -> (todo : List (Node, Int)) -> List (Node, Int)
+opsOf : List OpSig -> List (Node, Int) -> List (Node, Int)
 opsOf Nil todo = todo
 opsOf (OpSig.OpSig x many ty :: rest) todo = opsOf rest ((Node.Term ty, 0) :: todo)
 
-declsOf : (ds : List Decl) -> (todo : List (Node, Int)) -> List (Node, Int)
+declsOf : List Decl -> List (Node, Int) -> List (Node, Int)
 declsOf Nil todo = todo
 declsOf (d :: rest) todo = declsOf rest (decl d 0 todo)
 
-declsAt : (ds : List Decl) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+declsAt : List Decl -> Int -> List (Node, Int) -> List (Node, Int)
 declsAt Nil depth todo = todo
 declsAt (d :: rest) depth todo = declsAt rest depth (decl d depth todo)
 
-decl : (d : Decl) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+decl : Decl -> Int -> List (Node, Int) -> List (Node, Int)
 decl (Decl.Sig x t) depth todo = (Node.Term t, depth) :: todo
 decl (Decl.Native x t) depth todo = (Node.Term t, depth) :: todo
 decl (Decl.Def x ps ty rhs) depth todo = rhsOf rhs depth (maybeTerm ty depth (pats ps depth todo))
 
-rhsOf : (rhs : Rhs) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+rhsOf : Rhs -> Int -> List (Node, Int) -> List (Node, Int)
 rhsOf (Rhs.Plain e) depth todo = (Node.Term e, depth) :: todo
 rhsOf (Rhs.Guarded guards) depth todo = guardsOf guards depth todo
 rhsOf Rhs.Impossible depth todo = todo
 rhsOf (Rhs.With e clauses) depth todo = withsOf clauses depth ((Node.Term e, depth) :: todo)
 
 -- (tried in turn: each nests in the one before)
-guardsOf
-   : (gs : List (Term, Term))
-  -> (depth : Int)
-  -> (todo : List (Node, Int))
-  -> List (Node, Int)
+guardsOf : List (Term, Term) -> Int -> List (Node, Int) -> List (Node, Int)
 guardsOf Nil depth todo = todo
 guardsOf ((g, e) :: rest) depth todo =
   guardsOf rest (depth + 1) ((Node.Term e, depth) :: (Node.Term g, depth) :: todo)
 
-withsOf : (cs : List WithClause) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+withsOf : List WithClause -> Int -> List (Node, Int) -> List (Node, Int)
 withsOf Nil depth todo = todo
 withsOf (WithClause.WithClause lhs w rhs :: rest) depth todo =
   let before = (case lhs of { Just (x, ps) -> pats ps depth todo; Nothing -> todo })
   in withsOf rest depth (rhsOf rhs depth ((Node.Pat w, depth) :: before))
 
-param : (p : Param) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+param : Param -> Int -> List (Node, Int) -> List (Node, Int)
 param (Param.Param x unboxed grade ty) depth todo = maybeTerm ty depth (gradeOf grade depth todo)
 
-params : (ps : List Param) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+params : List Param -> Int -> List (Node, Int) -> List (Node, Int)
 params Nil depth todo = todo
 params (p :: rest) depth todo = params rest depth (param p depth todo)
 
-gradeOf : (g : Maybe Grade) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+gradeOf : Maybe Grade -> Int -> List (Node, Int) -> List (Node, Int)
 gradeOf (Just (Grade.Grade subject inType)) depth todo =
   maybeTerm inType depth ((Node.Term subject, depth) :: todo)
 gradeOf Nothing depth todo = todo
 
 -- What is in a node, pushed at `depth`; and how much deeper than `depth` a
 -- list of what it holds nests, which a sequence's elements do.
-children : (node : Node) -> (depth : Int) -> (todo : List (Node, Int)) -> (List (Node, Int), Int)
+children : Node -> Int -> List (Node, Int) -> (List (Node, Int), Int)
 children (Node.Term t) depth todo = termChildren t depth todo
 children (Node.Pat p) depth todo = patChildren p depth todo
 
-termChildren : (t : Term) -> (depth : Int) -> (todo : List (Node, Int)) -> (List (Node, Int), Int)
+termChildren : Term -> Int -> List (Node, Int) -> (List (Node, Int), Int)
 termChildren t depth todo =
   case t of
     Term.Pi x icit grade dom cod ->
@@ -279,34 +255,30 @@ termChildren t depth todo =
     Term.Cocase alts -> (coAltsOf alts depth todo, 0)
     _ -> (todo, 0)
 
-two : (a : Term) -> (b : Term) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+two : Term -> Term -> Int -> List (Node, Int) -> List (Node, Int)
 two a b depth todo = (Node.Term b, depth) :: (Node.Term a, depth) :: todo
 
-equations
-   : (eqs : List (List Pat, Rhs))
-  -> (depth : Int)
-  -> (todo : List (Node, Int))
-  -> List (Node, Int)
+equations : List (List Pat, Rhs) -> Int -> List (Node, Int) -> List (Node, Int)
 equations Nil depth todo = todo
 equations ((ps, rhs) :: rest) depth todo =
   equations rest depth (rhsOf rhs depth (pats ps depth todo))
 
-altsOf : (alts : List Alt) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+altsOf : List Alt -> Int -> List (Node, Int) -> List (Node, Int)
 altsOf Nil depth todo = todo
 altsOf (Alt.Alt p rhs :: rest) depth todo =
   altsOf rest depth (rhsOf rhs depth ((Node.Pat p, depth) :: todo))
 
-coAltsOf : (alts : List CoAlt) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+coAltsOf : List CoAlt -> Int -> List (Node, Int) -> List (Node, Int)
 coAltsOf Nil depth todo = todo
 coAltsOf (CoAlt.CoAlt d ps rhs :: rest) depth todo =
   coAltsOf rest depth (rhsOf rhs depth (pats ps depth todo))
 
-clausesOf : (cs : List Clause) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+clausesOf : List Clause -> Int -> List (Node, Int) -> List (Node, Int)
 clausesOf Nil depth todo = todo
 clausesOf (Clause.Clause op ps body :: rest) depth todo =
   clausesOf rest depth (params ps depth ((Node.Term body, depth) :: todo))
 
-patChildren : (p : Pat) -> (depth : Int) -> (todo : List (Node, Int)) -> (List (Node, Int), Int)
+patChildren : Pat -> Int -> List (Node, Int) -> (List (Node, Int), Int)
 patChildren p depth todo =
   case p of
     Pat.Bind q -> (param q depth todo, 0)

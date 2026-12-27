@@ -42,18 +42,20 @@ use Std.String as S
 -- ---------------------------------------------------------------------------
 
 @pub
-force : (t : Tc) -> (v : Value) -> Value ! Checks
+force : Tc -> Value -> Value ! Checks
 force t v = forceHead t v True
 
 -- A definition that would unfold kept by its name.
 @pub
-forceNamed : (t : Tc) -> (v : Value) -> Value ! Checks
+forceNamed : Tc -> Value -> Value ! Checks
 forceNamed t v = forceHead t v False
 
-forceHead : (t : Tc) -> (v : Value) -> (unfold : Bool) -> Value ! Checks
+forceHead : Tc -> Value -> Bool -> Value ! Checks
 forceHead t v unfold =
   case v of
-    Shared i w -> if unfold then forceShared t i w else forceHead t w False
+    Shared i w
+      | unfold -> forceShared t i w
+      | otherwise -> forceHead t w False
     Flex m sp ->
       (case T.metaEntry t m of
         Solved sol info -> forceHead t (applySpine t sol sp) unfold
@@ -66,19 +68,22 @@ forceHead t v unfold =
       (case force t h of
         Prim p args -> v
         -- a sum of atoms alone, which no `case` can choose on
-        Value.Nat s ->
-          if V.natConstant s == 0 and V.natHasAtoms s
-            then v
-            else forceHead t (applySpine t h sp) unfold
+        Value.Nat s
+          | V.natConstant s == 0 and V.natHasAtoms s -> v
+          | otherwise -> forceHead t (applySpine t h sp) unfold
         _ -> forceHead t (applySpine t h sp) unfold)
     -- a natural number whose atoms have since been solved
-    Value.Nat s -> if natIsStale t s then V.natValue (renat t s) else v
+    Value.Nat s
+      | natIsStale t s -> V.natValue (renat t s)
+      | otherwise -> v
     Value.Grade p -> V.polyValue (renormalise t p)
     GradeRange lo hi -> gradeRange t lo hi
     Value.Value.Row r -> row t (rowItems r)
     Comp ty e ->
       (case force t e of
-        Value.Value.Row r -> if V.rowIsEmpty r then forceHead t ty unfold else v
+        Value.Value.Row r
+          | V.rowIsEmpty r -> forceHead t ty unfold
+          | otherwise -> v
         _ -> v)
     Opaque u n sp ->
       -- a constructor of natural numbers, or their addition: a sum
@@ -102,23 +107,25 @@ forceHead t v unfold =
     Unsup why -> let _ = T.unsupported t why in v
     _ -> v
 
-rowItems : (r : Row) -> List Value
+rowItems : Row -> List Value
 rowItems r = V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r))
 
 @pub
-secondsOf : (ps : List (String, Value)) -> List Value
+secondsOf : List (String, Value) -> List Value
 secondsOf Nil = Nil
 secondsOf ((k, v) :: rest) = v :: secondsOf rest
 
 -- A saturated primitive whose arguments are all literals, computed.
-reducePrim : (t : Tc) -> (p : Int) -> (args : List Value) -> Maybe Value ! Checks
+reducePrim : Tc -> Int -> List Value -> Maybe Value ! Checks
 reducePrim t p args =
   case args of -- (the first that is not a literal settles it: the second is not forced)
     a :: b :: Nil ->
       (case force t a of
         Value.Lit (Str x) ->
           (case force t b of
-            Value.Lit (Str y) -> if p == 7 then Just (Value.Lit (Str (x ++ y))) else Nothing
+            Value.Lit (Str y)
+              | p == 7 -> Just (Value.Lit (Str (x ++ y)))
+              | otherwise -> Nothing
             _ -> Nothing)
         Value.Lit (Lit.Int x) ->
           (case force t b of
@@ -127,32 +134,27 @@ reducePrim t p args =
         _ -> Nothing)
     _ -> Nothing
 
-onInts : (p : Int) -> (a : Int) -> (b : Int) -> Maybe Value
-onInts p a b =
-  if p == 0
-    then Just (Value.Lit (Lit.Int (a + b)))
-    else if p == 1
-      then Just (Value.Lit (Lit.Int (a * b)))
-      else if p == 2
-        then Just (Value.Lit (Lit.Int (a - b)))
-        else if p == 3
-          then (if b == 0 then Nothing else Just (Value.Lit (Lit.Int (a / b))))
-          else if p == 4
-            then (if b == 0 then Nothing else Just (Value.Lit (Lit.Int (a % b))))
-            else if p == 5
-              then Just (Value.Lit (Lit.Bool (a < b)))
-              else if p == 6 then Just (Value.Lit (Lit.Bool (a == b))) else Nothing
+onInts : Int -> Int -> Int -> Maybe Value
+onInts p a b
+  | p == 0 = Just (Value.Lit (Lit.Int (a + b)))
+  | p == 1 = Just (Value.Lit (Lit.Int (a * b)))
+  | p == 2 = Just (Value.Lit (Lit.Int (a - b)))
+  | p == 3 = if b == 0 then Nothing else Just (Value.Lit (Lit.Int (a / b)))
+  | p == 4 = if b == 0 then Nothing else Just (Value.Lit (Lit.Int (a % b)))
+  | p == 5 = Just (Value.Lit (Lit.Bool (a < b)))
+  | p == 6 = Just (Value.Lit (Lit.Bool (a == b)))
+  | otherwise = Nothing
 
 -- ---------------------------------------------------------------------------
 -- Evaluation
 -- ---------------------------------------------------------------------------
 
 @pub
-apply : (t : Tc) -> (cl : Closure) -> (v : Value) -> Value ! Checks
+apply : Tc -> Closure -> Value -> Value ! Checks
 apply t (Closure env body) v = eval t (v :: env) body
 
 @pub
-vapp : (t : Tc) -> (f : Value) -> (a : Value) -> Value ! Checks
+vapp : Tc -> Value -> Value -> Value ! Checks
 vapp t f a =
   case f of
     Shared i g -> appShared t i g a
@@ -161,17 +163,17 @@ vapp t f a =
     -- observes (written `D x`, or partly applied and given it later)
     Opaque u n sp
       | isDtorAt t u sp -> vproj t a u n
-    Prim p args ->
-      (if V.lengthL args < 2
-        then let args2 = V.snoc args a
-             in (case reducePrim t p args2 of { Just r -> r; Nothing -> Prim p args2 })
-        else stuck f (App a))
+    Prim p args
+      | V.lengthL args < 2 ->
+        let args2 = V.snoc args a
+        in (case reducePrim t p args2 of { Just r -> r; Nothing -> Prim p args2 })
+      | otherwise -> stuck f (App a)
     _ -> stuckOn f (App a) (\(g : Value) -> vapp t g a)
 
 -- Whether `u` is a destructor given all its type's parameters, as `sp` has
 -- them.
 @pub
-isDtorAt : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Bool ! Checks
+isDtorAt : Tc -> Int -> List Elim -> Bool ! Checks
 isDtorAt t u sp =
   case T.dtorInfo t u of
     Just d -> d.diParams == V.lengthL sp
@@ -180,7 +182,7 @@ isDtorAt t u sp =
 -- `v.D`: what the method for `D` gives, if `v` is a `cocase`; otherwise the
 -- observation waits on the stuck head.
 @pub
-vproj : (t : Tc) -> (v0 : Value) -> (d : Int) -> (name : String) -> Value ! Checks
+vproj : Tc -> Value -> Int -> String -> Value ! Checks
 vproj t v0 d name =
   case force t v0 of
     Value.Cocase env ms ->
@@ -194,12 +196,14 @@ vproj t v0 d name =
 
 -- The body of the method for the destructor `d`.
 @pub
-methodBody : (d : Int) -> (ms : List CoMethod) -> Maybe Core
+methodBody : Int -> List CoMethod -> Maybe Core
 methodBody d Nil = Nothing
-methodBody d (CoMethod u n body :: rest) = if u == d then Just body else methodBody d rest
+methodBody d (CoMethod u n body :: rest)
+  | u == d = Just body
+  | otherwise = methodBody d rest
 
 @pub
-vunbox : (t : Tc) -> (v : Value) -> Value ! Checks
+vunbox : Tc -> Value -> Value ! Checks
 vunbox t v =
   case v of
     Shared i w -> vunbox t w
@@ -207,7 +211,7 @@ vunbox t v =
     _ -> stuckOn v Unbox (\(g : Value) -> vunbox t g)
 
 -- An elimination on a stuck head; on anything else, an error (reported).
-stuck : (head : Value) -> (e : Elim) -> Value
+stuck : Value -> Elim -> Value
 stuck head e =
   case head of
     Flex m sp -> Flex m (V.snoc sp e)
@@ -224,7 +228,7 @@ stuck head e =
     _ -> Value.Error
 
 @pub
-applySpine : (t : Tc) -> (head : Value) -> (sp : List Elim) -> Value ! Checks
+applySpine : Tc -> Value -> List Elim -> Value ! Checks
 applySpine t head Nil = head
 applySpine t head (e :: rest) =
   case e of -- (a run of arguments at once: see `vappAll`)
@@ -237,12 +241,12 @@ applySpine t head (e :: rest) =
 
 -- The arguments a spine starts with, after `acc` (latest first), and what
 -- is after them.
-argumentsOf : (sp : List Elim) -> (acc : List Value) -> (List Value, List Elim)
+argumentsOf : List Elim -> List Value -> (List Value, List Elim)
 argumentsOf (App a :: rest) acc = argumentsOf rest (a :: acc)
 argumentsOf sp acc = (V.reverseL acc, sp)
 
 @pub
-eval : (t : Tc) -> (env : List Value) -> (c : Core) -> Value ! Checks
+eval : Tc -> List Value -> Core -> Value ! Checks
 eval t env c =
   case c of
     Core.Universe n -> Universe n
@@ -263,11 +267,11 @@ eval t env c =
     Core.Pi name icit g it dom cod ->
       Pi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
     Core.Lam x b -> Lam x (Closure env b)
-    Core.App f a ->
-      if judgingNow t
-        then evalApps t env c
-        else (case calledWith c Nil of {
-          (head, args) -> vappAll t (eval t env head) (evalAll t env args) })
+    Core.App f a
+      | judgingNow t -> evalApps t env c
+      | otherwise ->
+        case calledWith c Nil of {
+          (head, args) -> vappAll t (eval t env head) (evalAll t env args) }
     Core.BoxTy g a -> BoxTy (eval t env g) (eval t env a)
     GradeLit g -> V.polyValue (V.polyConstant g)
     GradeAdd a b -> V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
@@ -283,52 +287,52 @@ eval t env c =
     Core.Proj e d n -> vproj t (eval t env e) d n
     Core.Case s alts ->
       let sv = eval t env s
-      in let v = vcase t sv env alts
+          v = vcase t sv env alts
       in if mayRun t env s and isChosen t sv then keptFirst t sv v else v
     Let x e body ->
       let slot = letSlot t env e
-      in let v = eval t (slot :: env) body
+          v = eval t (slot :: env) body
       in (case (getRef t.opening, mayRun t env e) of
         (Nil, True) -> keptFirst t (slotValue t (slot :: Nil) 0) v
         _ -> v)
 
 -- An application, while a group is judged (`eval.rs`'s `eval_apps`): what
 -- the function is given and may throw away is run all the same.
-evalApps : (t : Tc) -> (env : List Value) -> (c : Core) -> Value ! Checks
+evalApps : Tc -> List Value -> Core -> Value ! Checks
 evalApps t env c =
   case aroundTaken t (calledWith c Nil) of
     (head, args) ->
       let f =
             (case (head, args) of -- (given what is around it already)
-              (Core.Opaque u n, a :: more) ->
-                if coreIsAround a then Opaque u n Nil else eval t env head
+              (Core.Opaque u n, a :: more)
+                | coreIsAround a -> Opaque u n Nil
+                | otherwise -> eval t env head
               _ -> eval t env head)
       in if mayDiscard t f and anyMayRun t env args
         then let given = evalAll t env args
-             in let v = vappAll t f given
+                 v = vappAll t f given
              in if waitsOn f v (V.lengthL given)
                then v
                else keptRan t env (V.reverseL (zipVC given args)) v
         else vappAll t f (evalAll t env args)
 
 -- (what a definition is given for the types' sake is left out)
-aroundTaken : (t : Tc) -> (called : (Core, List Core)) -> (Core, List Core) ! Checks
-aroundTaken t (Core.Opaque u n, a :: more) =
-  if coreIsAround a
-    then (Core.Opaque u n, a :: more)
-    else (Core.Opaque u n, dropN (givenAround t u) (a :: more))
+aroundTaken : Tc -> (Core, List Core) -> (Core, List Core) ! Checks
+aroundTaken t (Core.Opaque u n, a :: more)
+  | coreIsAround a = (Core.Opaque u n, a :: more)
+  | otherwise = (Core.Opaque u n, dropN (givenAround t u) (a :: more))
 aroundTaken t called = called
 
-calledWith : (c : Core) -> (args : List Core) -> (Core, List Core)
+calledWith : Core -> List Core -> (Core, List Core)
 calledWith (Core.App f a) args = calledWith f (a :: args)
 calledWith c args = (c, args)
 
-anyMayRun : (t : Tc) -> (env : List Value) -> (cs : List Core) -> Bool ! Checks
+anyMayRun : Tc -> List Value -> List Core -> Bool ! Checks
 anyMayRun t env Nil = False
 anyMayRun t env (c :: rest) = mayRun t env c or anyMayRun t env rest
 
 @pub
-vappAll : (t : Tc) -> (f : Value) -> (vs : List Value) -> Value ! Checks
+vappAll : Tc -> Value -> List Value -> Value ! Checks
 vappAll t f Nil = f
 vappAll t f (v :: rest) =
   -- a head that is stuck takes all that are left in one spine, rather than
@@ -345,20 +349,15 @@ vappAll t f (v :: rest) =
     Stuck h sp -> Stuck h (V.appendL sp (argumentsAll (v :: rest)))
     _ -> vappAll t (vapp t f v) rest
 
-argumentsAll : (vs : List Value) -> List Elim
+argumentsAll : List Value -> List Elim
 argumentsAll Nil = Nil
 argumentsAll (v :: rest) = App v :: argumentsAll rest
 
-zipVC : (vs : List Value) -> (cs : List Core) -> List (Value, Core)
+zipVC : List Value -> List Core -> List (Value, Core)
 zipVC (v :: vs) (c :: cs) = (v, c) :: zipVC vs cs
 zipVC vs cs = Nil
 
-keptRan
-   : (t : Tc)
-  -> (env : List Value)
-  -> (ran : List (Value, Core))
-  -> (v : Value)
-  -> Value ! Checks
+keptRan : Tc -> List Value -> List (Value, Core) -> Value -> Value ! Checks
 keptRan t env Nil v = v
 keptRan t env ((g, a) :: rest) v =
   keptRan t env rest (if mayRun t env a then keptFirst t g v else v)
@@ -366,7 +365,7 @@ keptRan t env ((g, a) :: rest) v =
 -- What an environment holds for a `let` of `e`: its value, worked out
 -- when it is asked for (`delayed`); but at once while instances are opened
 -- (`opened`), when it would be worked out again each time it is.
-letSlot : (t : Tc) -> (env : List Value) -> (e : Core) -> Value ! Checks
+letSlot : Tc -> List Value -> Core -> Value ! Checks
 letSlot t env e =
   case getRef t.opening of
     Nil -> delayed t env e
@@ -380,12 +379,12 @@ letSlot t env e =
 -- been at once, as `force` sees it: outside a trial, solutions only
 -- accumulate.
 @pub
-delayed : (t : Tc) -> (env : List Value) -> (rhs : Core) -> Value ! Checks
+delayed : Tc -> List Value -> Core -> Value ! Checks
 delayed t env rhs = Delayed (T.nextDelayed t) rhs env
 
 -- The value of the slot `i` in `env`: a `let`'s worked out.
 @pub
-slotValue : (t : Tc) -> (env : List Value) -> (i : Int) -> Value ! Checks
+slotValue : Tc -> List Value -> Int -> Value ! Checks
 slotValue t env i =
   case V.envGet env i of
     Delayed n rhs denv -> delayedValue t n rhs denv
@@ -393,25 +392,25 @@ slotValue t env i =
 
 -- The value of the slot at level `l` of `ctx`.
 @pub
-valueAt : (t : Tc) -> (ctx : Ctx) -> (l : Int) -> Value ! Checks
+valueAt : Tc -> Ctx -> Int -> Value ! Checks
 valueAt t ctx l = slotValue t ctx.env (ctx.lvl - l - 1)
 
 -- The value of the `let` `n`, of `rhs` in `env`: what it was worked out to
 -- before, or worked out now and kept (not while instances are opened,
 -- which changes what it is).
-delayedValue : (t : Tc) -> (n : Int) -> (rhs : Core) -> (env : List Value) -> Value ! Checks
+delayedValue : Tc -> Int -> Core -> List Value -> Value ! Checks
 delayedValue t n rhs env =
   case M.lookup n (T.delayedOf t) of
     Just v -> v
     Nothing ->
       let v = eval t env rhs
-      in let _ =
-               (case getRef t.opening of
-                 Nil -> T.setDelayed t (M.insert n v (T.delayedOf t))
-                 _ -> ())
+          _ =
+            (case getRef t.opening of
+              Nil -> T.setDelayed t (M.insert n v (T.delayedOf t))
+              _ -> ())
       in v
 
-evalAll : (t : Tc) -> (env : List Value) -> (cs : List Core) -> List Value ! Checks
+evalAll : Tc -> List Value -> List Core -> List Value ! Checks
 evalAll t env Nil = Nil
 evalAll t env (c :: rest) = eval t env c :: evalAll t env rest
 
@@ -422,13 +421,13 @@ evalAll t env (c :: rest) = eval t env c :: evalAll t env rest
 -- A value read back into Core, in a context of `l` slots; solved metas
 -- expanded on the way.
 @pub
-quote : (t : Tc) -> (l : Int) -> (v : Value) -> Core ! Checks
+quote : Tc -> Int -> Value -> Core ! Checks
 quote t l v =
   case v of
     Shared i w -> quoteShared t l i w
     _ -> quoteOnce t l v
 
-quoteOnce : (t : Tc) -> (l : Int) -> (v : Value) -> Core ! Checks
+quoteOnce : Tc -> Int -> Value -> Core ! Checks
 quoteOnce t l v =
   case force t v of
     Shared i w -> quote t l w
@@ -470,36 +469,26 @@ quoteOnce t l v =
     Value.Value.Row r ->
       Core.Row (quoteAll t l (secondsOf (V.rowLabels r))) (quoteAll t l (secondsOf (V.rowTails r)))
 
-quoteOps
-   : (t : Tc)
-  -> (l : Int)
-  -> (env : List Value)
-  -> (ops : List OpClause)
-  -> List OpClause ! Checks
+quoteOps : Tc -> Int -> List Value -> List OpClause -> List OpClause ! Checks
 quoteOps t l env Nil = Nil
 quoteOps t l env (OpClause o n e b :: rest) =
   OpClause o n e (quote t l (eval t env b)) :: quoteOps t l env rest
 
-quoteMethods
-   : (t : Tc)
-  -> (l : Int)
-  -> (env : List Value)
-  -> (ms : List CoMethod)
-  -> List CoMethod ! Checks
+quoteMethods : Tc -> Int -> List Value -> List CoMethod -> List CoMethod ! Checks
 quoteMethods t l env Nil = Nil
 quoteMethods t l env (CoMethod u n b :: rest) =
   CoMethod u n (quote t l (eval t env b)) :: quoteMethods t l env rest
 
 @pub
-quoteAll : (t : Tc) -> (l : Int) -> (vs : List Value) -> List Core ! Checks
+quoteAll : Tc -> Int -> List Value -> List Core ! Checks
 quoteAll t l Nil = Nil
 quoteAll t l (v :: rest) = quote t l v :: quoteAll t l rest
 
-quoteArgs : (t : Tc) -> (l : Int) -> (acc : Core) -> (args : List Value) -> Core ! Checks
+quoteArgs : Tc -> Int -> Core -> List Value -> Core ! Checks
 quoteArgs t l acc Nil = acc
 quoteArgs t l acc (a :: rest) = quoteArgs t l (Core.App acc (quote t l a)) rest
 
-quoteSpine : (t : Tc) -> (l : Int) -> (head : Core) -> (sp : List Elim) -> Core ! Checks
+quoteSpine : Tc -> Int -> Core -> List Elim -> Core ! Checks
 quoteSpine t l head Nil = head
 quoteSpine t l head (e :: rest) =
   case e of
@@ -508,12 +497,7 @@ quoteSpine t l head (e :: rest) =
     Case env alts -> quoteSpine t l (Core.Case head (quoteAlts t l env alts)) rest
     Proj d n -> quoteSpine t l (Core.Proj head d n) rest
 
-quoteAlts
-   : (t : Tc)
-  -> (l : Int)
-  -> (env : List Value)
-  -> (alts : List CaseAlt)
-  -> List CaseAlt ! Checks
+quoteAlts : Tc -> Int -> List Value -> List CaseAlt -> List CaseAlt ! Checks
 quoteAlts t l env Nil = Nil
 quoteAlts t l env (CaseAlt h name vs body :: rest) =
   let inner = pushVars env vs l
@@ -521,7 +505,7 @@ quoteAlts t l env (CaseAlt h name vs body :: rest) =
 
 -- The environment with a fresh variable for each name, from level `l`.
 @pub
-pushVars : (env : List Value) -> (vs : List String) -> (l : Int) -> List Value
+pushVars : List Value -> List String -> Int -> List Value
 pushVars env Nil l = env
 pushVars env (x :: rest) l = pushVars (V.vvar l x :: env) rest (l + 1)
 
@@ -532,7 +516,7 @@ pushVars env (x :: rest) l = pushVars (V.vvar l x :: env) rest (l + 1)
 -- `case v of alts`: the alternative for `v`'s constructor, its fields for
 -- its variables; or, if `v` is no constructor yet, waiting.
 @pub
-vcase : (t : Tc) -> (v0 : Value) -> (env : List Value) -> (alts : List CaseAlt) -> Value ! Checks
+vcase : Tc -> Value -> List Value -> List CaseAlt -> Value ! Checks
 vcase t v0 env alts =
   let v = force t v0
   in case choose t v alts of
@@ -542,13 +526,13 @@ vcase t v0 env alts =
         Just record -> vcase t record env alts
         Nothing -> stuckOn v (Case env alts) (\(g : Value) -> vcase t g env alts))
 
-pushAll : (env : List Value) -> (vs : List Value) -> List Value
+pushAll : List Value -> List Value -> List Value
 pushAll env Nil = env
 pushAll env (v :: rest) = pushAll (v :: env) rest
 
 -- The alternative for a value, and the values of its variables.
 @pub
-choose : (t : Tc) -> (v : Value) -> (alts : List CaseAlt) -> Maybe (Core, List Value) ! Checks
+choose : Tc -> Value -> List CaseAlt -> Maybe (Core, List Value) ! Checks
 choose t v alts =
   case v of
     Value.Lit (Lit.Bool b) -> findBool b alts
@@ -559,8 +543,9 @@ choose t v alts =
           (case findCon u alts of
             Just (vs, body) ->
               (case appsOf sp of
-                Just fields ->
-                  if V.lengthL fields == V.lengthL vs then Just (body, fields) else Nothing
+                Just fields
+                  | V.lengthL fields == V.lengthL vs -> Just (body, fields)
+                  | otherwise -> Nothing
                 Nothing -> Nothing)
             Nothing -> Nothing)
         Nothing -> Nothing)
@@ -575,23 +560,28 @@ choose t v alts =
         Nothing -> Nothing)
     _ -> Nothing
 
-findBool : (b : Bool) -> (alts : List CaseAlt) -> Maybe (Core, List Value)
+findBool : Bool -> List CaseAlt -> Maybe (Core, List Value)
 findBool b Nil = Nothing
-findBool b (CaseAlt (Head.Bool c) n vs body :: rest) =
-  if b == c then Just (body, Nil) else findBool b rest
+findBool b (CaseAlt (Head.Bool c) n vs body :: rest)
+  | b == c = Just (body, Nil)
+  | otherwise = findBool b rest
 findBool b (alt :: rest) = findBool b rest
 
-findCon : (u : Int) -> (alts : List CaseAlt) -> Maybe (List String, Core)
+findCon : Int -> List CaseAlt -> Maybe (List String, Core)
 findCon u Nil = Nothing
-findCon u (CaseAlt (Con c) n vs body :: rest) = if u == c then Just (vs, body) else findCon u rest
+findCon u (CaseAlt (Con c) n vs body :: rest)
+  | u == c = Just (vs, body)
+  | otherwise = findCon u rest
 findCon u (alt :: rest) = findCon u rest
 
 @pub
-dropL : {a : Type} -> (k : Int) -> (xs : List a) -> List a ! Div
-dropL k xs = if k <= 0 then xs else (case xs of { Nil -> Nil; x :: rest -> dropL (k - 1) rest })
+dropL : {a : Type} -> Int -> List a -> List a ! Div
+dropL k xs
+  | k <= 0 = xs
+  | otherwise = case xs of { Nil -> Nil; x :: rest -> dropL (k - 1) rest }
 
 @pub
-appsOf : (sp : List Elim) -> Maybe (List Value)
+appsOf : List Elim -> Maybe (List Value)
 appsOf Nil = Just Nil
 appsOf (App a :: rest) = case appsOf rest of { Just more -> Just (a :: more); Nothing -> Nothing }
 appsOf (e :: rest) = Nothing
@@ -599,14 +589,14 @@ appsOf (e :: rest) = Nothing
 -- Whether a value waits on an unsolved metavariable: is one, or is a
 -- definition that would unfold but for one it is applied to.
 @pub
-blocked : (t : Tc) -> (v : Value) -> Bool ! Checks
+blocked : Tc -> Value -> Bool ! Checks
 blocked t v =
   case force t v of
     Flex m sp -> True
     Opaque u n sp -> M.member u (getRef t.transparent) and anyBlocked t sp
     _ -> False
 
-anyBlocked : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+anyBlocked : Tc -> List Elim -> Bool ! Checks
 anyBlocked t Nil = False
 anyBlocked t (App a :: rest) = blocked t a or anyBlocked t rest
 anyBlocked t (e :: rest) = anyBlocked t rest
@@ -617,33 +607,34 @@ anyBlocked t (e :: rest) = anyBlocked t rest
 
 -- A transparent definition applied to `sp`, if its case tree can choose a
 -- right-hand side.
-unfoldDef : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Maybe Value ! Checks
+unfoldDef : Tc -> Int -> List Elim -> Maybe Value ! Checks
 unfoldDef t u sp =
   case M.lookup u (getRef t.transparent) of
     Nothing -> Nothing
-    Just (Unfold env arity body onCase) ->
-      if V.lengthL sp < arity
-        then Nothing
-        else if onCase and (case dropL arity sp of { Case e a :: rest -> False; _ -> True })
-          then Nothing
-          else (case takeApps sp arity env of
-            Just env2 ->
-              (case evalTreeOn t env2 body (dropL arity sp) of
-                Just th -> if judgingNow t then Just (keptGiven t sp th) else Just th
-                Nothing -> Nothing)
-            Nothing -> Nothing)
+    Just (Unfold env arity body onCase)
+      | V.lengthL sp < arity -> Nothing
+      | onCase and (case dropL arity sp of { Case e a :: rest -> False; _ -> True }) -> Nothing
+      | otherwise ->
+        case takeApps sp arity env of
+          Just env2 ->
+            (case evalTreeOn t env2 body (dropL arity sp) of
+              Just th
+                | judgingNow t -> Just (keptGiven t sp th)
+                | otherwise -> Just th
+              Nothing -> Nothing)
+          Nothing -> Nothing
 
 -- `th`, with what a definition unfolded is given run before it, the first
 -- outermost, though the equation chosen throws it away, or what that gives
 -- does.
-keptGiven : (t : Tc) -> (sp : List Elim) -> (th : Value) -> Value ! Checks
+keptGiven : Tc -> List Elim -> Value -> Value ! Checks
 keptGiven t Nil th = th
 keptGiven t (App a :: rest) th = keptFirst t a (keptGiven t rest th)
 keptGiven t (e :: rest) th = keptGiven t rest th
 
 -- An instance a `case` waits on, unfolded, when the case reads a field a
 -- type may compute with: a type, or a superclass.
-opened : (t : Tc) -> (v : Value) -> (alts : List CaseAlt) -> Maybe Value ! Checks
+opened : Tc -> Value -> List CaseAlt -> Maybe Value ! Checks
 opened t v alts =
   case (v, alts) of
     (Opaque u n sp, CaseAlt (Con ctor) name vs body :: Nil) ->
@@ -653,81 +644,82 @@ opened t v alts =
           in if field < 0
             then Nothing
             else (case M.lookup ctor (getRef t.ctors) of
-              Just info -> if nthBool info.ciOpens field then openInstance t u sp else Nothing
+              Just info
+                | nthBool info.ciOpens field -> openInstance t u sp
+                | otherwise -> Nothing
               Nothing -> Nothing)
         _ -> Nothing)
     _ -> Nothing
 
-openInstance : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Maybe Value ! Checks
+openInstance : Tc -> Int -> List Elim -> Maybe Value ! Checks
 openInstance t u sp =
   case M.lookup u (getRef t.transparent) of
-    Just (Unfold env arity body onCase) ->
-      if onCase and V.lengthL sp >= arity and (if T.member u (getRef t.opening)
+    Just (Unfold env arity body onCase)
+      | onCase and V.lengthL sp >= arity and (if T.member u (getRef t.opening)
         then False
-        else True)
-        then (case takeApps sp arity env of
+        else True) ->
+        case takeApps sp arity env of
           Just env2 ->
             let _ = setRef t.opening (u :: getRef t.opening)
-            in let record = evalTree t env2 body
-            in let _ = setRef t.opening (removeI u (getRef t.opening))
+                record = evalTree t env2 body
+                _ = setRef t.opening (removeI u (getRef t.opening))
             in (case record of
               Just r -> Just (force t (applySpine t r (dropL arity sp)))
               Nothing -> Nothing)
-          Nothing -> Nothing)
-        else Nothing
+          Nothing -> Nothing
+      | otherwise -> Nothing
     Nothing -> Nothing
 
-removeI : (u : Int) -> (xs : List Int) -> List Int
+removeI : Int -> List Int -> List Int
 removeI u Nil = Nil
-removeI u (x :: rest) = if x == u then removeI u rest else x :: removeI u rest
+removeI u (x :: rest)
+  | x == u = removeI u rest
+  | otherwise = x :: removeI u rest
 
-peelNotes : (c : Core) -> Core
+peelNotes : Core -> Core
 peelNotes (Core.Runtime n inner) = peelNotes inner
 peelNotes c = c
 
-nthBool : (bs : List Bool) -> (i : Int) -> Bool ! Div
+nthBool : List Bool -> Int -> Bool ! Div
 nthBool Nil i = False
-nthBool (b :: rest) i = if i == 0 then b else nthBool rest (i - 1)
+nthBool (b :: rest) i
+  | i == 0 = b
+  | otherwise = nthBool rest (i - 1)
 
-takeApps : (sp : List Elim) -> (n : Int) -> (env : List Value) -> Maybe (List Value) ! Div
-takeApps sp n env =
-  if n <= 0
-    then Just env
-    else (case sp of
+takeApps : List Elim -> Int -> List Value -> Maybe (List Value) ! Div
+takeApps sp n env
+  | n <= 0 = Just env
+  | otherwise =
+    case sp of
       App a :: rest -> takeApps rest (n - 1) (a :: env)
-      _ -> Nothing)
+      _ -> Nothing
 
 -- `evalTree`, then the rest of the spine applied; but a result split, a
 -- `cocase`, the case tree of a definition by copatterns, goes on only into
 -- the method a projection next in the spine chooses, given the arguments
 -- after it: so such a definition unfolds only under enough projections
 -- (`termination.rs`'s `eval_tree_on`).
-evalTreeOn
-   : (t : Tc)
-  -> (env : List Value)
-  -> (c : Core)
-  -> (rest : List Elim)
-  -> Maybe Value ! Checks
+evalTreeOn : Tc -> List Value -> Core -> List Elim -> Maybe Value ! Checks
 evalTreeOn t env c rest =
   case c of
     Core.Runtime n inner -> evalTreeOn t env inner rest
-    Let x e body ->
-      if treeHasCocase body
-        then (let ev = eval t env e
-              in case evalTreeOn t (ev :: env) body rest of
-                Just th -> Just (keptFirst t ev th)
-                Nothing -> Nothing)
-        else applyTree t env c rest
-    Core.Case s alts ->
-      if altsHaveCocase alts
-        then (let sv = eval t env s
-              in case choose t (force t sv) alts of
-                Just (body, fields) ->
-                  (case evalTreeOn t (pushAll env fields) body rest of
-                    Just th -> Just (keptFirst t sv th)
-                    Nothing -> Nothing)
-                Nothing -> Nothing)
-        else applyTree t env c rest
+    Let x e body
+      | treeHasCocase body ->
+        let ev = eval t env e
+        in case evalTreeOn t (ev :: env) body rest of
+          Just th -> Just (keptFirst t ev th)
+          Nothing -> Nothing
+      | otherwise -> applyTree t env c rest
+    Core.Case s alts
+      | altsHaveCocase alts ->
+        let sv = eval t env s
+        in case choose t (force t sv) alts of
+          Just (body, fields) ->
+            (case evalTreeOn t (pushAll env fields) body rest of
+              Just th -> Just (keptFirst t sv th)
+              Nothing -> Nothing)
+          Nothing -> Nothing
+      | otherwise -> applyTree t env c rest
     Core.Cocase ms ->
       (case rest of
         Proj d n :: after ->
@@ -737,12 +729,7 @@ evalTreeOn t env c rest =
         _ -> Nothing)
     _ -> applyTree t env c rest
 
-applyTree
-   : (t : Tc)
-  -> (env : List Value)
-  -> (c : Core)
-  -> (rest : List Elim)
-  -> Maybe Value ! Checks
+applyTree : Tc -> List Value -> Core -> List Elim -> Maybe Value ! Checks
 applyTree t env c rest =
   case evalTree t env c of
     Just v -> Just (applySpine t v rest)
@@ -750,12 +737,7 @@ applyTree t env c rest =
 
 -- A method of a result split, given what is applied to it: its lambdas take
 -- the arguments there are, and its case tree goes on.
-methodOn
-   : (t : Tc)
-  -> (env : List Value)
-  -> (c : Core)
-  -> (rest : List Elim)
-  -> Maybe Value ! Checks
+methodOn : Tc -> List Value -> Core -> List Elim -> Maybe Value ! Checks
 methodOn t env c rest =
   case c of
     Core.Runtime n inner -> methodOn t env inner rest
@@ -766,7 +748,7 @@ methodOn t env c rest =
     _ -> evalTreeOn t env c rest
 
 -- Whether a case tree splits on its result somewhere.
-treeHasCocase : (c : Core) -> Bool
+treeHasCocase : Core -> Bool
 treeHasCocase c =
   case c of
     Core.Cocase ms -> True
@@ -775,12 +757,12 @@ treeHasCocase c =
     Core.Case s alts -> altsHaveCocase alts
     _ -> False
 
-altsHaveCocase : (alts : List CaseAlt) -> Bool
+altsHaveCocase : List CaseAlt -> Bool
 altsHaveCocase Nil = False
 altsHaveCocase (CaseAlt h n vs body :: rest) = treeHasCocase body or altsHaveCocase rest
 
 -- A case tree evaluated, or nothing where it cannot choose.
-evalTree : (t : Tc) -> (env : List Value) -> (c : Core) -> Maybe Value ! Checks
+evalTree : Tc -> List Value -> Core -> Maybe Value ! Checks
 evalTree t env c =
   case c of
     Core.Runtime n inner -> evalTree t env inner
@@ -791,10 +773,10 @@ evalTree t env c =
         Nothing -> Nothing)
     Core.Case s alts ->
       let sv = eval t env s
-      in let v = force t sv
-      in let v2 =
-               (case choose t v alts of {
-                 Just x -> v; Nothing -> (case opened t v alts of { Just r -> r; Nothing -> v }) })
+          v = force t sv
+          v2 =
+            (case choose t v alts of {
+              Just x -> v; Nothing -> (case opened t v alts of { Just r -> r; Nothing -> v }) })
       in (case choose t v2 alts of
         Just (body, fields) ->
           (case evalTree t (pushAll env fields) body of
@@ -809,14 +791,14 @@ evalTree t env c =
 
 -- An effect row, from effects, row variables and rows.
 @pub
-row : (t : Tc) -> (items : List Value) -> Value ! Checks
+row : Tc -> List Value -> Value ! Checks
 row t items = V.rowValue (rowInto t (Row M.empty M.empty) items)
 
-rowInto : (t : Tc) -> (r : Row) -> (items : List Value) -> Row ! Checks
+rowInto : Tc -> Row -> List Value -> Row ! Checks
 rowInto t r Nil = r
 rowInto t r (item :: rest) = rowInto t (rowItem t r item) rest
 
-rowItem : (t : Tc) -> (r : Row) -> (item0 : Value) -> Row ! Checks
+rowItem : Tc -> Row -> Value -> Row ! Checks
 rowItem t r item0 =
   let item = force t item0
   in case item of
@@ -827,37 +809,37 @@ rowItem t r item0 =
 
 -- The parts of a row: its effects and its variables.
 @pub
-rowParts : (t : Tc) -> (v : Value) -> Row ! Checks
+rowParts : Tc -> Value -> Row ! Checks
 rowParts t v = rowInto t (Row M.empty M.empty) (v :: Nil)
 
 @pub
-effectKey : (t : Tc) -> (v : Value) -> String ! Checks
+effectKey : Tc -> Value -> String ! Checks
 effectKey t v = effectKeyUnder t v 0
 
-effectKeyUnder : (t : Tc) -> (v0 : Value) -> (depth : Int) -> String ! Checks
+effectKeyUnder : Tc -> Value -> Int -> String ! Checks
 effectKeyUnder t v0 depth =
   let v = force t v0
-  in let x = V.vvar (1099511627776 + depth) "x"
+      x = V.vvar (1099511627776 + depth) "x"
   in case v of
     Lam n body -> "\\" ++ effectKeyUnder t (apply t body x) (depth + 1)
-    Opaque u n sp ->
-      (if (depth > 0 or M.member u (getRef t.transparent)) and familyAt t u sp
-        then "\\" ++ effectKeyUnder t (vapp t v x) (depth + 1)
-        else "c" ++ V.pad20 u ++ keySpine t sp depth)
+    Opaque u n sp
+      | (depth > 0 or M.member u (getRef t.transparent)) and familyAt t u sp ->
+        "\\" ++ effectKeyUnder t (vapp t v x) (depth + 1)
+      | otherwise -> "c" ++ V.pad20 u ++ keySpine t sp depth
     Rigid l n sp -> "v" ++ V.pad20 l ++ keySpine t sp depth
     Flex m sp -> "?" ++ V.pad20 m ++ keySpine t sp depth
     _ -> V.atomKey v
 
 -- Whether the constant `u`, applied to `sp`, is still a function (after what
 -- is around it, if it is a recursion inside another: see `constantAt`).
-familyAt : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Bool ! Checks
+familyAt : Tc -> Int -> List Elim -> Bool ! Checks
 familyAt t u sp =
   case constantAt t u sp of
     Just (kind, rest) -> isFamily t (Just kind) rest
     Nothing -> isFamily t Nothing sp
 
 -- Whether a constant of kind `kind`, applied to `sp`, is still a function.
-isFamily : (t : Tc) -> (kind : Maybe Value) -> (sp : List Elim) -> Bool ! Checks
+isFamily : Tc -> Maybe Value -> List Elim -> Bool ! Checks
 isFamily t kind sp =
   case (kind, sp) of
     (Nothing, sp2) -> False
@@ -868,7 +850,7 @@ isFamily t kind sp =
         _ -> False)
     (Just k, e :: rest) -> (case force t k of { Pi n i g it d c -> True; _ -> False })
 
-keySpine : (t : Tc) -> (sp : List Elim) -> (depth : Int) -> String ! Checks
+keySpine : Tc -> List Elim -> Int -> String ! Checks
 keySpine t Nil depth = ""
 keySpine t (App a :: rest) depth = " (" ++ effectKeyUnder t a depth ++ ")" ++ keySpine t rest depth
 keySpine t (Unbox :: rest) depth = " Unbox" ++ keySpine t rest depth
@@ -877,14 +859,16 @@ keySpine t (Proj u n :: rest) depth = " ." ++ showInt u ++ keySpine t rest depth
 
 -- `b ! e`, which is `b` when `e` is empty.
 @pub
-comp : (t : Tc) -> (ty : Value) -> (e : Value) -> Value ! Checks
+comp : Tc -> Value -> Value -> Value ! Checks
 comp t ty e =
   case force t e of
-    Value.Value.Row r -> if V.rowIsEmpty r then ty else Comp ty e
+    Value.Value.Row r
+      | V.rowIsEmpty r -> ty
+      | otherwise -> Comp ty e
     _ -> Comp ty e
 
 @pub
-splitComp : (t : Tc) -> (v : Value) -> (Value, Value) ! Checks
+splitComp : Tc -> Value -> (Value, Value) ! Checks
 splitComp t v =
   case force t v of
     Comp ty e -> (ty, e)
@@ -896,7 +880,7 @@ splitComp t v =
 
 -- A grade value as a polynomial: its normal form, or itself as an atom.
 @pub
-toPoly : (t : Tc) -> (v0 : Value) -> Poly ! Checks
+toPoly : Tc -> Value -> Poly ! Checks
 toPoly t v0 =
   case force t v0 of
     Value.Grade p -> p
@@ -905,7 +889,7 @@ toPoly t v0 =
 -- An atom's key; one this checker cannot key as Rust does makes the
 -- program unsupported.
 @pub
-atomKeyOf : (t : Tc) -> (v : Value) -> String ! Checks
+atomKeyOf : Tc -> Value -> String ! Checks
 atomKeyOf t v =
   let k = V.atomKey v
   in if S.contains C.unsure k
@@ -914,23 +898,23 @@ atomKeyOf t v =
 
 -- A polynomial rebuilt from its atoms' current meanings.
 @pub
-renormalise : (t : Tc) -> (p : Poly) -> Poly ! Checks
+renormalise : Tc -> Poly -> Poly ! Checks
 renormalise t p = renormTerms t (V.polyTerms p) V.polyZero
 
-renormTerms : (t : Tc) -> (ts : List (String, List Value, Grade)) -> (sum : Poly) -> Poly ! Checks
+renormTerms : Tc -> List (String, List Value, Grade) -> Poly -> Poly ! Checks
 renormTerms t Nil sum = sum
 renormTerms t ((k, atoms, g) :: rest) sum =
   renormTerms t rest (V.polyAdd sum (monomial t atoms (V.polyConstant g)))
 
-monomial : (t : Tc) -> (atoms : List Value) -> (acc : Poly) -> Poly ! Checks
+monomial : Tc -> List Value -> Poly -> Poly ! Checks
 monomial t Nil acc = acc
 monomial t (a :: rest) acc = monomial t rest (V.polyMul acc (toPoly t a))
 
 @pub
-gradeRange : (t : Tc) -> (lo : Value) -> (hi : Value) -> Value ! Checks
+gradeRange : Tc -> Value -> Value -> Value ! Checks
 gradeRange t lo hi =
   let p = toPoly t lo
-  in let q = toPoly t hi
+      q = toPoly t hi
   in case (V.polyAsConstant p, V.polyAsConstant q) of
     (Just a, Just b) ->
       (case G.range a b of { Just g -> V.polyValue (V.polyConstant g); Nothing -> Value.Error })
@@ -938,25 +922,22 @@ gradeRange t lo hi =
 
 -- A polynomial read back as a sum of products, given how to read an atom.
 @pub
-polyCore
-   : (t : Tc)
-  -> (p : Poly)
-  -> (atom : (a : Value) -> Maybe Core ! Checks)
-  -> Maybe Core ! Checks
+polyCore : Tc -> Poly -> (Value -> Maybe Core ! Checks) -> Maybe Core ! Checks
 polyCore t p atom = sumOf t (V.polyTerms (renormalise t p)) atom Nothing
 
 sumOf
-   : (t : Tc)
-  -> (ts : List (String, List Value, Grade))
-  -> (atom : (a : Value) -> Maybe Core ! Checks)
-  -> (sum : Maybe Core)
+   : Tc
+  -> List (String, List Value, Grade)
+  -> (Value -> Maybe Core ! Checks)
+  -> Maybe Core
   -> Maybe Core ! Checks
 sumOf t Nil atom sum = case sum of { Nothing -> Just (GradeLit G.zero); Just s -> Just s }
 sumOf t ((k, atoms, g) :: rest) atom sum =
   let start =
         (case atoms of {
-          Nil -> Just (GradeLit g); a :: more ->
-            if G.eq g G.one then Nothing else Just (GradeLit g) })
+          Nil -> Just (GradeLit g); a :: more
+            | G.eq g G.one -> Nothing
+            | otherwise -> Just (GradeLit g) })
   in case productOf t atoms atom start of
     Nothing -> Nothing
     Just (Just prod) ->
@@ -964,10 +945,10 @@ sumOf t ((k, atoms, g) :: rest) atom sum =
     Just Nothing -> Nothing
 
 productOf
-   : (t : Tc)
-  -> (atoms : List Value)
-  -> (atom : (a : Value) -> Maybe Core ! Checks)
-  -> (acc : Maybe Core)
+   : Tc
+  -> List Value
+  -> (Value -> Maybe Core ! Checks)
+  -> Maybe Core
   -> Maybe (Maybe Core) ! Checks
 productOf t Nil atom acc = Just acc
 productOf t (a :: rest) atom acc =
@@ -977,23 +958,27 @@ productOf t (a :: rest) atom acc =
 
 -- The grade, if it is a constant.
 @pub
-constantOf : (t : Tc) -> (g : Value) -> Maybe Grade ! Checks
+constantOf : Tc -> Value -> Maybe Grade ! Checks
 constantOf t g = V.polyAsConstant (toPoly t g)
 
 -- Which kind of row a type is: `Just False` for `Effect`, `Just True` for
 -- `Effect []`.
 @pub
-rowKind : (t : Tc) -> (ty : Value) -> Maybe Bool ! Checks
+rowKind : Tc -> Value -> Maybe Bool ! Checks
 rowKind t ty =
   case force t ty of
-    LitTy b -> if b == C.bEffect then Just False else Nothing
+    LitTy b
+      | b == C.bEffect -> Just False
+      | otherwise -> Nothing
     BoxTy g a ->
       (case force t a of
-        LitTy b ->
-          if b == C.bEffect
-            then (case constantOf t g of {
-              Just h -> if G.eq h G.any then Just True else Nothing; Nothing -> Nothing })
-            else Nothing
+        LitTy b
+          | b == C.bEffect ->
+            case constantOf t g of {
+              Just h
+                | G.eq h G.any -> Just True
+                | otherwise -> Nothing; Nothing -> Nothing }
+          | otherwise -> Nothing
         _ -> Nothing)
     _ -> Nothing
 
@@ -1025,17 +1010,17 @@ maxNat : Int
 maxNat = 9223372036854775807
 
 -- `a + b` and `a * b` of numbers and counts, never negative.
-natPlus : (t : Tc) -> (a : Int) -> (b : Int) -> Int ! Checks
-natPlus t a b =
-  if a > maxNat - b then (let _ = T.unsupported t "a natural number past Int" in maxNat) else a + b
+natPlus : Tc -> Int -> Int -> Int ! Checks
+natPlus t a b
+  | a > maxNat - b = let _ = T.unsupported t "a natural number past Int" in maxNat
+  | otherwise = a + b
 
-natTimes : (t : Tc) -> (a : Int) -> (b : Int) -> Int ! Checks
-natTimes t a b =
-  if a != 0 and b > maxNat / a
-    then (let _ = T.unsupported t "a natural number past Int" in maxNat)
-    else a * b
+natTimes : Tc -> Int -> Int -> Int ! Checks
+natTimes t a b
+  | a != 0 and b > maxNat / a = let _ = T.unsupported t "a natural number past Int" in maxNat
+  | otherwise = a * b
 
-hasNatRole : (r : NatRole) -> Bool
+hasNatRole : NatRole -> Bool
 hasNatRole NatRole.NoRole = False
 hasNatRole r = True
 
@@ -1044,7 +1029,7 @@ hasNatRole r = True
 -- become transparent, or a constructor whose type is not all declared yet,
 -- is not known yet.
 @pub
-natRole : (t : Tc) -> (u : Int) -> NatRole ! Checks
+natRole : Tc -> Int -> NatRole ! Checks
 natRole t u =
   case M.lookup u (T.natRolesOf t) of
     Just r -> r
@@ -1058,25 +1043,22 @@ natRole t u =
                 else if u == s then NatRole.Succ info.ciData else NatRole.NoRole)
             NotNat -> keepRole t u NatRole.NoRole
             CannotTell -> NatRole.NoRole)
-        Nothing ->
-          if M.member u (getRef t.transparent) then keepRole t u (plusRole t u) else NatRole.NoRole)
+        Nothing
+          | M.member u (getRef t.transparent) -> keepRole t u (plusRole t u)
+          | otherwise -> NatRole.NoRole)
 
-keepRole : (t : Tc) -> (u : Int) -> (r : NatRole) -> NatRole ! Checks
+keepRole : Tc -> Int -> NatRole -> NatRole ! Checks
 keepRole t u r = let _ = T.setNatRoles t (M.insert u r (T.natRolesOf t)) in r
 
-natCtors : (t : Tc) -> (d : Int) -> NatCtors ! Checks
+natCtors : Tc -> Int -> NatCtors ! Checks
 natCtors t d =
   case M.lookup d (getRef t.datas) of
     Nothing -> CannotTell
-    Just cs -> if V.lengthL cs != 2 then NotNat else natCtorsOf t d cs Nothing Nothing
+    Just cs
+      | V.lengthL cs != 2 -> NotNat
+      | otherwise -> natCtorsOf t d cs Nothing Nothing
 
-natCtorsOf
-   : (t : Tc)
-  -> (d : Int)
-  -> (cs : List Int)
-  -> (zero : Maybe Int)
-  -> (succ : Maybe Int)
-  -> NatCtors ! Checks
+natCtorsOf : Tc -> Int -> List Int -> Maybe Int -> Maybe Int -> NatCtors ! Checks
 natCtorsOf t d Nil zero succ =
   case (zero, succ) of
     (Just z, Just s) -> NatOf z s
@@ -1087,24 +1069,22 @@ natCtorsOf t d (c :: rest) zero succ =
     Just info ->
       (case M.lookup c (getRef t.constants) of
         Nothing -> CannotTell
-        Just ty ->
-          if info.ciParams != 0 or info.ciData != d
-            then NotNat
-            else if info.ciFields == 0 and isNatOf t d ty
-              then natCtorsOf t d rest (Just c) succ
-              else if info.ciFields == 1
-                then (case force t ty of
-                  Pi x Explicit g it dom cod ->
-                    (if isNatOf t d dom
-                      then (if isNatOf t d (apply t cod (V.vvar maxNat "_"))
-                        then natCtorsOf t d rest zero (Just c)
-                        else NotNat)
-                      else NotNat)
-                  _ -> NotNat)
-                else NotNat)
+        Just ty
+          | info.ciParams != 0 or info.ciData != d -> NotNat
+          | info.ciFields == 0 and isNatOf t d ty -> natCtorsOf t d rest (Just c) succ
+          | info.ciFields == 1 ->
+            case force t ty of
+              Pi x Explicit g it dom cod
+                | isNatOf t d dom ->
+                  if isNatOf t d (apply t cod (V.vvar maxNat "_"))
+                    then natCtorsOf t d rest zero (Just c)
+                    else NotNat
+                | otherwise -> NotNat
+              _ -> NotNat
+          | otherwise -> NotNat)
 
 -- Whether a type is the data type `d` itself.
-isNatOf : (t : Tc) -> (d : Int) -> (v : Value) -> Bool ! Checks
+isNatOf : Tc -> Int -> Value -> Bool ! Checks
 isNatOf t d v =
   case force t v of
     Opaque e n Nil -> e == d
@@ -1112,7 +1092,7 @@ isNatOf t d v =
 
 -- The zero and the successor of a type of natural numbers.
 @pub
-natZeroSucc : (t : Tc) -> (d : Int) -> Maybe (Int, Int) ! Checks
+natZeroSucc : Tc -> Int -> Maybe (Int, Int) ! Checks
 natZeroSucc t d =
   case natCtors t d of
     NatOf z s -> Just (z, s)
@@ -1122,49 +1102,46 @@ natZeroSucc t d =
 -- numbers: two arguments, and a case tree that is, recursing on the first,
 -- `plus Z m = m` and `plus (S n) m = S (plus n m)`, or the same recursing
 -- on the second.
-plusRole : (t : Tc) -> (u : Int) -> NatRole ! Checks
+plusRole : Tc -> Int -> NatRole ! Checks
 plusRole t u =
   case M.lookup u (getRef t.transparent) of
-    Just (Unfold env arity body onCase) ->
-      (if arity != 2 or onCase
-        then NatRole.NoRole
-        else (case peelNotes body of -- (the parameter split, `Var 1` the first, and the other)
+    Just (Unfold env arity body onCase)
+      | arity != 2 or onCase -> NatRole.NoRole
+      | otherwise ->
+        case peelNotes body of -- (the parameter split, `Var 1` the first, and the other)
           Core.Case s alts ->
             (case peelNotes s of
-              Var i x -> if i < 2 then plusAlts t u i alts else NatRole.NoRole
+              Var i x
+                | i < 2 -> plusAlts t u i alts
+                | otherwise -> NatRole.NoRole
               _ -> NatRole.NoRole)
-          _ -> NatRole.NoRole))
+          _ -> NatRole.NoRole
     Nothing -> NatRole.NoRole
 
-plusAlts : (t : Tc) -> (u : Int) -> (split : Int) -> (alts : List CaseAlt) -> NatRole ! Checks
+plusAlts : Tc -> Int -> Int -> List CaseAlt -> NatRole ! Checks
 plusAlts t u split alts =
   case alts of
     a :: b :: Nil ->
       (case (altCon a, altCon b) of
         (Just ca, Just cb) ->
           let ra = natRole t ca
-          in let rb = natRole t cb
+              rb = natRole t cb
           in (case (ra, rb) of
-            (NatRole.Zero d, NatRole.Succ e) ->
-              if d == e then plusShape t u split d a b else NatRole.NoRole
-            (NatRole.Succ d, NatRole.Zero e) ->
-              if d == e then plusShape t u split d b a else NatRole.NoRole
+            (NatRole.Zero d, NatRole.Succ e)
+              | d == e -> plusShape t u split d a b
+              | otherwise -> NatRole.NoRole
+            (NatRole.Succ d, NatRole.Zero e)
+              | d == e -> plusShape t u split d b a
+              | otherwise -> NatRole.NoRole
             _ -> NatRole.NoRole)
         _ -> NatRole.NoRole)
     _ -> NatRole.NoRole
 
-altCon : (a : CaseAlt) -> Maybe Int
+altCon : CaseAlt -> Maybe Int
 altCon (CaseAlt (Con c) n vs body) = Just c
 altCon a = Nothing
 
-plusShape
-   : (t : Tc)
-  -> (u : Int)
-  -> (split : Int)
-  -> (d : Int)
-  -> (zeroAlt : CaseAlt)
-  -> (succAlt : CaseAlt)
-  -> NatRole ! Checks
+plusShape : Tc -> Int -> Int -> Int -> CaseAlt -> CaseAlt -> NatRole ! Checks
 plusShape t u split d (CaseAlt zh zn zvs zbody) (CaseAlt sh sn svs sbody) =
   let other = 1 - split
   in -- zero and `m`: `m`
@@ -1178,15 +1155,15 @@ plusShape t u split d (CaseAlt zh zn zvs zbody) (CaseAlt sh sn svs sbody) =
       else (case peelNotes sbody of
         Core.App s rest ->
           (case (peelNotes s, peelNotes rest, sh) of
-            (Core.Opaque c cn, Core.App f y, Con sc) ->
-              (if c != sc
-                then NatRole.NoRole
-                else (case peelNotes f of
+            (Core.Opaque c cn, Core.App f y, Con sc)
+              | c != sc -> NatRole.NoRole
+              | otherwise ->
+                case peelNotes f of
                   Core.App g x ->
                     (case peelNotes g of
                       Core.Opaque h name ->
                         let first = (if split == 1 then 0 else other + 1)
-                        in let second = (if split == 1 then other + 1 else 0)
+                            second = (if split == 1 then other + 1 else 0)
                         in (if h == u and isVarC x first and isVarC y second
                           then let _ =
                                      (if M.member d (T.natPlusOf t)
@@ -1195,11 +1172,11 @@ plusShape t u split d (CaseAlt zh zn zvs zbody) (CaseAlt sh sn svs sbody) =
                                in NatRole.Plus d
                           else NatRole.NoRole)
                       _ -> NatRole.NoRole)
-                  _ -> NatRole.NoRole))
+                  _ -> NatRole.NoRole
             _ -> NatRole.NoRole)
         _ -> NatRole.NoRole)
 
-isVarC : (c : Core) -> (i : Int) -> Bool
+isVarC : Core -> Int -> Bool
 isVarC c i =
   case peelNotes c of
     Var j x -> j == i
@@ -1207,65 +1184,62 @@ isVarC c i =
 
 -- The addition of `d`, by its unique and name, if one has been seen; the
 -- transparent definitions looked at in order of their uniques till one is.
-plusOf : (t : Tc) -> (d : Int) -> Maybe (Int, String) ! Checks
+plusOf : Tc -> Int -> Maybe (Int, String) ! Checks
 plusOf t d =
   case M.lookup d (T.natPlusOf t) of
     Just p -> Just p
     Nothing -> let _ = findPlus t d (M.keys (getRef t.transparent)) in M.lookup d (T.natPlusOf t)
 
-findPlus : (t : Tc) -> (d : Int) -> (us : List Int) -> () ! Checks
+findPlus : Tc -> Int -> List Int -> () ! Checks
 findPlus t d Nil = ()
 findPlus t d (u :: rest) =
   case natRole t u of
-    NatRole.Plus e -> if e == d then () else findPlus t d rest
+    NatRole.Plus e
+      | e == d -> ()
+      | otherwise -> findPlus t d rest
     _ -> findPlus t d rest
 
 -- A value of the natural numbers `d` as a sum: what it is, if it is one,
 -- and otherwise itself as an atom.
 @pub
-toNat : (t : Tc) -> (d : Int) -> (v0 : Value) -> NatSum ! Checks
+toNat : Tc -> Int -> Value -> NatSum ! Checks
 toNat t d v0 =
   let v = force t v0
   in case v of
-    Value.Nat s -> if V.natData s == d then s else V.natAtom d v
+    Value.Nat s
+      | V.natData s == d -> s
+      | otherwise -> V.natAtom d v
     _ -> V.natAtom d v
 
 -- `n` times an atom, added, under its key.
-natAddAtom
-   : (t : Tc)
-  -> (s : NatSum)
-  -> (key : String)
-  -> (x : Value)
-  -> (n : Int)
-  -> NatSum ! Checks
-natAddAtom t (NatSum d c as) key x n =
-  if n == 0 then NatSum d c as else NatSum d c (addAtomTo t as key x n)
+natAddAtom : Tc -> NatSum -> String -> Value -> Int -> NatSum ! Checks
+natAddAtom t (NatSum d c as) key x n
+  | n == 0 = NatSum d c as
+  | otherwise = NatSum d c (addAtomTo t as key x n)
 
 addAtomTo
-   : (t : Tc)
-  -> (as : List (String, Value, Int))
-  -> (key : String)
-  -> (x : Value)
-  -> (n : Int)
+   : Tc
+  -> List (String, Value, Int)
+  -> String
+  -> Value
+  -> Int
   -> List (String, Value, Int) ! Checks
 addAtomTo t Nil key x n = (key, x, n) :: Nil
-addAtomTo t ((k, y, m) :: rest) key x n =
-  if k == key
-    then (let _ = sameKey t k in (k, y, natPlus t m n) :: rest)
-    else (k, y, m) :: addAtomTo t rest key x n
+addAtomTo t ((k, y, m) :: rest) key x n
+  | k == key = let _ = sameKey t k in (k, y, natPlus t m n) :: rest
+  | otherwise = (k, y, m) :: addAtomTo t rest key x n
 
 -- Two atoms taken to be the same by their keys: where the Rust key is an
 -- address, which this one cannot tell apart, the program is unsupported.
-sameKey : (t : Tc) -> (k : String) -> () ! Checks
-sameKey t k =
-  if S.contains C.unsure k
-    then T.unsupported t "a natural number's atom keyed by an address"
-    else ()
+sameKey : Tc -> String -> () ! Checks
+sameKey t k
+  | S.contains C.unsure k = T.unsupported t "a natural number's atom keyed by an address"
+  | otherwise = ()
 
 -- `a + b`. Where both have atoms, an atom may be in both: their keys are
 -- worked out, to find it.
 @pub
-natAdd : (t : Tc) -> (a : NatSum) -> (b : NatSum) -> NatSum ! Checks
+natAdd : Tc -> NatSum -> NatSum -> NatSum ! Checks
 natAdd t (NatSum d c as) (NatSum e c2 bs) =
   let c3 = natPlus t c c2
   in case (as, bs) of
@@ -1273,23 +1247,19 @@ natAdd t (NatSum d c as) (NatSum e c2 bs) =
     (Nil, _) -> NatSum d c3 bs
     _ ->
       let ka = natKeyed t (NatSum d c3 as)
-      in let kb = natKeyed t (NatSum e c2 bs) in addAtoms t ka (V.natAtoms kb) 1
+          kb = natKeyed t (NatSum e c2 bs)
+      in addAtoms t ka (V.natAtoms kb) 1
 
-addAtoms
-   : (t : Tc)
-  -> (s : NatSum)
-  -> (as : List (String, Value, Int))
-  -> (times : Int)
-  -> NatSum ! Checks
+addAtoms : Tc -> NatSum -> List (String, Value, Int) -> Int -> NatSum ! Checks
 addAtoms t s Nil times = s
 addAtoms t s ((k, x, n) :: rest) times =
   addAtoms t (natAddAtom t s k x (natTimes t n times)) rest times
 
 -- The same, each atom's key worked out.
-natKeyed : (t : Tc) -> (s : NatSum) -> NatSum ! Checks
+natKeyed : Tc -> NatSum -> NatSum ! Checks
 natKeyed t (NatSum d c as) = NatSum d c (keyedAtoms t as)
 
-keyedAtoms : (t : Tc) -> (as : List (String, Value, Int)) -> List (String, Value, Int) ! Checks
+keyedAtoms : Tc -> List (String, Value, Int) -> List (String, Value, Int) ! Checks
 keyedAtoms t Nil = Nil
 keyedAtoms t ((k, a, n) :: rest) =
   let k2 = (if k == "" then natKey t a else k) in (k2, a, n) :: keyedAtoms t rest
@@ -1297,15 +1267,10 @@ keyedAtoms t ((k, a, n) :: rest) =
 -- The sum again, from what its atoms are now: one with a metavariable
 -- solved since it was made may have more in it, or less.
 @pub
-renat : (t : Tc) -> (s : NatSum) -> NatSum ! Checks
+renat : Tc -> NatSum -> NatSum ! Checks
 renat t (NatSum d c as) = renatFrom t d as (NatSum d c Nil)
 
-renatFrom
-   : (t : Tc)
-  -> (d : Int)
-  -> (as : List (String, Value, Int))
-  -> (out : NatSum)
-  -> NatSum ! Checks
+renatFrom : Tc -> Int -> List (String, Value, Int) -> NatSum -> NatSum ! Checks
 renatFrom t d Nil out = out
 renatFrom t d ((k, a, count) :: rest) (NatSum e c bs) =
   case natKeyed t (toNat t d a) of
@@ -1315,14 +1280,14 @@ renatFrom t d ((k, a, count) :: rest) (NatSum e c bs) =
 -- Whether a sum has an atom that is no longer what it was. (The Rust one
 -- asks whether forcing it gives it back, by its address: here, whether
 -- forcing it could give anything else.)
-natIsStale : (t : Tc) -> (s : NatSum) -> Bool ! Checks
+natIsStale : Tc -> NatSum -> Bool ! Checks
 natIsStale t s = anyStale t (V.natAtomValues s)
 
-anyStale : (t : Tc) -> (as : List Value) -> Bool ! Checks
+anyStale : Tc -> List Value -> Bool ! Checks
 anyStale t Nil = False
 anyStale t (a :: rest) = atomStale t a or anyStale t rest
 
-atomStale : (t : Tc) -> (a : Value) -> Bool ! Checks
+atomStale : Tc -> Value -> Bool ! Checks
 atomStale t a =
   case a of
     Rigid l n sp -> False
@@ -1332,7 +1297,9 @@ atomStale t a =
         Unsolved info -> False)
     Opaque u n sp ->
       (case force t a of
-        Opaque u2 n2 sp2 -> if u2 == u then V.lengthL sp2 != V.lengthL sp else True
+        Opaque u2 n2 sp2
+          | u2 == u -> V.lengthL sp2 != V.lengthL sp
+          | otherwise -> True
         _ -> True)
     Prim p args ->
       (case force t a of
@@ -1357,7 +1324,7 @@ atomStale t a =
 -- An atom's key: `V.atomKey`, but with what it is applied to forced, so
 -- that two atoms that are the same now have the same key although a
 -- metavariable in one was solved after it was made.
-natKey : (t : Tc) -> (v : Value) -> String ! Checks
+natKey : Tc -> Value -> String ! Checks
 natKey t v =
   case v of
     Shared i w -> natKey t w
@@ -1367,7 +1334,7 @@ natKey t v =
     Stuck h sp -> "(" ++ natKey t (force t h) ++ ")" ++ natSpineKey t sp
     _ -> V.atomKey v
 
-natSpineKey : (t : Tc) -> (sp : List Elim) -> String ! Checks
+natSpineKey : Tc -> List Elim -> String ! Checks
 natSpineKey t Nil = ""
 natSpineKey t (App a :: rest) = " (" ++ natKey t (force t a) ++ ")" ++ natSpineKey t rest
 natSpineKey t (Unbox :: rest) = " unbox" ++ natSpineKey t rest
@@ -1377,7 +1344,7 @@ natSpineKey t (Proj u n :: rest) = " ." ++ showInt u ++ natSpineKey t rest
 -- A constructor of natural numbers, or their addition, applied to `sp`:
 -- as a sum, or nothing if it is none of those or is applied to the wrong
 -- number of things.
-natOf : (t : Tc) -> (u : Int) -> (sp : List Elim) -> (unfold : Bool) -> Maybe Value ! Checks
+natOf : Tc -> Int -> List Elim -> Bool -> Maybe Value ! Checks
 natOf t u sp unfold =
   case natRole t u of
     NatRole.Zero d ->
@@ -1389,30 +1356,31 @@ natOf t u sp unfold =
         App a :: Nil ->
           (case toNat t d a of NatSum e c as -> Just (V.natValue (NatSum e (natPlus t c 1) as)))
         _ -> Nothing)
-    NatRole.Plus d ->
-      (if unfold
-        then (case sp of
+    NatRole.Plus d
+      | unfold ->
+        case sp of
           App a :: App b :: more ->
             let x = toNat t d a
-            in let y = toNat t d b in Just (applySpine t (V.natValue (natAdd t x y)) more)
-          _ -> Nothing)
-        else Nothing)
+                y = toNat t d b
+            in Just (applySpine t (V.natValue (natAdd t x y)) more)
+          _ -> Nothing
+      | otherwise -> Nothing
     NatRole.NoRole -> Nothing
 
 -- Take away from both what they have in common: the smaller number, and
 -- of each atom, as many as the one with fewer has. What is left of the two
 -- is equal exactly when they were.
 @pub
-natCancel : (t : Tc) -> (a : NatSum) -> (b : NatSum) -> (NatSum, NatSum) ! Checks
+natCancel : Tc -> NatSum -> NatSum -> (NatSum, NatSum) ! Checks
 natCancel t (NatSum d c as) (NatSum e c2 bs) =
   let m = (if c < c2 then c else c2)
   in case cancelAtoms t as bs of
     (as2, bs2) -> (NatSum d (c - m) (countedOnly as2), NatSum e (c2 - m) (countedOnly bs2))
 
 cancelAtoms
-   : (t : Tc)
-  -> (as : List (String, Value, Int))
-  -> (bs : List (String, Value, Int))
+   : Tc
+  -> List (String, Value, Int)
+  -> List (String, Value, Int)
   -> (List (String, Value, Int), List (String, Value, Int)) ! Checks
 cancelAtoms t Nil bs = (Nil, bs)
 cancelAtoms t ((k, x, n) :: rest) bs =
@@ -1420,34 +1388,40 @@ cancelAtoms t ((k, x, n) :: rest) bs =
     (n2, bs2) -> (case cancelAtoms t rest bs2 of (rest2, bs3) -> ((k, x, n2) :: rest2, bs3))
 
 takeCommon
-   : (t : Tc)
-  -> (k : String)
-  -> (n : Int)
-  -> (bs : List (String, Value, Int))
+   : Tc
+  -> String
+  -> Int
+  -> List (String, Value, Int)
   -> (Int, List (String, Value, Int)) ! Checks
 takeCommon t k n Nil = (n, Nil)
-takeCommon t k n ((k2, y, m) :: rest) =
-  if k2 == k
-    then (let _ = sameKey t k
-          in let common = (if n < m then n else m) in (n - common, (k2, y, m - common) :: rest))
-    else (case takeCommon t k n rest of (n2, rest2) -> (n2, (k2, y, m) :: rest2))
+takeCommon t k n ((k2, y, m) :: rest)
+  | k2 == k =
+    let _ = sameKey t k
+        common = (if n < m then n else m)
+    in (n - common, (k2, y, m - common) :: rest)
+  | otherwise = case takeCommon t k n rest of (n2, rest2) -> (n2, (k2, y, m) :: rest2)
 
-countedOnly : (as : List (String, Value, Int)) -> List (String, Value, Int)
+countedOnly : List (String, Value, Int) -> List (String, Value, Int)
 countedOnly Nil = Nil
-countedOnly ((k, x, n) :: rest) = if n > 0 then (k, x, n) :: countedOnly rest else countedOnly rest
+countedOnly ((k, x, n) :: rest)
+  | n > 0 = (k, x, n) :: countedOnly rest
+  | otherwise = countedOnly rest
 
 -- Both made sums afresh, and what they have in common taken away.
 @pub
-natCancelled : (t : Tc) -> (d : Int) -> (a : Value) -> (b : Value) -> (NatSum, NatSum) ! Checks
+natCancelled : Tc -> Int -> Value -> Value -> (NatSum, NatSum) ! Checks
 natCancelled t d a b =
   let p = toNat t d a
-  in let q = toNat t d b in let p2 = renat t p in let q2 = renat t q in natCancel t p2 q2
+      q = toNat t d b
+      p2 = renat t p
+      q2 = renat t q
+  in natCancel t p2 q2
 
 -- Whether two values of the natural numbers `d` can never be the same:
 -- once what both have is taken away, one is a number alone, and the other
 -- more than it is whatever its atoms are.
 @pub
-natsApart : (t : Tc) -> (d : Int) -> (a : Value) -> (b : Value) -> Bool ! Checks
+natsApart : Tc -> Int -> Value -> Value -> Bool ! Checks
 natsApart t d a b =
   case natCancelled t d a b of
     (p, q) ->
@@ -1458,22 +1432,24 @@ natsApart t d a b =
 -- whose number is not `0` is the successor of one less, and `0` is zero.
 -- A sum of atoms alone is no constructor yet.
 @pub
-ctorView : (t : Tc) -> (v : Value) -> Maybe (Int, String, List Elim) ! Checks
+ctorView : Tc -> Value -> Maybe (Int, String, List Elim) ! Checks
 ctorView t v =
   case v of
-    Opaque c n sp -> if M.member c (getRef t.ctors) then Just (c, n, sp) else Nothing
+    Opaque c n sp
+      | M.member c (getRef t.ctors) -> Just (c, n, sp)
+      | otherwise -> Nothing
     Value.Nat s ->
       (case natZeroSucc t (V.natData s) of
-        Just (z, sc) ->
-          (if V.natIsZero s
-            then Just (z, ctorName t z, Nil)
-            else (case V.natPred s of
+        Just (z, sc)
+          | V.natIsZero s -> Just (z, ctorName t z, Nil)
+          | otherwise ->
+            case V.natPred s of
               Just p -> Just (sc, ctorName t sc, App (V.natValue p) :: Nil)
-              Nothing -> Nothing))
+              Nothing -> Nothing
         Nothing -> Nothing)
     _ -> Nothing
 
-ctorName : (t : Tc) -> (c : Int) -> String ! Checks
+ctorName : Tc -> Int -> String ! Checks
 ctorName t c =
   case M.lookup c (getRef t.ctors) of
     Just info -> info.ciName
@@ -1482,17 +1458,16 @@ ctorName t c =
 -- An integer literal at a type of natural numbers, as its constructors:
 -- `2` is `S (S Z)`. Not a negative one, nor one too big to spell out.
 @pub
-natLiteral : (t : Tc) -> (l : Lit) -> (ty : Value) -> Maybe Core ! Checks
+natLiteral : Tc -> Lit -> Value -> Maybe Core ! Checks
 natLiteral t l ty =
   case l of
     Lit.Int k ->
       (case force t ty of
         Opaque d n sp ->
           (case (natZeroSucc t d, sp) of
-            (Just zs, Nil) ->
-              if k >= 0 and k <= 65536
-                then natCore t (V.natNumber d k) (\(a : Value) -> Nothing)
-                else Nothing
+            (Just zs, Nil)
+              | k >= 0 and k <= 65536 -> natCore t (V.natNumber d k) (\(a : Value) -> Nothing)
+              | otherwise -> Nothing
             _ -> Nothing)
         _ -> Nothing)
     _ -> Nothing
@@ -1500,17 +1475,13 @@ natLiteral t l ty =
 -- A sum read back: `S (S (plus n m))`, given how to read back an atom
 -- (quoting and pattern unification's renaming differ only there).
 @pub
-natCore
-   : (t : Tc)
-  -> (s : NatSum)
-  -> (atom : (a : Value) -> Maybe Core ! Checks)
-  -> Maybe Core ! Checks
+natCore : Tc -> NatSum -> (Value -> Maybe Core ! Checks) -> Maybe Core ! Checks
 natCore t s atom =
   case natZeroSucc t (V.natData s) of
     Nothing -> Just Error
     Just (z, sc) ->
       let atoms = V.natSpelled s
-      in let plus = (if V.lengthL atoms > 1 then plusOf t (V.natData s) else Nothing)
+          plus = (if V.lengthL atoms > 1 then plusOf t (V.natData s) else Nothing)
       in (if V.lengthL atoms > 1 and isNothingP plus
         then Just Error
         else (case natSumOf t (V.natData s) (V.reverseL atoms) atom Nothing of
@@ -1519,16 +1490,16 @@ natCore t s atom =
             in Just (succsOf (Core.Opaque sc (ctorName t sc)) (V.natConstant s) zero)
           Nothing -> Nothing))
 
-isNothingP : (p : Maybe (Int, String)) -> Bool
+isNothingP : Maybe (Int, String) -> Bool
 isNothingP Nothing = True
 isNothingP p = False
 
 natSumOf
-   : (t : Tc)
-  -> (d : Int)
-  -> (rev : List Value)
-  -> (atom : (a : Value) -> Maybe Core ! Checks)
-  -> (sum : Maybe Core)
+   : Tc
+  -> Int
+  -> List Value
+  -> (Value -> Maybe Core ! Checks)
+  -> Maybe Core
   -> Maybe (Maybe Core) ! Checks
 natSumOf t d Nil atom sum = Just sum
 natSumOf t d (a :: rest) atom sum =
@@ -1543,8 +1514,10 @@ natSumOf t d (a :: rest) atom sum =
               natSumOf t d rest atom (Just (Core.App (Core.App (Core.Opaque p name) c) r))
             Nothing -> Nothing))
 
-succsOf : (succ : Core) -> (k : Int) -> (c : Core) -> Core ! Div
-succsOf succ k c = if k <= 0 then c else succsOf succ (k - 1) (Core.App succ c)
+succsOf : Core -> Int -> Core -> Core ! Div
+succsOf succ k c
+  | k <= 0 = c
+  | otherwise = succsOf succ (k - 1) (Core.App succ c)
 
 -- ---------------------------------------------------------------------------
 -- Consing (`eval.rs`'s `consing` and `sharing`)
@@ -1571,35 +1544,22 @@ succsOf succ k c = if k <= 0 then c else succsOf succ (k - 1) (Core.App succ c)
 -- top-level functions (`T.topsOf`), whose closures are made of the context
 -- below them, made of the numbered context below them instead.
 @pub
-numbered : (t : Tc) -> (ctx : Ctx) -> List Value ! Checks
+numbered : Tc -> Ctx -> List Value ! Checks
 numbered t ctx = numberFrom t ctx (V.reverseL ctx.env) 0 Nil (T.topsOf t)
 
-numberFrom
-   : (t : Tc)
-  -> (ctx : Ctx)
-  -> (vs : List Value)
-  -> (l : Int)
-  -> (acc : List Value)
-  -> (tops : Map Int Int)
-  -> List Value ! Checks
+numberFrom : Tc -> Ctx -> List Value -> Int -> List Value -> Map Int Int -> List Value ! Checks
 numberFrom t ctx Nil l acc tops = acc
 numberFrom t ctx (v :: rest) l acc tops =
   let b = T.binderAt ctx l
-  in let v2 =
-           (case b.bInfo of
-             Defined -> numberedSlot v l b.bKey tops acc
-             _ -> v)
+      v2 =
+        (case b.bInfo of
+          Defined -> numberedSlot v l b.bKey tops acc
+          _ -> v)
   in numberFrom t ctx rest (l + 1) (v2 :: acc) tops
 
 -- A definition's slot at level `l`, numbered; a `let` still to be worked
 -- out is not, and is worked out as it is, if it is asked for.
-numberedSlot
-   : (v : Value)
-  -> (l : Int)
-  -> (key : Maybe Int)
-  -> (tops : Map Int Int)
-  -> (acc : List Value)
-  -> Value
+numberedSlot : Value -> Int -> Maybe Int -> Map Int Int -> List Value -> Value
 numberedSlot v l key tops acc =
   case (v, key) of
     (Delayed n rhs denv, _) -> v
@@ -1607,19 +1567,21 @@ numberedSlot v l key tops acc =
       Shared
         l
         (case M.lookup u tops of
-          Just at -> if at == l then Lam x (Closure acc body) else v
+          Just at
+            | at == l -> Lam x (Closure acc body)
+            | otherwise -> v
           Nothing -> v)
     _ -> Shared l v
 
 -- A value's number (`-1` for one not numbered).
 @pub
-numberOf : (v : Value) -> Int
+numberOf : Value -> Int
 numberOf (Shared i w) = i
 numberOf v = 0 - 1
 
 -- Whether what is kept may be used: within a `consing`, and with no
 -- instance being opened (`opened`), where what a value forces to differs.
-keeping : (t : Tc) -> Maybe Consing ! Checks
+keeping : Tc -> Maybe Consing ! Checks
 keeping t =
   case getRef t.opening of
     Nil -> T.consingOf t
@@ -1628,23 +1590,23 @@ keeping t =
 -- `v` numbered: the number of the first value made the same way of the
 -- same parts, or a new one (`eval.rs`'s `canonical`).
 @pub
-canonical : (t : Tc) -> (v : Value) -> Value ! Checks
+canonical : Tc -> Value -> Value ! Checks
 canonical t v = canonicalAt t v 0
 
-canonicalAt : (t : Tc) -> (v : Value) -> (depth : Int) -> Value ! Checks
+canonicalAt : Tc -> Value -> Int -> Value ! Checks
 canonicalAt t v depth =
   case v of
     Shared i w -> v
     -- (one deeper than any a body makes of numbered parts is a number of its
     -- own, rather than gone over as the tree it may spell out)
-    _ ->
-      if depth > 64
-        then fresh t v
-        else (case shapeOf t v depth of
+    _
+      | depth > 64 -> fresh t v
+      | otherwise ->
+        case shapeOf t v depth of
           Just (key, v2) -> byShape t key v2
-          Nothing -> fresh t v)
+          Nothing -> fresh t v
 
-shapeOf : (t : Tc) -> (v : Value) -> (d : Int) -> Maybe (String, Value) ! Checks
+shapeOf : Tc -> Value -> Int -> Maybe (String, Value) ! Checks
 shapeOf t v d =
   case v of
     Value.Lit l -> Just ("L" ++ litKey l, v)
@@ -1673,14 +1635,14 @@ shapeOf t v d =
       let ac = canonicalAt t a (d + 1) in Just ("X" ++ showInt (numberOf ac), BoxIntro ac)
     _ -> Nothing
 
-canonArgs : (t : Tc) -> (args : List Value) -> (d : Int) -> (String, List Value) ! Checks
+canonArgs : Tc -> List Value -> Int -> (String, List Value) ! Checks
 canonArgs t Nil d = ("", Nil)
 canonArgs t (a :: rest) d =
   let ac = canonicalAt t a (d + 1)
   in case canonArgs t rest d of (k, more) -> (" " ++ showInt (numberOf ac) ++ k, ac :: more)
 
 -- (a spine with a `case` waiting in it has no shape: it is only itself)
-canonSpine : (t : Tc) -> (sp : List Elim) -> (d : Int) -> Maybe (String, List Elim) ! Checks
+canonSpine : Tc -> List Elim -> Int -> Maybe (String, List Elim) ! Checks
 canonSpine t Nil d = Just ("", Nil)
 canonSpine t (App a :: rest) d =
   let ac = canonicalAt t a (d + 1)
@@ -1697,21 +1659,23 @@ canonSpine t (Proj u n :: rest) d =
     Just (k, more) -> Just (" p" ++ showInt u ++ k, Proj u n :: more)
     Nothing -> Nothing
 
-nameKey : (n : String) -> String
+nameKey : String -> String
 nameKey n = "/" ++ showInt (stringByteLength n) ++ ":" ++ n
 
 @pub
-litKey : (l : Lit) -> String ! Div
+litKey : Lit -> String ! Div
 litKey Lit.Unit = "u"
 litKey (Lit.Int n) = "i" ++ showInt n
-litKey (Lit.Bool b) = if b then "t" else "f"
+litKey (Lit.Bool b)
+  | b = "t"
+  | otherwise = "f"
 litKey (Str s) = "s" ++ s
 litKey (Lit.Char c) = "c" ++ showInt c
 litKey (Lit.Float f) = "d" ++ f
 litKey (Lit.Float32 f) = "e" ++ f
 litKey (Word b bits) = "w" ++ showInt b ++ ":" ++ showInt bits
 
-byShape : (t : Tc) -> (key : String) -> (v : Value) -> Value ! Checks
+byShape : Tc -> String -> Value -> Value ! Checks
 byShape t key v =
   case T.consingOf t of
     Just c ->
@@ -1723,7 +1687,7 @@ byShape t key v =
           in Shared c.cNext v)
     Nothing -> v
 
-fresh : (t : Tc) -> (v : Value) -> Value ! Checks
+fresh : Tc -> Value -> Value ! Checks
 fresh t v =
   case T.consingOf t of
     Just c -> let _ = T.setConsing t (Just { c | cNext = c.cNext + 1 }) in Shared c.cNext v
@@ -1731,29 +1695,28 @@ fresh t v =
 
 -- A numbered function applied (`eval.rs`'s `eval_under`): what it gave
 -- the last time it was given an argument made the same way.
-appShared : (t : Tc) -> (i : Int) -> (f : Value) -> (a : Value) -> Value ! Checks
+appShared : Tc -> Int -> Value -> Value -> Value ! Checks
 appShared t i f a =
   case keeping t of
     Nothing -> vapp t f a
     Just c0 ->
       let ac = canonical t a
-      in let key = showInt i ++ " " ++ showInt (numberOf ac)
+          key = showInt i ++ " " ++ showInt (numberOf ac)
       in (case T.consingOf t of
         Just c1 ->
           (case M.lookup key c1.cApplied of
             Just r -> r
             Nothing ->
               let r = canonical t (vapp t f ac)
-              in let _ =
-                       (case T.consingOf t of
-                         Just c ->
-                           T.setConsing t (Just { c | cApplied = M.insert key r c.cApplied })
-                         Nothing -> ())
+                  _ =
+                    (case T.consingOf t of
+                      Just c -> T.setConsing t (Just { c | cApplied = M.insert key r c.cApplied })
+                      Nothing -> ())
               in r)
         Nothing -> vapp t f ac)
 
 -- A numbered value forced, once.
-forceShared : (t : Tc) -> (i : Int) -> (v : Value) -> Value ! Checks
+forceShared : Tc -> Int -> Value -> Value ! Checks
 forceShared t i v =
   case keeping t of
     Nothing -> forceHead t v True
@@ -1762,15 +1725,15 @@ forceShared t i v =
         Just r -> r
         Nothing ->
           let r = forceHead t v True
-          in let _ =
-                   (case T.consingOf t of
-                     Just c -> T.setConsing t (Just { c | cForced = M.insert i r c.cForced })
-                     Nothing -> ())
+              _ =
+                (case T.consingOf t of
+                  Just c -> T.setConsing t (Just { c | cForced = M.insert i r c.cForced })
+                  Nothing -> ())
           in r)
 
 -- A numbered value read back, once at each level; what it reads back to
 -- noted with its number, where it is more than a leaf.
-quoteShared : (t : Tc) -> (l : Int) -> (i : Int) -> (v : Value) -> Core ! Checks
+quoteShared : Tc -> Int -> Int -> Value -> Core ! Checks
 quoteShared t l i v =
   case T.consingOf t of
     Nothing -> quoteOnce t l v
@@ -1780,13 +1743,13 @@ quoteShared t l i v =
         Just core -> core
         Nothing ->
           let core = noted i (quoteOnce t l (Shared i v))
-          in let _ =
-                   (case T.consingOf t of
-                     Just c -> T.setConsing t (Just { c | cQuoted = M.insert key core c.cQuoted })
-                     Nothing -> ())
+              _ =
+                (case T.consingOf t of
+                  Just c -> T.setConsing t (Just { c | cQuoted = M.insert key core c.cQuoted })
+                  Nothing -> ())
           in core)
 
-noted : (i : Int) -> (c : Core) -> Core
+noted : Int -> Core -> Core
 noted i c =
   case c of
     Var k x -> c
@@ -1806,23 +1769,25 @@ noted i c =
 -- wherever it is, calls nothing but what it names, and may be a picture,
 -- worked out a pixel at a time. One given nothing, an instance, is not
 -- data being computed.
-mayUnfold : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+mayUnfold : Tc -> List Elim -> Bool ! Checks
 mayUnfold t sp =
   case T.consingOf t of
-    Just c ->
-      if c.cJudging
-        then (case sp of
+    Just c
+      | c.cJudging ->
+        case sp of
           Nil -> True
-          _ -> if allData t sp then False else True)
-        else True
+          _
+            | allData t sp -> False
+            | otherwise -> True
+      | otherwise -> True
     Nothing -> True
 
-allData : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+allData : Tc -> List Elim -> Bool ! Checks
 allData t Nil = True
 allData t (App a :: rest) = isData t a and allData t rest
 allData t (e :: rest) = False
 
-allDataL : (t : Tc) -> (vs : List Value) -> Bool ! Checks
+allDataL : Tc -> List Value -> Bool ! Checks
 allDataL t Nil = True
 allDataL t (v :: rest) = isData t v and allDataL t rest
 
@@ -1830,7 +1795,7 @@ allDataL t (v :: rest) = isData t v and allDataL t rest
 -- constant, or a constructor, a primitive, or a recursive definition that
 -- terminates, applied to such.
 @pub
-isData : (t : Tc) -> (v : Value) -> Bool ! Checks
+isData : Tc -> Value -> Bool ! Checks
 isData t v =
   case v of
     Shared i w ->
@@ -1840,10 +1805,10 @@ isData t v =
             Just b -> b
             Nothing ->
               let b = isData t w
-              in let _ =
-                       (case T.consingOf t of
-                         Just c -> T.setConsing t (Just { c | cData = M.insert i b c.cData })
-                         Nothing -> ())
+                  _ =
+                    (case T.consingOf t of
+                      Just c -> T.setConsing t (Just { c | cData = M.insert i b c.cData })
+                      Nothing -> ())
               in b)
         Nothing -> isData t w)
     Value.Lit l -> True
@@ -1888,13 +1853,7 @@ aroundU = 4611686018427387901
 -- is not unfolded given data of literals alone (`mayUnfold`), and what is
 -- run first is kept.
 @pub
-judging
-   : {a : Type}
-  -> (t : Tc)
-  -> (ctx : Ctx)
-  -> (group : Group)
-  -> (go : (env : List Value) -> a ! Checks)
-  -> a ! Checks
+judging : {a : Type} -> Tc -> Ctx -> Group -> (List Value -> a ! Checks) -> a ! Checks
 judging t ctx group go = pairFst (judgingFrom t ctx group ctx.lvl go)
 
 -- The same, the values made numbered from `from` on; and the number of the
@@ -1902,49 +1861,52 @@ judging t ctx group go = pairFst (judgingFrom t ctx group ctx.lvl go)
 @pub
 judgingFrom
    : {a : Type}
-  -> (t : Tc)
-  -> (ctx : Ctx)
-  -> (group : Group)
-  -> (from : Int)
-  -> (go : (env : List Value) -> a ! Checks)
+  -> Tc
+  -> Ctx
+  -> Group
+  -> Int
+  -> (List Value -> a ! Checks)
   -> (a, Int) ! Checks
 judgingFrom t ctx group from go =
   let around = T.consingOf t
-  in let _ =
-           T.setConsing t (Just (Consing {
-             cNext = from,
-             cShapes = M.empty,
-             cApplied = M.empty,
-             cForced = M.empty,
-             cQuoted = M.empty,
-             cData = M.empty,
-             cJudging = True,
-             cGroup = group.gArities,
-             cWritten = group.gWritten,
-             cBase = group.gBase,
-             cMentions = M.empty,
-             cDefs = M.empty
-           }))
-  in let out = go (numbered t ctx)
-  in let next = (case T.consingOf t of { Just c -> c.cNext; Nothing -> from })
-  in let _ = T.setConsing t around in (out, next)
+      _ =
+        T.setConsing t (Just (Consing {
+          cNext = from,
+          cShapes = M.empty,
+          cApplied = M.empty,
+          cForced = M.empty,
+          cQuoted = M.empty,
+          cData = M.empty,
+          cJudging = True,
+          cGroup = group.gArities,
+          cWritten = group.gWritten,
+          cBase = group.gBase,
+          cMentions = M.empty,
+          cDefs = M.empty
+        }))
+      out = go (numbered t ctx)
+      next = (case T.consingOf t of { Just c -> c.cNext; Nothing -> from })
+      _ = T.setConsing t around
+  in (out, next)
 
 -- What is judged, if a group is.
-judgingOf : (t : Tc) -> Maybe Consing ! Checks
+judgingOf : Tc -> Maybe Consing ! Checks
 judgingOf t =
   case T.consingOf t of
-    Just c -> if c.cJudging then Just c else Nothing
+    Just c
+      | c.cJudging -> Just c
+      | otherwise -> Nothing
     Nothing -> Nothing
 
 @pub
-judgingNow : (t : Tc) -> Bool ! Checks
+judgingNow : Tc -> Bool ! Checks
 judgingNow t = hasJ (judgingOf t)
 
-hasJ : {a : Type} -> (m : Maybe a) -> Bool
+hasJ : {a : Type} -> Maybe a -> Bool
 hasJ (Just x) = True
 hasJ Nothing = False
 
-inGroup : (t : Tc) -> (u : Int) -> Bool ! Checks
+inGroup : Tc -> Int -> Bool ! Checks
 inGroup t u =
   case judgingOf t of
     Just c -> M.member u c.cGroup
@@ -1952,41 +1914,45 @@ inGroup t u =
 
 -- What is run first and what comes of the rest, if a value is such.
 @pub
-afterV : (v : Value) -> Maybe (Value, Value)
+afterV : Value -> Maybe (Value, Value)
 afterV v =
   case v of
     Shared i w -> afterV w
-    Opaque u n sp ->
-      if u == firstU
-        then (case sp of { App a :: App th :: Nil -> Just (a, th); _ -> Nothing })
-        else Nothing
+    Opaque u n sp
+      | u == firstU -> case sp of { App a :: App th :: Nil -> Just (a, th); _ -> Nothing }
+      | otherwise -> Nothing
     _ -> Nothing
 
 -- The same of a term.
 @pub
-afterTerm : (c : Core) -> Maybe (Core, Core)
+afterTerm : Core -> Maybe (Core, Core)
 afterTerm c =
   case c of
-    Core.App (Core.App (Core.Opaque u n) a) th -> if u == firstU then Just (a, th) else Nothing
+    Core.App (Core.App (Core.Opaque u n) a) th
+      | u == firstU -> Just (a, th)
+      | otherwise -> Nothing
     _ -> Nothing
 
 -- `v`, run before what comes to `th` (one that is `th` is not).
 @pub
-firstThen : (v : Value) -> (th : Value) -> Value
+firstThen : Value -> Value -> Value
 firstThen v th =
   case (v, th) of
-    (Shared i a, Shared j b) ->
-      if i == j then th else Opaque firstU "first" (App v :: App th :: Nil)
+    (Shared i a, Shared j b)
+      | i == j -> th
+      | otherwise -> Opaque firstU "first" (App v :: App th :: Nil)
     _ -> Opaque firstU "first" (App v :: App th :: Nil)
 
 -- `th`, with `v` run before it beside it, if that calls the group judged.
 @pub
-keptFirst : (t : Tc) -> (v : Value) -> (th : Value) -> Value ! Checks
-keptFirst t v th = if runs t v then firstThen v th else th
+keptFirst : Tc -> Value -> Value -> Value ! Checks
+keptFirst t v th
+  | runs t v = firstThen v th
+  | otherwise = th
 
 -- An elimination on a stuck head, or on what comes after something run
 -- first, which comes after it too.
-stuckOn : (head : Value) -> (e : Elim) -> (go : (v : Value) -> Value ! Checks) -> Value ! Checks
+stuckOn : Value -> Elim -> (Value -> Value ! Checks) -> Value ! Checks
 stuckOn head e go =
   case afterV head of
     Just (v, th) -> firstThen v (go th)
@@ -1996,10 +1962,12 @@ stuckOn head e go =
 -- only once what it gives is used: `f n`, and `g (f n)`, but not
 -- `\n -> f n`, nor `f`.
 @pub
-runs : (t : Tc) -> (v : Value) -> Bool ! Checks
-runs t v = if mentionsV t v then runsShape t v else False
+runs : Tc -> Value -> Bool ! Checks
+runs t v
+  | mentionsV t v = runsShape t v
+  | otherwise = False
 
-runsShape : (t : Tc) -> (v : Value) -> Bool ! Checks
+runsShape : Tc -> Value -> Bool ! Checks
 runsShape t v =
   case v of
     Shared i w -> runsShape t w
@@ -2016,11 +1984,11 @@ runsShape t v =
     _ -> True
 
 @pub
-anyRuns : (t : Tc) -> (vs : List Value) -> Bool ! Checks
+anyRuns : Tc -> List Value -> Bool ! Checks
 anyRuns t Nil = False
 anyRuns t (v :: rest) = runs t v or anyRuns t rest
 
-spineRuns : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+spineRuns : Tc -> List Elim -> Bool ! Checks
 spineRuns t Nil = False
 spineRuns t (App a :: rest) = runs t a or spineRuns t rest
 spineRuns t (e :: rest) = spineRuns t rest
@@ -2028,13 +1996,13 @@ spineRuns t (e :: rest) = spineRuns t rest
 -- Whether a value, evaluated, may name a definition of the group judged:
 -- each numbered one asked once.
 @pub
-mentionsV : (t : Tc) -> (v : Value) -> Bool ! Checks
+mentionsV : Tc -> Value -> Bool ! Checks
 mentionsV t v =
   case v of
     Shared i w -> remembered t i (\(u : ()) -> mentionsShape t w)
     _ -> mentionsShape t v
 
-remembered : (t : Tc) -> (key : Int) -> (go : (u : ()) -> Bool ! Checks) -> Bool ! Checks
+remembered : Tc -> Int -> (() -> Bool ! Checks) -> Bool ! Checks
 remembered t key go =
   case judgingOf t of
     Nothing -> False
@@ -2043,14 +2011,13 @@ remembered t key go =
         Just b -> b
         Nothing ->
           let b = go ()
-          in let _ =
-                   (case T.consingOf t of
-                     Just c2 ->
-                       T.setConsing t (Just { c2 | cMentions = M.insert key b c2.cMentions })
-                     Nothing -> ())
+              _ =
+                (case T.consingOf t of
+                  Just c2 -> T.setConsing t (Just { c2 | cMentions = M.insert key b c2.cMentions })
+                  Nothing -> ())
           in b)
 
-mentionsShape : (t : Tc) -> (v : Value) -> Bool ! Checks
+mentionsShape : Tc -> Value -> Bool ! Checks
 mentionsShape t v =
   case v of
     Shared i w -> mentionsV t v
@@ -2068,43 +2035,39 @@ mentionsShape t v =
     -- (a type is not run)
     _ -> False
 
-anyMentionsV : (t : Tc) -> (vs : List Value) -> Bool ! Checks
+anyMentionsV : Tc -> List Value -> Bool ! Checks
 anyMentionsV t Nil = False
 anyMentionsV t (v :: rest) = mentionsV t v or anyMentionsV t rest
 
-solutionMentions : (t : Tc) -> (m : Int) -> Bool ! Checks
+solutionMentions : Tc -> Int -> Bool ! Checks
 solutionMentions t m =
   case T.metaEntry t m of
     Solved sol info -> mentionsV t sol
     Unsolved info -> False
 
-spineMentions : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+spineMentions : Tc -> List Elim -> Bool ! Checks
 spineMentions t Nil = False
 spineMentions t (App a :: rest) = mentionsV t a or spineMentions t rest
 spineMentions t (Case env alts :: rest) = altsMention t env alts or spineMentions t rest
 spineMentions t (Unbox :: rest) = spineMentions t rest
 spineMentions t (Proj d n :: rest) = spineMentions t rest
 
-altsMention : (t : Tc) -> (env : List Value) -> (alts : List CaseAlt) -> Bool ! Checks
+altsMention : Tc -> List Value -> List CaseAlt -> Bool ! Checks
 altsMention t env Nil = False
 altsMention t env (CaseAlt h name vs body :: rest) =
   termMentions t env body (V.lengthL vs) or altsMention t env rest
 
 -- Whether what a term under `n` variables more than `env` has evaluates to
 -- may: a variable of the slots defined before the group does not.
-termMentions : (t : Tc) -> (env : List Value) -> (c : Core) -> (n : Int) -> Bool ! Checks
+termMentions : Tc -> List Value -> Core -> Int -> Bool ! Checks
 termMentions t env c n = coreMentions t env (V.lengthL env) c n
 
-coreMentions
-   : (t : Tc)
-  -> (env : List Value)
-  -> (len : Int)
-  -> (c : Core)
-  -> (d : Int)
-  -> Bool ! Checks
+coreMentions : Tc -> List Value -> Int -> Core -> Int -> Bool ! Checks
 coreMentions t env len c d =
   case c of
-    Var i x -> if i >= d then slotMentions t env len (i - d) else False
+    Var i x
+      | i >= d -> slotMentions t env len (i - d)
+      | otherwise -> False
     Core.Opaque u x -> inGroup t u
     Meta m -> solutionMentions t m
     Core.Lam x b -> coreMentions t env len b (d + 1)
@@ -2116,38 +2079,28 @@ coreMentions t env len c d =
     Core.Runtime note inner -> coreMentions t env len inner d
     _ -> anyCoreMentions t env len (kidsOf c) d
 
-altsCoreMention
-   : (t : Tc)
-  -> (env : List Value)
-  -> (len : Int)
-  -> (alts : List CaseAlt)
-  -> (d : Int)
-  -> Bool ! Checks
+altsCoreMention : Tc -> List Value -> Int -> List CaseAlt -> Int -> Bool ! Checks
 altsCoreMention t env len Nil d = False
 altsCoreMention t env len (CaseAlt h name vs body :: rest) d =
   coreMentions t env len body (d + V.lengthL vs) or altsCoreMention t env len rest d
 
-anyCoreMentions
-   : (t : Tc)
-  -> (env : List Value)
-  -> (len : Int)
-  -> (cs : List Core)
-  -> (d : Int)
-  -> Bool ! Checks
+anyCoreMentions : Tc -> List Value -> Int -> List Core -> Int -> Bool ! Checks
 anyCoreMentions t env len Nil d = False
 anyCoreMentions t env len (c :: rest) d =
   coreMentions t env len c d or anyCoreMentions t env len rest d
 
-slotMentions : (t : Tc) -> (env : List Value) -> (len : Int) -> (i : Int) -> Bool ! Checks
+slotMentions : Tc -> List Value -> Int -> Int -> Bool ! Checks
 slotMentions t env len i =
   case judgingOf t of
     Nothing -> False
-    Just c -> if len - i - 1 < c.cBase then False else mentionsShape t (V.envGet env i)
+    Just c
+      | len - i - 1 < c.cBase -> False
+      | otherwise -> mentionsShape t (V.envGet env i)
 
 -- The immediate subterms of a term but for its binders' (`core.rs`'s
 -- `each_child`), the bodies of a handler's clauses among them.
 @pub
-kidsOf : (c : Core) -> List Core
+kidsOf : Core -> List Core
 kidsOf c =
   case c of
     Core.App a b -> a :: b :: Nil
@@ -2165,32 +2118,32 @@ kidsOf c =
     _ -> Nil
 
 @pub
-methodBodies : (ms : List CoMethod) -> List Core
+methodBodies : List CoMethod -> List Core
 methodBodies Nil = Nil
 methodBodies (CoMethod u n b :: rest) = b :: methodBodies rest
 
-clauseBodies : (ops : List OpClause) -> List Core
+clauseBodies : List OpClause -> List Core
 clauseBodies Nil = Nil
 clauseBodies (OpClause o n e b :: rest) = b :: clauseBodies rest
 
 -- `c` without the notes on it.
 @pub
-bareC : (c : Core) -> Core
+bareC : Core -> Core
 bareC (Core.Runtime n inner) = bareC inner
 bareC c = c
 
 -- What is applied, and to what (through the notes on each).
 @pub
-spineC : (c : Core) -> (Core, List Core) ! Div
+spineC : Core -> (Core, List Core) ! Div
 spineC c = spineInto (bareC c) Nil
 
-spineInto : (c : Core) -> (args : List Core) -> (Core, List Core) ! Div
+spineInto : Core -> List Core -> (Core, List Core) ! Div
 spineInto (Core.App f a) args = spineInto (bareC f) (a :: args)
 spineInto c args = (c, args)
 
 -- Whether running a term does something: it is no value already.
 @pub
-computes : (c : Core) -> Bool
+computes : Core -> Bool
 computes c =
   case c of
     Core.Runtime n inner -> computes inner
@@ -2207,11 +2160,11 @@ computes c =
 
 -- Whether running `c` in `env` may call the group judged, if one is.
 @pub
-mayRun : (t : Tc) -> (env : List Value) -> (c : Core) -> Bool ! Checks
+mayRun : Tc -> List Value -> Core -> Bool ! Checks
 mayRun t env c = judgingNow t and computes c and termMentions t env c 0
 
 -- Whether the constant `u` does something, given `sp`.
-isCalled : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Bool ! Checks
+isCalled : Tc -> Int -> List Elim -> Bool ! Checks
 isCalled t u sp =
   let given = leadingApps sp
   in if u == aroundU or M.member u (getRef t.ctors)
@@ -2227,21 +2180,21 @@ isCalled t u sp =
             Just n -> Just n; Nothing -> takes t u }) of {
             Just n -> given >= n; Nothing -> True }))
 
-leadingApps : (sp : List Elim) -> Int
+leadingApps : List Elim -> Int
 leadingApps (App a :: rest) = 1 + leadingApps rest
 leadingApps sp = 0
 
-orZero : (m : Maybe Int) -> Int
+orZero : Maybe Int -> Int
 orZero (Just n) = n
 orZero Nothing = 0
 
-groupArity : (t : Tc) -> (u : Int) -> Maybe Int ! Checks
+groupArity : Tc -> Int -> Maybe Int ! Checks
 groupArity t u =
   case judgingOf t of
     Just c -> M.lookup u c.cGroup
     Nothing -> Nothing
 
-ofMade : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+ofMade : Tc -> List Elim -> Bool ! Checks
 ofMade t sp =
   case V.reverseL sp of
     App v :: rest ->
@@ -2253,7 +2206,7 @@ ofMade t sp =
 -- Whether a function may throw away what it is given: one that is stuck
 -- keeps it.
 @pub
-mayDiscard : (t : Tc) -> (f : Value) -> Bool ! Checks
+mayDiscard : Tc -> Value -> Bool ! Checks
 mayDiscard t f =
   case f of
     Shared i w -> mayDiscard t w
@@ -2267,7 +2220,7 @@ mayDiscard t f =
 -- Whether a `case` on a value has an alternative to go on with, and so may
 -- throw some of it away.
 @pub
-isChosen : (t : Tc) -> (v : Value) -> Bool ! Checks
+isChosen : Tc -> Value -> Bool ! Checks
 isChosen t v =
   let w = force t v
   in case w of
@@ -2280,7 +2233,7 @@ isChosen t v =
 
 -- Whether `v`, a function given `n` more, waits on what it was given, and so
 -- has thrown none of it away.
-waitsOn : (f : Value) -> (v : Value) -> (n : Int) -> Bool
+waitsOn : Value -> Value -> Int -> Bool
 waitsOn f v n =
   case (f, v) of
     (Shared i g, _) -> waitsOn g v n
@@ -2291,7 +2244,7 @@ waitsOn f v n =
 -- How many arguments a constant takes before it does anything, if that is
 -- known: a definition its lambdas, and a native what its type says.
 @pub
-takes : (t : Tc) -> (u : Int) -> Maybe Int ! Checks
+takes : Tc -> Int -> Maybe Int ! Checks
 takes t u =
   case definition t u of
     Just d -> Just (d.dfArity + (if saysAround t u d then 1 else 0))
@@ -2301,7 +2254,7 @@ takes t u =
         Nothing -> Nothing)
 
 -- (what its type makes of its arguments is no matter)
-pis : (t : Tc) -> (ty : Value) -> Int ! Checks
+pis : Tc -> Value -> Int ! Checks
 pis t ty =
   case force t ty of
     Pi name ic g it dom cod -> 1 + pis t (apply t cod Value.Error)
@@ -2309,7 +2262,7 @@ pis t ty =
 
 -- Whether a reference to `u`, defined so, says what is around it.
 @pub
-saysAround : (t : Tc) -> (u : Int) -> (d : Definition) -> Bool ! Checks
+saysAround : Tc -> Int -> Definition -> Bool ! Checks
 saysAround t u d =
   case d.dfAround of
     Nil -> M.member u (T.aroundOf t)
@@ -2319,41 +2272,38 @@ saysAround t u d =
 -- where it is written are what is around it for the types (see `Around`),
 -- while a group is judged: they are left out, for what it is given by
 -- `caught`.
-givenAround : (t : Tc) -> (u : Int) -> Int ! Checks
+givenAround : Tc -> Int -> Int ! Checks
 givenAround t u =
   case judgingOf t of
-    Just c -> if M.member u c.cWritten then 0 else M.getOr 0 u (T.aroundOf t)
+    Just c
+      | M.member u c.cWritten -> 0
+      | otherwise -> M.getOr 0 u (T.aroundOf t)
     Nothing -> 0
 
 -- What the recursive definition `u`, one inside another, is given of what
 -- is around it in `env`, while a group is judged: `AROUND` applied to it.
-caught : (t : Tc) -> (u : Int) -> (env : List Value) -> List Elim ! Checks
+caught : Tc -> Int -> List Value -> List Elim ! Checks
 caught t u env =
   case judgingOf t of
     Nothing -> Nil
-    Just c ->
-      if M.member u c.cWritten or M.member u (getRef t.transparent)
-        then Nil
-        else (case definition t u of
-          Just d ->
-            if saysAround t u d
-              then App (Opaque aroundU "around" (caughtEach t env d.dfBefore d.dfAround)) :: Nil
-              else Nil
-          Nothing -> Nil)
+    Just c
+      | M.member u c.cWritten or M.member u (getRef t.transparent) -> Nil
+      | otherwise ->
+        case definition t u of
+          Just d
+            | saysAround t u d ->
+              App (Opaque aroundU "around" (caughtEach t env d.dfBefore d.dfAround)) :: Nil
+            | otherwise -> Nil
+          Nothing -> Nil
 
-caughtEach
-   : (t : Tc)
-  -> (env : List Value)
-  -> (from : Int)
-  -> (ats : List Int)
-  -> List Elim ! Checks
+caughtEach : Tc -> List Value -> Int -> List Int -> List Elim ! Checks
 caughtEach t env from Nil = Nil
 caughtEach t env from (at :: rest) =
   let i = V.lengthL env - (from + at + 1)
   in App (if i >= 0 then slotValue t env i else Value.Error) :: caughtEach t env from rest
 
 -- Whether a term is `AROUND` applied to something.
-coreIsAround : (c : Core) -> Bool
+coreIsAround : Core -> Bool
 coreIsAround (Core.App f a) = coreIsAround f
 coreIsAround (Core.Opaque u x) = u == aroundU
 coreIsAround c = False
@@ -2361,21 +2311,23 @@ coreIsAround c = False
 -- The field a constant is, if it is a trait's method: a definition that
 -- takes that out of the instance it is given.
 @pub
-methodField : (t : Tc) -> (u : Int) -> Maybe Int ! Checks
+methodField : Tc -> Int -> Maybe Int ! Checks
 methodField t u =
   case definition t u of
     Just d ->
       (case lamsOf d.dfCore of
         (n, body) ->
           (case fieldRead t body of
-            Just (Var i x, k) -> if i == 0 and n > 0 then Just k else Nothing
+            Just (Var i x, k)
+              | i == 0 and n > 0 -> Just k
+              | otherwise -> Nothing
             _ -> Nothing))
     Nothing -> Nothing
 
 -- How many lambdas a term starts with, through the notes on them, and what
 -- is under them (`Termination.lambdasOf`).
 @pub
-lamsOf : (c : Core) -> (Int, Core)
+lamsOf : Core -> (Int, Core)
 lamsOf (Core.Lam x b) = case lamsOf b of { (n, body) -> (n + 1, body) }
 lamsOf (Core.Runtime n (Core.Lam x b)) = lamsOf (Core.Lam x b)
 lamsOf c = (0, c)
@@ -2383,7 +2335,7 @@ lamsOf c = (0, c)
 -- What a `case` that takes one field of an instance takes it of, and which
 -- it is.
 @pub
-fieldRead : (t : Tc) -> (c : Core) -> Maybe (Core, Int) ! Checks
+fieldRead : Tc -> Core -> Maybe (Core, Int) ! Checks
 fieldRead t c =
   case bareC c of
     Core.Case s (CaseAlt (Con ctor) name vs body :: Nil) ->
@@ -2404,13 +2356,13 @@ fieldRead t c =
 -- it is made, and are not values already: `lo = h Z`, and not a function.
 -- All of them, if what it gives is not a record written out.
 @pub
-madeWith : (t : Tc) -> (u : Int) -> List Int ! Checks
+madeWith : Tc -> Int -> List Int ! Checks
 madeWith t u = madeWithIn t u Nil
 
-worksWhenMade : (t : Tc) -> (u : Int) -> Bool ! Checks
+worksWhenMade : Tc -> Int -> Bool ! Checks
 worksWhenMade t u = case madeWith t u of { Nil -> False; k :: rest -> True }
 
-madeWithIn : (t : Tc) -> (u : Int) -> (around : List Int) -> List Int ! Checks
+madeWithIn : Tc -> Int -> List Int -> List Int ! Checks
 madeWithIn t u around =
   -- (one that is no recursive definition was made before any of this, and a
   -- superclass when what it is taken out of was)
@@ -2423,24 +2375,25 @@ madeWithIn t u around =
         else (case spineC (pairSnd (lamsOf d.dfCore)) of
           (Core.Opaque ctor x, args) ->
             (case M.lookup ctor (getRef t.ctors) of
-              Just info ->
-                if M.member info.ciData (getRef t.traits) and V.lengthL args == info.ciParams + info.ciFields
-                  then notStill t (dropL info.ciParams args) 0 (u :: around)
-                  else 0 :: Nil
+              Just info
+                | M.member info.ciData (getRef t.traits) and V.lengthL args == info.ciParams + info.ciFields ->
+                  notStill t (dropL info.ciParams args) 0 (u :: around)
+                | otherwise -> 0 :: Nil
               Nothing -> 0 :: Nil)
           _ -> 0 :: Nil)
 
 @pub
-pairSnd : {a b : Type} -> (p : (a, b)) -> b
+pairSnd : {a b : Type} -> (a, b) -> b
 pairSnd (x, y) = y
 
-notStill : (t : Tc) -> (fs : List Core) -> (k : Int) -> (around : List Int) -> List Int ! Checks
+notStill : Tc -> List Core -> Int -> List Int -> List Int ! Checks
 notStill t Nil k around = Nil
-notStill t (f :: rest) k around =
-  if isStill t f around then notStill t rest (k + 1) around else k :: notStill t rest (k + 1) around
+notStill t (f :: rest) k around
+  | isStill t f around = notStill t rest (k + 1) around
+  | otherwise = k :: notStill t rest (k + 1) around
 
 -- Whether a term is a value as it is written, whatever its variables are.
-isStill : (t : Tc) -> (c : Core) -> (around : List Int) -> Bool ! Checks
+isStill : Tc -> Core -> List Int -> Bool ! Checks
 isStill t c around =
   case c of -- (a type is not run)
     Core.Runtime Erased inner -> True
@@ -2464,28 +2417,30 @@ isStill t c around =
                           Just n -> V.lengthL args < n + method; Nothing -> False })
                   _ ->
                     (case args of {
-                      Nil -> if computes head then False else True; a :: more -> False }))
+                      Nil
+                        | computes head -> False
+                        | otherwise -> True; a :: more -> False }))
           in still and allStill t args around)
 
-lacksJ : {a : Type} -> (m : Maybe a) -> Bool
+lacksJ : {a : Type} -> Maybe a -> Bool
 lacksJ Nothing = True
 lacksJ (Just x) = False
 
-allStill : (t : Tc) -> (cs : List Core) -> (around : List Int) -> Bool ! Checks
+allStill : Tc -> List Core -> List Int -> Bool ! Checks
 allStill t Nil around = True
 allStill t (c :: rest) around = isStill t c around and allStill t rest around
 
 -- Whether a constant is an instance of a trait, or gives one.
 @pub
-givesInstance : (t : Tc) -> (u : Int) -> Bool ! Checks
-givesInstance t u =
-  if M.member u (getRef t.hints)
-    then True
-    else (case M.lookup u (getRef t.constants) of
+givesInstance : Tc -> Int -> Bool ! Checks
+givesInstance t u
+  | M.member u (getRef t.hints) = True
+  | otherwise =
+    case M.lookup u (getRef t.constants) of
       Just ty -> givesTrait t ty
-      Nothing -> False)
+      Nothing -> False
 
-givesTrait : (t : Tc) -> (ty : Value) -> Bool ! Checks
+givesTrait : Tc -> Value -> Bool ! Checks
 givesTrait t ty =
   case force t ty of
     Pi name ic g it dom cod -> givesTrait t (apply t cod Value.Error)
@@ -2494,7 +2449,7 @@ givesTrait t ty =
 
 -- The recursive definition `u` of this package, while a group is judged.
 @pub
-definition : (t : Tc) -> (u : Int) -> Maybe Definition ! Checks
+definition : Tc -> Int -> Maybe Definition ! Checks
 definition t u =
   case judgingOf t of
     Just c ->
@@ -2502,14 +2457,14 @@ definition t u =
         Just d -> d
         Nothing ->
           let d = findDefinition t u
-          in let _ =
-                   (case T.consingOf t of
-                     Just c2 -> T.setConsing t (Just { c2 | cDefs = M.insert u d c2.cDefs })
-                     Nothing -> ())
+              _ =
+                (case T.consingOf t of
+                  Just c2 -> T.setConsing t (Just { c2 | cDefs = M.insert u d c2.cDefs })
+                  Nothing -> ())
           in d)
     Nothing -> findDefinition t u
 
-findDefinition : (t : Tc) -> (u : Int) -> Maybe Definition ! Checks
+findDefinition : Tc -> Int -> Maybe Definition ! Checks
 findDefinition t u =
   case findRecDef (getRef t.recDefs) u of
     Just d ->
@@ -2534,82 +2489,88 @@ findDefinition t u =
         Nothing -> Nothing)
 
 -- (each lambda, through the notes on them, as `Elab.arity` counts them)
-lamNames : (c : Core) -> List String
+lamNames : Core -> List String
 lamNames (Core.Lam x b) = x :: lamNames b
 lamNames (Core.Runtime n (Core.Lam x b)) = x :: lamNames b
 lamNames c = Nil
 
 @pub
-findRecDef : (ds : List RecDef) -> (u : Int) -> Maybe RecDef
+findRecDef : List RecDef -> Int -> Maybe RecDef
 findRecDef Nil u = Nothing
-findRecDef (d :: rest) u = if d.rdUnique == u then Just d else findRecDef rest u
+findRecDef (d :: rest) u
+  | d.rdUnique == u = Just d
+  | otherwise = findRecDef rest u
 
 -- Which of the variables around a definition inside another it mentions,
 -- or one it calls that has them around it does, from the first of the
 -- top-level definition it is in. (Each as it is written, without what a
 -- reference to one is applied to for the types: see `withoutAround`.)
-aroundOf : (t : Tc) -> (ds : List RecDef) -> (d : RecDef) -> List Int ! Checks
-aroundOf t ds d =
-  if d.rdLocal then sortUnique (aroundFrom t ds d (d :: Nil) (d.rdUnique :: Nil) Nil) else Nil
+aroundOf : Tc -> List RecDef -> RecDef -> List Int ! Checks
+aroundOf t ds d
+  | d.rdLocal = sortUnique (aroundFrom t ds d (d :: Nil) (d.rdUnique :: Nil) Nil)
+  | otherwise = Nil
 
-aroundFrom
-   : (t : Tc)
-  -> (ds : List RecDef)
-  -> (d : RecDef)
-  -> (todo : List RecDef)
-  -> (seen : List Int)
-  -> (found : List Int)
-  -> List Int ! Checks
+aroundFrom : Tc -> List RecDef -> RecDef -> List RecDef -> List Int -> List Int -> List Int ! Checks
 aroundFrom t ds d Nil seen found = found
 aroundFrom t ds d (next :: rest) seen found =
   let fs = freeOf (withoutAround t next.rdCore) 0
-  in let found2 = aroundLevels next d (pairFst fs) found
-  in let fresh = unseen (pairSnd fs) seen
+      found2 = aroundLevels next d (pairFst fs) found
+      fresh = unseen (pairSnd fs) seen
   in aroundFrom t ds d (V.appendL rest (localDefs ds fresh)) (V.appendL fresh seen) found2
 
 @pub
-takeL : {a : Type} -> (n : Int) -> (xs : List a) -> List a
+takeL : {a : Type} -> Int -> List a -> List a
 takeL n Nil = Nil
-takeL n (x :: rest) = if n <= 0 then Nil else x :: takeL (n - 1) rest
+takeL n (x :: rest)
+  | n <= 0 = Nil
+  | otherwise = x :: takeL (n - 1) rest
 
 @pub
-pairFst : {a b : Type} -> (p : (a, b)) -> a
+pairFst : {a b : Type} -> (a, b) -> a
 pairFst (x, y) = x
 
-aroundLevels : (next : RecDef) -> (d : RecDef) -> (vs : List Int) -> (found : List Int) -> List Int
+aroundLevels : RecDef -> RecDef -> List Int -> List Int -> List Int
 aroundLevels next d Nil found = found
 aroundLevels next d (i :: rest) found =
   let at = next.rdLvl - i - 1 - next.rdFrom
   in aroundLevels next d rest (if at >= 0 and at < d.rdLvl - d.rdFrom then at :: found else found)
 
-unseen : (us : List Int) -> (seen : List Int) -> List Int
+unseen : List Int -> List Int -> List Int
 unseen Nil seen = Nil
-unseen (u :: rest) seen = if T.member u seen then unseen rest seen else u :: unseen rest (u :: seen)
+unseen (u :: rest) seen
+  | T.member u seen = unseen rest seen
+  | otherwise = u :: unseen rest (u :: seen)
 
-localDefs : (ds : List RecDef) -> (us : List Int) -> List RecDef
+localDefs : List RecDef -> List Int -> List RecDef
 localDefs ds Nil = Nil
 localDefs ds (u :: rest) =
   case findRecDef ds u of
-    Just v -> if v.rdLocal then v :: localDefs ds rest else localDefs ds rest
+    Just v
+      | v.rdLocal -> v :: localDefs ds rest
+      | otherwise -> localDefs ds rest
     Nothing -> localDefs ds rest
 
 @pub
-sortUnique : (xs : List Int) -> List Int
+sortUnique : List Int -> List Int
 sortUnique Nil = Nil
 sortUnique (x :: rest) = insertUnique x (sortUnique rest)
 
-insertUnique : (x : Int) -> (xs : List Int) -> List Int
+insertUnique : Int -> List Int -> List Int
 insertUnique x Nil = x :: Nil
-insertUnique x (y :: rest) =
-  if x == y then y :: rest else if x < y then x :: y :: rest else y :: insertUnique x rest
+insertUnique x (y :: rest)
+  | x == y = y :: rest
+  | x < y = x :: y :: rest
+  | otherwise = y :: insertUnique x rest
 
 -- What a term mentions (`judging.rs`'s `free`): its variables from outside
 -- it, by index, and its constants (not what a note says of its type).
 @pub
-freeOf : (c : Core) -> (d : Int) -> (List Int, List Int) ! Div
+freeOf : Core -> Int -> (List Int, List Int) ! Div
 freeOf c d =
   case c of
-    Var i x -> if i >= d then ((i - d) :: Nil, Nil) else (Nil, Nil)
+    Var i x
+      | i >= d -> ((i - d) :: Nil, Nil)
+      | otherwise -> (Nil, Nil)
     Core.Opaque u x -> (Nil, u :: Nil)
     Core.Lam x b -> freeOf b (d + 1)
     Let x e b -> both (freeOf e d) (freeOf b (d + 1))
@@ -2619,15 +2580,15 @@ freeOf c d =
     Core.Runtime n inner -> freeOf inner d
     _ -> freeOfAll (kidsOf c) d
 
-both : (a : (List Int, List Int)) -> (b : (List Int, List Int)) -> (List Int, List Int)
+both : (List Int, List Int) -> (List Int, List Int) -> (List Int, List Int)
 both (v1, c1) (v2, c2) = (V.appendL v1 v2, V.appendL c1 c2)
 
-freeOfAlts : (alts : List CaseAlt) -> (d : Int) -> (List Int, List Int) ! Div
+freeOfAlts : List CaseAlt -> Int -> (List Int, List Int) ! Div
 freeOfAlts Nil d = (Nil, Nil)
 freeOfAlts (CaseAlt h name vs body :: rest) d =
   both (freeOf body (d + V.lengthL vs)) (freeOfAlts rest d)
 
-freeOfAll : (cs : List Core) -> (d : Int) -> (List Int, List Int) ! Div
+freeOfAll : List Core -> Int -> (List Int, List Int) ! Div
 freeOfAll Nil d = (Nil, Nil)
 freeOfAll (c :: rest) d = both (freeOf c d) (freeOfAll rest d)
 
@@ -2638,7 +2599,7 @@ freeOfAll (c :: rest) d = both (freeOf c d) (freeOfAll rest d)
 -- The type of the constant `u` applied to `sp`, before what is written
 -- after what is around it; and that.
 @pub
-constantAt : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Maybe (Value, List Elim) ! Checks
+constantAt : Tc -> Int -> List Elim -> Maybe (Value, List Elim) ! Checks
 constantAt t u sp =
   case M.lookup u (T.innerOf t) of
     Just inner ->
@@ -2654,99 +2615,97 @@ constantAt t u sp =
                 Nothing -> Nothing)))
     Nothing -> plainConstant t u sp
 
-plainConstant : (t : Tc) -> (u : Int) -> (sp : List Elim) -> Maybe (Value, List Elim) ! Checks
+plainConstant : Tc -> Int -> List Elim -> Maybe (Value, List Elim) ! Checks
 plainConstant t u sp =
   case M.lookup u (getRef t.constants) of
     Just ty -> Just (ty, sp)
     Nothing -> Nothing
 
-splitAround
-   : (n : Int)
-  -> (sp : List Elim)
-  -> (acc : List Elim)
-  -> Maybe (List Elim, List Elim) ! Div
-splitAround n sp acc =
-  if n <= 0
-    then Just (V.reverseL acc, sp)
-    else (case sp of
+splitAround : Int -> List Elim -> List Elim -> Maybe (List Elim, List Elim) ! Div
+splitAround n sp acc
+  | n <= 0 = Just (V.reverseL acc, sp)
+  | otherwise =
+    case sp of
       Nil -> Nothing
-      e :: rest -> splitAround (n - 1) rest (e :: acc))
+      e :: rest -> splitAround (n - 1) rest (e :: acc)
 
 @pub
-dropN : {a : Type} -> (n : Int) -> (xs : List a) -> List a ! Div
-dropN n xs = if n <= 0 then xs else (case xs of { Nil -> Nil; x :: rest -> dropN (n - 1) rest })
+dropN : {a : Type} -> Int -> List a -> List a ! Div
+dropN n xs
+  | n <= 0 = xs
+  | otherwise = case xs of { Nil -> Nil; x :: rest -> dropN (n - 1) rest }
 
 -- The environment of where it is defined, from the first slot around it
 -- on, with what it is given in the place of each slot around it.
-envAround
-   : (ctx : Ctx)
-  -> (around : List Int)
-  -> (given : List Elim)
-  -> (l : Int)
-  -> (env : List Value)
-  -> Maybe (List Value) ! Div
-envAround ctx around given l env =
-  if l >= ctx.lvl
-    then Just env
-    else (case (around, given) of
-      (at :: ats, Elim.App a :: gs) ->
-        if at == l
-          then envAround ctx ats gs (l + 1) (a :: env)
-          else envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
-      (at :: ats, g :: gs) ->
-        if at == l
-          then Nothing
-          else envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
-      _ -> envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env))
+envAround : Ctx -> List Int -> List Elim -> Int -> List Value -> Maybe (List Value) ! Div
+envAround ctx around given l env
+  | l >= ctx.lvl = Just env
+  | otherwise =
+    case (around, given) of
+      (at :: ats, Elim.App a :: gs)
+        | at == l -> envAround ctx ats gs (l + 1) (a :: env)
+        | otherwise ->
+          envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
+      (at :: ats, g :: gs)
+        | at == l -> Nothing
+        | otherwise ->
+          envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
+      _ -> envAround ctx around given (l + 1) (V.envGet ctx.env (ctx.lvl - l - 1) :: env)
 
 -- A term as it runs: with no reference to a recursive definition applied
 -- to what is around it.
 @pub
-withoutAround : (t : Tc) -> (c : Core) -> Core ! Checks
-withoutAround t c = if namesAround t c then aroundAs t c (\(u : Int) -> True) else c
+withoutAround : Tc -> Core -> Core ! Checks
+withoutAround t c
+  | namesAround t c = aroundAs t c (\(u : Int) -> True)
+  | otherwise = c
 
 -- The same, of the references to those definitions that `of` says.
 @pub
-withoutAroundOf : (t : Tc) -> (c : Core) -> (of : (u : Int) -> Bool) -> Core ! Checks
-withoutAroundOf t c of = if namesAround t c then aroundAs t c of else c
+withoutAroundOf : Tc -> Core -> (Int -> Bool) -> Core ! Checks
+withoutAroundOf t c of
+  | namesAround t c = aroundAs t c of
+  | otherwise = c
 
 -- `c`, which has been made without what is around, with each reference to a
 -- recursive definition inside another given something for what is around
 -- it, as where it was checked.
 @pub
-withAround : (t : Tc) -> (c : Core) -> Core ! Checks
-withAround t c =
-  if namesAround t c
-    then C.transform (\(x : Core) (d : Int) ->
+withAround : Tc -> Core -> Core ! Checks
+withAround t c
+  | namesAround t c =
+    C.transform (\(x : Core) (d : Int) ->
       (case x of
         Core.Opaque u n ->
           (case M.lookup u (T.aroundOf t) of
             Just k -> Just (units x k)
             Nothing -> Nothing)
         _ -> Nothing)) 0 c
-    else c
+  | otherwise = c
 
-units : (f : Core) -> (k : Int) -> Core ! Div
-units f k = if k <= 0 then f else units (Core.App f (Core.Lit Lit.Unit)) (k - 1)
+units : Core -> Int -> Core ! Div
+units f k
+  | k <= 0 = f
+  | otherwise = units (Core.App f (Core.Lit Lit.Unit)) (k - 1)
 
 -- Whether a term has such a reference in it.
-namesAround : (t : Tc) -> (c : Core) -> Bool ! Checks
+namesAround : Tc -> Core -> Bool ! Checks
 namesAround t c =
   let around = T.aroundOf t
   in if M.null around
     then False
     else let found = newRef False
-         in let _ =
-                  C.transform (\(x : Core) (d : Int) ->
-                    (case x of
-                      Core.Opaque u n ->
-                        let _ = (if M.member u around then setRef found True else ()) in Nothing
-                      _ -> Nothing)) 0 c
+             _ =
+               C.transform (\(x : Core) (d : Int) ->
+                 (case x of
+                   Core.Opaque u n ->
+                     let _ = (if M.member u around then setRef found True else ()) in Nothing
+                   _ -> Nothing)) 0 c
          in getRef found
 
 -- A term with the references to those definitions that `of` says applied
 -- only to what is after what is around them.
-aroundAs : (t : Tc) -> (c : Core) -> (of : (u : Int) -> Bool) -> Core ! Checks
+aroundAs : Tc -> Core -> (Int -> Bool) -> Core ! Checks
 aroundAs t c of =
   C.transform (\(x : Core) (d : Int) ->
     (case x of
@@ -2754,26 +2713,20 @@ aroundAs t c of =
         (case appSpine x Nil of
           (Core.Opaque u n, args) ->
             (case M.lookup u (T.aroundOf t) of
-              Just k -> if of u then Just (appliedFrom t (Core.Opaque u n) args k 0 of) else Nothing
+              Just k
+                | of u -> Just (appliedFrom t (Core.Opaque u n) args k 0 of)
+                | otherwise -> Nothing
               Nothing -> Nothing)
           _ -> Nothing)
       _ -> Nothing)) 0 c
 
 @pub
-appSpine : (c : Core) -> (args : List Core) -> (Core, List Core)
+appSpine : Core -> List Core -> (Core, List Core)
 appSpine (Core.App f a) args = appSpine f (a :: args)
 appSpine c args = (c, args)
 
-appliedFrom
-   : (t : Tc)
-  -> (f : Core)
-  -> (args : List Core)
-  -> (k : Int)
-  -> (i : Int)
-  -> (of : (u : Int) -> Bool)
-  -> Core ! Checks
+appliedFrom : Tc -> Core -> List Core -> Int -> Int -> (Int -> Bool) -> Core ! Checks
 appliedFrom t f Nil k i of = f
-appliedFrom t f (a :: rest) k i of =
-  if i >= k
-    then appliedFrom t (Core.App f (aroundAs t a of)) rest k (i + 1) of
-    else appliedFrom t f rest k (i + 1) of
+appliedFrom t f (a :: rest) k i of
+  | i >= k = appliedFrom t (Core.App f (aroundAs t a of)) rest k (i + 1) of
+  | otherwise = appliedFrom t f rest k (i + 1) of

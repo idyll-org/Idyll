@@ -30,12 +30,12 @@ use Std.String as S
 use Std.Collections.List as L
 
 -- The lines of `text` that say something, trimmed.
-saying : (text : String) -> List String ! Div
-saying text = L.filter (\(l : String) -> l != "") (L.map P.trim (P.lines text))
+saying : String -> List String ! Div
+saying text = text |> P.lines |> L.map P.trim |> L.filter (\(l : String) -> l != "")
 
 -- `manifest`: the manifest of the directory the file names.
 @pub
-manifestCase : (text : String) -> String ! {Fs, Div}
+manifestCase : String -> String ! {Fs, Div}
 manifestCase text =
   case loadManifest (P.trim text) of
     Ok (Just m) -> manifestDump m
@@ -46,17 +46,17 @@ manifestCase text =
 -- semver
 -- ---------------------------------------------------------------------------
 
-orNone : {a : Type} -> (show : (x : a) -> String) -> (m : Maybe a) -> String
+orNone : {a : Type} -> (a -> String) -> Maybe a -> String
 orNone show (Just x) = show x
 orNone show Nothing = "none"
 
 -- `semver`.
 @pub
-semverCase : (text : String) -> String ! Div
+semverCase : String -> String ! Div
 semverCase text =
   let texts = saying text
-  in let vs = L.filterMap parseVersion texts
-  in let rs = L.filterMap parseReq texts
+      vs = L.filterMap parseVersion texts
+      rs = L.filterMap parseReq texts
   in S.join "\n" (L.concat (
     L.concatMap (\(t : String) ->
       ("version " ++ t ++ ": " ++ orNone showVersion (parseVersion t)) :: ("req " ++ t ++ ": " ++ orNone showReq (parseReq t)) :: Nil) texts
@@ -81,17 +81,17 @@ semverCase text =
 -- lock
 -- ---------------------------------------------------------------------------
 
-lockedDump : (p : Locked) -> String
+lockedDump : Locked -> String
 lockedDump p =
   "entry " ++ p.lkName ++ " | " ++ p.lkSource ++ " | " ++ p.lkRev ++ " | " ++ p.lkTree ++ " | " ++ (case p.lkVersion of {
     Just v -> v; Nothing -> "-" })
 
 -- `lock`.
 @pub
-lockCase : (text : String) -> String ! Div
+lockCase : String -> String ! Div
 lockCase text =
   let ps = parseLock text
-  in let inserted = L.foldl (\(acc : List Locked) (p : Locked) -> insertLocked p acc) Nil ps
+      inserted = L.foldl (\(acc : List Locked) (p : Locked) -> insertLocked p acc) Nil ps
   in S.join "\n" (L.concat (
     L.map lockedDump ps
       :: (("inserted " ++ showInt (L.length inserted)) :: Nil)
@@ -108,7 +108,7 @@ lockCase text =
 -- ---------------------------------------------------------------------------
 
 -- What `select`'s words ask for.
-selectionOf : (words : List String) -> (sel : Selection) -> Selection
+selectionOf : List String -> Selection -> Selection
 selectionOf ("-p" :: name :: rest) sel =
   selectionOf rest { sel | selPackages = L.append sel.selPackages (name :: Nil) }
 selectionOf ("--workspace" :: rest) sel = selectionOf rest { sel | selWorkspace = True }
@@ -118,7 +118,7 @@ selectionOf (w :: rest) sel = selectionOf rest sel
 selectionOf Nil sel = sel
 
 -- One line of a `workspace` case.
-workspaceLine : (line : String) -> String ! {Fs, Div}
+workspaceLine : String -> String ! {Fs, Div}
 workspaceLine line =
   case S.split " " line of
     "find" :: path :: Nil ->
@@ -153,14 +153,14 @@ workspaceLine line =
 
 -- `workspace`.
 @pub
-workspaceCase : (text : String) -> String ! {Fs, Div}
-workspaceCase text = S.join "\n" (L.map workspaceLine (saying text))
+workspaceCase : String -> String ! {Fs, Div}
+workspaceCase text = text |> saying |> L.map workspaceLine |> S.join "\n"
 
 -- ---------------------------------------------------------------------------
 -- resolve
 -- ---------------------------------------------------------------------------
 
-resolveLine : (acc : (List String, Config)) -> (line : String) -> (List String, Config)
+resolveLine : (List String, Config) -> String -> (List String, Config)
 resolveLine (entries, c) line =
   case S.split " " line of
     "entry" :: path :: Nil -> (L.append entries (path :: Nil), c)
@@ -173,7 +173,7 @@ resolveLine (entries, c) line =
 
 -- `resolve`.
 @pub
-resolveCase : (text : String) -> String ! {Mut, Fs, Div}
+resolveCase : String -> String ! {Mut, Fs, Div}
 resolveCase text =
   case L.foldl resolveLine (Nil, Config {
     cfProfile = "debug",

@@ -203,13 +203,16 @@ tuple = "(,)"
 -- `t` with `name` replaced by `by`, where it is not bound again: as
 -- `idyllic_ast::substitute`, which records' projections are typed with.
 @pub
-substitute : (t : Term) -> (name : String) -> (by : Term) -> Term
-substitute (Var x) name by = if x == name then by else Var x
+substitute : Term -> String -> Term -> Term
+substitute (Var x) name by
+  | x == name = by
+  | otherwise = Var x
 substitute (Pi x icit g dom cod) name by =
   let cod2 =
         case x of {
-          Just y -> (if y == name then cod else substitute cod name by); Nothing ->
-            substitute cod name by }
+          Just y
+            | y == name -> cod
+            | otherwise -> substitute cod name by; Nothing -> substitute cod name by }
   in Pi x icit g (substitute dom name by) cod2
 substitute (Lam (Param x u g ty) body) name by =
   let ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing }
@@ -231,15 +234,11 @@ substitute (Record r fs) name by = Record r (substituteFields fs name by)
 substitute (Proj e f) name by = Proj (substitute e name by) f
 substitute other name by = other
 
-substituteAll : (ts : List Term) -> (name : String) -> (by : Term) -> List Term
+substituteAll : List Term -> String -> Term -> List Term
 substituteAll Nil name by = Nil
 substituteAll (t :: rest) name by = substitute t name by :: substituteAll rest name by
 
-substituteFields
-   : (fs : List (String, Term))
-  -> (name : String)
-  -> (by : Term)
-  -> List (String, Term)
+substituteFields : List (String, Term) -> String -> Term -> List (String, Term)
 substituteFields Nil name by = Nil
 substituteFields ((f, t) :: rest) name by =
   (f, substitute t name by) :: substituteFields rest name by

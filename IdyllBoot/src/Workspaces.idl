@@ -34,51 +34,55 @@ record Workspace = {
 
 -- Whether `dir` has a manifest, by either name.
 @pub
-hasManifest : (dir : String) -> Bool ! Fs
+hasManifest : String -> Bool ! Fs
 hasManifest dir = isFile (P.join dir "Idyll.toml") or isFile (P.join dir "Idyll.pkg")
 
 -- Whether `dir` has a manifest with a `[workspace]`.
 @pub
-declaresWorkspace : (dir : String) -> Bool ! {Fs, Div}
+declaresWorkspace : String -> Bool ! {Fs, Div}
 declaresWorkspace dir =
   case loadManifest dir of
     Ok (Just m) -> (case m.mWorkspace of { Just w -> True; Nothing -> False })
     _ -> False
 
-isPattern : (p : String) -> Bool
+isPattern : String -> Bool
 isPattern p = S.contains "*" p or S.contains "?" p
 
 -- Whether `name` matches `pattern`'s `*` (any run of characters) and `?`
 -- (any one).
 @pub
-wildcard : (pattern : String) -> (name : String) -> Bool ! Div
+wildcard : String -> String -> Bool ! Div
 wildcard pattern name =
   matchChars (L.map charCode (S.chars pattern)) (L.map charCode (S.chars name))
 
-matchChars : (p : List Int) -> (n : List Int) -> Bool ! Div
+matchChars : List Int -> List Int -> Bool ! Div
 matchChars Nil n = L.isEmpty n
 matchChars (42 :: rest) n = matchStar rest n
 matchChars (63 :: rest) Nil = False
 matchChars (63 :: rest) (c :: n) = matchChars rest n
 matchChars (c :: rest) Nil = False
-matchChars (c :: rest) (d :: n) = if c == d then matchChars rest n else False
+matchChars (c :: rest) (d :: n)
+  | c == d = matchChars rest n
+  | otherwise = False
 
-matchStar : (rest : List Int) -> (n : List Int) -> Bool ! Div
+matchStar : List Int -> List Int -> Bool ! Div
 matchStar rest Nil = matchChars rest Nil
-matchStar rest (c :: n) = if matchChars rest (c :: n) then True else matchStar rest n
+matchStar rest (c :: n)
+  | matchChars rest (c :: n) = True
+  | otherwise = matchStar rest n
 
 -- The directories `pattern` names under `root`, canonical, each segment's
 -- matches sorted.
 @pub
-expand : (root : String) -> (pattern : String) -> List String ! {Fs, Div}
+expand : String -> String -> List String ! {Fs, Div}
 expand root pattern =
   let segments =
         L.filter (\(s : String) ->
           if s == "" then False else s != ".") (L.concatMap (P.splitAt 92) (P.splitAt 47 pattern))
-  in let dirs = L.foldl expandSegment (root :: Nil) segments
+      dirs = L.foldl expandSegment (root :: Nil) segments
   in L.map P.canonical (L.filter (\(d : String) -> isDir d) dirs)
 
-expandSegment : (dirs : List String) -> (segment : String) -> List String ! {Fs, Div}
+expandSegment : List String -> String -> List String ! {Fs, Div}
 expandSegment dirs segment =
   L.concatMap (\(dir : String) ->
     if isPattern segment
@@ -89,23 +93,27 @@ expandSegment dirs segment =
             isDir d) (L.map (P.join dir) (L.filter (\(n : String) -> wildcard segment n) names))))
       else P.join dir segment :: Nil) dirs
 
-pushNew : (xs : List String) -> (x : String) -> List String
-pushNew xs x = if L.any (\(y : String) -> y == x) xs then xs else L.append xs (x :: Nil)
+pushNew : List String -> String -> List String
+pushNew xs x
+  | L.any (\(y : String) -> y == x) xs = xs
+  | otherwise = L.append xs (x :: Nil)
 
-contains : (xs : List String) -> (x : String) -> Bool
+contains : List String -> String -> Bool
 contains xs x = L.any (\(y : String) -> y == x) xs
 
 -- Whether a workspace's root manifest has something wrong with it.
-isVirtualWrong : (m : Manifest) -> Bool
+isVirtualWrong : Manifest -> Bool
 isVirtualWrong m =
   case m.mWorkspace of
-    Just w -> if L.isEmpty m.mProblems then False else True
+    Just w
+      | L.isEmpty m.mProblems -> False
+      | otherwise -> True
     Nothing -> False
 
 -- The workspace whose root manifest is in `root0`: `Workspace::load`, or
 -- what is wrong with it.
 @pub
-loadWorkspace : (root0 : String) -> Result String Workspace ! {Fs, Div}
+loadWorkspace : String -> Result String Workspace ! {Fs, Div}
 loadWorkspace root0 =
   let root = P.canonical root0
   in case loadManifest root of
@@ -146,11 +154,7 @@ loadWorkspace root0 =
                               wsExcluded = excluded
                             }))))))
 
-memberDirs
-   : (root : String)
-  -> (patterns : List String)
-  -> (dirs : List String)
-  -> Result String (List String) ! {Fs, Div}
+memberDirs : String -> List String -> List String -> Result String (List String) ! {Fs, Div}
 memberDirs root Nil dirs = Ok dirs
 memberDirs root (pattern :: rest) dirs =
   let found = expand root pattern
@@ -160,28 +164,22 @@ memberDirs root (pattern :: rest) dirs =
       Err e -> Err e
       Ok dirs2 -> memberDirs root rest dirs2)
 
-foundDirs
-   : (pattern : String)
-  -> (found : List String)
-  -> (dirs : List String)
-  -> Result String (List String) ! {Fs, Div}
+foundDirs : String -> List String -> List String -> Result String (List String) ! {Fs, Div}
 foundDirs pattern Nil dirs = Ok dirs
-foundDirs pattern (dir :: rest) dirs =
-  if hasManifest dir
-    then foundDirs pattern rest (pushNew dirs dir)
-    else if isPattern pattern
-      then foundDirs pattern rest dirs
-      else Err ("workspace member `" ++ pattern ++ "` has no Idyll.toml at " ++ dir)
+foundDirs pattern (dir :: rest) dirs
+  | hasManifest dir = foundDirs pattern rest (pushNew dirs dir)
+  | isPattern pattern = foundDirs pattern rest dirs
+  | otherwise = Err ("workspace member `" ++ pattern ++ "` has no Idyll.toml at " ++ dir)
 
 -- Each directory a member, and the path dependencies under the root that
 -- it reaches members too, in turn.
 gatherMembers
-   : (root : String)
-  -> (manifest : Manifest)
-  -> (excluded : List String)
-  -> (dirs : List String)
-  -> (i : Int)
-  -> (acc : List Member)
+   : String
+  -> Manifest
+  -> List String
+  -> List String
+  -> Int
+  -> List Member
   -> Result String (List Member) ! {Fs, Div}
 gatherMembers root manifest excluded dirs i acc =
   case nth dirs i of
@@ -204,13 +202,7 @@ gatherMembers root manifest excluded dirs i acc =
             mbManifest = m
           } :: acc))
 
-joinDep
-   : (root : String)
-  -> (excluded : List String)
-  -> (dir : String)
-  -> (dirs : List String)
-  -> (d : Dependency)
-  -> List String ! {Fs, Div}
+joinDep : String -> List String -> String -> List String -> Dependency -> List String ! {Fs, Div}
 joinDep root excluded dir dirs d =
   case d.depSource of
     Path rel ->
@@ -223,7 +215,7 @@ joinDep root excluded dir dirs d =
     Git url r -> dirs
 
 -- Two members of one name, if there are.
-twice : (root : String) -> (members : List Member) -> Maybe String
+twice : String -> List Member -> Maybe String
 twice root Nil = Nothing
 twice root (a :: rest) =
   case L.find (\(b : Member) -> b.mbName == a.mbName) rest of
@@ -231,15 +223,17 @@ twice root (a :: rest) =
       Just ("two members of the workspace at " ++ root ++ " are called `" ++ a.mbName ++ "`: " ++ a.mbDir ++ " and " ++ b.mbDir)
     Nothing -> twice root rest
 
-memberIndex : (members : List Member) -> (dir : String) -> (i : Int) -> Maybe Int
+memberIndex : List Member -> String -> Int -> Maybe Int
 memberIndex Nil dir i = Nothing
-memberIndex (m :: rest) dir i = if m.mbDir == dir then Just i else memberIndex rest dir (i + 1)
+memberIndex (m :: rest) dir i
+  | m.mbDir == dir = Just i
+  | otherwise = memberIndex rest dir (i + 1)
 
 defaultsOf
-   : (root : String)
-  -> (members : List Member)
-  -> (patterns : List String)
-  -> (acc : List Int)
+   : String
+  -> List Member
+  -> List String
+  -> List Int
   -> Result String (List Int) ! {Fs, Div}
 defaultsOf root members Nil acc = Ok acc
 defaultsOf root members (pattern :: rest) acc =
@@ -247,11 +241,7 @@ defaultsOf root members (pattern :: rest) acc =
     Err e -> Err e
     Ok acc2 -> defaultsOf root members rest acc2
 
-defaultDirs
-   : (members : List Member)
-  -> (dirs : List String)
-  -> (acc : List Int)
-  -> Result String (List Int)
+defaultDirs : List Member -> List String -> List Int -> Result String (List Int)
 defaultDirs members Nil acc = Ok acc
 defaultDirs members (dir :: rest) acc =
   case memberIndex members dir 0 of
@@ -263,83 +253,80 @@ defaultDirs members (dir :: rest) acc =
 
 -- The member whose directory is `dir`.
 @pub
-memberAt : (ws : Workspace) -> (dir : String) -> Maybe Member
+memberAt : Workspace -> String -> Maybe Member
 memberAt ws dir = L.find (\(m : Member) -> m.mbDir == dir) ws.wsMembers
 
 -- The member called `name`.
 @pub
-memberNamed : (ws : Workspace) -> (name : String) -> Maybe Member
+memberNamed : Workspace -> String -> Maybe Member
 memberNamed ws name = L.find (\(m : Member) -> m.mbName == name) ws.wsMembers
 
 -- `path` as `std::path::absolute` and then `canonicalize` make it.
-whole : (path : String) -> String ! {Fs, Div}
+whole : String -> String ! {Fs, Div}
 whole path = P.canonical path
 
 -- The workspace `path` is part of: the nearest directory at or above it
 -- with a `[workspace]`; `Nothing` where there is none, and an error where
 -- the package `path` is in lies under one without being a member of it.
 @pub
-findWorkspace : (path : String) -> Result String (Maybe Workspace) ! {Fs, Div}
+findWorkspace : String -> Result String (Maybe Workspace) ! {Fs, Div}
 findWorkspace path =
   let start = whole path
-  in let startDir = (if isFile start then P.parent start else Just start)
+      startDir = (if isFile start then P.parent start else Just start)
   in case startDir of
     Nothing -> Ok Nothing
     Just dir ->
       let ancestors = P.ancestors dir
-      in let package =
-               (case L.find hasManifest ancestors of {
-                 Just d -> Just (P.canonical d); Nothing -> Nothing })
+          package =
+            (case L.find hasManifest ancestors of {
+              Just d -> Just (P.canonical d); Nothing -> Nothing })
       in findAmong package ancestors
 
-findAmong
-   : (package : Maybe String)
-  -> (dirs : List String)
-  -> Result String (Maybe Workspace) ! {Fs, Div}
+findAmong : Maybe String -> List String -> Result String (Maybe Workspace) ! {Fs, Div}
 findAmong package Nil = Ok Nothing
-findAmong package (dir :: rest) =
-  if declaresWorkspace dir
-    then (case loadWorkspace dir of
+findAmong package (dir :: rest)
+  | declaresWorkspace dir =
+    case loadWorkspace dir of
       Err e -> Err e
       Ok ws ->
         (case package of
-          Just pkg ->
-            if pkg != ws.wsRoot and (case memberAt ws pkg of { Nothing -> True; Just m -> False })
-              then (if L.any (\(e : String) -> P.startsWith pkg e) ws.wsExcluded
+          Just pkg
+            | pkg != ws.wsRoot and (case memberAt ws pkg of { Nothing -> True; Just m -> False }) ->
+              if L.any (\(e : String) -> P.startsWith pkg e) ws.wsExcluded
                 then Ok Nothing
-                else Err ("the package at " ++ pkg ++ " is inside the workspace at " ++ ws.wsRoot ++ " but is not a member of it: add it to `members`, or to `exclude` to keep it out"))
-              else Ok (Just ws)
-          Nothing -> Ok (Just ws)))
-    else findAmong package rest
+                else Err ("the package at " ++ pkg ++ " is inside the workspace at " ++ ws.wsRoot ++ " but is not a member of it: add it to `members`, or to `exclude` to keep it out")
+            | otherwise -> Ok (Just ws)
+          Nothing -> Ok (Just ws))
+  | otherwise = findAmong package rest
 
 -- Whether `entries` are every member.
 @pub
-isWhole : (ws : Workspace) -> (entries : List String) -> Bool ! {Fs, Div}
+isWhole : Workspace -> List String -> Bool ! {Fs, Div}
 isWhole ws entries =
   let dirs = L.map whole entries in L.all (\(m : Member) -> contains dirs m.mbDir) ws.wsMembers
 
 -- Every member's name, for a message.
 @pub
-memberNames : (ws : Workspace) -> String
+memberNames : Workspace -> String
 memberNames ws = S.join ", " (L.map (\(m : Member) -> "`" ++ m.mbName ++ "`") ws.wsMembers)
 
 -- The members among `paths` whose own `[profile.*]`s go unread.
 @pub
-ignoredProfiles : (ws : Workspace) -> (paths : List String) -> List Member ! {Fs, Div}
+ignoredProfiles : Workspace -> List String -> List Member ! {Fs, Div}
 ignoredProfiles ws paths =
   L.foldl (\(found : List Member) (path : String) ->
     (case L.find (\(d : String) ->
       (case memberAt ws d of { Just m -> True; Nothing -> False })) (P.ancestors (whole path)) of
       Just d ->
         (case memberAt ws d of
-          Just m ->
-            if m.mbDir != ws.wsRoot and (if L.isEmpty m.mbManifest.mProfiles
+          Just m
+            | m.mbDir != ws.wsRoot and (if L.isEmpty m.mbManifest.mProfiles
               then False
               else True) and (if L.any (\(f : Member) -> f.mbDir == m.mbDir) found
               then False
-              else True)
-              then L.append found (m :: Nil)
-              else found
+              else True) ->
+              L.append found (m :: Nil)
+            | otherwise -> found
           Nothing -> found)
       Nothing -> found)) Nil paths
 
@@ -353,25 +340,24 @@ record Selection = { selPackages : List String, selWorkspace : Bool, selExclude 
 @pub
 record Selected = { sdWorkspace : Maybe Workspace, sdPaths : List String }
 
-unknownMember : (ws : Workspace) -> (name : String) -> String
+unknownMember : Workspace -> String -> String
 unknownMember ws name =
   "the workspace at " ++ ws.wsRoot ++ " has no member `" ++ name ++ "`; its members are " ++ memberNames ws
 
 -- The packages `sel` means for a command given `path`: `Selection::select`.
 @pub
-select : (sel : Selection) -> (path : String) -> Result String Selected ! {Fs, Div}
+select : Selection -> String -> Result String Selected ! {Fs, Div}
 select sel path =
   case findWorkspace path of
     Err e -> Err e
-    Ok Nothing ->
-      if sel.selWorkspace
-        then Err (path ++ " is not in a workspace")
-        else (let own = (case findManifest path of { Just m -> Just m.mName; Nothing -> Nothing })
-              in case L.find (\(p : String) ->
-                (case own of { Just o -> p != o; Nothing -> True })) sel.selPackages of
-                Just bad ->
-                  Err ("no package `" ++ bad ++ "` here: " ++ path ++ " is not in a workspace")
-                Nothing -> Ok (Selected { sdWorkspace = Nothing, sdPaths = path :: Nil }))
+    Ok Nothing
+      | sel.selWorkspace -> Err (path ++ " is not in a workspace")
+      | otherwise ->
+        let own = (case findManifest path of { Just m -> Just m.mName; Nothing -> Nothing })
+        in case L.find (\(p : String) ->
+          (case own of { Just o -> p != o; Nothing -> True })) sel.selPackages of
+          Just bad -> Err ("no package `" ++ bad ++ "` here: " ++ path ++ " is not in a workspace")
+          Nothing -> Ok (Selected { sdWorkspace = Nothing, sdPaths = path :: Nil })
     Ok (Just ws) ->
       let chosen =
             (if sel.selWorkspace
@@ -395,16 +381,11 @@ select sel path =
                 else byName ws sel.selPackages Nil)
       in (case chosen of
         Err e -> Err e
-        Ok paths ->
-          if L.isEmpty paths
-            then Err ("the workspace at " ++ ws.wsRoot ++ " has no members to build")
-            else Ok (Selected { sdWorkspace = Just ws, sdPaths = paths }))
+        Ok paths
+          | L.isEmpty paths -> Err ("the workspace at " ++ ws.wsRoot ++ " has no members to build")
+          | otherwise -> Ok (Selected { sdWorkspace = Just ws, sdPaths = paths }))
 
-byName
-   : (ws : Workspace)
-  -> (names : List String)
-  -> (acc : List String)
-  -> Result String (List String)
+byName : Workspace -> List String -> List String -> Result String (List String)
 byName ws Nil acc = Ok acc
 byName ws (name :: rest) acc =
   case memberNamed ws name of
@@ -413,7 +394,7 @@ byName ws (name :: rest) acc =
 
 -- The one package a command that runs one needs.
 @pub
-selectedOne : (sd : Selected) -> (command : String) -> Result String String
+selectedOne : Selected -> String -> Result String String
 selectedOne sd command =
   case (sd.sdPaths, sd.sdWorkspace) of
     (one :: Nil, _) -> Ok one
@@ -430,11 +411,11 @@ selectedOne sd command =
 -- several, or as a new `members` line after `[workspace]`; or a new
 -- `[workspace]` at the end.
 @pub
-addMember : (text : String) -> (member : String) -> String ! Div
+addMember : String -> String -> String ! Div
 addMember text member =
   let quoted = "\"" ++ member ++ "\""
-  in let lines = P.lines text
-  in let newline = (if S.contains "\r\n" text then "\r\n" else "\n")
+      lines = P.lines text
+      newline = (if S.contains "\r\n" text then "\r\n" else "\n")
   in case L.find (\(i : Int) ->
     P.trim (lineAt lines i) == "[workspace]") (upTo 0 (L.length lines)) of
     Nothing ->
@@ -442,81 +423,83 @@ addMember text member =
       in text ++ sep ++ newline ++ "[workspace]" ++ newline ++ "members = [" ++ quoted ++ "]" ++ newline
     Just hdr ->
       let n = L.length lines
-      in let sectionEnd =
-               (case L.find (\(i : Int) ->
-                 S.startsWith "[" (P.trimStart (lineAt lines i))) (upTo (hdr + 1) n) of {
-                 Just i -> i; Nothing -> n })
-      in let membersAt =
-               L.find (\(i : Int) ->
-                 (case P.splitOnce 61 (lineAt lines i) of {
-                   Just (k, v) -> P.trim k == "members"; Nothing ->
-                     False })) (upTo (hdr + 1) sectionEnd)
-      in let out =
-               (case membersAt of
-                 Nothing -> insertAt lines (hdr + 1) ("members = [" ++ quoted ++ "]")
-                 Just start -> intoList lines start sectionEnd quoted)
+          sectionEnd =
+            (case L.find (\(i : Int) ->
+              S.startsWith "[" (P.trimStart (lineAt lines i))) (upTo (hdr + 1) n) of {
+              Just i -> i; Nothing -> n })
+          membersAt =
+            L.find (\(i : Int) ->
+              (case P.splitOnce 61 (lineAt lines i) of {
+                Just (k, v) -> P.trim k == "members"; Nothing ->
+                  False })) (upTo (hdr + 1) sectionEnd)
+          out =
+            (case membersAt of
+              Nothing -> insertAt lines (hdr + 1) ("members = [" ++ quoted ++ "]")
+              Just start -> intoList lines start sectionEnd quoted)
       in S.join newline out ++ (if S.endsWith "\n" text then newline else "")
 
-lineAt : (lines : List String) -> (i : Int) -> String
+lineAt : List String -> Int -> String
 lineAt lines i =
   case nth lines i of
     Just l -> l
     Nothing -> ""
 
 -- The `i`th of `xs`.
-nth : {a : Type} -> (xs : List a) -> (i : Int) -> Maybe a
+nth : {a : Type} -> List a -> Int -> Maybe a
 nth Nil i = Nothing
-nth (x :: rest) i = if i == 0 then Just x else nth rest (i - 1)
+nth (x :: rest) i
+  | i == 0 = Just x
+  | otherwise = nth rest (i - 1)
 
 -- `lo`, `lo + 1`, .. up to before `hi`.
-upTo : (lo : Int) -> (hi : Int) -> List Int ! Div
-upTo lo hi = if lo >= hi then Nil else lo :: upTo (lo + 1) hi
+upTo : Int -> Int -> List Int ! Div
+upTo lo hi
+  | lo >= hi = Nil
+  | otherwise = lo :: upTo (lo + 1) hi
 
-insertAt : (xs : List String) -> (i : Int) -> (x : String) -> List String
+insertAt : List String -> Int -> String -> List String
 insertAt xs 0 x = x :: xs
 insertAt Nil i x = x :: Nil
 insertAt (y :: ys) i x = y :: insertAt ys (i - 1) x
 
-setAt : (xs : List String) -> (i : Int) -> (x : String) -> List String
+setAt : List String -> Int -> String -> List String
 setAt Nil i x = Nil
 setAt (y :: ys) 0 x = x :: ys
 setAt (y :: ys) i x = y :: setAt ys (i - 1) x
 
 -- Where the last `]` of `s` is, or -1.
-lastClose : (s : String) -> (i : Int) -> Int ! Div
-lastClose s i = if i < 0 then -1 else if stringByteAt s i == 93 then i else lastClose s (i - 1)
+lastClose : String -> Int -> Int ! Div
+lastClose s i
+  | i < 0 = -1
+  | stringByteAt s i == 93 = i
+  | otherwise = lastClose s (i - 1)
 
 -- The white space a line starts with.
-indentOf : (s : String) -> String ! Div
+indentOf : String -> String ! Div
 indentOf s = S.take s (S.byteLength s - S.byteLength (P.trimStart s))
 
 -- `member` (quoted) put into the list that starts on line `start`.
-intoList
-   : (lines : List String)
-  -> (start : Int)
-  -> (sectionEnd : Int)
-  -> (quoted : String)
-  -> List String ! Div
+intoList : List String -> Int -> Int -> String -> List String ! Div
 intoList lines start sectionEnd quoted =
   let close =
         (case L.find (\(i : Int) ->
           S.contains "]" (stripComment (lineAt lines i))) (upTo start sectionEnd) of {
           Just i -> i; Nothing -> start })
-  in let line = stripComment (lineAt lines close)
-  in let at = lastClose line (S.byteLength line - 1)
-  in let before = P.trimEnd (S.take line at)
-  in let after = S.drop (lineAt lines close) at
+      line = stripComment (lineAt lines close)
+      at = lastClose line (S.byteLength line - 1)
+      before = P.trimEnd (S.take line at)
+      after = S.drop (lineAt lines close) at
   in if close == start
     then (let sep = (if S.endsWith "[" before or S.endsWith "," before then "" else ", ")
           in setAt lines close (before ++ sep ++ quoted ++ after))
     else if before == ""
       then (let above = close - 1
-            in let prev = P.trimEnd (stripComment (lineAt lines above))
-            in let lines2 =
-                     (if S.endsWith "," prev or S.endsWith "[" prev
-                       then lines
-                       else setAt lines above (prev ++ ","))
-            in let indent = (if above == start then "    " else indentOf (lineAt lines above))
+                prev = P.trimEnd (stripComment (lineAt lines above))
+                lines2 =
+                  (if S.endsWith "," prev or S.endsWith "[" prev
+                    then lines
+                    else setAt lines above (prev ++ ","))
+                indent = (if above == start then "    " else indentOf (lineAt lines above))
             in insertAt lines2 close (indent ++ quoted ++ ","))
       else (let sep = (if S.endsWith "," before then " " else ", ")
             in setAt lines close (before ++ sep ++ quoted ++ after))
@@ -528,7 +511,7 @@ intoList lines start sectionEnd quoted =
 -- A workspace written out (`tests/support/differential.rs`'s
 -- `workspace_dump`).
 @pub
-workspaceDump : (ws : Workspace) -> String
+workspaceDump : Workspace -> String
 workspaceDump ws =
   S.join "\n" (("workspace " ++ ws.wsRoot ++ " package " ++ (if ws.wsManifest.mIsPackage
     then "true"

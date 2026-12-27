@@ -56,22 +56,26 @@ fixed =
 -- What the standard library and the prelude are built with: only the
 -- platform (`Cfg::platform`).
 @pub
-platform : (c : Cfg) -> Cfg
+platform : Cfg -> Cfg
 platform c = { fixed | os = c.os, arch = c.arch }
 
 -- `unix` or `windows`.
-family : (c : Cfg) -> String
-family c = if c.os == "windows" then "windows" else "unix"
+family : Cfg -> String
+family c
+  | c.os == "windows" = "windows"
+  | otherwise = "unix"
 
-hasFlag : (c : Cfg) -> (f : String) -> Bool
+hasFlag : Cfg -> String -> Bool
 hasFlag c f = elemS f c.flags
 
-elemS : (x : String) -> (xs : List String) -> Bool
+elemS : String -> List String -> Bool
 elemS x Nil = False
-elemS x (y :: rest) = if x == y then True else elemS x rest
+elemS x (y :: rest)
+  | x == y = True
+  | otherwise = elemS x rest
 
 -- The values each key a build knows can have.
-known : (key : String) -> Maybe (List String)
+known : String -> Maybe (List String)
 known "os" = Just ("linux" :: "macos" :: "windows" :: "android" :: "ios" :: Nil)
 known "arch" = Just ("x86_64" :: "aarch64" :: Nil)
 known "family" = Just ("unix" :: "windows" :: Nil)
@@ -80,7 +84,7 @@ known "backend" = Just ("glade" :: "silo" :: Nil)
 known _ = Nothing
 
 -- Whether a key's value is what the build has.
-actual : (c : Cfg) -> (key : String) -> String
+actual : Cfg -> String -> String
 actual c "os" = c.os
 actual c "arch" = c.arch
 actual c "family" = family c
@@ -90,7 +94,7 @@ actual c _ = c.backend
 -- Whether `cond` holds under `c`; `Nothing` if it cannot be read.
 @pub
 @terminating
-holds : (c : Cfg) -> (cond : Cond) -> Maybe Bool
+holds : Cfg -> Cond -> Maybe Bool
 holds c (Word w) =
   if w == "unix" or w == "windows"
     then Just (family c == w)
@@ -107,7 +111,9 @@ holds c (Value key v) =
   case known key of -- a key the build does not know is a flag, `feature=gpu` among them
     Nothing -> Just (hasFlag c (key ++ "=" ++ v))
     -- a value the key can never have
-    Just allowed -> if elemS v allowed then Just (actual c key == v) else Nothing
+    Just allowed
+      | elemS v allowed -> Just (actual c key == v)
+      | otherwise -> Nothing
 holds c (Call f args) =
   -- (every argument read, so that an error in any is found)
   if f == "all"
@@ -124,7 +130,7 @@ holds c (Call f args) =
         else Nothing
 
 @terminating
-allOf : (c : Cfg) -> (args : List Cond) -> (acc : Bool) -> Maybe Bool
+allOf : Cfg -> List Cond -> Bool -> Maybe Bool
 allOf c Nil acc = Just acc
 allOf c (a :: rest) acc =
   case holds c a of
@@ -132,7 +138,7 @@ allOf c (a :: rest) acc =
     Nothing -> Nothing
 
 @terminating
-anyOf : (c : Cfg) -> (args : List Cond) -> (acc : Bool) -> Maybe Bool
+anyOf : Cfg -> List Cond -> Bool -> Maybe Bool
 anyOf c Nil acc = Just acc
 anyOf c (a :: rest) acc =
   case holds c a of
@@ -143,7 +149,7 @@ anyOf c (a :: rest) acc =
 -- be read (one with more than one condition among them). With none, it
 -- holds.
 @pub
-enabled : (c : Cfg) -> (attrs : List CfgAttr) -> Maybe Bool
+enabled : Cfg -> List CfgAttr -> Maybe Bool
 enabled c Nil = Just True
 enabled c (CfgAttr conds :: rest) =
   let one = (case conds of { cond :: Nil -> holds c cond; _ -> Nothing })
@@ -155,22 +161,22 @@ enabled c (CfgAttr conds :: rest) =
 -- `os=linux;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast,feature=gpu`;
 -- `Nothing` if it is not one.
 @pub
-cfgOfKey : (key : String) -> Maybe Cfg ! Div
+cfgOfKey : String -> Maybe Cfg ! Div
 cfgOfKey key = fieldsOf (S.split ";" key) fixed
 
-fieldsOf : (parts : List String) -> (c : Cfg) -> Maybe Cfg ! Div
+fieldsOf : List String -> Cfg -> Maybe Cfg ! Div
 fieldsOf Nil c = Just c
 fieldsOf (part :: rest) c =
   case S.indexOf "=" part of
     Nothing -> Nothing
     Just at ->
       let k = stringSlice part 0 at
-      in let v = stringSlice part (at + 1) (stringByteLength part)
+          v = stringSlice part (at + 1) (stringByteLength part)
       in case setField c k v of
         Just c2 -> fieldsOf rest c2
         Nothing -> Nothing
 
-setField : (c : Cfg) -> (k : String) -> (v : String) -> Maybe Cfg ! Div
+setField : Cfg -> String -> String -> Maybe Cfg ! Div
 setField c "os" v = Just { c | os = v }
 setField c "arch" v = Just { c | arch = v }
 setField c "profile" v = Just { c | profile = v }
@@ -180,6 +186,8 @@ setField c "test" "false" = Just { c | test = False }
 setField c "flags" v = Just { c | flags = nonEmpty (S.split "," v) }
 setField c k v = Nothing
 
-nonEmpty : (xs : List String) -> List String
+nonEmpty : List String -> List String
 nonEmpty Nil = Nil
-nonEmpty (x :: rest) = if x == "" then nonEmpty rest else x :: nonEmpty rest
+nonEmpty (x :: rest)
+  | x == "" = nonEmpty rest
+  | otherwise = x :: nonEmpty rest

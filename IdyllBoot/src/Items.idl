@@ -90,32 +90,35 @@ record At = {
 use Item (Record, Expr, Module, Instance, Derived, Fixity)
 use Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, DeriveMacro, Other)
 
-isSig : (i : Item) -> Bool
+isSig : Item -> Bool
 isSig (Item.Decl (Sig f ty)) = True
 isSig _ = False
 
-isInstance : (i : Item) -> Bool
+isInstance : Item -> Bool
 isInstance (Instance ds name named) = True
 isInstance _ = False
 
-isUpperName : (x : String) -> Bool
+isUpperName : String -> Bool
 isUpperName x = stringByteLength x > 0 and stringByteAt x 0 >= 65 and stringByteAt x 0 <= 90
 
 -- `Name : a`, read as an annotated expression: the signature it is, an
 -- upper-case name's.
-signatureOf : (e : Term) -> Maybe Decl
-signatureOf (Ann (Var name) ty) =
-  if isUpperName name and not (S.contains "." name) then Just (Sig name ty) else Nothing
+signatureOf : Term -> Maybe Decl
+signatureOf (Ann (Var name) ty)
+  | isUpperName name and not (S.contains "." name) = Just (Sig name ty)
+  | otherwise = Nothing
 signatureOf _ = Nothing
 
-not : (b : Bool) -> Bool
-not b = if b then False else True
+not : Bool -> Bool
+not b
+  | b = False
+  | otherwise = True
 
-isCons : {a : Type} -> (xs : List a) -> Bool
+isCons : {a : Type} -> List a -> Bool
 isCons Nil = False
 isCons (x :: rest) = True
 
-isSome : {a : Type} -> (m : Maybe a) -> Bool
+isSome : {a : Type} -> Maybe a -> Bool
 isSome Nothing = False
 isSome (Just x) = True
 
@@ -137,28 +140,44 @@ record Seen = {
   sother : Bool
 }
 
-seen : (attrs : List Attr) -> (s : Seen) -> Maybe Seen
+seen : List Attr -> Seen -> Maybe Seen
 seen Nil s = Just s
-seen (Seq nil cons :: rest) s =
-  if isSome s.sseq then Nothing else seen rest { s | sseq = Just (nil, cons) }
-seen (Vis v :: rest) s = if isSome s.svis then Nothing else seen rest { s | svis = Just v }
-seen (Attr.Native :: rest) s = if s.snative then Nothing else seen rest { s | snative = True }
-seen (Terminating :: rest) s = if s.sterm then Nothing else seen rest { s | sterm = True }
-seen (Attr.Test :: rest) s = if s.stest then Nothing else seen rest { s | stest = True }
-seen (Hint :: rest) s = if s.shint then Nothing else seen rest { s | shint = True }
-seen (MatchPattern :: rest) s = if s.smatch then Nothing else seen rest { s | smatch = True }
-seen (Export name extract :: rest) s =
-  if isSome s.sexport then Nothing else seen rest { s | sexport = Just (name, extract) }
+seen (Seq nil cons :: rest) s
+  | isSome s.sseq = Nothing
+  | otherwise = seen rest { s | sseq = Just (nil, cons) }
+seen (Vis v :: rest) s
+  | isSome s.svis = Nothing
+  | otherwise = seen rest { s | svis = Just v }
+seen (Attr.Native :: rest) s
+  | s.snative = Nothing
+  | otherwise = seen rest { s | snative = True }
+seen (Terminating :: rest) s
+  | s.sterm = Nothing
+  | otherwise = seen rest { s | sterm = True }
+seen (Attr.Test :: rest) s
+  | s.stest = Nothing
+  | otherwise = seen rest { s | stest = True }
+seen (Hint :: rest) s
+  | s.shint = Nothing
+  | otherwise = seen rest { s | shint = True }
+seen (MatchPattern :: rest) s
+  | s.smatch = Nothing
+  | otherwise = seen rest { s | smatch = True }
+seen (Export name extract :: rest) s
+  | isSome s.sexport = Nothing
+  | otherwise = seen rest { s | sexport = Just (name, extract) }
 seen (Linear :: rest) s = seen rest { s | slin = True }
-seen (Derive ts :: rest) s =
-  if isSome s.sderive then Nothing else seen rest { s | sderive = Just ts }
-seen (DeriveMacro x :: rest) s =
-  if isSome s.smacro or builtinDerive x then Nothing else seen rest { s | smacro = Just x }
+seen (Derive ts :: rest) s
+  | isSome s.sderive = Nothing
+  | otherwise = seen rest { s | sderive = Just ts }
+seen (DeriveMacro x :: rest) s
+  | isSome s.smacro or builtinDerive x = Nothing
+  | otherwise = seen rest { s | smacro = Just x }
 -- (as many as are written, and all must hold)
 seen (Attr.Cfg c :: rest) s = seen rest { s | scfg = snoc s.scfg c }
 seen (Other :: rest) s = seen rest { s | sother = True }
 
-attributed : (attrs : List Attr) -> (item : Item) -> Maybe At
+attributed : List Attr -> Item -> Maybe At
 attributed attrs item =
   case seen attrs (Seen {
     sseq = Nothing,
@@ -179,10 +198,11 @@ attributed attrs item =
     Just s ->
       case nativeOf s item of
         Nothing -> Nothing
-        Just item2 ->
-          if ((s.sterm and not (isSig item2 or isInstance item2)) or ((s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport) and not (isSig item2)))
-            then Nothing
-            else case visible s item2 of
+        Just item2
+          | (s.sterm and not (isSig item2 or isInstance item2)) or ((s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport) and not (isSig item2)) ->
+            Nothing
+          | otherwise ->
+            case visible s item2 of
               Nothing -> Nothing
               Just item3 ->
                 case derivedOf s.sderive item3 of
@@ -205,45 +225,48 @@ attributed attrs item =
                       })
 
 -- Whether a constructor kept attributes for a derive to read.
-ctorOthers : (item : Item) -> Bool
+ctorOthers : Item -> Bool
 ctorOthers (Item.Data d at others) = others
 ctorOthers other = False
 
 -- Whether `@derive` names a derive written in Idyll, for a data type.
-userDerived : (traits : Maybe (List String)) -> (item : Item) -> Bool
+userDerived : Maybe (List String) -> Item -> Bool
 userDerived (Just ts) (Derived d is) = anyUser ts
 userDerived traits item = False
 
-anyUser : (ts : List String) -> Bool
+anyUser : List String -> Bool
 anyUser Nil = False
-anyUser (t :: rest) = if builtinDerive t then anyUser rest else True
+anyUser (t :: rest)
+  | builtinDerive t = anyUser rest
+  | otherwise = True
 
 -- `@native f : a`: a signature with nothing to define it.
-nativeOf : (s : Seen) -> (item : Item) -> Maybe Item
-nativeOf s item =
-  if not s.snative
-    then (case item of
-      Expr e ->
-        if isSome s.svis or s.sterm or s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport or isCons s.scfg
-          then (case signatureOf e of { Just sig -> Just (Item.Decl sig); Nothing -> Just item })
-          else Just item
-      _ -> Just item)
-    else case item of
+nativeOf : Seen -> Item -> Maybe Item
+nativeOf s item
+  | not s.snative =
+    case item of
+      Expr e
+        | isSome s.svis or s.sterm or s.shint or s.smatch or s.stest or isSome s.smacro or isSome s.sexport or isCons s.scfg ->
+          case signatureOf e of { Just sig -> Just (Item.Decl sig); Nothing -> Just item }
+        | otherwise -> Just item
+      _ -> Just item
+  | otherwise =
+    case item of
       Item.Decl (Sig f ty) -> Just (Item.Decl (Native f ty))
       Expr e ->
         (case signatureOf e of { Just (Sig f ty) -> Just (Item.Decl (Native f ty)); _ -> Nothing })
       _ -> Nothing
 
 -- The item's visibility, and `@seq` on a data type: on nothing else.
-visible : (s : Seen) -> (item : Item) -> Maybe Item
+visible : Seen -> Item -> Maybe Item
 visible s item =
   let v = case s.svis of { Just x -> x; Nothing -> Private }
   in case item of
     Item.Data d at others -> Just (Item.Data { d | dseq = s.sseq, dvis = v } at others)
-    _ ->
-      if isSome s.sseq
-        then Nothing
-        else case item of
+    _
+      | isSome s.sseq -> Nothing
+      | otherwise ->
+        case item of
           Item.Effect ef -> Just (Item.Effect { ef | evis = v })
           Record d ps at -> Just (Record { d | dvis = v } ps at)
           Item.Use (Use p path glob alias names) ->
@@ -251,100 +274,106 @@ visible s item =
               Nothing -> Just (Item.Use (Use False path glob alias names))
               Just Public -> Just (Item.Use (Use True path glob alias names))
               Just other -> Nothing)
-          Expr e -> if isSome s.svis or isCons s.scfg then Nothing else Just item
+          Expr e
+            | isSome s.svis or isCons s.scfg -> Nothing
+            | otherwise -> Just item
           -- (operators are grouped before any condition is read)
-          Fixity -> if isCons s.scfg then Nothing else Just item
+          Fixity
+            | isCons s.scfg -> Nothing
+            | otherwise -> Just item
           _ -> Just item
 
 -- The instances `@derive` writes, beside the data type.
-derivedOf : (traits : Maybe (List String)) -> (item : Item) -> Maybe Item
+derivedOf : Maybe (List String) -> Item -> Maybe Item
 derivedOf Nothing item = Just item
 derivedOf (Just ts) (Item.Data d at others) =
   case derivedAll d at ts 0 of
     Just instances -> Just (Derived d instances)
     Nothing -> Nothing
 -- a record's, by its constructor, after its fields' projections
-derivedOf (Just ts) (Record d ps at) =
-  if d.isTrait
-    then Nothing
-    else case derivedAll d at ts 0 of
+derivedOf (Just ts) (Record d ps at)
+  | d.isTrait = Nothing
+  | otherwise =
+    case derivedAll d at ts 0 of
       Just instances -> Just (Derived d (appendList (mapList Item.Decl ps) instances))
       Nothing -> Nothing
 derivedOf (Just ts) other = Nothing
 
-derivedAll : (d : Data) -> (at : Int) -> (ts : List String) -> (k : Int) -> Maybe (List Item)
+derivedAll : Data -> Int -> List String -> Int -> Maybe (List Item)
 derivedAll d at Nil k = Just Nil
-derivedAll d at (t :: rest) k =
-  if builtinDerive t
-    then (case derived d at t k of
+derivedAll d at (t :: rest) k
+  | builtinDerive t =
+    case derived d at t k of
       Nothing -> Nothing
       Just i ->
         case derivedAll d at rest (k + 1) of
           Just is -> Just (i :: is)
-          Nothing -> Nothing)
-    else derivedAll d at rest k
+          Nothing -> Nothing
+  | otherwise = derivedAll d at rest k
 
 -- The traits `@derive` writes instances of itself. Any other name is a derive
 -- written in Idyll (docs/ELAB.md), which the pipeline runs after parsing:
 -- the parser leaves it to that.
-builtinDerive : (t : String) -> Bool
+builtinDerive : String -> Bool
 builtinDerive t = t == "Display" or t == "Debug" or t == "PartialEq" or t == "PartialOrd"
 
 -- ---------------------------------------------------------------------------
 -- Derived instances
 -- ---------------------------------------------------------------------------
 
-str : (s : String) -> Term
+str : String -> Term
 str s = Term.Lit (Str s)
 
-truth : (b : Bool) -> Term
+truth : Bool -> Term
 truth b = Term.Lit (Lit.Bool b)
 
-ifThen : (c : Term) -> (a : Term) -> (b : Term) -> Term
+ifThen : Term -> Term -> Term -> Term
 ifThen c a b =
   Case
     c
     (Alt (Pat.Lit (Lit.Bool True)) (Plain a) :: Alt (Pat.Lit (Lit.Bool False)) (Plain b) :: Nil)
 
-appendT : (a : Term) -> (b : Term) -> Term
+appendT : Term -> Term -> Term
 appendT a b = app (app (var "#append") a) b
 
 -- `#a0`, `#a1`, ...
-vars : (p : String) -> (n : Int) -> List String
+vars : String -> Int -> List String
 vars p n = varsFrom p 0 n
 
 @terminating
-varsFrom : (p : String) -> (i : Int) -> (n : Int) -> List String
-varsFrom p i n = if i < n then ("#" ++ p ++ showInt i) :: varsFrom p (i + 1) n else Nil
+varsFrom : String -> Int -> Int -> List String
+varsFrom p i n
+  | i < n = ("#" ++ p ++ showInt i) :: varsFrom p (i + 1) n
+  | otherwise = Nil
 
-wilds : (n : Int) -> List Pat
+wilds : Int -> List Pat
 wilds n = mapList (\(x : String) -> Wild) (vars "w" n)
 
-eqn : (f : String) -> (ps : List Pat) -> (body : Term) -> Decl
+eqn : String -> List Pat -> Term -> Decl
 eqn f ps body = Def f ps Nothing (Plain body)
 
 -- The constructors' names and how many fields each has, if each is given
 -- by its fields (or is a record's, `record` says).
-fieldCounts : (record : Bool) -> (cs : List (String, Ctor)) -> Maybe (List (String, Int))
+fieldCounts : Bool -> List (String, Ctor) -> Maybe (List (String, Int))
 fieldCounts record Nil = Just Nil
 fieldCounts record ((c, Fields ts) :: rest) =
   case fieldCounts record rest of
     Just more -> Just ((c, lengthOf ts) :: more)
     Nothing -> Nothing
-fieldCounts record ((c, Ctor.Sig ty) :: rest) =
-  if not record
-    then Nothing
-    else case fieldCounts record rest of
+fieldCounts record ((c, Ctor.Sig ty) :: rest)
+  | not record = Nothing
+  | otherwise =
+    case fieldCounts record rest of
       Just more -> Just ((c, lengthOf (domains ty)) :: more)
       Nothing -> Nothing
 
 -- A record's constructor's fields' types: its arrows' domains.
-domains : (t : Term) -> List Term
+domains : Term -> List Term
 domains (Pi x icit g dom cod) = dom :: domains cod
 domains other = Nil
 
 -- The types of the constructors' fields.
-fieldTypes : (cs : List (String, Ctor)) -> List Term
+fieldTypes : List (String, Ctor) -> List Term
 fieldTypes Nil = Nil
 fieldTypes ((c, Fields ts) :: rest) = appendList ts (fieldTypes rest)
 fieldTypes ((c, Ctor.Sig ty) :: rest) = appendList (domains ty) (fieldTypes rest)
@@ -353,11 +382,13 @@ fieldTypes ((c, Ctor.Sig ty) :: rest) = appendList (domains ty) (fieldTypes rest
 -- would replace it. (Each round is on a part of `t`; `or` hides that from
 -- the termination checker.)
 @terminating
-mentions : (t : Term) -> (name : String) -> Bool
+mentions : Term -> String -> Bool
 mentions (Var x) name = x == name
 mentions (Pi x icit g dom cod) name =
   mentions dom name or (case x of {
-    Just y -> (if y == name then False else mentions cod name); Nothing -> mentions cod name })
+    Just y
+      | y == name -> False
+      | otherwise -> mentions cod name; Nothing -> mentions cod name })
 mentions (Lam (Param x u g ty) body) name =
   (case ty of { Just t -> mentions t name; Nothing -> False }) or (if x == name
     then False
@@ -378,49 +409,48 @@ mentions (Proj e f) name = mentions e name
 mentions other name = False
 
 @terminating
-mentionsAny : (ts : List Term) -> (name : String) -> Bool
+mentionsAny : List Term -> String -> Bool
 mentionsAny Nil name = False
 mentionsAny (t :: rest) name = mentions t name or mentionsAny rest name
 
 @terminating
-mentionsFields : (fs : List (String, Term)) -> (name : String) -> Bool
+mentionsFields : List (String, Term) -> String -> Bool
 mentionsFields Nil name = False
 mentionsFields ((f, t) :: rest) name = mentions t name or mentionsFields rest name
 
-lengthOf : {a : Type} -> (xs : List a) -> Int
+lengthOf : {a : Type} -> List a -> Int
 lengthOf Nil = 0
 lengthOf (x :: rest) = 1 + lengthOf rest
 
 -- The instance of trait `t` that `@derive` writes for `d`, the `k`th it
 -- derives, `d` written at `at`: `derived` of the Rust parser.
-derived : (d : Data) -> (at : Int) -> (t : String) -> (k : Int) -> Maybe Item
+derived : Data -> Int -> String -> Int -> Maybe Item
 derived d at t k =
   case fieldCounts (isSome d.fields) d.ctors of
     Nothing -> Nothing
     Just cs ->
       let con = \(c : String) (ps : List Pat) -> Con (d.dname ++ "." ++ c) ps
-      in let entries =
-               (case t of {
-                 "Display" -> Just (rendering con "display" "#display" cs); "Debug" ->
-                   Just (rendering con "debug" "#debug" cs); "PartialEq" ->
-                   Just (equality con cs); "PartialOrd" -> Just (ordering con cs 0 cs); _ ->
-                   Nothing })
+          entries =
+            (case t of {
+              "Display" -> Just (rendering con "display" "#display" cs); "Debug" ->
+                Just (rendering con "debug" "#debug" cs); "PartialEq" ->
+                Just (equality con cs); "PartialOrd" -> Just (ordering con cs 0 cs); _ -> Nothing })
       in case entries of
         Nothing -> Nothing
         Just es ->
           let whole =
                 foldApps (var d.dname) (mapList (\(p : (String, Maybe Term)) ->
                   case p of { (x, kd) -> var x }) d.dparams)
-          in let types = mentioned (fieldTypes d.ctors) (filterTypes d.dparams)
-          in let head = foldAuto t types (app (var t) whole)
+              types = mentioned (fieldTypes d.ctors) (filterTypes d.dparams)
+              head = foldAuto t types (app (var t) whole)
           in instanceParts Nothing head es (at + k)
 
-foldApps : (f : Term) -> (args : List Term) -> Term
+foldApps : Term -> List Term -> Term
 foldApps f Nil = f
 foldApps f (a :: rest) = foldApps (app f a) rest
 
 -- The parameters that are types.
-filterTypes : (ps : List (String, Maybe Term)) -> List String
+filterTypes : List (String, Maybe Term) -> List String
 filterTypes Nil = Nil
 filterTypes ((x, Nothing) :: rest) = x :: filterTypes rest
 filterTypes ((x, Just Universe) :: rest) = x :: filterTypes rest
@@ -428,33 +458,29 @@ filterTypes ((x, Just other) :: rest) = filterTypes rest
 
 -- The parameters a field's type mentions: one no field mentions, `Proxy
 -- a`'s, has no value to be shown or compared.
-mentioned : (fields : List Term) -> (ps : List String) -> List String
+mentioned : List Term -> List String -> List String
 mentioned fields Nil = Nil
-mentioned fields (p :: rest) =
-  if mentionsAny fields p then p :: mentioned fields rest else mentioned fields rest
+mentioned fields (p :: rest)
+  | mentionsAny fields p = p :: mentioned fields rest
+  | otherwise = mentioned fields rest
 
 -- `(C a, C b) => C (T a b)`.
-foldAuto : (t : String) -> (ps : List String) -> (body : Term) -> Term
+foldAuto : String -> List String -> Term -> Term
 foldAuto t Nil body = body
 foldAuto t (p :: rest) body = Pi Nothing Auto Nothing (app (var t) (var p)) (foldAuto t rest body)
 
 -- `Display` and `Debug`: `C(a, b)`.
-rendering
-   : (con : (c : String) -> (ps : List Pat) -> Pat)
-  -> (method : String)
-  -> (render : String)
-  -> (cs : List (String, Int))
-  -> List Decl
+rendering : (String -> List Pat -> Pat) -> String -> String -> List (String, Int) -> List Decl
 rendering con method render Nil = Nil
 rendering con method render ((c, n) :: rest) =
   let xs = vars "a" n
-  in let body =
-           if n == 0
-             then str c
-             else rightAppend (str (c ++ "(") :: appendList (renderedFields render xs 0) (str ")" :: Nil))
+      body =
+        if n == 0
+          then str c
+          else rightAppend (str (c ++ "(") :: appendList (renderedFields render xs 0) (str ")" :: Nil))
   in eqn method (con c (mapList bindPat xs) :: Nil) body :: rendering con method render rest
 
-renderedFields : (render : String) -> (xs : List String) -> (i : Int) -> List Term
+renderedFields : String -> List String -> Int -> List Term
 renderedFields render Nil i = Nil
 renderedFields render (x :: rest) i =
   let one = app (var render) (var x)
@@ -462,13 +488,13 @@ renderedFields render (x :: rest) i =
     then str ", " :: one :: Nil
     else one :: Nil) (renderedFields render rest (i + 1))
 
-rightAppend : (parts : List Term) -> Term
+rightAppend : List Term -> Term
 rightAppend Nil = str ""
 rightAppend (p :: Nil) = p
 rightAppend (p :: rest) = appendT p (rightAppend rest)
 
 -- `PartialEq`: the same constructor, with equal fields.
-equality : (con : (c : String) -> (ps : List Pat) -> Pat) -> (cs : List (String, Int)) -> List Decl
+equality : (String -> List Pat -> Pat) -> List (String, Int) -> List Decl
 equality con cs =
   let eqs =
         mapList (\(cn : (String, Int)) ->
@@ -479,7 +505,7 @@ equality con cs =
     then appendList eqs (eqn "==" (Wild :: Wild :: Nil) (truth False) :: Nil)
     else eqs
 
-sameFields : (xs : List String) -> (ys : List String) -> Term
+sameFields : List String -> List String -> Term
 sameFields (x :: Nil) (y :: Nil) = app (app (var "#eq") (var x)) (var y)
 sameFields (x :: xs) (y :: ys) =
   ifThen (app (app (var "#eq") (var x)) (var y)) (sameFields xs ys) (truth False)
@@ -487,22 +513,22 @@ sameFields _ _ = truth True
 
 -- `PartialOrd`: by constructor, in the order declared, then by fields.
 ordering
-   : (con : (c : String) -> (ps : List Pat) -> Pat)
-  -> (all : List (String, Int))
-  -> (i : Int)
-  -> (cs : List (String, Int))
+   : (String -> List Pat -> Pat)
+  -> List (String, Int)
+  -> Int
+  -> List (String, Int)
   -> List Decl
 ordering con all i Nil = Nil
 ordering con all i ((c, n) :: rest) =
   appendList (orderingRow con c n i 0 all) (ordering con all (i + 1) rest)
 
 orderingRow
-   : (con : (c : String) -> (ps : List Pat) -> Pat)
-  -> (c : String)
-  -> (n : Int)
-  -> (i : Int)
-  -> (j : Int)
-  -> (all : List (String, Int))
+   : (String -> List Pat -> Pat)
+  -> String
+  -> Int
+  -> Int
+  -> Int
+  -> List (String, Int)
   -> List Decl
 orderingRow con c n i j Nil = Nil
 orderingRow con c n i j ((c2, n2) :: rest) =
@@ -512,11 +538,11 @@ orderingRow con c n i j ((c2, n2) :: rest) =
           else eqn "<" (con c (wilds n) :: con c2 (wilds n2) :: Nil) (truth (i < j))
   in one :: orderingRow con c n i (j + 1) rest
 
-lexically : (xs : List String) -> (ys : List String) -> Term
+lexically : List String -> List String -> Term
 lexically (x :: Nil) (y :: Nil) = app (app (var "#lt") (var x)) (var y)
 lexically (x :: xs) (y :: ys) =
   let less = app (app (var "#lt") (var x)) (var y)
-  in let same = app (app (var "#eq") (var x)) (var y)
+      same = app (app (var "#eq") (var x)) (var y)
   in ifThen less (truth True) (ifThen same (lexically xs ys) (truth False))
 lexically _ _ = truth False
 
@@ -525,7 +551,7 @@ lexically _ _ = truth False
 -- ---------------------------------------------------------------------------
 
 -- Whether a field's type is a universe, or a function to one.
-endsInType : (t : Term) -> Bool
+endsInType : Term -> Bool
 endsInType (Pi x i g dom cod) = endsInType cod
 endsInType Universe = True
 endsInType (App Universe a) = True
@@ -535,9 +561,11 @@ endsInType _ = False
 -- Type} -> Visitor a -> a`, or `(f : {a : Type} -> a -> a) -> Int`. A
 -- function type is as large as its domain and its codomain, and one over
 -- `Type` lives in `Type 1`.
-quantifiesOverType : (t : Term) -> Bool
-quantifiesOverType (Pi x i g dom cod) =
-  if endsInType dom then True else if quantifiesOverType dom then True else quantifiesOverType cod
+quantifiesOverType : Term -> Bool
+quantifiesOverType (Pi x i g dom cod)
+  | endsInType dom = True
+  | quantifiesOverType dom = True
+  | otherwise = quantifiesOverType cod
 quantifiesOverType (Term.Eff ty row) = quantifiesOverType ty
 quantifiesOverType (App f (Box r)) = quantifiesOverType f
 quantifiesOverType _ = False
@@ -547,76 +575,74 @@ droppable : Grade
 droppable = Grade (Range (Term.Lit (Lit.Int 0)) (Term.Lit (Lit.Int 1))) Nothing
 
 -- `Point a b`, the type.
-wholeOf : (name : String) -> (params : List (String, Maybe Term)) -> Term
+wholeOf : String -> List (String, Maybe Term) -> Term
 wholeOf name params =
   foldApps (var name) (mapList (\(p : (String, Maybe Term)) ->
     case p of { (x, k) -> var x }) params)
 
 -- A record's data type and its projections.
-recordParts
-   : (name : String)
-  -> (params : List (String, Maybe Term))
-  -> (fields : List (String, Term))
-  -> (Data, List Decl)
+recordParts : String -> List (String, Maybe Term) -> List (String, Term) -> (Data, List Decl)
 recordParts name params fields =
   let whole = wholeOf name params
-  in let ctorTy = foldFieldPis fields whole
-  in let large = anyField fields
-  in let d =
-           Data {
-             dname = name,
-             dparams = params,
-             kind = (if large then Just (app Universe (Term.Lit (Lit.Int 1))) else Nothing),
-             ctors = (name, Ctor.Sig ctorTy) :: Nil,
-             dseq = Nothing,
-             dvis = Private,
-             fields = Just (mapList (\(f : (String, Term)) -> case f of { (x, t) -> x }) fields),
-             isTrait = False,
-             defaults = Nil,
-             isCodata = False
-           }
+      ctorTy = foldFieldPis fields whole
+      large = anyField fields
+      d =
+        Data {
+          dname = name,
+          dparams = params,
+          kind = (if large then Just (app Universe (Term.Lit (Lit.Int 1))) else Nothing),
+          ctors = (name, Ctor.Sig ctorTy) :: Nil,
+          dseq = Nothing,
+          dvis = Private,
+          fields = Just (mapList (\(f : (String, Term)) -> case f of { (x, t) -> x }) fields),
+          isTrait = False,
+          defaults = Nil,
+          isCodata = False
+        }
   in (d, projections name whole fields fields Nil 0)
 
-foldFieldPis : (fields : List (String, Term)) -> (body : Term) -> Term
+foldFieldPis : List (String, Term) -> Term -> Term
 foldFieldPis Nil body = body
 foldFieldPis ((f, ty) :: rest) body = Pi (Just f) Explicit Nothing ty (foldFieldPis rest body)
 
-anyField : (fields : List (String, Term)) -> Bool
+anyField : List (String, Term) -> Bool
 anyField Nil = False
-anyField ((f, ty) :: rest) =
-  if endsInType ty then True else if quantifiesOverType ty then True else anyField rest
+anyField ((f, ty) :: rest)
+  | endsInType ty = True
+  | quantifiesOverType ty = True
+  | otherwise = anyField rest
 
 -- Each field's projection, `Point.x`, its type mentioning the fields before
 -- it as read off `self`.
 projections
-   : (name : String)
-  -> (whole : Term)
-  -> (all : List (String, Term))
-  -> (fields : List (String, Term))
-  -> (before : List String)
-  -> (i : Int)
+   : String
+  -> Term
+  -> List (String, Term)
+  -> List (String, Term)
+  -> List String
+  -> Int
   -> List Decl
 projections name whole all Nil before i = Nil
 projections name whole all ((f, ty) :: rest) before i =
   let projection = name ++ "." ++ f
-  in let ty2 = foldSubst name ty before
-  in let sig = Pi (Just "self") Explicit (Just droppable) whole ty2
-  in let pats = projectionPats all 0 i
+      ty2 = foldSubst name ty before
+      sig = Pi (Just "self") Explicit (Just droppable) whole ty2
+      pats = projectionPats all 0 i
   in Sig projection sig :: Def projection (Con name pats :: Nil) Nothing (Plain (var f)) :: projections name whole all rest (appendList before (f :: Nil)) (i + 1)
 
-foldSubst : (name : String) -> (ty : Term) -> (before : List String) -> Term
+foldSubst : String -> Term -> List String -> Term
 foldSubst name ty Nil = ty
 foldSubst name ty (g :: rest) =
   foldSubst name (substitute ty g (app (var (name ++ "." ++ g)) (var "self"))) rest
 
-projectionPats : (fields : List (String, Term)) -> (j : Int) -> (i : Int) -> List Pat
+projectionPats : List (String, Term) -> Int -> Int -> List Pat
 projectionPats Nil j i = Nil
 projectionPats ((g, t) :: rest) j i =
   (if j == i then bindPat g else Wild) :: projectionPats rest (j + 1) i
 
 -- A trait's head: its superclasses, its name, and its parameters, each `a`
 -- or `(a : k)`.
-traitHead : (t : Term) -> Maybe (String, List (String, Maybe Term), List Term)
+traitHead : Term -> Maybe (String, List (String, Maybe Term), List Term)
 traitHead (Pi Nothing Auto Nothing dom cod) =
   case traitHead cod of
     Just (name, ps, supers) -> Just (name, ps, dom :: supers)
@@ -626,52 +652,53 @@ traitHead t =
     Just (name, ps) -> Just (name, ps, Nil)
     Nothing -> Nothing
 
-headParams
-   : (t : Term)
-  -> (acc : List (String, Maybe Term))
-  -> Maybe (String, List (String, Maybe Term))
-headParams (App f (Var x)) acc =
-  if isLowerName x then headParams f ((x, Nothing) :: acc) else Nothing
+headParams : Term -> List (String, Maybe Term) -> Maybe (String, List (String, Maybe Term))
+headParams (App f (Var x)) acc
+  | isLowerName x = headParams f ((x, Nothing) :: acc)
+  | otherwise = Nothing
 headParams (App f (Ann (Var x) k)) acc = headParams f ((x, Just k) :: acc)
 headParams (App f a) acc = Nothing
-headParams (Var name) acc =
-  if isUpperName name and not (S.contains "." name) then Just (name, acc) else Nothing
+headParams (Var name) acc
+  | isUpperName name and not (S.contains "." name) = Just (name, acc)
+  | otherwise = Nothing
 headParams _ acc = Nothing
 
-isLowerName : (x : String) -> Bool
+isLowerName : String -> Bool
 isLowerName x = stringByteLength x > 0 and stringByteAt x 0 >= 97 and stringByteAt x 0 <= 122
 
 -- A trait's record, its methods and its defaults: `trait_parts`.
 traitParts
-   : (name : String)
-  -> (params : List (String, Maybe Term))
-  -> (supers : List Term)
-  -> (sigs : List (String, Term))
-  -> (defaults : List Decl)
+   : String
+  -> List (String, Maybe Term)
+  -> List Term
+  -> List (String, Term)
+  -> List Decl
   -> (Data, List Decl)
 traitParts name params supers sigs defaults =
   let whole = wholeOf name params
-  in let superFields = numbered supers 0
+      superFields = numbered supers 0
   in case recordParts name params (appendList superFields sigs) of
     (d, decls) ->
       let associated = associatedOf sigs
-      in let readOff = \(ty : Term) -> foldSubst name ty associated
-      in let under = \(ty : Term) -> foldImplicit params (Pi (Just "self") Auto Nothing whole ty)
-      in let methods =
-               concatList (mapList (methodDecls name params whole associated readOff under) sigs)
-      in let withDefaults = mapList (defaultDecls name readOff under defaults) sigs
-      in let d2 = { d | isTrait = True, defaults = defaultsOf name sigs defaults }
+          readOff = \(ty : Term) -> foldSubst name ty associated
+          under = \(ty : Term) -> foldImplicit params (Pi (Just "self") Auto Nothing whole ty)
+          methods =
+            concatList (mapList (methodDecls name params whole associated readOff under) sigs)
+          withDefaults = mapList (defaultDecls name readOff under defaults) sigs
+          d2 = { d | isTrait = True, defaults = defaultsOf name sigs defaults }
       in (d2, appendList decls (appendList methods (concatList withDefaults)))
 
-numbered : (supers : List Term) -> (i : Int) -> List (String, Term)
+numbered : List Term -> Int -> List (String, Term)
 numbered Nil i = Nil
 numbered (c :: rest) i = ("#super" ++ showInt i, c) :: numbered rest (i + 1)
 
-associatedOf : (sigs : List (String, Term)) -> List String
+associatedOf : List (String, Term) -> List String
 associatedOf Nil = Nil
-associatedOf ((m, ty) :: rest) = if endsInType ty then m :: associatedOf rest else associatedOf rest
+associatedOf ((m, ty) :: rest)
+  | endsInType ty = m :: associatedOf rest
+  | otherwise = associatedOf rest
 
-foldImplicit : (params : List (String, Maybe Term)) -> (body : Term) -> Term
+foldImplicit : List (String, Maybe Term) -> Term -> Term
 foldImplicit Nil body = body
 foldImplicit ((p, k) :: rest) body =
   Pi
@@ -681,7 +708,7 @@ foldImplicit ((p, k) :: rest) body =
     (case k of { Just t -> t; Nothing -> Universe })
     (foldImplicit rest body)
 
-foldErased : (params : List (String, Maybe Term)) -> (body : Term) -> Term
+foldErased : List (String, Maybe Term) -> Term -> Term
 foldErased Nil body = body
 foldErased ((p, k) :: rest) body =
   Pi
@@ -691,39 +718,41 @@ foldErased ((p, k) :: rest) body =
     (case k of { Just t -> t; Nothing -> Universe })
     (foldErased rest body)
 
-elemString : (x : String) -> (xs : List String) -> Bool
+elemString : String -> List String -> Bool
 elemString x Nil = False
-elemString x (y :: rest) = if x == y then True else elemString x rest
+elemString x (y :: rest)
+  | x == y = True
+  | otherwise = elemString x rest
 
 -- A method's accessor, read off the instance found for it; an associated
 -- type's takes the trait's parameters.
 methodDecls
-   : (name : String)
-  -> (params : List (String, Maybe Term))
-  -> (whole : Term)
-  -> (associated : List String)
-  -> (readOff : (ty : Term) -> Term)
-  -> (under : (ty : Term) -> Term)
-  -> (sig : (String, Term))
+   : String
+  -> List (String, Maybe Term)
+  -> Term
+  -> List String
+  -> (Term -> Term)
+  -> (Term -> Term)
+  -> (String, Term)
   -> List Decl
 methodDecls name params whole associated readOff under (m, ty) =
   let body = app (var (name ++ "." ++ m)) (var "self")
   in if elemString m associated
     then let found = Pi (Just "self") Auto Nothing whole (readOff ty)
-         in let pats =
-                  appendList (mapList (\(p : (String, Maybe Term)) ->
-                    case p of {
-                      (x, k) -> bindPat x }) params) (Pat.Implicit Auto (bindPat "self") :: Nil)
+             pats =
+               appendList (mapList (\(p : (String, Maybe Term)) ->
+                 case p of {
+                   (x, k) -> bindPat x }) params) (Pat.Implicit Auto (bindPat "self") :: Nil)
          in Sig m (foldErased params found) :: Def m pats Nothing (Plain body) :: Nil
     else Sig m (under (readOff ty)) :: Def m Nil Nothing (Plain body) :: Nil
 
 -- A method's default, `Name.#m`, with the default's equations.
 defaultDecls
-   : (name : String)
-  -> (readOff : (ty : Term) -> Term)
-  -> (under : (ty : Term) -> Term)
-  -> (defaults : List Decl)
-  -> (sig : (String, Term))
+   : String
+  -> (Term -> Term)
+  -> (Term -> Term)
+  -> List Decl
+  -> (String, Term)
   -> List Decl
 defaultDecls name readOff under defaults (m, ty) =
   case equationsOf m defaults of
@@ -733,17 +762,14 @@ defaultDecls name readOff under defaults (m, ty) =
       in Sig dname (under (readOff ty)) :: mapList (\(d : Decl) ->
         case d of { Def f ps t r -> Def dname ps t r; other -> other }) eqs
 
-equationsOf : (m : String) -> (ds : List Decl) -> List Decl
+equationsOf : String -> List Decl -> List Decl
 equationsOf m Nil = Nil
-equationsOf m (Def f ps t r :: rest) =
-  if f == m then Def f ps t r :: equationsOf m rest else equationsOf m rest
+equationsOf m (Def f ps t r :: rest)
+  | f == m = Def f ps t r :: equationsOf m rest
+  | otherwise = equationsOf m rest
 equationsOf m (other :: rest) = equationsOf m rest
 
-defaultsOf
-   : (name : String)
-  -> (sigs : List (String, Term))
-  -> (defaults : List Decl)
-  -> List (String, String, Bool)
+defaultsOf : String -> List (String, Term) -> List Decl -> List (String, String, Bool)
 defaultsOf name Nil defaults = Nil
 defaultsOf name ((m, ty) :: rest) defaults =
   case equationsOf m defaults of
@@ -751,25 +777,20 @@ defaultsOf name ((m, ty) :: rest) defaults =
     eqs -> (m, name ++ ".#" ++ m, isFunction ty) :: defaultsOf name rest defaults
 
 -- A function, past its implicit binders.
-isFunction : (t : Term) -> Bool
+isFunction : Term -> Bool
 isFunction (Pi x Explicit g dom cod) = True
 isFunction (Pi x i g dom cod) = isFunction cod
 isFunction _ = False
 
 -- An instance's definition: the record of its methods, each method's
 -- equations as one term.
-instanceParts
-   : (name : Maybe String)
-  -> (head : Term)
-  -> (entries : List Decl)
-  -> (at : Int)
-  -> Maybe Item
+instanceParts : Maybe String -> Term -> List Decl -> Int -> Maybe Item
 instanceParts name head entries at =
   case traitOf (pastAuto head) Nil of
     Nothing -> Nothing
     Just (trait, args) ->
       let named = isSome name
-      in let iname = case name of { Just x -> x; Nothing -> "#instance@" ++ showInt at }
+          iname = case name of { Just x -> x; Nothing -> "#instance@" ++ showInt at }
       in case grouped entries Nil of
         Nothing -> Nothing
         Just methods ->
@@ -779,11 +800,11 @@ instanceParts name head entries at =
               let body = RecordOf trait args fs iname
               in Just (Instance (Sig iname head :: Def iname Nil Nothing (Plain body) :: Nil) iname named)
 
-pastAuto : (t : Term) -> Term
+pastAuto : Term -> Term
 pastAuto (Pi x Auto g dom cod) = pastAuto cod
 pastAuto t = t
 
-traitOf : (t : Term) -> (args : List Term) -> Maybe (String, List Term)
+traitOf : Term -> List Term -> Maybe (String, List Term)
 traitOf (App f a) args = traitOf f (a :: args)
 traitOf (Var x) args = Just (x, args)
 traitOf _ args = Nothing
@@ -791,23 +812,24 @@ traitOf _ args = Nothing
 -- Each method's equations, in the order the first of each comes; a
 -- signature among them is wrong.
 grouped
-   : (ds : List Decl)
-  -> (acc : List (String, List (List Pat, Rhs)))
+   : List Decl
+  -> List (String, List (List Pat, Rhs))
   -> Maybe (List (String, List (List Pat, Rhs)))
 grouped Nil acc = Just acc
 grouped (Def m ps t r :: rest) acc = grouped rest (addEquation m (ps, r) acc)
 grouped (other :: rest) acc = Nothing
 
 addEquation
-   : (m : String)
-  -> (eq : (List Pat, Rhs))
-  -> (acc : List (String, List (List Pat, Rhs)))
+   : String
+  -> (List Pat, Rhs)
+  -> List (String, List (List Pat, Rhs))
   -> List (String, List (List Pat, Rhs))
 addEquation m eq Nil = (m, eq :: Nil) :: Nil
-addEquation m eq ((x, eqs) :: rest) =
-  if x == m then (x, appendList eqs (eq :: Nil)) :: rest else (x, eqs) :: addEquation m eq rest
+addEquation m eq ((x, eqs) :: rest)
+  | x == m = (x, appendList eqs (eq :: Nil)) :: rest
+  | otherwise = (x, eqs) :: addEquation m eq rest
 
-fieldsOf : (methods : List (String, List (List Pat, Rhs))) -> Maybe (List (String, Term))
+fieldsOf : List (String, List (List Pat, Rhs)) -> Maybe (List (String, Term))
 fieldsOf Nil = Just Nil
 fieldsOf ((m, eqs) :: rest) =
   let arity = case eqs of { (ps, r) :: more -> lengthOf ps; Nil -> 0 }
@@ -816,13 +838,15 @@ fieldsOf ((m, eqs) :: rest) =
       Just fs -> Just ((m, equations eqs arity) :: fs); Nothing -> Nothing })
     else Nothing
 
-allArity : (arity : Int) -> (eqs : List (List Pat, Rhs)) -> Bool
+allArity : Int -> List (List Pat, Rhs) -> Bool
 allArity arity Nil = True
-allArity arity ((ps, r) :: rest) = if lengthOf ps == arity then allArity arity rest else False
+allArity arity ((ps, r) :: rest)
+  | lengthOf ps == arity = allArity arity rest
+  | otherwise = False
 
 -- Equations as one term: a function by matching, or with no patterns the
 -- one equation's right-hand side (a guarded one as a `case` on `()`).
-equations : (eqs : List (List Pat, Rhs)) -> (arity : Int) -> Term
+equations : List (List Pat, Rhs) -> Int -> Term
 equations ((ps, Plain e) :: rest) 0 = e
 equations ((ps, r) :: rest) 0 = Case (Term.Lit Lit.Unit) (Alt (Pat.Lit Lit.Unit) r :: Nil)
 equations eqs arity = Equations eqs
@@ -838,18 +862,18 @@ typeParam e i n =
     (x, Nothing))) (via (between (just LParen) (both (left lower (just Colon)) term) (just RParen)) (\p ->
     case p of { (x, k) -> (x, Just k) }))) e i n
 
-parens : {a : Type} -> (p : P a) -> P a
+parens : {a : Type} -> P a -> P a
 parens p = between (just LParen) p (just RParen)
 
-braces : {a : Type} -> (p : P a) -> P a
+braces : {a : Type} -> P a -> P a
 braces p = between (just LBrace) p (just RBrace)
 
 -- Items of a block: separators before, then the items between them.
-items : {a : Type} -> (p : P a) -> P (List a)
+items : {a : Type} -> P a -> P (List a)
 items p = right (many semi) (sepBy False True p semi)
 
 -- A block, laid out or written out.
-block : {a : Type} -> (p : P a) -> P a
+block : {a : Type} -> P a -> P a
 block p = orElse (laidOut p) (braces p)
 
 -- `data List a = Nil | Cons a (List a)`, or with its constructors' types.
@@ -906,7 +930,7 @@ dataItem e i n =
 
 -- A destructor's type, its first argument, the value observed, at `[0..1]`
 -- if it says no grade (docs/CODATA.md).
-observing : (c : (String, Ctor)) -> (String, Ctor)
+observing : (String, Ctor) -> (String, Ctor)
 observing (d, Ctor.Sig (Pi x Explicit Nothing dom cod)) =
   (d, Ctor.Sig (Pi x Explicit (Just droppable) dom cod))
 observing c = c
@@ -914,7 +938,7 @@ observing c = c
 -- A part of a declaration, if its `@cfg`s hold, read as it is parsed (and
 -- so even in a module that is left out); one that cannot be read is an
 -- error, and taken to hold.
-kept : {a : Type} -> (cfgs : List CfgAttr) -> (x : a) -> P (Maybe a)
+kept : {a : Type} -> List CfgAttr -> a -> P (Maybe a)
 kept Nil x = pure (Just x)
 kept cfgs x =
   \e i n ->
@@ -923,18 +947,20 @@ kept cfgs x =
       Just False -> Yes Nothing i n
       Nothing -> Yes (Just x) i (n + 1)
 
-justs : {a : Type} -> (xs : List (Maybe a)) -> List a
+justs : {a : Type} -> List (Maybe a) -> List a
 justs Nil = Nil
 justs (Just x :: rest) = x :: justs rest
 justs (Nothing :: rest) = justs rest
 
-ctorsOf : (cs : List (String, Ctor, Bool)) -> List (String, Ctor)
+ctorsOf : List (String, Ctor, Bool) -> List (String, Ctor)
 ctorsOf Nil = Nil
 ctorsOf ((c, shape, others) :: rest) = (c, shape) :: ctorsOf rest
 
-anyOthers : (cs : List (String, Ctor, Bool)) -> Bool
+anyOthers : List (String, Ctor, Bool) -> Bool
 anyOthers Nil = False
-anyOthers ((c, shape, others) :: rest) = if others then True else anyOthers rest
+anyOthers ((c, shape, others) :: rest)
+  | others = True
+  | otherwise = anyOthers rest
 
 -- `record Point = { x : Int, y : Int }`.
 recordItem : P Item
@@ -953,35 +979,34 @@ traitItem : P Item
 traitItem e i n =
   let associated =
         via (both (left upper (just Colon)) term) (\p -> case p of { (x, ty) -> Sig x ty })
-  in let entries = items (orElse associated decl)
-  in let head = bind term (\t -> case traitHead t of { Just h -> pure h; Nothing -> refuse })
+      entries = items (orElse associated decl)
+      head = bind term (\t -> case traitHead t of { Just h -> pure h; Nothing -> refuse })
   in (bind (both (right (word Lower "trait") (left head (just Where))) (block entries)) (\p ->
     case p of
       ((name, params, supers), entries2) ->
         let sigs = sigsOf entries2
-        in let defaults = defsOf entries2
+            defaults = defsOf entries2
         in case traitParts name params supers sigs defaults of
-          (d, ps) ->
-            if allDefaultsMethods defaults sigs
-              then pure (Record d ps 0)
-              else complain (Record d ps 0))) e i n
+          (d, ps)
+            | allDefaultsMethods defaults sigs -> pure (Record d ps 0)
+            | otherwise -> complain (Record d ps 0))) e i n
 
-sigsOf : (ds : List Decl) -> List (String, Term)
+sigsOf : List Decl -> List (String, Term)
 sigsOf Nil = Nil
 sigsOf (Sig x ty :: rest) = (x, ty) :: sigsOf rest
 sigsOf (other :: rest) = sigsOf rest
 
-defsOf : (ds : List Decl) -> List Decl
+defsOf : List Decl -> List Decl
 defsOf Nil = Nil
 defsOf (Def f ps t r :: rest) = Def f ps t r :: defsOf rest
 defsOf (other :: rest) = defsOf rest
 
-allDefaultsMethods : (ds : List Decl) -> (sigs : List (String, Term)) -> Bool
+allDefaultsMethods : List Decl -> List (String, Term) -> Bool
 allDefaultsMethods Nil sigs = True
-allDefaultsMethods (Def f ps t r :: rest) sigs =
-  if elemString f (mapList (\(s : (String, Term)) -> case s of { (m, ty) -> m }) sigs)
-    then allDefaultsMethods rest sigs
-    else False
+allDefaultsMethods (Def f ps t r :: rest) sigs
+  | elemString f (mapList (\(s : (String, Term)) -> case s of { (m, ty) -> m }) sigs) =
+    allDefaultsMethods rest sigs
+  | otherwise = False
 allDefaultsMethods (other :: rest) sigs = allDefaultsMethods rest sigs
 
 -- `instance Describe Int where` and its methods' equations; or named,
@@ -1003,9 +1028,9 @@ effectItem e i n =
   let op =
         bind (both cfgAttrs (both (both (optional (both (just Kind.At) (word Lower "many"))) lower) (right (just Colon) term))) (\p ->
           case p of { (cfgs, ((many2, name), ty)) -> kept cfgs (OpSig name (isSome many2) ty) })
-  in let ops = via (items op) justs
-  in let declared = via (right (just Where) (orElse (braces ops) (laidOut ops))) Left
-  in let alias = via (right (just Eq) row) Right
+      ops = via (items op) justs
+      declared = via (right (just Where) (orElse (braces ops) (laidOut ops))) Left
+      alias = via (right (just Eq) row) Right
   in (via (both (both (right (just Kind.Effect) upper) (many typeParam)) (orElse declared alias)) (\p ->
     case p of
       ((name, params), Left os) ->
@@ -1014,7 +1039,7 @@ effectItem e i n =
         Item.Decl (Def name Nil Nothing (Plain (effectLams params r))))) e i n
 
 -- Each parameter, used as often as the row mentions it, then the row.
-effectLams : (params : List (String, Maybe Term)) -> (body : Term) -> Term
+effectLams : List (String, Maybe Term) -> Term -> Term
 effectLams Nil body = body
 effectLams ((x, k) :: rest) body =
   Lam
@@ -1031,17 +1056,16 @@ path = orElse (via upper (\x -> x :: Nil)) (via (named QualUpper) (\s -> S.split
 useItem : P Item
 useItem e i n =
   let glob = satisfy2 Op ".*"
-  in let alias = right (word Lower "as") upper
-  in let name = choice (lower :: upper :: parens (orElse operatorName constructor) :: Nil)
-  in let names = parens (sepBy True False name (just Comma))
+      alias = right (word Lower "as") upper
+      name = choice (lower :: upper :: parens (orElse operatorName constructor) :: Nil)
+      names = parens (sepBy True False name (just Comma))
   in (bind (both (both (both (right (just Kind.Use) path) (via (optional glob) isSome)) (optional alias)) (optional names)) (\p ->
     case p of
-      (((ps, g), a), ns) ->
-        if g and (isSome a or isSome ns)
-          then complain (Item.Use (Use False ps g a ns))
-          else pure (Item.Use (Use False ps g a ns)))) e i n
+      (((ps, g), a), ns)
+        | g and (isSome a or isSome ns) -> complain (Item.Use (Use False ps g a ns))
+        | otherwise -> pure (Item.Use (Use False ps g a ns)))) e i n
 
-satisfy2 : (k : Kind) -> (w : String) -> P ()
+satisfy2 : Kind -> String -> P ()
 satisfy2 k w = word k w
 
 -- `module M where` and a block of items.
@@ -1055,35 +1079,38 @@ moduleItem e i n =
 fixityItem : P Item
 fixityItem e i n =
   let keyword = satisfy3 (\w -> isSome (fixityKw w))
-  in let level =
-           bind (named Kind.Int) (\t ->
-             \e2 i2 n2 ->
-               (case L.integer t of {
-                 Just l -> (if l <= 9 then pure () else complain ()); Nothing ->
-                   complain () }) e2 i2 n2)
-  in let op = namedAny (Op :: ConOp :: Backtick :: Nil)
+      level =
+        bind (named Kind.Int) (\t ->
+          \e2 i2 n2 ->
+            (case L.integer t of {
+              Just l
+                | l <= 9 -> pure ()
+                | otherwise -> complain (); Nothing -> complain () }) e2 i2 n2)
+      op = namedAny (Op :: ConOp :: Backtick :: Nil)
   in (via (both (right keyword level) (sepBy True False (orElse op (parens op)) (just Comma))) (\x ->
     Fixity)) e i n
 
-fixityKw : (w : String) -> Maybe Int
+fixityKw : String -> Maybe Int
 fixityKw "infixl" = Just 0
 fixityKw "infixr" = Just 1
 fixityKw "infix" = Just 2
 fixityKw _ = Nothing
 
-satisfy3 : (ok : (w : String) -> Bool) -> P ()
+satisfy3 : (String -> Bool) -> P ()
 satisfy3 ok =
   \e i n ->
     case V.get e.toks i of
-      Just t -> if Tok.kind t == Lower and ok (textOf e t) then Yes () (i + 1) n else No
+      Just t
+        | Tok.kind t == Lower and ok (textOf e t) -> Yes () (i + 1) n
+        | otherwise -> No
       Nothing -> No
 
 -- `@seq(nil = Nil, cons = (::))`.
 seqAttr : P Attr
 seqAttr =
   let name = orElse upper (parens constructor)
-  in let nil = right (word Lower "nil") (right (just Eq) name)
-  in let cons = right (word Lower "cons") (right (just Eq) name)
+      nil = right (word Lower "nil") (right (just Eq) name)
+      cons = right (word Lower "cons") (right (just Eq) name)
   in via (right (just Kind.At) (right (word Lower "seq") (parens (both (left nil (just Comma)) cons)))) (\p ->
     case p of { (a, b) -> Seq a b })
 
@@ -1097,11 +1124,11 @@ visAttr =
     case v of { Just x -> Vis x; Nothing -> Vis Public })
 
 -- `@word`.
-atWord : (w : String) -> (a : Attr) -> P Attr
+atWord : String -> Attr -> P Attr
 atWord w a = via (right (just Kind.At) (word Lower w)) (\x -> a)
 
 -- `@export`, `@export(name)`, and `@extract` likewise.
-exportAttr : (w : String) -> P Attr
+exportAttr : String -> P Attr
 exportAttr w =
   via (right (just Kind.At) (right (word Lower w) (optional (parens lower)))) (\x ->
     Export x (w == "extract"))
@@ -1172,10 +1199,10 @@ empty =
     exports = Nil
   }
 
-snoc : {a : Type} -> (xs : List a) -> (x : a) -> List a
+snoc : {a : Type} -> List a -> a -> List a
 snoc xs x = appendList xs (x :: Nil)
 
-definedBy : (d : Decl) -> String
+definedBy : Decl -> String
 definedBy (Sig f ty) = f
 definedBy (Def f ps t r) = f
 definedBy (Native f ty) = f
@@ -1184,7 +1211,7 @@ definedBy (Native f ty) = f
 -- no expression of its own. `Nothing` for what may not be: an expression
 -- before the end, or an attribute on a module.
 @pub
-build : (cfg : Cfg) -> (ats : List At) -> (nested : Bool) -> Maybe Program ! Div
+build : Cfg -> List At -> Bool -> Maybe Program ! Div
 build cfg ats nested = buildFrom cfg Nothing ats nested empty
 
 -- With what the items' `@cfg`s are tested against, and the name of the
@@ -1194,17 +1221,11 @@ build cfg ats nested = buildFrom cfg Nothing ats nested empty
 -- item kept ends that. `@linear` is the module's, even on an item left
 -- out; a module left out is not built, so what is wrong inside it is not
 -- found.
-buildFrom
-   : (cfg : Cfg)
-  -> (leftOut : Maybe String)
-  -> (ats : List At)
-  -> (nested : Bool)
-  -> (p : Program)
-  -> Maybe Program ! Div
+buildFrom : Cfg -> Maybe String -> List At -> Bool -> Program -> Maybe Program ! Div
 buildFrom cfg leftOut Nil nested p = Just p
 buildFrom cfg leftOut (a :: rest) nested p0 =
   let p = { p0 | linear = p0.linear or a.alin }
-  in let name = (case a.item of { Item.Decl d -> Just (definedBy d); _ -> Nothing })
+      name = (case a.item of { Item.Decl d -> Just (definedBy d); _ -> Nothing })
   in if isNil a.acfg and isEquation a.item and isSome leftOut and sameName name leftOut
     then buildFrom cfg leftOut rest nested p
     else case enabled cfg a.acfg of
@@ -1212,25 +1233,19 @@ buildFrom cfg leftOut (a :: rest) nested p0 =
       Just False -> buildFrom cfg name rest nested p
       Just True -> buildKept cfg a rest nested p
 
-isNil : {a : Type} -> (xs : List a) -> Bool
+isNil : {a : Type} -> List a -> Bool
 isNil Nil = True
 isNil (x :: rest) = False
 
-isEquation : (i : Item) -> Bool
+isEquation : Item -> Bool
 isEquation (Item.Decl (Def f ps t r)) = True
 isEquation _ = False
 
-sameName : (a : Maybe String) -> (b : Maybe String) -> Bool
+sameName : Maybe String -> Maybe String -> Bool
 sameName (Just x) (Just y) = x == y
 sameName _ _ = False
 
-buildKept
-   : (cfg : Cfg)
-  -> (a : At)
-  -> (rest : List At)
-  -> (nested : Bool)
-  -> (p : Program)
-  -> Maybe Program ! Div
+buildKept : Cfg -> At -> List At -> Bool -> Program -> Maybe Program ! Div
 buildKept cfg a rest nested p =
   let last = case rest of { Nil -> True; _ -> False }
   in case a.item of
@@ -1270,25 +1285,26 @@ buildKept cfg a rest nested p =
               else snoc p.judged name), vis = (case a.avis of {
               Just v -> snoc p.vis (name, v); Nothing -> p.vis }), decls = appendList p.decls ds }
       in buildFrom cfg Nothing rest nested p2
-    Module name inner ->
-      if isSome a.avis or a.aterm or a.alin or a.ahint or a.amatch or a.atest or isSome a.aexport
-        then Nothing
-        else (case build cfg inner True of
+    Module name inner
+      | isSome a.avis or a.aterm or a.alin or a.ahint or a.amatch or a.atest or isSome a.aexport ->
+        Nothing
+      | otherwise ->
+        case build cfg inner True of
           Just m -> buildFrom cfg Nothing rest nested { p | modules = snoc p.modules (name, m) }
-          Nothing -> Nothing)
-    Expr e ->
-      if last and not nested
-        then buildFrom cfg Nothing rest nested { p | body = Just e }
-        else case signatureOf e of
+          Nothing -> Nothing
+    Expr e
+      | last and not nested -> buildFrom cfg Nothing rest nested { p | body = Just e }
+      | otherwise ->
+        case signatureOf e of
           Just sig -> buildFrom cfg Nothing rest nested { p | decls = snoc p.decls sig }
           Nothing -> Nothing
 
 -- A data type, and the instances `@derive` wrote: as visible as it.
-withDerived : (d : Data) -> (instances : List Item) -> (p : Program) -> Program
+withDerived : Data -> List Item -> Program -> Program
 withDerived d Nil p = { p | datas = snoc p.datas d }
 withDerived d is p = derivedInstances d is { p | datas = snoc p.datas d }
 
-derivedInstances : (d : Data) -> (is : List Item) -> (p : Program) -> Program
+derivedInstances : Data -> List Item -> Program -> Program
 derivedInstances d Nil p = p
 derivedInstances d (Instance ds name named :: rest) p =
   let p2 =
@@ -1304,7 +1320,7 @@ derivedInstances d (Item.Decl x :: rest) p =
 derivedInstances d (other :: rest) p = derivedInstances d rest p
 
 -- A record, its projections as visible as it.
-withRecord : (d : Data) -> (ps : List Decl) -> (p : Program) -> Program
+withRecord : Data -> List Decl -> Program -> Program
 withRecord d Nil p = { p | datas = snoc p.datas d }
 withRecord d (x :: rest) p =
   let p2 =

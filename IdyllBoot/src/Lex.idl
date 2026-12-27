@@ -36,34 +36,43 @@ use Scythe.Scan as Scan
 
 -- The byte at `i`, or -1 outside the text.
 @pub
-byte : (s : String) -> (i : Int) -> Int
-byte s i = if i < 0 then 0 - 1 else if i < stringByteLength s then stringByteAt s i else 0 - 1
+byte : String -> Int -> Int
+byte s i
+  | i < 0 = 0 - 1
+  | i < stringByteLength s = stringByteAt s i
+  | otherwise = 0 - 1
 
 -- The bytes of the character whose first byte is `b`.
-widthOf : (b : Int) -> Int
-widthOf b = if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4
+widthOf : Int -> Int
+widthOf b
+  | b < 128 = 1
+  | b < 224 = 2
+  | b < 240 = 3
+  | otherwise = 4
 
 -- The bytes of the character at `i`, none past the end.
-widthAt : (s : String) -> (i : Int) -> Int
+widthAt : String -> Int -> Int
 widthAt s i = let b = byte s i in if b < 0 then 0 else widthOf b
 
-isDigit : (b : Int) -> Bool
+isDigit : Int -> Bool
 isDigit b = b >= 48 and b <= 57
 
-isUpper : (b : Int) -> Bool
+isUpper : Int -> Bool
 isUpper b = b >= 65 and b <= 90
 
-isHexDigit : (b : Int) -> Bool
+isHexDigit : Int -> Bool
 isHexDigit b = isDigit b or (b >= 65 and b <= 70) or (b >= 97 and b <= 102)
 
 -- What ends a line, for a string and a character: `\n`, `\r`, \x0c, and
 -- the end of the text.
-isLineEnd : (b : Int) -> Bool
+isLineEnd : Int -> Bool
 isLineEnd b = b < 0 or b == 10 or b == 13 or b == 12
 
 -- Past the bytes from `i` that `p` holds of.
-while : (p : (b : Int) -> Bool) -> (s : String) -> (i : Int) -> Int ! Div
-while p s i = if p (byte s i) then while p s (i + 1) else i
+while : (Int -> Bool) -> String -> Int -> Int ! Div
+while p s i
+  | p (byte s i) = while p s (i + 1)
+  | otherwise = i
 
 -- ---------------------------------------------------------------------------
 -- Characters
@@ -72,17 +81,17 @@ while p s i = if p (byte s i) then while p s (i + 1) else i
 -- The bytes of the character whose quote is at `i`, past the quote: one
 -- character, one escape, or an escape with digits (`\x`, `\u`, `\U`) as
 -- far as its digits and braces go, which the quote must then follow.
-charBody : (s : String) -> (i : Int) -> Int ! Div
+charBody : String -> Int -> Int ! Div
 charBody s i =
   let c = byte s (i + 1)
-  in let e = byte s (i + 2)
+      e = byte s (i + 2)
   in if c == 92 and (e == 120 or e == 117 or e == 85) and isEscapeDigit (byte s (i + 3))
     then while isEscapeDigit s (i + 3) - (i + 1)
     else if c == 92 then 1 + widthAt s (i + 2) else widthOf c
 
 -- A hexadecimal digit or a brace: what an escape with digits is read as
 -- far as.
-isEscapeDigit : (b : Int) -> Bool
+isEscapeDigit : Int -> Bool
 isEscapeDigit b = isHexDigit b or b == 123 or b == 125
 
 -- ---------------------------------------------------------------------------
@@ -95,10 +104,10 @@ isEscapeDigit b = isHexDigit b or b == 123 or b == 125
 data Read = Read Int Bool (Vector (Int, Int))
 
 -- The string starting at the quote at `start`, if it has a hole in it.
-interpolated : (s : String) -> (start : Int) -> Maybe Read ! Div
+interpolated : String -> Int -> Maybe Read ! Div
 interpolated s start = scanString s (start + 1) V.empty
 
-scanString : (s : String) -> (i : Int) -> (holes : Vector (Int, Int)) -> Maybe Read ! Div
+scanString : String -> Int -> Vector (Int, Int) -> Maybe Read ! Div
 scanString s i holes =
   let b = byte s i
   in if isLineEnd b
@@ -117,7 +126,7 @@ scanString s i holes =
 
 -- Where the hole whose text starts at `open` ends: its `}`, past any braces,
 -- strings and characters inside it.
-holeEnd : (s : String) -> (open : Int) -> (i : Int) -> (depth : Int) -> Maybe Int ! Div
+holeEnd : String -> Int -> Int -> Int -> Maybe Int ! Div
 holeEnd s open i depth =
   let b = byte s i
   in if b < 0 or b == 10 or b == 13
@@ -138,11 +147,11 @@ holeEnd s open i depth =
                    else holeEnd s open (i + 1) depth
             else holeEnd s open (i + 1) depth
 
-isWordByte : (b : Int) -> Bool
+isWordByte : Int -> Bool
 isWordByte b = isDigit b or isUpper b or (b >= 97 and b <= 122) or b == 95
 
 -- Past the string whose text starts at `i`, holes and all.
-stringEnd : (s : String) -> (i : Int) -> Maybe Int ! Div
+stringEnd : String -> Int -> Maybe Int ! Div
 stringEnd s i =
   let b = byte s i
   in if b < 0 or b == 10 or b == 13
@@ -158,37 +167,22 @@ stringEnd s i =
           else stringEnd s (i + 1)
 
 -- Nothing but spaces: what a hole may not hold.
-isBlankText : (s : String) -> (i : Int) -> (end : Int) -> Bool ! Div
-isBlankText s i end =
-  if i >= end
-    then True
-    else let b = byte s i
-         in if b == 32 or b == 9 or b == 10 or b == 13 or b == 11 or b == 12
-           then isBlankText s (i + 1) end
-           else False
+isBlankText : String -> Int -> Int -> Bool ! Div
+isBlankText s i end
+  | i >= end = True
+  | otherwise =
+    let b = byte s i
+    in if b == 32 or b == 9 or b == 10 or b == 13 or b == 11 or b == 12
+      then isBlankText s (i + 1) end
+      else False
 
 -- A string read by hand, as its pieces and the tokens of its holes, each
 -- hole's text lexed again on its own.
-pieces
-   : (s : String)
-  -> (base : Int)
-  -> (start : Int)
-  -> (read : Read)
-  -> (out : Lexed)
-  -> Lexed ! Div
+pieces : String -> Int -> Int -> Read -> Lexed -> Lexed ! Div
 pieces s base start (Read.Read end closed holes) out =
   piecesFrom s base end closed holes 0 start out
 
-piecesFrom
-   : (s : String)
-  -> (base : Int)
-  -> (end : Int)
-  -> (closed : Bool)
-  -> (holes : Vector (Int, Int))
-  -> (k : Int)
-  -> (from : Int)
-  -> (out : Lexed)
-  -> Lexed ! Div
+piecesFrom : String -> Int -> Int -> Bool -> Vector (Int, Int) -> Int -> Int -> Lexed -> Lexed ! Div
 piecesFrom s base end closed holes k from out =
   case V.get holes k of
     Nothing ->
@@ -221,7 +215,7 @@ piecesFrom s base end closed holes k from out =
 record Lexed = { toks : Vector Tok, errors : Int }
 
 -- A token after the others; an error token is something wrong.
-push : (out : Lexed) -> (t : Tok) -> Lexed
+push : Lexed -> Tok -> Lexed
 push out t =
   Lexed {
     toks = V.pushBack out.toks t,
@@ -229,12 +223,12 @@ push out t =
   }
 
 -- Something wrong that is no token.
-wrong : (out : Lexed) -> Lexed
+wrong : Lexed -> Lexed
 wrong out = { out | errors = out.errors + 1 }
 
 -- Every token of `src`, newlines among them.
 @pub
-lex : (src : String) -> Vector Tok ! Div
+lex : String -> Vector Tok ! Div
 lex src = (lexed src).toks
 
 -- The same, with what was wrong. A byte order mark at the start (EF BB
@@ -242,54 +236,54 @@ lex src = (lexed src).toks
 -- changes the direction text is shown in, in a comment, a string or a
 -- character literal, is something wrong (`directionControls`).
 @pub
-lexed : (src : String) -> Lexed ! Div
+lexed : String -> Lexed ! Div
 lexed src = directed src (lexFrom src 0 (bomEnd src) (Lexed { toks = V.empty, errors = 0 }))
 
 -- Past the byte order mark at the start, if there is one.
-bomEnd : (src : String) -> Int
-bomEnd src = if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0
+bomEnd : String -> Int
+bomEnd src
+  | byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 = 3
+  | otherwise = 0
 
 -- The tokens of `src`, and as wrong as well each character in them that
 -- changes the direction text is shown in.
-directed : (src : String) -> (out : Lexed) -> Lexed ! Div
+directed : String -> Lexed -> Lexed ! Div
 directed src out = { out | errors = out.errors + directionControls src out.toks }
 
 -- Whether the character at `i` changes the direction text is shown in:
 -- U+202A to U+202E (E2 80 AA-AE, embeddings and overrides) and U+2066 to
 -- U+2069 (E2 81 A6-A9, isolates).
-changesDirection : (s : String) -> (i : Int) -> Bool
-changesDirection s i =
-  if byte s i == 226
-    then let b1 = byte s (i + 1)
-         in let b2 = byte s (i + 2)
-         in (b1 == 128 and b2 >= 170 and b2 <= 174) or (b1 == 129 and b2 >= 166 and b2 <= 169)
-    else False
+changesDirection : String -> Int -> Bool
+changesDirection s i
+  | byte s i == 226 =
+    let b1 = byte s (i + 1)
+        b2 = byte s (i + 2)
+    in (b1 == 128 and b2 >= 170 and b2 <= 174) or (b1 == 129 and b2 >= 166 and b2 <= 169)
+  | otherwise = False
 
 -- How many characters of `src` that change the direction text is shown in
 -- are not already an error token of their own: those in a comment, a
 -- string or a character literal. An editor shows the text around one in
 -- another order than the compiler reads it, so they are refused, as the
 -- Rust lexer refuses them.
-directionControls : (src : String) -> (toks : Vector Tok) -> Int ! Div
+directionControls : String -> Vector Tok -> Int ! Div
 directionControls src toks =
   let unexpected =
         V.foldl (\(n : Int) (t : Tok) ->
           if t.kind == Error and changesDirection src t.start then n + 1 else n) 0 toks
   in countDirection src 0 0 - unexpected
 
-countDirection : (s : String) -> (i : Int) -> (n : Int) -> Int ! Div
-countDirection s i n =
-  if i >= stringByteLength s
-    then n
-    else if changesDirection s i
-      then countDirection s (i + 3) (n + 1)
-      else countDirection s (i + 1) n
+countDirection : String -> Int -> Int -> Int ! Div
+countDirection s i n
+  | i >= stringByteLength s = n
+  | changesDirection s i = countDirection s (i + 3) (n + 1)
+  | otherwise = countDirection s (i + 1) n
 
 -- The tokens of `s` from byte `i`, after `out`; `s` starts at byte `base`
 -- of the source, as a hole's text does. Where no pattern matches, an error
 -- as far as the machine read, as logos makes one: at least one character,
 -- and never part of one.
-lexFrom : (s : String) -> (base : Int) -> (i : Int) -> (out : Lexed) -> Lexed ! Div
+lexFrom : String -> Int -> Int -> Lexed -> Lexed ! Div
 lexFrom s base i out =
   case nextLexeme s i of
     Ok Nothing -> out
@@ -300,14 +294,7 @@ lexFrom s base i out =
 
 -- A token the machine found from `start` to `stop`: a string with a hole
 -- in it is read again by hand, from its quote, as the Rust lexer reads it.
-found
-   : (s : String)
-  -> (base : Int)
-  -> (l : Lexeme)
-  -> (start : Int)
-  -> (stop : Int)
-  -> (out : Lexed)
-  -> Lexed ! Div
+found : String -> Int -> Lexeme -> Int -> Int -> Lexed -> Lexed ! Div
 found s base l start stop out =
   case holed s start of
     Just read ->
@@ -318,17 +305,17 @@ found s base l start stop out =
 
 -- The string with a hole in it whose quote is at `start`, read by hand;
 -- nothing for a string without one, or any other token.
-holed : (s : String) -> (start : Int) -> Maybe Read ! Div
+holed : String -> Int -> Maybe Read ! Div
 holed s start
   | byte s start == 34 = interpolated s start
   | otherwise = Nothing
 
 -- Where a string read by hand ends.
-readEnd : (read : Read) -> Int
+readEnd : Read -> Int
 readEnd (Read.Read end _ _) = end
 
 -- A token, put after `out`, and lexing on from its end.
-taken : (s : String) -> (base : Int) -> (t : Tok) -> (out : Lexed) -> Lexed ! Div
+taken : String -> Int -> Tok -> Lexed -> Lexed ! Div
 taken s base t out =
   lexFrom s base t.stop (push out (Tok {
     kind = t.kind,
@@ -338,16 +325,16 @@ taken s base t out =
 
 -- Where the error that starts at `at` ends: where the machine stopped,
 -- past at least one byte, and on to the end of the character it is in.
-unexpectedEnd : (s : String) -> (at : Int) -> Int ! Div
+unexpectedEnd : String -> Int -> Int ! Div
 unexpectedEnd s at = let read = reachLexeme s at in boundary s (if read > at then read else at + 1)
 
 -- `i`, or past the bytes from it that go on a character begun before it.
-boundary : (s : String) -> (i : Int) -> Int ! Div
+boundary : String -> Int -> Int ! Div
 boundary s i = let b = byte s i in if b >= 128 and b < 192 then boundary s (i + 1) else i
 
 -- What each pattern of the declaration is a token of. (A comment is
 -- skipped, never a token.)
-kindOf : (l : Lexeme) -> Kind
+kindOf : Lexeme -> Kind
 kindOf Lexeme.Comment = Error
 kindOf Lexeme.UnclosedString = Error
 kindOf Lexeme.UnclosedChar = Error

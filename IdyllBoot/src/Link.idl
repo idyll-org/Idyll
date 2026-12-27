@@ -35,40 +35,30 @@ use Std.String as S
 -- what is erased. What any module of the package computes counts, and
 -- what C may call of a library: the package it was compiled to, too.
 @pub
-uses : (ck : Checked) -> (dep : Package) -> Bool ! Checks
+uses : Checked -> Package -> Bool ! Checks
 uses ck dep =
   let first = dep.pkFirst
-  in let next = dep.pkNext
-  in let sols = ck.ckSolutions
+      next = dep.pkNext
+      sols = ck.ckSolutions
   in (case ck.ckProgram of { Just p -> refers first next sols p; Nothing -> False })
     or anyRecRefers first next sols ck.ckRecDefs
     or anyRecRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdRecDefs
     or anyLetRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdLets
 
-anyRecRefers
-   : (first : Int)
-  -> (next : Int)
-  -> (sols : Map Int Core)
-  -> (ds : List RecDef)
-  -> Bool ! Div
+anyRecRefers : Int -> Int -> Map Int Core -> List RecDef -> Bool ! Div
 anyRecRefers first next sols Nil = False
 anyRecRefers first next sols (d :: rest) =
   refers first next sols d.rdCore or anyRecRefers first next sols rest
 
-anyLetRefers
-   : (first : Int)
-  -> (next : Int)
-  -> (sols : Map Int Core)
-  -> (ls : List (Int, String, Core))
-  -> Bool ! Div
+anyLetRefers : Int -> Int -> Map Int Core -> List (Int, String, Core) -> Bool ! Div
 anyLetRefers first next sols Nil = False
 anyLetRefers first next sols ((u, x, c) :: rest) =
   refers first next sols c or anyLetRefers first next sols rest
 
-inRange : (first : Int) -> (next : Int) -> (u : Int) -> Bool
+inRange : Int -> Int -> Int -> Bool
 inRange first next u = u >= first and u < next
 
-refers : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (c : Core) -> Bool ! Div
+refers : Int -> Int -> Map Int Core -> Core -> Bool ! Div
 refers first next sols c =
   case c of
     Opaque u x -> inRange first next u
@@ -95,39 +85,24 @@ refers first next sols c =
     Core.Cocase ms -> methodsRefer first next sols ms
     _ -> False
 
-methodsRefer
-   : (first : Int)
-  -> (next : Int)
-  -> (sols : Map Int Core)
-  -> (ms : List CoMethod)
-  -> Bool ! Div
+methodsRefer : Int -> Int -> Map Int Core -> List CoMethod -> Bool ! Div
 methodsRefer first next sols Nil = False
 methodsRefer first next sols (CoMethod d n b :: rest) =
   inRange first next d or refers first next sols b or methodsRefer first next sols rest
 
-altsRefer
-   : (first : Int)
-  -> (next : Int)
-  -> (sols : Map Int Core)
-  -> (alts : List CaseAlt)
-  -> Bool ! Div
+altsRefer : Int -> Int -> Map Int Core -> List CaseAlt -> Bool ! Div
 altsRefer first next sols Nil = False
 altsRefer first next sols (CaseAlt h n vs b :: rest) =
   (case h of {
     Con u -> inRange first next u; _ ->
       False }) or refers first next sols b or altsRefer first next sols rest
 
-opsRefer
-   : (first : Int)
-  -> (next : Int)
-  -> (sols : Map Int Core)
-  -> (ops : List OpClause)
-  -> Bool ! Div
+opsRefer : Int -> Int -> Map Int Core -> List OpClause -> Bool ! Div
 opsRefer first next sols Nil = False
 opsRefer first next sols (OpClause o n e b :: rest) =
   inRange first next o or refers first next sols b or opsRefer first next sols rest
 
-allRefer : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (cs : List Core) -> Bool ! Div
+allRefer : Int -> Int -> Map Int Core -> List Core -> Bool ! Div
 allRefer first next sols Nil = False
 allRefer first next sols (c :: rest) = refers first next sols c or allRefer first next sols rest
 
@@ -136,31 +111,27 @@ allRefer first next sols (c :: rest) = refers first next sols c or allRefer firs
 -- other package, or if its answer is to be shown (with Std's `showInt`:
 -- it has an expression, and no `main` was run); any other package always.
 @pub
-linked : (ck : Checked) -> (deps : List Package) -> Checked ! Checks
+linked : Checked -> List Package -> Checked ! Checks
 linked ck deps =
   let others = anyOther deps
-  in let shown =
-           (case ck.ckProgram of {
-             Just p -> if ck.ckRanMain then False else True; Nothing -> False })
+      shown =
+        (case ck.ckProgram of {
+          Just p
+            | ck.ckRanMain -> False
+            | otherwise -> True; Nothing -> False })
   in case toLink ck others shown deps of
     Nil -> ck
     used -> link ck used
 
-anyOther : (deps : List Package) -> Bool
+anyOther : List Package -> Bool
 anyOther Nil = False
 anyOther (d :: rest) = d.pkName != "Std" or anyOther rest
 
-toLink
-   : (ck : Checked)
-  -> (others : Bool)
-  -> (shown : Bool)
-  -> (deps : List Package)
-  -> List Package ! Checks
+toLink : Checked -> Bool -> Bool -> List Package -> List Package ! Checks
 toLink ck others shown Nil = Nil
-toLink ck others shown (d :: rest) =
-  if d.pkName != "Std" or others or shown or uses ck d
-    then d :: toLink ck others shown rest
-    else toLink ck others shown rest
+toLink ck others shown (d :: rest)
+  | d.pkName != "Std" or others or shown or uses ck d = d :: toLink ck others shown rest
+  | otherwise = toLink ck others shown rest
 
 -- ---------------------------------------------------------------------------
 -- Leaving out what a program never uses (`prune.rs`)
@@ -168,7 +139,7 @@ toLink ck others shown (d :: rest) =
 
 -- Whether a term is a value, computing nothing (`Core::is_pure_value`).
 @pub
-isPureValue : (ctors : Map Int CtorInfo) -> (c : Core) -> Bool ! Div
+isPureValue : Map Int CtorInfo -> Core -> Bool ! Div
 isPureValue ctors c =
   case c of
     Lam x b -> True
@@ -185,55 +156,55 @@ isPureValue ctors c =
         _ -> False)
     _ -> False
 
-allPure : (ctors : Map Int CtorInfo) -> (cs : List Core) -> Bool ! Div
+allPure : Map Int CtorInfo -> List Core -> Bool ! Div
 allPure ctors Nil = True
 allPure ctors (c :: rest) = isPureValue ctors c and allPure ctors rest
 
 @pub
-spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
+spineOf : Core -> List Core -> (Core, List Core)
 spineOf (App f a) args = spineOf f (a :: args)
 spineOf c args = (c, args)
 
 -- The program with the top-level definitions nothing live uses left out
 -- (a type in place of each), and the recursive definitions that are live.
 @pub
-prune : (ck : Checked) -> (program : Core) -> (Core, Map Int Bool) ! Checks
+prune : Checked -> Core -> (Core, Map Int Bool) ! Checks
 prune ck program =
   let ctors = getRef ck.ckTc.ctors
-  in let base = 25
+      base = 25
   in case letsOf program (V.lengthL ck.ckToplevel) Nil of
     (lets, body) ->
       let n = V.lengthL lets
-      in let recs = recsBy ck.ckRecDefs M.empty
-      in let liveLets = newRef M.empty
-      in let liveRecs = newRef M.empty
-      in let start = (base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
-      in let rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs
-      in let _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs)
+          recs = recsBy ck.ckRecDefs M.empty
+          liveLets = newRef M.empty
+          liveRecs = newRef M.empty
+          start = (base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
+          rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs
+          _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs)
       in (rebuilt lets (getRef liveLets) 0 body, getRef liveRecs)
 
-letsOf : (c : Core) -> (n : Int) -> (acc : List (String, Core)) -> (List (String, Core), Core)
-letsOf c n acc =
-  if n <= 0
-    then (V.reverseL acc, c)
-    else (case c of
+letsOf : Core -> Int -> List (String, Core) -> (List (String, Core), Core)
+letsOf c n acc
+  | n <= 0 = (V.reverseL acc, c)
+  | otherwise =
+    case c of
       Let x rhs rest -> letsOf rest (n - 1) ((x, rhs) :: acc)
-      _ -> (V.reverseL acc, c))
+      _ -> (V.reverseL acc, c)
 
-recsBy : (ds : List RecDef) -> (acc : Map Int RecDef) -> Map Int RecDef
+recsBy : List RecDef -> Map Int RecDef -> Map Int RecDef
 recsBy Nil acc = acc
 recsBy (d :: rest) acc = recsBy rest (M.insert d.rdUnique d acc)
 
 -- (what is no value is computed, for what it does, unless the checker
 -- found it does nothing but compute one)
 impureLets
-   : (ctors : Map Int CtorInfo)
-  -> (ck : Checked)
-  -> (lets : List (String, Core))
-  -> (us : List Int)
-  -> (base : Int)
-  -> (i : Int)
-  -> (live : Ref (Map Int Bool))
+   : Map Int CtorInfo
+  -> Checked
+  -> List (String, Core)
+  -> List Int
+  -> Int
+  -> Int
+  -> Ref (Map Int Bool)
   -> List (Int, Core) ! Checks
 impureLets ctors ck ((x, rhs) :: lets) (u :: us) base i live =
   let computes =
@@ -244,40 +215,36 @@ impureLets ctors ck ((x, rhs) :: lets) (u :: us) base i live =
     else impureLets ctors ck lets us base (i + 1) live
 impureLets ctors ck lets us base i live = Nil
 
-rootRecDefs
-   : (ds : List RecDef)
-  -> (roots : Map Int Bool)
-  -> (live : Ref (Map Int Bool))
-  -> List (Int, Core) ! Checks
+rootRecDefs : List RecDef -> Map Int Bool -> Ref (Map Int Bool) -> List (Int, Core) ! Checks
 rootRecDefs Nil roots live = Nil
-rootRecDefs (d :: rest) roots live =
-  if M.member d.rdUnique roots and (if M.member d.rdUnique (getRef live) then False else True)
-    then let _ = setRef live (M.insert d.rdUnique True (getRef live))
-         in (d.rdLvl, d.rdCore) :: rootRecDefs rest roots live
-    else rootRecDefs rest roots live
+rootRecDefs (d :: rest) roots live
+  | M.member d.rdUnique roots and (if M.member d.rdUnique (getRef live) then False else True) =
+    let _ = setRef live (M.insert d.rdUnique True (getRef live))
+    in (d.rdLvl, d.rdCore) :: rootRecDefs rest roots live
+  | otherwise = rootRecDefs rest roots live
 
 work
-   : (lets : List (String, Core))
-  -> (recs : Map Int RecDef)
-  -> (liveLets : Ref (Map Int Bool))
-  -> (liveRecs : Ref (Map Int Bool))
-  -> (base : Int)
-  -> (todo : List (Int, Core))
+   : List (String, Core)
+  -> Map Int RecDef
+  -> Ref (Map Int Bool)
+  -> Ref (Map Int Bool)
+  -> Int
+  -> List (Int, Core)
   -> () ! Checks
 work lets recs liveLets liveRecs base Nil = ()
 work lets recs liveLets liveRecs base ((at, c) :: rest) =
   let levels = newRef M.empty
-  in let opaques = newRef M.empty
-  in let _ = references c at 0 levels opaques
-  in let more =
-           V.appendL (levelWork lets liveLets base (M.keys (getRef levels))) (recWork recs liveRecs (M.keys (getRef opaques)))
+      opaques = newRef M.empty
+      _ = references c at 0 levels opaques
+      more =
+        V.appendL (levelWork lets liveLets base (M.keys (getRef levels))) (recWork recs liveRecs (M.keys (getRef opaques)))
   in work lets recs liveLets liveRecs base (V.appendL more rest)
 
 levelWork
-   : (lets : List (String, Core))
-  -> (live : Ref (Map Int Bool))
-  -> (base : Int)
-  -> (ls : List Int)
+   : List (String, Core)
+  -> Ref (Map Int Bool)
+  -> Int
+  -> List Int
   -> List (Int, Core) ! Checks
 levelWork lets live base Nil = Nil
 levelWork lets live base (l :: rest) =
@@ -289,42 +256,34 @@ levelWork lets live base (l :: rest) =
            Nothing -> levelWork lets live base rest)
     else levelWork lets live base rest
 
-recWork
-   : (recs : Map Int RecDef)
-  -> (live : Ref (Map Int Bool))
-  -> (us : List Int)
-  -> List (Int, Core) ! Checks
+recWork : Map Int RecDef -> Ref (Map Int Bool) -> List Int -> List (Int, Core) ! Checks
 recWork recs live Nil = Nil
 recWork recs live (u :: rest) =
   case M.lookup u recs of
-    Just d ->
-      if M.member u (getRef live)
-        then recWork recs live rest
-        else (let _ = setRef live (M.insert u True (getRef live))
-              in (d.rdLvl, d.rdCore) :: recWork recs live rest)
+    Just d
+      | M.member u (getRef live) -> recWork recs live rest
+      | otherwise ->
+        let _ = setRef live (M.insert u True (getRef live))
+        in (d.rdLvl, d.rdCore) :: recWork recs live rest
     Nothing -> recWork recs live rest
 
 @pub
-nthL : {a : Type} -> (xs : List a) -> (i : Int) -> Maybe a ! Div
+nthL : {a : Type} -> List a -> Int -> Maybe a ! Div
 nthL Nil i = Nothing
-nthL (x :: rest) i = if i == 0 then Just x else nthL rest (i - 1)
+nthL (x :: rest) i
+  | i == 0 = Just x
+  | otherwise = nthL rest (i - 1)
 
 -- The levels (in a context of `at` variables, `depth` binders in) and the
 -- constants a term refers to, outside its erased parts.
-references
-   : (c : Core)
-  -> (at : Int)
-  -> (depth : Int)
-  -> (levels : Ref (Map Int Bool))
-  -> (opaques : Ref (Map Int Bool))
-  -> () ! Checks
+references : Core -> Int -> Int -> Ref (Map Int Bool) -> Ref (Map Int Bool) -> () ! Checks
 references c at depth levels opaques =
   case c of
-    Var i x ->
-      if i >= depth
-        then (let l = at - (i - depth + 1)
-              in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ())
-        else ()
+    Var i x
+      | i >= depth ->
+        let l = at - (i - depth + 1)
+        in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ()
+      | otherwise -> ()
     Opaque u x -> setRef opaques (M.insert u True (getRef opaques))
     Core.Runtime Erased a -> ()
     Lam x b -> references b at (depth + 1) levels opaques
@@ -338,28 +297,29 @@ references c at depth levels opaques =
       let _ = references s at depth levels opaques in altReferences alts at depth levels opaques
     Handle b r ops ->
       let _ = references b at depth levels opaques
-      in let _ = references r at depth levels opaques in opReferences ops at depth levels opaques
+          _ = references r at depth levels opaques
+      in opReferences ops at depth levels opaques
     Core.Proj a d n -> references a at depth levels opaques
     Core.Cocase ms -> methodReferences ms at depth levels opaques
     _ -> ()
 
 methodReferences
-   : (ms : List CoMethod)
-  -> (at : Int)
-  -> (depth : Int)
-  -> (levels : Ref (Map Int Bool))
-  -> (opaques : Ref (Map Int Bool))
+   : List CoMethod
+  -> Int
+  -> Int
+  -> Ref (Map Int Bool)
+  -> Ref (Map Int Bool)
   -> () ! Checks
 methodReferences Nil at depth levels opaques = ()
 methodReferences (CoMethod d n b :: rest) at depth levels opaques =
   let _ = references b at depth levels opaques in methodReferences rest at depth levels opaques
 
 altReferences
-   : (alts : List CaseAlt)
-  -> (at : Int)
-  -> (depth : Int)
-  -> (levels : Ref (Map Int Bool))
-  -> (opaques : Ref (Map Int Bool))
+   : List CaseAlt
+  -> Int
+  -> Int
+  -> Ref (Map Int Bool)
+  -> Ref (Map Int Bool)
   -> () ! Checks
 altReferences Nil at depth levels opaques = ()
 altReferences (CaseAlt h n vs b :: rest) at depth levels opaques =
@@ -367,22 +327,17 @@ altReferences (CaseAlt h n vs b :: rest) at depth levels opaques =
   in altReferences rest at depth levels opaques
 
 opReferences
-   : (ops : List OpClause)
-  -> (at : Int)
-  -> (depth : Int)
-  -> (levels : Ref (Map Int Bool))
-  -> (opaques : Ref (Map Int Bool))
+   : List OpClause
+  -> Int
+  -> Int
+  -> Ref (Map Int Bool)
+  -> Ref (Map Int Bool)
   -> () ! Checks
 opReferences Nil at depth levels opaques = ()
 opReferences (OpClause o n e b :: rest) at depth levels opaques =
   let _ = references b at depth levels opaques in opReferences rest at depth levels opaques
 
-rebuilt
-   : (lets : List (String, Core))
-  -> (live : Map Int Bool)
-  -> (i : Int)
-  -> (body : Core)
-  -> Core
+rebuilt : List (String, Core) -> Map Int Bool -> Int -> Core -> Core
 rebuilt Nil live i body = body
 rebuilt ((x, rhs) :: rest) live i body =
   Let x (if M.member i live then rhs else Universe 0) (rebuilt rest live (i + 1) body)
@@ -393,35 +348,36 @@ rebuilt ((x, rhs) :: rest) live i body =
 
 -- The prelude's `showInt`, by its unique: an answer is shown with it.
 @pub
-showIntOf : (ck : Checked) -> Maybe Int
+showIntOf : Checked -> Maybe Int
 showIntOf ck = findSymbol (M.toList ck.ckSymbols)
 
-findSymbol : (ss : List (Int, (String, String))) -> Maybe Int
+findSymbol : List (Int, (String, String)) -> Maybe Int
 findSymbol Nil = Nothing
-findSymbol ((u, (p, path)) :: rest) =
-  if p == "Prelude" and path == "showInt" then Just u else findSymbol rest
+findSymbol ((u, (p, path)) :: rest)
+  | p == "Prelude" and path == "showInt" = Just u
+  | otherwise = findSymbol rest
 
 -- The program ready to lower: `showInt` kept where the answer is shown,
 -- a hole lowered as what it was solved with, and what the program never
 -- uses left out. The program and the recursive definitions it keeps.
 @pub
-prepared : (ck : Checked) -> Maybe (Checked, Core, Map Int Bool) ! Checks
+prepared : Checked -> Maybe (Checked, Core, Map Int Bool) ! Checks
 prepared ck0 =
   let roots =
         (if ck0.ckRanMain
           then ck0.ckRoots
           else (case showIntOf ck0 of {
             Just u -> M.insert u True ck0.ckRoots; Nothing -> ck0.ckRoots }))
-  in let sols = ck0.ckSolutions
-  in let ck =
-           { ck0 | ckRoots = roots, ckProgram = (case ck0.ckProgram of {
-             Just p -> Just (zonked sols p); Nothing ->
-               Nothing }), ckRecDefs = zonkRecs sols ck0.ckRecDefs }
+      sols = ck0.ckSolutions
+      ck =
+        { ck0 | ckRoots = roots, ckProgram = (case ck0.ckProgram of {
+          Just p -> Just (zonked sols p); Nothing ->
+            Nothing }), ckRecDefs = zonkRecs sols ck0.ckRecDefs }
   in case ck.ckProgram of
     Nothing -> Nothing
     Just p -> (case prune ck p of (program, live) -> Just (ck, program, live))
 
-zonkRecs : (sols : Map Int Core) -> (ds : List RecDef) -> List RecDef ! Checks
+zonkRecs : Map Int Core -> List RecDef -> List RecDef ! Checks
 zonkRecs sols Nil = Nil
 zonkRecs sols (d :: rest) = { d | rdCore = zonked sols d.rdCore } :: zonkRecs sols rest
 
@@ -433,7 +389,7 @@ zonkRecs sols (d :: rest) = { d | rdCore = zonked sols d.rdCore } :: zonkRecs so
 -- (`-` for one left out), then the expression, then each recursive
 -- definition kept, by unique.
 @pub
-linkedDump : (ck : Checked) -> String ! Checks
+linkedDump : Checked -> String ! Checks
 linkedDump ck =
   case prepared ck of
     Nothing -> "(no expression)"
@@ -441,24 +397,25 @@ linkedDump ck =
       (case letsOf program (V.lengthL ck2.ckToplevel) Nil of
         (lets, body) ->
           let letLines = letDumps lets ck2.ckToplevel
-          in let recs = sortRecs (keptRecs ck2.ckRecDefs live)
+              recs = sortRecs (keptRecs ck2.ckRecDefs live)
           in S.join "\n" (V.appendL letLines (("body " ++ core body) :: recDumps recs)))
 
-letDumps : (lets : List (String, Core)) -> (us : List Int) -> List String ! Div
+letDumps : List (String, Core) -> List Int -> List String ! Div
 letDumps ((x, rhs) :: lets) (u :: us) =
   let shown = (case rhs of { Universe 0 -> "-"; _ -> core rhs })
   in ("let #" ++ showInt u ++ " " ++ D.quoted x ++ " " ++ shown) :: letDumps lets us
 letDumps lets us = Nil
 
-keptRecs : (ds : List RecDef) -> (live : Map Int Bool) -> List RecDef
+keptRecs : List RecDef -> Map Int Bool -> List RecDef
 keptRecs Nil live = Nil
-keptRecs (d :: rest) live =
-  if M.member d.rdUnique live then d :: keptRecs rest live else keptRecs rest live
+keptRecs (d :: rest) live
+  | M.member d.rdUnique live = d :: keptRecs rest live
+  | otherwise = keptRecs rest live
 
-sortRecs : (ds : List RecDef) -> List RecDef
+sortRecs : List RecDef -> List RecDef
 sortRecs ds = M.values (recsBy ds M.empty)
 
-recDumps : (ds : List RecDef) -> List String ! Div
+recDumps : List RecDef -> List String ! Div
 recDumps Nil = Nil
 recDumps (d :: rest) =
   ("rec #" ++ showInt d.rdUnique ++ " " ++ D.quoted d.rdName ++ " " ++ showInt d.rdLvl ++ " " ++ (if d.rdLocal
@@ -467,7 +424,7 @@ recDumps (d :: rest) =
 
 -- Core written out whole (`differential.rs`'s `k::core`).
 @pub
-core : (c : Core) -> String ! Div
+core : Core -> String ! Div
 core c =
   case c of
     Universe n -> "(type " ++ showInt n ++ ")"
@@ -507,36 +464,39 @@ core c =
     Core.Proj e d x -> "(proj " ++ core e ++ " #" ++ showInt d ++ " " ++ D.quoted x ++ ")"
     Error -> "(error)"
 
-methods1 : (ms : List CoMethod) -> String ! Div
+methods1 : List CoMethod -> String ! Div
 methods1 Nil = ""
 methods1 (CoMethod d x b :: rest) =
   " (method #" ++ showInt d ++ " " ++ D.quoted x ++ " " ++ core b ++ ")" ++ methods1 rest
 
-icitText : (i : Icit) -> String
+icitText : Icit -> String
 icitText Explicit = "e"
 icitText Implicit = "i"
 icitText Auto = "a"
 
-cores : (cs : List Core) -> List String ! Div
+cores : List Core -> List String ! Div
 cores Nil = Nil
 cores (c :: rest) = core c :: cores rest
 
-lit : (l : Lit) -> String ! Div
+lit : Lit -> String ! Div
 lit (Word b bits) = "(lit " ++ C.showWord b bits ++ ")"
 lit l = D.literal l
 
-alts1 : (alts : List CaseAlt) -> String ! Div
+alts1 : List CaseAlt -> String ! Div
 alts1 Nil = ""
 alts1 (CaseAlt h n vs b :: rest) =
   let head =
-        (case h of { Con u -> "#" ++ showInt u; Head.Bool bo -> if bo then "true" else "false" })
+        (case h of {
+          Con u -> "#" ++ showInt u; Head.Bool bo
+            | bo -> "true"
+            | otherwise -> "false" })
   in " (alt " ++ head ++ " " ++ D.quoted n ++ " (" ++ S.join " " (quotedAll vs) ++ ") " ++ core b ++ ")" ++ alts1 rest
 
-quotedAll : (xs : List String) -> List String ! Div
+quotedAll : List String -> List String ! Div
 quotedAll Nil = Nil
 quotedAll (x :: rest) = D.quoted x :: quotedAll rest
 
-ops1 : (ops : List OpClause) -> String ! Div
+ops1 : List OpClause -> String ! Div
 ops1 Nil = ""
 ops1 (OpClause o n e b :: rest) =
   " (op #" ++ showInt o ++ " " ++ D.quoted n ++ " " ++ showInt e ++ " " ++ core b ++ ")" ++ ops1 rest

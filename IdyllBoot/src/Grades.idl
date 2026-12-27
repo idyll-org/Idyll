@@ -24,36 +24,48 @@ big : Int
 big = 4611686018427387904
 
 @pub
-extLe : (a : Ext) -> (b : Ext) -> Bool
+extLe : Ext -> Ext -> Bool
 extLe (Fin x) (Fin y) = x <= y
 extLe (Fin x) Inf = True
 extLe Inf (Fin y) = False
 extLe Inf Inf = True
 
-extMin : (a : Ext) -> (b : Ext) -> Ext
-extMin a b = if extLe a b then a else b
+extMin : Ext -> Ext -> Ext
+extMin a b
+  | extLe a b = a
+  | otherwise = b
 
-extMax : (a : Ext) -> (b : Ext) -> Ext
-extMax a b = if extLe a b then b else a
+extMax : Ext -> Ext -> Ext
+extMax a b
+  | extLe a b = b
+  | otherwise = a
 
-extAdd : (a : Ext) -> (b : Ext) -> Ext
-extAdd (Fin x) (Fin y) = if x >= big - y then Inf else Fin (x + y)
+extAdd : Ext -> Ext -> Ext
+extAdd (Fin x) (Fin y)
+  | x >= big - y = Inf
+  | otherwise = Fin (x + y)
 extAdd a b = Inf
 
 -- `0 · ∞ = 0`: an erased position erases everything in it.
-extMul : (a : Ext) -> (b : Ext) -> Ext
-extMul (Fin x) (Fin y) =
-  if x == 0 or y == 0 then Fin 0 else if x >= big / y then Inf else Fin (x * y)
-extMul (Fin x) Inf = if x == 0 then Fin 0 else Inf
-extMul Inf (Fin y) = if y == 0 then Fin 0 else Inf
+extMul : Ext -> Ext -> Ext
+extMul (Fin x) (Fin y)
+  | x == 0 or y == 0 = Fin 0
+  | x >= big / y = Inf
+  | otherwise = Fin (x * y)
+extMul (Fin x) Inf
+  | x == 0 = Fin 0
+  | otherwise = Inf
+extMul Inf (Fin y)
+  | y == 0 = Fin 0
+  | otherwise = Inf
 extMul Inf Inf = Inf
 
-extShow : (a : Ext) -> String
+extShow : Ext -> String
 extShow (Fin n) = showInt n
 extShow Inf = "∞"
 
 @pub
-exact : (n : Int) -> Grade
+exact : Int -> Grade
 exact n = Grade (Fin n) (Fin n)
 
 @pub
@@ -81,50 +93,58 @@ affine = Grade (Fin 0) (Fin 1)
 -- `lo..hi`, from the lower end of one to the upper end of the other; none
 -- if that is empty.
 @pub
-range : (lo : Grade) -> (hi : Grade) -> Maybe Grade
-range (Grade a b) (Grade c d) = if extLe a d then Just (Grade a d) else Nothing
+range : Grade -> Grade -> Maybe Grade
+range (Grade a b) (Grade c d)
+  | extLe a d = Just (Grade a d)
+  | otherwise = Nothing
 
 @pub
-isZero : (g : Grade) -> Bool
+isZero : Grade -> Bool
 isZero g = g == zero
 
 @pub
-isExact : (g : Grade) -> Bool
+isExact : Grade -> Bool
 isExact (Grade a b) = a == b
 
 @pub
-join : (g : Grade) -> (h : Grade) -> Grade
+join : Grade -> Grade -> Grade
 join (Grade a b) (Grade c d) = Grade (extMin a c) (extMax b d)
 
 @pub
-atLeastOnce : (g : Grade) -> Grade
+atLeastOnce : Grade -> Grade
 atLeastOnce (Grade a b) = Grade (extMax a (Fin 1)) (extMax b (Fin 1))
 
 -- `g ⊑ allowed`.
 @pub
-fits : (g : Grade) -> (allowed : Grade) -> Bool
+fits : Grade -> Grade -> Bool
 fits (Grade a b) (Grade c d) = extLe c a and extLe b d
 
 @pub
-add : (g : Grade) -> (h : Grade) -> Grade
+add : Grade -> Grade -> Grade
 add (Grade a b) (Grade c d) = Grade (extAdd a c) (extAdd b d)
 
 @pub
-mul : (g : Grade) -> (h : Grade) -> Grade
+mul : Grade -> Grade -> Grade
 mul (Grade a b) (Grade c d) = Grade (extMul a c) (extMul b d)
 
 @pub
-show : (g : Grade) -> String
-show (Grade a b) = if a == b then extShow a else extShow a ++ ".." ++ extShow b
+show : Grade -> String
+show (Grade a b)
+  | a == b = extShow a
+  | otherwise = extShow a ++ ".." ++ extShow b
 
 -- An order on grades, as the Rust one derives it: by `lo`, then `hi`.
 @pub
-less : (g : Grade) -> (h : Grade) -> Bool
-less (Grade a b) (Grade c d) = if a == c then extLess b d else extLess a c
+less : Grade -> Grade -> Bool
+less (Grade a b) (Grade c d)
+  | a == c = extLess b d
+  | otherwise = extLess a c
 
-extLess : (a : Ext) -> (b : Ext) -> Bool
-extLess a b = if a == b then False else extLe a b
+extLess : Ext -> Ext -> Bool
+extLess a b
+  | a == b = False
+  | otherwise = extLe a b
 
 @pub
-eq : (g : Grade) -> (h : Grade) -> Bool
+eq : Grade -> Grade -> Bool
 eq g h = g == h
