@@ -205,7 +205,8 @@ macro_rules! codata_stream {
 }
 
 /// Codata (docs/CODATA.md), `tests/codata.rs`'s programs and the corners of
-/// their syntax: parsed, renamed and put in order (docs/CODATA-PORT.md).
+/// their syntax: parsed, renamed, put in order and checked
+/// (docs/CODATA-PORT.md).
 const CODATA_CORNERS: &[&str] = &[
     concat!(codata_tree!(), "tree.Walk summing\n"),
     concat!(codata_tree!(), "Tree.Walk tree summing\n"),
@@ -1305,8 +1306,6 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         .map(|src| src.to_string())
         .chain(NAT_CORNERS.iter().map(|src| format!("{NATS}{src}")))
         .chain(SOUNDNESS_CORNERS.iter().map(|src| src.to_string()))
-        // (each with a codata type is `(unsupported codata)` until IdyllBoot/
-        // checks codata: docs/CODATA-PORT.md)
         .chain(CODATA_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src))

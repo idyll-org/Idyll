@@ -2,13 +2,13 @@
 
 *A list of work: what IdyllBoot/ needs to match the Rust compiler's
 [codata](CODATA.md), file by file. Lexing, layout, parsing, renaming and
-dependency order are done (2026-12-27), and agree with the Rust compiler's
-on `tests/boot.rs`'s `CODATA_CORNERS` (`tests/codata.rs`'s programs and the
-corners of their syntax). Checking is not: the checker says
-`(unsupported codata)` of a program with a codata type (`declareDatas`) or a
-copattern (`simplify`), which the comparisons count and do not compare, so
-nothing after renaming knows the forms yet. When the port has landed, this
-file can go.*
+dependency order are done (2026-12-27), and so is checking (Core, values,
+evaluation, unification, declaring codata, result splitting, termination
+and productivity, positivity, the typer's types and representations): all
+agree with the Rust compiler's on `tests/boot.rs`'s `CODATA_CORNERS`
+(`tests/codata.rs`'s programs and the corners of their syntax). Lowering is
+not: it says `(unsupported codata)` of a `cocase` or a projection. When the
+port has landed, this file can go.*
 
 The Rust change is one feature cut across every stage, so the port goes in
 the same order: each stage below can be compared with the Rust compiler's
@@ -368,10 +368,8 @@ lambdas use.
 1. Lex, layout, parse, dump (`boot_lexes_..`, `boot_parses_..`): done.
 2. Rename, HIR, SCC (`boot_renames_..`, `boot_orders_..`): done.
 3. Core, values, eval, unify, declaring codata, result splitting,
-   termination, positivity (`boot_checks_..`). `CODATA_CORNERS` are
-   among the checker's corners already, 26 of them `(unsupported codata)`;
-   take the two `T.unsupported` calls out (`Datas.declareDatas`,
-   `Elab.simplify`) as this lands, and they are compared.
+   termination, positivity (`boot_checks_..`): done, `CODATA_CORNERS`
+   compared among the checker's corners.
 4. Typer and lowering (`boot_lowers_..`, `boot_holds_cut_..`).
 5. Then add `tests/codata.rs`'s programs to the corpus, so the comparisons
    cover them.
