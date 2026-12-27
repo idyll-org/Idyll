@@ -1018,3 +1018,40 @@ fn a_version_that_is_not_a_release_is_refused() {
     }
     assert!(stray.is_empty(), "{stray:?}");
 }
+
+/// A library with a type of its own, `Reply`, to write signatures with.
+fn reply_repo(what: &str) -> Option<PathBuf> {
+    let dir = scratch(what);
+    std::fs::create_dir_all(dir.join("src")).ok()?;
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Greet\"\nversion = \"0.1.0\"\n").ok()?;
+    std::fs::write(dir.join("src/Lib.idl"), "@pub data Reply = Said String | Leave String\n").ok()?;
+    let d = dir.display().to_string();
+    let ok = git(&["init", "--quiet", "-b", "main", &d]) && commit(&d, "first") && git(&["-C", &d, "tag", "v1.0.0"]);
+    ok.then_some(dir)
+}
+
+#[test]
+fn lint_reads_the_package_with_its_dependencies_fetched() {
+    let Some(repo) = reply_repo("repo-lint") else {
+        eprintln!("skipped: no usable git");
+        return;
+    };
+    let app = app_using("app-lint", &repo);
+    // `rest`'s `[]` is needed: without it an unused `rest` would be graded
+    // `[0..1]`, which `table` refuses. Only a checker that has `Reply` can
+    // say so; one reading the file without `Greet` said it could go.
+    std::fs::write(
+        app.join("src/Main.idl"),
+        "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\nuse Greet (Reply)\n\n\
+         table : Vector (() -> String -> Reply)\ntable = V.fromList #[bye]\n\n\
+         bye : () -> (rest : [] String) -> Reply\nbye u rest = Reply.Leave \"bye\"\n\n\
+         V.length table\n",
+    )
+    .unwrap();
+    // a home of its own, with nothing fetched into it yet
+    let home = scratch("home-lint");
+    let out = Command::new(env!("CARGO_BIN_EXE_idyll")).args(["lint", "--deny", "warnings", "."]).current_dir(&app).env("IDYLL_HOME", &home).output().expect("idyll runs");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    assert!(!said.contains("default-grade"), "{said}");
+}

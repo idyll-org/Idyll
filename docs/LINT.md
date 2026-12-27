@@ -20,6 +20,14 @@ every `.idl` under it, but for what is built (`target`) and what is hidden.
 The default is `.`. A literate module (`.lidl`) is not linted yet: it is
 listed among the files skipped.
 
+The rules that ask the checker need a file read as a module of its package,
+against what the package depends on. So, as a build does, `idyll lint` first
+fetches each package's dependencies into the cache (`--offline` and
+`--locked` hold as for a build, and `Idyll.lock` is read, not written). A
+package whose dependencies can't be had is still linted, alone with Std, but
+that is a problem, so the command fails: `--deny warnings` in CI then means
+what it says.
+
 ## Rules
 
 Each rule is one rule of section 2 of the style guide, and its help links back
@@ -276,8 +284,11 @@ It stays quiet, as the grade there says something, on:
   which have other defaults;
 - a binder of a linear type, and any in a `@linear` module, `[1]` without it.
 
-It is quiet too on a definition with an error, and on a `[]` needed only
-because another in the same recursive group is kept.
+It is quiet too in a file with an error, and on a `[]` needed only
+because another in the same recursive group is kept. (A name that doesn't
+resolve is such an error: a definition checks against what stands for it, and
+its grades say nothing. That is how a package linted without its dependencies
+once had `[]`s it needed called unneeded, in CI, where nothing was fetched.)
 
 The fix takes `[]` out. Grades are not in the Cut, so the corpus check also
 holds this rule to the types: it makes 363 fixes, and no definition's type
