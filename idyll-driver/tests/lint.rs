@@ -155,3 +155,18 @@ fn known_bug_a_literate_file_is_linted() {
     assert_eq!(out.files[0].diagnostics[0].code.as_deref(), Some("unknown-lint"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_package_whose_dependencies_cannot_be_read_is_a_problem() {
+    let dir = scratch("no-deps");
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Demo\"\n\n[dependencies]\nGreet = { path = \"../idyll-lint-nowhere\" }\n").unwrap();
+    // Read without `Greet`, `Reply` doesn't resolve, and `bye` checks
+    // against what stands for it: its `[]` must not be said to be unneeded.
+    std::fs::write(dir.join("src/Main.idl"), "use Greet (Reply)\n\nbye : () -> (rest : [] String) -> Reply\nbye u rest = Reply.Leave \"bye\"\n").unwrap();
+    let out = lint(&[&dir], &["warnings"]);
+    assert!(out.problems.iter().any(|p| p.contains("without what it depends on")), "{:?}", out.problems);
+    assert!(!out.ok());
+    let codes: Vec<_> = out.files.iter().flat_map(|f| &f.diagnostics).filter_map(|d| d.code.clone()).collect();
+    assert!(!codes.iter().any(|c| c == "default-grade"), "{codes:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
