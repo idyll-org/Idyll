@@ -280,3 +280,14 @@ fn known_bug_a_type_is_not_read_back_as_it_is_written() {
     let ty = written("@linear\nf : Int -> Int\nf n = n");
     assert_eq!(written(&format!("f : {ty}\nf n = n")), ty);
 }
+
+/// And as a person writes it, an operator between what it is given.
+#[test]
+#[ignore = "known bug: `Of (A :: ts)` is shown as `Of (:: T A ts)`"]
+fn known_bug_an_operator_is_shown_between_what_it_is_given() {
+    let program = "data T = A\n\ndata Of : List T -> Type where\n  MkOf : Of Nil\n\nf : {ts : List T} -> Of (T.A :: ts) -> Int\nf _ = 1";
+    let out = pipeline::check(program, &OPTIONS);
+    assert!(!out.has_errors(), "{}", drawn(&out));
+    let ty = &out.decls.iter().find(|(name, _)| name == "f").expect("it has a type").1;
+    assert!(ty.contains("A :: ts"), "`f` is shown as\n  {ty}");
+}

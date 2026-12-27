@@ -47,8 +47,39 @@ fn known_bug_a_type_is_found_in_an_alternative() {
 fn known_bug_effects_found_under_a_pattern_are_told() {
     let state = "effect St (s : Type) where\n  get : () -> s\n\n";
     come_to(&[
-        ("(\\(y : Int) -> case (1, 2) of { (p, q) -> 1 |> (\\(_ : Int) -> 2) }) 0\n", "2"),
+        ("data T = L | N T\n\nf : T -> Int\nf x = let { h y = case x of { T.L -> 1; T.N a -> a |> f } } in h 3\n\nf (T.N T.L)\n", "1"),
         (&format!("{state}handle (let {{ a = get (); b = get () }} in get ()) with\n  return x -> x\n  get _ k -> k 3\n"), "3"),
+    ]);
+}
+
+/// What a program may do besides is `@many` only if an operation is said to
+/// be: not for being given to a function that allows it.
+#[test]
+#[ignore = "known bug: with no `@many` in a program, \"these effects may be resumed more than once\", of effects not known yet"]
+fn known_bug_effects_not_known_yet_are_not_many() {
+    let declared = "effect Ef where\n  one : () -> Float\n  two : () -> Maybe Int\n\nf : {e : Effect} -> a -> a ! e\nf x = x\n\ng : {e : Effect []} -> a -> b -> a ! e\ng x _ = x\n\ns : () -> String\ns _ = \"s\"\n\n";
+    let handled = |two: &str| format!("{declared}handle s () with\n  return x -> x\n  one _ k -> k (g 0.0 (f 0))\n  two _ k -> {two}\n");
+    let called = handled("let { h : (Maybe Int -> String) -> String; h j = \"\" } in h k");
+    come_to(&[(&handled("k Nothing"), "\"s\""), (&called, "\"s\"")]);
+}
+
+/// What an operation gives is of the type the row says, also where it is
+/// matched on: `get () == 7` is well typed there.
+#[test]
+#[ignore = "known bug: `case get () of { 7 -> .. }` takes what it matches for an Int, whatever the row says: \"this has the effects St Int, but its type allows St UInt16\""]
+fn known_bug_a_number_matched_is_of_the_type_its_row_says() {
+    let program = |gives: &str| format!("effect St (s : Type) where\n  get : () -> s\n\nf : () -> Bool ! St UInt16\nf _ = {gives}\n\nhandle f () with\n  return x -> x\n  get _ k -> k 7\n");
+    come_to(&[(&program("get () == 7"), "True"), (&program("case get () of { 7 -> True; _ -> False }"), "True")]);
+}
+
+/// A local function's guard can ask about a number that a pattern binds.
+#[test]
+#[ignore = "known bug: a number a pattern binds is lowered as nothing for a local function's guard, in a `let` given to `|>`: \"this is the compiler's mistake\""]
+fn known_bug_a_number_of_a_pair_is_kept_for_a_guard() {
+    let guard = "let { (p, q) = (0, x); g : Int -> Int; g _ | p == 8 = 5 | True = q } in";
+    come_to(&[
+        (&format!("f : Int -> Int\nf x = {guard} g 0\n\nf 1\n"), "1"),
+        (&format!("f : Int -> Int\nf x = (if True then 0 else 1 : Int) |> ({guard} \\_ -> g 0)\n\nf 1\n"), "1"),
     ]);
 }
 

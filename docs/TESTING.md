@@ -36,7 +36,9 @@ made of is what the back end has got wrong before, and
 `tests/programs/made_of.rs` asks that enough of them have each thing in them;
 a bug in something new wants that thing in the generator. What they go
 without, as it is a known bug, is said where they do, with the bug's test:
-once it is fixed, let them have it.
+once it is fixed, let them have it. Some bugs are met in too many ways for that:
+`idyll-props/src/known.rs` tells a failure that is one of them, which is counted
+and not failed on, unless there are more than a few.
 
 `tests/verdicts/` holds the checker to one verdict however a program is
 written: put in a `let`, a `case` or a local function, called through

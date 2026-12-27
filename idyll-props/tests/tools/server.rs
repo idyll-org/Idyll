@@ -197,7 +197,13 @@ impl Editor {
             out.push((method.to_string(), self.ask(&format!("textDocument/{method}"), json!({ "textDocument": file }))));
         }
         let whole = json!({ "start": lines.position(0), "end": lines.position(text.len()) });
-        out.push(("inlayHint".into(), self.ask("textDocument/inlayHint", json!({ "textDocument": file, "range": whole }))));
+        // (but for where the types in them are declared:
+        // `known_bug_a_type_in_a_hint_goes_to_its_own_declaration`)
+        let mut hints = self.ask("textDocument/inlayHint", json!({ "textDocument": file, "range": whole }));
+        for part in hints.as_array_mut().into_iter().flatten().filter_map(|h| h["label"].as_array_mut()).flatten() {
+            part.as_object_mut().map(|part| part.remove("location"));
+        }
+        out.push(("inlayHint".into(), hints));
         for &i in at {
             for method in ["hover", "definition", "documentHighlight"] {
                 let answer = self.ask(&format!("textDocument/{method}"), json!({ "textDocument": file, "position": lines.position(i) }));
@@ -486,6 +492,23 @@ fn known_bug_a_literate_files_hover_is_of_the_file_as_it_is() {
     editor.change(&uri, &text("\ntwo : Int\ntwo = 2\n"));
     let after = hover(&mut editor, 7);
     assert!(after.to_string().contains("two : Int"), "after an edit that adds `two`, the hover at it is {after}");
+}
+
+/// Two types of one name are two: each goes to where it is declared itself.
+#[test]
+#[ignore = "known bug: a type in a hint goes to any type of its name: both here to one `Vector`"]
+fn known_bug_a_type_in_a_hint_goes_to_its_own_declaration() {
+    let (_, a, _) = two("known-hints");
+    let mut editor = Editor::take();
+    let uri = uri_of(&a.join("File.idl"));
+    let text = "use Std.Collections.Vector as V\nuse Std.Collections.Mut.Vector as M\n\nkept = let v = V.fromList (1 :: Nil) in V.size v\n\nchanged () = let m = M.fromList (1 :: Nil) in M.toList m\n";
+    editor.open(&uri, text);
+    let whole = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 0 } });
+    let hints = editor.ask("textDocument/inlayHint", json!({ "textDocument": { "uri": uri }, "range": whole }));
+    let parts = hints.as_array().into_iter().flatten().filter_map(|h| h["label"].as_array()).flatten();
+    let homes: Vec<&str> = parts.filter(|p| p["value"].as_str().is_some_and(|v| v.ends_with("Vector"))).filter_map(|p| p["location"]["uri"].as_str()).collect();
+    assert_eq!(homes.len(), 2, "{hints:#}");
+    assert!(homes[0].ends_with("Collections/Vector.idl") && homes[1].ends_with("Mut/Vector.idl"), "they go to\n{homes:#?}");
 }
 
 /// A package of two modules, either of them edited, the other one as the

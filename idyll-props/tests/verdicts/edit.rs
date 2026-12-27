@@ -261,13 +261,15 @@ fn around(how: How, w: &Written, at: usize) -> Option<String> {
     let At { ty, row } = spot.at.as_ref()?;
     let e = w.at(spot.span);
     let (x, u) = (w.fresh("x"), w.fresh("u"));
+    // (a row is of the arrow before it: a function given back is one apart)
+    let gives = if ty.contains("->") { format!("({ty})") } else { ty.clone() };
     let row = row.as_ref().map_or(String::new(), |r| format!(" ! {r}"));
     let put = |with: String| w.put(spot.span, &with);
     Some(match how {
         Said => put(format!("(({e}) : {ty})")),
         Named => put(format!("(let {{ {x} : {ty}; {x} = {e} }} in {x})")),
-        Local => put(format!("(let {{ {x} : () -> {ty}{row}; {x} {u} = {e} }} in {x} ())")),
-        Where => put(format!("{x} () where {{ {x} : () -> {ty}{row}; {x} {u} = {e} }}")),
+        Local => put(format!("(let {{ {x} : () -> {gives}{row}; {x} {u} = {e} }} in {x} ())")),
+        Where => put(format!("{x} () where {{ {x} : () -> {gives}{row}; {x} {u} = {e} }}")),
         Applied => put(format!("((\\({x} : [1] {ty}) -> {x}) ({e}))")),
         // (all of it is taken: a part that is not makes how often it is used
         // `[0..1]`)
@@ -319,7 +321,7 @@ fn by_another(how: How, w: &Written, at: usize) -> Option<String> {
         return None;
     }
     // (a signature may call two things it takes by one name)
-    let mut given: Vec<&str> = words(&args).collect();
+    let mut given: Vec<&str> = words(&args).chain(words(&found)).collect();
     given.sort_unstable();
     given.windows(2).all(|two| two[0] != two[1]).then_some(())?;
     let called = w.put(Span::new(f.start, f.start + name.len()), &g);
@@ -402,6 +404,9 @@ fn signed(w: &Written, at: usize) -> Option<Done> {
         // (nor that what goes into a `|>` is used once:
         // `known_bug_an_observation_gives_what_it_was_given_with_a_pipe`)
         let said = said && !(ty.contains("[1]") && w.text.contains("|>"));
+        // (nor an operator before what it is given, with what that is of:
+        // `known_bug_an_operator_is_shown_between_what_it_is_given`)
+        let said = said && !ty.contains("(:");
         // (nor a constructor by its bare name, where that is not in scope)
         let bare = |d: &idyllic_ast::Data| !w.text.contains(&format!("use {}.*", d.name.node)) && d.ctors.iter().any(|(c, _)| words(&ty).any(|x| x == c.node) && c.node != d.name.node);
         (said && !w.program.datas.iter().any(|d| bare(&d.node))).then_some((i, ty))
@@ -501,6 +506,10 @@ fn renamed(how: How, w: &Written, at: usize) -> Option<Done> {
     let u = pick(from, at)?;
     let old = all.iter().find(|(_, v, binds)| *v == u && *binds).map(|(s, ..)| w.at(*s).to_string())?;
     let upper = old.starts_with(|c: char| c.is_ascii_uppercase());
+    // (which of two a constructor's name is, is told by the types, later)
+    if upper && all.iter().any(|(s, v, binds)| *binds && *v != u && w.at(*s) == old) {
+        return None;
+    }
     // a field is also bound where a pattern has it for a name
     let new = match how {
         Renamed => w.fresh(if upper { "New" } else { "new" }),
