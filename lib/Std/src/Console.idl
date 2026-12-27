@@ -43,14 +43,14 @@ effect Console where
 -- need not take it.
 @pub
 effect Stdin where
-  readExact : (n : [] Int) -> Maybe String
+  readExact : Int -> Maybe String
 
 @pub
 putStrLn : String -> () ! Console
 putStrLn s = putStr (s ++ "\n")
 
 @pub
-printInt : (n : [] Int) -> () ! Console
+printInt : Int -> () ! Console
 printInt n = putStrLn (showInt n)
 
 -- --- writing -----------------------------------------------------------------

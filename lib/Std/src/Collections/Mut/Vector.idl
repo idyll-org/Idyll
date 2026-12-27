@@ -52,7 +52,7 @@ new u = withCapacity 0
 -- A vector with no elements, which has room for `n` once it has one.
 @pub
 withCapacity : {a : Type} -> Int -> Vector a
-withCapacity n = Buffer (M.thaw #[; ]) 0 n
+withCapacity n = Buffer (M.thaw #[;]) 0 n
 
 -- `n` copies of `x`.
 @pub

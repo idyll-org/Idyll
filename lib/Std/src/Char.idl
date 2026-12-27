@@ -58,7 +58,7 @@ fromCode n = charFromCode n
 -- Whether `lo <= n <= hi`.
 between : Int -> Int -> Int -> Bool
 between lo hi n
-  | lo < n + 1 = n < hi + 1
+  | lo <= n = n <= hi
   | otherwise = False
 
 @pub
@@ -77,7 +77,7 @@ fromCodeSafe n
 -- A string of just `c`.
 @pub
 toString : Char -> String
-toString c = charsToString #[c; ]
+toString c = charsToString #[c;]
 
 -- ---------------------------------------------------------------------------
 -- Classification (ASCII)

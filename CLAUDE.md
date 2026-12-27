@@ -18,7 +18,11 @@ repository the way CI does:
 cd idyll-driver
 cargo run --quiet -- fmt ../path/to/Changed.idl
 cargo run --quiet -- fmt --check ..
+cargo run --quiet -- lint --fix ../path/to/Changed.idl
+cargo run --quiet -- lint --deny warnings ../lib ../examples ../bindings ../idyll-props ../bench
 ```
+
+CI fails on any lint warning, as on any file `idyll fmt` would change.
 
 (With an installed toolchain, `idyll fmt` and `idyll fmt --check .` from
 the repository root do the same.)

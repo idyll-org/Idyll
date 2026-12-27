@@ -19,6 +19,6 @@ after a pipe: mine = all |> $
 
 a type begun: other : Sh$
   Shape  Type
-  showInt  (n : Int) -> String
+  showInt  Int -> String
 
 in a use: use Shapes (S$)

@@ -12,20 +12,20 @@ use Std.Eq (Eq)
 
 @pub
 trait PartialEq (a : Type) where
-  (==) : (x : [] a) -> (y : [] a) -> Bool
-  (!=) : (x : [] a) -> (y : [] a) -> Bool
+  (==) : a -> a -> Bool
+  (!=) : a -> a -> Bool
   (!=) x y = if x == y then False else True
 
 @pub
 trait PartialEq a => PartialOrd (a : Type) where
-  (<) : (x : [] a) -> (y : [] a) -> Bool
-  (>) : (x : [] a) -> (y : [] a) -> Bool
+  (<) : a -> a -> Bool
+  (>) : a -> a -> Bool
   (>) x y = y < x
   -- `<` or `==`, and not `not (>)`: in a partial order two values may be
   -- neither, as a float is with NaN, and then `<=` and `>=` are false.
-  (<=) : (x : [] a) -> (y : [] a) -> Bool
+  (<=) : a -> a -> Bool
   (<=) x y = if x < y then True else x == y
-  (>=) : (x : [] a) -> (y : [] a) -> Bool
+  (>=) : a -> a -> Bool
   (>=) x y = if y < x then True else x == y
 
 instance PartialEq Int where
@@ -39,7 +39,10 @@ instance PartialOrd Int where
   (>=) = intGe
 
 instance PartialEq Bool where
-  x == y = if x then y else if y then False else True
+  x == y
+    | x = y
+    | y = False
+    | otherwise = True
 
 instance PartialEq Char where
   x == y = intEq (charCode x) (charCode y)

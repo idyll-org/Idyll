@@ -49,7 +49,10 @@ beats Paper = Rock
 beats Scissors = Paper
 
 judge : Choice -> Choice -> Outcome
-judge you me = if you == me then Draw else if beats you == me then Win else Lose
+judge you me
+  | you == me = Draw
+  | beats you == me = Win
+  | otherwise = Lose
 
 outcomeLine : Outcome -> String
 outcomeLine Win = "You win!"

@@ -5,7 +5,10 @@ effect Choose where
   fail : () -> Int
 
 choice : Int -> Int ! {Choose, Div}
-choice n = if n < 1 then fail () else if flip () then n else choice (n - 1)
+choice n
+  | n < 1 = fail ()
+  | flip () = n
+  | otherwise = choice (n - 1)
 
 triple : Int -> Int -> Int ! {Choose, Div}
 triple n s =

@@ -177,14 +177,12 @@ lookupVar Nil name = throw ("unbound variable: " ++ name)
 lookupVar ((x, scheme) :: rest) name = if x == name then scheme else lookupVar rest name
 
 binOpType : String -> (Ty, Ty, Ty)
-binOpType op =
-  if op == "+"
-    then (Ty.Int, Ty.Int, Ty.Int)
-    else if op == "-"
-      then (Ty.Int, Ty.Int, Ty.Int)
-      else if op == "*"
-        then (Ty.Int, Ty.Int, Ty.Int)
-        else if op == "/" then (Ty.Int, Ty.Int, Ty.Int) else (Ty.Int, Ty.Int, Ty.Bool)
+binOpType op
+  | op == "+" = (Ty.Int, Ty.Int, Ty.Int)
+  | op == "-" = (Ty.Int, Ty.Int, Ty.Int)
+  | op == "*" = (Ty.Int, Ty.Int, Ty.Int)
+  | op == "/" = (Ty.Int, Ty.Int, Ty.Int)
+  | otherwise = (Ty.Int, Ty.Int, Ty.Bool)
 
 infer : Ref (UnionFind Tv) -> List (String, Scheme) -> Int -> Expr -> Ty ! Infers
 infer vars env level (Expr.Int n) = Ty.Int

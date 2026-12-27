@@ -402,7 +402,8 @@ grammar can't read (a grammar macro's examples), is skipped and listed.
 The run fails if a file can't be read, a `[lint]` table or `--deny` names
 no lint, or an error is found. `--deny warnings` fails it on any warning
 too; `--deny guards` makes that rule's warnings errors. A hint never fails
-it. CI denies a rule once its sweep of idyll-org has merged: `pipe`, so far.
+it. CI runs `--deny warnings`, in this repository (all but `IdyllBoot/`) and in every
+idyll-org package, so no warning merges (Chris, 2026-12-27).
 
 ## In the editor
 

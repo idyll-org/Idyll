@@ -15,4 +15,4 @@ rounds b n r h = if r <= 0 then h else rounds b n (r - 1) (fnvFrom b 0 n h)
 
 main : () -> () ! Eff
 main () =
-  Std.Console.println (showInt (toInt (rounds (bytes 0 1000000 #[; ]) 1000000 50 2166136261)))
+  Std.Console.println (showInt (toInt (rounds (bytes 0 1000000 #[;]) 1000000 50 2166136261)))
