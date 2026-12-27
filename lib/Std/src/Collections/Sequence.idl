@@ -10,4 +10,4 @@
 @pub
 trait Sequence (t : Type) where
   Element : Type
-  fromList : (items : [] List Element) -> t
+  fromList : List Element -> t

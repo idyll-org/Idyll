@@ -49,7 +49,7 @@ use Std.Num.Bits (testBit)
 -- handler of `Console` need not take them.
 @pub
 effect Terminal where
-  rawMode : (on : [] Bool) -> Bool
+  rawMode : Bool -> Bool
   readKey : (u : [1] ()) -> TerminalEvent
   terminalSize : (u : [1] ()) -> (Int, Int)
 

@@ -50,14 +50,12 @@ escapedChars Nil = ""
 escapedChars (c :: rest) = escaped c ++ escapedChars rest
 
 escaped : (c : [] Char) -> String
-escaped c =
-  if charCode c == 34
-    then backslashed 34
-    else if charCode c == 92
-      then backslashed 92
-      else if charCode c == 10
-        then backslashed 110
-        else if charCode c == 9 then backslashed 116 else charString c
+escaped c
+  | charCode c == 34 = backslashed 34
+  | charCode c == 92 = backslashed 92
+  | charCode c == 10 = backslashed 110
+  | charCode c == 9 = backslashed 116
+  | otherwise = charString c
 
 backslashed : (k : [] Int) -> String
 backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k :: Nil))

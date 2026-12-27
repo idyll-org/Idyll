@@ -10,11 +10,11 @@ infixl 1 |>
 infixr 0 <|
 
 @pub
-(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e
+(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> ((y : [r] a) -> b ! e) -> b ! e
 x |> f = f x
 
 @pub
-(<|) : {a b : Type} -> {r : Grade} -> (f : (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
+(<|) : {a b : Type} -> {r : Grade} -> ((y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
 f <| x = f x
 
 -- The function that gives back what it is given.

@@ -6,6 +6,9 @@ use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 use Std.Void (Void)
 
+-- `FZ` and `FS` keep their prefix: `Z` and `S` are `Nat`'s, and `Fin` is
+-- used beside it.
+@allow("ctor-prefix")
 @pub
 data Fin : Nat -> Type where
   FZ : Fin (n + 1)

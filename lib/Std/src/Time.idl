@@ -21,7 +21,7 @@ use Std.Collections.Vector as V
 effect Time where
   now : (u : [1] ()) -> Int
   monotonic : (u : [1] ()) -> Int
-  sleep : (ms : [] Int) -> ()
+  sleep : Int -> ()
 
 -- --- units -------------------------------------------------------------------
 

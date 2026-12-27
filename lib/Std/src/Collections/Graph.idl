@@ -89,7 +89,7 @@ copies n x = V.fromArray (M.freeze (M.new n x))
 
 -- The numbers below `n`, made in place.
 below : Int -> Array Int
-below n = M.generate n 0 (\(i : [] Int) -> i)
+below n = M.generate n 0 (\(i : Int) -> i)
 
 -- A new vertex holding `x`: it is the number `size` was, given with the
 -- graph that has it.
@@ -175,7 +175,7 @@ gathered n es =
 -- How many firsts are `u`, at `u + 1`.
 counted : List (Int, Int) -> M.Array Int -> M.Array Int
 counted Nil m = m
-counted ((u, v) :: rest) m = counted rest (M.modify m (u + 1) (\(k : [] Int) -> k + 1))
+counted ((u, v) :: rest) m = counted rest (M.modify m (u + 1) (\(k : Int) -> k + 1))
 
 @terminating
 runningTotals : M.Array Int -> Int -> Int -> Int -> M.Array Int
@@ -396,7 +396,7 @@ measured (v :: rest) before far =
   case M.readOr Nothing far (A.getOr (-1) before v) of
     (b, far2) ->
       let [d] = b
-      in measured rest before (M.modify far2 v (\(old : [] Maybe Int) ->
+      in measured rest before (M.modify far2 v (\(old : Maybe Int) ->
         case old of
           Just k -> Just k
           Nothing -> Maybe.map (\(k : Int) -> k + 1) d))
@@ -636,7 +636,7 @@ topSort g =
 -- How many edges go to each vertex.
 awaited : List (Int, Int) -> M.Array Int -> M.Array Int
 awaited Nil waits = waits
-awaited ((u, v) :: rest) waits = awaited rest (M.modify waits v (\(k : [] Int) -> k + 1))
+awaited ((u, v) :: rest) waits = awaited rest (M.modify waits v (\(k : Int) -> k + 1))
 
 -- How many edges each vertex still waits for, and the vertices that wait for
 -- none and have not been taken.

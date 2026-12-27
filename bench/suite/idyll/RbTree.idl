@@ -39,18 +39,16 @@ balanceRight l k v r =
 ins : Tree -> Int -> Bool -> Tree
 ins t k v =
   case t of
-    Node Red l kx vx r ->
-      if k < kx
-        then Node Red (ins l k v) kx vx r
-        else if k > kx then Node Red l kx vx (ins r k v) else Node Red l k v r
-    Node Black l kx vx r ->
-      if k < kx
-        then (if isRed l then balanceLeft (ins l k v) kx vx r else Node Black (ins l k v) kx vx r)
-        else if k > kx
-          then (if isRed r
-            then balanceRight l kx vx (ins r k v)
-            else Node Black l kx vx (ins r k v))
-          else Node Black l k v r
+    Node Red l kx vx r
+      | k < kx -> Node Red (ins l k v) kx vx r
+      | k > kx -> Node Red l kx vx (ins r k v)
+      | otherwise -> Node Red l k v r
+    Node Black l kx vx r
+      | k < kx ->
+        if isRed l then balanceLeft (ins l k v) kx vx r else Node Black (ins l k v) kx vx r
+      | k > kx ->
+        if isRed r then balanceRight l kx vx (ins r k v) else Node Black l kx vx (ins r k v)
+      | otherwise -> Node Black l k v r
     Leaf -> Node Red Leaf k v Leaf
 
 setBlack : Tree -> Tree

@@ -58,7 +58,7 @@ fromCode n = charFromCode n
 -- Whether `lo <= n <= hi`.
 between : Int -> Int -> Int -> Bool
 between lo hi n
-  | lo < n + 1 = n < hi + 1
+  | lo <= n = n <= hi
   | otherwise = False
 
 @pub

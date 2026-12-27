@@ -8,7 +8,7 @@ limit = 2000000
 
 -- `m` with the multiples of `p` from `i` on crossed off.
 crossOff : M.Array Bool -> Int -> Int -> M.Array Bool ! Div
-crossOff m p i = if limit < i + 1 then m else crossOff (M.write m i False) p (i + p)
+crossOff m p i = if limit <= i then m else crossOff (M.write m i False) p (i + p)
 
 -- `m` with the multiples of every prime from `p` on crossed off.
 sieve : M.Array Bool -> Int -> M.Array Bool ! Div

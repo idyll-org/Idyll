@@ -441,13 +441,11 @@ shiftLeft (Big s mag) k
 @pub
 @terminating
 shiftRight : BigInt -> Int -> BigInt
-shiftRight (Big s mag) k =
-  if k < 0
-    then shiftLeft (Big s mag) (0 - k)
-    else if s < 0
-      then -- -((|n| - 1) >> k) - 1
-      sub (negate (signed 1 (magShiftRight (magSub mag #[1;]) k))) one
-      else signed s (magShiftRight mag k)
+shiftRight (Big s mag) k
+  | k < 0 = shiftLeft (Big s mag) (0 - k)
+  -- -((|n| - 1) >> k) - 1
+  | s < 0 = sub (negate (signed 1 (magShiftRight (magSub mag #[1;]) k))) one
+  | otherwise = signed s (magShiftRight mag k)
 
 -- Whether bit `k` is set, in two's complement for a negative `n`.
 @pub
