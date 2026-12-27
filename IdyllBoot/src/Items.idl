@@ -69,6 +69,9 @@ data Attr
   -- `@derive_macro(Lexer)`: the function is the derive `Lexer`
   | DeriveMacro String
   | Cfg CfgAttr
+  -- `@allow("guards")`, `idyll lint`'s, which the compiler has nothing to
+  -- do with (docs/LINT.md): whether it is well formed, one or more strings
+  | Allow Bool
   | Other
 
 -- An item with what its attributes say: how visible it is, and whether it
@@ -88,7 +91,7 @@ record At = {
 }
 
 use Item (Record, Expr, Module, Instance, Derived, Fixity)
-use Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, DeriveMacro, Other)
+use Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, DeriveMacro, Allow, Other)
 
 isSig : Item -> Bool
 isSig (Item.Decl (Sig f ty)) = True
@@ -175,6 +178,8 @@ seen (DeriveMacro x :: rest) s
   | otherwise = seen rest { s | smacro = Just x }
 -- (as many as are written, and all must hold)
 seen (Attr.Cfg c :: rest) s = seen rest { s | scfg = snoc s.scfg c }
+seen (Allow True :: rest) s = seen rest s
+seen (Allow False :: rest) s = Nothing
 seen (Other :: rest) s = seen rest { s | sother = True }
 
 attributed : List Attr -> Item -> Maybe At
@@ -1146,8 +1151,19 @@ macroAttr =
 
 attribute : P Attr
 attribute =
-  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: macroAttr :: via otherAttr (\x ->
-    Other) :: Nil)) (optional semi)
+  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: macroAttr :: via otherAttr otherOf :: Nil)) (optional semi)
+
+-- An attribute Idyll does not read: `@allow`, the linter's, which takes
+-- one or more strings, or another, for a derive to read.
+otherOf : (String, List Lit) -> Attr
+otherOf (name, args)
+  | name == "allow" = Allow (not (isNil args) and allStrings args)
+  | otherwise = Other
+
+allStrings : List Lit -> Bool
+allStrings Nil = True
+allStrings (Str _ :: rest) = allStrings rest
+allStrings (_ :: _) = False
 
 -- An item, with the attributes before it.
 item : P At

@@ -351,6 +351,21 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Kit.Debug)\ndata T = @token(\"+\") A",
     "@derive()\ndata T = A",
     "@derive(Kit.lexer)\ndata T = A",
+    // `@allow`, the linter's, which the compiler reads past on any item,
+    // given one or more strings; any other it does not read is refused, but
+    // for a derive to read on a data type, and `@allow` on a constructor is
+    "@allow(\"ctor-prefix\")\ndata T = TA | TB\n@allow(\"guards\", \"let-chain\")\nf : Int -> Int\nf x = x\n@allow(\"pipe\")\ng x = x\n@pub\n@allow(\"unused-binder\")\n@terminating\nh : Int\nh = 1",
+    "@allow(\"x\")\nrecord R = { a : Int }\n@allow(\"x\")\nmodule M where\n  @allow(\"y\")\n  x = 1",
+    "@derive(Kit.Show)\n@allow(\"ctor-prefix\")\ndata T = @token(\"+\") A",
+    "@allow(\"ctor-prefix\")\n@derive(Debug)\ndata T = A",
+    "@allow\nf : Int",
+    "@allow()\ndata T = A",
+    "@allow(1)\nf : Int",
+    "@allow(\"guards\", True)\nf : Int",
+    "@allow(guards)\nf : Int",
+    "@allow(\"guards\")\n@allow(\"pipe\")\nf : Int",
+    "data T = @allow(\"x\") A",
+    "@lint(\"guards\")\nf : Int",
     // a parameter no field mentions wants nothing; a record is derived by
     // its constructor, after its projections, and a trait is not
     "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",

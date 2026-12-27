@@ -721,14 +721,23 @@ cond e i n =
 cfgAttrs : P (List CfgAttr)
 cfgAttrs = many (left cfgAttr (optional semi))
 
--- Any other attribute, `@token("+")`, for a derive to read: `@` and a
--- lower-case name, not `cfg`, with literals in parentheses, or none.
+-- Any other attribute, `@token("+")`, for a derive to read, or
+-- `@allow("guards")`, the linter's: `@` and a lower-case name, not `cfg`,
+-- with literals in parentheses, or none. Its name, and its literals.
 @pub
-otherAttr : P ()
+otherAttr : P (String, List Lit)
 otherAttr =
-  let name = satisfy (\e t -> t.kind == Lower and textOf e t != "cfg")
-  in via (right (just At) (right name (optional (parens (sepBy False False literal (just Comma)))))) (\x ->
-    ())
+  via (right (just At) (both attrName (optional (parens (sepBy False False literal (just Comma)))))) (\p ->
+    case p of
+      (name, Just args) -> (name, args)
+      (name, Nothing) -> (name, Nil))
+
+-- An attribute's name: a lower-case one other than `cfg`.
+attrName : P String
+attrName e i n =
+  case satisfy (\e2 t -> t.kind == Lower and textOf e2 t != "cfg") e i n of
+    Yes t j m -> Yes (textOf e t) j m
+    No -> No
 
 -- A constructor's attributes, in any order, each on a line of its own or
 -- on the constructor's: its `@cfg`s, and whether it has any other.
