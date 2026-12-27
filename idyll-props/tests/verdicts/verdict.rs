@@ -131,10 +131,35 @@ pub fn family(kind: &str) -> &str {
 
 /// Whether two types shown are one but for what a change to a program may
 /// change: how often an argument that no grade is written for is found to be
-/// used, and what is bound is called. (Not compared where a function is
-/// shown, whose names are not in the order of the type's.)
+/// used, what is bound is called, and which effect of a row comes first. (Not
+/// compared where a function is shown, whose names are not in the order of the
+/// type's.)
 pub fn alike(one: &str, other: &str) -> bool {
-    one.contains('\\') || other.contains('\\') || shape(one) == shape(other)
+    one.contains('\\') || other.contains('\\') || shape(&in_order(one)) == shape(&in_order(other))
+}
+
+/// The effects of each row in the order of their names: they are shown as
+/// they are declared.
+fn in_order(ty: &str) -> String {
+    let Some((before, row)) = ty.split_once("! {") else { return ty.to_string() };
+    let (mut deep, mut from, mut effects) = (0, 0, Vec::new());
+    for (i, c) in row.char_indices() {
+        match c {
+            '}' if deep == 0 => {
+                effects.push(row[from..i].trim());
+                effects.sort_unstable();
+                return format!("{before}! {{{}}}{}", effects.join(", "), in_order(&row[i + 1..]));
+            }
+            ',' if deep == 0 => {
+                effects.push(row[from..i].trim());
+                from = i + 1;
+            }
+            '(' | '{' | '[' => deep += 1,
+            ')' | '}' | ']' => deep -= 1,
+            _ => {}
+        }
+    }
+    ty.to_string()
 }
 
 fn shape(ty: &str) -> String {

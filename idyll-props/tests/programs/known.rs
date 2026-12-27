@@ -52,6 +52,17 @@ fn known_bug_effects_found_under_a_pattern_are_told() {
     ]);
 }
 
+/// What a program may do besides is `@many` only if an operation is said to
+/// be: not for being given to a function that allows it.
+#[test]
+#[ignore = "known bug: with no `@many` in a program, \"these effects may be resumed more than once\", of effects not known yet"]
+fn known_bug_effects_not_known_yet_are_not_many() {
+    let declared = "effect Ef where\n  one : () -> Float\n  two : () -> Maybe Int\n\nf : {e : Effect} -> a -> a ! e\nf x = x\n\ng : {e : Effect []} -> a -> b -> a ! e\ng x _ = x\n\ns : () -> String\ns _ = \"s\"\n\n";
+    let handled = |two: &str| format!("{declared}handle s () with\n  return x -> x\n  one _ k -> k (g 0.0 (f 0))\n  two _ k -> {two}\n");
+    let called = handled("let { h : (Maybe Int -> String) -> String; h j = \"\" } in h k");
+    come_to(&[(&handled("k Nothing"), "\"s\""), (&called, "\"s\"")]);
+}
+
 /// An effect can be of a type with a function in it, as a state that holds
 /// one is.
 #[test]
