@@ -240,7 +240,10 @@ impl Read {
                 .map(|(i, p)| (d.direct.iter().find(|(_, j)| *j == i).map_or(p.name.as_str(), |(n, _)| n.as_str()), p))
                 .collect(),
         };
-        if !all.iter().any(|(_, p)| p.name == idyllic::stdlib::NAME) {
+        // (Std itself is read with none: it is not one of its own
+        // dependencies, as the compiler has it, and its uniques would be
+        // taken for those of the parts of it a module imports)
+        if self.package != idyllic::stdlib::NAME && !all.iter().any(|(_, p)| p.name == idyllic::stdlib::NAME) {
             all.insert(0, (idyllic::stdlib::NAME, &*self.std));
         }
         all

@@ -7,8 +7,13 @@
 -- names, and what it `use`s, shadow these. The rest of Std is a `use` away:
 -- `use Std.Collections.List (map)`.
 --
--- (`Int`, `Float`, `Char`, `String`, `Bool` and `()` are built in, as are
--- `and`, `or` and `++`: no module defines them.)
+-- Built in, so that no module defines them, and going to the definition of
+-- one lands here: the types `Int`, `Float`, `Float32`, `Char`, `String`,
+-- `Bool` and `()` (`Unit`); the sized integers `Int8`, `Int16`, `Int32`,
+-- `UInt8`, `UInt16`, `UInt32` and `UInt64`; `Grade`, `Effect` and the effect
+-- `Div`; `True`, `False`, `and` and `or`; and what the instances of the
+-- operators on `Int` are made of, `intAdd`, `intSub`, `intMul`, `intDiv`,
+-- `intMod`, `intLt` and `intEq`, with `++` (`stringAppend`).
 
 -- --- data --------------------------------------------------------------------
 

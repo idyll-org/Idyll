@@ -568,8 +568,14 @@ module parses again.
   written out (once, unchanged after) to a directory of the user's cache
   named for those sources, `idyll/std-<hash>` (under `$XDG_CACHE_HOME` or
   `~/.cache`, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows).
-  A name another
-  package gives has no definition yet.
+  A `@native` is gone to at its declaration. What is built in, with no
+  module to define it (`Int`, `Bool`, `True`, `and`, `intLt`, `++`), is
+  gone to at its name in the comment of Std's `Prelude` that says so. A
+  module's name, in a `use`'s path or as a `use ... as` calls it, goes to
+  the top of the module; the type a constructor is written with
+  (`Slot.Empty`), to the type; what an instance gives for a method, to the
+  trait's method; and a field a record is made with, to the field. A name
+  another package gives has no definition yet.
 - **References** and **document highlights**: every place the package names
   what the name at the cursor means (and what is bound at the same place:
   a trait's method and its record's field), with or without its binding, as

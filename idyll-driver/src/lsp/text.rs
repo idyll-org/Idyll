@@ -109,10 +109,10 @@ impl<'t> Lines<'t> {
 /// The file a `file:` URI names, if it names one.
 pub fn path_of(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
-    // (`file:///c%3A/x` on Windows; `file://host/share` is not ours)
+    // (`file:///c%3A/x` on Windows, and a share there, `file://host/share`)
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
     if !rest.starts_with('/') {
-        return None;
+        return cfg!(windows).then(|| percent_decode(rest)).flatten().map(|share| PathBuf::from(format!(r"\\{}", share.replace('/', "\\"))));
     }
     let decoded = percent_decode(rest)?;
     if cfg!(windows) {
@@ -144,11 +144,16 @@ fn percent_decode(s: &str) -> Option<String> {
 
 /// The `file:` URI of a path, as an editor writes one.
 pub fn uri_of(path: &Path) -> String {
-    let shown = path.display().to_string().replace('\\', "/");
+    // (without the `\\?\` canonicalising puts on Windows, which no editor
+    // opens; a share, `\\server\share`, is the URI's host)
+    let plain = crate::workspace::plain_path(&path.display().to_string());
+    let shown = plain.replace('\\', "/");
     let mut out = String::from("file://");
-    if !shown.starts_with('/') {
-        out.push('/');
-    }
+    let shown = match plain.strip_prefix(r"\\") {
+        Some(share) => share.replace('\\', "/"),
+        None if !shown.starts_with('/') => format!("/{shown}"),
+        None => shown,
+    };
     for b in shown.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
@@ -208,6 +213,23 @@ mod tests {
         assert_eq!(path_of("file:///home/a%20b/M%C3%A9.idl"), Some(PathBuf::from("/home/a b/Mé.idl")));
         assert_eq!(uri_of(Path::new("/home/a b/Mé.idl")), "file:///home/a%20b/M%C3%A9.idl");
         assert_eq!(path_of("untitled:Untitled-1"), None);
+    }
+
+    /// A path canonicalised on Windows is written `\\?\C:\..`: a URI of
+    /// that went nowhere, so going to a definition in a module the editor
+    /// did not have open (one of Std's) did nothing there. Written as text,
+    /// these are the same on any system.
+    #[test]
+    fn a_windows_path_is_the_uri_vs_code_writes() {
+        let cases = [
+            (r"\\?\C:\Users\chris\AppData\Local\idyll\std-0123\Maybe.idl", "file:///C%3A/Users/chris/AppData/Local/idyll/std-0123/Maybe.idl"),
+            (r"C:\Users\chris\Maybe.idl", "file:///C%3A/Users/chris/Maybe.idl"),
+            (r"\\?\UNC\server\share\Maybe.idl", "file://server/share/Maybe.idl"),
+            (r"\\server\share\Maybe.idl", "file://server/share/Maybe.idl"),
+        ];
+        for (path, uri) in cases {
+            assert_eq!(uri_of(Path::new(path)), uri, "{path}");
+        }
     }
 }
 
