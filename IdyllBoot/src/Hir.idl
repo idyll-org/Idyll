@@ -96,6 +96,8 @@ data HPat
   | SeqNil
   | SeqCons HPat HPat
   | Implicit Icit HPat
+  -- `.D`: what destructor `D` observes, in a copattern (docs/CODATA.md)
+  | Proj Id
 
 -- A binding: its name, its signature, what it is, and whether it was
 -- written in a linear module.
@@ -121,7 +123,8 @@ record HData = {
   hctors : List (Id, HCtor),
   hseq : Maybe (Id, Id),
   hlinear : Bool,
-  htrait : Bool
+  htrait : Bool,
+  hcodata : Bool
 }
 
 -- An operation: its name, whether `@many`, its type.
@@ -185,7 +188,10 @@ record PackageNames = {
   pnSupers : List (Int, List Int),
   pnMethods : List (Int, (Int, Int, Int)),
   -- its definitions `@match_pattern` lets a pattern name
-  pnMatchPatterns : List Int
+  pnMatchPatterns : List Int,
+  -- its codata types, whose destructors are in `pnFields` as a record's
+  -- projections are
+  pnCodatas : List Int
 }
 
 use Id.*
@@ -325,6 +331,7 @@ pat (Dot e) = sx ("dot" :: term e :: Nil)
 pat HPat.SeqNil = "pnil"
 pat (HPat.SeqCons h tl) = sx ("pcons" :: pat h :: pat tl :: Nil)
 pat (HPat.Implicit i q) = sx ("pimplicit" :: icitOf i :: pat q :: Nil)
+pat (HPat.Proj d) = sx ("pproj" :: ident d :: Nil)
 
 -- A binding, and whether `@terminating` vouches for it and `@hint` offers
 -- it.

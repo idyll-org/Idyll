@@ -549,7 +549,6 @@ pub mod w {
             Term::RecordLit(r, fs) => with(["record".to_string(), r.node.clone()], fields(fs, term)),
             Term::Proj(e, f) => sx(["proj".into(), term(e), f.node.clone()]),
             Term::Update(e, fs) => with(["update".to_string(), term(e)], fields(fs, term)),
-            // (IdyllBoot/ reads no codata yet: see docs/CODATA-PORT.md)
             Term::Cocase(alts) => with(
                 ["cocase"],
                 alts.iter().map(|a| sx([a.dtor.node.clone(), sx(a.pats.iter().map(pat)), rhs(&a.rhs)])).collect(),

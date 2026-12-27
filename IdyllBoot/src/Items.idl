@@ -6,7 +6,7 @@
 -- definitions.
 
 use Token (Kind, Tok)
-use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, Infinity, Mod, TypeKeyword, In, Where, And, Or, Of, If, Then, Else)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, Infinity, Mod, TypeKeyword, Codata, In, Where, And, Or, Of, If, Then, Else)
 use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, Alt, Decl, Ctor, Data, OpSig, Effect, Use, Program, substitute)
 use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
@@ -572,7 +572,8 @@ recordParts name params fields =
              dvis = Private,
              fields = Just (mapList (\(f : (String, Term)) -> case f of { (x, t) -> x }) fields),
              isTrait = False,
-             defaults = Nil
+             defaults = Nil,
+             isCodata = False
            }
   in (d, projections name whole fields fields Nil 0)
 
@@ -874,25 +875,41 @@ dataItem e i n =
              case p of { ((cfgs, others), (c, ty)) -> kept cfgs (c, Ctor.Sig ty, others) })
   in let sigs = items sig
   in let body =
-           via (optional (orElse ctors (right (just Where) (orElse (braces sigs) (laidOut sigs))))) (\b ->
-             case b of { Just cs -> justs cs; Nothing -> Nil })
-  in (via (both (both (both (both here (right (just Kind.Data) upper)) (many typeParam)) (optional (right (just Colon) term))) body) (\p ->
+           via (optional (orElse (via ctors (\cs ->
+             (True, cs))) (via (right (just Where) (orElse (braces sigs) (laidOut sigs))) (\cs ->
+             (False, cs))))) (\b ->
+             case b of { Just (fs, cs) -> (fs, justs cs); Nothing -> (False, Nil) })
+  in -- `codata T where D : T -> a`: a type of destructors, each written
+  -- with its whole type, the value observed its first explicit argument
+  let keyword = orElse (via (just Kind.Data) (\t -> False)) (via (just Codata) (\t -> True))
+  in (bind (both (both (both (both (both here keyword) upper) (many typeParam)) (optional (right (just Colon) term))) body) (\p ->
     case p of
-      ((((at, name2), params), kind), cs) ->
-        Item.Data
-          (Data {
-            dname = name2,
-            dparams = params,
-            kind = kind,
-            ctors = ctorsOf cs,
-            dseq = Nothing,
-            dvis = Private,
-            fields = Nothing,
-            isTrait = False,
-            defaults = Nil
-          })
-          at
-          (anyOthers cs))) e i n
+      (((((at, co), name2), params), kind), (fs, cs)) ->
+        let d =
+              Item.Data
+                (Data {
+                  dname = name2,
+                  dparams = params,
+                  kind = kind,
+                  ctors = (if co then mapList observing (ctorsOf cs) else ctorsOf cs),
+                  dseq = Nothing,
+                  dvis = Private,
+                  fields = Nothing,
+                  isTrait = False,
+                  defaults = Nil,
+                  isCodata = co
+                })
+                at
+                (anyOthers cs)
+        in -- "a codata type is declared by its destructors' types"
+        if co and fs then complain d else pure d)) e i n
+
+-- A destructor's type, its first argument, the value observed, at `[0..1]`
+-- if it says no grade (docs/CODATA.md).
+observing : (c : (String, Ctor)) -> (String, Ctor)
+observing (d, Ctor.Sig (Pi x Explicit Nothing dom cod)) =
+  (d, Ctor.Sig (Pi x Explicit (Just droppable) dom cod))
+observing c = c
 
 -- A part of a declaration, if its `@cfg`s hold, read as it is parsed (and
 -- so even in a module that is left out); one that cannot be read is an

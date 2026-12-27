@@ -4462,7 +4462,9 @@ simplify t ctx p =
             Just cu -> simplifyCon t ctx p pat cu args target rest
             Nothing -> (Failed, p))
         HPat.SeqNil -> simplifySeq t ctx p pat target rest
-        SeqCons h tl -> simplifySeq t ctx p pat target rest)
+        SeqCons h tl -> simplifySeq t ctx p pat target rest
+        -- (copatterns are not checked here yet: docs/CODATA-PORT.md)
+        HPat.Proj d -> let _ = T.unsupported t "copatterns" in (Failed, p))
 
 -- `#[p, q]`: taken apart with the constructors of what it is matched
 -- against.

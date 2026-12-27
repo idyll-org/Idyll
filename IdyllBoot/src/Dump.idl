@@ -2,7 +2,7 @@
 -- for each part, as `compiler/idyllic/tests/support/differential.rs`'s
 -- `w::program` writes the Rust parser's tree.
 
-use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program)
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program)
 use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Syntax.Visibility.*
@@ -13,6 +13,7 @@ use Syntax.Pat (Bind, Wild, Con, As, Dot)
 use Syntax.Rhs.*
 use Syntax.WithClause.*
 use Syntax.Alt.*
+use Syntax.CoAlt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
 use Syntax.Ctor (Fields)
@@ -176,6 +177,7 @@ term (Term.Array es) = sx ("array" :: terms es)
 term (Record r fs) = sx ("record" :: r :: termFields fs)
 term (Proj e f) = sx ("proj" :: term e :: f :: Nil)
 term (Update e fs) = sx ("update" :: term e :: termFields fs)
+term (Term.Cocase alts) = sx ("cocase" :: coAlts alts)
 term Search = "search"
 term (Resolved u x) = x ++ "@" ++ showInt u
 
@@ -201,6 +203,7 @@ pat (Dot e) = sx ("dot" :: term e :: Nil)
 pat (Pat.Seq ps) = sx ("pseq" :: pats ps)
 pat (Pat.Record r fs) = sx ("precord" :: r :: patFields fs)
 pat (Pat.Implicit i q) = sx ("pimplicit" :: icit i :: pat q :: Nil)
+pat (Pat.Proj d) = sx ("pproj" :: d :: Nil)
 
 guards : (gs : List (Term, Term)) -> List String ! Div
 guards Nil = Nil
@@ -222,6 +225,10 @@ wclauses (WithClause lhs q r :: rest) =
 altsOf : (alts : List Alt) -> List String ! Div
 altsOf Nil = Nil
 altsOf (Alt p r :: rest) = sx ("alt" :: pat p :: rhs r :: Nil) :: altsOf rest
+
+coAlts : (alts : List CoAlt) -> List String ! Div
+coAlts Nil = Nil
+coAlts (CoAlt d ps r :: rest) = sx (d :: sx (pats ps) :: rhs r :: Nil) :: coAlts rest
 
 clauses : (cs : List Clause) -> List String ! Div
 clauses Nil = Nil

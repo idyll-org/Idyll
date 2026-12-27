@@ -37,8 +37,14 @@ use Std.String as S
 @pub
 declareDatas : (t : Tc) -> (ctx : Ctx) -> (datas : List HData) -> (Ctx, List DataShape) ! Checks
 declareDatas t ctx datas =
-  let inherited = inheritedLevels t datas
+  -- (codata is not checked here yet: docs/CODATA-PORT.md)
+  let _ = (if anyCodata datas then T.unsupported t "codata" else ())
+  in let inherited = inheritedLevels t datas
   in case kindsOf t ctx datas inherited Nil of (ctx2, kinds) -> ctorsOf t ctx2 datas kinds Nil
+
+anyCodata : (datas : List HData) -> Bool
+anyCodata Nil = False
+anyCodata (d :: rest) = if d.hcodata then True else anyCodata rest
 
 -- Each type's kind declared: the kinds of its parameters, and how many
 -- indices follow them.

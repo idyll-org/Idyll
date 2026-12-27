@@ -181,12 +181,103 @@ const LEXICAL_CORNERS: &[&str] = &[
     // newlines of every kind together, and a byte order mark
     "\u{feff}a\x0c\x0cb\r\r\n\n\rc\r\n",
     // `codata` and `cocase`, keywords, and names that start with them or
-    // hold them; refused, as a program with either in it is, until IdyllBoot/
-    // reads codata (docs/CODATA-PORT.md)
+    // hold them; refused (`CODATA_CORNERS` has programs that use them)
     "codata codatas codata' codata_ cocase cocases cocase' _cocase Codata Cocase co data co case M.codata M.Codata M.Cocase x.codata x.Cocase `codata` `M.cocase` ?codata ?cocase",
     // as names, refused; and `cocase` opening a block, as `of` does, laid
     // out, braced, empty, and in brackets
     "codata = 1\nf cocase = cocase\nrecord R = { codata : Int, cocase : Int }\nx = cocase\n  Head -> 1\n  Tail n -> x\ny = cocase { Head -> 2 }\nz = cocase\nw = (cocase\n  Head -> 3)\ncodata S where\n  Head : S -> Int\nv = s.Head",
+];
+
+/// `tests/codata.rs`'s tree, a Böhm–Berarducci encoding: a codata type of
+/// destructors with arguments, one that binds a type, copattern equations,
+/// `cocase`s and projections.
+macro_rules! codata_tree {
+    () => {
+        "codata TreeVisitor (a : Type) where\n  VisitLeaf   : TreeVisitor a -> Int -> a\n  VisitBranch : TreeVisitor a -> a -> a -> a\n\ncodata Tree : Type 1 where\n  Walk : Tree -> {a : Type} -> TreeVisitor a -> a\n\nleaf : Int -> Tree\n(leaf x).Walk v = v.VisitLeaf x\n\nbranch : Tree -> Tree -> Tree\n(branch l r).Walk v = v.VisitBranch (l.Walk v) (r.Walk v)\n\nsumming : TreeVisitor Int\nsumming = cocase\n  VisitLeaf n -> n\n  VisitBranch a b -> a + b\n\nshowing : TreeVisitor String\nshowing = cocase\n  VisitLeaf n -> showInt n\n  VisitBranch a b -> \"(\" ++ a ++ \" \" ++ b ++ \")\"\n\ntree : Tree\ntree = branch (leaf 1) (branch (leaf 2) (leaf 3))\n\n"
+    };
+}
+
+/// `tests/codata.rs`'s streams.
+macro_rules! codata_stream {
+    () => {
+        "codata Stream (a : Type) where\n  Head : Stream a -> a\n  Tail : Stream a -> Stream a\n\n"
+    };
+}
+
+/// Codata (docs/CODATA.md), `tests/codata.rs`'s programs and the corners of
+/// their syntax: parsed, renamed and put in order (docs/CODATA-PORT.md).
+const CODATA_CORNERS: &[&str] = &[
+    concat!(codata_tree!(), "tree.Walk summing\n"),
+    concat!(codata_tree!(), "Tree.Walk tree summing\n"),
+    concat!(codata_tree!(), "tree.Walk {Int} summing\n"),
+    "codata Fold where\n  Run : Fold -> {a : Type} -> a -> a\n\nfolds : List Fold\nfolds = Nil\n\n1\n",
+    concat!(
+        codata_stream!(),
+        "@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\n@terminating\nones : Stream Int\nones = cocase\n  Head -> 1\n  Tail -> ones\n\ndata N = Z | S N\n\ntakeS : N -> Stream a -> List a\ntakeS N.Z s = Nil\ntakeS (N.S k) s = s.Head :: takeS k s.Tail\n\n(takeS (N.S (N.S (N.S (N.S N.Z)))) (nats 3), takeS (N.S (N.S N.Z)) ones)\n"
+    ),
+    "codata Lazy (a : Type) where\n  Head : Lazy a -> a\n  Tail : Lazy a -> Lazy a ! Div\n\nfrom : Int -> Lazy Int\nfrom n = cocase\n  Head -> n\n  Tail -> from (n + 1)\n\nones : Lazy Int\nones.Head = 1\nones.Tail = ones\n\n((from 5).Tail.Tail.Head + ones.Tail.Head)\n",
+    concat!(
+        codata_stream!(),
+        "nats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\nevens : Int -> Stream Int\n(evens n).Head = n\n(evens n).Tail.Head = n + 2\n(evens n).Tail.Tail = evens (n + 4)\n\nsmap : (a -> b) -> Stream a -> Stream b\n(smap f s).Head = f s.Head\n(smap f s).Tail = smap f s.Tail\n\ncodata Rose where\n  Label : Rose -> Int\n  Kids : Rose -> List Rose\n\nrose : Int -> Rose\n(rose n).Label = n\n(rose n).Kids = rose (n * 2) :: rose (n * 2 + 1) :: Nil\n\n(evens 0).Tail.Tail.Tail.Head\n"
+    ),
+    concat!(
+        codata_stream!(),
+        "data N = Z | S N\n\nuse N.*\n\nzigzag : N -> Stream Int\n(zigzag Z).Head = 0\n(zigzag (S n)).Head = 1\n(zigzag Z).Tail = zigzag (S Z)\n(zigzag (S n)).Tail = zigzag n\n\nlocal : Int -> Int\nlocal k = (go k).Tail.Tail.Head\n  where\n    go : Int -> Stream Int\n    (go j).Head = j\n    (go j).Tail = go (j + k)\n\n(zigzag (S Z)).Tail.Head + local 5\n"
+    ),
+    concat!(codata_stream!(), "bad : Stream Int\nbad.Head = bad.Head\nbad.Tail = bad\n\n1\n"),
+    "data Void\n\ncodata Box where\n  Unbox : Box -> Void\n\ndata Wrap = W Box\n\nunwrap : Wrap -> Box\nunwrap (Wrap.W b) = b\n\nw : Wrap\nw = Wrap.W (cocase { Unbox -> (unwrap w).Unbox })\n\nproof : Void\nproof = (unwrap w).Unbox\n\n1\n",
+    "codata Choice where\n  Left : Choice -> () -> Int\n  Right : Choice -> () -> Int\n\npick : (x : [1] Int) -> Choice\npick x = cocase\n  Left u -> x\n  Right u -> x + 1\n\n(pick 3).Right ()\n",
+    // a destructor missing, given twice, of no codata type; of what is not codata
+    concat!(codata_stream!(), "bad : Stream Int\nbad = cocase\n  Head -> 1\n\n1\n"),
+    concat!(codata_stream!(), "@terminating\nbad : Stream Int\nbad = cocase\n  Head -> 1\n  Head -> 2\n  Tail -> bad\n\n1\n"),
+    concat!(codata_stream!(), "@terminating\nbad : Stream Int\nbad = cocase\n  Head -> 1\n  Tail -> bad\n  Size -> 3\n\n1\n"),
+    concat!(codata_stream!(), "f : Int -> Stream Int\n(f n).Head = n\n(f 0).Tail = f 1\n\n1\n"),
+    "n : Int\nn = cocase\n  Head -> 1\n\n1\n",
+    // no destructors: braced and laid out, empty or not there
+    "codata Top where\n\ntop : Top\ntop = cocase {}\n\nf : Int -> Top\nf n = cocase {}\n\ng : Int -> Top\ng n = cocase\n\n1\n",
+    "codata Neg where\n  Ap : Neg -> Neg -> Int\n\n1\n",
+    "data Nat2 = Z | S Nat2\n\nuse Nat2.*\n\ndata Vec : Nat2 -> Type where\n  VNil : Vec Z\n  VCons : Int -> Vec n -> Vec (S n)\n\ncodata Sigma (a : Type) (b : a -> Type) where\n  Fst : Sigma a b -> a\n  Snd : (s : Sigma a b) -> b s.Fst\n\none : Sigma Nat2 Vec\none = cocase\n  Fst -> S Z\n  Snd -> Vec.VCons 7 Vec.VNil\n\ncase one.Snd of\n  Vec.VCons x _ -> x\n",
+    concat!(
+        "data Eq (a : Type) (x : a) : a -> Type where\n  Refl : Eq a x x\n\n",
+        codata_stream!(),
+        "eta : (s : Stream Int) -> Eq (Stream Int) (cocase { Head -> s.Head; Tail -> s.Tail }) s\neta s = Eq.Refl\n\n1\n"
+    ),
+    // nested and chained copatterns, and one of no arguments, in parentheses or not
+    concat!(
+        codata_stream!(),
+        "@terminating\nevens : Int -> Stream Int\n(evens n).Head = n\n(evens n).Tail.Head = n + 2\n(evens n).Tail.Tail = evens (n + 4)\n\ncodata P where\n  Fst : P -> Int\n  Snd : P -> Int\n\ncodata Fn where\n  At : Fn -> Int -> P\n\nf : Fn\n((f).At n).Fst = n\n(f.At n).Snd = n * 10\n\n((evens 0).Tail.Tail.Tail.Head, (f.At 3).Fst + (f.At 4).Snd)\n"
+    ),
+    concat!(
+        codata_stream!(),
+        "codata Job where\n  Run : Job -> Int ! Div\n\napp : (a -> b) -> a -> b\napp f x = f x\n\n@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\nslow : Job\nslow = cocase\n  Run -> 3\n\nlocal : Int -> Int\nlocal k = s.Tail.Head + s.Head\n  where\n    s : Stream Int\n    s.Head = k\n    s.Tail = nats 10\n\nrun : () -> Int ! Div\nrun u = app Stream.Head (nats 4) + slow.Run + local 7\n\nrun ()\n"
+    ),
+    // a destructor's own grade, kept; one that starts with an implicit
+    // argument; a copattern's guards and `where`, and its parameters annotated
+    concat!(
+        codata_stream!(),
+        "codata G where\n  Own : (g : [1] G) -> Int\n  Imp : {b : Type} -> G -> b -> b\n  Both : (g : G) -> (n : Int) -> Int\n\nf : Int -> Stream Int\n(f n).Head | n > 0 = n\n            | otherwise = 0\n(f n).Tail = g n\n  where\n    g m = f (m + 1)\n\nh : Int -> Stream Int\n(h (n : Int)).Head = n\n(h n).Tail = h n\n\n1\n"
+    ),
+    // a `cocase`'s alternatives with patterns, guards, qualified names, `impossible`-less
+    concat!(
+        codata_stream!(),
+        "codata F where\n  Ap : F -> Int -> Int\n  Both : F -> (Int, Int) -> Int\n\nf : F\nf = cocase\n  Ap 0 -> 1\n  Ap n | n > 3 -> 2\n       | otherwise -> 3\n  F.Both (a, b) -> a + b\n\ns : Stream Int\ns = cocase { Stream.Head -> 1; Stream.Tail -> s; }\n\nt : Stream Int\nt = (cocase\n  Head -> 2\n  Tail -> t)\n\n1\n"
+    ),
+    // projections of upper-case names after a name, a parenthesis, a
+    // record's field, and another projection
+    concat!(codata_stream!(), "record R = { s : Stream Int }\n\nf : R -> Int\nf r = r.s.Tail.Head + (r.s).Head + r.s.Tail.Tail.Head\n\n1\n"),
+    // what a codata type is not: constructors; a lower-case destructor in a
+    // copattern; one with a space before its `.`; one of an operator
+    "codata S = A | B\n\n1\n",
+    "codata S where\n  Head : S -> Int\n  Tail : S -> S\n\nmk : S\nmk = cocase\n  Head -> 1\n  Tail -> mk\n\ncodata T = C Int\n",
+    concat!(codata_stream!(), "f : Int -> Stream Int\n(f n).head = n\n\n1\n"),
+    concat!(codata_stream!(), "f : Stream Int\nf .Head = 1\nf .Tail = f\n\n1\n"),
+    concat!(codata_stream!(), "(<+>) : Stream Int\n(<+>).Head = 1\n(<+>).Tail = (<+>)\n\n1\n"),
+    concat!(codata_stream!(), "(f n m).Head = n\n\n1\n"),
+    // a destructor of a codata type in a module, by its path; and one no type has
+    concat!("module M where\n  @pub\n  ", "codata Stream (a : Type) where\n    Head : Stream a -> a\n    Tail : Stream a -> Stream a\n\nuse M (Stream)\n\nones : Stream Int\nones = cocase\n  Stream.Head -> 1\n  Stream.Tail -> ones\n\nx = ones.Head\n"),
+    concat!(codata_stream!(), "x : Stream Int -> Int\nx s = s.Nope\n\ny : Stream Int\ny = cocase\n  Nope -> 1\n"),
+    // a record is no codata type, and a codata type no record
+    concat!(codata_stream!(), "record R = { s : Int }\n\nr : R\nr = cocase\n  S -> 1\n\nt : Stream Int\nt = Stream { Head = 1, Tail = t }\n"),
 ];
 
 /// What the corpus has few of: the ways a program is refused (attributes
@@ -396,6 +487,7 @@ fn boot_parses_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> = LEXICAL_CORNERS
         .iter()
         .chain(PARSE_CORNERS)
+        .chain(CODATA_CORNERS)
         .map(|src| src.to_string())
         .chain(deep_corners())
         .enumerate()
@@ -568,7 +660,7 @@ const RENAME_CORNERS: &[&str] = &[
 #[test]
 fn boot_renames_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> =
-        RENAME_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+        RENAME_CORNERS.iter().chain(CODATA_CORNERS).enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
         &["rename", "--cfg", cfg_key(), "--with", "_Std.txt"],
@@ -660,6 +752,7 @@ fn boot_orders_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> = RENAME_CORNERS
         .iter()
         .chain(SCC_CORNERS)
+        .chain(CODATA_CORNERS)
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src.to_string()))
         .collect();
@@ -1212,6 +1305,9 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         .map(|src| src.to_string())
         .chain(NAT_CORNERS.iter().map(|src| format!("{NATS}{src}")))
         .chain(SOUNDNESS_CORNERS.iter().map(|src| src.to_string()))
+        // (each with a codata type is `(unsupported codata)` until IdyllBoot/
+        // checks codata: docs/CODATA-PORT.md)
+        .chain(CODATA_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src))
         .collect();

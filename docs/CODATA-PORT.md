@@ -1,12 +1,14 @@
 # Porting codata and copatterns to IdyllBoot/
 
-*A list of work, nearly all of it still to do: what IdyllBoot/ needs to
-match the Rust compiler's [codata](CODATA.md), file by file. Lexing and
-layout are done (2026-12-27): `codata` and `cocase` are keywords, and
-`cocase` opens a block. Nothing after them knows the forms, so the parser
-refuses any program with either keyword in it; only the Cut it writes and
-reads has a `cocase`, for functions and handlers. When the port has
-landed, this file can go.*
+*A list of work: what IdyllBoot/ needs to match the Rust compiler's
+[codata](CODATA.md), file by file. Lexing, layout, parsing, renaming and
+dependency order are done (2026-12-27), and agree with the Rust compiler's
+on `tests/boot.rs`'s `CODATA_CORNERS` (`tests/codata.rs`'s programs and the
+corners of their syntax). Checking is not: the checker says
+`(unsupported codata)` of a program with a codata type (`declareDatas`) or a
+copattern (`simplify`), which the comparisons count and do not compare, so
+nothing after renaming knows the forms yet. When the port has landed, this
+file can go.*
 
 The Rust change is one feature cut across every stage, so the port goes in
 the same order: each stage below can be compared with the Rust compiler's
@@ -43,10 +45,10 @@ token.
 open-ended. The `where` after a `codata` declaration is already a herald.
 
 The lexical corners in `tests/boot.rs` have both keywords, as names and as
-keywords, in programs both parsers refuse; one with codata the Rust parser
-reads is a parse corner to add with the syntax below.
+keywords, in programs both parsers refuse; `CODATA_CORNERS` has programs
+that use them.
 
-## Syntax
+## Syntax (done)
 
 **`Syntax.idl`.**
 
@@ -92,7 +94,7 @@ destructor's first explicit `Pi` gets the grade `[0..1]` when it has none
 Core's `(cocase (method #u "D" body) ..)` and `(proj e #u "D")`. The
 `codata` flag is not dumped (so a `data` dump is unchanged).
 
-## Names
+## Names (done)
 
 **`Hir.idl`.** `HPat`: `Proj Id`. `HData`: `hcodata : Bool`.
 `PackageNames`: `codatas : List Int`, the uniques of the codata types a
@@ -120,12 +122,17 @@ read). No new `HTerm`: a `cocase` is renamed to a `Match` (below).
   does not look inside a `Cocase`, as it does not inside a `case`'s
   alternatives.
 
-**`Scc.idl`.** `freePats`/`sccPats`: `Proj` binds and mentions nothing.
+**`Scc.idl`.** `freePats`/`sccPats`: `Proj` binds and mentions nothing
+(their last, catch-all, equations).
 A codata type's destructors are its `HData`'s `hctors`, so ordering needs
 nothing else: a definition that projects one depends on its type as one
 that builds a constructor does. A definition by copatterns has clauses,
 so it is a `Rec` group, as any definition by matching with a signature
 is.
+
+Done as above, with two names of IdyllBoot/'s own: `Data.isCodata` (as
+`codata` is a keyword) and `HData.hcodata`; and `PackageNames.pnCodatas`,
+which nothing serialises in IdyllBoot/.
 
 ## Core and values
 
@@ -358,10 +365,13 @@ lambdas use.
 
 ## Order and checks
 
-1. Lex, layout, parse, dump (`boot_lexes_..`, `boot_parses_..`).
-2. Rename, HIR, SCC (`boot_renames_..`, `boot_orders_..`).
+1. Lex, layout, parse, dump (`boot_lexes_..`, `boot_parses_..`): done.
+2. Rename, HIR, SCC (`boot_renames_..`, `boot_orders_..`): done.
 3. Core, values, eval, unify, declaring codata, result splitting,
-   termination, positivity (`boot_checks_..`).
+   termination, positivity (`boot_checks_..`). `CODATA_CORNERS` are
+   among the checker's corners already, 26 of them `(unsupported codata)`;
+   take the two `T.unsupported` calls out (`Datas.declareDatas`,
+   `Elab.simplify`) as this lands, and they are compared.
 4. Typer and lowering (`boot_lowers_..`, `boot_holds_cut_..`).
 5. Then add `tests/codata.rs`'s programs to the corpus, so the comparisons
    cover them.

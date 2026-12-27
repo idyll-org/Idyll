@@ -67,6 +67,9 @@ data Term
   | Record String (List (String, Term))
   | Proj Term String
   | Update Term (List (String, Term))
+  -- `cocase D x -> a; E -> b`: a codata value, by what each destructor
+  -- gives (docs/CODATA.md)
+  | Cocase (List CoAlt)
   -- what only the renamer writes, as it fills in a record: what a search
   -- for an auto argument finds, and a name already resolved
   | Search
@@ -83,6 +86,9 @@ data Pat
   | Seq (List Pat)
   | Record String (List (String, Pat))
   | Implicit Icit Pat
+  -- `.D` in a copattern equation's patterns: what destructor `D` observes
+  -- (only ever a `Def`'s, after the patterns of the arguments before it)
+  | Proj String
 
 -- An equation's right-hand side. `With e cs`: `f n with e`, then a block
 -- of equations each matching what `f`'s equation matched and, after a `|`,
@@ -100,6 +106,11 @@ data WithClause = WithClause (Maybe (String, List Pat)) Pat Rhs
 @pub
 data Alt = Alt Pat Rhs
 
+-- A `cocase`'s alternative: the destructor, the patterns of its further
+-- arguments, and the right-hand side.
+@pub
+data CoAlt = CoAlt String (List Pat) Rhs
+
 -- A handler's clause: the operation, its parameters (each a name, or
 -- annotated as a lambda's binder is, `(x : [0] a)`, never unboxed), and
 -- what it does.
@@ -115,8 +126,9 @@ data Ctor = Fields (List Term) | Sig Term
 
 -- A data type: its name, parameters (with kinds where given), its kind,
 -- constructors, `@seq`'s two, visibility, a record's fields, whether it is
--- a trait, and a trait's defaults (method, the default's name, whether the
--- method is a function).
+-- a trait, a trait's defaults (method, the default's name, whether the
+-- method is a function), and whether it is a codata type, its "constructors"
+-- its destructors.
 @pub
 record Data = {
   dname : String,
@@ -127,7 +139,8 @@ record Data = {
   dvis : Visibility,
   fields : Maybe (List String),
   isTrait : Bool,
-  defaults : List (String, String, Bool)
+  defaults : List (String, String, Bool),
+  isCodata : Bool
 }
 
 -- An operation: its name, whether it may resume more than once, its type.
