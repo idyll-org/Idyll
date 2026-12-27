@@ -10,10 +10,12 @@
 /// A bug, and whether what a failure says is it.
 type Known = (&'static str, fn(&str) -> bool);
 
-const KNOWN: [Known; 3] = [
+const KNOWN: [Known; 5] = [
     ("known_bug_effects_found_under_a_pattern_are_told", overflows),
     ("known_bug_a_type_worked_out_is_the_type", mismatched),
     ("known_bug_effects_not_known_yet_are_not_many", resumed),
+    ("known_bug_a_number_matched_is_of_the_type_its_row_says", taken_for_int),
+    ("known_bug_a_number_of_a_pair_is_kept_for_a_guard", lost),
 ];
 
 /// The test of the known bug that a failure says, if it says one.
@@ -41,6 +43,24 @@ fn mismatched(why: &str) -> bool {
 /// That effects not known yet, `?0`, are declared `@many`.
 fn resumed(why: &str) -> bool {
     each_error(why, |e| e.starts_with("these effects may be resumed more than once") && e.contains("stands for effects resumed at most once, and ?"))
+}
+
+/// That a number is lowered as nothing, and is compared all the same.
+fn lost(why: &str) -> bool {
+    why.starts_with("a well-typed program is not lowered") && why.contains("the argument 1 of `eq` is `unit`, and is given `i64`: this is the compiler's mistake")
+}
+
+/// That effects are of `Int` where the type says another number, and are the
+/// same but for that, and for others not known yet, `?0`.
+fn taken_for_int(why: &str) -> bool {
+    each_error(why, |e| {
+        let two = e.split_once("this has the effects ").and_then(|(_, rest)| rest.lines().next()?.split_once(", but its type allows "));
+        let words = |effects: &'_ str| effects.split([' ', '(', ')', ',', '{', '}']).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let number = |w: &str| ["Int", "UInt", "Float"].iter().any(|n| w.strip_prefix(n).is_some_and(|bits| bits.bytes().all(|b| b.is_ascii_digit())));
+        let known = |effects: &'_ str| words(effects.split_once(" | ?").map_or(effects, |(known, _)| known));
+        let Some((is, says)) = two.map(|(is, says)| (known(is), words(says))) else { return false };
+        e.starts_with("effects not allowed") && is.len() == says.len() && is != says && is.iter().zip(&says).all(|(a, b)| a == b || (a == "Int" && number(b)))
+    })
 }
 
 /// Whether a function written out is given something in `text`, as `f` is in
@@ -86,6 +106,23 @@ mod tests {
         let of = |effects: &str| format!("Error: these effects may be resumed more than once\n  `-- the implicit argument e stands for effects resumed at most once, and {effects} has an operation declared @many\n");
         assert_eq!(bug(&of("?0")), Some("known_bug_effects_not_known_yet_are_not_many"));
         assert_eq!(bug(&of("Choose")), None);
+    }
+
+    #[test]
+    fn a_number_taken_for_an_int_is_known() {
+        let of = |is: &str, says: &str| format!("Error: effects not allowed\n  `-- this has the effects {is}, but its type allows {says}\n----'\n");
+        assert_eq!(bug(&of("St (Int, a), Log", "St (UInt16, a), Log")), Some("known_bug_a_number_matched_is_of_the_type_its_row_says"));
+        assert!(bug(&of("{Ef0 Int | ?0 x _}", "Ef0 UInt16")).is_some());
+        for (is, says) in [("{Log | ?0 x _}", "St Int"), ("St Int", "Log"), ("St Int", "St String"), ("St Bool", "St Int"), ("St Int, Log", "St UInt16")] {
+            assert_eq!(bug(&of(is, says)), None, "{is} and {says}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_lost_is_known() {
+        let of = |is: &str, given: &str| format!("a well-typed program is not lowered\nin idyll:Main/f0.g0: the argument 1 of `eq` is `{is}`, and is given `{given}`: this is the compiler's mistake, and not the program's\n");
+        assert_eq!(bug(&of("unit", "i64")), Some("known_bug_a_number_of_a_pair_is_kept_for_a_guard"));
+        assert_eq!(bug(&of("i64", "unit")), None);
     }
 
     #[test]
