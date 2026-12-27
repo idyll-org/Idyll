@@ -43,13 +43,17 @@ fi
 
 out="$work/LexMachine.idl"
 sh "$scythe/scripts/generate.sh" "$boot/lex/Token.scythe" "$out.raw" >/dev/null
-# the generator's first line, then where the file came from
+# the generator's first line, then where the file came from, and the lints
+# the module allows: what Scythe writes is not held to IdyllBoot's style
+# (`idyll lint --deny warnings` runs over IdyllBoot in CI)
 {
     head -n 1 "$out.raw"
     echo "--"
     echo "-- From IdyllBoot/lex/Token.scythe, by Scythe $SCYTHE_REV"
     echo "-- ($SCYTHE_REPO), with IdyllBoot/scripts/lexer.sh. Scythe is MIT"
     echo "-- or Apache-2.0: src/Scythe/COPYRIGHT."
+    echo
+    echo '@allow("ctor-prefix", "guards", "let-chain", "repeated-path")'
     tail -n +2 "$out.raw"
 } >"$out"
 

@@ -4,6 +4,8 @@
 -- (https://github.com/idyll-org/scythe), with IdyllBoot/scripts/lexer.sh. Scythe is MIT
 -- or Apache-2.0: src/Scythe/COPYRIGHT.
 
+@allow("ctor-prefix", "guards", "let-chain", "repeated-path")
+
 @pub(pkg)
 @derive(PartialEq)
 data Lexeme
