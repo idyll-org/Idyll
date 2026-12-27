@@ -56,10 +56,17 @@ use Call.*
 mostGaps : Int
 mostGaps = 12
 
+-- How many slots a definition of `n` parameters has: those of its
+-- parameters, and the one of its observations, last.
 slots : (n : Int) -> Int
-slots n = if n <= mostGaps then 3 * n + n * n else 3 * n
+slots n = measured n + 1
 
--- A slot: 0 a parameter, 1 counted down, 2 counted up, 3 a gap `q - p`.
+-- How many of them are its parameters' and their measures'.
+measured : (n : Int) -> Int
+measured n = if n <= mostGaps then 3 * n + n * n else 3 * n
+
+-- A slot: 0 a parameter, 1 counted down, 2 counted up, 3 a gap `q - p`, 4
+-- how many more times what it gives is observed (see `wCredit`).
 data Slot = Slot Int Int Int
 
 use Slot.*
@@ -70,7 +77,9 @@ slotOf i n =
     then Slot 0 i 0
     else if i < 2 * n
       then Slot 1 (i - n) 0
-      else if i < 3 * n then Slot 2 (i - 2 * n) 0 else Slot 3 ((i - 3 * n) / n) ((i - 3 * n) % n)
+      else if i < 3 * n
+        then Slot 2 (i - 2 * n) 0
+        else if i < measured n then Slot 3 ((i - 3 * n) / n) ((i - 3 * n) % n) else Slot 4 0 0
 
 place : (s : Slot) -> (n : Int) -> Maybe Int
 place (Slot k p q) n =
@@ -80,7 +89,9 @@ place (Slot k p q) n =
       then Just (n + p)
       else if k == 2
         then Just (2 * n + p)
-        else if n <= mostGaps then Just (3 * n + p * n + q) else Nothing
+        else if k == 4
+          then Just (measured n)
+          else if n <= mostGaps then Just (3 * n + p * n + q) else Nothing
 
 -- A variable (by level) or a number, in a comparison.
 data Atom = Level Int | Number Int
@@ -118,7 +129,20 @@ record Walk = {
   wParams : Int,
   wCalls : Ref (List Call),
   wGraph : Maybe Graph,
-  wLost : Ref Bool
+  wLost : Ref Bool,
+  -- Where what a term gives is what the definition gives, or a part of it a
+  -- destructor's method gives, or a constructor's field (docs/CODATA.md,
+  -- productivity): how many destructors more it is under than observe it.
+  -- A call there is observed that many times fewer than what the
+  -- definition gives is, and so is made only that many observations later:
+  -- a call under a destructor it is not observed by, `(nats n).Tail = nats
+  -- (n + 1)`, is a round that makes the observations still to be made of it
+  -- fewer, the last slot smaller. `Nothing` where it is not what the
+  -- definition gives: in an argument to a function, which may observe it as
+  -- often as it likes, or a `case`'s scrutinee.
+  wCredit : Ref (Maybe Int),
+  -- whether it builds a `cocase` where what it gives is the definition's
+  wCorecursive : Ref Bool
 }
 
 -- How a group's termination came out: whether it ends, whether something
@@ -356,7 +380,8 @@ allEnd t base members bodies =
   in let calls = newRef Nil
   in let mentions = newRef M.empty
   in let closed = newRef M.empty
-  in let _ = walkAll t mentions closed base index arities bodies 0 calls
+  in let corecursive = newRef False
+  in let _ = walkAll t mentions closed base index arities bodies 0 calls corecursive
   in terminates (getRef calls) (sizesOf members arities 0) (\(i : Int) -> True)
 
 indexOf : (ms : List (Int, Core)) -> (i : Int) -> (acc : Map Int Int) -> Map Int Int
@@ -382,9 +407,10 @@ walkAll
   -> (bodies : List Core)
   -> (f : Int)
   -> (calls : Ref (List Call))
+  -> (corecursive : Ref Bool)
   -> () ! Checks
-walkAll t mentions closed base index arities Nil f calls = ()
-walkAll t mentions closed base index arities (body :: rest) f calls =
+walkAll t mentions closed base index arities Nil f calls corecursive = ()
+walkAll t mentions closed base index arities (body :: rest) f calls corecursive =
   case lambdasUpTo body (M.getOr 0 f arities) of
     (n, inner) ->
       let w =
@@ -405,10 +431,12 @@ walkAll t mentions closed base index arities (body :: rest) f calls =
               wParams = n,
               wCalls = calls,
               wGraph = Nothing,
-              wLost = newRef False
+              wLost = newRef False,
+              wCredit = newRef (Just 0),
+              wCorecursive = corecursive
             }
       in let _ = term w inner (base + n)
-      in walkAll t mentions closed base index arities rest (f + 1) calls
+      in walkAll t mentions closed base index arities rest (f + 1) calls corecursive
 
 originsFrom
    : (p : Int)
@@ -793,31 +821,36 @@ slotsSummary w m n origins params steps c total =
     else let one =
                (case slotOf c m of
                  Slot k j q ->
-                   (if k == 0
-                     then M.getOr Nothing j origins
-                     else if k == 1
-                       then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
-                         (Just p, s) -> from (Slot 1 p 0) n 1
-                         (Nothing, Just (p, kk)) ->
-                           if kk < 0 and belowBy w p (0 - kk)
-                             then from (Slot 1 p 0) n 2
-                             else Nothing
-                         _ -> Nothing)
-                       else if k == 2
+                   (if k == 4
+                     then (case getRef w.wCredit of
+                       Just 0 -> from (Slot 4 0 0) n 1
+                       Just cr -> if cr > 0 then from (Slot 4 0 0) n 2 else Nothing
+                       Nothing -> Nothing)
+                     else if k == 0
+                       then M.getOr Nothing j origins
+                       else if k == 1
                          then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
-                           (Just p, s) -> from (Slot 2 p 0) n 1
+                           (Just p, s) -> from (Slot 1 p 0) n 1
                            (Nothing, Just (p, kk)) ->
-                             if kk > 0 and aboveBy w p kk then from (Slot 2 p 0) n 2 else Nothing
+                             if kk < 0 and belowBy w p (0 - kk)
+                               then from (Slot 1 p 0) n 2
+                               else Nothing
                            _ -> Nothing)
-                         else (case M.getOr Nothing j params of
-                           Just qq ->
-                             (case (M.getOr Nothing q params, M.getOr Nothing q steps) of
-                               (Just p, s) ->
-                                 if p != qq
-                                   then from (Slot 3 qq p) n 1
-                                   else gapStep w qq (M.getOr Nothing q steps) n
-                               (Nothing, st) -> gapStep w qq st n)
-                           Nothing -> Nothing)))
+                         else if k == 2
+                           then (case (M.getOr Nothing j params, M.getOr Nothing j steps) of
+                             (Just p, s) -> from (Slot 2 p 0) n 1
+                             (Nothing, Just (p, kk)) ->
+                               if kk > 0 and aboveBy w p kk then from (Slot 2 p 0) n 2 else Nothing
+                             _ -> Nothing)
+                           else (case M.getOr Nothing j params of
+                             Just qq ->
+                               (case (M.getOr Nothing q params, M.getOr Nothing q steps) of
+                                 (Just p, s) ->
+                                   if p != qq
+                                     then from (Slot 3 qq p) n 1
+                                     else gapStep w qq (M.getOr Nothing q steps) n
+                                 (Nothing, st) -> gapStep w qq st n)
+                             Nothing -> Nothing)))
          in let kept =
                   (case one of {
                     Just (i, r) -> if r == 0 then Nothing else Just (i, r); Nothing -> Nothing })
@@ -863,7 +896,16 @@ fillOrigins m at n o = if n <= 0 then m else fillOrigins (M.insert at o m) (at +
 -- is not gone into again where the same is known of it as before: it
 -- would find the same calls (`termination.rs`'s `walked`).
 term : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! Checks
-term w c lvl =
+term w c lvl = let credit = getRef w.wCredit in let _ = termIn w c lvl in setRef w.wCredit credit
+
+-- `term`, at `credit`.
+termAt : (w : Walk) -> (credit : Maybe Int) -> (c : Core) -> (lvl : Int) -> () ! Checks
+termAt w credit c lvl =
+  let around = getRef w.wCredit
+  in let _ = setRef w.wCredit credit in let _ = termIn w c lvl in setRef w.wCredit around
+
+termIn : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! Checks
+termIn w c lvl =
   case c of
     Core.Runtime (Shared i) a ->
       if mentionsMember w c
@@ -894,39 +936,57 @@ term w c lvl =
 termHere : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! Checks
 termHere w c lvl =
   case c of
-    Lam x body -> under w 1 Nothing body lvl
+    Lam x body ->
+      -- (what a function gives, given its argument, is what it gives)
+      under w 1 Nothing body lvl
     Pi x i g it dom cod ->
-      let _ = term w g lvl
+      let _ = setRef w.wCredit Nothing
+      in let _ = term w g lvl
       in let _ = term w it lvl in let _ = term w dom lvl in under w 1 Nothing cod lvl
-    Let x e body -> let _ = term w e lvl in under w 1 (originOf w e lvl) body lvl
+    Let x e body -> let _ = termAt w Nothing e lvl in under w 1 (originOf w e lvl) body lvl
     -- (one on what is the same wherever it is, left a call, goes the one way
     -- it goes: see `E.mayUnfold`)
     Case s alts ->
       (case (if mentionsMember w s then Nothing else chosen w s alts) of
         Just (body, fields) -> under w (V.lengthL fields) Nothing body lvl
         Nothing ->
-          let _ = term w s lvl
+          let _ = termAt w Nothing s lvl
           in let whole = originOf w s lvl
           in let o = (case whole of { Just (p, r) -> Just (p, 2); Nothing -> Nothing })
           in let test = condition w s lvl in termAlts w alts lvl whole o test)
     App f a -> termApp w c lvl
     Opaque u x -> termApp w c lvl
-    Row ls ts -> termAll w (V.appendL ls ts) lvl
-    Handle b r ops -> let _ = term w b lvl in term w r lvl
-    BoxTy a b -> let _ = term w a lvl in term w b lvl
-    Comp a b -> let _ = term w a lvl in term w b lvl
-    GradeAdd a b -> let _ = term w a lvl in term w b lvl
-    GradeMul a b -> let _ = term w a lvl in term w b lvl
-    GradeRange a b -> let _ = term w a lvl in term w b lvl
-    BoxIntro a -> term w a lvl
-    Unbox a -> term w a lvl
+    Row ls ts -> let _ = setRef w.wCredit Nothing in termAll w (V.appendL ls ts) lvl
+    Handle b r ops -> let _ = setRef w.wCredit Nothing in let _ = term w b lvl in term w r lvl
+    BoxTy a b -> let _ = setRef w.wCredit Nothing in let _ = term w a lvl in term w b lvl
+    Comp a b -> let _ = setRef w.wCredit Nothing in let _ = term w a lvl in term w b lvl
+    GradeAdd a b -> let _ = setRef w.wCredit Nothing in let _ = term w a lvl in term w b lvl
+    GradeMul a b -> let _ = setRef w.wCredit Nothing in let _ = term w a lvl in term w b lvl
+    GradeRange a b -> let _ = setRef w.wCredit Nothing in let _ = term w a lvl in term w b lvl
+    BoxIntro a -> termAt w Nothing a lvl
+    Unbox a -> termAt w Nothing a lvl
     Core.Runtime n a -> term w a lvl
-    Core.Proj a d n -> term w a lvl
-    -- a call in a method is made when the method is observed, and is a call
-    -- like any other here (productivity counts the observations it is
-    -- under: docs/CODATA-PORT.md, Phase C)
-    Core.Cocase ms -> termAll w (E.methodBodies ms) lvl
+    -- what is observed is observed once more than what that gives
+    Core.Proj a d n -> termAt w (minusOne (getRef w.wCredit)) a lvl
+    -- a call in a method is made when the method is observed: once more
+    -- than what the `cocase` gives is
+    Core.Cocase ms ->
+      let credit = getRef w.wCredit
+      in let _ = (case credit of { Just k -> setRef w.wCorecursive True; Nothing -> () })
+      in termAllAt w (plusOne credit) (E.methodBodies ms) lvl
     _ -> ()
+
+minusOne : (m : Maybe Int) -> Maybe Int
+minusOne (Just k) = Just (k - 1)
+minusOne Nothing = Nothing
+
+plusOne : (m : Maybe Int) -> Maybe Int
+plusOne (Just k) = Just (k + 1)
+plusOne Nothing = Nothing
+
+termAllAt : (w : Walk) -> (credit : Maybe Int) -> (cs : List Core) -> (lvl : Int) -> () ! Checks
+termAllAt w credit Nil lvl = ()
+termAllAt w credit (c :: rest) lvl = let _ = termAt w credit c lvl in termAllAt w credit rest lvl
 
 -- Whether a term names a member of the group, as only such a term can
 -- have a call of one in it.
@@ -960,7 +1020,11 @@ chosen w s alts =
 knownKey : (w : Walk) -> String ! {Mut, Div}
 knownKey w =
   let size = getRef w.wSize
-  in "|" ++ originsKey (getRef w.wOrigin) 0 size ++ "|" ++ splitsKey (getRef w.wSplits) ++ "|" ++ S.join ";" (sortStrings (factKeys (getRef w.wFacts)))
+  in creditKey (getRef w.wCredit) ++ "|" ++ originsKey (getRef w.wOrigin) 0 size ++ "|" ++ splitsKey (getRef w.wSplits) ++ "|" ++ S.join ";" (sortStrings (factKeys (getRef w.wFacts)))
+
+creditKey : (c : Maybe Int) -> String
+creditKey (Just k) = showInt k
+creditKey Nothing = "-"
 
 originsKey : (m : Map Int (Maybe (Int, Int))) -> (i : Int) -> (n : Int) -> String ! Div
 originsKey m i n =
@@ -1056,16 +1120,19 @@ termApp : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! {Mut, Div}
 termApp w c lvl =
   case spineOf c Nil of
     (head, args) ->
-      let _ =
+      -- (a constructor's fields are what it gives; what a function applied
+      -- gives is what its body does, but what it is given it may observe as
+      -- often as it likes)
+      let given =
             (case head of
               Opaque u x ->
                 (case (w.wGraph, M.lookup u w.wIndex) of
                   (Nothing, Just to) ->
                     let s = summary w (M.getOr 0 to w.wArities) (somes args) lvl
-                    in setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
-                  _ -> ())
-              _ -> term w head lvl)
-      in termAll w args lvl
+                    in let _ = setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls) in Nothing
+                  _ -> if M.member u (getRef w.wT.ctors) then getRef w.wCredit else Nothing)
+              _ -> let _ = term w head lvl in Nothing)
+      in termAllAt w given args lvl
 
 somes : (cs : List Core) -> List (Maybe Core)
 somes Nil = Nil
@@ -1538,7 +1605,9 @@ walkNodes g arities mentions closed calls lost at =
                    wParams = n,
                    wCalls = calls,
                    wGraph = Just g,
-                   wLost = lost
+                   wLost = lost,
+                   wCredit = newRef (Just 0),
+                   wCorecursive = newRef False
                  }
         in let _ = term w body (g.fgCtx.lvl + n)
         in walkNodes g arities mentions closed calls lost (at + 1))
@@ -2188,7 +2257,7 @@ callOf w g call lvl made =
     then -- (a method of an instance that has nothing to do with the group,
     -- though what it was taken out of has)
     (case call.fcTarget of
-      Field u k -> let _ = termAll w call.fcArgs lvl in True
+      Field u k -> let _ = termAllAt w Nothing call.fcArgs lvl in True
       Whole u -> False)
     else let found =
                (case node g call.fcTarget given of
@@ -2243,7 +2312,7 @@ ownArgs
 ownArgs w args Nil i lvl = Nil
 ownArgs w args (Parameter :: rest) i lvl =
   let arg = nthCore args i
-  in let _ = (case arg of { Just a -> term w a lvl; Nothing -> () })
+  in let _ = (case arg of { Just a -> termAt w Nothing a lvl; Nothing -> () })
   in arg :: ownArgs w args rest (i + 1) lvl
 ownArgs w args (g :: rest) i lvl = ownArgs w args rest (i + 1) lvl
 
