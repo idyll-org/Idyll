@@ -321,7 +321,7 @@ fn by_another(how: How, w: &Written, at: usize) -> Option<String> {
         return None;
     }
     // (a signature may call two things it takes by one name)
-    let mut given: Vec<&str> = words(&args).collect();
+    let mut given: Vec<&str> = words(&args).chain(words(&found)).collect();
     given.sort_unstable();
     given.windows(2).all(|two| two[0] != two[1]).then_some(())?;
     let called = w.put(Span::new(f.start, f.start + name.len()), &g);
@@ -506,6 +506,10 @@ fn renamed(how: How, w: &Written, at: usize) -> Option<Done> {
     let u = pick(from, at)?;
     let old = all.iter().find(|(_, v, binds)| *v == u && *binds).map(|(s, ..)| w.at(*s).to_string())?;
     let upper = old.starts_with(|c: char| c.is_ascii_uppercase());
+    // (which of two a constructor's name is, is told by the types, later)
+    if upper && all.iter().any(|(s, v, binds)| *binds && *v != u && w.at(*s) == old) {
+        return None;
+    }
     // a field is also bound where a pattern has it for a name
     let new = match how {
         Renamed => w.fresh(if upper { "New" } else { "new" }),

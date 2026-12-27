@@ -196,6 +196,10 @@ impl Written {
         // (what the parser made twice of one thing written is one)
         out.sort_by_key(|s| (s.span, s.at.is_none()));
         out.dedup_by_key(|s| s.span);
+        // (nor does a function that names what it is given implicitly stand
+        // anywhere but where the type it is of is: in anything else, that is
+        // given already)
+        out.retain(|s| !self.at(s.span).trim_start_matches(['(', ' ']).starts_with("\\{"));
         let additions = self.additions();
         out.retain(|s| s.span.start < s.span.end && self.stands(s.span) && !additions.iter().any(|a| a.start <= s.span.start && s.span.end <= a.end));
         out
