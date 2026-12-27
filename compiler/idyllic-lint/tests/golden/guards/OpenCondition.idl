@@ -3,13 +3,15 @@
 -- own.
 pick : Bool -> Int -> Int
 pick b n =
-  if (if b then n > 0 else n < 0) then 1
-  else if (case n of
-    0 -> True
-    _ -> False) then 2
-  else if (let m = n + 1 in m > 9) then 3
-  else if n > 5 && (if b then True else False) then 4
-  else 5
+  if (if b then n > 0 else n < 0)
+    then 1
+    else if (case n of
+      0 -> True
+      _ -> False)
+      then 2
+      else if (let m = n + 1 in m > 9)
+        then 3
+        else if n > 5 && (if b then True else False) then 4 else 5
 
 pickAlt : Maybe Int -> Int
 pickAlt m =

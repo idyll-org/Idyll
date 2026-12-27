@@ -6,7 +6,8 @@ pick b n
   | (if b then n > 0 else n < 0) = 1
   | (case n of
     0 -> True
-    _ -> False) = 2
+    _ -> False) =
+    2
   | (let m = n + 1 in m > 9) = 3
   | n > 5 && (if b then True else False) = 4
   | otherwise = 5

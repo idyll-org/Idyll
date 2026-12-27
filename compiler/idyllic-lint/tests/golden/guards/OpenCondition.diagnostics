@@ -1,2 +1,2 @@
 6:3 warning [guards] this `if` chain reads better as guards (fix: safe)
-17:15 warning [guards] this `if` chain reads better as guards (fix: safe)
+19:15 warning [guards] this `if` chain reads better as guards (fix: safe)
