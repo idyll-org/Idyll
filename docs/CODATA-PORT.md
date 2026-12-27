@@ -1,11 +1,12 @@
 # Porting codata and copatterns to IdyllBoot/
 
-*A list of work, all of it still to do: what IdyllBoot/ needs to match the
-Rust compiler's [codata](CODATA.md), file by file. Checked against
-`IdyllBoot/src` on 2026-12-25: it reads no codata at all. `codata` and
-`cocase` are not in `Token.idl` or `Lex.idl`, and nothing after them knows
-the forms; only the Cut it writes and reads has a `cocase`, for functions
-and handlers. When the port has landed, this file can go.*
+*A list of work, nearly all of it still to do: what IdyllBoot/ needs to
+match the Rust compiler's [codata](CODATA.md), file by file. Lexing and
+layout are done (2026-12-27): `codata` and `cocase` are keywords, and
+`cocase` opens a block. Nothing after them knows the forms, so the parser
+refuses any program with either keyword in it; only the Cut it writes and
+reads has a `cocase`, for functions and handlers. When the port has
+landed, this file can go.*
 
 The Rust change is one feature cut across every stage, so the port goes in
 the same order: each stage below can be compared with the Rust compiler's
@@ -28,18 +29,22 @@ Two things change for every program, codata or not, and come first:
   parse error as `(error)`, so the comparisons don't see this, but a pinned
   message does (`tests/decls.rs` pins one, now with `'cocase'`).
 
-## Lexing and layout
+## Lexing and layout (done)
 
-**`Token.idl`, `Lex.idl`.** Two keywords, `codata` and `cocase`, as
-`Token::Codata` and `Token::Cocase` (`compiler/idyllic-lexer/src/token.rs`).
-`lowerKind "codata" = Codata`, `lowerKind "cocase" = Cocase`, and their
-`show`. Destructors are upper case, and need nothing new: `e.D` is `Period`
-then `Upper`, and `T.D` is one `QualUpper` token.
+**`Token.idl`, `Lex.idl`, `lex/Token.scythe`.** Two keywords, `codata` and
+`cocase`, as `Token::Codata` and `Token::Cocase`
+(`compiler/idyllic-lexer/src/token.rs`): `Kind.Codata` and `Kind.Cocase`,
+declared for Scythe's machine. Destructors are upper case, and need
+nothing new: `e.D` is `Period` then `Upper`, and `T.D` is one `QualUpper`
+token.
 
 **`Layout.idl`.** `cocase` heralds a block, as `of` and `where` do: in
-`isHerald`, `Cocase` is open-ended (`herald_of` in
-`compiler/idyllic-layout/src/lib.rs`). The `where` after a `codata`
-declaration is already a herald.
+`isHerald`, as `herald_of` in `compiler/idyllic-layout/src/lib.rs` has it
+open-ended. The `where` after a `codata` declaration is already a herald.
+
+The lexical corners in `tests/boot.rs` have both keywords, as names and as
+keywords, in programs both parsers refuse; one with codata the Rust parser
+reads is a parse corner to add with the syntax below.
 
 ## Syntax
 

@@ -2074,7 +2074,8 @@ by pass, with the counts. Every pass from tokens to Cut agrees, and it builds
 and runs packages; it does not build itself yet.
 
 - [x] **Tokens and layout** (`Lex.idl`, `Layout.idl`): logos's longest
-  match and priorities written out by hand, strings with holes as the Rust
+  match and priorities, as a machine Scythe writes from the Rust lexer's own
+  patterns (`IdyllBoot/lex/Token.scythe`), strings with holes as the Rust
   lexer reads them, and `idyllic-layout` as it is. Every program agrees, token
   for token: the corpus, IdyllBoot/'s own sources and the corners of the
   lexical grammar.

@@ -404,7 +404,6 @@ fn kind_name(t: &Token) -> &'static str {
         Token::Module => "Module",
         Token::Use => "Use",
         Token::Data => "Data",
-        // (not yet a keyword to IdyllBoot/, whose lexer reads it as a name)
         Token::Codata => "Codata",
         Token::Type => "TypeKeyword",
         Token::Let => "Let",
@@ -414,7 +413,6 @@ fn kind_name(t: &Token) -> &'static str {
         Token::Handle => "Handle",
         Token::With => "With",
         Token::Case => "Case",
-        // (as `codata`)
         Token::Cocase => "Cocase",
         Token::And => "And",
         Token::Or => "Or",

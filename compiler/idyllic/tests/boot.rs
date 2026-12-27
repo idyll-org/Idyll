@@ -96,30 +96,20 @@ fn programs() -> Vec<(String, String)> {
     out
 }
 
+/// The tokens, laid out; and each token's span and kind, before the layout,
+/// which the tokens' text alone does not show.
 #[test]
 fn boot_lexes_and_lays_out_as_this_compiler_does() {
-    agree_on(boot(), &["tokens"], &[], &programs(), tokens, |d| d.to_string());
+    lexes_as_this_compiler_does(&programs());
 }
 
-/// The same with the machine Scythe wrote from the Rust lexer's patterns
-/// (`IdyllBoot/lex/Token.scythe`, `Lex.lexedScythe`), run beside the hand
-/// lexer until it replaces it; and each token's kind, by both, which the
-/// tokens' text alone does not show.
-#[test]
-fn boot_lexes_with_scythe_as_this_compiler_does() {
-    let programs = programs();
-    agree_on(boot(), &["tokens-scythe"], &[], &programs, tokens, |d| d.to_string());
-    agree_on(boot(), &["kinds"], &[], &programs, kinds, |d| d.to_string());
-    agree_on(boot(), &["kinds-scythe"], &[], &programs, kinds, |d| d.to_string());
-}
-
-/// The lexical passes, the hand lexer's and Scythe's, laid out and not.
-const LEXICAL_PASSES: &[&str] = &["tokens", "tokens-scythe", "kinds", "kinds-scythe"];
+/// The lexical passes: the tokens laid out, and their kinds not.
+const LEXICAL_PASSES: &[&str] = &["tokens", "kinds"];
 
 /// [`agree_on`] for each of the lexical passes.
 fn lexes_as_this_compiler_does(programs: &[(String, String)]) {
     for pass in LEXICAL_PASSES {
-        let ours = if pass.starts_with("kinds") { kinds } else { tokens };
+        let ours = if *pass == "kinds" { kinds } else { tokens };
         agree_on(boot(), &[pass], &[], programs, ours, |d| d.to_string());
     }
 }
@@ -190,6 +180,13 @@ const LEXICAL_CORNERS: &[&str] = &[
     "'é' 'é '€' '€ '😀' '😀 '\\é' '\\😀 '\\ `é` `x→ `M.é ?é :é \"é \"→ \"a\\é\" `M.`é",
     // newlines of every kind together, and a byte order mark
     "\u{feff}a\x0c\x0cb\r\r\n\n\rc\r\n",
+    // `codata` and `cocase`, keywords, and names that start with them or
+    // hold them; refused, as a program with either in it is, until IdyllBoot/
+    // reads codata (docs/CODATA-PORT.md)
+    "codata codatas codata' codata_ cocase cocases cocase' _cocase Codata Cocase co data co case M.codata M.Codata M.Cocase x.codata x.Cocase `codata` `M.cocase` ?codata ?cocase",
+    // as names, refused; and `cocase` opening a block, as `of` does, laid
+    // out, braced, empty, and in brackets
+    "codata = 1\nf cocase = cocase\nrecord R = { codata : Int, cocase : Int }\nx = cocase\n  Head -> 1\n  Tail n -> x\ny = cocase { Head -> 2 }\nz = cocase\nw = (cocase\n  Head -> 3)\ncodata S where\n  Head : S -> Int\nv = s.Head",
 ];
 
 /// What the corpus has few of: the ways a program is refused (attributes
