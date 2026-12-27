@@ -1661,3 +1661,8 @@ handler e i n =
 term : P Term
 term e i n =
   (choice (lambda :: letBox :: letExpr :: caseExpr :: conditional :: handler :: orElse piTelescope arrow :: Nil)) e i n
+
+-- Whether `op` groups to the right, by `table` (see `Depth`).
+@pub
+groupsRight : (op : String) -> (table : List (String, Fixity)) -> Bool
+groupsRight op table = case assocOf (fixityOf op table) of { Right -> True; _ -> False }

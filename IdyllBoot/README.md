@@ -14,7 +14,7 @@ come here (*front/'s features, to port*, below).
 | --- | --- | --- |
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
-| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
+| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl`, `Depth.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); on 15 programs nested deeper than it takes, each refused; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 138 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 204 corners (36 of them views and match patterns, 21 natural numbers in types, 42 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 95 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close, 35 those the audit's fixes close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
@@ -28,7 +28,7 @@ come here (*front/'s features, to port*, below).
 tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
-with it), 156 corners of lexing and parsing, 110 of renaming, those 110
+with it), 171 corners of lexing and parsing, 110 of renaming, those 110
 with 28 more of dependency order, and 200 of checking; 29 of checking as
 Std, with Std's 79 modules; Std, as a package; 95 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
@@ -155,6 +155,15 @@ fixities read off the file's tokens first (`declared`). The tree
 (`Syntax.idl`) is written out as `tests/support/differential.rs`'s
 `w::program` writes the
 Rust one (`Dump.idl`).
+
+A program nested deeper than the passes after the parser can recurse on
+is refused, as the Rust parser refuses it (`depth.rs`): first on the
+tokens, by an upper bound of how deep the parser would go (brackets, and
+since the innermost one's last separator what nests without them:
+`if`, `\`, `let`, `case`, an arrow, an operator that groups to the right);
+then on the tree, where an operator chain, an application's arguments and
+a sequence's elements each nest in the one before (`Depth.idl`). Neither
+recurses on the program.
 
 What the lexer or the layout reports makes the dump `(error)`, as the
 Rust side's does, so both now count what is wrong: error tokens, a string's

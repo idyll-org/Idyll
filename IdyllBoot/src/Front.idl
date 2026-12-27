@@ -5,7 +5,8 @@ use Lex (lexed, Lexed)
 use Layout (laidOut)
 use Token (Kind, Tok)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
-use Parse (Env, Fixity, declared, negatives)
+use Parse (Env, Fixity, declared, negatives, groupsRight)
+use Depth as D
 use Parse.Res.*
 use Items (top, build)
 use Cfg (Cfg)
@@ -68,12 +69,18 @@ parsedWith cfg table src =
          in let fixities = (case table of { Just t -> t; Nothing -> declared src written })
          in let env =
                   Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
-         in case top env 0 0 of
-           No -> Refused
-           Yes ats j n ->
-             if n > 0
-               then Refused
-               else (case build cfg ats False of { Just p -> Parsed p; Nothing -> Refused })
+         in -- what would nest the parser deeper than the passes after it can
+         -- go is refused, and not parsed; and so is what, parsed, nests
+         -- deeper than that (see `Depth`)
+         if D.tooDeepToParse src written (\(op : String) -> groupsRight op fixities)
+           then Refused
+           else case top env 0 0 of
+             No -> Refused
+             Yes ats j n ->
+               if n > 0
+                 then Refused
+                 else (case build cfg ats False of {
+                   Just p -> if D.tooDeep p then Refused else Parsed p; Nothing -> Refused })
 
 -- The tokens of `src`, laid out, newlines left out: what the fixities it
 -- declares and the macros it calls are read from.

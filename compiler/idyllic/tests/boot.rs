@@ -331,13 +331,41 @@ fn boot_lexes_the_corners_as_this_compiler_does() {
     agree_on(boot(), &["tokens"], &[], &programs, tokens, |d| d.to_string());
 }
 
+/// Programs nested deeper than the parser takes (`limits.rs`): by brackets,
+/// by what nests without them, and by what only the program parsed nests
+/// (an operator chain, an application's arguments, a sequence's elements);
+/// each refused.
+fn deep_corners() -> Vec<String> {
+    let n = 24_500;
+    let many = |s: &str, sep: &str| vec![s; n].join(sep);
+    vec![
+        format!("#[{}]", many("1", ", ")),
+        format!("#[{};]", many("1", "; ")),
+        many("1", "+"),
+        format!("{}::Nil", many("1", "::")),
+        format!("{}1{}", "if True then ".repeat(n), " else 2".repeat(n)),
+        format!("f : Int -> Int\nf x = x\n\n{}1{}", "f (".repeat(n), ")".repeat(n)),
+        format!("f x = x\n\nf{}", " 1".repeat(n)),
+        format!("{}1{}", "#[".repeat(n), "]".repeat(n)),
+        format!("\"{}\"", "${1}".repeat(n)),
+        format!("{}1{}", "\"${".repeat(n), "}\"".repeat(n)),
+        format!("{}1{}", "(".repeat(n), ")".repeat(n)),
+        format!("{}x", "\\x -> ".repeat(n)),
+        format!("{}x", "let x = 1 in ".repeat(n)),
+        many("\"a\"", " ++ "),
+        format!("f : List Int -> Int\nf ({}xs) = 1\nf _ = 0\n\nf []", "x :: ".repeat(n)),
+    ]
+}
+
 #[test]
 fn boot_parses_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> = LEXICAL_CORNERS
         .iter()
         .chain(PARSE_CORNERS)
+        .map(|src| src.to_string())
+        .chain(deep_corners())
         .enumerate()
-        .map(|(i, src)| (format!("corner-{i:02}"), src.to_string()))
+        .map(|(i, src)| (format!("corner-{i:02}"), src))
         .collect();
     agree_on(boot(), &["parse", "--cfg", cfg_key()], &[], &programs, parsed, |d| d.to_string());
 }
