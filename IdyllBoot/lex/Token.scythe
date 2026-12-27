@@ -1,0 +1,100 @@
+-- Idyll's tokens, declared for Scythe (https://github.com/idyll-org/scythe):
+-- the source of `src/LexMachine.idl`, which `scripts/lexer.sh` writes from
+-- it. Each pattern is the Rust lexer's (`compiler/idyllic-lexer/src/token.rs`)
+-- as it is written there, read over characters (`@utf8`), as logos reads it.
+--
+-- logos takes the longest match and, of two as long, the pattern of higher
+-- priority; Scythe takes the one declared first. So the variants are in
+-- priority order -- comments, keywords and punctuation before the names and
+-- operators they are also -- and `@strict` holds the order to logos's
+-- priorities: the generator refuses a declaration in which the two would
+-- choose differently anywhere. The `@priority`s are token.rs's.
+--
+-- Where a Rust variant has several patterns, each is a variant here, and
+-- `Lex.kindOf` maps them all to the one `Token.Kind`:
+--
+--   UnclosedString, UnclosedChar, Quote, EmptyChar   Error
+--   Bin, Oct, Hex, Dec                               Int
+--   InfinitySign, InfinityWord                       Infinity
+--
+-- Every other variant is the `Token.Kind` of its name. Not here: the pieces
+-- of a string with holes, which `Lex` reads by hand as the Rust lexer does,
+-- and the virtual tokens the layout pass makes. The type is `Lexeme`, not
+-- `Token.Kind` itself: one variant to a pattern, `@strict` weighs each
+-- pattern at its own priority (an alternation of several is weighed at the
+-- least of them), and `Token.Kind` stays as it is while the hand lexer is
+-- the one every pass uses.
+--
+-- `codata` and `cocase` are keywords to the Rust lexer and not yet to
+-- IdyllBoot's, so they are not declared here: they are names, as the hand
+-- lexer has them.
+
+@derive(Lexer, PartialEq)
+@skip("[ \\t\\x05\\x0b]+")
+@utf8
+@strict
+@runtime("Scythe.Scan")
+@entry("next")
+@entry("reach")
+data Lexeme
+  = @regex("--[^\\n\\r\\x0c]*") @skip Comment
+  | @regex("\"([^\"\\\\\\n\\r\\x0c]|\\\\[^\\n\\r\\x0c])*") UnclosedString
+  | @regex("'([^'\\\\\\n\\r\\x0c]|\\\\[^\\n\\r\\x0c]|\\\\[xuU][0-9A-Fa-f{}]+)") UnclosedChar
+  | @token("'") Quote
+  | @token("''") EmptyChar
+  | @regex("\\r\\n|\\n|\\r|\\x0c") Newline
+  | @regex("[A-Z][A-Za-z0-9_']*(\\.[A-Z][A-Za-z0-9_']*)+") QualUpper
+  | @regex("[A-Z][A-Za-z0-9_']*(\\.[A-Z][A-Za-z0-9_']*)*\\.[_a-z][A-Za-z0-9_']*") QualLower
+  | @regex("`[A-Za-z_][A-Za-z0-9_']*(\\.[A-Za-z_][A-Za-z0-9_']*)*`") Backtick
+  | @regex("\\?[_a-z][A-Za-z0-9_']*") Goal
+  | @regex(":[!$%&*+./<=>?@|\\\\~:^\\-]+") @priority(3) ConOp
+  | @regex("0b[01]+") Bin
+  | @regex("0o[0-7]+") Oct
+  | @regex("0x[0-9A-Fa-f]+") Hex
+  | @regex("[1-9][0-9]*|0") Dec
+  | @regex("[0-9]+\\.[0-9]+") Float
+  | @regex("\"([^\"\\\\\\n\\r\\x0c]|\\\\[^\\n\\r\\x0c])*\"") Str
+  | @regex("'([^'\\\\\\n\\r\\x0c]|\\\\[^\\n\\r\\x0c]|\\\\[xuU][0-9A-Fa-f{}]+)'") Char
+  | @token("(") LParen
+  | @token(")") RParen
+  | @token("{") LBrace
+  | @token("}") RBrace
+  | @token("[") LBracket
+  | @token("]") RBracket
+  | @token("!") Bang
+  | @token("#") Hash
+  | @token("\\") BackSlash
+  | @token(":") Colon
+  | @token(";") Semi
+  | @token(",") Comma
+  | @token(".") Period
+  | @token("=") Eq
+  | @token("<-") LArrow
+  | @token("->") RArrow
+  | @token("=>") RFatArrow
+  | @token("|") Bar
+  | @token("_") Underscore
+  | @token("@") At
+  | @token("∞") InfinitySign
+  | @token("inf") InfinityWord
+  | @token("mod") Mod
+  | @token("module") Module
+  | @token("use") Use
+  | @token("data") Data
+  | @token("Type") TypeKeyword
+  | @token("let") Let
+  | @token("in") In
+  | @token("where") Where
+  | @token("effect") Effect
+  | @token("handle") Handle
+  | @token("with") With
+  | @token("case") Case
+  | @token("and") And
+  | @token("or") Or
+  | @token("of") Of
+  | @token("if") If
+  | @token("then") Then
+  | @token("else") Else
+  | @regex("[A-Z][A-Za-z0-9_']*") @priority(1) Upper
+  | @regex("[_a-z][A-Za-z0-9_']*") @priority(1) Lower
+  | @regex("[!$%&*+./<=>?@|\\\\~:^\\-]+") @priority(1) Op

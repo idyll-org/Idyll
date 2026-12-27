@@ -28,6 +28,13 @@
 --   * a string with a hole in it, `"a ${x} b"`, is read by hand, as the
 --     Rust lexer reads it, and the text of each hole lexed again.
 --
+-- Beside it is the same lexer with the machine not written by hand but by
+-- Scythe, an Idyll port of logos, from a declaration of the Rust lexer's
+-- patterns (`lex/Token.scythe`, written out as `LexMachine`):
+-- `lexedScythe`. The holes are read by the same hand code. The two run side
+-- by side, each held to the Rust lexer, until the machine replaces the hand
+-- one.
+--
 -- Nothing fails: what no rule starts with is an error token of one
 -- character, and lexing goes on after it. What went wrong is counted, not
 -- said yet: an error token, and a string with a hole that never closes or
@@ -38,6 +45,9 @@ use Token (Kind, Tok)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
+use Std.Bool (not)
+use LexMachine (Lexeme, nextLexeme, reachLexeme)
+use Scythe.Scan as Scan
 
 -- ---------------------------------------------------------------------------
 -- Bytes
@@ -323,9 +333,6 @@ holeEnd s open i depth =
                    else holeEnd s open (i + 1) depth
             else holeEnd s open (i + 1) depth
 
-not : (b : Bool) -> Bool
-not b = if b then False else True
-
 isWordByte : (b : Int) -> Bool
 isWordByte b = isDigit b or isUpper b or (b >= 97 and b <= 122) or b == 95
 
@@ -356,19 +363,22 @@ isBlankText s i end =
            else False
 
 -- A string read by hand, as its pieces and the tokens of its holes, each
--- hole's text lexed again on its own.
+-- hole's text lexed again on its own, by `again` (the text, where it starts
+-- in the source, and the tokens so far).
 pieces
-   : (s : String)
+   : (again : (t : String) -> (base : Int) -> (out : Lexed) -> Lexed ! Div)
+  -> (s : String)
   -> (base : Int)
   -> (start : Int)
   -> (read : Read)
   -> (out : Lexed)
   -> Lexed ! Div
-pieces s base start (Read.Read end closed holes) out =
-  piecesFrom s base end closed holes 0 start out
+pieces again s base start (Read.Read end closed holes) out =
+  piecesFrom again s base end closed holes 0 start out
 
 piecesFrom
-   : (s : String)
+   : (again : (t : String) -> (base : Int) -> (out : Lexed) -> Lexed ! Div)
+  -> (s : String)
   -> (base : Int)
   -> (end : Int)
   -> (closed : Bool)
@@ -377,7 +387,7 @@ piecesFrom
   -> (from : Int)
   -> (out : Lexed)
   -> Lexed ! Div
-piecesFrom s base end closed holes k from out =
+piecesFrom again s base end closed holes k from out =
   case V.get holes k of
     Nothing ->
       let last = push out (Tok { kind = InterpEnd, start = base + from, stop = base + end })
@@ -394,11 +404,11 @@ piecesFrom s base end closed holes k from out =
       in let out3 =
                if isBlankText s open close
                  then push out2 hole
-                 else lexFrom (stringSlice s open close) (base + open) 0 out2
+                 else again (stringSlice s open close) (base + open) out2
       in -- a `${` never closed: the string ends with it
       if k + 1 == V.len holes and close >= stringByteLength s
         then wrong out3
-        else piecesFrom s base end closed holes (k + 1) close out3
+        else piecesFrom again s base end closed holes (k + 1) close out3
 
 -- ---------------------------------------------------------------------------
 -- The lexer
@@ -431,10 +441,16 @@ lex src = (lexed src).toks
 -- character literal, is something wrong (`directionControls`).
 @pub
 lexed : (src : String) -> Lexed ! Div
-lexed src =
-  let from = if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0
-  in let out = lexFrom src 0 from (Lexed { toks = V.empty, errors = 0 })
-  in { out | errors = out.errors + directionControls src out.toks }
+lexed src = directed src (lexFrom src 0 (bomEnd src) (Lexed { toks = V.empty, errors = 0 }))
+
+-- Past the byte order mark at the start, if there is one.
+bomEnd : (src : String) -> Int
+bomEnd src = if byte src 0 == 239 and byte src 1 == 187 and byte src 2 == 191 then 3 else 0
+
+-- The tokens of `src`, and as wrong as well each character in them that
+-- changes the direction text is shown in.
+directed : (src : String) -> (out : Lexed) -> Lexed ! Div
+directed src out = { out | errors = out.errors + directionControls src out.toks }
 
 -- Whether the character at `i` changes the direction text is shown in:
 -- U+202A to U+202E (E2 80 AA-AE, embeddings and overrides) and U+2066 to
@@ -493,11 +509,16 @@ lexFrom s base i out =
                  in case interpolated s i of
                    Just (Read.Read end closed holes) ->
                      let after = if plain.stop > end then plain.stop else end
-                     in lexFrom s base after (pieces s base i (Read.Read end closed holes) out)
+                     in lexFrom s base after (pieces lexAgain s base i (Read.Read end closed holes) out)
                    Nothing -> taken s base plain out
             else if b == 45 and byte s (i + 1) == 45
               then lexFrom s base (comment s i) out
               else taken s base (tokenAt s i b) out
+
+-- The tokens of a hole's text `s`, which starts at byte `base` of the
+-- source, after `out`.
+lexAgain : (s : String) -> (base : Int) -> (out : Lexed) -> Lexed ! Div
+lexAgain s base out = lexFrom s base 0 out
 
 -- A token, put after `out`, and lexing on from its end.
 taken : (s : String) -> (base : Int) -> (t : Tok) -> (out : Lexed) -> Lexed ! Div
@@ -554,3 +575,144 @@ tokenAt s i b =
 
 one : (k : Kind) -> (i : Int) -> Tok
 one k i = Tok { kind = k, start = i, stop = i + 1 }
+
+-- ---------------------------------------------------------------------------
+-- The lexer Scythe wrote
+-- ---------------------------------------------------------------------------
+
+-- `lexed`, with each token read by the machine Scythe wrote from the Rust
+-- lexer's patterns (`LexMachine`) rather than by the hand lexer above.
+@pub
+lexedScythe : (src : String) -> Lexed ! Div
+lexedScythe src =
+  directed src (scytheFrom src 0 (bomEnd src) (Lexed { toks = V.empty, errors = 0 }))
+
+-- The tokens of `s` from byte `i`, after `out`; `s` starts at byte `base`
+-- of the source, as a hole's text does. Where no pattern matches, an error
+-- as far as the machine read, as logos makes one: at least one character,
+-- and never part of one.
+scytheFrom : (s : String) -> (base : Int) -> (i : Int) -> (out : Lexed) -> Lexed ! Div
+scytheFrom s base i out =
+  case nextLexeme s i of
+    Ok Nothing -> out
+    Ok (Just l) -> scytheToken s base (Scan.token l) (Scan.start l) (Scan.stop l) out
+    Err e ->
+      let at = Scan.errorAt e
+      in scytheTaken s base (Tok { kind = Error, start = at, stop = unexpectedEnd s at }) out
+
+-- A token the machine found from `start` to `stop`: a string with a hole
+-- in it is read again by hand, from its quote, as the Rust lexer reads it.
+scytheToken
+   : (s : String)
+  -> (base : Int)
+  -> (l : Lexeme)
+  -> (start : Int)
+  -> (stop : Int)
+  -> (out : Lexed)
+  -> Lexed ! Div
+scytheToken s base l start stop out =
+  case holed s start of
+    Just read ->
+      let after = readEnd read
+          resume = if stop > after then stop else after
+      in scytheFrom s base resume (pieces scytheAgain s base start read out)
+    Nothing -> scytheTaken s base (Tok { kind = kindOf l, start = start, stop = stop }) out
+
+-- The string with a hole in it whose quote is at `start`, read by hand;
+-- nothing for a string without one, or any other token.
+holed : (s : String) -> (start : Int) -> Maybe Read ! Div
+holed s start
+  | byte s start == 34 = interpolated s start
+  | otherwise = Nothing
+
+-- Where a string read by hand ends.
+readEnd : (read : Read) -> Int
+readEnd (Read.Read end _ _) = end
+
+-- The tokens of a hole's text `s`, which starts at byte `base` of the
+-- source, after `out`.
+scytheAgain : (s : String) -> (base : Int) -> (out : Lexed) -> Lexed ! Div
+scytheAgain s base out = scytheFrom s base 0 out
+
+-- A token, put after `out`, and lexing on from its end.
+scytheTaken : (s : String) -> (base : Int) -> (t : Tok) -> (out : Lexed) -> Lexed ! Div
+scytheTaken s base t out =
+  scytheFrom s base t.stop (push out (Tok {
+    kind = t.kind,
+    start = base + t.start,
+    stop = base + t.stop
+  }))
+
+-- Where the error that starts at `at` ends: where the machine stopped,
+-- past at least one byte, and on to the end of the character it is in.
+unexpectedEnd : (s : String) -> (at : Int) -> Int ! Div
+unexpectedEnd s at = let read = reachLexeme s at in boundary s (if read > at then read else at + 1)
+
+-- `i`, or past the bytes from it that go on a character begun before it.
+boundary : (s : String) -> (i : Int) -> Int ! Div
+boundary s i = let b = byte s i in if b >= 128 and b < 192 then boundary s (i + 1) else i
+
+-- What each pattern of the declaration is a token of. (A comment is
+-- skipped, never a token.)
+kindOf : (l : Lexeme) -> Kind
+kindOf Lexeme.Comment = Error
+kindOf Lexeme.UnclosedString = Error
+kindOf Lexeme.UnclosedChar = Error
+kindOf Lexeme.Quote = Error
+kindOf Lexeme.EmptyChar = Error
+kindOf Lexeme.Newline = Newline
+kindOf Lexeme.QualUpper = QualUpper
+kindOf Lexeme.QualLower = QualLower
+kindOf Lexeme.Backtick = Backtick
+kindOf Lexeme.Goal = Goal
+kindOf Lexeme.ConOp = ConOp
+kindOf Lexeme.Bin = Kind.Int
+kindOf Lexeme.Oct = Kind.Int
+kindOf Lexeme.Hex = Kind.Int
+kindOf Lexeme.Dec = Kind.Int
+kindOf Lexeme.Float = Kind.Float
+kindOf Lexeme.Str = Str
+kindOf Lexeme.Char = Kind.Char
+kindOf Lexeme.LParen = LParen
+kindOf Lexeme.RParen = RParen
+kindOf Lexeme.LBrace = LBrace
+kindOf Lexeme.RBrace = RBrace
+kindOf Lexeme.LBracket = LBracket
+kindOf Lexeme.RBracket = RBracket
+kindOf Lexeme.Bang = Bang
+kindOf Lexeme.Hash = Hash
+kindOf Lexeme.BackSlash = BackSlash
+kindOf Lexeme.Colon = Colon
+kindOf Lexeme.Semi = Semi
+kindOf Lexeme.Comma = Comma
+kindOf Lexeme.Period = Period
+kindOf Lexeme.Eq = Eq
+kindOf Lexeme.LArrow = LArrow
+kindOf Lexeme.RArrow = RArrow
+kindOf Lexeme.RFatArrow = RFatArrow
+kindOf Lexeme.Bar = Bar
+kindOf Lexeme.Underscore = Underscore
+kindOf Lexeme.At = At
+kindOf Lexeme.InfinitySign = Infinity
+kindOf Lexeme.InfinityWord = Infinity
+kindOf Lexeme.Mod = Mod
+kindOf Lexeme.Module = Module
+kindOf Lexeme.Use = Use
+kindOf Lexeme.Data = Data
+kindOf Lexeme.TypeKeyword = TypeKeyword
+kindOf Lexeme.Let = Let
+kindOf Lexeme.In = In
+kindOf Lexeme.Where = Where
+kindOf Lexeme.Effect = Kind.Effect
+kindOf Lexeme.Handle = Handle
+kindOf Lexeme.With = With
+kindOf Lexeme.Case = Case
+kindOf Lexeme.And = And
+kindOf Lexeme.Or = Or
+kindOf Lexeme.Of = Of
+kindOf Lexeme.If = If
+kindOf Lexeme.Then = Then
+kindOf Lexeme.Else = Else
+kindOf Lexeme.Upper = Upper
+kindOf Lexeme.Lower = Lower
+kindOf Lexeme.Op = Op

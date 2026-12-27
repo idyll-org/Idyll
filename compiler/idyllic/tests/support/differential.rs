@@ -343,6 +343,88 @@ pub fn tokens(src: &str) -> String {
         .join(" ")
 }
 
+/// The tokens of `src` as the lexer reads them, not laid out: each as the
+/// bytes it covers and its kind, `start-stop:Kind`, by the name `IdyllBoot/`'s
+/// `Token.Kind` gives it (`IdyllBoot kinds`). Bytes, not text: a newline's
+/// text would end the dump's line.
+pub fn kinds(src: &str) -> String {
+    idyllic_lexer::tokenize(src)
+        .tokens
+        .iter()
+        .map(|t| format!("{}-{}:{}", t.span.start, t.span.end, kind_name(&t.node)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A token's kind, by the name of `IdyllBoot/`'s `Token.Kind` for it.
+fn kind_name(t: &Token) -> &'static str {
+    match t {
+        Token::Error => "Error",
+        Token::Newline => "Newline",
+        Token::UpperIdent(_) => "Upper",
+        Token::QualUpper(_) => "QualUpper",
+        Token::QualLower(_) => "QualLower",
+        Token::LowerIdent(_) => "Lower",
+        Token::OpIdent(_) => "Op",
+        Token::BacktickIdent(_) => "Backtick",
+        Token::Goal(_) => "Goal",
+        Token::ConOpIdent(_) => "ConOp",
+        Token::Int(_) => "Int",
+        Token::Float(_) => "Float",
+        Token::Str(_) => "Str",
+        Token::InterpStart(_) => "InterpStart",
+        Token::InterpMid(_) => "InterpMid",
+        Token::InterpEnd(_) => "InterpEnd",
+        Token::Char(_) => "Char",
+        Token::LParen => "LParen",
+        Token::RParen => "RParen",
+        Token::LBrace => "LBrace",
+        Token::RBrace => "RBrace",
+        Token::LBracket => "LBracket",
+        Token::RBracket => "RBracket",
+        Token::VLBrace => "VLBrace",
+        Token::VRBrace => "VRBrace",
+        Token::VSemi => "VSemi",
+        Token::Bang => "Bang",
+        Token::Hash => "Hash",
+        Token::BackSlash => "BackSlash",
+        Token::Colon => "Colon",
+        Token::Semi => "Semi",
+        Token::Comma => "Comma",
+        Token::Period => "Period",
+        Token::Eq => "Eq",
+        Token::LArrow => "LArrow",
+        Token::RArrow => "RArrow",
+        Token::RFatArrow => "RFatArrow",
+        Token::Bar => "Bar",
+        Token::Underscore => "Underscore",
+        Token::At => "At",
+        Token::Infinity => "Infinity",
+        Token::Mod => "Mod",
+        Token::Module => "Module",
+        Token::Use => "Use",
+        Token::Data => "Data",
+        // (not yet a keyword to IdyllBoot/, whose lexer reads it as a name)
+        Token::Codata => "Codata",
+        Token::Type => "TypeKeyword",
+        Token::Let => "Let",
+        Token::In => "In",
+        Token::Where => "Where",
+        Token::Effect => "Effect",
+        Token::Handle => "Handle",
+        Token::With => "With",
+        Token::Case => "Case",
+        // (as `codata`)
+        Token::Cocase => "Cocase",
+        Token::And => "And",
+        Token::Or => "Or",
+        Token::Of => "Of",
+        Token::If => "If",
+        Token::Then => "Then",
+        Token::Else => "Else",
+    }
+}
+
 /// What this compiler's parser makes of `src`, written out.
 pub fn parsed(src: &str) -> String {
     parsed_cfg(src, &harness_cfg())

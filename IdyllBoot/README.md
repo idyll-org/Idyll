@@ -12,7 +12,7 @@ come here (*front/'s features, to port*, below).
 
 | Pass | Module | Status |
 | --- | --- | --- |
-| Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
+| Tokens | `Token.idl`, `Lex.idl`; beside it `LexMachine.idl` and `Scythe/Scan.idl`, written by Scythe from `lex/Token.scythe` | done: agrees with `idyllic-lexer` on every program, by its tokens and their kinds; Scythe's machine, run beside the hand lexer, agrees on every one too |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl`, `Depth.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); on 15 programs nested deeper than it takes, each refused; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 35 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
@@ -63,6 +63,8 @@ written the same way, with the harness in `tests/support/differential.rs`.
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
 cd IdyllBoot && idyll run -- tokens ../examples/Hello/src/Main.idl
+cd IdyllBoot && idyll run -- tokens-scythe ../examples/Hello/src/Main.idl   # lexed by Scythe's machine
+cd IdyllBoot && idyll run -- kinds ../examples/Hello/src/Main.idl           # and kinds-scythe
 cd IdyllBoot && idyll run -- parse ../examples/Hello/src/Main.idl
 cd IdyllBoot && idyll run -- rename --with $PWD/Std.txt $PWD/../examples/Hello/src/Main.idl
 cd IdyllBoot && idyll run -- scc --with $PWD/Std.txt $PWD/../examples/Hello/src/Main.idl
@@ -128,6 +130,44 @@ A token is its kind and its span (`Tok`); what a literal holds is read
 from the source when it is wanted. What went wrong is not said yet, only
 gone past as the Rust lexer goes past it: an error token, and lexing goes
 on.
+
+### Scythe
+
+The hand lexer is to be replaced by a machine written by
+[Scythe](https://github.com/idyll-org/scythe), an Idyll port of logos, from
+the Rust lexer's own patterns. For now the two run side by side:
+
+- `lex/Token.scythe` declares the tokens: each pattern of
+  `compiler/idyllic-lexer/src/token.rs` as it is written there, read over
+  characters (`@utf8`), as logos reads it. Scythe takes the first declared
+  of two matches as long where logos takes the one of higher priority, so
+  the patterns are in priority order, and `@strict` makes the generator
+  refuse the declaration if the two rules would differ anywhere. A Rust
+  variant with several patterns is several here (`Lex.kindOf` maps them
+  back), and the pieces of a string with holes are not declared: they are
+  read by hand, as the Rust lexer reads them.
+- `src/LexMachine.idl` is the machine, written by Scythe's generator and
+  checked in: `scripts/lexer.sh` writes it again, and `scripts/lexer.sh
+  --check` says whether it is what the declaration makes. They need
+  `idyll`, git and the network, which `cargo test` does not have, so the
+  tests do not run them. Scythe is pinned at
+  `175d53967d67ea020cf9efa570aaff4d6edad8a1`; move the pin in
+  `scripts/lexer.sh`, here and in `LexMachine.idl`'s header (which the
+  script writes) together.
+- `src/Scythe/Scan.idl` is the few pieces of Scythe's runtime the machine
+  calls, copied, so that IdyllBoot needs nothing but Std. Scythe is MIT or
+  Apache-2.0, at your option, as logos is: its notice and both licences are
+  beside it (`src/Scythe/COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`).
+- `Lex.lexedScythe` lexes with the machine (`nextLexeme`), the holes of a
+  string read by the hand lexer's code, and an error where no pattern
+  matches is as far as the machine read (`reachLexeme`), rounded up to a
+  whole character, as logos makes it. `IdyllBoot tokens-scythe` and
+  `kinds-scythe` dump what it makes, `tokens` and `kinds` what the hand
+  lexer makes, and the tests hold all four to the Rust lexer (`kinds` is
+  each token's span and kind, before the layout).
+
+`codata` and `cocase` are keywords to the Rust lexer and names to both of
+IdyllBoot's: `Token.Kind` has neither yet.
 
 ## The layout
 

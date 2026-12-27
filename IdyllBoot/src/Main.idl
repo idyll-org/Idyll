@@ -4,6 +4,14 @@
 -- (`compiler/idyllic/tests/boot.rs`):
 --
 --   IdyllBoot tokens FILES...    each file's tokens, laid out
+--   IdyllBoot tokens-scythe FILES...
+--                                the same, lexed by the machine Scythe
+--                                wrote (`Lex.lexedScythe`)
+--   IdyllBoot kinds FILES...     each file's tokens as the lexer reads them,
+--                                not laid out, each as the bytes it covers
+--                                and its kind, `start-stop:Kind`
+--   IdyllBoot kinds-scythe FILES...
+--                                the same, lexed by the machine Scythe wrote
 --   IdyllBoot parse FILES...     each file's program, as the parser reads it
 --   IdyllBoot rename --with MANIFEST FILES...
 --                                each file's program renamed, as the root
@@ -93,9 +101,9 @@
 --                  are each beside their file, as the manifest names it.
 --   --with MANIFEST, --std   as above
 
-use Lex (lex, lexed, Lexed)
+use Lex (lex, lexed, lexedScythe, Lexed)
 use Layout (layout, laidOut, St)
-use Token (Kind, Tok)
+use Token (Kind, Tok, kindName)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
 use Parse (Env, declared, negatives)
 use Parse.Res.*
@@ -123,6 +131,7 @@ use Build (Ready, ready, cutCase)
 use Run (buildPackage, runPackage, runCase)
 use Driver (manifestCase, semverCase, lockCase, workspaceCase, resolveCase)
 use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
 use Std.String as S
 
 -- A token as the dumps write it: its text, the virtual ones as «{» «;» «}».
@@ -137,7 +146,42 @@ shown src t =
 -- The tokens of `src`, laid out, a space between each two.
 @pub
 tokensDump : (src : String) -> String ! Div
-tokensDump src = S.join " " (V.toList (V.map (shown src) (layout src (lex src))))
+tokensDump src = laidDump src (lex src)
+
+-- The same, lexed by the machine Scythe wrote.
+tokensScytheDump : (src : String) -> String ! Div
+tokensScytheDump src = laidDump src (lexedScythe src).toks
+
+-- The tokens `toks` of `src`, laid out, a space between each two.
+laidDump : (src : String) -> (toks : Vector Tok) -> String ! Div
+laidDump src toks = layout src toks |> V.map (shown src) |> spaced
+
+-- The tokens of `src` as the lexer reads them, each as the bytes it covers
+-- and its kind, `start-stop:Kind`, a space between each two. (Bytes and not
+-- text: a newline's text would end the dump's line.)
+kindsDump : (src : String) -> String ! Div
+kindsDump src = kindsOf (lex src)
+
+-- The same, lexed by the machine Scythe wrote.
+kindsScytheDump : (src : String) -> String ! Div
+kindsScytheDump src = kindsOf (lexedScythe src).toks
+
+kindsOf : (toks : Vector Tok) -> String ! Div
+kindsOf toks =
+  spaced (V.map (\(t : Tok) ->
+    showInt t.start ++ "-" ++ showInt t.stop ++ ":" ++ kindName t.kind) toks)
+
+-- `parts`, a space between each two. Joined by halves, so that each byte
+-- is copied once for each halving rather than once for each part before
+-- it, as a join from one end does: a file of many tokens is many parts.
+spaced : (parts : Vector String) -> String ! Div
+spaced parts = spacedIn parts 0 (V.len parts)
+
+spacedIn : (parts : Vector String) -> (lo : Int) -> (hi : Int) -> String ! Div
+spacedIn parts lo hi
+  | hi - lo <= 0 = ""
+  | hi - lo == 1 = V.getOr "" parts lo
+  | otherwise = let mid = (lo + hi) / 2 in spacedIn parts lo mid ++ " " ++ spacedIn parts mid hi
 
 -- `src` parsed, written out; `(error)` if the lexer, the layout or the
 -- parser has anything to say, as the tests write a program the Rust parser
@@ -199,7 +243,7 @@ dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
 usage =
-  "usage: IdyllBoot (tokens | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types | link | lower | held) [--cfg KEY] [--dir DIR] --with MANIFEST [--with MANIFEST] FILES... | IdyllBoot types --std --with MANIFEST FILES... | IdyllBoot package --with MANIFEST MANIFESTS..."
+  "usage: IdyllBoot (tokens | tokens-scythe | kinds | kinds-scythe | parse) [--cfg KEY] FILES... | IdyllBoot (rename | scc | types | link | lower | held) [--cfg KEY] [--dir DIR] --with MANIFEST [--with MANIFEST] FILES... | IdyllBoot types --std --with MANIFEST FILES... | IdyllBoot package --with MANIFEST MANIFESTS..."
 
 -- The options after the pass.
 record Opts = { oCfg : Cfg, oDir : Maybe String, oWith : List String, oStd : Bool, oBad : Bool }
@@ -238,6 +282,9 @@ badUsage u = let _ = putErr (usage ++ "\n") in exit 2
 
 run : (pass : String) -> (o : Opts) -> (files : List String) -> () ! Eff
 run "tokens" o files = dumpAll tokensDump files
+run "tokens-scythe" o files = dumpAll tokensScytheDump files
+run "kinds" o files = dumpAll kindsDump files
+run "kinds-scythe" o files = dumpAll kindsScytheDump files
 run "parse" o files = dumpAll (parseDump o.oCfg) files
 run "rename" o files =
   withDeps o False (\(deps : List Package) -> dumpAll (renameDump o deps) files)
