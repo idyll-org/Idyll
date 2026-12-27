@@ -1014,7 +1014,7 @@ const TYPE_CORNERS: &[&str] = &[
     "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop n (h3 acc)\n1",
     // a recursion found wrong is not also said to go on; one that says
     // nothing, with a parameter left to its body, is
-    "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
+    "loop : Int -> Int ! Div\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
     // a handler's clause's parameters annotated, each held to its
     // operation's type and grade as a lambda's binder is to the function
     // type wanted: as it says, dropped where it allows it, the return
@@ -2239,6 +2239,123 @@ fn boot_lowers_the_corners_as_this_compiler_does() {
         |d| d.to_string(),
     );
 }
+
+/// What each program does run on the reference interpreter
+/// (`harness::evaluated`): checked and linked as
+/// `boot_links_as_this_compiler_does` has it, and run by `idyll_eval` as
+/// the compiler runs a macro's call or a derive written in Idyll, in a
+/// captured world, with `EVAL_FUEL` steps; IdyllBoot/'s `Machine.idl` the
+/// same. Both say what was printed, and printed as errors, then the answer
+/// as the REPL shows it and how many steps it took, or why it stopped: as
+/// running out of steps is something a program can be seen to do, each
+/// step is counted as `idyll_eval` counts it. With the corpus, `idyll-eval`'s
+/// own programs of codata (`tests/codata.rs`), [`CODATA_CORNERS`],
+/// [`LOWER_CORNERS`] and [`EVAL_CORNERS`].
+#[test]
+fn boot_evaluates_as_idyll_eval() {
+    let files = std_files();
+    let mut programs = programs();
+    let corners = EVAL_CORNERS.iter().chain(IDYLL_EVAL_CODATA).chain(CODATA_CORNERS).chain(LOWER_CORNERS);
+    programs.extend(corners.enumerate().map(|(i, src)| (format!("eval-corner-{i:02}"), src.to_string())));
+    agree_on(
+        boot(),
+        &["evaluate", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
+        |src| evaluated(src),
+        |d| d.to_string(),
+    );
+}
+
+/// A run stopped for want of steps, at the step `idyll_eval` stops it at:
+/// each of [`EVAL_CORNERS`] given one step, a few hundred, as many as it
+/// takes and one fewer (`-- fuel N` on its first line says how many, to
+/// both).
+#[test]
+fn boot_runs_out_of_fuel_as_idyll_eval() {
+    let files = std_files();
+    let steps = |src: &str| evaluated(src).lines().find_map(|l| l.strip_prefix("steps ").and_then(|n| n.parse::<u64>().ok()));
+    let mut programs = Vec::new();
+    for (i, src) in EVAL_CORNERS.iter().enumerate() {
+        let mut fuels = vec![1, 300];
+        fuels.extend(steps(src).into_iter().flat_map(|n| [n - 1, n]));
+        for fuel in fuels {
+            programs.push((format!("eval-corner-{i:02}-fuel-{fuel}"), format!("-- fuel {fuel}\n{src}")));
+        }
+    }
+    let tripped = programs.iter().filter(|(_, src)| evaluated(src).ends_with("stopped out of fuel")).count();
+    eprintln!("evaluate: {tripped} of {} runs out of fuel", programs.len());
+    assert!(tripped > EVAL_CORNERS.len(), "too few runs ran out of fuel");
+    agree_on(
+        boot(),
+        &["evaluate", "--cfg", cfg_key(), "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
+        |src| evaluated(src),
+        |d| d.to_string(),
+    );
+}
+
+/// `idyll-eval`'s `tests/codata.rs`: a tree walked by a visitor, a stream
+/// observed as far as wanted, and a codata value, which has nothing to
+/// show.
+const IDYLL_EVAL_CODATA: &[&str] = &[
+    "codata TreeVisitor (a : Type) where\n  VisitLeaf   : TreeVisitor a -> Int -> a\n  VisitBranch : TreeVisitor a -> a -> a -> a\n\ncodata Tree : Type 1 where\n  Walk : Tree -> {a : Type} -> TreeVisitor a -> a\n\nleaf : Int -> Tree\n(leaf x).Walk v = v.VisitLeaf x\n\nbranch : Tree -> Tree -> Tree\n(branch l r).Walk v = v.VisitBranch (l.Walk v) (r.Walk v)\n\nsumming : TreeVisitor Int\nsumming = cocase\n  VisitLeaf n -> n\n  VisitBranch a b -> a + b\n\n(branch (leaf 1) (branch (leaf 2) (leaf 3))).Walk summing\n",
+    "codata TreeVisitor (a : Type) where\n  VisitLeaf   : TreeVisitor a -> Int -> a\n  VisitBranch : TreeVisitor a -> a -> a -> a\n\ncodata Tree : Type 1 where\n  Walk : Tree -> {a : Type} -> TreeVisitor a -> a\n\nleaf : Int -> Tree\n(leaf x).Walk v = v.VisitLeaf x\n\nbranch : Tree -> Tree -> Tree\n(branch l r).Walk v = v.VisitBranch (l.Walk v) (r.Walk v)\n\nsumming : TreeVisitor Int\nsumming = cocase\n  VisitLeaf n -> n\n  VisitBranch a b -> a + b\n\nTree.Walk (leaf 4) summing\n",
+    "codata Stream (a : Type) where\n  Head : Stream a -> a\n  Tail : Stream a -> Stream a\n\n@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\n(nats 3).Tail.Tail.Head\n",
+    "codata TreeVisitor (a : Type) where\n  VisitLeaf   : TreeVisitor a -> Int -> a\n  VisitBranch : TreeVisitor a -> a -> a -> a\n\nsumming : TreeVisitor Int\nsumming = cocase\n  VisitLeaf n -> n\n  VisitBranch a b -> a + b\n\nsumming\n",
+];
+
+/// What the corpus has few of, run: handlers and their resumptions, the
+/// world's operations, the natives (sized integers, floats, bits, hashes,
+/// strings, bytes, arrays, cells, compact regions), what stops a program
+/// (dividing by zero, an index out of bounds, `exit`, a failed test,
+/// giving up), the answer shown (strings with every kind of character,
+/// tuples, lists, arrays, a function), and a run that never ends.
+const EVAL_CORNERS: &[&str] = &[
+    // a handler that resumes twice, and one that never does
+    "effect Choose where\n  @many flip : Unit -> Bool\n\npick : Unit -> Int ! Choose\npick u = if flip () then 1 else 10\n\nhandle pick () with\n  return x -> x * 2\n  flip _ k -> k True + k False\n",
+    "effect Fail where\n  fail : Unit -> Int\n\nsafeDiv : (a : [] Int) -> (b : [] Int) -> Int ! Fail\nsafeDiv a b = if b == 0 then fail () else a / b\n\n(handle safeDiv 7 0 with\n  return x -> x + 1\n  fail _ k -> 0, handle safeDiv 7 2 with\n  return x -> x + 1\n  fail _ k -> 0)\n",
+    // state threaded through a handler's answer, and nested handlers
+    "effect State (s : Type) where\n  get : Unit -> s\n  put : (x : [] s) -> Unit\n\ncounter : Unit -> Int ! State Int\ncounter u =\n  let a = get () in\n  let b = put (a + 1) in\n  let c = get () in\n  c * 10\n\nrun : (s : [] Int) -> Int\nrun = handle counter () with\n  return x -> \\(s : [] Int) -> x\n  get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2\n\nrun 4\n",
+    // the world's: printing, errors, logging, random numbers, input
+    "main : () -> () ! Eff\nmain u =\n  let _ = putStrLn \"out\"\n      _ = putErr \"err\\n\"\n      _ = Std.Log.info \"logged\"\n      _ = printInt (intBetween 10 20)\n      _ = printInt (nextInt ())\n      _ = printInt (nextSeed ())\n  in case readLine () of\n    Just l -> putStrLn l\n    Nothing -> putStrLn \"no input\"\n",
+    // stopped: by `exit`, by a failed test, by giving up, by dividing by
+    // zero, by an index out of bounds
+    "main : () -> () ! Eff\nmain u = let _ = putStrLn \"before\" in exit 3\n",
+    "main : () -> () ! {Test, Console}\nmain u = let _ = putStrLn \"testing\" in fail \"it is wrong\"\n",
+    "use Std.Exn (abort)\n\nmain : () -> () ! {Console, Std.Exn.Abort}\nmain u = let _ = putStrLn \"about to give up\" in abort \"gave up\"\n",
+    "let z = 0 in 7 / z\n",
+    "arrayGetOr 9 #[1; 2] 5 + arrayLen (arrayPush #[1; 2] 3)\n",
+    // sized integers: wrapping, dividing, comparing, shown; and bits
+    "(toInt8 127 + toInt8 1, toUInt8 3 - toUInt8 5, toInt16 (0 - 7) / toInt16 2, toInt32 (0 - 7) % toInt32 2, toUInt64 (0 - 1), toUInt64 (0 - 1) / toUInt64 3, toUInt64 (0 - 1) > toUInt64 1, toInt (toUInt32 (0 - 1)), toFloat (toUInt64 (0 - 1)))\n",
+    "use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, ushr, popCount)\n\n(bitAnd 12 10, bitOr 12 10, bitXor 12 10, bitNot 5, shl 1 65, shr (0 - 8) 1, ushr (0 - 8) 60, popCount (0 - 1), shl (toInt8 1) 7, shr (toInt8 (0 - 128)) 3, ushr (toInt8 (0 - 128)) 3, bitNot (toUInt16 0), popCount (toUInt64 (0 - 1)))\n",
+    // floats: arithmetic, shown, floored, converted
+    "sq : Float -> Float\nsq x = x * x\n\n(1.5 + 2.25, 1.0 / 3.0, 2.0 * 3.0, floor (0.0 - 1.5), toFloat32 0.1, toFloat64 (toFloat32 0.1), sq (sq (sq (sq (sq (sq (sq (sq (sq 10.0)))))))), 0.1 + 0.2 == 0.3, 1.0 < 2.0, 0.0 - sq (sq (sq (sq (sq (sq (sq (sq (sq 10.0)))))))), 100000000000000000000.0, 0.000001)\n",
+    "floor (1.0 / 0.0)\n",
+    // hashes of every kind
+    "use Std.Hash (hash)\n\n(hash 42, hash \"hello\", hash 'x', hash True, hash 1.5, hash (toUInt64 (0 - 1)), hash (toInt8 (0 - 3)), hash (toFloat32 2.5))\n",
+    // strings, characters and bytes
+    "use Std.Bytes (stringToBytes, bytesToString, bytesToHex, bytesFromHex)\n\n(stringByteLength \"héllo\", stringByteAt \"héllo\" 1, stringSlice \"héllo\" 0 2, stringCompare \"ab\" \"b\", stringIndexOf \"a,b,c\" \",\" 2, charsToString (stringToChars \"λx\"), charCode 'é', charFromCode 955, bytesToHex (stringToBytes \"hé\"), bytesToString (stringToBytes \"ok\"), bytesFromHex \"0aff\", bytesFromHex \"0\")\n",
+    "stringByteAt \"abc\" 3\n",
+    "charFromCode 55296\n",
+    // the answer shown: escapes, tuples, lists, nested lists, arrays,
+    // boxes, what a constructor's erased field is
+    "(\"tab\\there \\\"q\\\" \\\\ \\u{7f} \\u{200b} \\u{301} é 😀\", '\\n', '\\'', '\"', 'é', (1, (2, 3)), ((1, 2), 3), (1 :: Nil) :: Nil, Just (1 :: 2 :: Nil), arrayFromList (1 :: 2 :: Nil), arrayFromList (True :: Nil), (), #[1, 2])\n",
+    "data P (a : Type) = MkP a\n\nf : {a : Type} -> a -> P a\nf x = P.MkP x\n\n(f True, \\(x : Int) -> x)\n",
+    // arrays from lists and back, sliced, set, concatenated
+    "(arrayToList (arraySlice (arrayFromList (1 :: 2 :: 3 :: 4 :: Nil)) 1 3), arraySet (arrayFromList (1 :: 2 :: 3 :: Nil)) 0 9, arrayConcat (arrayFromList (1 :: Nil)) (arrayFromList (2 :: 3 :: Nil)), arrayPop (arrayFromList (1 :: 2 :: Nil)), arraySlice (arrayFromList (1 :: 2 :: 3 :: Nil)) 2 1)\n",
+    // cells
+    "f : () -> (Int, Int) ! Mut\nf u = let r = newRef 1 in let a = getRef r in let w = setRef r 2 in (a, getRef r)\n\nf ()\n",
+    // compact regions: what is shared counted once, what is added again not
+    // counted again, and what cannot go in refused
+    "data Pt = Pt Int Int\n\nxs : List Pt\nxs = Pt 1 2 :: Pt 3 4 :: Nil\n\nc : Std.Compact.Compact (List Pt, List Pt)\nc = Std.Compact.make (xs, xs)\n\nd : Std.Compact.Compact (List Pt)\nd = Std.Compact.add c (Pt 0 0 :: xs)\n\n(Std.Compact.size c, Std.Compact.size d, Std.Compact.get d)\n",
+    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()\n",
+    // a recursive definition, evaluated again where it was defined, and a
+    // run that never ends
+    "sumTo : Int -> Int ! Div\nsumTo n = if n <= 0 then 0 else n + sumTo (n - 1)\n\nsumTo 100\n",
+    "loop : Int -> Int ! Div\nloop n = loop (n + 1)\n\nloop 0\n",
+];
 
 /// What the checks of Cut find of what each program is lowered to
 /// (`harness::held`, `findings`): `idyllic_cut::check`'s `check` (each

@@ -1,0 +1,391 @@
+-- The world, as a running program meets it (`compiler/idyllic-world`): the
+-- effects in the prelude's `Eff` that the runtime handles itself. An
+-- operation of one of them that no handler of the program's own takes is
+-- done here, and the program goes on with what it gives back.
+--
+-- The reference machine (`Machine.idl`, `idyll-eval`) does the world's
+-- operations through this module, turning answers into values of its own.
+-- Only a captured world is ported, which is what the compiler runs what it
+-- runs at compile time in: its output kept to be looked at later, its input
+-- empty, its randomness seeded the same way every time. Files, the
+-- environment, programs run and the clock are the real ones, done here as
+-- this program's own operations of `Fs`, `Process` and `Time`, which the
+-- runtime answers as `idyllic-world` answers them.
+
+use Std.String as S
+use Std.Collections.List as L
+use Std.Collections.Array as A
+use Std.Num.Bits (bitXor, ushr)
+use Std.Ordering (Ordering)
+use Std.Ordering.Ordering.*
+use Std.Bool (not)
+
+-- What an operation is given.
+@pub
+data Arg
+  = Int Int
+  | Str String
+  -- an array, or a value the runtime has as a tuple (`Process`'s `EnvVar`,
+  -- a name and a value): its parts
+  | Seq (List Arg)
+  -- a `Maybe`
+  | Opt (Maybe Arg)
+
+-- What an operation gives back: a value of one of the prelude's types.
+@pub
+data Answer
+  = Unit
+  | Int Int
+  | Bool Bool
+  | Str String
+  -- a constructor of the prelude's, with its tag among its type's
+  -- constructors: `Maybe`'s `Nothing` (0) and `Just` (1), `Result`'s
+  -- `Err` (0) and `Ok` (1)
+  | Con String Int (List Answer)
+  -- an array (the prelude's `Array`)
+  | Array (List Answer)
+  -- an array of bytes (`Array UInt8`)
+  | Bytes (List Int)
+
+-- An operation that does not give back at all: the program ends.
+@pub
+data Stop
+  = Exit Int
+  -- `fail message`, the `Test` effect's
+  | Failed String
+  -- the runtime refused the operation, saying why
+  | Refused String
+
+-- What doing an operation came to: what it gave back, that it ended the
+-- program, or that it is not one of the world's (or was given the wrong
+-- arguments), which the type checker lets no operation be.
+@pub
+data Performed = Gave Answer | Ended Stop | NotOurs
+
+use Performed.*
+use Stop.*
+
+-- A captured world: what it was given to print, and to print as errors,
+-- latest first; what it has to read, line by line; the state of its random
+-- generator; and the program's arguments.
+@pub
+record World = {
+  wOut : Ref (List String),
+  wErr : Ref (List String),
+  wInput : Ref (List String),
+  wSeed : Ref Int,
+  wArgs : List String
+}
+
+-- The seed a captured world's randomness starts from (`TEST_SEED`).
+testSeed : Int
+testSeed = 1592597873
+
+-- Output kept, no input, no arguments, and the same random numbers every
+-- time.
+@pub
+captured : () -> World ! Mut
+captured u =
+  World {
+    wOut = newRef Nil,
+    wErr = newRef Nil,
+    wInput = newRef Nil,
+    wSeed = newRef testSeed,
+    wArgs = Nil
+  }
+
+-- What a captured world printed.
+@pub
+output : World -> String ! {Mut, Div}
+output w = S.concatAll (L.reverse (getRef w.wOut))
+
+-- What a captured world printed as errors (standard error).
+@pub
+errors : World -> String ! {Mut, Div}
+errors w = S.concatAll (L.reverse (getRef w.wErr))
+
+printOut : World -> String -> () ! Mut
+printOut w s = setRef w.wOut (s :: getRef w.wOut)
+
+-- (public: a goal reached writes there too)
+@pub
+printError : World -> String -> () ! Mut
+printError w s = setRef w.wErr (s :: getRef w.wErr)
+
+-- `Log`'s level names, by rank, padded to one width.
+logLevel : Int -> String
+logLevel level
+  | level <= 0 = "DEBUG"
+  | level == 1 = "INFO "
+  | level == 2 = "WARN "
+  | otherwise = "ERROR"
+
+-- `Log`'s line at `level`: a captured world keeps it without the time, at
+-- `info` and above.
+logLine : World -> Int -> String -> () ! Mut
+logLine w level message
+  | level < 1 = ()
+  | otherwise = printError w (logLevel level ++ " " ++ message ++ "\n")
+
+readLineOf : World -> Maybe String ! Mut
+readLineOf w =
+  case getRef w.wInput of
+    Nil -> Nothing
+    l :: rest -> let _ = setRef w.wInput rest in Just l
+
+-- Exactly `n` bytes of input, or nothing if it ends first (what was read
+-- of it gone): a captured world's lines are its input, each with a newline
+-- after it.
+readExactOf : World -> Int -> Maybe String ! {Mut, Div}
+readExactOf w n0 =
+  let n = (if n0 < 0 then 0 else n0)
+      all = S.concatAll (L.map (\(l : String) -> l ++ "\n") (getRef w.wInput))
+      _ = setRef w.wInput Nil
+      len = stringByteLength all
+  in if len < n
+    then Nothing
+    else let rest = stringSlice all n len
+             rl = stringByteLength rest
+             _ =
+               (if rl > 0 and stringByteAt rest (rl - 1) == 10
+                 then setRef w.wInput (splitLines (stringSlice rest 0 (rl - 1)) 0 0 Nil)
+                 else ())
+         in Just (stringSlice all 0 n)
+
+-- `s` split at each newline, as Rust's `split('\n')` splits it: an empty
+-- string is one empty line. `start` is where the line being read began.
+splitLines : String -> Int -> Int -> List String -> List String ! Div
+splitLines s start i acc
+  | i >= stringByteLength s = L.reverse (stringSlice s start i :: acc)
+  | stringByteAt s i == 10 = splitLines s (i + 1) (i + 1) (stringSlice s start i :: acc)
+  | otherwise = splitLines s start (i + 1) acc
+
+-- SplitMix64, as the runtimes' `Random` has it.
+nextRandom : World -> Int ! Mut
+nextRandom w =
+  let seed = getRef w.wSeed + (0 - 7046029254386353131)
+      _ = setRef w.wSeed seed
+      z1 = bitXor seed (ushr seed 30) * (0 - 4658895280553007687)
+      z2 = bitXor z1 (ushr z1 27) * (0 - 7723592293110705685)
+  in bitXor z2 (ushr z2 31)
+
+-- `lo` and above, below `hi`, as the native runtime draws one, in unsigned
+-- arithmetic.
+intBetween : World -> Int -> Int -> Int ! Mut
+intBetween w lo hi
+  | hi <= lo = lo
+  | otherwise =
+    let span = hi - lo
+        r = nextRandom w
+    in lo + uint64ToInt (uint64Mod (uint64FromInt r) (uint64FromInt span))
+
+-- `Ok a`, or `Err` with what went wrong.
+result : Result String Answer -> Answer
+result (Ok a) = Answer.Con "Ok" 1 (a :: Nil)
+result (Err e) = Answer.Con "Err" 0 (Answer.Str e :: Nil)
+
+nothing : Answer
+nothing = Answer.Con "Nothing" 0 Nil
+
+just : Answer -> Answer
+just a = Answer.Con "Just" 1 (a :: Nil)
+
+maybeStr : Maybe String -> Answer
+maybeStr (Just s) = just (Answer.Str s)
+maybeStr Nothing = nothing
+
+unitResult : Result String () -> Answer
+unitResult (Ok u) = result (Ok Answer.Unit)
+unitResult (Err e) = result (Err e)
+
+bytesOf : Array UInt8 -> List Int ! Div
+bytesOf a = L.map uint8ToInt (A.toList a)
+
+-- The most bytes one `secureBytes` gives, as the runtimes have it: a
+-- mebibyte.
+secureMost : Int
+secureMost = 1048576
+
+-- Each of a list of arguments, if each is a string.
+strs : List Arg -> Maybe (List String)
+strs Nil = Just Nil
+strs (Arg.Str s :: rest) =
+  case strs rest of
+    Just ss -> Just (s :: ss)
+    Nothing -> Nothing
+strs (a :: rest) = Nothing
+
+-- The variables set for a program run, each a name and a value.
+vars : List Arg -> Maybe (List EnvVar)
+vars Nil = Just Nil
+vars (Arg.Seq (Arg.Str name :: Arg.Str value :: Nil) :: rest) =
+  case vars rest of
+    Just vs -> Just (envVar name value :: vs)
+    Nothing -> Nothing
+vars (a :: rest) = Nothing
+
+-- The program `Process`'s `spawnCaptured` and `spawnInherited` run, run:
+-- its name, its arguments, the directory it runs in, if one is given, and
+-- the variables set for it. Nothing if it is given anything else.
+spawned : Arg -> Arg -> Arg -> Arg -> Maybe (Result String ProcessOutput) ! Eff
+spawned (Arg.Str program) (Arg.Seq args) (Arg.Opt dir) (Arg.Seq vs) =
+  case (strs args, dir, vars vs) of
+    (Just ss, Nothing, Just ev) ->
+      Just (spawnCaptured program (arrayFromList ss) Nothing (arrayFromList ev))
+    (Just ss, Just (Arg.Str d), Just ev) ->
+      Just (spawnCaptured program (arrayFromList ss) (Just d) (arrayFromList ev))
+    _ -> Nothing
+spawned program args dir vs = Nothing
+
+-- Whether a name may be set or removed in the environment.
+envName : String -> Bool ! Div
+envName name = not (S.isEmpty name) and not (S.contains "=" name) and not (S.contains "\u{0}" name)
+
+-- Do the operation `op` with `args`, if it is one of the world's.
+@pub
+perform : World -> String -> List Arg -> Performed ! Eff
+perform w op args =
+  case (op, args) of
+    ("putStr", Arg.Str s :: Nil) -> let _ = printOut w s in Gave Answer.Unit
+    ("putErr", Arg.Str s :: Nil) -> let _ = printError w s in Gave Answer.Unit
+    ("readLine", a :: Nil) -> Gave (maybeStr (readLineOf w))
+    ("readExact", Arg.Int n :: Nil) -> Gave (maybeStr (readExactOf w n))
+    -- Log
+    ("logAt", Arg.Int level :: Arg.Str message :: Nil) ->
+      let _ = logLine w level message in Gave Answer.Unit
+    -- Time
+    ("now", a :: Nil) -> Gave (Answer.Int (now ()))
+    ("monotonic", a :: Nil) -> Gave (Answer.Int (monotonic ()))
+    ("sleep", Arg.Int ms :: Nil) -> let _ = (if ms >= 0 then sleep ms else ()) in Gave Answer.Unit
+    -- Random
+    ("nextInt", a :: Nil) -> Gave (Answer.Int (nextRandom w))
+    ("nextSeed", a :: Nil) -> Gave (Answer.Int (nextRandom w))
+    ("intBetween", Arg.Int lo :: Arg.Int hi :: Nil) -> Gave (Answer.Int (intBetween w lo hi))
+    -- Entropy: the operating system's, in a captured world too
+    ("secureBytes", Arg.Int n :: Nil)
+      | n < 0 ->
+        Ended (Refused ("Random.secureBytes: a count of bytes cannot be negative, and " ++ showInt n ++ " is"))
+      | n > secureMost ->
+        Ended (Refused ("Random.secureBytes: " ++ showInt n ++ " bytes is more than one call gives (" ++ showInt secureMost ++ ")"))
+      | otherwise -> Gave (Answer.Bytes (bytesOf (secureBytes n)))
+    -- Process
+    ("exit", Arg.Int code :: Nil) ->
+      Ended (Exit (if code >= 0 - 2147483648 and code <= 2147483647 then code else 1))
+    ("currentPid", a :: Nil) -> Gave (Answer.Int (currentPid ()))
+    ("currentExe", a :: Nil) -> Gave (Answer.Str (currentExe ()))
+    ("currentDir", a :: Nil) -> Gave (Answer.Str (currentDir ()))
+    ("argv", a :: Nil) -> Gave (Answer.Array (L.map Answer.Str w.wArgs))
+    ("getEnv", Arg.Str name :: Nil) -> Gave (maybeStr (getEnv name))
+    ("setEnv", Arg.Str name :: Arg.Str value :: Nil) ->
+      let _ = (if envName name and not (S.contains "\u{0}" value) then setEnv name value else ())
+      in Gave Answer.Unit
+    ("removeEnv", Arg.Str name :: Nil) ->
+      let _ = (if envName name then removeEnv name else ()) in Gave Answer.Unit
+    -- (a captured world is never a terminal)
+    ("isTerminal", Arg.Int fd :: Nil) -> Gave (Answer.Bool False)
+    -- running a program, its output kept, or (a captured world keeping
+    -- what is written) written here too
+    ("spawnCaptured", program :: as :: dir :: vs :: Nil) ->
+      (case spawned program as dir vs of
+        Just (Ok out) ->
+          Gave (result (Ok (Answer.Array (Answer.Int (processStatus out) :: Answer.Str (processStdout out) :: Answer.Str (processStderr out) :: Nil))))
+        Just (Err e) -> Gave (result (Err e))
+        Nothing -> NotOurs)
+    ("spawnInherited", program :: as :: dir :: vs :: Nil) ->
+      (case spawned program as dir vs of
+        Just (Ok out) ->
+          let _ = printOut w (processStdout out)
+              _ = printError w (processStderr out)
+          in Gave (result (Ok (Answer.Int (processStatus out))))
+        Just (Err e) -> Gave (result (Err e))
+        Nothing -> NotOurs)
+    -- calling C, which only Glade and Silo do: here a library is never
+    -- found, and memory never had
+    ("ffiOpen", as) -> Gave noC
+    ("ffiSymbol", as) -> Gave noC
+    ("ffiWriteInts", as) -> Gave noC
+    ("ffiReadInts", as) -> Gave noC
+    ("ffiWriteFloats", as) -> Gave noC
+    ("ffiReadFloats", as) -> Gave noC
+    ("ffiCall", as) -> Gave noC
+    ("ffiAlloc", as) -> Gave (Answer.Int 0)
+    ("ffiFree", as) -> Gave Answer.Unit
+    ("ffiReadText", as) -> Gave (Answer.Str "")
+    ("ffiFailure", as) -> Gave (Answer.Str "")
+    -- Test
+    ("fail", Arg.Str message :: Nil) -> Ended (Failed message)
+    -- what the prelude's `Abort` does unhandled: the message, as an
+    -- error, and exit status 1
+    ("abort", Arg.Str message :: Nil) -> let _ = printError w (message ++ "\n") in Ended (Exit 1)
+    _ -> fsPerform op args
+
+noC : Answer
+noC = result (Err "the reference interpreter calls no C")
+
+-- The file system's operations.
+fsPerform : String -> List Arg -> Performed ! Eff
+fsPerform op args =
+  case (op, args) of
+    ("readToString", Arg.Str path :: Nil) ->
+      Gave (result (case readToString path of { Ok s -> Ok (Answer.Str s); Err e -> Err e }))
+    ("readBytes", Arg.Str path :: Nil) ->
+      Gave (result (case readBytes path of {
+        Ok b -> Ok (Answer.Bytes (bytesOf b)); Err e -> Err e }))
+    ("writeString", Arg.Str path :: Arg.Str text :: Nil) ->
+      Gave (unitResult (writeString path text))
+    ("writeBytes", Arg.Str path :: Arg.Seq bytes :: Nil) ->
+      (case byteArray bytes of
+        Just bs -> Gave (unitResult (writeBytes path bs))
+        Nothing -> NotOurs)
+    ("appendString", Arg.Str path :: Arg.Str text :: Nil) ->
+      Gave (unitResult (appendString path text))
+    ("removeFile", Arg.Str path :: Nil) -> Gave (unitResult (removeFile path))
+    ("createDir", Arg.Str path :: Nil) -> Gave (unitResult (createDir path))
+    ("createDirAll", Arg.Str path :: Nil) -> Gave (unitResult (createDirAll path))
+    ("removeDir", Arg.Str path :: Nil) -> Gave (unitResult (removeDir path))
+    ("removeDirAll", Arg.Str path :: Nil) -> Gave (unitResult (removeDirAll path))
+    ("rename", Arg.Str from :: Arg.Str to :: Nil) -> Gave (unitResult (rename from to))
+    -- how many bytes were copied, as the runtime's `Fs.copy` answers
+    ("copy", Arg.Str from :: Arg.Str to :: Nil) ->
+      Gave (result (case copy from to of { Ok n -> Ok (Answer.Int n); Err e -> Err e }))
+    ("listDir", Arg.Str path :: Nil) ->
+      Gave (result (case listDir path of { Ok names -> Ok (listed names); Err e -> Err e }))
+    ("exists", Arg.Str path :: Nil) -> Gave (Answer.Bool (exists path))
+    ("isFile", Arg.Str path :: Nil) -> Gave (Answer.Bool (isFile path))
+    ("isDir", Arg.Str path :: Nil) -> Gave (Answer.Bool (isDir path))
+    -- a `FileMeta`, its fields in the order the prelude declares them
+    ("metadata", Arg.Str path :: Nil) ->
+      Gave (result (case metadata path of
+        Ok md ->
+          Ok (Answer.Con "FileMeta" 0 (Answer.Bool md.isFile :: Answer.Bool md.isDir :: Answer.Int md.len :: Answer.Bool md.readonly :: Answer.Int md.modified :: Nil))
+        Err e -> Err e))
+    _ -> NotOurs
+
+-- Bytes to write, each the low byte of an integer.
+byteArray : List Arg -> Maybe (Array UInt8) ! Div
+byteArray args =
+  case byteInts args of
+    Just ns -> Just (arrayFromList (L.map uint8FromInt ns))
+    Nothing -> Nothing
+
+byteInts : List Arg -> Maybe (List Int)
+byteInts Nil = Just Nil
+byteInts (Arg.Int b :: rest) =
+  case byteInts rest of
+    Just bs -> Just (b :: bs)
+    Nothing -> Nothing
+byteInts (a :: rest) = Nothing
+
+-- A directory's names, in order, as an answer.
+listed : Array String -> Answer ! Div
+listed names = Answer.Array (names |> A.toList |> sorted |> L.map Answer.Str)
+
+-- Names in order, byte by byte.
+sorted : List String -> List String ! Div
+sorted names = L.sortBy (\(a : String) (b : String) -> ordering (stringCompare a b)) names
+
+ordering : Int -> Ordering
+ordering c
+  | c < 0 = Less
+  | c == 0 = Equal
+  | otherwise = Greater

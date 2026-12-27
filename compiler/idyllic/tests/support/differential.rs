@@ -1284,6 +1284,62 @@ pub fn linked_core(src: &str) -> String {
     lines.join("\n")
 }
 
+/// The steps [`evaluated`] gives each program on the reference interpreter.
+pub const EVAL_FUEL: u64 = 1_000_000;
+
+/// What `src` ([`checked_to_run`]) does run on the reference interpreter,
+/// `idyll_eval`, as the compiler runs what it runs at compile time (a
+/// macro's call, a derive written in Idyll), in a captured world, with
+/// [`EVAL_FUEL`] steps: what it printed, and printed as errors, a line
+/// each, quoted as [`plain_quoted`] writes them; then its answer as the
+/// REPL shows it (`-` for one that has nothing to show) and how many steps
+/// it took, or why it stopped (`EvalError`'s words). A program whose first
+/// line is `-- fuel N` is given `N` steps.
+pub fn evaluated(src: &str) -> String {
+    let fuel = src.strip_prefix("-- fuel ").and_then(|rest| rest.lines().next()).and_then(|n| n.trim().parse().ok());
+    evaluated_with(src, fuel.unwrap_or(EVAL_FUEL))
+}
+
+/// [`evaluated`], with `fuel` steps.
+pub fn evaluated_with(src: &str, fuel: u64) -> String {
+    let tc = match checked_to_run(src) {
+        Ok(tc) => tc,
+        Err(dump) => return dump,
+    };
+    let mut world = idyllic_world::World::captured();
+    let Some(result) = idyll_eval::evaluate_in(&tc, fuel, &mut world) else { return "(no expression)".to_string() };
+    let (out, err) = world.into_streams();
+    let mut lines = vec![format!("printed {}", plain_quoted(&out)), format!("errors {}", plain_quoted(&err))];
+    match result {
+        Ok(o) => {
+            lines.push(format!("answer {}", o.answer.as_deref().unwrap_or("-")));
+            lines.push(format!("steps {}", o.steps));
+        }
+        Err(e) => lines.push(format!("stopped {e}")),
+    }
+    lines.join("\n")
+}
+
+/// Text in quotes, with `\`, `"` and the control characters escaped (`\n`,
+/// `\t`, `\r`, and any other below 32, and 127, as `\u{..}` in hex); every
+/// other character as itself.
+pub fn plain_quoted(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 32 || c as u32 == 127 => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// What `src` ([`checked_to_run`]) is lowered to, as Cut's text; or `(not
 /// lowered)` and each reason, a line each.
 pub fn lowered(src: &str) -> String {
