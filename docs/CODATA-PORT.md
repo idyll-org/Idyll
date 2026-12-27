@@ -6,17 +6,20 @@ dependency order are done (2026-12-27), and so is checking (Core, values,
 evaluation, unification, declaring codata, result splitting, termination
 and productivity, positivity, the typer's types and representations): all
 agree with the Rust compiler's on `tests/boot.rs`'s `CODATA_CORNERS`
-(`tests/codata.rs`'s programs and the corners of their syntax). Lowering is
-not: it says `(unsupported codata)` of a `cocase` or a projection. When the
-port has landed, this file can go.*
+(`tests/codata.rs`'s programs and the corners of their syntax). So does
+lowering: the Cut of each of those corners, and what the checks of Cut find
+in it, is `idyllic-cut`'s byte for byte, and what `tests/codata.rs`'s
+programs that run print on Glade is what `idyll run` prints
+(`CODATA_RUNS`). The port has landed; what is left is to put codata in the
+shared corpus, below, and then this file can go.*
 
 The Rust change is one feature cut across every stage, so the port goes in
 the same order: each stage below can be compared with the Rust compiler's
 (`tests/boot.rs`) once the stages before it agree. **None of the shared
 corpus (`compiler/idyllic/tests/corpus/*.txt`), TUTORIAL.md's sessions,
 `lib/`, `examples/` or `bench/` uses codata yet,** so the comparisons stay
-green while IdyllBoot/ has none of it. The first program with `codata` added to
-any of those breaks them until this port lands. The Rust tests of the
+green while IdyllBoot/ has none of it. Now that the port has landed, a program
+with `codata` can be added to any of those. The Rust tests of the
 feature are `compiler/idyllic/tests/codata.rs` and
 `idyll-eval/tests/codata.rs`; their programs are the ones to add to the
 corpus when IdyllBoot/ has caught up.
@@ -333,7 +336,7 @@ The tests are `compiler/idyllic/tests/codata.rs`'s
 Missing these is what makes a copattern definition look unused, and then
 be quoted where it is lowered.
 
-## Lowering
+## Lowering (done)
 
 **`Lower.idl`** (`compiler/idyllic-cut/src/lower.rs`). A codata value is one
 Cut `cocase` with a method for each destructor; a projection calls one.
@@ -356,7 +359,8 @@ Cut `cocase` with a method for each destructor; a projection calls one.
 
 **`Cut.idl`, `CutRead.idl`, `Flow.idl`, `Copies.idl`, `Certain.idl`.**
 Nothing new: they already have multi-method `cocase` and `Method`, which
-lambdas use.
+lambdas use. Nor `Typer.idl` beyond what checking needed (`ty`, effects and
+`repByHead`, above).
 
 ## The reference interpreter
 
@@ -370,6 +374,11 @@ lambdas use.
 3. Core, values, eval, unify, declaring codata, result splitting,
    termination, positivity (`boot_checks_..`): done, `CODATA_CORNERS`
    compared among the checker's corners.
-4. Typer and lowering (`boot_lowers_..`, `boot_holds_cut_..`).
-5. Then add `tests/codata.rs`'s programs to the corpus, so the comparisons
-   cover them.
+4. Typer and lowering (`boot_lowers_..`, `boot_holds_cut_..`): done,
+   `CODATA_CORNERS` lowered and their Cut held among the lowering's corners.
+5. `tests/codata.rs`'s programs in the comparisons: done for lowering and
+   the checks of Cut (`CODATA_CORNERS`, as above), and for running on Glade
+   (`boot_runs_..`'s `CODATA_RUNS`: the tree walked, streams, a stream that
+   says it may not end, a destructor as a function). Still to do: a program
+   with codata in the shared corpus, `lib/`, `examples/` or TUTORIAL.md's
+   sessions, so that every comparison covers it.

@@ -21,11 +21,12 @@ use Syntax (Lit, Icit)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
-use Core (Core, Note, Head, CaseAlt, OpClause)
+use Core (Core, Note, Head, CaseAlt, OpClause, CoMethod)
 use Core.Core (Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Comp, Row, Handle)
 use Core.Note (Binds, Forced, Goal, Has)
 use Core.CaseAlt.*
 use Core.OpClause.*
+use Core.CoMethod.*
 use Core as C
 use Value (Value)
 use Value as V
@@ -53,6 +54,7 @@ use Pipes (direct)
 use Wrappers (unwrapped)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Bool (not)
 use Std.String as S
 use Literal as L
 use Certain (certain)
@@ -974,7 +976,22 @@ onlyPaired l c depth f at n me =
     Core.Runtime note e -> go e depth
     BoxIntro e -> go e depth
     Unbox e -> go e depth
+    Core.Proj e d nm -> go e depth
+    Core.Cocase ms -> methodsPaired l ms depth f at n me
     _ -> True
+
+methodsPaired
+   : (l : Lw)
+  -> (ms : List CoMethod)
+  -> (depth : Int)
+  -> (f : Int)
+  -> (at : Int)
+  -> (n : Int)
+  -> (me : Symbol)
+  -> Bool ! Checks
+methodsPaired l Nil depth f at n me = True
+methodsPaired l (CoMethod d nm b :: rest) depth f at n me =
+  onlyPaired l b depth f at n me and methodsPaired l rest depth f at n me
 
 allPairedArgs
    : (l : Lw)
@@ -1649,8 +1666,11 @@ term l env c k =
                in let makesIt =
                         (case inner of {
                           Lam x b -> True; BoxIntro e -> True; Unbox e -> True; Handle b r cs ->
-                            True; _ -> False })
-               in let k2 = (if any and makesIt then givenAny l env c k else k) in termOf l env c k2
+                            True; Core.Cocase ms -> True; _ -> False })
+               in let k2 = (if any and makesIt then givenAny l env c k else k)
+               in case destructorApplied l c of
+                 Just observed -> term l env observed k2
+                 Nothing -> termOf l env c k2
 
 termOf : (l : Lw) -> (env : Env) -> (c : Core) -> (k : Consumer) -> Statement ! Checks
 termOf l env c k =
@@ -1692,9 +1712,8 @@ termOf l env c k =
       let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet")
       in Error "a hole"
     Core.Error -> Error "this does not type check"
-    -- (codata is checked, not lowered yet: docs/CODATA-PORT.md)
-    Core.Cocase ms -> let _ = unsupported l "codata" in Error "unsupported"
-    Core.Proj e d n -> let _ = unsupported l "codata" in Error "unsupported"
+    Core.Cocase ms -> Statement.Cut (cocaseOf l env ms) k
+    Core.Proj e d n -> projection l env c e d k
     -- a type, a grade or an effect is nothing at run time
     _ -> Statement.Cut Producer.Unit k
 
@@ -1776,6 +1795,7 @@ makes l c =
     Lam x b -> True
     BoxIntro e -> True
     Core.Lit (Lit.Str s) -> True
+    Core.Cocase ms -> True
     _ ->
       (case Y.fst (appliedTo c) of
         Opaque u x -> isCtor l u
@@ -2065,7 +2085,112 @@ value l env c =
     _ ->
       if isLambda c and (case needs l env c False of { Nothing -> True; _ -> False })
         then Just (closure l env c)
-        else Nothing
+        else (case c of
+          Core.Cocase ms -> Just (cocaseOf l env ms)
+          Core.Runtime (Has t) (Core.Cocase ms) -> value l env (Core.Cocase ms)
+          _ -> Nothing)
+
+-- A value of a codata type (docs/CODATA.md): an object with a method for
+-- each destructor, in the order they are declared and named as they are,
+-- which gives what the destructor observes: the method's body, run when it
+-- is called. One that takes arguments gives a function of them, a closure
+-- as any lambda is (and one that takes a type first, `Walk : Tree -> {a :
+-- Type} -> ..`, a closure generic in it, which passes its descriptor on to
+-- a `def` of its own).
+cocaseOf : (l : Lw) -> (env : Env) -> (ms : List CoMethod) -> Producer ! Checks
+cocaseOf l env ms = Cocase (methodsOf l env (inOrder (keyed l ms) Nil))
+
+methodsOf : (l : Lw) -> (env : Env) -> (ms : List CoMethod) -> List Method ! Checks
+methodsOf l env Nil = Nil
+methodsOf l env (CoMethod d nm body :: rest) =
+  let k = name l "k"
+  in let _ = answered l env body k
+  in let r = row l env body
+  in let s =
+           (if isLambda body
+             then term l env body (Consumer.Var k)
+             else -- what it does, a `def` of its own that it calls, as a
+             -- closure's body is
+             opened l env body Nothing (Consumer.Var k))
+  in let m = K.Method { mtName = nm, mtParams = Nil, mtConts = k :: Nil, mtRow = r, mtBody = s }
+  in m :: methodsOf l env rest
+
+-- Each method with its destructor's place in the declaration.
+keyed : (l : Lw) -> (ms : List CoMethod) -> List (Int, CoMethod) ! Checks
+keyed l Nil = Nil
+keyed l (CoMethod d nm body :: rest) =
+  let i =
+        (case T.dtorInfo l.lwCk.ckTc d of {
+          Just info -> info.diIndex; Nothing -> 9223372036854775807 })
+  in (i, CoMethod d nm body) :: keyed l rest
+
+-- The methods by their places, those at the same place in the order given.
+inOrder : (ms : List (Int, CoMethod)) -> (sorted : List (Int, CoMethod)) -> List CoMethod ! Div
+inOrder Nil sorted = unkeyed sorted
+inOrder (m :: rest) sorted = inOrder rest (insertKeyed m sorted)
+
+insertKeyed : (m : (Int, CoMethod)) -> (ms : List (Int, CoMethod)) -> List (Int, CoMethod) ! Div
+insertKeyed m Nil = m :: Nil
+insertKeyed (i, m) ((j, n) :: rest) =
+  if i < j then (i, m) :: (j, n) :: rest else (j, n) :: insertKeyed (i, m) rest
+
+unkeyed : (ms : List (Int, CoMethod)) -> List CoMethod
+unkeyed Nil = Nil
+unkeyed ((i, m) :: rest) = m :: unkeyed rest
+
+-- A destructor applied to anything but what the elaborator makes a
+-- projection of, its type's parameters and the value it observes: given
+-- those and more, the projection applied to the rest; given only the
+-- parameters, a function of the value, `\s -> s.D` (as `map Stream.Head`
+-- is given it).
+destructorApplied : (l : Lw) -> (c : Core) -> Maybe Core ! Checks
+destructorApplied l c =
+  case appliedTo c of
+    (Opaque u nm, args) ->
+      (case T.dtorInfo l.lwCk.ckTc u of
+        Nothing -> Nothing
+        Just info ->
+          let n = V.lengthL args
+          in if n > info.diParams
+            then (case nthL args info.diParams of
+              Just e -> Just (appliedAll (Core.Proj e u nm) (dropN (info.diParams + 1) args))
+              Nothing -> Nothing)
+            else if n < info.diParams
+              then Nothing
+              else -- (its type, `T a`, as the parameters given say)
+              let ty = typeApplied (Opaque info.diData info.diDataName) args
+              in let body = Core.Proj (Core.Var 0 "self") u nm
+              in Just (Core.Runtime (Binds (G.range G.zero G.one) (Just ty)) (Lam "self" body)))
+    _ -> Nothing
+
+appliedAll : (f : Core) -> (args : List Core) -> Core
+appliedAll f Nil = f
+appliedAll f (a :: rest) = appliedAll (App f a) rest
+
+typeApplied : (t : Core) -> (args : List Core) -> Core
+typeApplied t Nil = t
+typeApplied t (a :: rest) =
+  let a2 = (case a of { Core.Runtime Note.Erased x -> x; _ -> a }) in typeApplied (App t a2) rest
+
+-- `e.D`: the method for `D` of the object `e` is, called; what it gives,
+-- given to `k`. (What `D` is then applied to is applied to that.)
+projection
+   : (l : Lw)
+  -> (env : Env)
+  -> (c : Core)
+  -> (e : Core)
+  -> (d : Int)
+  -> (k : Consumer)
+  -> Statement ! Checks
+projection l env c e d k =
+  let nm = (case T.dtorInfo l.lwCk.ckTc d of { Just info -> info.diName; Nothing -> "?" })
+  in let ia = isAny l env c
+  in let ta = takesAny l k
+  in let k2 =
+           (if ia and not ta
+             then fromAny l env (repOf l env c) k
+             else if not ia and ta then givenAny l env c k else k)
+  in atom l env e (\(p : Producer) -> Statement.Cut p (Consumer.Method nm Nil (k2 :: Nil)))
 
 -- A lambda as codata: an object whose `apply` takes its argument.
 closure : (l : Lw) -> (env : Env) -> (c : Core) -> Producer ! Checks
@@ -2672,6 +2797,8 @@ used c at depth erased uses opaques =
       in go a depth False
     BoxIntro a -> go a depth False
     Unbox a -> go a depth False
+    Core.Proj a d n -> go a depth False
+    Core.Cocase ms -> usedMethods ms at depth erased uses opaques
     Core.Case s alts -> let _ = go s depth False in usedAlts alts at depth erased uses opaques
     Handle b r ops ->
       let _ = go b depth False
@@ -2704,6 +2831,18 @@ usedOps Nil at depth erased uses opaques = ()
 usedOps (OpClause o n e b :: rest) at depth erased uses opaques =
   let _ = used b at depth erased uses opaques in usedOps rest at depth erased uses opaques
 
+usedMethods
+   : (ms : List CoMethod)
+  -> (at : Int)
+  -> (depth : Int)
+  -> (erased : Bool)
+  -> (uses : Ref Uses)
+  -> (opaques : Ref (Map Int Bool))
+  -> () ! Checks
+usedMethods Nil at depth erased uses opaques = ()
+usedMethods (CoMethod d n b :: rest) at depth erased uses opaques =
+  let _ = used b at depth erased uses opaques in usedMethods rest at depth erased uses opaques
+
 usedAll
    : (cs : List Core)
   -> (at : Int)
@@ -2735,7 +2874,13 @@ mentions c u =
     Core.Case s alts -> mentions s u or altsMention alts u
     Row ls ts -> anyMentions ls u or anyMentions ts u
     Handle b r ops -> mentions b u or mentions r u or opsMention ops u
+    Core.Proj e d n -> mentions e u
+    Core.Cocase ms -> methodsMention ms u
     _ -> False
+
+methodsMention : (ms : List CoMethod) -> (u : Int) -> Bool ! Div
+methodsMention Nil u = False
+methodsMention (CoMethod d n b :: rest) u = mentions b u or methodsMention rest u
 
 altsMention : (alts : List CaseAlt) -> (u : Int) -> Bool ! Div
 altsMention Nil u = False
