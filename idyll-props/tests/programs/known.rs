@@ -63,6 +63,26 @@ fn known_bug_effects_not_known_yet_are_not_many() {
     come_to(&[(&handled("k Nothing"), "\"s\""), (&called, "\"s\"")]);
 }
 
+/// What an operation gives is of the type the row says, also where it is
+/// matched on: `get () == 7` is well typed there.
+#[test]
+#[ignore = "known bug: `case get () of { 7 -> .. }` takes what it matches for an Int, whatever the row says: \"this has the effects St Int, but its type allows St UInt16\""]
+fn known_bug_a_number_matched_is_of_the_type_its_row_says() {
+    let program = |gives: &str| format!("effect St (s : Type) where\n  get : () -> s\n\nf : () -> Bool ! St UInt16\nf _ = {gives}\n\nhandle f () with\n  return x -> x\n  get _ k -> k 7\n");
+    come_to(&[(&program("get () == 7"), "True"), (&program("case get () of { 7 -> True; _ -> False }"), "True")]);
+}
+
+/// A local function's guard can ask about a number that a pattern binds.
+#[test]
+#[ignore = "known bug: a number a pattern binds is lowered as nothing for a local function's guard, in a `let` given to `|>`: \"this is the compiler's mistake\""]
+fn known_bug_a_number_of_a_pair_is_kept_for_a_guard() {
+    let guard = "let { (p, q) = (0, x); g : Int -> Int; g _ | p == 8 = 5 | True = q } in";
+    come_to(&[
+        (&format!("f : Int -> Int\nf x = {guard} g 0\n\nf 1\n"), "1"),
+        (&format!("f : Int -> Int\nf x = (if True then 0 else 1 : Int) |> ({guard} \\_ -> g 0)\n\nf 1\n"), "1"),
+    ]);
+}
+
 /// An effect can be of a type with a function in it, as a state that holds
 /// one is.
 #[test]

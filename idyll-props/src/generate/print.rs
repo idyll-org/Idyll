@@ -161,7 +161,10 @@ fn fragile(t: &Term) -> bool {
 /// Whether the type of `t` is worked out only after what follows it, as that
 /// of a number is, alone or in something.
 fn found_late(t: &Term) -> bool {
-    matches!(*t.is, Is::Lit(_) | Is::Pair(..) | Is::Ctor { .. } | Is::Bin(..) | Is::Array(_))
+    // (and that of a number an operation gives, which is then matched on:
+    // `known_bug_a_number_matched_is_of_the_type_its_row_says`)
+    let numbers = |t: &Ty| t.any(&|t| matches!(t, Ty::Word(_) | Ty::Float32));
+    matches!(*t.is, Is::Lit(_) | Is::Pair(..) | Is::Ctor { .. } | Is::Bin(..) | Is::Array(_)) || (matches!(*t.is, Is::Perform { .. }) && numbers(&t.ty))
 }
 
 /// Whether `k` is called, if it is, before anything is looked at: in no

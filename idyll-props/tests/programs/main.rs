@@ -39,7 +39,16 @@ fn holds_of_programs(test: &str, batches: u32, programs: Programs, property: imp
         if first.borrow().is_none() {
             asked.set(asked.get() + b.0.len());
         }
+        let was = compared.get();
         let Err(why) = property(b, &compared) else { return Ok(()) };
+        // (which `holds` counts, and what fails after it is as new)
+        if idyll_props::known::bug(&why).is_some() {
+            if first.borrow().is_none() {
+                asked.set(asked.get() - b.0.len());
+                compared.set(was);
+            }
+            return Err(why);
+        }
         let kind = why.lines().next().unwrap_or("").to_string();
         let mut first = first.borrow_mut();
         if *first.get_or_insert_with(|| kind.clone()) == kind { Err(why) } else { Ok(()) }
