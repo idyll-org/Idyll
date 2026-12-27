@@ -267,7 +267,10 @@ fn rewrite(src: &str, c: &Chain<'_>, ind: usize, arrow: &str) -> Option<String> 
     let pad = " ".repeat(ind);
     let mut out = String::new();
     let piece = |p: &Syntax, out: &str| -> Option<String> {
-        let p = unparen(p, src);
+        // a condition that ends in an `if`, `case`, `let` or lambda keeps
+        // its parentheses: bare, it would run on over the guard's arrow
+        let bare = unparen(p, src);
+        let p = if ends_open(bare) { p } else { bare };
         reindent(text(p, src), column(src, syntax::start(p)), last_column(out))
     };
     let body = |p: &Syntax| -> Option<String> {
@@ -288,4 +291,18 @@ fn rewrite(src: &str, c: &Chain<'_>, ind: usize, arrow: &str) -> Option<String> 
     out.push_str(&format!("\n{pad}| otherwise {arrow}"));
     out.push_str(&body(c.last)?);
     Some(out)
+}
+
+/// Whether `s` ends in an expression that runs on as far as it can, an
+/// `if`, `case`, `cocase`, `let`, `handle` or lambda: one that, written
+/// before a guard's arrow, would take the arrow as its own.
+fn ends_open(s: &Syntax) -> bool {
+    let Syntax::Branch(b) = s else { return false };
+    if matches!(b.kind, Kind::IfE | Kind::CaseE | Kind::CocaseE | Kind::LetE | Kind::HandleE | Kind::Lam) {
+        return true;
+    }
+    if b.kind == Kind::Paren {
+        return false;
+    }
+    kids(b).into_iter().rev().find(|k| syntax::start(k) < syntax::end(k)).is_some_and(ends_open)
 }
