@@ -13,6 +13,7 @@ use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
 use Std.Collections.List as L
+use Std.Collections.Graph as G
 
 -- One part: its modules, by their index in the package, the root's first
 -- if it is here; the earlier parts it imports, directly or not; and
@@ -121,66 +122,15 @@ compareKeys (a1, a2, a3) (b1, b2, b3) =
   if a1 != b1 then a1 - b1 else if a2 != b2 then a2 - b2 else a3 - b3
 
 -- ---------------------------------------------------------------------------
--- Tarjan's algorithm: the SCCs, each after those it reaches
+-- The SCCs, each after those it reaches
 -- ---------------------------------------------------------------------------
 
-record Tj = {
-  tjIndex : Ref (Map Int Int),
-  tjLow : Ref (Map Int Int),
-  tjOn : Ref (Map Int Bool),
-  tjStack : Ref (List Int),
-  tjNext : Ref Int,
-  tjOut : Ref (List (List Int))
-}
-
-tarjan : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! {Mut, Div}
+-- Each in the order Tarjan's algorithm pops it, the last met first: Std's,
+-- each reversed.
+tarjan : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! Div
 tarjan edges n =
-  let t =
-        Tj {
-          tjIndex = newRef M.empty,
-          tjLow = newRef M.empty,
-          tjOn = newRef M.empty,
-          tjStack = newRef Nil,
-          tjNext = newRef 0,
-          tjOut = newRef Nil
-        }
-  in let _ =
-           L.forEach (\(v : Int) ->
-             if M.member v (getRef t.tjIndex) then () else visit t edges v) (countFrom 0 n)
-  in L.reverse (getRef t.tjOut)
-
-visit : (t : Tj) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
-visit t edges v =
-  let i = getRef t.tjNext
-  in let _ = setRef t.tjIndex (M.insert v i (getRef t.tjIndex))
-  in let _ = setRef t.tjLow (M.insert v i (getRef t.tjLow))
-  in let _ = setRef t.tjNext (i + 1)
-  in let _ = setRef t.tjStack (v :: getRef t.tjStack)
-  in let _ = setRef t.tjOn (M.insert v True (getRef t.tjOn))
-  in let _ =
-           L.forEach (\(w : Int) ->
-             (case M.lookup w (getRef t.tjIndex) of
-               Nothing -> let _ = visit t edges w in lower t v (M.getOr 0 w (getRef t.tjLow))
-               Just iw ->
-                 if M.getOr False w (getRef t.tjOn)
-                   then lower t v iw
-                   else ())) (M.getOr Nil v edges)
-  in if M.getOr 0 v (getRef t.tjLow) == M.getOr 0 v (getRef t.tjIndex)
-    then setRef t.tjOut (popComp t v Nil :: getRef t.tjOut)
-    else ()
-
-lower : (t : Tj) -> (v : Int) -> (x : Int) -> () ! {Mut, Div}
-lower t v x =
-  if x < M.getOr 0 v (getRef t.tjLow) then setRef t.tjLow (M.insert v x (getRef t.tjLow)) else ()
-
-popComp : (t : Tj) -> (v : Int) -> (acc : List Int) -> List Int ! {Mut, Div}
-popComp t v acc =
-  case getRef t.tjStack of
-    Nil -> L.reverse acc
-    w :: rest ->
-      let _ = setRef t.tjStack rest
-      in let _ = setRef t.tjOn (M.insert w False (getRef t.tjOn))
-      in if w == v then L.reverse (w :: acc) else popComp t v (w :: acc)
+  L.map L.reverse (G.stronglyConnected (G.fromList (L.map (\(v : Int) ->
+    ((), M.getOr Nil v edges)) (countFrom 0 n))))
 
 -- The nodes from which one of `seen` can be reached.
 reaching : (edges : Map Int (List Int)) -> (n : Int) -> (seen : Map Int Bool) -> Map Int Bool ! Div

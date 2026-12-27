@@ -36,6 +36,7 @@ use Eval (force, apply, eval, quote, splitComp, pushVars)
 use Around (namesIn)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Collections.Graph as G
 
 -- A part of what a data type is made of: the constructor, which part
 -- (`0` a field, `1` an index, `2` what an operation takes, `3` what it
@@ -462,80 +463,16 @@ underscores : (env : List Value) -> (n : Int) -> (l : Int) -> List Value ! Div
 underscores env n l = if n <= 0 then env else underscores (V.vvar l "_" :: env) (n - 1) (l + 1)
 
 -- ---------------------------------------------------------------------------
--- Tarjan's algorithm: components, dependencies first
+-- The strongly connected components, dependencies first
 -- ---------------------------------------------------------------------------
 
-record Tarjan = {
-  tIndex : Ref (Map Int Int),
-  tLow : Ref (Map Int Int),
-  tOn : Ref (Map Int Bool),
-  tStack : Ref (List Int),
-  tNext : Ref Int,
-  tOut : Ref (List (List Int))
-}
-
+-- Those of the vertices `0` to `n - 1`, each in the order met: Std's.
 @pub
-stronglyConnected : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! {Mut, Div}
-stronglyConnected edges n =
-  let s =
-        Tarjan {
-          tIndex = newRef M.empty,
-          tLow = newRef M.empty,
-          tOn = newRef M.empty,
-          tStack = newRef Nil,
-          tNext = newRef 0,
-          tOut = newRef Nil
-        }
-  in let _ = visitAll s edges 0 n in V.reverseL (getRef s.tOut)
+stronglyConnected : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! Div
+stronglyConnected edges n = G.stronglyConnected (G.fromList (entries edges 0 n))
 
-visitAll : (s : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> (n : Int) -> () ! {Mut, Div}
-visitAll s edges v n =
-  if v >= n
-    then ()
-    else let _ = (if M.member v (getRef s.tIndex) then () else visit s edges v)
-         in visitAll s edges (v + 1) n
-
-visit : (s : Tarjan) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
-visit s edges v =
-  let i = getRef s.tNext
-  in let _ = setRef s.tIndex (M.insert v i (getRef s.tIndex))
-  in let _ = setRef s.tLow (M.insert v i (getRef s.tLow))
-  in let _ = setRef s.tNext (i + 1)
-  in let _ = setRef s.tStack (v :: getRef s.tStack)
-  in let _ = setRef s.tOn (M.insert v True (getRef s.tOn))
-  in let _ = visitEdges s edges v (M.getOr Nil v edges)
-  in if M.getOr 0 v (getRef s.tLow) == i
-    then let comp = popTo s v Nil in setRef s.tOut (comp :: getRef s.tOut)
-    else ()
-
-visitEdges
-   : (s : Tarjan)
-  -> (edges : Map Int (List Int))
-  -> (v : Int)
-  -> (ws : List Int)
-  -> () ! {Mut, Div}
-visitEdges s edges v Nil = ()
-visitEdges s edges v (w :: rest) =
-  let _ =
-        (case M.lookup w (getRef s.tIndex) of
-          Nothing -> let _ = visit s edges w in setLow s v (M.getOr 0 w (getRef s.tLow))
-          Just iw -> if M.getOr False w (getRef s.tOn) then setLow s v iw else ())
-  in visitEdges s edges v rest
-
-setLow : (s : Tarjan) -> (v : Int) -> (x : Int) -> () ! {Mut, Div}
-setLow s v x =
-  let lo = M.getOr 0 v (getRef s.tLow)
-  in if x < lo then setRef s.tLow (M.insert v x (getRef s.tLow)) else ()
-
--- The stack popped down to `v`: the component, in the order pushed.
-popTo : (s : Tarjan) -> (v : Int) -> (acc : List Int) -> List Int ! {Mut, Div}
-popTo s v acc =
-  case getRef s.tStack of
-    w :: rest ->
-      let _ = setRef s.tStack rest
-      in let _ = setRef s.tOn (M.insert w False (getRef s.tOn))
-      in if w == v then w :: acc else popTo s v (w :: acc)
-    Nil -> acc
+entries : (edges : Map Int (List Int)) -> (v : Int) -> (n : Int) -> List ((), List Int) ! Div
+entries edges v n = if v >= n then Nil else ((), M.getOr Nil v edges) :: entries edges (v + 1) n
 
 -- The first occurrence of `target` in what is stuck, read back.
 written : (t : Tc) -> (l : Int) -> (v : Value) -> (target : Target) -> Maybe Int ! Checks
