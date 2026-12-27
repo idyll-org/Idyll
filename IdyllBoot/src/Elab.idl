@@ -31,7 +31,7 @@ use Hir.HGroup (NonRec)
 use Hir.HCtor.*
 use Grades (Grade)
 use Grades as G
-use Core (Core, CaseAlt, Note, OpClause)
+use Core (Core, CaseAlt, Note, OpClause, CoMethod)
 use Core.Core (Prim, Var, Meta, Lam, App, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Error)
 use Core.Note (Erased, Binds, Forced, Has, Shared)
 use Core.OpClause.*
@@ -41,7 +41,7 @@ use Value.Value (Universe, LitTy, Pi, BoxTy, Flex, Rigid, Opaque, Unsup, Delayed
 use Value.Closure.*
 use Value as V
 use Natives as N
-use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided, LeftOut, Inner)
+use State (Tc, Checks, Ctx, DivPart, DtorInfo, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided, LeftOut, Inner)
 use State.Want.*
 use State.LeftOut.*
 use State (Wanted, RowWant)
@@ -2260,8 +2260,11 @@ parameters (HTerm.Lam x g ty body) = 1 + parameters body
 parameters (Match (HClause ps r :: rest)) = explicitPatterns ps
 parameters rhs = 0
 
+-- (those before a copattern, `.D`, only: what comes after it is for what
+-- the destructor takes)
 explicitPatterns : (ps : List HPat) -> Int
 explicitPatterns Nil = 0
+explicitPatterns (HPat.Proj d :: rest) = 0
 explicitPatterns (HPat.Implicit i p :: rest) = explicitPatterns rest
 explicitPatterns (p :: rest) = 1 + explicitPatterns rest
 
@@ -2942,7 +2945,7 @@ checkLam t ctx x ann tyAnn body pgrade pinType dom cod =
           let div = saysDiv t effects
           in let u1 = closeEffects t ctx2 u0 effects
           in let l = lam t ctx name allowed dom bodyC
-          in let _ = (if div then noteDivPart t l else ())
+          in let _ = (if div then noteDivPart t (DivPart.Lambda l) else ())
           in (l, leaveBinder t ctx2 x allowed u1 False))
 
 -- The type written on a binder, `(x : a)`, against the one it is given (a
@@ -3591,17 +3594,19 @@ divAfter t lvl ty n i =
 saysDiv : (t : Tc) -> (r : Value) -> Bool ! Checks
 saysDiv t r = hasDiv (V.rowLabels (rowParts t r))
 
--- Note a lambda of the top-level definition being checked whose own type
--- says `! Div`: its body runs only where it is applied, and applying it has
--- the effect `Div`, which whatever applies it has to say, all the way out to
--- where a signature allows it. So a call there is made only where something
--- says it may not end.
-noteDivPart : (t : Tc) -> (c : Core) -> () ! Checks
-noteDivPart t c = T.setDivParts t (c :: T.divParts t)
+-- Note a part of the top-level definition being checked that runs only
+-- where something says `! Div`: a lambda whose own type says so (its body
+-- runs only where it is applied, and applying it has the effect `Div`,
+-- which whatever applies it has to say, all the way out to where a
+-- signature allows it), or the methods of a `cocase` whose destructors'
+-- types say so. So a call there is made only where something says it may
+-- not end.
+noteDivPart : (t : Tc) -> (part : DivPart) -> () ! Checks
+noteDivPart t part = T.setDivParts t (part :: T.divParts t)
 
 -- `core` as the termination check sees it, if it has a part that runs only
 -- where something says `! Div` (`elab.rs`'s `without_div_parts`): with what
--- each such part does left out, its binder kept, as how many arguments a
+-- each such part does left out, its binders kept, as how many arguments a
 -- definition takes is counted by its lambdas. `Nothing` if there is no such
 -- part in it. (A part is found by what it is: there are no addresses here,
 -- and one the same as a part is left out as well.)
@@ -3611,19 +3616,52 @@ withoutDivParts t core =
     Nil -> Nothing
     parts ->
       let any = newRef False
-      in let emptied =
-               C.transform (\(c : Core) (d : Int) ->
-                 (case c of
-                   Core.Runtime n inner ->
-                     if anySame c parts
-                       then (let _ = setRef any True in Just (emptiedUnder c 1))
-                       else Nothing
-                   Lam x b ->
-                     if anySame c parts
-                       then (let _ = setRef any True in Just (emptiedUnder c 1))
-                       else Nothing
-                   _ -> Nothing)) 0 core
+      in let emptied = emptiedDivParts parts any core
       in if getRef any then Just emptied else Nothing
+
+emptiedDivParts : (parts : List DivPart) -> (any : Ref Bool) -> (core : Core) -> Core ! {Mut, Div}
+emptiedDivParts parts any core =
+  C.transform (\(c : Core) (d : Int) ->
+    (case c of
+      Core.Runtime n inner -> emptiedPart parts parts any c
+      Lam x b -> emptiedPart parts parts any c
+      Core.Cocase ms -> emptiedPart parts parts any c
+      _ -> Nothing)) 0 core
+
+emptiedPart
+   : (parts : List DivPart)
+  -> (left : List DivPart)
+  -> (any : Ref Bool)
+  -> (c : Core)
+  -> Maybe Core ! {Mut, Div}
+emptiedPart parts Nil any c = Nothing
+emptiedPart parts (DivPart.Lambda p :: rest) any c =
+  if C.same c p
+    then (let _ = setRef any True in Just (emptiedUnder c 1))
+    else emptiedPart parts rest any c
+emptiedPart parts (DivPart.Methods p which :: rest) any c =
+  if C.same c p
+    then (case c of
+      Core.Cocase ms ->
+        let _ = setRef any True in Just (Core.Cocase (emptiedMethods parts any which ms))
+      _ -> emptiedPart parts rest any c)
+    else emptiedPart parts rest any c
+
+emptiedMethods
+   : (parts : List DivPart)
+  -> (any : Ref Bool)
+  -> (which : List (Int, Int))
+  -> (ms : List CoMethod)
+  -> List CoMethod ! {Mut, Div}
+emptiedMethods parts any which Nil = Nil
+emptiedMethods parts any which (C.CoMethod.CoMethod d n body :: rest) =
+  C.CoMethod.CoMethod d n (case lookupPair d which of {
+    Just lambdas -> emptiedUnder body lambdas; Nothing ->
+      emptiedDivParts parts any body }) :: emptiedMethods parts any which rest
+
+lookupPair : (k : Int) -> (ps : List (Int, Int)) -> Maybe Int
+lookupPair k Nil = Nothing
+lookupPair k ((a, b) :: rest) = if a == k then Just b else lookupPair k rest
 
 -- `c` with what it does after its first `lambdas` lambdas left out: those
 -- lambdas kept, with the notes on them.
@@ -3633,10 +3671,6 @@ emptiedUnder c lambdas =
     Core.Runtime n inner -> Core.Runtime n (emptiedUnder inner lambdas)
     Lam x body -> if lambdas > 0 then Lam x (emptiedUnder body (lambdas - 1)) else Core.Lit Lit.Unit
     _ -> Core.Lit Lit.Unit
-
-anySame : (c : Core) -> (cs : List Core) -> Bool ! Div
-anySame c Nil = False
-anySame c (x :: rest) = C.same c x or anySame c rest
 
 hasDiv : (ls : List (String, Value)) -> Bool
 hasDiv Nil = False
@@ -4277,11 +4311,23 @@ tree
 tree t m ctx problems goal =
   case problems of
     Nil ->
-      (case emptySplit t m ctx of
-        Just found -> let _ = setRef m.mAbsurd True in found
-        Nothing -> let _ = setRef m.mMissing True in (Error, uUnknown))
+      -- (a value of a codata type with no destructors is the `cocase` with no
+      -- methods, Agda's absurd copattern: there is nothing to say of it)
+      (case emptyCodata t ctx goal of
+        Just found -> found
+        Nothing ->
+          (case emptySplit t m ctx of
+            Just found -> let _ = setRef m.mAbsurd True in found
+            Nothing -> let _ = setRef m.mMissing True in (Error, uUnknown)))
     first :: rest ->
+      -- (`.D` next: split on the result, once the implicit arguments before
+      -- it are bound)
       (case first.pPending of
+        HPat.Proj d :: ps ->
+          (case force t goal of
+            Pi name Implicit g it dom cod -> intro t m ctx problems goal
+            Pi name Auto g it dom cod -> intro t m ctx problems goal
+            _ -> resultSplit t m ctx problems goal)
         p :: ps -> intro t m ctx problems goal
         Nil ->
           (case simplify t ctx first of
@@ -4289,6 +4335,228 @@ tree t m ctx problems goal =
             (Step.Split k how, p2) -> split t m ctx (p2 :: rest) goal k how
             (Fails, p2) -> tree t m ctx rest goal
             (Failed, p2) -> let _ = setRef m.mFailed True in tree t m ctx rest goal))
+
+-- The `cocase` of no methods, if `goal` is a codata type with no
+-- destructors.
+emptyCodata : (t : Tc) -> (ctx : Ctx) -> (goal : Value) -> Maybe (Core, Usage) ! Checks
+emptyCodata t ctx goal =
+  case force t goal of
+    Opaque d n sp ->
+      (case M.lookup d (T.codatasOf t) of
+        Just Nil -> Just (Core.Runtime (Has (quote t ctx.lvl goal)) (Core.Cocase Nil), uNone)
+        _ -> Nothing)
+    _ -> Nothing
+
+-- Split on the result (`matching.rs`'s `result_split`): the first problem's
+-- next pattern is a copattern, `.D`, so what is defined is of a codata
+-- type, and is a `cocase` with a method for each of its destructors, in the
+-- order they are declared. Under each, the problems whose next pattern
+-- names it go on, against what it gives; a destructor that none names is
+-- missing. The methods are counted as a `case`'s alternatives are, joined,
+-- as only one of them runs each time the value is observed.
+resultSplit
+   : (t : Tc)
+  -> (m : Matcher)
+  -> (ctx : Ctx)
+  -> (problems : List Problem)
+  -> (goal0 : Value)
+  -> (Core, Usage) ! Checks
+resultSplit t m ctx problems goal0 =
+  -- (a `cocase` whose type is to be inferred is of one with no effects of
+  -- its own: what its methods do is up to their destructors' types)
+  case splitComp t goal0 of
+    (goal, ignored) ->
+      -- the codata type, and its parameters; worked out from the
+      -- destructor named, if nothing says yet
+      let fits =
+            (case force t goal of
+              Flex fm fsp ->
+                (case namedCodata t problems of
+                  Just info ->
+                    let ty =
+                          freshApplied t ctx (Core.Opaque info.diData info.diDataName) info.diParams
+                    in if unify t ctx.lvl goal (eval t ctx.env ty)
+                      then True
+                      else let _ = err t "NotCodata" in False
+                  Nothing -> True)
+              _ -> True)
+      in if (if fits then False else True)
+        then matchFailed m
+        else (case force t goal of
+          Opaque d n sp ->
+            (case (M.lookup d (T.codatasOf t), spineArgs sp Nil) of
+              (Just dtors, Just params) -> resultSplitOn t m ctx problems goal dtors params
+              (Just dtors, Nothing) -> matchFailed m
+              _ -> let _ = err t "NotCodata" in matchFailed m)
+          Value.Error -> matchFailed m
+          _ -> let _ = err t "NotCodata" in matchFailed m)
+
+matchFailed : (m : Matcher) -> (Core, Usage) ! Checks
+matchFailed m = let _ = setRef m.mFailed True in (Error, uUnknown)
+
+-- The destructor the first problem's next pattern names, if the renamer
+-- found one.
+namedCodata : (t : Tc) -> (ps : List Problem) -> Maybe DtorInfo ! Checks
+namedCodata t (p :: rest) =
+  case p.pPending of
+    HPat.Proj d :: more -> if idUnique d >= 0 then T.dtorInfo t (idUnique d) else Nothing
+    _ -> Nothing
+namedCodata t Nil = Nothing
+
+-- `head` applied to `n` new metavariables.
+freshApplied : (t : Tc) -> (ctx : Ctx) -> (head : Core) -> (n : Int) -> Core ! Checks
+freshApplied t ctx head n =
+  if n <= 0
+    then head
+    else freshApplied t ctx (App head (freshMeta t ctx "a parameter of the codata type")) (n - 1)
+
+resultSplitOn
+   : (t : Tc)
+  -> (m : Matcher)
+  -> (ctx : Ctx)
+  -> (problems : List Problem)
+  -> (goal : Value)
+  -> (dtors : List Int)
+  -> (params : List Value)
+  -> (Core, Usage) ! Checks
+resultSplitOn t m ctx problems goal dtors params =
+  let groups = groupByDtor t m ctx goal dtors problems (emptyGroups dtors)
+  in case methodsOf t m ctx params dtors groups Nil Nil Nil Nil of
+    (methods, div, parts, missing) ->
+      let _ =
+            (case missing of {
+              Nil -> (); more -> let _ = err t "MissingDestructors" in setRef m.mFailed True })
+      in let usage = (case joinAll t parts of { Just u -> u; Nothing -> uNone })
+      in let made = Core.Cocase methods
+      in let _ = (case div of { Nil -> (); ws -> noteDivPart t (DivPart.Methods made ws) })
+      in -- (noted with its type, which nothing in it says, for whoever runs
+      -- it to know how what its methods give is held)
+      (Core.Runtime (Has (quote t ctx.lvl goal)) made, usage)
+
+emptyGroups : (ds : List Int) -> List (List Problem)
+emptyGroups Nil = Nil
+emptyGroups (d :: rest) = Nil :: emptyGroups rest
+
+-- Each problem put with the destructor its next pattern names, by its place
+-- among the type's: the one the renamer found, or the type's of that name.
+groupByDtor
+   : (t : Tc)
+  -> (m : Matcher)
+  -> (ctx : Ctx)
+  -> (goal : Value)
+  -> (dtors : List Int)
+  -> (ps : List Problem)
+  -> (groups : List (List Problem))
+  -> List (List Problem) ! Checks
+groupByDtor t m ctx goal dtors Nil groups = groups
+groupByDtor t m ctx goal dtors (p :: rest) groups =
+  case p.pPending of
+    HPat.Proj d :: more ->
+      (case dtorPlace t dtors d of
+        Just i -> groupByDtor t m ctx goal dtors rest (addAt groups i { p | pPending = more })
+        Nothing ->
+          -- (one the renamer found nothing for, it has said so of)
+          let _ = (if idUnique d >= 0 then err t "NoSuchDestructor" else ())
+          in let _ = setRef m.mFailed True in groupByDtor t m ctx goal dtors rest groups)
+    _ ->
+      let _ = err t "MixedCopatterns"
+      in let _ = setRef m.mFailed True in groupByDtor t m ctx goal dtors rest groups
+
+dtorPlace : (t : Tc) -> (dtors : List Int) -> (d : Id) -> Maybe Int ! Checks
+dtorPlace t dtors d =
+  case placeOf (idUnique d) dtors 0 of
+    Just i -> Just i
+    Nothing -> placeByName t (idText d) dtors 0
+
+placeOf : (u : Int) -> (xs : List Int) -> (i : Int) -> Maybe Int
+placeOf u Nil i = Nothing
+placeOf u (x :: rest) i = if x == u then Just i else placeOf u rest (i + 1)
+
+placeByName : (t : Tc) -> (name : String) -> (xs : List Int) -> (i : Int) -> Maybe Int ! Checks
+placeByName t name Nil i = Nothing
+placeByName t name (x :: rest) i =
+  case T.dtorInfo t x of
+    Just info -> if info.diName == name then Just i else placeByName t name rest (i + 1)
+    Nothing -> placeByName t name rest (i + 1)
+
+addAt : (gs : List (List Problem)) -> (i : Int) -> (p : Problem) -> List (List Problem)
+addAt Nil i p = Nil
+addAt (g :: rest) i p = if i == 0 then V.snoc g p :: rest else g :: addAt rest (i - 1) p
+
+-- Each destructor's method, in order: the methods, the destructors whose
+-- methods need not be seen to end with how many lambdas each starts with,
+-- the methods' usages, and the destructors no equation defines.
+methodsOf
+   : (t : Tc)
+  -> (m : Matcher)
+  -> (ctx : Ctx)
+  -> (params : List Value)
+  -> (dtors : List Int)
+  -> (groups : List (List Problem))
+  -> (methods : List CoMethod)
+  -> (div : List (Int, Int))
+  -> (parts : List Usage)
+  -> (missing : List String)
+  -> (List CoMethod, List (Int, Int), List Usage, List String) ! Checks
+methodsOf t m ctx params (dtor :: ds) (group :: gs) methods div parts missing =
+  let name = (case T.dtorInfo t dtor of { Just info -> info.diName; Nothing -> "" })
+  in case group of
+    Nil -> methodsOf t m ctx params ds gs methods div parts (V.snoc missing name)
+    first :: more ->
+      -- what the destructor gives: its type at the parameters, and at the
+      -- value itself, which is the `cocase` so far (so a later destructor's
+      -- type may read an earlier one off it, as a record's later field does)
+      let atParams = applyEach t (M.getOr Value.Error dtor (getRef t.constants)) params
+      in let itself = Value.Cocase ctx.env methods
+      in let ty0 =
+               (case force t atParams of {
+                 Pi x i g it dom cod -> apply t cod itself; _ -> Value.Error })
+      in (case splitComp t ty0 of
+        (ty, effects) ->
+          -- every equation for it takes as many arguments
+          let arity = explicitPatterns first.pPending
+          in let kept = sameArity t m arity group
+          in let args = getRef m.mArgs
+          in let argTypes = getRef m.mArgTypes
+          in (case tree t m ctx kept ty of
+            (body, u0) ->
+              let _ = setRef m.mArgs args
+              in let _ = setRef m.mArgTypes argTypes
+              in let u1 = (if getRef m.mFailed then uUnknown else u0)
+              in -- what observing it does is what its type says; and where that
+              -- says `! Div`, what the method does after its own lambdas need
+              -- not be seen to end (see `withoutDivParts`)
+              let lambdas = (case lambdasOf body of (k, inner) -> k)
+              in let div2 =
+                       (if (lambdas == 0 and saysDiv t effects) or declaresDiv t ctx.lvl ty lambdas
+                         then V.snoc div (dtor, lambdas)
+                         else div)
+              in let u2 = closeEffects t ctx u1 effects
+              in let absurd = getRef m.mAbsurd
+              in let _ = setRef m.mAbsurd False
+              in let parts2 = (if absurd then parts else V.snoc parts u2)
+              in methodsOf t m ctx params ds gs (V.snoc methods (C.CoMethod.CoMethod dtor name body)) div2 parts2 missing))
+methodsOf t m ctx params ds gs methods div parts missing = (methods, div, parts, missing)
+
+applyEach : (t : Tc) -> (ty : Value) -> (ps : List Value) -> Value ! Checks
+applyEach t ty Nil = ty
+applyEach t ty (p :: rest) =
+  case force t ty of
+    Pi x i g it dom cod -> applyEach t (apply t cod p) rest
+    _ -> Value.Error
+
+-- The equations that take `arity` arguments; each other one reported.
+sameArity
+   : (t : Tc)
+  -> (m : Matcher)
+  -> (arity : Int)
+  -> (ps : List Problem)
+  -> List Problem ! Checks
+sameArity t m arity Nil = Nil
+sameArity t m arity (p :: rest) =
+  if explicitPatterns p.pPending == arity
+    then p :: sameArity t m arity rest
+    else let _ = err t "ClauseArity" in let _ = setRef m.mFailed True in sameArity t m arity rest
 
 -- What of a clause's next pattern matches a binder that is `icit`.
 takes : (p : HPat) -> (icit : Icit) -> Maybe HPat
@@ -4364,7 +4632,7 @@ intro t m ctx problems goal0 =
               in let u2 = closeEffects t ctx2 u1 effects
               in let u3 = leaveKey t ctx2 (Just key) hint grade u2 False
               in let l = lam t ctx hint grade dom body
-              in let _ = (if div then noteDivPart t l else ()) in (l, u3)))
+              in let _ = (if div then noteDivPart t (DivPart.Lambda l) else ()) in (l, u3)))
     Flex fm sp ->
       let domC = freshMeta t ctx "the type of this argument"
       in let dom = eval t ctx.env domC
@@ -4414,7 +4682,15 @@ introProblems
   -> List Problem ! Checks
 introProblems t m Nil icit lvl = Nil
 introProblems t m (p :: rest) icit lvl =
+  -- (a copattern where an argument is wanted: misplaced, where the argument
+  -- is explicit)
   case p.pPending of
+    HPat.Proj d :: more ->
+      let _ =
+            (if icit == Explicit
+              then (let _ = err t "MixedCopatterns" in setRef m.mFailed True)
+              else ())
+      in p :: introProblems t m rest icit lvl
     pat :: more ->
       (case takes pat icit of
         Just q ->
@@ -4479,8 +4755,7 @@ simplify t ctx p =
             Nothing -> (Failed, p))
         HPat.SeqNil -> simplifySeq t ctx p pat target rest
         SeqCons h tl -> simplifySeq t ctx p pat target rest
-        -- (copatterns are not checked here yet: docs/CODATA-PORT.md)
-        HPat.Proj d -> let _ = T.unsupported t "copatterns" in (Failed, p))
+        HPat.Proj d -> let _ = err t "MisplacedCopattern" in (Failed, p))
 
 -- `#[p, q]`: taken apart with the constructors of what it is matched
 -- against.

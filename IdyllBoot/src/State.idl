@@ -733,8 +733,15 @@ record Aheads = {
   aSigns : Map Int Bool,
   aGroup : List Int,
   aUses : List (Int, Int, Bool),
-  aDivParts : List Core
+  aDivParts : List DivPart
 }
+
+-- A part of a definition that runs only where something says `! Div`
+-- (`elab.rs`'s `DivPart`, here with the part): a lambda whose own type says
+-- so; or a `cocase` with methods whose destructors' types say so where they
+-- get to, each by its destructor with how many lambdas it starts with.
+@pub
+data DivPart = Lambda Core | Methods Core (List (Int, Int))
 
 @pub
 aheadSigns : (t : Tc) -> Map Int Bool ! Checks
@@ -764,11 +771,11 @@ setAheadUses t us =
   let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aUses = us } }
 
 @pub
-divParts : (t : Tc) -> List Core ! Checks
+divParts : (t : Tc) -> List DivPart ! Checks
 divParts t = (getRef t.aside).aAheads.aDivParts
 
 @pub
-setDivParts : (t : Tc) -> (cs : List Core) -> () ! Checks
+setDivParts : (t : Tc) -> (cs : List DivPart) -> () ! Checks
 setDivParts t cs =
   let s = getRef t.aside
   in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aDivParts = cs } }
