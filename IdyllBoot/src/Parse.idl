@@ -18,8 +18,8 @@
 -- comments say which. A name is the text of its token.
 
 use Token (Kind, Tok)
-use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, And, Or, Of, If, Then, Else)
-use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, tuple)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, Cocase, TypeKeyword, Let, In, Where, And, Or, Of, If, Then, Else)
+use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, tuple)
 use Syntax.Lit (Str)
 use Syntax.Icit.*
 use Syntax.Grade.*
@@ -29,6 +29,7 @@ use Syntax.Pat (Bind, Wild, Con, As, Dot, Seq)
 use Syntax.Rhs.*
 use Syntax.WithClause.*
 use Syntax.Alt.*
+use Syntax.CoAlt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
 use Literal as L
@@ -1301,7 +1302,24 @@ decl e i n =
            via (both (left (both (left here (just Underscore)) (optional (right (just Colon) comp))) (just Eq)) term) (\p ->
              case p of { ((at, ty), body) -> Def ("#_@" ++ showInt at) Nil ty (Plain body) })
   in let sig = via (both (left defName (just Colon)) comp) (\p -> case p of { (f, ty) -> Sig f ty })
-  in (choice (wild :: prefix :: infix :: sig :: Nil)) e i n
+  in let copattern =
+           via (both copatternLhs plainRhs) (\p ->
+             case p of { ((f, ps), rhs) -> Def f ps Nothing rhs })
+  in (choice (wild :: copattern :: prefix :: infix :: sig :: Nil)) e i n
+
+-- `(f p).D q`, `((f p).D q).E r`, `(f p).D.E`, `ones.Head`: the left-hand
+-- side of an equation for what destructors observe of `f p`
+-- (docs/CODATA.md). Its patterns are `f`'s, then `.D` and what `D` takes,
+-- and so on; the projection follows a closing parenthesis or a bare name,
+-- as `.e` is a dot pattern anywhere else.
+copatternLhs : P (String, List Pat)
+copatternLhs e i n =
+  let dtorPath = orElse (via upper (\d -> d :: Nil)) (mapP segments (named QualUpper))
+  in let projections = both (right (just Period) dtorPath) equationParams
+  in let bare = via defName (\f -> (f, Nil))
+  in (via (both (orElse (parens (orElse copatternLhs (both defName equationParams))) bare) projections) (\p ->
+    case p of
+      ((f, ps), (ds, args)) -> (f, appendList ps (appendList (mapList Pat.Proj ds) args)))) e i n
 
 -- ---------------------------------------------------------------------------
 -- Terms
@@ -1419,11 +1437,22 @@ atom0 e i n =
       :: via (both (just LBracket) (just RBracket)) (\x -> Box anyUses)
       :: Nil)) e i n
 
--- An atom, and the fields read off it, `p.pos.x`.
+-- An atom, and the fields read off it, `p.pos.x`; and `s.Tail`,
+-- `s.Tail.Head`, a codata value's destructors (which the lexer makes one
+-- qualified name, `Tail.Head`, taken apart again here).
 atom : P Term
 atom e i n =
-  (via (both atom0 (many (right (just Period) lower))) (\p ->
-    case p of { (a, fs) -> foldProj a fs })) e i n
+  (via (both atom0 (many (right (just Period) projected))) (\p ->
+    case p of { (a, fs) -> foldProj a (concatList fs) })) e i n
+
+projected : P (List String)
+projected e i n =
+  (choice (via lower (\f -> f :: Nil) :: via upper (\d ->
+    d :: Nil) :: mapP segments (named QualUpper) :: Nil)) e i n
+
+-- `Tail.Head`'s segments.
+segments : (dotted : String) -> List String
+segments dotted = S.split "." dotted
 
 foldProj : (a : Term) -> (fs : List String) -> Term
 foldProj a Nil = a
@@ -1628,6 +1657,20 @@ caseExpr e i n =
   in (via (both (right (just Kind.Case) (left term (just Of))) (orElse (braces alts) (laidOut alts))) (\p ->
     case p of { (s, as) -> Case s as })) e i n
 
+-- `cocase D x -> a; E -> b`: a codata value, by what each destructor
+-- gives. `cocase` opens a layout block, as `of` does; with nothing in it,
+-- it is the value of a codata type with no destructors.
+cocaseExpr : P Term
+cocaseExpr e i n =
+  let guard = both (right (just Bar) range) (right (just RArrow) term)
+  in let altRhs = orElse (mapP Plain (right (just RArrow) term)) (mapP Guarded (many1 guard))
+  in let coAlt =
+           via (both (both upperOrQual (many apattern)) altRhs) (\p ->
+             case p of { ((d, ps), r) -> CoAlt d ps r })
+  in let coAlts = sepBy False True coAlt semi
+  in (via (right (just Cocase) (optional (orElse (braces coAlts) (laidOut coAlts)))) (\alts ->
+    case alts of { Just as -> Term.Cocase as; Nothing -> Term.Cocase Nil })) e i n
+
 -- `if c then a else b`: a `case` on a `Bool`.
 conditional : P Term
 conditional e i n =
@@ -1660,7 +1703,7 @@ handler e i n =
 @pub
 term : P Term
 term e i n =
-  (choice (lambda :: letBox :: letExpr :: caseExpr :: conditional :: handler :: orElse piTelescope arrow :: Nil)) e i n
+  (choice (lambda :: letBox :: letExpr :: caseExpr :: cocaseExpr :: conditional :: handler :: orElse piTelescope arrow :: Nil)) e i n
 
 -- Whether `op` groups to the right, by `table` (see `Depth`).
 @pub

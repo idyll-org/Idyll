@@ -19,7 +19,7 @@
 
 use Token (Kind, Tok)
 use Token.Kind (Op, Backtick, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, BackSlash, Colon, Semi, Comma, RArrow, RFatArrow, Let, Handle, Case, And, Or, If)
-use Syntax (Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Param, Grade, Ctor, Data, Effect, OpSig, Program)
+use Syntax (Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, Param, Grade, Ctor, Data, Effect, OpSig, Program)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 
@@ -276,6 +276,7 @@ termChildren t depth todo =
     Term.Let decls body -> (declsAt decls depth ((Node.Term body, depth) :: todo), 0)
     Term.Case scrutinee alts -> (altsOf alts depth ((Node.Term scrutinee, depth) :: todo), 0)
     Term.Handle e clauses -> (clausesOf clauses depth ((Node.Term e, depth) :: todo), 0)
+    Term.Cocase alts -> (coAltsOf alts depth todo, 0)
     _ -> (todo, 0)
 
 two : (a : Term) -> (b : Term) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
@@ -294,6 +295,11 @@ altsOf : (alts : List Alt) -> (depth : Int) -> (todo : List (Node, Int)) -> List
 altsOf Nil depth todo = todo
 altsOf (Alt.Alt p rhs :: rest) depth todo =
   altsOf rest depth (rhsOf rhs depth ((Node.Pat p, depth) :: todo))
+
+coAltsOf : (alts : List CoAlt) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
+coAltsOf Nil depth todo = todo
+coAltsOf (CoAlt.CoAlt d ps rhs :: rest) depth todo =
+  coAltsOf rest depth (rhsOf rhs depth (pats ps depth todo))
 
 clausesOf : (cs : List Clause) -> (depth : Int) -> (todo : List (Node, Int)) -> List (Node, Int)
 clausesOf Nil depth todo = todo

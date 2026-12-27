@@ -29,7 +29,7 @@
 -- Rust one's, line for line. What is wrong is counted, not said: the tests
 -- compare only whether there was anything.
 
-use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program, tuple)
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program, tuple)
 use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Syntax.Visibility.*
@@ -40,6 +40,7 @@ use Syntax.Pat (Bind, Wild, Con, As, Dot)
 use Syntax.Rhs.*
 use Syntax.WithClause.*
 use Syntax.Alt.*
+use Syntax.CoAlt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
 use Syntax.Ctor (Fields)
@@ -117,6 +118,10 @@ record Rn = {
   -- each record's fields, in order, by its type's unique: each one's
   -- projection
   rFields : Ref (Map Int (List (String, Int))),
+  -- the codata types, this package's and those of the packages it depends
+  -- on: their destructors are in `rFields`, read as a record's fields
+  -- are, `s.Head` (docs/CODATA.md)
+  rCodatas : Ref (Map Int Bool),
   rVouched : Ref (Map Int Bool),
   -- the instances of those that nothing vouches for
   rJudged : Ref (Map Int Bool),
@@ -343,6 +348,7 @@ newRn u =
     rJudged = newRef M.empty,
     rHinted = newRef M.empty,
     rMatchPatterns = newRef M.empty,
+    rCodatas = newRef M.empty,
     rDefaults = newRef M.empty,
     rSupers = newRef M.empty,
     rMethods = newRef M.empty,
@@ -903,7 +909,9 @@ recordNamed r name report =
     Id x u ->
       if u < 0
         then Nothing
-        else (case M.lookup u (getRef r.rFields) of
+        else (case (if M.member u (getRef r.rCodatas)
+          then Nothing
+          else M.lookup u (getRef r.rFields)) of
           Just fs -> Just (u, recordCtor r u, namesOf fs)
           Nothing -> let _ = (if report then complain r else ()) in Nothing)
 
@@ -1465,6 +1473,9 @@ renameTerm r (Update e values) =
 -- `#[a, b]` is `a` in front of `#[b]`, which is `b` in front of `#[]`
 renameTerm r (Seq items) = seqTerm (renameTerms r items)
 renameTerm r (Case s alts) = let s2 = renameTerm r s in HTerm.Case s2 (alternatives r alts)
+-- `cocase D x -> a; ..`: a function of no arguments, defined by equations
+-- each of which is a copattern, `.D x = a`, for matching to split on
+renameTerm r (Term.Cocase alts) = Match (coAlternatives r alts)
 
 seqTerm : (hs : List HTerm) -> HTerm
 seqTerm Nil = SeqNil
@@ -1505,6 +1516,11 @@ alternatives : (r : Rn) -> (alts : List Alt) -> List HClause ! Renames
 alternatives r Nil = Nil
 alternatives r (Alt p rhs :: rest) =
   let c = renameClause r (p :: Nil) Nothing rhs in c :: alternatives r rest
+
+coAlternatives : (r : Rn) -> (alts : List CoAlt) -> List HClause ! Renames
+coAlternatives r Nil = Nil
+coAlternatives r (CoAlt d ps rhs :: rest) =
+  let c = renameClause r (Pat.Proj d :: ps) Nothing rhs in c :: coAlternatives r rest
 
 equationClauses : (r : Rn) -> (eqs : List (List Pat, Rhs)) -> List HClause ! Renames
 equationClauses r Nil = Nil
@@ -1696,6 +1712,30 @@ renamePattern r names Wild = HPat.Wild
 renamePattern r names (Pat.Lit l) = HPat.Lit l
 renamePattern r names (Dot e) = HPat.Dot (asTermTerm r e)
 renamePattern r names (Pat.Seq ps) = seqPattern (renamePatterns r names ps)
+renamePattern r names (Pat.Proj d) = HPat.Proj (destructor r d)
+
+-- A destructor named in a copattern, `.Head`, or a `cocase`'s alternative:
+-- of the codata types in scope with one of that name, the first; the
+-- checker takes the one of the type it observes, by name, where several
+-- have one. `Stream.Head`, written with its type, is that type's.
+destructor : (r : Rn) -> (d : String) -> Id ! Renames
+destructor r d =
+  if S.contains "." d
+    then let was = typeOn r False in let i = useName r d in let _ = setRef r.rInType was in i
+    else (case firstDestructor r d (recordsWith r (d :: Nil)) of
+      Just u -> Id d u
+      Nothing -> let _ = complain r in Id d (0 - 1))
+
+firstDestructor
+   : (r : Rn)
+  -> (d : String)
+  -> (found : List (Int, List (String, Int)))
+  -> Maybe Int ! Renames
+firstDestructor r d Nil = Nothing
+firstDestructor r d ((t, fs) :: rest) =
+  case (if M.member t (getRef r.rCodatas) then findNamed d fs else Nothing) of
+    Just u -> Just u
+    Nothing -> firstDestructor r d rest
 
 seqPattern : (ps : List HPat) -> HPat
 seqPattern Nil = HPat.SeqNil
@@ -2072,7 +2112,8 @@ renameDatas r (d :: rest) ((name, cs) :: names) =
              hctors = hcs,
              hseq = sq,
              hlinear = getRef r.rLinear,
-             htrait = d.isTrait
+             htrait = d.isTrait,
+             hcodata = d.isCodata
            }
   in h :: renameDatas r rest names
 renameDatas r ds names = Nil
@@ -2166,24 +2207,41 @@ foundDefaults scope ((m, def, function) :: rest) =
 -- superclasses and defaults.
 noteRecords : (r : Rn) -> (ds : List Data) -> (names : List (Id, List Id)) -> () ! Renames
 noteRecords r (d :: rest) ((Id x u, cs) :: names) =
-  let _ =
-        (case d.fields of
-          Just fs ->
-            let scope = innermost r
-            in let found = foundFields scope d.dname fs
-            in let _ = setRef r.rFields (M.insert u found (getRef r.rFields))
-            in let _ = (if d.isTrait then noteMethods r scope u (lengthL d.dparams) fs 0 else ())
-            in let supers = superProjections found
-            in let _ =
-                     (if d.isTrait and lengthL supers > 0
-                       then setRef r.rSupers (M.insert u supers (getRef r.rSupers))
-                       else ())
-            in (case d.defaults of
-              Nil -> ()
-              dfs -> setRef r.rDefaults (M.insert u (foundDefaults scope dfs) (getRef r.rDefaults)))
-          Nothing -> ())
+  -- a codata type's destructors, read off a value as a record's fields
+  -- are, `s.Head`, and named in a copattern, `(f x).Head`
+  let _ = noteCodata r d u cs
+  in let _ =
+           (case d.fields of
+             Just fs ->
+               let scope = innermost r
+               in let found = foundFields scope d.dname fs
+               in let _ = setRef r.rFields (M.insert u found (getRef r.rFields))
+               in let _ = (if d.isTrait then noteMethods r scope u (lengthL d.dparams) fs 0 else ())
+               in let supers = superProjections found
+               in let _ =
+                        (if d.isTrait and lengthL supers > 0
+                          then setRef r.rSupers (M.insert u supers (getRef r.rSupers))
+                          else ())
+               in (case d.defaults of
+                 Nil -> ()
+                 dfs ->
+                   setRef r.rDefaults (M.insert u (foundDefaults scope dfs) (getRef r.rDefaults)))
+             Nothing -> ())
   in noteRecords r rest names
 noteRecords r ds names = ()
+
+-- A codata type, and its destructors as its fields.
+noteCodata : (r : Rn) -> (d : Data) -> (u : Int) -> (cs : List Id) -> () ! Renames
+noteCodata r d u cs =
+  if d.isCodata and u >= 0
+    then let _ = setRef r.rCodatas (M.insert u True (getRef r.rCodatas))
+         in setRef r.rFields (M.insert u (knownIds cs) (getRef r.rFields))
+    else ()
+
+-- Each name that has a unique, with it.
+knownIds : (xs : List Id) -> List (String, Int)
+knownIds Nil = Nil
+knownIds (Id x u :: rest) = if u >= 0 then (x, u) :: knownIds rest else knownIds rest
 
 -- The definitions `@terminating` vouches for, `@hint` offers and
 -- `@match_pattern` lets a pattern name.
@@ -2728,6 +2786,7 @@ takeAllNames r ((x, names) :: rest) =
   in let _ = setRef r.rMethods (insertAll names.pnMethods (getRef r.rMethods))
   in let _ =
            setRef r.rMatchPatterns (insertAll (truePairs names.pnMatchPatterns) (getRef r.rMatchPatterns))
+  in let _ = setRef r.rCodatas (insertAll (truePairs names.pnCodatas) (getRef r.rCodatas))
   in takeAllNames r rest
 
 insertAll : {a : Type} -> (ps : List (Int, a)) -> (m : Map Int a) -> Map Int a
@@ -2761,8 +2820,16 @@ namesGiven r ms own ds es =
     pnDefaults = ownIn own (dataUniques ds) (getRef r.rDefaults),
     pnSupers = ownIn own (dataUniques ds) (getRef r.rSupers),
     pnMethods = ownMethods own (M.toList (getRef r.rMethods)),
-    pnMatchPatterns = ownKeys own (M.toList (getRef r.rMatchPatterns))
+    pnMatchPatterns = ownKeys own (M.toList (getRef r.rMatchPatterns)),
+    pnCodatas = ownCodatas own ds
   }
+
+-- The package's own codata types.
+ownCodatas : (own : Int) -> (ds : List HData) -> List Int
+ownCodatas own Nil = Nil
+ownCodatas own (d :: rest) =
+  case d.hname of
+    Id x u -> if d.hcodata and u >= own then u :: ownCodatas own rest else ownCodatas own rest
 
 -- Each key, paired with `True`.
 truePairs : (us : List Int) -> List (Int, Bool)
