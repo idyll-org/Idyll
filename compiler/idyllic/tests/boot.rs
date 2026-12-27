@@ -101,6 +101,29 @@ fn boot_lexes_and_lays_out_as_this_compiler_does() {
     agree_on(boot(), &["tokens"], &[], &programs(), tokens, |d| d.to_string());
 }
 
+/// The same with the machine Scythe wrote from the Rust lexer's patterns
+/// (`IdyllBoot/lex/Token.scythe`, `Lex.lexedScythe`), run beside the hand
+/// lexer until it replaces it; and each token's kind, by both, which the
+/// tokens' text alone does not show.
+#[test]
+fn boot_lexes_with_scythe_as_this_compiler_does() {
+    let programs = programs();
+    agree_on(boot(), &["tokens-scythe"], &[], &programs, tokens, |d| d.to_string());
+    agree_on(boot(), &["kinds"], &[], &programs, kinds, |d| d.to_string());
+    agree_on(boot(), &["kinds-scythe"], &[], &programs, kinds, |d| d.to_string());
+}
+
+/// The lexical passes, the hand lexer's and Scythe's, laid out and not.
+const LEXICAL_PASSES: &[&str] = &["tokens", "tokens-scythe", "kinds", "kinds-scythe"];
+
+/// [`agree_on`] for each of the lexical passes.
+fn lexes_as_this_compiler_does(programs: &[(String, String)]) {
+    for pass in LEXICAL_PASSES {
+        let ours = if pass.starts_with("kinds") { kinds } else { tokens };
+        agree_on(boot(), &[pass], &[], programs, ours, |d| d.to_string());
+    }
+}
+
 /// What the corpus has few of or none: the corners of the lexical grammar,
 /// where logos's longest match and priorities decide, and the strings with
 /// holes the Rust lexer reads by hand.
@@ -153,6 +176,20 @@ const LEXICAL_CORNERS: &[&str] = &[
     "x = handle ask () + 1 with\n  return v -> v\ny = handle\n      ask ()\n    with\n      return v -> v\nz = [f n with g]\nw = f n with g n\n  ... | True = 1",
     "f n with\n  g n\n  ... | True = 1",
     "effect Ask where\n  ask : () -> Int\n\nx : Int\nx = handle ask () + 1 with\n  return v -> v\n  ask u k -> k 41\n\ny : Int\ny = handle\n      ask ()\n    with\n      return v -> v\n      ask u k -> k 1\n\nz = x",
+    // where two patterns match the same text (logos's priorities, Scythe's
+    // order): keywords and names, `Type`, `_`, `inf` and `∞`
+    "_ __ _' Type Type' TypeX inf inf' ∞∞ mod modules use used data data' let lets in into where effect effects handle handler with without case cases and andy or order of off if iff then thence else elsewhere",
+    // punctuation and operators, `:`-headed operators, comments and operators
+    "! !! \\ \\\\ : :: :- := :. . .. ... = == <- <-- <-> -> --> => =>> | || @ @@ ?a ?? ?_ ?A ?1 :--x\n--\n:--\n-- x\n-\n---\n|--|",
+    // numbers that stop short
+    "0 0b 0b1 0b12 0o 0o78 0x 0xFg 0. 0.0 00.5 1e5 9.9.9 0_1 1__",
+    // characters no pattern starts with, of one to four bytes, and the
+    // control characters: each an error of one character
+    "a \u{1} b \u{7f} c é d → e ∀ f ✓ g 😀 h ∞→ i \u{a0}",
+    // errors that end where logos's machine stops, never in a character
+    "'é' 'é '€' '€ '😀' '😀 '\\é' '\\😀 '\\ `é` `x→ `M.é ?é :é \"é \"→ \"a\\é\" `M.`é",
+    // newlines of every kind together, and a byte order mark
+    "\u{feff}a\x0c\x0cb\r\r\n\n\rc\r\n",
 ];
 
 /// What the corpus has few of: the ways a program is refused (attributes
@@ -328,7 +365,7 @@ const PARSE_CORNERS: &[&str] = &[
 fn boot_lexes_the_corners_as_this_compiler_does() {
     let programs: Vec<(String, String)> =
         LEXICAL_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
-    agree_on(boot(), &["tokens"], &[], &programs, tokens, |d| d.to_string());
+    lexes_as_this_compiler_does(&programs);
 }
 
 /// Programs nested deeper than the parser takes (`limits.rs`): by brackets,
@@ -1719,7 +1756,7 @@ fn cfg_programs() -> Vec<(String, String)> {
 
 #[test]
 fn boot_lexes_the_cfg_corners_as_this_compiler_does() {
-    agree_on(boot(), &["tokens"], &[], &cfg_programs(), tokens, |d| d.to_string());
+    lexes_as_this_compiler_does(&cfg_programs());
 }
 
 #[test]
