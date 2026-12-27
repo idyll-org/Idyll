@@ -146,6 +146,7 @@ record Tables = {
   tCtors : List (Int, CtorInfo),
   tDatas : List (Int, List Int),
   tPositive : List (Int, List Bool),
+  tCovariant : List (Int, List Bool),
   tSeqs : List (Int, (Int, Int)),
   tEffects : List (Int, EffectInfo),
   tOps : List (Int, OpInfo),
@@ -225,6 +226,7 @@ importEach t ctx (p :: rest) =
   in let _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors))
   in let _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas))
   in let _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams))
+  in let _ = T.setCovariant t (insertAll tb.tCovariant (T.covariantOf t))
   in let _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs))
   in let _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos))
   in let _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos))
@@ -540,6 +542,7 @@ compileInterface t m ctx groups wraps sols =
       tCtors = ownOf first next (M.toList (getRef t.ctors)),
       tDatas = ownOf first next (M.toList (getRef t.datas)),
       tPositive = ownOf first next (M.toList (getRef t.positiveParams)),
+      tCovariant = ownOf first next (M.toList (T.covariantOf t)),
       tSeqs = ownOf first next (M.toList (getRef t.seqs)),
       tEffects = ownOf first next (M.toList (getRef t.effectInfos)),
       tOps = ownOf first next (M.toList (getRef t.opInfos)),
@@ -777,6 +780,7 @@ emptyPackage =
       tCtors = Nil,
       tDatas = Nil,
       tPositive = Nil,
+      tCovariant = Nil,
       tSeqs = Nil,
       tEffects = Nil,
       tOps = Nil,
@@ -1121,6 +1125,7 @@ mergeOnto out (p :: rest) =
                  tCtors = V.appendL tb.tCtors tq.tCtors,
                  tDatas = V.appendL tb.tDatas tq.tDatas,
                  tPositive = V.appendL tb.tPositive tq.tPositive,
+                 tCovariant = V.appendL tb.tCovariant tq.tCovariant,
                  tSeqs = V.appendL tb.tSeqs tq.tSeqs,
                  tEffects = V.appendL tb.tEffects tq.tEffects,
                  tOps = V.appendL tb.tOps tq.tOps,

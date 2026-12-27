@@ -5,6 +5,18 @@
 -- its parameter strictly positively). The types declared together are
 -- checked in groups that mention each other (Tarjan's algorithm,
 -- dependencies first), each group's parameters' polarities decided first.
+--
+-- Subtyping widens a data type's argument where the type may be widened in
+-- that parameter: `Maybe (Int -> Int)` is wanted, a `Maybe ((x : [1] Int)
+-- -> Int)` fits. That holds of what is only ever read; not of what may be
+-- written as well. A `Ref` uses its parameter strictly positively, but
+-- `data Cell a = Cell (Ref a)` seen as a wider `Cell` could be set to a
+-- value of the wider type and read back as one of the narrower. So which
+-- parameters a type may be widened in, its *covariant* ones, are decided
+-- apart, by the same test with one change: inside another type `D`, a
+-- parameter may appear only in arguments for `D`'s covariant parameters,
+-- and of the native types only an array's is one. They are a subset of the
+-- positive ones, and start as those.
 
 use Core (Core, CaseAlt)
 use Core as C
@@ -42,18 +54,24 @@ record DataShape = {
   sFields : List Field
 }
 
--- What an occurrence is looked for: these types, or a parameter.
-data Target = Types (Map Int Bool) | Param Int
+-- What an occurrence is looked for: these types, or a parameter, when
+-- deciding the parameter's polarity, or its variance (`Table`).
+data Target = Types (Map Int Bool) | Param Int Table
+
+-- Which of a type's parameters are being decided: those it uses strictly
+-- positively, or those it may be widened in.
+data Table = Positive | Covariant
 
 use Target.*
+use Table.*
 
 isType : (target : Target) -> (u : Int) -> Bool
 isType (Types set) u = M.member u set
-isType (Param k) u = False
+isType (Param k table) u = False
 
 isParam : (target : Target) -> (k : Int) -> Bool
 isParam (Types set) k = False
-isParam (Param p) k = p == k
+isParam (Param p table) k = p == k
 
 trues : (n : Int) -> List Bool ! Div
 trues n = if n <= 0 then Nil else True :: trues (n - 1)
@@ -109,7 +127,9 @@ anyHas t (f :: rest) target =
 groupsEach : (t : Tc) -> (byIndex : Map Int DataShape) -> (groups : List (List Int)) -> () ! Checks
 groupsEach t byIndex Nil = ()
 groupsEach t byIndex (group :: rest) =
-  let _ = decidePolarities t byIndex group
+  let _ = decidePolarities t byIndex group Positive
+  in let _ = startCovariant t byIndex group
+  in let _ = decidePolarities t byIndex group Covariant
   in let members = membersOf byIndex group M.empty
   in let _ = checkGroup t byIndex group (Types members) in groupsEach t byIndex rest
 
@@ -141,37 +161,69 @@ checkFields t (f :: rest) target =
         (case partHolds t f target of { Just v -> T.report t "NotStrictlyPositive"; Nothing -> () })
   in checkFields t rest target
 
--- The parameters a group of types uses strictly positively: all to start
--- with, demoted until nothing changes.
-decidePolarities : (t : Tc) -> (byIndex : Map Int DataShape) -> (group : List Int) -> () ! Checks
-decidePolarities t byIndex group =
-  if demoteGroup t byIndex group False then decidePolarities t byIndex group else ()
+-- Each type of a group may be widened in the parameters it uses strictly
+-- positively, to start with.
+startCovariant : (t : Tc) -> (byIndex : Map Int DataShape) -> (group : List Int) -> () ! Checks
+startCovariant t byIndex Nil = ()
+startCovariant t byIndex (i :: rest) =
+  let _ =
+        (case M.lookup i byIndex of
+          Just d ->
+            (case M.lookup d.sUnique (getRef t.positiveParams) of
+              Just ps -> T.setCovariant t (M.insert d.sUnique ps (T.covariantOf t))
+              Nothing -> ())
+          Nothing -> ())
+  in startCovariant t byIndex rest
+
+-- The parameters a group of types uses strictly positively, or (`table`)
+-- may be widened in: all to start with (of the second, the first), demoted
+-- until nothing changes.
+decidePolarities
+   : (t : Tc)
+  -> (byIndex : Map Int DataShape)
+  -> (group : List Int)
+  -> (table : Table)
+  -> () ! Checks
+decidePolarities t byIndex group table =
+  if demoteGroup t byIndex group table False then decidePolarities t byIndex group table else ()
 
 demoteGroup
    : (t : Tc)
   -> (byIndex : Map Int DataShape)
   -> (group : List Int)
+  -> (table : Table)
   -> (changed : Bool)
   -> Bool ! Checks
-demoteGroup t byIndex Nil changed = changed
-demoteGroup t byIndex (i :: rest) changed =
+demoteGroup t byIndex Nil table changed = changed
+demoteGroup t byIndex (i :: rest) table changed =
   case M.lookup i byIndex of
-    Just d -> demoteGroup t byIndex rest (demoteParams t d 0 changed)
-    Nothing -> demoteGroup t byIndex rest changed
+    Just d -> demoteGroup t byIndex rest table (demoteParams t d table 0 changed)
+    Nothing -> demoteGroup t byIndex rest table changed
 
-demoteParams : (t : Tc) -> (d : DataShape) -> (p : Int) -> (changed : Bool) -> Bool ! Checks
-demoteParams t d p changed =
+demoteParams
+   : (t : Tc)
+  -> (d : DataShape)
+  -> (table : Table)
+  -> (p : Int)
+  -> (changed : Bool)
+  -> Bool ! Checks
+demoteParams t d table p changed =
   if p >= d.sParams
     then changed
-    else if paramPositive t d.sUnique p
-      then (if anyFails t d.sFields (Param (d.sParamsAt + p))
-        then let _ = setParam t d.sUnique p in demoteParams t d (p + 1) True
-        else demoteParams t d (p + 1) changed)
-      else demoteParams t d (p + 1) changed
+    else if paramPositive t table d.sUnique p
+      then (if anyFails t d.sFields (Param (d.sParamsAt + p) table)
+        then let _ = setParam t table d.sUnique p in demoteParams t d table (p + 1) True
+        else demoteParams t d table (p + 1) changed)
+      else demoteParams t d table (p + 1) changed
 
-paramPositive : (t : Tc) -> (u : Int) -> (p : Int) -> Bool ! Checks
-paramPositive t u p =
-  case M.lookup u (getRef t.positiveParams) of
+-- What is known of each type's parameters, of the kind `table` says.
+polarities : (t : Tc) -> (table : Table) -> Map Int (List Bool) ! Checks
+polarities t Positive = getRef t.positiveParams
+polarities t Covariant = T.covariantOf t
+
+paramPositive : (t : Tc) -> (table : Table) -> (u : Int) -> (p : Int) -> Bool ! Checks
+paramPositive t table u p =
+  case M.lookup u (polarities t table) of
     Just ps -> nthB ps p
     Nothing -> False
 
@@ -179,11 +231,13 @@ nthB : (bs : List Bool) -> (i : Int) -> Bool ! Div
 nthB Nil i = False
 nthB (b :: rest) i = if i == 0 then b else nthB rest (i - 1)
 
-setParam : (t : Tc) -> (u : Int) -> (p : Int) -> () ! Checks
-setParam t u p =
-  case M.lookup u (getRef t.positiveParams) of
-    Just ps -> setRef t.positiveParams (M.insert u (setNth ps p) (getRef t.positiveParams))
-    Nothing -> ()
+setParam : (t : Tc) -> (table : Table) -> (u : Int) -> (p : Int) -> () ! Checks
+setParam t table u p =
+  case (M.lookup u (polarities t table), table) of
+    (Just ps, Positive) ->
+      setRef t.positiveParams (M.insert u (setNth ps p) (getRef t.positiveParams))
+    (Just ps, Covariant) -> T.setCovariant t (M.insert u (setNth ps p) (T.covariantOf t))
+    (Nothing, _) -> ()
 
 setNth : (bs : List Bool) -> (i : Int) -> List Bool ! Div
 setNth Nil i = Nil
@@ -227,10 +281,16 @@ positive t l v0 target =
           (if isType target u
             then notInArguments t l sp target
             else if M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos)
-              then nestedPositive t l (M.lookup u (getRef t.positiveParams)) sp 0 target found
+              -- (deciding which parameters a type may be widened in, the
+              -- other type's own that it may be)
+              then nestedPositive t l (M.lookup u (polarities t (tableOf target))) sp 0 target found
               else Just found)
         Rigid k n sp -> if isParam target k then notInArguments t l sp target else Just found
         _ -> Just found)
+
+tableOf : (target : Target) -> Table
+tableOf (Param k table) = table
+tableOf (Types set) = Positive
 
 secondsOf : (ps : List (String, Value)) -> List Value
 secondsOf Nil = Nil
@@ -343,7 +403,7 @@ mentions t l v0 target =
 madeOf : (t : Tc) -> (u : Int) -> (target : Target) -> (seen : Map Int Bool) -> Maybe Int ! Checks
 madeOf t u target seen =
   case target of
-    Param k -> Nothing
+    Param k table -> Nothing
     Types types ->
       if M.member u seen
         then Nothing

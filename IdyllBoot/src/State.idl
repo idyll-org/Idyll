@@ -326,7 +326,8 @@ record Aside = {
   aAround : Map Int Int,
   aInner : Map Int Inner,
   aHeld : List (Ctx, Value, Value),
-  aRecursions : Map Int RecDef
+  aRecursions : Map Int RecDef,
+  aCovariant : Map Int (List Bool)
 }
 
 -- The recursive definitions of the packages depended on, as they compiled
@@ -339,6 +340,18 @@ recursionsOf t = (getRef t.aside).aRecursions
 @pub
 setRecursions : (t : Tc) -> (m : Map Int RecDef) -> () ! Checks
 setRecursions t m = let a = getRef t.aside in setRef t.aside { a | aRecursions = m }
+
+-- Which of each data type's and effect's parameters one of it may be
+-- widened in, as subtyping does (the Rust `covariant_params`, see
+-- `Positivity.idl`): those it uses strictly positively, but never inside
+-- what is changed in place; of the native types, an array's only.
+@pub
+covariantOf : (t : Tc) -> Map Int (List Bool) ! Checks
+covariantOf t = (getRef t.aside).aCovariant
+
+@pub
+setCovariant : (t : Tc) -> (m : Map Int (List Bool)) -> () ! Checks
+setCovariant t m = let a = getRef t.aside in setRef t.aside { a | aCovariant = m }
 
 -- The values held while something with effects runs (`handlers.rs`'s
 -- `Wanted::Held`), latest first: where, of what type, and the effects.
@@ -739,7 +752,8 @@ newTc prelude firstUnique =
       aAround = M.empty,
       aInner = M.empty,
       aHeld = Nil,
-      aRecursions = M.empty
+      aRecursions = M.empty,
+      aCovariant = M.empty
     }),
     nested = newRef Nil,
     recClosed = newRef 0,
@@ -824,7 +838,8 @@ copyTc t =
       aAround = aroundOf t,
       aInner = innerOf t,
       aHeld = heldOf t,
-      aRecursions = recursionsOf t
+      aRecursions = recursionsOf t,
+      aCovariant = covariantOf t
     }),
     nested = newRef (getRef t.nested),
     recClosed = newRef (getRef t.recClosed),
@@ -910,7 +925,8 @@ restoreTc t s =
              aAround = aroundOf s,
              aInner = innerOf s,
              aHeld = heldOf s,
-             aRecursions = recursionsOf s
+             aRecursions = recursionsOf s,
+             aCovariant = covariantOf s
            })
   in setRef t.autoGiven (getRef s.autoGiven)
 

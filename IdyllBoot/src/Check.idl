@@ -224,7 +224,14 @@ declareNatives t ctx ((x, ty) :: rest) types =
             -- positively: a data type may have itself in one)
             let _ =
                   (if native.nkType
-                    then setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
+                    then let _ =
+                               setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
+                         in -- but only an array, which is never changed in place,
+                         -- holds what it is given as subtyping may widen it: a
+                         -- `Ref (() -> Int)` seen as a `Ref (() -> Int ! Abort)`
+                         -- could be set to what aborts and read back as what
+                         -- doesn't (see `Unify.subtype`)
+                         T.setCovariant t (M.insert (idUnique x) (copies arity (idText x == "Array")) (T.covariantOf t))
                     else ())
             in declareNatives t ctx2 rest types)
 
@@ -269,7 +276,10 @@ endsInEffects (Comp a r) = True
 endsInEffects c = False
 
 trues : (n : Int) -> List Bool ! Div
-trues n = if n <= 0 then Nil else True :: trues (n - 1)
+trues n = copies n True
+
+copies : (n : Int) -> (b : Bool) -> List Bool ! Div
+copies n b = if n <= 0 then Nil else b :: copies (n - 1) b
 
 -- A program's natives: none is allowed.
 foreignNatives : (t : Tc) -> (ctx : Ctx) -> (ns : List (Id, HTerm)) -> Ctx ! Checks

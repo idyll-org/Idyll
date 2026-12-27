@@ -1444,6 +1444,23 @@ const SOUNDNESS_STD_CORNERS: &[&str] = &[
     "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nrun : (() -> Array Int ! Choose) -> Tree\nrun t = handle t () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n\nf : (n : [] Int) -> Tree\nf n = run (\\u -> let b = flip () in freeze (write (new 2 0) 0 (if b then n else n + 1)))\n\nf 5\n",
 ];
 
+/// The holes in the checker the audit's fixes close, with Std: a data type
+/// that may be written to is not widened (`graded.rs`). Checked as
+/// [`PACKAGE_CORNERS`] are, after [`SOUNDNESS_STD_CORNERS`].
+const AUDIT_CORNERS: &[&str] = &[
+    // a data type that holds what may be written to is compared as written; one that holds an array, or whose effect takes what it is given, widens (`graded.rs`)
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Cell (Maybe (() -> Int)) -> Cell (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Cell (Maybe ((n : [1] Int) -> Int)) -> Cell (Maybe (Int -> Int))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Twice (Maybe (() -> Int)) -> Twice (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Twice (Maybe ((n : [1] Int) -> Int)) -> Twice (Maybe (Int -> Int))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Many (Maybe (() -> Int)) -> Many (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Many (Maybe ((n : [1] Int) -> Int)) -> Many (Maybe (Int -> Int))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Job (Maybe (() -> Int)) -> Job (Maybe (() -> Int ! Abort))\nloosen c = c\n",
+    "use Std.Collections.Mut.Array (MArray)\n\ndata Cell a = Cell (Ref a)\n\ndata Twice a = Twice (Cell a) (Cell a)\n\ndata Many a = Many (MArray a)\n\neffect Put a where\n  put : Ref a -> ()\n\ndata Job a = Job (() -> Int ! Put a)\n\nloosen : Job (Maybe ((n : [1] Int) -> Int)) -> Job (Maybe (Int -> Int))\nloosen c = c\n",
+    "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\ndata Talk a = Talk (() -> Int ! Say a)\n\nloosen : Row (Maybe ((n : [1] Int) -> Int)) -> Row (Maybe (Int -> Int))\nloosen c = c\n",
+    "data Row a = Row (Array a) Int\n\neffect Say a where\n  say : a -> ()\n\ndata Talk a = Talk (() -> Int ! Say a)\n\nloosen : Talk (Maybe ((n : [1] Int) -> Int)) -> Talk (Maybe (Int -> Int))\nloosen c = c\n",
+];
+
 #[test]
 fn boot_checks_programs_with_std_as_this_compiler_does() {
     let files = std_files();
@@ -1452,6 +1469,7 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         .map(|src| src.to_string())
         .chain(STD_VEC_CORNERS.iter().map(|src| format!("{STD_VEC}{src}")))
         .chain(SOUNDNESS_STD_CORNERS.iter().map(|src| src.to_string()))
+        .chain(AUDIT_CORNERS.iter().map(|src| src.to_string()))
         .enumerate()
         .map(|(i, src)| (format!("package-corner-{i:02}"), src))
         .collect();
